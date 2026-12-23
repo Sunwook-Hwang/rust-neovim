@@ -182,7 +182,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_get_winbuf_options(
 ) -> *mut crate::value::Dict {
     crate::options::reovim_get_winbuf_options(buffer_options)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_magic_isset, () -> bool, crate::options::reovim_magic_isset);
+#[unsafe(export_name = "reovim_upcall_opt_reovim_magic_isset")]
+pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_magic_isset() -> bool {
+    crate::options::reovim_magic_isset()
+}
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_makefoldset, (stream: *mut c_void) -> i32, crate::options::reovim_makefoldset);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_makeset, (stream: *mut c_void, flags: i32, local_only: i32) -> i32, crate::options::reovim_makeset);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_object_as_optval, (value: crate::script::api_object::ApiObject, error: *mut bool) -> OptionValue, crate::options::reovim_object_as_optval);

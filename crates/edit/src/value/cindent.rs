@@ -259,8 +259,7 @@ fn mb_case_eq(left: &[u8], right: &[u8]) -> bool {
 
 #[inline]
 fn is_paste_mode() -> bool {
-    // SAFETY: Single-threaded editor runtime; `p_paste` global is initialized.
-    unsafe { *retired::p_paste() != 0 }
+    reovim_base::option_values::PASTE.get()
 }
 
 #[inline]

@@ -115,8 +115,8 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, main_loop,
-    msg_grid_adj, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi,
-    p_verbose, redir_fd, resize_events,
+    msg_grid_adj, on_print, p_arshape, p_ch, p_debug, p_mopt, p_report, p_tbidi, p_verbose,
+    redir_fd, resize_events,
 };
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
@@ -427,7 +427,7 @@ pub mod host_fns {
 
     #[inline(always)]
     pub(crate) fn more() -> *mut i32 {
-        super::p_more.get().cast()
+        reovim_base::option_values::MORE.as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn shell_bell() -> u32 {
@@ -491,7 +491,10 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn error_bell() -> *const i32 {
-        super::p_eb.get().cast_const().cast()
+        reovim_base::option_values::ERRORBELLS
+            .as_ptr()
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn error_highlight() -> i32 {

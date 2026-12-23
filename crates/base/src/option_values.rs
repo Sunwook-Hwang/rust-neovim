@@ -1,0 +1,246 @@
+//! Typed storage of the global option values.
+//!
+//! nvim keeps each global value in a C variable (`p_ai`, `p_hls`, ...) and the `options[]`
+//! table points at it through `void *var`. Here every variable is a static of its value
+//! type, named after the option, so readers take a `bool` instead of casting an address.
+//! The generated table (`core/build_codegen/options.rs`) derives its pointer from
+//! `as_ptr()`; that is the only place that needs the address of an option by index.
+
+use std::sync::atomic::{AtomicI32, Ordering};
+
+/// Global value of a boolean option: C `int p_xx`, zero is off.
+///
+/// `repr(transparent)` over an `i32`-sized atomic because the option setters still write
+/// through the table's address with C's `int` layout.
+#[repr(transparent)]
+pub struct BoolOption(AtomicI32);
+
+impl BoolOption {
+    /// An option that is off until `set_init_1` applies the defaults.
+    pub const fn new() -> Self {
+        Self(AtomicI32::new(0))
+    }
+
+    /// Whether the option is on.
+    #[inline]
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed) != 0
+    }
+
+    /// Turn the option on or off without running its `did_set` callback.
+    #[inline]
+    pub fn set(&self, on: bool) {
+        self.0.store(i32::from(on), Ordering::Relaxed);
+    }
+
+    /// Set the option and return the previous value, for a save and restore around a call.
+    #[inline]
+    pub fn replace(&self, on: bool) -> bool {
+        self.0.swap(i32::from(on), Ordering::Relaxed) != 0
+    }
+
+    /// Address of the value for the `options[]` table and the option copy tables.
+    #[inline]
+    pub const fn as_ptr(&self) -> *mut i32 {
+        self.0.as_ptr()
+    }
+}
+
+impl Default for BoolOption {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Global `'allowrevins'` (`p_ari`).
+pub static ALLOWREVINS: BoolOption = BoolOption::new();
+/// Global `'autochdir'` (`p_acd`).
+pub static AUTOCHDIR: BoolOption = BoolOption::new();
+/// Global `'autocomplete'` (`p_ac`).
+pub static AUTOCOMPLETE: BoolOption = BoolOption::new();
+/// Global `'autoindent'` (`p_ai`).
+pub static AUTOINDENT: BoolOption = BoolOption::new();
+/// Global `'autoread'` (`p_ar`).
+pub static AUTOREAD: BoolOption = BoolOption::new();
+/// Global `'autowrite'` (`p_aw`).
+pub static AUTOWRITE: BoolOption = BoolOption::new();
+/// Global `'autowriteall'` (`p_awa`).
+pub static AUTOWRITEALL: BoolOption = BoolOption::new();
+/// Global `'backup'` (`p_bk`).
+pub static BACKUP: BoolOption = BoolOption::new();
+/// Global `'binary'` (`p_bin`).
+pub static BINARY: BoolOption = BoolOption::new();
+/// Global `'bomb'` (`p_bomb`).
+pub static BOMB: BoolOption = BoolOption::new();
+/// Global `'buflisted'` (`p_bl`).
+pub static BUFLISTED: BoolOption = BoolOption::new();
+/// Global `'cdhome'` (`p_cdh`).
+pub static CDHOME: BoolOption = BoolOption::new();
+/// Global `'cindent'` (`p_cin`).
+pub static CINDENT: BoolOption = BoolOption::new();
+/// Global `'confirm'` (`p_confirm`).
+pub static CONFIRM: BoolOption = BoolOption::new();
+/// Global `'copyindent'` (`p_ci`).
+pub static COPYINDENT: BoolOption = BoolOption::new();
+/// Global `'delcombine'` (`p_deco`).
+pub static DELCOMBINE: BoolOption = BoolOption::new();
+/// Global `'digraph'` (`p_dg`).
+pub static DIGRAPH: BoolOption = BoolOption::new();
+/// Global `'emoji'` (`p_emoji`).
+pub static EMOJI: BoolOption = BoolOption::new();
+/// Global `'endoffile'` (`p_eof`).
+pub static ENDOFFILE: BoolOption = BoolOption::new();
+/// Global `'endofline'` (`p_eol`).
+pub static ENDOFLINE: BoolOption = BoolOption::new();
+/// Global `'equalalways'` (`p_ea`).
+pub static EQUALALWAYS: BoolOption = BoolOption::new();
+/// Global `'errorbells'` (`p_eb`).
+pub static ERRORBELLS: BoolOption = BoolOption::new();
+/// Global `'expandtab'` (`p_et`).
+pub static EXPANDTAB: BoolOption = BoolOption::new();
+/// Global `'exrc'` (`p_exrc`).
+pub static EXRC: BoolOption = BoolOption::new();
+/// Global `'fileignorecase'` (`p_fic`).
+pub static FILEIGNORECASE: BoolOption = BoolOption::new();
+/// Global `'fixendofline'` (`p_fixeol`).
+pub static FIXENDOFLINE: BoolOption = BoolOption::new();
+/// Global `'fsync'` (`p_fs`).
+pub static FSYNC: BoolOption = BoolOption::new();
+/// Global `'gdefault'` (`p_gd`).
+pub static GDEFAULT: BoolOption = BoolOption::new();
+/// Global `'hidden'` (`p_hid`).
+pub static HIDDEN: BoolOption = BoolOption::new();
+/// Global `'hlsearch'` (`p_hls`).
+pub static HLSEARCH: BoolOption = BoolOption::new();
+/// Global `'icon'` (`p_icon`).
+pub static ICON: BoolOption = BoolOption::new();
+/// Global `'ignorecase'` (`p_ic`).
+pub static IGNORECASE: BoolOption = BoolOption::new();
+/// Global `'incsearch'` (`p_is`).
+pub static INCSEARCH: BoolOption = BoolOption::new();
+/// Global `'infercase'` (`p_inf`).
+pub static INFERCASE: BoolOption = BoolOption::new();
+/// Global `'joinspaces'` (`p_js`).
+pub static JOINSPACES: BoolOption = BoolOption::new();
+/// Global `'langnoremap'` (`p_lnr`).
+pub static LANGNOREMAP: BoolOption = BoolOption::new();
+/// Global `'langremap'` (`p_lrm`).
+pub static LANGREMAP: BoolOption = BoolOption::new();
+/// Global `'lisp'` (`p_lisp`).
+pub static LISP: BoolOption = BoolOption::new();
+/// Global `'loadplugins'` (`p_lpl`).
+pub static LOADPLUGINS: BoolOption = BoolOption::new();
+/// Global `'magic'` (`p_magic`).
+pub static MAGIC: BoolOption = BoolOption::new();
+/// Global `'modeline'` (`p_ml`).
+pub static MODELINE: BoolOption = BoolOption::new();
+/// Global `'modelineexpr'` (`p_mle`).
+pub static MODELINEEXPR: BoolOption = BoolOption::new();
+/// Global `'modifiable'` (`p_ma`).
+pub static MODIFIABLE: BoolOption = BoolOption::new();
+/// Global `'modified'` (`p_mod`).
+pub static MODIFIED: BoolOption = BoolOption::new();
+/// Global `'more'` (`p_more`).
+pub static MORE: BoolOption = BoolOption::new();
+/// Global `'mousefocus'` (`p_mousef`).
+pub static MOUSEFOCUS: BoolOption = BoolOption::new();
+/// Global `'mousehide'` (`p_mh`).
+pub static MOUSEHIDE: BoolOption = BoolOption::new();
+/// Global `'mousemoveevent'` (`p_mousemev`).
+pub static MOUSEMOVEEVENT: BoolOption = BoolOption::new();
+/// Global `'paste'` (`p_paste`).
+pub static PASTE: BoolOption = BoolOption::new();
+/// Global `'preserveindent'` (`p_pi`).
+pub static PRESERVEINDENT: BoolOption = BoolOption::new();
+/// Global `'readonly'` (`p_ro`).
+pub static READONLY: BoolOption = BoolOption::new();
+/// Global `'revins'` (`p_ri`).
+pub static REVINS: BoolOption = BoolOption::new();
+/// Global `'ruler'` (`p_ru`).
+pub static RULER: BoolOption = BoolOption::new();
+/// Global `'secure'` (`p_secure`).
+pub static SECURE: BoolOption = BoolOption::new();
+/// Global `'shelltemp'` (`p_stmp`).
+pub static SHELLTEMP: BoolOption = BoolOption::new();
+/// Global `'shiftround'` (`p_sr`).
+pub static SHIFTROUND: BoolOption = BoolOption::new();
+/// Global `'showcmd'` (`p_sc`).
+pub static SHOWCMD: BoolOption = BoolOption::new();
+/// Global `'showfulltag'` (`p_sft`).
+pub static SHOWFULLTAG: BoolOption = BoolOption::new();
+/// Global `'showmatch'` (`p_sm`).
+pub static SHOWMATCH: BoolOption = BoolOption::new();
+/// Global `'showmode'` (`p_smd`).
+pub static SHOWMODE: BoolOption = BoolOption::new();
+/// Global `'smartcase'` (`p_scs`).
+pub static SMARTCASE: BoolOption = BoolOption::new();
+/// Global `'smartindent'` (`p_si`).
+pub static SMARTINDENT: BoolOption = BoolOption::new();
+/// Global `'smarttab'` (`p_sta`).
+pub static SMARTTAB: BoolOption = BoolOption::new();
+/// Global `'splitbelow'` (`p_sb`).
+pub static SPLITBELOW: BoolOption = BoolOption::new();
+/// Global `'splitright'` (`p_spr`).
+pub static SPLITRIGHT: BoolOption = BoolOption::new();
+/// Global `'startofline'` (`p_sol`).
+pub static STARTOFLINE: BoolOption = BoolOption::new();
+/// Global `'swapfile'` (`p_swf`).
+pub static SWAPFILE: BoolOption = BoolOption::new();
+/// Global `'tagbsearch'` (`p_tbs`).
+pub static TAGBSEARCH: BoolOption = BoolOption::new();
+/// Global `'tagrelative'` (`p_tr`).
+pub static TAGRELATIVE: BoolOption = BoolOption::new();
+/// Global `'tagstack'` (`p_tgst`).
+pub static TAGSTACK: BoolOption = BoolOption::new();
+/// Global `'termguicolors'` (`p_tgc`).
+pub static TERMGUICOLORS: BoolOption = BoolOption::new();
+/// Global `'termsync'` (`p_termsync`).
+pub static TERMSYNC: BoolOption = BoolOption::new();
+/// Global `'tildeop'` (`p_to`).
+pub static TILDEOP: BoolOption = BoolOption::new();
+/// Global `'timeout'` (`p_timeout`).
+pub static TIMEOUT: BoolOption = BoolOption::new();
+/// Global `'title'` (`p_title`).
+pub static TITLE: BoolOption = BoolOption::new();
+/// Global `'ttimeout'` (`p_ttimeout`).
+pub static TTIMEOUT: BoolOption = BoolOption::new();
+/// Global `'ttyfast'` (`p_tf`).
+pub static TTYFAST: BoolOption = BoolOption::new();
+/// Global `'undofile'` (`p_udf`).
+pub static UNDOFILE: BoolOption = BoolOption::new();
+/// Global `'visualbell'` (`p_vb`).
+pub static VISUALBELL: BoolOption = BoolOption::new();
+/// Global `'warn'` (`p_warn`).
+pub static WARN: BoolOption = BoolOption::new();
+/// Global `'wildignorecase'` (`p_wic`).
+pub static WILDIGNORECASE: BoolOption = BoolOption::new();
+/// Global `'wildmenu'` (`p_wmnu`).
+pub static WILDMENU: BoolOption = BoolOption::new();
+/// Global `'write'` (`p_write`).
+pub static WRITE: BoolOption = BoolOption::new();
+/// Global `'writeany'` (`p_wa`).
+pub static WRITEANY: BoolOption = BoolOption::new();
+/// Global `'writebackup'` (`p_wb`).
+pub static WRITEBACKUP: BoolOption = BoolOption::new();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bool_option_set_and_replace() {
+        let option = BoolOption::new();
+        assert!(!option.get());
+        option.set(true);
+        assert!(option.get());
+        assert!(option.replace(false));
+        assert!(!option.replace(true));
+        assert!(option.get());
+    }
+
+    #[test]
+    fn bool_option_has_the_layout_of_a_c_int() {
+        assert_eq!(size_of::<BoolOption>(), size_of::<i32>());
+        assert_eq!(align_of::<BoolOption>(), align_of::<i32>());
+    }
+}

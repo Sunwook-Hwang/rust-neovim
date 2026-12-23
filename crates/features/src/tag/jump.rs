@@ -232,11 +232,11 @@ pub(crate) fn reovim_tag_jump(
                 if text > end.wrapping_sub(1) {
                     let mut len = end.offset_from(pattern) as usize;
                     let old_wrap = *crate::search::patterns::retired::wrapscan() != 0;
-                    let old_ic = *crate::search::patterns::retired::ignorecase();
-                    let old_scs = *crate::search::patterns::retired::smartcase();
+                    let old_ic = reovim_base::option_values::IGNORECASE.get();
+                    let old_scs = reovim_base::option_values::SMARTCASE.get();
                     *crate::search::patterns::retired::wrapscan().cast_mut() = 1;
-                    *crate::search::patterns::retired::ignorecase().cast_mut() = 0;
-                    *crate::search::patterns::retired::smartcase().cast_mut() = 0;
+                    reovim_base::option_values::IGNORECASE.set(false);
+                    reovim_base::option_values::SMARTCASE.set(false);
                     let old_line = (*slot::<Position>(
                         *crate::value::window::host::current_win(),
                         super::function::WINDOW_CURSOR,
@@ -257,7 +257,7 @@ pub(crate) fn reovim_tag_jump(
                         ret = 1;
                     } else {
                         let mut found = 1;
-                        *crate::search::patterns::retired::ignorecase().cast_mut() = 1;
+                        reovim_base::option_values::IGNORECASE.set(true);
                         if search(
                             i32::from(*pattern),
                             pattern.add(1),
@@ -288,7 +288,7 @@ pub(crate) fn reovim_tag_jump(
                             ))
                             .line = old_line;
                         } else {
-                            if found == 2 || old_ic == 0 {
+                            if found == 2 || !old_ic {
                                 crate::message::reovim_msg(
                                     super::display::translate(
                                         c"E435: Couldn't find tag, just guessing!".as_ptr().cast(),
@@ -305,8 +305,8 @@ pub(crate) fn reovim_tag_jump(
                         }
                     }
                     *crate::search::patterns::retired::wrapscan().cast_mut() = i32::from(old_wrap);
-                    *crate::search::patterns::retired::ignorecase().cast_mut() = old_ic;
-                    *crate::search::patterns::retired::smartcase().cast_mut() = old_scs;
+                    reovim_base::option_values::IGNORECASE.set(old_ic);
+                    reovim_base::option_values::SMARTCASE.set(old_scs);
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
                         *crate::value::window::host::current_win(),
                     );

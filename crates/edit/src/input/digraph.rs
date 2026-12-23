@@ -293,8 +293,7 @@ pub fn reovim_digraph_get(first: i32, second: i32, meta: bool) -> i32 {
     lookup(first, second, meta)
 }
 pub fn reovim_do_digraph(character: i32) -> i32 {
-    // SAFETY: Single-threaded editor runtime; `p_dg` option global is initialized.
-    let enabled = unsafe { *retired::p_dg_ptr() != 0 };
+    let enabled = reovim_base::option_values::DIGRAPH.get();
     DIGRAPH_STATE.with_borrow_mut(|s| {
         s.do_digraph(character, enabled, retired::K_BS, &retired::DIGRAPHDEFAULT)
     })

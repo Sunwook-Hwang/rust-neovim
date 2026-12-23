@@ -4310,14 +4310,17 @@ fn win_fix_current_dir() {
             let new_dir_cstr = CStr::from_ptr(new_dir.cast());
             let cwd_cstr = CStr::from_ptr(cwd.cast());
             let differs = eval_retired::reovim_window_path_compare(new_dir_cstr, cwd_cstr) != 0;
-            if *super::host::acd() == 0 && differs {
+            if !reovim_base::option_values::AUTOCHDIR.get() && differs {
                 let scope = i32::from(
                     LiveWindow::from_raw(*super::host::current_win())
                         .is_none_or(|w| w.read(win::LOCALDIR).is_null()),
                 );
                 eval_retired::reovim_window_dirchanged(new_dir_cstr, scope, true);
             }
-            if super::host::chdir(new_dir_cstr) == 0 && *super::host::acd() == 0 && differs {
+            if super::host::chdir(new_dir_cstr) == 0
+                && !reovim_base::option_values::AUTOCHDIR.get()
+                && differs
+            {
                 let scope = i32::from(
                     LiveWindow::from_raw(*super::host::current_win())
                         .is_none_or(|w| w.read(win::LOCALDIR).is_null()),
@@ -4330,10 +4333,13 @@ fn win_fix_current_dir() {
             let global_cstr = global.as_c_str();
             let cwd_cstr = CStr::from_ptr(cwd.cast());
             let differs = eval_retired::reovim_window_path_compare(global_cstr, cwd_cstr) != 0;
-            if *super::host::acd() == 0 && differs {
+            if !reovim_base::option_values::AUTOCHDIR.get() && differs {
                 eval_retired::reovim_window_dirchanged(global_cstr, 2, true);
             }
-            if super::host::chdir(global_cstr) == 0 && *super::host::acd() == 0 && differs {
+            if super::host::chdir(global_cstr) == 0
+                && !reovim_base::option_values::AUTOCHDIR.get()
+                && differs
+            {
                 eval_retired::reovim_window_dirchanged(global_cstr, 2, false);
             }
             global_dir.take();
@@ -5070,9 +5076,9 @@ pub fn close_others(message: i32, force: i32) {
             }
             if !abandon {
                 if message != 0
-                    && (*super::CONFIRM != 0
+                    && (reovim_base::option_values::CONFIRM.get()
                         || super::host::command_flags_val() & super::CONFIRM_FLAG != 0)
-                    && *super::WRITE_ENABLED != 0
+                    && reovim_base::option_values::WRITE.get()
                 {
                     if let Some(wb) = live_win.as_ref().buffer() {
                         super::host::dialog_changed(wb);
@@ -5525,13 +5531,13 @@ fn win_set_buf(
         eval_retired::reovim_api_indirect_reovim_window_try_enter(state.as_mut_ptr().cast());
         let result = switch_win_noblock(&mut switch, window, tab, true);
         if result != 0 {
-            let saved_acd = *super::host::acd();
+            let saved_acd = reovim_base::option_values::AUTOCHDIR.get();
             if !switch.same {
-                *super::host::acd().cast_mut() = 0;
+                reovim_base::option_values::AUTOCHDIR.set(false);
             }
             super::host::goto_buffer(buf_num);
             if !switch.same {
-                *super::host::acd().cast_mut() = saved_acd;
+                reovim_base::option_values::AUTOCHDIR.set(saved_acd);
             }
         }
         eval_retired::reovim_api_indirect_reovim_window_try_leave(
@@ -5991,7 +5997,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
             (&mut reference as *mut BufferRef).cast(),
             live_win.read(win::BUFFER),
         );
-        let had_ruler = *super::host::ruler() != 0
+        let had_ruler = reovim_base::option_values::RULER.get()
             && super::host::curwin_live().is_some_and(|cw| cw.raw() == win_ref)
             && live_win.read(win::STATUS_HEIGHT) == 0;
         let mut direction = 0;
@@ -6554,7 +6560,7 @@ pub fn win_split_ins(
             + if vertical { 0 } else { need_status };
         let available = if top_level {
             top_frame.map_or(0, |f| f.size(!vertical))
-        } else if *super::host::equal_always() != 0 {
+        } else if reovim_base::option_values::EQUALALWAYS.get() {
             let mut previous = old_frame;
             let mut parent = old_frame.and_then(|f| f.parent());
             while let Some(p) = parent {
@@ -6621,7 +6627,7 @@ pub fn win_split_ins(
         }
         let parent = old_frame.and_then(|f| f.parent());
         if !equal
-            && *super::host::equal_always() != 0
+            && reovim_base::option_values::EQUALALWAYS.get()
             && size == 0
             && **super::EQUAL_DIRECTION != if vertical { b'v' } else { b'h' }
             && let Some(p) = parent
@@ -6649,9 +6655,9 @@ pub fn win_split_ins(
             && (flags & (super::SPLIT_BOTTOM | super::SPLIT_BELOW_FLAG) != 0
                 || (flags & super::SPLIT_ABOVE == 0
                     && if vertical {
-                        *super::host::split_right() != 0
+                        reovim_base::option_values::SPLITRIGHT.get()
                     } else {
-                        *super::host::split_below() != 0
+                        reovim_base::option_values::SPLITBELOW.get()
                     }));
         let previous = if after { old } else { live_old.read(win::PREV) };
         let window = if new.is_null() {
@@ -6725,9 +6731,9 @@ pub fn win_split_ins(
         } else if flags & super::SPLIT_ABOVE != 0 {
             true
         } else if vertical {
-            *super::host::split_right() == 0
+            !reovim_base::option_values::SPLITRIGHT.get()
         } else {
-            *super::host::split_below() == 0
+            !reovim_base::option_values::SPLITBELOW.get()
         };
         let mut current_frame = current_frame.expect("split frame");
         if current_frame.parent().is_none_or(|p| p.layout() != layout) {

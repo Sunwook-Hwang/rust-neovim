@@ -70,7 +70,7 @@ pub fn reovim_search_last_pattern_len() -> usize {
     super::retired::pattern_slot(PatternSlot::Search).len
 }
 export!(reovim_search_ignorecase, (pat: *mut u8) -> i32, {
-    super::reovim_ignorecase_opt(pat, super::retired::ignorecase_val(), super::retired::smartcase_val())
+    super::reovim_ignorecase_opt(pat, i32::from(reovim_base::option_values::IGNORECASE.get()), i32::from(reovim_base::option_values::SMARTCASE.get()))
 });
 pub fn reovim_search_last_character() -> *const u8 {
     super::retired::char_bytes()

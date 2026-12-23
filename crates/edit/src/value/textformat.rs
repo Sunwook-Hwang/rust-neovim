@@ -124,8 +124,7 @@ fn format_option_in_bytes(fo: &[u8], x: i32) -> bool {
 /// Return true if format option 'x' is in effect.
 /// Take care of no formatting when 'paste' is set.
 fn has_format_option(x: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `p_paste` is an initialized global.
-    if unsafe { *retired::p_paste() } != 0 {
+    if reovim_base::option_values::PASTE.get() {
         return false;
     }
     let fo = curbuf_live().read_cstr_bytes(buf::FORMATOPTIONS);
@@ -1332,8 +1331,8 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
 
                     // do the formatting, without 'showmode'
                     (*retired::State()) = MODE_INSERT; // for open_line()
-                    let smd_save = *retired::p_smd();
-                    (*retired::p_smd()) = 0;
+                    let smd_save = reovim_base::option_values::SHOWMODE.get();
+                    reovim_base::option_values::SHOWMODE.set(false);
 
                     crate::input::edit::text::reovim_insertchar(
                         0,
@@ -1349,7 +1348,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                     );
 
                     (*retired::State()) = old_state;
-                    (*retired::p_smd()) = smd_save;
+                    reovim_base::option_values::SHOWMODE.set(smd_save);
                     // Cursor shape may have been updated (e.g. by :normal) in insertchar(),
                     // so it needs to be updated here.
                     retired::ui_cursor_shape();

@@ -58,7 +58,7 @@ macro_rules! motion {
 motion!(safe reovim_beginline,(flags:i32)->(),_h,{
  use reovim_state::typed_refs::{WindowRef, win};
  let win_ref = WindowRef::from_raw_unchecked(window().cast());
- if flags&2!=0&&*super::retired::p_sol()==0{crate::input::edit::lifecycle::advance(win_ref,win_ref.read(win::CURSWANT));}else{
+ if flags&2!=0&&!reovim_base::option_values::STARTOFLINE.get(){crate::input::edit::lifecycle::advance(win_ref,win_ref.read(win::CURSWANT));}else{
   (*cursor()).col=0;(*cursor()).extra=0;
   if flags&3!=0{let mut p=super::arrow::current_line();while matches!(*p,b' '|b'\t')&&!(flags&4!=0&&*p.add(1)==0){(*cursor()).col+=1;p=p.add(1);}}
   win_ref.write(win::SET_CURSWANT, 1);

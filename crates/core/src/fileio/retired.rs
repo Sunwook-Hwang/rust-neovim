@@ -476,10 +476,6 @@ pub(super) fn undo_limit() -> i64 {
     unsafe { *globals_retired::p_ur.get().cast_const().cast::<i64>() }
 }
 
-pub(super) fn autoread_ptr() -> *const i32 {
-    globals_retired::p_ar.get().cast_const().cast()
-}
-
 /// Typed autocmd events fired across `readfile` (replacing magic `INPUT_EVENTS[0..=10]` indices).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FileReadEvent {
@@ -822,16 +818,20 @@ fn vim_rename_cstr(from: &CStr, to: &CStr, same_fname: bool, file_ignore_case: b
 }
 
 pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `from` and `to` pointers; `p_fic` is initialized on the main thread.
-    let (from_cstr, to_cstr, same_fname, file_ignore_case) = unsafe {
+    // SAFETY: Caller passes valid NUL-terminated `from` and `to` pointers.
+    let (from_cstr, to_cstr, same_fname) = unsafe {
         (
             CStr::from_ptr(from.cast()),
             CStr::from_ptr(to.cast()),
             crate::paths::native::fnamecmp(from, to) == 0,
-            *globals_retired::p_fic.get().cast_const().cast::<i32>() != 0,
         )
     };
-    vim_rename_cstr(from_cstr, to_cstr, same_fname, file_ignore_case)
+    vim_rename_cstr(
+        from_cstr,
+        to_cstr,
+        same_fname,
+        reovim_base::option_values::FILEIGNORECASE.get(),
+    )
 }
 pub use crate::filesystem::tempdir::tempname as c_vim_tempname;
 pub extern "C" fn c_write_lnum_adjust(offset: i32) {

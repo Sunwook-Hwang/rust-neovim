@@ -444,7 +444,7 @@ pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
     unsafe {
         // LANGMAP_ADJUST(key, true)
         if **p_langmap.get().cast_const().cast::<*mut u8>() != 0
-            && (*p_lrm.get().cast_const().cast::<i32>() != 0
+            && (reovim_base::option_values::LANGREMAP.get()
                 || if reovim_base::editor_globals::vgetc_busy() != 0 {
                     typebuf_maplen() == 0
                 } else {
@@ -932,49 +932,32 @@ pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::msg_grid_adj;
 pub(crate) use crate::startup::globals_retired::no_mapping;
-pub(crate) use crate::startup::globals_retired::p_acd;
 pub(crate) use crate::startup::globals_retired::p_bdir;
 pub(crate) use crate::startup::globals_retired::p_bex;
-pub(crate) use crate::startup::globals_retired::p_bk;
 pub(crate) use crate::startup::globals_retired::p_bsk;
 pub(crate) use crate::startup::globals_retired::p_ccv;
 use crate::startup::globals_retired::p_ch;
-pub(crate) use crate::startup::globals_retired::p_confirm;
 use crate::startup::globals_retired::p_cpo;
-use crate::startup::globals_retired::p_ea;
 pub(crate) use crate::startup::globals_retired::p_ead;
 pub(crate) use crate::startup::globals_retired::p_fdls;
-use crate::startup::globals_retired::p_fic;
-pub(crate) use crate::startup::globals_retired::p_fs;
-pub(crate) use crate::startup::globals_retired::p_hid;
-pub(crate) use crate::startup::globals_retired::p_icon;
 pub(crate) use crate::startup::globals_retired::p_iconstring;
 use crate::startup::globals_retired::p_langmap;
-use crate::startup::globals_retired::p_lrm;
 use crate::startup::globals_retired::p_ls;
 pub(crate) use crate::startup::globals_retired::p_mls;
 pub(crate) use crate::startup::globals_retired::p_pm;
 pub(crate) use crate::startup::globals_retired::p_pvh;
 pub(crate) use crate::startup::globals_retired::p_report;
-use crate::startup::globals_retired::p_ru;
-use crate::startup::globals_retired::p_sb;
-use crate::startup::globals_retired::p_sol;
 pub(crate) use crate::startup::globals_retired::p_spk;
-use crate::startup::globals_retired::p_spr;
 pub(crate) use crate::startup::globals_retired::p_stal;
-pub(crate) use crate::startup::globals_retired::p_title;
 pub(crate) use crate::startup::globals_retired::p_titlelen;
 pub(crate) use crate::startup::globals_retired::p_titlestring;
 use crate::startup::globals_retired::p_tpm;
-pub(crate) use crate::startup::globals_retired::p_wb;
 use crate::startup::globals_retired::p_wbr;
 pub(crate) use crate::startup::globals_retired::p_wh;
-pub(crate) use crate::startup::globals_retired::p_wic;
 use crate::startup::globals_retired::p_window;
 pub(crate) use crate::startup::globals_retired::p_wiw;
 use crate::startup::globals_retired::p_wmh;
 pub(crate) use crate::startup::globals_retired::p_wmw;
-pub(crate) use crate::startup::globals_retired::p_write;
 use crate::startup::globals_retired::prevwin;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
@@ -1127,10 +1110,6 @@ pub mod host_fns {
         super::cmdwin_win.get().cast()
     }
     #[inline(always)]
-    pub fn acd() -> *const i32 {
-        super::p_acd.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn min_height() -> *const i64 {
         super::p_wmh.get().cast_const().cast()
     }
@@ -1155,14 +1134,6 @@ pub mod host_fns {
         super::Columns.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn split_below() -> *const i32 {
-        super::p_sb.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn split_right() -> *const i32 {
-        super::p_spr.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn lastused_tab() -> *mut *mut c_void {
         super::lastused_tabpage.get().cast()
     }
@@ -1177,10 +1148,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn window_option() -> *mut i64 {
         super::p_window.get().cast()
-    }
-    #[inline(always)]
-    pub fn equal_always() -> *const i32 {
-        super::p_ea.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn split_modifiers() -> *const i32 {
@@ -1210,20 +1177,8 @@ pub mod host_fns {
         super::cmdwin_buf.get().cast()
     }
     #[inline(always)]
-    pub fn ruler() -> *const i32 {
-        super::p_ru.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn empty_option() -> *mut u8 {
         super::empty_string_option.get().cast()
-    }
-    #[inline(always)]
-    pub fn start_of_line() -> *const i32 {
-        super::p_sol.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn file_ignore_case() -> *const i32 {
-        super::p_fic.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn buffer_cpoptions() -> *mut *mut u8 {

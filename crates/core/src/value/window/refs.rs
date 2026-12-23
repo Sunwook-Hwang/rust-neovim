@@ -69,16 +69,6 @@ pub(crate) const PENDING_FREE_WIN: *mut *mut c_void =
     crate::value::window::eval_retired::au_pending_free_win
         .get()
         .cast();
-/// `&p_confirm`
-pub(crate) const CONFIRM: *const i32 = crate::value::window::eval_retired::p_confirm
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_write`
-pub(crate) const WRITE_ENABLED: *const i32 = crate::value::window::eval_retired::p_write
-    .get()
-    .cast_const()
-    .cast();
 /// `&cmdmod.cmod_flags`
 pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired::cmdmod
     .get()
@@ -102,18 +92,8 @@ pub(crate) const PREVIEW_HEIGHT: *const i64 = crate::value::window::eval_retired
 /// `(void **)&lastbuf`
 pub(crate) const LAST_BUFFER: *mut *mut c_void =
     crate::value::window::eval_retired::lastbuf.get().cast();
-/// `&p_hid`
-pub(crate) const HIDDEN_OPTION: *const i32 = crate::value::window::eval_retired::p_hid
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_fdls`
 pub(crate) const FOLDLEVEL_START: *const i64 = crate::value::window::eval_retired::p_fdls
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_acd`
-pub(crate) const AUTO_CHDIR_OPTION: *const i32 = crate::value::window::eval_retired::p_acd
     .get()
     .cast_const()
     .cast();
@@ -139,16 +119,6 @@ pub(crate) const BUFFER_REPORT: *const i64 = crate::value::window::eval_retired:
     .get()
     .cast_const()
     .cast();
-/// `&p_title`
-pub(crate) const TITLE_ENABLED: *const i32 = crate::value::window::eval_retired::p_title
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_icon`
-pub(crate) const ICON_ENABLED: *const i32 = crate::value::window::eval_retired::p_icon
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_titlelen`
 pub(crate) const TITLE_LENGTH: *const i64 = crate::value::window::eval_retired::p_titlelen
     .get()
@@ -170,22 +140,12 @@ pub(crate) const AUTOCOMMAND_NEW_BUFFER: *mut c_void =
     crate::value::window::eval_retired::au_new_curbuf
         .get()
         .cast();
-/// `&p_wic`
-pub(crate) const COMPLETION_IGNORE_CASE: *const i32 = crate::value::window::eval_retired::p_wic
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_bex`
 pub(crate) const BACKUP_EXTENSION: *mut *mut u8 =
     crate::value::window::eval_retired::p_bex.get().cast();
 /// `&p_bdir`
 pub(crate) const BACKUP_DIRECTORIES: *mut *mut u8 =
     crate::value::window::eval_retired::p_bdir.get().cast();
-/// `&p_bk`
-pub(crate) const KEEP_BACKUP: *const i32 = crate::value::window::eval_retired::p_bk
-    .get()
-    .cast_const()
-    .cast();
 /// `HAVE_XATTR` (`true` when config.h defines it, else `false`)
 pub(crate) const HAS_FILE_XATTR: bool = crate::value::window::eval_retired::HAS_FILE_XATTR;
 /// `O_CREAT|O_WRONLY|O_EXCL|O_NOFOLLOW`
@@ -201,11 +161,6 @@ pub(crate) const WRITE_OPEN_TRUNCATE: i32 = crate::value::window::eval_retired::
 pub(crate) const WRITE_PATCH_OPEN_FLAGS: i32 = crate::value::window::eval_retired::PATCH_OPEN_FLAGS;
 /// `UV_ENOTSUP`
 pub(crate) const WRITE_SYNC_UNSUPPORTED: i32 = crate::value::window::eval_retired::UV_ENOTSUP;
-/// `&p_wb`
-pub(crate) const WRITE_BACKUP_ENABLED: *const i32 = crate::value::window::eval_retired::p_wb
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_pm`
 pub(crate) const WRITE_PATCH_MODE: *mut *mut u8 =
     crate::value::window::eval_retired::p_pm.get().cast();
@@ -215,8 +170,3 @@ pub(crate) const WRITE_BACKUP_SKIP: *mut *mut u8 =
 /// `&p_ccv`
 pub(crate) const WRITE_CHARCONVERT: *mut *mut u8 =
     crate::value::window::eval_retired::p_ccv.get().cast();
-/// `&p_fs`
-pub(crate) const WRITE_FSYNC_ENABLED: *const i32 = crate::value::window::eval_retired::p_fs
-    .get()
-    .cast_const()
-    .cast();

@@ -179,10 +179,6 @@ pub unsafe extern "C" fn reovim_do_mouse(
             .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let provider =
             &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host;
-        let showmode = crate::startup::globals_retired::p_smd
-            .get()
-            .cast_const()
-            .cast::<i32>();
         let (mut button, mut is_click, mut is_drag);
         loop {
             is_click = false;
@@ -873,7 +869,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             && old_active
             && reovim_base::editor_globals::mode_displayed())
             || (reovim_base::editor_globals::visual_active()
-                && *showmode != 0
+                && reovim_base::option_values::SHOWMODE.get()
                 && reovim_base::editor_globals::msg_silent() == 0
                 && (!old_active || reovim_base::editor_globals::visual_mode() != old_mode))
         {

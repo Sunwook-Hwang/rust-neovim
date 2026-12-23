@@ -38,8 +38,8 @@ pub(crate) fn reovim_tv_get_buf(tv: &mut Value, current_tab: i32) -> *mut c_void
             BufferNameKind::Last => return *buffer_builtins_funcs_retired::last(),
             BufferNameKind::Pattern => {}
         }
-        let saved_magic = *buffer_builtins_funcs_retired::magic();
-        *buffer_builtins_funcs_retired::magic() = 1;
+        let saved_magic = reovim_base::option_values::MAGIC.get();
+        reovim_base::option_values::MAGIC.set(true);
         let saved_compat = *buffer_builtins_funcs_retired::compatibility();
         *buffer_builtins_funcs_retired::compatibility() = buffer_builtins_funcs_retired::empty();
         let number = funcs_retired::native::buflist_findpat(
@@ -50,7 +50,7 @@ pub(crate) fn reovim_tv_get_buf(tv: &mut Value, current_tab: i32) -> *mut c_void
             current_tab != 0,
         );
         let mut buffer = funcs_retired::native::buflist_findnr(number);
-        *buffer_builtins_funcs_retired::magic() = saved_magic;
+        reovim_base::option_values::MAGIC.set(saved_magic);
         *buffer_builtins_funcs_retired::compatibility() = saved_compat;
         if buffer.is_null() {
             buffer = funcs_retired::native::find_buffer(tv);

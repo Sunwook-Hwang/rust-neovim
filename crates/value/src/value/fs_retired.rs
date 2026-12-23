@@ -102,14 +102,7 @@ pub(super) fn fs_lua_script() -> bool {
 }
 
 pub(super) fn fs_wild_ignorecase() -> bool {
-    // SAFETY: Reads main-thread global `p_wic` (`'wildignorecase'`) boolean option.
-    unsafe {
-        *crate::startup::globals_retired::p_wic
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            != 0
-    }
+    reovim_base::option_values::WILDIGNORECASE.get()
 }
 
 pub(super) fn fs_shortcut(path: &core::ffi::CStr) -> *mut u8 {

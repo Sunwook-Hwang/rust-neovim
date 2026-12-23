@@ -85,10 +85,6 @@ pub(super) fn firstwin() -> *mut *mut c_void {
 pub(super) fn cmdwin_buf() -> *mut *mut c_void {
     crate::startup::globals_retired::cmdwin_buf.get().cast()
 }
-#[inline]
-pub(super) fn p_paste() -> *mut i32 {
-    crate::startup::globals_retired::p_paste.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn State() -> *mut i32 {
@@ -97,10 +93,6 @@ pub(super) fn State() -> *mut i32 {
 #[inline]
 pub(super) fn cmdmod() -> *mut i32 {
     crate::startup::globals_retired::cmdmod.get().cast()
-}
-#[inline]
-pub(super) fn p_smd() -> *mut i32 {
-    crate::startup::globals_retired::p_smd.get().cast()
 }
 #[inline]
 pub(super) fn current_sctx() -> *mut u8 {

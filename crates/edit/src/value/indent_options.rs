@@ -140,14 +140,7 @@ pub(crate) fn may_do_si() -> bool {
     {
         return false;
     }
-    // SAFETY: Single-threaded editor runtime; `p_paste` is an initialized `i32` global.
-    unsafe {
-        *crate::startup::globals_retired::p_paste
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            == 0
-    }
+    !reovim_base::option_values::PASTE.get()
 }
 
 pub(crate) fn emsg_text_too_long() {

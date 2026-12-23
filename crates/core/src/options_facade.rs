@@ -27,13 +27,6 @@ pub mod host {
     pub fn unicode_property() -> crate::unicode::Property {
         crate::value::mbyte::retired::reovim_unicode_property
     }
-    #[inline(always)]
-    pub fn file_ignore_case() -> *const i32 {
-        crate::startup::globals_retired::p_fic
-            .get()
-            .cast_const()
-            .cast()
-    }
     pub use crate::upcalls_l3::reovim_upcall_l3_regex_free_program as completion_free_regex;
     #[inline(always)]
     pub fn empty() -> *mut u8 {
@@ -128,13 +121,6 @@ pub mod host {
                 functions,
             )
         }
-    }
-    #[inline(always)]
-    pub fn cmdline_allow_reverse() -> *const i32 {
-        crate::startup::globals_retired::p_ari
-            .get()
-            .cast_const()
-            .cast()
     }
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;
     #[inline(always)]

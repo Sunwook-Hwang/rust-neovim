@@ -145,8 +145,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         }
         crate::input::edit::escape::mouse();
         crate::input::edit::text::clear_show();
-        let revins_on =
-            *mode == 16 && *crate::startup::globals_retired::p_ri.get().cast::<i32>() != 0;
+        let revins_on = *mode == 16 && reovim_base::option_values::REVINS.get();
         super::with_edit_state(|st| st.revins.reset_for_insert(revins_on));
         if revins_on {
             super::ui::reovim_undisplay_dollar();
@@ -199,11 +198,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             crate::input::edit::arrow::open_fold();
         }
         (*s).index = 0;
-        if *(crate::startup::globals_retired::p_smd
-            .get()
-            .cast_const()
-            .cast::<i32>())
-            != 0
+        if reovim_base::option_values::SHOWMODE.get()
             && reovim_base::editor_globals::msg_silent() == 0
         {
             (*s).index = crate::input::edit::controller::show_mode();

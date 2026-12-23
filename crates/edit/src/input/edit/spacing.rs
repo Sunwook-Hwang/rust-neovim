@@ -55,7 +55,7 @@ pub fn reovim_ins_tab() -> bool {
             super::with_edit_state(|s| s.can_cindent = false);
         }
         if *buffer().add(EXPAND).cast::<i32>() == 0
-            && !(*super::retired::p_sta() != 0
+            && !(reovim_base::option_values::SMARTTAB.get()
                 && in_indent
                 && (count(crate::value::indent::retired::B_P_VTS_ARRAY) > 1
                     || (count(crate::value::indent::retired::B_P_VTS_ARRAY) == 1
@@ -78,7 +78,7 @@ pub fn reovim_ins_tab() -> bool {
         reovim_base::editor_globals::set_can_si(false);
         reovim_base::editor_globals::set_can_si_back(false);
         crate::input::buffer::reovim_AppendToRedobuff(c"\t".as_ptr().cast());
-        let mut padding = if *super::retired::p_sta() != 0 && in_indent {
+        let mut padding = if reovim_base::option_values::SMARTTAB.get() && in_indent {
             let width = shift();
             width - super::ui::reovim_get_nolist_virtcol() % width
         } else if count(VARIABLE_SOFT) > 0
@@ -117,7 +117,7 @@ pub fn reovim_ins_tab() -> bool {
         if *buffer().add(EXPAND).cast::<i32>() == 0
             && (count(VARIABLE_SOFT) > 0
                 || soft() > 0
-                || (*super::retired::p_sta() != 0 && in_indent))
+                || (reovim_base::option_values::SMARTTAB.get() && in_indent))
         {
             let mut saved_line = ptr::null_mut();
             let mut position = *cursor();

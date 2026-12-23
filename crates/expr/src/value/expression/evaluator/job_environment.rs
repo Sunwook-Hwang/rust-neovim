@@ -4,7 +4,6 @@ use super::*;
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictMut as FacadeDictMut, DictRef as FacadeDictRef};
 
-const TRUECOLOR: *const i32 = funcs_retired::native::p_tgc.get().cast_const().cast();
 const MICROSOFT: bool = cfg!(windows);
 
 fn replace(dict: &mut Dict, key: &CStr, text: &CStr) {
@@ -46,7 +45,7 @@ pub unsafe fn reovim_job_environment(
                         crate::value::reovim_tv_dict_item_remove(env, item);
                     }
                 }
-                if *TRUECOLOR != 0
+                if reovim_base::option_values::TERMGUICOLORS.get()
                     && let Some(mut env_mut) = FacadeDictMut::from_mut_ptr(env)
                 {
                     env_mut.add_cstr_ptr("COLORTERM", c"truecolor".as_ptr().cast());

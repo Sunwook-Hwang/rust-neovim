@@ -51,10 +51,7 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
     // SAFETY: Editor global lists, frames, options, and `directory` are live on the main thread.
     unsafe {
         let ssop_flags = reovim_base::editor_globals::SSOP_FLAGS.get();
-        let autochdir = *crate::startup::globals_retired::p_acd
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        let autochdir = reovim_base::option_values::AUTOCHDIR.get();
         let global_arguments = crate::startup::globals_retired::global_alist
             .get()
             .cast_const()

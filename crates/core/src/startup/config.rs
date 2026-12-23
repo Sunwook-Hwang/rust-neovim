@@ -1,7 +1,7 @@
 //! Startup config discovery, in the order specified by :help initialization.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{commands, diagnostics, globals_retired, main_retired as host};
+use super::{commands, diagnostics, main_retired as host};
 use crate::{
     allocation::xfree,
     environment::stdpaths::{get_appname, stdpaths_user_conf_subpath},
@@ -139,8 +139,7 @@ fn path_exists(path: &CStr) -> bool {
 }
 
 fn exrc_enabled() -> bool {
-    // SAFETY: Main-thread read of global `p_exrc` option.
-    unsafe { *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0 }
+    reovim_base::option_values::EXRC.get()
 }
 
 fn load_user_config(candidates: [InitCandidate; 2]) -> Option<bool> {

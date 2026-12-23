@@ -901,11 +901,7 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
                 .cast_const()
                 .cast::<*const u8>()
                 == b'd',
-            emoji: *crate::startup::globals_retired::p_emoji
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                != 0,
+            emoji: reovim_base::option_values::EMOJI.get(),
         }
     }
 }

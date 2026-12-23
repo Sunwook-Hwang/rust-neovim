@@ -71,7 +71,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             )
             .read(reovim_state::typed_refs::buf::EXPANDTAB)
                 != 0
-                || *crate::value::normal_mode::host::smarttab() != 0)
+                || reovim_base::option_values::SMARTTAB.get())
         {
             crate::value::normal_mode::retired::stuffnumReadbuff(count);
             for key in [i32::from(b'R'), 9, 27] {

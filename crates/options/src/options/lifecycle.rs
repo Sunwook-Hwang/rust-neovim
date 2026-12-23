@@ -69,8 +69,22 @@ pub unsafe extern "C" fn reovim_did_set_eof_eol_fixeol_bomb(_args: *mut OptionSe
 }
 option_cb!(reovim_did_set_autochdir,(args:*mut OptionSet)->*const u8,{let _=args;crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();ptr::null()});
 option_cb!(reovim_did_set_hlsearch,(args:*mut OptionSet)->*const u8,{let _=args;crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);ptr::null()});
-option_cb!(reovim_did_set_langremap,(args:*mut OptionSet)->*const u8,{let _=args;*crate::startup::globals_retired::p_lnr.get().cast::<i32>()=i32::from(*crate::startup::globals_retired::p_lrm.get().cast::<i32>()==0);ptr::null()});
-option_cb!(reovim_did_set_langnoremap,(args:*mut OptionSet)->*const u8,{let _=args;*crate::startup::globals_retired::p_lrm.get().cast::<i32>()=i32::from(*crate::startup::globals_retired::p_lnr.get().cast::<i32>()==0);ptr::null()});
+/// `'langremap'` and `'langnoremap'` are each other's negation.
+///
+/// # Safety
+/// None; `unsafe` only matches the callback type of the options table.
+pub unsafe extern "C" fn reovim_did_set_langremap(_args: *mut OptionSet) -> *const u8 {
+    reovim_base::option_values::LANGNOREMAP.set(!reovim_base::option_values::LANGREMAP.get());
+    ptr::null()
+}
+/// `'langnoremap'` and `'langremap'` are each other's negation.
+///
+/// # Safety
+/// None; `unsafe` only matches the callback type of the options table.
+pub unsafe extern "C" fn reovim_did_set_langnoremap(_args: *mut OptionSet) -> *const u8 {
+    reovim_base::option_values::LANGREMAP.set(!reovim_base::option_values::LANGNOREMAP.get());
+    ptr::null()
+}
 option_cb!(reovim_did_set_foldlevel,(args:*mut OptionSet)->*const u8,{let _=args;crate::upcalls_l2::reovim_upcall_l2_fold_new_level();ptr::null()});
 option_cb!(reovim_did_set_foldminlines,(args:*mut OptionSet)->*const u8,{crate::upcalls_l2::reovim_upcall_l2_fold_update_all((*args).window);ptr::null()});
 option_cb!(reovim_did_set_lisp,(args:*mut OptionSet)->*const u8,{crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab((*args).buffer,false);ptr::null()});
@@ -105,5 +119,5 @@ option_cb!(reovim_set_string_default,(index:i32,value:*mut u8,allocated:bool)->(
 option_safe!(reovim_set_init_tablocal,()->(),{*crate::startup::globals_retired::p_ch.get().cast::<i64>()=(*field::<OptionValue>(reovim_get_option(COMMAND_HEIGHT_INDEX),super::OPTION_DEFAULT)).data.number});
 option_cb!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),{*crate::options::host::insert_mode_global()=BufferRef::from_raw_unchecked(buffer).read(buf::INSERT_MODE)});
 option_cb!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),{*crate::options::host::search_mode_global()=BufferRef::from_raw_unchecked(buffer).read(buf::SEARCH_MODE)});
-option_safe!(reovim_reset_modifiable,()->(),{BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).write(buf::MODIFIABLE,0);*super::MODIFIABLE_GLOBAL.cast_mut()=0;let index=super::lookup::find(b"modifiable");reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}})});
-option_cb!(reovim_set_title_defaults,()->(),{for (index,variable) in [(TITLE_INDEX,crate::startup::globals_retired::p_title.get().cast::<i32>()),(ICON_INDEX,crate::startup::globals_retired::p_icon.get().cast::<i32>())] {if !reovim_option_was_set(index) {reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}});*variable=0;}}});
+option_safe!(reovim_reset_modifiable,()->(),{BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).write(buf::MODIFIABLE,0);reovim_base::option_values::MODIFIABLE.set(false);let index=super::lookup::find(b"modifiable");reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}})});
+option_cb!(reovim_set_title_defaults,()->(),{for (index,option) in [(TITLE_INDEX,&reovim_base::option_values::TITLE),(ICON_INDEX,&reovim_base::option_values::ICON)] {if !reovim_option_was_set(index) {reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}});option.set(false);}}});

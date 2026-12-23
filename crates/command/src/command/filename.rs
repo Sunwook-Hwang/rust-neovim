@@ -945,7 +945,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
             }
             if wild {
                 let flags = id(31)
-                    + if native::wildcard_ignore_case() != 0 {
+                    + if reovim_base::option_values::WILDIGNORECASE.get() {
                         id(32)
                     } else {
                         0

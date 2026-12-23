@@ -331,7 +331,7 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
         let use_vimrc = (!params.use_vimrc.is_null()).then(|| CStr::from_ptr(params.use_vimrc));
         let none = use_vimrc == Some(c"NONE");
         if none {
-            *globals_retired::p_lpl.get().cast::<i32>() = i32::from(params.clean);
+            reovim_base::option_values::LOADPLUGINS.set(params.clean);
         }
         commands::exe_pre_commands(params);
         if !none || params.clean {

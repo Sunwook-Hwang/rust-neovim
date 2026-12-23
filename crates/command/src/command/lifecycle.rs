@@ -71,7 +71,7 @@ pub fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
             && *self::quit_more() == 0
         {
             if message {
-                if (super::buffer_commands::confirm() != 0
+                if (reovim_base::option_values::CONFIRM.get()
                     || super::buffer_commands::modifier_flags() & id(0) != 0)
                     && !crate::command::ranges::live_buffer()
                         .read(reovim_state::typed_refs::buf::FNAME)

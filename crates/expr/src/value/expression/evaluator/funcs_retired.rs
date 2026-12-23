@@ -120,12 +120,9 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::main_loop;
     pub(crate) use crate::startup::globals_retired::on_print;
     pub(crate) use crate::startup::globals_retired::p_cpo;
-    pub(crate) use crate::startup::globals_retired::p_magic;
     pub(crate) use crate::startup::globals_retired::p_sel;
     pub(crate) use crate::startup::globals_retired::p_spk;
-    pub(crate) use crate::startup::globals_retired::p_tgc;
     pub(crate) use crate::startup::globals_retired::p_verbose;
-    pub(crate) use crate::startup::globals_retired::p_wic;
     pub(crate) use crate::startup::globals_retired::p_ws;
     pub(crate) use crate::startup::globals_retired::windowsVersion;
     pub(crate) use crate::storage::buffer_retired::buflist_findnr;

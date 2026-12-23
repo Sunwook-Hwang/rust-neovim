@@ -160,10 +160,9 @@ pub fn reovim_ins_ctrl_() {
                 (*super::cursor()).col += 1;
             }
         }
-        *crate::startup::globals_retired::p_ri.get().cast::<i32>() =
-            i32::from(*crate::startup::globals_retired::p_ri.get().cast::<i32>() == 0);
+        reovim_base::option_values::REVINS.set(!reovim_base::option_values::REVINS.get());
         let revins_on = *crate::input::state::state_hf::mode() == 16
-            && *crate::startup::globals_retired::p_ri.get().cast::<i32>() != 0;
+            && reovim_base::option_values::REVINS.get();
         let col = (*super::cursor()).col;
         super::with_edit_state(|s| {
             s.revins.on = revins_on;

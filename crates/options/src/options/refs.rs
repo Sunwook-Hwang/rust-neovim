@@ -71,14 +71,6 @@ pub(crate) const VIRTUAL_VALUES: &[&CStr] = crate::options::retired::OPT_VE_VALU
 pub(crate) const SESSION_VALUES: &[&CStr] = crate::options::retired::OPT_SSOP_VALUES;
 /// `opt_spo_values`
 pub(crate) const SPELL_VALUES: &[&CStr] = crate::options::retired::OPT_SPO_VALUES;
-/// `&p_magic`
-pub(crate) const MAGIC: *const i32 = (crate::options::retired::p_magic.get().cast_const()).cast();
-/// `&p_ea`
-pub(crate) const EQUALALWAYS: *const i32 =
-    (crate::options::retired::p_ea.get().cast_const()).cast();
-/// `&p_hls`
-pub(crate) const HIGHLIGHT_SEARCH: *const i32 =
-    crate::options::retired::p_hls.get().cast_const().cast();
 /// `&p_wh`
 pub(crate) const DESIRED_HEIGHT: *const i64 =
     crate::options::retired::p_wh.get().cast_const().cast();
@@ -187,9 +179,6 @@ pub(crate) const LOCAL_OPTION_FIELDS: *const LocalOptionField =
 /// `reovim_forced_local_option_fields`
 pub(crate) const FORCED_LOCAL_OPTION_FIELDS: *const LocalOptionField =
     crate::options::retired::FORCED_LOCAL_OPTION_FIELDS.as_ptr();
-/// `&p_mle`
-pub(crate) const MODELINE_EXPRESSION: *const i32 =
-    crate::options::retired::p_mle.get().cast_const().cast();
 /// `reovim_insecure_local_fields`
 pub(crate) const INSECURE_LOCAL_FIELDS: *const LocalOptionField =
     crate::options::retired::INSECURE_LOCAL_FIELDS.as_ptr();
@@ -231,15 +220,9 @@ pub(crate) const SCREEN_LINES: *mut i64 = crate::options::retired::p_lines.get()
 pub(crate) const SCREEN_COLUMNS: *mut i64 = crate::options::retired::p_columns.get().cast();
 /// `&p_sj`
 pub(crate) const SCROLL_JUMP: *mut i64 = (crate::options::retired::p_sj.get()).cast();
-/// `&p_udf`
-pub(crate) const UNDO_FILE: *const i32 = crate::options::retired::p_udf.get().cast_const().cast();
 /// `&p_shm`
 pub(crate) const SHORT_MESSAGE: *const *mut u8 =
     (crate::options::retired::p_shm.get().cast_const()).cast();
-/// `&p_deco`
-pub(crate) const DELETE_COMBINE: *mut i32 = crate::options::retired::p_deco.get().cast();
-/// `&p_bin`
-pub(crate) const BINARY_GLOBAL: *mut i32 = crate::options::retired::p_bin.get().cast();
 /// `reovim_paste_globals`
 pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
 /// `&p_verbose`
@@ -271,9 +254,6 @@ pub(crate) const BUFFER_TABSTOP_GLOBAL: *const i64 =
 /// `&p_vts`
 pub(crate) const VARIABLE_TABSTOPS_GLOBAL: *const *mut u8 =
     crate::options::retired::p_vts.get().cast_const().cast();
-/// `&p_ma`
-pub(crate) const MODIFIABLE_GLOBAL: *const i32 =
-    crate::options::retired::p_ma.get().cast_const().cast();
 /// `reovim_buffer_help_contexts`
 pub(crate) const BUFFER_HELP_CONTEXTS: *const usize =
     crate::options::retired::BUFFER_HELP_CONTEXTS.as_ptr();

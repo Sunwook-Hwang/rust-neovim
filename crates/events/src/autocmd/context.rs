@@ -200,12 +200,12 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
                 .cast::<*mut c_void>() = temporary;
                 super::retired::reovim_autocmd_configure_window(temporary);
             }
-            let acd = *AUTO_DIR;
-            *AUTO_DIR = 0;
+            let acd = reovim_base::option_values::AUTOCHDIR.get();
+            reovim_base::option_values::AUTOCHDIR.set(false);
             reovim_base::editor_globals::adjust_redrawing_disabled(1);
             super::retired::win_enter(temporary, false);
             reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-            *AUTO_DIR = acd;
+            reovim_base::option_values::AUTOCHDIR.set(acd);
             dispatch::reovim_autocmd_unblock();
             *current = temporary;
         }
@@ -588,8 +588,6 @@ pub(crate) const WINDOWS: *mut Windows =
     crate::startup::globals_retired::aucmd_win_vec.get().cast();
 /// `&prevwin`
 pub(crate) const PREVIOUS: *mut *mut c_void = crate::startup::globals_retired::prevwin.get().cast();
-/// `&p_acd`
-pub(crate) const AUTO_DIR: *mut i32 = crate::startup::globals_retired::p_acd.get().cast();
 /// `&firstbuf`
 pub(crate) const BUFFERS: *const *mut c_void = crate::startup::globals_retired::firstbuf
     .get()

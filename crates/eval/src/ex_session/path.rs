@@ -15,10 +15,10 @@ fn should_use_short_name(
     has_short: bool,
     same_flags: bool,
     ssop_flags: u32,
-    autochdir: i32,
+    autochdir: bool,
     did_lcd: bool,
 ) -> bool {
-    has_short && same_flags && ssop_flags & (4096 | 2048) != 0 && autochdir == 0 && !did_lcd
+    has_short && same_flags && ssop_flags & (4096 | 2048) != 0 && !autochdir && !did_lcd
 }
 
 fn normalize_backslashes(bytes: &mut [u8]) {
@@ -33,7 +33,7 @@ pub(super) fn ses_get_fname(
     buffer: LiveBuffer<'_>,
     is_session: bool,
     ssop_flags: u32,
-    autochdir: i32,
+    autochdir: bool,
 ) -> *const u8 {
     let short = buffer.read(buf::SFNAME);
     if should_use_short_name(
@@ -81,7 +81,7 @@ pub(super) fn ses_fname(
     buffer: LiveBuffer<'_>,
     is_session: bool,
     ssop_flags: u32,
-    autochdir: i32,
+    autochdir: bool,
     eol: bool,
 ) -> bool {
     let name = ses_get_fname(buffer, is_session, ssop_flags, autochdir);
@@ -286,13 +286,13 @@ mod tests {
 
     #[test]
     fn should_use_short_name_checks_all_session_preconditions() {
-        assert!(should_use_short_name(true, true, 2048, 0, false));
-        assert!(should_use_short_name(true, true, 4096, 0, false));
-        assert!(!should_use_short_name(false, true, 2048, 0, false));
-        assert!(!should_use_short_name(true, false, 2048, 0, false));
-        assert!(!should_use_short_name(true, true, 0, 0, false));
-        assert!(!should_use_short_name(true, true, 2048, 1, false));
-        assert!(!should_use_short_name(true, true, 2048, 0, true));
+        assert!(should_use_short_name(true, true, 2048, false, false));
+        assert!(should_use_short_name(true, true, 4096, false, false));
+        assert!(!should_use_short_name(false, true, 2048, false, false));
+        assert!(!should_use_short_name(true, false, 2048, false, false));
+        assert!(!should_use_short_name(true, true, 0, false, false));
+        assert!(!should_use_short_name(true, true, 2048, true, false));
+        assert!(!should_use_short_name(true, true, 2048, false, true));
     }
 
     #[test]

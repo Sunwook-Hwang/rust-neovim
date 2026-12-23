@@ -733,8 +733,8 @@ fn search_regcomp(
         }
         matched.ic = ignorecase_opt(
             pat_cstr,
-            retired::ignorecase_val(),
-            retired::smartcase_val(),
+            i32::from(reovim_base::option_values::IGNORECASE.get()),
+            i32::from(reovim_base::option_values::SMARTCASE.get()),
         );
         matched.maxcol = 0;
         matched.prog = crate::regex::reovim_vim_regcomp(pat, i32::from(magic != 0));
@@ -951,7 +951,7 @@ fn find_exact_line_in_buf(
     }
     debug_assert!(adding_not_sol || compl_len >= 0);
     let prefix_len = compl_len.max(0) as usize;
-    let ignorecase = retired::is_ignorecase();
+    let ignorecase = reovim_base::option_values::IGNORECASE.get();
     loop {
         pos.line += dir;
         if pos.line < 1 {
@@ -1229,7 +1229,8 @@ fn showmatch(c: i32) {
     let pairs_bytes = win_host::curbuf_live()
         .expect("live curbuf in showmatch")
         .read_cstr_bytes(buf::MATCHPAIRS);
-    let reverse = (w.read(win::RIGHTLEFT) ^ retired::reverse_insert_val()) != 0;
+    let reverse =
+        (w.read(win::RIGHTLEFT) ^ i32::from(reovim_base::option_values::REVINS.get())) != 0;
     if !is_showmatch_char_in_pairs(pairs_bytes, c, reverse, decode_utf8_char, cluster_len) {
         return;
     }
@@ -1708,8 +1709,12 @@ fn index_key(text: BufferText, ic: i32, magic: bool) -> IndexKey {
 /// `ignorecase_opt` without its `no_smartcase` reset: the ignore-case value
 /// `search_regcomp(NULL, RE_LAST)` would compile the last pattern with.
 fn last_pattern_ic(pat: &core::ffi::CStr, no_scs: bool) -> i32 {
-    let ic = retired::ignorecase_val();
-    if ic != 0 && !no_scs && retired::is_smartcase() && !retired::reovim_search_infercase() {
+    let ic = i32::from(reovim_base::option_values::IGNORECASE.get());
+    if ic != 0
+        && !no_scs
+        && reovim_base::option_values::SMARTCASE.get()
+        && !retired::reovim_search_infercase()
+    {
         i32::from(!pat_has_uppercase(pat))
     } else {
         ic

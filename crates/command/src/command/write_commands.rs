@@ -154,7 +154,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_writable(name: *const u8) ->
 /// # Safety
 /// Host refers to live writing options and error services.
 pub(crate) fn reovim_write_disabled() -> bool {
-    let enabled = super::buffer_commands::write() != 0;
+    let enabled = reovim_base::option_values::WRITE.get();
     if enabled {
         return false;
     }
@@ -350,7 +350,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             && crate::value::window::host::is_buffer_changed(curbuf_live())
             && reovim_cmd_autowrite(curbuf_live().as_ptr(), force) == 0
         {
-            if super::buffer_commands::confirm() != 0 && super::buffer_commands::write() != 0 {
+            if reovim_base::option_values::CONFIRM.get() && reovim_base::option_values::WRITE.get()
+            {
                 reovim_cmd_dialog_changed(curbuf_live().as_ptr(), false);
             }
             if crate::value::window::host::is_buffer_changed(curbuf_live()) {

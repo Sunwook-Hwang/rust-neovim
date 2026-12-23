@@ -63,7 +63,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
         }
         crate::message::msg_putchar(13);
         crate::message::msg_putchar(10);
-        if native::warning() != 0
+        if reovim_base::option_values::WARN.get()
             && reovim_base::editor_globals::autocmd_busy() == 0
             && reovim_base::editor_globals::msg_silent() == 0
         {
@@ -261,7 +261,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
         let original_start = cur_buf.read(reovim_state::typed_refs::buf::OP_START);
         let original_end = cur_buf.read(reovim_state::typed_refs::buf::OP_END);
-        let temp = native::temp_files();
+        let temp = reovim_base::option_values::SHELLTEMP.get();
         if *cmd == 0 {
             return;
         }
@@ -279,17 +279,17 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             if output {
                 shell_flags |= id(3);
             }
-            if !input && output && temp == 0 {
+            if !input && output && !temp {
                 shell_flags |= id(4);
                 (*cursor()).line = last;
-            } else if input && !output && temp == 0 {
+            } else if input && !output && !temp {
                 shell_flags |= id(5);
                 let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     super::ranges::cur_buffer(),
                 );
                 (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = first;
                 (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = last;
-            } else if input && output && temp == 0 {
+            } else if input && output && !temp {
                 shell_flags |= id(4) | id(5);
                 let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     super::ranges::cur_buffer(),

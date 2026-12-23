@@ -201,8 +201,8 @@ const fn classify_mark_scope(name: i32) -> MarkScope {
 }
 
 /// Pure Safe Rust predicate for whether `'hlsearch'` is actively highlighting.
-const fn hlsearch_active(p_hls: i32, no_hlsearch: bool) -> bool {
-    p_hls != 0 && !no_hlsearch
+const fn hlsearch_active(hlsearch: bool, no_hlsearch: bool) -> bool {
+    hlsearch && !no_hlsearch
 }
 
 /// Pure Safe Rust predicate for whether a buffer permits insertion.
@@ -390,7 +390,7 @@ pub(in crate::value::normal_mode) fn redraw_curbuf(kind: i32) {
 }
 
 pub(in crate::value::normal_mode) fn showmode_option() -> bool {
-    read_global::<i32, _>(&globals::p_smd) != 0
+    reovim_base::option_values::SHOWMODE.get()
 }
 
 // Layout of the C structs the bodies touch (macOS/Linux LP64), verified by the test.
@@ -689,7 +689,7 @@ pub(in crate::value::normal_mode) fn search(
 }
 pub(in crate::value::normal_mode) fn redraw_for_hlsearch() {
     if !hlsearch_active(
-        read_global::<i32, _>(&globals::p_hls),
+        reovim_base::option_values::HLSEARCH.get(),
         reovim_base::editor_globals::no_hlsearch(),
     ) {
         return;
@@ -776,7 +776,7 @@ pub(in crate::value::normal_mode) fn read_select_register() {
     if langmap_should_adjust(
         reg,
         langmap_nonempty,
-        read_global::<i32, _>(&globals::p_lrm) != 0,
+        reovim_base::option_values::LANGREMAP.get(),
         vgetc_busy,
         typebuf_maplen_zero,
         key_typed(),
@@ -794,7 +794,7 @@ pub(in crate::value::normal_mode) fn read_select_register() {
     reovim_base::editor_globals::set_visual_select_reg(normalize_select_register(reg, valid));
 }
 pub(in crate::value::normal_mode) fn tildeop() -> bool {
-    read_global::<i32, _>(&globals::p_to) != 0
+    reovim_base::option_values::TILDEOP.get()
 }
 pub(in crate::value::normal_mode) fn is_change(op: i32) -> bool {
     op_is_change(op) != 0
@@ -1308,9 +1308,9 @@ mod callbacks_safe_tests {
         assert_eq!(classify_mark_scope(b'~' as i32), MarkScope::Invalid);
         assert_eq!(classify_mark_scope(127), MarkScope::Invalid);
 
-        assert!(hlsearch_active(1, false));
-        assert!(!hlsearch_active(0, false));
-        assert!(!hlsearch_active(1, true));
+        assert!(hlsearch_active(true, false));
+        assert!(!hlsearch_active(false, false));
+        assert!(!hlsearch_active(true, true));
 
         assert!(can_insert_in_buffer(true, false));
         assert!(can_insert_in_buffer(false, true));

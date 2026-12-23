@@ -121,8 +121,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 let mut pat = build_path_pattern(pat_slice, whole);
                 matched.ic = ignorecase_opt(
                     core::ffi::CStr::from_bytes_until_nul(&pat).unwrap_or(c""),
-                    retired::ignorecase_val(),
-                    retired::smartcase_val(),
+                    i32::from(reovim_base::option_values::IGNORECASE.get()),
+                    i32::from(reovim_base::option_values::SMARTCASE.get()),
                 ) != 0;
                 matched.prog = reovim_vim_regcomp(pat.as_mut_ptr(), i32::from(super::magic_set()));
                 if matched.prog.is_null() {
@@ -354,7 +354,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             {
                                 start = reovim_base::text::reovim_text_skipwhite(p);
                                 hit = super::compare_prefix(
-                                    retired::is_ignorecase(),
+                                    reovim_base::option_values::IGNORECASE.get(),
                                     core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
                                     core::ffi::CStr::from_ptr(pattern.cast()).to_bytes(),
                                     len,
@@ -478,7 +478,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                                 *retired::io_buffer().add(n) = b' ';
                                                 n += 1;
                                             }
-                                            if *retired::joinspaces() != 0
+                                            if reovim_base::option_values::JOINSPACES.get()
                                                 && matches!(
                                                     *retired::io_buffer().add(n - 2),
                                                     b'.' | b'?' | b'!'
@@ -515,7 +515,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     crate::upcalls_l5_input::reovim_upcall_l5i_compl_add_infercase(
                                         aux,
                                         n as i32,
-                                        retired::is_ignorecase(),
+                                        reovim_base::option_values::IGNORECASE.get(),
                                         filename,
                                         direction,
                                         continuation,

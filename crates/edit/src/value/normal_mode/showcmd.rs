@@ -131,9 +131,7 @@ fn showcmd_cstr_len(buf: &[u8]) -> usize {
 }
 
 fn enabled() -> bool {
-    crate::value::normal_mode::retired::callbacks::read_global::<i32, _>(
-        &crate::startup::globals_retired::p_sc,
-    ) != 0
+    reovim_base::option_values::SHOWCMD.get()
 }
 
 fn showcmd_location() -> u8 {

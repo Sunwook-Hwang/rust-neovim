@@ -43,10 +43,6 @@ pub(super) fn curbuf() -> *mut *mut c_void {
 pub(super) fn curwin() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }
-#[inline]
-pub(super) fn p_paste() -> *mut i32 {
-    crate::startup::globals_retired::p_paste.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn State() -> *mut i32 {

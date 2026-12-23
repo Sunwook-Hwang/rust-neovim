@@ -11,7 +11,7 @@ use crate::{
     allocation::{xfree, xmalloc},
     filesystem::os_isdir,
 };
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::{CStr, c_char};
 use core::{ptr, slice};
 
 type Arg = *mut c_char;
@@ -227,7 +227,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                                     p.remote = index as i32;
                                 }
                                 LongOption::NoPlugin => {
-                                    *globals_retired::p_lpl.get().cast::<c_int>() = 0;
+                                    reovim_base::option_values::LOADPLUGINS.set(false);
                                 }
                                 LongOption::Clean => {
                                     p.use_vimrc = NONE;
@@ -271,7 +271,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             if letter == b'M' {
                                 host::reset_modifiable();
                             }
-                            *globals_retired::p_write.get().cast::<c_int>() = 0;
+                            reovim_base::option_values::WRITE.set(false);
                         }
                         b'n' => p.no_swap_file = 1,
                         b'p' | b'o' | b'O' => {

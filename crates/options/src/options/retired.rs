@@ -34,12 +34,10 @@ use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
-use crate::startup::globals_retired::p_ari;
 use crate::startup::globals_retired::p_arshape;
 use crate::startup::globals_retired::p_bdir;
 pub(crate) use crate::startup::globals_retired::p_bex;
 pub(crate) use crate::startup::globals_retired::p_bg;
-pub(crate) use crate::startup::globals_retired::p_bin;
 pub(crate) use crate::startup::globals_retired::p_bkc;
 pub(crate) use crate::startup::globals_retired::p_breakat;
 pub(crate) use crate::startup::globals_retired::p_bs;
@@ -50,9 +48,7 @@ pub(crate) use crate::startup::globals_retired::p_cia;
 pub(crate) use crate::startup::globals_retired::p_columns;
 pub(crate) use crate::startup::globals_retired::p_cot;
 use crate::startup::globals_retired::p_cwh;
-pub(crate) use crate::startup::globals_retired::p_deco;
 use crate::startup::globals_retired::p_dir;
-pub(crate) use crate::startup::globals_retired::p_ea;
 pub(crate) use crate::startup::globals_retired::p_enc;
 pub(crate) use crate::startup::globals_retired::p_ep;
 pub(crate) use crate::startup::globals_retired::p_fcs;
@@ -60,48 +56,35 @@ pub(crate) use crate::startup::globals_retired::p_fenc;
 pub(crate) use crate::startup::globals_retired::p_ff;
 use crate::startup::globals_retired::p_ffs;
 pub(crate) use crate::startup::globals_retired::p_ffu;
-use crate::startup::globals_retired::p_fic;
 pub(crate) use crate::startup::globals_retired::p_flp;
 use crate::startup::globals_retired::p_ft;
 pub(crate) use crate::startup::globals_retired::p_hh;
 pub(crate) use crate::startup::globals_retired::p_hlg;
-pub(crate) use crate::startup::globals_retired::p_hls;
-use crate::startup::globals_retired::p_ic;
 use crate::startup::globals_retired::p_icm;
 use crate::startup::globals_retired::p_iminsert;
 use crate::startup::globals_retired::p_imsearch;
-use crate::startup::globals_retired::p_is;
 pub(crate) use crate::startup::globals_retired::p_isk;
 use crate::startup::globals_retired::p_keymap;
 pub(crate) use crate::startup::globals_retired::p_km;
 pub(crate) use crate::startup::globals_retired::p_kp;
 pub(crate) use crate::startup::globals_retired::p_lcs;
 pub(crate) use crate::startup::globals_retired::p_lines;
-pub(crate) use crate::startup::globals_retired::p_ma;
-pub(crate) use crate::startup::globals_retired::p_magic;
-pub(crate) use crate::startup::globals_retired::p_mle;
 pub(crate) use crate::startup::globals_retired::p_mouse;
 pub(crate) use crate::startup::globals_retired::p_mousescroll;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
-use crate::startup::globals_retired::p_paste;
 pub(crate) use crate::startup::globals_retired::p_path;
 pub(crate) use crate::startup::globals_retired::p_pm;
 use crate::startup::globals_retired::p_pp;
 use crate::startup::globals_retired::p_pumborder;
-use crate::startup::globals_retired::p_ri;
 use crate::startup::globals_retired::p_rtp;
-use crate::startup::globals_retired::p_ru;
 pub(crate) use crate::startup::globals_retired::p_ruf;
 pub(crate) use crate::startup::globals_retired::p_sbr;
-use crate::startup::globals_retired::p_scs;
 pub(crate) use crate::startup::globals_retired::p_shada;
 pub(crate) use crate::startup::globals_retired::p_shm;
 pub(crate) use crate::startup::globals_retired::p_sj;
-use crate::startup::globals_retired::p_sm;
 use crate::startup::globals_retired::p_so;
 pub(crate) use crate::startup::globals_retired::p_sps;
-use crate::startup::globals_retired::p_sta;
 use crate::startup::globals_retired::p_syn;
 pub(crate) use crate::startup::globals_retired::p_tags;
 use crate::startup::globals_retired::p_tal;
@@ -110,7 +93,6 @@ pub(crate) use crate::startup::globals_retired::p_tc;
 pub(crate) use crate::startup::globals_retired::p_titlelen;
 pub(crate) use crate::startup::globals_retired::p_ts;
 pub(crate) use crate::startup::globals_retired::p_uc;
-pub(crate) use crate::startup::globals_retired::p_udf;
 pub(crate) use crate::startup::globals_retired::p_ul;
 use crate::startup::globals_retired::p_vdir;
 pub(crate) use crate::startup::globals_retired::p_ve;
@@ -120,13 +102,11 @@ use crate::startup::globals_retired::p_wbr;
 use crate::startup::globals_retired::p_wc;
 use crate::startup::globals_retired::p_wcm;
 pub(crate) use crate::startup::globals_retired::p_wh;
-use crate::startup::globals_retired::p_wic;
 use crate::startup::globals_retired::p_wim;
 use crate::startup::globals_retired::p_winborder;
 pub(crate) use crate::startup::globals_retired::p_window;
 pub(crate) use crate::startup::globals_retired::p_wiw;
 pub(crate) use crate::startup::globals_retired::p_wmh;
-use crate::startup::globals_retired::p_wmnu;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
@@ -560,11 +540,11 @@ pub(crate) static fcs_chars: SyncCell<[u32; 21]> = SyncCell::new([0; 21]);
 
 /// `static int *const reovim_paste_globals[]`: &p_sm, &p_sta, &p_ru, &p_ri, &p_paste.
 pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
-    p_sm.get().cast(),
-    p_sta.get().cast(),
-    p_ru.get().cast(),
-    p_ri.get().cast(),
-    p_paste.get().cast(),
+    reovim_base::option_values::SHOWMATCH.as_ptr().cast(),
+    reovim_base::option_values::SMARTTAB.as_ptr().cast(),
+    reovim_base::option_values::RULER.as_ptr().cast(),
+    reovim_base::option_values::REVINS.as_ptr().cast(),
+    reovim_base::option_values::PASTE.as_ptr().cast(),
 ]);
 /// `static const void *const reovim_option_completion_variables[]`: &p_syn, &p_ft, &p_keymap,
 /// &p_bdir, &p_dir, &p_path, &p_pp, &p_rtp, &p_cdpath, &p_vdir, &p_tags, &p_sps.
@@ -1691,10 +1671,6 @@ pub(super) mod host_fns {
         COMPLETION_COMMANDS.as_ptr()
     }
     #[inline(always)]
-    pub fn file_ignore_case() -> *const i32 {
-        p_fic.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn cmdline_offsets() -> *const usize {
         CMDLINE_OFFSETS.as_ptr()
     }
@@ -1736,14 +1712,6 @@ pub(super) mod host_fns {
         c"E488: Trailing characters".as_ptr().cast()
     }
     #[inline(always)]
-    pub fn wildmenu_enabled() -> *const i32 {
-        p_wmnu.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn wild_ignore_case() -> *const i32 {
-        p_wic.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn completion_too_many() -> *const u8 {
         c"E77: Too many file names".as_ptr().cast()
     }
@@ -1752,21 +1720,8 @@ pub(super) mod host_fns {
         STAR_LITERAL_CONTEXTS.as_ptr()
     }
     #[inline(always)]
-    pub fn completion_ignore_case() -> *const i32 {
-        (p_ic.get().cast_const()).cast()
-    }
-    #[inline(always)]
-    pub fn completion_smart_case() -> *const i32 {
-        (p_scs.get().cast_const()).cast()
-    }
-
-    #[inline(always)]
     pub fn completion_special_contexts() -> *const i32 {
         COMPLETION_SPECIAL_CONTEXTS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_paste_mode() -> *const i32 {
-        p_paste.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_wildmode() -> *const *mut u8 {
@@ -1789,20 +1744,12 @@ pub(super) mod host_fns {
         SEARCH_ADDRESS_OFFSETS.as_ptr()
     }
     #[inline(always)]
-    pub fn search_incremental() -> *const i32 {
-        p_is.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn search_match_lines() -> *const i32 {
         (super::search_match_lines.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn search_match_end() -> *const i32 {
         (search_match_endcol.get().cast_const()).cast()
-    }
-    #[inline(always)]
-    pub fn search_highlight_option() -> *const i32 {
-        p_hls.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_trigger_key() -> *const u8 {
@@ -1891,10 +1838,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_key_rules() -> *const CommandKeyRule {
         CMDLINE_KEY_RULES.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_allow_reverse() -> *const i32 {
-        (p_ari.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_recursion_error() -> *const u8 {

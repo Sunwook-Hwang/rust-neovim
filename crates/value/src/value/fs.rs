@@ -1911,14 +1911,7 @@ impl Fs {
     }
     #[inline]
     fn fsync_option(&self) -> bool {
-        // SAFETY: `p_fs` is a static global integer option flag.
-        unsafe {
-            *crate::startup::globals_retired::p_fs
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                != 0
-        }
+        reovim_base::option_values::FSYNC.get()
     }
     #[inline]
     fn read_link_bytes(&self, path: &[u8]) -> Option<Vec<u8>> {

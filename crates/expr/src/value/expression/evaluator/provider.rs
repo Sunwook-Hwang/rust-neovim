@@ -105,11 +105,7 @@ fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
             {
                 format_provider_name(&mut buffer, b"provider#", norm_slice, b"#Call");
                 if !userfunc::reovim_user_find_func(buffer.as_ptr()).is_null()
-                    && *crate::startup::globals_retired::p_lpl
-                        .get()
-                        .cast_const()
-                        .cast::<i32>()
-                        != 0
+                    && reovim_base::option_values::LOADPLUGINS.get()
                 {
                     super::retired::hosts::reovim_provider_diagnostic(
                         1,

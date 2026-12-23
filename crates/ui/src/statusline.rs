@@ -1183,7 +1183,7 @@ export!(reovim_draw_tabline, () -> (), {
             click_defs[column as usize..cols_end].fill(ClickDefinition { kind: 1, tab: 0, function: ptr::null_mut() });
         }
         crate::grid::controller::abi::reovim_grid_grid_line_fill(column, cols, u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]), fill_attr);
-        if *s.showcmd() != 0 && **s.showcmd_location() == b't' {
+        if reovim_base::option_values::SHOWCMD.get() && **s.showcmd_location() == b't' {
             let size = 10.min(cols - column - i32::from(count > 1) * 3);
             if size > 0 { let showcmd = reovim_base::editor_globals::showcmd_buf(); crate::grid::controller::abi::reovim_grid_grid_line_puts(cols - size - i32::from(count > 1) * 2, showcmd.as_ptr(), size, inactive); }
         }
@@ -1209,7 +1209,7 @@ export!(reovim_redraw_ruler, () -> (), {
     };
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
     let global = crate::value::window::reovim_global_stl_height() > 0;
-    if *s.ruler() == 0 || win_live.status_height() > 0 || global
+    if !reovim_base::option_values::RULER.get() || win_live.status_height() > 0 || global
         || (*crate::value::window::host::command_height() == 0 && !crate::ui::reovim_ui_has(4)) {
         if status_hf::external_ruler() && crate::ui::reovim_ui_has(4) {
             crate::ui::retired::ui_call_msg_ruler(ApiArray { size: 0, capacity: 0, items: ptr::null_mut() });
@@ -2483,7 +2483,7 @@ fn stl_basic_value(
                 v.text = temporary.as_mut_ptr();
             }
             b'S' => {
-                if *screen.showcmd() != 0
+                if reovim_base::option_values::SHOWCMD.get()
                     && (option_index == INVALID_OPTION
                         || crate::options::lookup::reovim_find_option(*screen.showcmd_location())
                             == option_index)

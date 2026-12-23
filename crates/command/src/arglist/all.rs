@@ -321,10 +321,10 @@ fn reovim_arglist_open_windows(s: &mut State, count: i32, a: &AllCfg) {
                     reovim_base::editor_globals::add_autocmd_no_enter(-1);
                 }
                 if !s.use_firstwin {
-                    let equal = *crate::value::window::host::equal_always() != 0;
-                    *crate::value::window::host::equal_always().cast_mut() = 1;
+                    let equal = reovim_base::option_values::EQUALALWAYS.get();
+                    reovim_base::option_values::EQUALALWAYS.set(true);
                     split_ok = reovim_win_split(0, 0x41) != 0;
-                    *crate::value::window::host::equal_always().cast_mut() = i32::from(equal);
+                    reovim_base::option_values::EQUALALWAYS.set(equal);
                     if !split_ok {
                         continue;
                     }

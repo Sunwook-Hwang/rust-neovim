@@ -223,7 +223,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
         };
         if should_expand_home(
             CStr::from_ptr(new_dir.cast()).to_bytes(),
-            native::home() != 0,
+            reovim_base::option_values::CDHOME.get(),
         ) {
             expand_env(
                 c"$HOME".as_ptr().cast(),
@@ -257,7 +257,7 @@ pub(crate) fn reovim_ex_cd(e: &mut ExCommand<'_>) {
     // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; directory globals remain live.
     unsafe {
         let new_dir = e.arg;
-        if *new_dir == 0 && native::home() == 0 {
+        if *new_dir == 0 && !reovim_base::option_values::CDHOME.get() {
             print_working_directory();
             return;
         }

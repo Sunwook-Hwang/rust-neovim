@@ -8,6 +8,7 @@ use core::ffi::{CStr, c_void};
 use crate::SyncCell;
 use crate::globals_retired as globals;
 use crate::globals_retired::Align8;
+use crate::option_values;
 use crate::typed_refs::{
     LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut, LiveTabpage, LiveWindow, LiveWindowMut,
 };
@@ -176,43 +177,43 @@ pub fn set_command_modifiers(flags: i32) {
 /// `'fsync'`.
 #[inline]
 pub fn fsync() -> i32 {
-    read_scalar(&globals::p_fs)
+    i32::from(option_values::FSYNC.get())
 }
 
 /// `'delcombine'`.
 #[inline]
 pub fn delcombine() -> bool {
-    flag(&globals::p_deco)
+    option_values::DELCOMBINE.get()
 }
 
 /// `'paste'`.
 #[inline]
 pub fn paste() -> bool {
-    flag(&globals::p_paste)
+    option_values::PASTE.get()
 }
 
 /// `'revins'`.
 #[inline]
 pub fn revins() -> bool {
-    flag(&globals::p_ri)
+    option_values::REVINS.get()
 }
 
 /// `'shiftround'`.
 #[inline]
 pub fn shiftround() -> bool {
-    flag(&globals::p_sr)
+    option_values::SHIFTROUND.get()
 }
 
 /// `'showmatch'`.
 #[inline]
 pub fn showmatch() -> bool {
-    flag(&globals::p_sm)
+    option_values::SHOWMATCH.get()
 }
 
 /// `'ignorecase'`.
 #[inline]
 pub fn ignorecase() -> bool {
-    flag(&globals::p_ic)
+    option_values::IGNORECASE.get()
 }
 
 /// `'wrapscan'`.
@@ -235,7 +236,7 @@ pub fn regexpengine() -> i64 {
 /// `'fileignorecase'`.
 #[inline]
 pub fn file_ignore_case() -> bool {
-    flag(&globals::p_fic)
+    option_values::FILEIGNORECASE.get()
 }
 
 /// Whether Arabic letters are shaped: `'arabicshape'` is set and `'termbidi'` is not.

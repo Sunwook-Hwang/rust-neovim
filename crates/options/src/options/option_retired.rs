@@ -89,12 +89,7 @@ unsafe impl Sync for DependentOptionField {}
 // OptionCompletionState Sync impl moved to reovim_base::options_consts.
 
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::p_ai;
-use crate::startup::globals_retired::p_bin;
-use crate::startup::globals_retired::p_bomb;
 use crate::startup::globals_retired::p_cfu;
-use crate::startup::globals_retired::p_ci;
-use crate::startup::globals_retired::p_cin;
 use crate::startup::globals_retired::p_cink;
 use crate::startup::globals_retired::p_cino;
 use crate::startup::globals_retired::p_cinsd;
@@ -102,9 +97,7 @@ use crate::startup::globals_retired::p_cinw;
 use crate::startup::globals_retired::p_cms;
 use crate::startup::globals_retired::p_com;
 use crate::startup::globals_retired::p_cpt;
-use crate::startup::globals_retired::p_et;
 use crate::startup::globals_retired::p_fex;
-use crate::startup::globals_retired::p_fixeol;
 use crate::startup::globals_retired::p_flp;
 use crate::startup::globals_retired::p_fo;
 use crate::startup::globals_retired::p_iminsert;
@@ -112,18 +105,13 @@ use crate::startup::globals_retired::p_imsearch;
 use crate::startup::globals_retired::p_inde;
 use crate::startup::globals_retired::p_indk;
 use crate::startup::globals_retired::p_inex;
-use crate::startup::globals_retired::p_inf;
 use crate::startup::globals_retired::p_keymap;
-use crate::startup::globals_retired::p_lisp;
 use crate::startup::globals_retired::p_lop;
-use crate::startup::globals_retired::p_ml;
 use crate::startup::globals_retired::p_mps;
 use crate::startup::globals_retired::p_nf;
 use crate::startup::globals_retired::p_ofu;
-use crate::startup::globals_retired::p_pi;
 use crate::startup::globals_retired::p_qe;
 use crate::startup::globals_retired::p_scbk;
-use crate::startup::globals_retired::p_si;
 use crate::startup::globals_retired::p_smc;
 use crate::startup::globals_retired::p_spc;
 use crate::startup::globals_retired::p_spf;
@@ -132,10 +120,8 @@ use crate::startup::globals_retired::p_spo;
 use crate::startup::globals_retired::p_sts;
 use crate::startup::globals_retired::p_sua;
 use crate::startup::globals_retired::p_sw;
-use crate::startup::globals_retired::p_swf;
 use crate::startup::globals_retired::p_tfu;
 use crate::startup::globals_retired::p_tw;
-use crate::startup::globals_retired::p_udf;
 use crate::startup::globals_retired::p_vsts;
 use crate::startup::globals_retired::p_wm;
 #[cfg(feature = "exitfree")]
@@ -316,7 +302,17 @@ pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut
 }
 
 static OPERATIONS: [BufferOptionOperation; 147] = [
-    op(0, 0, 10108, 4, p_ai.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ai)
+    op(
+        0,
+        0,
+        10108,
+        4,
+        reovim_base::option_values::AUTOINDENT
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_ai)
     op(2, 9, 7920, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptAutoindent]) kOptAutoindent
     op(0, 0, 10112, 4, P_AI_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ai_nopaste)
     op(0, 0, 10624, 8, p_sw.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sw)
@@ -331,23 +327,93 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(2, 368, 10080, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptWrapmargin]) kOptWrapmargin
     op(0, 0, 10744, 8, P_WM_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm_nopaste)
     op(0, 0, 10736, 8, P_WM_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm_nobin)
-    op(0, 0, 10136, 4, p_bin.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_bin)
+    op(
+        0,
+        0,
+        10136,
+        4,
+        reovim_base::option_values::BINARY
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_bin)
     op(2, 21, 7992, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptBinary]) kOptBinary
-    op(0, 0, 10140, 4, p_bomb.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_bomb)
+    op(
+        0,
+        0,
+        10140,
+        4,
+        reovim_base::option_values::BOMB
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_bomb)
     op(2, 22, 8016, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptBomb]) kOptBomb
-    op(0, 0, 10388, 4, p_et.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_et)
+    op(
+        0,
+        0,
+        10388,
+        4,
+        reovim_base::option_values::EXPANDTAB
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_et)
     op(2, 90, 8616, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptExpandtab]) kOptExpandtab
-    op(0, 0, 10384, 4, p_fixeol.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_fixeol)
+    op(
+        0,
+        0,
+        10384,
+        4,
+        reovim_base::option_values::FIXENDOFLINE
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_fixeol)
     op(2, 100, 8736, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptFixendofline]) kOptFixendofline
     op(0, 0, 10392, 4, P_ET_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_et_nobin)
     op(0, 0, 10396, 4, P_ET_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_et_nopaste)
-    op(0, 0, 10576, 4, p_ml.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ml)
+    op(
+        0,
+        0,
+        10576,
+        4,
+        reovim_base::option_values::MODELINE
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_ml)
     op(2, 191, 9312, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptModeline]) kOptModeline
     op(0, 0, 10580, 4, P_ML_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ml_nobin)
-    op(0, 0, 10440, 4, p_inf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_inf)
+    op(
+        0,
+        0,
+        10440,
+        4,
+        reovim_base::option_values::INFERCASE
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_inf)
     op(2, 150, 9072, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptInfercase]) kOptInfercase
-    op(6, 297, 10672, 4, p_swf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_swf) kOptSwapfile
-    op(1, 0, 10256, 8, p_cpt.get().cast_const().cast(), 0),   // offsetof(buf_T,b_p_cpt)
+    op(
+        6,
+        297,
+        10672,
+        4,
+        reovim_base::option_values::SWAPFILE
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_swf) kOptSwapfile
+    op(1, 0, 10256, 8, p_cpt.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cpt)
     op(2, 51, 8328, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptComplete]) kOptComplete
     op(5, 0, 0, 0, ptr::null(), 0),      // 0
     op(1, 0, 10280, 8, p_cfu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cfu)
@@ -378,12 +444,42 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(2, 205, 9384, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptNrformats]) kOptNrformats
     op(1, 0, 10568, 8, p_mps.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_mps)
     op(2, 181, 9288, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptMatchpairs]) kOptMatchpairs
-    op(0, 0, 10640, 4, p_si.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_si)
+    op(
+        0,
+        0,
+        10640,
+        4,
+        reovim_base::option_values::SMARTINDENT
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_si)
     op(2, 279, 9576, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSmartindent]) kOptSmartindent
     op(4, 0, 10176, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_channel)
-    op(0, 0, 10132, 4, p_ci.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ci)
+    op(
+        0,
+        0,
+        10132,
+        4,
+        reovim_base::option_values::COPYINDENT
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_ci)
     op(2, 60, 8424, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCopyindent]) kOptCopyindent
-    op(0, 0, 10184, 4, p_cin.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cin)
+    op(
+        0,
+        0,
+        10184,
+        4,
+        reovim_base::option_values::CINDENT
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_cin)
     op(2, 38, 8160, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCindent]) kOptCindent
     op(1, 0, 10200, 8, p_cink.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cink)
     op(2, 39, 8184, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinkeys]) kOptCinkeys
@@ -394,11 +490,31 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(1, 0, 10552, 8, p_lop.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_lop)
     op(2, 172, 9192, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptLispoptions]) kOptLispoptions
     op(3, 0, 10416, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_ft)
-    op(0, 0, 10600, 4, p_pi.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_pi)
+    op(
+        0,
+        0,
+        10600,
+        4,
+        reovim_base::option_values::PRESERVEINDENT
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_pi)
     op(2, 218, 9456, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptPreserveindent]) kOptPreserveindent
     op(1, 0, 10208, 8, p_cinw.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cinw)
     op(2, 42, 8256, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinwords]) kOptCinwords
-    op(0, 0, 10544, 4, p_lisp.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_lisp)
+    op(
+        0,
+        0,
+        10544,
+        4,
+        reovim_base::option_values::LISP
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_lisp)
     op(2, 171, 9168, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptLisp]) kOptLisp
     op(3, 0, 10688, 8, ptr::null(), 0),  // offsetof(buf_T,b_p_syn)
     op(0, 0, 10680, 8, p_smc.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_smc)
@@ -459,7 +575,17 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(3, 0, 10904, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_tsrfu)
     op(1, 0, 10608, 8, p_qe.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_qe)
     op(2, 229, 9480, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptQuoteescape]) kOptQuoteescape
-    op(0, 0, 10936, 4, p_udf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_udf)
+    op(
+        0,
+        0,
+        10936,
+        4,
+        reovim_base::option_values::UNDOFILE
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_udf)
     op(2, 332, 9984, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptUndofile]) kOptUndofile
     op(3, 0, 10944, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_lw)
     op(3, 0, 10560, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_menc)
@@ -467,8 +593,20 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
 static BINARY_FIELDS: [DependentOptionField; 4] = [
     dep(10704, 10712, 8, p_tw.get().cast(), P_TW_NOBIN.get().cast()), // b_p_tw, b_p_tw_nobin
     dep(10728, 10736, 8, p_wm.get().cast(), P_WM_NOBIN.get().cast()), // b_p_wm, b_p_wm_nobin
-    dep(10576, 10580, 4, p_ml.get().cast(), P_ML_NOBIN.get().cast()), // b_p_ml, b_p_ml_nobin
-    dep(10388, 10392, 4, p_et.get().cast(), P_ET_NOBIN.get().cast()), // b_p_et, b_p_et_nobin
+    dep(
+        10576,
+        10580,
+        4,
+        reovim_base::option_values::MODELINE.as_ptr().cast(),
+        P_ML_NOBIN.get().cast(),
+    ), // b_p_ml, b_p_ml_nobin
+    dep(
+        10388,
+        10392,
+        4,
+        reovim_base::option_values::EXPANDTAB.as_ptr().cast(),
+        P_ET_NOBIN.get().cast(),
+    ), // b_p_et, b_p_et_nobin
 ];
 static PASTE_FIELDS: [DependentOptionField; 5] = [
     dep(
@@ -496,14 +634,14 @@ static PASTE_FIELDS: [DependentOptionField; 5] = [
         10108,
         10112,
         4,
-        p_ai.get().cast(),
+        reovim_base::option_values::AUTOINDENT.as_ptr().cast(),
         P_AI_NOPASTE.get().cast(),
     ), // b_p_ai, b_p_ai_nopaste
     dep(
         10388,
         10396,
         4,
-        p_et.get().cast(),
+        reovim_base::option_values::EXPANDTAB.as_ptr().cast(),
         P_ET_NOPASTE.get().cast(),
     ), // b_p_et, b_p_et_nopaste
 ];

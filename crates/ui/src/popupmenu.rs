@@ -1929,7 +1929,7 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
             position_at_mouse(20);
             state.selected.set(-1);
             state.first.set(0);
-            if *globals_retired::p_mousemev.get().cast_const().cast::<i32>() == 0 {
+            if !reovim_base::option_values::MOUSEMOVEEVENT.get() {
                 mouse_event_option(true);
             }
             loop {
@@ -1978,7 +1978,7 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
             }
             undisplay(true);
             drop(entries);
-            if *globals_retired::p_mousemev.get().cast_const().cast::<i32>() == 0 {
+            if !reovim_base::option_values::MOUSEMOVEEVENT.get() {
                 mouse_event_option(false);
             }
         })

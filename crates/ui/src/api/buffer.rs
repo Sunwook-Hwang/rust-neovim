@@ -1142,17 +1142,17 @@ fn set_name(id: i32, name: String, e: &mut Error) {
     let ret = with_try(e, |_e| {
         // SAFETY: Temporary autocmd buffer switch, `acd`/`redrawing_disabled` state, and rename run on the main thread.
         unsafe {
-            let acd = *crate::value::window::host::acd();
+            let acd = reovim_base::option_values::AUTOCHDIR.get();
             if !is_current {
                 reovim_base::editor_globals::adjust_redrawing_disabled(1);
-                *crate::value::window::host::acd().cast_mut() = 0;
+                reovim_base::option_values::AUTOCHDIR.set(false);
             }
             aucmd_prepbuf(&mut scratch, b.as_ptr());
             let ret = write_commands::reovim_write_rename(name.data);
             aucmd_restbuf(&mut scratch);
             if !is_current {
                 reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-                *crate::value::window::host::acd().cast_mut() = acd;
+                reovim_base::option_values::AUTOCHDIR.set(acd);
             }
             ret
         }

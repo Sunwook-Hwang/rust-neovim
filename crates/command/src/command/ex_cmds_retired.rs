@@ -343,9 +343,6 @@ pub(crate) mod substitution_native {
     pub(crate) fn previous() -> *mut *mut u8 {
         prevcmd_ptr()
     }
-    pub(crate) fn global_default() -> i32 {
-        crate::startup::globals_retired::p_gd.int(0)
-    }
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_substitution_ids).cast()
     }
@@ -460,9 +457,6 @@ pub(crate) mod write_controller_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_write_controller_ids[i]
     }
-    pub(crate) fn write_any() -> i32 {
-        crate::startup::globals_retired::p_wa.int(0)
-    }
     pub(crate) fn cpoptions() -> *const *mut u8 {
         crate::startup::globals_retired::p_cpo
             .get()
@@ -492,12 +486,6 @@ pub(crate) mod shell_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_shell_controller_ids[i]
     }
-    pub(crate) fn warning() -> i32 {
-        crate::startup::globals_retired::p_warn.int(0)
-    }
-    pub(crate) fn temp_files() -> i32 {
-        crate::startup::globals_retired::p_stmp.int(0)
-    }
 }
 
 /// Former `FileEditHost` fields, read directly from the Native globals they named.
@@ -515,10 +503,6 @@ pub(crate) mod file_edit_native {
     #[inline(always)]
     pub(crate) fn set_scrolloff(value: i64) {
         crate::startup::globals_retired::p_so.set_long(0, value);
-    }
-    #[inline]
-    pub(crate) fn startofline() -> i32 {
-        crate::startup::globals_retired::p_sol.int(0)
     }
     #[inline]
     pub(crate) fn undo_reload() -> i64 {

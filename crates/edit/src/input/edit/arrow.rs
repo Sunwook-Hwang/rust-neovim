@@ -74,6 +74,6 @@ controller!(safe reovim_stop_arrow, () -> i32, h, {
     i32::from(!(reovim_base::editor_globals::arrow_used() || super::with_edit_state(|s| s.ins_need_undo)))
 });
 controller!(safe reovim_echeck_abbr,(character:i32)->bool,h,{
- if *crate::startup::globals_retired::p_paste.get().cast_const().cast::<i32>()!=0||reovim_base::editor_globals::no_abbr()||reovim_base::editor_globals::arrow_used(){return false;}
+ if reovim_base::option_values::PASTE.get()||reovim_base::editor_globals::no_abbr()||reovim_base::editor_globals::arrow_used(){return false;}
 let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),(*position).col,if (*position).line==reovim_base::editor_globals::INSSTART.get().line{reovim_base::editor_globals::INSSTART.get().col}else{0})
 });

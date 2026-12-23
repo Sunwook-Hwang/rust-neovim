@@ -126,7 +126,7 @@ pub unsafe fn reovim_do_ecmd(
                     && flags & 0x31 == 0))
                 && reovim_cmd_check_changed(
                     super::ranges::cur_buffer(),
-                    if super::buffer_commands::autowrite_all() != 0 {
+                    if reovim_base::option_values::AUTOWRITEALL.get() {
                         1
                     } else {
                         0
@@ -543,7 +543,7 @@ pub unsafe fn reovim_do_ecmd(
                 } else if new_line > 0 {
                     (*cursor()).line = new_line;
                     super::ex_cmds_retired::check_cursor_lnum(super::ranges::cur_window());
-                    if saved_column >= 0 && native::startofline() == 0 {
+                    if saved_column >= 0 && !reovim_base::option_values::STARTOFLINE.get() {
                         (*cursor()).col = saved_column;
                         super::ex_cmds_retired::check_cursor_col(super::ranges::cur_window());
                         (*cursor()).extra = 0;

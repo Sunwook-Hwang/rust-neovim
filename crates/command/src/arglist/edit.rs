@@ -128,7 +128,7 @@ fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
             start: [ptr::null_mut(); 10],
             end: [ptr::null_mut(); 10],
             col: 0,
-            ic: *crate::value::window::host::file_ignore_case() != 0,
+            ic: reovim_base::option_values::FILEIGNORECASE.get(),
         };
         for &name in names {
             if reovim_base::editor_globals::got_int() {

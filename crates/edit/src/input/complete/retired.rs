@@ -191,8 +191,8 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn ignore_case() -> *const i32 {
-        crate::startup::globals_retired::p_ic
-            .get()
+        reovim_base::option_values::IGNORECASE
+            .as_ptr()
             .cast_const()
             .cast::<i32>()
     }
@@ -307,8 +307,8 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn infer_case() -> *const i32 {
-        crate::startup::globals_retired::p_inf
-            .get()
+        reovim_base::option_values::INFERCASE
+            .as_ptr()
             .cast_const()
             .cast::<i32>()
     }
@@ -435,8 +435,8 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn global_autocomplete() -> *const i32 {
-        crate::startup::globals_retired::p_ac
-            .get()
+        reovim_base::option_values::AUTOCOMPLETE
+            .as_ptr()
             .cast_const()
             .cast::<i32>()
     }
@@ -454,7 +454,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn smart_case() -> *mut i32 {
-        crate::startup::globals_retired::p_scs.get().cast::<i32>()
+        reovim_base::option_values::SMARTCASE.as_ptr().cast::<i32>()
     }
     #[inline(always)]
     pub fn spell_offset() -> usize {
@@ -558,8 +558,8 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn show_mode_option() -> *const i32 {
-        crate::startup::globals_retired::p_smd
-            .get()
+        reovim_base::option_values::SHOWMODE
+            .as_ptr()
             .cast_const()
             .cast::<i32>()
     }
@@ -569,15 +569,15 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn paste_mode() -> *const i32 {
-        crate::startup::globals_retired::p_paste
-            .get()
+        reovim_base::option_values::PASTE
+            .as_ptr()
             .cast_const()
             .cast::<i32>()
     }
     #[inline(always)]
     pub fn join_spaces() -> *const i32 {
-        crate::startup::globals_retired::p_js
-            .get()
+        reovim_base::option_values::JOINSPACES
+            .as_ptr()
             .cast_const()
             .cast::<i32>()
     }
@@ -610,15 +610,15 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn file_ignore_case() -> *const i32 {
-        crate::startup::globals_retired::p_fic
-            .get()
+        reovim_base::option_values::FILEIGNORECASE
+            .as_ptr()
             .cast_const()
             .cast::<i32>()
     }
     #[inline(always)]
     pub fn wild_ignore_case() -> *const i32 {
-        crate::startup::globals_retired::p_wic
-            .get()
+        reovim_base::option_values::WILDIGNORECASE
+            .as_ptr()
             .cast_const()
             .cast::<i32>()
     }

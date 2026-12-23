@@ -875,7 +875,7 @@ fn op_shift(oap: &mut OperatorArguments, curs_top: bool, amount: i32) {
         } else if first_char != b'#' || !crate::value::indent_options::preprocs_left() {
             // Move the line right if it doesn't start with '#', 'smartindent'
             // isn't set or 'cindent' isn't set or '#' isn't in 'cino'.
-            let round = read_global::<i32, _>(&crate::startup::globals_retired::p_sr) != 0;
+            let round = reovim_base::option_values::SHIFTROUND.get();
             shift_line(op_type == OP_LSHIFT, round, amount, 0);
         }
         with_cursor_mut(|cur| cur.line += 1);
@@ -1181,7 +1181,7 @@ fn shift_block(oap: &mut OperatorArguments, amount: i32) {
         )
     };
     let mut bd = BlockDef::default();
-    let old_p_ri = swap_global(&crate::startup::globals_retired::p_ri, 0); // don't want revins in indent
+    let old_p_ri = reovim_base::option_values::REVINS.replace(false); // don't want revins in indent
     let oldstate = swap_global(&crate::startup::globals_retired::State, MODE_INSERT); // don't want MODE_REPLACE for State
 
     block_prep(oap, &mut bd, cur_line, true);
@@ -1327,7 +1327,7 @@ fn shift_block(oap: &mut OperatorArguments, amount: i32) {
     ops_hf::splice_cols(cur_line - 1, startcol, oldlen, newlen);
     write_global(&crate::startup::globals_retired::State, oldstate);
     with_cursor_mut(|cur| cur.col = oldcol);
-    write_global(&crate::startup::globals_retired::p_ri, old_p_ri);
+    reovim_base::option_values::REVINS.set(old_p_ri);
 }
 export!(reovim_shift_block,(oap:*mut c_void,amount:i32) -> () => shift_block(&mut *oap.cast(),amount));
 
@@ -3155,7 +3155,7 @@ fn do_join(
                     endcurr2,
                     crate::value::textformat::reovim_has_format_option(i32::from(b'M')),
                     crate::value::textformat::reovim_has_format_option(i32::from(b'B')),
-                    read_global::<i32, _>(&crate::startup::globals_retired::p_js) != 0,
+                    reovim_base::option_values::JOINSPACES.get(),
                 );
             }
 
@@ -5021,7 +5021,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
             );
             if !gui_yank {
                 // if 'sol' not set, go back to old column for some commands
-                if read_global::<i32, _>(&crate::startup::globals_retired::p_sol) == 0
+                if !reovim_base::option_values::STARTOFLINE.get()
                     && oap.motion == MT_LINE_WISE
                     && !oap.end_adjusted
                     && (oap.operation == OP_LSHIFT

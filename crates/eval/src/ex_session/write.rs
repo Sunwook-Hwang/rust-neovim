@@ -54,10 +54,6 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
             .cast_const()
             .cast::<*const u8>();
         let exarg = argument.cast::<Exarg>();
-        let highlight_search = crate::startup::globals_retired::p_hls
-            .get()
-            .cast_const()
-            .cast::<i32>();
         let no_highlight_search = reovim_base::editor_globals::no_hlsearch();
         let command = WriteCommand::from_cmdidx((*exarg).cmdidx);
         let view_session = command.is_view_or_session();
@@ -173,7 +169,7 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                 if !out.put_line("let &g:so = s:so_save | let &g:siso = s:siso_save") {
                     failed = true;
                 }
-                if *highlight_search != 0 && !out.put_line("set hlsearch") {
+                if reovim_base::option_values::HLSEARCH.get() && !out.put_line("set hlsearch") {
                     failed = true;
                 }
                 if no_highlight_search && !out.put_line("nohlsearch") {

@@ -140,7 +140,7 @@ pub(crate) fn reovim_free_all_mem() {
             return;
         }
         block_autocmds();
-        *crate::startup::globals_retired::p_ea.get().cast::<i32>() = 0;
+        reovim_base::option_values::EQUALALWAYS.set(false);
         let first = *crate::startup::globals_retired::first_tabpage
             .get()
             .cast::<*mut c_void>();
@@ -222,7 +222,7 @@ pub(crate) fn reovim_free_all_mem() {
             crate::value::window::reovim_win_free_all();
         }
         free_all_options();
-        *crate::startup::globals_retired::p_acd.get().cast::<i32>() = 0;
+        reovim_base::option_values::AUTOCHDIR.set(false);
         let mut buffer = *crate::startup::globals_retired::firstbuf
             .get()
             .cast::<*mut c_void>();

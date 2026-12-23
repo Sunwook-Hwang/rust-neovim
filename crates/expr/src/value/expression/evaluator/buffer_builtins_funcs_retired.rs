@@ -13,10 +13,6 @@ pub(super) fn last() -> *const *mut c_void {
     lastbuf.get().cast_const().cast()
 }
 #[inline(always)]
-pub(super) fn magic() -> *mut i32 {
-    p_magic.get().cast()
-}
-#[inline(always)]
 pub(super) fn compatibility() -> *mut *mut u8 {
     p_cpo.get().cast()
 }

@@ -417,10 +417,6 @@ pub(crate) fn define_option() -> *const *mut u8 {
     globals::p_def.get().cast_const().cast()
 }
 #[inline(always)]
-pub(crate) fn joinspaces() -> *const i32 {
-    globals::p_js.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn io_buffer() -> *mut u8 {
     globals::IObuff.get().cast()
 }
@@ -561,10 +557,6 @@ pub fn saved_last_highlight() -> &'static AtomicBool {
     &saved_no_hlsearch
 }
 #[inline(always)]
-pub fn highlight_option() -> *const i32 {
-    globals::p_hls.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn pattern() -> &'static AtomicPtr<u8> {
     &mr_pattern
 }
@@ -616,14 +608,6 @@ pub fn cmd_flags() -> *const i32 {
     globals::cmdmod.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn ignorecase() -> *const i32 {
-    globals::p_ic.get().cast_const().cast()
-}
-#[inline(always)]
-pub fn smartcase() -> *const i32 {
-    globals::p_scs.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn wrapscan() -> *const i32 {
     globals::p_ws.get().cast_const().cast()
 }
@@ -638,10 +622,6 @@ pub fn last_until() -> &'static AtomicBool {
 #[inline(always)]
 pub fn cpo() -> *const *mut u8 {
     globals::p_cpo.get().cast_const().cast()
-}
-#[inline(always)]
-pub fn reverse_insert() -> *const i32 {
-    globals::p_ri.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn scrolloff() -> *mut i64 {
@@ -726,23 +706,7 @@ pub(super) fn set_match_position(pos: Position) -> *mut Position {
 }
 #[inline(always)]
 pub(super) fn is_hlsearch() -> bool {
-    read_global::<i32, 4>(&globals::p_hls) != 0
-}
-#[inline(always)]
-pub(super) fn ignorecase_val() -> i32 {
-    read_global(&globals::p_ic)
-}
-#[inline(always)]
-pub(super) fn is_ignorecase() -> bool {
-    ignorecase_val() != 0
-}
-#[inline(always)]
-pub(super) fn smartcase_val() -> i32 {
-    read_global(&globals::p_scs)
-}
-#[inline(always)]
-pub(super) fn is_smartcase() -> bool {
-    smartcase_val() != 0
+    reovim_base::option_values::HLSEARCH.get()
 }
 #[inline(always)]
 pub(super) fn wrapscan_val() -> i32 {
@@ -765,10 +729,6 @@ pub(super) fn is_selection_exclusive() -> bool {
     with_cstr_global(&globals::p_sel, |cstr| {
         cstr.to_bytes().first() == Some(&b'e')
     })
-}
-#[inline(always)]
-pub(super) fn reverse_insert_val() -> i32 {
-    read_global(&globals::p_ri)
 }
 #[inline(always)]
 pub(super) fn scrolloff_val() -> i64 {

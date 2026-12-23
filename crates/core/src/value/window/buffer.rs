@@ -1859,8 +1859,7 @@ fn fname_matches_cstr(
     if rm.read(regmatch::PROGRAM).is_null() {
         return false;
     }
-    // SAFETY: `file_ignore_case()` returns the main-thread `p_fic` option scalar pointer.
-    let file_ignore_case = unsafe { *super::host::file_ignore_case() != 0 };
+    let file_ignore_case = reovim_base::option_values::FILEIGNORECASE.get();
     rm.write(regmatch::IGNORE_CASE, file_ignore_case || ignore_case);
     if super::host::regex_execute(rm, name_cstr) {
         return true;
@@ -3636,8 +3635,8 @@ pub fn maketitle() {
             crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_last_title_value(false);
         let previous_icon =
             crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_last_title_value(true);
-        if *super::TITLE_ENABLED == 0
-            && *super::ICON_ENABLED == 0
+        if !reovim_base::option_values::TITLE.get()
+            && !reovim_base::option_values::ICON.get()
             && (*previous_title).is_null()
             && (*previous_icon).is_null()
         {
@@ -3645,7 +3644,7 @@ pub fn maketitle() {
         }
         let mut buffer = [0u8; 1025];
         let mut title = ptr::null_mut();
-        if *super::TITLE_ENABLED != 0 {
+        if reovim_base::option_values::TITLE.get() {
             let width = if *super::TITLE_LENGTH > 0 {
                 ((*super::TITLE_LENGTH * i64::from(super::host::columns_val()) / 100) as i32)
                     .max(10)
@@ -3684,7 +3683,7 @@ pub fn maketitle() {
         let title_cstr = (!title.is_null()).then(|| CStr::from_ptr(title.cast()));
         let mut must_set = value_change(title_cstr, previous_title.as_mut());
         let mut icon = ptr::null_mut();
-        if *super::ICON_ENABLED != 0 {
+        if reovim_base::option_values::ICON.get() {
             icon = buffer.as_mut_ptr();
             let format = *super::ICON_FORMAT;
             if *format != 0 {
@@ -3867,11 +3866,11 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
             };
             if window.is_null() && split_status == 1 {
                 let reference = make_buffer_ref(live_buf);
-                let saved_equal = *super::host::equal_always() != 0;
-                *super::host::equal_always().cast_mut() = 1;
+                let saved_equal = reovim_base::option_values::EQUALALWAYS.get();
+                reovim_base::option_values::EQUALALWAYS.set(true);
                 split_status = win_split(0, super::SPLIT_ROOM | super::SPLIT_BELOW_FLAG);
                 open_windows += 1;
-                *super::host::equal_always().cast_mut() = i32::from(saved_equal);
+                reovim_base::option_values::EQUALALWAYS.set(saved_equal);
                 if split_status == 0 {
                     buffer = live_buf.next();
                     continue;
@@ -4059,7 +4058,7 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             let cur_win = super::host::curwin_live().expect("live curwin");
             let cursor = cur_win.read(win::CURSOR);
             let count = cur_buf.read(buf::LINES);
-            let ruler = *super::host::ruler() != 0;
+            let ruler = reovim_base::option_values::RULER.get();
             length += super::host::fileinfo_lines(
                 &mut out_slice[length..],
                 i64::from(cursor.line),
@@ -4469,9 +4468,9 @@ pub(super) fn do_buffer_ext(
                 return 0;
             }
             if !force && super::host::is_buffer_changed(target_buf) {
-                if (*super::CONFIRM != 0
+                if (reovim_base::option_values::CONFIRM.get()
                     || super::host::command_flags_val() & super::CONFIRM_FLAG != 0)
-                    && *super::WRITE_ENABLED != 0
+                    && reovim_base::option_values::WRITE.get()
                 {
                     super::host::dialog_changed(target_buf);
                     if !bufref_valid(&reference)
@@ -4489,7 +4488,7 @@ pub(super) fn do_buffer_ext(
                 && !terminal.is_null()
                 && crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal)
             {
-                if *super::CONFIRM != 0
+                if reovim_base::option_values::CONFIRM.get()
                     || super::host::command_flags_val() & super::CONFIRM_FLAG != 0
                 {
                     if !super::host::close_terminal_dialog(buffer) {
@@ -4712,8 +4711,8 @@ pub(super) fn do_buffer_ext(
             && super::host::curbuf_live()
                 .is_some_and(|cb| !super::host::can_abandon(cb.as_ptr(), force))
         {
-            if (*super::CONFIRM != 0 || super::host::command_flags_val() & super::CONFIRM_FLAG != 0)
-                && *super::WRITE_ENABLED != 0
+            if (reovim_base::option_values::CONFIRM.get() || super::host::command_flags_val() & super::CONFIRM_FLAG != 0)
+                && reovim_base::option_values::WRITE.get()
             {
                 let reference = BufferRef {
                     buffer,
@@ -4815,7 +4814,7 @@ fn ExpandBufnames(
                     name = buflist_match(
                         Some(&mut rm),
                         Some(live_buf),
-                        *super::COMPLETION_IGNORE_CASE != 0,
+                        reovim_base::option_values::WILDIGNORECASE.get(),
                     );
                 } else {
                     name = ptr::null_mut();

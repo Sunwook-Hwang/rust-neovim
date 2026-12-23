@@ -1758,10 +1758,6 @@ pub(crate) mod host_retired {
         globals::p_sbo.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn smarttab() -> *const i32 {
-        globals::p_sta.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn keywordprg() -> *const *const u8 {
         globals::p_kp.get().cast_const().cast()
     }

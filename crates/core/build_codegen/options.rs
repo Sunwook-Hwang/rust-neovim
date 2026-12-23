@@ -667,8 +667,20 @@ pub fn generate_options_from_lua_with_resolver(
             if is_window_local {
                 entry.insert("var".into(), "ptr::null_mut()".into());
             } else if let Some(varname) = o.get_str("varname") {
-                variables.insert(varname.clone());
-                entry.insert("var".into(), static_mut_ptr_expr(&varname, resolver));
+                let expr = if resolver.has_any_statics()
+                    && !resolver.is_sync_cell_static(&varname)
+                    && varname != "p_vfile"
+                {
+                    // Typed storage: `p_ai` is `option_values::AUTOINDENT`.
+                    format!(
+                        "reovim_base::option_values::{}.as_ptr().cast()",
+                        full_name.to_ascii_uppercase()
+                    )
+                } else {
+                    variables.insert(varname.clone());
+                    static_mut_ptr_expr(&varname, resolver)
+                };
+                entry.insert("var".into(), expr);
             } else if immutable {
                 entry.insert(
                     "var".into(),

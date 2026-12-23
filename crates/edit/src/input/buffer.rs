@@ -127,11 +127,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn show_commands() -> ConstGlobal<i32> {
-        ConstGlobal(buffer_hf::show_commands())
-    }
-
-    #[inline(always)]
     pub(super) fn script_output() -> ConstGlobal<*mut c_void> {
         ConstGlobal(buffer_hf::script_output())
     }
@@ -139,11 +134,6 @@ pub(crate) mod host {
     #[inline(always)]
     pub(super) fn update_count() -> ConstGlobal<i64> {
         ConstGlobal(buffer_hf::update_count())
-    }
-
-    #[inline(always)]
-    pub(super) fn fsync() -> ConstGlobal<i32> {
-        ConstGlobal(buffer_hf::fsync())
     }
 
     #[inline(always)]
@@ -1848,7 +1838,7 @@ fn update_script(character: i32) {
         let uc = host::update_count().get();
         retired::with_getchar_state(|s| s.bump_script_count(uc))
     };
-    let do_fsync = host::fsync().get() != 0 || idle;
+    let do_fsync = reovim_base::option_values::FSYNC.get() || idle;
     // SAFETY: Single-threaded editor runtime; `scriptout` is null or a live `FILE*` handle.
     unsafe {
         if character != 0 && !scriptout.is_null() {
@@ -2221,7 +2211,7 @@ export!(safe reovim_check_simplify_modifier,(maximum:i32)->i32,h,{
     }
 });
 export!(safe reovim_add_byte_to_showcmd,(byte:u8)->(),h,{
-    if host::show_commands().get() == 0 || reovim_base::editor_globals::msg_silent() != 0 {
+    if !reovim_base::option_values::SHOWCMD.get() || reovim_base::editor_globals::msg_silent() != 0 {
         return;
     }
     let completed = retired::with_getchar_state(|s| {

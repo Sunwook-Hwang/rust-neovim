@@ -84,7 +84,8 @@ fn confirm_dialog(text: *mut u8) -> i32 {
 }
 use native::id;
 fn confirmed() -> bool {
-    super::buffer_commands::confirm() != 0 || super::buffer_commands::modifier_flags() & id(0) != 0
+    reovim_base::option_values::CONFIRM.get()
+        || super::buffer_commands::modifier_flags() & id(0) != 0
 }
 fn prompt(kind: i32, name: *mut u8) -> bool {
     // SAFETY: `storage` holds 1000 writable bytes for `dialog_msg` and `confirm_dialog`.
@@ -147,7 +148,7 @@ pub(crate) unsafe fn check_overwrite(
                             .to_bytes()
                             .contains(&(id(4) as u8)))
                     || flags & id(5) != 0)))
-            && native::write_any() == 0
+            && !reovim_base::option_values::WRITEANY.get()
             && crate::filesystem::os_path_exists(full)
         {
             if !force && !append {
@@ -303,7 +304,7 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                 if (e.line1 != 1 || e.line2 != lines())
                     && e.forceit == 0
                     && e.append == 0
-                    && native::write_any() == 0
+                    && !reovim_base::option_values::WRITEANY.get()
                 {
                     if confirmed() {
                         if confirm_dialog(prompt_text(4)) != id(1) {

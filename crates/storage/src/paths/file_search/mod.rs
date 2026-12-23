@@ -195,7 +195,7 @@ impl Context {
 #[repr(C)]
 pub struct StateCfg {
     pub maxpath: usize,
-    pub ignore_case: *const i32,
+    pub ignore_case: &'static reovim_base::option_values::BoolOption,
     pub breaks: Break,
     pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub compare_n: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,

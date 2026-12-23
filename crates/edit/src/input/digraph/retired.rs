@@ -16,13 +16,6 @@ pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
 pub(super) use crate::grapheme::utf8proc_grapheme_break;
 
 #[inline]
-pub(super) fn p_dg_ptr() -> *const i32 {
-    crate::startup::globals_retired::p_dg
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 pub(super) fn no_mapping_ptr() -> *mut i32 {
     crate::startup::globals_retired::no_mapping.get().cast()
 }

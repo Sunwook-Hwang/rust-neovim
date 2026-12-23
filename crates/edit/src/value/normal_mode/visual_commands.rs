@@ -48,11 +48,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
                 may_start_select(i32::from(b'c'));
             }
             crate::value::normal_mode::retired::setmouse();
-            if *crate::startup::globals_retired::p_smd
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                != 0
+            if reovim_base::option_values::SHOWMODE.get()
                 && reovim_base::editor_globals::msg_silent() == 0
             {
                 reovim_base::editor_globals::set_redraw_cmdline(true);

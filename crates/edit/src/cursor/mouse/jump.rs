@@ -66,10 +66,6 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
     button: i32,
 ) -> i32 {
     unsafe {
-        let showmode = crate::startup::globals_retired::p_smd
-            .get()
-            .cast_const()
-            .cast::<i32>();
         let (mut row, mut col, mut grid) = (
             reovim_base::editor_globals::mouse_row(),
             reovim_base::editor_globals::mouse_col(),
@@ -500,7 +496,9 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             reovim_base::editor_globals::set_visual_reselect(1);
             super::retired::may_start_select(i32::from(b'o'));
             super::reovim_setmouse();
-            if *showmode != 0 && reovim_base::editor_globals::msg_silent() == 0 {
+            if reovim_base::option_values::SHOWMODE.get()
+                && reovim_base::editor_globals::msg_silent() == 0
+            {
                 reovim_base::editor_globals::set_redraw_cmdline(true);
             }
         }

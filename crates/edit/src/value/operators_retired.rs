@@ -1268,13 +1268,6 @@ pub(crate) mod ops_hf {
         &super::opchars
     }
     #[inline(always)]
-    pub(crate) fn shiftround() -> *const i32 {
-        crate::startup::globals_retired::p_sr
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn report() -> *const i64 {
         crate::startup::globals_retired::p_report
             .get()
@@ -1284,10 +1277,6 @@ pub(crate) mod ops_hf {
     #[inline(always)]
     pub(crate) fn state() -> *mut i32 {
         crate::startup::globals_retired::State.get().cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn revins() -> *mut i32 {
-        crate::startup::globals_retired::p_ri.get().cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn win_cursor() -> usize {
@@ -1431,13 +1420,6 @@ pub(crate) mod ops_hf {
     pub(crate) fn cap_retval() -> usize {
         CAP_RETVAL
     }
-    #[inline(always)]
-    pub(crate) fn startofline() -> *const i32 {
-        crate::startup::globals_retired::p_sol
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
     pub(crate) use super::prep_redo;
     pub(crate) use super::prep_redo_num2;
     pub(crate) use super::reovim_ops_clearop as clearop;
@@ -1486,13 +1468,6 @@ pub(crate) mod ops_hf {
     #[inline(always)]
     pub(crate) fn win_buffer() -> usize {
         WIN_BUFFER
-    }
-    #[inline(always)]
-    pub(crate) fn joinspaces() -> *const i32 {
-        crate::startup::globals_retired::p_js
-            .get()
-            .cast_const()
-            .cast::<i32>()
     }
     pub(crate) use super::has_format_option;
     pub(crate) use super::utf_ptr2char as ptr2char;

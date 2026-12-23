@@ -20,10 +20,6 @@ fn shada() -> *mut *mut u8 {
         .cast::<*mut u8>()
 }
 #[inline(always)]
-fn autowrite() -> i32 {
-    crate::startup::globals_retired::p_awa.int(0)
-}
-#[inline(always)]
 fn cpoptions() -> *const *mut u8 {
     crate::startup::globals_retired::p_cpo
         .get()
@@ -61,7 +57,10 @@ pub(crate) fn reovim_ex_shada(e: &mut ExCommand<'_>) {
 }
 pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_recoverymode(true);
-    let flags = i32::from(autowrite() != 0) | 2 | if e.forceit != 0 { 4 } else { 0 } | 16;
+    let flags = i32::from(reovim_base::option_values::AUTOWRITEALL.get())
+        | 2
+        | if e.forceit != 0 { 4 } else { 0 }
+        | 16;
     // SAFETY: The current buffer is live and the argument is NUL-terminated.
     let ready = unsafe {
         !super::ex_docmd_retired::check_changed(buffer(), flags)

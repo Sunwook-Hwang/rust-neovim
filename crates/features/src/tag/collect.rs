@@ -260,7 +260,7 @@ fn add(
                 ptr::copy_nonoverlapping(t.name, record, len);
                 *record.add(len) = 0;
                 if *super::retired::state_ptr() & 16 != 0 {
-                    s.search_pattern = *super::retired::p_sft_ptr() != 0;
+                    s.search_pattern = reovim_base::option_values::SHOWFULLTAG.get();
                 }
             }
         } else {

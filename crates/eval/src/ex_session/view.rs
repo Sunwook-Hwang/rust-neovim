@@ -60,10 +60,7 @@ pub(super) fn put_view(
         let current_buffer = crate::startup::globals_retired::curbuf
             .get()
             .cast::<*mut c_void>();
-        let autochdir = *crate::startup::globals_retired::p_acd
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        let autochdir = reovim_base::option_values::AUTOCHDIR.get();
         let mut did_next = false;
         let mut do_cursor = options.is_session() || options.bits() & 16384 != 0;
         let arguments = window.alist();

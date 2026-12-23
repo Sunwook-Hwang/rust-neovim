@@ -26,16 +26,6 @@ pub(crate) const VIRTUALEDIT_BLOCK: u32 = 5;
 pub(crate) const MATCH_NEXT: usize = 0;
 /// `offsetof(matchitem_T, mit_match.regprog)`
 pub(crate) const MATCH_PROGRAM: usize = 24;
-/// `&p_icon`
-pub(crate) const ICON: *const i32 = crate::startup::globals_retired::p_icon
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_title`
-pub(crate) const TITLE: *const i32 = crate::startup::globals_retired::p_title
-    .get()
-    .cast_const()
-    .cast();
 /// `VV_ECHOSPACE`
 pub(crate) const ECHO_SPACE_INDEX: i32 = 87;
 /// `{ offsetof(win_T, w_p_fcs_chars.vert), offsetof(win_T, w_p_fcs_chars.horiz), offsetof(win_T, w_p_fcs_chars.verthoriz), offsetof(win_T, w_p_fcs_chars.vertright), offsetof(win_T, w_p_fcs_chars.vertleft), offsetof(win_T, w_p_fcs_chars.horizdown), offsetof(win_T, w_p_fcs_chars.horizup) }`
@@ -52,11 +42,6 @@ pub(crate) const NUMBER_HL: i32 = 12;
 pub(crate) const HIGHLIGHT_COUNT: i32 = 76;
 /// `schar_from_ascii(' ')`
 pub(crate) const SPACE: u32 = 32;
-/// `&p_hls`
-pub(crate) const HIGHLIGHT_SEARCH: *const i32 = crate::startup::globals_retired::p_hls
-    .get()
-    .cast_const()
-    .cast();
 /// `&screen_search_hl.rm.regprog`
 pub(crate) const SEARCH_PROGRAM: *mut *mut c_void =
     crate::startup::globals_retired::screen_search_hl
@@ -95,16 +80,6 @@ pub(crate) const WIN_STATUS_CURSOR: usize = 712;
 pub(crate) const WIN_STATUS_EMPTY: usize = 740;
 /// `offsetof(win_T, w_stl_visual_pos)`
 pub(crate) const WIN_STATUS_VISUAL_POSITION: usize = 756;
-/// `&p_ri`
-pub(crate) const REVERSE_INSERT: *const i32 = crate::startup::globals_retired::p_ri
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_paste`
-pub(crate) const PASTE: *const i32 = crate::startup::globals_retired::p_paste
-    .get()
-    .cast_const()
-    .cast();
 /// `NameBuff`
 pub(crate) const NAME_BUFFER: *mut u8 = crate::startup::globals_retired::NameBuff.get().cast();
 /// `MAXPATHL`

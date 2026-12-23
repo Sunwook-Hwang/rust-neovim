@@ -1014,7 +1014,7 @@ fn buf_write_make_backup(
                     if new_info.id() == old_info.id() {
                         crate::allocation::xfree((*backup).cast());
                         *backup = ptr::null_mut();
-                    } else if *super::KEEP_BACKUP == 0 {
+                    } else if !reovim_base::option_values::BACKUP.get() {
                         let name_length = CStr::from_ptr((*backup).cast()).to_bytes().len();
                         let extension_length = CStr::from_ptr(extension.cast()).to_bytes().len();
                         let replace =
@@ -1101,7 +1101,7 @@ fn buf_write_make_backup(
                     (!extension.is_null()).then(|| CStr::from_ptr(extension.cast())),
                 );
                 if !(*backup).is_null()
-                    && *super::KEEP_BACKUP == 0
+                    && !reovim_base::option_values::BACKUP.get()
                     && crate::runtime_rs::uv::fs::stat(CStr::from_ptr((*backup).cast())).is_ok()
                 {
                     let name_length = CStr::from_ptr((*backup).cast()).to_bytes().len();
@@ -1352,8 +1352,8 @@ fn buf_write(
                 }
                 acl = super::host::write_get_acl(filename);
             }
-            let mut do_backup = *super::WRITE_BACKUP_ENABLED != 0
-                || *super::KEEP_BACKUP != 0
+            let mut do_backup = reovim_base::option_values::WRITEBACKUP.get()
+                || reovim_base::option_values::BACKUP.get()
                 || **super::WRITE_PATCH_MODE != 0;
             if do_backup
                 && **super::WRITE_BACKUP_SKIP != 0
@@ -1427,7 +1427,7 @@ fn buf_write(
                     if fsync >= 0 {
                         fsync
                     } else {
-                        *super::WRITE_FSYNC_ENABLED
+                        i32::from(reovim_base::option_values::FSYNC.get())
                     } != 0,
                 );
                 if reovim_base::editor_globals::got_int() {
@@ -1829,7 +1829,7 @@ fn buf_write(
                 if (if fsync >= 0 {
                     fsync
                 } else {
-                    *super::WRITE_FSYNC_ENABLED
+                    i32::from(reovim_base::option_values::FSYNC.get())
                 }) != 0
                 {
                     let sync_error = super::host::write_fsync(descriptor);
@@ -2087,7 +2087,7 @@ fn buf_write(
                     crate::allocation::xfree(original.cast());
                 }
             }
-            if *super::KEEP_BACKUP == 0
+            if !reovim_base::option_values::BACKUP.get()
                 && !backup.is_null()
                 && state.conversion_error == 0
                 && crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::unlink(

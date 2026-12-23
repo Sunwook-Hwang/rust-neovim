@@ -32,18 +32,16 @@ pub(crate) use crate::storage::change::reovim_change_delete_bytes as delete_byte
 pub(crate) use crate::storage::change::reovim_change_delete_character as delete_character;
 #[inline]
 pub(crate) fn format_option(character: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `p_paste` and `curbuf->b_p_fo` are live.
+    if reovim_base::option_values::PASTE.get() {
+        return false;
+    }
+    // SAFETY: Single-threaded editor runtime; `curbuf->b_p_fo` is live.
     unsafe {
-        *crate::startup::globals_retired::p_paste
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            == 0
-            && !crate::text_unicode::reovim_text_strchr(
-                *buffer().add(FORMAT_OPTION_OFFSET).cast::<*const u8>(),
-                character,
-            )
-            .is_null()
+        !crate::text_unicode::reovim_text_strchr(
+            *buffer().add(FORMAT_OPTION_OFFSET).cast::<*const u8>(),
+            character,
+        )
+        .is_null()
     }
 }
 

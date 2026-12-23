@@ -267,7 +267,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                 if (if auto >= 0 {
                     auto
                 } else {
-                    *retired::autoread_ptr()
+                    i32::from(reovim_base::option_values::AUTOREAD.get())
                 }) != 0
                     && !changed()
                     && exists

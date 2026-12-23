@@ -565,9 +565,14 @@ export!(reovim_fill_culopt_flags, (value:*mut u8, window:*mut c_void) -> i32, {
     win.write(win::CURSORLINE_FLAGS, flags);
     1
 });
-export!(reovim_magic_isset, () -> bool, {
-    match reovim_base::editor_globals::magic_overruled() { 1 => true, 2 => false, _ => *MAGIC != 0 }
-});
+/// Whether 'magic' applies, after `:smagic`, `:snomagic` and the search offsets had their say.
+pub extern "C" fn reovim_magic_isset() -> bool {
+    match reovim_base::editor_globals::magic_overruled() {
+        1 => true,
+        2 => false,
+        _ => reovim_base::option_values::MAGIC.get(),
+    }
+}
 option_safe!(reovim_can_bs, (kind:i32) -> bool, {
     if kind == b's' as i32 && crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(*crate::value::window::host::current_buf(), 4) { return false; }
     if **BACKSPACE == b'2' { return kind != b'p' as i32; }
@@ -962,7 +967,7 @@ option_cb!(reovim_did_set_diff, (args:*mut OptionSet) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_equalalways, (args:*mut OptionSet) -> *const u8, {
-    if *EQUALALWAYS!=0 && (*args).old.boolean==0 { crate::value::window::reovim_win_equal((*args).window, false, 0); }
+    if reovim_base::option_values::EQUALALWAYS.get() && (*args).old.boolean==0 { crate::value::window::reovim_win_equal((*args).window, false, 0); }
     ptr::null()
 });
 option_cb!(reovim_did_set_foldnestmax, (args:*mut OptionSet) -> *const u8, {
@@ -976,7 +981,7 @@ option_cb!(reovim_did_set_helpheight, (_args:*mut OptionSet) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_ignorecase, (_args:*mut OptionSet) -> *const u8, {
-    if *HIGHLIGHT_SEARCH!=0 { crate::options::host::all_redraw(35); }
+    if reovim_base::option_values::HLSEARCH.get() { crate::options::host::all_redraw(35); }
     ptr::null()
 });
 option_cb!(reovim_did_set_iminsert, (_args:*mut OptionSet) -> *const u8, {
@@ -2530,7 +2535,7 @@ export!(reovim_validate_opt_idx, (window:*mut c_void, index:i32, option_flags:i3
     if option_flags & 16 != 0 && window_local { return 0; }
     if option_flags & 4 != 0 {
         if flags & (1<<14) != 0 { *error = crate::options::host::modeline_error(); return 0; }
-        if flags & (1<<23) != 0 && *MODELINE_EXPRESSION == 0 { *error = crate::options::host::modeline_expression_error(); return 0; }
+        if flags & (1<<23) != 0 && !reovim_base::option_values::MODELINEEXPR.get() { *error = crate::options::host::modeline_expression_error(); return 0; }
         if WindowRef::from_raw_unchecked(window).read(win::DIFF) != 0 && (index == crate::options::FOLDMETHOD_INDEX || index == WRAP_INDEX) { return 0; }
     }
     if reovim_base::editor_globals::sandbox() != 0 && flags & (1<<14) != 0 { *error = crate::options::host::sandbox_error(); return 0; }
@@ -3380,7 +3385,7 @@ option_cb!(reovim_did_set_lines_or_columns, (args:*mut OptionSet) -> *const u8, 
 });
 option_cb!(reovim_did_set_undofile, (args:*mut OptionSet) -> *const u8, {
     let buffer = (*args).buffer;
-    if BufferRef::from_raw_unchecked(buffer).read(buf::UNDO_FILE) == 0 && *UNDO_FILE == 0 { return ptr::null(); }
+    if BufferRef::from_raw_unchecked(buffer).read(buf::UNDO_FILE) == 0 && !reovim_base::option_values::UNDOFILE.get() { return ptr::null(); }
     let mut hash = [0u8;32];
     for candidate in BufferIter::from_raw(*crate::value::window::host::first_buffer()) {
         if (candidate.as_ptr() == buffer || (*args).flags & 1 != 0 || (*args).flags == 0)
@@ -3914,7 +3919,7 @@ option_cb!(reovim_did_set_arabic, (args:*mut OptionSet) -> *const u8, {
             crate::message::reovim_msg(warning, 26);
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(4, warning, -1);
         }
-        *DELETE_COMBINE = 1;
+        reovim_base::option_values::DELCOMBINE.set(true);
         let value = OptionValue{kind:2,data:OptionData{string:OptionString{data:c"arabic".as_ptr().cast_mut().cast(),size:6}}};
         reovim_set_option_value(KEYMAP_INDEX,value,2)
     } else {
@@ -3945,7 +3950,7 @@ option_safe!(reovim_set_options_bin, (old:i32,new:i32,flags:i32) -> (), {
         }
         if flags & 2 == 0 {
             for entry in entries { ptr::write_bytes(entry.global.cast::<u8>(),0,entry.size); }
-            *BINARY_GLOBAL = 1;
+            reovim_base::option_values::BINARY.set(true);
         }
     } else if old != 0 {
         if flags & 1 == 0 {
@@ -4497,7 +4502,7 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
                 copy_buffer_tabstops(buffer);
                 *BufferRef::from_raw_unchecked(buffer).field(buf::HELP) = false;
                 if *BufferRef::from_raw_unchecked(buffer).read(buf::TYPE) == b'h' { reovim_clear_string_option(BufferRef::from_raw_unchecked(buffer).field(buf::TYPE)); }
-                *BufferRef::from_raw_unchecked(buffer).field(buf::MODIFIABLE) = *MODIFIABLE_GLOBAL;
+                *BufferRef::from_raw_unchecked(buffer).field(buf::MODIFIABLE) = i32::from(reovim_base::option_values::MODIFIABLE.get());
                 buffer_option_context(buffer,crate::options::retired::BUFFER_HELP_CONTEXTS[3],crate::options::retired::BUFFER_HELP_INDICES[3]);
             }
         }

@@ -134,7 +134,7 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
  }
  reovim_base::editor_globals::set_end_comment_pending(0);reovim_base::editor_globals::set_did_ai(false);reovim_base::editor_globals::set_did_si(false);reovim_base::editor_globals::set_can_si(false);reovim_base::editor_globals::set_can_si_back(false);
  if !special(character)&&crate::text_unicode::reovim_text_charlen(character)==1&&!has_event(CHARACTER_PRE_EVENT)
-  &&buffer::reovim_vpeekc()!=0&&*crate::input::state::state_hf::mode()&0x100==0&&!crate::input::edit::controller::indent_on()&&*crate::startup::globals_retired::p_ri.get().cast::<i32>()==0{
+  &&buffer::reovim_vpeekc()!=0&&*crate::input::state::state_hf::mode()&0x100==0&&!crate::input::edit::controller::indent_on()&&!reovim_base::option_values::REVINS.get(){
   let mut text=[0u8;101];let mut column=0;text[0]=character as u8;let mut length=1usize;if width>0{column=super::ui::reovim_get_nolist_virtcol();}
   loop{
    character=buffer::reovim_vpeekc();

@@ -8,20 +8,6 @@ const RECURSIVE_ERROR_TEXT: *const u8 = c"E223: Recursive mapping".as_ptr().cast
 pub(crate) mod mr_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn paste() -> *const i32 {
-        crate::startup::globals_retired::p_paste
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn language_remap() -> *const i32 {
-        crate::startup::globals_retired::p_lrm
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn maximum_depth() -> *const i64 {
         crate::startup::globals_retired::p_mmd
             .get()
@@ -77,7 +63,7 @@ pub fn language(character: i32, condition: bool) -> i32 {
     unsafe {
         if **super::mapping::host::language_option() == 0
             || !condition
-            || (*mr_hf::language_remap() == 0
+            || (!reovim_base::option_values::LANGREMAP.get()
                 && if reovim_base::editor_globals::vgetc_busy() != 0 {
                     (*crate::input::buffer::buffer_hf::type_buffer()).mapped != 0
                 } else {
@@ -157,7 +143,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         if *crate::input::buffer::buffer_hf::no_mapping() == 0
             && (reovim_base::editor_globals::no_zero_mapping() == 0 || first != b'0' as i32)
             && ((*t).mapped == 0 || plug || *(*t).noremap.add((*t).offset as usize) & 5 == 0)
-            && !(*mr_hf::paste() != 0 && mode & 24 != 0)
+            && !(reovim_base::option_values::PASTE.get() && mode & 24 != 0)
             && !(mode == 0x2001 && (first == 13 || first == 32))
             && mode != 0x3000
             && !buffer::reovim_at_ins_compl_key()
@@ -458,20 +444,6 @@ pub(crate) const SHOW_COLUMNS: i32 = 10;
 pub(crate) mod rh_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn timeout() -> *const i32 {
-        crate::startup::globals_retired::p_timeout
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn terminal_timeout() -> *const i32 {
-        crate::startup::globals_retired::p_ttimeout
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn timeout_length() -> *const i64 {
         crate::startup::globals_retired::p_tm
             .get()
@@ -488,13 +460,6 @@ pub(crate) mod rh_hf {
     #[inline(always)]
     pub(crate) fn lazy_redraw() -> *const i32 {
         crate::startup::globals_retired::p_lz
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn show_mode() -> *const i32 {
-        crate::startup::globals_retired::p_smd
             .get()
             .cast_const()
             .cast::<i32>()
@@ -738,8 +703,8 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         && reovim_base::editor_globals::ex_normal_busy() == 0
                         && (*t).mapped == 0
                         && *crate::input::state::state_hf::mode() & 16 != 0
-                        && (*rh_hf::timeout() != 0
-                            || (key_length == -1 && *rh_hf::terminal_timeout() != 0))
+                        && (reovim_base::option_values::TIMEOUT.get()
+                            || (key_length == -1 && reovim_base::option_values::TTIMEOUT.get()))
                     {
                         character = buffer::reovim_inchar(
                             (*t).bytes.add(((*t).offset + (*t).length) as usize),
@@ -851,8 +816,8 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                     let wait = if !advance {
                         0
                     } else if (*t).length == 0
-                        || !(*rh_hf::timeout() != 0
-                            || (*rh_hf::terminal_timeout() != 0 && key_length == -1))
+                        || !(reovim_base::option_values::TIMEOUT.get()
+                            || (reovim_base::option_values::TTIMEOUT.get() && key_length == -1))
                     {
                         -1
                     } else if key_length == -1 && *rh_hf::terminal_timeout_length() >= 0 {
@@ -903,7 +868,7 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
             }
         }
         if advance
-            && *rh_hf::show_mode() != 0
+            && reovim_base::option_values::SHOWMODE.get()
             && reovim_base::editor_globals::msg_silent() == 0
             && *crate::input::state::state_hf::mode() & 16 != 0
         {

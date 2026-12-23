@@ -305,8 +305,7 @@ pub(super) fn func_str_array(fp: &Function, which: FuncArray) -> Vec<&[u8]> {
 
 #[inline]
 pub(super) fn host_ignorecase() -> bool {
-    // SAFETY: Editor main thread; `'ignorecase'` option storage is always live.
-    unsafe { *super::eval_host::ignorecase() != 0 }
+    reovim_base::option_values::IGNORECASE.get()
 }
 
 #[inline]

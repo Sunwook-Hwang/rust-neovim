@@ -157,12 +157,7 @@ fn normal(s: &mut InsertState) {
     // SAFETY: Single-threaded editor runtime; `s` and insert text services are live.
     unsafe {
         let s: *mut InsertState = core::ptr::from_mut(s);
-        if *crate::startup::globals_retired::p_paste
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            == 0
-        {
+        if !reovim_base::option_values::PASTE.get() {
             let text = super::text::reovim_do_insert_char_pre((*s).character);
             if !text.is_null() {
                 if *text != 0 && super::arrow::reovim_stop_arrow() != 0 {
@@ -339,7 +334,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
             7 => super::controller::reovim_ins_ctrl_g(),
             30 => super::controller::reovim_ins_ctrl_hat(),
             31 => {
-                if *super::retired::p_ari() == 0 {
+                if !reovim_base::option_values::ALLOWREVINS.get() {
                     normal(&mut *s);
                 } else {
                     super::controller::reovim_ins_ctrl_();

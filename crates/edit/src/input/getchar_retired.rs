@@ -398,13 +398,6 @@ pub mod buffer_hf {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn fsync() -> *const i32 {
-        crate::startup::globals_retired::p_fs
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn no_mapping() -> *mut i32 {
         crate::startup::globals_retired::no_mapping
             .get()
@@ -436,13 +429,6 @@ pub mod buffer_hf {
             s(c"E1255: <Cmd> mapping must end with <CR>"),
             s(c"E1136: <Cmd> mapping must end with <CR> before second <Cmd>"),
         ]
-    }
-    #[inline(always)]
-    pub(crate) fn show_commands() -> *const i32 {
-        crate::startup::globals_retired::p_sc
-            .get()
-            .cast_const()
-            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn internal_call_mask() -> u64 {

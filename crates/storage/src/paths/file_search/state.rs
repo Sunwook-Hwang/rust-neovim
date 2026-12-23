@@ -58,7 +58,7 @@ fn wild_equal(a: Option<&CStr>, b: Option<&CStr>, h: &StateCfg) -> bool {
         let (mut prev, mut older) = (0, 0);
         while *a != 0 && *b != 0 {
             let (x, y) = (reovim_utf_ptr2char(a), reovim_utf_ptr2char(b));
-            let equal = if *h.ignore_case != 0 {
+            let equal = if h.ignore_case.get() {
                 crate::upcalls::reovim_upcall_l3_regex_mb_tolower(x)
                     == crate::upcalls::reovim_upcall_l3_regex_mb_tolower(y)
             } else {

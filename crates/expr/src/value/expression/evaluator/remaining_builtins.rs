@@ -44,11 +44,6 @@ fn definitions() -> *const Builtin {
 fn io() -> *mut u8 {
     funcs_retired::native::IObuff.get().cast()
 }
-#[inline(always)]
-fn wild_ignore_case() -> *const i32 {
-    funcs_retired::native::p_wic.get().cast_const().cast()
-}
-
 /// Restores `'completeslash'` (`p_csl`) on drop on Windows; no-op elsewhere.
 #[cfg(windows)]
 struct CompleteSlashGuard(*mut u8);
@@ -346,7 +341,7 @@ pub(crate) fn reovim_remaining_expand(
             unsafe {
                 funcs_retired::native::ExpandInit(context_storage.as_mut_ptr().cast());
                 write_expand_i32_field(context_storage, fields[0], flags[4]);
-                if *wild_ignore_case() != 0 {
+                if reovim_base::option_values::WILDIGNORECASE.get() {
                     options = options.wrapping_add(flags[2]);
                 }
                 if !want_list {

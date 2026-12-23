@@ -16,13 +16,6 @@ mod host {
         crate::startup::globals_retired::State.get().cast()
     }
     #[inline(always)]
-    pub(super) fn paste() -> *const i32 {
-        crate::startup::globals_retired::p_paste
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(super) fn lispwords() -> *const *mut u8 {
         crate::startup::globals_retired::p_lispwords
             .get()
@@ -810,7 +803,7 @@ export!(reovim_fixthisline,(get:unsafe extern "C" fn() -> i32) -> () => fixthisl
 fn fix_indent() {
     // SAFETY: Single-threaded editor runtime; `curbuf` indent options are live.
     unsafe {
-        if *host::paste() != 0 {
+        if reovim_base::option_values::PASTE.get() {
             return;
         }
         if reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())

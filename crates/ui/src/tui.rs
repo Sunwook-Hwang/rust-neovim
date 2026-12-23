@@ -23,11 +23,6 @@ use core::{
 };
 use std::borrow::Cow;
 
-/// `&p_ttimeout`
-const P_TTIMEOUT: *const i32 = crate::startup::globals_retired::p_ttimeout
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_ttm`
 const P_TTM: *const i64 = crate::startup::globals_retired::p_ttm
     .get()

@@ -291,7 +291,7 @@ pub(crate) fn reovim_tag_control(
         assert!(!tag.is_null());
         let use_stack;
         'done: {
-            if *super::retired::p_tgst_ptr() == 0 && *tag != 0 {
+            if !reovim_base::option_values::TAGSTACK.get() && *tag != 0 {
                 use_stack = false;
                 new_tag = true;
                 if reovim_base::editor_globals::g_do_tagpreview() != 0 {

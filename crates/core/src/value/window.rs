@@ -3206,7 +3206,7 @@ pub mod host {
 
     #[inline]
     pub(crate) fn acd_val() -> bool {
-        read_global(acd()) != 0
+        reovim_base::option_values::AUTOCHDIR.get()
     }
 
     #[inline]
@@ -3424,7 +3424,7 @@ pub mod host {
 
     #[inline]
     pub fn equal_always_val() -> bool {
-        read_global(equal_always()) != 0
+        reovim_base::option_values::EQUALALWAYS.get()
     }
 
     #[inline]
@@ -3510,12 +3510,12 @@ pub mod host {
 
     #[inline]
     pub fn split_below_val() -> bool {
-        read_global(split_below()) != 0
+        reovim_base::option_values::SPLITBELOW.get()
     }
 
     #[inline]
     pub fn split_right_val() -> bool {
-        read_global(split_right()) != 0
+        reovim_base::option_values::SPLITRIGHT.get()
     }
 
     #[inline]
@@ -3571,7 +3571,7 @@ pub mod host {
 
     #[inline]
     pub fn hidden_option_val() -> bool {
-        read_global(super::HIDDEN_OPTION) != 0
+        reovim_base::option_values::HIDDEN.get()
     }
 
     #[inline]
@@ -3581,7 +3581,7 @@ pub mod host {
 
     #[inline]
     pub fn auto_chdir_val() -> bool {
-        read_global(super::AUTO_CHDIR_OPTION) != 0
+        reovim_base::option_values::AUTOCHDIR.get()
     }
 
     #[inline]
@@ -3591,7 +3591,7 @@ pub mod host {
 
     #[inline]
     pub fn start_of_line_val() -> bool {
-        read_global(start_of_line()) != 0
+        reovim_base::option_values::STARTOFLINE.get()
     }
 
     #[inline]

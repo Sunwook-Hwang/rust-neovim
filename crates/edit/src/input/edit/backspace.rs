@@ -190,7 +190,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                 (*cursor()).col = column;
             }
             if mode == 1
-                && ((*super::retired::p_sta() != 0 && in_indent)
+                && ((reovim_base::option_values::SMARTTAB.get() && in_indent)
                     || ((spacing::soft() != 0
                         || spacing::count(crate::input::edit::spacing::VARIABLE_SOFT) != 0)
                         && (*cursor()).col > 0
@@ -227,7 +227,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                     previous = current;
                 }
                 let mut wanted = if column > 0 { column - 1 } else { 0 };
-                if *super::retired::p_sta() != 0 && in_indent {
+                if reovim_base::option_values::SMARTTAB.get() && in_indent {
                     wanted -= wanted % spacing::shift();
                 } else {
                     wanted = crate::regex::reovim_tabstop_start(

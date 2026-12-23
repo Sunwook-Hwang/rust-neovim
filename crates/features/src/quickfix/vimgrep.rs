@@ -216,7 +216,7 @@ fn initialize(m: &mut MultiMatch, s: *mut u8) {
             }
         }
         m.prog = regex::reovim_vim_regcomp(pattern, RE_MAGIC);
-        m.ic = *retired::p_ic_ptr();
+        m.ic = i32::from(reovim_base::option_values::IGNORECASE.get());
     }
 }
 

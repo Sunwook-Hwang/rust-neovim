@@ -643,14 +643,7 @@ pub fn override_ui() -> bool {
 }
 /// Reports whether an RGB-capable UI or `'termguicolors'` is attached.
 pub fn reovim_ui_rgb_attached() -> bool {
-    // SAFETY: Main-thread `p_tgc` option global is initialized.
-    let tgc = unsafe {
-        *crate::startup::globals_retired::p_tgc
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    };
-    tgc != 0 || with_ui_clients(has_rgb_client)
+    reovim_base::option_values::TERMGUICOLORS.get() || with_ui_clients(has_rgb_client)
 }
 /// Reports whether a non-TTY (GUI) UI is attached.
 pub fn reovim_ui_gui_attached() -> bool {
@@ -1365,12 +1358,7 @@ pub fn reovim_vim_beep(value: u32) {
         if !reovim_base::editor_globals::BO_FLAGS.intersects(value | OPT_BO_FLAG_ALL) {
             let now = os::hrtime_ns();
             if with_ui_state(|s| s.beep.record_beep(now)) {
-                if *crate::startup::globals_retired::p_vb
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    != 0
-                {
+                if reovim_base::option_values::VISUALBELL.get() {
                     retired::ui_call_visual_bell();
                 } else {
                     retired::ui_call_bell();

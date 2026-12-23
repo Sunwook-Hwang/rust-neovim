@@ -40,7 +40,7 @@ pub(crate) fn reovim_tag_find(
     frame: *mut c_void,
 ) -> i32 {
     unsafe {
-        let saved_ic = *super::retired::p_ic_ptr();
+        let saved_ic = reovim_base::option_values::IGNORECASE.get();
         let local_case = *(*super::retired::curbuf_ptr())
             .cast::<u8>()
             .add(BUFFER_TAG_CASE)
@@ -52,17 +52,20 @@ pub(crate) fn reovim_tag_find(
         };
         if case == 1 {
         } else if case == 2 {
-            *super::retired::p_ic_ptr() = 1;
+            reovim_base::option_values::IGNORECASE.set(true);
         } else if case == 4 {
-            *super::retired::p_ic_ptr() = 0;
+            reovim_base::option_values::IGNORECASE.set(false);
         } else if case == 8 {
-            *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(
-                pat,
-                *crate::search::patterns::retired::ignorecase(),
-                *crate::search::patterns::retired::smartcase(),
+            reovim_base::option_values::IGNORECASE.set(
+                crate::search::patterns::reovim_ignorecase_opt(
+                    pat,
+                    i32::from(reovim_base::option_values::IGNORECASE.get()),
+                    i32::from(reovim_base::option_values::SMARTCASE.get()),
+                ) != 0,
             );
         } else if case == 16 {
-            *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(pat, 1, 1);
+            reovim_base::option_values::IGNORECASE
+                .set(crate::search::patterns::reovim_ignorecase_opt(pat, 1, 1) != 0);
         } else {
             std::process::abort();
         }
@@ -139,12 +142,15 @@ pub(crate) fn reovim_tag_find(
             }
             let all = minimum == i32::MAX || minimum == MANY;
             let noic = flags & 8 != 0;
-            s.pattern.matched.ic = (*super::retired::p_ic_ptr() != 0 || !noic)
-                && (all || s.pattern.head_len == 0 || *super::retired::p_tbs_ptr() == 0);
+            s.pattern.matched.ic = (reovim_base::option_values::IGNORECASE.get() || !noic)
+                && (all
+                    || s.pattern.head_len == 0
+                    || !reovim_base::option_values::TAGBSEARCH.get());
             let mut result = 0;
             for round in 1..=2 {
-                s.linear =
-                    s.pattern.head_len == 0 || *super::retired::p_tbs_ptr() == 0 || round == 2;
+                s.linear = s.pattern.head_len == 0
+                    || !reovim_base::option_values::TAGBSEARCH.get()
+                    || round == 2;
                 let mut name = NameState::default();
                 let mut first = 1;
                 while super::enumerate::reovim_tag_next_filename(
@@ -163,7 +169,7 @@ pub(crate) fn reovim_tag_find(
                 super::files::reovim_tag_free_name(&raw mut name);
                 if s.stop
                     || s.linear
-                    || (*super::retired::p_ic_ptr() == 0 && noic)
+                    || (!reovim_base::option_values::IGNORECASE.get() && noic)
                     || s.pattern.matched.ic
                 {
                     break;
@@ -187,7 +193,7 @@ pub(crate) fn reovim_tag_find(
             .add(super::files::BUFFER_HELP)
             .cast::<bool>() = saved_help;
         drop(saved_pat);
-        *super::retired::p_ic_ptr() = saved_ic;
+        reovim_base::option_values::IGNORECASE.set(saved_ic);
         result
     }
 }

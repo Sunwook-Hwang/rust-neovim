@@ -52,6 +52,7 @@ pub mod logging_trace;
 pub mod maps;
 pub mod memory_retired;
 pub mod mpack;
+pub mod option_values;
 pub mod options_consts;
 pub mod os_pty_fallback;
 pub mod os_shell_argv;

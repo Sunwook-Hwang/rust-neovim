@@ -70,7 +70,7 @@ pub(super) fn expand(
             }
         }
         let result;
-        if (*super::retired::p_tr_ptr() != 0
+        if (reovim_base::option_values::TAGRELATIVE.get()
             || *(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_HELP)

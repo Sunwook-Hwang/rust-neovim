@@ -100,7 +100,7 @@ pub(crate) fn reovim_ex_quit(e: &mut ExCommand<'_>) {
     if reovim_cmd_check_more(false, force) == 1 && only_one_window() {
         reovim_base::editor_globals::set_exiting(true);
     }
-    let flags = if super::buffer_commands::autowrite_all() != 0 {
+    let flags = if reovim_base::option_values::AUTOWRITEALL.get() {
         id(2)
     } else {
         0
@@ -179,9 +179,9 @@ pub(crate) fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<LiveTab
         let mut hide = super::ex_cmds_retired::bufIsChanged(buffer)
             && win.buffer().is_some_and(|b| b.read(buf::WINDOWS) <= 1);
         if hide && !frame::buf_hide(win.buffer()) && !force {
-            let ask = super::buffer_commands::confirm() != 0
+            let ask = reovim_base::option_values::CONFIRM.get()
                 || super::buffer_commands::modifier_flags() & id(6) != 0;
-            if !ask || super::buffer_commands::write() == 0 {
+            if !ask || !reovim_base::option_values::WRITE.get() {
                 super::ex_cmds_retired::no_write_message();
                 return;
             }

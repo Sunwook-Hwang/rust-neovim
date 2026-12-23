@@ -576,10 +576,6 @@ pub mod eval_host_fns {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn ignorecase() -> *const i32 {
-        globals_retired::p_ic.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn textlock() -> *mut i32 {
         globals_retired::textlock.get().cast()
     }

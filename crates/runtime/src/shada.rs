@@ -601,13 +601,10 @@ fn reovim_shada_sd_reader_skip(fp: &mut File, n: usize) -> Status {
     Status::Success
 }
 fn reovim_shada_close_file(fp: &mut File) {
+    let fsync = reovim_base::option_values::FSYNC.get();
     // SAFETY: `fp` is a live open `File` on the main thread.
-    let error = unsafe {
-        crate::filesystem::buffered::entry_file_close(
-            (&raw mut *fp).cast(),
-            *crate::startup::globals_retired::p_fs.get().cast::<i32>() != 0,
-        )
-    };
+    let error =
+        unsafe { crate::filesystem::buffered::entry_file_close((&raw mut *fp).cast(), fsync) };
     if error != 0 {
         report_semsg(msg(Message::CloseError), &[MsgArg::Str(uv_err_cstr(error))]);
     }

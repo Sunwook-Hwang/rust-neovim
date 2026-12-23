@@ -1486,10 +1486,6 @@ pub(crate) mod setting_native {
         reovim_ex_setting_files.0.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn search_highlight() -> i32 {
-        crate::startup::globals_retired::p_hls.int(0)
-    }
-    #[inline(always)]
     pub(crate) fn ids() -> *const i32 {
         reovim_ex_setting_ids.as_ptr()
     }
@@ -1571,9 +1567,6 @@ pub(crate) mod directory_native {
     pub(crate) fn previous() -> *mut *mut u8 {
         prev_dir_ptr()
     }
-    pub(crate) fn home() -> i32 {
-        crate::startup::globals_retired::p_cdh.int(0)
-    }
     pub(crate) fn verbose() -> i64 {
         crate::startup::globals_retired::p_verbose.long(0)
     }
@@ -1628,9 +1621,6 @@ pub mod filename_native {
             .get()
             .cast_const()
             .cast::<*mut u8>()
-    }
-    pub(crate) fn wildcard_ignore_case() -> i32 {
-        crate::startup::globals_retired::p_wic.int(0)
     }
     pub(crate) fn grep_program() -> *const *mut u8 {
         crate::startup::globals_retired::p_gp

@@ -142,7 +142,7 @@ impl KeyPattern {
         // SAFETY: `source` is NUL-terminated and only read.
         let prog =
             unsafe { crate::regex::reovim_vim_regcomp(source.as_ptr().cast_mut().cast(), IDS[4]) };
-        let ignore_case = crate::startup::globals_retired::p_ic.int(0) != 0;
+        let ignore_case = reovim_base::option_values::IGNORECASE.get();
         (!prog.is_null()).then(|| Self(Match::for_prog(prog, ignore_case)))
     }
 

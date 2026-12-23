@@ -508,7 +508,8 @@ pub(crate) fn reovim_tag_stream_start(
                 0 | 49 => 2,
                 50 => {
                     *sort_case = true;
-                    s.pattern.matched.ic = *super::retired::p_ic_ptr() != 0 || s.flags & 8 == 0;
+                    s.pattern.matched.ic =
+                        reovim_base::option_values::IGNORECASE.get() || s.flags & 8 == 0;
                     2
                 }
                 _ => 1,

@@ -234,11 +234,7 @@ fn deadly_signal(signum: i32) -> ! {
         let io_buf = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         let io_slice = core::slice::from_raw_parts_mut(io_buf, IOSIZE);
         format_deadly_signal_msg(io_slice, name.to_bytes());
-        if *crate::startup::globals_retired::p_awa
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            != 0
+        if reovim_base::option_values::AUTOWRITEALL.get()
             && signum != SIGNAL_NUMBERS[INT]
             && signum != SIGNAL_NUMBERS[TERM]
         {
@@ -258,12 +254,7 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
             }
             Some(PIPE) => {}
             Some(TSTP) => {
-                if *crate::startup::globals_retired::p_awa
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    != 0
-                {
+                if reovim_base::option_values::AUTOWRITEALL.get() {
                     reovim_upcall_l4e_cmd_autowrite_all();
                 }
             }

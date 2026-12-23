@@ -1,5 +1,5 @@
 //! Layout of the input stream state inside the TUI, read by offset from `reovim-edit`.
-use super::{P_TTIMEOUT, P_TTM};
+use super::P_TTM;
 use crate::event::rstream_host;
 use core::{ffi::c_void, mem::offset_of, ptr};
 
@@ -97,7 +97,7 @@ pub struct TInputLayout {
     timer: usize,
     loop_: usize,
     stream: usize,
-    ttimeout_opt: *const i32,
+    ttimeout_opt: &'static reovim_base::option_values::BoolOption,
     ttm_opt: *const i64,
 }
 unsafe impl Sync for TInputLayout {}
@@ -120,6 +120,6 @@ pub static REOVIM_TINPUT_LAYOUT: TInputLayout = TInputLayout {
     timer: offset_of!(TermInput, timer_handle),
     loop_: offset_of!(TermInput, loop_),
     stream: offset_of!(TermInput, read_stream),
-    ttimeout_opt: P_TTIMEOUT,
+    ttimeout_opt: &reovim_base::option_values::TTIMEOUT,
     ttm_opt: P_TTM,
 };

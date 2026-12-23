@@ -130,22 +130,8 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn ruler(&self) -> *const i32 {
-        crate::startup::globals_retired::p_ru
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn state(&self) -> *const i32 {
         crate::startup::globals_retired::State
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn showcmd(&self) -> *const i32 {
-        crate::startup::globals_retired::p_sc
             .get()
             .cast_const()
             .cast()
@@ -197,13 +183,6 @@ impl Screen {
     pub(crate) fn tab_click_definitions(&self) -> *mut *mut c_void {
         crate::startup::globals_retired::tab_page_click_defs
             .get()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn show_mode_option(&self) -> *const i32 {
-        crate::startup::globals_retired::p_smd
-            .get()
-            .cast_const()
             .cast()
     }
     #[inline(always)]
@@ -716,10 +695,9 @@ pub fn reovim_compute_foldcolumn(window: WindowRef, col: i32) -> i32 {
 }
 /// Schedules custom title/icon redraw when `'title'` or `'icon'` syntax is enabled.
 pub fn reovim_redraw_custom_title_later() -> bool {
-    // SAFETY: `ICON` and `TITLE` globals are initialized on the main editor thread.
-    let (icon, title) = unsafe { (*ICON, *TITLE) };
-    if (icon != 0 && reovim_base::editor_globals::stl_syntax() & 1 != 0)
-        || (title != 0 && reovim_base::editor_globals::stl_syntax() & 2 != 0)
+    let syntax = reovim_base::editor_globals::stl_syntax();
+    if (reovim_base::option_values::ICON.get() && syntax & 1 != 0)
+        || (reovim_base::option_values::TITLE.get() && syntax & 2 != 0)
     {
         reovim_base::editor_globals::set_need_maketitle(1);
         true
@@ -762,7 +740,8 @@ pub fn reovim_comp_col() {
     let columns = host::columns_val();
     // SAFETY: Screen showcmd and echo space globals are live on the main editor thread.
     let (sc_col, ru_col) = unsafe {
-        let showcmd_last = *Screen.showcmd() != 0 && **Screen.showcmd_location() == b'l';
+        let showcmd_last =
+            reovim_base::option_values::SHOWCMD.get() && **Screen.showcmd_location() == b'l';
         let cols = compute_ruler_and_showcmd_cols(columns, ruler, ru_wid, showcmd_last, status);
         crate::value::expression::evaluator::vars::reovim_vars_set_number(
             ECHO_SPACE_INDEX,
@@ -1217,7 +1196,8 @@ fn clear_mode(h: &Screen) {
 pub fn reovim_start_search_hl() {
     // SAFETY: `HIGHLIGHT_SEARCH`, `SEARCH_MATCH`, `SEARCH_TIMEOUT`, and `REDRAW_TIME` globals are live.
     unsafe {
-        if *HIGHLIGHT_SEARCH == 0 || reovim_base::editor_globals::no_hlsearch() {
+        if !reovim_base::option_values::HLSEARCH.get() || reovim_base::editor_globals::no_hlsearch()
+        {
             return;
         }
         reovim_end_search_hl();
@@ -2106,7 +2086,7 @@ pub fn reovim_showmode() -> i32 {
         crate::message::reovim_msg_grid_validate();
         let mut length = 0;
         let do_mode = should_display_mode(
-            *h.show_mode_option() != 0,
+            reovim_base::option_values::SHOWMODE.get(),
             reovim_base::editor_globals::msg_silent(),
             *h.state(),
             reovim_base::editor_globals::restart_edit(),
@@ -2193,7 +2173,7 @@ pub fn reovim_showmode() -> i32 {
                         host::curbuf_live().is_some_and(|b| !b.read(buf::TERMINAL).is_null());
                     let (reverse, primary) = mode_label(
                         *h.state(),
-                        *REVERSE_INSERT != 0,
+                        reovim_base::option_values::REVINS.get(),
                         reovim_base::editor_globals::restart_edit(),
                         has_terminal,
                     );
@@ -2216,7 +2196,7 @@ pub fn reovim_showmode() -> i32 {
                             crate::message::reovim_msg_puts_hl(NAME_BUFFER, highlight, false);
                         }
                     }
-                    if (*h.state() & 0x10) != 0 && *PASTE != 0 {
+                    if (*h.state() & 0x10) != 0 && reovim_base::option_values::PASTE.get() {
                         put_mode(c" (paste)");
                     }
                     if reovim_base::editor_globals::visual_active() {
@@ -3962,8 +3942,7 @@ fn check_size(minimum: i32, min_columns: i32, h: &Screen) {
 impl Screen {
     #[inline]
     pub(crate) fn ruler_enabled(&self) -> bool {
-        // SAFETY: `'ruler'` option global is initialized on the main editor thread.
-        unsafe { *self.ruler() != 0 }
+        reovim_base::option_values::RULER.get()
     }
     #[inline]
     pub(crate) fn start_default_grid_line(&self, row: i32) {

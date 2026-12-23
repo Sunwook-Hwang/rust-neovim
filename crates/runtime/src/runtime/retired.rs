@@ -102,17 +102,17 @@ pub(super) fn verbose_level() -> i64 {
 
 #[inline]
 pub(super) fn ignore_case_file() -> bool {
-    read_global::<i32, _>(&crate::startup::globals_retired::p_fic) != 0
+    reovim_base::option_values::FILEIGNORECASE.get()
 }
 
 #[inline]
 pub(super) fn ignore_case_pattern() -> bool {
-    read_global::<i32, _>(&crate::startup::globals_retired::p_ic) != 0
+    reovim_base::option_values::IGNORECASE.get()
 }
 
 #[inline]
 pub(super) fn load_plugins() -> bool {
-    read_global::<i32, _>(&crate::startup::globals_retired::p_lpl) != 0
+    reovim_base::option_values::LOADPLUGINS.get()
 }
 
 #[inline]
