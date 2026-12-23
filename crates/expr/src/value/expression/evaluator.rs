@@ -28,6 +28,9 @@ pub mod job_start;
 pub mod lifecycle;
 pub mod lvalue;
 pub mod message;
+mod option_value;
+use option_value::OptionRef;
+pub use option_value::reovim_optval_as_tv;
 pub mod parser;
 pub mod position;
 pub mod prompt;
@@ -3845,7 +3848,7 @@ pub(crate) fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
             }
             ExistsTarget::Option(opt) => {
                 let mut cursor = Cursor::new(opt);
-                let known = parser::eval_option(&frame, &mut cursor, None, true);
+                let known = parser::eval_option(&mut cursor, None, true);
                 i32::from(known && cursor.peek_after_white() == 0)
             }
             ExistsTarget::LuaFunc(name) => i32::from(
@@ -4359,7 +4362,7 @@ unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
     true
 }
 const E_LOCK_UNLOCK: &CStr = c"E940: Cannot lock or unlock variable %s";
-pub use crate::value::abi_types::{NativeString, OptionData, OptionValue};
+pub use crate::value::abi_types::{NativeString, OptionData, OptionString, OptionValue};
 #[inline]
 const fn coerce_optval_bool(n: i64) -> i32 {
     if n == 0 {
@@ -4398,144 +4401,7 @@ fn optval_bool_to_value(boolean: i32, numeric_bool: bool) -> Value {
     }
 }
 
-evaluation!(tv_to_optval, reovim_tv_to_optval, (e, tv: *mut Value, index: i32, option: *const u8, error: *mut bool) -> OptionValue, {
-    // SAFETY: active option union member follows queried native type; borrowed strings are copied for ownership.
-    unsafe {
-        let mut result = OptionValue {
-            kind: -1,
-            data: OptionData {
-                string: NativeString {
-                    data: ptr::null_mut(),
-                    len: 0,
-                },
-            },
-        };
-        let mut failed = false;
-        let tty = crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(option);
-        let boolean = !tty && crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_type(index, 0);
-        let number = !tty && crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_type(index, 1);
-        let string = tty || crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_type(index, 2);
-        if !tty && crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_func(index) && matches!((*tv).kind, FUNC | PARTIAL) {
-            let data = eval_host::encode_string(tv, ptr::null_mut());
-            failed = data.is_null();
-            result = OptionValue {
-                kind: 2,
-                data: OptionData {
-                    string: NativeString {
-                        data,
-                        len: if data.is_null() {
-                            0
-                        } else {
-                            garray::string_len(data)
-                        },
-                    },
-                },
-            };
-        } else if boolean || number {
-            let n = if number {
-                let (v, err) = safe_tv::get_number_checked(&*tv);
-                failed = err;
-                v
-            } else {
-                let (v, err) = safe_tv::get_bool_checked(&*tv);
-                failed = err;
-                v
-            };
-            if !failed && (*tv).kind == STRING && n == 0 {
-                let s = (*tv).data.string;
-                let valid_zero = !s.is_null()
-                    && is_all_zero_ascii(core::ffi::CStr::from_ptr(s.cast()).to_bytes());
-                if !valid_zero {
-                    failed = true;
-                    let fmt = crate::value::typval_retired::reovim_value_translate(
-                        c"E521: Number required: &%s = '%s'".as_ptr().cast(),
-                    );
-                    crate::message::semsg_fmt(
-                        fmt,
-                        &[
-                            crate::message::FormatArg::Str(option),
-                            crate::message::FormatArg::Str(if s.is_null() {
-                                crate::value::host::empty()
-                            } else {
-                                s
-                            }),
-                        ],
-                    );
-                }
-            }
-            result = if number {
-                OptionValue {
-                    kind: 1,
-                    data: OptionData { number: n },
-                }
-            } else {
-                OptionValue {
-                    kind: 0,
-                    data: OptionData {
-                        boolean: coerce_optval_bool(n),
-                    },
-                }
-            };
-        } else if string {
-            if !matches!((*tv).kind, BOOL | SPECIAL) {
-                let mut buf = [0u8; 65];
-                let s = safe_tv::get_string_buf(&*tv, &mut buf);
-                failed = s.is_none();
-                let (data, len) = match s {
-                    Some(c) => {
-                        let bytes = c.to_bytes();
-                        (duplicate_bytes(bytes), bytes.len())
-                    }
-                    None => (ptr::null_mut(), 0),
-                };
-                result = OptionValue {
-                    kind: 2,
-                    data: OptionData {
-                        string: NativeString { data, len },
-                    },
-                };
-            } else if !tty {
-                failed = true;
-                safe_tv::emit_error(c"E928: String required");
-            }
-        } else {
-            std::process::abort();
-        }
-        if !error.is_null() {
-            *error = failed;
-        }
-        result
-    }
-});
-evaluation!(optval_as_tv, reovim_optval_as_tv, (_e, value: OptionValue, numeric_bool: bool) -> Value, {
-    // SAFETY: native option tag selects exactly one initialized union member.
-    unsafe {
-        match value.kind {
-            -1 => Value {
-                kind: SPECIAL,
-                lock: 0,
-                data: Payload { number: 0 },
-            },
-            0 => optval_bool_to_value(value.data.boolean, numeric_bool),
-            1 => Value {
-                kind: NUMBER,
-                lock: 0,
-                data: Payload {
-                    number: value.data.number,
-                },
-            },
-            2 => Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload {
-                    string: value.data.string.data,
-                },
-            },
-            _ => unreachable!(),
-        }
-    }
-});
-fn set_option_from_tv(e: &EvaluatorFrame, name: &CStr, tv: &mut Value) {
+fn set_option_from_tv(name: &CStr, tv: &mut Value) {
     let name_ptr = name.as_ptr().cast::<u8>();
     // SAFETY: `name` is a valid NUL-terminated CStr and `tv` is a live `Value`; owned option storage is freed on all paths.
     unsafe {
@@ -4547,23 +4413,10 @@ fn set_option_from_tv(e: &EvaluatorFrame, name: &CStr, tv: &mut Value) {
             );
             return;
         }
-        let mut failed = false;
-        let value = tv_to_optval(e, tv, index, name_ptr, &mut failed);
-        if !failed {
-            let message = crate::options::reovim_set_option_value_handle_tty(
-                name_ptr,
-                index,
-                core::mem::transmute::<OptionValue, crate::options::OptionValue>(value),
-                2,
-            );
-            if !message.is_null() {
-                (crate::value::typval_retired::reovim_value_message)(message);
-            }
+        let option = OptionRef::new(name, index, 2);
+        if let Ok(Some(value)) = option.convert(tv) {
+            option.set(&value);
         }
-        crate::options::reovim_optval_free(core::mem::transmute::<
-            OptionValue,
-            crate::options::OptionValue,
-        >(value));
     }
 }
 pub use crate::value::abi_types::{AutoCommandSave, BufferReference};

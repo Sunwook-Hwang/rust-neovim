@@ -281,6 +281,12 @@ impl OwnedValue {
         *self = Self::empty();
     }
 
+    /// The value, which the caller owns from then on.
+    #[inline]
+    pub(super) fn into_inner(mut self) -> Value {
+        core::mem::replace(&mut self.0, userfunc::empty_value())
+    }
+
     /// Moves `value` out, which leaves nothing there.
     #[inline]
     pub(super) const fn take(value: &mut Value) -> Self {
@@ -782,6 +788,18 @@ pub(super) fn skip_lval(cursor: &mut Cursor<'_>, name_flags: i32) {
     cursor.advance(end);
 }
 
+/// Runs `f` on a copy of `name` with a NUL after it.
+pub(super) fn with_terminated<R>(name: &[u8], f: impl FnOnce(&CStr) -> R) -> R {
+    // Most names fit here, which saves an allocation for every `:let`.
+    let mut buffer = [0u8; 64];
+    if let Some(start) = buffer[..63].get_mut(..name.len()) {
+        start.copy_from_slice(name);
+        f(CStr::from_bytes_until_nul(&buffer).unwrap_or_default())
+    } else {
+        f(&CString::new(name).unwrap_or_default())
+    }
+}
+
 /// Reports a locked container or value; `name` is quoted to its end.
 fn is_locked(lock: i32, name: &CStr) -> bool {
     let Some(message) = crate::value::expression::classify_lock_error(lock, true) else {
@@ -813,14 +831,7 @@ impl LValue<'_> {
             return f(self.name.as_cstr());
         };
         let name = &text.to_bytes()[..*len];
-        // Most names fit here, which saves an allocation for every `:let`.
-        let mut buffer = [0u8; 64];
-        if let Some(start) = buffer[..63].get_mut(..name.len()) {
-            start.copy_from_slice(name);
-            f(CStr::from_bytes_until_nul(&buffer).unwrap_or_default())
-        } else {
-            f(&CString::new(name).unwrap_or_default())
-        }
+        with_terminated(name, f)
     }
 
     /// Assigns `result`, or applies the compound operator `op` with it. Without `copy` the value

@@ -1,6 +1,8 @@
 //! Recursive expression dispatch and literal/subscript parsing stay in Rust.
 use super::lvalue::{LValue, Target};
+use super::option_value::OptionRef;
 use super::userfunc::{OwnedXString, empty_value};
+use super::vars::LetMode;
 use super::vars::retired::var_host_fns as var_host;
 use super::*;
 pub use crate::value::abi_types::SavedEvent;
@@ -459,7 +461,7 @@ pub(super) fn eval7(
         }
         b'{' => userfunc::get_lambda_tv(cursor, ret, evaluate)
             .or_else(|| eval_dict(e, cursor, ret, context.as_deref_mut(), false)),
-        b'&' => Some(eval_option(e, cursor, Some(&mut *ret), evaluate)),
+        b'&' => Some(eval_option(cursor, Some(&mut *ret), evaluate)),
         b'$' if matches!(cursor.peek_at(1), b'"' | b'\'') => {
             eval_interp_string(e, cursor, ret, evaluate);
             Some(true)
@@ -882,16 +884,16 @@ pub fn parse_option_scope_prefix(bytes: &[u8]) -> (usize, i32) {
 }
 
 /// An option in an expression: `&name`, `&g:name` or `&l:name` (also with `+` for exists()).
-struct OptionName<'a> {
-    name: &'a [u8],
+pub(super) struct OptionName<'a> {
+    pub(super) name: &'a [u8],
     /// Index in the option table, [`INVALID_OPTION`] when there is no such option.
-    index: i32,
+    pub(super) index: i32,
     /// Which value is meant: `0` the effective one, else the global or the local one.
-    scope: i32,
+    pub(super) scope: i32,
 }
 
 /// Reads the option at the cursor; `None` leaves the cursor in place when no name follows.
-fn read_option_name<'a>(cursor: &mut Cursor<'a>) -> Option<OptionName<'a>> {
+pub(super) fn read_option_name<'a>(cursor: &mut Cursor<'a>) -> Option<OptionName<'a>> {
     let mut end = *cursor;
     end.advance(1);
     let (skip, scope) = parse_option_scope_prefix(end.bytes());
@@ -913,30 +915,8 @@ fn read_option_name<'a>(cursor: &mut Cursor<'a>) -> Option<OptionName<'a>> {
     })
 }
 
-/// # Safety
-/// `*arg` points to `&` or `+` in a NUL-terminated string; `index` and `flags` are writable.
-pub unsafe extern "C-unwind" fn reovim_find_option_var_end(
-    arg: *mut *const u8,
-    index: *mut i32,
-    flags: *mut i32,
-) -> *const u8 {
-    // SAFETY: forwarded from the caller.
-    unsafe {
-        let mut cursor = Cursor::new(CStr::from_ptr((*arg).cast()));
-        let Some(option) = read_option_name(&mut cursor) else {
-            return ptr::null();
-        };
-        *index = option.index;
-        *flags = option.scope;
-        let end = (*arg).add(cursor.pos());
-        *arg = end.sub(option.name.len());
-        end
-    }
-}
-
 /// The value of an option, `ret` being `None` when only its existence matters.
 pub(super) fn eval_option(
-    e: &EvaluatorFrame,
     cursor: &mut Cursor<'_>,
     ret: Option<&mut Value>,
     evaluate: bool,
@@ -954,12 +934,8 @@ pub(super) fn eval_option(
     let Ok(name) = CString::new(name) else {
         return false;
     };
-    // SAFETY: `name` is NUL-terminated.
-    let tty = unsafe {
-        crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(
-            name.as_ptr().cast(),
-        )
-    };
+    let option = OptionRef::new(&name, index, scope);
+    let tty = option.is_tty();
     if index == INVALID_OPTION && !tty {
         if ret.is_some() {
             safe_tv::emit_string_error(c"E113: Unknown option: %s", &name);
@@ -969,16 +945,9 @@ pub(super) fn eval_option(
     let Some(ret) = ret else {
         return !(working && !tty && super::retired::hosts::is_option_hidden(index));
     };
-    // SAFETY: `name`/`index` were just resolved; both option value types share one C layout.
-    *ret = unsafe {
-        let value = core::mem::transmute::<crate::options::OptionValue, OptionValue>(if tty {
-            crate::options::reovim_get_tty_option(name.as_ptr().cast())
-        } else {
-            crate::options::reovim_get_option_value(index, scope)
-        });
-        debug_assert!(value.kind != -1);
-        optval_as_tv(e, value, true)
-    };
+    let value = option.current();
+    debug_assert!(value.is_some());
+    *ret = value.map_or_else(Value::unknown, |value| value.into_value(true));
     true
 }
 
@@ -1796,7 +1765,7 @@ pub(super) fn eval_all_expr_in_str(text: &CStr) -> Option<Vec<u8>> {
 
 /// Pure Safe Rust predicate checking whether `next_byte` is an allowed terminator in `endchars`.
 #[inline]
-fn is_allowed_let_endchar(endchars: Option<&[u8]>, next_byte: u8) -> bool {
+pub(super) fn is_allowed_let_endchar(endchars: Option<&[u8]>, next_byte: u8) -> bool {
     endchars.is_none_or(|allowed| allowed.contains(&next_byte))
 }
 
@@ -1835,15 +1804,6 @@ fn check_let_string_target_op(operation: Option<&CStr>) -> Option<LetStringOp> {
     }
 }
 
-/// Pure Safe Rust check for trailing characters against `endchars` in `:let`.
-fn check_let_endchars(endchars: Option<&[u8]>, next_byte: u8) -> bool {
-    if !is_allowed_let_endchar(endchars, next_byte) {
-        safe_tv::emit_error(c"E18: Unexpected characters in :let");
-        return false;
-    }
-    true
-}
-
 /// Pure Safe Rust helper resolving the RHS string for `:let $ENV` / `:let @reg`,
 /// concatenating `prev` when `.=` append mode is active.
 fn resolve_let_string_rhs<'a>(
@@ -1861,99 +1821,84 @@ fn resolve_let_string_rhs<'a>(
     }
 }
 
-parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8, {
-    // SAFETY: `source` points to `$VAR`, `tv` is a live `Value`, `endchars`/`operation` are NULL or NUL-terminated.
-    unsafe {
-        if constant {
-            safe_tv::emit_error(c"E996: Cannot lock an environment variable");
-            return ptr::null_mut();
-        }
-        let mut arg = source.add(1).cast_const();
-        let name = arg;
-        let len = get_env_len(&e.expression, &mut arg);
-        if len == 0 {
-            safe_tv::emit_string_error(
-                c"E475: Invalid argument: %s",
-                CStr::from_ptr(source.cast()),
-            );
-            return ptr::null_mut();
-        }
-        let op_cstr = (!operation.is_null()).then(|| CStr::from_ptr(operation.cast()));
-        let Some(let_op) = check_let_string_target_op(op_cstr) else {
-            return ptr::null_mut();
-        };
-        let end_slice = (!endchars.is_null()).then(|| CStr::from_ptr(endchars.cast()).to_bytes());
-        if !check_let_endchars(end_slice, *whitespace(arg.cast_mut())) {
-            return ptr::null_mut();
-        }
-        if safe_tv::is_secure() {
-            return ptr::null_mut();
-        }
-        let end = name.add(len as usize).cast_mut();
-        let saved = *end;
-        *end = 0;
-        let previous = if let_op == LetStringOp::Concat {
-            OwnedXString::from_raw(eval_host::getenv(name))
-        } else {
-            OwnedXString::null()
-        };
-        let prev_bytes = (!previous.is_null())
-            .then(|| CStr::from_ptr(previous.as_ptr().cast()).to_bytes());
-        let mut buf = [0u8; 65];
-        let mut scratch = Vec::new();
-        let out = if let Some(s) = resolve_let_string_rhs(&*tv, &mut buf, prev_bytes, &mut scratch)
-        {
-            crate::environment::access::reovim_vim_setenv_ext(name, s.as_ptr().cast());
-            arg.cast_mut()
-        } else {
-            ptr::null_mut()
-        };
-        *end = saved;
-        out
+/// `:let $NAME = value`, with the cursor at the `$`.
+pub(super) fn let_env(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>) -> bool {
+    if mode.constant {
+        safe_tv::emit_error(c"E996: Cannot lock an environment variable");
+        return false;
     }
-});
-parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8, {
-    // SAFETY: `source` points to `@reg`, `tv` is a live `Value`, `endchars`/`operation` are NULL or NUL-terminated.
-    unsafe {
-        if constant {
-            safe_tv::emit_error(c"E996: Cannot lock a register");
-            return ptr::null_mut();
-        }
-        let arg = source.add(1);
-        let op_cstr = (!operation.is_null()).then(|| CStr::from_ptr(operation.cast()));
-        let Some(let_op) = check_let_string_target_op(op_cstr) else {
-            return ptr::null_mut();
-        };
-        let end_slice = (!endchars.is_null()).then(|| CStr::from_ptr(endchars.cast()).to_bytes());
-        if !check_let_endchars(end_slice, *whitespace(arg.add(1))) {
-            return ptr::null_mut();
-        }
-        let register = resolve_register_code(*arg);
-        let previous = if let_op == LetStringOp::Concat {
-            OwnedXString::from_raw(
-                crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(register, 2).cast(),
-            )
-        } else {
-            OwnedXString::null()
-        };
-        let prev_bytes = (!previous.is_null())
-            .then(|| CStr::from_ptr(previous.as_ptr().cast()).to_bytes());
-        let mut buf = [0u8; 65];
-        let mut scratch = Vec::new();
-        if let Some(s) = resolve_let_string_rhs(&*tv, &mut buf, prev_bytes, &mut scratch) {
-            let bytes = s.to_bytes();
-            crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
-                register,
-                bytes.as_ptr(),
-                bytes.len() as isize,
-                0,
-            );
-            arg.add(1)
-        } else {
-            ptr::null_mut()
-        }
+    let source = cursor.rest();
+    cursor.advance(1);
+    let start = *cursor;
+    cursor.advance(crate::value::expression::env_name_len(cursor.bytes()));
+    let name = cursor.since(start);
+    if name.is_empty() {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", source);
+        return false;
     }
-});
+    let Some(op) = check_let_string_target_op(mode.op) else {
+        return false;
+    };
+    if !mode.may_end_at(cursor) || safe_tv::is_secure() {
+        return false;
+    }
+    lvalue::with_terminated(name, |name| {
+        let name = name.as_ptr().cast();
+        let previous = match op {
+            // SAFETY: `name` is NUL-terminated; the text returned is allocated for the caller.
+            LetStringOp::Concat => OwnedXString::from_raw(unsafe { eval_host::getenv(name) }),
+            _ => OwnedXString::null(),
+        };
+        let mut buffer = [0u8; 65];
+        let mut scratch = Vec::new();
+        let previous = previous.as_cstr().map(CStr::to_bytes);
+        let Some(text) = resolve_let_string_rhs(value, &mut buffer, previous, &mut scratch) else {
+            return false;
+        };
+        // SAFETY: both are NUL-terminated and copied.
+        unsafe { crate::environment::access::reovim_vim_setenv_ext(name, text.as_ptr().cast()) };
+        true
+    })
+}
+
+/// `:let @r = value`, with the cursor at the `@`.
+pub(super) fn let_register(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>) -> bool {
+    if mode.constant {
+        safe_tv::emit_error(c"E996: Cannot lock a register");
+        return false;
+    }
+    let Some(op) = check_let_string_target_op(mode.op) else {
+        return false;
+    };
+    let register = resolve_register_code(cursor.peek_at(1));
+    cursor.advance(2);
+    if !mode.may_end_at(cursor) {
+        return false;
+    }
+    let previous = match op {
+        LetStringOp::Concat => OwnedXString::from_raw(
+            crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(register, 2).cast(),
+        ),
+        _ => OwnedXString::null(),
+    };
+    let mut buffer = [0u8; 65];
+    let mut scratch = Vec::new();
+    let previous = previous.as_cstr().map(CStr::to_bytes);
+    let Some(text) = resolve_let_string_rhs(value, &mut buffer, previous, &mut scratch) else {
+        return false;
+    };
+    let len = text.to_bytes().len() as isize;
+    // SAFETY: `text` has `len` bytes, which are copied.
+    unsafe {
+        crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
+            register,
+            text.as_ptr().cast(),
+            len,
+            0,
+        );
+    }
+    true
+}
 /// Removes what `lv` names; `force` is the `!` of `:unlet!`. False when that failed.
 ///
 /// # Safety
@@ -3410,14 +3355,14 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
         copy_nul_padded(core::slice::from_raw_parts(copy, prefix), out_slice);
         drop(array);
         if let Some(saved) = blank_cpo.restore_unless_set()
- && reovim_base::option_values::CPOPTIONS.first_byte() == 0 { let opt_val: crate::options::OptionValue = core::mem::transmute(OptionValue {
+ && reovim_base::option_values::CPOPTIONS.first_byte() == 0 { let opt_val = OptionValue {
                     kind: 2,
                     data: OptionData {
-                        string: NativeString {
-                            data: saved.as_ptr().cast_mut().cast(), len: saved.count_bytes(),
+                        string: OptionString {
+                            data: saved.as_ptr().cast_mut().cast(), size: saved.count_bytes(),
                         },
                     },
-                });
+                };
                 crate::options::reovim_set_option_value_give_err(
                     crate::options::lookup::reovim_find_option(c"cpoptions".as_ptr().cast()),
                     opt_val,
@@ -3450,8 +3395,6 @@ parser_export!(get_v_event, reovim_get_v_event, (saved: *mut SavedEvent) -> *mut
 parser_export!(restore_v_event, reovim_restore_v_event, (event: *mut Dict, saved: *mut SavedEvent) -> ());
 parser_export!(eval_expr_ext, reovim_eval_expr_ext, (source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value);
 parser_export!(var_set_global, reovim_var_set_global, (name: *const u8, value: Value) -> ());
-parser_export!(ex_let_env, reovim_ex_let_env, (source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8);
-parser_export!(ex_let_register, reovim_ex_let_register, (source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8);
 parser_export!(do_unlet, reovim_do_unlet, (name: *const u8, len: usize, force: bool) -> i32);
 pub extern "C-unwind" fn reovim_set_reg_var(register: i32) {
     set_reg_var(register);

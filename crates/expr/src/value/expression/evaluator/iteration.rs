@@ -1,5 +1,7 @@
 //! For-loop state owns its container and advances list watches before assignment.
 use super::lvalue::OwnedValue;
+use super::userfunc::OwnedXString;
+use super::vars::{LetMode, TargetCount};
 use super::*;
 use crate::value::Watch;
 use core::ffi::CStr;
@@ -99,8 +101,7 @@ impl<W: DerefMut<Target = Watch>> Drop for ListWalk<W> {
 }
 
 pub struct ForInfo {
-    semicolon: i32,
-    count: i32,
+    targets: TargetCount,
     walk: Option<ListWalk<Box<Watch>>>,
     blob_index: i32,
     /// The copy of a Blob that the loop walks.
@@ -112,8 +113,7 @@ pub struct ForInfo {
 impl ForInfo {
     fn new() -> Self {
         Self {
-            semicolon: 0,
-            count: 0,
+            targets: TargetCount::default(),
             walk: None,
             blob_index: 0,
             blob: OwnedValue::empty(),
@@ -147,8 +147,11 @@ pub(crate) fn reovim_iteration_eval(
     let cmd_ptr = command.map_or(ptr::null_mut(), |c| ptr::from_mut(c).cast());
     // SAFETY: `arg`, `error`, `cmd_ptr`, and `context` are valid on the editor main thread; `fi` is heap-pinned in `Box`.
     unsafe {
-        let Some(end) = super::skip_var_list_text(arg, &mut fi.count, &mut fi.semicolon, false)
-        else {
+        let mut semicolon = 0;
+        let names = &mut fi.targets.names;
+        let end = super::skip_var_list_text(arg, names, &mut semicolon, false);
+        fi.targets.rest = semicolon != 0;
+        let Some(end) = end else {
             return fi;
         };
         let expr = crate::text::reovim_text_skipwhite(arg.as_ptr().add(end).cast());
@@ -200,89 +203,53 @@ pub(crate) fn reovim_iteration_eval(
     }
 }
 
+/// Assigns the next item to the targets in `arg`; false when there is none or that failed.
 pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
-    let arg_ptr = arg.as_ptr().cast_mut().cast();
-    // SAFETY: `fi` is an active `ForInfo` owned by the enclosing `:for` loop and `arg_ptr` is a valid C string.
-    unsafe {
-        let index = fi.blob_index as usize;
-        let byte = safe_tv::with_blob_mut(fi.blob.as_ref(), |blob| {
-            safe_tv::blob_bytes_mut(blob).get(index).copied()
-        });
-        if let Some(byte) = byte {
-            let Some(byte) = byte else {
-                return false;
-            };
-            let mut tv = userfunc::empty_value();
-            tv.lock = 2;
-            ValueMut::from_value(&mut tv).set_number(i64::from(byte));
-            fi.blob_index += 1;
-            return super::retired::hosts::ex_let_vars(
-                arg_ptr,
-                &mut tv,
-                1,
-                fi.semicolon,
-                fi.count,
-                0,
-                ptr::null_mut(),
-                None,
-            ) == 1;
-        }
-        if let Some(ref owned) = fi.string {
-            if fi.byte_index >= owned.len() {
-                return false;
-            }
-            let start = owned.as_ptr().add(fi.byte_index);
-            let len = crate::grapheme::reovim_utfc_ptr2len(
-                start,
-                super::retired::hosts::utf_composinglike,
-            ) as usize;
-            if len == 0 {
-                return false;
-            }
-            let mut stack_buf = [0u8; 64];
-            let mut heap_buf = Vec::new();
-            let ptr = if len < stack_buf.len() {
-                stack_buf[..len].copy_from_slice(&owned[fi.byte_index..fi.byte_index + len]);
-                stack_buf[len] = 0;
-                stack_buf.as_mut_ptr()
-            } else {
-                heap_buf.reserve(len + 1);
-                heap_buf.extend_from_slice(&owned[fi.byte_index..fi.byte_index + len]);
-                heap_buf.push(0);
-                heap_buf.as_mut_ptr()
-            };
-            let mut tv = Value {
-                kind: STRING,
-                lock: 2,
-                data: Payload { string: ptr },
-            };
-            fi.byte_index += len;
-            return super::retired::hosts::ex_let_vars(
-                arg_ptr,
-                &mut tv,
-                1,
-                fi.semicolon,
-                fi.count,
-                0,
-                ptr::null_mut(),
-                None,
-            ) == 1;
-        }
-        let Some((mut value, item)) = fi.walk.as_mut().and_then(ListWalk::step) else {
+    let (mut value, item) = if let Some(walk) = &mut fi.walk {
+        let Some((value, item)) = walk.step() else {
             return false;
         };
-        vars::reovim_vars_let_from(
-            arg_ptr,
-            value.as_mut_ptr(),
-            Some(&item),
-            0,
-            fi.semicolon,
-            fi.count,
-            0,
-            ptr::null_mut(),
-            None,
-        ) == 1
-    }
+        (value, Some(item))
+    } else {
+        let mut value = OwnedValue::empty();
+        if let Some(text) = &fi.string {
+            let Some(character) = next_character(&text[fi.byte_index..]) else {
+                return false;
+            };
+            fi.byte_index += character.len();
+            let string = OwnedXString::from_bytes(character).into_raw();
+            *value.as_mut() = Value {
+                kind: STRING,
+                lock: 0,
+                data: Payload { string },
+            };
+        } else {
+            let index = fi.blob_index as usize;
+            let byte = safe_tv::with_blob_mut(fi.blob.as_ref(), |blob| {
+                safe_tv::blob_bytes_mut(blob).get(index).copied()
+            });
+            let Some(byte) = byte.flatten() else {
+                return false;
+            };
+            fi.blob_index += 1;
+            ValueMut::from_value(value.as_mut()).set_number(i64::from(byte));
+        }
+        (value, None)
+    };
+    let mode = &LetMode::PLAIN;
+    vars::let_vars(arg, value.as_mut(), item.as_ref(), false, fi.targets, mode)
+}
+
+/// The first character of `text`, with its composing characters; `text` ends with a NUL.
+fn next_character(text: &[u8]) -> Option<&[u8]> {
+    // SAFETY: `text` is NUL-terminated.
+    let len = unsafe {
+        crate::grapheme::reovim_utfc_ptr2len(
+            text.as_ptr(),
+            super::retired::hosts::utf_composinglike,
+        )
+    };
+    text.get(..len as usize).filter(|text| !text.is_empty())
 }
 
 /// Ends the loop, which gives back what it walks.

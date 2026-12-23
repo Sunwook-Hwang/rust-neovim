@@ -804,7 +804,6 @@ var_entry!(internal "get_spellword", entry_get_spellword, reovim_vars_spellword,
 eval_entry!(internal "prepare_vimvar", entry_prepare_vimvar, super::super::reovim_prepare_vimvar, (index: i32, saved: *mut Value) -> ());
 eval_entry!(internal "restore_vimvar", entry_restore_vimvar, super::super::reovim_restore_vimvar, (index: i32, saved: *const Value) -> ());
 var_entry!("ex_let", entry_ex_let, reovim_vars_ex_let, (command:*mut userfunc::ExCommand) -> ());
-var_entry!(internal "ex_let_vars", entry_ex_let_vars, reovim_vars_let_vars, (start:*mut u8, input:*mut Value, copy:i32, semicolon:i32, count:i32, constant:i32, op:*const u8, command:Option<&userfunc::ExCommand>) -> i32);
 var_entry!("ex_unlet", entry_ex_unlet, reovim_vars_ex_unlet, (command:*mut userfunc::ExCommand) -> ());
 var_entry!("ex_lockvar", entry_ex_lockvar, reovim_vars_ex_lock, (command:*mut userfunc::ExCommand) -> ());
 var_entry!(internal "del_menutrans_vars", entry_del_menutrans_vars, reovim_vars_delete_menutrans, () -> ());

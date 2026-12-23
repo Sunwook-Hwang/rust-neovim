@@ -1060,12 +1060,14 @@ pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
     }
     let Some(slot) = let_.slot else {
         let op = [let_.op, 0];
-        with_mut_cstr(&let_.name, |name| {
-            // SAFETY: `name` and `op` are NUL-terminated; `val` is an initialized `Value`.
-            unsafe {
-                vars::reovim_vars_let_option(name, &mut val, false, ptr::null(), op.as_ptr());
-            }
-        });
+        let mode = vars::LetMode {
+            // `let_.name` is what stood before the operator: all of it has to be the option.
+            endchars: Some(b"\0"),
+            op: CStr::from_bytes_with_nul(&op).ok(),
+            ..vars::LetMode::PLAIN
+        };
+        let name = CStr::from_bytes_until_nul(&let_.name).unwrap_or_default();
+        vars::let_option(&mut Cursor::new(name), &val, &mode);
         TypvalMut::from_mut(&mut val).clear();
         return;
     };

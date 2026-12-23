@@ -46,7 +46,7 @@ impl Scope<'_> {
     }
 
     /// Stores the option `&option` in `ret`, or all local options for a bare `&`.
-    fn copy_option(self, e: &EvaluatorFrame, option: &CStr, ret: &mut Value) -> bool {
+    fn copy_option(self, option: &CStr, ret: &mut Value) -> bool {
         let _current = match self {
             Self::Buffer(b) => Some(CurrentBuffer::switch(b.raw())),
             Self::Window(_) | Self::Tab(_) => None,
@@ -65,14 +65,14 @@ impl Scope<'_> {
             options.clone_into(ret);
             return true;
         }
-        parser::eval_option(e, &mut Cursor::new(option), Some(ret), true)
+        parser::eval_option(&mut Cursor::new(option), Some(ret), true)
     }
 
     /// The value `name` has in this scope, stored in `ret`. False if there is none.
-    fn copy_named(self, e: &EvaluatorFrame, name: &CStr, ret: &mut Value) -> bool {
+    fn copy_named(self, name: &CStr, ret: &mut Value) -> bool {
         // "t:" has no options: there "&name" is an ordinary, never existing variable.
         if strip_option_prefix(name).is_some() && !matches!(self, Self::Tab(_)) {
-            self.copy_option(e, name, ret)
+            self.copy_option(name, ret)
         } else {
             self.copy_variable(name, ret)
         }
@@ -175,11 +175,7 @@ fn window_value(tab: Option<LiveTabpage<'_>>, window: &Value, rest: &[Value], re
         let (Some(name), Some(window), true) = (name, window, tab.is_some()) else {
             return false;
         };
-        let e = EvaluatorFrame::new();
-        in_window(window, tab, || {
-            Scope::Window(window).copy_named(&e, name, ret)
-        })
-        .unwrap_or(false)
+        in_window(window, tab, || Scope::Window(window).copy_named(name, ret)).unwrap_or(false)
     });
 }
 
@@ -206,7 +202,7 @@ pub(crate) fn reovim_f_getbufvar(args: &mut [Value], ret: &mut Value) {
         let (Some(name), Some(buffer)) = (name, buffer) else {
             return false;
         };
-        Scope::Buffer(buffer).copy_named(&EvaluatorFrame::new(), name, ret)
+        Scope::Buffer(buffer).copy_named(name, ret)
     });
 }
 
@@ -227,11 +223,7 @@ pub(crate) fn reovim_f_gettabvar(args: &mut [Value], ret: &mut Value) {
         let (Some(name), Some(live_tab), Some(window)) = (name, tab, window) else {
             return false;
         };
-        let e = EvaluatorFrame::new();
-        in_window(window, tab, || {
-            Scope::Tab(live_tab).copy_named(&e, name, ret)
-        })
-        .unwrap_or(false)
+        in_window(window, tab, || Scope::Tab(live_tab).copy_named(name, ret)).unwrap_or(false)
     });
 }
 
@@ -254,7 +246,7 @@ fn set_window_value(tab: Option<LiveTabpage<'_>>, args: &mut [Value]) {
         return;
     };
     in_window(window, tab, || match strip_option_prefix(name) {
-        Some(option) => set_option_from_tv(&EvaluatorFrame::new(), option, value),
+        Some(option) => set_option_from_tv(option, value),
         None => set_scoped_variable(b'w', name, value),
     });
 }
@@ -290,7 +282,7 @@ pub(crate) fn reovim_f_setbufvar(args: &mut [Value], _ret: &mut Value) {
     };
     if let Some(option) = strip_option_prefix(name) {
         let _entered = AutocmdBuffer::enter(buffer);
-        set_option_from_tv(&EvaluatorFrame::new(), option, value);
+        set_option_from_tv(option, value);
     } else {
         let _current = CurrentBuffer::switch(buffer.raw());
         set_scoped_variable(b'b', name, value);

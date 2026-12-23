@@ -3465,9 +3465,6 @@ unsafe fn list_one_function(
             return ptr::null_mut();
         }
         command.next = super::eval_host::next_command(cursor);
-        if !command.next.is_null() {
-            *cursor = 0;
-        }
         if command.skip != 0 || reovim_base::editor_globals::got_int() {
             return ptr::null_mut();
         }
@@ -3660,14 +3657,15 @@ function!(save_function_name,reovim_user_save_function_name,(cursor:*mut *mut u8
 unsafe fn list_functions_matching_pat(command: &ExCommand) -> *mut u8 {
     // SAFETY: `command.arg` is a valid NUL-terminated string starting with `/`.
     unsafe {
-        let mut cursor =
-            crate::regex::boundaries::reovim_regex_skip(command.arg.add(1), i32::from(b'/'), 1);
+        let start = command.arg.add(1);
+        let mut cursor = crate::regex::boundaries::reovim_regex_skip(start, i32::from(b'/'), 1);
         if command.skip == 0 {
-            let saved = *cursor;
-            *cursor = 0;
-            let program =
-                crate::regex::reovim_vim_regcomp(command.arg.add(1), 1).cast::<core::ffi::c_void>();
-            *cursor = saved;
+            let len = cursor.offset_from(start) as usize;
+            let pattern = &CStr::from_ptr(start.cast()).to_bytes()[..len];
+            let program = super::lvalue::with_terminated(pattern, |pattern| {
+                crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 1)
+            })
+            .cast::<core::ffi::c_void>();
             if !program.is_null() {
                 let mut regexp = RegMatch::new(program, host_ignorecase());
                 list_functions(Some(&mut regexp));

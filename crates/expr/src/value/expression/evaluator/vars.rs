@@ -1,7 +1,9 @@
 //! Variable assignment preserves diagnostic order and watcher ownership.
 use super::iteration::{ListItemRef, ListWalk, idle_watch};
 use super::lvalue::{LValue, LvalueError};
+use super::option_value::OptionRef;
 use super::*;
+use core::ffi::CStr;
 use core::mem::offset_of;
 #[repr(C)]
 pub struct VimItem {
@@ -130,15 +132,15 @@ impl AssignOp {
     }
 
     #[inline]
-    const fn op_cstr(self) -> [u8; 2] {
+    const fn op_cstr(self) -> &'static CStr {
         match self {
-            Self::Assign | Self::Heredoc => [b'=', 0],
-            Self::Add => [b'+', 0],
-            Self::Sub => [b'-', 0],
-            Self::Mul => [b'*', 0],
-            Self::Div => [b'/', 0],
-            Self::Mod => [b'%', 0],
-            Self::Concat => [b'.', 0],
+            Self::Assign | Self::Heredoc => c"=",
+            Self::Add => c"+",
+            Self::Sub => c"-",
+            Self::Mul => c"*",
+            Self::Div => c"/",
+            Self::Mod => c"%",
+            Self::Concat => c".",
         }
     }
 }
@@ -182,18 +184,6 @@ fn format_filter_key(prefix: &[u8], key: &[u8], buf: &mut [u8; 1025]) -> usize {
     buf[prefix_len..prefix_len + key_len].copy_from_slice(&key[..key_len]);
     buf[prefix_len + key_len] = 0;
     prefix_len + key_len
-}
-
-/// Clamps a numeric result into Vim's tri-state boolean option encoding (`0`, `1`, `-1`).
-#[inline]
-const fn clamp_bool_option(value: i64) -> i32 {
-    if value == 0 {
-        0
-    } else if value >= 1 {
-        1
-    } else {
-        -1
-    }
 }
 
 /// RAII guard that restores `current_sctx` on drop.
@@ -269,58 +259,6 @@ impl Drop for HashTableLockGuard {
         // SAFETY: `self.0` was locked before creating this guard and remains valid until drop.
         unsafe {
             crate::hashtab::reovim_hash_unlock_full(self.0);
-        }
-    }
-}
-
-/// RAII guard that restores a temporarily overwritten byte on drop.
-struct ByteRestoreGuard {
-    ptr: *mut u8,
-    saved: u8,
-}
-
-impl Drop for ByteRestoreGuard {
-    fn drop(&mut self) {
-        // SAFETY: `self.ptr` remains valid for writes for the lifetime of this guard.
-        unsafe {
-            *self.ptr = self.saved;
-        }
-    }
-}
-
-/// RAII wrapper around `OptionValue` that frees its owned payload on drop.
-struct OwnedOptionValue(OptionValue);
-
-impl OwnedOptionValue {
-    const fn empty() -> Self {
-        Self(OptionValue {
-            kind: -1,
-            data: OptionData {
-                string: NativeString {
-                    data: ptr::null_mut(),
-                    len: 0,
-                },
-            },
-        })
-    }
-
-    const fn from_raw(val: OptionValue) -> Self {
-        Self(val)
-    }
-
-    fn replace(&mut self, next: OptionValue) {
-        *self = Self::from_raw(next);
-    }
-}
-
-impl Drop for OwnedOptionValue {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` is a valid `OptionValue` with identical layout to `crate::options::OptionValue`.
-        unsafe {
-            crate::options::reovim_optval_free(core::mem::transmute::<
-                super::OptionValue,
-                crate::options::OptionValue,
-            >(self.0));
         }
     }
 }
@@ -883,137 +821,164 @@ variable!(reovim_vars_cmdarg,(command:*mut userfunc::ExCommand,oldarg:*mut u8)->
     old
 });
 
-// `origin` is the List item that `input` is a copy of.
-variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,origin:Option<&ListItemRef<'_>>,copy:bool,constant:bool,endchars:*const u8,op:*const u8,command:Option<&userfunc::ExCommand>)->*mut u8,{
-    match *arg {
-        b'$' => {
-            return parser::reovim_ex_let_env(arg, input, constant, endchars, op);
-        }
-        b'&' => return reovim_vars_let_option(arg, input, constant, endchars, op),
-        b'@' => {
-            return parser::reovim_ex_let_register(arg, input, constant, endchars, op);
-        }
-        _ => {}
-    }
-    if *arg != b'{' && !crate::value::expression::reovim_eval_isnamec1(i32::from(*arg as i8)) {
-        (crate::value::typval_retired::reovim_value_string_error)(
-            crate::value::expression::evaluator::eval_host::invarg(),
-            arg,
-        );
-        return ptr::null_mut();
-    }
-    let mut cursor = Cursor::new(
-command_text(command, arg).unwrap_or_else(|| CStr::from_ptr(arg.cast())));
-    let Ok(target) = lvalue::get_lval(&mut cursor, lvalue::Purpose::Assign(&*input), 0, 2) else {
-        return ptr::null_mut();
+/// What a `:let` command says about each of its targets.
+#[derive(Clone, Copy)]
+pub(super) struct LetMode<'o> {
+    /// `:const`: the variable is locked.
+    pub(super) constant: bool,
+    /// The bytes that may come after the target; `None` allows any.
+    pub(super) endchars: Option<&'o [u8]>,
+    /// The operator before the `=`, or `=` itself.
+    pub(super) op: Option<&'o CStr>,
+}
+
+impl<'o> LetMode<'o> {
+    /// For a command that is not `:let` and just assigns.
+    pub(super) const PLAIN: Self = Self {
+        constant: false,
+        endchars: None,
+        op: None,
     };
-    if !endchars.is_null()
-        && !core::ffi::CStr::from_ptr(endchars.cast())
-            .to_bytes_with_nul()
-            .contains(&cursor.peek_after_white())
-    {
-        safe_tv::emit_error(c"E18: Unexpected characters in :let");
-        return ptr::null_mut();
+
+    /// The mode for a target in `[...]`.
+    const fn within_list(self, endchars: &'o [u8]) -> Self {
+        Self {
+            endchars: Some(endchars),
+            ..self
+        }
+    }
+
+    /// Whether a target may end at the cursor, which is reported otherwise.
+    pub(super) fn may_end_at(&self, cursor: &Cursor<'_>) -> bool {
+        let allowed = parser::is_allowed_let_endchar(self.endchars, cursor.peek_after_white());
+        if !allowed {
+            safe_tv::emit_error(c"E18: Unexpected characters in :let");
+        }
+        allowed
+    }
+
+    /// The operator of a compound assignment.
+    fn compound(&self) -> Option<(u8, &'o CStr)> {
+        let op = self.op?;
+        let first = *op.to_bytes().first()?;
+        (first != b'=').then_some((first, op))
+    }
+}
+
+/// Assigns `input` to the target at the cursor, moving it out unless `copy`. `origin` is the List
+/// item that `input` is a copy of.
+fn let_one(
+    cursor: &mut Cursor<'_>,
+    input: &mut Value,
+    origin: Option<&ListItemRef<'_>>,
+    copy: bool,
+    mode: &LetMode<'_>,
+) -> bool {
+    match cursor.peek() {
+        b'$' => return parser::let_env(cursor, input, mode),
+        b'&' => return let_option(cursor, input, mode),
+        b'@' => return parser::let_register(cursor, input, mode),
+        first => {
+            if first != b'{' && !crate::value::expression::reovim_eval_isnamec1(i32::from(first)) {
+                safe_tv::emit_string_error(reovim_base::errors::E_INVARG2, cursor.rest());
+                return false;
+            }
+        }
+    }
+    let Ok(target) = lvalue::get_lval(cursor, lvalue::Purpose::Assign(input), 0, 2) else {
+        return false;
+    };
+    if !mode.may_end_at(cursor) {
+        return false;
     }
     // What the script in an index left in the item is what gets assigned.
-    if target.ran_script && let Some(value) = origin.and_then(|origin| origin.value()) {
-        safe_tv::clear_val(&mut *input);
-        safe_tv::copy_temporary(value, &mut *input);
+    if target.ran_script
+        && let Some(value) = origin.and_then(|origin| origin.value())
+    {
+        safe_tv::clear_val(input);
+        safe_tv::copy_temporary(value, input);
     }
-    let op = (!op.is_null()).then(|| core::ffi::CStr::from_ptr(op.cast()));
-    target.assign(&mut *input, copy, constant, op);
-    arg.add(cursor.pos())
-});
-variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8,command:Option<&userfunc::ExCommand>)->i32,{
-    reovim_vars_let_from(start, input, None, copy, semicolon, count, constant, op, command)
-});
-variable!(reovim_vars_let_from,(start:*mut u8,input:*mut Value,origin:Option<&ListItemRef<'_>>,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8,command:Option<&userfunc::ExCommand>)->i32,{
-    if *start != b'[' {
-        return i32::from(!reovim_vars_let_one(start, input, origin, copy != 0, constant != 0, op, op, command).is_null());
+    // SAFETY: the target was resolved just now.
+    unsafe { target.assign(input, copy, mode.constant, mode.op) };
+    true
+}
+
+/// The `[a, b; c]` of `:let` and `:for`: how many names there are, and whether the last one takes
+/// the rest of the List.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TargetCount {
+    pub(super) names: i32,
+    pub(super) rest: bool,
+}
+
+/// Assigns `input` to the one target in `text`, or its items to those in `[...]`.
+pub(super) fn let_vars(
+    text: &CStr,
+    input: &mut Value,
+    origin: Option<&ListItemRef<'_>>,
+    copy: bool,
+    count: TargetCount,
+    mode: &LetMode<'_>,
+) -> bool {
+    let mut cursor = Cursor::new(text);
+    if cursor.peek() != b'[' {
+        return let_one(&mut cursor, input, origin, copy, mode);
     }
-    if (*input).kind != LIST {
+    if input.kind != LIST {
         safe_tv::emit_error(c"E714: List required");
-        return 0;
+        return false;
     }
-    let list = (*input).data.list;
-    let length = if list.is_null() { 0 } else { (*list).len };
-    if semicolon == 0 && count < length {
+    let length = input.as_list().map_or(0, |list| list.len);
+    if !count.rest && count.names < length {
         safe_tv::emit_error(c"E687: Less targets than List items");
-        return 0;
+        return false;
     }
-    if count - semicolon > length {
+    if count.names - i32::from(count.rest) > length {
         safe_tv::emit_error(c"E688: More targets than List items");
-        return 0;
+        return false;
     }
     // The index of a target can run a script that removes items from the List.
     let mut watch = idle_watch();
-    let mut walk = ListWalk::new(lvalue::OwnedValue::copy_of(&*input), &mut watch);
-    let mut remaining = length as usize;
-    let mut arg = start;
-    while *arg != b']' {
-        let current = walk.as_ref().and_then(|walk| Some((walk.position(), walk.current()?)));
-        let Some((position, (mut value, item))) = current else {
+    let Some(mut walk) = ListWalk::new(lvalue::OwnedValue::copy_of(input), &mut watch) else {
+        // A null List, which only `[; rest]` would get here with: that does not parse.
+        return true;
+    };
+    while cursor.peek() != b']' {
+        let position = walk.position();
+        let Some((mut value, item)) = walk.current() else {
             safe_tv::emit_error(c"E688: More targets than List items");
-            return 0;
+            return false;
         };
-        arg = reovim_vars_let_one(
-            whitespace(arg.add(1)),
-            value.as_mut_ptr(),
-            Some(&item),
-            false,
-            constant != 0,
-            c",;]".as_ptr().cast(),
-            op,
-            command,
-        );
-        if arg.is_null() {
-            return 0;
+        cursor.advance_white(1);
+        let within = mode.within_list(b",;]");
+        if !let_one(&mut cursor, value.as_mut(), Some(&item), false, &within) {
+            return false;
         }
-        remaining = remaining.saturating_sub(1);
-        if let Some(walk) = &mut walk {
-            walk.advance_from(position);
-        }
-        arg = whitespace(arg);
-        if *arg == b';' {
-            let Some(rest) = List::alloc_new(remaining as isize) else {
-                return 0;
-            };
-            if let Some(walk) = &mut walk {
+        walk.advance_from(position);
+        cursor.skip_white();
+        match cursor.peek() {
+            b',' | b']' => {}
+            b';' => {
+                let mut tail = lvalue::OwnedValue::empty();
+                let Some(mut rest) = tail.as_mut().alloc_list(-1) else {
+                    return false;
+                };
                 while let Some((item, _)) = walk.current() {
-                    rest.append_clone(item.as_ref());
+                    rest.append_value(item.into_inner());
                     walk.advance_from(walk.position());
                 }
+                cursor.advance_white(1);
+                let within = mode.within_list(b"]");
+                return let_one(&mut cursor, tail.as_mut(), None, false, &within);
             }
-            rest.refs += 1;
-            let mut tail = Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list: rest },
-            };
-            arg = reovim_vars_let_one(
-                whitespace(arg.add(1)),
-                &mut tail,
-                None,
-                false,
-                constant != 0,
-                c"]".as_ptr().cast(),
-                op,
-                command,
-            );
-            safe_tv::clear_val(&mut tail);
-            if arg.is_null() {
-                return 0;
+            _ => {
+                safe_tv::emit_internal_error(c"ex_let_vars()");
+                return false;
             }
-            break;
-        } else if !matches!(*arg, b',' | b']') {
-            crate::value::expression::evaluator::retired::hosts::internal_error(
-                c"ex_let_vars()".as_ptr().cast(),
-            );
-            return 0;
         }
     }
-    1
-});
+    true
+}
 
 #[derive(Clone, Copy)]
 enum VarAction {
@@ -1089,12 +1054,13 @@ fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<u
 variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
     let constant = (*command).index == crate::value::expression::evaluator::vars::retired::CMD_CONST;
     let mut arg = (*command).arg;
-    let mut count = 0;
+    let targets = command_text(command.as_ref(), arg).unwrap_or_else(|| CStr::from_ptr(arg.cast()));
+    let mut names = 0;
     let mut semicolon = 0;
-    let text = command_text(command.as_ref(), arg).unwrap_or_else(|| CStr::from_ptr(arg.cast()));
-    let Some(end) = super::skip_var_list_text(text, &mut count, &mut semicolon, false) else {
+    let Some(end) = super::skip_var_list_text(targets, &mut names, &mut semicolon, false) else {
         return;
     };
+    let count = TargetCount { names, rest: semicolon != 0 };
     let expr = whitespace(arg.add(end));
     let expr_bytes = command_text(command.as_ref(), expr).unwrap_or_else(|| CStr::from_ptr(expr.cast())).to_bytes();
     let Some((assign_op, consumed)) = AssignOp::parse_ex_let(expr_bytes) else {
@@ -1121,23 +1087,18 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
                 data: Payload { list },
             };
             if (*command).skip == 0 {
-                reovim_vars_let_vars(
-                    (*command).arg,
-                    &mut value,
-                    0,
-                    semicolon,
-                    count,
-                    i32::from(constant),
-                    c"=".as_ptr().cast(),
-                    command.as_ref(),
-                );
+                // The heredoc may have cut the command after its first line.
+                let targets = command_text(command.as_ref(), (*command).arg)
+                    .unwrap_or_else(|| CStr::from_ptr((*command).arg.cast()));
+                let mode = LetMode { constant, endchars: Some(b"="), op: Some(c"=") };
+                let_vars(targets, &mut value, None, false, count, &mode);
             }
             crate::value::typval_retired::entry_tv_clear(&mut value);
         }
         return;
     }
     let mut value = userfunc::empty_value();
-    let op = assign_op.op_cstr();
+    let op = Some(assign_op.op_cstr());
     let expr = whitespace(expr.add(consumed));
     let mut context = EvalArg::parsing();
     reovim_fill_evalarg_from_eap(
@@ -1151,16 +1112,8 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
     };
     reovim_clear_evalarg(&mut context, command.cast());
     if (*command).skip == 0 && result != 0 {
-        reovim_vars_let_vars(
-            (*command).arg,
-            &mut value,
-            0,
-            semicolon,
-            count,
-            i32::from(constant),
-            op.as_ptr(),
-                    command.as_ref(),
-        );
+        let mode = LetMode { constant, endchars: op.map(CStr::to_bytes), op };
+        let_vars(targets, &mut value, None, false, count, &mode);
     }
     if result != 0 {
         crate::value::typval_retired::entry_tv_clear(&mut value);
@@ -1568,128 +1521,45 @@ variable!(reovim_vars_list_arguments,(command:*mut userfunc::ExCommand,arg:*cons
         arg
 });
 
-variable!(reovim_vars_let_option,(arg:*mut u8,input:*mut Value,constant:bool,endchars:*const u8,op:*const u8)->*mut u8,{
-    let mut arg = arg;
-    if constant {
+/// `:let &option = value`, with the cursor at the `&`.
+pub(super) fn let_option(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>) -> bool {
+    if mode.constant {
         safe_tv::emit_error(c"E996: Cannot lock an option");
-        return ptr::null_mut();
+        return false;
     }
-    let mut index = 0;
-    let mut flags = 0;
-    let end = parser::reovim_find_option_var_end(
-        (&mut arg as *mut *mut u8).cast(),
-        &mut index,
-        &mut flags,
-    )
-    .cast_mut();
-    if end.is_null()
-        || (!endchars.is_null()
-            && !core::ffi::CStr::from_ptr(endchars.cast())
-                .to_bytes_with_nul()
-                .contains(&*whitespace(end)))
-    {
+    let Some(found) = parser::read_option_name(cursor) else {
         safe_tv::emit_error(c"E18: Unexpected characters in :let");
-        return ptr::null_mut();
-    }
-    let saved_end = *end;
-    *end = 0;
-    let _end_guard = ByteRestoreGuard {
-        ptr: end,
-        saved: saved_end,
+        return false;
     };
-        let tty =
-            crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(arg);
-        let hidden = retired::is_option_hidden(index);
-        let current = OwnedOptionValue::from_raw(if tty {
-            core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                crate::options::reovim_get_tty_option(arg),
-            )
-        } else {
-            core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                crate::options::reovim_get_option_value(index, flags),
-            )
-        });
-        let mut new = OwnedOptionValue::empty();
-        if current.0.kind == -1 {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                super::eval_host::unknown_option(),
-                arg,
-            );
-            return ptr::null_mut();
-        }
-        if !op.is_null()
-            && *op != b'='
-            && ((current.0.kind != 2 && *op == b'.') || (current.0.kind == 2 && *op != b'.'))
+    if !mode.may_end_at(cursor) {
+        return false;
+    }
+    lvalue::with_terminated(found.name, |name| {
+        let option = OptionRef::new(name, found.index, found.scope);
+        let Some(current) = option.current() else {
+            safe_tv::emit_string_error(c"E355: Unknown option: %s", name);
+            return false;
+        };
+        let compound = mode.compound();
+        if let Some((first, op)) = compound
+            && !current.takes_operator(first)
         {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E734: Wrong variable type for %s=".as_ptr().cast(),
-                op,
-            );
-            return ptr::null_mut();
+            safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op);
+            return false;
         }
-        let mut error = false;
-        new.replace(reovim_tv_to_optval(input, index, arg, &mut error));
-        if error {
-            return ptr::null_mut();
-        }
-        assert_eq!(current.0.kind, new.0.kind);
-        if !op.is_null() && *op != b'=' {
-            if !hidden && matches!(current.0.kind, 0 | 1) {
-                let old = if current.0.kind == 1 {
-                    current.0.data.number
-                } else {
-                    i64::from(current.0.data.boolean)
-                };
-                let number = if new.0.kind == 1 {
-                    new.0.data.number
-                } else {
-                    i64::from(new.0.data.boolean)
-                };
-                let changed = match *op {
-                    b'+' => old.wrapping_add(number),
-                    b'-' => old.wrapping_sub(number),
-                    b'*' => old.wrapping_mul(number),
-                    b'/' => crate::value::expression::reovim_num_divide(old, number),
-                    b'%' => crate::value::expression::reovim_num_modulus(old, number),
-                    _ => number,
-                };
-                if current.0.kind == 1 {
-                    new.0.data.number = changed;
-                } else {
-                    new.0.data.boolean = clamp_bool_option(changed);
-                }
-            } else if !hidden && current.0.kind == 2 {
-                let a = current.0.data.string.data;
-                let b = new.0.data.string.data;
-                if !a.is_null() && !b.is_null() {
-                    let abytes = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
-                    let bbytes = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
-                    let total_len = abytes.len() + bbytes.len();
-                    let combined = crate::allocation::xmalloc(total_len + 1).cast::<u8>();
-                    let dst = core::slice::from_raw_parts_mut(combined, total_len + 1);
-                    dst[..abytes.len()].copy_from_slice(abytes);
-                    dst[abytes.len()..total_len].copy_from_slice(bbytes);
-                    dst[total_len] = 0;
-                    let mut replacement = new.0;
-                    replacement.data.string = NativeString {
-                        data: combined,
-                        len: total_len,
-                    };
-                    new.replace(replacement);
-                }
+        let Ok(new) = option.convert(value) else {
+            return false;
+        };
+        match (new, compound) {
+            (None, _) => {}
+            (Some(new), Some((op, _))) if !retired::is_option_hidden(found.index) => {
+                option.set(&current.combine(op, new));
             }
+            (Some(new), _) => option.set(&new),
         }
-        let error = crate::options::reovim_set_option_value_handle_tty(
-            arg,
-            index,
-            core::mem::transmute::<OptionValue, crate::options::OptionValue>(new.0),
-            flags,
-        );
-        if !error.is_null() {
-            (crate::value::typval_retired::reovim_value_message)(error);
-        }
-        end
-});
+        true
+    })
+}
 
 fn adopt_option_context(which: usize) {
     // SAFETY: `which` is a valid index into `expr_options()` on the editor main thread.
@@ -2034,9 +1904,9 @@ pub use self::{
 mod vars_safe_tests {
     use super::{
         AssignOp, CmdArgOpts, DICT, FUNC, HeredocHeader, HeredocHeaderError, LIST, NUMBER, PARTIAL,
-        STRING, VarScope, clamp_bool_option, common_prefix_len, format_cmdarg_bytes,
-        format_filter_key, is_restart_reason, leading_ws_len, parse_heredoc_header_bytes,
-        value_list_marker, vimvar_item_flags,
+        STRING, VarScope, common_prefix_len, format_cmdarg_bytes, format_filter_key,
+        is_restart_reason, leading_ws_len, parse_heredoc_header_bytes, value_list_marker,
+        vimvar_item_flags,
     };
 
     #[test]
@@ -2060,8 +1930,8 @@ mod vars_safe_tests {
         assert_eq!(AssignOp::parse_ex_let(b"/= 2"), Some((AssignOp::Div, 2)));
         assert_eq!(AssignOp::parse_ex_let(b"%= 2"), Some((AssignOp::Mod, 2)));
         assert_eq!(AssignOp::parse_ex_let(b"foo"), None);
-        assert_eq!(AssignOp::Concat.op_cstr(), [b'.', 0]);
-        assert_eq!(AssignOp::Heredoc.op_cstr(), [b'=', 0]);
+        assert_eq!(AssignOp::Concat.op_cstr(), c".");
+        assert_eq!(AssignOp::Heredoc.op_cstr(), c"=");
 
         assert_eq!(VarScope::from_scope_prefix(b"g:"), Some(VarScope::Global));
         assert_eq!(VarScope::from_scope_prefix(b"b:"), Some(VarScope::Buffer));
@@ -2091,10 +1961,6 @@ mod vars_safe_tests {
         assert!(is_restart_reason(b"restart"));
         assert!(is_restart_reason(b"restart!"));
         assert!(!is_restart_reason(b"normal"));
-
-        assert_eq!(clamp_bool_option(0), 0);
-        assert_eq!(clamp_bool_option(5), 1);
-        assert_eq!(clamp_bool_option(-3), -1);
 
         let mut buf = [0xAAu8; 1025];
         let len = format_filter_key(b"v:", b"progname", &mut buf);

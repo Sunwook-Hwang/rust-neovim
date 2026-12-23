@@ -2,7 +2,6 @@
 //! do not depend upward on `L3` (`regex`, `search`), `L4` (`command`, `expression`),
 //! `L5` (`input`, `value::marks`), or `L6` (`screen`).
 
-use crate::options::OptionString;
 use crate::value::Callback;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
@@ -615,20 +614,7 @@ pub struct NativeString {
     pub len: usize,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union OptionData {
-    pub boolean: i32,
-    pub number: i64,
-    pub string: NativeString,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OptionValue {
-    pub kind: i32,
-    pub data: OptionData,
-}
+pub use reovim_base::options_consts::{OptionData, OptionString, OptionValue};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
