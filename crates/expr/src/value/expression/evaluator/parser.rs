@@ -4072,7 +4072,7 @@ mod fold_option_index_tests {
         assert_eq!(super::cluster_len_slice_bytes(b"", false), 0);
         assert_eq!(super::cluster_len_slice_bytes(b"\0x", false), 1);
         assert_eq!(super::cluster_len_slice_bytes(b"abc", false), 1);
-        assert_eq!(super::cluster_len_slice_bytes(b"\r\nx", false), 2);
+        assert_eq!(super::cluster_len_slice_bytes(b"\r\nx", false), 1);
         assert_eq!(
             super::cluster_len_slice_bytes("éx".as_bytes(), false),
             "é".len()

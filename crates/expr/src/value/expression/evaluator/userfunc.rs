@@ -4697,7 +4697,14 @@ mod heredoc_tests {
             super::empty_value(),
         ];
         super::clear_values_rev(&mut vals);
-        assert!(vals.iter().all(|v| v.kind == super::UNKNOWN));
+        // As tv_clear() in C: a cleared number is 0 and stays a number.
+        assert!(vals[..2].iter().all(|v| v.kind == super::NUMBER));
+        assert!(
+            vals[..2]
+                .iter()
+                .all(|v| crate::value::expression::safe_tv::number_or_zero(v) == 0)
+        );
+        assert_eq!(vals[2].kind, super::UNKNOWN);
     }
 
     #[test]

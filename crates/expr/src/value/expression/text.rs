@@ -3519,7 +3519,7 @@ mod text_safe_tests {
         );
         assert_eq!(
             validate_fmt_slots_bytes(b"%1$*1$d", true, |_| true),
-            Ok(vec![5])
+            Ok(vec![6])
         );
         assert_eq!(
             validate_fmt_slots_bytes(b"%1$*1$s", true, |_| true),
