@@ -977,8 +977,7 @@ fn f_setcellwidths_live(eval_args: EvalArgs<'_>) {
         return;
     }
     crate::unicode::bump_cellwidths_generation();
-    // SAFETY: Marks all windows dirty for redraw on the main thread.
-    unsafe { super::changed_windows() };
+    super::changed_windows();
     mbyte_hf::redraw();
 }
 

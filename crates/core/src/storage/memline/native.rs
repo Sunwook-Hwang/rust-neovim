@@ -575,8 +575,7 @@ pub(super) fn home_name(name: &core::ffi::CStr) -> *mut u8 {
     unsafe { home_replace_save(ptr::null_mut(), name.as_ptr().cast()) }
 }
 pub(super) fn flush_input() {
-    // SAFETY: Runs on the editor main thread with initialized input buffers.
-    unsafe { flush_buffers(FLUSH_TYPEAHEAD) }
+    flush_buffers(FLUSH_TYPEAHEAD)
 }
 pub(super) fn make_directory(name: &core::ffi::CStr) {
     if let Err(err) = std::fs::create_dir_all(cstr_to_path(name)) {

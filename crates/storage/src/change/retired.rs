@@ -104,6 +104,5 @@ pub(super) fn open_cinkeys(dir: i32, white: bool) -> bool {
     } else {
         KEY_OPEN_BACK
     };
-    // SAFETY: `in_cinkeys` reads current buffer cinkeys option on the main thread.
-    unsafe { in_cinkeys(key, i32::from(b' '), white) }
+    in_cinkeys(key, i32::from(b' '), white)
 }

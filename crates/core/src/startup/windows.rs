@@ -49,15 +49,12 @@ fn rewind(tabs: bool) {
     }
 }
 fn interrupted() -> bool {
-    // SAFETY: Polls `got_int` and consumes pending interrupt key on the main thread.
-    unsafe {
-        os_breakcheck();
-        if reovim_base::editor_globals::got_int() {
-            vgetc();
-            true
-        } else {
-            false
-        }
+    os_breakcheck();
+    if reovim_base::editor_globals::got_int() {
+        vgetc();
+        true
+    } else {
+        false
     }
 }
 fn quit_if_last() {

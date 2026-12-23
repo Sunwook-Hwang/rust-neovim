@@ -2560,10 +2560,7 @@ fn leave_tabpage(
             return 0;
         }
     }
-    // SAFETY: Resets global drag-window pointer on the editor main thread.
-    unsafe {
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_reset_dragwin();
-    }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_reset_dragwin();
     let curwin_ref = super::host::curwin_live().map(LiveWindow::raw);
     let prevwin_ref = super::host::prevwin_live().map(LiveWindow::raw);
     let firstwin_ref = super::host::firstwin_live().map(LiveWindow::raw);

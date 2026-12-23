@@ -1098,8 +1098,7 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as list_poll;
     #[inline]
     pub(crate) fn real_state() -> i32 {
-        // SAFETY: Queries current editor mode state on the main thread.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state() }
+        crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state()
     }
     #[inline]
     pub(crate) fn cursor_down(w: reovim_base::typed_refs::LiveWindow<'_>, n: i32) {

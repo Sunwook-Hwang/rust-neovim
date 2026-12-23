@@ -716,8 +716,7 @@ pub(crate) fn reovim_ex_join(e: &mut ExCommand<'_>) {
                 count,
                 insert_space,
             } => {
-                // SAFETY: `plan_join` keeps the joined lines inside the current buffer.
-                unsafe { super::ex_docmd_retired::do_join(count, insert_space, true, true, true) };
+                super::ex_docmd_retired::do_join(count, insert_space, true, true, true);
                 begin_line(BeginLineMode::FirstNonBlank);
                 PrintFlags::from_raw(e.flags)
             }

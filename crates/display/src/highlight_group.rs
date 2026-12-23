@@ -692,11 +692,8 @@ pub unsafe extern "C" fn set_attr(index: i32) {
     };
     let attr = crate::highlight::core::hl_get_syn_attr(0, index + 1, attrs);
     host::update_group(index, |slot| slot.attr = attr);
-    // SAFETY: Checks cursor highlight usage and updates UI mode info on main thread.
-    unsafe {
-        if cursor_uses_group(index + 1) {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
-        }
+    if cursor_uses_group(index + 1) {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
     }
 }
 /// # Safety

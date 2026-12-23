@@ -304,8 +304,7 @@ fn suggest_intern(su: &mut SugInfo, interactive: bool) {
 
     // When CTRL-C was hit while searching do show the results. Only clear got_int when
     // using a command, not for spellsuggest().
-    // SAFETY: Main-thread interrupt check and optional `plain_vgetc` drain on interactive mode.
-    unsafe {
+    {
         os_breakcheck();
         if interactive && reovim_base::editor_globals::got_int() {
             plain_vgetc();

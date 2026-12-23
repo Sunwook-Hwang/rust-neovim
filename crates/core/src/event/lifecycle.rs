@@ -72,8 +72,7 @@ pub fn reovim_event_teardown() -> bool {
     // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_dump_pum_width_stats() };
     crate::script::lua_abi::dump_lua_hotpath_stats();
-    // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
-    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_i_dump_breakindent_stats() };
+    crate::upcalls_l5_edit::reovim_upcall_l5e_i_dump_breakindent_stats();
     // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_dump_userfunc_stats() };
     crate::value::window::frame::dump_write_copy_stats();
@@ -83,8 +82,7 @@ pub fn reovim_event_teardown() -> bool {
     // SAFETY: Exit-time L6 API dispatch stats dump has no preconditions.
     unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_dump_dispatch_stats() };
     crate::autocmd::engine::dump_fire_stats();
-    // SAFETY: Exit-time L5 cinkeys stats dump has no preconditions.
-    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_dump_cinkeys_stats() };
+    crate::upcalls_l5_edit::reovim_upcall_l5e_ci_dump_cinkeys_stats();
     let main_loop: *mut c_void = crate::startup::globals_retired::main_loop.get().cast();
     // SAFETY: Called once during main-thread teardown with exclusive ownership of `main_loop`.
     unsafe {

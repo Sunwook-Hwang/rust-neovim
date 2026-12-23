@@ -611,8 +611,7 @@ fn open_in_split(e: &mut ExCommand<'_>, old: *mut c_void) {
         current.write(win::SCROLLBIND, 0);
         current.write(win::CURSORBIND, 0);
     } else {
-        // SAFETY: The windows of the current tab page are live.
-        unsafe { super::ex_docmd_retired::do_check_scrollbind(false) };
+        super::ex_docmd_retired::do_check_scrollbind(false);
     }
     edit_command(e, old);
 }

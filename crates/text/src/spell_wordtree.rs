@@ -254,14 +254,11 @@ pub fn compress(spin: &mut SpellInfo, root: Option<NodeId>, name: &CStr) {
         &mut ht,
         &mut tot,
         &mut |do_break| {
-            // SAFETY: Main-thread read of `got_int` and periodic breakcheck upcall.
-            unsafe {
-                if do_break {
-                    veryfast_breakcheck();
-                    false
-                } else {
-                    reovim_base::editor_globals::got_int()
-                }
+            if do_break {
+                veryfast_breakcheck();
+                false
+            } else {
+                reovim_base::editor_globals::got_int()
             }
         },
     );

@@ -26,7 +26,7 @@ unsafe extern "C-unwind" {
     /// `cloexec` callback for `memfile`.
     /// `os_breakcheck` callback for `memfile`.
     /// `os_char_avail` callback for `memfile`.
-    pub fn reovim_upcall_l5i_os_char_avail() -> bool;
+    pub safe fn reovim_upcall_l5i_os_char_avail() -> bool;
     /// `FullName_save` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_full_name_save(fname: *const u8, force: bool) -> *mut u8;
     /// `ml_get_buf` callback for `memfile`.
@@ -290,21 +290,21 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5c_set_topline(a: *mut c_void, b: i32);
     pub fn reovim_upcall_l5c_approximate_botline_win(a: *mut c_void);
     pub fn reovim_upcall_l5c_sms_marker_overlap(a: *mut c_void, b: i32) -> i32;
-    pub fn reovim_upcall_l5e_m_col_adjust(a: i32, b: i32, c: i32, d: i32, e: i32);
-    pub fn reovim_upcall_l5e_i_set_indent(a: i32, b: i32) -> bool;
+    pub safe fn reovim_upcall_l5e_m_col_adjust(a: i32, b: i32, c: i32, d: i32, e: i32);
+    pub safe fn reovim_upcall_l5e_i_set_indent(a: i32, b: i32) -> bool;
     pub fn reovim_upcall_l5e_i_copy_indent(a: i32, b: *mut u8) -> bool;
     pub fn reovim_upcall_l5e_i_get_sw_value(a: *mut c_void) -> i32;
     pub fn reovim_upcall_l5e_i_fixthisline(a: unsafe extern "C" fn() -> i32);
-    pub fn reovim_upcall_l5e_i_may_do_si() -> bool;
-    pub fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> bool;
+    pub safe fn reovim_upcall_l5e_i_may_do_si() -> bool;
+    pub safe fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> bool;
     pub fn reovim_upcall_l5e_i_size_ts(a: *const u8, b: i64, c: *mut i32) -> i32;
-    pub fn reovim_upcall_l5e_i_native_edit_findmatch(a: i32) -> *mut reovim_base::Position;
+    pub safe fn reovim_upcall_l5e_i_native_edit_findmatch(a: i32) -> *mut reovim_base::Position;
     pub fn reovim_upcall_l5e_ci_cin_is_cinword(a: *const u8) -> bool;
-    pub fn reovim_upcall_l5e_ci_do_c_expr_indent();
-    pub fn reovim_upcall_l5e_ci_in_cinkeys(a: i32, b: i32, c: bool) -> bool;
-    pub fn reovim_upcall_l5e_tf_comp_textwidth(a: bool) -> i32;
-    pub fn reovim_upcall_l5e_tf_has_format_option(a: i32) -> bool;
-    pub fn reovim_upcall_l5i_compl_active() -> bool;
+    pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
+    pub safe fn reovim_upcall_l5e_ci_in_cinkeys(a: i32, b: i32, c: bool) -> bool;
+    pub safe fn reovim_upcall_l5e_tf_comp_textwidth(a: bool) -> i32;
+    pub safe fn reovim_upcall_l5e_tf_has_format_option(a: i32) -> bool;
+    pub safe fn reovim_upcall_l5i_compl_active() -> bool;
     pub fn reovim_upcall_l5i_edit_prompt_text() -> *mut u8;
     pub fn reovim_upcall_l5i_edit_replace_push(a: *mut u8, b: usize);
     pub fn reovim_upcall_l5i_edit_replace_push_nul();

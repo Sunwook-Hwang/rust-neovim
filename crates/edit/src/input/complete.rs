@@ -2067,8 +2067,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn magic_isset() -> bool {
-        // SAFETY: Main-thread options runtime is live.
-        unsafe { crate::options::reovim_magic_isset() }
+        crate::options::reovim_magic_isset()
     }
 
     #[inline]

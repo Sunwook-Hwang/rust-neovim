@@ -146,8 +146,7 @@ pub(crate) fn reovim_ex_global(e: &mut ExCommand<'_>) {
     } else {
         Wanted::Matching
     };
-    // SAFETY: Only reads 'magic' and the modifier that overrules it.
-    let magic = unsafe { crate::options::magic_isset() };
+    let magic = crate::options::magic_isset();
     let argument = GlobalArgument::parse(e.arg(), magic, |first| {
         reovim_sub_delimiter(i32::from(first as i8)) != 0
     });

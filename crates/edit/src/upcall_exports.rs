@@ -8,9 +8,15 @@ type B = bool;
 type N = i32;
 type V = *mut c_void;
 macro_rules! e {
+    // For a definition that is itself a safe `fn` over scalars: a caller has nothing to uphold.
+    (safe $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+            $b
+        }
+    };
     ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        #[allow(unused_unsafe)]
         pub unsafe extern "C-unwind" fn $n($($a: $t),*) -> $r {
             // SAFETY: Caller obeys target L5 normal_mode/state ABI contract; static host is a singleton.
             unsafe { $b }
@@ -18,14 +24,13 @@ macro_rules! e {
     };
     ($n:ident, ($($a:ident : $t:ty),* $(,)?), $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        #[allow(unused_unsafe)]
         pub unsafe extern "C-unwind" fn $n($($a: $t),*) {
             // SAFETY: Caller obeys target L5 marks/tui ABI contract; static host is a singleton.
             unsafe { $b }
         }
     };
 }
-e!(reovim_upcall_l5i_nm_op_pending, () -> B, nmr::entry_op_pending());
+e!(safe reovim_upcall_l5i_nm_op_pending, () -> B, nmr::entry_op_pending());
 e!(
     reovim_upcall_l5i_st_virtual_active,
     (a: V) -> B,

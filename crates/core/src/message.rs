@@ -2997,8 +2997,7 @@ fn is_messaging() -> bool {
     let lazyredraw = reovim_base::option_values::LAZYREDRAW.get();
     let key_typed = reovim_base::editor_globals::key_typed();
     let lazy_suppressed = if lazyredraw && !key_typed {
-        // SAFETY: Queries main-thread input buffer availability when 'lazyredraw' is set.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() }
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail()
     } else {
         false
     };

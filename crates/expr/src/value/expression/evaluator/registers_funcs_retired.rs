@@ -25,8 +25,7 @@ fn register_name(num: i32) -> i32 {
 
 /// `get_register_name(get_unname_register())`.
 pub(super) fn unnamed_name() -> i32 {
-    // SAFETY: L5 register lookup on the main thread.
-    let raw = unsafe { get_unname_register() };
+    let raw = get_unname_register();
     register_name(raw)
 }
 /// `get_yank_register(name, YREG_YANK)`.

@@ -4,7 +4,7 @@ use core::ffi::c_void;
 
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_path_option_var(which: i32) -> *const c_void;
-    pub fn reovim_upcall_l5i_os_veryfast_breakcheck();
+    pub safe fn reovim_upcall_l5i_os_veryfast_breakcheck();
     pub safe fn reovim_upcall_l5i_os_fast_breakcheck();
     pub fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32;
     pub fn reovim_upcall_l3_spell_wordtree_compressing();
@@ -48,7 +48,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub safe fn reovim_upcall_l5i_os_breakcheck();
-    pub fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;
+    pub safe fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;
     pub fn reovim_upcall_l3_spell_sugdrive_expr_each(
         badword: *mut u8,
         expr: *mut u8,
@@ -154,7 +154,7 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l5e_i_native_message(msg: *const u8);
     pub fn reovim_upcall_l5e_i_native_message_arg(msg: *const u8, arg: *const u8);
-    pub fn reovim_upcall_l5e_i_native_tabstop() -> i32;
+    pub safe fn reovim_upcall_l5e_i_native_tabstop() -> i32;
     // L3 regex engine upcalls.
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
@@ -196,8 +196,8 @@ unsafe extern "C-unwind" {
         g: i32,
     ) -> i32;
     pub safe fn reovim_upcall_l5i_os_line_breakcheck();
-    pub fn reovim_upcall_l5i_compl_interrupted() -> bool;
-    pub fn reovim_upcall_l5i_compl_check_keys(a: i32, b: bool);
+    pub safe fn reovim_upcall_l5i_compl_interrupted() -> bool;
+    pub safe fn reovim_upcall_l5i_compl_check_keys(a: i32, b: bool);
     pub safe fn reovim_upcall_l4e_sub_message(a: bool) -> bool;
     pub fn reovim_upcall_l2s_ml_append_current(n: i32, p: *mut u8, len: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;

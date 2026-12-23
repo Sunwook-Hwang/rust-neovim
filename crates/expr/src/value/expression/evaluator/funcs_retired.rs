@@ -94,8 +94,7 @@ pub mod native {
         regname: i32,
         mode: i32,
     ) -> *mut crate::value::abi_types::YankRegister {
-        // SAFETY: link-time L5 register lookup returning YankRegister pointer.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_yank(regname, mode).cast() }
+        crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_yank(regname, mode).cast()
     }
     pub(crate) use crate::keycodes::retired::entry_vim_strsave_escape_ks as vim_strsave_escape_ks;
     pub(crate) use crate::message::msg_putchar;

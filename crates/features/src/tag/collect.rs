@@ -301,8 +301,7 @@ fn add(
     }
 }
 fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mut c_void) {
-    // SAFETY: Caller passes valid `State`, `MatchArgs`, optional `buffer_file`, and `frame`.
-    unsafe {
+    {
         let mut tag = Pointers::default();
         let mut info = SearchInfo::default();
         let mut hash = 0;

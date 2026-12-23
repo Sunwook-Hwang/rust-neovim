@@ -128,7 +128,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_reovim_get_winbuf_options(
         buffer_options: i32,
     ) -> *mut crate::value::Dict;
-    pub fn reovim_upcall_opt_reovim_magic_isset() -> bool;
+    pub safe fn reovim_upcall_opt_reovim_magic_isset() -> bool;
     pub fn reovim_upcall_opt_reovim_makefoldset(stream: *mut c_void) -> i32;
     pub fn reovim_upcall_opt_reovim_makeset(
         stream: *mut c_void,

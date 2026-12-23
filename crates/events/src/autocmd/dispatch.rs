@@ -75,8 +75,7 @@ pub(super) fn apply_group(
     super::engine::apply(event, fname, io, force, group, buf, eap, data.cast())
 }
 fn cursorhold() -> bool {
-    // SAFETY: Queries editor real state on the main thread.
-    let real_state = unsafe { super::retired::get_real_state() };
+    let real_state = super::retired::get_real_state();
     has_event(cursorhold_event_for_state(real_state))
 }
 macro_rules! export {

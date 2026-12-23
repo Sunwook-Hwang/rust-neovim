@@ -92,15 +92,11 @@ fn add_completion_infercase(word_z: &CStr, len: i32, dir: i32) -> i32 {
 }
 
 fn is_compl_interrupted() -> bool {
-    // SAFETY: `compl_interrupted` reads main-thread completion interrupt state.
-    unsafe { compl_interrupted() }
+    compl_interrupted()
 }
 
 fn check_compl_keys() {
-    // SAFETY: `compl_check_keys` polls pending keystrokes on the main editor thread.
-    unsafe {
-        compl_check_keys(50, false);
-    }
+    compl_check_keys(50, false);
 }
 
 #[inline]

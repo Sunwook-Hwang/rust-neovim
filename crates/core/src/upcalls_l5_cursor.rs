@@ -20,7 +20,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5c_get_cursor_line_ptr() -> *mut u8;
     pub fn reovim_upcall_l5c_get_cursor_pos_ptr() -> *mut u8;
     pub fn reovim_upcall_l5c_getviscol() -> N;
-    pub fn reovim_upcall_l5c_gchar_cursor() -> N;
+    pub safe fn reovim_upcall_l5c_gchar_cursor() -> N;
     pub fn reovim_upcall_l5c_getvcol(a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N);
     pub fn reovim_upcall_l5c_getvvcol(a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N);
     pub fn reovim_upcall_l5c_plines_m_win_fill(a: V, b: N, c: N) -> N;
@@ -48,7 +48,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5c_validate_botline_win(a: V);
     pub fn reovim_upcall_l5c_invalidate_botline_win(a: V);
     pub fn reovim_upcall_l5c_changed_window_setting(a: V);
-    pub fn reovim_upcall_l5c_changed_window_setting_all();
+    pub safe fn reovim_upcall_l5c_changed_window_setting_all();
     pub safe fn reovim_upcall_l5c_changed_line_abv_curs();
     pub fn reovim_upcall_l5c_changed_line_abv_curs_win(a: V);
     pub fn reovim_upcall_l5c_changed_cline_bef_curs(a: V);
@@ -81,11 +81,11 @@ unsafe extern "C-unwind" {
         g: B,
     );
     pub safe fn reovim_upcall_l5c_setmouse();
-    pub fn reovim_upcall_l5c_reset_dragwin();
+    pub safe fn reovim_upcall_l5c_reset_dragwin();
     pub fn reovim_upcall_l5c_mouse_find_win_inner(a: *mut N, b: *mut N, c: *mut N) -> V;
     pub fn reovim_upcall_l5c_jump_to_mouse(a: N, b: *mut B, c: N) -> N;
-    pub fn reovim_upcall_l5c_cursor_mode_uses_syn_id(a: N) -> B;
-    pub fn reovim_upcall_l5c_parse_shape_opt(a: N) -> U;
+    pub safe fn reovim_upcall_l5c_cursor_mode_uses_syn_id(a: N) -> B;
+    pub safe fn reovim_upcall_l5c_parse_shape_opt(a: N) -> U;
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.

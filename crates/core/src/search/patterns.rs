@@ -4105,8 +4105,7 @@ fn skip_regexp_ex(
 #[inline]
 fn magic(pat: &core::ffi::CStr) -> i32 {
     let mut m = 3i32;
-    // SAFETY: `magic_set` reads the global `'magic'` option on the main thread.
-    let use_magic = unsafe { magic_set() };
+    let use_magic = magic_set();
     skip_regexp_ex(pat, 0, use_magic, None, Some(&mut m));
     m
 }
@@ -4206,8 +4205,7 @@ fn move_position(pos: &mut crate::value::mbyte::Position, forward: bool, skipnul
 use crate::upcalls_features::reovim_upcall_feat_fold_open_cursor as fold_open;
 #[inline]
 fn start_select() {
-    // SAFETY: Called on the editor main thread to start select mode if configured.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_may_start_select(i32::from(b'c')) }
+    crate::upcalls_l5_input::reovim_upcall_l5i_nm_may_start_select(i32::from(b'c'))
 }
 #[inline]
 fn show_count(s: &core::ffi::CStr) {

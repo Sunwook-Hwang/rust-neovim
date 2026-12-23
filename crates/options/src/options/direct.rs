@@ -230,42 +230,44 @@ pub(super) mod host_fns {
     host_forward!(call completion_lua_pattern(xp: *mut c_void) => crate::upcalls::reovim_lua_expand_pat(xp));
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──
-    host_forward!(cmdline_digraph(ch: i32) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_dig_do);
-    host_forward!(cmdline_get_digraph(cmdline: bool) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_dig_get);
-    host_forward!(stuff_character(c: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff);
-    host_forward!(completion_character_available() -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail);
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail as completion_character_available;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuff_character;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc as completion_peek_character;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_do as cmdline_digraph;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get as cmdline_get_digraph;
     host_forward!(cmdline_insert_typeahead(s: *mut u8, noremap: i32, offset: i32, nottyped: bool, silent: bool) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf);
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc as cmdline_plain_character;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty as command_stuff_empty;
-    host_forward!(command_peek_any() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc_any);
-    host_forward!(cmdline_plain_character() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc);
-    host_forward!(cmdline_unget_character(c: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_buf_vungetc);
-    host_forward!(cmdline_get_character() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc);
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc as cmdline_get_character;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc_any as command_peek_any;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vungetc as cmdline_unget_character;
     host_forward!(cmdline_stuff_read_buffer(s: *const u8) => crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff_spec);
-    host_forward!(cmdline_execute_lua(may_repeat: bool, discard: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_buf_map_execute_lua);
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as completion_beep_flush;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_map_execute_lua as cmdline_execute_lua;
     host_forward!(call completion_mappings(pat: *mut u8, regmatch: *mut crate::value::abi_types::Match, count: *mut i32, matches: *mut *mut *mut u8) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_map_expand( pat, regmatch.cast(), count, matches, ));
     host_forward!(cmdline_check_abbreviation(c: i32, line: *mut u8, col: i32, mincol: i32) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr);
     host_forward!(command_language_mapping(rhs: *const u8, mode: i32, abbr: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode);
     host_forward!(#[allow(clippy::too_many_arguments)] completion_map_context(xp: *mut c_void, cmd: *mut u8, arg: *mut u8, force: bool, abbrev: bool, unmap: bool, index: i32) -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context);
     host_forward!(call cmdwin_add_mapping(lhs: *const u8, rhs: *const u8, mode: i32, buffer: bool) => crate::upcalls_l5_input::reovim_upcall_l5i_map_add( lhs.cast_mut(), rhs.cast_mut(), mode, buffer, ));
-    host_forward!(command_safe_state(safe: bool) => crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_safestate);
-    host_forward!(cmdline_handle_event() => crate::upcalls_l5_input::reovim_upcall_l5i_st_handle_k_event);
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_expr_locked as expression_map_locked;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank as cmdline_valid_register;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_handle_k_event as cmdline_handle_event;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged as cmdline_mode_changed;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_safestate as command_safe_state;
     host_forward!(cmdline_special_register(reg: i32, output: *mut *mut u8, allocated: *mut bool, error: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_spec);
-    host_forward!(cmdline_register_paste(reg: i32, literal: bool, remcr: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_reg_cmdline_paste);
-    host_forward!(cmdline_expression_register() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr);
-    host_forward!(cmdline_expression_line() -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr_line);
-    host_forward!(cmdwin_save_batch() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_cb_save);
-    host_forward!(cmdwin_restore_batch(saved: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_cb_restore);
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_cb_restore as cmdwin_restore_batch;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_cb_save as cmdwin_save_batch;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_idx_ptr as cmdline_history_index;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_len as cmdline_history_length;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as cmdline_paste_breakcheck;
-    host_forward!(cmdline_history_length() -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_h_len);
-    host_forward!(cmdline_history_index(hist_type: i32) -> *mut i32 => crate::upcalls_l5_input::reovim_upcall_l5i_h_idx_ptr);
-    host_forward!(call cmdline_history_entries(hist_type: i32) -> *mut c_void => crate::upcalls_l5_input::reovim_upcall_l5i_h_table(hist_type).cast());
-    host_forward!(cmdline_history_initialize() => crate::upcalls_l5_input::reovim_upcall_l5i_h_init);
-    host_forward!(cmdline_history_type(c: i32) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_h_char2type);
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_cmdline_paste as cmdline_register_paste;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr as cmdline_expression_register;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr_line as cmdline_expression_line;
+    pub fn cmdline_history_entries(hist_type: i32) -> *mut c_void {
+        crate::upcalls_l5_input::reovim_upcall_l5i_h_table(hist_type).cast()
+    }
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_char2type as cmdline_history_type;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_init as cmdline_history_initialize;
     host_forward!(cmdline_history_add(hist_type: i32, text: *const u8, len: usize, mapping: bool, sep: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_h_add);
 
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
@@ -301,8 +303,8 @@ pub(super) mod host_fns {
     host_forward!(call completion_home_display(source: *const u8, destination: *mut u8, length: usize) => { crate::environment::reovim_home_replace(false, source, destination, length, true); });
 
     // ── Pass-2 collapsed callbacks ──────────────────────────────────────────
+    pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor as search_cursor_character;
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as set_mouse;
-    host_forward!(search_cursor_character() -> i32 => crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor);
     host_forward!(search_cursor_text() -> *mut u8 => crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr);
     host_forward!(search_changed_line(a0: *mut c_void) => crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_cline_bef_curs);
     host_forward!(search_column_advance(a0: *mut c_void, a1: i32) -> i32 => crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance);

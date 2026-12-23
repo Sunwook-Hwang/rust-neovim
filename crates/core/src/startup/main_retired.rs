@@ -716,10 +716,7 @@ pub(super) fn entry_scrollbound_diff() -> bool {
 }
 
 pub(super) fn entry_stuff_nop() {
-    // SAFETY: Stuffing `K_NOP` into the read buffer on the main thread.
-    unsafe {
-        stuffcharReadbuff(K_NOP);
-    }
+    stuffcharReadbuff(K_NOP);
 }
 
 pub(super) fn entry_unnamed_clipboard() -> bool {

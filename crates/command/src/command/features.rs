@@ -179,8 +179,7 @@ pub(crate) fn reovim_ex_digraphs(e: &mut ExCommand<'_>) {
         // SAFETY: `arg` is the NUL-terminated argument of the live command.
         unsafe { super::ex_docmd_retired::putdigraph(e.arg) };
     } else {
-        // SAFETY: Prints the initialized main-thread digraph table.
-        unsafe { super::ex_docmd_retired::listdigraphs(e.forceit != 0) };
+        super::ex_docmd_retired::listdigraphs(e.forceit != 0);
     }
 }
 
@@ -206,8 +205,7 @@ pub(crate) fn reovim_ex_ptag(e: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_ex_findpat(e: &mut ExCommand<'_>) {
-    // SAFETY: Reads the initialized main-thread 'magic' option.
-    let magic = i32::from(unsafe { crate::options::magic_isset() });
+    let magic = i32::from(crate::options::magic_isset());
     let action = findpat_action(name(e));
     let (count, offset, whole) = parse_findpat_prefix(e.arg());
     e.advance_arg(offset);

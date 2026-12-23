@@ -493,12 +493,10 @@ fn gc_collect_inner(testing: bool) -> bool {
         }
     }
     if !abort {
-        // SAFETY: Completion callback list is initialized on the editor main thread.
-        abort = unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_funcs(id) };
+        abort = crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_funcs(id);
     }
     if !abort {
-        // SAFETY: `opfunc` global state is initialized on the editor main thread.
-        abort = unsafe { hosts::set_ref_in_opfunc(id) };
+        abort = hosts::set_ref_in_opfunc(id);
     }
     if !abort {
         abort = crate::upcalls_features::reovim_upcall_feat_tag_set_ref_in_tagfunc(id);

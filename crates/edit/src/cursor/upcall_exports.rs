@@ -28,7 +28,7 @@ macro_rules! e {
     };
     ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C-unwind" fn $n($($a: $t),*) -> $r {
             // SAFETY: Caller obeys target L5 cursor ABI contract; static host is a singleton.
             unsafe { $b }
@@ -36,7 +36,7 @@ macro_rules! e {
     };
     ($n:ident, ($($a:ident : $t:ty),* $(,)?), $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C-unwind" fn $n($($a: $t),*) {
             // SAFETY: Caller obeys target L5 cursor ABI contract; static host is a singleton.
             unsafe { $b }
@@ -57,7 +57,7 @@ e!(reovim_upcall_l5c_coladvance_force, (a: N) -> N, cr::entry_coladvance_force(a
 e!(reovim_upcall_l5c_get_cursor_line_ptr, () -> *mut u8, cr::entry_get_cursor_line_ptr());
 e!(reovim_upcall_l5c_get_cursor_pos_ptr, () -> *mut u8, cr::entry_get_cursor_pos_ptr());
 e!(reovim_upcall_l5c_getviscol, () -> N, cr::entry_getviscol());
-e!(reovim_upcall_l5c_gchar_cursor, () -> N, c::reovim_gchar_cursor());
+e!(safe reovim_upcall_l5c_gchar_cursor, () -> N, c::reovim_gchar_cursor());
 e!(reovim_upcall_l5c_getvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N), pr::entry_getvcol(a, b, c, d, e));
 e!(reovim_upcall_l5c_getvvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N), pr::entry_getvvcol(a, b, c, d, e));
 e!(reovim_upcall_l5c_plines_m_win_fill, (a: V, b: N, c: N) -> N, pr::entry_plines_m_win_fill(a, b, c));
@@ -78,7 +78,7 @@ e!(reovim_upcall_l5c_validate_botline_win, (a: V), vr::entry_validate_botline_wi
 e!(reovim_upcall_l5c_invalidate_botline_win, (a: V), vr::entry_invalidate_botline_win(a));
 e!(reovim_upcall_l5c_changed_window_setting, (a: V), vr::entry_changed_window_setting(a));
 e!(
-    reovim_upcall_l5c_changed_window_setting_all,
+    safe reovim_upcall_l5c_changed_window_setting_all,
     (),
     vr::entry_changed_window_setting_all()
 );
@@ -127,11 +127,11 @@ e!(reovim_upcall_l5c_scroll_cursor_halfway, (a: V, b: B, c: B), sc::reovim_scrol
 e!(reovim_upcall_l5c_textpos2screenpos, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N, f: *mut N, g: B), sc::reovim_textpos2screenpos(a, b, c, d, e, f, g));
 e!(safe reovim_upcall_l5c_setmouse, (), ms::setmouse());
 e!(
-    reovim_upcall_l5c_reset_dragwin,
+    safe reovim_upcall_l5c_reset_dragwin,
     (),
     ms::reovim_reset_dragwin()
 );
 e!(reovim_upcall_l5c_mouse_find_win_inner, (a: *mut N, b: *mut N, c: *mut N) -> V, ms::reovim_mouse_find_win_inner(a, b, c));
 e!(reovim_upcall_l5c_jump_to_mouse, (a: N, b: *mut B, c: N) -> N, ms::jump::reovim_jump_to_mouse(a, b, c));
-e!(reovim_upcall_l5c_cursor_mode_uses_syn_id, (a: N) -> B, sh::reovim_cursor_mode_uses_syn_id(a));
-e!(reovim_upcall_l5c_parse_shape_opt, (a: N) -> U, sh::reovim_parse_shape_opt(a));
+e!(safe reovim_upcall_l5c_cursor_mode_uses_syn_id, (a: N) -> B, sh::reovim_cursor_mode_uses_syn_id(a));
+e!(safe reovim_upcall_l5c_parse_shape_opt, (a: N) -> U, sh::reovim_parse_shape_opt(a));

@@ -225,8 +225,7 @@ thread_local! {
 
 pub(super) fn reovim_search_infercase() -> bool {
     // SAFETY: Queries completion mode on the editor main thread; `curbuf_live` validates `curbuf`.
-    let not_default =
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_not_default() };
+    let not_default = crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_not_default();
     not_default
         && crate::value::window::host::curbuf_live().is_some_and(|b| b.read(buf::INFERCASE) != 0)
 }

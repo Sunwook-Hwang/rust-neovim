@@ -268,10 +268,7 @@ pub extern "C-unwind" fn intro_message(colon: bool) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_intro(_eap: *mut c_void) {
-    // SAFETY: Screen clear, intro display, and input upcalls run on the initialized editor main thread.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_clear();
-        intro_message(true);
-        crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc();
-    }
+    crate::upcalls_l6_screen::reovim_upcall_l6s_clear();
+    intro_message(true);
+    crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc();
 }
