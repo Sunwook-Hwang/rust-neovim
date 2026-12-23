@@ -2465,6 +2465,9 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         let mut line_number;
         let mut fast_filter = crate::regex::SearchFastFilter::from_multi_match(matched);
         let mut skipped_fast: u32 = 0;
+        // Lines tried one by one before block scans start: setting one up costs more than a few
+        // lines, and a caller that steps through every match finds the next one right here.
+        let mut near_lines: u32 = 8;
         let mut parallel_pat = if !COUNT_ONLY
             && (tm.is_null() || *tm.cast::<u64>() == 0)
             && !matched.prog.is_null()
@@ -2561,7 +2564,9 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                             })
                         })
                     });
-                    if !first_line && let Some(sp) = effective_parallel_pat {
+                    if near_lines > 0 {
+                        near_lines -= 1;
+                    } else if !first_line && let Some(sp) = effective_parallel_pat {
                         let (r_lo, r_hi) = if dir == 1 {
                             let hi = if stop != 0 {
                                 stop.min(lines())

@@ -1064,12 +1064,57 @@ pub fn scan_matching_lines(
     ScanOutcome::Done(merged)
 }
 
+/// Lines in the first window of [`find_first_matching_line`], and the factor each later one grows by.
+const FIRST_WINDOW_LINES: i32 = 64;
+const WINDOW_GROWTH: i32 = 4;
+
+/// The windows that cover `lo..=hi` in `dir` order: disjoint, adjacent, each larger than the last.
+fn search_windows(lo: i32, hi: i32, dir: i32) -> impl Iterator<Item = (i32, i32)> {
+    let mut rest = (lo <= hi).then_some((lo, hi));
+    let mut size = FIRST_WINDOW_LINES;
+    core::iter::from_fn(move || {
+        let (lo, hi) = rest?;
+        let window = if dir >= 0 {
+            let end = lo.saturating_add(size - 1).min(hi);
+            rest = (end < hi).then(|| (end + 1, hi));
+            (lo, end)
+        } else {
+            let start = hi.saturating_sub(size - 1).max(lo);
+            rest = (start > lo).then(|| (lo, start - 1));
+            (start, hi)
+        };
+        size = size.saturating_mul(WINDOW_GROWTH);
+        Some(window)
+    })
+}
+
 /// Finds the first matching line in `[start_lnum..=end_lnum]` in `dir` order
-/// (`dir == 1`: earliest `lnum`, `dir == -1`: latest `lnum`) using parallel SIMD.
+/// (`dir == 1`: earliest `lnum`, `dir == -1`: latest `lnum`).
+///
+/// The cost follows the distance to the match, not the size of the range: callers that step
+/// through every match of a buffer (completion, `search()` loops, `n`) stay linear in the buffer.
+pub fn find_first_matching_line(
+    buf: LiveBuffer<'_>,
+    start_lnum: i32,
+    end_lnum: i32,
+    dir: i32,
+    pat: SimplePattern<'_>,
+    deadline: Option<std::time::Instant>,
+) -> ScanOutcome<Option<i32>> {
+    for (lo, hi) in search_windows(start_lnum, end_lnum, dir) {
+        match find_first_in_window(buf, lo, hi, dir, pat, deadline) {
+            ScanOutcome::Done(None) => {}
+            outcome => return outcome,
+        }
+    }
+    ScanOutcome::Done(None)
+}
+
+/// Finds the first matching line of one window using parallel SIMD.
 ///
 /// Uses an atomic `best_block_idx` bound so workers immediately prune blocks worse
 /// than an already-found match.
-pub fn find_first_matching_line(
+fn find_first_in_window(
     buf: LiveBuffer<'_>,
     start_lnum: i32,
     end_lnum: i32,
@@ -1319,6 +1364,35 @@ mod tests {
             find_first_in_file_chunk(raw, 10, true, false, &matcher),
             Some(13)
         );
+    }
+
+    #[test]
+    fn search_windows_cover_the_range_once_in_search_order() {
+        for (lo, hi) in [
+            (1, 1),
+            (5, 4),
+            (3, 66),
+            (3, 67),
+            (1, 1_000_000),
+            (i32::MAX - 9, i32::MAX),
+        ] {
+            let forward: Vec<_> = search_windows(lo, hi, 1).collect();
+            let mut next = i64::from(lo);
+            for &(a, b) in &forward {
+                assert_eq!(i64::from(a), next);
+                assert!(a <= b);
+                next = i64::from(b) + 1;
+            }
+            assert_eq!(next, i64::from(hi).max(i64::from(lo) - 1) + 1);
+            let mut prev = i64::from(hi);
+            for (a, b) in search_windows(lo, hi, -1) {
+                assert_eq!(i64::from(b), prev);
+                assert!(a <= b);
+                prev = i64::from(a) - 1;
+            }
+            assert_eq!(prev, i64::from(lo).min(i64::from(hi) + 1) - 1);
+            assert!(forward.len() <= 10);
+        }
     }
 
     #[test]
