@@ -1,7 +1,10 @@
 //! Tag jumps compose canonical window/search controllers and retain recursive state rules.
 use super::Pointers;
 use crate::value::mbyte::Position;
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 const LINE_SIZE: usize = 512;
 const MAGIC_OFF: i32 = 2;
 const KEEP_SEARCH: i32 = 1024;
@@ -48,12 +51,7 @@ fn format_tag_guess_pattern(dst: &mut [u8], name: &[u8], fallback: bool) -> usiz
 
 /// # Safety
 /// Packed match bytes and canonical live globals obey Native ownership and recursive callback lifetimes.
-pub(crate) fn reovim_tag_jump(
-    source: *const u8,
-    force: i32,
-    keep_help: bool,
-    frame: *mut c_void,
-) -> i32 {
+pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) -> i32 {
     unsafe {
         if reovim_base::editor_globals::postponed_split() == 0
             && !crate::value::window::reovim_check_can_set_curbuf_forceit(force)
@@ -93,7 +91,11 @@ pub(crate) fn reovim_tag_jump(
                 end = extra;
                 *end = 0;
             }
-            let mut filename = super::files::expand((*t).filename, (*t).tag_filename, true, frame);
+            let mut filename = super::files::expand(
+                CStr::from_ptr((*t).filename.cast()),
+                CStr::from_ptr((*t).tag_filename.cast()),
+                true,
+            );
             owned_filename = filename;
             if !crate::filesystem::reovim_os_path_exists(filename)
                 && !crate::autocmd::execution::reovim_autocmd_has_match(

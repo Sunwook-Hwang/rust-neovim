@@ -487,7 +487,6 @@ pub(super) extern "C" fn expand_env_esc(
         )
     }
 }
-use crate::completion::retired::ExpandInit;
 pub(super) use crate::text_unicode::entry_del_trailing_spaces as del_trailing_spaces;
 pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 #[inline]
@@ -936,33 +935,14 @@ pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
     }
 }
 
+use reovim_base::expand::Expand;
+
 pub(super) fn reovim_filename_oldfiles() -> *mut List {
     get_vim_var_list(VV_OLDFILES)
 }
 
 pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as reovim_filename_stack;
 
-/// Typed stack storage matching `expand_T` (`sizeof == 392`, align 8) with typed prefix fields.
-#[repr(C, align(8))]
-struct ExpandStorage {
-    xp_pattern: *mut u8,
-    xp_context: i32,
-    _tail: [u8; 392 - 16],
-}
-
-impl ExpandStorage {
-    const fn zeroed() -> Self {
-        Self {
-            xp_pattern: ptr::null_mut(),
-            xp_context: 0,
-            _tail: [0; 392 - 16],
-        }
-    }
-}
-
-const _: () = assert!(core::mem::size_of::<ExpandStorage>() == 392);
-const _: () = assert!(core::mem::align_of::<ExpandStorage>() == 8);
-const _: () = assert!(core::mem::offset_of!(ExpandStorage, xp_context) == 8);
 const _: () = assert!(core::mem::size_of::<crate::value::expr_types::StackEntry>() == 32);
 const _: () = assert!(core::mem::offset_of!(crate::value::expr_types::StackEntry, line) == 0);
 
@@ -1014,11 +994,12 @@ pub(super) extern "C-unwind" fn reovim_filename_expand_one(
     flags: i32,
     mode: i32,
 ) -> *mut u8 {
-    let mut xp = ExpandStorage::zeroed();
-    // SAFETY: `xp` is properly sized/aligned `expand_T` storage and `arg` is a valid C string on the editor thread.
+    let mut xp = Expand {
+        context,
+        ..Expand::initial()
+    };
+    // SAFETY: `xp` is a fresh completion state and `arg` is a valid C string on the editor thread.
     unsafe {
-        ExpandInit(ptr::from_mut(&mut xp).cast::<c_void>());
-        xp.xp_context = context;
         ExpandOne(
             ptr::from_mut(&mut xp).cast::<c_void>(),
             arg,

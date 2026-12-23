@@ -121,7 +121,6 @@ pub(crate) fn reovim_tag_expand(
     pat: *mut u8,
     count: *mut i32,
     output: *mut *mut *mut u8,
-    frame: *mut c_void,
 ) -> i32 {
     // SAFETY: Caller guarantees `pat`, `count`, `output`, `frame`, and `curbuf` are valid.
     unsafe {
@@ -137,7 +136,6 @@ pub(crate) fn reovim_tag_expand(
             flags,
             300,
             filename,
-            frame,
         );
         if result == 1 && !names {
             let mut scratch = Vec::with_capacity(100);
@@ -189,12 +187,7 @@ fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) -> i32 
         value::reovim_tv_dict_add_str_len(d, key, crate::text::length(key), buf.as_ptr(), -1)
     }
 }
-pub(crate) fn reovim_tag_get_results(
-    list: *mut List,
-    pat: *mut u8,
-    filename: *mut u8,
-    frame: *mut c_void,
-) -> i32 {
+pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *mut u8) -> i32 {
     // SAFETY: Caller guarantees `list`, `pat`, `filename`, and `frame` follow tag search contracts.
     unsafe {
         let mut count: i32 = 0;
@@ -206,7 +199,6 @@ pub(crate) fn reovim_tag_get_results(
             4 | 8,
             i32::MAX,
             filename,
-            frame,
         );
         if result != 1 || count <= 0 {
             return result;
@@ -229,7 +221,7 @@ pub(crate) fn reovim_tag_get_results(
             }
             let d = value::reovim_tv_dict_alloc();
             value::reovim_tv_list_append_dict(list, d);
-            let full = super::files::reovim_tag_full_filename(t, frame);
+            let full = super::files::reovim_tag_full_filename(t);
             if field(d, c"name".as_ptr().cast(), (*t).name, (*t).name_end) == 0
                 || field(d, c"filename".as_ptr().cast(), full, ptr::null()) == 0
                 || field(d, c"cmd".as_ptr().cast(), (*t).command, (*t).command_end) == 0

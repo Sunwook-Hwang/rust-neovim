@@ -193,14 +193,7 @@ fn searching(filename: Option<&[u8]>) {
         crate::message::reovim_verbose_leave();
     }
 }
-fn add(
-    s: &mut State,
-    t: &mut Pointers,
-    a: &mut MatchArgs,
-    buffer_file: *mut u8,
-    hash: &mut usize,
-    frame: *mut c_void,
-) {
+fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8, hash: &mut usize) {
     // SAFETY: Caller passes valid `Pointers`, optional `buffer_file`, and `frame` on the main thread.
     unsafe {
         let current = super::files::reovim_tag_current_file(
@@ -208,7 +201,6 @@ fn add(
             t.filename_end,
             s.filename.as_mut_ptr(),
             buffer_file,
-            frame,
         ) != 0;
         let static_tag = super::static_tag(t);
         let bucket = tag_match_bucket(
@@ -300,7 +292,7 @@ fn add(
         }
     }
 }
-fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mut c_void) {
+fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8) {
     {
         let mut tag = Pointers::default();
         let mut info = SearchInfo::default();
@@ -367,17 +359,12 @@ fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mut c_voi
                 return;
             }
             if super::matching::reovim_tag_match_candidate(s, &raw mut tag, a) {
-                add(s, &mut tag, a, buffer_file, &mut hash, frame);
+                add(s, &mut tag, a, buffer_file, &mut hash);
             }
         }
     }
 }
-pub(crate) fn reovim_tag_in_file(
-    s: &mut State,
-    flags: i32,
-    buffer_file: *mut u8,
-    frame: *mut c_void,
-) {
+pub(crate) fn reovim_tag_in_file(s: &mut State, flags: i32, buffer_file: *mut u8) {
     // SAFETY: Caller passes valid `State`, optional `buffer_file`, and `frame` on the editor main thread.
     unsafe {
         let mut args = MatchArgs::for_flags(s.flags);
@@ -402,7 +389,7 @@ pub(crate) fn reovim_tag_in_file(
         }
         s.opened = true;
         s.state = 0;
-        all(s, &mut args, buffer_file, frame);
+        all(s, &mut args, buffer_file);
         s.file = None;
         if s.conversion.kind != 0 {
             crate::value::mbyte::reovim_convert_setup_ext(

@@ -20,7 +20,6 @@ use core::{
 };
 
 // C functions and globals still needed by `reovim_help_host` or direct retired helpers.
-use crate::completion::retired::ExpandInit;
 use crate::completion::retired::ExpandOne;
 pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
@@ -66,15 +65,7 @@ const OPT_VAL_STRING: i32 = 2;
 /// `kRetObject` and `kRetNilBool` (lua/executor.h).
 const RET_OBJECT: i32 = 0;
 const RET_NIL_BOOL: i32 = 1;
-/// `offsetof(expand_T, xp_context)` and `sizeof(expand_T)`; the expand-directory callback
-/// keeps one `expand_T` on the stack.
-const XP_CONTEXT: usize = 8;
-const EXPAND_SIZE: usize = 392;
-
-/// `expand_T` (392 bytes, pointer aligned).
-#[repr(C, align(8))]
-struct Expand([u8; EXPAND_SIZE]);
-const _: () = assert!(size_of::<Expand>() == EXPAND_SIZE);
+use reovim_base::expand::Expand;
 
 // File-scope data of the retired file.
 
@@ -166,13 +157,19 @@ pub(crate) extern "C-unwind" fn reovim_help_native_set_option(
 
 /// `reovim_help_expand_directory`: expand `arg` with a fresh `expand_T` of `context`.
 pub(super) fn help_expand_directory(arg: *mut u8, context: i32, flags: i32, mode: i32) -> *mut u8 {
-    let mut xp = Expand([0; EXPAND_SIZE]);
-    // SAFETY: `xp` provides aligned `expand_T` scratch storage on the editor main thread.
+    let mut xp = Expand {
+        context,
+        ..Expand::initial()
+    };
+    // SAFETY: `xp` is a fresh completion state and `arg` a NUL-terminated string of the editor main thread.
     unsafe {
-        let xp = (&raw mut xp).cast::<c_void>();
-        ExpandInit(xp);
-        *xp.cast::<u8>().add(XP_CONTEXT).cast::<i32>() = context;
-        ExpandOne(xp, arg, ptr::null_mut(), flags, mode)
+        ExpandOne(
+            ptr::from_mut(&mut xp).cast(),
+            arg,
+            ptr::null_mut(),
+            flags,
+            mode,
+        )
     }
 }
 

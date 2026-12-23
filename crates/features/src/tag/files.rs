@@ -1,6 +1,9 @@
-//! Filename results own their copies; tag lines and Native expansion frames remain borrowed.
+//! Filename results own their copies; tag lines remain borrowed.
 use super::Pointers;
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 #[repr(C)]
 pub struct NameState {
     pub tags: *mut u8,
@@ -45,50 +48,52 @@ pub(super) fn adjust_slashes(path: *mut u8) {
         adjust_slashes_bytes(slice, crate::paths::native::separator_byte());
     }
 }
-use crate::allocation::reovim_xstrdup as duplicate;
-pub(super) fn expand(
-    mut filename: *mut u8,
-    tag_file: *mut u8,
-    expand: bool,
-    frame: *mut c_void,
-) -> *mut u8 {
-    // SAFETY: `filename`, `tag_file`, and `frame` are valid main-thread tag/expand pointers.
+use reovim_base::expand::{self, Expand};
+/// The path of a tag's file, allocated: `wild` expands its wildcards, and a relative name counts
+/// from the directory of the tags file when 'tagrelative' says so.
+pub(super) fn expand(filename: &CStr, tag_file: &CStr, wild: bool) -> *mut u8 {
+    let start = filename.as_ptr().cast::<u8>().cast_mut();
+    // SAFETY: both names are borrowed for the whole call; the expansion only reads the pattern and
+    // returns an allocated string or null, and the path buffer has room for `MAX_PATH` bytes.
     unsafe {
-        let mut expanded = ptr::null_mut();
-        if expand
-            && crate::paths::reovim_path_wild(filename, PATH_FLAGS, 0)
-            && crate::text_unicode::entry_vim_strchr(filename, b'`' as i32).is_null()
+        let mut expanded = ptr::null_mut::<u8>();
+        if wild
+            && crate::paths::reovim_path_wild(start, PATH_FLAGS, 0)
+            && !filename.to_bytes().contains(&b'`')
         {
-            crate::completion::boundary::reovim_ExpandInit(frame);
-            *frame
-                .cast::<u8>()
-                .add(crate::options::EXPAND_CONTEXT)
-                .cast::<i32>() = 2;
-            expanded = crate::completion::reovim_ExpandOne(frame, filename, ptr::null_mut(), 65, 2);
-            if !expanded.is_null() {
-                filename = expanded;
-            }
+            let mut xp = Expand {
+                context: expand::FILES,
+                ..Expand::initial()
+            };
+            let state = ptr::from_mut(&mut xp).cast();
+            expanded = crate::completion::reovim_ExpandOne(state, start, ptr::null_mut(), 65, 2);
         }
-        let result;
-        if (reovim_base::option_values::TAGRELATIVE.get()
+        let name = if expanded.is_null() {
+            filename.to_bytes()
+        } else {
+            CStr::from_ptr(expanded.cast()).to_bytes()
+        };
+        let from_tags_file = reovim_base::option_values::TAGRELATIVE.get()
             || *(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_HELP)
-                .cast::<bool>())
-            && !crate::paths::reovim_path_abs_name(filename, PATH_FLAGS)
-        {
-            let tail = crate::paths::path_tail(tag_file);
-            if tail != tag_file {
-                result = crate::regex::alloc(MAX_PATH).cast::<u8>();
-                let offset = tail.offset_from(tag_file) as usize;
-                ptr::copy_nonoverlapping(tag_file, result, offset);
-                crate::text::reovim_text_strlcpy(result.add(offset), filename, MAX_PATH - offset);
-                super::retired::simplify_filename(result);
-            } else {
-                result = duplicate(filename);
-            }
+                .cast::<bool>();
+        let directory = if from_tags_file && !crate::paths::is_abs_name_bytes(name, PATH_FLAGS) {
+            let tag_file = tag_file.to_bytes();
+            &tag_file[..tag_file.len() - crate::paths::native::path_tail_slice(tag_file).len()]
         } else {
-            result = duplicate(filename);
+            &[]
+        };
+        let result;
+        if directory.is_empty() {
+            result = crate::allocation::xmemdupz(name.as_ptr().cast(), name.len()).cast::<u8>();
+        } else {
+            let mut path = [directory, name].concat();
+            path.truncate(MAX_PATH - 1);
+            result = crate::regex::alloc(MAX_PATH).cast::<u8>();
+            ptr::copy_nonoverlapping(path.as_ptr(), result, path.len());
+            *result.add(path.len()) = 0;
+            super::retired::simplify_filename(result);
         }
         crate::regex::free(expanded.cast());
         result
@@ -99,28 +104,35 @@ pub(crate) fn reovim_tag_current_file(
     end: *mut u8,
     tag_file: *mut u8,
     buffer_file: *mut u8,
-    frame: *mut c_void,
 ) -> i32 {
-    // SAFETY: `filename..=end`, `tag_file`, `buffer_file`, and `frame` are valid main-thread pointers.
+    // SAFETY: `filename..=end`, `tag_file` and `buffer_file` are valid main-thread pointers.
     unsafe {
         if buffer_file.is_null() {
             return 0;
         }
         let saved = *end;
         *end = 0;
-        let fullname = expand(filename, tag_file, true, frame);
+        let fullname = expand(
+            CStr::from_ptr(filename.cast()),
+            CStr::from_ptr(tag_file.cast()),
+            true,
+        );
         let result = super::retired::path_full_compare(fullname, buffer_file, true, true) & 1;
         crate::regex::free(fullname.cast());
         *end = saved;
         result
     }
 }
-pub(crate) fn reovim_tag_full_filename(tag: *mut Pointers, frame: *mut c_void) -> *mut u8 {
-    // SAFETY: `tag` and `frame` are valid main-thread tag/expand pointers.
+pub(crate) fn reovim_tag_full_filename(tag: *mut Pointers) -> *mut u8 {
+    // SAFETY: `tag` is a valid main-thread tag.
     unsafe {
         let saved = *(*tag).filename_end;
         *(*tag).filename_end = 0;
-        let result = expand((*tag).filename, (*tag).tag_filename, false, frame);
+        let result = expand(
+            CStr::from_ptr((*tag).filename.cast()),
+            CStr::from_ptr((*tag).tag_filename.cast()),
+            false,
+        );
         *(*tag).filename_end = saved;
         result
     }

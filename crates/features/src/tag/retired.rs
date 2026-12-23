@@ -48,19 +48,6 @@ pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
     dict_num_buf.get().cast()
 }
 
-/// `sizeof(expand_T)` (392 bytes, 8-byte aligned).
-const EXPAND_SIZE: usize = 392;
-
-#[repr(C, align(8))]
-struct Expand([u8; EXPAND_SIZE]);
-const _: () = assert!(size_of::<Expand>() == EXPAND_SIZE);
-
-impl Expand {
-    const fn empty() -> Self {
-        Self([0; EXPAND_SIZE])
-    }
-}
-
 // File-scope statics previously owned by `tag.c`.
 
 pub(super) static MT_NAMES: [&CStr; 8] = [
@@ -252,8 +239,7 @@ pub(crate) extern "C" fn free_tagfunc_option() {
 
 /// `void do_tag(char *tag, int type, int count, int forceit, bool verbose)`
 pub(crate) fn do_tag(tag: *mut u8, kind: i32, count: i32, forceit: i32, verbose: bool) {
-    let mut frame = Expand::empty();
-    reovim_tag_control(tag, kind, count, forceit, verbose, (&raw mut frame).cast());
+    reovim_tag_control(tag, kind, count, forceit, verbose);
 }
 
 /// `int find_tags(char *pat, int *num_matches, char ***matchesp, int flags, int mincount, char *buf_ffname)`
@@ -265,16 +251,7 @@ pub(crate) fn find_tags(
     mincount: i32,
     buf_ffname: *mut u8,
 ) -> i32 {
-    let mut frame = Expand::empty();
-    reovim_tag_find(
-        pat,
-        num_matches,
-        matchesp,
-        flags,
-        mincount,
-        buf_ffname,
-        (&raw mut frame).cast(),
-    )
+    reovim_tag_find(pat, num_matches, matchesp, flags, mincount, buf_ffname)
 }
 
 /// `int expand_tags(bool tagnames, char *pat, int *num_file, char ***file)`
@@ -284,14 +261,12 @@ pub(crate) fn expand_tags(
     num_file: *mut i32,
     file: *mut *mut *mut u8,
 ) -> i32 {
-    let mut frame = Expand::empty();
-    reovim_tag_expand(tagnames, pat, num_file, file, (&raw mut frame).cast())
+    reovim_tag_expand(tagnames, pat, num_file, file)
 }
 
 /// `int get_tags(list_T *list, char *pat, char *buf_fname)`
 pub(crate) fn get_tags(list: *mut List, pat: *mut u8, buf_fname: *mut u8) -> i32 {
-    let mut frame = Expand::empty();
-    reovim_tag_get_results(list, pat, buf_fname, (&raw mut frame).cast())
+    reovim_tag_get_results(list, pat, buf_fname)
 }
 
 #[cfg(test)]

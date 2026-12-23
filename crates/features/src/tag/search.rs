@@ -37,7 +37,6 @@ pub(crate) fn reovim_tag_find(
     flags: i32,
     minimum: i32,
     filename: *mut u8,
-    frame: *mut c_void,
 ) -> i32 {
     unsafe {
         let saved_ic = reovim_base::option_values::IGNORECASE.get();
@@ -159,7 +158,7 @@ pub(crate) fn reovim_tag_find(
                     s.filename.as_mut_ptr(),
                 ) == 1
                 {
-                    super::collect::reovim_tag_in_file(&mut s, flags, filename, frame);
+                    super::collect::reovim_tag_in_file(&mut s, flags, filename);
                     if s.stop {
                         result = 1;
                         break;

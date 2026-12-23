@@ -220,7 +220,6 @@ pub(crate) fn reovim_tag_control(
     count: i32,
     force: i32,
     verbose: bool,
-    frame: *mut c_void,
 ) {
     unsafe {
         let cache = cache_ptr();
@@ -569,7 +568,6 @@ pub(crate) fn reovim_tag_control(
                         (*cache).flags,
                         (*cache).maximum,
                         filename,
-                        frame,
                     );
                     if found == 1 && new_count < (*cache).maximum {
                         (*cache).maximum = i32::MAX;
@@ -630,7 +628,6 @@ pub(crate) fn reovim_tag_control(
                             use_stack,
                             (*cache).count,
                             (*cache).matches,
-                            frame,
                         );
                         choose = true;
                     } else if kind == 11 {
@@ -638,7 +635,6 @@ pub(crate) fn reovim_tag_control(
                             tag,
                             (*cache).count,
                             (*cache).matches,
-                            frame,
                         ) == 0
                         {
                             break 'done;
@@ -733,7 +729,6 @@ pub(crate) fn reovim_tag_control(
                         *(*cache).matches.add(current as usize),
                         force,
                         true,
-                        frame,
                     );
                     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                         SWAP_VARIABLE,

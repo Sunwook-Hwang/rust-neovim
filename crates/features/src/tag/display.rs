@@ -221,7 +221,6 @@ pub(crate) fn reovim_tag_print_matches(
     use_stack: bool,
     count: i32,
     matches: *mut *mut u8,
-    frame: *mut c_void,
 ) {
     unsafe {
         let io = super::retired::iobuff_ptr();
@@ -282,7 +281,7 @@ pub(crate) fn reovim_tag_print_matches(
             );
             crate::message::reovim_msg_putchar(32);
             super::results::reovim_tag_length_advance(taglen);
-            let full = super::files::reovim_tag_full_filename(t, frame);
+            let full = super::files::reovim_tag_full_filename(t);
             if !full.is_null() {
                 crate::message::reovim_msg_outtrans(full, reovim_base::hlf::HLF_D, false);
                 crate::regex::free(full.cast());
@@ -443,12 +442,7 @@ fn parse_tag_location_command(raw_cmd: &[u8], max_cmd_size: usize) -> TagLocatio
     TagLocationTarget::Pattern(out)
 }
 
-pub(crate) fn reovim_tag_location_list(
-    tag: *const u8,
-    count: i32,
-    matches: *mut *mut u8,
-    frame: *mut c_void,
-) -> i32 {
+pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut *mut u8) -> i32 {
     // SAFETY: Caller supplies valid `tag`, `matches[..count]`, and `frame` on the editor main thread.
     unsafe {
         let mut name = [0u8; 129];
@@ -461,7 +455,7 @@ pub(crate) fn reovim_tag_location_list(
             let len = ((*t).name_end.offset_from((*t).name) as i32).min(128) as usize;
             ptr::copy_nonoverlapping((*t).name, name.as_mut_ptr(), len);
             name[len] = 0;
-            let full = super::files::reovim_tag_full_filename(t, frame);
+            let full = super::files::reovim_tag_full_filename(t);
             if full.is_null() {
                 continue;
             }
