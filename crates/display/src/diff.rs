@@ -734,8 +734,7 @@ fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) -> bool {
     if line == cur_line {
         return false;
     }
-    // SAFETY: Main-thread cursor jump records the previous cursor mark.
-    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark() };
+    crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
     cursor.line = line;
     cursor.col = 0;
     cur_win.write(cursor_off, cursor);

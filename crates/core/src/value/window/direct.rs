@@ -906,9 +906,16 @@ pub mod host_fns {
     }
 
     // --- Marks (via self.marks_host — ZERO extern statics!) ---
+    /// C `setpcmark()`: record the cursor as the previous context. The command that called
+    /// it undoes this in `checkpcmark()` when the cursor did not move.
     #[inline]
-    pub(crate) fn set_jumpmark() {
-        // SAFETY: Records the `'` jump mark on the current window/buffer on the main thread.
+    pub(crate) fn set_previous_context_mark() {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
+    }
+    /// C `setmark('\'')`: like `m'`, the mark stays even when the cursor does not move.
+    #[inline]
+    pub(crate) fn set_quote_mark() {
+        // SAFETY: Records the `'` mark on the current window/buffer on the main thread.
         unsafe {
             crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(b'\'' as i32);
         }

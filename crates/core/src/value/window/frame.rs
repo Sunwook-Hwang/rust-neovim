@@ -2396,7 +2396,7 @@ fn win_fix_cursor(normal: bool) {
     );
     if target != 0 {
         if normal {
-            super::host::set_jumpmark();
+            super::host::set_quote_mark();
             let mut next_cursor = w.read(win::CURSOR);
             next_cursor.line = target;
             w.write(win::CURSOR, next_cursor);
@@ -7345,7 +7345,7 @@ fn window_goto_file(command: i32, count: i32) {
         }
         let old_tab_ref = super::host::curtab_live().map(LiveTabpage::raw);
         let old_window = super::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-        super::host::set_jumpmark();
+        super::host::set_previous_context_mark();
         let mut window = ptr::null_mut();
         if super::host::switchbuf_flags_val()
             & (crate::value::window::SWITCHBUF_USEOPEN | crate::value::window::SWITCHBUF_USETAB)

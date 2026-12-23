@@ -16,7 +16,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_adjust_nofold(a: N, b: N, c: N, d: N, e: N);
     pub fn reovim_upcall_l5e_m_adjust_buf(a: V, b: N, c: N, d: N, e: N, f: B, g: N, h: N);
     pub fn reovim_upcall_l5e_m_col_adjust(a: N, b: N, c: N, d: N, e: N);
-    pub fn reovim_upcall_l5e_m_setpcmark();
+    /// Implemented by the safe `marks::reovim_setpcmark()`.
+    pub safe fn reovim_upcall_l5e_m_setpcmark();
     pub fn reovim_upcall_l5e_m_checkpcmark();
     pub fn reovim_upcall_l5e_m_check(a: *mut Mark, b: *mut U) -> B;
     pub fn reovim_upcall_l5e_m_get(a: V, b: V, c: *mut Mark, d: N, e: N) -> *mut Mark;

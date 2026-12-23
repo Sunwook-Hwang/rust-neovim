@@ -2301,7 +2301,7 @@ fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
                 .any(|w| w.read(win::BUFFER) != buffer);
         close_windows(Some(cur_buf), keep_current);
     }
-    super::host::set_jumpmark();
+    super::host::set_previous_context_mark();
     let status = super::host::curwin_live().map_or(0, |cw| super::host::empty_edit(force, cw));
     if super::host::curbuf_live().is_none_or(|b| b.as_ptr() != buffer)
         && bufref_valid(&reference)
@@ -2566,7 +2566,7 @@ fn set_curbuf(
         .read(buf::TEXTWIDTH);
     let last_id = super::host::last_win_id_val();
     if update_jumplist {
-        super::host::set_jumpmark();
+        super::host::set_previous_context_mark();
     }
     if super::host::command_flags_val() & super::KEEP_ALT_FLAG == 0
         && let (Some(mut cur_win), Some(cur_buf)) =
@@ -3755,7 +3755,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
     // SAFETY: `eap` is a live `exarg_T` on the editor main thread.
     unsafe {
         crate::value::window::eval_retired::reset_VIsual_and_resel();
-        super::host::set_jumpmark();
+        super::host::set_previous_context_mark();
         if had_tab > 0 {
             goto_tabpage_tp(super::host::firsttab_live(), true, true);
         }
