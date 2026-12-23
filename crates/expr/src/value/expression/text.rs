@@ -1788,6 +1788,7 @@ fn trans_characters_slice(
 fn trans_characters_host(buf: &mut [u8]) {
     let slen = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let uhex = retired::text_uhex();
+    let ff = retired::curbuf_fileformat();
     host::with_chartab_state(|chartab, initialized| {
         trans_characters_slice(
             buf,
@@ -1796,7 +1797,7 @@ fn trans_characters_host(buf: &mut [u8]) {
                 let nul = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
                 step_slice(&rest[..nul], true)
             },
-            |byte, out| translate_byte_pure(byte, chartab, initialized, uhex, out),
+            |byte, out| translate_byte_pure(byte, chartab, initialized, ff, uhex, out),
         );
     });
 }
@@ -1901,6 +1902,7 @@ fn translate_byte_pure(
     byte: u8,
     chartab: &[u8; 256],
     initialized: bool,
+    ff: reovim_base::text::FileFormat,
     uhex: bool,
     out: &mut [u8; 11],
 ) -> usize {
@@ -1912,22 +1914,17 @@ fn translate_byte_pure(
         out[0] = byte;
         1
     } else {
-        let code = if byte == b'\n' { 0 } else { c };
-        if uhex || code > 127 {
-            let mut hex = [0u8; 9];
-            let formatted = format_hexchar(&mut hex, code);
-            out[..formatted.len()].copy_from_slice(formatted);
-            formatted.len()
-        } else {
-            out[0] = b'^';
-            out[1] = (code ^ 0x40) as u8;
-            2
-        }
+        let mut shown = [0u8; 11];
+        reovim_base::text::nonprint_bytes(&mut shown, c, ff, uhex);
+        let len = shown.iter().position(|&b| b == 0).unwrap_or(shown.len());
+        out[..len].copy_from_slice(&shown[..len]);
+        len
     }
 }
 
 fn transstr_vec(bytes: &[u8], untab: bool) -> Vec<u8> {
     let uhex = retired::text_uhex();
+    let ff = retired::curbuf_fileformat();
     host::with_chartab_state(|chartab, initialized| {
         let len = transstr_len_bytes(
             bytes,
@@ -1944,7 +1941,7 @@ fn transstr_vec(bytes: &[u8], untab: bool) -> Vec<u8> {
             untab,
             |c| crate::unicode::isprint_with_chartab(c, chartab),
             translation_step,
-            |byte, buf| translate_byte_pure(byte, chartab, initialized, uhex, buf),
+            |byte, buf| translate_byte_pure(byte, chartab, initialized, ff, uhex, buf),
         );
         out.truncate(written);
         out
@@ -2018,6 +2015,7 @@ fn transstr_buf_bytes(
 /// (NUL-terminated, truncated to fit) and returns the translated length.
 pub fn transstr_buf_host(bytes: &[u8], limit: Option<usize>, out: &mut [u8], untab: bool) -> usize {
     let uhex = retired::text_uhex();
+    let ff = retired::curbuf_fileformat();
     host::with_chartab_state(|chartab, initialized| {
         transstr_buf_bytes(
             bytes,
@@ -2026,7 +2024,7 @@ pub fn transstr_buf_host(bytes: &[u8], limit: Option<usize>, out: &mut [u8], unt
             untab,
             |c| crate::unicode::isprint_with_chartab(c, chartab),
             translation_step,
-            |byte, buf| translate_byte_pure(byte, chartab, initialized, uhex, buf),
+            |byte, buf| translate_byte_pure(byte, chartab, initialized, ff, uhex, buf),
         )
     })
 }
@@ -3560,28 +3558,63 @@ mod text_safe_tests {
 
         let mut out = [0u8; 11];
         assert_eq!(
-            translate_byte_pure(b'A', &chartab, true, false, &mut out),
+            translate_byte_pure(
+                b'A',
+                &chartab,
+                true,
+                reovim_base::text::FileFormat::Unix,
+                false,
+                &mut out
+            ),
             1
         );
         assert_eq!(out[0], b'A');
         assert_eq!(
-            translate_byte_pure(b'\t', &chartab, true, false, &mut out),
+            translate_byte_pure(
+                b'\t',
+                &chartab,
+                true,
+                reovim_base::text::FileFormat::Unix,
+                false,
+                &mut out
+            ),
             2
         );
         assert_eq!(&out[..2], b"^I");
         assert_eq!(
-            translate_byte_pure(b'\n', &chartab, true, true, &mut out),
+            translate_byte_pure(
+                b'\n',
+                &chartab,
+                true,
+                reovim_base::text::FileFormat::Unix,
+                true,
+                &mut out
+            ),
             4
         );
         assert_eq!(&out[..4], b"<00>");
         assert_eq!(
-            translate_byte_pure(0x80, &chartab, true, false, &mut out),
+            translate_byte_pure(
+                0x80,
+                &chartab,
+                true,
+                reovim_base::text::FileFormat::Unix,
+                false,
+                &mut out
+            ),
             4
         );
         assert_eq!(&out[..4], b"<80>");
         chartab[0xa0] = 81;
         assert_eq!(
-            translate_byte_pure(0xa0, &chartab, true, false, &mut out),
+            translate_byte_pure(
+                0xa0,
+                &chartab,
+                true,
+                reovim_base::text::FileFormat::Unix,
+                false,
+                &mut out
+            ),
             4
         );
         assert_eq!(&out[..4], b"<a0>");

@@ -473,11 +473,6 @@ pub(crate) mod host {
     pub(crate) use crate::input::prompt::prompt_hf::translate;
     pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_char as set_character;
     pub(crate) fn missing_character(output: &mut [u8], character: i32) {
-        let decoded = if character < 0 {
-            (-character) & 255
-        } else {
-            character
-        };
         // SAFETY: `reovim_text_translate` writes a NUL-terminated string into `translate_buf()` on the main thread.
         let translated = unsafe {
             let buffer = *current_buffer();
@@ -486,9 +481,9 @@ pub(crate) mod host {
                 crate::value::expression::text::translate_buf(),
                 crate::value::expression::text::chartab(),
                 *crate::value::expression::text::initialized(),
-                !buffer.is_null()
-                    && decoded == i32::from(KEY_CR)
-                    && crate::options::reovim_get_fileformat(buffer) == 2,
+                reovim_base::typed_refs::buffer_file_format(
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer.cast()),
+                ),
                 *crate::message::host::display_flags() & crate::message::host::uhex_mask() != 0,
             );
             CStr::from_ptr(ptr.cast()).to_bytes()

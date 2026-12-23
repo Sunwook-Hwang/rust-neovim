@@ -1062,13 +1062,15 @@ fn cluster_slice(bytes: &[u8], bounded: bool) -> i32 {
     len as i32
 }
 
-pub unsafe fn translated(code: i32, byte: bool) -> *mut u8 {
+/// `ff` is the format that decides how CR shows: curbuf's for C `transchar(c)`, `Unix` (`^M`) for
+/// message output, which C translates with a NULL buffer.
+pub unsafe fn translated(code: i32, byte: bool, ff: reovim_base::text::FileFormat) -> *mut u8 {
     let uhex = host::display_uhex();
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let buf = crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_buf();
         if byte && code >= 128 {
-            crate::text::reovim_text_nonprint(buf, code, false, uhex);
+            crate::text::reovim_text_nonprint(buf, code, ff, uhex);
             buf
         } else {
             crate::text::reovim_text_translate(
@@ -1076,7 +1078,7 @@ pub unsafe fn translated(code: i32, byte: bool) -> *mut u8 {
                 buf,
                 crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
                 crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab_init(),
-                false,
+                ff,
                 uhex,
             )
         }
@@ -1086,7 +1088,7 @@ pub unsafe fn translated(code: i32, byte: bool) -> *mut u8 {
 fn translated_copy(code: i32, byte: bool, out: &mut [u8; 16]) -> usize {
     // SAFETY: `translated` returns a NUL-terminated buffer of at most 11 bytes on the main thread.
     let len = unsafe {
-        let ptr = translated(code, byte);
+        let ptr = translated(code, byte, reovim_base::text::FileFormat::Unix);
         let bytes = core::ffi::CStr::from_ptr(ptr.cast()).to_bytes();
         let len = bytes.len().min(out.len() - 1);
         out[..len].copy_from_slice(&bytes[..len]);

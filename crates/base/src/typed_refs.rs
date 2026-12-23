@@ -975,6 +975,23 @@ impl<'a> LiveBuffer<'a> {
     }
 }
 
+/// C `get_fileformat(buf)`: 'binary' or "unix" is Unix, "mac" is Mac, anything else Dos;
+/// no buffer is Unix.
+pub fn buffer_file_format(buffer: Option<LiveBuffer<'_>>) -> crate::text::FileFormat {
+    use crate::text::FileFormat;
+    let Some(b) = buffer else {
+        return FileFormat::Unix;
+    };
+    if b.read(buf::BINARY) != 0 {
+        return FileFormat::Unix;
+    }
+    match b.read_cstr_bytes(buf::FILEFORMAT).first() {
+        Some(b'u') => FileFormat::Unix,
+        Some(b'm') => FileFormat::Mac,
+        _ => FileFormat::Dos,
+    }
+}
+
 impl<'a> LiveWindow<'a> {
     #[inline(always)]
     pub fn handle(self) -> i32 {
@@ -1736,6 +1753,7 @@ pub mod buf {
     pub const BACKUPCOPY: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_BACKUPCOPY);
     pub const BACKUP_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(oc::BUFFER_BACKUP_FLAGS);
     pub const BINARY: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_BINARY);
+    pub const FILEFORMAT: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_FORMAT);
     pub const CHANGED: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_CHANGED);
     pub const COMPLETE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_COMPLETE);
     pub const COMPLETE_FLAGS: FieldOffset<BufferTag, u32> =

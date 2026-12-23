@@ -1,7 +1,6 @@
 //! Tab expansion, end-of-line markers and visible control-character representations.
 use super::{
-    LIST_OFFSETS, MAC_FORMAT, NONTEXT_ATTRIBUTE, TAB_OFFSETS, UHEX_FLAG, WHITESPACE_ATTRIBUTE,
-    attribute, field,
+    LIST_OFFSETS, NONTEXT_ATTRIBUTE, TAB_OFFSETS, UHEX_FLAG, WHITESPACE_ATTRIBUTE, attribute, field,
 };
 use crate::drawline::{
     ATTENTION_HIGHLIGHT, BUFFER_VARIABLE_TABSTOPS, LineVars, grid_host, screen_host,
@@ -231,17 +230,14 @@ pub(super) unsafe fn kernel_special(
         } else if state.cell != 0 {
             let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::BUFFER);
-            let decoded = if state.code < 0 {
-                state.code.wrapping_neg() & 255
-            } else {
-                state.code
-            };
             let translated = crate::text::reovim_text_translate(
                 state.code,
                 crate::value::expression::text::translate_buf(),
                 chartab,
                 *crate::value::expression::text::initialized(),
-                decoded == 13 && crate::options::reovim_get_fileformat(buffer) == MAC_FORMAT,
+                reovim_base::typed_refs::buffer_file_format(
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer.cast()),
+                ),
                 *screen.display_flags() & UHEX_FLAG != 0,
             );
             let n = crate::text::length(translated).min(line.extra.len() - 1);

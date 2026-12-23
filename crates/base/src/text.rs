@@ -706,11 +706,19 @@ pub unsafe extern "C" fn entry_xstrlcat(dst: *mut u8, src: *const u8, n: usize) 
 }
 pub use entry_xstrlcat as reovim_text_strlcat;
 
-#[inline]
-fn nonprint_bytes(out: &mut [u8], mut c: i32, mac: bool, uhex: bool) {
+/// A buffer's 'fileformat', which decides how a non-printable CR is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileFormat {
+    Unix,
+    Dos,
+    Mac,
+}
+/// Writes the NUL-terminated display form of non-printable byte `c` (`^X` or `<xx>`).
+/// NL is a NUL in a line; in a 'fileformat=mac' buffer a CR is a line break, so it shows as `^J`.
+pub fn nonprint_bytes(out: &mut [u8], mut c: i32, ff: FileFormat, uhex: bool) {
     if c == 10 {
         c = 0;
-    } else if c == 13 && mac {
+    } else if c == 13 && ff == FileFormat::Mac {
         c = 10;
     }
     if uhex || c > 127 {
@@ -723,17 +731,24 @@ fn nonprint_bytes(out: &mut [u8], mut c: i32, mac: bool, uhex: bool) {
 }
 /// # Safety
 /// out has at least five writable bytes; c is a C byte/nonprintable code.
-pub unsafe fn reovim_text_nonprint(out: *mut u8, c: i32, mac: bool, uhex: bool) {
+pub unsafe fn reovim_text_nonprint(out: *mut u8, c: i32, ff: FileFormat, uhex: bool) {
     // SAFETY: caller supplies at least 5 writable bytes at `out`.
     nonprint_bytes(
         unsafe { core::slice::from_raw_parts_mut(out, 5) },
         c,
-        mac,
+        ff,
         uhex,
     );
 }
 #[inline]
-fn translate_bytes(c: i32, buf: &mut [u8], table: &[u8], initialized: bool, mac: bool, uhex: bool) {
+fn translate_bytes(
+    c: i32,
+    buf: &mut [u8],
+    table: &[u8],
+    initialized: bool,
+    ff: FileFormat,
+    uhex: bool,
+) {
     let (c, offset) = if c < 0 {
         buf[0] = b'~';
         buf[1] = b'@';
@@ -748,7 +763,7 @@ fn translate_bytes(c: i32, buf: &mut [u8], table: &[u8], initialized: bool, mac:
         target[0] = c as u8;
         target[1] = 0;
     } else if c <= 255 {
-        nonprint_bytes(target, c, mac, uhex);
+        nonprint_bytes(target, c, ff, uhex);
     } else {
         hexchar_bytes(target, c);
     }
@@ -762,7 +777,7 @@ pub unsafe fn reovim_text_translate(
     out: *mut u8,
     table: *const u8,
     initialized: bool,
-    mac: bool,
+    ff: FileFormat,
     uhex: bool,
 ) -> *mut u8 {
     // SAFETY: `out` has 11 writable bytes and `table` has 256 readable bytes.
@@ -772,7 +787,7 @@ pub unsafe fn reovim_text_translate(
             core::slice::from_raw_parts(table, 256),
         )
     };
-    translate_bytes(c, buf, tbl, initialized, mac, uhex);
+    translate_bytes(c, buf, tbl, initialized, ff, uhex);
     out
 }
 /// # Safety

@@ -445,7 +445,13 @@ pub(crate) fn reovim_do_ascii() {
                 extra[3 + len] = b'>';
             }
             let digraph = get_digraph_for_char(value);
-            let trans = crate::message::translated(character, false);
+            let trans = crate::message::translated(
+                character,
+                false,
+                reovim_base::typed_refs::buffer_file_format(
+                    crate::value::window::host::curbuf_live(),
+                ),
+            );
             let trans_bytes = core::slice::from_raw_parts(trans, string_len(trans));
             let extra_bytes =
                 core::slice::from_raw_parts(extra.as_ptr(), string_len(extra.as_ptr()));

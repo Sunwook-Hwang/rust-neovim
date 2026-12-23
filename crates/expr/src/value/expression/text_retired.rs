@@ -4,6 +4,10 @@
 #![allow(non_upper_case_globals, dead_code)]
 use super::*;
 
+/// curbuf's 'fileformat' (C `transchar_byte` and `transstr` show CR by it).
+pub fn curbuf_fileformat() -> reovim_base::text::FileFormat {
+    reovim_base::typed_refs::buffer_file_format(crate::value::window::host::curbuf_live())
+}
 #[inline]
 fn curbuf() -> *mut *mut u8 {
     crate::startup::globals_retired::curbuf.get().cast()
@@ -26,7 +30,6 @@ pub(super) use crate::ffi::libc_ext::isspace;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 use crate::options::option_retired::c_fish_like_shell as fish_like_shell;
-use crate::options::option_retired::c_get_fileformat as get_fileformat;
 pub(super) use crate::options::option_retired::c_skip_to_option_part as skip_to_option_part;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_cmdline_var as find_cmdline_var;
@@ -48,8 +51,6 @@ const BUF_B_P_ISK: usize = 10448;
 const BUF_B_P_LISP: usize = 10544;
 use crate::options::ids::{K_OPT_ISFNAME, K_OPT_ISIDENT, K_OPT_ISPRINT};
 const K_OPT_DY_FLAG_UHEX: u32 = 0x4;
-const EOL_MAC: i32 = 2;
-const CAR: i32 = 13;
 const MAXCOL: i32 = i32::MAX;
 const CT_PRINT_CHAR: u8 = 0x10;
 const CT_ID_CHAR: u32 = 0x20;
@@ -291,28 +292,17 @@ entry!(internal "kv_transstr", entry_kv_transstr,
 entry!(internal "str_foldcase", entry_str_foldcase,
     (s: *mut u8, orglen: i32, buf: *mut u8, buflen: i32) -> *mut u8,
     reovim_str_foldcase(s, orglen, buf, buflen));
-entry!(internal "transchar", entry_transchar, (c: i32) -> *mut u8, {
-    let decoded = if c < 0 { (c.wrapping_neg() >> 8) & 0xff } else { c };
-    crate::text::reovim_text_translate(
-        c,
-        transchar_charbuf_ptr(),
-        G_CHARTAB.get().cast_const().cast(),
-        *chartab_initialized_ptr(),
-        !(*curbuf()).is_null() && decoded == CAR && get_fileformat((*curbuf()).cast()) == EOL_MAC,
-        ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
-    )
-});
-entry!("transchar_buf", entry_transchar_buf, (buf: *const c_void, c: i32) -> *mut u8, {
-    let decoded = if c < 0 { (c.wrapping_neg() >> 8) & 0xff } else { c };
-    crate::text::reovim_text_translate(
-        c,
-        transchar_charbuf_ptr(),
-        G_CHARTAB.get().cast_const().cast(),
-        *chartab_initialized_ptr(),
-        !buf.is_null() && decoded == CAR && get_fileformat(buf) == EOL_MAC,
-        ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
-    )
-});
+entry!(internal "transchar", entry_transchar, (c: i32) -> *mut u8,
+    entry_transchar_buf((*curbuf()).cast_const().cast(), c));
+entry!("transchar_buf", entry_transchar_buf, (buf: *const c_void, c: i32) -> *mut u8,
+crate::text::reovim_text_translate(
+    c,
+    transchar_charbuf_ptr(),
+    G_CHARTAB.get().cast_const().cast(),
+    *chartab_initialized_ptr(),
+    reovim_base::typed_refs::buffer_file_format(reovim_base::typed_refs::LiveBuffer::from_raw(buf.cast_mut())),
+    ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
+));
 entry!(internal "transchar_byte", entry_transchar_byte, (c: i32) -> *mut u8,
     reovim_transchar_byte_buf((*curbuf()).cast(), c));
 entry!(internal "transchar_byte_buf", entry_transchar_byte_buf, (buf: *const c_void, c: i32) -> *mut u8,
@@ -322,7 +312,7 @@ entry!("transchar_nonprint", entry_transchar_nonprint,
 crate::text::reovim_text_nonprint(
     charbuf,
     c,
-    !buf.is_null() && c == CAR && get_fileformat(buf) == EOL_MAC,
+    reovim_base::typed_refs::buffer_file_format(reovim_base::typed_refs::LiveBuffer::from_raw(buf.cast_mut())),
     ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
 ));
 entry!("transchar_hex", entry_transchar_hex, (buf: *mut u8, c: i32) -> usize,

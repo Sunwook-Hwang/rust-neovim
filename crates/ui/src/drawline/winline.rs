@@ -35,7 +35,6 @@ pub(super) const NO_PLAIN_SPELL: u32 = 2;
 pub(super) const WHITESPACE_ATTRIBUTE: i32 = 59;
 pub(super) const TAB_OFFSETS: [usize; 5] = [220, 224, 228, 236, 240];
 pub(super) const UHEX_FLAG: u32 = 4;
-pub(super) const MAC_FORMAT: i32 = 2;
 const LIST_CONCEAL: usize = 272;
 const SYNTAX_CONCEAL_FLAG: i32 = 131072;
 pub(super) const WINDOW_WRAP_FLAGS: usize = 1200;

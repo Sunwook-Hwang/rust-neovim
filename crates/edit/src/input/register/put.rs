@@ -140,7 +140,13 @@ fn empty_register(name: i32) {
         let text = if name == 0 {
             c"\"".as_ptr().cast()
         } else {
-            crate::message::translated(name, false)
+            crate::message::translated(
+                name,
+                false,
+                reovim_base::typed_refs::buffer_file_format(
+                    crate::value::window::host::curbuf_live(),
+                ),
+            )
         };
         crate::message::typed_error(c"E353: Nothing in register %s".as_ptr().cast(), text, false)
     }
