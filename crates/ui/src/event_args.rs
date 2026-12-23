@@ -1,9 +1,66 @@
-//! Typed views of the arguments in a decoded UI event.
+//! Typed views of API values: UI event arguments and the arguments of API functions.
 //!
-//! An `ApiObject` that reaches the UI client was built by the RPC decoder, so its `kind` names the
-//! initialized union field and every string, array and dict it holds is `size` live elements.
-use crate::decoration::{ApiArray, ApiObject, ApiPair, ApiString};
+//! An `ApiObject` that reaches the editor was built by the RPC decoder, the Lua converter or this
+//! crate, so its `kind` names the initialized union field and every string, array and dict it
+//! holds is `size` live elements.
+use crate::{
+    api::helpers::{ApiObjectKind, array_items, dict_pairs, string_bytes},
+    decoration::{ApiArray, ApiDict, ApiObject, ApiPair, ApiString},
+    script::{ScriptEngine, api_object::script_ref_parts},
+};
 
+/// The value of an [`ApiObject`], borrowed from it.
+#[derive(Clone, Copy)]
+pub(crate) enum ApiValue<'a> {
+    Nil,
+    Boolean(bool),
+    Integer(i64),
+    Float(f64),
+    String(&'a ApiString),
+    Array(&'a ApiArray),
+    Dict(&'a ApiDict),
+    LuaRef(i32),
+    ScriptRef(Option<(ScriptEngine, i32)>),
+    Buffer(i64),
+    Window(i64),
+    Tabpage(i64),
+}
+
+impl<'a> ApiValue<'a> {
+    /// The value of `object`, or `None` when its `kind` is unknown.
+    pub(crate) fn decode(object: &'a ApiObject) -> Option<Self> {
+        let kind = ApiObjectKind::from_raw(object.kind)?;
+        let data = &object.data;
+        // SAFETY: `kind` names the initialized field, per the module's invariant.
+        Some(unsafe {
+            match kind {
+                ApiObjectKind::Nil => Self::Nil,
+                ApiObjectKind::Boolean => Self::Boolean(data.boolean),
+                ApiObjectKind::Integer => Self::Integer(data.integer),
+                ApiObjectKind::Float => Self::Float(data.floating),
+                ApiObjectKind::String => Self::String(&data.string),
+                ApiObjectKind::Array => Self::Array(&data.array),
+                ApiObjectKind::Dict => Self::Dict(&data.dict),
+                ApiObjectKind::LuaRef => Self::LuaRef(data.lua_ref),
+                ApiObjectKind::ScriptRef => Self::ScriptRef(script_ref_parts(object)),
+                ApiObjectKind::Buffer => Self::Buffer(data.integer),
+                ApiObjectKind::Window => Self::Window(data.integer),
+                ApiObjectKind::Tabpage => Self::Tabpage(data.integer),
+            }
+        })
+    }
+}
+
+/// Moves the Lua reference out of `object`, which keeps `LUA_NOREF`, so that the caller owns it.
+pub(crate) fn take_lua_ref(object: &mut ApiObject) -> Option<i32> {
+    let Some(ApiValue::LuaRef(reference)) = ApiValue::decode(object) else {
+        return None;
+    };
+    object.data.lua_ref = crate::event::channel::NO_REF;
+    Some(reference)
+}
+
+/// The content of an event argument.
 #[derive(Clone, Copy)]
 pub(crate) enum Arg<'a> {
     Bool(bool),
@@ -16,44 +73,37 @@ pub(crate) enum Arg<'a> {
 
 impl<'a> From<&'a ApiObject> for Arg<'a> {
     fn from(object: &'a ApiObject) -> Self {
-        // SAFETY: `kind` names the initialized field, per the module's invariant.
-        unsafe {
-            match object.kind {
-                1 => Self::Bool(object.data.boolean),
-                2 => Self::Int(object.data.integer),
-                4 => Self::Str(bytes(&object.data.string)),
-                5 => Self::Array(items(&object.data.array)),
-                6 => Self::Dict(elements(object.data.dict.items, object.data.dict.size)),
-                _ => Self::Other,
-            }
+        match ApiValue::decode(object) {
+            Some(ApiValue::Boolean(b)) => Self::Bool(b),
+            Some(ApiValue::Integer(n)) => Self::Int(n),
+            Some(ApiValue::String(text)) => Self::Str(string_bytes(text)),
+            Some(ApiValue::Array(array)) => Self::Array(array_items(array)),
+            Some(ApiValue::Dict(dict)) => Self::Dict(dict_pairs(dict)),
+            _ => Self::Other,
         }
     }
 }
 
-fn elements<'a, T>(data: *const T, len: usize) -> &'a [T] {
-    if data.is_null() || len == 0 {
-        return &[];
+impl<'a> Arg<'a> {
+    /// The elements of an array argument; none for any other value.
+    pub(crate) fn elements(self) -> &'a [ApiObject] {
+        match self {
+            Self::Array(items) => items,
+            _ => &[],
+        }
     }
-    // SAFETY: a non-null `data` is `len` live elements, per the module's invariant.
-    unsafe { core::slice::from_raw_parts(data, len) }
-}
-fn bytes(text: &ApiString) -> &[u8] {
-    elements(text.data, text.size)
-}
-fn items(array: &ApiArray) -> &[ApiObject] {
-    elements(array.items, array.size)
 }
 
 /// The first `N` arguments of an event, or `None` when it has fewer.
 pub(crate) fn leading<const N: usize>(args: &ApiArray) -> Option<[Arg<'_>; N]> {
-    let args: &[ApiObject; N] = items(args).first_chunk()?;
+    let args: &[ApiObject; N] = array_items(args).first_chunk()?;
     Some(args.each_ref().map(Arg::from))
 }
 
 /// The keys and values of a dict.
 pub(crate) fn pairs(dict: &[ApiPair]) -> impl Iterator<Item = (&[u8], Arg<'_>)> {
     dict.iter()
-        .map(|pair| (bytes(&pair.key), Arg::from(&pair.value)))
+        .map(|pair| (string_bytes(&pair.key), Arg::from(&pair.value)))
 }
 
 #[cfg(test)]
@@ -84,5 +134,30 @@ mod tests {
         ));
         assert!(!matches!(leading(&args), Some([Arg::Int(_), Arg::Int(_)])));
         assert!(leading::<3>(&args).is_none());
+    }
+
+    #[test]
+    fn a_taken_lua_ref_is_no_longer_in_the_object() {
+        let mut callback = ApiObject {
+            kind: 7,
+            data: ApiData { lua_ref: 12 },
+        };
+        assert_eq!(take_lua_ref(&mut callback), Some(12));
+        assert_eq!(
+            take_lua_ref(&mut callback),
+            Some(crate::event::channel::NO_REF)
+        );
+        let mut number = ApiObject {
+            kind: 2,
+            data: ApiData { integer: 12 },
+        };
+        assert_eq!(take_lua_ref(&mut number), None);
+        assert!(matches!(
+            ApiValue::decode(&number),
+            Some(ApiValue::Integer(12))
+        ));
+        number.kind = 99;
+        assert!(ApiValue::decode(&number).is_none());
+        assert!(Arg::from(&number).elements().is_empty());
     }
 }

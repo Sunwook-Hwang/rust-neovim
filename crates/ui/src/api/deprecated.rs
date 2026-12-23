@@ -503,56 +503,30 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
         let call_items = helpers::array_items(&calls);
         let mut failed_idx = 0usize;
         let mut malformed = false;
-        for (i, &item) in call_items.iter().enumerate() {
+        for (i, item) in call_items.iter().enumerate() {
             failed_idx = i;
-            if item.kind != 5 {
-                helpers::expect_cstr_kind(
-                    e,
-                    c"'calls' item",
-                    helpers::ApiObjectKind::Array,
-                    item.kind,
-                );
+            let Some(call) = helpers::expect_array(item, c"'calls' item", e) else {
                 malformed = true;
                 break;
-            }
-            let call = item.data.array;
-            if call.size != 2 {
+            };
+            let [name, args] = helpers::array_items(call) else {
                 helpers::expect_cstr_bytes(e, c"'calls' item", b"2-item Array", None);
                 malformed = true;
                 break;
-            }
-            let pair = core::slice::from_raw_parts(call.items, 2);
-            let name = pair[0];
-            let args = pair[1];
-            if name.kind != 4 {
-                helpers::expect_cstr_kind(e, c"name", helpers::ApiObjectKind::String, name.kind);
+            };
+            let Some(name) = helpers::expect_string(name, c"name", e) else {
                 malformed = true;
                 break;
-            }
-            if args.kind != 5 {
-                helpers::expect_cstr_kind(
-                    e,
-                    c"call args",
-                    helpers::ApiObjectKind::Array,
-                    args.kind,
-                );
+            };
+            let Some(args) = helpers::expect_array(args, c"call args", e) else {
                 malformed = true;
                 break;
-            }
-            let handler = dispatch::reovim_api_dispatch_native(
-                name.data.string.data,
-                name.data.string.size,
-                &mut nested,
-            );
+            };
+            let handler = dispatch::reovim_api_dispatch_native(name.data, name.size, &mut nested);
             if nested.kind != -1 {
                 break;
             }
-            let result = handler.function.expect("resolved API handler")(
-                id,
-                args.data.array,
-                a,
-                &mut nested,
-            );
+            let result = handler.function.expect("resolved API handler")(id, *args, a, &mut nested);
             if nested.kind != -1 {
                 break;
             }

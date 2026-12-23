@@ -7,7 +7,9 @@ use crate::{
         self, ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String, InlineData, InlineDecoration, NativeVec, Provider, VirtChunk,
     },
-    decoration_lifecycle, extmark as marks,
+    decoration_lifecycle,
+    event_args::ApiValue,
+    extmark as marks,
     maps::{self, Map, Set},
     marktree::{self, Pair},
     screen::field,
@@ -324,28 +326,6 @@ impl Drop for OwnedError {
 }
 
 // --- Safe Rust FFI/ABI Boundary Wrappers ---
-
-/// Safe algebraic view over a tagged Neovim `ApiObject`.
-enum ApiValue {
-    Integer(i64),
-    String(String),
-    Array(Array),
-    Window(i64),
-    Other,
-}
-
-fn decode_object(obj: Object) -> ApiValue {
-    // SAFETY: `obj.kind` selects the active field of the `#[repr(C)]` `ApiData` union.
-    unsafe {
-        match obj.kind {
-            2 => ApiValue::Integer(obj.data.integer),
-            4 => ApiValue::String(obj.data.string),
-            5 => ApiValue::Array(obj.data.array),
-            9 => ApiValue::Window(obj.data.integer),
-            _ => ApiValue::Other,
-        }
-    }
-}
 
 fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
     if vec.size == 0 || vec.items.is_null() {
@@ -795,8 +775,8 @@ fn get_index(
     col: &mut i32,
     err: &mut Error,
 ) -> bool {
-    match decode_object(obj) {
-        ApiValue::Integer(id) => {
+    match ApiValue::decode(&obj) {
+        Some(ApiValue::Integer(id)) => {
             if id == 0 {
                 *row = 0;
                 *col = 0;
@@ -820,14 +800,14 @@ fn get_index(
             *col = m.start.pos.col;
             true
         }
-        ApiValue::Array(p) => {
-            let items = helpers::array_items(&p);
+        Some(ApiValue::Array(p)) => {
+            let items = helpers::array_items(p);
             if items.len() != 2 {
                 helpers::expect_cstr_bytes(err, c"mark position", b"2 Integer items", None);
                 return false;
             }
-            let (ApiValue::Integer(r), ApiValue::Integer(c)) =
-                (decode_object(items[0]), decode_object(items[1]))
+            let (Some(ApiValue::Integer(r)), Some(ApiValue::Integer(c))) =
+                (ApiValue::decode(&items[0]), ApiValue::decode(&items[1]))
             else {
                 helpers::expect_cstr_bytes(err, c"mark position", b"2 Integer items", None);
                 return false;
@@ -1022,17 +1002,14 @@ struct ParsedChunk {
 fn parse_chunks(chunks: Array, err: &mut Error) -> Option<Vec<ParsedChunk>> {
     let chunk_objs = helpers::array_items(&chunks);
     let mut parsed = Vec::with_capacity(chunk_objs.len());
-    for &obj in chunk_objs {
-        let ApiValue::Array(chunk) = decode_object(obj) else {
-            helpers::expect_cstr_kind(err, c"chunk", helpers::ApiObjectKind::Array, obj.kind);
-            return None;
-        };
-        let chunk_items = helpers::array_items(&chunk);
-        let Some((&first, rest)) = chunk_items.split_first() else {
+    for obj in chunk_objs {
+        let chunk = helpers::expect_array(obj, c"chunk", err)?;
+        let chunk_items = helpers::array_items(chunk);
+        let Some((first, rest)) = chunk_items.split_first() else {
             helpers::set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
             return None;
         };
-        let ApiValue::String(s) = decode_object(first) else {
+        let Some(ApiValue::String(s)) = ApiValue::decode(first) else {
             helpers::set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
             return None;
         };
@@ -1041,10 +1018,10 @@ fn parse_chunks(chunks: Array, err: &mut Error) -> Option<Vec<ParsedChunk>> {
             return None;
         }
         let mut id = -1;
-        if let Some(&hl_obj) = rest.first() {
-            if let ApiValue::Array(a) = decode_object(hl_obj) {
-                let hl_items = helpers::array_items(&a);
-                for (j, &item) in hl_items.iter().enumerate() {
+        if let Some(hl_obj) = rest.first() {
+            if let Some(ApiValue::Array(a)) = ApiValue::decode(hl_obj) {
+                let hl_items = helpers::array_items(a);
+                for (j, item) in hl_items.iter().enumerate() {
                     id = helpers::hl_id(item, b"virt_text highlight", err);
                     if err.kind != -1 {
                         return None;
@@ -1064,7 +1041,7 @@ fn parse_chunks(chunks: Array, err: &mut Error) -> Option<Vec<ParsedChunk>> {
             }
         }
         parsed.push(ParsedChunk {
-            text: Some(s),
+            text: Some(*s),
             highlight: id,
         });
     }
@@ -1167,9 +1144,9 @@ fn ns_set(ns: i64, opts: &NamespaceOptions, err: &mut Error) {
         let win_objs = helpers::array_items(&opts.wins);
         scoped = !win_objs.is_empty();
         let mut windows = HashSet::with_capacity(win_objs.len());
-        for &obj in win_objs {
-            let id = match decode_object(obj) {
-                ApiValue::Integer(id) | ApiValue::Window(id) => id as i32,
+        for obj in win_objs {
+            let id = match ApiValue::decode(obj) {
+                Some(ApiValue::Integer(id) | ApiValue::Window(id)) => id as i32,
                 _ => return,
             };
             let Some(win) = helpers::find_window_live(id, err) else {
@@ -1529,13 +1506,13 @@ fn parse_hl_group(
     extra_hl_ids: &mut Vec<i32>,
     err: &mut Error,
 ) -> bool {
-    if let ApiValue::Array(arr) = decode_object(hl_group) {
-        if let Some((&first, rest)) = helpers::array_items(&arr).split_first() {
+    if let Some(ApiValue::Array(arr)) = ApiValue::decode(&hl_group) {
+        if let Some((first, rest)) = helpers::array_items(arr).split_first() {
             hl.highlight = helpers::hl_id(first, b"hl_group item", err);
             if err.kind != -1 {
                 return false;
             }
-            for &item in rest {
+            for item in rest {
                 let extra_id = helpers::hl_id(item, b"hl_group item", err);
                 if err.kind != -1 {
                     return false;
@@ -1546,7 +1523,7 @@ fn parse_hl_group(
             }
         }
     } else {
-        hl.highlight = helpers::hl_id(hl_group, b"hl_group", err);
+        hl.highlight = helpers::hl_id(&hl_group, b"hl_group", err);
         if err.kind != -1 {
             return false;
         }
@@ -1561,17 +1538,9 @@ fn parse_virt_lines_array(
 ) -> Option<(Vec<Vec<ParsedChunk>>, i32)> {
     let line_objs = helpers::array_items(&virt_lines);
     let mut lines = Vec::with_capacity(line_objs.len());
-    for &obj in line_objs {
-        let ApiValue::Array(line_arr) = decode_object(obj) else {
-            helpers::expect_cstr_kind(
-                err,
-                c"virt_text_line",
-                helpers::ApiObjectKind::Array,
-                obj.kind,
-            );
-            return None;
-        };
-        lines.push(parse_chunks(line_arr, err)?);
+    for obj in line_objs {
+        let line = helpers::expect_array(obj, c"virt_text_line", err)?;
+        lines.push(parse_chunks(*line, err)?);
     }
     Some((lines, flags))
 }
@@ -2243,7 +2212,7 @@ fn resolve_hl_group_name(name: &str, err: &mut Error) -> Option<i32> {
         data: name.as_ptr().cast_mut(),
         size: name.len(),
     });
-    let id = helpers::hl_id(obj, b"hl_group", err);
+    let id = helpers::hl_id(&obj, b"hl_group", err);
     if err.kind != -1 {
         helpers::clear_error_ref(err);
         return None;

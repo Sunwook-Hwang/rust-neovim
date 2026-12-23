@@ -13,6 +13,7 @@ use crate::{
         ApiPair as Pair, ApiString as String,
     },
     event::{channel, rpc_channel},
+    event_args::{ApiValue, Arg},
     highlight::{self, core as hlcore},
     highlight_group,
     input::{
@@ -479,36 +480,35 @@ fn parse_context_type_flag(name: &[u8]) -> Option<i32> {
     }
 }
 
+fn context_flags(types: &Array, err: &mut Error) -> Option<i32> {
+    if types.size == 0 {
+        return Some(crate::value::context::kCtxAll);
+    }
+    let mut flags = 0;
+    for item in helpers::array_items(types) {
+        let Some(ApiValue::String(name)) = ApiValue::decode(item) else {
+            continue;
+        };
+        let name = helpers::text_or_null(name);
+        let Some(bit) = name.and_then(parse_context_type_flag) else {
+            helpers::invalid_cstr(err, c"type", name, 0, true);
+            return None;
+        };
+        flags |= bit;
+    }
+    Some(flags)
+}
 fn get_context(opts: &ContextOptions, arena: *mut Arena, err: &mut Error) -> Dict {
-    // SAFETY: `opts.types` and `arena` satisfy the Neovim API call contract on the main thread.
+    let types = if opts.present & vim_hf::context_types_bit() != 0 {
+        opts.types
+    } else {
+        helpers::empty_array()
+    };
+    let Some(flags) = context_flags(&types, err) else {
+        return helpers::empty_dict();
+    };
+    // SAFETY: a zeroed `Context` is an empty one, and `arena` is null or a live `Arena`.
     unsafe {
-        let types = if opts.present & vim_hf::context_types_bit() != 0 {
-            opts.types
-        } else {
-            helpers::empty_array()
-        };
-        let mut flags = if types.size == 0 {
-            crate::value::context::kCtxAll
-        } else {
-            0
-        };
-        let items = helpers::array_items(&types);
-        for &o in items {
-            if helpers::ApiObjectKind::from_raw(o.kind) != Some(helpers::ApiObjectKind::String) {
-                continue;
-            }
-            let s = o.data.string;
-            if s.data.is_null() {
-                helpers::invalid_cstr(err, c"type", None, 0, true);
-                return helpers::empty_dict();
-            }
-            let s_bytes = helpers::bytes(s.data);
-            let Some(bit) = parse_context_type_flag(s_bytes) else {
-                helpers::invalid_cstr(err, c"type", Some(s_bytes), 0, true);
-                return helpers::empty_dict();
-            };
-            flags |= bit;
-        }
         let mut ctx: Context = mem::zeroed();
         context::ctx_save(&mut ctx, flags);
         let out = context::ctx_to_dict(&mut ctx, arena);
@@ -720,9 +720,8 @@ fn proc_children(pid: i64, arena: Option<&mut Arena>, err: &mut Error) -> Array 
         helpers::arena_ptr(arena),
         err,
     );
-    if o.kind == 5 {
-        // SAFETY: `kind == 5` tags the `array` variant of `o.data`.
-        return unsafe { o.data.array };
+    if let Some(ApiValue::Array(array)) = ApiValue::decode(&o) {
+        return *array;
     }
     if err.kind == -1 {
         helpers::set_error(
@@ -758,12 +757,10 @@ fn proc_info(pid: i64, arena: *mut Arena, err: &mut Error) -> Object {
         arena,
         err,
     );
-    if o.kind == 6 {
-        return o;
-    }
-    // SAFETY: `o.kind == 5` identifies the `array` variant of `ApiData`.
-    if o.kind == 5 && unsafe { o.data.array.size == 0 } {
-        return helpers::nil();
+    match Arg::from(&o) {
+        Arg::Dict(_) => return o,
+        Arg::Array([]) => return helpers::nil(),
+        _ => {}
     }
     if err.kind == -1 {
         helpers::set_error(
@@ -798,8 +795,13 @@ fn set_highlight(
     unsafe {
         let hl = highlight_group::reovim_syn_check_group(name.data, name.size);
         if hl == 0 {
-            let name_bytes = (!name.data.is_null()).then(|| helpers::bytes(name.data));
-            helpers::invalid_cstr(err, c"highlight name", name_bytes, 0, true);
+            helpers::invalid_cstr(
+                err,
+                c"highlight name",
+                helpers::text_or_null(&name),
+                0,
+                true,
+            );
             return;
         }
         let mut link = -1;
@@ -1008,23 +1010,18 @@ fn input_mouse(
     col: i64,
     err: &mut Error,
 ) {
-    // SAFETY: Main-thread editor runtime is live; `button`, `action`, and `modifier` are valid `ApiString`s.
-    let (button_bytes, action_bytes, mod_bytes) = unsafe {
-        crate::api::ui::may_trigger_vim_suspend_resume(false);
-        let button_bytes = (!button.data.is_null()).then(|| helpers::bytes(button.data));
-        let action_bytes = (!action.data.is_null()).then(|| helpers::bytes(action.data));
-        let mod_bytes = helpers::string_bytes(&modifier);
-        (button_bytes, action_bytes, mod_bytes)
-    };
-    let (Some(button_bytes), Some(action_bytes)) = (button_bytes, action_bytes) else {
+    // SAFETY: Main-thread editor runtime is live.
+    unsafe { crate::api::ui::may_trigger_vim_suspend_resume(false) };
+    let code = parse_mouse_code(
+        helpers::text_bytes(&button),
+        helpers::text_bytes(&action),
+        &vim_hf::mouse_codes(),
+    );
+    let Some(code) = code else {
         validation(err, b"invalid button or action");
         return;
     };
-    let Some(code) = parse_mouse_code(button_bytes, action_bytes, &vim_hf::mouse_codes()) else {
-        validation(err, b"invalid button or action");
-        return;
-    };
-    let modmask = match parse_mouse_modifiers(mod_bytes) {
+    let modmask = match parse_mouse_modifiers(helpers::string_bytes(&modifier)) {
         Ok(mask) => mask,
         Err(bad) => {
             let message = format_invalid_modifier_error(bad);
@@ -1271,12 +1268,14 @@ fn runtime_named(
         crate::runtime::named::reovim_runtime_get_named(opts.is_lua, patterns, all, arena)
     };
     if opts.do_source {
-        // SAFETY: `out.items` has `out.size` String objects and `c_do_source` runs on the main thread.
-        unsafe {
-            let items = helpers::array_items(&out);
-            for item in items {
+        for item in helpers::array_items(&out) {
+            let Some(ApiValue::String(path)) = ApiValue::decode(item) else {
+                continue;
+            };
+            // SAFETY: `path` is a NUL-terminated file name and sourcing runs on the main thread.
+            unsafe {
                 crate::runtime::retired::c_do_source(
-                    item.data.string.data,
+                    path.data,
                     false,
                     SOURCE_NONE,
                     ptr::null_mut(),
@@ -1502,7 +1501,7 @@ pub(crate) fn paste(
             arena,
             err,
         );
-        let accepted = err.kind == -1 && !(rv.kind == 1 && !rv.data.boolean);
+        let accepted = err.kind == -1 && !matches!(Arg::from(&rv), Arg::Bool(false));
         let plan = with_paste_stream_state(|st| st.finish_phase(phase, accepted));
         // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
         let term = crate::value::window::host::curbuf_live()
@@ -1541,25 +1540,23 @@ fn put_text(
             additional: ptr::null_mut(),
         };
         if !register::reovim_prepare_yankreg_from_object(&mut reg, type_, lines.size) {
-            let type_bytes = (!type_.data.is_null()).then(|| helpers::bytes(type_.data));
-            helpers::invalid_cstr(err, c"type", type_bytes, 0, true);
+            helpers::invalid_cstr(err, c"type", helpers::text_or_null(&type_), 0, true);
             return;
         }
-        if lines.size == 0 || lines.items.is_null() {
+        let src_lines = helpers::array_items(&lines);
+        if src_lines.is_empty() {
             return;
         }
         reg.lines =
             allocation::reovim_arena_alloc(arena, lines.size * mem::size_of::<String>(), true)
                 .cast();
         reg.count = lines.size;
-        let src_lines = core::slice::from_raw_parts(lines.items, lines.size);
         let dst_lines = core::slice::from_raw_parts_mut(reg.lines, lines.size);
-        for (dst, &o) in dst_lines.iter_mut().zip(src_lines.iter()) {
-            if helpers::ApiObjectKind::from_raw(o.kind) != Some(helpers::ApiObjectKind::String) {
-                helpers::expect_cstr_kind(err, c"line", helpers::ApiObjectKind::String, o.kind);
+        for (dst, o) in dst_lines.iter_mut().zip(src_lines) {
+            let Some(text) = helpers::expect_string(o, c"line", err) else {
                 return;
-            }
-            let line = helpers::reovim_api_copy_string(o.data.string, arena);
+            };
+            let line = helpers::reovim_api_copy_string(*text, arena);
             crate::text::reovim_text_memsub(line.data, 0, b'\n' as _, line.size);
             *dst = line;
         }
@@ -1741,10 +1738,11 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             .cast();
         }
         let kind_slice = (!kind.is_null()).then(|| helpers::bytes(kind));
-        let status_slice = (!opts.status.data.is_null()).then(|| helpers::bytes(opts.status.data));
-        let id_int = (helpers::ApiObjectKind::from_raw(opts.id.kind)
-            == Some(helpers::ApiObjectKind::Integer))
-        .then_some(opts.id.data.integer);
+        let status_slice = helpers::text_or_null(&opts.status);
+        let id_int = match Arg::from(&opts.id) {
+            Arg::Int(id) => Some(id),
+            _ => None,
+        };
         let progress = kind_slice == Some(b"progress");
         if !echo_valid(opts, kind_slice, status_slice, id_int, progress, err) {
             crate::message::reovim_hl_msg_free(message);
@@ -1842,6 +1840,17 @@ fn clamp_redraw_range(begin_raw: i64, end_raw: i64, line_count: i32) -> (i32, i3
     (begin, end)
 }
 
+/// The `range` of `nvim__redraw`: a zero-based start line and an end line, -1 for the last one.
+fn redraw_range(range: &[Object]) -> Option<(i64, i64)> {
+    let [begin, end] = range else {
+        return None;
+    };
+    match (Arg::from(begin), Arg::from(end)) {
+        (Arg::Int(begin @ 0..), Arg::Int(end @ -1..)) => Some((begin, end)),
+        _ => None,
+    }
+}
+
 fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
     let present = opts.present;
     let win = if present & vim_hf::redraw_bits()[0] != 0 {
@@ -1884,21 +1893,10 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             }
         }
         if has_range {
-            let range = opts.range;
-            let range_items = helpers::array_items(&range);
-            if range_items.len() != 2
-                || helpers::ApiObjectKind::from_raw(range_items[0].kind)
-                    != Some(helpers::ApiObjectKind::Integer)
-                || helpers::ApiObjectKind::from_raw(range_items[1].kind)
-                    != Some(helpers::ApiObjectKind::Integer)
-                || range_items[0].data.integer < 0
-                || range_items[1].data.integer < -1
-            {
+            let Some((begin_raw, end_raw)) = redraw_range(helpers::array_items(&opts.range)) else {
                 validation(err, b"Invalid 'range': Expected 2-tuple of Integers");
                 return;
-            }
-            let begin_raw = range_items[0].data.integer;
-            let end_raw = range_items[1].data.integer;
+            };
             if let Some(rbuf) = win
                 .and_then(|w| w.read_linked::<BufferTag>(win::BUFFER))
                 .or(buf)

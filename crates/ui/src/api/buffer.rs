@@ -810,17 +810,12 @@ pub(crate) fn set_lines(
             let mut encoded_lines = Vec::with_capacity(n);
             let mut line_ptrs = Vec::with_capacity(n);
             let mut inserted = 0isize;
-            if n > 0 && !replacement.items.is_null() {
-                let rep_items = core::slice::from_raw_parts(replacement.items, n);
-                for item in rep_items {
-                    let s = item.data.string;
-                    let bytes = helpers::string_bytes(&s);
-                    encoded_lines.push(encode_memline_line(bytes));
-                    inserted += s.size as isize + 1;
-                }
-                for line in &mut encoded_lines {
-                    line_ptrs.push(line.as_mut_ptr());
-                }
+            for text in helpers::string_contents(helpers::array_items(&replacement)) {
+                encoded_lines.push(encode_memline_line(text));
+                inserted += text.len() as isize + 1;
+            }
+            for line in &mut encoded_lines {
+                line_ptrs.push(line.as_mut_ptr());
             }
             if undo::reovim_undo_save(raw_b, start as i32 - 1, end as i32) == 0 {
                 error(e, b"Failed to save undo information");
@@ -958,26 +953,22 @@ fn set_text(
             }
             total
         };
-        let first_item = rep_items[0].data.string;
-        let last_item = rep_items[n - 1].data.string;
-        let first_rep = helpers::string_bytes(&first_item);
+        let texts: Vec<&[u8]> = helpers::string_contents(rep_items).collect();
         let mut owned_lines = Vec::with_capacity(n);
         owned_lines.push(build_set_text_line(
             &prefix,
-            first_rep,
+            texts[0],
             if n == 1 { &suffix } else { &[] },
         ));
-        let mut new_byte = first_item.size as isize;
-        if n > 1 {
-            for rep in &rep_items[1..n - 1] {
-                let item = rep.data.string;
-                let item_bytes = helpers::string_bytes(&item);
-                owned_lines.push(encode_memline_line(item_bytes));
-                new_byte += item.size as isize + 1;
+        let mut new_byte = texts[0].len() as isize;
+        let last_len = texts[n - 1].len() as i32;
+        if let [_, middle @ .., last] = texts.as_slice() {
+            for text in middle {
+                owned_lines.push(encode_memline_line(text));
+                new_byte += text.len() as isize + 1;
             }
-            let last_rep = helpers::string_bytes(&last_item);
-            owned_lines.push(build_set_text_line(&[], last_rep, &suffix));
-            new_byte += last_item.size as isize + 1;
+            owned_lines.push(build_set_text_line(&[], last, &suffix));
+            new_byte += last.len() as isize + 1;
         }
         let line_ptrs: Vec<*mut u8> = owned_lines.iter_mut().map(Vec::as_mut_ptr).collect();
         let mut saved = helpers::TryState::default();
@@ -1010,7 +1001,7 @@ fn set_text(
                     er as i32,
                     ec as i32,
                     n as i32,
-                    last_item.size as i32,
+                    last_len,
                     1,
                 );
                 reovim_base::editor_globals::VISUAL.set(visual);
@@ -1024,7 +1015,7 @@ fn set_text(
                 extent,
                 old_byte,
                 n as i32 - 1,
-                last_item.size as i32,
+                last_len,
                 new_byte,
                 1i32,
             );
@@ -1036,7 +1027,7 @@ fn set_text(
                 extra,
                 true,
             );
-            window_update = Some((sc, extra, ec, n, last_item.size as i32));
+            window_update = Some((sc, extra, ec, n, last_len));
         }
         if let Some((sc, extra, ec, n, last_cols)) = window_update {
             for_each_window_for_buf_mut(b, |win| {

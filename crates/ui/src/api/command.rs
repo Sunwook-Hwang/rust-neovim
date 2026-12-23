@@ -6,6 +6,7 @@ use crate::command::{
     parser::{self, ParseInfo},
     ranges::Exarg,
 };
+use crate::event_args::{ApiValue, Arg, take_lua_ref};
 use crate::{
     allocation::{self, Arena},
     completion::{
@@ -259,14 +260,6 @@ fn create_buffer(id: u64, bid: i32, name: &[u8], cmd: Object, o: &mut UserOption
     create(id, name, cmd, o, usercmd_retired::UC_BUFFER, e);
 }
 
-#[derive(Clone, Copy)]
-enum ApiScalar<'a> {
-    Bool(bool),
-    Int(i64),
-    Str(&'a [u8]),
-    Other,
-}
-
 fn validate_new_user_command_name(name: &[u8]) -> Result<(), &'static CStr> {
     if reovim_base::text::validate_user_cmd_name(name).is_none() {
         return Err(c"command name");
@@ -279,17 +272,17 @@ fn validate_new_user_command_name(name: &[u8]) -> Result<(), &'static CStr> {
 
 fn parse_nargs_argt(
     present: bool,
-    val: ApiScalar<'_>,
+    val: Arg<'_>,
     masks: &[u32],
 ) -> Result<u32, (Option<Vec<u8>>, i64)> {
     match val {
-        ApiScalar::Int(0) => Ok(0),
-        ApiScalar::Int(1) => Ok(masks[4] | masks[5] | masks[6]),
-        ApiScalar::Int(n) => Err((None, n)),
-        ApiScalar::Str(b"*") => Ok(masks[4]),
-        ApiScalar::Str(b"?") => Ok(masks[4] | masks[5]),
-        ApiScalar::Str(b"+") => Ok(masks[4] | masks[6]),
-        ApiScalar::Str(s) => Err((Some(helpers::truncate_at_nul(s).to_vec()), 0)),
+        Arg::Int(0) => Ok(0),
+        Arg::Int(1) => Ok(masks[4] | masks[5] | masks[6]),
+        Arg::Int(n) => Err((None, n)),
+        Arg::Str(b"*") => Ok(masks[4]),
+        Arg::Str(b"?") => Ok(masks[4] | masks[5]),
+        Arg::Str(b"+") => Ok(masks[4] | masks[6]),
+        Arg::Str(s) => Err((Some(helpers::truncate_at_nul(s).to_vec()), 0)),
         _ if present => Err((Some(Vec::new()), 0)),
         _ => Ok(0),
     }
@@ -297,15 +290,15 @@ fn parse_nargs_argt(
 
 fn parse_range_spec(
     present: bool,
-    val: ApiScalar<'_>,
+    val: Arg<'_>,
     masks: &[u32],
     contexts: &[i32],
 ) -> Result<(u32, Option<i32>, Option<i64>), ()> {
     match val {
-        ApiScalar::Bool(true) => Ok((masks[7], Some(contexts[1]), None)),
-        ApiScalar::Bool(false) => Ok((0, None, None)),
-        ApiScalar::Str(b"%") => Ok((masks[7] | masks[8], Some(contexts[1]), None)),
-        ApiScalar::Int(n) => Ok((masks[7] | masks[9], Some(contexts[1]), Some(n))),
+        Arg::Bool(true) => Ok((masks[7], Some(contexts[1]), None)),
+        Arg::Bool(false) => Ok((0, None, None)),
+        Arg::Str(b"%") => Ok((masks[7] | masks[8], Some(contexts[1]), None)),
+        Arg::Int(n) => Ok((masks[7] | masks[9], Some(contexts[1]), Some(n))),
         _ if present => Err(()),
         _ => Ok((0, None, None)),
     }
@@ -313,14 +306,14 @@ fn parse_range_spec(
 
 fn parse_count_spec(
     present: bool,
-    val: ApiScalar<'_>,
+    val: Arg<'_>,
     masks: &[u32],
     contexts: &[i32],
 ) -> Result<(u32, Option<i32>, Option<i64>), ()> {
     match val {
-        ApiScalar::Bool(true) => Ok((masks[10] | masks[9] | masks[7], Some(contexts[2]), Some(0))),
-        ApiScalar::Bool(false) => Ok((0, None, None)),
-        ApiScalar::Int(n) => Ok((masks[10] | masks[9] | masks[7], Some(contexts[2]), Some(n))),
+        Arg::Bool(true) => Ok((masks[10] | masks[9] | masks[7], Some(contexts[2]), Some(0))),
+        Arg::Bool(false) => Ok((0, None, None)),
+        Arg::Int(n) => Ok((masks[10] | masks[9] | masks[7], Some(contexts[2]), Some(n))),
         _ if present => Err(()),
         _ => Ok((0, None, None)),
     }
@@ -344,9 +337,9 @@ enum UserCmdAttrError {
 
 fn resolve_user_command_attrs(
     o: &UserOptions,
-    nargs_scalar: ApiScalar<'_>,
-    range_scalar: ApiScalar<'_>,
-    count_scalar: ApiScalar<'_>,
+    nargs_scalar: Arg<'_>,
+    range_scalar: Arg<'_>,
+    count_scalar: Arg<'_>,
 ) -> Result<UserCommandAttrs, UserCmdAttrError> {
     if has(o, RANGE) && has(o, COUNT) {
         return Err(UserCmdAttrError::RangeAndCountConflict);
@@ -419,16 +412,8 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
     unsafe {
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
         let contexts = &usercmd_retired::ATTRIBUTE_CONTEXTS;
-        let mut scalars = [ApiScalar::Other; 3];
-        for (dst, obj) in scalars.iter_mut().zip([&o.nargs, &o.range, &o.count]) {
-            *dst = match obj.kind {
-                1 => ApiScalar::Bool(obj.data.boolean),
-                2 => ApiScalar::Int(obj.data.integer),
-                4 => ApiScalar::Str(helpers::string_bytes(&obj.data.string)),
-                _ => ApiScalar::Other,
-            };
-        }
-        let [nargs_scalar, range_scalar, count_scalar] = scalars;
+        let [nargs_scalar, range_scalar, count_scalar] =
+            [&o.nargs, &o.range, &o.count].map(Arg::from);
         let attrs = match resolve_user_command_attrs(o, nargs_scalar, range_scalar, count_scalar) {
             Ok(attrs) => attrs,
             Err(err) => {
@@ -472,20 +457,12 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
         let mut native_reference = 0;
         'validate: {
             if has(o, ADDR) {
-                if o.addr.kind != 4 {
-                    helpers::expect_cstr_kind(
-                        e,
-                        c"addr",
-                        helpers::ApiObjectKind::String,
-                        o.addr.kind,
-                    );
+                let Some(s) = helpers::expect_string(&o.addr, c"addr", e) else {
                     break 'validate;
-                }
-                let s = o.addr.data.string;
+                };
                 if attributes::reovim_parse_addr_type_arg(s.data, s.size as i32, &mut address) == 0
                 {
-                    let addr_text = helpers::truncate_at_nul(helpers::string_bytes(&s));
-                    helpers::invalid_cstr(e, c"addr", Some(addr_text), 0, true);
+                    helpers::invalid_cstr(e, c"addr", Some(helpers::text_bytes(s)), 0, true);
                     break 'validate;
                 }
                 argt |= masks[7];
@@ -497,39 +474,27 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
             if e.kind != -1 {
                 break 'validate;
             }
-            match o.complete.kind {
-                7 => {
-                    context = usercmd_retired::EXPAND_USER_LUA;
-                    completion_reference = o.complete.data.lua_ref;
-                    o.complete.data.lua_ref = usercmd_retired::LUA_NOREF;
+            if let Some(callback) = take_lua_ref(&mut o.complete) {
+                context = usercmd_retired::EXPAND_USER_LUA;
+                completion_reference = callback;
+            } else if let Some(ApiValue::String(s)) = ApiValue::decode(&o.complete) {
+                if attributes::reovim_parse_compl_arg(
+                    s.data,
+                    s.size as i32,
+                    &mut context,
+                    &mut argt,
+                    &mut completion_argument,
+                ) == 0
+                {
+                    helpers::invalid_cstr(e, c"complete", Some(helpers::text_bytes(s)), 0, true);
+                    break 'validate;
                 }
-                4 => {
-                    let s = o.complete.data.string;
-                    if attributes::reovim_parse_compl_arg(
-                        s.data,
-                        s.size as i32,
-                        &mut context,
-                        &mut argt,
-                        &mut completion_argument,
-                    ) == 0
-                    {
-                        let compl_text = helpers::truncate_at_nul(helpers::string_bytes(&s));
-                        helpers::invalid_cstr(e, c"complete", Some(compl_text), 0, true);
-                        break 'validate;
-                    }
-                }
-                _ => {
-                    if has(o, COMPLETE) {
-                        helpers::expect_cstr_bytes(e, c"complete", b"Function or String", None);
-                        break 'validate;
-                    }
-                }
+            } else if has(o, COMPLETE) {
+                helpers::expect_cstr_bytes(e, c"complete", b"Function or String", None);
+                break 'validate;
             }
             if has(o, PREVIEW) {
-                if o.preview.kind == 7 {
-                    preview_reference = o.preview.data.lua_ref;
-                    o.preview.data.lua_ref = usercmd_retired::LUA_NOREF;
-                } else {
+                let Some(callback) = take_lua_ref(&mut o.preview) else {
                     helpers::expect_cstr_kind(
                         e,
                         c"preview",
@@ -537,30 +502,28 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
                         o.preview.kind,
                     );
                     break 'validate;
-                }
+                };
+                preview_reference = callback;
                 argt |= 0x0800_0000u32;
             }
-            let replacement = match cmd.kind {
-                7 | SCRIPT_REF => {
-                    if cmd.kind == 7 {
-                        reference = executor::reovim_lua_copy_ref(cmd.data.lua_ref);
-                    } else if let Some((ScriptEngine::Native, reference)) = script_ref_parts(&cmd) {
-                        native_reference = script::copy_ref(ScriptEngine::Native, reference);
-                        if native_reference <= 0 {
-                            fail(e, 1, b"Invalid Native command callback");
-                            break 'validate;
-                        }
-                    } else {
-                        helpers::expect_cstr_bytes(e, c"command", b"Function or String", None);
+            let description = match ApiValue::decode(&o.desc) {
+                Some(ApiValue::String(s)) => s.data,
+                _ => c"".as_ptr().cast_mut().cast(),
+            };
+            let replacement = match ApiValue::decode(&cmd) {
+                Some(ApiValue::LuaRef(callback)) => {
+                    reference = executor::reovim_lua_copy_ref(callback);
+                    description
+                }
+                Some(ApiValue::ScriptRef(Some((ScriptEngine::Native, callback)))) => {
+                    native_reference = script::copy_ref(ScriptEngine::Native, callback);
+                    if native_reference <= 0 {
+                        fail(e, 1, b"Invalid Native command callback");
                         break 'validate;
                     }
-                    if o.desc.kind == 4 {
-                        o.desc.data.string.data
-                    } else {
-                        c"".as_ptr().cast_mut().cast()
-                    }
+                    description
                 }
-                4 => cmd.data.string.data,
+                Some(ApiValue::String(s)) => s.data,
                 _ => {
                     helpers::expect_cstr_bytes(e, c"command", b"Function or String", None);
                     break 'validate;
@@ -1098,10 +1061,7 @@ fn build(line: &mut *mut u8, e: &mut Exarg, info: &ParseInfo, args: Array) {
     // SAFETY: `e.cmd` is NUL-terminated and `args` holds `args.size` initialized `String` objects.
     unsafe {
         let arg_items = helpers::array_items(&args);
-        let mut arg_slices = Vec::with_capacity(arg_items.len());
-        for item in arg_items {
-            arg_slices.push(helpers::string_bytes(&item.data.string));
-        }
+        let arg_slices: Vec<&[u8]> = helpers::string_contents(arg_items).collect();
         let built = format_command_line(
             CommandLineSpec {
                 cmd_name: bytes(e.cmd),
@@ -1517,10 +1477,9 @@ fn execute(
             if present(5) {
                 let cmd_args = helpers::array_items(&cmd.args);
                 if cmd_args.len() == 1 && ea.argt & masks[10] != 0 && ea.argt & masks[4] == 0 {
-                    let first = cmd_args[0];
-                    let maybe_count = match first.kind {
-                        2 if first.data.integer >= 0 => Some(first.data.integer),
-                        4 => parse_nonneg_count_str(helpers::string_bytes(&first.data.string)),
+                    let maybe_count = match Arg::from(&cmd_args[0]) {
+                        Arg::Int(count @ 0..) => Some(count),
+                        Arg::Str(text) => parse_nonneg_count_str(text),
                         _ => None,
                     };
                     if let Some(count) = maybe_count {
@@ -1533,19 +1492,24 @@ fn execute(
                 }
                 if !count_arg {
                     let mut arg_objects = Vec::with_capacity(cmd_args.len());
-                    for &elem in cmd_args {
-                        let string = match elem.kind {
-                            1 => {
-                                let text = if elem.data.boolean { c"1" } else { c"0" };
+                    for elem in cmd_args {
+                        let string = match ApiValue::decode(elem) {
+                            Some(ApiValue::Boolean(on)) => {
+                                let text = if on { c"1" } else { c"0" };
                                 helpers::string(helpers::arena_string(a, cstr_api_string(text)))
                             }
-                            2 | 8 | 9 | 10 => {
+                            Some(
+                                ApiValue::Integer(n)
+                                | ApiValue::Buffer(n)
+                                | ApiValue::Window(n)
+                                | ApiValue::Tabpage(n),
+                            ) => {
                                 let mut number = [0; 20];
-                                let text = decimal(elem.data.integer, &mut number);
+                                let text = decimal(n, &mut number);
                                 helpers::string(helpers::arena_string(a, bytes_to_api_string(text)))
                             }
-                            4 => {
-                                if is_ascii_blank(helpers::string_bytes(&elem.data.string)) {
+                            Some(ApiValue::String(text)) => {
+                                if is_ascii_blank(helpers::string_bytes(text)) {
                                     helpers::expect_cstr_bytes(
                                         e,
                                         c"command arg",
@@ -1554,7 +1518,7 @@ fn execute(
                                     );
                                     break 'command;
                                 }
-                                elem
+                                *elem
                             }
                             _ => {
                                 let actual = helpers::ApiObjectKind::from_raw(elem.kind)
@@ -1578,10 +1542,10 @@ fn execute(
                 }
             }
             if !range_only {
-                let first_arg = if let Some(first) = helpers::array_items(&args).first() {
-                    first.data.string.data
-                } else {
-                    ptr::null_mut()
+                let first = helpers::array_items(&args).first();
+                let first_arg = match first.and_then(ApiValue::decode) {
+                    Some(ApiValue::String(text)) => text.data,
+                    _ => ptr::null_mut(),
                 };
                 ranges::reovim_cmd_set_address(&mut ea, first_arg);
             }
@@ -1595,8 +1559,9 @@ fn execute(
                 }
                 let range_items = helpers::array_items(&cmd.range);
                 ea.addr_count = range_items.len() as i32;
-                for &item in range_items {
-                    if item.kind != 2 || item.data.integer < 0 {
+                let mut lines = Vec::with_capacity(range_items.len());
+                for item in range_items {
+                    let Arg::Int(line @ 0..) = Arg::from(item) else {
                         helpers::expect_cstr_bytes(
                             e,
                             c"range element",
@@ -1604,11 +1569,12 @@ fn execute(
                             None,
                         );
                         break 'command;
-                    }
+                    };
+                    lines.push(line as i32);
                 }
-                if let (Some(&first), Some(&last)) = (range_items.first(), range_items.last()) {
-                    ea.line1 = first.data.integer as i32;
-                    ea.line2 = last.data.integer as i32;
+                if let (Some(&first), Some(&last)) = (lines.first(), lines.last()) {
+                    ea.line1 = first;
+                    ea.line2 = last;
                 }
                 if !ranges::reovim_cmd_invalid_range(&mut ea).is_null() {
                     helpers::invalid_cstr(e, c"range", Some(b""), 0, true);
@@ -2060,23 +2026,23 @@ mod tests {
         let masks = [0u32, 0, 0, 0, 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40];
         let contexts = [0, 1, 2];
         assert_eq!(
-            super::parse_nargs_argt(true, super::ApiScalar::Int(1), &masks),
+            super::parse_nargs_argt(true, super::Arg::Int(1), &masks),
             Ok(0x1 | 0x2 | 0x4)
         );
         assert_eq!(
-            super::parse_nargs_argt(true, super::ApiScalar::Str(b"?"), &masks),
+            super::parse_nargs_argt(true, super::Arg::Str(b"?"), &masks),
             Ok(0x1 | 0x2)
         );
         assert_eq!(
-            super::parse_nargs_argt(true, super::ApiScalar::Int(2), &masks),
+            super::parse_nargs_argt(true, super::Arg::Int(2), &masks),
             Err((None, 2))
         );
         assert_eq!(
-            super::parse_range_spec(true, super::ApiScalar::Str(b"%"), &masks, &contexts),
+            super::parse_range_spec(true, super::Arg::Str(b"%"), &masks, &contexts),
             Ok((0x8 | 0x10, Some(1), None))
         );
         assert_eq!(
-            super::parse_count_spec(true, super::ApiScalar::Bool(true), &masks, &contexts),
+            super::parse_count_spec(true, super::Arg::Bool(true), &masks, &contexts),
             Ok((0x40 | 0x20 | 0x8, Some(2), Some(0)))
         );
 
@@ -2153,9 +2119,9 @@ mod tests {
         assert_eq!(
             super::resolve_user_command_attrs(
                 &opts,
-                super::ApiScalar::Other,
-                super::ApiScalar::Other,
-                super::ApiScalar::Other,
+                super::Arg::Other,
+                super::Arg::Other,
+                super::Arg::Other,
             ),
             Err(super::UserCmdAttrError::RangeAndCountConflict)
         );
@@ -2164,9 +2130,9 @@ mod tests {
         assert_eq!(
             super::resolve_user_command_attrs(
                 &opts,
-                super::ApiScalar::Other,
-                super::ApiScalar::Other,
-                super::ApiScalar::Other,
+                super::Arg::Other,
+                super::Arg::Other,
+                super::Arg::Other,
             ),
             Err(super::UserCmdAttrError::CompleteWithoutNargs)
         );
@@ -2176,9 +2142,9 @@ mod tests {
         opts.register_ = true;
         let attrs = super::resolve_user_command_attrs(
             &opts,
-            super::ApiScalar::Str(b"+"),
-            super::ApiScalar::Int(5),
-            super::ApiScalar::Other,
+            super::Arg::Str(b"+"),
+            super::Arg::Int(5),
+            super::Arg::Other,
         )
         .expect("valid user command attrs");
         let masks = &super::usercmd_retired::ATTRIBUTE_MASKS;

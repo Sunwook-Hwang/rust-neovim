@@ -47,16 +47,9 @@ pub unsafe extern "C-unwind" fn nvim_ui_term_event(
         if CStr::from_ptr(event.data.cast()).to_bytes() != b"termresponse" {
             return;
         }
-        if value.kind != 4 {
-            helpers::expected(
-                &mut *error,
-                c"termresponse".as_ptr().cast(),
-                helpers::typename(4),
-                helpers::typename(value.kind),
-            );
+        let Some(&response) = helpers::expect_string(&value, c"termresponse", &mut *error) else {
             return;
-        }
-        let response = value.data.string;
+        };
         crate::value::expression::evaluator::reovim_set_vim_var_string(
             VV_TERMRESPONSE,
             response.data,

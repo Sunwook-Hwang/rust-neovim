@@ -9,6 +9,7 @@ use crate::{
         ApiArray as Array, ApiData, ApiError as Error, ApiObject as Object, ApiString as String,
         NativeVec, VirtChunk,
     },
+    event_args::ApiValue,
     grid::controller::GridCtl,
     value::window::{self},
 };
@@ -526,49 +527,12 @@ use reovim_state::typed_refs::{
 
 const WIN_CONFIG: FieldOffset<WindowTag, Config> = FieldOffset::new(win::CONFIG.offset());
 
-enum ApiValue {
-    Integer(i64),
-    String(String),
-    Array(Array),
-    Other,
-}
-
-fn decode_object(obj: Object) -> ApiValue {
-    // SAFETY: `obj.kind` selects the active field of the `#[repr(C)]` `ApiData` union.
-    unsafe {
-        match obj.kind {
-            2 => ApiValue::Integer(obj.data.integer),
-            4 => ApiValue::String(obj.data.string),
-            5 => ApiValue::Array(obj.data.array),
-            _ => ApiValue::Other,
-        }
-    }
-}
-
-fn cstr_bytes_inner<'a>(p: *const u8, max_len: Option<usize>) -> &'a [u8] {
+fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
     if p.is_null() {
         return &[];
     }
-    // SAFETY: Caller supplies null or a valid NUL-terminated string pointer (and for `Some(n)`,
-    // at least `n` readable bytes at `p`).
-    unsafe {
-        match max_len {
-            Some(n) => helpers::truncate_at_nul(slice::from_raw_parts(p, n)),
-            None => helpers::bytes(p),
-        }
-    }
-}
-
-fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
-    cstr_bytes_inner(p, None)
-}
-
-fn api_str_bytes<'a>(s: &String) -> &'a [u8] {
-    if s.size == 0 || s.data.is_null() {
-        &[]
-    } else {
-        cstr_bytes_inner(s.data, Some(s.size))
-    }
+    // SAFETY: Caller supplies a valid NUL-terminated string pointer when it is non-null.
+    unsafe { helpers::bytes(p) }
 }
 
 fn borrowed_cstrn(bytes: &[u8]) -> String {
@@ -730,8 +694,8 @@ fn parse_bufpos_items(items: &[Object]) -> Option<LinePosition> {
     let [first, second] = items else {
         return None;
     };
-    let (ApiValue::Integer(line), ApiValue::Integer(col)) =
-        (decode_object(*first), decode_object(*second))
+    let (Some(ApiValue::Integer(line)), Some(ApiValue::Integer(col))) =
+        (ApiValue::decode(first), ApiValue::decode(second))
     else {
         return None;
     };
@@ -751,26 +715,26 @@ fn parse_bordertext(text: Object, kind: BorderTextKind, c: &mut Config, e: &mut 
         BorderTextKind::Title => (&mut c.title, &mut c.title_chunks, &mut c.title_width),
         BorderTextKind::Footer => (&mut c.footer, &mut c.footer_chunks, &mut c.footer_width),
     };
-    match decode_object(text) {
-        ApiValue::Array(arr) => {
+    match ApiValue::decode(&text) {
+        Some(ApiValue::Array(arr)) => {
             if arr.size == 0 {
                 expect_bytes(e, c"title/footer", c"non-empty Array", None);
                 return;
             }
             *width = 0;
-            *chunks = extmark::parse_text(arr, e, Some(width));
+            *chunks = extmark::parse_text(*arr, e, Some(width));
             *present = true;
         }
-        ApiValue::String(s) => {
+        Some(ApiValue::String(s)) => {
             if s.size == 0 {
                 *present = false;
                 return;
             }
-            *chunks = alloc_single_virt_chunk(api_str_bytes(&s));
-            *width = cells(&s, false);
+            *chunks = alloc_single_virt_chunk(helpers::text_bytes(s));
+            *width = cells(s, false);
             *present = true;
         }
-        ApiValue::Integer(_) | ApiValue::Other => {
+        _ => {
             expect_bytes(
                 e,
                 c"title/footer",
@@ -808,12 +772,12 @@ fn apply_border_preset(text: &[u8], c: &mut Config, e: &mut Error) {
             message: ptr::null_mut(),
         };
         let blend = helpers::hl_id(
-            string_object(cstr_api_string(c"FloatShadow")),
+            &string_object(cstr_api_string(c"FloatShadow")),
             b"shadow",
             &mut hl_err,
         );
         let through = helpers::hl_id(
-            string_object(cstr_api_string(c"FloatShadowThrough")),
+            &string_object(cstr_api_string(c"FloatShadowThrough")),
             b"shadow",
             &mut hl_err,
         );
@@ -834,33 +798,33 @@ fn set_border_cell(c: &mut Config, idx: usize, s: &String, hl: i32, e: &mut Erro
         expect_bytes(e, c"border", c"only one-cell chars", None);
         return false;
     }
-    copy_border_char_bytes(&mut c.border_chars[idx], api_str_bytes(s));
+    copy_border_char_bytes(&mut c.border_chars[idx], helpers::text_bytes(s));
     c.border_hl_ids[idx] = hl;
     true
 }
 fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
     c.border = true;
-    match decode_object(style) {
-        ApiValue::Array(a) => {
+    match ApiValue::decode(&style) {
+        Some(ApiValue::Array(a)) => {
             let n = a.size;
             if n == 0 || n > 8 || !n.is_power_of_two() {
                 expect_bytes(e, c"border", c"1, 2, 4, or 8 chars", None);
                 return;
             }
-            for (i, &item) in helpers::array_items(&a).iter().enumerate() {
+            for (i, item) in helpers::array_items(a).iter().enumerate() {
                 let mut hl = 0;
-                let s = match decode_object(item) {
-                    ApiValue::Array(pair) => {
-                        let pair_items = helpers::array_items(&pair);
+                let s = match ApiValue::decode(item) {
+                    Some(ApiValue::Array(pair)) => {
+                        let pair_items = helpers::array_items(pair);
                         if pair_items.is_empty() || pair_items.len() > 2 {
                             expect_bytes(e, c"border", c"1 or 2-item Array", None);
                             return;
                         }
-                        let ApiValue::String(ch) = decode_object(pair_items[0]) else {
+                        let Some(ApiValue::String(ch)) = ApiValue::decode(&pair_items[0]) else {
                             expect_bytes(e, c"border", c"Array of Strings", None);
                             return;
                         };
-                        if let Some(&hl_obj) = pair_items.get(1) {
+                        if let Some(hl_obj) = pair_items.get(1) {
                             hl = helpers::hl_id(hl_obj, b"border char highlight", e);
                             if e.kind != -1 {
                                 return;
@@ -868,7 +832,7 @@ fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
                         }
                         ch
                     }
-                    ApiValue::String(ch) => ch,
+                    Some(ApiValue::String(ch)) => ch,
                     _ => {
                         expect_bytes(
                             e,
@@ -879,7 +843,7 @@ fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
                         return;
                     }
                 };
-                if !set_border_cell(c, i, &s, hl, e) {
+                if !set_border_cell(c, i, s, hl, e) {
                     return;
                 }
             }
@@ -888,7 +852,7 @@ fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
                 expect_bytes(e, c"border", c"corner char between edge chars", None);
             }
         }
-        ApiValue::String(s) => apply_border_preset(api_str_bytes(&s), c, e),
+        Some(ApiValue::String(s)) => apply_border_preset(helpers::text_bytes(s), c, e),
         _ => {}
     }
 }
@@ -991,7 +955,7 @@ fn parse_config_inner(
     let mut relative_win = false;
     let mut split = false;
     if o.relative.size > 0 {
-        let rel_bytes = api_str_bytes(&o.relative);
+        let rel_bytes = helpers::text_bytes(&o.relative);
         if let Some(rel) = parse_relative(rel_bytes) {
             c.relative = rel;
         } else {
@@ -1026,7 +990,7 @@ fn parse_config_inner(
         return false;
     }
     if o.has(OptionKey::Split) {
-        let split_bytes = api_str_bytes(&o.split);
+        let split_bytes = helpers::text_bytes(&o.split);
         if let Some(dir) = parse_split(split_bytes) {
             c.split = dir;
         } else {
@@ -1038,7 +1002,7 @@ fn parse_config_inner(
         if o.anchor.size == 0 {
             c.anchor = 0;
         }
-        let anchor_bytes = api_str_bytes(&o.anchor);
+        let anchor_bytes = helpers::text_bytes(&o.anchor);
         if let Some(anchor) = parse_anchor(anchor_bytes) {
             c.anchor = anchor;
         } else {
@@ -1165,7 +1129,7 @@ fn parse_config_inner(
         if e.kind != -1 {
             return false;
         }
-        let title_pos_bytes = api_str_bytes(&o.title_pos);
+        let title_pos_bytes = helpers::text_bytes(&o.title_pos);
         match resolve_bordertext_pos(wp.is_none(), title_pos_bytes) {
             Ok(Some(align)) => c.title_pos = align,
             Ok(None) => {}
@@ -1187,7 +1151,7 @@ fn parse_config_inner(
         if e.kind != -1 {
             return false;
         }
-        let footer_pos_bytes = api_str_bytes(&o.footer_pos);
+        let footer_pos_bytes = helpers::text_bytes(&o.footer_pos);
         match resolve_bordertext_pos(wp.is_none(), footer_pos_bytes) {
             Ok(Some(align)) => c.footer_pos = align,
             Ok(None) => {}
@@ -1221,7 +1185,7 @@ fn parse_config_inner(
         }
     }
     if o.has(OptionKey::Style) {
-        let style_bytes = api_str_bytes(&o.style);
+        let style_bytes = helpers::text_bytes(&o.style);
         if let Some(style) = WinStyle::from_bytes(style_bytes) {
             c.style = style as i32;
         } else {
@@ -2273,9 +2237,15 @@ mod tests {
     }
 
     #[test]
-    fn decode_object_and_parse_border_reject_invalid_shapes_without_unsafe() {
-        assert!(matches!(decode_object(empty_object()), ApiValue::Other));
-        assert!(matches!(decode_object(integer(42)), ApiValue::Integer(42)));
+    fn decode_value_and_parse_border_reject_invalid_shapes_without_unsafe() {
+        assert!(matches!(
+            ApiValue::decode(&empty_object()),
+            Some(ApiValue::Nil)
+        ));
+        assert!(matches!(
+            ApiValue::decode(&integer(42)),
+            Some(ApiValue::Integer(42))
+        ));
 
         let mut cfg = Config::default();
         let mut err = Error {

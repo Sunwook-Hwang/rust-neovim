@@ -8,6 +8,7 @@ use crate::{
         ApiString as String,
     },
     event::{packer, rpc_channel, wstream},
+    event_args::{ApiValue, Arg},
     grid::controller as grid,
     highlight::{HlAttrs, core as highlight},
 };
@@ -1172,91 +1173,76 @@ fn decode_incoming_event(
     ext_popupmenu: bool,
     wildmenu_active: bool,
 ) -> DecodedEvent<'static> {
-    // SAFETY: Caller supplies a NUL-terminated static or live `name` and initialized `args`.
-    unsafe {
-        let name_cstr = CStr::from_ptr(name.cast());
-        let action = classify_incoming_event(
-            name_cstr.to_bytes(),
-            ext_linegrid,
-            ext_wildmenu,
-            wildmenu_active,
-        );
-        let arg_slice = helpers::array_items(&args);
-        let decode_chunks = |arr: Array| -> Vec<(i32, Object)> {
-            if arr.size == 0 || arr.items.is_null() {
-                return Vec::new();
-            }
-            let in_items = slice::from_raw_parts(arr.items, arr.size);
-            let mut chunks = Vec::with_capacity(in_items.len());
-            for src in in_items {
-                let item = src.data.array;
-                if item.size >= 2 && !item.items.is_null() {
-                    let item_slice = slice::from_raw_parts(item.items, item.size);
-                    chunks.push((item_slice[0].data.integer as i32, item_slice[1]));
-                }
-            }
-            chunks
+    // SAFETY: Caller supplies a NUL-terminated static or live `name`.
+    let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
+    let action = classify_incoming_event(
+        name_cstr.to_bytes(),
+        ext_linegrid,
+        ext_wildmenu,
+        wildmenu_active,
+    );
+    let arg_slice = helpers::array_items(&args);
+    let decode_chunks = |chunks: Arg<'_>| -> Vec<(i32, Object)> {
+        let chunk = |chunk| match Arg::from(chunk).elements() {
+            [attr, text, ..] => match Arg::from(attr) {
+                Arg::Int(attr) => Some((attr as i32, *text)),
+                _ => None,
+            },
+            _ => None,
         };
+        chunks.elements().iter().filter_map(chunk).collect()
+    };
 
-        match action {
-            IncomingEventAction::CmdlineFirstArg => {
-                if arg_slice.is_empty() {
-                    DecodedEvent::CmdlineFirstArg {
-                        name: name_cstr,
-                        chunks: Vec::new(),
-                        rest: Vec::new(),
-                        empty_args: true,
-                    }
-                } else {
-                    DecodedEvent::CmdlineFirstArg {
-                        name: name_cstr,
-                        chunks: decode_chunks(arg_slice[0].data.array),
-                        rest: arg_slice[1..].to_vec(),
-                        empty_args: false,
-                    }
-                }
-            }
-            IncomingEventAction::CmdlineBlockShow => {
-                let block = arg_slice[0].data.array;
-                let mut blocks = Vec::with_capacity(block.size);
-                if block.size > 0 && !block.items.is_null() {
-                    for src in slice::from_raw_parts(block.items, block.size) {
-                        blocks.push(decode_chunks(src.data.array));
-                    }
-                }
-                DecodedEvent::CmdlineBlockShow {
+    match action {
+        IncomingEventAction::CmdlineFirstArg => {
+            if arg_slice.is_empty() {
+                DecodedEvent::CmdlineFirstArg {
                     name: name_cstr,
-                    blocks,
+                    chunks: Vec::new(),
+                    rest: Vec::new(),
+                    empty_args: true,
                 }
-            }
-            IncomingEventAction::PopupmenuShow => {
-                if should_activate_wildmenu(arg_slice[4].data.integer, ext_popupmenu) {
-                    let items = arg_slice[0].data.array;
-                    let mut out_items = Vec::with_capacity(items.size);
-                    if items.size > 0 && !items.items.is_null() {
-                        for src in slice::from_raw_parts(items.items, items.size) {
-                            let item = src.data.array;
-                            if item.size > 0 && !item.items.is_null() {
-                                out_items.push(*item.items);
-                            }
-                        }
-                    }
-                    DecodedEvent::WildmenuShow {
-                        items: out_items,
-                        selected_obj: arg_slice[1],
-                        selected: arg_slice[1].data.integer,
-                    }
-                } else {
-                    DecodedEvent::PopupmenuGridInactive
+            } else {
+                DecodedEvent::CmdlineFirstArg {
+                    name: name_cstr,
+                    chunks: decode_chunks(Arg::from(&arg_slice[0])),
+                    rest: arg_slice[1..].to_vec(),
+                    empty_args: false,
                 }
-            }
-            IncomingEventAction::PassthroughStatic(static_name) => {
-                DecodedEvent::Passthrough { name: static_name }
-            }
-            IncomingEventAction::PassthroughIncoming => {
-                DecodedEvent::Passthrough { name: name_cstr }
             }
         }
+        IncomingEventAction::CmdlineBlockShow => {
+            let block = Arg::from(&arg_slice[0]).elements();
+            let blocks = block
+                .iter()
+                .map(|line| decode_chunks(line.into()))
+                .collect();
+            DecodedEvent::CmdlineBlockShow {
+                name: name_cstr,
+                blocks,
+            }
+        }
+        IncomingEventAction::PopupmenuShow => {
+            if let [items, selected_obj, _, _, grid, ..] = arg_slice
+                && let (Arg::Int(selected), Arg::Int(grid)) =
+                    (Arg::from(selected_obj), Arg::from(grid))
+                && should_activate_wildmenu(grid, ext_popupmenu)
+            {
+                let items = Arg::from(items).elements();
+                let word = |item| Arg::from(item).elements().first().copied();
+                DecodedEvent::WildmenuShow {
+                    items: items.iter().filter_map(word).collect(),
+                    selected_obj: *selected_obj,
+                    selected,
+                }
+            } else {
+                DecodedEvent::PopupmenuGridInactive
+            }
+        }
+        IncomingEventAction::PassthroughStatic(static_name) => {
+            DecodedEvent::Passthrough { name: static_name }
+        }
+        IncomingEventAction::PassthroughIncoming => DecodedEvent::Passthrough { name: name_cstr },
     }
 }
 
@@ -1504,14 +1490,11 @@ impl UiOptionOutcome {
 
 impl UiOptionValue {
     fn from_object(value: Object) -> Self {
-        // SAFETY: Caller supplies a valid `ApiObject` matching its `kind` tag.
-        unsafe {
-            match helpers::ApiObjectKind::from_raw(value.kind) {
-                Some(helpers::ApiObjectKind::Boolean) => Self::Boolean(value.data.boolean),
-                Some(helpers::ApiObjectKind::Integer) => Self::Integer(value.data.integer),
-                Some(helpers::ApiObjectKind::String) => Self::String(value.data.string),
-                _ => Self::Other(value.kind),
-            }
+        match ApiValue::decode(&value) {
+            Some(ApiValue::Boolean(on)) => Self::Boolean(on),
+            Some(ApiValue::Integer(n)) => Self::Integer(n),
+            Some(ApiValue::String(text)) => Self::String(*text),
+            _ => Self::Other(value.kind),
         }
     }
 }
