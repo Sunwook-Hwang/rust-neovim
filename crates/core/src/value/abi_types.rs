@@ -29,6 +29,9 @@ pub struct SearchPattern {
     pub(crate) len: usize,
     pub(crate) magic: bool,
     pub(crate) no_scs: bool,
+    /// Came after a `;` and without a closing delimiter ("/foo/;/bar"): nvim counts its NUL as
+    /// part of it, so a message that shows the pattern ends there.
+    pub(crate) unclosed: bool,
     pub(crate) timestamp: u64,
     pub(crate) offset: SearchOffset,
     pub(crate) additional: *mut c_void,

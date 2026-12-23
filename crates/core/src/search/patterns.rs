@@ -139,6 +139,7 @@ fn store_re_pat(index: i32, pat_bytes: &[u8], magic: bool, timestamp: u64) -> bo
     p.len = pat_bytes.len();
     p.magic = magic;
     p.no_scs = reovim_base::editor_globals::no_smartcase();
+    p.unclosed = false;
     p.timestamp = timestamp;
     p.additional = ptr::null_mut();
     retired::write_pattern_slot(slot, p);
@@ -306,6 +307,7 @@ fn apply_last_search_pat(
     p.additional = ptr::null_mut();
     p.magic = magic;
     p.no_scs = false;
+    p.unclosed = false;
     p.offset.dir = b'/';
     p.offset.line = false;
     p.offset.end = false;
@@ -1638,6 +1640,7 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
                 crate::allocation::xfree(slot.pattern.cast());
                 slot.len = pat_bytes.len();
                 slot.pattern = crate::value::duplicate_bytes(pat_bytes);
+                slot.unclosed = false;
                 retired::write_pattern_slot(pat_slot_kind, slot);
             }
             let has_pattern =
@@ -1966,21 +1969,6 @@ fn update_search_stat(
                 pattern.magic,
             );
 
-            // Fast path: serve search count directly from the shared MatchIndex in O(log M).
-            if let Some((current, count, exact, incomplete)) =
-                stat_from_match_index(cur_key, pat_bytes, p, maxcount)
-            {
-                entry.cache.stat.current = current;
-                entry.cache.stat.count = count;
-                entry.cache.stat.exact = exact;
-                entry.cache.stat.incomplete = incomplete;
-                entry.cache.last = p;
-                entry.cache.text = cur_text;
-                *stat = entry.cache.stat;
-                reovim_base::option_values::WRAPSCAN.set(saved_wrap);
-                return;
-            }
-
             let cache_pat_matches = entry.pattern_matches(pat_bytes);
             if !(entry.cache.text == cur_text
                 && cache_pat_matches
@@ -2016,6 +2004,18 @@ fn update_search_stat(
                 } else {
                     -1
                 };
+            } else if order(entry.cache.last) == (0, 0, 0)
+                && let Some((current, count, exact, incomplete)) =
+                    stat_from_match_index(cur_key, pat_bytes, p, maxcount)
+            {
+                // A count from the first match on: the shared MatchIndex has it in O(log M).
+                entry.cache.stat.current = current;
+                entry.cache.stat.count = count;
+                entry.cache.stat.exact = exact;
+                entry.cache.stat.incomplete = incomplete;
+                entry.set_pattern(pat_bytes);
+                entry.cache.text = cur_text;
+                entry.cache.last = p;
             } else {
                 let mut done = false;
                 let mut end = Position {
@@ -3168,6 +3168,7 @@ unsafe fn do_search(
         };
         let mut message = Vec::<u8>::new();
         let mut has_offset = false;
+        let mut after_semicolon = false;
         let result = 'command: loop {
             let mut search_fallback: Option<Vec<u8>> = None;
             let mut empty_or_delim = false;
@@ -3188,6 +3189,7 @@ unsafe fn do_search(
                 }
             }
             let mut search_from_pat: &[u8] = &[];
+            let mut unclosed = None;
             if first_byte != 0 {
                 let previous = copied;
                 let pat_cstr = core::ffi::CStr::from_bytes_until_nul(remaining).unwrap_or(c"");
@@ -3213,6 +3215,9 @@ unsafe fn do_search(
                     (p_off + 1).min(max_off)
                 } else {
                     search_from_pat = &remaining[..p_off];
+                    if after_semicolon && copied == previous && !empty_or_delim {
+                        unclosed = core::ffi::CStr::from_bytes_until_nul(remaining).ok();
+                    }
                     p_off
                 };
                 let rest = &remaining[rest_start..max_off];
@@ -3287,9 +3292,15 @@ unsafe fn do_search(
                     )
                 };
                 message = if search_slice.is_empty() {
-                    retired::with_pattern_view(retired::PatternSlot::Search, |pat_slice, _, _| {
-                        build_msg(pat_slice)
+                    retired::with_pattern_view(retired::PatternSlot::Search, |bytes, text, slot| {
+                        build_msg(if slot.unclosed {
+                            text.to_bytes_with_nul()
+                        } else {
+                            bytes
+                        })
                     })
+                } else if let Some(text) = unclosed {
+                    build_msg(text.to_bytes_with_nul())
                 } else {
                     build_msg(&search_slice[..saved_len])
                 };
@@ -3306,7 +3317,8 @@ unsafe fn do_search(
                                 .first()
                                 == Some(&b's')
                     }) {
-                        let text_len = message.len().saturating_sub(1);
+                        let text_len = core::ffi::CStr::from_bytes_until_nul(&message)
+                            .map_or(0, |text| text.to_bytes().len());
                         message = reverse_bytes(&message[..text_len]);
                         rotate_leading_spaces_to_end(&mut message[..text_len]);
                     }
@@ -3349,6 +3361,12 @@ unsafe fn do_search(
                 None,
                 extra_ref,
             );
+            if unclosed.is_some() && options & 0x400 == 0 && retired::cmd_flags_val() & 0x1000 == 0
+            {
+                let mut searched = retired::pattern_slot(retired::PatternSlot::Search);
+                searched.unclosed = true;
+                retired::write_pattern_slot(retired::PatternSlot::Search, searched);
+            }
             let wrapped = !short_message(b's') && !extra.is_null() && (*extra).wrapped != 0;
             if matched == 0 {
                 break 'command 0;
@@ -3410,6 +3428,7 @@ unsafe fn do_search(
             }
             remaining = &remaining[2..];
             patlen = patlen.saturating_sub(2);
+            after_semicolon = true;
         };
         if options & 0x400 != 0 || retired::cmd_flags_val() & 0x1000 != 0 {
             let mut updated = retired::pattern_slot(retired::PatternSlot::Search);
