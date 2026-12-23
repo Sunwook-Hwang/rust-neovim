@@ -640,15 +640,38 @@ fn find_mps_values(init: &mut i32, find: &mut i32, backwards: &mut bool, switchi
     }
 }
 
+/// A pattern to compile and what to remember of it.
+struct PatternText<'a> {
+    bytes: &'a [u8],
+    /// How much of `bytes` is remembered as the last pattern.
+    saved_len: usize,
+    /// The caller's NUL-terminated copy of `bytes`, reported back as the used pattern.
+    raw: Option<*mut u8>,
+}
+
+impl<'a> PatternText<'a> {
+    fn whole(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            saved_len: bytes.len(),
+            raw: None,
+        }
+    }
+}
+
 fn search_regcomp(
-    pat_bytes: &[u8],
-    raw_pat: Option<*mut u8>,
+    pattern: PatternText<'_>,
     used: Option<&mut *mut u8>,
     save: i32,
     which: i32,
     options: i32,
     matched: &mut crate::regex::MultiMatch,
 ) -> i32 {
+    let PatternText {
+        bytes: pat_bytes,
+        saved_len,
+        raw: raw_pat,
+    } = pattern;
     let mut c_pat = LineBuf::new();
     // SAFETY: Caller / FFI boundary passes valid `raw_pat` (when `Some`) on the main thread.
     unsafe {
@@ -678,9 +701,9 @@ fn search_regcomp(
                 }
             };
             if options & 0x20 != 0 {
-                history(pat_ptr, pat_bytes.len());
+                history(pat_ptr, saved_len);
             }
-            (pat_ptr, pat_bytes.len())
+            (pat_ptr, saved_len)
         };
         if let Some(used_out) = used {
             *used_out = pat;
@@ -741,8 +764,10 @@ pub unsafe fn reovim_search_regcomp(
         (pat_bytes, raw_pat, used_out, &mut *matched)
     };
     search_regcomp(
-        pat_bytes,
-        raw_pat,
+        PatternText {
+            raw: raw_pat,
+            ..PatternText::whole(pat_bytes)
+        },
         used_out,
         save,
         which,
@@ -760,7 +785,7 @@ fn last_pat_prog(matched: &mut crate::regex::MultiMatch) {
         return;
     }
     reovim_base::editor_globals::add_emsg_off(1);
-    search_regcomp(&[], None, None, 0, last_idx, 0x400, matched);
+    search_regcomp(PatternText::whole(&[]), None, 0, last_idx, 0x400, matched);
     reovim_base::editor_globals::add_emsg_off(-1);
 }
 /// # Safety
@@ -1118,7 +1143,15 @@ fn is_zero_width(
         }
     };
     let mut matched = empty_multi_match();
-    if search_regcomp(pat_bytes, None, None, 0, 0, 0x400, &mut matched) == 0 {
+    if search_regcomp(
+        PatternText::whole(pat_bytes),
+        None,
+        0,
+        0,
+        0x400,
+        &mut matched,
+    ) == 0
+    {
         return -1;
     }
     matched.start[0].col = -1;
@@ -1139,6 +1172,7 @@ fn is_zero_width(
             buf: live_buf,
             dir: direction,
             pat: pat_bytes,
+            saved_len: pat_bytes.len(),
             count: 1,
             options: 0x400 + if move_to { 0 } else { 0x100 },
             pat_use: 0,
@@ -1350,6 +1384,7 @@ fn current_search(count: i32, forward: bool) -> i32 {
                     buf: crate::value::window::host::curbuf_live(),
                     dir: if dir { 1 } else { -1 },
                     pat: &pat_bytes,
+                    saved_len: pat_bytes.len(),
                     count: if round == 0 { 1 } else { count },
                     options: 0x400 | flags,
                     pat_use: 0,
@@ -2006,6 +2041,7 @@ fn update_search_stat(
                                 buf: cur_live_buf,
                                 dir: 1,
                                 pat: &[],
+                                saved_len: 0,
                                 count: 1,
                                 options: 0x400,
                                 pat_use: 2,
@@ -2182,6 +2218,8 @@ struct SearchQuery<'a> {
     buf: Option<reovim_base::typed_refs::LiveBuffer<'a>>,
     dir: i32,
     pat: &'a [u8],
+    /// How much of `pat` is remembered as the last pattern; the search itself uses all of it.
+    saved_len: usize,
     count: i32,
     options: i32,
     pat_use: i32,
@@ -2266,6 +2304,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         buf: live_buf,
         dir,
         pat,
+        saved_len,
         count,
         options,
         pat_use,
@@ -2335,8 +2374,10 @@ fn searchit_impl<const COUNT_ONLY: bool>(
 
         if matched.prog.is_null()
             && search_regcomp(
-                pat,
-                None,
+                PatternText {
+                    saved_len,
+                    ..PatternText::whole(pat)
+                },
                 None,
                 0,
                 pat_use,
@@ -2928,6 +2969,7 @@ pub unsafe fn reovim_searchit(
             buf: live_buf,
             dir,
             pat: pat_bytes,
+            saved_len: pat_bytes.len(),
             count,
             options,
             pat_use,
@@ -3187,6 +3229,13 @@ unsafe fn do_search(
             } else {
                 search_from_pat
             };
+            // As in nvim, "//" after a cleared search pattern looks for the ":s" pattern but
+            // remembers only what stands before the delimiter: nothing. A bare "/" keeps it all.
+            let saved_len = if first_byte == 0 {
+                search_slice.len()
+            } else {
+                search_from_pat.len()
+            };
             let cur_slot = retired::pattern_slot(retired::PatternSlot::Search);
             let mut show_stats = false;
             if options & 2 != 0
@@ -3236,7 +3285,7 @@ unsafe fn do_search(
                         build_msg(pat_slice)
                     })
                 } else {
-                    build_msg(search_slice)
+                    build_msg(&search_slice[..saved_len])
                 };
                 if !silent {
                     command_ui(SearchCmdUiStep::BusyStart);
@@ -3285,6 +3334,7 @@ unsafe fn do_search(
                     buf: crate::value::window::host::curbuf_live(),
                     dir: if dir == 47 { 1 } else { -1 },
                     pat: search_slice,
+                    saved_len,
                     count,
                     options: flags,
                     pat_use: 2,
