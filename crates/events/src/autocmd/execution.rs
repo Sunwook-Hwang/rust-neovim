@@ -219,51 +219,44 @@ pub(super) fn stack_entry() -> *mut u8 {
 }
 #[inline]
 fn match_pattern(pat: &mut Pattern, fname: *mut u8, short: *mut u8, tail: *mut u8) -> bool {
-    // SAFETY: `pat` is a live `Pattern` and path pointers obey Neovim's autocmd contract.
-    unsafe {
-        let kind = pat.allow_dirs;
-        if kind < 0 {
-            if tail.is_null() {
-                return false;
-            }
-            let tail_bytes = CStr::from_ptr(tail.cast()).to_bytes();
-            let pat_bytes = core::slice::from_raw_parts(pat.pattern, pat.len as usize);
-            if let Some(fast_kind) = FastPatternKind::from_allow_dirs(kind) {
-                let ic = *crate::startup::globals_retired::p_fic
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    != 0;
-                if let Some(matched) = match_fast_pattern(fast_kind, pat_bytes, tail_bytes, ic) {
-                    return matched;
-                }
-            }
-            if pat.regex.is_null() {
-                let Some((prog, _)) = super::registration::intern_or_compile_regex(pat_bytes)
-                else {
-                    return false;
-                };
-                pat.regex = prog;
-            }
-            super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            return super::retired::match_file_pat(
-                ptr::null_mut(),
-                &raw mut pat.regex,
-                fname,
-                short,
-                tail,
-                0,
-            );
-        }
-        super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        super::retired::match_file_pat(
-            ptr::null_mut(),
-            &raw mut pat.regex,
-            fname,
-            short,
-            tail,
-            kind as i32,
+    // SAFETY: `pat` is a live `Pattern` with `len` pattern bytes; each path pointer is null or a
+    // NUL-terminated string that outlives the call.
+    let (pat_bytes, fname, short, tail) = unsafe {
+        let path = |p: *mut u8| (!p.is_null()).then(|| CStr::from_ptr(p.cast()));
+        (
+            core::slice::from_raw_parts(pat.pattern, pat.len as usize),
+            path(fname),
+            path(short),
+            path(tail),
         )
+    };
+    let ic = reovim_base::live_state::file_ignore_case();
+    let whole_path = pat.allow_dirs > 0;
+    if pat.allow_dirs < 0 {
+        let Some(tail) = tail else {
+            return false;
+        };
+        if let Some(fast_kind) = FastPatternKind::from_allow_dirs(pat.allow_dirs)
+            && let Some(matched) = match_fast_pattern(fast_kind, pat_bytes, tail.to_bytes(), ic)
+        {
+            return matched;
+        }
+        if pat.regex.is_none() {
+            pat.regex = super::registration::intern_or_compile_regex(pat_bytes)
+                .map(|(regex, _)| super::registration::hold_regex(regex));
+        }
+    }
+    let Some(regex) = pat.regex else {
+        return false;
+    };
+    super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let matches = |path: Option<&CStr>| {
+        path.is_some_and(|path| super::registration::regex_matches(regex, path, ic))
+    };
+    if whole_path {
+        matches(fname) || matches(short)
+    } else {
+        matches(tail)
     }
 }
 

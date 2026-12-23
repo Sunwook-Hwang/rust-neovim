@@ -19,7 +19,7 @@ use reovim_base::globals_retired::{
 };
 mod bt;
 mod compiled;
-pub use compiled::CompiledRegex;
+pub use compiled::{CompiledRegex, SharedRegex};
 mod nfa;
 mod substitute;
 use core::{

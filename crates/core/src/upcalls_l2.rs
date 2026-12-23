@@ -20,14 +20,6 @@ unsafe extern "C-unwind" {
         allow_dirs: *mut u8,
         no_bslash: i32,
     ) -> *mut u8;
-    pub fn reovim_upcall_l2_match_file_pat(
-        pattern: *mut u8,
-        prog: *mut *mut c_void,
-        fname: *mut u8,
-        sfname: *mut u8,
-        tail: *mut u8,
-        allow_dirs: i32,
-    ) -> bool;
     pub fn reovim_upcall_l2_match_file_pat_list(
         list: *mut u8,
         short: *mut u8,

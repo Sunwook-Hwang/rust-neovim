@@ -7,7 +7,7 @@ pub(super) fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
     if pat.is_null() {
         return;
     }
-    // SAFETY: `pat` is a live refcounted `Pattern` allocated by `registration::register`.
+    // SAFETY: `pat` is a live refcounted `Pattern` boxed by `registration::register`.
     unsafe {
         (*pat).refs -= 1;
         if (*pat).refs == 0 {
@@ -15,10 +15,10 @@ pub(super) fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
             (*pat).pattern = ptr::null_mut();
             reovim_base::array_host::free((*pat).name.cast());
             (*pat).name = ptr::null_mut();
-            // Non-null `(*pat).regex` pointers are refcounted in `registration::INTERNED_REGEX`.
-            super::registration::release_interned_regex((*pat).regex);
-            (*pat).regex = ptr::null_mut();
-            reovim_base::array_host::free(pat.cast());
+            if let Some(regex) = (*pat).regex.take() {
+                super::registration::release_regex(regex);
+            }
+            drop(Box::from_raw(pat));
         }
     }
 }

@@ -484,9 +484,9 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_path_fix_case;
     let _: unsafe extern "C-unwind" fn(*mut u8) =
         crate::upcall_exports_l2::reovim_upcall_l2_path_fix_case;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, bool, *mut u8) -> bool =
+    let _: unsafe extern "C-unwind" fn(*mut *mut c_void, bool, *mut u8) -> bool =
         reovim_storage::upcalls::reovim_upcall_l2_path_regexec_ic;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, bool, *mut u8) -> bool =
+    let _: unsafe extern "C-unwind" fn(*mut *mut c_void, bool, *mut u8) -> bool =
         crate::upcall_exports_l2::reovim_upcall_l2_path_regexec_ic;
     // PR A4l (`paths/file_search` 5 submodules)
     let _: unsafe extern "C-unwind" fn() -> *const c_void =

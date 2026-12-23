@@ -419,19 +419,23 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_fix_case(name: *mut u8) {
     unsafe { crate::paths::retired::entry_path_fix_case(name) }
 }
 
-/// Executes a compiled regex with explicit `ic` flag for `reovim-storage::paths`.
+/// Executes a compiled regex with explicit `ic` flag for `reovim-storage`. `*prog` is replaced
+/// when execution falls back to the other engine, which releases the program it held.
 #[unsafe(export_name = "reovim_upcall_l2_path_regexec_ic")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_regexec_ic(
-    prog: *mut c_void,
+    prog: *mut *mut c_void,
     ic: bool,
     line: *mut u8,
 ) -> bool {
-    // SAFETY: Caller passes valid compiled `Prog` and NUL-terminated subject string.
+    // SAFETY: Caller passes the slot of a compiled `Prog` and a NUL-terminated subject string.
     unsafe {
         let mut m: crate::value::abi_types::Match = core::mem::zeroed();
         m.ic = ic;
-        m.prog = prog.cast();
-        crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(&mut m, line, 0, false)
+        m.prog = (*prog).cast();
+        let matched =
+            crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(&mut m, line, 0, false);
+        *prog = m.prog.cast();
+        matched
     }
 }
 

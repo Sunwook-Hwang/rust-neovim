@@ -49,12 +49,9 @@ pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
 pub(super) use crate::os_time::entry_os_now as os_now;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_check_timestamps as check_timestamps;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat;
-pub(super) use crate::upcalls_l2::reovim_upcall_l2_match_file_pat as match_file_pat;
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_buflist_findnr as buflist_findnr;
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_bufref_valid as bufref_valid;
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_do_modelines as do_modelines;
-pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regcomp as vim_regcomp;
-pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regfree as vim_regfree;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push as estack_push;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort as should_abort;
 pub(super) use crate::upcalls_l4_eval::{

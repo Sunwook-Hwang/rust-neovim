@@ -6742,7 +6742,8 @@ fn ins_compl_dictionaries(start: &[u8], pattern: &[u8], flags: i32, thesaurus: b
                 break;
             }
         }
-        host::free_regex(prog);
+        // The scan may have replaced the program: free the one it left.
+        host::free_regex(expression.map_or(ptr::null_mut(), |m| m.prog));
     }
 }
 

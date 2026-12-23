@@ -1,19 +1,25 @@
 //! Pattern reuse, compilation and registry insertion preserve Native service ordering.
 use super::{field, local_number, normalize, registry};
+use crate::regex::SharedRegex;
 use crate::{
     garray::GArray,
     script::api_object::ApiObject,
-    value::abi_types::{Command, Pattern},
+    value::abi_types::{Command, Pattern, PatternRegex},
     value::{Callback, CallbackPayload, abi_types::ScriptContext, mbyte::Position},
 };
 use core::{
     ffi::{CStr, c_void},
     mem::size_of,
+    num::NonZeroU32,
     ops::ControlFlow,
     ptr,
     sync::atomic::{AtomicU64, Ordering},
 };
+use reovim_base::globals_retired::{
+    RegexCompileKey, regex_compile_options_key, regex_program_embeds_state,
+};
 use std::cell::RefCell;
+use std::ffi::CString;
 use std::sync::OnceLock;
 
 pub(super) static REGEX_COMPILES: AtomicU64 = AtomicU64::new(0);
@@ -21,30 +27,26 @@ pub(super) static REGEX_EXECS: AtomicU64 = AtomicU64::new(0);
 
 const INTERNED_REGEX_MAX: usize = 512;
 
-struct CompiledRegex(*mut c_void);
-
-impl Drop for CompiledRegex {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: `self.0` is an owned regex compiled by `vim_regcomp` and no longer referenced.
-            unsafe { super::retired::vim_regfree(self.0.cast()) };
-        }
-    }
-}
-
 struct InternedRegexEntry {
     pat: Box<[u8]>,
-    compile_opts: reovim_base::globals_retired::RegexCompileKey,
-    /// The program holds editor state besides `compile_opts`: never shared with a later autocmd.
-    embeds_state: bool,
-    prog: CompiledRegex,
+    compile_opts: RegexCompileKey,
+    regex: SharedRegex,
     allow_dirs: i8,
-    refs: u32,
     last_used: u64,
+}
+
+impl InternedRegexEntry {
+    fn order(&self, pat: &[u8], compile_opts: RegexCompileKey) -> core::cmp::Ordering {
+        self.pat
+            .as_ref()
+            .cmp(pat)
+            .then_with(|| self.compile_opts.cmp(&compile_opts))
+    }
 }
 
 thread_local! {
     static INTERNED_REGEX: RefCell<Vec<InternedRegexEntry>> = const { RefCell::new(Vec::new()) };
+    static PATTERN_REGEXES: RefCell<PatternRegexes> = RefCell::default();
     static INTERNED_REGEX_TICK: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
@@ -57,100 +59,125 @@ fn next_intern_tick() -> u64 {
     })
 }
 
+/// The compiled form of a file pattern, shared with earlier autocmds that have the same one.
 #[inline(never)]
-pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, i8)> {
-    let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
-    if let Some(hit) = INTERNED_REGEX.with(|c| {
-        let mut cache = c.borrow_mut();
-        cache
-            .binary_search_by(|e| {
-                e.pat
-                    .as_ref()
-                    .cmp(pat_slice)
-                    .then_with(|| e.compile_opts.cmp(&compile_opts))
-            })
-            .ok()
-            .filter(|&i| !cache[i].embeds_state)
-            .map(|i| {
-                cache[i].refs = cache[i].refs.saturating_add(1);
-                cache[i].last_used = next_intern_tick();
-                (cache[i].prog.0, cache[i].allow_dirs)
-            })
+pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(SharedRegex, i8)> {
+    let compile_opts = regex_compile_options_key();
+    if let Some(hit) = INTERNED_REGEX.with_borrow_mut(|cache| {
+        let i = cache
+            .binary_search_by(|e| e.order(pat_slice, compile_opts))
+            .ok()?;
+        cache[i].last_used = next_intern_tick();
+        Some((cache[i].regex.clone(), cache[i].allow_dirs))
     }) {
         return Some(hit);
     }
-    let mut allow_dirs: i8 = 0;
-    // SAFETY: `pat_slice` is a valid byte slice of length `pat_slice.len()` and `allow_dirs` is a live local.
-    let regex = unsafe {
-        super::retired::file_pat_to_reg_pat(
-            pat_slice.as_ptr(),
-            pat_slice.as_ptr().add(pat_slice.len()),
-            ptr::addr_of_mut!(allow_dirs).cast(),
-            1,
-        )
-    };
-    let prog = if !regex.is_null() {
-        // SAFETY: `regex` is a non-null NUL-terminated string just returned by `file_pat_to_reg_pat`.
-        unsafe { super::retired::vim_regcomp(regex, 1).cast::<c_void>() }
-    } else {
-        ptr::null_mut()
-    };
-    let embeds_state = reovim_base::globals_retired::regex_program_embeds_state();
-    // SAFETY: `ARRAYS` is initialised before any autocmd registration; `regex` is null or owned here and freed once.
-    unsafe { reovim_base::array_host::free(regex.cast()) };
-    if regex.is_null() || prog.is_null() {
-        return None;
-    }
+    let (translated, allow_dirs) = translate_file_pattern(pat_slice)?;
+    let regex = SharedRegex::compile(&translated, 1)?;
     REGEX_COMPILES.fetch_add(1, Ordering::Relaxed);
-    let evicted = INTERNED_REGEX.with(|c| {
-        let mut cache = c.borrow_mut();
-        let mut evicted_entry = None;
-        if cache.len() >= INTERNED_REGEX_MAX
-            && let Some((evict_idx, _)) = cache
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| e.refs == 0)
-                .min_by_key(|(_, e)| e.last_used)
-        {
-            evicted_entry = Some(cache.remove(evict_idx));
-        }
-        let slot = cache.binary_search_by(|e| {
-            e.pat
-                .as_ref()
-                .cmp(pat_slice)
-                .then_with(|| e.compile_opts.cmp(&compile_opts))
-        });
-        if embeds_state || slot.is_err() {
-            let idx = slot.unwrap_or_else(|idx| idx);
+    if regex_program_embeds_state() {
+        // Right only for the autocmd being defined now, never for a later one.
+        return Some((regex, allow_dirs));
+    }
+    let evicted = INTERNED_REGEX.with_borrow_mut(|cache| {
+        let evicted = (cache.len() >= INTERNED_REGEX_MAX)
+            .then(|| {
+                cache
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| !e.regex.is_shared())
+                    .min_by_key(|(_, e)| e.last_used)
+                    .map(|(i, _)| i)
+            })
+            .flatten()
+            .map(|i| cache.remove(i));
+        if let Err(idx) = cache.binary_search_by(|e| e.order(pat_slice, compile_opts)) {
             cache.insert(
                 idx,
                 InternedRegexEntry {
                     pat: pat_slice.into(),
                     compile_opts,
-                    embeds_state,
-                    prog: CompiledRegex(prog),
+                    regex: regex.clone(),
                     allow_dirs,
-                    refs: 1,
                     last_used: next_intern_tick(),
                 },
             );
         }
-        evicted_entry
+        evicted
     });
     drop(evicted);
-    Some((prog, allow_dirs))
+    Some((regex, allow_dirs))
 }
 
-pub(super) fn release_interned_regex(prog: *mut c_void) {
-    if prog.is_null() {
-        return;
-    }
-    INTERNED_REGEX.with(|c| {
-        let mut cache = c.borrow_mut();
-        if let Some(entry) = cache.iter_mut().find(|e| e.prog.0 == prog) {
-            entry.refs = entry.refs.saturating_sub(1);
+/// `file_pat_to_reg_pat`: the regexp for a file pattern and whether it applies to whole paths.
+fn translate_file_pattern(pat: &[u8]) -> Option<(CString, i8)> {
+    let mut allow_dirs: i8 = 0;
+    // SAFETY: `pat` is a valid byte range, `allow_dirs` is a live local, and the result is null or
+    // an owned NUL-terminated string that is copied and freed once.
+    unsafe {
+        let range = pat.as_ptr_range();
+        let regex = super::retired::file_pat_to_reg_pat(
+            range.start,
+            range.end,
+            ptr::addr_of_mut!(allow_dirs).cast(),
+            1,
+        );
+        if regex.is_null() {
+            return None;
         }
+        let translated = CStr::from_ptr(regex.cast()).to_owned();
+        reovim_base::array_host::free(regex.cast());
+        Some((translated, allow_dirs))
+    }
+}
+
+/// The programs of all live patterns, indexed by [`PatternRegex`].
+#[derive(Default)]
+struct PatternRegexes {
+    slots: Vec<Option<SharedRegex>>,
+    free: Vec<PatternRegex>,
+}
+
+impl PatternRegexes {
+    fn slot(&mut self, id: PatternRegex) -> &mut Option<SharedRegex> {
+        &mut self.slots[id.0.get() as usize - 1]
+    }
+}
+
+/// Keeps `regex` for a new pattern until [`release_regex`].
+pub(super) fn hold_regex(regex: SharedRegex) -> PatternRegex {
+    PATTERN_REGEXES.with_borrow_mut(|held| {
+        let id = held.free.pop().unwrap_or_else(|| {
+            held.slots.push(None);
+            let count = u32::try_from(held.slots.len()).ok();
+            PatternRegex(
+                count
+                    .and_then(NonZeroU32::new)
+                    .expect("fewer than 2^32 patterns"),
+            )
+        });
+        *held.slot(id) = Some(regex);
+        id
+    })
+}
+
+pub(super) fn release_regex(id: PatternRegex) {
+    let regex = PATTERN_REGEXES.with_borrow_mut(|held| {
+        held.free.push(id);
+        held.slot(id).take()
     });
+    drop(regex);
+}
+
+/// Whether the pattern's program matches `path`. The program execution leaves is the one kept.
+pub(super) fn regex_matches(id: PatternRegex, path: &CStr, ignore_case: bool) -> bool {
+    let Some(mut regex) = PATTERN_REGEXES.with_borrow_mut(|held| held.slot(id).clone()) else {
+        return false;
+    };
+    let matched = regex.is_match(path, ignore_case);
+    let previous = PATTERN_REGEXES.with_borrow_mut(|held| held.slot(id).replace(regex));
+    drop(previous);
+    matched
 }
 
 pub(super) fn free_interned_regexes() {
@@ -306,28 +333,25 @@ fn register_bytes(
                     );
                     return 0;
                 }
-                pat = reovim_base::array_host::alloc(size_of::<Pattern>()).cast();
-                (*pat).name = ptr::null_mut();
-                if local {
-                    (*pat).buffer = number;
-                    (*pat).regex = ptr::null_mut();
-                    (*pat).allow_dirs = 0;
+                let (regex, allow_dirs) = if local {
+                    (None, 0)
+                } else if let Some(fast_kind) = classify_fast_pattern(target_bytes) {
+                    (None, fast_kind as i8)
+                } else if let Some((regex, allow_dirs)) = intern_or_compile_regex(target_bytes) {
+                    (Some(hold_regex(regex)), allow_dirs)
                 } else {
-                    (*pat).buffer = 0;
-                    if let Some(fast_kind) = classify_fast_pattern(target_bytes) {
-                        (*pat).regex = ptr::null_mut();
-                        (*pat).allow_dirs = fast_kind as i8;
-                    } else if let Some((prog, allow_dirs)) = intern_or_compile_regex(target_bytes) {
-                        (*pat).regex = prog;
-                        (*pat).allow_dirs = allow_dirs;
-                    } else {
-                        reovim_base::array_host::free(pat.cast());
-                        return 0;
-                    }
-                }
-                (*pat).refs = 0;
-                (*pat).pattern = super::execution::duplicate_bytes(target_bytes);
-                (*pat).len = length;
+                    return 0;
+                };
+                pat = Box::into_raw(Box::new(Pattern {
+                    refs: 0,
+                    pattern: super::execution::duplicate_bytes(target_bytes),
+                    regex,
+                    group: 0,
+                    len: length,
+                    buffer: if local { number } else { 0 },
+                    allow_dirs,
+                    name: ptr::null_mut(),
+                }));
                 if event == EVENTS[0] && !registry::has_commands(EVENTS[0]) {
                     let mut mode = [0u8; 4];
                     super::retired::get_mode(mode.as_mut_ptr());

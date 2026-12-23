@@ -26,7 +26,6 @@ macro_rules! upcall_export {
 // --- fileio ---
 upcall_export!(reovim_upcall_l2_check_timestamps, (focus: i32) -> i32, super::retired::c_check_timestamps(focus));
 upcall_export!(reovim_upcall_l2_file_pat_to_reg_pat, (pat: *const u8, pat_end: *const u8, allow_dirs: *mut u8, no_bslash: i32) -> *mut u8, super::retired::c_file_pat_to_reg_pat(pat, pat_end, allow_dirs, no_bslash));
-upcall_export!(reovim_upcall_l2_match_file_pat, (pattern: *mut u8, prog: *mut *mut c_void, fname: *mut u8, sfname: *mut u8, tail: *mut u8, allow_dirs: i32) -> bool, super::patterns::matches(pattern, prog.cast(), fname, sfname, tail, allow_dirs));
 upcall_export!(
     reovim_upcall_l2_match_file_pat_list,
     (list: *mut u8, short: *mut u8, full: *mut u8, scratch: *mut u8, cap: usize) -> bool,

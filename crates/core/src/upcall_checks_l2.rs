@@ -23,10 +23,6 @@ check_upcall_l2!(
     unsafe extern "C-unwind" fn(*const u8, *const u8, *mut u8, i32) -> *mut u8
 );
 check_upcall_l2!(
-    reovim_upcall_l2_match_file_pat,
-    unsafe extern "C-unwind" fn(*mut u8, *mut *mut c_void, *mut u8, *mut u8, *mut u8, i32) -> bool
-);
-check_upcall_l2!(
     reovim_upcall_l2_match_file_pat_list,
     unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut u8, *mut u8, usize) -> bool
 );

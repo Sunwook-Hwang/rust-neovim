@@ -220,6 +220,12 @@ pub fn regexpengine() -> i64 {
     read_scalar(&globals::p_re)
 }
 
+/// `'fileignorecase'`.
+#[inline]
+pub fn file_ignore_case() -> bool {
+    flag(&globals::p_fic)
+}
+
 /// Whether Arabic letters are shaped: `'arabicshape'` is set and `'termbidi'` is not.
 #[inline]
 pub fn arabic_shaping() -> bool {

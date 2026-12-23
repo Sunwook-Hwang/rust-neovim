@@ -827,24 +827,6 @@ pub fn reovim_clr_history(kind: i32) -> i32 {
     1
 }
 
-fn with_compiled_regex<R>(
-    pattern: &CStr,
-    flags: i32,
-    f: impl FnOnce(&mut Match) -> R,
-) -> Option<R> {
-    // SAFETY: `pattern` is NUL-terminated; `prog` is uniquely owned and freed before returning.
-    unsafe {
-        let prog = crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast_mut().cast(), flags);
-        if prog.is_null() {
-            return None;
-        }
-        let mut matched = empty_regex_match(prog);
-        let result = f(&mut matched);
-        crate::regex::entry_vim_regfree(prog);
-        Some(result)
-    }
-}
-
 fn compact_matching_history_entries(
     table_slice: &mut [HistoryEntry],
     newest: &mut i32,
@@ -890,17 +872,17 @@ fn del_history_entry(kind: HistoryKind, pattern: &CStr) -> i32 {
     if input_hf::length() <= 0 || pattern.to_bytes().is_empty() {
         return 0;
     }
-    let found = with_compiled_regex(pattern, 3, |matched| {
-        with_history_slot(kind, |table, newest, _| {
-            let Some(table_slice) = table else {
-                return false;
-            };
-            compact_matching_history_entries(table_slice, newest, |entry| {
-                entry_cstr_and_sep(entry, false).is_some_and(|(text, _)| execute(matched, text, 0))
-            })
+    let Some(mut regex) = crate::regex::CompiledRegex::compile(pattern, 3) else {
+        return 0;
+    };
+    let found = with_history_slot(kind, |table, newest, _| {
+        let Some(table_slice) = table else {
+            return false;
+        };
+        compact_matching_history_entries(table_slice, newest, |entry| {
+            entry_cstr_and_sep(entry, false).is_some_and(|(text, _)| regex.is_match(text))
         })
-    })
-    .unwrap_or(false);
+    });
     i32::from(found)
 }
 

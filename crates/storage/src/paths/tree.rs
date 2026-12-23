@@ -337,11 +337,15 @@ impl Expansion<'_> {
                             }
                         }
                         !prog.is_null()
-                            && crate::upcalls::reovim_upcall_l2_path_regexec_ic(prog, ic, component)
+                            && crate::upcalls::reovim_upcall_l2_path_regexec_ic(
+                                &mut prog, ic, component,
+                            )
                     }
                 } else {
                     !prog.is_null()
-                        && crate::upcalls::reovim_upcall_l2_path_regexec_ic(prog, ic, component)
+                        && crate::upcalls::reovim_upcall_l2_path_regexec_ic(
+                            &mut prog, ic, component,
+                        )
                 };
                 if !matched
                     && (self.flags & NOTWILD == 0

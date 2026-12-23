@@ -378,11 +378,17 @@ impl Default for Config {
 
 // --- L6 `api::autocmd` (`Pattern`, `Command`, `Commands`) ---
 
+/// Names the program of one [`Pattern`]; the autocommand registry owns the program itself.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PatternRegex(pub core::num::NonZeroU32);
+
 #[repr(C)]
 pub struct Pattern {
     pub refs: usize,
     pub pattern: *mut u8,
-    pub regex: *mut c_void,
+    /// `None` for buffer-local patterns and those matched without a regex.
+    pub regex: Option<PatternRegex>,
     pub group: i32,
     pub len: i32,
     pub buffer: i32,

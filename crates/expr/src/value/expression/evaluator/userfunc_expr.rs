@@ -904,9 +904,10 @@ fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
                 found = Some(reg.start[0].offset_from(text_ptr) as i64);
             }
             if reg.program != program {
-                // Execution fell back to the other engine and compiled the pattern again.
+                // Execution gave up with E363 and compiled the pattern for the other engine. nvim
+                // starts from the pattern on every use, so the error comes again next time.
                 program = reg.program;
-                prog.embeds_state.set(regex_program_embeds_state());
+                prog.embeds_state.set(true);
             }
         }
         prog.program.set(program);

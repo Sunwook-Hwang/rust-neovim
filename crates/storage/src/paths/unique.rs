@@ -39,7 +39,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
         if regex_pattern.is_null() {
             return;
         }
-        let prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(regex_pattern, 3);
+        let mut prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(regex_pattern, 3);
         reovim_xfree(regex_pattern.cast());
         if prog.is_null() {
             return;
@@ -92,11 +92,12 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             }
             let cutoff = cutoff_offset(paths[i].as_bytes(), &dirs, platform, arabic);
             if recursive_pattern && let Some(cut_off) = cutoff {
-                let matched = crate::upcalls::reovim_upcall_l2_path_regexec_ic(
-                    prog,
-                    true,
-                    paths[i].as_mut_ptr().add(cut_off),
-                );
+                let matched = !prog.is_null()
+                    && crate::upcalls::reovim_upcall_l2_path_regexec_ic(
+                        &mut prog,
+                        true,
+                        paths[i].as_mut_ptr().add(cut_off),
+                    );
                 let cand = CStr::from_bytes_until_nul(&paths[i].as_bytes_with_nul()[cut_off..])
                     .expect("CBytes suffix is NUL-terminated");
                 if matched && is_unique_suffix(cand, &paths, i, platform, &mut cmp_eq) {
@@ -113,11 +114,12 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
                     ) as usize
                 }) {
                     let name_off = sep + 1;
-                    let matched = crate::upcalls::reovim_upcall_l2_path_regexec_ic(
-                        prog,
-                        true,
-                        paths[i].as_mut_ptr().add(name_off),
-                    );
+                    let matched = !prog.is_null()
+                        && crate::upcalls::reovim_upcall_l2_path_regexec_ic(
+                            &mut prog,
+                            true,
+                            paths[i].as_mut_ptr().add(name_off),
+                        );
                     let cand =
                         CStr::from_bytes_until_nul(&paths[i].as_bytes_with_nul()[name_off..])
                             .expect("CBytes suffix is NUL-terminated");

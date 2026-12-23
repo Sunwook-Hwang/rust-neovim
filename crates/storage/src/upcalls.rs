@@ -172,7 +172,11 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l2_path_mb_strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32;
     pub fn reovim_upcall_l2_path_fix_case(name: *mut u8);
-    pub fn reovim_upcall_l2_path_regexec_ic(prog: *mut c_void, ic: bool, line: *mut u8) -> bool;
+    pub fn reovim_upcall_l2_path_regexec_ic(
+        prog: *mut *mut c_void,
+        ic: bool,
+        line: *mut u8,
+    ) -> bool;
     // PR A4l (`paths/file_search` 5 submodules)
     pub fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);

@@ -3631,7 +3631,7 @@ unsafe fn list_functions_matching_pat(command: &ExCommand) -> *mut u8 {
             if !program.is_null() {
                 let mut regexp = RegMatch::new(program, host_ignorecase());
                 list_functions(Some(&mut regexp));
-                crate::regex::boundaries::reovim_regex_free_program(program.cast());
+                crate::regex::boundaries::reovim_regex_free_program(regexp.program.cast());
             }
         }
         if *cursor == b'/' {

@@ -704,8 +704,12 @@ fn get_breakindent_win(
                         let mut reg = crate::input::empty_regex_match(prog);
                         let matched = retired::vim_regexec(&mut reg, line, 0);
                         if reg.prog != prog {
-                            // The engine fallback freed `prog` and compiled another program.
-                            BRI_FLP_PROG.with_borrow_mut(|c| c.prog = reg.prog);
+                            // The engine fallback freed `prog` and compiled another program. nvim
+                            // starts from the pattern on every use, so this one is not reused.
+                            BRI_FLP_PROG.with_borrow_mut(|c| {
+                                c.prog = reg.prog;
+                                c.embeds_state = true;
+                            });
                         }
                         if matched {
                             if listopt > 0 {

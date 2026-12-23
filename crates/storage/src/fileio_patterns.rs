@@ -229,7 +229,7 @@ pub unsafe fn matches(
 ) -> bool {
     // SAFETY: Caller passes valid pattern/prog and NUL-terminated path pointers.
     unsafe {
-        let p = if prog.is_null() {
+        let mut p = if prog.is_null() {
             reovim_upcall_l3_vim_regcomp(pat, 1)
         } else {
             *prog
@@ -237,10 +237,12 @@ pub unsafe fn matches(
         let ic = !p.is_null() && *reovim_upcall_l2_path_option_var(0).cast::<i32>() != 0;
         let ok = !p.is_null()
             && if dirs != 0 {
-                reovim_upcall_l2_path_regexec_ic(p, ic, full)
-                    || (!short.is_null() && reovim_upcall_l2_path_regexec_ic(p, ic, short))
+                reovim_upcall_l2_path_regexec_ic(&mut p, ic, full)
+                    || (!p.is_null()
+                        && !short.is_null()
+                        && reovim_upcall_l2_path_regexec_ic(&mut p, ic, short))
             } else {
-                reovim_upcall_l2_path_regexec_ic(p, ic, tail)
+                reovim_upcall_l2_path_regexec_ic(&mut p, ic, tail)
             };
         if prog.is_null() {
             reovim_upcall_l3_regex_free_program(p);
@@ -271,7 +273,7 @@ pub unsafe fn matches_list(
         let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
         FILEPAT_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
-            cache.retain(|e| !e.embeds_state);
+            cache.retain(|e| !e.single_call);
             let pos = match cache
                 .iter()
                 .position(|e| e.key == key && e.compile_opts == compile_opts)
@@ -287,21 +289,24 @@ pub unsafe fn matches_list(
                         progs: Vec::new(),
                         pending: 0,
                         failed: false,
-                        embeds_state: false,
+                        single_call: false,
                     });
                     cache.len() - 1
                 }
             };
             let entry = &mut cache[pos];
             for compiled in &mut entry.progs {
-                if matches(
+                let before = compiled.prog;
+                let hit = matches(
                     ptr::null_mut(),
                     &mut compiled.prog,
                     full,
                     short,
                     tail,
                     compiled.dirs,
-                ) {
+                );
+                entry.single_call |= compiled.prog != before;
+                if hit {
                     return true;
                 }
             }
@@ -336,8 +341,7 @@ pub unsafe fn matches_list(
                     matches(pat.as_mut_ptr(), ptr::null_mut(), full, short, tail, dirs)
                 } else {
                     let prog = reovim_upcall_l3_vim_regcomp(pat.as_mut_ptr(), 1);
-                    entry.embeds_state |=
-                        reovim_base::globals_retired::regex_program_embeds_state();
+                    entry.single_call |= reovim_base::globals_retired::regex_program_embeds_state();
                     if prog.is_null() {
                         entry.failed = true;
                         entry.pending = offset;
@@ -346,7 +350,9 @@ pub unsafe fn matches_list(
                         entry.progs.push(CompiledProg { prog, dirs });
                         entry.pending = next_offset;
                         let last = entry.progs.last_mut().unwrap();
-                        matches(ptr::null_mut(), &mut last.prog, full, short, tail, dirs)
+                        let hit = matches(ptr::null_mut(), &mut last.prog, full, short, tail, dirs);
+                        entry.single_call |= last.prog != prog;
+                        hit
                     }
                 };
                 offset = next_offset;
@@ -379,8 +385,9 @@ impl Drop for CompiledProg {
 struct FilePatList {
     key: Vec<u8>,
     compile_opts: reovim_base::globals_retired::RegexCompileKey,
-    /// A program holds editor state besides `compile_opts`: dropped before the next call.
-    embeds_state: bool,
+    /// Dropped before the next call, as upstream compiles on every call: a program holds editor
+    /// state besides `compile_opts`, or gave up with E363 and was replaced by the other engine's.
+    single_call: bool,
     progs: Vec<CompiledProg>,
     pending: usize,
     failed: bool,
