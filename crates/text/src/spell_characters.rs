@@ -1,5 +1,6 @@
 //! Word characters, capitalization and spelling copies retain dictionary case tables.
 use crate::spell_window::{SpellBlock, checks_spelling};
+use crate::terminated;
 use crate::upcalls::{
     reovim_upcall_l3_mb_islower as mb_islower, reovim_upcall_l3_mb_isupper as mb_isupper,
     reovim_upcall_l3_mb_toupper as mb_toupper, reovim_upcall_l3_text_fname as text_fname,
@@ -70,6 +71,15 @@ pub(crate) fn cstr_slice(buf: &[u8]) -> &[u8] {
 #[inline]
 pub(crate) fn arabic_shaping() -> bool {
     reovim_base::live_state::arabic_shaping()
+}
+
+/// [`cluster_len_spell`] for NUL-terminated text of unknown length.
+pub(crate) fn cluster_len_at(p: *const u8, arabic: bool) -> usize {
+    terminated::settle(p, |text| {
+        let len = cluster_len_spell(text, arabic);
+        Some((len, len))
+    })
+    .unwrap_or(0)
 }
 
 #[inline]
@@ -687,11 +697,14 @@ pub unsafe extern "C-unwind" fn reovim_spell_camel(
 ) -> *mut u8 {
     // SAFETY: Caller passes NUL-terminated `start`, live window `w`, and writable `result`.
     unsafe {
-        let bytes = CStr::from_ptr(start.cast()).to_bytes();
         let block = window_block(w);
         let wt = WindowWordTable::new(&block);
-        let (offset, split) =
-            camel_split_offset(bytes, wt.arabic, |slice| wt.is_word(slice), upper);
+        let (offset, split) = terminated::settle(start, |text| {
+            let (offset, split) =
+                camel_split_offset(text, wt.arabic, |slice| wt.is_word(slice), upper);
+            Some((offset, (offset, split)))
+        })
+        .unwrap_or((0, false));
         *result = split;
         start.add(offset)
     }
@@ -788,7 +801,11 @@ pub unsafe extern "C-unwind" fn reovim_spell_isword(p: *const u8, w: *const c_vo
         if first.is_ascii() && !block.midwords()[first as usize] {
             return table().word[first as usize];
         }
-        WindowWordTable::new(&block).is_word(CStr::from_ptr(p.cast()).to_bytes())
+        let words = WindowWordTable::new(&block);
+        terminated::settle(p, |text| {
+            Some((cluster_len_spell(text, words.arabic), words.is_word(text)))
+        })
+        .unwrap_or(false)
     }
 }
 

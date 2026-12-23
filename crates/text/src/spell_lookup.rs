@@ -4,6 +4,7 @@ use crate::{
     spell_dictionary::{self as dictionary},
     spell_models::Language,
     spell_window::SpellBlock,
+    terminated,
     upcalls::reovim_upcall_l3_utf_head_off as utf_head_off,
 };
 use core::{ffi::c_void, ptr};
@@ -128,14 +129,20 @@ fn corresponding_offset(folded: &[u8], original: &[u8], len: usize, arabic: bool
     p_off
 }
 
+/// The text of a word is compared for at most `MAXWLEN` (254) characters of at most six bytes; a
+/// little more shows where the last character ends.
+const WORD_TEXT_LEN: usize = 254 * 6 + 64;
+
+/// The part of the line at `word` that the trees can match, without a walk to the end of the line.
+fn word_text<'a>(word: *const u8) -> &'a [u8] {
+    terminated::prefix(word, WORD_TEXT_LEN)
+}
+
 fn more(m: &mut MatchInfo) -> i32 {
     let arabic = characters::arabic_shaping();
     // SAFETY: Caller ensures `m.mi_fend` and `m.mi_win` point to live line/window state.
     unsafe {
-        let advance = |p: *mut u8| -> *mut u8 {
-            let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-            p.add(characters::cluster_len_spell(bytes, arabic))
-        };
+        let advance = |p: *mut u8| p.add(characters::cluster_len_at(p, arabic));
         let start = m.mi_fend;
         loop {
             m.mi_fend = advance(m.mi_fend);
@@ -324,8 +331,8 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
             };
             let mut prefix_found = false;
             if mode != KEEP {
-                let input_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
-                let word_bytes = core::ffi::CStr::from_ptr(m.mi_word.cast()).to_bytes();
+                let input_bytes = word_text(input);
+                let word_bytes = word_text(m.mi_word);
                 length = corresponding_offset(
                     input_bytes,
                     word_bytes,
@@ -350,13 +357,11 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                         continue;
                     }
                 } else if mode == PREFIX && !prefix_found {
-                    let word_cstr =
-                        core::ffi::CStr::from_ptr(m.mi_word.add(m.mi_cprefixlen as usize).cast());
                     let result = dictionary::prefix(
                         m.mi_prefcnt,
                         m.mi_prefarridx,
                         flags as i32,
-                        word_cstr,
+                        m.mi_word.add(m.mi_cprefixlen as usize),
                         &mut *p,
                         false,
                     );
@@ -409,7 +414,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                     if !characters::byte_in_cstr_bytes(comp_flags, (flags >> 24) as i32) {
                         continue;
                     }
-                    let input_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+                    let input_bytes = word_text(input);
                     if dictionary::matches_compound_pattern(
                         input_bytes,
                         length.max(0) as usize,
@@ -418,7 +423,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                         continue;
                     }
                     if mode == COMPOUND {
-                        let word_bytes = core::ffi::CStr::from_ptr(m.mi_word.cast()).to_bytes();
+                        let word_bytes = word_text(m.mi_word);
                         let off = corresponding_offset(
                             input_bytes,
                             word_bytes,
@@ -490,7 +495,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                     }
                     m.mi_compoff = endings[ends];
                     if mode == KEEP {
-                        let input_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+                        let input_bytes = word_text(input);
                         let fword_bytes = characters::cstr_slice(&m.mi_fword);
                         m.mi_compoff = corresponding_offset(
                             input_bytes,
@@ -581,10 +586,7 @@ fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: b
     let arabic = characters::arabic_shaping();
     // SAFETY: Caller passes a live window `w`, NUL-terminated `input`, and valid optional `attr`/`cap`.
     unsafe {
-        let advance = |p: *mut u8| -> *mut u8 {
-            let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-            p.add(characters::cluster_len_spell(bytes, arabic))
-        };
+        let advance = |p: *mut u8| p.add(characters::cluster_len_at(p, arabic));
         if *input <= 32 {
             return 1;
         }

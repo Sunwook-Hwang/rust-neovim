@@ -432,7 +432,7 @@ pub(crate) fn prefix(
     total: i32,
     index: i32,
     flags: i32,
-    word: &core::ffi::CStr,
+    word: *const u8,
     slang: &mut Slang,
     required: bool,
 ) -> i32 {
@@ -446,8 +446,8 @@ pub(crate) fn prefix(
         }
         let prog = &mut slang.sl_prefprog[(((value as u32) >> 8) & 0xffff) as usize];
         if !(*prog).is_null() {
-            // SAFETY: `*prog` is a compiled prefix regex and `word` is a NUL-terminated `CStr`.
-            if !unsafe { regex_exec_program(prog, false, word.as_ptr().cast(), 0) } {
+            // SAFETY: `*prog` is a compiled prefix regex and `word` is NUL-terminated.
+            if !unsafe { regex_exec_program(prog, false, word, 0) } {
                 continue;
             }
         } else if required {

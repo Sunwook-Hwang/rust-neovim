@@ -491,9 +491,7 @@ fn trie_walk(
                                     c,
                                     n,
                                     flags,
-                                    core::ffi::CStr::from_ptr(
-                                        tword.add(usize::from((*sp).splitoff)).cast(),
-                                    ),
+                                    tword.add(usize::from((*sp).splitoff)),
                                     &mut *slang,
                                     false,
                                 );

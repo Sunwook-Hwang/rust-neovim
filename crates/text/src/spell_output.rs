@@ -332,7 +332,14 @@ fn prefixes_safe(
                 }
                 current[d] += count - 1;
                 if let Ok(input_cstr) = CStr::from_bytes_until_nul(&input_z) {
-                    let accepted = dictionary::prefix(count, node, flags, input_cstr, lang, false);
+                    let accepted = dictionary::prefix(
+                        count,
+                        node,
+                        flags,
+                        input_cstr.as_ptr().cast(),
+                        lang,
+                        false,
+                    );
                     if accepted != 0 {
                         copy_cstr_buf(&mut prefix[d..], input);
                         word_safe(
@@ -354,7 +361,14 @@ fn prefixes_safe(
                     }
                 }
                 if has_upper && let Ok(upper_cstr) = CStr::from_bytes_until_nul(&upper) {
-                    let accepted = dictionary::prefix(count, node, flags, upper_cstr, lang, true);
+                    let accepted = dictionary::prefix(
+                        count,
+                        node,
+                        flags,
+                        upper_cstr.as_ptr().cast(),
+                        lang,
+                        true,
+                    );
                     if accepted != 0 {
                         copy_cstr_buf(&mut prefix[d..], cstr_bytes(&upper));
                         word_safe(
