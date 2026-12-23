@@ -125,17 +125,17 @@ pub(super) fn substitute_text(
         candidates.found(matched);
         if matched {
             changes.matched_in(line);
-            // One entry per line, as in nvim: undo counts b:changedtick per entry.
-            if reovim_undo_save_range(line, 1, 0) != 1 {
-                break;
-            }
-            replace_current_line(line, &out.text);
-            for &column in &out.columns {
-                splice_marks((line - 1, column as i32), old, new);
-            }
+            // As in nvim, a match counts even when undo refuses to save its line.
             editor_globals::add_sub_nsubs(out.columns.len() as i32);
             editor_globals::add_sub_nlines(1);
-            changes.changed(line);
+            // One entry per line, as in nvim: undo counts b:changedtick per entry.
+            if reovim_undo_save_range(line, 1, 0) == 1 {
+                replace_current_line(line, &out.text);
+                for &column in &out.columns {
+                    splice_marks((line - 1, column as i32), old, new);
+                }
+                changes.changed(line);
+            }
         }
         line_breakcheck();
     }
