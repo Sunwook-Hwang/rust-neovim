@@ -483,10 +483,10 @@ pub(super) unsafe fn get_lval(
             return reovim_find_name_end(name, ptr::null_mut(), ptr::null_mut(), 1 | name_flags)
                 .cast_mut();
         }
-        let mut start = ptr::null();
-        let mut end = ptr::null();
-        let mut cursor = reovim_find_name_end(name, &mut start, &mut end, name_flags).cast_mut();
-        if !start.is_null() {
+        let text = core::ffi::CStr::from_ptr(name.cast());
+        let span = super::find_name_end_bytes(text.to_bytes_with_nul(), name_flags);
+        let mut cursor = name.add(span.end);
+        if span.expr_start.is_some() {
             if unlet
                 && !is_valid_unlet_tail(*cursor)
                 && !super::eval_host::ends_command(i32::from(*cursor))
@@ -494,8 +494,11 @@ pub(super) unsafe fn get_lval(
                 hosts::reovim_lvalue_diagnostic(9, cursor, 0);
                 return ptr::null_mut();
             }
-            (*lp).expanded =
-                reovim_make_expanded_name(name, start.cast_mut(), end.cast_mut(), cursor);
+            let frame = super::EvaluatorFrame::new();
+            (*lp).expanded = super::expand_curly_name(&frame, b"", text.to_bytes(), span)
+                .map_or(ptr::null_mut(), |full| {
+                    crate::value::duplicate_bytes(full.as_bytes())
+                });
             (*lp).name = (*lp).expanded;
             if (*lp).expanded.is_null() {
                 if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()

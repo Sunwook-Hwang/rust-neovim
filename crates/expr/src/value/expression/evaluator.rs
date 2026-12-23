@@ -6,6 +6,7 @@ use crate::value::expression::safe_tv;
 use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
+use std::ffi::CString;
 pub mod buffer_builtins;
 pub mod capture;
 pub mod channel_builtins;
@@ -1263,30 +1264,31 @@ unsafe fn eval_env_var(
     ret: *mut Value,
     evaluate: i32,
 ) -> i32 {
-    // SAFETY: environment name terminator is restored after owned expansion services return.
+    // SAFETY: `*arg` starts at `$` in a NUL-terminated string; the services read an owned name.
     unsafe {
+        let dollar = *arg;
         *arg = (*arg).add(1);
-        let name = *arg;
         let len = get_env_len(&e.expression, arg.cast());
         if evaluate != 0 {
             if len == 0 {
                 return 0;
             }
-            let last = *name.add(len as usize);
-            *name.add(len as usize) = 0;
-            let mut string = eval_host::getenv(name);
+            let reference = parser::concat_cstr_bytes(
+                b"$",
+                core::slice::from_raw_parts(dollar.add(1), len as usize),
+            );
+            let mut string = eval_host::getenv(reference[1..].as_ptr());
             if string.is_null() || *string == 0 {
                 crate::allocation::xfree(string.cast());
                 string =
                     crate::value::expression::evaluator::vars::retired::reovim_evaluator_expand_env(
-                        name.sub(1),
+                        reference.as_ptr(),
                     );
                 if !string.is_null() && *string == b'$' {
                     crate::allocation::xfree(string.cast());
                     string = ptr::null_mut();
                 }
             }
-            *name.add(len as usize) = last;
             ValueMut::from_value(&mut *ret).set_owned_string(string);
             (*ret).lock = 0;
         }
@@ -2003,6 +2005,20 @@ evaluation!(eval_to_string_eap, reovim_eval_to_string_eap, (e, arg: *mut u8, joi
         string
     }
 });
+/// Evaluates `text` as one expression and returns its string value, `None` on failure.
+fn eval_to_string(e: &EvaluatorFrame, text: &CStr) -> Option<userfunc::OwnedXString> {
+    // SAFETY: `text` is NUL-terminated and stays borrowed; evaluation only reads it.
+    let string = unsafe {
+        eval_to_string_eap(
+            e,
+            text.as_ptr().cast_mut().cast(),
+            false,
+            ptr::null_mut(),
+            false,
+        )
+    };
+    (!string.is_null()).then(|| userfunc::OwnedXString::from_raw(string))
+}
 evaluation!(eval_to_string_skip, reovim_eval_to_string_skip, (e, arg: *mut u8, command: *mut c_void, skip: bool) -> *mut u8, {
     // SAFETY: suppressed parse never reads an unevaluated value; live values are duplicated before release.
     unsafe {
@@ -3040,28 +3056,21 @@ evaluation!(get_name_len, reovim_get_name_len, (e, arg: *mut *const u8, alias: *
             *arg = whitespace((*arg).add(plain_len).cast_mut());
             return len;
         }
-        let mut start = ptr::null();
-        let mut end = ptr::null();
-        let p = find_name_end(e, *arg, &mut start, &mut end, if len > 0 { 0 } else { 2 });
-        if !start.is_null() {
+        let text = CStr::from_ptr((*arg).cast());
+        let span = find_name_end_bytes(text.to_bytes_with_nul(), if len > 0 { 0 } else { 2 });
+        if span.expr_start.is_some() {
+            let after = whitespace((*arg).add(span.end).cast_mut());
             if !evaluate {
-                len = len.wrapping_add(p.offset_from(*arg) as i32);
-                *arg = whitespace(p.cast_mut());
-                return len;
+                *arg = after;
+                return len.wrapping_add(span.end as i32);
             }
-            let expanded = make_expanded_name(
-                e,
-                (*arg).sub(len as usize),
-                start.cast_mut(),
-                end.cast_mut(),
-                p.cast_mut(),
-            );
-            if expanded.is_null() {
+            let prefix = &raw_bytes[..len as usize];
+            let Some(expanded) = expand_curly_name(e, prefix, text.to_bytes(), span) else {
                 return -1;
-            }
-            *alias = expanded;
-            *arg = whitespace(p.cast_mut());
-            return garray::string_len(expanded) as i32;
+            };
+            *alias = duplicate_bytes(expanded.as_bytes());
+            *arg = after;
+            return expanded.as_bytes().len() as i32;
         }
         len = len.wrapping_add(get_id_len(&e.expression, arg));
         if len == 0 && verbose && **arg != 0 {
@@ -3070,55 +3079,30 @@ evaluation!(get_name_len, reovim_get_name_len, (e, arg: *mut *const u8, alias: *
         len
     }
 });
-evaluation!(make_expanded_name, reovim_make_expanded_name, (e, begin: *const u8, expr_start: *mut u8, expr_end: *mut u8, end: *mut u8) -> *mut u8, {
-    // SAFETY: mutable delimiters are restored before recursive expansion; concatenation preserves snprintf's C-string semantics.
-    unsafe {
-        if expr_end.is_null() || end.is_null() {
-            return ptr::null_mut();
-        }
-        *expr_start = 0;
-        *expr_end = 0;
-        let saved = *end;
-        *end = 0;
-        let temp = eval_to_string_eap(e, expr_start.add(1), false, ptr::null_mut(), false);
-        let mut result = ptr::null_mut();
-        if !temp.is_null() {
-            let capacity = (expr_start.offset_from(begin) as usize)
-                .wrapping_add(garray::string_len(temp))
-                .wrapping_add(end.offset_from(expr_end) as usize)
-                .wrapping_add(1);
-            result = crate::value::expression::evaluator::retired::hosts::xmalloc(capacity);
-            let mut dest = result;
-            for part in [begin, temp, expr_end.add(1)] {
-                let len = garray::string_len(part);
-                ptr::copy_nonoverlapping(part, dest, len);
-                dest = dest.add(len);
-            }
-            *dest = 0;
-        }
-        crate::allocation::xfree(temp.cast());
-        *end = saved;
-        *expr_start = b'{';
-        *expr_end = b'}';
-        if !result.is_null() {
-            let mut start = ptr::null();
-            let mut finish = ptr::null();
-            let p = find_name_end(e, result, &mut start, &mut finish, 0);
-            if !start.is_null() {
-                let next = make_expanded_name(
-                    e,
-                    result,
-                    start.cast_mut(),
-                    finish.cast_mut(),
-                    p.cast_mut(),
-                );
-                crate::allocation::xfree(result.cast());
-                result = next;
-            }
-        }
-        result
+/// Replaces every `{expr}` of the name at the start of `text` by the value of `expr`; `span` is
+/// what [`find_name_end_bytes`] found there, `prefix` a script prefix that goes before the name.
+/// `None` when a `{` has no `}` or an expression fails (which it has reported).
+fn expand_curly_name(
+    e: &EvaluatorFrame,
+    prefix: &[u8],
+    text: &[u8],
+    span: NameEndSpan,
+) -> Option<CString> {
+    let (start, end) = (span.expr_start?, span.expr_end?);
+    let expr = CString::new(&text[start + 1..end]).ok()?;
+    let value = eval_to_string(e, &expr)?;
+    let mut name = prefix.to_vec();
+    name.extend_from_slice(&text[..start]);
+    name.extend_from_slice(value.as_cstr()?.to_bytes());
+    name.extend_from_slice(&text[end + 1..span.end]);
+    let name = CString::new(name).ok()?;
+    let next = find_name_end_bytes(name.as_bytes_with_nul(), 0);
+    if next.expr_start.is_some() {
+        expand_curly_name(e, b"", name.as_bytes(), next)
+    } else {
+        Some(name)
     }
-});
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VarTargetPrefix {
     Register(usize),

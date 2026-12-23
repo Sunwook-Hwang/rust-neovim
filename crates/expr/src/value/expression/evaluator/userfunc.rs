@@ -146,6 +146,12 @@ impl OwnedXString {
     }
 
     #[inline]
+    pub(super) fn as_cstr(&self) -> Option<&CStr> {
+        // SAFETY: a non-null `OwnedXString` owns a NUL-terminated allocation.
+        (!self.0.is_null()).then(|| unsafe { CStr::from_ptr(self.0.cast()) })
+    }
+
+    #[inline]
     pub(super) fn as_mut_ptr(&mut self) -> *mut u8 {
         self.0
     }

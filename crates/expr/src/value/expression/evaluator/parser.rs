@@ -863,22 +863,27 @@ parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -
             *arg = end;
             return 1;
         }
-        let saved = *end;
-        *end = 0;
-        let tty = crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(*arg);
+        // The option services take a whole NUL-terminated name, the source goes on after it.
+        let name = concat_cstr_bytes(
+            core::slice::from_raw_parts(*arg, end.offset_from(*arg) as usize),
+            b"",
+        );
+        let tty = crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(
+            name.as_ptr(),
+        );
         let mut result = 1;
         if index == INVALID_OPTION && !tty {
             if !ret.is_null() {
                 safe_tv::emit_string_error(
                     c"E113: Unknown option: %s",
-                    core::ffi::CStr::from_ptr((*arg).cast()),
+                    CStr::from_ptr(name.as_ptr().cast()),
                 );
             }
             result = 0;
         } else if let Some(ret_ref) = ret.as_mut() {
             let value = if tty {
                 core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                    crate::options::reovim_get_tty_option(*arg),
+                    crate::options::reovim_get_tty_option(name.as_ptr()),
                 )
             } else {
                 core::mem::transmute::<crate::options::OptionValue, OptionValue>(
@@ -890,7 +895,6 @@ parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -
         } else if working && !tty && super::retired::hosts::is_option_hidden(index) {
             result = 0;
         }
-        *end = saved;
         *arg = end;
         result
     }
@@ -1680,22 +1684,12 @@ parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate:
             return ptr::null_mut();
         }
         if evaluate {
-            *end = 0;
-            let result = OwnedXString::from_raw(eval_to_string_eap(
-                e,
-                start,
-                false,
-                ptr::null_mut(),
-                false,
-            ));
-            *end = b'}';
-            if result.is_null() {
+            let expr = core::slice::from_raw_parts(start, end.offset_from(start) as usize);
+            let result = CString::new(expr).ok().and_then(|expr| eval_to_string(e, &expr));
+            let Some(value) = result.as_ref().and_then(OwnedXString::as_cstr) else {
                 return ptr::null_mut();
-            }
-            append_garray(
-                &mut *array,
-                core::ffi::CStr::from_ptr(result.as_ptr().cast()).to_bytes(),
-            );
+            };
+            append_garray(&mut *array, value.to_bytes());
         }
         end.add(1)
     }
@@ -3710,18 +3704,27 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
                 && alias.is_null()
                 && let Some(paren_off) = find_method_open_paren(rest)
             {
+                // The method name is an expression of its own, up to the parenthesis.
+                let source = name;
                 let paren = (*arg).add(paren_off);
-                *arg = name;
-                *paren = 0;
+                let callee = concat_cstr_bytes(
+                    core::slice::from_raw_parts(name, paren.offset_from(name) as usize),
+                    b"",
+                );
+                let callee_start = callee.as_ptr().cast_mut();
+                let mut p = callee_start;
                 let mut reference = OwnedValue::empty();
-                if eval7(e, arg, reference.as_mut_ptr(), context, false) == 0 {
+                let parsed = eval7(e, &mut p, reference.as_mut_ptr(), context, false);
+                *arg = source.add(p.offset_from(callee_start) as usize);
+                let rest = CStr::from_ptr(p.cast());
+                if parsed == 0 {
                     *arg = name.add(len as usize);
                     result = 0;
-                } else if has_non_ws_tail(CStr::from_ptr((*arg).cast()).to_bytes()) {
+                } else if has_non_ws_tail(rest.to_bytes()) {
                     if verbose {
                         safe_tv::emit_string_error(
                             core::ffi::CStr::from_ptr(eval_host::trailing_arg().cast()),
-                            core::ffi::CStr::from_ptr((*arg).cast()),
+                            rest,
                         );
                     }
                     result = 0;
@@ -3761,13 +3764,12 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
                     if verbose {
                         safe_tv::emit_string_error(
                             c"E1085: Not a callable type: %s",
-                            core::ffi::CStr::from_ptr(name.cast()),
+                            CStr::from_ptr(callee_start.cast()),
                         );
                     }
                     result = 0;
                 }
                 drop(reference);
-                *paren = b'(';
             }
             if result == 1 {
                 if **arg != b'(' {
