@@ -189,8 +189,10 @@ pub mod commandline;
 pub mod file_edit;
 
 mod substitute_argument;
+mod substitute_confirm;
 pub mod substitute_controller;
 mod substitute_literal;
+mod substitute_matches;
 
 pub mod ex_cmds_retired;
 pub mod ex_docmd_retired;

@@ -197,6 +197,7 @@ dependencies = [
 name = "reovim-command"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "reovim-base",
  "reovim-display",
  "reovim-expr",

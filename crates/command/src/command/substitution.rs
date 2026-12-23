@@ -1,7 +1,7 @@
 //! Replacement ownership, substitute flags and shell redirection builders.
 use super::ex_cmds_retired::substitution_native as native;
 use super::line_pattern::LastPattern;
-use crate::allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc};
+use crate::allocation::{reovim_xfree, reovim_xmalloc};
 pub use crate::value::abi_types::Replacement;
 use core::{ffi::CStr, ptr, slice};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -324,46 +324,6 @@ pub(crate) fn build_filter_command_bytes(spec: FilterCommandSpec<'_>) -> Vec<u8>
     out
 }
 
-const SUB_GROW_SLACK: i32 = 50;
-
-/// Growth decision for an `xcalloc`-managed `:substitute` replacement buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SubGrowPlan {
-    Init {
-        new_capacity: i32,
-    },
-    Keep {
-        write_offset: usize,
-    },
-    Realloc {
-        write_offset: usize,
-        previous_capacity: usize,
-        new_capacity: i32,
-    },
-}
-
-pub(crate) fn plan_sub_buffer_growth(
-    current_len: Option<usize>,
-    current_capacity: i32,
-    needed: i32,
-) -> SubGrowPlan {
-    let Some(len) = current_len else {
-        return SubGrowPlan::Init {
-            new_capacity: needed + SUB_GROW_SLACK,
-        };
-    };
-    let total_needed = needed + len as i32;
-    if total_needed > current_capacity {
-        SubGrowPlan::Realloc {
-            write_offset: len,
-            previous_capacity: current_capacity as usize,
-            new_capacity: total_needed + SUB_GROW_SLACK,
-        }
-    } else {
-        SubGrowPlan::Keep { write_offset: len }
-    }
-}
-
 /// Outcome of scanning a `:substitute` replacement string up to its closing delimiter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SubSkipOutcome {
@@ -423,57 +383,18 @@ pub(crate) fn scan_vimgrep_ident_word(bytes: &[u8], terminate: bool) -> IdentWor
         has_trailing_space,
     }
 }
-/// # Safety
-/// Replacement points to readable storage; the returned value retains Native borrowed ownership.
-pub unsafe fn reovim_sub_get(output: *mut Replacement) {
-    // SAFETY: `output` is a valid writable `Replacement*` and `native::replacement()` is initialized.
-    unsafe {
-        *output = *native::replacement();
-    }
+/// The last replacement. Its text stays owned by the editor.
+pub fn reovim_sub_get() -> Replacement {
+    native::replacement()
 }
-/// # Safety
-/// Transferred string is allocated; unchanged additional_data is retained without freeing.
+/// Remembers `sub`, whose text is allocated, and frees the one before.
 pub(crate) fn reovim_sub_set(sub: Replacement) {
-    // SAFETY: Main-thread replacement global is initialized; transferred pointers are heap-allocated.
+    let old = native::replace_replacement(sub);
+    // SAFETY: Nothing refers to the old allocations any more; additional data may be carried over.
     unsafe {
-        reovim_xfree((*native::replacement()).sub.cast());
-        if sub.additional_data != (*native::replacement()).additional_data {
-            reovim_xfree((*native::replacement()).additional_data);
-        }
-        *native::replacement() = sub;
-    }
-}
-/// # Safety
-/// Capacity and needed_len satisfy Native signed-size preconditions; allocation is writable.
-pub(crate) fn reovim_sub_grow(start: *mut *mut u8, capacity: *mut i32, needed: i32) -> *mut u8 {
-    // SAFETY: `start` and `capacity` are valid writable out-pointers for an `xcalloc`-managed buffer.
-    unsafe {
-        let current_len =
-            (!(*start).is_null()).then(|| CStr::from_ptr((*start).cast()).count_bytes());
-        match plan_sub_buffer_growth(current_len, *capacity, needed) {
-            SubGrowPlan::Init { new_capacity } => {
-                *capacity = new_capacity;
-                let buf = reovim_xcalloc(1, new_capacity as usize).cast::<u8>();
-                *buf = 0;
-                *start = buf;
-                buf
-            }
-            SubGrowPlan::Keep { write_offset } => (*start).add(write_offset),
-            SubGrowPlan::Realloc {
-                write_offset,
-                previous_capacity,
-                new_capacity,
-            } => {
-                *capacity = new_capacity;
-                let grown = reovim_xrealloc((*start).cast(), new_capacity as usize).cast::<u8>();
-                slice::from_raw_parts_mut(
-                    grown.add(previous_capacity),
-                    new_capacity as usize - previous_capacity,
-                )
-                .fill(0);
-                *start = grown;
-                grown.add(write_offset)
-            }
+        reovim_xfree(old.sub.cast());
+        if sub.additional_data != old.additional_data {
+            reovim_xfree(old.additional_data);
         }
     }
 }
@@ -558,9 +479,7 @@ pub(crate) fn reovim_filter_append_redir(
 
 pub(crate) use reovim_filter_append_redir as append_redir;
 pub(crate) fn reovim_filter_has_previous() -> i32 {
-    // SAFETY: Main-thread previous-filter global is initialized.
-    let has_previous = unsafe { !(*native::previous()).is_null() };
-    if has_previous {
+    if native::has_previous_command() {
         1
     } else {
         crate::message::emsg_cstr(c"E34: No previous command");
@@ -833,23 +752,6 @@ mod tests {
                 word_end: 6,
                 next_offset: 6,
                 has_trailing_space: false,
-            }
-        );
-
-        assert_eq!(
-            plan_sub_buffer_growth(None, 0, 12),
-            SubGrowPlan::Init { new_capacity: 62 }
-        );
-        assert_eq!(
-            plan_sub_buffer_growth(Some(10), 62, 20),
-            SubGrowPlan::Keep { write_offset: 10 }
-        );
-        assert_eq!(
-            plan_sub_buffer_growth(Some(10), 25, 20),
-            SubGrowPlan::Realloc {
-                write_offset: 10,
-                previous_capacity: 25,
-                new_capacity: 80,
             }
         );
     }

@@ -199,7 +199,8 @@ pub(super) struct ExCmdsRuntimeState {
     prevcmd: Cell<*mut u8>,
     global_need_msg_kind: Cell<bool>,
     append_indent: Cell<Option<i32>>,
-    old_sub: UnsafeCell<Replacement>,
+    /// The last `:substitute` replacement, an allocated text or null.
+    old_sub: Cell<Replacement>,
     global_need_beginline: Cell<bool>,
 }
 
@@ -211,7 +212,7 @@ impl ExCmdsRuntimeState {
             prevcmd: Cell::new(ptr::null_mut()),
             global_need_msg_kind: Cell::new(false),
             append_indent: Cell::new(Some(0)),
-            old_sub: UnsafeCell::new(Replacement {
+            old_sub: Cell::new(Replacement {
                 sub: ptr::null_mut(),
                 timestamp: 0,
                 additional_data: ptr::null_mut(),
@@ -241,15 +242,11 @@ impl ExCmdsRuntimeState {
     }
 }
 
-#[inline]
-fn prevcmd_ptr() -> *mut *mut u8 {
-    EX_CMDS_STATE.with(|s| s.prevcmd.as_ptr())
-}
-
 #[cfg(feature = "exitfree")]
 pub(crate) fn free_prev_shellcmd() {
-    // SAFETY: `prevcmd_ptr()` points to the thread-local previous shell command allocation.
-    unsafe { crate::allocation::xfree((*prevcmd_ptr()).cast()) }
+    let command = EX_CMDS_STATE.with(|s| s.prevcmd.get());
+    // SAFETY: The previous shell command is null or an allocation that nothing else frees.
+    unsafe { crate::allocation::xfree(command.cast()) }
 }
 
 /// Takes the indent `:change` left for the first line `:append` reads, if any.
@@ -259,11 +256,6 @@ pub(super) fn take_append_indent() -> Option<i32> {
 
 pub(super) fn set_append_indent(indent: i32) {
     EX_CMDS_STATE.with(|s| s.append_indent.set(Some(indent)));
-}
-
-#[inline]
-fn old_sub_ptr() -> *mut Replacement {
-    EX_CMDS_STATE.with(|s| s.old_sub.get())
 }
 
 // ============================================================================
@@ -337,11 +329,19 @@ pub(super) use crate::paths::retired::entry_vim_full_name as reovim_buffer_full_
 /// Former `SubstitutionHost` fields, read directly from the Native globals they named.
 pub(crate) mod substitution_native {
     use super::*;
-    pub(crate) fn replacement() -> *mut Replacement {
-        old_sub_ptr()
+    pub(crate) fn replacement() -> Replacement {
+        EX_CMDS_STATE.with(|s| s.old_sub.get())
+    }
+    /// Remembers `new` and returns what it takes the place of.
+    pub(crate) fn replace_replacement(new: Replacement) -> Replacement {
+        EX_CMDS_STATE.with(|s| s.old_sub.replace(new))
     }
     pub(crate) fn previous() -> *mut *mut u8 {
-        prevcmd_ptr()
+        EX_CMDS_STATE.with(|s| s.prevcmd.as_ptr())
+    }
+    /// Whether a shell command was run before.
+    pub(crate) fn has_previous_command() -> bool {
+        EX_CMDS_STATE.with(|s| !s.prevcmd.get().is_null())
     }
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_substitution_ids).cast()

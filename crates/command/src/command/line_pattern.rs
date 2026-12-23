@@ -4,7 +4,10 @@ use super::{
     ranges::{cur_buffer, cur_window, live_buffer},
 };
 use crate::{
-    regex::{MultiMatch, reovim_vim_regexec_multi},
+    regex::{
+        Matched, MultiMatch, Pos, Replacement, SubOptions, append_replacement,
+        reovim_vim_regexec_multi,
+    },
     storage::parallel_search::{ScanOutcome, parse_simple_pattern, scan_matching_lines},
 };
 use core::{ffi::CStr, ptr};
@@ -35,10 +38,53 @@ impl Wanted {
 /// The user interrupted the search.
 pub(crate) struct Interrupted;
 
-/// Saves the pattern as both the last search and the last substitute pattern.
-const SAVE_BOTH: i32 = 2;
-/// Adds the pattern to the search history.
-const TO_HISTORY: i32 = 32;
+/// What a pattern is compiled for, which decides where it is remembered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    Global,
+    Substitute,
+    /// `:substitute` while it is typed.
+    Preview,
+}
+
+impl Purpose {
+    /// Which last pattern it becomes: 1 for the substitute pattern, 2 for the search one as well.
+    fn saved_as(self) -> i32 {
+        match self {
+            Self::Global => 2,
+            Self::Substitute | Self::Preview => 1,
+        }
+    }
+
+    /// 32 adds the pattern to the search history.
+    fn options(self) -> i32 {
+        if self == Self::Preview { 0 } else { 32 }
+    }
+}
+
+/// When a search has to give up, for the preview. Zero is never.
+pub(crate) struct Deadline {
+    time: u64,
+    passed: bool,
+}
+
+impl Deadline {
+    pub(crate) fn new(time: u64) -> Self {
+        Self {
+            time,
+            passed: false,
+        }
+    }
+
+    pub(crate) fn time(&self) -> u64 {
+        self.time
+    }
+
+    /// Whether a search gave up at it or ended after it.
+    pub(crate) fn has_passed(&self) -> bool {
+        self.passed
+    }
+}
 
 /// A compiled pattern and the match it found last. It owns the program.
 pub(crate) struct LinePattern {
@@ -48,9 +94,9 @@ pub(crate) struct LinePattern {
 }
 
 impl LinePattern {
-    /// Compiles `pattern`, or `last` when it is empty, and makes it the last search and substitute
-    /// pattern. `None` after the engine reported why it can not.
-    pub(crate) fn compile(pattern: &CStr, last: LastPattern) -> Option<Self> {
+    /// Compiles `pattern`, or `last` when it is empty, and remembers it as `purpose`
+    /// says. `None` after the engine reported why it can not.
+    pub(crate) fn compile(pattern: &CStr, last: LastPattern, purpose: Purpose) -> Option<Self> {
         let mut state = super::ex_docmd_retired::empty_multi_match();
         let mut used = ptr::null_mut();
         // SAFETY: `pattern` is NUL-terminated and only read. After a success `used` is `pattern` or
@@ -61,9 +107,9 @@ impl LinePattern {
                 source,
                 pattern.count_bytes(),
                 &mut used,
-                SAVE_BOTH,
+                purpose.saved_as(),
                 last as i32,
-                TO_HISTORY,
+                purpose.options(),
                 &raw mut state,
             ) == 0
             {
@@ -86,25 +132,83 @@ impl LinePattern {
         &self.text
     }
 
+    pub(crate) fn set_ignore_case(&mut self, ignore: bool) {
+        self.state.ic = ignore.into();
+    }
+
+    pub(crate) fn ignores_case(&self) -> bool {
+        self.state.ic != 0
+    }
+
+    /// Whether a match can reach into the next line.
+    pub(crate) fn is_multiline(&self) -> bool {
+        self.multiline
+    }
+
+    /// Where the last match starts and ends, in lines from the one it was searched in.
+    pub(crate) fn span(&self) -> (Pos, Pos) {
+        (self.state.start[0], self.state.end[0])
+    }
+
     /// Whether the pattern matches in `line` of the current buffer. `None` when the engine gave the
     /// program up; it matches nothing from then on.
     pub(crate) fn matches(&mut self, line: i32) -> Option<bool> {
+        let found = self.matches_at(line, 0, &mut Deadline::new(0));
+        (!self.state.prog.is_null()).then_some(found != 0)
+    }
+
+    /// Searches from byte `column` of `line` of the current buffer. Returns the number of lines the
+    /// match touches, 0 for none.
+    pub(crate) fn matches_at(&mut self, line: i32, column: i32, deadline: &mut Deadline) -> i32 {
         if self.state.prog.is_null() {
-            return None;
+            return 0;
         }
+        let mut gave_up = 0;
         // SAFETY: `state` owns the live program; the current window and buffer are live.
-        let found = unsafe {
-            reovim_vim_regexec_multi(
+        unsafe {
+            let touched = reovim_vim_regexec_multi(
                 &raw mut self.state,
                 cur_window(),
                 cur_buffer(),
                 line,
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
+                column,
+                &mut deadline.time,
+                &mut gave_up,
+            );
+            deadline.passed |= gave_up != 0
+                || crate::profile::reovim_profile_passed_limit(
+                    deadline.time,
+                    crate::os_time::reovim_os_hrtime,
+                );
+            touched
+        }
+    }
+
+    /// Appends the replacement for the last match, which was searched from line `searched`, to
+    /// `out`: `source` as it stands in `:substitute`, with a backslash before each backslash and
+    /// CR that is meant as it is. `false` after an error.
+    pub(crate) fn append_replacement(
+        &mut self,
+        searched: i32,
+        source: &CStr,
+        out: &mut Vec<u8>,
+    ) -> bool {
+        if self.state.prog.is_null() {
+            return false;
+        }
+        let matched = Matched::Lines {
+            found: &mut self.state,
+            first: searched,
+            count: super::ranges::lines(),
         };
-        (!self.state.prog.is_null()).then_some(found != 0)
+        // SAFETY: `state` owns the live program and holds its last match in the current buffer.
+        unsafe {
+            let options = SubOptions {
+                magic: crate::options::magic_isset(),
+                escape: true,
+            };
+            append_replacement(matched, Replacement::Source(source), options, out)
+        }
     }
 
     /// The lines from `first` to `last` of the current buffer that `wanted` accepts, in order.

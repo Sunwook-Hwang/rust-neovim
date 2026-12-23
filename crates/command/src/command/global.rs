@@ -1,7 +1,7 @@
 //! Global mark/execute passes, oldfile listing and substitution entry policy.
 use super::{
     buffer_commands::{modifier_flags, set_modifier_flags},
-    line_pattern::{Interrupted, LastPattern, LinePattern, Wanted},
+    line_pattern::{Interrupted, LastPattern, LinePattern, Purpose, Wanted},
     printing::{current_cursor, reovim_sub_message, set_cursor_line_col},
     ranges::{live_buffer, live_window},
     substitute_controller::reovim_do_sub,
@@ -154,7 +154,8 @@ pub(crate) fn reovim_ex_global(e: &mut ExCommand<'_>) {
         Ok(argument) => argument,
         Err(error) => return error.report(),
     };
-    let Some(mut pattern) = LinePattern::compile(&argument.pattern, argument.last) else {
+    let Some(mut pattern) = LinePattern::compile(&argument.pattern, argument.last, Purpose::Global)
+    else {
         emsg_cstr(c"E476: Invalid command");
         return;
     };

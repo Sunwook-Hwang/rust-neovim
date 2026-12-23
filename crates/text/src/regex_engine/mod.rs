@@ -47,7 +47,7 @@ pub fn dump_regcomp_stats_if_requested() {
         let _ = std::fs::write(path, count.to_string());
     }
 }
-pub use substitute::{reovim_vim_regsub as reovim_vim_regsub_raw, reovim_vim_regsub_multi};
+pub use substitute::{Matched, Replacement, SubOptions, append_replacement};
 
 pub use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
 use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
@@ -1718,33 +1718,6 @@ pub(crate) fn clear_previous_sub() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     *guard = None;
-}
-static EVAL_SUB_SLOTS: std::sync::Mutex<[Option<Vec<u8>>; 4]> =
-    std::sync::Mutex::new([const { None }; 4]);
-
-pub(crate) fn clear_eval_sub(nested: usize) {
-    if nested < 4 {
-        EVAL_SUB_SLOTS.lock().unwrap_or_else(|e| e.into_inner())[nested] = None;
-    }
-}
-
-pub(crate) fn store_eval_sub(nested: usize, bytes: Vec<u8>) {
-    if nested < 4 {
-        EVAL_SUB_SLOTS.lock().unwrap_or_else(|e| e.into_inner())[nested] = Some(bytes);
-    }
-}
-
-pub(crate) fn take_eval_sub_if(nested: usize, pred: impl FnOnce(&[u8]) -> bool) -> Option<Vec<u8>> {
-    if nested >= 4 {
-        return None;
-    }
-    let mut guard = EVAL_SUB_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
-    let should_take = guard[nested].as_deref().is_some_and(pred);
-    if should_take {
-        guard[nested].take()
-    } else {
-        None
-    }
 }
 #[inline(always)]
 pub(crate) fn nfa_engine() -> *const c_void {
@@ -4328,15 +4301,6 @@ mod indent_host_tests {
         assert_eq!(taken, vec![10]);
         postfix_return(taken);
 
-        clear_eval_sub(0);
-        store_eval_sub(0, b"hello".to_vec());
-        assert_eq!(take_eval_sub_if(0, |b| b.len() < 3), None);
-        assert_eq!(
-            take_eval_sub_if(0, |b| b.len() < 10),
-            Some(b"hello".to_vec())
-        );
-        assert_eq!(take_eval_sub_if(0, |_| true), None);
-
         let mut fstack = frag_stack_take(32);
         assert!(fstack.capacity() >= 32);
         fstack.push(Frag::zeroed());
@@ -6345,19 +6309,6 @@ pub unsafe extern "C" fn entry_skip_regexp(startp: *mut u8, delim: i32, magic: i
 pub unsafe extern "C" fn entry_skip_regexp_err(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
     unsafe { skip_regexp_err(startp, delim, magic) }
-}
-/// # Safety
-/// Retains Neovim's C `vim_regsub` entry point contract.
-pub unsafe extern "C" fn entry_vim_regsub_raw(
-    rmp: *mut Match,
-    source: *mut u8,
-    expr: *mut c_void,
-    dest: *mut u8,
-    destlen: i32,
-    flags: i32,
-) -> i32 {
-    // SAFETY: caller upholds `vim_regsub` pointer contract.
-    unsafe { substitute::reovim_vim_regsub(rmp, source, expr, dest, destlen, flags) }
 }
 /// # Safety
 /// Retains Neovim's C `reg_submatch_list` entry point contract.

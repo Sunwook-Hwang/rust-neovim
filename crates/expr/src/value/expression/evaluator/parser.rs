@@ -3460,6 +3460,12 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
             let end = source.add(length);
             let all = *flags == b'g';
             let mut zero = ptr::null_mut();
+            let mut new_text = Vec::new();
+            let new = if expression.is_null() {
+                crate::regex::Replacement::Source(CStr::from_ptr(replacement.cast()))
+            } else {
+                crate::regex::Replacement::Callback(expression.cast())
+            };
             while crate::regex::boundaries::reovim_regex_exec_newlines(
                 ptr::addr_of_mut!(reg).cast(),
                 source,
@@ -3475,31 +3481,28 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
                     }
                     zero = reg.start[0];
                 }
-                let sublen = crate::regex::reovim_vim_regsub(
-                    ptr::addr_of_mut!(reg).cast(),
-                    replacement,
-                    expression,
-                    tail,
-                    0,
-                    2,
-                );
-                if sublen <= 0 {
+                new_text.clear();
+                if !crate::regex::append_replacement(
+                    crate::regex::Matched::Text(&mut *ptr::addr_of_mut!(reg).cast()),
+                    new,
+                    crate::regex::SubOptions {
+                        magic: true,
+                        escape: false,
+                    },
+                    &mut new_text,
+                ) {
                     array.clear();
                     break;
                 }
+                let sublen = new_text.len() as i32 + 1;
                 let space =
                     end.offset_from(tail) + sublen as isize - reg.end[0].offset_from(reg.start[0]);
                 garray::grow(array.as_mut_ptr(), space as i32);
                 let prefix = reg.start[0].offset_from(tail) as i32;
                 ptr::copy(tail, array.0.data.add(array.0.len as usize), prefix as usize);
-                crate::regex::reovim_vim_regsub(
-                    ptr::addr_of_mut!(reg).cast(),
-                    replacement,
-                    expression,
-                    array.0.data.add((array.0.len + prefix) as usize),
-                    sublen,
-                    3,
-                );
+                let at = array.0.data.add((array.0.len + prefix) as usize);
+                ptr::copy_nonoverlapping(new_text.as_ptr(), at, new_text.len());
+                *at.add(new_text.len()) = 0;
                 array.0.len += prefix + sublen - 1;
                 tail = reg.end[0];
                 if *tail == 0 || !all {

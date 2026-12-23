@@ -539,33 +539,24 @@ fn measure_cursor_line_width(scratch: &mut Vec<u8>) -> AlignedLine {
 pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
     let subs = i64::from(reovim_base::editor_globals::sub_nsubs());
     let lines = i64::from(reovim_base::editor_globals::sub_nlines());
-    // SAFETY: Substitute counter globals and fixed-size message buffer are valid during synchronous message reporting.
-    unsafe {
-        let report = reovim_base::option_values::REPORT.get();
-        let key_typed = reovim_base::editor_globals::key_typed();
-        let interrupted = reovim_base::editor_globals::got_int();
-        if should_report_sub_message(subs, lines, report, key_typed, count_only)
-            && crate::message::reovim_messaging()
+    let report = reovim_base::option_values::REPORT.get();
+    let key_typed = reovim_base::editor_globals::key_typed();
+    let interrupted = reovim_base::editor_globals::got_int();
+    if should_report_sub_message(subs, lines, report, key_typed, count_only)
+        && crate::message::is_messaging()
+    {
+        let text = format_sub_message(subs, lines, count_only, interrupted);
+        if let Ok(text) = std::ffi::CString::new(text)
+            && crate::message::msg_cstr(&text, 0)
         {
-            let formatted = format_sub_message(subs, lines, count_only, interrupted);
-            let dst = core::slice::from_raw_parts_mut(
-                super::ex_cmds_retired::printing_native::message_buffer(),
-                super::ex_cmds_retired::MSG_BUF_LEN,
-            );
-            crate::message::copy_fixed_message(dst, formatted.as_bytes());
-            if let Ok(msg) = CStr::from_bytes_until_nul(dst)
-                && crate::message::msg_cstr(msg, 0)
-            {
-                crate::message::set_keep_msg_cstr(msg, 0);
-            }
-            return true;
+            crate::message::set_keep_msg_cstr(&text, 0);
         }
-        if interrupted {
-            crate::message::emsg_cstr(reovim_base::errors::E_INTERR);
-            return true;
-        }
+        return true;
     }
-    false
+    if interrupted {
+        crate::message::emsg_cstr(reovim_base::errors::E_INTERR);
+    }
+    interrupted
 }
 
 /// Executes `:left`, `:right`, or `:center` alignment over the `Exarg` line range.
@@ -794,15 +785,12 @@ pub(crate) fn reovim_ex_z(e: &mut ExCommand<'_>) {
 }
 
 fn separator() {
-    // SAFETY: Main-thread message output is initialized.
-    unsafe {
-        crate::message::msg_putchar(i32::from(b'\n'));
-        // Each character may wait at the more prompt, where the terminal can be resized.
-        let mut column = 1;
-        while column < crate::value::window::host::columns_val() {
-            crate::message::msg_putchar(i32::from(b'-'));
-            column += 1;
-        }
+    crate::message::msg_putchar_safe(i32::from(b'\n'));
+    // Each character may wait at the more prompt, where the terminal can be resized.
+    let mut column = 1;
+    while column < crate::value::window::host::columns_val() {
+        crate::message::msg_putchar_safe(i32::from(b'-'));
+        column += 1;
     }
 }
 

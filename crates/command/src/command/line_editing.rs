@@ -275,6 +275,39 @@ pub(super) fn splice_marks((row, column): (i32, i32), old: Extent, new: Extent) 
     }
 }
 
+/// What a command did to a line of the current buffer.
+pub(super) enum LineChange {
+    /// A line was put in above the line that is now one below.
+    Added(i32),
+    /// That many lines are gone from this line on.
+    Removed(i32, i32),
+    /// The text is different.
+    Text(i32),
+}
+
+/// Moves the marks after `change` and, when it is to be seen `at_once`, has it drawn.
+pub(super) fn after_change(change: LineChange, at_once: bool) {
+    let buffer = super::ranges::cur_buffer();
+    // SAFETY: The current buffer is live and the line was in it.
+    unsafe {
+        match change {
+            LineChange::Added(line) => {
+                super::ex_cmds_retired::mark_adjust(line + 1, i32::MAX, 1, 0, 0);
+                if at_once {
+                    crate::storage::change::reovim_change_appended(buffer, line - 1, 1);
+                }
+            }
+            LineChange::Removed(line, count) => {
+                super::ex_cmds_retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
+                if at_once {
+                    crate::storage::change::reovim_change_deleted(buffer, line, count);
+                }
+            }
+            LineChange::Text(line) => crate::storage::change::views::reovim_change_bytes(line, 0),
+        }
+    }
+}
+
 /// Deletes line `lnum` of the current buffer, which undo has saved.
 pub(super) fn delete_line(lnum: i32) {
     crate::storage::memline::reovim_ml_delete_current(lnum, 0);

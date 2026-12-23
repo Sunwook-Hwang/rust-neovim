@@ -1,5 +1,6 @@
 //! Replacement parsing, nested evaluation state, and capture copying.
 use super::*;
+use core::ffi::CStr;
 /// Case transformation requested by `\u` / `\l` / `\U` / `\L` in regex replacement strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseTransform {
@@ -54,438 +55,374 @@ fn transformed(c: i32, once: &mut i32, all: i32) -> i32 {
         CaseTransform::None => c,
     }
 }
-/// Pure Safe Rust bounds check for whether a regex substitution output buffer has room.
-pub const fn has_sub_room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
-    !(copy && offset as i64 + needed as i64 > capacity as i64)
+/// How a replacement is read and written.
+#[derive(Clone, Copy)]
+pub struct SubOptions {
+    /// `&` stands for the match and `\&` for itself, rather than the other way round.
+    pub magic: bool,
+    /// A backslash or CR that is not meant to be special gets a backslash, for the caller to remove.
+    pub escape: bool,
 }
-fn room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
-    if !has_sub_room(copy, offset, needed, capacity) {
-        super::siemsg_str("vim_regsub_both(): not enough space");
-        false
-    } else {
-        true
+
+/// The match the engine state points at, whose groups a replacement quotes.
+enum Quoted<'m> {
+    Text(&'m Match),
+    Lines(&'m MultiMatch),
+}
+
+/// A group reaches past the end of its text.
+struct Damaged;
+
+/// Writes replacement text, changing case as `\u`, `\L` and the like ask.
+struct Writer<'o> {
+    out: &'o mut Vec<u8>,
+    once: i32,
+    all: i32,
+    escape: bool,
+}
+
+impl Writer<'_> {
+    fn keeps_case(&self) -> bool {
+        self.once == 0 && self.all == 0
+    }
+
+    fn character(&mut self, c: i32) {
+        let c = transformed(c, &mut self.once, self.all);
+        let mut bytes = [0; 6];
+        let len = unicode::char2bytes_slice(c, &mut bytes);
+        self.out.extend_from_slice(&bytes[..len]);
+    }
+
+    /// Writes the first `len` bytes of `text`, a group and the rest of its line.
+    fn group(&mut self, text: &[u8], len: usize) -> Result<(), Damaged> {
+        let mut at = 0;
+        while at != len {
+            let rest = match text.get(at..) {
+                Some(rest) if !rest.is_empty() => rest,
+                _ => return Err(Damaged),
+            };
+            if self.keeps_case() {
+                let plain = rest[..rest.len().min(len.saturating_sub(at))]
+                    .iter()
+                    .position(|&c| c >= 128 || (self.escape && matches!(c, b'\r' | b'\\')))
+                    .unwrap_or(rest.len().min(len.saturating_sub(at)));
+                if plain != 0 {
+                    self.out.extend_from_slice(&rest[..plain]);
+                    at += plain;
+                    continue;
+                }
+            }
+            if self.escape && matches!(rest[0], b'\r' | b'\\') {
+                self.out.extend_from_slice(&[b'\\', rest[0]]);
+                at += 1;
+            } else {
+                let (width, c) = utf8::decode_with_length_slice(rest);
+                self.character(c);
+                at += width;
+            }
+        }
+        Ok(())
     }
 }
-fn vim_regsub_both_inner<const BULK: bool>(
-    source: *mut u8,
-    expr: *mut c_void,
-    dest: *mut u8,
-    capacity: i32,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `source` or `expr`, writable `dest[..capacity]`, and live `rex()` state.
-    unsafe {
-        let copy = flags & 1 != 0;
-        if source.is_null() && expr.is_null() || dest.is_null() {
-            super::semsg_str("E38: Null argument");
-            return 0;
-        }
-        if prog_magic_wrong() != 0 {
-            return 0;
-        }
-        if super::sub_nesting_get() == 4 {
-            super::semsg_str("E1290: substitute nesting too deep");
-            return 0;
-        }
-        let nested = super::sub_nesting_get() as usize;
-        let mut src = source;
-        let mut out = 0usize;
-        if !expr.is_null() || *source == b'\\' && *source.add(1) == b'=' {
-            if copy {
-                if let Some(bytes) =
-                    super::take_eval_sub_if(nested, |b| b.len() < capacity as usize)
-                {
-                    ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
-                    *dest.add(bytes.len()) = 0;
-                    out += bytes.len();
+
+/// Runs `f` on line `n` of the match, counted from the line where the search began.
+fn with_line<R>(n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+    let text = line(n);
+    if text.is_null() {
+        return f(b"");
+    }
+    // SAFETY: The line is `line_len(n)` bytes long and stays until the next line is asked for,
+    // which `f` can not do: it only copies.
+    f(unsafe { core::slice::from_raw_parts(text, line_len(n).max(0) as usize) })
+}
+
+impl Quoted<'_> {
+    /// Appends group `n`. The lines of a match in a buffer are joined with CR.
+    fn append(&self, n: usize, writer: &mut Writer<'_>) -> Result<(), Damaged> {
+        match self {
+            Self::Text(m) => {
+                let (start, end) = (m.start[n], m.end[n]);
+                if start.is_null() || end.is_null() {
+                    return Ok(());
                 }
-            } else {
-                super::clear_eval_sub(nested);
-                let _submatch_guard = super::SubMatchGuard::enter();
-                (*super::rsm()).single = (*super::rex()).single;
-                (*super::rsm()).multi = (*super::rex()).multi;
-                (*super::rsm()).first = (*super::rex()).first;
-                (*super::rsm()).maxline = (*super::rex()).maxline;
-                (*super::rsm()).linebreak = i32::from((*super::rex()).linebreak);
-                let raw = {
-                    let _nesting_guard = super::SubNestingGuard::enter();
-                    if !expr.is_null() {
-                        crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(
-                            expr,
-                            (*super::rsm()).single,
-                        )
+                // A group that ends before it starts runs into the end of the text, as in nvim.
+                let len = group_len(start.addr(), end.addr(), || usize::MAX);
+                // SAFETY: The group lies in the NUL-terminated text that was searched.
+                let text = unsafe {
+                    if len == usize::MAX {
+                        CStr::from_ptr(start.cast()).to_bytes()
                     } else {
-                        crate::upcalls::reovim_upcall_l4e_setting_eval(source.add(2), true, false)
+                        core::slice::from_raw_parts(start, len)
                     }
                 };
-                if !raw.is_null() {
-                    let len = garray::string_len(raw);
-                    let slice = core::slice::from_raw_parts_mut(raw, len);
-                    let slash = normalize_eval_sub_bytes(slice, (*super::rsm()).linebreak != 0);
-                    let owned = if slash && flags & 4 != 0 {
-                        super::escape_backslash_bytes(slice, super::arabic_enabled())
-                    } else {
-                        slice.to_vec()
-                    };
-                    super::free(raw.cast());
-                    out += owned.len();
-                    super::store_eval_sub(nested, owned);
-                }
+                writer.group(text, len)
             }
-        } else {
-            let mut once = 0;
-            let mut all = 0;
-            let mut no = -1;
-            loop {
-                if BULK
-                    && once == 0
-                    && all == 0
-                    && *src != 0
-                    && *src < 128
-                    && *src != b'\\'
-                    && (*src != b'&' || flags & 2 == 0)
-                {
-                    let start = src;
-                    while *src != 0
-                        && *src < 128
-                        && *src != b'\\'
-                        && (*src != b'&' || flags & 2 == 0)
-                    {
-                        src = src.add(1);
-                    }
-                    // The final ASCII base may belong to the next Unicode cluster.
-                    if *src >= 128 {
-                        src = src.sub(1);
-                    }
-                    let len = src.offset_from(start) as usize;
-                    if len != 0 {
-                        if !room(copy, out, len, capacity) {
-                            return 0;
-                        }
-                        if copy {
-                            ptr::copy(start, dest.add(out), len);
-                        }
-                        out += len;
-                        continue;
-                    }
+            Self::Lines(m) => {
+                let (start, end) = (m.start[n], m.end[n]);
+                if start.line < 0 || end.line < 0 {
+                    return Ok(());
                 }
-                let mut c = i32::from(*src);
-                src = src.add(1);
-                if c == 0 {
-                    break;
-                }
-                if c == 38 && flags & 2 != 0 {
-                    no = 0;
-                } else if c == 92 && *src != 0 {
-                    if *src == b'&' && flags & 2 == 0 {
-                        src = src.add(1);
-                        no = 0;
-                    } else if (*src).is_ascii_digit() {
-                        no = i32::from(*src - b'0');
-                        src = src.add(1);
-                    } else if b"uUlLeE".contains(&*src) {
-                        match *src {
-                            b'u' => once = 1,
-                            b'U' => all = 1,
-                            b'l' => once = 2,
-                            b'L' => all = 2,
-                            _ => {
-                                once = 0;
-                                all = 0;
-                            }
-                        }
-                        src = src.add(1);
-                        continue;
-                    }
-                }
-                if no < 0 {
-                    if c == 0x80 && *src != 0 && *src.add(1) != 0 {
-                        if !room(copy, out, 3, capacity) {
-                            return 0;
-                        }
-                        if copy {
-                            *dest.add(out) = c as u8;
-                            *dest.add(out + 1) = *src;
-                            *dest.add(out + 2) = *src.add(1);
-                        }
-                        out += 3;
-                        src = src.add(2);
-                        continue;
-                    }
-                    if c == 92 && *src != 0 {
-                        match *src {
-                            b'r' => {
-                                c = 13;
-                                src = src.add(1);
-                            }
-                            b'n' => {
-                                c = 10;
-                                src = src.add(1);
-                            }
-                            b't' => {
-                                c = 9;
-                                src = src.add(1);
-                            }
-                            b'b' => {
-                                c = 8;
-                                src = src.add(1);
-                            }
-                            _ => {
-                                if flags & 4 != 0 {
-                                    if !room(copy, out, 1, capacity) {
-                                        return 0;
-                                    }
-                                    if copy {
-                                        *dest.add(out) = b'\\';
-                                    }
-                                    out += 1;
-                                }
-                                c = i32::from(*src);
-                                src = src.add(1);
-                            }
-                        }
-                    } else {
-                        c = utf8::reovim_utf_ptr2char(src.sub(1));
-                    }
-                    let code = transformed(c, &mut once, all);
-                    let total = cluster(src.sub(1));
-                    let charlen = char_bytes(code);
-                    if !room(copy, out, charlen, capacity) {
-                        return 0;
-                    }
-                    if copy {
-                        unicode::reovim_utf_char2bytes(code, dest.add(out));
-                    }
-                    out += charlen - 1;
-                    let len = utf8::reovim_utf_ptr2len(src.sub(1)) as usize;
-                    if len < total {
-                        if !room(copy, out, total - len, capacity) {
-                            return 0;
-                        }
-                        if copy {
-                            ptr::copy(src.sub(1).add(len), dest.add(out + 1), total - len);
-                        }
-                        out += total - len;
-                    }
-                    src = src.add(total - 1);
-                    out += 1;
-                } else {
-                    let n = no as usize;
-                    let mut line_number = 0;
-                    // A group that ends before it starts counts one byte past its line, so the
-                    // copy below reaches the NUL and reports E43 as in nvim.
-                    let mut remaining = 0;
-                    let mut s;
-                    if (*super::rex()).single.is_null() {
-                        let m = (*super::rex()).multi;
-                        line_number = (*m).start[n].line;
-                        if line_number < 0 || (*m).end[n].line < 0 {
-                            s = ptr::null_mut();
+                let mut from = start.col as usize;
+                for number in start.line.. {
+                    let last = number == end.line;
+                    with_line(number, |text| {
+                        let text = text.get(from..).unwrap_or_default();
+                        let len = if last {
+                            group_len(from, end.col as usize, || usize::MAX)
                         } else {
-                            s = line(line_number).add((*m).start[n].col as usize);
-                            remaining = if (*m).end[n].line == line_number {
-                                let (start, end) = ((*m).start[n].col, (*m).end[n].col);
-                                group_len(start as usize, end as usize, || {
-                                    garray::string_len(s) + 1
-                                }) as i32
-                            } else {
-                                line_len(line_number) - (*m).start[n].col
-                            };
-                        }
-                    } else {
-                        let m = (*super::rex()).single;
-                        s = (*m).start[n];
-                        if (*m).end[n].is_null() {
-                            s = ptr::null_mut();
-                        } else {
-                            remaining = group_len(s.addr(), (*m).end[n].addr(), || {
-                                garray::string_len(s) + 1
-                            }) as i32;
-                        }
+                            text.len()
+                        };
+                        writer.group(text, len)
+                    })?;
+                    if last {
+                        break;
                     }
-                    if !s.is_null() {
-                        loop {
-                            if remaining == 0 {
-                                if (*super::rex()).single.is_null() {
-                                    let m = (*super::rex()).multi;
-                                    if (*m).end[n].line == line_number {
-                                        break;
-                                    }
-                                    if !room(copy, out, 1, capacity) {
-                                        return 0;
-                                    }
-                                    if copy {
-                                        *dest.add(out) = b'\r';
-                                    }
-                                    out += 1;
-                                    line_number += 1;
-                                    s = line(line_number);
-                                    remaining = if (*m).end[n].line == line_number {
-                                        (*m).end[n].col
-                                    } else {
-                                        line_len(line_number)
-                                    };
-                                } else {
-                                    break;
-                                }
-                            } else if *s == 0 {
-                                if copy {
-                                    const MSG: &[u8] = b"E43: Damaged match string";
-                                    crate::upcalls::reovim_upcall_l0_siemsg_bytes(
-                                        MSG.as_ptr(),
-                                        MSG.len(),
-                                    );
-                                }
-                                return out as i32 + 1;
-                            } else {
-                                if BULK && once == 0 && all == 0 && *s < 128 {
-                                    let bytes = core::slice::from_raw_parts(s, remaining as usize);
-                                    let len = bytes
-                                        .iter()
-                                        .position(|&c| {
-                                            c == 0
-                                                || c >= 128
-                                                || (flags & 4 != 0 && matches!(c, b'\r' | b'\\'))
-                                        })
-                                        .unwrap_or(bytes.len());
-                                    if len != 0 {
-                                        if !room(copy, out, len, capacity) {
-                                            return 0;
-                                        }
-                                        if copy {
-                                            ptr::copy(s, dest.add(out), len);
-                                        }
-                                        out += len;
-                                        s = s.add(len);
-                                        remaining -= len as i32;
-                                        continue;
-                                    }
-                                }
-                                if flags & 4 != 0 && matches!(*s, b'\r' | b'\\') {
-                                    if !room(copy, out, 2, capacity) {
-                                        return 0;
-                                    }
-                                    if copy {
-                                        *dest.add(out) = b'\\';
-                                        *dest.add(out + 1) = *s;
-                                    }
-                                    out += 2;
-                                } else {
-                                    let code =
-                                        transformed(utf8::reovim_utf_ptr2char(s), &mut once, all);
-                                    let len = utf8::reovim_utf_ptr2len(s) - 1;
-                                    s = s.add(len as usize);
-                                    remaining -= len;
-                                    let charlen = char_bytes(code);
-                                    if !room(copy, out, charlen, capacity) {
-                                        return 0;
-                                    }
-                                    if copy {
-                                        unicode::reovim_utf_char2bytes(code, dest.add(out));
-                                    }
-                                    out += charlen;
-                                }
-                                s = s.add(1);
-                                remaining -= 1;
-                            }
-                        }
-                    }
-                    no = -1;
+                    writer.out.push(b'\r');
+                    from = 0;
                 }
+                Ok(())
             }
-        }
-        if copy {
-            *dest.add(out) = 0;
-        }
-        out as i32 + 1
-    }
-}
-fn vim_regsub_both(
-    source: *mut u8,
-    expr: *mut c_void,
-    dest: *mut u8,
-    capacity: i32,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `source` or `expr`, writable `dest[..capacity]`, and live `rex()` state.
-    unsafe {
-        // Compile out bulk checks for Unicode-leading or case-transforming
-        // replacements; these retain the compact original loops.
-        let bulk = !source.is_null()
-            && *source != 0
-            && *source < 128
-            && *source.add(1) < 128
-            && !core::slice::from_raw_parts(source, garray::string_len(source))
-                .windows(2)
-                .any(|pair| pair[0] == b'\\' && b"uUlLeE".contains(&pair[1]));
-        if bulk {
-            vim_regsub_both_inner::<true>(source, expr, dest, capacity, flags)
-        } else {
-            vim_regsub_both_inner::<false>(source, expr, dest, capacity, flags)
         }
     }
 }
 
-fn vim_regsub(
-    m: *mut Match,
-    source: *mut u8,
-    expr: *mut c_void,
-    dest: *mut u8,
-    len: i32,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller passes live `Match`, valid `source`/`expr`, and writable `dest[..len]` on the main thread.
+/// Appends the text that `template` stands for in a match.
+fn append_template(
+    template: &[u8],
+    options: SubOptions,
+    quoted: &Quoted<'_>,
+    out: &mut Vec<u8>,
+) -> Result<(), Damaged> {
+    let mut writer = Writer {
+        out,
+        once: 0,
+        all: 0,
+        escape: options.escape,
+    };
+    let arabic = arabic_enabled();
+    let special = |c: u8| c >= 128 || c == b'\\' || (c == b'&' && options.magic);
+    let mut src = 0;
+    while let Some(&first) = template.get(src) {
+        if writer.keeps_case() && !special(first) {
+            let rest = &template[src..];
+            let mut len = rest.iter().position(|&c| special(c)).unwrap_or(rest.len());
+            // The last ASCII character may start a cluster.
+            if rest.get(len).is_some_and(|&c| c >= 128) {
+                len -= 1;
+            }
+            if len != 0 {
+                writer.out.extend_from_slice(&rest[..len]);
+                src += len;
+                continue;
+            }
+        }
+        src += 1;
+        let next = template.get(src).copied();
+        let mut group = (first == b'&' && options.magic).then_some(0);
+        if let (b'\\', Some(letter)) = (first, next) {
+            match letter {
+                b'&' if !options.magic => group = Some(0),
+                b'0'..=b'9' => group = Some(usize::from(letter - b'0')),
+                b'u' => writer.once = 1,
+                b'U' => writer.all = 1,
+                b'l' => writer.once = 2,
+                b'L' => writer.all = 2,
+                b'e' | b'E' => (writer.once, writer.all) = (0, 0),
+                _ => {}
+            }
+            if group.is_some() {
+                src += 1;
+            } else if b"uUlLeE".contains(&letter) {
+                src += 1;
+                continue;
+            }
+        }
+        if let Some(n) = group {
+            quoted.append(n, &mut writer)?;
+            continue;
+        }
+        // A special key is three bytes that no case change may touch.
+        if first == 0x80
+            && let Some(key) = template.get(src..src + 2)
+        {
+            writer.out.push(first);
+            writer.out.extend_from_slice(key);
+            src += 2;
+            continue;
+        }
+        let c = match (first, next) {
+            (b'\\', Some(letter)) => {
+                src += 1;
+                match letter {
+                    b'r' => 13,
+                    b'n' => 10,
+                    b't' => 9,
+                    b'b' => 8,
+                    _ => {
+                        if options.escape {
+                            writer.out.push(b'\\');
+                        }
+                        i32::from(letter)
+                    }
+                }
+            }
+            _ => utf8::decode_with_length_slice(&template[src - 1..]).1,
+        };
+        writer.character(c);
+        // The composing characters that follow keep their form.
+        let rest = &template[src - 1..];
+        let total = cluster_slice(rest, arabic);
+        if let Some(composing) = rest.get(utf8::decode_with_length_slice(rest).0..total) {
+            writer.out.extend_from_slice(composing);
+        }
+        src += total - 1;
+    }
+    Ok(())
+}
+
+/// Appends what `evaluate` returns: an allocated text that is freed here, or null for nothing.
+/// `submatch()` reads the match of the engine state meanwhile.
+fn append_evaluated(evaluate: impl FnOnce() -> *mut u8, escape: bool, out: &mut Vec<u8>) {
+    let _submatch_guard = super::SubMatchGuard::enter();
+    let state = super::rex_get();
+    let linebreak = state.linebreak;
+    super::rsm_set(super::SubMatch {
+        single: state.single,
+        multi: state.multi,
+        first: state.first,
+        maxline: state.maxline,
+        linebreak: i32::from(linebreak),
+    });
+    let raw = {
+        let _nesting_guard = super::SubNestingGuard::enter();
+        evaluate()
+    };
+    if raw.is_null() {
+        return;
+    }
+    // SAFETY: `raw` is a NUL-terminated text that only this call owns.
     unsafe {
-        let _rex_guard = super::RexGuard::enter();
-        (*super::rex()).single = m;
-        (*super::rex()).multi = ptr::null_mut();
-        (*super::rex()).maxline = 0;
-        (*super::rex()).buf = reovim_base::live_state::current_buffer_ptr();
-        (*super::rex()).linebreak = true;
-        vim_regsub_both(source, expr, dest, len, flags)
+        let text = core::slice::from_raw_parts_mut(raw, garray::string_len(raw));
+        if normalize_eval_sub_bytes(text, linebreak) && escape {
+            out.extend(super::escape_backslash_bytes(text, arabic_enabled()));
+        } else {
+            out.extend_from_slice(text);
+        }
+        super::free(raw.cast());
     }
 }
-fn vim_regsub_multi(
-    m: *mut MultiMatch,
-    line: i32,
-    source: *mut u8,
-    dest: *mut u8,
-    len: i32,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller passes live `MultiMatch`, valid `source`, and writable `dest[..len]` on the main thread.
-    unsafe {
-        let _rex_guard = super::RexGuard::enter();
-        (*super::rex()).single = ptr::null_mut();
-        (*super::rex()).multi = m;
-        (*super::rex()).buf = reovim_base::live_state::current_buffer_ptr();
-        (*super::rex()).first = line;
-        (*super::rex()).maxline = ptr::read(
-            (reovim_base::live_state::current_buffer_ptr())
-                .cast::<u8>()
-                .add(super::buffer_line_count())
-                .cast::<i32>(),
-        ) - line;
-        (*super::rex()).linebreak = false;
-        vim_regsub_both(source, ptr::null_mut(), dest, len, flags)
+
+/// Whether a replacement can be made in the engine state that is set up. Reports why not.
+fn may_substitute() -> bool {
+    if prog_magic_wrong() != 0 {
+        return false;
     }
+    if super::sub_nesting_get() == 4 {
+        super::semsg_str("E1290: substitute nesting too deep");
+        return false;
+    }
+    true
 }
-macro_rules! export {
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Replacement, destination and borrowed host state follow the pinned C contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
-            $kernel($($arg),*)
+
+/// The match a replacement is for.
+pub enum Matched<'m> {
+    /// In a string.
+    Text(&'m mut Match),
+    /// In the current buffer of `count` lines, searched from line `first`.
+    Lines {
+        found: &'m mut MultiMatch,
+        first: i32,
+        count: i32,
+    },
+}
+
+/// What goes in place of a match.
+#[derive(Clone, Copy)]
+pub enum Replacement<'a> {
+    /// A template, or an expression after `\=`.
+    Source(&'a CStr),
+    /// A callback value of the evaluator, for `substitute()`.
+    Callback(*mut c_void),
+}
+
+/// Appends the replacement for `matched` to `out`. `false` after an error.
+/// # Safety
+/// `matched` holds its last match, in a text or buffer that is still the same, and its live
+/// program. A callback is a live value.
+pub unsafe fn append_replacement(
+    matched: Matched<'_>,
+    replacement: Replacement<'_>,
+    options: SubOptions,
+    out: &mut Vec<u8>,
+) -> bool {
+    let _rex_guard = super::RexGuard::enter();
+    let state = super::Rex {
+        single: ptr::null_mut(),
+        multi: ptr::null_mut(),
+        buf: reovim_base::live_state::current_buffer_ptr(),
+        ..super::rex_get()
+    };
+    let quoted = match matched {
+        Matched::Text(found) => {
+            super::rex_set(super::Rex {
+                single: found,
+                maxline: 0,
+                linebreak: true,
+                ..state
+            });
+            Quoted::Text(found)
+        }
+        Matched::Lines {
+            found,
+            first,
+            count,
+        } => {
+            super::rex_set(super::Rex {
+                multi: found,
+                first,
+                maxline: count - first,
+                linebreak: false,
+                ..state
+            });
+            Quoted::Lines(found)
         }
     };
+    if !may_substitute() {
+        return false;
+    }
+    match replacement {
+        Replacement::Source(source) if source.to_bytes().starts_with(b"\\=") => append_evaluated(
+            // SAFETY: The expression after `\=` is NUL-terminated and only read.
+            || unsafe {
+                crate::upcalls::reovim_upcall_l4e_setting_eval(
+                    source.as_ptr().add(2).cast_mut().cast(),
+                    true,
+                    false,
+                )
+            },
+            options.escape,
+            out,
+        ),
+        Replacement::Source(source) => {
+            if append_template(source.to_bytes(), options, &quoted, out).is_err() {
+                super::siemsg_str("E43: Damaged match string");
+            }
+        }
+        Replacement::Callback(value) => append_evaluated(
+            // SAFETY: The caller passes a live callback; the match is in the engine state.
+            || unsafe {
+                crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(value, super::rex_get().single)
+            },
+            options.escape,
+            out,
+        ),
+    }
+    true
 }
-export!(reovim_vim_regsub,vim_regsub,(m:*mut Match,source:*mut u8,expr:*mut c_void,dest:*mut u8,len:i32,flags:i32) -> i32);
-export!(reovim_vim_regsub_multi,vim_regsub_multi,(m:*mut MultiMatch,line:i32,source:*mut u8,dest:*mut u8,len:i32,flags:i32) -> i32);
 
 #[cfg(test)]
 mod substitute_safe_tests {
-    use super::{CaseTransform, has_sub_room, next_case_transform, normalize_eval_sub_bytes};
+    use super::*;
 
     #[test]
     fn case_transform_and_eval_sub_normalization() {
@@ -502,9 +439,5 @@ mod substitute_safe_tests {
         let mut plain = b"a\nb".to_vec();
         assert!(!normalize_eval_sub_bytes(&mut plain, true));
         assert_eq!(&plain, b"a\nb");
-
-        assert!(has_sub_room(false, 100, 50, 10));
-        assert!(has_sub_room(true, 6, 4, 10));
-        assert!(!has_sub_room(true, 7, 4, 10));
     }
 }

@@ -48,12 +48,12 @@ impl Default for Replacement {
 impl Replacement {
     /// Snapshot the current substitute replacement string.
     pub(super) fn current() -> Self {
-        let mut r = Self::default();
-        // SAFETY: Main-thread read of the active substitute replacement into a valid `Replacement` slot.
-        unsafe {
-            retired_sub_get_replacement((&raw mut r).cast());
+        let last = retired_sub_get_replacement();
+        Self {
+            text: last.sub,
+            timestamp: last.timestamp as u64,
+            extra: last.additional_data.cast(),
         }
-        r
     }
 }
 use crate::upcalls_l3::reovim_upcall_l3_search_was_last_used as search_was_last_used;

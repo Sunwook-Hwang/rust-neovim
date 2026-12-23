@@ -2993,7 +2993,7 @@ fn delay(milliseconds: u64, ignore: bool) {
 export!(safe reovim_msg_start,()->(), {start()});
 export!(safe reovim_msg_end,()->bool, {end()});
 export!(safe reovim_msg_end_prompt,()->(), {host::set_wait_return(false);reovim_base::editor_globals::set_emsg_on_display(false);reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());reovim_base::editor_globals::set_msg_col(0);if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
-fn is_messaging() -> bool {
+pub fn is_messaging() -> bool {
     let lazyredraw = reovim_base::option_values::LAZYREDRAW.get();
     let key_typed = reovim_base::editor_globals::key_typed();
     let lazy_suppressed = if lazyredraw && !key_typed {
