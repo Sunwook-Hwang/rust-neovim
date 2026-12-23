@@ -1119,79 +1119,6 @@ fn build(line: &mut *mut u8, e: &mut Exarg, info: &ParseInfo, args: Array) {
 pub struct ExecuteOptions {
     pub output: bool,
 }
-#[repr(C)]
-#[derive(Default)]
-pub struct MagicOptions {
-    pub present: u64,
-    pub file: bool,
-    pub bar: bool,
-}
-#[repr(C)]
-pub struct ModOptions {
-    pub present: u64,
-    pub silent: bool,
-    pub emsg_silent: bool,
-    pub unsilent: bool,
-    pub filter: Dict,
-    pub sandbox: bool,
-    pub noautocmd: bool,
-    pub browse: bool,
-    pub confirm: bool,
-    pub hide: bool,
-    pub horizontal: bool,
-    pub keepalt: bool,
-    pub keepjumps: bool,
-    pub keepmarks: bool,
-    pub keeppatterns: bool,
-    pub lockmarks: bool,
-    pub noswapfile: bool,
-    pub tab: i64,
-    pub verbose: i64,
-    pub vertical: bool,
-    pub split: String,
-}
-impl Default for ModOptions {
-    fn default() -> Self {
-        Self {
-            present: 0,
-            silent: false,
-            emsg_silent: false,
-            unsilent: false,
-            filter: helpers::empty_dict(),
-            sandbox: false,
-            noautocmd: false,
-            browse: false,
-            confirm: false,
-            hide: false,
-            horizontal: false,
-            keepalt: false,
-            keepjumps: false,
-            keepmarks: false,
-            keeppatterns: false,
-            lockmarks: false,
-            noswapfile: false,
-            tab: 0,
-            verbose: 0,
-            vertical: false,
-            split: helpers::empty_string(),
-        }
-    }
-}
-#[repr(C)]
-pub struct FilterOptions {
-    pub present: u64,
-    pub pattern: String,
-    pub force: bool,
-}
-impl Default for FilterOptions {
-    fn default() -> Self {
-        Self {
-            present: 0,
-            pattern: helpers::empty_string(),
-            force: false,
-        }
-    }
-}
 /// Pure Safe Rust equivalent of C `strtol(s, &endptr, 10)` on LP64.
 /// Returns `(value, consumed_bytes)` where `consumed_bytes == 0` when no digits were parsed.
 pub(crate) fn parse_c_strtol_base10(bytes: &[u8]) -> (i64, usize) {
@@ -1279,12 +1206,12 @@ fn apply_magic_options(
     masks: &[u32],
 ) {
     if let Some(magic) = magic {
-        info.file = if magic.present & MAGIC_BIT_FILE != 0 {
+        info.file = if magic.is_set__cmd_magic_ & MAGIC_BIT_FILE != 0 {
             magic.file
         } else {
             ea.argt & masks[12] != 0
         };
-        info.bar = if magic.present & MAGIC_BIT_BAR != 0 {
+        info.bar = if magic.is_set__cmd_magic_ & MAGIC_BIT_BAR != 0 {
             magic.bar
         } else {
             ea.argt & masks[3] != 0
@@ -1312,10 +1239,10 @@ fn apply_mod_options(
     argt: u32,
     modifiers: &mut dispatch::NativeModifiers,
 ) -> Result<(), ModOptionError> {
-    if mods.present & MOD_BITS[16] != 0 && (mods.tab as i32) >= 0 {
+    if mods.is_set__cmd_mods_ & MOD_BITS[16] != 0 && (mods.tab as i32) >= 0 {
         modifiers.tab = (mods.tab as i32).wrapping_add(1);
     }
-    if mods.present & MOD_BITS[17] != 0 && (mods.verbose as i32) >= 0 {
+    if mods.is_set__cmd_mods_ & MOD_BITS[17] != 0 && (mods.verbose as i32) >= 0 {
         modifiers.verbose = (mods.verbose as i32).wrapping_add(1);
     }
     let m_flags = &usercmd_retired::MODIFIER_FLAGS;
@@ -1649,12 +1576,7 @@ fn execute(
             }
             let magic_opt = if present(6) {
                 let mut magic = MagicOptions::default();
-                if !helpers::dict_to_key(
-                    (&mut magic as *mut MagicOptions).cast(),
-                    KeyDict_cmd_magic_get_field,
-                    cmd.magic,
-                    e,
-                ) {
+                if !helpers::dict_to_key(&mut magic, cmd.magic, e) {
                     break 'command;
                 }
                 Some(magic)
@@ -1664,25 +1586,18 @@ fn execute(
             apply_magic_options(magic_opt.as_ref(), &mut ea, &mut info, masks);
             if present(7) {
                 let mut mods = ModOptions::default();
-                if !helpers::dict_to_key(
-                    (&mut mods as *mut ModOptions).cast(),
-                    KeyDict_cmd_mods_get_field,
-                    cmd.mods,
-                    e,
-                ) {
+                if !helpers::dict_to_key(&mut mods, cmd.mods, e) {
                     break 'command;
                 }
-                if mods.present & MOD_BITS[3] != 0 {
+                if mods.is_set__cmd_mods_ & MOD_BITS[3] != 0 {
                     let mut filter = FilterOptions::default();
-                    if !helpers::dict_to_key(
-                        (&mut filter as *mut FilterOptions).cast(),
-                        KeyDict_cmd_mods_filter_get_field,
-                        mods.filter,
-                        e,
-                    ) {
+                    if !helpers::dict_to_key(&mut filter, mods.filter, e) {
                         break 'command;
                     }
-                    if filter.present & super::keydict_masks::cmd_mods_filter::BIT_PATTERN != 0 {
+                    if filter.is_set__cmd_mods_filter_
+                        & super::keydict_masks::cmd_mods_filter::BIT_PATTERN
+                        != 0
+                    {
                         info.modifiers.filter_force = filter.force;
                         let pat_first = helpers::string_bytes(&filter.pattern)
                             .first()
@@ -1698,7 +1613,7 @@ fn execute(
                         }
                     }
                 }
-                let split_bytes = (mods.present & MOD_BITS[19] != 0)
+                let split_bytes = (mods.is_set__cmd_mods_ & MOD_BITS[19] != 0)
                     .then(|| helpers::truncate_at_nul(helpers::string_bytes(&mods.split)));
                 if let Err(err) =
                     apply_mod_options(&mods, split_bytes, ea.argt, &mut info.modifiers)
@@ -1781,7 +1696,8 @@ fn execute(
 // `api/command.c` is not compiled under REOVIM_RUST_CORE: its Host table and API entry
 // points live here.
 use crate::api::dispatch_retired::{
-    KeyDict_cmd_magic_get_field, KeyDict_cmd_mods_filter_get_field, KeyDict_cmd_mods_get_field,
+    KeyDict_cmd_magic as MagicOptions, KeyDict_cmd_mods as ModOptions,
+    KeyDict_cmd_mods_filter as FilterOptions,
 };
 use crate::completion::user_context::usercmd_retired;
 macro_rules! entry{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
@@ -1958,14 +1874,14 @@ mod tests {
         assert!(info.modifiers.filter_pattern.is_null());
 
         let magic = super::MagicOptions::default();
-        assert_eq!(magic.present, 0);
+        assert_eq!(magic.is_set__cmd_magic_, 0);
         assert!(!magic.file && !magic.bar);
         let mods = super::ModOptions::default();
-        assert_eq!(mods.present, 0);
+        assert_eq!(mods.is_set__cmd_mods_, 0);
         assert_eq!(mods.filter.size, 0);
         assert!(mods.split.data.is_null());
         let filter = super::FilterOptions::default();
-        assert_eq!(filter.present, 0);
+        assert_eq!(filter.is_set__cmd_mods_filter_, 0);
         assert!(!filter.force);
 
         let masks = [0u32, 0, 0, 0, 0x1, 0x2, 0x4];
@@ -2198,7 +2114,7 @@ mod tests {
         let masks = &super::usercmd_retired::ATTRIBUTE_MASKS;
         ea.argt = masks[12];
         let magic = super::MagicOptions {
-            present: super::MAGIC_BIT_BAR,
+            is_set__cmd_magic_: super::MAGIC_BIT_BAR,
             bar: true,
             ..Default::default()
         };

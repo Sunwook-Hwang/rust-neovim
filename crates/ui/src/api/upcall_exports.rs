@@ -66,8 +66,8 @@ upcall_export!(reovim_upcall_l6a_reovim_api_virt_text_to_array_native, (vt: Nati
 upcall_export!(reovim_upcall_l6a_handle_nvim_get_mode, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_get_mode));
 upcall_export!(reovim_upcall_l6a_handle_nvim_paste, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_paste));
 upcall_export!(reovim_upcall_l6a_handle_nvim_ui_try_resize, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_ui_try_resize));
-upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::entry_api_dict_to_keydict(dict, super::dispatch_retired::KeyDict_highlight_get_field, values, err));
-upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::entry_api_dict_to_keydict(dict, super::dispatch_retired::KeyDict_highlight_cterm_get_field, values, err));
+upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::dispatch_retired::KeyDict_highlight>(), values, &mut *err));
+upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::dispatch_retired::KeyDict_highlight_cterm>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_api_clear_error, (err: *mut Error), super::helpers::api_clear_error(err));
 upcall_export!(reovim_upcall_l6a_api_free_object, (o: Object), super::helpers::api_free_object(o));
 upcall_export!(reovim_upcall_l6a_entry_api_metadata_raw, () -> String, super::helpers::entry_api_metadata_raw());

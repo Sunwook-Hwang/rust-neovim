@@ -12,10 +12,7 @@
 
 use super::{
     dispatch::reovim_api_msgpack_rpc_get_handler_for,
-    helpers::{
-        Hash, Key, entry_api_dict_to_keydict as api_dict_to_keydict,
-        entry_api_set_error as api_set_error,
-    },
+    helpers::{Hash, Key, entry_api_set_error as api_set_error},
 };
 use crate::{
     allocation::Arena,
@@ -53,16 +50,6 @@ fn nil_object() -> ApiObject {
         kind: 0,
         data: ApiData { integer: 0 },
     }
-}
-
-#[inline(always)]
-unsafe fn api_keydict_to_dict(
-    value: *mut c_void,
-    table: *mut Key,
-    size: usize,
-    arena: *mut Arena,
-) -> ApiDict {
-    unsafe { super::helpers::entry_api_keydict_to_dict(value, table.cast_const(), size, arena) }
 }
 
 #[cold]

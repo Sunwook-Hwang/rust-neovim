@@ -7,6 +7,7 @@ pub mod dispatch;
 pub mod dispatch_retired;
 pub mod extmark;
 pub mod helpers;
+pub mod keyset;
 pub mod native_call;
 pub mod options;
 mod parsed_expression;

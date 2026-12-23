@@ -65,8 +65,8 @@ const _: () = assert!(
 );
 use crate::startup::globals_retired::main_loop;
 
-use crate::api::dispatch_retired::KeyDict_highlight_get_field;
-use crate::api::helpers::entry_api_dict_to_keydict as api_dict_to_keydict;
+use crate::api::dispatch_retired::KeyDict_highlight;
+use crate::api::helpers::dict_to_key;
 use crate::event::channel::{ID as CHANNEL_ID_OFFSET, retired::channel_job_start};
 use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
 use crate::event::multiqueue::{
@@ -349,15 +349,9 @@ pub(super) fn reovim_ui_client_parse_highlight(
     err: &mut ApiError,
     url: &mut bool,
 ) -> bool {
-    // SAFETY: `dict` and `err` are valid mutable references; `d` is a valid highlight `ApiDict`.
-    let valid = unsafe {
-        api_dict_to_keydict(
-            (dict as *mut KeyHighlight).cast(),
-            KeyDict_highlight_get_field,
-            d,
-            err,
-        )
-    };
+    // SAFETY: both types are the C struct `KeyDict_highlight`.
+    let options = unsafe { &mut *core::ptr::from_mut(dict).cast::<KeyDict_highlight>() };
+    let valid = dict_to_key(options, d, err);
     if valid {
         *url = (dict.present & HIGHLIGHT_URL_KEY_MASK) != 0;
     }

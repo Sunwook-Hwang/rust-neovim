@@ -1,6 +1,10 @@
 //! API ownership, keysets, error state and borrowed editor handles.
 pub const BUFFER_LINES: usize = reovim_base::typed_refs::buf::LINES.offset();
 pub(crate) const BUFFER_HANDLE: usize = reovim_base::typed_refs::buf::NUMBER.offset();
+use super::{
+    builder::Slots,
+    keyset::{KeyDict, KeySlot, KeyValue},
+};
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
 use crate::{
     allocation::{self, Arena},
@@ -1288,19 +1292,6 @@ fn key_error(err: &mut Error, key: &[u8], lua_only: bool) {
     set_error(err, 1, &out);
 }
 
-/// Validated Rust value ready to be written into a keydict field slot.
-#[derive(Clone, Copy)]
-enum KeyFieldValue {
-    Object(Object),
-    Integer(i64),
-    Float(f64),
-    Boolean(bool),
-    String(String),
-    Array(Array),
-    Dict(Dict),
-    Handle(i32),
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyFieldError {
     ExpectedKind(ApiObjectKind),
@@ -1308,239 +1299,144 @@ enum KeyFieldError {
     LuaOnly,
 }
 
-/// Pure Safe Rust validation and coercion for non-highlight keydict fields.
-fn resolve_key_field_pure(
-    target_kind: ApiObjectKind,
-    raw_value: Object,
-    decoded: Option<ApiValue<'_>>,
-) -> Result<KeyFieldValue, KeyFieldError> {
-    match target_kind {
-        ApiObjectKind::Nil => Ok(KeyFieldValue::Object(raw_value)),
-        ApiObjectKind::Integer => match decoded {
-            Some(ApiValue::Integer(n)) => Ok(KeyFieldValue::Integer(n)),
-            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::Integer)),
+/// Coerces `value` to the type of `slot` and stores it. Highlight names are looked up by the caller.
+fn fill_slot(slot: KeySlot<'_>, value: &Object) -> Result<(), KeyFieldError> {
+    use KeyFieldError::ExpectedKind;
+    let decoded = ApiValue::decode(value);
+    match slot {
+        KeySlot::Object(field) => *field = *value,
+        KeySlot::Integer(field) | KeySlot::Highlight(field) => match decoded {
+            Some(ApiValue::Integer(n)) => *field = n,
+            _ => return Err(ExpectedKind(ApiObjectKind::Integer)),
         },
-        ApiObjectKind::Float => match decoded {
-            Some(ApiValue::Integer(n)) => Ok(KeyFieldValue::Float(n as f64)),
-            Some(ApiValue::Float(f)) => Ok(KeyFieldValue::Float(f)),
-            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::Float)),
+        KeySlot::Float(field) => match decoded {
+            Some(ApiValue::Integer(n)) => *field = n as f64,
+            Some(ApiValue::Float(f)) => *field = f,
+            _ => return Err(ExpectedKind(ApiObjectKind::Float)),
         },
-        ApiObjectKind::Boolean => decode_bool_value(decoded, false)
-            .map(KeyFieldValue::Boolean)
-            .ok_or(KeyFieldError::ExpectedBoolean),
-        ApiObjectKind::String => match decoded {
-            Some(ApiValue::String(s)) => Ok(KeyFieldValue::String(*s)),
-            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::String)),
+        KeySlot::Boolean(field) => {
+            *field = decode_bool_value(decoded, false).ok_or(KeyFieldError::ExpectedBoolean)?;
+        }
+        KeySlot::String(field) => match decoded {
+            Some(ApiValue::String(s)) => *field = *s,
+            _ => return Err(ExpectedKind(ApiObjectKind::String)),
         },
-        ApiObjectKind::Array => match decoded {
-            Some(ApiValue::Array(a)) => Ok(KeyFieldValue::Array(*a)),
-            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::Array)),
+        KeySlot::Array(field) => match decoded {
+            Some(ApiValue::Array(a)) => *field = *a,
+            _ => return Err(ExpectedKind(ApiObjectKind::Array)),
         },
-        ApiObjectKind::Dict => match decoded {
-            Some(ApiValue::Array(a)) if a.size == 0 => Ok(KeyFieldValue::Dict(empty_dict())),
-            Some(ApiValue::Dict(d)) => Ok(KeyFieldValue::Dict(*d)),
-            _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::Dict)),
+        KeySlot::Dict(field) => match decoded {
+            Some(ApiValue::Array(a)) if a.size == 0 => *field = empty_dict(),
+            Some(ApiValue::Dict(d)) => *field = *d,
+            _ => return Err(ExpectedKind(ApiObjectKind::Dict)),
         },
-        expected_kind
-        @ (ApiObjectKind::Buffer | ApiObjectKind::Window | ApiObjectKind::Tabpage) => match decoded
-        {
-            Some(ApiValue::Integer(n)) => Ok(KeyFieldValue::Handle(n as i32)),
-            Some(ApiValue::Buffer(n)) if expected_kind == ApiObjectKind::Buffer => {
-                Ok(KeyFieldValue::Handle(n as i32))
-            }
-            Some(ApiValue::Window(n)) if expected_kind == ApiObjectKind::Window => {
-                Ok(KeyFieldValue::Handle(n as i32))
-            }
-            Some(ApiValue::Tabpage(n)) if expected_kind == ApiObjectKind::Tabpage => {
-                Ok(KeyFieldValue::Handle(n as i32))
-            }
-            _ => Err(KeyFieldError::ExpectedKind(expected_kind)),
+        KeySlot::Buffer(field) => match decoded {
+            Some(ApiValue::Integer(n) | ApiValue::Buffer(n)) => *field = n as i32,
+            _ => return Err(ExpectedKind(ApiObjectKind::Buffer)),
         },
-        ApiObjectKind::LuaRef => Err(KeyFieldError::LuaOnly),
-        ApiObjectKind::ScriptRef => std::process::abort(),
+        KeySlot::Window(field) => match decoded {
+            Some(ApiValue::Integer(n) | ApiValue::Window(n)) => *field = n as i32,
+            _ => return Err(ExpectedKind(ApiObjectKind::Window)),
+        },
+        KeySlot::Tabpage(field) => match decoded {
+            Some(ApiValue::Integer(n) | ApiValue::Tabpage(n)) => *field = n as i32,
+            _ => return Err(ExpectedKind(ApiObjectKind::Tabpage)),
+        },
+        KeySlot::LuaRef(_) => return Err(KeyFieldError::LuaOnly),
     }
+    Ok(())
 }
 
-fn resolve_key_field(
-    raw_field_kind: i32,
-    highlight: bool,
+/// Stores the value of the key `key_bytes`; `false` with `err` set when its type is wrong.
+fn store_key(
+    slot: KeySlot<'_>,
     field_name: &[u8],
     key_bytes: &[u8],
-    raw_value: Object,
-    decoded: Option<ApiValue<'_>>,
+    value: &Object,
     err: &mut Error,
-) -> Option<KeyFieldValue> {
-    let Some(target_kind) = ApiObjectKind::from_raw(raw_field_kind) else {
-        std::process::abort();
-    };
-    if target_kind == ApiObjectKind::Integer && highlight {
-        let id = if matches!(decoded, Some(ApiValue::Nil)) {
+) -> bool {
+    if let KeySlot::Highlight(field) = slot {
+        let id = if matches!(ApiValue::decode(value), Some(ApiValue::Nil)) {
             0
         } else {
-            hl_id(&raw_value, key_bytes, err)
+            hl_id(value, key_bytes, err)
         };
         if err.kind != -1 {
-            return None;
+            return false;
         }
-        return Some(KeyFieldValue::Integer(id as i64));
+        *field = i64::from(id);
+        return true;
     }
-    match resolve_key_field_pure(target_kind, raw_value, decoded) {
-        Ok(value) => Some(value),
-        Err(KeyFieldError::ExpectedKind(want)) => {
-            expect_kind(err, field_name, want, raw_value.kind);
-            None
-        }
+    match fill_slot(slot, value) {
+        Ok(()) => return true,
+        Err(KeyFieldError::ExpectedKind(want)) => expect_kind(err, field_name, want, value.kind),
         Err(KeyFieldError::ExpectedBoolean) => {
             set_expected_bytes(err, field_name, b"boolean", None);
-            None
         }
-        Err(KeyFieldError::LuaOnly) => {
-            key_error(err, key_bytes, true);
-            None
+        Err(KeyFieldError::LuaOnly) => key_error(err, key_bytes, true),
+    }
+    false
+}
+
+/// Fills `options` from the pairs of `d`; `false` with `err` set at the first key that is unknown
+/// or has a value of the wrong type.
+pub(crate) fn dict_to_key(options: &mut dyn KeyDict, d: Dict, err: &mut Error) -> bool {
+    for pair in dict_pairs(&d) {
+        let key = string_bytes(&pair.key);
+        let Some((name, slot)) = options.open(key) else {
+            key_error(err, truncate_at_nul(key), false);
+            return false;
+        };
+        if !store_key(
+            slot,
+            name.to_bytes(),
+            truncate_at_nul(key),
+            &pair.value,
+            err,
+        ) {
+            return false;
         }
+    }
+    true
+}
+
+fn static_name(name: &'static CStr) -> String {
+    String {
+        data: name.as_ptr().cast_mut().cast(),
+        size: name.count_bytes(),
     }
 }
 
-/// Borrows a NUL-sentinel-terminated [`Key`] descriptor table as a slice.
+/// A dict of the keys that are set in `options`, allocated in `arena`.
+pub(crate) fn key_to_dict(options: &dyn KeyDict, arena: Option<&mut Arena>) -> Dict {
+    let mut pairs = Slots::pairs(arena, options.key_count());
+    options.visit_set(&mut |name, value| {
+        pairs.push(Pair {
+            key: static_name(name),
+            value: value.into_object(),
+        });
+    });
+    pairs.into_dict()
+}
+
+/// Releases the Lua references in `options`.
 ///
 /// # Safety
-/// `table` must be null or point to a valid array of [`Key`] entries terminated by an entry
-/// whose `name` pointer is null.
-unsafe fn key_table_slice<'a>(table: *const Key) -> &'a [Key] {
-    if table.is_null() {
-        return &[];
-    }
-    // SAFETY: Caller guarantees `table` is terminated by an entry with `name.is_null()`.
-    unsafe {
-        let mut len = 0;
-        while !(*table.add(len)).name.is_null() {
-            len += 1;
-        }
-        core::slice::from_raw_parts(table, len)
-    }
-}
-
-pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mut Error) -> bool {
-    // SAFETY: `ret` points to a keydict struct matching `hash`'s `Key` descriptors.
-    unsafe {
-        let pairs = dict_pairs(&d);
-        for pair in pairs {
-            let key = pair.key;
-            let key_bytes = truncate_at_nul(string_bytes(&key));
-            let field = hash(key.data, key.size);
-            if field.is_null() {
-                key_error(err, key_bytes, false);
-                return false;
-            }
-            let f = &*field;
-            let field_name = bytes(f.name);
-            if f.optional >= 0 {
-                *ret.cast::<u64>() |= 1u64 << f.optional;
-            }
-            let mem = ret.byte_add(f.offset);
-            let decoded = ApiValue::decode(&pair.value);
-            let Some(value) = resolve_key_field(
-                f.kind,
-                f.highlight,
-                field_name,
-                key_bytes,
-                pair.value,
-                decoded,
-                err,
-            ) else {
-                return false;
-            };
+/// The containers in `options` are live and the caller owns the references in them.
+pub unsafe fn free_keydict_refs(options: &dyn KeyDict) {
+    options.visit_refs(&mut |_, value| {
+        // SAFETY: the caller owns the references and keeps the containers live.
+        unsafe {
             match value {
-                KeyFieldValue::Object(obj) => mem.cast::<Object>().write(obj),
-                KeyFieldValue::Integer(n) => mem.cast::<i64>().write(n),
-                KeyFieldValue::Float(fl) => mem.cast::<f64>().write(fl),
-                KeyFieldValue::Boolean(b) => mem.cast::<bool>().write(b),
-                KeyFieldValue::String(s) => mem.cast::<String>().write(s),
-                KeyFieldValue::Array(a) => mem.cast::<Array>().write(a),
-                KeyFieldValue::Dict(dict) => mem.cast::<Dict>().write(dict),
-                KeyFieldValue::Handle(h) => mem.cast::<i32>().write(h),
-            }
-        }
-        true
-    }
-}
-/// # Safety
-/// `v` points to a keydict struct matching the null-terminated `table`; `arena` is null or valid writable.
-pub unsafe extern "C" fn key_to_dict(
-    v: *mut c_void,
-    table: *const Key,
-    max: usize,
-    arena: *mut Arena,
-) -> Dict {
-    // SAFETY: `v` points to a keydict struct matching the null-terminated `table`; `arena_dict` zero-initializes `max` slots.
-    unsafe {
-        let mut out = arena_dict(arena, max);
-        let dst = if max == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(out.items, max)
-        };
-        for f in key_table_slice(table) {
-            if f.optional >= 0 && *v.cast::<u64>() & (1u64 << f.optional) == 0 {
-                continue;
-            }
-            let p = v.byte_add(f.offset);
-            let o = match ApiObjectKind::from_raw(f.kind) {
-                Some(ApiObjectKind::Nil) => p.cast::<Object>().read(),
-                Some(ApiObjectKind::Boolean) => boolean(p.cast::<bool>().read()),
-                Some(ApiObjectKind::Integer) => integer(p.cast::<i64>().read()),
-                Some(ApiObjectKind::Float) => Object {
-                    kind: 3,
-                    data: ApiData {
-                        floating: p.cast::<f64>().read(),
-                    },
-                },
-                Some(ApiObjectKind::String) => string(p.cast::<String>().read()),
-                Some(ApiObjectKind::Array) => Object {
-                    kind: 5,
-                    data: ApiData {
-                        array: p.cast::<Array>().read(),
-                    },
-                },
-                Some(ApiObjectKind::Dict) => dictionary(p.cast::<Dict>().read()),
-                Some(ApiObjectKind::Buffer | ApiObjectKind::Window | ApiObjectKind::Tabpage) => {
-                    Object {
-                        kind: f.kind,
-                        data: ApiData {
-                            integer: p.cast::<i32>().read() as i64,
-                        },
-                    }
-                }
-                Some(ApiObjectKind::LuaRef) => nil(),
-                _ => std::process::abort(),
-            };
-            dst[out.size] = Pair {
-                key: borrowed(f.name),
-                value: o,
-            };
-            out.size += 1;
-        }
-        out
-    }
-}
-/// # Safety
-/// `v` points to a keydict struct matching the null-terminated `table`.
-pub unsafe extern "C" fn luarefs_key(v: *mut c_void, table: *const Key) {
-    // SAFETY: `v` points to a keydict struct matching the null-terminated `table`.
-    unsafe {
-        for f in key_table_slice(table) {
-            let p = v.byte_add(f.offset);
-            match ApiObjectKind::from_raw(f.kind) {
-                Some(ApiObjectKind::Nil) => luarefs_object(p.cast::<Object>().read()),
-                Some(ApiObjectKind::LuaRef) => {
-                    crate::upcalls::reovim_lua_free_ref(p.cast::<i32>().read())
-                }
-                Some(ApiObjectKind::Dict) => luarefs_dict(p.cast::<Dict>().read()),
+                KeyValue::Object(object) => luarefs_object(object),
+                KeyValue::LuaRef(id) => crate::upcalls::reovim_lua_free_ref(id),
+                KeyValue::Dict(dict) => luarefs_dict(dict),
                 _ => {}
             }
         }
-    }
+    });
 }
+
 pub(crate) fn try_enter(s: &mut TryState) {
     // SAFETY: Exception/message editor globals are live on the main thread; `s` outlives the try block.
     unsafe {
@@ -2009,20 +1905,7 @@ pub use copy_array as entry_copy_array;
 pub use copy_dict as entry_copy_dict;
 pub use copy_object as entry_copy_object;
 pub use copy_string as entry_copy_string;
-/// # Safety
-/// Retains Neovim's `api_dict_to_keydict` C entry point contract.
-pub unsafe extern "C" fn entry_api_dict_to_keydict(
-    v: *mut c_void,
-    hash: Hash,
-    d: Dict,
-    err: *mut Error,
-) -> bool {
-    // SAFETY: Caller supplies valid keydict buffer, hash callback, `Dict`, and writable `Error`.
-    unsafe { dict_to_key(v, hash, d, &mut *err) }
-}
-pub use key_to_dict as entry_api_keydict_to_dict;
 pub use luarefs_dict as entry_api_luarefs_free_dict;
-pub use luarefs_key as entry_api_luarefs_free_keydict;
 pub use luarefs_object as entry_api_luarefs_free_object;
 /// # Safety
 /// Retains Neovim's `find_buffer_by_handle` C entry point contract; exported under the C name for
@@ -2367,55 +2250,65 @@ mod tests {
     }
 
     #[test]
-    fn resolve_key_field_pure_validates_and_coerces_types() {
-        let raw_int = Object {
-            kind: 2,
-            data: ApiData { integer: 42 },
-        };
-        assert!(matches!(
-            resolve_key_field_pure(
-                ApiObjectKind::Float,
-                raw_int,
-                Some(ApiValue::Integer(42)),
-            ),
-            Ok(KeyFieldValue::Float(f)) if (f - 42.0).abs() < f64::EPSILON
-        ));
-        assert!(matches!(
-            resolve_key_field_pure(ApiObjectKind::Buffer, raw_int, Some(ApiValue::Integer(7)),),
-            Ok(KeyFieldValue::Handle(7))
-        ));
+    fn fill_slot_coerces_values_to_the_type_of_the_field() {
+        let raw_int = integer(42);
+        let mut float = 0.0;
+        assert_eq!(fill_slot(KeySlot::Float(&mut float), &raw_int), Ok(()));
+        assert!((float - 42.0).abs() < f64::EPSILON);
+
+        let mut handle = 0;
+        assert_eq!(fill_slot(KeySlot::Buffer(&mut handle), &raw_int), Ok(()));
+        assert_eq!(handle, 42);
         let raw_win = Object {
             kind: 9,
             data: ApiData { integer: 1001 },
         };
-        assert!(matches!(
-            resolve_key_field_pure(ApiObjectKind::Window, raw_win, Some(ApiValue::Window(1001)),),
-            Ok(KeyFieldValue::Handle(1001))
-        ));
+        assert_eq!(fill_slot(KeySlot::Window(&mut handle), &raw_win), Ok(()));
+        assert_eq!(handle, 1001);
         assert_eq!(
-            resolve_key_field_pure(ApiObjectKind::Window, raw_int, Some(ApiValue::Buffer(1)),)
-                .err(),
-            Some(KeyFieldError::ExpectedKind(ApiObjectKind::Window))
+            fill_slot(KeySlot::Tabpage(&mut handle), &raw_win),
+            Err(KeyFieldError::ExpectedKind(ApiObjectKind::Tabpage))
         );
-        let raw_empty_arr = Object {
+        assert_eq!(handle, 1001, "a wrong type leaves the field alone");
+
+        let raw_empty_array = Object {
             kind: 5,
             data: ApiData {
                 array: empty_array(),
             },
         };
-        assert!(matches!(
-            resolve_key_field_pure(
-                ApiObjectKind::Dict,
-                raw_empty_arr,
-                Some(ApiValue::Array(&empty_array())),
-            ),
-            Ok(KeyFieldValue::Dict(d)) if d.size == 0 && d.items.is_null()
-        ));
+        let mut dict = Dict {
+            size: 3,
+            ..empty_dict()
+        };
         assert_eq!(
-            resolve_key_field_pure(ApiObjectKind::LuaRef, raw_int, Some(ApiValue::Integer(1)))
-                .err(),
-            Some(KeyFieldError::LuaOnly)
+            fill_slot(KeySlot::Dict(&mut dict), &raw_empty_array),
+            Ok(())
         );
+        assert_eq!(dict.size, 0);
+        assert_eq!(
+            fill_slot(KeySlot::LuaRef(&mut handle), &raw_int),
+            Err(KeyFieldError::LuaOnly)
+        );
+    }
+
+    #[test]
+    fn option_struct_opens_its_fields_by_key() {
+        use crate::api::dispatch_retired::KeyDict_cmd_mods_filter;
+        let mut filter = KeyDict_cmd_mods_filter::default();
+        assert!(filter.open(b"patter").is_none());
+        filter.visit_set(&mut |name, _| panic!("{name:?} is not set"));
+        let Some((name, KeySlot::Boolean(force))) = filter.open(b"force") else {
+            panic!("force is a boolean");
+        };
+        *force = true;
+        assert_eq!(name, c"force");
+        let mut seen = Vec::new();
+        filter.visit_set(&mut |name, value| {
+            seen.push((name, matches!(value, KeyValue::Boolean(true))));
+        });
+        assert_eq!(seen, [(c"force", true)]);
+        filter.visit_refs(&mut |name, _| panic!("{name:?} holds no reference"));
     }
 
     #[test]

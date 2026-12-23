@@ -84,7 +84,3 @@ entry_lua!("nlua_pop_Object", entry_nlua_pop_object, (reference: bool, arena: *m
 entry_lua!("nlua_pop_LuaRef", entry_nlua_pop_luaref, (arena: *mut Arena, error: *mut ApiError) -> i32, pop_ref);
 entry_conv!("nlua_pop_handle", entry_nlua_pop_handle, (arena: *mut Arena); error: *mut ApiError -> i32, pop_handle_val, -1);
 entry_safe!("nlua_init_types", entry_nlua_init_types, () -> (), init_types);
-entry_lua!("nlua_pop_keydict", entry_nlua_pop_keydict,
-    (output: *mut c_void, lookup: FieldLookup, error_option: *mut *mut u8, arena: *mut Arena, error: *mut ApiError) -> (),
-    pop_keydict);
-entry_lua!("nlua_push_keydict", entry_nlua_push_keydict, (value: *mut c_void, fields: *mut KeyField) -> (), push_keydict);

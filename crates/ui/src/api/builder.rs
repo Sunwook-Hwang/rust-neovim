@@ -64,6 +64,13 @@ impl Slots<ApiPair> {
             len: 0,
         }
     }
+    pub(super) fn into_dict(self) -> ApiDict {
+        ApiDict {
+            size: self.len,
+            capacity: self.capacity,
+            items: self.items,
+        }
+    }
 }
 
 /// An API value under construction.
@@ -138,18 +145,10 @@ impl Node {
                     },
                 },
             },
-            Self::Dict(Slots {
-                items,
-                capacity,
-                len: size,
-            }) => ApiObject {
+            Self::Dict(pairs) => ApiObject {
                 kind: 6,
                 data: ApiData {
-                    dict: ApiDict {
-                        size,
-                        capacity,
-                        items,
-                    },
+                    dict: pairs.into_dict(),
                 },
             },
         }

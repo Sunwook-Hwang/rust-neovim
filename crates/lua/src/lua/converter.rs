@@ -2,6 +2,7 @@
 //! Typed Lua table classification and scalar conversion without C dispatch loops.
 use super::stack::{LuaStack, Stack};
 use crate::allocation::{self, Arena};
+use crate::api::keyset::{KeyDict, KeySlot, KeyValue};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::value::decode;
 use crate::value::expression::evaluator::userfunc;
@@ -1385,24 +1386,6 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
 }
 pub(crate) use pop_value as reovim_lua_pop_value;
 
-#[repr(C)]
-pub struct KeyField {
-    name: *mut u8,
-    offset: usize,
-    kind: i32,
-    optional: i32,
-    highlight: bool,
-}
-pub type FieldLookup = unsafe extern "C-unwind" fn(*const u8, usize) -> *mut KeyField;
-/// Pure Safe Rust optional field presence bitmask (`0..64` -> `Some(1 << optional)`).
-const fn keyfield_optional_mask(optional: i32) -> Option<u64> {
-    if optional >= 0 && (optional as u32) < 64 {
-        Some(1u64 << (optional as u32))
-    } else {
-        None
-    }
-}
-
 /// Pure Safe Rust integer or highlight-group-name reader for `pop_keydict`.
 fn pop_keydict_integer(lua: LuaStack, highlight: bool) -> Result<i64, ConvError> {
     let kind = lua.type_at(-1);
@@ -1420,52 +1403,34 @@ fn pop_keydict_integer(lua: LuaStack, highlight: bool) -> Result<i64, ConvError>
     pop_integer_with_type_val(lua, kind)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum KeyScalar {
-    Bool(bool),
-    Int(i64),
-    Float(f64),
-    Handle(i32),
-}
-
-impl KeyScalar {
-    const fn fallback_for(kind: ApiKind) -> Option<Self> {
-        match kind {
-            ApiKind::Boolean => Some(Self::Bool(false)),
-            ApiKind::Integer => Some(Self::Int(0)),
-            ApiKind::Float => Some(Self::Float(0.0)),
-            ApiKind::Handle => Some(Self::Handle(-1)),
-            _ => None,
+/// Pops the value on the top of the stack into `slot`. `false` when the slot holds a type that
+/// only the arena converters of `pop_keydict` read.
+fn pop_keydict_scalar(lua: LuaStack, slot: &mut KeySlot<'_>) -> Result<bool, ConvError> {
+    match slot {
+        KeySlot::Boolean(field) => **field = pop_boolean_strict_val(lua)?,
+        KeySlot::Integer(field) => **field = pop_keydict_integer(lua, false)?,
+        KeySlot::Highlight(field) => **field = pop_keydict_integer(lua, true)?,
+        KeySlot::Float(field) => **field = pop_float_val(lua)?,
+        KeySlot::Buffer(field) | KeySlot::Window(field) | KeySlot::Tabpage(field) => {
+            **field = pop_handle_val(lua)?;
         }
+        _ => return Ok(false),
     }
+    Ok(true)
 }
 
-/// Pure Safe Rust scalar reader for `KeyDict` fields (`Boolean`, `Integer`, `Float`, `Handle`).
-fn pop_keydict_scalar(
-    lua: LuaStack,
-    kind: ApiKind,
-    highlight: bool,
-) -> Option<Result<KeyScalar, ConvError>> {
-    match kind {
-        ApiKind::Boolean => Some(pop_boolean_strict_val(lua).map(KeyScalar::Bool)),
-        ApiKind::Integer => Some(pop_keydict_integer(lua, highlight).map(KeyScalar::Int)),
-        ApiKind::Float => Some(pop_float_val(lua).map(KeyScalar::Float)),
-        ApiKind::Handle => Some(pop_handle_val(lua).map(KeyScalar::Handle)),
-        _ => None,
-    }
-}
-
+/// Fills `options` from the table on the top of the stack and pops the table.
+///
 /// # Safety
-/// `output`, `error_option`, optional `arena`, and `error` must be valid pointers matching `lookup`.
+/// `error_option`, optional `arena`, and `error` must be valid pointers.
 pub(crate) unsafe fn pop_keydict(
     lua: LuaStack,
-    output: *mut c_void,
-    lookup: FieldLookup,
+    options: &mut dyn KeyDict,
     error_option: *mut *mut u8,
     arena: *mut Arena,
     error: *mut ApiError,
 ) {
-    // SAFETY: Caller provides valid KeyDict output buffer, lookup fn, optional `Arena*`, and `ApiError*`.
+    // SAFETY: Caller provides a valid `error_option`, optional `Arena*`, and `ApiError*`.
     unsafe {
         if lua.type_at(-1) != TABLE {
             write_conv_error(error, ConvError::ExpectedTable);
@@ -1474,65 +1439,35 @@ pub(crate) unsafe fn pop_keydict(
         }
         lua.push_nil();
         while lua.next(-2) {
-            let key_bytes = lua.bytes_at(-2);
-            let text = if key_bytes.is_empty() {
-                c"".as_ptr().cast()
-            } else {
-                key_bytes.as_ptr()
-            };
-            let length = key_bytes.len();
-            let field = lookup(text, length);
-            if field.is_null() {
-                crate::api::incoming::reovim_api_indirect_reovim_lua_key_error(error, text, length);
+            let key = lua.bytes_at(-2);
+            let Some((name, mut slot)) = options.open(key) else {
+                let text = if key.is_empty() {
+                    c"".as_ptr().cast()
+                } else {
+                    key.as_ptr()
+                };
+                crate::api::incoming::reovim_api_indirect_reovim_lua_key_error(
+                    error,
+                    text,
+                    key.len(),
+                );
                 lua.pop(3);
                 return;
-            }
-            if let Some(mask) = keyfield_optional_mask((*field).optional) {
-                *output.cast::<u64>() |= mask;
-            }
-            let destination = output.cast::<u8>().add((*field).offset);
-            let Some(field_kind) = ApiKind::from_raw((*field).kind) else {
-                std::process::abort();
             };
-            if let Some(scalar_res) = pop_keydict_scalar(lua, field_kind, (*field).highlight) {
-                let scalar = match scalar_res {
-                    Ok(v) => v,
-                    Err(e) => {
-                        write_conv_error(error, e);
-                        KeyScalar::fallback_for(field_kind).expect("scalar kind has fallback")
-                    }
-                };
-                match scalar {
-                    KeyScalar::Bool(v) => ptr::write(destination.cast::<bool>(), v),
-                    KeyScalar::Int(v) => ptr::write(destination.cast::<i64>(), v),
-                    KeyScalar::Float(v) => ptr::write(destination.cast::<f64>(), v),
-                    KeyScalar::Handle(v) => ptr::write(destination.cast::<i32>(), v),
-                }
-            } else {
-                match field_kind {
-                    ApiKind::Nil => ptr::write(
-                        destination.cast::<ApiObject>(),
-                        pop_object(lua, true, arena, error),
-                    ),
-                    ApiKind::String => ptr::write(
-                        destination.cast::<ApiString>(),
-                        pop_string(lua, arena, error),
-                    ),
-                    ApiKind::Array => {
-                        ptr::write(destination.cast::<ApiArray>(), pop_array(lua, arena, error))
-                    }
-                    ApiKind::Dict => ptr::write(
-                        destination.cast::<ApiDict>(),
-                        pop_dict(lua, false, arena, error),
-                    ),
-                    ApiKind::LuaRef => {
-                        ptr::write(destination.cast::<i32>(), pop_ref(lua, arena, error))
-                    }
-                    _ => std::process::abort(),
-                }
+            match pop_keydict_scalar(lua, &mut slot) {
+                Ok(true) => {}
+                Err(wrong) => write_conv_error(error, wrong),
+                Ok(false) => match slot {
+                    KeySlot::Object(field) => *field = pop_object(lua, true, arena, error),
+                    KeySlot::String(field) => *field = pop_string(lua, arena, error),
+                    KeySlot::Array(field) => *field = pop_array(lua, arena, error),
+                    KeySlot::Dict(field) => *field = pop_dict(lua, false, arena, error),
+                    KeySlot::LuaRef(field) => *field = pop_ref(lua, arena, error),
+                    _ => {}
+                },
             }
             if (*error).kind != ERROR_NONE {
-                *error_option = (*field).name;
+                *error_option = name.as_ptr().cast_mut().cast();
                 break;
             }
         }
@@ -1540,52 +1475,35 @@ pub(crate) unsafe fn pop_keydict(
     }
 }
 
+/// Pushes a table of the keys that are set in `options`.
+///
 /// # Safety
-/// `output` must be an initialized KeyDict matching the static `fields` table.
-pub(crate) unsafe fn push_keydict(lua: LuaStack, output: *mut c_void, fields: *mut KeyField) {
-    // SAFETY: Caller provides an initialized KeyDict `output` and static `fields` table.
-    unsafe {
-        lua.create_table(0, 0);
-        let mut count = 0usize;
-        while !(*fields.add(count)).name.is_null() {
-            count += 1;
-        }
-        let field_slice = core::slice::from_raw_parts(fields, count);
-        let mask_word = *output.cast::<u64>();
-        for field in field_slice.iter().filter(|field| {
-            keyfield_optional_mask(field.optional).is_none_or(|mask| mask_word & mask != 0)
-        }) {
-            let source = output.cast::<u8>().add(field.offset);
-            let field_name = core::ffi::CStr::from_ptr(field.name.cast());
-            lua.push_cstr(field_name);
-            match ApiKind::from_raw(field.kind) {
-                Some(ApiKind::Nil) => push_object(lua, source.cast(), 0),
-                Some(ApiKind::Boolean) => lua.push_bool(*source.cast::<bool>()),
-                Some(ApiKind::Integer) => lua.push_integer(*source.cast::<i64>() as isize),
-                Some(ApiKind::Float) => lua.push_number(*source.cast::<f64>()),
-                Some(ApiKind::String) => push_string(lua, *source.cast::<ApiString>(), 0),
-                Some(ApiKind::Array) => push_array(lua, *source.cast::<ApiArray>(), 0),
-                Some(ApiKind::Dict) => push_dict(lua, *source.cast::<ApiDict>(), 0),
-                Some(ApiKind::LuaRef) => {
-                    executor::retired::nlua_pushref(lua.as_ptr(), *source.cast::<i32>())
+/// The strings and containers in `options` must be live.
+pub(crate) unsafe fn push_keydict(lua: LuaStack, options: &dyn KeyDict) {
+    lua.create_table(0, 0);
+    options.visit_set(&mut |name, value| {
+        lua.push_cstr(name);
+        // SAFETY: the caller guarantees live values; the stack belongs to a live Lua state.
+        unsafe {
+            match value {
+                KeyValue::Object(mut object) => push_object(lua, &raw mut object, 0),
+                KeyValue::Boolean(value) => lua.push_bool(value),
+                KeyValue::Integer(value) | KeyValue::Highlight(value) => {
+                    lua.push_integer(value as isize);
                 }
-                Some(ApiKind::Handle) => lua.push_integer(*source.cast::<i32>() as isize),
-                Some(ApiKind::ScriptRef) | None => std::process::abort(),
+                KeyValue::Float(value) => lua.push_number(value),
+                KeyValue::String(value) => push_string(lua, value, 0),
+                KeyValue::Array(value) => push_array(lua, value, 0),
+                KeyValue::Dict(value) => push_dict(lua, value, 0),
+                KeyValue::LuaRef(id) => executor::retired::nlua_pushref(lua.as_ptr(), id),
+                KeyValue::Buffer(id) | KeyValue::Window(id) | KeyValue::Tabpage(id) => {
+                    lua.push_integer(id as isize);
+                }
             }
-            lua.raw_set(-3);
         }
-    }
+        lua.raw_set(-3);
+    });
 }
-crate::foundations::layout!(
-    reovim_lua_keyfield_layout,
-    KeyField {
-        name,
-        offset,
-        kind,
-        optional,
-        highlight
-    }
-);
 
 #[cfg(test)]
 mod tests {
@@ -1759,13 +1677,7 @@ mod tests {
     }
 
     #[test]
-    fn keyfield_optional_mask_and_checked_alloc_bytes() {
-        assert_eq!(keyfield_optional_mask(-1), None);
-        assert_eq!(keyfield_optional_mask(0), Some(1));
-        assert_eq!(keyfield_optional_mask(5), Some(1u64 << 5));
-        assert_eq!(keyfield_optional_mask(63), Some(1u64 << 63));
-        assert_eq!(keyfield_optional_mask(64), None);
-
+    fn checked_alloc_bytes_multiplies_the_element_size() {
         assert_eq!(checked_alloc_bytes::<u64>(0), 0);
         assert_eq!(
             checked_alloc_bytes::<ApiObject>(3),
@@ -1842,63 +1754,36 @@ mod tests {
     }
 
     #[test]
-    fn pop_keydict_scalar_extracts_values_and_reports_errors() {
+    fn pop_keydict_scalar_stores_values_and_reports_errors() {
         let vm = crate::lua::stack::OwnedLuaState::new();
         let lua = vm.stack();
+        let (mut flag, mut number, mut float, mut handle) = (false, 0, 0.0, 0);
 
         lua.push_bool(true);
-        assert_eq!(
-            pop_keydict_scalar(lua, ApiKind::Boolean, false),
-            Some(Ok(KeyScalar::Bool(true)))
-        );
+        let popped = pop_keydict_scalar(lua, &mut KeySlot::Boolean(&mut flag));
+        assert_eq!((popped, flag), (Ok(true), true));
 
         lua.push_number(42.0);
-        assert_eq!(
-            pop_keydict_scalar(lua, ApiKind::Integer, false),
-            Some(Ok(KeyScalar::Int(42)))
-        );
+        let popped = pop_keydict_scalar(lua, &mut KeySlot::Integer(&mut number));
+        assert_eq!((popped, number), (Ok(true), 42));
 
         lua.push_bytes(b"");
-        assert_eq!(
-            pop_keydict_scalar(lua, ApiKind::Integer, true),
-            Some(Ok(KeyScalar::Int(0)))
-        );
+        let popped = pop_keydict_scalar(lua, &mut KeySlot::Highlight(&mut number));
+        assert_eq!((popped, number), (Ok(true), 0));
 
         lua.push_number(3.5);
-        assert_eq!(
-            pop_keydict_scalar(lua, ApiKind::Float, false),
-            Some(Ok(KeyScalar::Float(3.5)))
-        );
+        let popped = pop_keydict_scalar(lua, &mut KeySlot::Float(&mut float));
+        assert_eq!((popped, float), (Ok(true), 3.5));
 
         lua.push_number(7.0);
-        assert_eq!(
-            pop_keydict_scalar(lua, ApiKind::Handle, false),
-            Some(Ok(KeyScalar::Handle(7)))
-        );
+        let popped = pop_keydict_scalar(lua, &mut KeySlot::Window(&mut handle));
+        assert_eq!((popped, handle), (Ok(true), 7));
 
         lua.push_bytes(b"bad");
-        assert_eq!(
-            pop_keydict_scalar(lua, ApiKind::Boolean, false),
-            Some(Err(ConvError::NotBoolean))
-        );
+        let popped = pop_keydict_scalar(lua, &mut KeySlot::Boolean(&mut flag));
+        assert_eq!((popped, flag), (Err(ConvError::NotBoolean), true));
 
-        assert_eq!(pop_keydict_scalar(lua, ApiKind::String, false), None);
-        assert_eq!(
-            KeyScalar::fallback_for(ApiKind::Boolean),
-            Some(KeyScalar::Bool(false))
-        );
-        assert_eq!(
-            KeyScalar::fallback_for(ApiKind::Integer),
-            Some(KeyScalar::Int(0))
-        );
-        assert_eq!(
-            KeyScalar::fallback_for(ApiKind::Float),
-            Some(KeyScalar::Float(0.0))
-        );
-        assert_eq!(
-            KeyScalar::fallback_for(ApiKind::Handle),
-            Some(KeyScalar::Handle(-1))
-        );
-        assert_eq!(KeyScalar::fallback_for(ApiKind::String), None);
+        let popped = pop_keydict_scalar(lua, &mut KeySlot::LuaRef(&mut handle));
+        assert_eq!((popped, handle), (Ok(false), 7));
     }
 }

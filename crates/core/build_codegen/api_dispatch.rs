@@ -770,9 +770,14 @@ fn keyset_typename_const(ty: Option<&str>) -> i32 {
 pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
     let mut code = String::new();
     for ks in keysets {
+        let derive = if has_plain_fields(ks) {
+            "#[derive(Default)]\n"
+        } else {
+            ""
+        };
         writeln!(
             code,
-            "#[repr(C)]\n#[allow(non_camel_case_types, non_snake_case, dead_code)]\npub struct KeyDict_{} {{",
+            "#[repr(C)]\n{derive}#[allow(non_camel_case_types, non_snake_case, dead_code)]\npub struct KeyDict_{} {{",
             ks.name
         )
         .unwrap();
@@ -782,8 +787,145 @@ pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
             writeln!(code, "    pub {ident}: {rust_ty},").unwrap();
         }
         code.push_str("}\n");
+        if !ks.name.starts_with("_shada_") {
+            render_keydict_impl(&mut code, ks);
+        }
     }
     code
+}
+
+/// Whether every field of the option struct is a number or a flag.
+fn has_plain_fields(ks: &KeysetDef) -> bool {
+    ks.fields
+        .iter()
+        .all(|(ty, _)| !c_api_type_to_rust(ty).starts_with("Api"))
+}
+
+/// Renders the typed access to one option struct: every key opens the field it names as a
+/// `KeySlot` of the field's own type. The ShaDa structs are filled by the msgpack unpacker instead.
+fn render_keydict_impl(code: &mut String, ks: &KeysetDef) {
+    let (keys, _) = hashy_order(&ks.keys);
+    let name = &ks.name;
+    let ident = |key: &String| rust_ident(ks.c_names.get(key).unwrap_or(key));
+    let variant = |key: &String| match ks.types.get(key).map(String::as_str) {
+        Some("HLGroupID") => "Highlight".to_owned(),
+        ty => match keyset_typename_const(ty) {
+            0 => "Object".to_owned(),
+            1 => "Boolean".to_owned(),
+            2 => "Integer".to_owned(),
+            3 => "Float".to_owned(),
+            4 => "String".to_owned(),
+            5 => "Array".to_owned(),
+            6 => "Dict".to_owned(),
+            7 => "LuaRef".to_owned(),
+            8 => "Buffer".to_owned(),
+            9 => "Window".to_owned(),
+            10 => "Tabpage".to_owned(),
+            kind => panic!("{name}.{key}: no option slot for kind {kind}"),
+        },
+    };
+    let mask = ks
+        .has_optional
+        .then(|| {
+            let field = ks.fields.iter().find(|(ty, _)| ty == "OptionalKeys");
+            field.map(|(_, field)| rust_ident(field))
+        })
+        .flatten();
+
+    if !has_plain_fields(ks) {
+        writeln!(
+            code,
+            "impl Default for KeyDict_{name} {{\n    fn default() -> Self {{\n        Self {{"
+        )
+        .unwrap();
+        for (ty, fname) in &ks.fields {
+            let value = match c_api_type_to_rust(ty).as_str() {
+                "bool" => "false",
+                "f64" => "0.0",
+                "u64" | "i64" | "i32" => "0",
+                "ApiString" => "crate::api::helpers::empty_string()",
+                "ApiArray" => "crate::api::helpers::empty_array()",
+                "ApiDict" => "crate::api::helpers::empty_dict()",
+                "ApiObject" => "crate::api::helpers::nil()",
+                other => panic!("{name}.{fname}: no empty value for {other}"),
+            };
+            writeln!(code, "            {}: {value},", rust_ident(fname)).unwrap();
+        }
+        code.push_str("        }\n    }\n}\n");
+    }
+
+    writeln!(
+        code,
+        "impl crate::api::keyset::KeyDict for KeyDict_{name} {{\n\
+         \x20   fn key_count(&self) -> usize {{ {} }}\n\
+         \x20   fn open(&mut self, {}: &[u8]) -> Option<(&'static core::ffi::CStr, crate::api::keyset::KeySlot<'_>)> {{",
+        keys.len(),
+        if keys.is_empty() { "_key" } else { "key" }
+    )
+    .unwrap();
+    if keys.is_empty() {
+        code.push_str("        None\n    }\n");
+    } else {
+        code.push_str("        use crate::api::keyset::KeySlot;\n        match key.len() {\n");
+        let mut by_len: BTreeMap<usize, Vec<(usize, &String)>> = BTreeMap::new();
+        for (i, key) in keys.iter().enumerate() {
+            by_len.entry(key.len()).or_default().push((i, key));
+        }
+        for (len, group) in &by_len {
+            writeln!(code, "            {len} => match key {{").unwrap();
+            for &(i, key) in group {
+                let set = mask.as_ref().map_or_else(String::new, |mask| {
+                    format!("self.{mask} |= 1u64 << {}; ", i + 1)
+                });
+                writeln!(
+                    code,
+                    "                b\"{key}\" => {{ {set}Some((c\"{key}\", KeySlot::{}(&mut self.{}))) }}",
+                    variant(key),
+                    ident(key)
+                )
+                .unwrap();
+            }
+            code.push_str("                _ => None,\n            },\n");
+        }
+        code.push_str("            _ => None,\n        }\n    }\n");
+    }
+
+    for (method, only_refs) in [("visit_set", false), ("visit_refs", true)] {
+        let fields: Vec<_> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| (i, key, variant(key)))
+            .filter(|(_, _, variant)| {
+                !only_refs || matches!(variant.as_str(), "Object" | "Dict" | "LuaRef")
+            })
+            .collect();
+        let visit = if fields.is_empty() { "_visit" } else { "visit" };
+        writeln!(
+            code,
+            "    fn {method}(&self, {visit}: &mut dyn FnMut(&'static core::ffi::CStr, crate::api::keyset::KeyValue)) {{"
+        )
+        .unwrap();
+        if !fields.is_empty() {
+            code.push_str("        use crate::api::keyset::KeyValue;\n");
+        }
+        for (i, key, variant) in fields {
+            let call = format!(
+                "visit(c\"{key}\", KeyValue::{variant}(self.{}));",
+                ident(key)
+            );
+            match &mask {
+                Some(mask) => writeln!(
+                    code,
+                    "        if self.{mask} & (1u64 << {}) != 0 {{ {call} }}",
+                    i + 1
+                ),
+                None => writeln!(code, "        {call}"),
+            }
+            .unwrap();
+        }
+        code.push_str("    }\n");
+    }
+    code.push_str("}\n");
 }
 
 /// Renders `OUT_DIR/keydict_masks.rs`: one module per keyset with optional keys,
@@ -1027,10 +1169,10 @@ fn emit_handle_fn(
         } else if aty.starts_with("KeyDict_") {
             writeln!(
                 code,
-                "        let mut arg_{j}: {aty} = core::mem::zeroed();\n\
+                "        let mut arg_{j} = {aty}::default();\n\
                  \x20       let item_{j} = *args.items.add({i});\n\
                  \x20       if item_{j}.kind == 6 {{\n\
-                 \x20           if !api_dict_to_keydict((&raw mut arg_{j}).cast(), {aty}_get_field, item_{j}.data.dict, error) {{ return nil_object(); }}\n\
+                 \x20           if !super::helpers::dict_to_key(&mut arg_{j}, item_{j}.data.dict, &mut *error) {{ return nil_object(); }}\n\
                  \x20       }} else if item_{j}.kind == 5 && item_{j}.data.array.size == 0 {{\n\
                  \x20       }} else {{ {err_stmt} }}"
             )
@@ -1129,10 +1271,10 @@ fn emit_handle_fn(
         if f.can_fail {
             code.push_str("        if (*error).kind != -1 { return nil_object(); }\n");
         }
-        if let Some(kname) = ret_rt.strip_prefix("KeyDict_") {
+        if ret_rt.starts_with("KeyDict_") {
             writeln!(
                 code,
-                "        let d = api_keydict_to_dict((&raw mut rv).cast(), (&raw const {kname}_table.0).cast::<Key>().cast_mut(), {kname}_table.0.len(), arena);\n\
+                "        let d = super::helpers::key_to_dict(&rv, arena.as_mut());\n\
                  \x20       ApiObject {{ kind: 6, data: ApiData {{ dict: d }} }}"
             )
             .unwrap();
@@ -1266,7 +1408,6 @@ fn emit_lua_api_fn(
         KeyDict {
             idx: usize,
             kty: String,
-            table: String,
             luaref_mask: Option<u64>,
         },
         Scalar {
@@ -1288,7 +1429,6 @@ fn emit_lua_api_fn(
             pops.push(PopKind::KeyDict {
                 idx: j,
                 kty: pt.clone(),
-                table: format!("{kname}_table"),
                 luaref_mask: keyset_luaref_mask.get(kname).copied().flatten(),
             });
         } else {
@@ -1405,13 +1545,12 @@ fn emit_lua_api_fn(
             PopKind::KeyDict {
                 idx,
                 kty,
-                table,
                 luaref_mask,
             } => {
                 if let Some(mask) = *luaref_mask {
                     writeln!(
                         code,
-                        "            let mut arg{idx}: {kty} = core::mem::zeroed();\n\
+                        "            let mut arg{idx} = {kty}::default();\n\
                          \x20           let mut popped_{idx} = false;"
                     )
                     .unwrap();
@@ -1425,15 +1564,11 @@ fn emit_lua_api_fn(
                     cleanups.push((
                         *idx,
                         format!(
-                            "if {cond} {{ api_luarefs_free_keydict((&raw mut arg{idx}).cast(), (&raw const {table}.0).cast::<Key>().cast_mut()); }}"
+                            "if {cond} {{ reovim_ui::api::helpers::free_keydict_refs(&arg{idx}); }}"
                         ),
                     ));
                 } else {
-                    writeln!(
-                        code,
-                        "            let mut arg{idx}: {kty} = core::mem::zeroed();"
-                    )
-                    .unwrap();
+                    writeln!(code, "            let mut arg{idx} = {kty}::default();").unwrap();
                 }
             }
             PopKind::Scalar {
@@ -1464,17 +1599,14 @@ fn emit_lua_api_fn(
     for p in &pops {
         match p {
             PopKind::KeyDict {
-                idx,
-                kty,
-                luaref_mask,
-                ..
+                idx, luaref_mask, ..
             } => {
                 if luaref_mask.is_some() {
                     writeln!(code, "                popped_{idx} = true;").unwrap();
                 }
                 writeln!(
                     code,
-                    "                nlua_pop_keydict(lstate, (&raw mut arg{idx}).cast(), {kty}_get_field, (&raw mut err_param).cast(), &mut arena, &mut err);\n\
+                    "                nlua_pop_keydict(lstate, &mut arg{idx}, (&raw mut err_param).cast(), &mut arena, &mut err);\n\
                      \x20               if err.kind != -1 {{ break 'call; }}"
                 )
                 .unwrap();
@@ -1557,12 +1689,8 @@ fn emit_lua_api_fn(
                 "                if lua_gettop(lstate) == 0 {{ {push_fn}(lstate, {val_expr}, 3); }}"
             )
             .unwrap();
-        } else if let Some(kname) = ret_rt.strip_prefix("KeyDict_") {
-            writeln!(
-                code,
-                "                nlua_push_keydict(lstate, (&raw mut ret).cast(), (&raw const {kname}_table.0).cast::<Key>().cast_mut());"
-            )
-            .unwrap();
+        } else if ret_rt.starts_with("KeyDict_") {
+            writeln!(code, "                nlua_push_keydict(lstate, &ret);").unwrap();
         } else {
             let special = f.since.is_some_and(|s| s < 11);
             let flags = if special { 3 } else { 2 };

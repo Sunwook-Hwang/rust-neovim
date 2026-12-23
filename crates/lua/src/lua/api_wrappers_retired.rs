@@ -31,12 +31,13 @@ use crate::{
     api::{
         dispatch_retired::*,
         helpers::{
-            Hash, Key, api_clear_error, api_free_dict, api_free_object, api_free_string,
+            api_clear_error, api_free_dict, api_free_object, api_free_string,
             entry_api_free_array as api_free_array,
             entry_api_luarefs_free_dict as api_luarefs_free_dict,
             entry_api_luarefs_free_object as api_luarefs_free_object,
             entry_api_set_error as api_set_error,
         },
+        keyset::KeyDict,
     },
     command::ex_docmd_retired::expr_map_locked,
     completion::ex_getln_retired::{
@@ -61,37 +62,21 @@ fn nlua_is_deferred_safe() -> bool {
 use super::executor::reovim_lua_free_ref as api_free_luaref;
 
 #[inline(always)]
-unsafe fn api_luarefs_free_keydict(value: *mut c_void, table: *mut Key) {
-    // SAFETY: Caller passes a valid initialized KeyDict pointer and matching static Key table.
-    unsafe { crate::api::helpers::entry_api_luarefs_free_keydict(value, table.cast_const()) }
-}
-
-#[inline(always)]
 unsafe fn nlua_pop_keydict(
     state: *mut State,
-    output: *mut c_void,
-    lookup: Hash,
+    options: &mut dyn KeyDict,
     err_param: *mut *mut u8,
     arena: *mut Arena,
     err: *mut ApiError,
 ) {
-    // SAFETY: Valid Lua state, zeroed KeyDict output buffer, static lookup fn, Arena, and ApiError.
-    unsafe {
-        super::converter_retired::entry_nlua_pop_keydict(
-            state,
-            output,
-            core::mem::transmute::<Hash, super::FieldLookup>(lookup),
-            err_param,
-            arena,
-            err,
-        )
-    }
+    // SAFETY: Valid Lua state, error parameter, Arena, and ApiError.
+    unsafe { super::pop_keydict(LuaStack::from_raw(state), options, err_param, arena, err) }
 }
 
 #[inline(always)]
-unsafe fn nlua_push_keydict(state: *mut State, value: *mut c_void, table: *mut Key) {
-    // SAFETY: Valid Lua state, initialized KeyDict, and matching static Key table.
-    unsafe { super::converter_retired::entry_nlua_push_keydict(state, value, table.cast()) }
+unsafe fn nlua_push_keydict(state: *mut State, options: &dyn KeyDict) {
+    // SAFETY: Valid Lua state and live option values.
+    unsafe { super::push_keydict(LuaStack::from_raw(state), options) }
 }
 
 // Direct stack-index readers: zero `lua_pop` calls and zero `arena_memdupz` copies.
@@ -153,33 +138,6 @@ const EMPTY_API_OBJECT: ApiObject = ApiObject {
     kind: 0,
     data: ApiData { integer: 0 },
 };
-
-fn empty_create_augroup_dict() -> KeyDict_create_augroup {
-    KeyDict_create_augroup {
-        is_set__create_augroup_: 0,
-        clear: false,
-    }
-}
-
-fn empty_echo_opts_dict() -> KeyDict_echo_opts {
-    KeyDict_echo_opts {
-        is_set__echo_opts_: 0,
-        err: false,
-        verbose: false,
-        _truncate: false,
-        kind: EMPTY_API_STRING,
-        id: EMPTY_API_OBJECT,
-        title: EMPTY_API_STRING,
-        status: EMPTY_API_STRING,
-        percent: 0,
-        source: EMPTY_API_STRING,
-        data: ApiDict {
-            size: 0,
-            capacity: 0,
-            items: core::ptr::null_mut(),
-        },
-    }
-}
 
 fn empty_echo_options() -> reovim_ui::api::vim::EchoOptions {
     reovim_ui::api::vim::EchoOptions {
@@ -466,12 +424,11 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
             size: 0,
         };
         let mut err_param: *const u8 = core::ptr::null();
-        let mut arg2 = empty_create_augroup_dict();
+        let mut arg2 = KeyDict_create_augroup::default();
         'call: {
             nlua_pop_keydict(
                 lstate,
-                (&raw mut arg2).cast(),
-                KeyDict_create_augroup_get_field,
+                &mut arg2,
                 (&raw mut err_param).cast(),
                 &mut arena,
                 &mut err,
@@ -786,12 +743,11 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
             size: 0,
         };
         let mut err_param: *const u8 = core::ptr::null();
-        let mut arg3 = empty_echo_opts_dict();
+        let mut arg3 = KeyDict_echo_opts::default();
         'call: {
             nlua_pop_keydict(
                 lstate,
-                (&raw mut arg3).cast(),
-                KeyDict_echo_opts_get_field,
+                &mut arg3,
                 (&raw mut err_param).cast(),
                 &mut arena,
                 &mut err,
@@ -1209,8 +1165,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_commands(lstate: *mut State) -> i3
         'call: {
             nlua_pop_keydict(
                 lstate,
-                (&raw mut arg1).cast(),
-                KeyDict_get_commands_get_field,
+                &mut arg1,
                 (&raw mut err_param).cast(),
                 &mut arena,
                 &mut err,
@@ -1286,8 +1241,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
         'call: {
             nlua_pop_keydict(
                 lstate,
-                (&raw mut arg2).cast(),
-                KeyDict_get_commands_get_field,
+                &mut arg2,
                 (&raw mut err_param).cast(),
                 &mut arena,
                 &mut err,
