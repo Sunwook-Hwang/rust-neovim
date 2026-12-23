@@ -129,8 +129,8 @@ unsafe extern "C-unwind" {
         badlen_out: *mut i32,
     ) -> i32;
     pub fn reovim_upcall_l3_sugcmd_cursor_line(len_out: *mut usize) -> *const u8;
-    pub fn reovim_upcall_l5i_buf_beep_flush();
-    pub fn reovim_upcall_l3_sugcmd_undo_save_cursor() -> bool;
+    pub safe fn reovim_upcall_l5i_buf_beep_flush();
+    pub safe fn reovim_upcall_l3_sugcmd_undo_save_cursor() -> bool;
     pub fn reovim_upcall_l3_sugcmd_apply_replace(
         lnum: i32,
         new_line: *mut u8,

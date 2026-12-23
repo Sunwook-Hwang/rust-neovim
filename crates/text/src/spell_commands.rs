@@ -12,8 +12,11 @@ use crate::upcalls::{
     reovim_upcall_l3_spell_command_arglist as reovim_spell_command_arglist,
     reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
-use core::{ffi::c_void, ptr};
-use reovim_base::live_state;
+use core::ptr;
+use reovim_base::{
+    live_state,
+    typed_refs::{LiveExarg, exarg},
+};
 
 const CMD_SPELLWRONG: i32 = 427;
 const CMD_SPELLRARE: i32 = 425;
@@ -25,11 +28,6 @@ const SPELL_ADD_RARE: i32 = 2;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
 const SBLOCKSIZE: i32 = 16000;
-
-const OFF_EA_ARG: usize = 0;
-const OFF_EA_CMDIDX: usize = 64;
-const OFF_EA_FORCEIT: usize = 76;
-const OFF_EA_LINE2: usize = 88;
 
 /// Pure Safe Rust parsed limits for the `'mkspellmem'` option (`start,increment,added`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,53 +88,49 @@ pub fn reload_one(fname: &core::ffi::CStr, added_word: bool) {
         parse(live_state::current_window().expect("curwin is set"));
     }
 }
-pub unsafe fn ex_spell(eap: *mut c_void) {
-    // SAFETY: Caller passes a live `exarg_T` pointer with NUL-terminated `arg`.
-    let (word, what, idx, undo) = unsafe {
-        let field = |offset: usize| *eap.cast::<u8>().add(offset).cast::<i32>();
-        let arg = *eap.cast::<u8>().add(OFF_EA_ARG).cast::<*mut u8>();
-        let cmd = field(OFF_EA_CMDIDX);
-        let what = if cmd == CMD_SPELLWRONG {
-            SPELL_ADD_BAD
-        } else if cmd == CMD_SPELLRARE {
-            SPELL_ADD_RARE
-        } else {
-            SPELL_ADD_GOOD
-        };
-        let idx = if field(OFF_EA_FORCEIT) != 0 {
-            0
-        } else {
-            field(OFF_EA_LINE2)
-        };
-        let word = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        (word, what, idx, cmd == CMD_SPELLUNDO)
+/// `:spellgood`, `:spellwrong`, `:spellrare` and `:spellundo`.
+pub fn ex_spell(command: LiveExarg<'_>) {
+    let id = command.read(exarg::COMMAND_ID);
+    let what = match id {
+        CMD_SPELLWRONG => SPELL_ADD_BAD,
+        CMD_SPELLRARE => SPELL_ADD_RARE,
+        _ => SPELL_ADD_GOOD,
     };
-    wordlist::add_word(word, what, idx, undo);
+    let index = if command.read(exarg::COMMAND_FORCE) != 0 {
+        0
+    } else {
+        command.read(exarg::LAST_LINE)
+    };
+    let word = command.read_cstr_bytes(exarg::ARGUMENT);
+    wordlist::add_word(word, what, index, id == CMD_SPELLUNDO);
 }
-pub unsafe fn ex_mkspell(eap: *mut c_void) {
-    // SAFETY: Caller passes a live `exarg_T` pointer with NUL-terminated `arg`.
-    unsafe {
-        let mut arg = *eap.cast::<u8>().add(OFF_EA_ARG).cast::<*mut u8>();
-        let mut ascii = false;
-        if b"-ascii".iter().enumerate().all(|(i, c)| *arg.add(i) == *c) {
-            ascii = true;
-            arg = arg.add(6);
-            while *arg == b' ' || *arg == b'\t' {
-                arg = arg.add(1);
-            }
+
+/// `:mkspell[!] [-ascii] {outname} {inname} ...`
+pub fn ex_mkspell(command: LiveExarg<'_>) {
+    let argument = command.read_cstr_bytes(exarg::ARGUMENT);
+    let (names, ascii) = match argument.strip_prefix(b"-ascii") {
+        Some(rest) => {
+            let blanks = rest.iter().take_while(|&&b| b == b' ' || b == b'\t');
+            (&rest[blanks.count()..], true)
         }
-        // Expand all the remaining arguments (e.g., $VIMRUNTIME).
-        let mut fcount = 0i32;
-        let mut fnames: *mut *mut u8 = ptr::null_mut();
-        if !reovim_spell_command_arglist(arg, &mut fcount, &mut fnames) {
+        None => (argument, false),
+    };
+    // A copy: splitting the arguments writes into them.
+    let mut names = [names, b"\0"].concat();
+    let mut count = 0i32;
+    let mut expanded: *mut *mut u8 = ptr::null_mut();
+    // SAFETY: `names` is NUL-terminated and writable, and both out parameters are writable. The call
+    // expands the names (e.g., $VIMRUNTIME) into `count` strings, which `free_wild` frees.
+    unsafe {
+        if !reovim_spell_command_arglist(names.as_mut_ptr(), &mut count, &mut expanded) {
             return;
         }
-        let forceit = *eap.cast::<u8>().add(OFF_EA_FORCEIT).cast::<i32>() != 0;
-        let fname_cstrs: Vec<&core::ffi::CStr> = (0..fcount.max(0) as usize)
-            .map(|i| core::ffi::CStr::from_ptr((*fnames.add(i)).cast()))
+        let files: Vec<&core::ffi::CStr> = (0..count.max(0) as usize)
+            .map(|i| core::ffi::CStr::from_ptr((*expanded.add(i)).cast()))
             .collect();
-        builder::build(&fname_cstrs, ascii, forceit, false);
-        free_wild(fcount, fnames);
+        let force = command.read(exarg::COMMAND_FORCE) != 0;
+        builder::build(&files, ascii, force, false);
+        free_wild(count, expanded);
     }
 }
 
@@ -156,12 +150,6 @@ pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
         OK
     }
 }
-/// # Safety
-/// `eap` is a live `exarg_T`.
-pub use ex_mkspell as reovim_spell_command_ex_mkspell;
-/// # Safety
-/// `eap` is a live `exarg_T`.
-pub use ex_spell as reovim_spell_command_ex_spell;
 
 #[cfg(test)]
 mod spell_commands_safe_tests {

@@ -28,7 +28,9 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::typed_refs::{LiveBuffer, LiveSynBlock, LiveWindow, buf, synblock, win};
+use reovim_base::typed_refs::{
+    LiveBuffer, LiveExarg, LiveSynBlock, LiveWindow, buf, synblock, win,
+};
 
 macro_rules! global_ptr {
     (cell $fn_name:ident, $sym:ident, $ty:ty) => {
@@ -402,16 +404,20 @@ pub use suggest_drive::{
 /// Matches C `ex_mkspell` ABI contract.
 #[unsafe(export_name = "ex_mkspell")]
 pub unsafe extern "C-unwind" fn entry_ex_mkspell(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { commands::reovim_spell_command_ex_mkspell(eap) }
+    // SAFETY: the caller passes a live `exarg_T`.
+    if let Some(command) = unsafe { LiveExarg::from_raw(eap) } {
+        commands::ex_mkspell(command);
+    }
 }
 
 /// # Safety
 /// Matches C `ex_spell` ABI contract.
 #[unsafe(export_name = "ex_spell")]
 pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { commands::reovim_spell_command_ex_spell(eap) }
+    // SAFETY: the caller passes a live `exarg_T`.
+    if let Some(command) = unsafe { LiveExarg::from_raw(eap) } {
+        commands::ex_spell(command);
+    }
 }
 
 #[cfg(test)]

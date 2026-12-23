@@ -1,6 +1,7 @@
 //! Drivers of the spelling suggestion search: the 'spellsuggest' option, the expression and
 //! file methods, the special "the the" case and the sequence of word and sound searches.
 use crate::spell_characters as characters;
+use crate::spell_language::next_part;
 use crate::spell_lookup as lookup;
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
@@ -16,20 +17,20 @@ use crate::upcalls::{
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
-use reovim_base::SyncCell;
 use reovim_base::allocation;
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
 use reovim_base::{
     garray::{self, GArray},
     hlf::HLF_COUNT,
     libc_ext::fclose,
+    live_state::StringOption,
     text, utf8,
 };
 
 #[allow(non_upper_case_globals)]
-pub static sps_limit: SyncCell<i32> = SyncCell::new(9999);
+pub static sps_limit: AtomicI32 = AtomicI32::new(9999);
 
 const MAXWLEN: usize = 254;
 const MAXPATHL: usize = 4096;
@@ -90,53 +91,32 @@ pub(crate) fn parse_sps_numeric_limit(item: &[u8]) -> Option<i32> {
     Some(val.min(i64::from(i32::MAX)) as i32)
 }
 
-/// Check the 'spellsuggest' option and set the method flags and the limit.
-/// # Safety
-/// Must be called on the main editor thread with live spell globals.
-pub unsafe fn check_sps() -> i32 {
-    // SAFETY: Main-thread option pointer and spell globals are live.
-    unsafe {
-        let mut buf = vec![0u8; MAXPATHL];
-        *sps_flags.get() = 0;
-        *sps_limit.get() = 9999;
-        let mut p = reovim_base::live_state::StringOption::SpellSuggest
-            .as_ptr()
-            .cast_mut();
-        while *p != 0 {
-            copy_option_part(
-                &mut p,
-                buf.as_mut_ptr(),
-                MAXPATHL,
-                c",".as_ptr().cast_mut().cast(),
-            );
-            let item = bytes(buf.as_ptr());
-            let mut f = 0;
-            if item.first().is_some_and(u8::is_ascii_digit) {
-                match parse_sps_numeric_limit(item) {
-                    Some(limit) => *sps_limit.get() = limit,
-                    None => f = -1,
-                }
-            } else {
-                match parse_sps_non_numeric_item(item) {
-                    Some(SpsOptionKind::Method(method)) => f = method,
-                    Some(SpsOptionKind::External) => {}
-                    None => f = -1,
-                }
+/// The method flags and the limit that `'spellsuggest'` asks for; `None` when an item is wrong.
+fn parse_sps(mut option: &[u8]) -> Option<(i32, i32)> {
+    let (mut flags, mut limit) = (0, 9999);
+    let mut item = [0u8; MAXPATHL];
+    while !option.is_empty() {
+        let len = next_part(&mut option, &mut item);
+        let item = &item[..len];
+        if item.first().is_some_and(u8::is_ascii_digit) {
+            limit = parse_sps_numeric_limit(item)?;
+        } else if let SpsOptionKind::Method(method) = parse_sps_non_numeric_item(item)? {
+            if flags != 0 && method != 0 {
+                return None;
             }
-            if f == -1 || (*sps_flags.get() != 0 && f != 0) {
-                *sps_flags.get() = SPS_BEST;
-                *sps_limit.get() = 9999;
-                return FAIL;
-            }
-            if f != 0 {
-                *sps_flags.get() = f;
-            }
+            flags = flags.max(method);
         }
-        if *sps_flags.get() == 0 {
-            *sps_flags.get() = SPS_BEST;
-        }
-        OK
     }
+    Some((if flags == 0 { SPS_BEST } else { flags }, limit))
+}
+
+/// Check the 'spellsuggest' option and set the method flags and the limit.
+pub fn check_sps() -> i32 {
+    let parsed = StringOption::SpellSuggest.with(|option| parse_sps(option.to_bytes()));
+    let (flags, limit) = parsed.unwrap_or((SPS_BEST, 9999));
+    sps_flags.store(flags, Ordering::Relaxed);
+    sps_limit.store(limit, Ordering::Relaxed);
+    if parsed.is_some() { OK } else { FAIL }
 }
 fn finish_list(su: &mut SugInfo) {
     // Remove bogus suggestions, sort and truncate at "maxcount".
@@ -290,8 +270,7 @@ fn try_change(su: &mut SugInfo) {
 }
 /// Find suggestions for the internal method indicated by the 'spellsuggest' flags.
 fn suggest_intern(su: &mut SugInfo, interactive: bool) {
-    // SAFETY: Main-thread read of `sps_flags`.
-    let flags = unsafe { *sps_flags.get() };
+    let flags = sps_flags.load(Ordering::Relaxed);
     // Load the .sug file(s) that are available and not done yet.
     sugload::load();
     // 1. Try special cases, such as repeating a word: "the the" -> "the".
@@ -376,19 +355,20 @@ fn atoi(text: &[u8]) -> i32 {
     }
     (if negative { n.wrapping_neg() } else { n }) as i32
 }
-/// Find spell suggestions for the word at the start of `badptr` and leave them in `su`.
+/// Find spell suggestions for the word at the start of `bad` and leave them in `su`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn find_suggest(
-    badptr: *mut u8,
+    bad: &CStr,
     badlen: i32,
-    su: *mut SugInfo,
+    su: &mut SugInfo,
     maxcount: i32,
     banbadword: bool,
     need_cap: bool,
     interactive: bool,
 ) {
-    // SAFETY: Caller passes NUL-terminated `badptr` and writable `su`.
+    // SAFETY: `badptr` is NUL-terminated and only read.
     unsafe {
+        let badptr = bad.as_ptr().cast_mut().cast::<u8>();
         let mut flagged = false;
         let mut buf = vec![0u8; MAXPATHL];
         let mut do_combine = false;
@@ -396,12 +376,12 @@ pub(crate) fn find_suggest(
 
         // Set the info in "*su".
         *su = SugInfo::default();
-        if *badptr == 0 {
+        if bad.is_empty() {
             return;
         }
 
-        (*su).badline = CStr::from_ptr(badptr.cast()).to_bytes_with_nul().to_vec();
-        (*su).badlen = if badlen != 0 {
+        su.badline = bad.to_bytes_with_nul().to_vec();
+        su.badlen = if badlen != 0 {
             badlen
         } else {
             let mut attr = HLF_COUNT;
@@ -415,25 +395,27 @@ pub(crate) fn find_suggest(
             flagged = attr != HLF_COUNT;
             len
         };
-        (*su).maxcount = maxcount;
-        (*su).maxscore = SCORE_MAXINIT;
-        (*su).badlen = (*su).badlen.min(MAXWLEN as i32 - 1);
-        let len = (*su).badlen as usize;
-        ptr::copy_nonoverlapping(badptr, (*su).badword.as_mut_ptr(), len);
-        (*su).badword[len] = 0;
+        su.maxcount = maxcount;
+        su.maxscore = SCORE_MAXINIT;
+        su.badlen = su.badlen.min(MAXWLEN as i32 - 1);
+        let len = su.badlen as usize;
+        ptr::copy_nonoverlapping(badptr, su.badword.as_mut_ptr(), len);
+        su.badword[len] = 0;
         characters::reovim_spell_casefold(
             reovim_base::live_state::current_window_ptr(),
             badptr,
-            (*su).badlen,
-            (*su).fbadword.as_mut_ptr(),
+            su.badlen,
+            su.fbadword.as_mut_ptr(),
             MAXWLEN as i32,
         );
         // TODO(vim): make sure su_badword and su_fbadword always end with NUL.
-        (*su).fbadword[len] = 0;
+        su.fbadword[len] = 0;
 
         // get caps flags for bad word
         let su_ref = &mut *su;
-        su_ref.badflags = suggest_score::badword_captype(&su_ref.badword[..len]);
+        // Visual mode can end inside a character: its case is the one of the whole character.
+        let text = bad.to_bytes();
+        su_ref.badflags = suggest_score::badword_captype(&text[..characters::char_end(text, len)]);
         if need_cap {
             su_ref.badflags |= WF_ONECAP;
         }
@@ -512,11 +494,11 @@ pub(crate) fn find_suggest(
                 // Use list of suggestions in a file.
                 suggest_file(su_ref, CStr::from_ptr(buf.as_ptr().add(5).cast()));
             } else if item.starts_with(b"timeout:") {
-                *spell_suggest_timeout.get() = atoi(&item[8..]);
+                spell_suggest_timeout.store(atoi(&item[8..]), Ordering::Relaxed);
             } else if !did_intern {
                 // Use internal method once.
                 suggest_intern(su_ref, interactive);
-                if *sps_flags.get() & SPS_DOUBLE != 0 {
+                if sps_flags.load(Ordering::Relaxed) & SPS_DOUBLE != 0 {
                     do_combine = true;
                 }
                 did_intern = true;
@@ -540,15 +522,7 @@ fn suggest_list_of(
     // SAFETY: `word` is a NUL-terminated buffer and `gap` is an uninitialized `GArray`.
     unsafe {
         let mut sug = SugInfo::default();
-        find_suggest(
-            word.as_ptr().cast_mut().cast(),
-            0,
-            &mut sug,
-            maxcount,
-            false,
-            need_cap,
-            interactive,
-        );
+        find_suggest(word, 0, &mut sug, maxcount, false, need_cap, interactive);
 
         // Make room in "gap".
         let count = sug.ga.len() as i32;

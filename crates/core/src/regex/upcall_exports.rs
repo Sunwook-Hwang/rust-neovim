@@ -107,7 +107,10 @@ upcall_export!(
     crate::spell::incoming::reovim_spell_table_init_direct()
 );
 upcall_export!(reovim_upcall_l3_spell_check_msm, () -> i32, crate::spell::retired::entry_spell_check_msm());
-upcall_export!(reovim_upcall_l3_spell_check_sps, () -> i32, crate::spell::retired::entry_spell_check_sps());
+#[unsafe(export_name = "reovim_upcall_l3_spell_check_sps")]
+pub(crate) extern "C-unwind" fn reovim_upcall_l3_spell_check_sps() -> i32 {
+    crate::spell::retired::entry_spell_check_sps()
+}
 upcall_export!(reovim_upcall_l3_spell_check_window, (wp: *mut c_void) -> bool, crate::spell::retired::entry_spell_check_window(wp));
 upcall_export!(
     reovim_upcall_l3_spell_delete_wordlist,

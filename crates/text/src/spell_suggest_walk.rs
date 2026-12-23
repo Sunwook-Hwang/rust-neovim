@@ -9,8 +9,8 @@ use crate::spell_suggest_sound as suggest_sound;
 use crate::upcalls::{
     reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
+use core::sync::atomic::{AtomicI32, Ordering};
 use core::{ffi::CStr, mem, ptr};
-use reovim_base::SyncCell;
 use reovim_base::grapheme::utf_iscomposing_legacy as utf_iscomposing;
 use reovim_base::{
     grapheme::{self, utf8proc_grapheme_break_stateful},
@@ -19,7 +19,7 @@ use reovim_base::{
 use std::time::{Duration, Instant};
 
 #[allow(non_upper_case_globals)]
-pub static spell_suggest_timeout: SyncCell<i32> = SyncCell::new(5000);
+pub static spell_suggest_timeout: AtomicI32 = AtomicI32::new(5000);
 
 /// When a walk started at `start` has to give up; `None` when the `timeout:` item of
 /// `'spellsuggest'` is zero or negative, which means no limit.
@@ -351,7 +351,10 @@ fn trie_walk(
         }
 
         // The loop may take an indefinite amount of time. Break out after some time.
-        let deadline = walk_deadline(Instant::now(), *spell_suggest_timeout.get());
+        let deadline = walk_deadline(
+            Instant::now(),
+            spell_suggest_timeout.load(Ordering::Relaxed),
+        );
 
         // TRY_DEEPER(): whether going one level deeper with "add" more score is possible.
         macro_rules! try_deeper {

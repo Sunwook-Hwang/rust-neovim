@@ -25,7 +25,6 @@ pub static spelltab: SyncCell<Table> = SyncCell::new(Table {
 #[allow(non_upper_case_globals)]
 pub static did_set_spelltab: SyncCell<bool> = SyncCell::new(false);
 
-pub const OFF_W_P_SPELL: usize = 1036;
 pub const OFF_B_P_SPL: usize = 1104;
 pub const OFF_B_CHARTAB: usize = 5592;
 
@@ -91,7 +90,7 @@ pub(crate) fn cluster_len_spell(bytes: &[u8], arabic: bool) -> usize {
 }
 
 #[inline]
-fn decode_first_char(bytes: &[u8]) -> (usize, i32) {
+pub(crate) fn decode_first_char(bytes: &[u8]) -> (usize, i32) {
     let Some(&first) = bytes.first() else {
         return (0, 0);
     };
@@ -100,6 +99,16 @@ fn decode_first_char(bytes: &[u8]) -> (usize, i32) {
     } else {
         utf8::decode_with_length_slice(bytes)
     }
+}
+
+/// The end of the character of `text` that has byte `len - 1`.
+pub(crate) fn char_end(text: &[u8], len: usize) -> usize {
+    let arabic = arabic_shaping();
+    let mut end = 0;
+    while end < len.min(text.len()) {
+        end += cluster_len_spell(&text[end..], arabic).max(1);
+    }
+    end.min(text.len())
 }
 
 /// The word character and case tables.

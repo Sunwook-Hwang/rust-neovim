@@ -11,10 +11,11 @@ use crate::upcalls::{
     reovim_upcall_l0_siemsg_bytes as siemsg_bytes, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
 };
 use core::ffi::CStr;
-use reovim_base::{SyncCell, utf8};
+use core::sync::atomic::{AtomicI32, Ordering};
+use reovim_base::utf8;
 
 #[allow(non_upper_case_globals)]
-pub static sps_flags: SyncCell<i32> = SyncCell::new(1); // SPS_BEST
+pub static sps_flags: AtomicI32 = AtomicI32::new(1); // SPS_BEST
 
 const MAXWLEN: usize = 254;
 const WF_REGION: i32 = 0x01;
@@ -328,8 +329,7 @@ pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &L
     let mut theword = [0u8; MAXWLEN];
     let mut orgnr = 0i32;
     let ftrie = &slang.sl_ftrie;
-    // SAFETY: `sps_flags` is a main-thread global `SyncCell<i32>`.
-    let is_double = unsafe { *sps_flags.get() & SPS_DOUBLE != 0 };
+    let is_double = sps_flags.load(Ordering::Relaxed) & SPS_DOUBLE != 0;
 
     while !nrline.is_empty() {
         // The wordnr was stored in a NUL terminated byte string of 1, 2, 3 or 4 bytes.

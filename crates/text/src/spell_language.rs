@@ -337,7 +337,7 @@ fn file_tail(path: &[u8]) -> &[u8] {
 }
 
 /// Takes the next comma separated part off `list`; returns its length in `out`.
-fn next_part(list: &mut &[u8], out: &mut [u8]) -> usize {
+pub(crate) fn next_part(list: &mut &[u8], out: &mut [u8]) -> usize {
     let (len, used) = text::copy_option_part_bytes(list, b",", out);
     *list = &list[used..];
     *list = &list[text::skip_to_option_part_offset(list)..];

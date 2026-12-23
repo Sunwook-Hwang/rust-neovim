@@ -40,9 +40,19 @@ pub(crate) fn back(base: *const u8, p: *mut u8) -> *mut u8 {
     // SAFETY: `p > base` points within the NUL-terminated UTF-8 line starting at `base`.
     unsafe { p.sub(utf_head_off(base, p.sub(1)) as usize + 1) }
 }
+/// Where the character in front of `at` starts, its composing characters included.
+pub(crate) fn char_before(line: &core::ffi::CStr, at: usize) -> usize {
+    let Some(last) = at.min(line.count_bytes()).checked_sub(1) else {
+        return 0;
+    };
+    let base = line.as_ptr().cast::<u8>();
+    // SAFETY: `last` is inside the NUL-terminated line.
+    let offset = unsafe { utf_head_off(base, base.add(last)) };
+    last - offset as usize
+}
 use decor_spell_col as decor_column;
 use syn_can_spell as can_syntax;
-fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
+pub(crate) fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
     // SAFETY: `w` is a live window pointer and `n` is a valid 1-based line number.
     unsafe {
         let mut block = SpellBlock::of_window(w);
@@ -100,7 +110,7 @@ fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
         result
     }
 }
-fn move_to(
+pub(crate) fn move_to(
     mut window: LiveWindowMut<'_>,
     dir: i32,
     behavior: i32,
