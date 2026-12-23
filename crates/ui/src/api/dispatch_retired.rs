@@ -1,5 +1,5 @@
 //! Retired `api/private/dispatch.c` (REOVIM_RUST_CORE): all generated `KeyDict_*` layouts,
-//! `*_table` / `*_hash` / `KeyDict_*_get_field` lookup tables, `handle_*` RPC wrappers,
+//! the lookup tables of the ShaDa structs, `handle_*` RPC wrappers,
 //! `method_handlers[]`, `reovim_api_dispatch_host`, and `msgpack_rpc_get_handler_for`.
 #![allow(
     non_upper_case_globals,

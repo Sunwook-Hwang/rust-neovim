@@ -767,6 +767,11 @@ fn keyset_typename_const(ty: Option<&str>) -> i32 {
     }
 }
 
+/// The ShaDa reader (`event/unpacker`) writes the fields of these structs by offset.
+fn is_filled_by_offset(ks: &KeysetDef) -> bool {
+    ks.name.starts_with("_shada_")
+}
+
 pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
     let mut code = String::new();
     for ks in keysets {
@@ -787,7 +792,7 @@ pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
             writeln!(code, "    pub {ident}: {rust_ty},").unwrap();
         }
         code.push_str("}\n");
-        if !ks.name.starts_with("_shada_") {
+        if !is_filled_by_offset(ks) {
             render_keydict_impl(&mut code, ks);
         }
     }
@@ -975,8 +980,9 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
     let mut code = String::new();
     let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
 
-    // 1. KeySetLink tables + `*_hash` + `KeyDict_*_get_field`
-    for ks in &model.keysets {
+    // 1. KeySetLink tables + `*_hash` + `KeyDict_*_get_field`, for the structs that the ShaDa
+    // reader fills by offset; every other option struct is reached through `KeyDict`.
+    for ks in model.keysets.iter().filter(|ks| is_filled_by_offset(ks)) {
         let (neworder, _) = hashy_order(&ks.keys);
         let n = neworder.len() + 1;
         writeln!(
