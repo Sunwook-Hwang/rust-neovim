@@ -2854,7 +2854,7 @@ evaluation!(before_set_vvar, reovim_before_set_vvar, (e, name: *const u8, item: 
                     (*tv).data.string = ptr::null_mut();
                 }
             } else {
-                let num = safe_tv::get_number(&*tv);
+                let num = safe_tv::number_or_zero(&*tv);
                 (*target).data.number = num;
                 let bytes = CStr::from_ptr(name.cast()).to_bytes();
                 match classify_vvar_side_effect(bytes, num) {

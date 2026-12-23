@@ -266,7 +266,7 @@ pub(crate) fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist:
         hosts::reovim_system_shell_error(i64::from(status));
         if !result.is_null() {
             if retlist {
-                let keep = args.get(2).map_or(0, |a| safe_tv::get_number(a) as i32);
+                let keep = args.get(2).map_or(0, |a| safe_tv::number_or_zero(a) as i32);
                 let list = crate::value::expression::reovim_string_to_list(result, read, keep != 0);
                 ret.data.list = list;
                 if !list.is_null() {

@@ -251,7 +251,7 @@ fn get_lval_blob(
     lp.first = if empty {
         0
     } else {
-        safe_tv::get_number(first) as i32
+        safe_tv::number_or_zero(first) as i32
     };
     if !crate::value::validate_blob_index(len, i64::from(lp.first)) {
         if !quiet {
@@ -260,7 +260,7 @@ fn get_lval_blob(
         return false;
     }
     if lp.range && !lp.empty_end {
-        lp.last = safe_tv::get_number(last) as i32;
+        lp.last = safe_tv::number_or_zero(last) as i32;
         if !crate::value::validate_blob_range(len, i64::from(lp.first), i64::from(lp.last)) {
             if !quiet {
                 safe_tv::emit_number_error(
@@ -288,7 +288,7 @@ fn get_lval_list(
     lp.first = if empty {
         0
     } else {
-        safe_tv::get_number(first) as i32
+        safe_tv::number_or_zero(first) as i32
     };
     lp.dict = ptr::null_mut();
     lp.list = list_ptr;
@@ -303,7 +303,7 @@ fn get_lval_list(
             return false;
         }
         if lp.range && !lp.empty_end {
-            lp.last = safe_tv::get_number(last) as i32;
+            lp.last = safe_tv::number_or_zero(last) as i32;
             if crate::value::reovim_tv_list_check_range_index_two(
                 lp.list,
                 ptr::addr_of_mut!(lp.first),

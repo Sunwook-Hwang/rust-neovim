@@ -987,7 +987,7 @@ fn resolve_index_bounds(
     verbose: bool,
 ) -> Option<(i64, i64)> {
     let n1 = if kind != DICT {
-        first.map_or(0, safe_tv::get_number)
+        first.map_or(0, safe_tv::number_or_zero)
     } else {
         0
     };
@@ -998,7 +998,7 @@ fn resolve_index_bounds(
             }
             return None;
         }
-        second.map_or(i64::MAX, safe_tv::get_number)
+        second.map_or(i64::MAX, safe_tv::number_or_zero)
     } else {
         0
     };
