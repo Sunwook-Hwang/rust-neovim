@@ -133,8 +133,8 @@ fn swap_global<T: Copy, const N: usize>(
 }
 
 #[inline]
-fn cmdmod_keep_op_marks() -> bool {
-    (global_rw_at::<i32, _, 8>(&crate::startup::globals_retired::cmdmod, None) & 0x0040) != 0
+fn cmdmod_lockmarks() -> bool {
+    crate::value::window::host::command_flags_val() & crate::value::window::LOCK_MARKS_FLAG != 0
 }
 
 #[inline]
@@ -291,7 +291,7 @@ fn trailing_eol_absent(b: LiveBuffer<'_>) -> bool {
 
 #[inline]
 fn set_curbuf_op_marks(start: Position, end: Position) {
-    if !cmdmod_keep_op_marks() {
+    if !cmdmod_lockmarks() {
         let mut b = curbuf_live_mut();
         b.write(buf::OP_START, start);
         b.write(buf::OP_END, end);
@@ -905,7 +905,7 @@ fn op_shift(oap: &mut OperatorArguments, curs_top: bool, amount: i32) {
     }
 
     // Set "'[" and "']" marks.
-    if !cmdmod_keep_op_marks() {
+    if !cmdmod_lockmarks() {
         let end_len = crate::cursor::buf_line_len(crate::cursor::curbuf(), end.line);
         let mut b = curbuf_live_mut();
         b.write(buf::OP_START, start);
@@ -2155,7 +2155,7 @@ fn op_function(oap: &OperatorArguments) {
         // in the function; the callback shim saves and restores them.
         ops_hf::opfunc_call(motion_type);
 
-        if cmdmod_keep_op_marks() {
+        if cmdmod_lockmarks() {
             // the function may have switched buffers
             let mut b = curbuf_live_mut();
             b.write(buf::OP_START, orig_start);
@@ -2522,7 +2522,7 @@ fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) {
 
         // Set '[ mark if something changed. Keep the last end
         // position from do_addsub().
-        if change_cnt > 0 && !cmdmod_keep_op_marks() {
+        if change_cnt > 0 && !cmdmod_lockmarks() {
             curbuf_live_mut().write(buf::OP_START, startpos);
         }
 
@@ -2978,7 +2978,7 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                 }
             };
 
-            if !cmdmod_keep_op_marks() {
+            if !cmdmod_lockmarks() {
                 let mut b = curbuf_live_mut();
                 b.write(buf::OP_START, startpos);
                 let mut op_end = endpos;
@@ -3125,7 +3125,7 @@ fn do_join(
                 .map_or(&line_buf[..], |c| c.to_bytes());
             let mut curr_off = 0usize;
 
-            if t == 0 && setmark && !cmdmod_keep_op_marks() {
+            if t == 0 && setmark && !cmdmod_lockmarks() {
                 // Set the '[ mark.
                 let mut b = curbuf_live_mut();
                 let mut op_start = b.read(buf::OP_START);
@@ -3208,7 +3208,7 @@ fn do_join(
 
         ml_replace_line(cur_line, joined_buf);
 
-        if setmark && !cmdmod_keep_op_marks() {
+        if setmark && !cmdmod_lockmarks() {
             // Set the '] mark.
             let mut b = curbuf_live_mut();
             let mut op_end = b.read(buf::OP_END);
@@ -4260,7 +4260,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
         }
     }
 
-    if !cmdmod_keep_op_marks() {
+    if !cmdmod_lockmarks() {
         let mut b = curbuf_live_mut();
         let mut op_end = b.as_ref().read(buf::OP_END);
         if oap.motion == MT_BLOCK_WISE {
