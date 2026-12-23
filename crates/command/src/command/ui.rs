@@ -1,9 +1,10 @@
 //! Ex UI connection, Lua command dispatch and tab-list controllers.
 use super::{ex_docmd_retired::ui_native as native, ranges::Exarg};
 use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
+use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 use crate::{
-    decoration::ApiError, environment::access::os_getenv_noalloc, event::lifecycle::leave::getout,
-    message::msg_putchar, upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck,
+    decoration::ApiError, environment::access::os_getenv_noalloc, message::msg_putchar,
+    upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -130,25 +131,29 @@ fn detach_current_ui() {
     }
 }
 pub(crate) fn reovim_ex_connect(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let stop = e.forceit != 0 && super::ex_docmd_retired::ui_active() == 1;
-        let mut error = empty_error();
+    let stop = e.forceit != 0 && ui_active() == 1;
+    let mut error = empty_error();
+    // SAFETY: The argument is NUL-terminated, `error` is writable, and its message is freed once.
+    let failed = unsafe {
         super::ex_docmd_retired::reovim_api_direct_remote_ui_connect(
             reovim_base::editor_globals::current_ui(),
             e.arg,
             &mut error,
         );
-        if error.kind != -1 {
+        let failed = error.kind != -1;
+        if failed {
             super::ex_docmd_retired::reovim_ui_command_error(0, error.message);
-            api_clear_error((&mut error as *mut ApiError).cast());
-            return;
+            api_clear_error((&raw mut error).cast());
         }
-        detach_current_ui();
-        if stop {
-            reovim_base::editor_globals::set_exiting(true);
-            getout(0);
-        }
+        failed
+    };
+    if failed {
+        return;
+    }
+    detach_current_ui();
+    if stop {
+        reovim_base::editor_globals::set_exiting(true);
+        super::lifecycle::exit_editor(0);
     }
 }
 pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
@@ -190,27 +195,21 @@ pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
     }
 }
 pub(crate) fn reovim_ex_lsp(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let mut error = empty_error();
-        super::ex_docmd_retired::reovim_ui_command_lua(1, ptr::null(), 0, e.arg, &mut error);
-        if error.kind != -1 {
-            super::ex_docmd_retired::reovim_ui_command_error(6, error.message);
-        }
-        api_clear_error((&mut error as *mut ApiError).cast());
+    let mut error = empty_error();
+    super::ex_docmd_retired::reovim_ui_command_lua(1, ptr::null(), 0, e.arg, &mut error);
+    if error.kind != -1 {
+        super::ex_docmd_retired::reovim_ui_command_error(6, error.message);
     }
+    // SAFETY: `error` was filled by the call above, and its message is freed once.
+    unsafe { api_clear_error((&raw mut error).cast()) };
 }
 pub(crate) fn reovim_ex_nogui(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     e.set_error_ptr(super::filename::filename_error_text(16).cast_mut());
 }
 pub(crate) fn reovim_ex_cquit(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` is a valid Exarg; `ui_call_error_exit` and `getout` are live host callbacks.
-    unsafe {
-        let status = cquit_exit_status(e.addr_count, e.line2, id(1));
-        super::ex_docmd_retired::ui_call_error_exit(i64::from(status));
-        getout(status)
-    }
+    let status = cquit_exit_status(e.addr_count, e.line2, id(1));
+    crate::upcalls_ui::reovim_upcall_l6u_c_error_exit(i64::from(status));
+    super::lifecycle::exit_editor(status)
 }
 /// # Safety
 /// Tab/window traversal re-reads live Native next pointers and message globals across callbacks.
@@ -266,7 +265,7 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                 }
                 msg_putchar(10);
                 msg_putchar(i32::from(tab_window_marker(
-                    w == *super::ranges::window(),
+                    w == super::ranges::cur_window(),
                     w == last,
                 )));
                 msg_putchar(32);

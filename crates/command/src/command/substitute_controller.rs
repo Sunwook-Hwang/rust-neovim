@@ -338,10 +338,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 return 0;
             }
             sub = reovim_xstrdup((*substitution_native::replacement()).sub);
-            endcolumn =
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(*super::ranges::window())
-                    .read(reovim_state::typed_refs::win::CURSWANT)
-                    == IDS[5];
+            endcolumn = crate::command::ranges::live_window()
+                .read(reovim_state::typed_refs::win::CURSWANT)
+                == IDS[5];
         }
         if !sub.is_null()
             && reovim_sub_join_lines(e, pat, patlen, sub, command, namespace <= 0, keep)
@@ -381,11 +380,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             reovim_xfree(sub.cast());
             return 0;
         }
-        if !(*flags_ptr()).do_count
-            && !crate::command::ex_docmd_retired::reovim_dispatch_modifiable(
-                *super::ranges::buffer(),
-            )
-        {
+        if !(*flags_ptr()).do_count && super::ranges::live_buffer().modifiable() == 0 {
             sub_error(5, ptr::null(), 0);
             reovim_xfree(sub.cast());
             return 0;
@@ -560,7 +555,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         None
                     };
                     match crate::storage::parallel_search::scan_matching_lines_with_deadline(
-                        *super::ranges::buffer(),
+                        super::ranges::cur_buffer(),
                         line,
                         win_end,
                         sp,
@@ -593,7 +588,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     }
                 }
                 let (raw, raw_len_i32) =
-                    crate::storage::memline::ml_get_with_length(*super::ranges::buffer(), line);
+                    crate::storage::memline::ml_get_with_length(super::ranges::cur_buffer(), line);
                 let raw_len = raw_len_i32.max(0) as usize;
                 let line_bytes = core::slice::from_raw_parts(raw, raw_len);
                 if let Some(first_pos) = find_next(raw, line_bytes, 0) {
@@ -638,7 +633,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         let ok = if time == 0
                             && consecutive_matches >= 4
                             && !crate::storage::memline::reovim_ml_has_update_listeners(
-                                *super::ranges::buffer(),
+                                super::ranges::cur_buffer(),
                             ) {
                             let max_end = line2.min(lines());
                             let max_chunk = (max_end - line + 1).clamp(1, 4096);
@@ -649,7 +644,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             while chunk < max_chunk {
                                 let (p_raw, p_len_i32) =
                                     crate::storage::memline::ml_get_with_length(
-                                        *super::ranges::buffer(),
+                                        super::ranges::cur_buffer(),
                                         line + chunk,
                                     );
                                 let p_len = p_len_i32.max(0) as usize;
@@ -693,7 +688,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     }
                     for &start_col in &match_cols {
                         crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-                            *super::ranges::buffer(),
+                            super::ranges::cur_buffer(),
                             line - 1,
                             start_col,
                             0,
@@ -746,15 +741,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             .cast_const()
                             .cast::<i64>())
                     || line
-                        <= reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                            *super::ranges::window(),
-                        )
-                        .read(reovim_state::typed_refs::win::BOTLINE))
+                        <= crate::command::ranges::live_window()
+                            .read(reovim_state::typed_refs::win::BOTLINE))
             {
                 let mut nmatch = reovim_vim_regexec_multi(
                     m,
-                    *super::ranges::window(),
-                    *super::ranges::buffer(),
+                    super::ranges::cur_window(),
+                    super::ranges::cur_buffer(),
                     line,
                     0,
                     &mut time,
@@ -837,10 +830,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 let mut typed = 0;
                                 let saved_state = normal_native::state();
                                 (*cursor()).col = (*m).start[0].col;
-                                if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                                    *super::ranges::window(),
-                                )
-                                .read(reovim_state::typed_refs::win::CURSORBIND)
+                                if crate::command::ranges::live_window()
+                                    .read(reovim_state::typed_refs::win::CURSORBIND)
                                     != 0
                                 {
                                     do_check_cursorbind();
@@ -866,7 +857,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         let mut sc = 0;
                                         let mut ec = 0;
                                         getvcol(
-                                            *super::ranges::window(),
+                                            super::ranges::cur_window(),
                                             cursor(),
                                             &mut sc,
                                             ptr::null_mut(),
@@ -874,7 +865,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         );
                                         (*cursor()).col = ((*m).end[0].col - 1).max(0);
                                         getvcol(
-                                            *super::ranges::window(),
+                                            super::ranges::cur_window(),
                                             cursor(),
                                             ptr::null_mut(),
                                             ptr::null_mut(),
@@ -882,15 +873,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         );
                                         (*cursor()).col = (*m).start[0].col;
                                         if (*flags_ptr()).do_number
-                                            || reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                                                *super::ranges::window(),
-                                            )
-                                            .read(reovim_state::typed_refs::win::NUMBER)
+                                            || crate::command::ranges::live_window()
+                                                .read(reovim_state::typed_refs::win::NUMBER)
                                                 != 0
                                         {
                                             let width =
                                             crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(
-                                                *super::ranges::window(),
+                                                super::ranges::cur_window(),
                                             ) + 1;
                                             sc += width;
                                             ec += width;
@@ -930,7 +919,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             != 0;
                                         let cur_win =
                                             reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                                                *super::ranges::window(),
+                                                super::ranges::cur_window(),
                                             );
                                         let fold =
                                             cur_win.read(reovim_state::typed_refs::win::FOLDENABLE);
@@ -978,23 +967,23 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     }
                                         reovim_base::editor_globals::set_highlight_match(1);
                                         super::ex_docmd_retired::update_topline(
-                                            *super::ranges::window(),
+                                            super::ranges::cur_window(),
                                         );
                                         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
-                                            *super::ranges::window(),
+                                            super::ranges::cur_window(),
                                         );
                                         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                                            *super::ranges::window(),
+                                            super::ranges::cur_window(),
                                             IDS[8],
                                         );
                                         crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(true);
-                                        crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
+                                        crate::upcalls_ui::reovim_upcall_l6s_update_screen();
                                         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                                            *super::ranges::window(),
+                                            super::ranges::cur_window(),
                                             IDS[8],
                                         );
                                         reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                                            *super::ranges::window(),
+                                            super::ranges::cur_window(),
                                         )
                                         .write(reovim_state::typed_refs::win::FOLDENABLE, fold);
                                         let sub_bytes =
@@ -1099,7 +1088,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 let line_start = line;
                                 let cur_buf =
                                     reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                                        *super::ranges::buffer(),
+                                        super::ranges::cur_buffer(),
                                     );
                                 let saved_modifiable =
                                     cur_buf.read(reovim_state::typed_refs::buf::MODIFIABLE);
@@ -1128,7 +1117,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 ptr::write(flags_ptr(), saved_flags);
                                 if sublen == 0 || reovim_aborting() || (*flags_ptr()).do_count {
                                     reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                                        *super::ranges::buffer(),
+                                        super::ranges::cur_buffer(),
                                     )
                                     .write(
                                         reovim_state::typed_refs::buf::MODIFIABLE,
@@ -1223,7 +1212,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             mark_adjust(line + 1, IDS[9], 1, 0, IDS[10]);
                                             if (*flags_ptr()).do_ask {
                                                 crate::storage::change::reovim_change_appended(
-                                                    *super::ranges::buffer(),
+                                                    super::ranges::cur_buffer(),
                                                     line - 1,
                                                     1,
                                                 );
@@ -1289,8 +1278,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             || {
                                 nmatch = reovim_vim_regexec_multi(
                                     m,
-                                    *super::ranges::window(),
-                                    *super::ranges::buffer(),
+                                    super::ranges::cur_window(),
+                                    super::ranges::cur_buffer(),
                                     first_line,
                                     matchcol,
                                     &mut time,
@@ -1317,7 +1306,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 );
                                 for change in &line_matches {
                                     crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-                                        *super::ranges::buffer(),
+                                        super::ranges::cur_buffer(),
                                         change.before - 1,
                                         change.start_col,
                                         change.end.line - change.start.line,
@@ -1352,7 +1341,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     );
                                     if (*flags_ptr()).do_ask {
                                         crate::storage::change::reovim_change_deleted(
-                                            *super::ranges::buffer(),
+                                            super::ranges::cur_buffer(),
                                             line,
                                             matched_below,
                                         );
@@ -1380,8 +1369,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             if nmatch == -1 && !last {
                                 nmatch = reovim_vim_regexec_multi(
                                     m,
-                                    *super::ranges::window(),
-                                    *super::ranges::buffer(),
+                                    super::ranges::cur_window(),
+                                    super::ranges::cur_buffer(),
                                     first_line,
                                     matchcol,
                                     &mut time,
@@ -1428,12 +1417,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 line += 1;
             }
         }
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(super::ranges::cur_buffer())
             .write(reovim_state::typed_refs::buf::DELETED_BYTES2, 0);
         if first_changed != 0 {
             let delta = lines() - old_count;
             crate::storage::change::views::changed_lines(
-                *super::ranges::buffer(),
+                super::ranges::cur_buffer(),
                 first_changed,
                 0,
                 last_changed - delta,
@@ -1442,7 +1431,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             );
             let added = (last_changed - first_changed) as i64;
             crate::storage::updates::buf_updates_send_changes(
-                *super::ranges::buffer(),
+                super::ranges::cur_buffer(),
                 first_changed,
                 added,
                 added - delta as i64,
@@ -1455,7 +1444,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         if reovim_base::editor_globals::sub_nsubs() > start_substitutions {
             if (*dispatch_native::modifiers()).flags & IDS[12] == 0 {
                 let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *super::ranges::buffer(),
+                    super::ranges::cur_buffer(),
                 );
                 let start = cur_buf.field(reovim_state::typed_refs::buf::OP_START);
                 let end = cur_buf.field(reovim_state::typed_refs::buf::OP_END);
@@ -1467,7 +1456,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             if reovim_base::editor_globals::global_busy() == 0 {
                 if !(*flags_ptr()).do_ask {
                     if endcolumn {
-                        coladvance(*super::ranges::window(), IDS[5]);
+                        coladvance(super::ranges::cur_window(), IDS[5]);
                     } else {
                         crate::command::ex_docmd_retired::beginline(IDS[13]);
                     }
@@ -1511,8 +1500,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 sub_error(8, get_search_pat(), 0);
             }
         }
-        if (*flags_ptr()).do_ask && hasAnyFolding(*super::ranges::window()) != 0 {
-            changed_window_setting(*super::ranges::window());
+        if (*flags_ptr()).do_ask && hasAnyFolding(super::ranges::cur_window()) != 0 {
+            changed_window_setting(super::ranges::cur_window());
         }
         vim_regfree((*m).prog.cast());
         reovim_xfree(sub.cast());

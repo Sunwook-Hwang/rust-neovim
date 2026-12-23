@@ -228,9 +228,12 @@ pub(super) fn quitmore_ptr() -> *mut i32 {
     EX_DOCMD_STATE.with(|s| s.quitmore.as_ptr())
 }
 
-#[inline]
-pub(super) fn ex_pressedreturn_ptr() -> *mut bool {
-    EX_DOCMD_STATE.with(|s| s.ex_pressedreturn.as_ptr())
+pub(super) fn ex_pressedreturn() -> bool {
+    EX_DOCMD_STATE.with(|s| s.ex_pressedreturn.get())
+}
+
+pub(super) fn set_ex_pressedreturn(pressed: bool) {
+    EX_DOCMD_STATE.with(|s| s.ex_pressedreturn.set(pressed));
 }
 
 #[inline]
@@ -462,7 +465,7 @@ pub(super) use crate::os_time::entry_os_hrtime as os_hrtime;
 use crate::paths::file_search::file_name_at_cursor;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
 use crate::upcalls_features::reovim_upcall_feat_qf_grep_internal as grep_internal;
-pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_suspend as ui_call_suspend;
+pub(super) use crate::upcalls_ui::reovim_upcall_l6u_c_suspend as ui_call_suspend;
 use crate::value::mbyte::retired::get_encoding_name;
 pub(super) use crate::value::mbyte::retired::mb_copy_char;
 pub(super) use crate::value::mbyte::retired::utf_head_off;
@@ -509,9 +512,9 @@ pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as setmouse;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty as stuff_empty;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed as typebuf_typed;
-pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit;
-pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
+pub(crate) use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
+pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 #[inline]
 pub(super) extern "C" fn add_win_cmd_modifiers(
     buf: *mut u8,
@@ -546,7 +549,7 @@ pub(super) use crate::paths::file_search::vim_findfile_cleanup;
 pub(crate) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(crate) use crate::storage::buffer_retired::buflist_findpat;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff as stuffReadbuff;
-use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
+use crate::upcalls_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
 fn create_environment(
     env: *mut c_void,
@@ -604,10 +607,10 @@ pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_check as mark_check;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline as beginline;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_set_cursor_for_append as set_cursor_for_append_to_line;
-pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_clearmode as clearmode;
-pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as setcursor_mayforce;
-pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
+pub(super) use crate::upcalls_ui::reovim_upcall_l6s_clearmode as clearmode;
+pub(super) use crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
+pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
 use crate::value::expression::entry_callback_free as callback_free;
 use crate::value::expression::evaluator::retired::set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_current_func_returned as current_func_returned;
@@ -684,7 +687,7 @@ pub(crate) use crate::storage::buffer_retired::goto_buffer;
 pub(crate) use crate::storage::undo::retired::entry_u_undo as u_undo;
 use crate::storage::undo::retired::entry_u_write_undo as u_write_undo;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete as op_delete;
-pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize as screen_resize;
+pub(crate) use crate::upcalls_ui::reovim_upcall_l6s_screen_resize as screen_resize;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
 pub(crate) use crate::value::window::retired::win_split;
 #[inline]
@@ -865,8 +868,7 @@ enum UiCapability {
 
 #[inline]
 fn has_ui_capability(cap: UiCapability) -> bool {
-    // SAFETY: Main-thread UI capability query for a valid `UICapability` variant.
-    unsafe { ui_has(cap as i32) }
+    ui_has(cap as i32)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -892,10 +894,7 @@ impl RangeErrorKind {
 
 pub(crate) fn reovim_ex_lookup_fatal() {
     crate::message::iemsg_cstr(c"E943: Command table needs to be updated, run 'make'");
-    // SAFETY: Fatal internal error exit on editor main thread.
-    unsafe {
-        getout(1);
-    }
+    crate::command::lifecycle::exit_editor(1);
 }
 
 pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
@@ -1201,28 +1200,12 @@ pub(crate) extern "C" fn reovim_dispatch_eventignore(value: *const u8) {
     set_option_direct(OPT_EVENTIGNORE, string_optval(borrowed(value)), 0, SID_NONE);
 }
 
-pub(crate) extern "C" fn reovim_dispatch_modifiable(buffer: *const c_void) -> bool {
-    let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(buffer.cast_mut()) else {
-        return false;
-    };
-    // SAFETY: Caller passes a valid live `buf_T*`.
-    unsafe { buf_ref.as_live().modifiable() != 0 }
-}
-
 pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
     if reovim_base::editor_globals::cmdwin_type() != 0 {
         reovim_base::errors::E_CMDWIN.as_ptr().cast::<u8>()
     } else {
         reovim_base::errors::E_TEXTLOCK.as_ptr().cast::<u8>()
     }
-}
-
-pub(super) extern "C" fn reovim_editing_changedtick(buf: *const c_void) -> i64 {
-    let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(buf.cast_mut()) else {
-        return 0;
-    };
-    // SAFETY: Caller passes a valid live `buf_T*`.
-    unsafe { buf_ref.as_live().changedtick() }
 }
 
 pub(super) fn reovim_editing_cmdline_ui() -> bool {
@@ -1908,9 +1891,6 @@ pub(crate) mod parser_native {
         reovim_parser_skip_flags[i]
     }
     pub(crate) const SKIP_COUNT: usize = CMD_SIZE as usize;
-    pub(crate) fn pressed_return() -> *mut bool {
-        ex_pressedreturn_ptr()
-    }
     pub(crate) fn ex_getter() -> *const c_void {
         getexline as *const c_void
     }
@@ -1928,10 +1908,6 @@ pub(crate) mod editing_native {
     #[inline]
     pub(crate) fn id(index: usize) -> i32 {
         reovim_editing_ids[index]
-    }
-    #[inline]
-    pub(crate) fn pressed_return() -> *mut bool {
-        ex_pressedreturn_ptr()
     }
     #[inline]
     pub(crate) fn ex_getter() -> Option<Getter> {
@@ -2010,7 +1986,6 @@ use crate::command::filename::reovim_separate_nextcmd;
 use crate::command::filename::reovim_set_findfunc;
 use crate::command::files::reovim_get_pressedreturn;
 use crate::command::files::reovim_set_pressedreturn;
-use crate::command::lifecycle::reovim_cmd_before_quit;
 use crate::command::lifecycle::reovim_cmd_before_quit_all;
 use crate::command::lifecycle::reovim_cmd_expression_locked;
 use crate::command::lifecycle::reovim_cmd_sleep;

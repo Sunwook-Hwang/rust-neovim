@@ -34,6 +34,16 @@ pub(crate) fn buffer() -> *mut *mut c_void {
 pub(crate) fn cur_buffer() -> *mut c_void {
     crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
 }
+/// The current buffer, for field reads.
+#[inline(always)]
+pub(crate) fn live_buffer<'a>() -> LiveBuffer<'a> {
+    crate::value::window::host::curbuf_live().expect("curbuf is non-null")
+}
+/// The current window, for field reads.
+#[inline(always)]
+pub(crate) fn live_window<'a>() -> LiveWindow<'a> {
+    crate::value::window::host::curwin_live().expect("curwin is non-null")
+}
 #[inline(always)]
 pub(crate) fn window() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin

@@ -253,10 +253,10 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
         reovim_apply_cmdmod(native::modifiers());
         let mut stack = ConditionalStack::default();
         'execute: {
-            let buffer = *super::ranges::buffer();
+            let buffer = super::ranges::cur_buffer();
             let terminal = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
                 .read(reovim_state::typed_refs::buf::TERMINAL);
-            if !super::ex_docmd_retired::reovim_dispatch_modifiable(buffer)
+            if super::ranges::live_buffer().modifiable() == 0
                 && (*e).argt & id(15) as u32 != 0
                 && !(!terminal.is_null() && ((*e).cmdidx == id(16) || (*e).cmdidx == id(17)))
             {
@@ -293,13 +293,13 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                 && (*e).addr_type == id(25)
             {
                 super::ex_docmd_retired::hasFolding(
-                    *super::ranges::window().cast(),
+                    super::ranges::cur_window().cast(),
                     (*e).line1,
                     ptr::addr_of_mut!((*e).line1),
                     ptr::null_mut(),
                 );
                 super::ex_docmd_retired::hasFolding(
-                    *super::ranges::window().cast(),
+                    super::ranges::cur_window().cast(),
                     (*e).line2,
                     ptr::null_mut(),
                     ptr::addr_of_mut!((*e).line2),

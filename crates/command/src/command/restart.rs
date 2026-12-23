@@ -93,48 +93,66 @@ fn error() -> ApiError {
         message: ptr::null_mut(),
     }
 }
+/// `:restart`: hands the argument and the `+cmd` to the session script.
+fn restart_session(e: &ExCommand<'_>) {
+    let mut err = error();
+    // SAFETY: The argument and a non-null `+cmd` are NUL-terminated, and the error message is freed
+    // once.
+    unsafe {
+        let mut args = [
+            object_from_str(string_cstr(CStr::from_ptr(e.arg.cast()))),
+            object_from_str(string_cstr(if e.do_ecmd_cmd.is_null() {
+                c""
+            } else {
+                CStr::from_ptr(e.do_ecmd_cmd.cast())
+            })),
+        ];
+        super::ex_docmd_retired::reovim_command_restart_session(array(&mut args), &mut err);
+        if err.kind != -1 {
+            restart_error(5, err.message);
+        }
+        api_clear_error((&raw mut err).cast());
+    }
+}
+/// The exit reason, the command that quits and the command to run afterwards of `:restart!`.
+/// `None` when the `+:::` form lacks its arguments, which is reported.
+fn restart_commands(e: &ExCommand<'_>) -> Option<(*const u8, *mut u8, *mut u8)> {
+    let empty = c"".as_ptr().cast_mut().cast();
+    if e.do_ecmd_cmd.is_null() {
+        return Some((
+            c"restart!".as_ptr().cast(),
+            c"qall".as_ptr().cast_mut().cast(),
+            e.arg,
+        ));
+    }
+    // SAFETY: `+cmd` is NUL-terminated. A split argument has `argc` writable words, each with a byte
+    // after its length.
+    unsafe {
+        if CStr::from_ptr(e.do_ecmd_cmd.cast()).to_bytes() != b":::" {
+            return Some((c"restart!".as_ptr().cast(), e.do_ecmd_cmd, e.arg));
+        }
+        if e.argc <= 1 {
+            restart_error(0, e.do_ecmd_cmd);
+            return None;
+        }
+        let quit = *e.args.add(1);
+        *quit.add(*e.arglens.add(1)) = 0;
+        let after = if e.argc > 2 { *e.args.add(2) } else { empty };
+        Some((c"restart".as_ptr().cast(), quit, after))
+    }
+}
 pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
+    if e.forceit == 0 {
+        restart_session(e);
+        return;
+    }
+    let Some((reason, mut quit, after)) = restart_commands(e) else {
+        return;
+    };
+    // SAFETY: `reason`, `quit` and `after` are NUL-terminated. The argument list, the UI channel
+    // and the RPC replies are live until this function releases them.
     unsafe {
         let mut err = error();
-        if e.forceit == 0 {
-            let mut args = [
-                object_from_str(string_cstr(CStr::from_ptr(e.arg.cast()))),
-                object_from_str(string_cstr(if e.do_ecmd_cmd.is_null() {
-                    c""
-                } else {
-                    CStr::from_ptr(e.do_ecmd_cmd.cast())
-                })),
-            ];
-            super::ex_docmd_retired::reovim_command_restart_session(array(&mut args), &mut err);
-            if err.kind != -1 {
-                restart_error(5, err.message);
-            }
-            api_clear_error((&mut err as *mut ApiError).cast());
-            return;
-        }
-        let mut reason = c"restart!".as_ptr().cast::<u8>();
-        let mut quit = if e.do_ecmd_cmd.is_null() {
-            c"qall".as_ptr().cast_mut().cast()
-        } else {
-            e.do_ecmd_cmd
-        };
-        let mut after = e.arg;
-        if CStr::from_ptr(quit.cast()).to_bytes() == b":::" {
-            reason = c"restart".as_ptr().cast();
-            if e.argc > 1 {
-                *(*e.args.add(1)).add(*e.arglens.add(1)) = 0;
-                quit = *e.args.add(1);
-                after = if e.argc > 2 {
-                    *e.args.add(2)
-                } else {
-                    c"".as_ptr().cast_mut().cast()
-                };
-            } else {
-                restart_error(0, quit);
-                return;
-            }
-        }
         let no_ui = crate::command::ex_docmd_retired::ui_active() == 0;
         let executable = super::ex_docmd_retired::reovim_command_restart_executable();
         let list = super::ex_docmd_retired::reovim_command_restart_argv();

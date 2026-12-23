@@ -390,12 +390,12 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
     }
 }
 pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let old_len = (*native::type_buffer()).length;
-        let wp = set_cursor_position(e.line2, false);
+    let old_len = typeahead_len();
+    let wp = set_cursor_position(e.line2, false);
+    let register = resolve_at_register(e.arg());
+    // SAFETY: `wp` is the current window, and 'cpoptions' is null or NUL-terminated.
+    let executed = unsafe {
         crate::value::window::host::check_cursor_col(wp);
-        let register = resolve_at_register(e.arg());
         let cpo_ptr = *crate::command::ex_docmd_retired::filename_native::cpoptions();
         let cpo_bytes = if cpo_ptr.is_null() {
             &[][..]
@@ -403,21 +403,30 @@ pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
             CStr::from_ptr(cpo_ptr.cast()).to_bytes()
         };
         let option = cpoptions_has_flag(cpo_bytes, id(0) as u8);
-        if super::ex_docmd_retired::do_execreg(register, 1, i32::from(option), 1) == 0 {
+        let executed = super::ex_docmd_retired::do_execreg(register, 1, i32::from(option), 1) != 0;
+        if !executed {
             super::ex_docmd_retired::beep_flush();
-            return;
         }
-        let old = reovim_base::editor_globals::exec_from_reg();
-        reovim_base::editor_globals::set_exec_from_reg(true);
-        loop {
-            if super::ex_docmd_retired::stuff_empty() && (*native::type_buffer()).length <= old_len
-            {
-                break;
-            }
+        executed
+    };
+    if !executed {
+        return;
+    }
+    let old = reovim_base::editor_globals::exec_from_reg();
+    reovim_base::editor_globals::set_exec_from_reg(true);
+    // SAFETY: The register text is in the typeahead, and the getter reads command lines from it.
+    unsafe {
+        while !super::ex_docmd_retired::stuff_empty() || typeahead_len() > old_len {
             super::services::command(ptr::null_mut(), native::ex_getter(), ptr::null_mut(), id(1));
         }
-        reovim_base::editor_globals::set_exec_from_reg(old);
     }
+    reovim_base::editor_globals::set_exec_from_reg(old);
+}
+fn typeahead_len() -> i32 {
+    crate::startup::globals_retired::typebuf.int(core::mem::offset_of!(
+        crate::value::abi_types::TypeBuffer,
+        length
+    ))
 }
 /// # Safety
 /// Operator storage is initialized including Native padding; every Normal service may update typeahead/interrupt.
@@ -456,81 +465,74 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
     }
 }
 pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let in_terminal = crate::value::window::host::curbuf_live()
-            .is_some_and(|b| !b.read(buf::TERMINAL).is_null());
-        if in_terminal && native::state() & id(2) != 0 {
-            emsg_cstr(c"Can't re-enter normal mode from terminal mode");
-            return;
-        }
-        if reovim_cmd_expression_locked() {
-            emsg_cstr(filename_error_cstr(14));
-            return;
-        }
-        if i64::from(reovim_base::editor_globals::ex_normal_busy()) >= native::maximum_depth() {
-            emsg_cstr(filename_error_cstr(15));
-            return;
-        }
-        let arg_bytes = e.arg();
-        let mut escaped_arg =
-            escape_normal_arg(arg_bytes, id(3) as u8, id(4) as u8, id(5) as u8, |tail| {
-                // `arg_bytes` is a prefix of a NUL-terminated C string, so every `tail` slice
-                // remains NUL-terminated for `utfc_ptr2len`.
-                utfc_ptr2len(tail.as_ptr()) as usize
-            });
-        reovim_base::editor_globals::add_ex_normal_busy(1);
-        let mut saved = SavedState::default();
-        if reovim_save_current_state(&raw mut saved) {
-            let remap = if e.forceit != 0 { id(6) } else { id(7) };
-            loop {
-                if e.addr_count != 0 {
-                    let wp = set_cursor_position(e.line1, true);
-                    e.set_line1(e.line1 + 1);
-                    super::ex_docmd_retired::check_cursor_moved(wp);
-                }
-                let cmd_ptr = escaped_arg.as_mut().map_or(e.arg, Vec::as_mut_ptr);
-                reovim_execute_normal_command(cmd_ptr, remap, false);
-                if e.addr_count <= 0 || e.line1 > e.line2 || reovim_base::editor_globals::got_int()
-                {
-                    break;
-                }
+    let in_terminal =
+        crate::value::window::host::curbuf_live().is_some_and(|b| !b.read(buf::TERMINAL).is_null());
+    if in_terminal && native::state() & id(2) != 0 {
+        emsg_cstr(c"Can't re-enter normal mode from terminal mode");
+        return;
+    }
+    if reovim_cmd_expression_locked() {
+        emsg_cstr(filename_error_cstr(14));
+        return;
+    }
+    if i64::from(reovim_base::editor_globals::ex_normal_busy()) >= native::maximum_depth() {
+        emsg_cstr(filename_error_cstr(15));
+        return;
+    }
+    let arg_bytes = e.arg();
+    let mut escaped_arg =
+        escape_normal_arg(arg_bytes, id(3) as u8, id(4) as u8, id(5) as u8, |tail| {
+            // SAFETY: `arg_bytes` is followed by its NUL, so every `tail` is NUL-terminated.
+            unsafe { utfc_ptr2len(tail.as_ptr()) as usize }
+        });
+    reovim_base::editor_globals::add_ex_normal_busy(1);
+    let mut saved = SavedState::default();
+    if reovim_save_current_state(&raw mut saved) {
+        let remap = if e.forceit != 0 { id(6) } else { id(7) };
+        loop {
+            if e.addr_count != 0 {
+                let wp = set_cursor_position(e.line1, true);
+                e.set_line1(e.line1 + 1);
+                // SAFETY: `wp` is the current window.
+                unsafe { super::ex_docmd_retired::check_cursor_moved(wp) };
+            }
+            let cmd_ptr = escaped_arg.as_mut().map_or(e.arg, Vec::as_mut_ptr);
+            // SAFETY: `cmd_ptr` is the NUL-terminated argument or its escaped copy.
+            unsafe { reovim_execute_normal_command(cmd_ptr, remap, false) };
+            if e.addr_count <= 0 || e.line1 > e.line2 || reovim_base::editor_globals::got_int() {
+                break;
             }
         }
-        super::ex_docmd_retired::update_topline_cursor();
-        reovim_restore_current_state(&raw mut saved);
-        reovim_base::editor_globals::add_ex_normal_busy(-1);
-        super::ex_docmd_retired::setmouse();
-        super::ex_docmd_retired::ui_cursor_shape();
     }
+    // SAFETY: The current window is live.
+    unsafe { super::ex_docmd_retired::update_topline_cursor() };
+    reovim_restore_current_state(&raw mut saved);
+    reovim_base::editor_globals::add_ex_normal_busy(-1);
+    // SAFETY: The mouse mode follows the editor state restored above.
+    unsafe { super::ex_docmd_retired::setmouse() };
+    crate::upcalls_ui::reovim_upcall_l6u_cursor_shape();
 }
 pub(crate) fn reovim_ex_wincmd(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        match parse_wincmd_arg(e.arg()) {
-            WincmdParse::MissingSubcommand => {
+    match parse_wincmd_arg(e.arg()) {
+        WincmdParse::MissingSubcommand => {
+            emsg_cstr(filename_error_cstr(13));
+        }
+        WincmdParse::Parsed {
+            cmd,
+            extra,
+            nextcmd_offset,
+            trailing_invalid,
+        } => {
+            e.set_next_in_arg(nextcmd_offset);
+            if trailing_invalid {
                 emsg_cstr(filename_error_cstr(13));
-            }
-            WincmdParse::Parsed {
-                cmd,
-                extra,
-                nextcmd_offset,
-                trailing_invalid,
-            } => {
-                e.set_next_in_arg(nextcmd_offset);
-                if trailing_invalid {
-                    emsg_cstr(filename_error_cstr(13));
-                } else if e.skip == 0 {
-                    reovim_base::editor_globals::set_postponed_split_flags(native::modifier_split());
-                    reovim_base::editor_globals::set_postponed_split_tab(native::modifier_tab());
-                    super::ex_docmd_retired::do_window(
-                        cmd,
-                        if e.addr_count > 0 { e.line2 } else { 0 },
-                        extra,
-                    );
-                    reovim_base::editor_globals::set_postponed_split_flags(0);
-                    reovim_base::editor_globals::set_postponed_split_tab(0);
-                }
+            } else if e.skip == 0 {
+                reovim_base::editor_globals::set_postponed_split_flags(native::modifier_split());
+                reovim_base::editor_globals::set_postponed_split_tab(native::modifier_tab());
+                let count = if e.addr_count > 0 { e.line2 } else { 0 };
+                crate::value::window::frame::do_window(cmd, count, extra);
+                reovim_base::editor_globals::set_postponed_split_flags(0);
+                reovim_base::editor_globals::set_postponed_split_tab(0);
             }
         }
     }

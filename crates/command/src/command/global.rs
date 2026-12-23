@@ -17,16 +17,12 @@ const IDS: [i32; 7] = [2, 1, 0, 2, 32, 64, 133];
 use super::ex_cmds_retired::{re_multiline, search_regcomp, tv_get_string, vim_regfree};
 use crate::storage::parallel_search::{self, ScanOutcome, parse_simple_pattern};
 fn global_error(kind: i32) {
-    // SAFETY: Static NUL-terminated error string on the editor main thread.
-    unsafe {
-        let msg = match kind {
-            0 => c"E147: Cannot do :global recursive with a range",
-            1 => c"E10: \\ should be followed by /, ? or &",
-            2 => c"E148: Regular expression missing from global",
-            _ => c"E476: Invalid command",
-        };
-        crate::message::emsg(msg.as_ptr().cast());
-    }
+    crate::message::emsg_cstr(match kind {
+        0 => c"E147: Cannot do :global recursive with a range",
+        1 => c"E10: \\ should be followed by /, ? or &",
+        2 => c"E148: Regular expression missing from global",
+        _ => c"E476: Invalid command",
+    });
 }
 
 fn global_message(kind: i32, pattern: *const u8) {
@@ -116,8 +112,8 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
             let line = (*cursor()).line;
             let matched = crate::regex::reovim_vim_regexec_multi(
                 &raw mut regex,
-                *super::ranges::window(),
-                *super::ranges::buffer(),
+                super::ranges::cur_window(),
+                super::ranges::cur_buffer(),
                 line,
                 0,
                 ptr::null_mut(),
@@ -139,7 +135,7 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                 };
             let mut ran_fast = false;
             if let Some(sp) = simple_pat {
-                let buf = *super::ranges::buffer();
+                let buf = super::ranges::cur_buffer();
                 match parallel_search::scan_matching_lines(
                     buf,
                     (*e).line1,
@@ -154,7 +150,7 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                             if hit.needs_combining_verify {
                                 let matched = crate::regex::reovim_vim_regexec_multi(
                                     &raw mut regex,
-                                    *super::ranges::window(),
+                                    super::ranges::cur_window(),
                                     buf,
                                     hit.lnum,
                                     0,
@@ -194,8 +190,8 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                 while line <= (*e).line2 && !reovim_base::editor_globals::got_int() {
                     let matched = crate::regex::reovim_vim_regexec_multi(
                         &raw mut regex,
-                        *super::ranges::window(),
-                        *super::ranges::buffer(),
+                        super::ranges::cur_window(),
+                        super::ranges::cur_buffer(),
                         line,
                         0,
                         ptr::null_mut(),

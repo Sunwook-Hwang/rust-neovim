@@ -116,7 +116,7 @@ fn bufref_valid_opt(reference: Option<&BufferRef>) -> bool {
     reference.is_some_and(bufref_valid)
 }
 export!(bufref_opt reovim_bufref_valid, bufref_valid_opt, () -> bool);
-fn curbuf_reusable() -> bool {
+pub fn curbuf_reusable() -> bool {
     let Some(buf) = super::host::curbuf_live() else {
         return false;
     };
@@ -337,7 +337,7 @@ fn buflist_getfpos() {
     }
 }
 export!(safe reovim_buflist_getfpos,buflist_getfpos,()->());
-fn buf_hide(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
+pub fn buf_hide(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
     let Some(live_buf) = live_buf else {
         return false;
     };
@@ -1506,7 +1506,7 @@ fn read_buffer(
 export!(bool_live_exarg reovim_read_buffer, read_buffer);
 static MODELINE_ENTERED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
-fn do_modelines(flags: i32) {
+pub fn do_modelines(flags: i32) {
     use reovim_base::typed_refs::buf;
     let mut limit = super::host::modeline_lines_val() as i32;
     if super::host::curbuf_live().is_none_or(|b| b.read(buf::MODELINE) == 0) || limit == 0 {
@@ -3619,7 +3619,7 @@ fn close_buffer(
 }
 export!(live_win_buf_mut reovim_close_buffer, close_buffer, (action: i32, abort_if_last: bool, ignore_abort: bool) -> bool);
 
-fn maketitle() {
+pub fn maketitle() {
     // SAFETY: Queries screen redrawing state via L6 screen upcall on the main thread.
     if !unsafe { super::host::title_redrawing() } {
         reovim_base::editor_globals::set_need_maketitle(1);

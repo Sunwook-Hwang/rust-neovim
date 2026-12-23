@@ -79,13 +79,13 @@ fn dir_slot(kind: DirSlot) -> *mut *mut u8 {
     unsafe {
         match kind {
             DirSlot::WinPrev => {
-                WindowRef::from_raw_unchecked(*super::ranges::window()).field(win::PREVDIR)
+                WindowRef::from_raw_unchecked(super::ranges::cur_window()).field(win::PREVDIR)
             }
             DirSlot::TabPrev => {
                 TabpageRef::from_raw_unchecked(*super::ranges::tab()).field(tab::PREVDIR)
             }
             DirSlot::WinLocal => {
-                WindowRef::from_raw_unchecked(*super::ranges::window()).field(win::LOCALDIR)
+                WindowRef::from_raw_unchecked(super::ranges::cur_window()).field(win::LOCALDIR)
             }
             DirSlot::TabLocal => {
                 TabpageRef::from_raw_unchecked(*super::ranges::tab()).field(tab::LOCALDIR)

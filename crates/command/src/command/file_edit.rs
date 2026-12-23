@@ -61,7 +61,7 @@ pub unsafe fn reovim_do_ecmd(
         let mut read_flags = 0;
         let mut redraw_inc = false;
         let local_so =
-            WindowRef::from_raw_unchecked(*super::ranges::window()).field(win::SCROLLOFF);
+            WindowRef::from_raw_unchecked(super::ranges::cur_window()).field(win::SCROLLOFF);
         let global_so = *local_so < 0;
         let command = if e.is_null() {
             ptr::null_mut()
@@ -69,15 +69,13 @@ pub unsafe fn reovim_do_ecmd(
             (*e).do_ecmd_cmd
         };
         let mut old = BufferReference::default();
-        super::ex_cmds_retired::set_bufref((&raw mut old).cast(), *super::ranges::buffer());
+        super::ex_cmds_retired::set_bufref((&raw mut old).cast(), super::ranges::cur_buffer());
         let mut reference = BufferReference::default();
         'edit: {
             let other = if number != 0 {
                 if number
-                    == reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        *super::ranges::buffer(),
-                    )
-                    .read(reovim_state::typed_refs::buf::NUMBER)
+                    == crate::command::ranges::live_buffer()
+                        .read(reovim_state::typed_refs::buf::NUMBER)
                 {
                     return 1;
                 }
@@ -95,14 +93,14 @@ pub unsafe fn reovim_do_ecmd(
                 if full.is_null() {
                     true
                 } else if *full == 0
-                    && BufferRef::from_raw_unchecked(*super::ranges::buffer())
+                    && crate::command::ranges::live_buffer()
                         .read(buf::FULL_NAME)
                         .is_null()
                 {
                     false
                 } else {
                     if *full == 0 {
-                        let cur_ref = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+                        let cur_ref = BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
                         full = cur_ref.read(buf::FULL_NAME);
                         short = cur_ref.read(buf::FNAME);
                     }
@@ -114,21 +112,20 @@ pub unsafe fn reovim_do_ecmd(
                 }
             };
             if !other
-                && !BufferRef::from_raw_unchecked(*super::ranges::buffer())
+                && !crate::command::ranges::live_buffer()
                     .read(buf::TERMINAL)
                     .is_null()
             {
-                crate::command::ex_docmd_retired::check_arg_idx(*super::ranges::window());
+                crate::command::ex_docmd_retired::check_arg_idx(super::ranges::cur_window());
                 crate::command::ex_docmd_retired::maketitle();
                 result = 1;
                 break 'edit;
             }
             if ((!other && flags & 4 == 0)
-                || (BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::WINDOWS)
-                    == 1
+                || (crate::command::ranges::live_buffer().read(buf::WINDOWS) == 1
                     && flags & 0x31 == 0))
                 && reovim_cmd_check_changed(
-                    *super::ranges::buffer(),
+                    super::ranges::cur_buffer(),
                     if super::buffer_commands::autowrite_all() != 0 {
                         1
                     } else {
@@ -150,14 +147,12 @@ pub unsafe fn reovim_do_ecmd(
             swap_command = super::ex_cmds_retired::retired_set_swapcommand(command, new_line);
             let old_buffer;
             if other {
-                let previous_alt =
-                    WindowRef::from_raw_unchecked(*super::ranges::window()).read(win::ALT_FNUM);
+                let previous_alt = crate::command::ranges::live_window().read(win::ALT_FNUM);
                 if flags & 0x30 == 0 {
                     if super::buffer_commands::modifier_flags() & id(0) == 0 {
-                        WindowRef::from_raw_unchecked(*super::ranges::window()).write(
+                        WindowRef::from_raw_unchecked(super::ranges::cur_window()).write(
                             win::ALT_FNUM,
-                            BufferRef::from_raw_unchecked(*super::ranges::buffer())
-                                .read(buf::NUMBER),
+                            crate::command::ranges::live_buffer().read(buf::NUMBER),
                         );
                     }
                     if !old_window.is_null() {
@@ -181,7 +176,7 @@ pub unsafe fn reovim_do_ecmd(
                             id(1),
                         );
                         if !added.is_null() && flags & 0x20 != 0 {
-                            WindowRef::from_raw_unchecked(*super::ranges::window()).write(
+                            WindowRef::from_raw_unchecked(super::ranges::cur_window()).write(
                                 win::ALT_FNUM,
                                 BufferRef::from_raw_unchecked(added).read(buf::NUMBER),
                             );
@@ -195,11 +190,11 @@ pub unsafe fn reovim_do_ecmd(
                         id(2) | if flags & 2 != 0 { 0 } else { id(3) },
                     );
                     if !old_window.is_null() {
-                        old_window = *super::ranges::window();
+                        old_window = super::ranges::cur_window();
                     }
                     super::ex_cmds_retired::set_bufref(
                         (&mut old as *mut BufferReference).cast(),
-                        *super::ranges::buffer(),
+                        super::ranges::cur_buffer(),
                     );
                     buffer
                 };
@@ -207,8 +202,7 @@ pub unsafe fn reovim_do_ecmd(
                     break 'edit;
                 }
                 if BufferRef::from_raw_unchecked(buffer).read(buf::SPLIT_LOCK) != 0 {
-                    let winbuf =
-                        WindowRef::from_raw_unchecked(*super::ranges::window()).read(win::BUFFER);
+                    let winbuf = crate::command::ranges::live_window().read(win::BUFFER);
                     if old_window.is_null() && !winbuf.is_null() {
                         let wb = BufferRef::from_raw_unchecked(winbuf);
                         let nwin = wb.read(buf::WINDOWS);
@@ -221,11 +215,11 @@ pub unsafe fn reovim_do_ecmd(
                     );
                     break 'edit;
                 }
-                if WindowRef::from_raw_unchecked(*super::ranges::window()).read(win::ALT_FNUM)
+                if crate::command::ranges::live_window().read(win::ALT_FNUM)
                     == BufferRef::from_raw_unchecked(buffer).read(buf::NUMBER)
                     && previous_alt != 0
                 {
-                    WindowRef::from_raw_unchecked(*super::ranges::window())
+                    WindowRef::from_raw_unchecked(super::ranges::cur_window())
                         .write(win::ALT_FNUM, previous_alt);
                 }
                 old_buffer = !reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
@@ -235,7 +229,7 @@ pub unsafe fn reovim_do_ecmd(
                     super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
                     super::ex_cmds_retired::reovim_buffer_check_timestamp(buffer);
                     if !super::ex_cmds_retired::bufref_valid((&raw mut reference).cast())
-                        || *super::ranges::buffer() != old.buffer
+                        || super::ranges::cur_buffer() != old.buffer
                         || reovim_aborting()
                     {
                         break 'edit;
@@ -246,7 +240,7 @@ pub unsafe fn reovim_do_ecmd(
                     new_line = position.line;
                     saved_column = position.col;
                 }
-                if buffer != *super::ranges::buffer() {
+                if buffer != super::ranges::cur_buffer() {
                     assert!((*native::command_window_buffer()).is_null());
                     let saved_type = reovim_base::editor_globals::cmdwin_type();
                     let saved_win = *native::command_window();
@@ -267,7 +261,7 @@ pub unsafe fn reovim_do_ecmd(
                         ptr::null(),
                         ptr::null(),
                         false,
-                        *super::ranges::buffer(),
+                        super::ranges::cur_buffer(),
                     );
                     reovim_base::editor_globals::set_cmdwin_type(saved_type);
                     *native::command_window() = saved_win;
@@ -282,20 +276,19 @@ pub unsafe fn reovim_do_ecmd(
                         *native::new_autocmd_buffer() = saved_new;
                         break 'edit;
                     }
-                    if buffer == *super::ranges::buffer() {
+                    if buffer == super::ranges::cur_buffer() {
                         auto_buffer = true;
                     } else {
-                        let current_window = *super::ranges::window();
-                        let was_buffer = *super::ranges::buffer();
+                        let current_window = super::ranges::cur_window();
+                        let was_buffer = super::ranges::cur_buffer();
                         WindowRef::from_raw_unchecked(current_window).write(win::LOCKED, true);
                         let buf_ref = BufferRef::from_raw_unchecked(buffer);
                         buf_ref.write(buf::LOCKED, buf_ref.read(buf::LOCKED) + 1);
-                        if *super::ranges::buffer() == old.buffer {
+                        if super::ranges::cur_buffer() == old.buffer {
                             super::ex_cmds_retired::buf_copy_options(buffer, id(5));
                         }
                         crate::storage::undo::reovim_undo_sync(false);
-                        let terminal = BufferRef::from_raw_unchecked(*super::ranges::buffer())
-                            .read(buf::TERMINAL);
+                        let terminal = crate::command::ranges::live_buffer().read(buf::TERMINAL);
                         let action = if flags & 1 != 0
                             || (!terminal.is_null()
                                 && crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(
@@ -307,7 +300,7 @@ pub unsafe fn reovim_do_ecmd(
                         };
                         let decremented = super::ex_cmds_retired::close_buffer(
                             old_window,
-                            *super::ranges::buffer(),
+                            super::ranges::cur_buffer(),
                             action,
                             false,
                             false,
@@ -318,7 +311,7 @@ pub unsafe fn reovim_do_ecmd(
                         let buf_ref = BufferRef::from_raw_unchecked(buffer);
                         buf_ref.write(buf::LOCKED, buf_ref.read(buf::LOCKED) - 1);
                         if reovim_aborting()
-                            && !WindowRef::from_raw_unchecked(*super::ranges::window())
+                            && !crate::command::ranges::live_window()
                                 .read(win::BUFFER)
                                 .is_null()
                         {
@@ -333,7 +326,7 @@ pub unsafe fn reovim_do_ecmd(
                             *native::new_autocmd_buffer() = saved_new;
                             break 'edit;
                         }
-                        if buffer == *super::ranges::buffer() {
+                        if buffer == super::ranges::cur_buffer() {
                             if decremented && super::ex_cmds_retired::buf_valid(was_buffer) {
                                 let wb = BufferRef::from_raw_unchecked(was_buffer);
                                 wb.write(buf::WINDOWS, wb.read(buf::WINDOWS) + 1);
@@ -348,7 +341,8 @@ pub unsafe fn reovim_do_ecmd(
                             }
                             auto_buffer = true;
                         } else {
-                            let cur_win = WindowRef::from_raw_unchecked(*super::ranges::window());
+                            let cur_win =
+                                WindowRef::from_raw_unchecked(super::ranges::cur_window());
                             let window_buffer = cur_win.read(win::BUFFER);
                             if window_buffer.is_null()
                                 || cur_win.read(win::SYNTAX)
@@ -369,14 +363,14 @@ pub unsafe fn reovim_do_ecmd(
                                 super::ex_cmds_retired::set_forced_fenc(e);
                             }
                         }
-                        super::ex_cmds_retired::get_winopts(*super::ranges::buffer());
+                        super::ex_cmds_retired::get_winopts(super::ranges::cur_buffer());
                         got_options = true;
                     }
                     reovim_xfree(name.cast());
                     *native::new_autocmd_buffer() = saved_new;
                 }
                 let mark =
-                    WindowRef::from_raw_unchecked(*super::ranges::window()).field(win::PCMARK);
+                    WindowRef::from_raw_unchecked(super::ranges::cur_window()).field(win::PCMARK);
                 (*mark).line = 1;
                 (*mark).col = 0;
             } else {
@@ -387,26 +381,27 @@ pub unsafe fn reovim_do_ecmd(
             }
             reovim_base::editor_globals::adjust_redrawing_disabled(1);
             redraw_inc = true;
-            let buffer = *super::ranges::buffer();
+            let buffer = super::ranges::cur_buffer();
             if flags & 2 != 0 || reovim_base::editor_globals::keep_help_flag() {
                 super::ex_cmds_retired::prepare_help_buffer();
-            } else if !super::ex_cmds_retired::bt_help(*super::ranges::buffer()) {
+            } else if !super::ex_cmds_retired::bt_help(super::ranges::cur_buffer()) {
                 crate::value::window::frame::direct::set_buflisted(1);
             }
-            if buffer != *super::ranges::buffer() || reovim_aborting() {
+            if buffer != super::ranges::cur_buffer() || reovim_aborting() {
                 break 'edit;
             }
-            BufferRef::from_raw_unchecked(*super::ranges::buffer()).write(buf::DID_FILETYPE, false);
+            BufferRef::from_raw_unchecked(super::ranges::cur_buffer())
+                .write(buf::DID_FILETYPE, false);
             if !other && !old_buffer {
                 crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor(
-                    *super::ranges::window(),
+                    super::ranges::cur_window(),
                 );
                 if new_line == -1 || new_line == 0 {
                     let position = cursor();
                     new_line = (*position).line;
                     saved_column = (*position).col;
                 }
-                let buffer = *super::ranges::buffer();
+                let buffer = super::ranges::cur_buffer();
                 let fname = BufferRef::from_raw_unchecked(buffer).read(buf::FNAME);
                 let name = if fname.is_null() {
                     ptr::null_mut()
@@ -414,12 +409,12 @@ pub unsafe fn reovim_do_ecmd(
                     reovim_xstrdup(fname)
                 };
                 super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
-                if BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::FLAGS) & 4 == 0
+                if crate::command::ranges::live_buffer().read(buf::FLAGS) & 4 == 0
                     && (native::undo_reload() < 0 || lines() as i64 <= native::undo_reload())
                 {
                     crate::storage::undo::reovim_undo_sync(false);
                     if crate::storage::undo::save::reovim_undo_save_common(
-                        *super::ranges::buffer(),
+                        super::ranges::cur_buffer(),
                         0,
                         lines() + 1,
                         0,
@@ -429,31 +424,31 @@ pub unsafe fn reovim_do_ecmd(
                         reovim_xfree(name.cast());
                         break 'edit;
                     }
-                    crate::storage::undo::reovim_undo_unchanged(*super::ranges::buffer());
-                    super::ex_cmds_retired::buf_freeall(*super::ranges::buffer(), id(7));
+                    crate::storage::undo::reovim_undo_unchanged(super::ranges::cur_buffer());
+                    super::ex_cmds_retired::buf_freeall(super::ranges::cur_buffer(), id(7));
                     read_flags = id(8);
                 } else {
-                    super::ex_cmds_retired::buf_freeall(*super::ranges::buffer(), 0);
+                    super::ex_cmds_retired::buf_freeall(super::ranges::cur_buffer(), 0);
                 }
                 if !super::ex_cmds_retired::bufref_valid((&raw mut reference).cast()) {
                     super::ex_cmds_retired::delbuf_msg(name);
                     break 'edit;
                 }
                 reovim_xfree(name.cast());
-                if buffer != *super::ranges::buffer() || reovim_aborting() {
+                if buffer != super::ranges::cur_buffer() || reovim_aborting() {
                     break 'edit;
                 }
-                super::ex_cmds_retired::buf_clear_file(*super::ranges::buffer());
-                let cur_buf = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+                super::ex_cmds_retired::buf_clear_file(super::ranges::cur_buffer());
+                let cur_buf = BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
                 (*cur_buf.field(buf::OP_START)).line = 0;
                 (*cur_buf.field(buf::OP_END)).line = 0;
             }
             result = 1;
             if !other {
-                let cur_buf = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+                let cur_buf = BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
                 cur_buf.write(buf::FLAGS, cur_buf.read(buf::FLAGS) & !8);
             }
-            crate::command::ex_docmd_retired::check_arg_idx(*super::ranges::window());
+            crate::command::ex_docmd_retired::check_arg_idx(super::ranges::cur_window());
             if !auto_buffer {
                 super::ex_cmds_retired::curwin_init();
                 let mut tab = *super::ranges::first_tab();
@@ -465,7 +460,7 @@ pub unsafe fn reovim_do_ecmd(
                     };
                     while !window.is_null() {
                         let win_ref = WindowRef::from_raw_unchecked(window);
-                        if win_ref.read(win::BUFFER) == *super::ranges::buffer() {
+                        if win_ref.read(win::BUFFER) == super::ranges::cur_buffer() {
                             super::ex_cmds_retired::foldUpdateAll(window);
                         }
                         window = win_ref.read(win::NEXT);
@@ -474,11 +469,10 @@ pub unsafe fn reovim_do_ecmd(
                 }
                 crate::value::window::frame::direct::do_autochdir();
                 let position = *cursor();
-                topline =
-                    WindowRef::from_raw_unchecked(*super::ranges::window()).read(win::TOPLINE);
+                topline = crate::command::ranges::live_window().read(win::TOPLINE);
                 if !old_buffer {
                     reovim_base::editor_globals::set_swap_exists_action(id(9));
-                    let cur_buf = BufferRef::from_raw_unchecked(*super::ranges::buffer());
+                    let cur_buf = BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
                     cur_buf.write(buf::FLAGS, cur_buf.read(buf::FLAGS) | 2);
                     if flags & 0x40 != 0 {
                         read_flags |= id(10);
@@ -498,18 +492,18 @@ pub unsafe fn reovim_do_ecmd(
                     crate::value::window::frame::direct::do_modelines(id(12));
                     super::ex_cmds_retired::reovim_file_edit_autocmd_retval(
                         id(13),
-                        *super::ranges::buffer(),
+                        super::ranges::cur_buffer(),
                         &mut result,
                     );
                     if flags & 0x40 == 0 {
                         super::ex_cmds_retired::reovim_file_edit_autocmd_retval(
                             id(14),
-                            *super::ranges::buffer(),
+                            super::ranges::cur_buffer(),
                             &mut result,
                         );
                     }
                 }
-                crate::command::ex_docmd_retired::check_arg_idx(*super::ranges::window());
+                crate::command::ex_docmd_retired::check_arg_idx(super::ranges::cur_window());
                 let current = *cursor();
                 if current.line != position.line
                     || current.col != position.col
@@ -523,38 +517,36 @@ pub unsafe fn reovim_do_ecmd(
                         new_column = current.col;
                     }
                 }
-                if WindowRef::from_raw_unchecked(*super::ranges::window()).read(win::TOPLINE)
-                    == topline
-                {
+                if crate::command::ranges::live_window().read(win::TOPLINE) == topline {
                     topline = 0;
                 }
                 super::ex_cmds_retired::changed_line_abv_curs();
                 crate::command::ex_docmd_retired::maketitle();
             }
-            if WindowRef::from_raw_unchecked(*super::ranges::window()).read(win::DIFF) != 0 {
-                super::ex_cmds_retired::diff_buf_add(*super::ranges::buffer());
-                super::ex_cmds_retired::diff_invalidate(*super::ranges::buffer());
+            if crate::command::ranges::live_window().read(win::DIFF) != 0 {
+                super::ex_cmds_retired::diff_buf_add(super::ranges::cur_buffer());
+                super::ex_cmds_retired::diff_invalidate(super::ranges::cur_buffer());
             }
             if got_options
-                && WindowRef::from_raw_unchecked(*super::ranges::window()).read(win::SPELL) != 0
-                && *crate::spell::retired::window_spelllang(*super::ranges::window()) != 0
+                && crate::command::ranges::live_window().read(win::SPELL) != 0
+                && *crate::spell::retired::window_spelllang(super::ranges::cur_window()) != 0
             {
-                super::ex_cmds_retired::parse_spelllang(*super::ranges::window());
+                super::ex_cmds_retired::parse_spelllang(super::ranges::cur_window());
             }
             if command.is_null() {
                 if new_column >= 0 {
                     let position = cursor();
                     (*position).line = new_line;
                     (*position).col = new_column;
-                    super::display::check_cursor(*super::ranges::window());
+                    super::display::check_cursor(super::ranges::cur_window());
                 } else if new_line > 0 {
                     (*cursor()).line = new_line;
-                    super::ex_cmds_retired::check_cursor_lnum(*super::ranges::window());
+                    super::ex_cmds_retired::check_cursor_lnum(super::ranges::cur_window());
                     if saved_column >= 0 && native::startofline() == 0 {
                         (*cursor()).col = saved_column;
-                        super::ex_cmds_retired::check_cursor_col(*super::ranges::window());
+                        super::ex_cmds_retired::check_cursor_col(super::ranges::cur_window());
                         (*cursor()).extra = 0;
-                        WindowRef::from_raw_unchecked(*super::ranges::window())
+                        WindowRef::from_raw_unchecked(super::ranges::cur_window())
                             .write(win::SET_CURSWANT, 1);
                     } else {
                         crate::command::ex_docmd_retired::beginline(id(15));
@@ -587,14 +579,12 @@ pub unsafe fn reovim_do_ecmd(
                 }
                 reovim_base::editor_globals::set_msg_scrolled_ign(false);
             }
-            BufferRef::from_raw_unchecked(*super::ranges::buffer())
+            BufferRef::from_raw_unchecked(super::ranges::cur_buffer())
                 .write(buf::LAST_USED, crate::os_time::reovim_os_time() as i64);
             if !command.is_null() {
                 reovim_do_cmdline(command, None, ptr::null_mut(), 1);
             }
-            if BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::KEYMAP_STATE) & 1
-                != 0
-            {
+            if crate::command::ranges::live_buffer().read(buf::KEYMAP_STATE) & 1 != 0 {
                 super::ex_cmds_retired::keymap_init();
             }
             reovim_base::editor_globals::adjust_redrawing_disabled(-1);
@@ -612,13 +602,13 @@ pub unsafe fn reovim_do_ecmd(
                         *local_so = 999;
                     }
                 }
-                super::ex_docmd_retired::update_topline(*super::ranges::window());
-                let cur_win = WindowRef::from_raw_unchecked(*super::ranges::window());
+                super::ex_docmd_retired::update_topline(super::ranges::cur_window());
+                let cur_win = WindowRef::from_raw_unchecked(super::ranges::cur_window());
                 let cur_topline = cur_win.read(win::TOPLINE);
                 cur_win.write(
                     win::SCROLLBIND_POS,
                     super::ex_cmds_retired::plines_m_win_fill(
-                        *super::ranges::window(),
+                        super::ranges::cur_window(),
                         1,
                         cur_topline,
                     ),
@@ -639,10 +629,9 @@ pub unsafe fn reovim_do_ecmd(
             }
         }
         if !super::ex_cmds_retired::bufref_valid((&mut old as *mut BufferReference).cast())
-            || *super::ranges::buffer() != old.buffer
+            || super::ranges::cur_buffer() != old.buffer
         {
-            let cur_term =
-                BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::TERMINAL);
+            let cur_term = crate::command::ranges::live_buffer().read(buf::TERMINAL);
             if !cur_term.is_null() {
                 super::ex_cmds_retired::terminal_check_size(cur_term);
             }

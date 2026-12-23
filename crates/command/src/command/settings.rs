@@ -85,7 +85,7 @@ pub(crate) fn parse_setfiletype_fallback(arg: &[u8]) -> (bool, usize) {
 fn did_filetype() -> *mut bool {
     // SAFETY: Current buffer is live and `DID_FILETYPE_OFFSET` matches `buf_T.b_did_filetype`.
     unsafe {
-        (*super::ranges::buffer())
+        (super::ranges::cur_buffer())
             .cast::<u8>()
             .add(sn::DID_FILETYPE_OFFSET)
             .cast()
@@ -204,33 +204,31 @@ pub extern "C-unwind" fn reovim_filetype_plugin_enable() {
     }
 }
 pub(crate) fn reovim_ex_colorscheme(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        if e.arg().is_empty() {
+    if e.arg().is_empty() {
+        reovim_base::editor_globals::add_emsg_off(1);
+        // SAFETY: The expression is an owned copy, and a non-null result is owned NUL-terminated text.
+        let name = unsafe {
             let expr = reovim_xstrdup(c"g:colors_name".as_ptr().cast());
-            reovim_base::editor_globals::add_emsg_off(1);
-            let p = super::ex_docmd_retired::eval_to_string(expr, false, false);
-            reovim_base::editor_globals::add_emsg_off(-1);
+            let value = super::ex_docmd_retired::eval_to_string(expr, false, false);
             reovim_xfree(expr.cast());
-            sn::kind(c"list_cmd".as_ptr().cast());
-            if !p.is_null() {
-                super::ex_docmd_retired::msg(p, 0);
-                reovim_xfree(p.cast());
-            } else {
-                super::ex_docmd_retired::msg(c"default".as_ptr().cast(), 0);
-            }
-        } else if super::ex_docmd_retired::load_colors(e.arg) == 0 {
-            semsg_fmt(
-                c"E185: Cannot find color scheme '%s'".as_ptr().cast(),
-                &[FormatArg::Str(e.arg)],
-            );
-        }
+            let name =
+                (!value.is_null()).then(|| core::ffi::CStr::from_ptr(value.cast()).to_owned());
+            reovim_xfree(value.cast());
+            name
+        };
+        reovim_base::editor_globals::add_emsg_off(-1);
+        sn::kind(c"list_cmd".as_ptr().cast());
+        crate::message::msg_cstr(name.as_deref().unwrap_or(c"default"), 0);
+        return;
+    }
+    // SAFETY: The argument is NUL-terminated.
+    if unsafe { super::ex_docmd_retired::load_colors(e.arg) } == 0 {
+        super::services::emsg_with_arg(b"E185: Cannot find color scheme '", e.arg(), b"'");
     }
 }
 pub(crate) fn reovim_ex_highlight(e: &mut ExCommand<'_>) {
     if e.arg().is_empty() && e.cmd().get(2) == Some(&b'!') {
-        // SAFETY: The greeting is a static NUL-terminated string.
-        unsafe { super::ex_docmd_retired::msg(c"Greetings, Vim user!".as_ptr().cast(), 0) };
+        crate::message::msg_cstr(c"Greetings, Vim user!", 0);
     }
     // SAFETY: `arg` is the NUL-terminated argument of the live command.
     unsafe { super::ex_docmd_retired::do_highlight(e.arg, e.forceit != 0, false) };
@@ -263,11 +261,8 @@ pub extern "C" fn reovim_set_no_hlsearch(flag: bool) {
     }
 }
 pub(crate) fn reovim_ex_nohlsearch(_e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        reovim_set_no_hlsearch(true);
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(*sn::ids().add(1));
-    }
+    reovim_set_no_hlsearch(true);
+    crate::upcalls_ui::reovim_upcall_l6s_redraw_all_later(sn::id(1));
 }
 pub(crate) fn reovim_ex_ni(e: &mut ExCommand<'_>) {
     if e.skip == 0 {

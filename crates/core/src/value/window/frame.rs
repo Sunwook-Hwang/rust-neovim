@@ -1784,7 +1784,7 @@ fn set_tabpage_next_in_list(target: reovim_base::typed_refs::TabpageRef, next_pt
     }
 }
 
-fn tabpage_move(nr: i32) {
+pub fn tabpage_move(nr: i32) {
     use reovim_base::typed_refs::{LiveTabpage, tab};
     let Some(first) = super::host::firsttab_live() else {
         return;
@@ -2573,7 +2573,7 @@ pub(super) fn goto_tabpage_tp(live_tab: Option<LiveTabpage<'_>>, enter: bool, le
     reovim_base::editor_globals::set_skip_win_fix_scroll(false);
 }
 export!(live_tab reovim_goto_tabpage_tp,goto_tabpage_tp,(enter:bool,leave:bool)->());
-fn goto_tabpage(count: i32) {
+pub fn goto_tabpage(count: i32) {
     if super::host::check_text_locked_msg() {
         return;
     }
@@ -2623,7 +2623,7 @@ fn goto_tabpage_win(live_tab: Option<LiveTabpage<'_>>, window: *mut c_void) {
     }
 }
 export!(live_tab reovim_goto_tabpage_win,goto_tabpage_win,(window:*mut c_void)->());
-pub(super) fn win_goto(live_win: Option<LiveWindow<'_>>) {
+pub fn win_goto(live_win: Option<LiveWindow<'_>>) {
     use reovim_base::typed_refs::win;
     let prev_ref = super::host::curwin_live().map(LiveWindow::raw);
     if super::host::locked() {
@@ -5343,7 +5343,7 @@ fn win_new_tabpage(
 }
 export!(new_tabpage reovim_win_new_tabpage, win_new_tabpage);
 
-fn close_others(message: i32, force: i32) {
+pub fn close_others(message: i32, force: i32) {
     use reovim_base::typed_refs::win;
     let Some(old_win) = super::host::curwin_live() else {
         return;
@@ -5913,7 +5913,7 @@ fn format_cmd_with_count_into(command: &[u8], out: &mut [u8], count: i64) -> usi
     }
 }
 
-fn win_close_othertab(
+pub fn win_close_othertab(
     live_win: Option<LiveWindow<'_>>,
     free_buffer: i32,
     live_tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
@@ -6110,7 +6110,7 @@ fn win_close_othertab(
 }
 export!(live_win_tab reovim_win_close_othertab, win_close_othertab, (free_buffer: i32, force: bool) -> bool);
 
-fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: bool) -> i32 {
+pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: bool) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveScreenGrid, buf, screen_grid, tab as tb, win};
     let Some(live_win) = live_win else {
         return 0;
@@ -7382,7 +7382,7 @@ fn window_goto_file(command: i32, count: i32) {
         crate::allocation::xfree(filename.cast());
     }
 }
-fn do_window(command: i32, mut count: i32, mut extra: i32) {
+pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
     use reovim_base::typed_refs::win;
     let count_one = if count == 0 { 1 } else { count };
     let command = if command == super::KEY_DOWN {

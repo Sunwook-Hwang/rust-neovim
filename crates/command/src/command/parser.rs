@@ -100,7 +100,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                 (*e).cmd = dispatch_native::exmode_plus();
                 plus = true;
                 if !skip_only {
-                    *native::pressed_return() = true;
+                    super::ex_docmd_retired::set_ex_pressedreturn(true);
                 }
                 break;
             }
@@ -119,7 +119,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                 }
                 0 => {
                     if !skip_only {
-                        *native::pressed_return() = true;
+                        super::ex_docmd_retired::set_ex_pressedreturn(true);
                     }
                     return 0;
                 }
@@ -380,7 +380,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                     break 'parse 0;
                                 }
                                 Some(AddrDomain::Arguments) => {
-                                    let len = win_arglist_len(*super::ranges::window());
+                                    let len = win_arglist_len(super::ranges::cur_window());
                                     (*e).line1 = i32::from(len != 0);
                                     (*e).line2 = len;
                                 }
@@ -401,7 +401,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                             (*e).cmd = (*e).cmd.add(1);
                             if (*e).skip == 0 {
                                 let mark = super::ex_docmd_retired::mark_get_visual(
-                                    *super::ranges::buffer(),
+                                    super::ranges::cur_buffer(),
                                     i32::from(b'<'),
                                 );
                                 if !native::mark_check(mark, error) {
@@ -413,7 +413,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                     .add(native::MARK_LINE_OFFSET)
                                     .cast::<i32>();
                                 let mark = super::ex_docmd_retired::mark_get_visual(
-                                    *super::ranges::buffer(),
+                                    super::ranges::cur_buffer(),
                                     i32::from(b'>'),
                                 );
                                 if !native::mark_check(mark, error) {
@@ -437,9 +437,11 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                     if (*e).skip == 0 {
                         (*cursor()).line = (*e).line2;
                         if (*e).line2 > 0 {
-                            native::check_cursor(*super::ranges::window());
+                            native::check_cursor(super::ranges::cur_window());
                         } else {
-                            crate::value::window::host::check_cursor_col(*super::ranges::window());
+                            crate::value::window::host::check_cursor_col(
+                                super::ranges::cur_window(),
+                            );
                         }
                         check = true;
                     }
@@ -457,7 +459,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
             1
         };
         if check {
-            native::check_cursor(*super::ranges::window());
+            native::check_cursor(super::ranges::cur_window());
         }
         result
     }
@@ -472,7 +474,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
 ) -> bool {
     // SAFETY: Caller passes valid `cmdline`, `e`, `info`, and `error` pointers on the editor thread.
     unsafe {
-        let saved_return = *native::pressed_return();
+        let saved_return = super::ex_docmd_retired::ex_pressedreturn();
         let saved_cursor = *cursor();
         super::ex_docmd_retired::save_last_search_pattern();
         ptr::write_bytes(info, 0, 1);
@@ -581,7 +583,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
         if !result {
             reovim_undo_cmdmod(mods);
         }
-        *native::pressed_return() = saved_return;
+        super::ex_docmd_retired::set_ex_pressedreturn(saved_return);
         *cursor() = saved_cursor;
         super::ex_docmd_retired::restore_last_search_pattern();
         result
@@ -594,15 +596,13 @@ fn current_address(e: *mut Exarg, domain: Option<AddrDomain>) -> i32 {
     unsafe {
         match domain {
             Some(AddrDomain::Lines | AddrDomain::Other) => (*cursor()).line,
-            Some(AddrDomain::Windows) => reovim_cmd_current_window(*super::ranges::window()),
+            Some(AddrDomain::Windows) => reovim_cmd_current_window(super::ranges::cur_window()),
             Some(AddrDomain::Arguments) => {
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(*super::ranges::window())
-                    .read(reovim_state::typed_refs::win::ARG_INDEX)
+                crate::command::ranges::live_window().read(reovim_state::typed_refs::win::ARG_INDEX)
                     + 1
             }
             Some(AddrDomain::Loaded | AddrDomain::Buffers) => {
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
-                    .read(reovim_state::typed_refs::buf::NUMBER)
+                crate::command::ranges::live_buffer().read(reovim_state::typed_refs::buf::NUMBER)
             }
             Some(AddrDomain::Tabs) => reovim_cmd_current_tab(*super::ranges::tab()),
             Some(AddrDomain::Quickfix) => {
@@ -622,7 +622,7 @@ fn last_address(e: *mut Exarg, domain: Option<AddrDomain>) -> Option<i32> {
         Some(match domain? {
             AddrDomain::Lines | AddrDomain::Other => lines(),
             AddrDomain::Windows => reovim_cmd_current_window(ptr::null()),
-            AddrDomain::Arguments => win_arglist_len(*super::ranges::window()),
+            AddrDomain::Arguments => win_arglist_len(super::ranges::cur_window()),
             AddrDomain::Loaded => {
                 let mut b = *super::ranges::last_buffer();
                 while reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
@@ -714,8 +714,8 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                             id(30)
                         };
                         let mark = native::mark_get(
-                            *super::ranges::buffer(),
-                            *super::ranges::window(),
+                            super::ranges::cur_buffer(),
+                            super::ranges::cur_window(),
                             ptr::null_mut(),
                             flag,
                             i32::from(*cmd as i8),
@@ -726,10 +726,8 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                                 .cast::<u8>()
                                 .add(native::MARK_NUMBER_OFFSET)
                                 .cast::<i32>()
-                                != reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                                    *super::ranges::buffer(),
-                                )
-                                .read(reovim_state::typed_refs::buf::NUMBER)
+                                != crate::command::ranges::live_buffer()
+                                    .read(reovim_state::typed_refs::buf::NUMBER)
                         {
                             super::ex_docmd_retired::mark_move_to(mark.cast(), 0);
                             line = (*cursor()).line;
@@ -823,8 +821,8 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         };
                         let direction = if *cmd == b'?' { id(37) } else { id(38) };
                         if super::ex_docmd_retired::searchit(
-                            *super::ranges::window(),
-                            *super::ranges::buffer(),
+                            super::ranges::cur_window(),
+                            super::ranges::cur_buffer(),
                             &mut pos,
                             ptr::null_mut(),
                             direction,
@@ -893,7 +891,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         && address_count >= 2
                     {
                         crate::command::ex_docmd_retired::hasFolding(
-                            *super::ranges::window().cast(),
+                            super::ranges::cur_window().cast(),
                             line,
                             ptr::null_mut(),
                             &mut line,

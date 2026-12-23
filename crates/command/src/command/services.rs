@@ -129,14 +129,20 @@ pub unsafe extern "C" fn reovim_ex_errmsg(message: *const u8, arg: *const u8) ->
     format_single_string(self::error_buffer(), self::error_capacity(), message, arg);
     self::error_buffer()
 }
+/// Reports `before`, `arg` and `after` as one error message, cut like a formatted one.
+pub(crate) fn emsg_with_arg(before: &[u8], arg: &[u8], after: &[u8]) {
+    let mut text = [before, arg, after].concat();
+    text.truncate(error_capacity() - 1);
+    if let Ok(text) = std::ffi::CString::new(text) {
+        crate::message::emsg_cstr(&text);
+    }
+}
 pub(crate) fn reovim_ex_goto(e: &mut ExCommand<'_>) {
     super::ex_docmd_retired::goto_byte(e.line2);
 }
 pub(crate) fn reovim_ex_redo(_e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        super::ex_docmd_retired::u_redo(1);
-    }
+    // SAFETY: The current buffer owns the undo tree this walks.
+    unsafe { super::ex_docmd_retired::u_redo(1) };
 }
 pub(crate) fn reovim_ex_bang(e: &mut ExCommand<'_>) {
     // SAFETY: `e` is the live command record.
@@ -159,10 +165,8 @@ pub(crate) fn reovim_ex_popup(e: &mut ExCommand<'_>) {
     unsafe { super::ex_docmd_retired::pum_make_popup(e.arg, e.forceit) };
 }
 pub(crate) fn reovim_ex_preserve(_e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        super::ex_docmd_retired::ml_preserve(*super::ranges::buffer(), true, true);
-    }
+    // SAFETY: The current buffer is live.
+    unsafe { super::ex_docmd_retired::ml_preserve(super::ranges::cur_buffer(), true, true) };
 }
 
 pub use reovim_do_cmdline_cmd as do_cmdline_cmd;

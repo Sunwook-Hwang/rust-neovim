@@ -113,7 +113,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
                 .cast_const()
                 .cast::<*mut u8>(),
         );
-        let original = *super::ranges::buffer();
+        let original = super::ranges::cur_buffer();
         let results = &(*preview_lines).results;
         set_shortmess(c"F".as_ptr().cast());
         for i in 0..results.size {
@@ -125,7 +125,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
                 break;
             }
         }
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*super::ranges::window());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(super::ranges::cur_window());
         let preview = **crate::startup::globals_retired::p_icm
             .get()
             .cast_const()

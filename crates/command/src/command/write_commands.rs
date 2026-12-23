@@ -369,7 +369,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
 ) -> i32 {
     // SAFETY: main-thread lock predicates for `:edit`/getfile.
     if !crate::value::window::reovim_check_can_set_curbuf_forceit(i32::from(force))
-        || unsafe { crate::value::window::host::text_locked() }
+        || reovim_features::upcall_exports::reovim_upcall_feat_cmp_text_locked()
         || reovim_features::upcall_exports::reovim_upcall_feat_cmp_curbuf_locked()
     {
         return id(7);

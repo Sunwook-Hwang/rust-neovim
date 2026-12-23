@@ -6,8 +6,7 @@ use crate::command::{
     buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd, ranges::Exarg,
 };
 use crate::value::window::{
-    reovim_buf_hide, reovim_check_can_set_curbuf_forceit, reovim_curbuf_reusable, reovim_maketitle,
-    reovim_otherfile_buf, reovim_win_split,
+    reovim_buf_hide, reovim_check_can_set_curbuf_forceit, reovim_otherfile_buf, reovim_win_split,
 };
 use core::ptr;
 use reovim_features::ex_command::ExCommand;
@@ -365,8 +364,7 @@ pub(super) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
             (b.read(buf::MLFLAGS), !b.read(buf::FULL_NAME).is_null())
         });
     let mut target = after(e);
-    // SAFETY: Reads the live current buffer.
-    let reusable = unsafe { reovim_curbuf_reusable() };
+    let reusable = crate::value::window::frame::curbuf_reusable();
     if reovim_arglist_edit(e.arg, ArglistAction::Add, target, true, h) == 0 {
         return;
     }
@@ -386,8 +384,7 @@ pub(super) fn reovim_arglist_argadd(e: &mut ExCommand<'_>) {
 }
 
 fn update_title() {
-    // SAFETY: Main-thread window/buffer state is initialized for title update.
-    unsafe { reovim_maketitle() };
+    crate::value::window::frame::maketitle();
 }
 
 pub(super) fn reovim_arglist_argdelete(e: &mut ExCommand<'_>) {

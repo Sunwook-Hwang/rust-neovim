@@ -102,7 +102,7 @@ pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmar
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff as AppendToRedobuff;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff_lit as AppendToRedobuffLit;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual as reset_VIsual;
-pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_goto;
+pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_goto;
 pub(super) use crate::value::expression::text::retired::entry_rem_backslash as rem_backslash;
 pub(super) use crate::value::expression::text::retired::entry_transchar_nonprint as transchar_nonprint;
 pub(super) use crate::value::expression::text::retired::entry_vim_is_idc as vim_isIDc;

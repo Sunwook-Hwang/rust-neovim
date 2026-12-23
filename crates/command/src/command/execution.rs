@@ -49,7 +49,6 @@ fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_command_execution_ids[i]
 }
 // Native globals formerly reached through ExecutionHost; casts match the retired initializer.
-const TERMINAL_OFFSET: usize = 12480;
 /// Copy `source` bytes into NUL-terminated `dst`, truncating to `dst.len() - 1`.
 fn copy_error_bytes(source: &[u8], dst: &mut [u8]) {
     if dst.is_empty() {
@@ -223,13 +222,10 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     error = error_text(2);
                     break 'command;
                 }
-                let terminal = *(*super::ranges::buffer())
-                    .cast::<u8>()
-                    .add(TERMINAL_OFFSET)
-                    .cast::<*mut c_void>();
-                if !crate::command::ex_docmd_retired::reovim_dispatch_modifiable(
-                    *super::ranges::buffer(),
-                ) && e.argt & 0x100000 != 0
+                let buffer = super::ranges::live_buffer();
+                let terminal = buffer.read(reovim_state::typed_refs::buf::TERMINAL);
+                if buffer.modifiable() == 0
+                    && e.argt & 0x100000 != 0
                     && !(!terminal.is_null() && (e.cmdidx == id(1) || e.cmdidx == id(2)))
                 {
                     error = error_text(3);
@@ -290,13 +286,13 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 && AddrDomain::from_raw(e.addr_type) == Some(AddrDomain::Lines)
             {
                 crate::command::ex_docmd_retired::hasFolding(
-                    *super::ranges::window().cast(),
+                    super::ranges::cur_window().cast(),
                     e.line1,
                     &mut e.line1,
                     ptr::null_mut(),
                 );
                 crate::command::ex_docmd_retired::hasFolding(
-                    *super::ranges::window().cast(),
+                    super::ranges::cur_window().cast(),
                     e.line2,
                     ptr::null_mut(),
                     &mut e.line2,

@@ -472,7 +472,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             }
             if changed || deleted != 0 {
                 crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-                    *super::ranges::buffer(),
+                    super::ranges::cur_buffer(),
                     (*e).line1 - 1,
                     0,
                     count as i32,
@@ -484,7 +484,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                     IDS[6],
                 );
                 crate::storage::change::views::changed_lines(
-                    *super::ranges::buffer(),
+                    super::ranges::cur_buffer(),
                     (*e).line1,
                     0,
                     (*e).line2 + 1,
@@ -688,7 +688,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
             crate::message::reovim_msgmore(-deleted);
             if changed {
                 crate::storage::change::views::changed_lines(
-                    *super::ranges::buffer(),
+                    super::ranges::cur_buffer(),
                     (*e).line1,
                     0,
                     (*e).line2 + 1,

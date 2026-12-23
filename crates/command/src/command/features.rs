@@ -131,21 +131,13 @@ pub(crate) fn reovim_ex_autocmd(e: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_ex_doautocmd(e: &mut ExCommand<'_>) {
+    let nomodeline = reovim_base::text::strip_nomodeline_prefix(e.arg());
+    let arg = e.arg.wrapping_add(nomodeline.unwrap_or(0));
     let mut did = false;
-    // SAFETY: Ex command dispatch passes a live `Exarg*` with a NUL-terminated `arg` on the editor main thread.
-    unsafe {
-        let arg = e.arg;
-        let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
-        let (arg_ptr, modeline) =
-            if let Some(offset) = reovim_base::text::strip_nomodeline_prefix(arg_bytes) {
-                (arg.add(offset), false)
-            } else {
-                (arg, true)
-            };
-        crate::command::ex_docmd_retired::do_doautocmd(arg_ptr, false, &raw mut did);
-        if modeline && did {
-            crate::value::window::frame::direct::do_modelines(0);
-        }
+    // SAFETY: `arg` is the NUL-terminated argument after its `<nomodeline>`.
+    unsafe { crate::command::ex_docmd_retired::do_doautocmd(arg, false, &raw mut did) };
+    if nomodeline.is_none() && did {
+        crate::value::window::frame::do_modelines(0);
     }
 }
 
@@ -158,7 +150,6 @@ pub(crate) fn reovim_ex_fold(e: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_ex_foldopen(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     let (line1, line2, cmdidx, forceit) = (e.line1, e.line2, e.cmdidx, e.forceit);
     super::ex_docmd_retired::opFoldRange(
         fold_pos(line1),

@@ -98,7 +98,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
             ptr::null(),
             ptr::null(),
             false,
-            *super::ranges::buffer(),
+            super::ranges::cur_buffer(),
         );
     }
 }
@@ -236,7 +236,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
                 ptr::null(),
                 ptr::null(),
                 false,
-                *super::ranges::buffer(),
+                super::ranges::cur_buffer(),
             );
         }
     }
@@ -254,10 +254,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
     unsafe {
         let mut itmp = ptr::null_mut();
         let mut otmp = ptr::null_mut();
-        let original = *super::ranges::buffer();
+        let original = super::ranges::cur_buffer();
         let mut shell_flags = 0;
         let cur_buf =
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer());
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
         let original_start = cur_buf.read(reovim_state::typed_refs::buf::OP_START);
         let original_end = cur_buf.read(reovim_state::typed_refs::buf::OP_END);
         let temp = native::temp_files();
@@ -272,7 +272,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
         (*cursor()).line = first;
         (*cursor()).col = 0;
         super::ex_cmds_retired::changed_line_abv_curs();
-        super::ex_cmds_retired::invalidate_botline_win(*super::ranges::window());
+        super::ex_cmds_retired::invalidate_botline_win(super::ranges::cur_window());
         let mut restore_cursor = false;
         'filter: {
             if output {
@@ -284,14 +284,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             } else if input && !output && temp == 0 {
                 shell_flags |= id(5);
                 let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *super::ranges::buffer(),
+                    super::ranges::cur_buffer(),
                 );
                 (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = first;
                 (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = last;
             } else if input && output && temp == 0 {
                 shell_flags |= id(4) | id(5);
                 let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *super::ranges::buffer(),
+                    super::ranges::cur_buffer(),
                 );
                 (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = first;
                 (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = last;
@@ -315,7 +315,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             reovim_base::editor_globals::adjust_no_wait_return(1);
             if !itmp.is_null()
                 && super::ex_cmds_retired::buf_write(
-                    *super::ranges::buffer(),
+                    super::ranges::cur_buffer(),
                     itmp,
                     ptr::null_mut(),
                     first,
@@ -336,7 +336,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 }
                 break 'filter;
             }
-            if *super::ranges::buffer() != original {
+            if super::ranges::cur_buffer() != original {
                 break 'filter;
             }
             if !output {
@@ -353,7 +353,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     restore_cursor = true;
                     break 'filter;
                 }
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(id(6));
+                crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later(id(6));
             }
             let mut read_count = lines();
             crate::os_shell::reovim_call_shell(command, id(7) | shell_flags, ptr::null_mut());
@@ -382,14 +382,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                         restore_cursor = true;
                         break 'filter;
                     }
-                    if *super::ranges::buffer() != original {
+                    if super::ranges::cur_buffer() != original {
                         break 'filter;
                     }
                 }
                 read_count = lines() - read_count;
                 if shell_flags & id(4) != 0 {
                     let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        *super::ranges::buffer(),
+                        super::ranges::cur_buffer(),
                     );
                     (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = last + 1;
                     (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = (*cursor()).line;
@@ -423,19 +423,19 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     (*cursor()).line = first;
                     crate::storage::change::reovim_change_delete_lines(count, true);
                     let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        *super::ranges::buffer(),
+                        super::ranges::cur_buffer(),
                     );
                     (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line -= count;
                     (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line -= count;
                     super::ex_cmds_retired::write_lnum_adjust(-count);
                     super::ex_cmds_retired::foldUpdate(
-                        *super::ranges::window(),
+                        super::ranges::cur_window(),
                         cur_buf.read(reovim_state::typed_refs::buf::OP_START).line,
                         cur_buf.read(reovim_state::typed_refs::buf::OP_END).line,
                     );
                 } else {
                     let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        *super::ranges::buffer(),
+                        super::ranges::cur_buffer(),
                     );
                     let end_line = cur_buf.read(reovim_state::typed_refs::buf::OP_END).line;
                     let start_line = cur_buf.read(reovim_state::typed_refs::buf::OP_START).line;
@@ -476,12 +476,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             crate::message::reovim_wait_return(0);
         }
         *modifier = saved_modifiers;
-        if *super::ranges::buffer() != original {
+        if super::ranges::cur_buffer() != original {
             reovim_base::editor_globals::adjust_no_wait_return(-1);
             shell_error(3, ptr::null());
         } else if *modifier & id(2) != 0 {
-            let cur_buf =
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer());
+            let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                super::ranges::cur_buffer(),
+            );
             cur_buf.write(reovim_state::typed_refs::buf::OP_START, original_start);
             cur_buf.write(reovim_state::typed_refs::buf::OP_END, original_end);
         }
@@ -514,79 +515,118 @@ pub(crate) fn bounded_write_slice(out: &mut [u8], parts: &[&[u8]]) -> usize {
 }
 
 pub(crate) fn reovim_ex_terminal(e: &mut ExCommand<'_>) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let mut command = [0u8; 1024];
-        let mods = &*native::modifiers();
-        let len = if mods.tab > 0 || mods.split != 0 {
-            let mut multiple = false;
-            let len = super::ex_cmds_retired::add_win_cmd_modifiers(
+    let mut command = [0u8; 1024];
+    let len = if super::buffer_commands::modifier_tab() > 0 || super::navigation::split() != 0 {
+        let mut multiple = false;
+        // SAFETY: The modifiers of the running command, written out, fit in `command`.
+        let len = unsafe {
+            super::ex_cmds_retired::add_win_cmd_modifiers(
                 command.as_mut_ptr(),
-                mods,
+                &*native::modifiers(),
                 &mut multiple,
-            );
-            assert!(len < command.len());
-            let added = bounded_write_slice(&mut command[len..], &[b" new"]);
-            assert!(added > 0);
-            len + added
-        } else {
-            bounded_write_slice(
-                &mut command,
-                &[b"enew", if e.forceit != 0 { b"!" } else { b"" }],
             )
         };
         assert!(len < command.len());
-        if !e.arg().is_empty() {
-            let escaped =
-                super::ex_docmd_retired::vim_strsave_escaped(e.arg, c"\"\\".as_ptr().cast());
-            bounded_write_slice(
-                &mut command[len..],
-                &[
-                    b" | call jobstart(\"",
-                    CStr::from_ptr(escaped.cast()).to_bytes(),
-                    b"\",{'term':v:true})",
-                ],
-            );
-            reovim_xfree(escaped.cast());
-        } else {
-            if **sub::shell() == 0 {
-                shell_error(4, ptr::null());
-                return;
-            }
-            let argv = super::ex_cmds_retired::shell_build_argv(ptr::null(), ptr::null());
-            let mut arg = argv;
-            let mut shell = [0u8; 512];
-            while !(*arg).is_null() {
-                let escaped =
-                    super::ex_docmd_retired::vim_strsave_escaped(*arg, c"\"\\".as_ptr().cast());
-                let mut temporary = [0u8; 512];
-                bounded_write_slice(
-                    &mut temporary,
-                    &[b",\"", CStr::from_ptr(escaped.cast()).to_bytes(), b"\""],
-                );
-                reovim_xfree(escaped.cast());
-                let used =
-                    CStr::from_bytes_until_nul(&shell).map_or(shell.len(), |s| s.to_bytes().len());
-                let temp_bytes =
-                    CStr::from_bytes_until_nul(&temporary).map_or(&temporary[..], |s| s.to_bytes());
-                bounded_write_slice(&mut shell[used..], &[temp_bytes]);
-                arg = arg.add(1);
-            }
-            super::ex_cmds_retired::shell_free_argv(argv);
-            let shell_tail =
-                CStr::from_bytes_until_nul(&shell[1..]).map_or(&shell[1..], |s| s.to_bytes());
-            bounded_write_slice(
-                &mut command[len..],
-                &[b" | call jobstart([", shell_tail, b"], {'term':v:true})"],
-            );
-        }
-        crate::command::ex_docmd_retired::do_cmdline_cmd(command.as_ptr());
+        let added = bounded_write_slice(&mut command[len..], &[b" new"]);
+        assert!(added > 0);
+        len + added
+    } else {
+        bounded_write_slice(
+            &mut command,
+            &[b"enew", if e.forceit != 0 { b"!" } else { b"" }],
+        )
+    };
+    assert!(len < command.len());
+    if e.arg().is_empty() {
+        let Some(argv) = shell_argv() else {
+            shell_error(4, ptr::null());
+            return;
+        };
+        bounded_write_slice(
+            &mut command[len..],
+            &[
+                b" | call jobstart([",
+                &quote_job_words(&argv),
+                b"], {'term':v:true})",
+            ],
+        );
+    } else {
+        bounded_write_slice(
+            &mut command[len..],
+            &[
+                b" | call jobstart(\"",
+                &escape_job_text(e.arg()),
+                b"\",{'term':v:true})",
+            ],
+        );
     }
+    // SAFETY: `bounded_write_slice` ends `command` with a NUL.
+    unsafe { crate::command::ex_docmd_retired::do_cmdline_cmd(command.as_ptr()) };
+}
+
+/// The words of 'shell', or `None` when it is empty.
+fn shell_argv() -> Option<Vec<Vec<u8>>> {
+    // SAFETY: 'shell' is NUL-terminated; the word list ends with null, owns its words and is freed
+    // once.
+    unsafe {
+        if **sub::shell() == 0 {
+            return None;
+        }
+        let argv = super::ex_cmds_retired::shell_build_argv(ptr::null(), ptr::null());
+        let words = (0..)
+            .map(|at| *argv.add(at))
+            .take_while(|word| !word.is_null())
+            .map(|word| CStr::from_ptr(word.cast()).to_bytes().to_vec())
+            .collect();
+        super::ex_cmds_retired::shell_free_argv(argv);
+        Some(words)
+    }
+}
+
+/// `text` for the inside of a double-quoted Vim string.
+fn escape_job_text(text: &[u8]) -> Vec<u8> {
+    let mut escaped = Vec::with_capacity(text.len());
+    for &byte in text {
+        if matches!(byte, b'"' | b'\\') {
+            escaped.push(b'\\');
+        }
+        escaped.push(byte);
+    }
+    escaped
+}
+
+/// `words` as the items of a Vim list, cut like Nvim cuts them: a word and the whole list each
+/// have a buffer of 512 bytes.
+fn quote_job_words(words: &[Vec<u8>]) -> Vec<u8> {
+    const LIMIT: usize = 511;
+    let mut list = Vec::new();
+    for word in words {
+        let mut item = [b",\"".as_slice(), &escape_job_text(word), b"\""].concat();
+        item.truncate(LIMIT);
+        list.extend_from_slice(&item);
+        list.truncate(LIMIT);
+    }
+    list.split_off(list.len().min(1))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{bounded_write_slice, expand_bang_command, wrap_shell_quote_cstr};
+    use super::{
+        bounded_write_slice, escape_job_text, expand_bang_command, quote_job_words,
+        wrap_shell_quote_cstr,
+    };
+
+    #[test]
+    fn job_words_are_escaped_and_cut() {
+        assert_eq!(escape_job_text(br#"a"b\c"#), br#"a\"b\\c"#);
+        assert_eq!(quote_job_words(&[]), b"");
+        assert_eq!(
+            quote_job_words(&[b"zsh".to_vec(), b"-l".to_vec()]),
+            br#""zsh","-l""#
+        );
+        let long = vec![b'x'; 600];
+        assert_eq!(quote_job_words(&[long, b"y".to_vec()]).len(), 510);
+    }
 
     #[test]
     fn bounded_write_slice_concatenates_truncates_and_nul_terminates() {

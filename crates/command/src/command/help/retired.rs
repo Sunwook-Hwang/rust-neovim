@@ -185,17 +185,16 @@ pub use super::{
 };
 pub(crate) use super::{reovim_ex_helpclose as ex_helpclose, reovim_ex_helptags as ex_helptags};
 
+fn show_help(command: &core::ffi::CStr) {
+    // SAFETY: `command` is NUL-terminated.
+    unsafe { reovim_do_cmdline_cmd(command.as_ptr().cast()) };
+}
+
 /// `void ex_exusage(exarg_T *eap)`
 pub extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
-    // SAFETY: Runs on the editor thread with a static NUL-terminated command string.
-    unsafe {
-        reovim_do_cmdline_cmd(s(c"help ex-cmd-index"));
-    }
+    show_help(c"help ex-cmd-index");
 }
 /// `void ex_viusage(exarg_T *eap)`
 pub extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
-    // SAFETY: Runs on the editor thread with a static NUL-terminated command string.
-    unsafe {
-        reovim_do_cmdline_cmd(s(c"help normal-index"));
-    }
+    show_help(c"help normal-index");
 }

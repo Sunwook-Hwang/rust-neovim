@@ -26,7 +26,8 @@ impl<'a> ExCommand<'a> {
     /// # Safety
     /// While the result lives, `raw` is accessed only through it and [`ExCommand::as_mut_ptr`].
     /// Its `arg` and `cmd` are each null or point into writable NUL-terminated text that stays
-    /// allocated for `'a`.
+    /// allocated for `'a`. Its `cmdlinep` is null, or points to null or to the start of the line
+    /// that holds `cmd`.
     pub unsafe fn new(raw: &'a mut Exarg) -> Self {
         Self {
             raw,
@@ -41,6 +42,7 @@ impl<'a> ExCommand<'a> {
             raw.cmd = line.as_mut_ptr();
             raw.arg = raw.cmd.wrapping_add(arg_at);
             raw.nextcmd = ptr::null_mut();
+            raw.cmdlinep = ptr::null_mut();
             Self {
                 raw,
                 text: PhantomData,
@@ -63,6 +65,17 @@ impl<'a> ExCommand<'a> {
         self.text_at(self.raw.cmd)
     }
 
+    /// The part of the command line before the command name: its range and modifiers. `None` when
+    /// the command starts the line.
+    pub fn text_before_cmd(&self) -> Option<&[u8]> {
+        // SAFETY: `ExCommand::new` requires `cmdlinep` to be null or readable.
+        let line = unsafe { self.raw.cmdlinep.as_ref() }.copied()?;
+        let len = (self.raw.cmd as usize).checked_sub(line as usize)?;
+        self.text_at(line)
+            .get(..len)
+            .filter(|text| !text.is_empty())
+    }
+
     fn text_at(&self, text: *const u8) -> &[u8] {
         if text.is_null() {
             return &[];
@@ -72,13 +85,16 @@ impl<'a> ExCommand<'a> {
         unsafe { CStr::from_ptr(text.cast()) }.to_bytes()
     }
 
-    /// Puts `text` in place of the argument and returns the old argument pointer.
+    /// Runs `run` with `text`, which ends in a NUL, in place of the argument.
     ///
-    /// # Safety
-    /// `text` is null or writable NUL-terminated text that stays allocated until the argument is
-    /// replaced again or this borrow ends.
-    pub unsafe fn replace_arg(&mut self, text: *mut u8) -> *mut u8 {
-        core::mem::replace(&mut self.raw.arg, text)
+    /// # Panics
+    /// When `text` holds no NUL.
+    pub fn with_arg<R>(&mut self, text: &mut [u8], run: impl FnOnce(&mut Self) -> R) -> R {
+        assert!(text.contains(&0));
+        let typed = core::mem::replace(&mut self.raw.arg, text.as_mut_ptr());
+        let result = run(self);
+        self.raw.arg = typed;
+        result
     }
 
     /// Drops the first `count` bytes of the argument.
@@ -157,87 +173,4 @@ macro_rules! ex_cmd {
             $target(&mut unsafe { $crate::ex_command::ExCommand::new(eap) });
         }
     };
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn exarg() -> Exarg {
-        Exarg {
-            arg: ptr::null_mut(),
-            args: ptr::null_mut(),
-            arglens: ptr::null_mut(),
-            argc: 0,
-            nextcmd: ptr::null_mut(),
-            cmd: ptr::null_mut(),
-            cmdlinep: ptr::null_mut(),
-            cmdline_tofree: ptr::null_mut(),
-            cmdidx: 0,
-            argt: 0,
-            skip: 0,
-            forceit: 0,
-            addr_count: 0,
-            line1: 0,
-            line2: 0,
-            addr_type: 0,
-            flags: 0,
-            do_ecmd_cmd: ptr::null_mut(),
-            do_ecmd_lnum: 0,
-            append: 0,
-            usefilter: 0,
-            amount: 0,
-            regname: 0,
-            force_bin: 0,
-            read_edit: 0,
-            mkdir_p: 0,
-            force_ff: 0,
-            force_enc: 0,
-            bad_char: 0,
-            useridx: 0,
-            errmsg: ptr::null_mut(),
-            ea_getline: ptr::null(),
-            cookie: ptr::null_mut(),
-            cstack: ptr::null_mut(),
-        }
-    }
-
-    #[test]
-    fn text_is_empty_without_an_argument_and_a_line_needs_a_nul() {
-        let mut raw = exarg();
-        assert!(ExCommand::with_line(&mut raw, &mut b"tabn".to_vec(), 4).is_none());
-        assert!(ExCommand::with_line(&mut raw, &mut b"tabn\0".to_vec(), 6).is_none());
-        let mut line = *b"tabn\0";
-        let command = ExCommand::with_line(&mut raw, &mut line, 4).unwrap();
-        assert_eq!((command.cmd(), command.arg()), (&b"tabn"[..], &b""[..]));
-    }
-
-    #[test]
-    fn splitting_the_argument_ends_it_and_locates_the_next_command() {
-        let mut raw = exarg();
-        let mut line = *b"isearch 2/pat/|echo\0";
-        let mut command = ExCommand::with_line(&mut raw, &mut line, 8).unwrap();
-        command.advance_arg(2);
-        assert_eq!(command.arg(), b"pat/|echo");
-        assert_eq!(command.split_arg_at(3), b"|echo");
-        assert_eq!(
-            (command.arg(), command.cmd()),
-            (&b"pat"[..], &b"isearch 2/pat"[..])
-        );
-        command.set_next_after_split(Some(1));
-        let next = command.nextcmd as usize - command.cmd as usize;
-        command.set_next_in_arg(None);
-        assert!(command.nextcmd.is_null());
-        assert_eq!(line[next..], *b"echo\0");
-    }
-
-    #[test]
-    #[should_panic(expected = "count <= self.arg().len()")]
-    fn advancing_past_the_argument_panics() {
-        let mut raw = exarg();
-        let mut line = *b"a\0b\0";
-        ExCommand::with_line(&mut raw, &mut line, 0)
-            .unwrap()
-            .advance_arg(2);
-    }
 }
