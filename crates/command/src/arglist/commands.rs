@@ -10,7 +10,8 @@ use crate::value::window::{
     reovim_otherfile_buf, reovim_win_split,
 };
 use core::ptr;
-use reovim_state::typed_refs::{LiveBuffer, LiveExarg, LiveWindow, buf, exarg, win};
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 
 const CMD_ARGS: i32 = 7;
 const CMD_ARGDO: i32 = 10;
@@ -189,7 +190,7 @@ fn display_current_args() {
     retired::list_in_columns(&items, cur_arg_idx());
 }
 
-pub(crate) fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
+pub(crate) fn reovim_arglist_argfile(e: &mut ExCommand<'_>, arg: i32) {
     let h = retired::state_host();
     let saved = cur_arg_idx();
     let total = current_list_len();
@@ -204,14 +205,11 @@ pub(crate) fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
     let cur_buf_num = cur_buf.map_or(0, |b| b.read(buf::NUMBER));
     let cur_buf_ptr = cur_buf.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
     let tab_mod = crate::value::window::host::tab_modifier_val();
-    // SAFETY: `e` is null or a valid main-thread `Exarg` pointer and window/arglist globals are live.
+    // SAFETY: `e` is the live command record and window/arglist globals are live.
     unsafe {
-        let Some(ex) = LiveExarg::from_raw(e.cast()) else {
-            return;
-        };
-        let split = ex.read_cstr_bytes(exarg::COMMAND_NAME).first() == Some(&b's');
-        let forceit = ex.read(exarg::COMMAND_FORCE);
-        let is_argdo = ex.read(exarg::COMMAND_ID) == CMD_ARGDO;
+        let split = e.cmd().first() == Some(&b's');
+        let forceit = e.forceit;
+        let is_argdo = e.cmdidx == CMD_ARGDO;
         if !split && entry_buf_num != cur_buf_num && !reovim_check_can_set_curbuf_forceit(forceit) {
             return;
         }
@@ -253,7 +251,7 @@ pub(crate) fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
             .flatten()
             .unwrap_or(ptr::null_mut());
         let flags = argfile_ecmd_flags(reovim_buf_hide(win_buf), forceit);
-        if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win_ptr) == 0 {
+        if reovim_do_ecmd(0, name, ptr::null_mut(), e.as_mut_ptr(), -1, flags, win_ptr) == 0 {
             set_cur_arg_idx(saved);
         } else if !is_argdo {
             crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(i32::from(b'\''));
@@ -261,85 +259,57 @@ pub(crate) fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
     }
 }
 
-pub(super) fn reovim_arglist_previous(e: *mut Exarg) {
+pub(super) fn reovim_arglist_previous(e: &mut ExCommand<'_>) {
     let cur_idx = cur_arg_idx();
     let len = current_list_len();
-    // SAFETY: `e` is null or a valid main-thread `Exarg` pointer for `:previous`.
-    let Some(line2) = unsafe { LiveExarg::from_raw(e.cast()) }.map(|ex| ex.read(exarg::LAST_LINE))
-    else {
-        return;
-    };
-    let target = previous_target(cur_idx, line2, len);
+    let target = previous_target(cur_idx, e.line2, len);
     reovim_arglist_argfile(e, target);
 }
 
-pub(super) fn reovim_arglist_rewind(e: *mut Exarg) {
+pub(super) fn reovim_arglist_rewind(e: &mut ExCommand<'_>) {
     reovim_arglist_argfile(e, 0);
 }
 
-pub(super) fn reovim_arglist_last(e: *mut Exarg) {
+pub(super) fn reovim_arglist_last(e: &mut ExCommand<'_>) {
     let last = current_list_len() - 1;
     reovim_arglist_argfile(e, last);
 }
 
-pub(super) fn reovim_arglist_argument(e: *mut Exarg) {
+pub(super) fn reovim_arglist_argument(e: &mut ExCommand<'_>) {
     let cur_idx = cur_arg_idx();
-    // SAFETY: `e` is null or a valid main-thread `Exarg` pointer for `:argument`.
-    let Some((addr_count, line2)) = unsafe { LiveExarg::from_raw(e.cast()) }
-        .map(|ex| (ex.read(exarg::ADDRESS_COUNT), ex.read(exarg::LAST_LINE)))
-    else {
-        return;
-    };
-    let target = argument_target(addr_count, line2, cur_idx);
+    let target = argument_target(e.addr_count, e.line2, cur_idx);
     reovim_arglist_argfile(e, target);
 }
 
-pub(super) fn reovim_arglist_next(e: *mut Exarg) {
+pub(super) fn reovim_arglist_next(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
     let cur_idx = cur_arg_idx();
     let cur_buf =
         crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-    // SAFETY: `e` is null or a valid main-thread `Exarg` pointer and `cur_buf` is null or live.
-    let Some((line2, arg_ptr, has_arg)) = (unsafe {
-        LiveExarg::from_raw(e.cast()).and_then(|ex| {
-            let flags = next_check_flags(ex.read(exarg::COMMAND_FORCE));
-            if !reovim_buf_hide(cur_buf)
-                && ex.read(exarg::COMMAND_ID) != CMD_SNEXT
-                && reovim_cmd_check_changed(cur_buf, flags)
-            {
-                return None;
-            }
-            Some((
-                ex.read(exarg::LAST_LINE),
-                ex.read(exarg::ARGUMENT),
-                !ex.read_cstr_bytes(exarg::ARGUMENT).is_empty(),
-            ))
-        })
-    }) else {
-        return;
+    // SAFETY: `cur_buf` is null or the live current buffer.
+    let blocked = unsafe {
+        !reovim_buf_hide(cur_buf)
+            && e.cmdidx != CMD_SNEXT
+            && reovim_cmd_check_changed(cur_buf, next_check_flags(e.forceit))
     };
-    let target = if has_arg {
-        if reovim_arglist_edit(arg_ptr, ArglistAction::Set, 0, true, h) == 0 {
+    if blocked {
+        return;
+    }
+    let target = if !e.arg().is_empty() {
+        if reovim_arglist_edit(e.arg, ArglistAction::Set, 0, true, h) == 0 {
             return;
         }
         0
     } else {
-        cur_idx + line2
+        cur_idx + e.line2
     };
     reovim_arglist_argfile(e, target);
 }
 
-pub(super) fn reovim_arglist_args(e: *mut Exarg) {
+pub(super) fn reovim_arglist_args(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
-    // SAFETY: `e` is null or a valid main-thread `Exarg` pointer for `:args`/`:arglocal`/`:argglobal`.
-    let Some((cmdidx, has_arg)) = unsafe { LiveExarg::from_raw(e.cast()) }.map(|ex| {
-        (
-            ex.read(exarg::COMMAND_ID),
-            !ex.read_cstr_bytes(exarg::ARGUMENT).is_empty(),
-        )
-    }) else {
-        return;
-    };
+    let cmdidx = e.cmdidx;
+    let has_arg = !e.arg().is_empty();
     if cmdidx != CMD_ARGS {
         if super::reovim_arglist_check_locked(h) == 0 {
             return;
@@ -379,42 +349,28 @@ pub(super) fn reovim_arglist_args(e: *mut Exarg) {
     }
 }
 
-fn after(ex: LiveExarg<'_>) -> i32 {
-    if ex.read(exarg::ADDRESS_COUNT) > 0 {
-        ex.read(exarg::LAST_LINE)
+fn after(ex: &ExCommand<'_>) -> i32 {
+    if ex.addr_count > 0 {
+        ex.line2
     } else {
         cur_arg_idx() + 1
     }
 }
 
-pub(super) fn reovim_arglist_argedit(e: *mut Exarg) {
+pub(super) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
     let cur_idx = cur_arg_idx();
     let (mlflags, has_full_name) = crate::value::window::host::curbuf_live()
         .map_or((0, false), |b| {
             (b.read(buf::MLFLAGS), !b.read(buf::FULL_NAME).is_null())
         });
-    // SAFETY: `e` is null or a valid main-thread `Exarg` pointer for `:argedit`.
-    let Some((mut target, reusable)) = (unsafe {
-        LiveExarg::from_raw(e.cast()).and_then(|ex| {
-            let target = after(ex);
-            let reusable = reovim_curbuf_reusable();
-            if reovim_arglist_edit(
-                ex.read(exarg::ARGUMENT),
-                ArglistAction::Add,
-                target,
-                true,
-                h,
-            ) == 0
-            {
-                return None;
-            }
-            reovim_maketitle();
-            Some((target, reusable))
-        })
-    }) else {
+    let mut target = after(e);
+    // SAFETY: Reads the live current buffer.
+    let reusable = unsafe { reovim_curbuf_reusable() };
+    if reovim_arglist_edit(e.arg, ArglistAction::Add, target, true, h) == 0 {
         return;
-    };
+    }
+    update_title();
     if argedit_reuse_slot(cur_idx, mlflags, has_full_name, reusable) {
         target = 0;
     }
@@ -423,43 +379,24 @@ pub(super) fn reovim_arglist_argedit(e: *mut Exarg) {
     }
 }
 
-pub(super) fn reovim_arglist_argadd(e: *mut Exarg) {
+pub(super) fn reovim_arglist_argadd(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
-    // SAFETY: `e` is null or a valid main-thread `Exarg` pointer for `:argadd`.
-    unsafe {
-        let Some(ex) = LiveExarg::from_raw(e.cast()) else {
-            return;
-        };
-        reovim_arglist_edit(
-            ex.read(exarg::ARGUMENT),
-            ArglistAction::Add,
-            after(ex),
-            false,
-            h,
-        );
-        reovim_maketitle();
-    }
+    reovim_arglist_edit(e.arg, ArglistAction::Add, after(e), false, h);
+    update_title();
 }
 
-pub(super) fn reovim_arglist_argdelete(e: *mut Exarg) {
+fn update_title() {
+    // SAFETY: Main-thread window/buffer state is initialized for title update.
+    unsafe { reovim_maketitle() };
+}
+
+pub(super) fn reovim_arglist_argdelete(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
     if super::reovim_arglist_check_locked(h) == 0 {
         return;
     }
-    // SAFETY: `e` is null or a valid main-thread `Exarg` pointer for `:argdelete`.
-    let Some((addr_count, line1, line2, arg_ptr, arg_empty)) = (unsafe {
-        LiveExarg::from_raw(e.cast()).map(|ex| {
-            (
-                ex.read(exarg::ADDRESS_COUNT),
-                (*e).line1,
-                ex.read(exarg::LAST_LINE),
-                ex.read(exarg::ARGUMENT),
-                ex.read_cstr_bytes(exarg::ARGUMENT).is_empty(),
-            )
-        })
-    }) else {
-        return;
-    };
+    let (addr_count, line1, line2) = (e.addr_count, e.line1, e.line2);
+    let arg_empty = e.arg().is_empty();
     if addr_count > 0 || arg_empty {
         match resolve_delete_plan(
             addr_count,
@@ -491,10 +428,9 @@ pub(super) fn reovim_arglist_argdelete(e: *mut Exarg) {
             }
         }
     } else {
-        reovim_arglist_edit(arg_ptr, ArglistAction::Delete, 0, false, h);
+        reovim_arglist_edit(e.arg, ArglistAction::Delete, 0, false, h);
     }
-    // SAFETY: Main-thread window/buffer state is initialized for title update.
-    unsafe { reovim_maketitle() };
+    update_title();
 }
 
 #[cfg(test)]

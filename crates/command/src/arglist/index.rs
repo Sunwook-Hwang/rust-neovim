@@ -3,6 +3,7 @@ use super::{Host, current_list, list_of, retired};
 use crate::allocation::reovim_xfree;
 use crate::options::{field, load};
 use core::{ffi::c_void, ptr};
+use reovim_features::ex_command::ExCommand;
 
 pub(super) fn matches_buffer(
     list: *mut super::ArgList,
@@ -156,4 +157,7 @@ pub(super) fn reovim_arglist_dedupe(h: &Host) {
             i += 1;
         }
     }
+}
+pub(super) fn reovim_ex_argdedupe(_e: &mut ExCommand<'_>) {
+    reovim_arglist_dedupe(super::retired::state_host());
 }

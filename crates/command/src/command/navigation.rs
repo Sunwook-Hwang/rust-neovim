@@ -8,6 +8,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_features::ex_command::ExCommand;
 use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_curbuf_locked as curbuf_locked,
     reovim_upcall_feat_cmp_text_locked as text_locked,
@@ -348,7 +349,6 @@ pub(crate) fn preview_height() -> *const i64 {
         .cast_const()
         .cast::<i64>()
 }
-pub(crate) use super::ex_docmd_retired::ex_splitview as split_view;
 fn nav_errmsg(kind: NavErrMsg, arg: *const u8) -> *mut u8 {
     let fmt = match kind {
         NavErrMsg::InvalidRange => return c"E16: Invalid range".as_ptr().cast_mut().cast(),
@@ -392,55 +392,52 @@ fn current_tab() -> i32 {
         crate::value::window::host::curtab_live().map_or(ptr::null(), |t| t.as_ptr().cast_const()),
     )
 }
-pub(crate) extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        if !(*e).arg.is_null() && *(*e).arg != 0 {
-            (*e).errmsg = nav_errmsg(NavErrMsg::TrailingChars, (*e).arg);
-        } else if (*e).addr_count == 0 {
-            buffer(e, 0, 1, false);
-        } else {
-            buffer(e, 1, 1, true);
-        }
+pub(crate) fn reovim_ex_do_buffer(e: &mut ExCommand<'_>) {
+    if !e.arg().is_empty() {
+        e.set_error_ptr(nav_errmsg(NavErrMsg::TrailingChars, e.arg));
+    } else if e.addr_count == 0 {
+        buffer(e, 0, 1, false);
+    } else {
+        buffer(e, 1, 1, true);
     }
 }
-fn buffer(e: *mut Exarg, start: i32, direction: i32, use_line2: bool) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let count = if use_line2 { (*e).line2 } else { 0 };
-        super::ex_docmd_retired::goto_buffer(e.cast(), start, direction, count);
-        if !(*e).do_ecmd_cmd.is_null() {
-            super::ex_docmd_retired::do_cmdline_cmd((*e).do_ecmd_cmd);
-        }
+fn buffer(e: &mut ExCommand<'_>, start: i32, direction: i32, use_line2: bool) {
+    let count = if use_line2 { e.line2 } else { 0 };
+    // SAFETY: `e` is the live command record.
+    unsafe { super::ex_docmd_retired::goto_buffer(e.as_mut_ptr().cast(), start, direction, count) };
+    if !e.do_ecmd_cmd.is_null() {
+        // SAFETY: A non-null `+cmd` is NUL-terminated text of this command line.
+        unsafe { super::ex_docmd_retired::do_cmdline_cmd(e.do_ecmd_cmd) };
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_blast(e: *mut Exarg) {
+pub(crate) fn reovim_ex_blast(e: &mut ExCommand<'_>) {
     buffer(e, 2, -1, false);
 }
-pub(crate) extern "C-unwind" fn reovim_ex_bmodified(e: *mut Exarg) {
+pub(crate) fn reovim_ex_bmodified(e: &mut ExCommand<'_>) {
     buffer(e, 3, 1, true);
 }
-pub(crate) extern "C-unwind" fn reovim_ex_bnext(e: *mut Exarg) {
+pub(crate) fn reovim_ex_bnext(e: &mut ExCommand<'_>) {
     buffer(e, 0, 1, true);
 }
-pub(crate) extern "C-unwind" fn reovim_ex_bprevious(e: *mut Exarg) {
+pub(crate) fn reovim_ex_bprevious(e: &mut ExCommand<'_>) {
     buffer(e, 0, -1, true);
 }
-pub(crate) extern "C-unwind" fn reovim_ex_brewind(e: *mut Exarg) {
+pub(crate) fn reovim_ex_brewind(e: &mut ExCommand<'_>) {
     buffer(e, 1, 1, false);
 }
-pub(crate) extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg) {
-    // SAFETY: `e` is a valid Exarg; `do_bufdel` handles live buffer deletion and returns a static or null errmsg.
-    unsafe {
-        (*e).errmsg = super::ex_docmd_retired::do_bufdel(
-            bufdel_action_for_cmdidx((*e).cmdidx, id(0), id(1)) as i32,
-            (*e).arg,
-            (*e).addr_count,
-            (*e).line1,
-            (*e).line2,
-            (*e).forceit,
-        );
-    }
+pub(crate) fn reovim_ex_bunload(e: &mut ExCommand<'_>) {
+    // SAFETY: `arg` is the NUL-terminated argument of the live command.
+    let error = unsafe {
+        super::ex_docmd_retired::do_bufdel(
+            bufdel_action_for_cmdidx(e.cmdidx, id(0), id(1)) as i32,
+            e.arg,
+            e.addr_count,
+            e.line1,
+            e.line2,
+            e.forceit,
+        )
+    };
+    e.set_error_ptr(error);
 }
 pub(crate) extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
     if let Some(saved_ref) = WindowRef::from_raw(saved)
@@ -465,22 +462,22 @@ pub fn reovim_ex_prepare_preview() {
     reovim_base::editor_globals::set_g_do_tagpreview(pvh);
     super::ex_docmd_retired::prepare_tagpreview(true);
 }
-pub(crate) extern "C-unwind" fn reovim_ex_pbuffer(e: *mut Exarg) {
+pub(crate) fn reovim_ex_pbuffer(e: &mut ExCommand<'_>) {
     let saved = super::ranges::cur_window();
     reovim_ex_prepare_preview();
     reovim_ex_do_buffer(e);
     reovim_ex_back_window(saved);
 }
-pub(crate) extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg) {
+pub(crate) fn reovim_ex_pclose(e: &mut ExCommand<'_>) {
     let Some(win) =
         crate::value::window::host::windows_live_iter().find(|w| w.read(win::PREVIEW) != 0)
     else {
         return;
     };
-    // SAFETY: `e` is a live `Exarg*` and `win` is a live preview `win_T*` on the editor main thread.
-    unsafe { super::ex_docmd_retired::ex_win_close((*e).forceit, win.as_ptr(), ptr::null_mut()) };
+    // SAFETY: `win` is a live window.
+    unsafe { super::ex_docmd_retired::ex_win_close(e.forceit, win.as_ptr(), ptr::null_mut()) };
 }
-pub(crate) extern "C-unwind" fn reovim_ex_close(e: *mut Exarg) {
+pub(crate) fn reovim_ex_close(e: &mut ExCommand<'_>) {
     if reovim_base::editor_globals::cmdwin_type() != 0 {
         reovim_base::editor_globals::set_cmdwin_result(3);
         return;
@@ -488,31 +485,30 @@ pub(crate) extern "C-unwind" fn reovim_ex_close(e: *mut Exarg) {
     if text_locked() || curbuf_locked() {
         return;
     }
-    // SAFETY: Ex command dispatch passes a live `Exarg*` and `selected` returns a live `win_T*`.
-    unsafe {
-        if let Some(p) = selected((*e).addr_count, (*e).line2) {
-            super::ex_docmd_retired::ex_win_close((*e).forceit, p.as_ptr(), ptr::null_mut());
-        }
+
+    if let Some(p) = selected(e.addr_count, e.line2) {
+        // SAFETY: `selected` returned a live window.
+        unsafe { super::ex_docmd_retired::ex_win_close(e.forceit, p.as_ptr(), ptr::null_mut()) };
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_only(e: *mut Exarg) {
+pub(crate) fn reovim_ex_only(e: &mut ExCommand<'_>) {
     if super::ex_docmd_retired::window_layout_locked(id(3)) {
         return;
     }
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if (*e).addr_count > 0
-            && let Some(p) = window_number((*e).line2)
+        if e.addr_count > 0
+            && let Some(p) = window_number(e.line2)
             && Some(p) != crate::value::window::host::curwin_live()
         {
             super::ex_docmd_retired::win_goto(p.as_ptr());
         }
-        super::ex_docmd_retired::close_others(1, (*e).forceit);
+        super::ex_docmd_retired::close_others(1, e.forceit);
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg) {
+pub(crate) fn reovim_ex_resize(e: &mut ExCommand<'_>) {
     use crate::value::window::host;
-    // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; `split` global is initialized.
+    // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; `split` global is initialized.
     unsafe {
         let e = &*e;
         let Some(win_ref) = (if e.addr_count > 0 {
@@ -522,11 +518,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg) {
         }) else {
             return;
         };
-        let arg_bytes = if e.arg.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(e.arg.cast()).to_bytes()
-        };
+        let arg_bytes = if e.arg.is_null() { &[][..] } else { e.arg() };
         if *self::split() & id(15) != 0 {
             let n = compute_resize_target(arg_bytes, win_ref.width(), host::columns_val());
             super::ex_docmd_retired::win_setwidth_win(n, win_ref.as_ptr());
@@ -536,10 +528,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg) {
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` and NUL-terminated `(*e).arg`.
+pub(crate) fn reovim_ex_winsize(e: &mut ExCommand<'_>) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` and NUL-terminated `e.arg`.
     unsafe {
-        let arg = (*e).arg;
+        let arg = e.arg;
         let arg_bytes = (!arg.is_null()).then(|| CStr::from_ptr(arg.cast()).to_bytes());
         match parse_winsize_args(arg_bytes.unwrap_or(&[][..])) {
             WinsizeOutcome::Resize(w, height) => {
@@ -556,19 +548,19 @@ pub(crate) extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg) {
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg) {
+pub(crate) fn reovim_ex_hide(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if (*e).skip != 0 {
+        if e.skip != 0 {
             return;
         }
-        let Some(p) = selected((*e).addr_count, (*e).line2) else {
+        let Some(p) = selected(e.addr_count, e.line2) else {
             return;
         };
         if !p.is_floating() && super::ex_docmd_retired::window_layout_locked(id(4)) {
             return;
         }
-        crate::value::window::frame::direct::win_close(p.as_ptr(), false, (*e).forceit != 0);
+        crate::value::window::frame::direct::win_close(p.as_ptr(), false, e.forceit != 0);
     }
 }
 /// # Safety
@@ -619,19 +611,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(e: *mut Exarg) -> i32 {
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_tabmove(e: *mut Exarg) {
+pub(crate) fn reovim_ex_tabmove(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let n = reovim_ex_tab_argument(e);
-        if (*e).errmsg.is_null() {
+        let n = reovim_ex_tab_argument(e.as_mut_ptr());
+        if e.errmsg.is_null() {
             super::ex_docmd_retired::tabpage_move(n);
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg) {
+pub(crate) fn reovim_ex_tabnext(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let arg = (!(*e).arg.is_null()).then(|| CStr::from_ptr((*e).arg.cast()).to_bytes());
+        let arg = (!e.arg.is_null()).then(|| e.arg());
         let ids = TabNextCmdIds {
             tabfirst: id(7),
             tabrewind: id(8),
@@ -639,20 +631,20 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg) {
             tabprevious: id(10),
             tabnext_prev: id(11),
         };
-        match plan_tabnext_action((*e).cmdidx, ids, arg, (*e).addr_count, (*e).line2) {
+        match plan_tabnext_action(e.cmdidx, ids, arg, e.addr_count, e.line2) {
             TabNextAction::Goto(n) => crate::value::window::frame::direct::goto_tabpage(n),
             TabNextAction::ResolveTabArg => {
-                let n = reovim_ex_tab_argument(e);
-                if (*e).errmsg.is_null() {
+                let n = reovim_ex_tab_argument(e.as_mut_ptr());
+                if e.errmsg.is_null() {
                     crate::value::window::frame::direct::goto_tabpage(n);
                 }
             }
             TabNextAction::Err(kind) => {
                 let err_arg = match kind {
                     NavErrMsg::InvalidRange => ptr::null(),
-                    _ => (*e).arg,
+                    _ => e.arg,
                 };
-                (*e).errmsg = nav_errmsg(kind, err_arg);
+                e.set_error_ptr(nav_errmsg(kind, err_arg));
             }
         }
     }
@@ -733,7 +725,7 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg) {
+pub(crate) fn reovim_ex_tabclose(e: &mut ExCommand<'_>) {
     if reovim_base::editor_globals::cmdwin_type() != 0 {
         reovim_base::editor_globals::set_cmdwin_result(id(16));
         return;
@@ -747,8 +739,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg) {
     }
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let n = reovim_ex_tab_argument(e);
-        if !(*e).errmsg.is_null() {
+        let n = reovim_ex_tab_argument(e.as_mut_ptr());
+        if !e.errmsg.is_null() {
             return;
         }
         let Some(tab) = TabpageRef::from_raw(super::ex_docmd_retired::find_tabpage(n)) else {
@@ -756,13 +748,13 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg) {
             return;
         };
         if Some(tab) != crate::value::window::host::curtab_live().map(LiveTabpage::raw) {
-            reovim_ex_close_other_tab(tab.as_ptr(), (*e).forceit);
+            reovim_ex_close_other_tab(tab.as_ptr(), e.forceit);
         } else if !text_locked() && !curbuf_locked() {
-            reovim_ex_close_tab((*e).forceit);
+            reovim_ex_close_tab(e.forceit);
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
+pub(crate) fn reovim_ex_tabonly(e: &mut ExCommand<'_>) {
     use crate::value::window::host;
     if reovim_base::editor_globals::cmdwin_type() != 0 {
         reovim_base::editor_globals::set_cmdwin_result(id(16));
@@ -777,8 +769,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
     }
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let n = reovim_ex_tab_argument(e);
-        if !(*e).errmsg.is_null() {
+        let n = reovim_ex_tab_argument(e.as_mut_ptr());
+        if !e.errmsg.is_null() {
             return;
         }
         crate::value::window::frame::direct::goto_tabpage(n);
@@ -789,7 +781,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
                 host::tabpages_live_iter().find(|t| t.frame().map(LiveFrame::raw) != top_frame)
             {
                 let tab_ref = tab.raw();
-                reovim_ex_close_other_tab(tab_ref.as_ptr(), (*e).forceit);
+                reovim_ex_close_other_tab(tab_ref.as_ptr(), e.forceit);
                 if find_live_tab(tab_ref).is_some() {
                     stop = true;
                 }
@@ -804,9 +796,9 @@ pub(crate) extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
 pub extern "C-unwind" fn reovim_ex_new_tab() {
     let mut e = super::ex_docmd_retired::empty_exarg();
     e.cmdidx = id(18);
-    e.cmd = c"tabn".as_ptr().cast_mut().cast();
-    e.arg = c"".as_ptr().cast_mut().cast();
-    self::split_view(&raw mut e);
+    let mut line = *b"tabn\0";
+    let mut command = ExCommand::with_line(&mut e, &mut line, 4).expect("line ends with NUL");
+    super::editing::reovim_ex_splitview(&mut command);
 }
 
 #[cfg(test)]

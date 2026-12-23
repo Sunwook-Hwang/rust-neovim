@@ -11,9 +11,10 @@ use super::{
     pending::{reovim_report_discard_pending, reovim_report_resume_pending},
     reovim_discard_pending_return, retired, rewind_conditionals,
 };
+use crate::ex_command::ExCommand;
 use core::{ffi::c_void, ptr};
 
-pub(super) fn reovim_ex_catch(e: *mut c_void) {
+pub(super) fn reovim_ex_catch(e: &mut ExCommand<'_>) {
     // SAFETY: Caller obeys `ex_catch` Native Ex argument, state, and regex contracts.
     unsafe {
         let s = stack(e);
@@ -25,7 +26,7 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
             give_up = true;
         } else {
             if (*s).flags[(*s).index as usize] & 256 == 0 {
-                (*e.cast::<crate::value::abi_types::Exarg>()).errmsg = get_end_emsg(&*s).cast_mut();
+                e.set_error_ptr(get_end_emsg(&*s).cast_mut());
                 skipped = true;
             }
             index = (*s).index;
@@ -39,10 +40,10 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
                 rewind_conditionals(&mut *s, index, RewindTarget::Loop);
             }
         }
-        let argument = (*e.cast::<crate::value::abi_types::Exarg>()).arg;
+        let argument = e.arg;
         let pattern;
         let end;
-        let next = &raw mut (*e.cast::<crate::value::abi_types::Exarg>()).nextcmd;
+        let next = &raw mut (*e.as_mut_ptr()).nextcmd;
         if crate::completion::user::reovim_ends_excmd(i32::from(*argument as i8)) != 0 {
             pattern = c".*".as_ptr().cast_mut().cast::<u8>();
             end = ptr::null_mut();
@@ -127,7 +128,7 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
         }
     }
 }
-pub(super) fn reovim_ex_finally(e: *mut c_void) {
+pub(super) fn reovim_ex_finally(e: &mut ExCommand<'_>) {
     // SAFETY: Caller obeys `ex_finally` command and exception state contracts.
     unsafe {
         let s = stack(e);
@@ -141,7 +142,7 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
             return;
         }
         if (*s).flags[(*s).index as usize] & 256 == 0 {
-            (*e.cast::<crate::value::abi_types::Exarg>()).errmsg = get_end_emsg(&*s).cast_mut();
+            e.set_error_ptr(get_end_emsg(&*s).cast_mut());
             pending = 1;
         }
         if (*s).flags[index as usize] & 512 != 0 {
@@ -197,7 +198,7 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
         }
     }
 }
-pub(super) fn reovim_ex_endtry(e: *mut c_void) {
+pub(super) fn reovim_ex_endtry(e: &mut ExCommand<'_>) {
     // SAFETY: Caller obeys `ex_endtry` Native Ex argument and pending value contracts.
     unsafe {
         let s = stack(e);
@@ -217,7 +218,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
             || reovim_base::editor_globals::did_throw()
             || (*s).flags[(*s).index as usize] & 1 == 0;
         if (*s).flags[(*s).index as usize] & 256 == 0 {
-            (*e.cast::<crate::value::abi_types::Exarg>()).errmsg = get_end_emsg(&*s).cast_mut();
+            e.set_error_ptr(get_end_emsg(&*s).cast_mut());
             rewind_conditionals(&mut *s, index, RewindTarget::Loop);
             skipped = true;
             if reovim_base::editor_globals::did_throw() {
@@ -274,8 +275,8 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
                 0 => {}
                 16 => reovim_ex_continue(e),
                 8 => reovim_ex_break(e),
-                24 => retired::reovim_ex_try_return(e, value),
-                32 => retired::reovim_ex_try_finish(e),
+                24 => retired::reovim_ex_try_return(e.as_mut_ptr().cast(), value),
+                32 => retired::reovim_ex_try_finish(e.as_mut_ptr().cast()),
                 _ => {
                     if pending & 1 != 0 {
                         reovim_base::editor_globals::set_did_emsg(1);

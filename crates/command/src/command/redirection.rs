@@ -10,6 +10,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_features::ex_command::ExCommand;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RedirTarget {
@@ -126,10 +127,10 @@ pub fn reovim_cmd_close_redirection() {
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
-    // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; redirection globals are reread after callbacks.
+pub(crate) fn reovim_ex_redir(e: &mut ExCommand<'_>) {
+    // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; redirection globals are reread after callbacks.
     unsafe {
-        let arg = (*e).arg;
+        let arg = e.arg;
         let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
         match parse_redir_target(arg_bytes) {
             RedirTarget::End => {
@@ -149,7 +150,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
                 if name.is_null() {
                     return;
                 }
-                *file() = reovim_cmd_open_output(name, (*e).forceit, mode);
+                *file() = reovim_cmd_open_output(name, e.forceit, mode);
                 crate::allocation::reovim_xfree(name.cast());
             }
             RedirTarget::RegisterEmpty => {
@@ -173,7 +174,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
                     reovim_base::editor_globals::set_redir_reg(0);
                     semsg_fmt(
                         c"E475: Invalid argument: %s".as_ptr().cast(),
-                        &[FormatArg::Str((*e).arg)],
+                        &[FormatArg::Str(e.arg)],
                     );
                 }
             }
@@ -182,7 +183,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
                 reovim_base::editor_globals::set_redir_reg(0);
                 semsg_fmt(
                     c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[FormatArg::Str((*e).arg)],
+                    &[FormatArg::Str(e.arg)],
                 );
             }
             RedirTarget::Variable {
@@ -197,7 +198,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
             RedirTarget::Invalid => {
                 semsg_fmt(
                     c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[FormatArg::Str((*e).arg)],
+                    &[FormatArg::Str(e.arg)],
                 );
             }
         }

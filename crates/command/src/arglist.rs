@@ -563,7 +563,7 @@ pub mod retired {
         })
     }
 
-    fn all_host() -> &'static all::AllCfg {
+    pub(super) fn all_host() -> &'static all::AllCfg {
         ALL_HOST.get_or_init(|| all::AllCfg {
             drop_command: CMD_DROP,
             command_error: all_error,
@@ -695,51 +695,18 @@ pub mod retired {
     }
     pub(crate) use index::reovim_arglist_check_index_default as check_arg_idx;
     pub(crate) use index::reovim_arglist_editing_index_default as editing_arg_idx;
-    #[unsafe(export_name = "ex_argdedupe")]
-    pub extern "C" fn ex_argdedupe(_eap: *mut Exarg) {
-        index::reovim_arglist_dedupe(state_host());
-    }
+    crate::ex_cmd!(ex_argdedupe, index::reovim_ex_argdedupe);
     pub(crate) use commands::reovim_arglist_argfile as do_argfile;
-    #[unsafe(export_name = "ex_previous")]
-    pub extern "C-unwind" fn ex_previous(eap: *mut Exarg) {
-        commands::reovim_arglist_previous(eap);
-    }
-    #[unsafe(export_name = "ex_rewind")]
-    pub extern "C-unwind" fn ex_rewind(eap: *mut Exarg) {
-        commands::reovim_arglist_rewind(eap);
-    }
-    #[unsafe(export_name = "ex_last")]
-    pub extern "C-unwind" fn ex_last(eap: *mut Exarg) {
-        commands::reovim_arglist_last(eap);
-    }
-    #[unsafe(export_name = "ex_argument")]
-    pub extern "C-unwind" fn ex_argument(eap: *mut Exarg) {
-        commands::reovim_arglist_argument(eap);
-    }
-    #[unsafe(export_name = "ex_next")]
-    pub extern "C-unwind" fn ex_next(eap: *mut Exarg) {
-        commands::reovim_arglist_next(eap);
-    }
-    #[unsafe(export_name = "ex_args")]
-    pub extern "C-unwind" fn ex_args(eap: *mut Exarg) {
-        commands::reovim_arglist_args(eap);
-    }
-    #[unsafe(export_name = "ex_argedit")]
-    pub extern "C-unwind" fn ex_argedit(eap: *mut Exarg) {
-        commands::reovim_arglist_argedit(eap);
-    }
-    #[unsafe(export_name = "ex_argadd")]
-    pub extern "C-unwind" fn ex_argadd(eap: *mut Exarg) {
-        commands::reovim_arglist_argadd(eap);
-    }
-    #[unsafe(export_name = "ex_argdelete")]
-    pub extern "C-unwind" fn ex_argdelete(eap: *mut Exarg) {
-        commands::reovim_arglist_argdelete(eap);
-    }
-    #[unsafe(export_name = "ex_all")]
-    pub extern "C-unwind" fn ex_all(eap: *mut Exarg) {
-        all::reovim_arglist_ex_all(eap, all_host());
-    }
+    crate::ex_cmd!(ex_previous, commands::reovim_arglist_previous);
+    crate::ex_cmd!(ex_rewind, commands::reovim_arglist_rewind);
+    crate::ex_cmd!(ex_last, commands::reovim_arglist_last);
+    crate::ex_cmd!(ex_argument, commands::reovim_arglist_argument);
+    crate::ex_cmd!(ex_next, commands::reovim_arglist_next);
+    crate::ex_cmd!(ex_args, commands::reovim_arglist_args);
+    crate::ex_cmd!(ex_argedit, commands::reovim_arglist_argedit);
+    crate::ex_cmd!(ex_argadd, commands::reovim_arglist_argadd);
+    crate::ex_cmd!(ex_argdelete, commands::reovim_arglist_argdelete);
+    crate::ex_cmd!(ex_all, all::reovim_arglist_ex_all);
     pub use query::reovim_arglist_all_default as arg_all;
     #[unsafe(export_name = "f_argc")]
     pub extern "C" fn f_argc(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {

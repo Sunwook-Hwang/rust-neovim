@@ -11,6 +11,7 @@ use crate::{
     value::{expression::evaluator::direct::set_vim_var_string, window::control::only_one_window},
 };
 use core::{ffi::c_void, ptr};
+use reovim_features::ex_command::ExCommand;
 
 #[inline(always)]
 pub(crate) fn ids() -> *const i32 {
@@ -171,10 +172,10 @@ pub extern "C" fn reovim_cmd_expression_locked() -> bool {
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg) {
+pub(crate) fn reovim_ex_stop(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if (*e).forceit == 0 {
+        if e.forceit == 0 {
             reovim_cmd_autowrite_all();
         }
         may_trigger_vim_suspend_resume(true);
@@ -226,24 +227,24 @@ pub extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_sleep(e: *mut Exarg) {
+pub(crate) fn reovim_ex_sleep(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if super::ex_docmd_retired::cursor_valid(window()) != 0 {
             super::ex_docmd_retired::setcursor_mayforce(window(), true);
         }
-        let mut len = i64::from((*e).line2);
-        match *(*e).arg {
+        let mut len = i64::from(e.line2);
+        match *e.arg {
             b'm' => {}
             0 => len *= 1000,
             _ => {
                 semsg_fmt(
                     c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[FormatArg::Str((*e).arg)],
+                    &[FormatArg::Str(e.arg)],
                 );
                 return;
             }
         }
-        reovim_cmd_sleep(len, (*e).forceit != 0);
+        reovim_cmd_sleep(len, e.forceit != 0);
     }
 }

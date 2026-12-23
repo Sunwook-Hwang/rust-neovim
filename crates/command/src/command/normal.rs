@@ -21,7 +21,8 @@ use core::{
     ptr,
 };
 use native::id;
-use reovim_state::typed_refs::{LiveExarg, buf, exarg, win};
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{buf, win};
 
 /// Pure Safe Rust escaper for `:normal` arguments: when a multibyte sequence contains a
 /// continuation byte equal to `special` (`K_SPECIAL`), inserts `[esc1, esc2]` after it.
@@ -388,14 +389,13 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
         *ex_exc::current() = saved.current;
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
+pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let ex = LiveExarg::from_raw(e.cast()).expect("Exarg pointer is non-null");
         let old_len = (*native::type_buffer()).length;
-        let wp = set_cursor_position(ex.read(exarg::LAST_LINE), false);
+        let wp = set_cursor_position(e.line2, false);
         crate::value::window::host::check_cursor_col(wp);
-        let register = resolve_at_register(ex.read_cstr_bytes(exarg::ARGUMENT));
+        let register = resolve_at_register(e.arg());
         let cpo_ptr = *crate::command::ex_docmd_retired::filename_native::cpoptions();
         let cpo_bytes = if cpo_ptr.is_null() {
             &[][..]
@@ -455,7 +455,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
         reovim_execute_normal(false, false);
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
+pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let in_terminal = crate::value::window::host::curbuf_live()
@@ -472,12 +472,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
             emsg_cstr(filename_error_cstr(15));
             return;
         }
-        let ex = &mut *e;
-        let arg_bytes = if ex.arg.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(ex.arg.cast()).to_bytes()
-        };
+        let arg_bytes = e.arg();
         let mut escaped_arg =
             escape_normal_arg(arg_bytes, id(3) as u8, id(4) as u8, id(5) as u8, |tail| {
                 // `arg_bytes` is a prefix of a NUL-terminated C string, so every `tail` slice
@@ -487,18 +482,16 @@ pub(crate) extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
         reovim_base::editor_globals::add_ex_normal_busy(1);
         let mut saved = SavedState::default();
         if reovim_save_current_state(&raw mut saved) {
-            let remap = if ex.forceit != 0 { id(6) } else { id(7) };
+            let remap = if e.forceit != 0 { id(6) } else { id(7) };
             loop {
-                if ex.addr_count != 0 {
-                    let wp = set_cursor_position(ex.line1, true);
-                    ex.line1 += 1;
+                if e.addr_count != 0 {
+                    let wp = set_cursor_position(e.line1, true);
+                    e.set_line1(e.line1 + 1);
                     super::ex_docmd_retired::check_cursor_moved(wp);
                 }
-                let cmd_ptr = escaped_arg.as_mut().map_or(ex.arg, Vec::as_mut_ptr);
+                let cmd_ptr = escaped_arg.as_mut().map_or(e.arg, Vec::as_mut_ptr);
                 reovim_execute_normal_command(cmd_ptr, remap, false);
-                if ex.addr_count <= 0
-                    || ex.line1 > ex.line2
-                    || reovim_base::editor_globals::got_int()
+                if e.addr_count <= 0 || e.line1 > e.line2 || reovim_base::editor_globals::got_int()
                 {
                     break;
                 }
@@ -511,17 +504,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
         super::ex_docmd_retired::ui_cursor_shape();
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
+pub(crate) fn reovim_ex_wincmd(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let ex = &mut *e;
-        let arg_ptr = ex.arg;
-        let arg_bytes = if arg_ptr.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(arg_ptr.cast()).to_bytes()
-        };
-        match parse_wincmd_arg(arg_bytes) {
+        match parse_wincmd_arg(e.arg()) {
             WincmdParse::MissingSubcommand => {
                 emsg_cstr(filename_error_cstr(13));
             }
@@ -531,17 +517,17 @@ pub(crate) extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
                 nextcmd_offset,
                 trailing_invalid,
             } => {
-                ex.nextcmd = nextcmd_offset.map_or(ptr::null_mut(), |off| arg_ptr.add(off));
+                e.set_next_in_arg(nextcmd_offset);
                 if trailing_invalid {
                     emsg_cstr(filename_error_cstr(13));
-                } else if ex.skip == 0 {
+                } else if e.skip == 0 {
                     reovim_base::editor_globals::set_postponed_split_flags(
                         *native::modifier_split(),
                     );
                     reovim_base::editor_globals::set_postponed_split_tab(*native::modifier_tab());
                     super::ex_docmd_retired::do_window(
                         cmd,
-                        if ex.addr_count > 0 { ex.line2 } else { 0 },
+                        if e.addr_count > 0 { e.line2 } else { 0 },
                         extra,
                     );
                     reovim_base::editor_globals::set_postponed_split_flags(0);

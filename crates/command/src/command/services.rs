@@ -1,6 +1,7 @@
 //! Ex command depth accounting and uncredited thin service entry points.
 use super::{lines::Getter, ranges::Exarg};
 use core::{ffi::c_void, ptr};
+use reovim_features::ex_command::ExCommand;
 
 #[inline(always)]
 pub(crate) fn depth() -> *mut i32 {
@@ -131,43 +132,36 @@ pub unsafe extern "C" fn reovim_ex_errmsg(message: *const u8, arg: *const u8) ->
     format_single_string(self::error_buffer(), self::error_capacity(), message, arg);
     self::error_buffer()
 }
-pub(crate) extern "C" fn reovim_ex_goto(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        super::ex_docmd_retired::goto_byte((*e).line2);
-    }
+pub(crate) fn reovim_ex_goto(e: &mut ExCommand<'_>) {
+    super::ex_docmd_retired::goto_byte(e.line2);
 }
-pub(crate) extern "C-unwind" fn reovim_ex_redo(_e: *mut Exarg) {
+pub(crate) fn reovim_ex_redo(_e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         super::ex_docmd_retired::u_redo(1);
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_bang(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
+pub(crate) fn reovim_ex_bang(e: &mut ExCommand<'_>) {
+    // SAFETY: `e` is the live command record.
     unsafe {
         crate::command::ex_docmd_retired::do_bang(
-            (*e).addr_count,
-            e,
-            (*e).forceit != 0,
+            e.addr_count,
+            e.as_mut_ptr(),
+            e.forceit != 0,
             true,
             true,
-        );
-    }
+        )
+    };
 }
-pub(crate) extern "C-unwind" fn reovim_ex_fclose(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        super::ex_docmd_retired::win_float_remove((*e).forceit != 0, (*e).line1);
-    }
+pub(crate) fn reovim_ex_fclose(e: &mut ExCommand<'_>) {
+    // SAFETY: Closes floats of the live main-thread window list.
+    unsafe { super::ex_docmd_retired::win_float_remove(e.forceit != 0, e.line1) };
 }
-pub(crate) extern "C-unwind" fn reovim_ex_popup(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        super::ex_docmd_retired::pum_make_popup((*e).arg, (*e).forceit);
-    }
+pub(crate) fn reovim_ex_popup(e: &mut ExCommand<'_>) {
+    // SAFETY: `arg` is the NUL-terminated argument of the live command.
+    unsafe { super::ex_docmd_retired::pum_make_popup(e.arg, e.forceit) };
 }
-pub(crate) extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg) {
+pub(crate) fn reovim_ex_preserve(_e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         super::ex_docmd_retired::ml_preserve(*super::ranges::buffer(), true, true);

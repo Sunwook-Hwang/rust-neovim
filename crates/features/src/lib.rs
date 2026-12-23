@@ -6,6 +6,7 @@ pub(crate) use reovim_options::options;
 pub(crate) use reovim_state::*;
 
 pub mod completion;
+pub mod ex_command;
 pub mod ex_eval;
 pub mod fold;
 pub mod os_libcall;

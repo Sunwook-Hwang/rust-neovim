@@ -6,6 +6,7 @@ use crate::{
     message::{FormatArg, emsg, smsg_bytes, smsg_fmt},
 };
 use core::{ffi::CStr, ptr};
+use reovim_features::ex_command::ExCommand;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DirScope {
@@ -114,7 +115,10 @@ pub extern "C" fn reovim_cmd_free_directories() {
     }
     reovim_base::editor_globals::GLOBALDIR.take();
 }
-pub(crate) extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg) {
+pub(crate) fn reovim_ex_pwd(_e: &mut ExCommand<'_>) {
+    print_working_directory();
+}
+fn print_working_directory() {
     // SAFETY: `native::name()` has `native::CAPACITY` bytes and scope slots remain valid during formatting.
     unsafe {
         if super::ex_docmd_retired::os_dirname(native::name(), native::CAPACITY) == 1 {
@@ -249,19 +253,19 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
         true
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_cd(e: *mut Exarg) {
-    // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; directory globals remain live.
+pub(crate) fn reovim_ex_cd(e: &mut ExCommand<'_>) {
+    // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; directory globals remain live.
     unsafe {
-        let new_dir = (*e).arg;
+        let new_dir = e.arg;
         if *new_dir == 0 && *native::home() == 0 {
-            reovim_ex_pwd(ptr::null_mut());
+            print_working_directory();
             return;
         }
-        let scope = DirScope::from_cmdidx((*e).cmdidx, [id(0), id(1), id(2), id(3)]).as_raw();
+        let scope = DirScope::from_cmdidx(e.cmdidx, [id(0), id(1), id(2), id(3)]).as_raw();
         if reovim_cmd_change_directory(new_dir, scope)
             && (reovim_base::editor_globals::key_typed() || *native::verbose() >= 5)
         {
-            reovim_ex_pwd(e);
+            print_working_directory();
         }
     }
 }

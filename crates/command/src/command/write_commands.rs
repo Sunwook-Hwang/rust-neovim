@@ -249,7 +249,10 @@ pub(crate) fn reovim_ex_wnext(e: *mut Exarg) {
             next
         };
         if super::write_controller::reovim_do_write(e) != 0 {
-            super::ex_cmds_retired::do_argfile(e, next);
+            super::ex_cmds_retired::do_argfile(
+                &mut reovim_features::ex_command::ExCommand::new(&mut *e),
+                next,
+            );
         }
     }
 }

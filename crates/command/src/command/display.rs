@@ -2,6 +2,7 @@
 use super::ranges::Exarg;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
+use reovim_features::ex_command::ExCommand;
 
 #[inline(always)]
 pub(crate) fn ids() -> *const i32 {
@@ -42,10 +43,10 @@ use super::ranges::cur_window as window;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_display_ids[i]
 }
-pub(crate) extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
+pub(crate) fn reovim_ex_startinsert(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if (*e).forceit != 0 {
+        if e.forceit != 0 {
             let p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
                 .field(reovim_state::typed_refs::win::CURSOR)
                 .cast::<Position>();
@@ -57,15 +58,15 @@ pub(crate) extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
         if *self::state() & self::insert_mode() != 0 {
             return;
         }
-        reovim_base::editor_globals::set_restart_edit(if (*e).cmdidx == id(0) {
+        reovim_base::editor_globals::set_restart_edit(if e.cmdidx == id(0) {
             i32::from(b'a')
-        } else if (*e).cmdidx == id(1) {
+        } else if e.cmdidx == id(1) {
             i32::from(b'R')
         } else {
             i32::from(b'V')
         });
-        if (*e).forceit == 0 {
-            if (*e).cmdidx == id(0) {
+        if e.forceit == 0 {
+            if e.cmdidx == id(0) {
                 reovim_base::editor_globals::set_restart_edit(i32::from(b'i'));
             }
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
@@ -76,7 +77,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
         }
     }
 }
-pub(crate) extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg) {
+pub(crate) fn reovim_ex_stopinsert(_e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         reovim_base::editor_globals::set_restart_edit(0);
@@ -84,7 +85,7 @@ pub(crate) extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg) {
         super::ex_docmd_retired::clearmode();
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
+pub(crate) fn reovim_ex_redraw(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *self::preview() {
@@ -96,7 +97,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         *self::lazy() = 0;
         super::ex_docmd_retired::validate_cursor(window());
         super::ex_docmd_retired::update_topline(window());
-        if (*e).forceit != 0 {
+        if e.forceit != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(3));
             reovim_base::editor_globals::set_redraw_cmdline(true);
         } else if reovim_base::editor_globals::visual_active() {
@@ -114,7 +115,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
+pub(crate) fn reovim_ex_redrawstatus(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *self::preview() {
@@ -122,7 +123,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
         }
         let disabled = reovim_base::editor_globals::redrawing_disabled();
         let lazy = *self::lazy();
-        if (*e).forceit != 0 {
+        if e.forceit != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all();
         } else {
             super::ex_docmd_retired::status_redraw_curbuf();
@@ -142,7 +143,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg) {
+pub(crate) fn reovim_ex_redrawtabline(_e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let disabled = reovim_base::editor_globals::redrawing_disabled();
@@ -155,10 +156,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg) {
+pub(crate) fn reovim_ex_mode(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if *(*e).arg == 0 {
+        if e.arg().is_empty() {
             reovim_base::editor_globals::set_must_redraw(id(2));
             reovim_ex_redraw(e);
         } else {

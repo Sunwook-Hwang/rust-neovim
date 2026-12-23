@@ -136,7 +136,7 @@ pub unsafe extern "C-unwind" fn reovim_range_without_command(e: *mut Exarg) -> *
             error = reovim_cmd_invalid_range(e);
             if error.is_null() {
                 reovim_cmd_correct_range(e);
-                reovim_ex_print(e);
+                super::ex_docmd_retired::ex_print(&mut *e);
             }
         } else if (*e).addr_count != 0 {
             (*e).line2 = (*e).line2.min(lines());

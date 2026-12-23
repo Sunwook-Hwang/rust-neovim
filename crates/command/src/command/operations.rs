@@ -9,6 +9,7 @@ use crate::{
     value::mbyte::Position,
 };
 use core::{ffi::CStr, ptr};
+use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
 
 #[repr(C)]
@@ -217,13 +218,13 @@ impl BeginLineMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PrintFlags(i32);
+pub(super) struct PrintFlags(i32);
 
 impl PrintFlags {
     const LIST: i32 = 1;
     const NUMBER: i32 = 2;
 
-    const fn from_raw(raw: i32) -> Self {
+    pub(super) const fn from_raw(raw: i32) -> Self {
         Self(raw)
     }
 
@@ -255,7 +256,12 @@ impl PrintMode {
     }
 }
 
-fn may_print_flags(flags: PrintFlags) {
+fn begin_line(mode: BeginLineMode) {
+    // SAFETY: Moves the cursor of the live main-thread `curwin`.
+    unsafe { super::ex_docmd_retired::beginline(mode.flag()) };
+}
+
+pub(super) fn may_print_flags(flags: PrintFlags) {
     if flags.any() {
         super::printing::reovim_print_line(
             current_cursor().line,
@@ -442,13 +448,6 @@ impl Drop for MagicOverruleGuard {
     }
 }
 
-fn with_magic_overruled<R>(e: *mut Exarg, f: impl FnOnce(*mut Exarg) -> R) -> R {
-    // SAFETY: Ex command/preview dispatch passes a live `Exarg*` on the editor main thread.
-    let cmdidx = unsafe { (*e).cmdidx };
-    let _guard = MagicOverruleGuard::enter(cmdidx);
-    f(e)
-}
-
 struct CursorGuard(Position);
 
 impl Drop for CursorGuard {
@@ -595,194 +594,191 @@ fn parse_later_arg(arg: &[u8]) -> Result<LaterSpec, OperationError<'_>> {
     }
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_equal(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` with a NUL-terminated `arg` on the main thread.
-    let line = unsafe {
-        let ex = &mut *e;
-        let arg = if ex.arg.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(ex.arg.cast()).to_bytes()
-        };
+pub(crate) fn reovim_ex_equal(e: &mut ExCommand<'_>) {
+    let line = {
+        let arg = e.arg();
         match plan_equal_action(arg) {
             EqualAction::RunLua => {
-                super::ex_docmd_retired::ex_lua(e.cast());
+                // SAFETY: `e` is the live command record.
+                unsafe { super::ex_docmd_retired::ex_lua(e.as_mut_ptr().cast()) };
                 return;
             }
             EqualAction::PrintLine { nextcmd_offset } => {
-                ex.nextcmd = nextcmd_offset.map_or(ptr::null_mut(), |off| ex.arg.add(off));
-                ex.line2
+                e.set_next_in_arg(nextcmd_offset);
+                e.line2
             }
         }
     };
     print_line_number(line);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_may_print(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    let flags = unsafe { PrintFlags::from_raw((*e).flags) };
+pub(crate) fn reovim_ex_may_print(e: &mut ExCommand<'_>) {
+    let flags = PrintFlags::from_raw(e.flags);
     may_print_flags(flags);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
+pub(crate) fn reovim_ex_operators(e: &mut ExCommand<'_>) {
     let rightleft = curwin_live().read(win::RIGHTLEFT) != 0;
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    let flags = unsafe {
-        let ex = &*e;
-        let kind = ExOperatorKind::from_command(ex.cmdidx, rightleft);
-        let mut storage = Operator::for_ex_range(ex.regname, ex.line1, ex.line2, kind.op_type());
+    let flags = {
+        let kind = ExOperatorKind::from_command(e.cmdidx, rightleft);
+        let mut storage = Operator::for_ex_range(e.regname, e.line1, e.line2, kind.op_type());
         let oa = (&raw mut storage).cast();
         reovim_base::editor_globals::set_virtual_op(reovim_base::editor_globals::VirtualOp::Off);
         if kind.moves_cursor_to_range_start() {
-            super::ex_docmd_retired::setpcmark();
-            set_current_cursor_line(ex.line1);
-            super::ex_docmd_retired::beginline(BeginLineMode::StartOfLine.flag());
+            // SAFETY: The current window and buffer are live on the main thread.
+            unsafe { super::ex_docmd_retired::setpcmark() };
+            set_current_cursor_line(e.line1);
+            begin_line(BeginLineMode::StartOfLine);
         }
         if reovim_base::editor_globals::visual_active() {
-            super::ex_docmd_retired::end_visual_mode();
+            // SAFETY: The current window and buffer are live on the main thread.
+            unsafe { super::ex_docmd_retired::end_visual_mode() };
         }
         match kind {
             ExOperatorKind::Delete => {
-                super::ex_docmd_retired::op_delete(oa);
+                // SAFETY: `oa` points to the initialized local operator record.
+                unsafe { super::ex_docmd_retired::op_delete(oa) };
             }
             ExOperatorKind::Yank => {
-                super::ex_docmd_retired::op_yank(oa, true);
+                // SAFETY: `oa` points to the initialized local operator record.
+                unsafe { super::ex_docmd_retired::op_yank(oa, true) };
             }
             ExOperatorKind::ShiftLeft | ExOperatorKind::ShiftRight => {
-                super::ex_docmd_retired::op_shift(oa, false, ex.amount);
+                // SAFETY: `oa` points to the initialized local operator record.
+                unsafe { super::ex_docmd_retired::op_shift(oa, false, e.amount) };
             }
         }
         reovim_base::editor_globals::set_virtual_op(reovim_base::editor_globals::VirtualOp::Unset);
-        PrintFlags::from_raw(ex.flags)
+        PrintFlags::from_raw(e.flags)
     };
     may_print_flags(flags);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_print(e: *mut Exarg) {
+pub(crate) fn reovim_ex_print(e: &mut ExCommand<'_>) {
     if current_buffer_is_empty() {
         emit_operation_error(OperationError::EmptyBuffer);
         reovim_base::editor_globals::set_ex_no_reprint(true);
         return;
     }
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let ex = &*e;
-        let mode = PrintMode::for_command(ex.cmdidx, PrintFlags::from_raw(ex.flags));
-        let mut line = ex.line1;
-        while line <= ex.line2 && !reovim_base::editor_globals::got_int() {
-            super::printing::reovim_print_line(line, mode.number, mode.list, line == ex.line1);
-            line += 1;
-            super::ex_docmd_retired::os_breakcheck();
-        }
-        super::ex_docmd_retired::setpcmark();
-        set_current_cursor_line(ex.line2);
-        super::ex_docmd_retired::beginline(BeginLineMode::StartOfLine.flag());
+
+    let mode = PrintMode::for_command(e.cmdidx, PrintFlags::from_raw(e.flags));
+    let mut line = e.line1;
+    while line <= e.line2 && !reovim_base::editor_globals::got_int() {
+        super::printing::reovim_print_line(line, mode.number, mode.list, line == e.line1);
+        line += 1;
+        // SAFETY: Main-thread interrupt poll.
+        unsafe { super::ex_docmd_retired::os_breakcheck() };
     }
+    // SAFETY: The current window and buffer are live on the main thread.
+    unsafe { super::ex_docmd_retired::setpcmark() };
+    set_current_cursor_line(e.line2);
+    begin_line(BeginLineMode::StartOfLine);
+
     reovim_base::editor_globals::set_ex_no_reprint(true);
 }
 
-fn put(e: *mut Exarg, indent: bool) {
-    // SAFETY: `e` is a valid main-thread `Exarg*`, `curwin` and cursor state are live,
-    // and `do_put` does not alias `e`.
+fn put(e: &mut ExCommand<'_>, indent: bool) {
+    let spec = PutSpec::resolve(e.line2, e.forceit, indent);
+    e.set_line2(spec.line);
+    e.set_forceit(spec.forceit);
+    set_current_cursor_line(spec.line);
+    let regname = e.regname;
+    // SAFETY: The current window is live.
+    unsafe { crate::value::window::host::check_cursor_col(curwin_live().as_ptr()) };
+    // SAFETY: A null register record makes `do_put` read `regname`.
     unsafe {
-        let ex = &mut *e;
-        let spec = PutSpec::resolve(ex.line2, ex.forceit, indent);
-        ex.line2 = spec.line;
-        ex.forceit = spec.forceit;
-        set_current_cursor_line(spec.line);
-        let regname = ex.regname;
-        crate::value::window::host::check_cursor_col(curwin_live().as_ptr());
         super::ex_docmd_retired::do_put(
             regname,
             ptr::null_mut(),
             spec.direction as i32,
             1,
             spec.flags,
-        );
-    }
+        )
+    };
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_put(e: *mut Exarg) {
+pub(crate) fn reovim_ex_put(e: &mut ExCommand<'_>) {
     put(e, false);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_iput(e: *mut Exarg) {
+pub(crate) fn reovim_ex_iput(e: &mut ExCommand<'_>) {
     put(e, true);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_join(e: *mut Exarg) {
+pub(crate) fn reovim_ex_join(e: &mut ExCommand<'_>) {
     let buf_lines = lines();
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    let flags = unsafe {
-        let ex = &mut *e;
-        set_current_cursor_line(ex.line1);
-        let (plan, end_line) = plan_join(ex.line1, ex.line2, ex.addr_count, ex.forceit, buf_lines);
-        ex.line2 = end_line;
+    let flags = {
+        set_current_cursor_line(e.line1);
+        let (plan, end_line) = plan_join(e.line1, e.line2, e.addr_count, e.forceit, buf_lines);
+        e.set_line2(end_line);
         match plan {
             JoinPlan::Noop => return,
             JoinPlan::Beep => {
-                super::ex_docmd_retired::beep_flush();
+                // SAFETY: Main-thread typeahead flush.
+                unsafe { super::ex_docmd_retired::beep_flush() };
                 return;
             }
             JoinPlan::Join {
                 count,
                 insert_space,
             } => {
-                super::ex_docmd_retired::do_join(count, insert_space, true, true, true);
-                super::ex_docmd_retired::beginline(BeginLineMode::FirstNonBlank.flag());
-                PrintFlags::from_raw(ex.flags)
+                // SAFETY: `plan_join` keeps the joined lines inside the current buffer.
+                unsafe { super::ex_docmd_retired::do_join(count, insert_space, true, true, true) };
+                begin_line(BeginLineMode::FirstNonBlank);
+                PrintFlags::from_raw(e.flags)
             }
         }
     };
     may_print_flags(flags);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg) {
+pub(crate) fn reovim_ex_copymove(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     let flags = unsafe {
         let mut error = ptr::null();
+        let raw = e.as_mut_ptr();
         let n = super::ex_docmd_retired::get_address(
-            e,
-            &raw mut (*e).arg,
-            (*e).addr_type,
+            raw,
+            &raw mut (*raw).arg,
+            (*raw).addr_type,
             false,
             false,
             0,
             1,
             &raw mut error,
         );
-        if (*e).arg.is_null() {
+        if e.arg.is_null() {
             if !error.is_null() {
                 emit_operation_error(OperationError::Raw(CStr::from_ptr(error.cast())));
             }
-            (*e).nextcmd = ptr::null_mut();
+            e.set_next_in_arg(None);
             return;
         }
-        reovim_cmd_get_flags(e.cast());
+        reovim_cmd_get_flags(e.as_mut_ptr().cast());
         let Ok(target) = validate_copy_move_target(n, lines()) else {
             emit_operation_error(OperationError::InvalidRange);
             return;
         };
-        let ex = &*e;
-        match CopyMoveKind::from_cmdidx(ex.cmdidx) {
+        match CopyMoveKind::from_cmdidx(e.cmdidx) {
             CopyMoveKind::Move => {
-                if super::line_editing::reovim_do_move(ex.line1, ex.line2, target) == 0 {
+                if super::line_editing::reovim_do_move(e.line1, e.line2, target) == 0 {
                     return;
                 }
             }
             CopyMoveKind::Copy => {
-                super::printing::reovim_ex_copy(ex.line1, ex.line2, target);
+                super::printing::reovim_ex_copy(e.line1, e.line2, target);
             }
         }
         super::ex_docmd_retired::u_clearline(curbuf_live().as_ptr());
-        super::ex_docmd_retired::beginline(BeginLineMode::StartOfLine.flag());
-        PrintFlags::from_raw(ex.flags)
+        begin_line(BeginLineMode::StartOfLine);
+        PrintFlags::from_raw(e.flags)
     };
     may_print_flags(flags);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_submagic(e: *mut Exarg) {
-    with_magic_overruled(e, super::global::reovim_ex_substitute_entry);
+pub(crate) fn reovim_ex_submagic(e: &mut ExCommand<'_>) {
+    let _guard = MagicOverruleGuard::enter(e.cmdidx);
+    super::global::reovim_ex_substitute_entry(e.as_mut_ptr());
 }
 
 pub(crate) extern "C-unwind" fn reovim_ex_submagic_preview(
@@ -790,41 +786,33 @@ pub(crate) extern "C-unwind" fn reovim_ex_submagic_preview(
     namespace: i32,
     buffer: i32,
 ) -> i32 {
-    with_magic_overruled(e, |ex| {
-        super::global::reovim_ex_substitute_preview_entry(ex, namespace, buffer)
-    })
+    // SAFETY: Preview dispatch passes a live `Exarg*` on the editor main thread.
+    let _guard = MagicOverruleGuard::enter(unsafe { (*e).cmdidx });
+    super::global::reovim_ex_substitute_preview_entry(e, namespace, buffer)
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_mark(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` with a NUL-terminated `arg` on the main thread.
-    unsafe {
-        let ex = &*e;
-        let arg = if ex.arg.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(ex.arg.cast()).to_bytes()
-        };
-        let mark_char = match validate_mark_arg(arg) {
-            Ok(ch) => ch,
-            Err(err) => {
-                emit_operation_error(err);
-                return;
-            }
-        };
-        let _restore_cursor = CursorGuard(current_cursor());
-        set_current_cursor_line(ex.line2);
-        super::ex_docmd_retired::beginline(BeginLineMode::FirstNonBlank.flag());
-        if super::ex_docmd_retired::setmark(mark_char) == 0 {
-            emit_operation_error(OperationError::InvalidMark);
+pub(crate) fn reovim_ex_mark(e: &mut ExCommand<'_>) {
+    let arg = e.arg();
+    let mark_char = match validate_mark_arg(arg) {
+        Ok(ch) => ch,
+        Err(err) => {
+            emit_operation_error(err);
+            return;
         }
+    };
+    let _restore_cursor = CursorGuard(current_cursor());
+    set_current_cursor_line(e.line2);
+    begin_line(BeginLineMode::FirstNonBlank);
+    // SAFETY: Sets a mark at the cursor of the live current window.
+    if unsafe { super::ex_docmd_retired::setmark(mark_char) } == 0 {
+        emit_operation_error(OperationError::InvalidMark);
     }
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg) {
+pub(crate) fn reovim_ex_undo(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` and valid buffer undo chain on the main thread.
     unsafe {
-        let ex = &*e;
-        match UndoCommand::from_exarg(ex.addr_count, ex.forceit, ex.line2) {
+        match UndoCommand::from_exarg(e.addr_count, e.forceit, e.line2) {
             UndoCommand::StepBack { forget: true } => {
                 super::ex_docmd_retired::u_undo_and_forget(1, true);
             }
@@ -860,16 +848,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg) {
     }
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_later(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` with a NUL-terminated `arg` on the main thread.
-    let (arg, dir) = unsafe {
-        let ex = &*e;
-        let arg = if ex.arg.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(ex.arg.cast()).to_bytes()
-        };
-        (arg, LaterDirection::from_cmdidx(ex.cmdidx))
+pub(crate) fn reovim_ex_later(e: &mut ExCommand<'_>) {
+    let (arg, dir) = {
+        let arg = e.arg();
+        (arg, LaterDirection::from_cmdidx(e.cmdidx))
     };
     match parse_later_arg(arg) {
         Err(err) => emit_operation_error(err),
@@ -888,27 +870,26 @@ enum UndoFileOp {
     Read,
 }
 
-fn run_undo_file_op(e: *mut Exarg, op: UndoFileOp) {
+fn run_undo_file_op(e: &mut ExCommand<'_>, op: UndoFileOp) {
     let mut hash = [0u8; 32];
     let buf_ptr = curbuf_live().as_ptr();
     // SAFETY: Ex command dispatch passes a live `Exarg*`; `buf_ptr` is the active `buf_T*` and `hash` is 32 bytes.
     unsafe {
-        let ex = &*e;
         super::ex_docmd_retired::u_compute_hash(buf_ptr, hash.as_mut_ptr());
         match op {
-            UndoFileOp::Write => write(ex.arg, ex.forceit != 0, buf_ptr, hash.as_mut_ptr()),
+            UndoFileOp::Write => write(e.arg, e.forceit != 0, buf_ptr, hash.as_mut_ptr()),
             UndoFileOp::Read => {
-                super::ex_docmd_retired::u_read_undo(ex.arg, hash.as_ptr(), ptr::null());
+                super::ex_docmd_retired::u_read_undo(e.arg, hash.as_ptr(), ptr::null());
             }
         }
     }
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_wundo(e: *mut Exarg) {
+pub(crate) fn reovim_ex_wundo(e: &mut ExCommand<'_>) {
     run_undo_file_op(e, UndoFileOp::Write);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_rundo(e: *mut Exarg) {
+pub(crate) fn reovim_ex_rundo(e: &mut ExCommand<'_>) {
     run_undo_file_op(e, UndoFileOp::Read);
 }
 

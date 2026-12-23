@@ -20,6 +20,7 @@ use crate::{
     value::window::{control::only_one_window, frame::direct::win_close},
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_features::ex_command::ExCommand;
 fn editing_error_text(kind: i32) -> *const u8 {
     match kind {
         0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
@@ -33,7 +34,7 @@ fn editing_error_text(kind: i32) -> *const u8 {
 fn id(i: usize) -> i32 {
     editing_native::id(i)
 }
-pub(crate) extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
+pub(crate) fn reovim_ex_exit(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if reovim_base::editor_globals::cmdwin_type() != 0 {
@@ -45,15 +46,14 @@ pub(crate) extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
             return;
         }
         let saved = reovim_base::editor_globals::exiting();
-        if reovim_cmd_check_more(false, (*e).forceit != 0) == 1 && only_one_window() {
+        if reovim_cmd_check_more(false, e.forceit != 0) == 1 && only_one_window() {
             reovim_base::editor_globals::set_exiting(true);
         }
-        if (((*e).cmdidx == id(1)
-            || super::ex_cmds_retired::bufIsChanged(*super::ranges::buffer()))
-            && super::ex_docmd_retired::do_write(e) == 0)
-            || reovim_cmd_before_quit(*super::ranges::window(), false, (*e).forceit != 0)
-            || reovim_cmd_check_more(true, (*e).forceit != 0) == 0
-            || (only_one_window() && reovim_cmd_changed_any((*e).forceit != 0, false))
+        if ((e.cmdidx == id(1) || super::ex_cmds_retired::bufIsChanged(*super::ranges::buffer()))
+            && super::ex_docmd_retired::do_write(e.as_mut_ptr()) == 0)
+            || reovim_cmd_before_quit(*super::ranges::window(), false, e.forceit != 0)
+            || reovim_cmd_check_more(true, e.forceit != 0) == 0
+            || (only_one_window() && reovim_cmd_changed_any(e.forceit != 0, false))
         {
             reovim_not_exiting(saved);
         } else {
@@ -69,12 +69,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
                     )
                     .read(reovim_state::typed_refs::win::BUFFER),
                 ),
-                (*e).forceit != 0,
+                e.forceit != 0,
             );
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
+pub(crate) fn reovim_ex_quit(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if reovim_base::editor_globals::cmdwin_type() != 0 {
@@ -86,9 +86,9 @@ pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
             return;
         }
         let mut win = *super::ranges::window();
-        if (*e).addr_count > 0 {
+        if e.addr_count > 0 {
             win = *super::ranges::first_window();
-            let mut nr = (*e).line2;
+            let mut nr = e.line2;
             while !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .read(reovim_state::typed_refs::win::NEXT)
                 .is_null()
@@ -102,12 +102,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
             }
         }
         if crate::command::ex_docmd_retired::curbuf_locked()
-            || reovim_cmd_before_quit(win, false, (*e).forceit != 0)
+            || reovim_cmd_before_quit(win, false, e.forceit != 0)
         {
             return;
         }
         let saved = reovim_base::editor_globals::exiting();
-        if reovim_cmd_check_more(false, (*e).forceit != 0) == 1 && only_one_window() {
+        if reovim_cmd_check_more(false, e.forceit != 0) == 1 && only_one_window() {
             reovim_base::editor_globals::set_exiting(true);
         }
         let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -116,17 +116,17 @@ pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
             id(2)
         } else {
             0
-        } | if (*e).forceit != 0 { id(3) } else { 0 }
+        } | if e.forceit != 0 { id(3) } else { 0 }
             | id(4);
         if (!super::ex_cmds_retired::buf_hide(buffer) && reovim_cmd_check_changed(buffer, flags))
-            || reovim_cmd_check_more(true, (*e).forceit != 0) == 0
-            || (only_one_window() && reovim_cmd_changed_any((*e).forceit != 0, true))
+            || reovim_cmd_check_more(true, e.forceit != 0) == 0
+            || (only_one_window() && reovim_cmd_changed_any(e.forceit != 0, true))
         {
             reovim_not_exiting(saved);
         } else {
             if only_one_window()
                 && (*super::ranges::first_window() == *super::navigation::last_window()
-                    || (*e).addr_count == 0)
+                    || e.addr_count == 0)
             {
                 getout(0);
             }
@@ -136,21 +136,21 @@ pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
                 !super::ex_cmds_retired::buf_hide(
                     reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                         .read(reovim_state::typed_refs::win::BUFFER),
-                ) || (*e).forceit != 0,
-                (*e).forceit != 0,
+                ) || e.forceit != 0,
+                e.forceit != 0,
             );
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_quitall(e: *mut Exarg) {
+pub(crate) fn reovim_ex_quitall(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if reovim_cmd_before_quit_all(e) == 0 {
+        if reovim_cmd_before_quit_all(e.as_mut_ptr()) == 0 {
             return;
         }
         let saved = reovim_base::editor_globals::exiting();
         reovim_base::editor_globals::set_exiting(true);
-        if (*e).forceit != 0 || !reovim_cmd_changed_any(false, false) {
+        if e.forceit != 0 || !reovim_cmd_changed_any(false, false) {
             getout(0);
         }
         reovim_not_exiting(saved);
@@ -298,24 +298,24 @@ pub fn reovim_do_exmode() {
         reovim_base::editor_globals::set_msg_scroll(saved);
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
+pub(crate) fn reovim_ex_find(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if !editing_native::can_set_buffer((*e).forceit) {
+        if !editing_native::can_set_buffer(e.forceit) {
             return;
         }
         let name = if *super::ex_docmd_retired::get_findfunc() != 0 {
             reovim_findfunc_file(
-                (*e).arg,
-                string_len((*e).arg),
-                if (*e).addr_count > 0 { (*e).line2 } else { 1 },
+                e.arg,
+                string_len(e.arg),
+                if e.addr_count > 0 { e.line2 } else { 1 },
             )
         } else {
             let mut file = ptr::null_mut();
             let mut search = ptr::null_mut();
             let mut name = super::ex_docmd_retired::find_file_in_path(
-                (*e).arg,
-                string_len((*e).arg),
+                e.arg,
+                string_len(e.arg),
                 id(10),
                 1,
                 reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer())
@@ -323,8 +323,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
                 &mut file,
                 &mut search,
             );
-            if (*e).addr_count > 0 {
-                let mut count = (*e).line2;
+            if e.addr_count > 0 {
+                let mut count = e.line2;
                 while !name.is_null() {
                     count -= 1;
                     if count <= 0 {
@@ -352,17 +352,18 @@ pub(crate) extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
         if name.is_null() {
             return;
         }
-        (*e).arg = name;
-        reovim_do_exedit(e, ptr::null_mut());
+        let typed = e.replace_arg(name);
+        reovim_do_exedit(e.as_mut_ptr(), ptr::null_mut());
+        e.replace_arg(typed);
         reovim_xfree(name.cast());
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_preview_edit(e: *mut Exarg) {
+pub(crate) fn reovim_ex_preview_edit(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let win = *super::ranges::window();
         reovim_ex_prepare_preview();
-        reovim_do_exedit(e, ptr::null_mut());
+        reovim_do_exedit(e.as_mut_ptr(), ptr::null_mut());
         reovim_ex_back_window(win);
     }
 }
@@ -519,36 +520,37 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
 fn matches_command(command: i32, indices: &[usize]) -> bool {
     indices.iter().any(|i| command == id(*i))
 }
-pub(crate) extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
+pub(crate) fn reovim_ex_splitview(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let old = *super::ranges::window();
+        let typed = e.arg;
         let mut name = ptr::null_mut();
-        let tab = matches_command((*e).cmdidx, &[15, 30, 14]);
+        let tab = matches_command(e.cmdidx, &[15, 30, 14]);
         if crate::storage::buffer::bt_quickfix(*super::ranges::buffer())
             && *super::buffer_commands::modifier_tab() == 0
         {
-            if (*e).cmdidx == id(20) {
-                (*e).cmdidx = id(13);
+            if e.cmdidx == id(20) {
+                e.set_cmdidx(id(13));
             }
-            if (*e).cmdidx == id(21) {
-                (*e).cmdidx = id(16);
+            if e.cmdidx == id(21) {
+                e.set_cmdidx(id(16));
             }
         }
         'split: {
-            if matches_command((*e).cmdidx, &[31, 30]) {
+            if matches_command(e.cmdidx, &[31, 30]) {
                 if *super::ex_docmd_retired::get_findfunc() != 0 {
                     name = reovim_findfunc_file(
-                        (*e).arg,
-                        string_len((*e).arg),
-                        if (*e).addr_count > 0 { (*e).line2 } else { 1 },
+                        e.arg,
+                        string_len(e.arg),
+                        if e.addr_count > 0 { e.line2 } else { 1 },
                     );
                 } else {
                     let mut file = ptr::null_mut();
                     let mut search = ptr::null_mut();
                     name = super::ex_docmd_retired::find_file_in_path(
-                        (*e).arg,
-                        string_len((*e).arg),
+                        e.arg,
+                        string_len(e.arg),
                         id(10),
                         1,
                         reovim_state::typed_refs::BufferRef::from_raw_unchecked(
@@ -564,20 +566,20 @@ pub(crate) extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
                 if name.is_null() {
                     break 'split;
                 }
-                (*e).arg = name;
+                e.replace_arg(name);
             }
             if tab {
                 let after = if *super::buffer_commands::modifier_tab() != 0 {
                     *super::buffer_commands::modifier_tab()
-                } else if (*e).addr_count == 0 {
+                } else if e.addr_count == 0 {
                     0
                 } else {
-                    (*e).line2 + 1
+                    e.line2 + 1
                 };
-                if !super::ex_docmd_retired::win_new_tabpage(after, (*e).arg, true, ptr::null_mut())
+                if !super::ex_docmd_retired::win_new_tabpage(after, e.arg, true, ptr::null_mut())
                     .is_null()
                 {
-                    reovim_do_exedit(e, old);
+                    reovim_do_exedit(e.as_mut_ptr(), old);
                     crate::autocmd::apply_autocmds(
                         id(32),
                         ptr::null(),
@@ -602,11 +604,11 @@ pub(crate) extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
                     }
                 }
             } else if editing_native::split(
-                if (*e).addr_count > 0 { (*e).line2 } else { 0 },
-                if *(*e).cmd == b'v' { id(33) } else { 0 },
+                if e.addr_count > 0 { e.line2 } else { 0 },
+                if *e.cmd == b'v' { id(33) } else { 0 },
             ) != 0
             {
-                if *(*e).arg != 0 {
+                if !e.arg().is_empty() {
                     let cur = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                         *super::ranges::window(),
                     );
@@ -615,9 +617,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
                 } else {
                     super::ex_docmd_retired::do_check_scrollbind(false);
                 }
-                reovim_do_exedit(e, old);
+                reovim_do_exedit(e.as_mut_ptr(), old);
             }
         }
+        e.replace_arg(typed);
         reovim_xfree(name.cast());
     }
 }

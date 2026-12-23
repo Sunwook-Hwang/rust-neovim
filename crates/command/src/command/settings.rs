@@ -8,6 +8,7 @@ use crate::{
     message::{FormatArg, semsg_fmt, smsg_fmt},
 };
 use core::{ptr, slice};
+use reovim_features::ex_command::ExCommand;
 
 /// Parsed `:filetype` command arguments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,10 +97,10 @@ fn source(i: usize) {
         super::ex_docmd_retired::source_runtime_vim_lua(*sn::files().add(i), sn::RUNTIME_FLAGS);
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg) {
-    // SAFETY: `e` is a valid `Exarg` with NUL-terminated `(*e).arg` on the editor thread.
+pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
+    // SAFETY: `e` is a valid `Exarg` with NUL-terminated `e.arg` on the editor thread.
     unsafe {
-        let arg_ptr = (*e).arg;
+        let arg_ptr = e.arg;
         let arg_bytes = slice::from_raw_parts(arg_ptr, string_len(arg_ptr));
         match parse_filetype_arg(arg_bytes) {
             FiletypeAction::Status => {
@@ -202,10 +203,10 @@ pub extern "C-unwind" fn reovim_filetype_plugin_enable() {
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg) {
+pub(crate) fn reovim_ex_colorscheme(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if *(*e).arg == 0 {
+        if e.arg().is_empty() {
             let expr = reovim_xstrdup(c"g:colors_name".as_ptr().cast());
             reovim_base::editor_globals::add_emsg_off(1);
             let p = super::ex_docmd_retired::eval_to_string(expr, false, false);
@@ -218,30 +219,29 @@ pub(crate) extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg) {
             } else {
                 super::ex_docmd_retired::msg(c"default".as_ptr().cast(), 0);
             }
-        } else if super::ex_docmd_retired::load_colors((*e).arg) == 0 {
+        } else if super::ex_docmd_retired::load_colors(e.arg) == 0 {
             semsg_fmt(
                 c"E185: Cannot find color scheme '%s'".as_ptr().cast(),
-                &[FormatArg::Str((*e).arg)],
+                &[FormatArg::Str(e.arg)],
             );
         }
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_highlight(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        if *(*e).arg == 0 && *(*e).cmd.add(2) == b'!' {
-            super::ex_docmd_retired::msg(c"Greetings, Vim user!".as_ptr().cast(), 0);
-        }
-        super::ex_docmd_retired::do_highlight((*e).arg, (*e).forceit != 0, false);
+pub(crate) fn reovim_ex_highlight(e: &mut ExCommand<'_>) {
+    if e.arg().is_empty() && e.cmd().get(2) == Some(&b'!') {
+        // SAFETY: The greeting is a static NUL-terminated string.
+        unsafe { super::ex_docmd_retired::msg(c"Greetings, Vim user!".as_ptr().cast(), 0) };
     }
+    // SAFETY: `arg` is the NUL-terminated argument of the live command.
+    unsafe { super::ex_docmd_retired::do_highlight(e.arg, e.forceit != 0, false) };
 }
-pub(crate) extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg) {
-    // SAFETY: `e` is a valid `Exarg` with NUL-terminated `(*e).arg` on the editor thread.
+pub(crate) fn reovim_ex_setfiletype(e: &mut ExCommand<'_>) {
+    // SAFETY: `e` is a valid `Exarg` with NUL-terminated `e.arg` on the editor thread.
     unsafe {
         if *did_filetype() {
             return;
         }
-        let arg_ptr = (*e).arg;
+        let arg_ptr = e.arg;
         let arg_bytes = slice::from_raw_parts(arg_ptr, string_len(arg_ptr));
         let (fallback, offset) = parse_setfiletype_fallback(arg_bytes);
         super::ex_docmd_retired::reovim_ex_setting_filetype(arg_ptr.add(offset));
@@ -262,40 +262,29 @@ pub extern "C" fn reovim_set_no_hlsearch(flag: bool) {
         );
     }
 }
-pub(crate) extern "C" fn reovim_ex_nohlsearch(_e: *mut Exarg) {
+pub(crate) fn reovim_ex_nohlsearch(_e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         reovim_set_no_hlsearch(true);
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(*sn::ids().add(1));
     }
 }
-pub(crate) extern "C" fn reovim_ex_ni(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        if (*e).skip == 0 {
-            (*e).errmsg = c"E319: The command is not available in this version"
-                .as_ptr()
-                .cast_mut()
-                .cast();
-        }
+pub(crate) fn reovim_ex_ni(e: &mut ExCommand<'_>) {
+    if e.skip == 0 {
+        e.set_error(c"E319: The command is not available in this version");
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_script_ni(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        if (*e).skip == 0 {
-            reovim_ex_ni(e);
-        } else {
-            let mut len = 0;
-            reovim_xfree(reovim_script_get(e.cast(), &raw mut len).cast());
-        }
+pub(crate) fn reovim_ex_script_ni(e: &mut ExCommand<'_>) {
+    if e.skip == 0 {
+        reovim_ex_ni(e);
+    } else {
+        let mut len = 0;
+        // SAFETY: `e` is the live command record, and the script text it returns is owned here.
+        unsafe { reovim_xfree(reovim_script_get(e.as_mut_ptr().cast(), &raw mut len).cast()) };
     }
 }
-pub(crate) extern "C" fn reovim_ex_wrongmodifier(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        (*e).errmsg = c"E476: Invalid command".as_ptr().cast_mut().cast();
-    }
+pub(crate) fn reovim_ex_wrongmodifier(e: &mut ExCommand<'_>) {
+    e.set_error(c"E476: Invalid command");
 }
 
 pub(crate) use reovim_filetype_maybe_enable as filetype_maybe_enable;

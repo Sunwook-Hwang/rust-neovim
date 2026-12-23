@@ -15,6 +15,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_features::ex_command::ExCommand;
 fn restart_error(kind: i32, text: *const u8) {
     // SAFETY: Error strings are static NUL-terminated; `text` is valid when required by `kind`.
     unsafe {
@@ -92,17 +93,17 @@ fn error() -> ApiError {
         message: ptr::null_mut(),
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
+pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut err = error();
-        if (*e).forceit == 0 {
+        if e.forceit == 0 {
             let mut args = [
-                object_from_str(string_cstr(CStr::from_ptr((*e).arg.cast()))),
-                object_from_str(string_cstr(if (*e).do_ecmd_cmd.is_null() {
+                object_from_str(string_cstr(CStr::from_ptr(e.arg.cast()))),
+                object_from_str(string_cstr(if e.do_ecmd_cmd.is_null() {
                     c""
                 } else {
-                    CStr::from_ptr((*e).do_ecmd_cmd.cast())
+                    CStr::from_ptr(e.do_ecmd_cmd.cast())
                 })),
             ];
             super::ex_docmd_retired::reovim_command_restart_session(array(&mut args), &mut err);
@@ -113,19 +114,19 @@ pub(crate) extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
             return;
         }
         let mut reason = c"restart!".as_ptr().cast::<u8>();
-        let mut quit = if (*e).do_ecmd_cmd.is_null() {
+        let mut quit = if e.do_ecmd_cmd.is_null() {
             c"qall".as_ptr().cast_mut().cast()
         } else {
-            (*e).do_ecmd_cmd
+            e.do_ecmd_cmd
         };
-        let mut after = (*e).arg;
+        let mut after = e.arg;
         if CStr::from_ptr(quit.cast()).to_bytes() == b":::" {
             reason = c"restart".as_ptr().cast();
-            if (*e).argc > 1 {
-                *(*(*e).args.add(1)).add(*(*e).arglens.add(1)) = 0;
-                quit = *(*e).args.add(1);
-                after = if (*e).argc > 2 {
-                    *(*e).args.add(2)
+            if e.argc > 1 {
+                *(*e.args.add(1)).add(*e.arglens.add(1)) = 0;
+                quit = *e.args.add(1);
+                after = if e.argc > 2 {
+                    *e.args.add(2)
                 } else {
                     c"".as_ptr().cast_mut().cast()
                 };

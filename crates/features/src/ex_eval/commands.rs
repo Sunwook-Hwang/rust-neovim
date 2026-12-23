@@ -9,28 +9,17 @@ use super::{
 };
 use crate::{
     allocation::reovim_xmalloc,
+    ex_command::ExCommand,
     upcalls_l4_eval as l4e,
-    value::{Payload, Value, abi_types::Exarg, expr_types::EvalArg},
+    value::{Payload, Value, expr_types::EvalArg},
 };
 use core::{ffi::c_void, ptr};
 
-pub(super) fn stack(command: *mut c_void) -> *mut ConditionalStack {
-    // SAFETY: `command` is a valid `exarg_T*`.
-    unsafe { (*command.cast::<Exarg>()).cstack.cast() }
+pub(super) fn stack(command: &ExCommand<'_>) -> *mut ConditionalStack {
+    command.cstack.cast()
 }
-fn arg(command: *mut c_void) -> *mut u8 {
-    // SAFETY: `command` is a valid `exarg_T*`.
-    unsafe { (*command.cast::<Exarg>()).arg }
-}
-fn id(command: *mut c_void) -> i32 {
-    // SAFETY: `command` is a valid `exarg_T*`.
-    unsafe { (*command.cast::<Exarg>()).cmdidx }
-}
-pub(super) fn error(command: *mut c_void, kind: i32) {
-    // SAFETY: `command` is a valid `exarg_T*` and `kind` is a valid error index.
-    unsafe {
-        (*command.cast::<Exarg>()).errmsg = retired::reovim_ex_command_text(kind).cast_mut();
-    }
+pub(super) fn error(command: &mut ExCommand<'_>, kind: i32) {
+    command.set_error(retired::reovim_ex_command_text(kind));
 }
 fn should_skip_cond(
     stack: &ConditionalStack,
@@ -45,7 +34,7 @@ fn should_skip_cond(
 }
 macro_rules! command {
     ($name:ident,$e:ident,$body:block) => {
-        pub(super) fn $name($e: *mut c_void) {
+        pub(super) fn $name($e: &mut ExCommand<'_>) {
             // SAFETY: Command fields, Native state, and kernel services follow the Ex command contract.
             unsafe { $body }
         }
@@ -61,13 +50,20 @@ command!(reovim_ex_eval, e, {
     l4e::reovim_upcall_l4e_x_fill_evalarg_from_eap(
         ptr::null(),
         &mut context,
-        e,
-        (*e.cast::<Exarg>()).skip != 0,
+        e.as_mut_ptr().cast(),
+        e.skip != 0,
     );
-    if l4e::reovim_upcall_l4e_x_eval0(ptr::null(), arg(e), &mut value, e, &mut context) == 1 {
+    if l4e::reovim_upcall_l4e_x_eval0(
+        ptr::null(),
+        e.arg,
+        &mut value,
+        e.as_mut_ptr().cast(),
+        &mut context,
+    ) == 1
+    {
         let _ = crate::value::control::clear::reovim_value_clear_full(&mut value);
     }
-    l4e::reovim_upcall_l4e_x_clear_evalarg(ptr::null(), &mut context, e);
+    l4e::reovim_upcall_l4e_x_clear_evalarg(ptr::null(), &mut context, e.as_mut_ptr().cast());
 });
 command!(reovim_ex_if, e, {
     let s = stack(e);
@@ -85,9 +81,9 @@ command!(reovim_ex_if, e, {
         let mut failed = false;
         let result = l4e::reovim_upcall_l4e_x_eval_to_bool(
             ptr::null(),
-            arg(e),
+            e.arg,
             &mut failed,
-            e,
+            e.as_mut_ptr().cast(),
             skipped,
             false,
         );
@@ -121,14 +117,14 @@ command!(reovim_ex_else, e, {
         reovim_base::editor_globals::did_throw(),
     );
     if (*s).index < 0 || (*s).flags[(*s).index as usize] & (8 | 16 | 256) != 0 {
-        if id(e) == retired::reovim_ex_command_ids[0] {
+        if e.cmdidx == retired::reovim_ex_command_ids[0] {
             error(e, 2);
             return;
         }
         error(e, 3);
         skipped = true;
     } else if (*s).flags[(*s).index as usize] & 4 != 0 {
-        if id(e) == retired::reovim_ex_command_ids[0] {
+        if e.cmdidx == retired::reovim_ex_command_ids[0] {
             error(e, 4);
             return;
         }
@@ -136,7 +132,7 @@ command!(reovim_ex_else, e, {
         skipped = true;
     }
     if skipped || (*s).flags[(*s).index as usize] & 1 != 0 {
-        if (*e.cast::<Exarg>()).errmsg.is_null() {
+        if e.errmsg.is_null() {
             (*s).flags[(*s).index as usize] = 1;
         }
         skipped = true;
@@ -147,27 +143,28 @@ command!(reovim_ex_else, e, {
         reovim_do_intthrow(s.cast());
         skipped = true;
     }
-    if id(e) == retired::reovim_ex_command_ids[1] {
+    if e.cmdidx == retired::reovim_ex_command_ids[1] {
         let mut result = false;
         let mut failed = false;
+        let first = e.arg().first().copied().unwrap_or(0);
         if skipped
-            && *arg(e) != b'"'
-            && crate::completion::user::reovim_ends_excmd(i32::from(*arg(e) as i8)) != 0
+            && first != b'"'
+            && crate::completion::user::reovim_ends_excmd(i32::from(first as i8)) != 0
         {
-            retired::reovim_ex_command_expression_error(arg(e));
+            retired::reovim_ex_command_expression_error(e.arg);
         } else {
             result = l4e::reovim_upcall_l4e_x_eval_to_bool(
                 ptr::null(),
-                arg(e),
+                e.arg,
                 &mut failed,
-                e,
+                e.as_mut_ptr().cast(),
                 skipped,
                 false,
             );
         }
         if !skipped && !failed {
             (*s).flags[(*s).index as usize] = if result { 3 } else { 0 };
-        } else if (*e.cast::<Exarg>()).errmsg.is_null() {
+        } else if e.errmsg.is_null() {
             (*s).flags[(*s).index as usize] = 1;
         }
     } else {
@@ -184,7 +181,7 @@ command!(reovim_ex_while, e, {
             (*s).loop_level += 1;
             (*s).lines[(*s).index as usize] = -1;
         }
-        (*s).flags[(*s).index as usize] = if id(e) == retired::reovim_ex_command_ids[2] {
+        (*s).flags[(*s).index as usize] = if e.cmdidx == retired::reovim_ex_command_ids[2] {
             8
         } else {
             16
@@ -197,27 +194,32 @@ command!(reovim_ex_while, e, {
         );
         let mut failed = false;
         let result;
-        if id(e) == retired::reovim_ex_command_ids[2] {
+        if e.cmdidx == retired::reovim_ex_command_ids[2] {
             result = l4e::reovim_upcall_l4e_x_eval_to_bool(
                 ptr::null(),
-                arg(e),
+                e.arg,
                 &mut failed,
-                e,
+                e.as_mut_ptr().cast(),
                 skipped,
                 false,
             );
         } else {
             let mut context = EvalArg::parsing();
-            l4e::reovim_upcall_l4e_x_fill_evalarg_from_eap(ptr::null(), &mut context, e, skipped);
+            l4e::reovim_upcall_l4e_x_fill_evalarg_from_eap(
+                ptr::null(),
+                &mut context,
+                e.as_mut_ptr().cast(),
+                skipped,
+            );
             let info = if (*s).loop_flags & 1 != 0 {
                 failed = false;
                 (*s).for_info[(*s).index as usize]
             } else {
                 let info = l4e::reovim_upcall_l4e_x_iteration_eval(
                     ptr::null(),
-                    arg(e),
+                    e.arg,
                     &mut failed,
-                    e,
+                    e.as_mut_ptr().cast(),
                     &mut context,
                 );
                 (*s).for_info[(*s).index as usize] = info;
@@ -226,12 +228,16 @@ command!(reovim_ex_while, e, {
             result = !failed
                 && !info.is_null()
                 && !skipped
-                && l4e::reovim_upcall_l4e_x_iteration_next(ptr::null(), info, arg(e));
+                && l4e::reovim_upcall_l4e_x_iteration_next(ptr::null(), info, e.arg);
             if !result {
                 l4e::reovim_upcall_l4e_x_iteration_free(ptr::null(), info);
                 (*s).for_info[(*s).index as usize] = ptr::null_mut();
             }
-            l4e::reovim_upcall_l4e_x_clear_evalarg(ptr::null(), &mut context, e);
+            l4e::reovim_upcall_l4e_x_clear_evalarg(
+                ptr::null(),
+                &mut context,
+                e.as_mut_ptr().cast(),
+            );
         }
         if !skipped && !failed && result {
             (*s).flags[(*s).index as usize] |= 3;
@@ -274,7 +280,7 @@ command!(reovim_ex_break, e, {
 });
 command!(reovim_ex_endwhile, e, {
     let s = stack(e);
-    let (missing, kind) = if id(e) == retired::reovim_ex_command_ids[3] {
+    let (missing, kind) = if e.cmdidx == retired::reovim_ex_command_ids[3] {
         (9, 8)
     } else {
         (10, 16)
@@ -320,19 +326,19 @@ command!(reovim_ex_endwhile, e, {
     }
 });
 command!(reovim_ex_throw, e, {
-    let source = arg(e);
+    let source = e.arg;
     let value = if !matches!(*source, 0 | b'|' | b'\n') {
         l4e::reovim_upcall_l4e_x_eval_to_string_skip(
             ptr::null(),
             source,
-            e,
-            (*e.cast::<Exarg>()).skip != 0,
+            e.as_mut_ptr().cast(),
+            e.skip != 0,
         )
     } else {
-        (life::error())(retired::reovim_ex_command_text(15));
+        (life::error())(retired::reovim_ex_command_text(15).as_ptr().cast());
         ptr::null_mut()
     };
-    if (*e.cast::<Exarg>()).skip == 0 && !value.is_null() {
+    if e.skip == 0 && !value.is_null() {
         if reovim_throw_exception(value.cast(), 0, ptr::null()) == 0 {
             reovim_base::allocation::ops::free(value.cast());
         } else {

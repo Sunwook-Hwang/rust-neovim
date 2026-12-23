@@ -13,6 +13,7 @@ use crate::{
     },
 };
 use core::{ffi::c_void, ptr};
+use reovim_features::ex_command::ExCommand;
 
 #[repr(C)]
 pub(super) struct AllCfg {
@@ -446,14 +447,11 @@ fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
     }
 }
 
-pub(super) fn reovim_arglist_ex_all(e: *mut Exarg, a: &AllCfg) {
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:all`/`:drop`.
-    let (line2, forceit, keep) = unsafe {
-        let e = &mut *e;
-        if e.addr_count == 0 {
-            e.line2 = 9999;
-        }
-        (e.line2, e.forceit, i32::from(e.cmdidx == a.drop_command))
-    };
+pub(super) fn reovim_arglist_ex_all(e: &mut ExCommand<'_>) {
+    let a = super::retired::all_host();
+    if e.addr_count == 0 {
+        e.set_line2(9999);
+    }
+    let (line2, forceit, keep) = (e.line2, e.forceit, i32::from(e.cmdidx == a.drop_command));
     reovim_arglist_open_all(line2, forceit, keep, a);
 }

@@ -769,9 +769,9 @@ pub(crate) fn reovim_ex_drop(e: *mut Exarg) {
             return;
         }
         if *modifier_tab() != 0 {
-            super::ex_cmds_retired::ex_all(e);
+            super::ex_cmds_retired::ex_all(&mut *e);
             *modifier_tab() = 0;
-            super::ex_cmds_retired::ex_rewind(e);
+            super::ex_cmds_retired::ex_rewind(&mut *e);
             return;
         }
         #[repr(C)]
@@ -806,7 +806,7 @@ pub(crate) fn reovim_ex_drop(e: *mut Exarg) {
                     }
                 }
                 if host::curbuf_live().is_some_and(|b| b.read(buf::MLFLAGS) & id(21) != 0) {
-                    super::ex_cmds_retired::ex_rewind(e);
+                    super::ex_cmds_retired::ex_rewind(&mut *e);
                 }
             }
             if !(*e).do_ecmd_cmd.is_null() {
@@ -830,7 +830,7 @@ pub(crate) fn reovim_ex_drop(e: *mut Exarg) {
         } else {
             (*e).cmdidx = id(20);
         }
-        super::ex_cmds_retired::ex_rewind(e);
+        super::ex_cmds_retired::ex_rewind(&mut *e);
     }
 }
 fn nth_window_from<'a>(n: i32) -> Option<LiveWindow<'a>> {
@@ -974,7 +974,10 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
                     if host::curwin_live().is_some_and(|cw| cw.read(win::ARG_INDEX) != i)
                         || !super::ex_cmds_retired::editing_arg_idx(window())
                     {
-                        super::ex_cmds_retired::do_argfile(e, i);
+                        super::ex_cmds_retired::do_argfile(
+                            &mut reovim_features::ex_command::ExCommand::new(&mut *e),
+                            i,
+                        );
                     }
                     if host::curwin_live().is_some_and(|cw| cw.read(win::ARG_INDEX) != i) {
                         break;

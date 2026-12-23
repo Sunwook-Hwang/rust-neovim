@@ -964,7 +964,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
             reovim_base::editor_globals::set_sub_nsubs(count - 1);
             reovim_base::editor_globals::set_sub_nlines(1);
             reovim_sub_message(false);
-            super::operations::reovim_ex_may_print(e);
+            super::operations::may_print_flags(super::operations::PrintFlags::from_raw(ex.flags));
         }
         if save {
             if !keep {

@@ -9,6 +9,7 @@ use super::{
 use crate::value::mbyte::Position;
 use core::{ffi::CStr, ptr, slice};
 use native::id;
+use reovim_features::ex_command::ExCommand;
 
 /// Pure Safe Rust mapping from an Ex tag command name (`tag`, `tjump`, `tselect`,
 /// `tprevious`, `tnext`, `tfirst`, `tlast`, `ltag`, etc.) to `do_tag()` action code.
@@ -103,8 +104,10 @@ fn preview_height() -> i32 {
     unsafe { *super::navigation::preview_height() as i32 }
 }
 
-fn name(e: &Exarg) -> *mut u8 {
-    super::ex_docmd_retired::CMDNAMES.0[e.cmdidx as usize].name
+fn name(e: &Exarg) -> &'static [u8] {
+    let name = super::ex_docmd_retired::CMDNAMES.0[e.cmdidx as usize].name;
+    // SAFETY: The generated command table stores static NUL-terminated names.
+    unsafe { CStr::from_ptr(name.cast()) }.to_bytes()
 }
 
 fn tag_command(ex: &Exarg, cmd_name: &[u8]) {
@@ -115,28 +118,24 @@ fn tag_command(ex: &Exarg, cmd_name: &[u8]) {
     );
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        if reovim_base::editor_globals::secure() != 0 {
-            reovim_base::editor_globals::set_secure(2);
-            (*e).errmsg = c"E12: Command not allowed in secure mode in current dir or tag search"
-                .as_ptr()
-                .cast_mut()
-                .cast();
-        } else if (*e).cmdidx == id(0) {
-            super::ex_docmd_retired::do_autocmd(e.cast(), (*e).arg, (*e).forceit);
-        } else {
-            super::ex_docmd_retired::do_augroup((*e).arg, (*e).forceit != 0);
-        }
+pub(crate) fn reovim_ex_autocmd(e: &mut ExCommand<'_>) {
+    if reovim_base::editor_globals::secure() != 0 {
+        reovim_base::editor_globals::set_secure(2);
+        e.set_error(c"E12: Command not allowed in secure mode in current dir or tag search");
+    } else if e.cmdidx == id(0) {
+        // SAFETY: `arg` is the NUL-terminated argument of the live command.
+        unsafe { super::ex_docmd_retired::do_autocmd(e.as_mut_ptr().cast(), e.arg, e.forceit) };
+    } else {
+        // SAFETY: `arg` is the NUL-terminated argument of the live command.
+        unsafe { super::ex_docmd_retired::do_augroup(e.arg, e.forceit != 0) };
     }
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg) {
+pub(crate) fn reovim_ex_doautocmd(e: &mut ExCommand<'_>) {
     let mut did = false;
     // SAFETY: Ex command dispatch passes a live `Exarg*` with a NUL-terminated `arg` on the editor main thread.
     unsafe {
-        let arg = (*e).arg;
+        let arg = e.arg;
         let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
         let (arg_ptr, modeline) =
             if let Some(offset) = reovim_base::text::strip_nomodeline_prefix(arg_bytes) {
@@ -151,19 +150,17 @@ pub(crate) extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg) {
     }
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg) {
+pub(crate) fn reovim_ex_fold(e: &mut ExCommand<'_>) {
     if super::ex_docmd_retired::foldManualAllowed(true) == 0 {
         return;
     }
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    let (line1, line2) = unsafe { ((*e).line1, (*e).line2) };
+    let (line1, line2) = (e.line1, e.line2);
     super::ex_docmd_retired::foldCreate(window(), fold_pos(line1), fold_pos(line2));
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg) {
+pub(crate) fn reovim_ex_foldopen(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    let (line1, line2, cmdidx, forceit) =
-        unsafe { ((*e).line1, (*e).line2, (*e).cmdidx, (*e).forceit) };
+    let (line1, line2, cmdidx, forceit) = (e.line1, e.line2, e.cmdidx, e.forceit);
     super::ex_docmd_retired::opFoldRange(
         fold_pos(line1),
         fold_pos(line2),
@@ -173,130 +170,109 @@ pub(crate) extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg) {
     );
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let ex = &*e;
-        let want_folded = ex.cmdidx == id(2);
-        let win = window();
-        for line in ex.line1..=ex.line2 {
-            if super::ex_docmd_retired::hasFolding(win, line, ptr::null_mut(), ptr::null_mut())
-                == want_folded
-            {
-                super::ex_docmd_retired::ml_setmarked(line);
-            }
+pub(crate) fn reovim_ex_folddo(e: &mut ExCommand<'_>) {
+    let want_folded = e.cmdidx == id(2);
+    let win = window();
+    for line in e.line1..=e.line2 {
+        if super::ex_docmd_retired::hasFolding(win, line, ptr::null_mut(), ptr::null_mut())
+            == want_folded
+        {
+            // SAFETY: The range checks keep `line` inside the current buffer.
+            unsafe { super::ex_docmd_retired::ml_setmarked(line) };
         }
-        super::ex_docmd_retired::global_exe(ex.arg);
-        super::ex_docmd_retired::ml_clearmarked();
+    }
+    // SAFETY: `arg` is the NUL-terminated argument of the live command.
+    unsafe { super::ex_docmd_retired::global_exe(e.arg) };
+    // SAFETY: The current buffer is live.
+    unsafe { super::ex_docmd_retired::ml_clearmarked() };
+}
+
+pub(crate) fn reovim_ex_digraphs(e: &mut ExCommand<'_>) {
+    if !e.arg().is_empty() {
+        // SAFETY: `arg` is the NUL-terminated argument of the live command.
+        unsafe { super::ex_docmd_retired::putdigraph(e.arg) };
+    } else {
+        // SAFETY: Prints the initialized main-thread digraph table.
+        unsafe { super::ex_docmd_retired::listdigraphs(e.forceit != 0) };
     }
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    unsafe {
-        let ex = &*e;
-        if *ex.arg != 0 {
-            super::ex_docmd_retired::putdigraph(ex.arg);
-        } else {
-            super::ex_docmd_retired::listdigraphs(ex.forceit != 0);
-        }
-    }
+pub(crate) fn reovim_ex_tag(e: &mut ExCommand<'_>) {
+    tag_command(e, name(e));
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` and `CMDNAMES` stores NUL-terminated names.
-    let (ex, cmd_name) = unsafe {
-        let ex = &*e;
-        (ex, CStr::from_ptr(name(ex).cast()).to_bytes())
-    };
-    tag_command(ex, cmd_name);
-}
-
-pub(crate) extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
+pub(crate) fn reovim_ex_stag(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_postponed_split(-1);
-    // SAFETY: Ex command dispatch passes a live `Exarg*` and `CMDNAMES` stores NUL-terminated names.
-    unsafe {
-        let ex = &*e;
-        let cmd_name = CStr::from_ptr(name(ex).cast()).to_bytes();
-        reovim_base::editor_globals::set_postponed_split_flags(*super::navigation::split());
-        reovim_base::editor_globals::set_postponed_split_tab(*native::split_tab());
-        tag_command(ex, cmd_name.get(1..).unwrap_or_default());
-        reovim_base::editor_globals::set_postponed_split_flags(0);
-    }
+
+    // SAFETY: The main-thread command modifiers are initialized.
+    let (flags, tab) = unsafe { (*super::navigation::split(), *native::split_tab()) };
+    reovim_base::editor_globals::set_postponed_split_flags(flags);
+    reovim_base::editor_globals::set_postponed_split_tab(tab);
+    tag_command(e, name(e).get(1..).unwrap_or_default());
+    reovim_base::editor_globals::set_postponed_split_flags(0);
+
     reovim_base::editor_globals::set_postponed_split_tab(0);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
+pub(crate) fn reovim_ex_ptag(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_g_do_tagpreview(preview_height());
-    // SAFETY: Ex command dispatch passes a live `Exarg*` and `CMDNAMES` stores NUL-terminated names.
-    let (ex, cmd_name) = unsafe {
-        let ex = &*e;
-        (ex, CStr::from_ptr(name(ex).cast()).to_bytes())
-    };
-    tag_command(ex, cmd_name.get(1..).unwrap_or_default());
+    tag_command(e, name(e).get(1..).unwrap_or_default());
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
-    // SAFETY: `e` is a valid writable `Exarg` with NUL-terminated `arg`/`cmd` on the editor main thread.
-    unsafe {
-        let magic = i32::from(crate::options::magic_isset());
-        let ex = &mut *e;
-        let cmd_bytes = CStr::from_ptr(name(ex).cast()).to_bytes();
-        let action = findpat_action(cmd_bytes);
-        let arg_bytes = CStr::from_ptr(ex.arg.cast()).to_bytes();
-        let (count, offset, whole) = parse_findpat_prefix(arg_bytes);
-        ex.arg = ex.arg.add(offset);
-        if !whole {
-            let p = super::ex_docmd_retired::skip_regexp(ex.arg, i32::from(b'/'), magic);
-            if *p != 0 {
-                *p = 0;
-                let tail_start = p.add(1);
-                let tail_bytes = CStr::from_ptr(tail_start.cast()).to_bytes();
-                match classify_findpat_tail(tail_bytes) {
-                    FindpatTail::TrailingChars { arg_offset } => {
-                        let out = slice::from_raw_parts_mut(error_buffer(), error_capacity());
-                        format_single_string_into(
-                            out,
-                            b"E488: Trailing characters: %s",
-                            Some(&tail_bytes[arg_offset..]),
-                        );
-                        ex.errmsg = error_buffer();
-                    }
-                    FindpatTail::NextCmd(next_off) => {
-                        ex.nextcmd = next_off.map_or(ptr::null_mut(), |off| tail_start.add(off));
-                    }
+pub(crate) fn reovim_ex_findpat(e: &mut ExCommand<'_>) {
+    // SAFETY: Reads the initialized main-thread 'magic' option.
+    let magic = i32::from(unsafe { crate::options::magic_isset() });
+    let action = findpat_action(name(e));
+    let (count, offset, whole) = parse_findpat_prefix(e.arg());
+    e.advance_arg(offset);
+    if !whole {
+        // SAFETY: `arg` is NUL-terminated, and `skip_regexp` returns a position inside it.
+        let pattern_len = unsafe {
+            super::ex_docmd_retired::skip_regexp(e.arg, i32::from(b'/'), magic).offset_from(e.arg)
+        } as usize;
+        if pattern_len < e.arg().len() {
+            let tail = e.split_arg_at(pattern_len);
+            match classify_findpat_tail(tail) {
+                FindpatTail::TrailingChars { arg_offset } => {
+                    trailing_chars_error(&tail[arg_offset..]);
+                    e.set_error_ptr(error_buffer());
                 }
+                FindpatTail::NextCmd(offset) => e.set_next_after_split(offset),
             }
         }
-        if ex.skip == 0 {
-            let pat_len = CStr::from_ptr(ex.arg.cast()).count_bytes();
-            native::find(
-                ex.arg,
-                0,
-                pat_len,
-                whole,
-                ex.forceit == 0,
-                if *ex.cmd == b'd' { 2 } else { 1 },
-                count,
-                action,
-                ex.line1,
-                ex.line2,
-                ex.forceit != 0,
-                false,
-            );
-        }
+    }
+    if e.skip == 0 {
+        native::find(
+            e.arg,
+            0,
+            e.arg().len(),
+            whole,
+            e.forceit == 0,
+            if e.cmd().first() == Some(&b'd') { 2 } else { 1 },
+            count,
+            action,
+            e.line1,
+            e.line2,
+            e.forceit != 0,
+            false,
+        );
     }
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
+fn trailing_chars_error(text: &[u8]) {
+    // SAFETY: The shared Ex error buffer holds `error_capacity()` bytes on the main thread.
+    let out = unsafe { slice::from_raw_parts_mut(error_buffer(), error_capacity()) };
+    format_single_string_into(out, b"E488: Trailing characters: %s", Some(text));
+}
+
+pub(crate) fn reovim_ex_psearch(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_g_do_tagpreview(preview_height());
     reovim_ex_findpat(e);
     reovim_base::editor_globals::set_g_do_tagpreview(0);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_checkpath(e: *mut Exarg) {
-    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
-    let forceit = unsafe { (*e).forceit != 0 };
+pub(crate) fn reovim_ex_checkpath(e: &mut ExCommand<'_>) {
+    let forceit = e.forceit != 0;
     native::find(
         ptr::null_mut(),
         0,

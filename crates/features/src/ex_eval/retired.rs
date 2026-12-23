@@ -1,6 +1,7 @@
 //! Retired `ex_eval.c` (REOVIM_RUST_CORE): its 34 C entry points, 6 host tables,
 //! `cause_abort` state, offset/id arrays, and static C callbacks now live here.
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
+use crate::ex_command::ExCommand;
 use crate::value::Value;
 use crate::value::expr_types::EvalArg;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -288,12 +289,12 @@ extern "C" fn reovim_pending_format(
     }
 }
 
-pub(super) fn reovim_ex_command_debug(eap: *mut c_void) -> bool {
-    // SAFETY: `eap` is a valid main-thread `exarg_T*`.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(eap.cast()) }
+pub(super) fn reovim_ex_command_debug(e: &mut ExCommand<'_>) -> bool {
+    // SAFETY: `e` is the live command record.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(e.as_mut_ptr().cast()) }
 }
 
-pub(super) fn reovim_ex_command_text(kind: i32) -> *const u8 {
+pub(super) fn reovim_ex_command_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
         0 => c"E579: :if nesting too deep",
         1 => c"E580: :endif without :if",
@@ -318,8 +319,6 @@ pub(super) fn reovim_ex_command_text(kind: i32) -> *const u8 {
         20 => c"E604: :catch after :finally",
         _ => c"E602: :endtry without :try",
     }
-    .as_ptr()
-    .cast()
 }
 
 fn emit_semsg(format: &core::ffi::CStr, args: &[crate::message::FormatArg]) {
@@ -553,83 +552,19 @@ pub mod clean {
 
 // Exported C entry points of the retired `ex_eval.c`.
 
-/// `void ex_eval(exarg_T *eap)`
-#[unsafe(export_name = "ex_eval")]
-pub extern "C-unwind" fn c_ex_eval(eap: *mut c_void) {
-    reovim_ex_eval(eap);
-}
-
-/// `void ex_if(exarg_T *eap)`
-#[unsafe(export_name = "ex_if")]
-pub extern "C-unwind" fn c_ex_if(eap: *mut c_void) {
-    reovim_ex_if(eap);
-}
-
-/// `void ex_endif(exarg_T *eap)`
-#[unsafe(export_name = "ex_endif")]
-pub extern "C-unwind" fn c_ex_endif(eap: *mut c_void) {
-    reovim_ex_endif(eap);
-}
-
-/// `void ex_else(exarg_T *eap)`
-#[unsafe(export_name = "ex_else")]
-pub extern "C-unwind" fn c_ex_else(eap: *mut c_void) {
-    reovim_ex_else(eap);
-}
-
-/// `void ex_while(exarg_T *eap)`
-#[unsafe(export_name = "ex_while")]
-pub extern "C-unwind" fn c_ex_while(eap: *mut c_void) {
-    reovim_ex_while(eap);
-}
-
-/// `void ex_continue(exarg_T *eap)`
-#[unsafe(export_name = "ex_continue")]
-pub extern "C-unwind" fn c_ex_continue(eap: *mut c_void) {
-    reovim_ex_continue(eap);
-}
-
-/// `void ex_break(exarg_T *eap)`
-#[unsafe(export_name = "ex_break")]
-pub extern "C-unwind" fn c_ex_break(eap: *mut c_void) {
-    reovim_ex_break(eap);
-}
-
-/// `void ex_endwhile(exarg_T *eap)`
-#[unsafe(export_name = "ex_endwhile")]
-pub extern "C-unwind" fn c_ex_endwhile(eap: *mut c_void) {
-    reovim_ex_endwhile(eap);
-}
-
-/// `void ex_throw(exarg_T *eap)`
-#[unsafe(export_name = "ex_throw")]
-pub extern "C-unwind" fn c_ex_throw(eap: *mut c_void) {
-    reovim_ex_throw(eap);
-}
-
-/// `void ex_try(exarg_T *eap)`
-#[unsafe(export_name = "ex_try")]
-pub extern "C-unwind" fn c_ex_try(eap: *mut c_void) {
-    reovim_ex_try(eap);
-}
-
-/// `void ex_catch(exarg_T *eap)`
-#[unsafe(export_name = "ex_catch")]
-pub extern "C-unwind" fn c_ex_catch(eap: *mut c_void) {
-    reovim_ex_catch(eap);
-}
-
-/// `void ex_finally(exarg_T *eap)`
-#[unsafe(export_name = "ex_finally")]
-pub extern "C-unwind" fn c_ex_finally(eap: *mut c_void) {
-    reovim_ex_finally(eap);
-}
-
-/// `void ex_endtry(exarg_T *eap)`
-#[unsafe(export_name = "ex_endtry")]
-pub extern "C-unwind" fn c_ex_endtry(eap: *mut c_void) {
-    reovim_ex_endtry(eap);
-}
+crate::ex_cmd!(ex_eval, reovim_ex_eval);
+crate::ex_cmd!(ex_if, reovim_ex_if);
+crate::ex_cmd!(ex_endif, reovim_ex_endif);
+crate::ex_cmd!(ex_else, reovim_ex_else);
+crate::ex_cmd!(ex_while, reovim_ex_while);
+crate::ex_cmd!(ex_continue, reovim_ex_continue);
+crate::ex_cmd!(ex_break, reovim_ex_break);
+crate::ex_cmd!(ex_endwhile, reovim_ex_endwhile);
+crate::ex_cmd!(ex_throw, reovim_ex_throw);
+crate::ex_cmd!(ex_try, reovim_ex_try);
+crate::ex_cmd!(ex_catch, reovim_ex_catch);
+crate::ex_cmd!(ex_finally, reovim_ex_finally);
+crate::ex_cmd!(ex_endtry, reovim_ex_endtry);
 
 /// `void ex_endfunction(exarg_T *eap)`
 #[unsafe(export_name = "ex_endfunction")]

@@ -4,6 +4,7 @@ use super::{
     ranges::{Exarg, lines},
 };
 use core::{ffi::c_void, ptr};
+use reovim_features::ex_command::ExCommand;
 #[inline(always)]
 fn ids() -> *const i32 {
     super::ex_docmd_retired::reovim_ex_file_ids.as_ptr()
@@ -40,36 +41,36 @@ use crate::storage::memline::native::ml_recover as recover;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_file_ids[i]
 }
-pub(crate) extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg) {
+pub(crate) fn reovim_ex_shada(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let saved = *shada();
         if **shada() == 0 {
             *shada() = c"'100".as_ptr().cast_mut().cast();
         }
-        if (*e).cmdidx == id(0) || (*e).cmdidx == id(1) {
+        if e.cmdidx == id(0) || e.cmdidx == id(1) {
             crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_everything(
-                (*e).arg,
-                (*e).forceit != 0,
+                e.arg,
+                e.forceit != 0,
                 false,
             );
         } else {
-            super::ex_docmd_retired::shada_write_file((*e).arg.cast(), (*e).forceit != 0);
+            super::ex_docmd_retired::shada_write_file(e.arg.cast(), e.forceit != 0);
         }
         *shada() = saved;
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg) {
+pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         reovim_base::editor_globals::set_recoverymode(true);
         let flags =
-            if *autowrite() != 0 { 1 } else { 0 } | 2 | if (*e).forceit != 0 { 4 } else { 0 } | 16;
+            if *autowrite() != 0 { 1 } else { 0 } | 2 | if e.forceit != 0 { 4 } else { 0 } | 16;
         if !super::ex_docmd_retired::check_changed(buffer(), flags)
-            && (*(*e).arg == 0
+            && (e.arg().is_empty()
                 || crate::value::window::frame::direct::setfname(
                     buffer(),
-                    (*e).arg,
+                    e.arg,
                     ptr::null_mut(),
                     true,
                 ) == 1)
@@ -79,21 +80,21 @@ pub(crate) extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg) {
         reovim_base::editor_globals::set_recoverymode(false);
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
+pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let empty = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
             .read(reovim_state::typed_refs::buf::MLFLAGS)
             & id(6)
             != 0;
-        if (*e).usefilter != 0 {
-            super::ex_docmd_retired::do_bang(1, e, false, false, true);
+        if e.usefilter != 0 {
+            super::ex_docmd_retired::do_bang(1, e.as_mut_ptr(), false, false, true);
             return;
         }
-        if super::ex_docmd_retired::u_save((*e).line2, (*e).line2 + 1) == 0 {
+        if super::ex_docmd_retired::u_save(e.line2, e.line2 + 1) == 0 {
             return;
         }
-        let result = if *(*e).arg == 0 {
+        let result = if e.arg().is_empty() {
             if check_name() == 0 {
                 return;
             }
@@ -102,10 +103,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
                     .read(reovim_state::typed_refs::buf::FULL_NAME),
                 reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
                     .read(reovim_state::typed_refs::buf::FNAME),
-                (*e).line2,
+                e.line2,
                 0,
                 i32::MAX,
-                e,
+                e.as_mut_ptr(),
                 0,
                 false,
             )
@@ -114,15 +115,15 @@ pub(crate) extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
                 .to_bytes()
                 .contains(&ALTERNATE_READ)
             {
-                super::ex_docmd_retired::setaltfname((*e).arg, (*e).arg, 1);
+                super::ex_docmd_retired::setaltfname(e.arg, e.arg, 1);
             }
             crate::fileio::read::readfile(
-                (*e).arg,
+                e.arg,
                 ptr::null_mut(),
-                (*e).line2,
+                e.line2,
                 0,
                 i32::MAX,
-                e,
+                e.as_mut_ptr(),
                 0,
                 false,
             )
@@ -131,12 +132,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
             if !crate::ex_eval::aborting() {
                 crate::message::semsg_fmt(
                     c"E484: Can't open file %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str((*e).arg)],
+                    &[crate::message::FormatArg::Str(e.arg)],
                 );
             }
         } else {
             if empty && reovim_base::editor_globals::exmode_active() {
-                let lnum = if (*e).line2 == 0 { lines() } else { 1 };
+                let lnum = if e.line2 == 0 { lines() } else { 1 };
                 if *line(lnum) == 0 && super::ex_docmd_retired::u_savedel(lnum, 1) == 1 {
                     super::ex_docmd_retired::ml_delete(lnum);
                     let p = cursor();
@@ -177,29 +178,29 @@ pub unsafe extern "C" fn reovim_ex_other_file(number: i32, name: *mut u8) -> boo
         super::ex_docmd_retired::otherfile(name)
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg) {
+pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let filename = if (*e).cmdidx == id(2) {
+        let filename = if e.cmdidx == id(2) {
             ptr::null_mut()
         } else {
-            (*e).arg
+            e.arg
         };
-        if (*e).cmdidx != id(3)
-            && (*e).cmdidx != id(4)
+        if e.cmdidx != id(3)
+            && e.cmdidx != id(4)
             && reovim_ex_other_file(0, filename)
-            && !super::ex_docmd_retired::check_can_set_curbuf_forceit((*e).forceit)
+            && !super::ex_docmd_retired::check_can_set_curbuf_forceit(e.forceit)
         {
             return;
         }
-        if super::ex_docmd_retired::bt_prompt(buffer()) && (*e).cmdidx == id(5) && *(*e).arg == 0 {
+        if super::ex_docmd_retired::bt_prompt(buffer()) && e.cmdidx == id(5) && e.arg().is_empty() {
             crate::message::emsg(c"cannot :edit a prompt buffer".as_ptr().cast());
             return;
         }
-        super::ex_docmd_retired::do_exedit(e, ptr::null_mut());
+        super::ex_docmd_retired::do_exedit(e.as_mut_ptr(), ptr::null_mut());
     }
 }
-pub(crate) extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg) {
+pub(crate) fn reovim_ex_swapname(_e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let m = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())

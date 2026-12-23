@@ -19,6 +19,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_features::ex_command::ExCommand;
 fn shell_error(kind: i32, text: *const u8) {
     // SAFETY: Static format strings are NUL-terminated; `text` is valid when required by `kind`.
     unsafe {
@@ -512,7 +513,7 @@ pub(crate) fn bounded_write_slice(out: &mut [u8], parts: &[&[u8]]) -> usize {
     full
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
+pub(crate) fn reovim_ex_terminal(e: &mut ExCommand<'_>) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut command = [0u8; 1024];
@@ -531,13 +532,13 @@ pub(crate) extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
         } else {
             bounded_write_slice(
                 &mut command,
-                &[b"enew", if (*e).forceit != 0 { b"!" } else { b"" }],
+                &[b"enew", if e.forceit != 0 { b"!" } else { b"" }],
             )
         };
         assert!(len < command.len());
-        if *(*e).arg != 0 {
+        if !e.arg().is_empty() {
             let escaped =
-                super::ex_docmd_retired::vim_strsave_escaped((*e).arg, c"\"\\".as_ptr().cast());
+                super::ex_docmd_retired::vim_strsave_escaped(e.arg, c"\"\\".as_ptr().cast());
             bounded_write_slice(
                 &mut command[len..],
                 &[
