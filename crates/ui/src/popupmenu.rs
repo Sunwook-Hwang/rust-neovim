@@ -1578,13 +1578,15 @@ pub unsafe fn reovim_pum_display(
                 }
                 if let Some(target_live) = LiveWindow::from_raw(target) {
                     let view = target_live.read(WIN_GRIDVIEW);
-                    state.anchor_grid.set((*view.target).handle);
+                    // A window that was never drawn has no grid yet: anchor to the default grid.
+                    let window_grid = view.target.as_ref();
+                    state.anchor_grid.set(window_grid.map_or(1, |g| g.handle));
                     row += view.row;
                     col += view.col;
                     if view.target != default_grid {
                         row += target_live.read(win::ROW);
                         col += target_live.read(win::COL);
-                        if !crate::ui::reovim_ui_has(6) {
+                        if window_grid.is_none() || !crate::ui::reovim_ui_has(6) {
                             state.anchor_grid.set(1);
                         } else {
                             state.window_row_offset.set(target_live.read(win::ROW));
@@ -2000,7 +2002,9 @@ pub fn reovim_pum_make_popup(path: &CStr, mouse: i32) {
                     },
             );
             if crate::ui::reovim_ui_has(6) {
-                reovim_base::editor_globals::set_mouse_grid((*view.target).handle);
+                reovim_base::editor_globals::set_mouse_grid(
+                    view.target.as_ref().map_or(1, |g| g.handle),
+                );
             } else if view.target != crate::grid::controller::GridCtl.default() {
                 reovim_base::editor_globals::set_mouse_grid(0);
                 reovim_base::editor_globals::set_mouse_row(
