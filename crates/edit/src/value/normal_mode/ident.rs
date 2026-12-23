@@ -65,9 +65,7 @@ pub unsafe fn reovim_find_ident_at_pos(
             )
         };
         let width = |p: *const u8| {
-            crate::value::normal_mode::retired::callbacks::char_len(core::ffi::CStr::from_ptr(
-                p.cast(),
-            ))
+            crate::grapheme::reovim_utfc_ptr2len(p, crate::value::mbyte::retired::utf_composinglike)
         };
         let eval = flags & EVAL != 0;
         let mut pass = i32::from(flags & IDENT == 0);
@@ -586,8 +584,9 @@ pub fn reovim_nv_ident(cap: &mut Command) {
                 if escapes.contains(&terminated[i]) {
                     command.push(b'\\');
                 }
-                let step = (crate::value::normal_mode::retired::callbacks::char_len(
-                    core::ffi::CStr::from_ptr(terminated.as_ptr().add(i).cast()),
+                let step = (crate::value::normal_mode::retired::callbacks::grapheme_cluster_len(
+                    &terminated[i..len],
+                    crate::value::mbyte::arabic_shaping(),
                 ) as usize)
                     .max(1)
                     .min(len - i);

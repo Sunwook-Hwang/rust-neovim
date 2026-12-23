@@ -1145,10 +1145,13 @@ fn trim_trailing_blank_col(line: &[u8], mut col: i32) -> i32 {
 
 /// Byte length of the character at the cursor, or `None` when on the trailing NUL.
 fn cursor_char_len() -> Option<i32> {
-    let cp = crate::cursor::reovim_get_cursor_pos_ptr();
-    // SAFETY: `reovim_get_cursor_pos_ptr` returns a valid NUL-terminated cursor pointer.
-    let cstr = unsafe { core::ffi::CStr::from_ptr(cp.cast()) };
-    (!cstr.is_empty()).then(|| retired::callbacks::char_len(cstr))
+    let pos = cursor_pos();
+    crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
+        let tail = line.get(pos.col.max(0) as usize..)?;
+        (!tail.is_empty()).then(|| {
+            retired::callbacks::grapheme_cluster_len(tail, crate::value::mbyte::arabic_shaping())
+        })
+    })
 }
 
 /// Cursor down commands.

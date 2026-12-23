@@ -281,13 +281,20 @@ fn ascii_iswhite(c: i32) -> bool {
 }
 
 #[inline]
-fn win_charsize(cstype: bool, vcol: i32, p: &CStr, chr: i32, csarg: &mut CharsizeArg) -> CharSize {
-    // SAFETY: `p` is NUL-terminated and `csarg` is a valid mutable `CharsizeArg`.
+/// `p` stays a pointer: a caller walks a line with it, and may not measure the rest at every step.
+fn win_charsize(
+    cstype: bool,
+    vcol: i32,
+    p: *const u8,
+    chr: i32,
+    csarg: &mut CharsizeArg,
+) -> CharSize {
+    // SAFETY: Caller passes a place `p` in a NUL-terminated line, and `csarg` is a valid mutable `CharsizeArg`.
     unsafe {
         if cstype {
-            charsize_fast(csarg, p.as_ptr().cast(), vcol, chr)
+            charsize_fast(csarg, p, vcol, chr)
         } else {
-            charsize_regular(csarg, p.as_ptr().cast(), vcol, chr)
+            charsize_regular(csarg, p, vcol, chr)
         }
     }
 }
@@ -481,14 +488,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_right(
     unsafe {
         let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(textstart.cast()));
         while ascii_iswhite(ci.chr.value) {
-            let incr = win_charsize(
-                cstype,
-                *vcol,
-                CStr::from_ptr(ci.ptr.cast()),
-                ci.chr.value,
-                &mut csarg,
-            )
-            .width;
+            let incr = win_charsize(cstype, *vcol, ci.ptr, ci.chr.value, &mut csarg).width;
             ci = crate::cursor::plines::next(ci);
             *total += incr;
             *vcol += incr;
@@ -512,7 +512,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_left(
             let incr = win_charsize(
                 cstype,
                 *non_white_col,
-                CStr::from_ptr(non_white.cast()),
+                non_white,
                 i32::from(*non_white),
                 &mut csarg,
             )
@@ -535,14 +535,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
     unsafe {
         let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(textstart.cast()));
         while *width < destination_col {
-            let incr = win_charsize(
-                cstype,
-                *width,
-                CStr::from_ptr(ci.ptr.cast()),
-                ci.chr.value,
-                &mut csarg,
-            )
-            .width;
+            let incr = win_charsize(cstype, *width, ci.ptr, ci.chr.value, &mut csarg).width;
             if *width + incr > destination_col {
                 break;
             }
@@ -1115,14 +1108,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
         let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(line.cast()));
         let mut vcol = bd.start_vcol;
         while vcol < target && *ci.ptr != 0 {
-            let incr = win_charsize(
-                cstype,
-                vcol,
-                CStr::from_ptr(ci.ptr.cast()),
-                ci.chr.value,
-                &mut csarg,
-            )
-            .width;
+            let incr = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, &mut csarg).width;
             *incrp = incr;
             vcol += incr;
             if ascii_iswhite(ci.chr.value) {
@@ -1157,14 +1143,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
         let mut vcol = *vcolp;
         while vcol <= target && *ci.ptr != 0 {
             *prev_pend = ci.ptr;
-            *incrp = win_charsize(
-                cstype,
-                vcol,
-                CStr::from_ptr(ci.ptr.cast()),
-                ci.chr.value,
-                &mut csarg,
-            )
-            .width;
+            *incrp = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, &mut csarg).width;
             vcol += *incrp;
             ci = crate::cursor::plines::next(ci);
         }

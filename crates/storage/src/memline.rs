@@ -555,6 +555,14 @@ impl Lines {
         }
     }
 
+    /// The cached line without its NUL. The length is known, so this does not read the text.
+    fn cached_text(&self) -> &[u8] {
+        match self.cached_bytes() {
+            [] | [0, ..] => &[],
+            [text @ .., _] => text,
+        }
+    }
+
     fn stack_allocated_mut(&mut self) -> &mut [Stack] {
         let cap = self.capacity.max(0) as usize;
         if cap == 0 || self.stack.is_null() {
@@ -877,8 +885,7 @@ pub(crate) fn ml_get_line_bytes<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &
     if n > l.count {
         return b"???";
     }
-    let bytes = l.cached_bytes();
-    &bytes[..bounded_cstr_len(bytes)]
+    l.cached_text()
 }
 
 /// Duplicates line `n` as a newly allocated NUL-terminated `xmemdup` C string.
@@ -1010,12 +1017,8 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
                 let duped = dup_bytes(lines_mut(buf).cached_bytes());
                 lines_mut(buf).text = duped;
             }
-            let l = lines_mut(buf);
-            l.flags |= 2 | 4 | 8 | 16;
-            let len = l.cached_bytes().len();
-            let deleted_end = len.saturating_sub(1);
-            let snapshot = l.cached_bytes()[..deleted_end].to_vec();
-            ml_deleted_len_live(buf, &snapshot);
+            lines_mut(buf).flags |= 2 | 4 | 8 | 16;
+            ml_deleted_cached_line(buf);
         }
         return lines_mut(buf).text;
     }
@@ -1073,10 +1076,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         if allocate_lines() && l.flags & 16 != 0 {
             l.flags |= 2;
         }
-        let bytes = l.cached_bytes();
-        let prefix = &bytes[..bounded_cstr_len(bytes)];
-        let snapshot = prefix.to_vec();
-        ml_deleted_len_live(buf, &snapshot);
+        ml_deleted_cached_line(buf);
     }
     if allocate_lines() && lines_mut(buf).flags & (2 | 16) == 0 {
         let duped = dup_bytes(lines_mut(buf).cached_bytes());
@@ -1122,13 +1122,33 @@ fn ml_deleted_len_live(buf: &mut LiveBufferMut<'_>, text: &[u8]) {
     if reovim_base::editor_globals::inhibit_delete_count() != 0 {
         return;
     }
-    let bytes = text.len().wrapping_add(1);
+    let utf_sizes = buf
+        .read(buf::UPDATE_NEED_CODEPOINTS)
+        .then(|| utflen_slice(text));
+    ml_add_deleted(buf, text.len(), utf_sizes);
+}
+
+/// Counts the cached line as deleted, before it is changed in place. An operator does this once per
+/// changed character, so the line is neither copied nor searched for its end: the length is known.
+fn ml_deleted_cached_line(buf: &mut LiveBufferMut<'_>) {
+    if reovim_base::editor_globals::inhibit_delete_count() != 0 {
+        return;
+    }
+    let need_utf_sizes = buf.read(buf::UPDATE_NEED_CODEPOINTS);
+    let text = lines_mut(buf).cached_text();
+    let len = text.len();
+    let utf_sizes = need_utf_sizes.then(|| utflen_slice(text));
+    ml_add_deleted(buf, len, utf_sizes);
+}
+
+/// Adds one deleted line of `len` bytes, and its (codepoints, UTF-16 units) if they are counted.
+fn ml_add_deleted(buf: &mut LiveBufferMut<'_>, len: usize, utf_sizes: Option<(usize, usize)>) {
+    let bytes = len.wrapping_add(1);
     let d1 = buf.read(BUF_DELETED_BYTES).wrapping_add(bytes);
     buf.write(BUF_DELETED_BYTES, d1);
     let d2 = buf.read(buf::DELETED_BYTES2).wrapping_add(bytes);
     buf.write(buf::DELETED_BYTES2, d2);
-    if buf.read(buf::UPDATE_NEED_CODEPOINTS) {
-        let (points, units) = utflen_slice(text);
+    if let Some((points, units)) = utf_sizes {
         let cp = buf.read(buf::DELETED_CODEPOINTS) + points + 1;
         let cu = buf.read(buf::DELETED_CODEUNITS) + units + 1;
         buf.write(buf::DELETED_CODEPOINTS, cp);
