@@ -106,6 +106,13 @@ fn compute_delete_plan(old_len: i32, col: i32, count: i32) -> (i32, i32, bool) {
     }
 }
 
+/// The byte offset of cursor column `col` in a line of `len` bytes: the end of the line when the
+/// column lies past it. In Virtual Replace mode auto-format joins the last lines and then moves on
+/// to a line that is gone (E315, E322), so the column was computed on text this line does not have.
+pub(super) fn column_in(len: usize, col: i32) -> usize {
+    (col.max(0) as usize).min(len)
+}
+
 /// Copies `old[..col]` and the retained tail `old[col + count..col + count + moved]` into `dst`.
 fn splice_delete_bytes(old: &[u8], col: usize, count: usize, moved: usize, dst: &mut [u8]) {
     dst[..col].copy_from_slice(&old[..col]);
@@ -372,7 +379,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string(text: *mut u8, len: 
         visual();
         let col = (*cursor()).col;
         let (old, old_len) = memline::ml_get_with_length(current(), line);
-        assert!(old_len >= col);
+        let at = column_in(old_len as usize, col);
         let total = old_len as usize + len + 1;
         let new = allocation::reovim_xmalloc(total).cast::<u8>();
         let old_slice = core::slice::from_raw_parts(old, old_len as usize + 1);
@@ -382,7 +389,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string(text: *mut u8, len: 
             core::slice::from_raw_parts(text, len)
         };
         let dst = core::slice::from_raw_parts_mut(new, total);
-        let new_len = splice_insert_bytes(old_slice, col as usize, inserted, dst);
+        let new_len = splice_insert_bytes(old_slice, at, inserted, dst);
         debug_assert_eq!(new_len, string_len(new));
         memline::reovim_ml_replace_current_len(line, new, new_len, false);
         reovim_change_inserted(line, col, 0, len as i32);
@@ -569,6 +576,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         let line_len = line_len as usize + 1;
         let old_slice = core::slice::from_raw_parts(old, line_len);
         let text_len = line_len - 1;
+        let at = column_in(text_len, (*cursor()).col);
         let mut old_len = 0usize;
         let mut new_len = char_len;
         if reovim_base::live_state::mode_state() & MODE_REPLACE_FLAG != 0 {
@@ -593,8 +601,8 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                         text,
                         column,
                     );
-                while col + old_len < text_len && column < target {
-                    let cur = &old_slice[col + old_len..];
+                while at + old_len < text_len && column < target {
+                    let cur = &old_slice[at + old_len..];
                     column += retired::win_chartabsize(
                         reovim_base::live_state::current_window_ptr(),
                         cur.as_ptr().cast_mut(),
@@ -612,14 +620,14 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                     }
                 }
                 curwin_mut().write(win::LIST, old_list);
-            } else if col < text_len {
+            } else if at < text_len {
                 old_len = crate::grapheme::reovim_utfc_ptr2len(
-                    old_slice[col..].as_ptr(),
+                    old_slice[at..].as_ptr(),
                     retired::utf_composinglike,
                 ) as usize;
             }
             retired::replace_push_nul();
-            retired::replace_push(old_slice[col..].as_ptr().cast_mut(), old_len);
+            retired::replace_push(old_slice[at..].as_ptr().cast_mut(), old_len);
         }
         let total = line_len + new_len - old_len;
         let new = allocation::reovim_xmalloc(total).cast::<u8>();
@@ -629,7 +637,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
             core::slice::from_raw_parts(text, char_len)
         };
         let dst = core::slice::from_raw_parts_mut(new, total);
-        let spliced = splice_replace_bytes(old_slice, col, old_len, inserted, new_len, dst);
+        let spliced = splice_replace_bytes(old_slice, at, old_len, inserted, new_len, dst);
         debug_assert_eq!(spliced, string_len(new));
         memline::reovim_ml_replace_current_len(line, new, spliced, false);
         reovim_change_inserted(line, col as i32, old_len as i32, new_len as i32);
@@ -667,8 +675,8 @@ pub use reovim_change_deleted as deleted_lines_buf;
 #[cfg(test)]
 mod tests {
     use super::{
-        compute_delete_plan, format_differs_pure, splice_delete_bytes, splice_delete_in_place,
-        splice_insert_bytes, splice_replace_bytes, spliced_len,
+        column_in, compute_delete_plan, format_differs_pure, splice_delete_bytes,
+        splice_delete_in_place, splice_insert_bytes, splice_replace_bytes, spliced_len,
     };
     use core::ffi::CStr;
 
@@ -710,6 +718,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn column_in_stays_inside_the_line() {
+        assert_eq!(column_in(4, 2), 2);
+        assert_eq!(column_in(4, 4), 4);
+        assert_eq!(column_in(3, 5), 3);
+        assert_eq!(column_in(0, 1), 0);
     }
 
     #[test]

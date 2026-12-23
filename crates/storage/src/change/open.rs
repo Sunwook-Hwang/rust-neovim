@@ -668,6 +668,10 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             truncate: false,
             first_char: 0,
         };
+        // The cursor column belongs to no text when auto-format left the cursor on a line that is
+        // gone (Virtual Replace mode): such a line is split at its end.
+        let saved_len = string_len(w.saved);
+        let split = super::column_in(saved_len, (*cursor()).col);
         if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
             w.next = if (*cursor()).line < reovim_base::editor_globals::orig_line_count() {
                 save_line((*cursor()).line + 1)
@@ -678,14 +682,14 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             };
             retired::replace_push_nul();
             retired::replace_push_nul();
-            let tail = w.saved.add((*cursor()).col as usize);
+            let tail = w.saved.add(split);
             retired::replace_push(tail, string_len(tail));
             *tail = 0;
         }
         if reovim_base::live_state::mode_state() & MODE_INSERT != 0
             && reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG == 0
         {
-            w.extra = w.saved.add((*cursor()).col as usize);
+            w.extra = w.saved.add(split);
             if do_si {
                 let extra_bytes = CStr::from_ptr(w.extra.cast()).to_bytes();
                 w.first_char = extra_bytes
@@ -873,7 +877,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             *cursor() = old;
             if dir == retired::FORWARD {
                 if w.truncate || reovim_base::live_state::mode_state() & MODE_INSERT != 0 {
-                    let col = (*cursor()).col as usize;
+                    let col = super::column_in(saved_len, (*cursor()).col);
                     *w.saved.add(col) = 0;
                     if w.truncate && flags & 4 == 0 {
                         let prefix = core::slice::from_raw_parts(w.saved, col);

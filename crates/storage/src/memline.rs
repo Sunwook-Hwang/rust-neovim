@@ -1778,6 +1778,11 @@ fn ml_prepare_in_place_replace(
     n: i32,
     text_addr: Option<usize>,
 ) -> Option<BlockHandle> {
+    let count = lines_mut(buf).count;
+    if n < 1 || n > count {
+        // No block holds such a line: Native only caches the text, and reports it when it flushes.
+        return None;
+    }
     let cache_num = lines_mut(buf).number;
     if cache_num != n {
         ml_flush_live(buf, false);
