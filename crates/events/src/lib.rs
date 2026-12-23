@@ -47,8 +47,7 @@ mod upcall_exports {
         };
     }
 
-    #[unsafe(export_name = "reovim_upcall_ev_ac_autocmd_init")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ac_autocmd_init() {}
+    ac_export!(reovim_upcall_ev_ac_autocmd_init, ar::autocmd_init, ());
     ac_export!(
         reovim_upcall_ev_ac_autocmd_free_all_mem,
         ar::autocmd_free_all_mem,
