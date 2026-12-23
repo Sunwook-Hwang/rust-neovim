@@ -1690,7 +1690,7 @@ fn switch_win_noblock_live(
     1
 }
 
-fn switch_win_live(
+pub fn switch_win_live(
     s: &mut SwitchWin,
     target_win: Option<WindowRef>,
     target_tab: Option<LiveTabpage<'_>>,
@@ -1728,7 +1728,7 @@ pub(super) fn restore_win_noblock_live(s: &mut SwitchWin, no_display: bool) {
     }
 }
 
-fn restore_win_live(s: &mut SwitchWin, no_display: bool) {
+pub fn restore_win_live(s: &mut SwitchWin, no_display: bool) {
     restore_win_noblock_live(s, no_display);
     crate::value::window::eval_retired::reovim_window_block(false);
 }
@@ -2165,7 +2165,7 @@ pub(super) fn use_tabpage_live(live_tp: Option<LiveTabpage<'_>>) {
 }
 
 export!(live_tab reovim_use_tabpage, use_tabpage_live, () -> ());
-fn find_tabpage_live<'a>(n: i32) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+pub fn find_tabpage_live<'a>(n: i32) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
     if n == 0 {
         return host::curtab_live();
     }
@@ -3174,7 +3174,7 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn goto_tabpage_live(tab: LiveTabpage<'_>, enter: bool, leave: bool) {
+    pub fn goto_tabpage_live(tab: LiveTabpage<'_>, enter: bool, leave: bool) {
         crate::value::window::frame::goto_tabpage_tp(Some(tab), enter, leave);
     }
 
@@ -3228,6 +3228,14 @@ pub mod host {
     #[inline]
     pub(crate) fn set_last_win(ptr: *mut c_void) {
         write_global(last_win(), ptr);
+    }
+
+    #[inline]
+    pub fn set_current_buffer(buffer: Option<reovim_base::typed_refs::BufferRef>) {
+        write_global(
+            current_buf(),
+            buffer.map_or(ptr::null_mut(), reovim_base::typed_refs::BufferRef::as_ptr),
+        );
     }
 
     #[inline]
@@ -3365,6 +3373,14 @@ pub mod host {
     #[inline]
     pub fn lastused_tabpage_ptr() -> *mut c_void {
         read_global(super::LAST_TAB)
+    }
+
+    #[inline]
+    pub fn set_lastused_tabpage(tab: Option<TabpageRef>) {
+        write_global(
+            super::LAST_TAB,
+            tab.map_or(ptr::null_mut(), TabpageRef::as_ptr),
+        );
     }
 
     #[inline]

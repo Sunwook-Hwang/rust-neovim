@@ -34,6 +34,7 @@ pub mod registers;
 pub mod remaining_builtins;
 pub mod retired;
 pub mod rpc_builtins;
+mod scoped_vars;
 pub mod screen_builtins;
 pub mod search_builtins;
 pub mod services;
@@ -4628,25 +4629,6 @@ fn set_option_from_tv(e: &EvaluatorFrame, name: &CStr, tv: &mut Value) {
     }
 }
 pub use crate::value::abi_types::{AutoCommandSave, BufferReference};
-#[repr(C)]
-pub struct WindowSwitch {
-    window: *mut c_void,
-    tab: *mut c_void,
-    same: bool,
-    visual: bool,
-}
-
-impl Default for WindowSwitch {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            window: ptr::null_mut(),
-            tab: ptr::null_mut(),
-            same: false,
-            visual: false,
-        }
-    }
-}
 #[inline]
 fn strip_option_prefix(name: &CStr) -> Option<&CStr> {
     let opt_bytes = name.to_bytes_with_nul().strip_prefix(b"&")?;
@@ -4678,281 +4660,6 @@ fn format_scoped_var_name<'a>(
     }
 }
 
-#[inline]
-fn set_scoped_variable(_e: &EvaluatorFrame, scope: u8, name_bytes: &[u8], tv: &mut Value) {
-    let mut stack = [0u8; 128];
-    let mut heap = Vec::new();
-    let full = format_scoped_var_name(scope, name_bytes, &mut stack, &mut heap);
-    // SAFETY: `full` is backed by a live NUL-terminated buffer of length `full.len()` across `set_var`.
-    unsafe { eval_host::set_var(full.as_ptr(), full.len(), tv, true) };
-}
-evaluation!(f_setbufvar, reovim_f_setbufvar, (e, args: *mut Value, _ret: *mut Value) -> (), {
-    // SAFETY: buffer context changes restore after option/variable callbacks, exactly in C order.
-    unsafe {
-        if safe_tv::is_secure() || !crate::value::expression::check_str_or_nr_val(&*args) {
-            return;
-        }
-        let mut buf = [0u8; 65];
-        let Some(name_cstr) = safe_tv::get_string_buf(&*args.add(1), &mut buf) else {
-            return;
-        };
-        let buffer = crate::value::expression::evaluator::vars::retired::reovim_evaluator_value_buffer(args, false);
-        if buffer.is_null() {
-            return;
-        }
-        if let Some(opt_name) = strip_option_prefix(name_cstr) {
-            let mut saved = empty_autocmd_save();
-            eval_host::prepare_buffer(&mut saved, buffer);
-            set_option_from_tv(e, opt_name, &mut *args.add(2));
-            eval_host::restore_buffer(&mut saved);
-        } else {
-            let original = *eval_host::current_buffer();
-            *eval_host::current_buffer() = buffer;
-            set_scoped_variable(e, b'b', name_cstr.to_bytes(), &mut *args.add(2));
-            *eval_host::current_buffer() = original;
-        }
-    }
-});
-evaluation!(f_settabvar, reovim_f_settabvar, (e, args: *mut Value, _ret: *mut Value) -> (), {
-    // SAFETY: saved tabs are restored only if still live after variable callbacks.
-    unsafe {
-        if safe_tv::is_secure() {
-            return;
-        }
-        let tab = eval_host::find_tab(safe_tv::get_number(&*args) as i32);
-        let mut buf = [0u8; 65];
-        let Some(name_cstr) = safe_tv::get_string_buf(&*args.add(1), &mut buf) else {
-            return;
-        };
-        if tab.is_null() {
-            return;
-        }
-        let original =
-            crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-        let last = *eval_host::last_tab();
-        eval_host::goto_tab(tab, false, false);
-        set_scoped_variable(e, b't', name_cstr.to_bytes(), &mut *args.add(2));
-        if eval_host::valid_tab(original) {
-            eval_host::goto_tab(original, false, false);
-            if eval_host::valid_tab(last) {
-                *eval_host::last_tab() = last;
-            }
-        }
-    }
-});
-evaluation!(setwinvar, reovim_setwinvar, (e, args: *mut Value, offset: i32) -> (), {
-    // SAFETY: window switching can fail; the saved switch state is restored whenever a switch was attempted.
-    unsafe {
-        if safe_tv::is_secure() {
-            return;
-        }
-        let tab = if offset == 1 {
-            eval_host::find_tab(safe_tv::get_number(&*args) as i32)
-        } else {
-            crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr())
-        };
-        let win = crate::value::window::reovim_find_win_by_nr(args.add(offset as usize), tab);
-        let mut buf = [0u8; 65];
-        let Some(name_cstr) = safe_tv::get_string_buf(&*args.add(offset as usize + 1), &mut buf) else {
-            return;
-        };
-        let tv = args.add(offset as usize + 2);
-        if win.is_null() {
-            return;
-        }
-        let curtab =
-            crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-        let curwin =
-            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-        let switch = tab != curtab || win != curwin;
-        let mut saved = WindowSwitch::default();
-        if !switch || crate::value::window::reovim_switch_win(ptr::addr_of_mut!(saved).cast(), win, tab, true) != 0 {
-            if let Some(opt_name) = strip_option_prefix(name_cstr) {
-                set_option_from_tv(e, opt_name, &mut *tv);
-            } else {
-                set_scoped_variable(e, b'w', name_cstr.to_bytes(), &mut *tv);
-            }
-        }
-        if switch {
-            crate::value::window::reovim_restore_win(ptr::addr_of_mut!(saved).cast(), true);
-        }
-    }
-});
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScopedContainerKind {
-    Buffer,
-    Window,
-    Tab,
-}
-
-impl ScopedContainerKind {
-    #[inline]
-    const fn from_scope(scope: i32) -> Self {
-        match scope as u8 {
-            b'b' => Self::Buffer,
-            b'w' => Self::Window,
-            _ => Self::Tab,
-        }
-    }
-}
-
-evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Value, default: *mut Value, scope: i32, tab: *mut c_void, win: *mut c_void, buffer: *mut c_void) -> (), {
-    // SAFETY: optional context switching brackets all lookups and restores even when a lookup fails.
-    unsafe {
-        let kind = ScopedContainerKind::from_scope(scope);
-        let mut done = false;
-        let change_buffer = !buffer.is_null() && kind == ScopedContainerKind::Buffer;
-        let _emsg_off = EmsgOffGuard::enter();
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        if !name.is_null()
-            && !tab.is_null()
-            && !win.is_null()
-            && (kind != ScopedContainerKind::Buffer || !buffer.is_null())
-        {
-            let curtab =
-                crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-            let curwin =
-                crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-            let switch = (tab != curtab || win != curwin) && !change_buffer;
-            let mut saved = WindowSwitch::default();
-            if !switch || crate::value::window::reovim_switch_win(ptr::addr_of_mut!(saved).cast(), win, tab, true) != 0 {
-                if *name == b'&' && kind != ScopedContainerKind::Tab {
-                    let original = *eval_host::current_buffer();
-                    if change_buffer {
-                        *eval_host::current_buffer() = buffer;
-                    }
-                    if *name.add(1) == 0 {
-                        let dict = crate::options::reovim_get_winbuf_options(i32::from(
-                            kind == ScopedContainerKind::Buffer,
-                        ));
-                        if !dict.is_null() {
-                            (*ret).kind = DICT;
-                            (*ret).data.dict = dict;
-                            (*dict).refs += 1;
-                            done = true;
-                        }
-                    } else {
-                        let mut n = name;
-                        if parser::eval_option(e, &mut n, ret, true) != 0 {
-                            done = true;
-                        }
-                    }
-                    *eval_host::current_buffer() = original;
-                } else {
-                    let target = match kind {
-                        ScopedContainerKind::Buffer => buffer,
-                        ScopedContainerKind::Window => win,
-                        ScopedContainerKind::Tab => tab,
-                    };
-                    if *name == 0 {
-                        let item = match kind {
-                            ScopedContainerKind::Buffer => {
-                                reovim_state::typed_refs::BufferRef::from_raw_unchecked(target)
-                                    .field(reovim_state::typed_refs::buf::SCOPE_VARIABLE)
-                                    .cast::<DictItem>()
-                            }
-                            ScopedContainerKind::Window => {
-                                reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-                                    .field(reovim_state::typed_refs::win::WINVAR)
-                                    .cast::<DictItem>()
-                            }
-                            ScopedContainerKind::Tab => {
-                                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(target)
-                                    .field(reovim_state::typed_refs::tab::WINVAR)
-                                    .cast::<DictItem>()
-                            }
-                        };
-                        safe_tv::copy_temporary(&(*item).value, &mut *ret);
-                        done = true;
-                    } else {
-                        let dict = match kind {
-                            ScopedContainerKind::Buffer => {
-                                reovim_state::typed_refs::BufferRef::from_raw_unchecked(target)
-                                    .read(reovim_state::typed_refs::buf::VARS)
-                                    .cast::<Dict>()
-                            }
-                            ScopedContainerKind::Window => {
-                                reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
-                                    .read(reovim_state::typed_refs::win::VARS)
-                                    .cast::<Dict>()
-                            }
-                            ScopedContainerKind::Tab => {
-                                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(target)
-                                    .read(reovim_state::typed_refs::tab::VARS)
-                                    .cast::<Dict>()
-                            }
-                        };
-                        let item = find_var_in_ht(
-                            e,
-                            ptr::addr_of_mut!((*dict).table),
-                            scope,
-                            name,
-                            garray::string_len(name),
-                            0,
-                        );
-                        if !item.is_null() {
-                            safe_tv::copy_temporary(&(*item).value, &mut *ret);
-                            done = true;
-                        }
-                    }
-                }
-            }
-            if switch {
-                crate::value::window::reovim_restore_win(ptr::addr_of_mut!(saved).cast(), true);
-            }
-        }
-        if !done && (*default).kind != UNKNOWN {
-            safe_tv::copy_temporary(&*default, &mut *ret);
-        }
-    }
-});
-evaluation!(getwinvar, reovim_getwinvar, (e, args: *mut Value, ret: *mut Value, offset: i32) -> (), {
-    // SAFETY: target resolution retains C's tab-number narrowing and checked name conversion.
-    unsafe {
-        let tab = if offset == 1 {
-            eval_host::find_tab(safe_tv::get_number(&*args) as i32)
-        } else {
-            crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr())
-        };
-        let win = crate::value::window::reovim_find_win_by_nr(args.add(offset as usize), tab);
-        let mut buf = [0u8; 65];
-        let name = safe_tv::get_string_buf(&*args.add(offset as usize + 1), &mut buf)
-            .map_or(ptr::null(), |s| s.as_ptr().cast());
-        get_var_from(
-            e,
-            name,
-            ret,
-            args.add(offset as usize + 2),
-            119,
-            tab,
-            win,
-            ptr::null_mut(),
-        );
-    }
-});
-evaluation!(f_gettabvar, reovim_f_gettabvar, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: choose firstwin for current or empty tab as C does before scoped lookup.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let name = safe_tv::get_string_buf(&*args.add(1), &mut buf)
-            .map_or(ptr::null(), |s| s.as_ptr().cast());
-        let tab = eval_host::find_tab(safe_tv::get_number(&*args) as i32);
-        let curtab =
-            crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-        let win = if let Some(tab_ref) = reovim_state::typed_refs::TabpageRef::from_raw(tab) {
-            let first = tab_ref.read(reovim_state::typed_refs::tab::FIRST);
-            if tab == curtab || first.is_null() {
-                crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
-            } else {
-                first
-            }
-        } else {
-            ptr::null_mut()
-        };
-        get_var_from(e, name, ret, args.add(2), 116, tab, win, ptr::null_mut());
-    }
-});
 pub(crate) fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
     let owned_list_bytes: Vec<u8>;
@@ -5847,53 +5554,43 @@ pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
     let Ok(sub) = submatches(args.get(4)) else {
         return;
     };
-    // SAFETY: buffer and line numbers are validated before reading buffer lines for regex matching.
-    let (buffer, mut start, end) = unsafe {
-        let before = reovim_base::editor_globals::did_emsg();
-        let buffer =
-            crate::value::expression::evaluator::vars::retired::reovim_evaluator_value_buffer(
-                &args[0], false,
+    let before = reovim_base::editor_globals::did_emsg();
+    let Some(live_buf) = buffer_builtins::reovim_tv_get_buf(&args[0], 0) else {
+        if reovim_base::editor_globals::did_emsg() == before {
+            let mut buf = [0u8; 65];
+            safe_tv::emit_string_error(
+                c"E158: Invalid buffer name: %s",
+                safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c""),
             );
-        if buffer.is_null() {
-            if reovim_base::editor_globals::did_emsg() == before {
-                let mut buf = [0u8; 65];
-                safe_tv::emit_string_error(
-                    c"E158: Invalid buffer name: %s",
-                    safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c""),
-                );
-            }
-            return;
         }
-        if reovim_state::typed_refs::BufferRef::from_raw(buffer)
-            .is_some_and(|b| b.read(reovim_state::typed_refs::buf::MEMFILE).is_null())
-        {
-            safe_tv::emit_error(c"E681: Buffer is not loaded");
-            return;
-        }
-        let before = reovim_base::editor_globals::did_emsg();
-        let start = tv_get_lnum_buf(&args[2], LiveBuffer::from_raw(buffer));
-        if reovim_base::editor_globals::did_emsg() > before {
-            return;
-        }
-        if start < 1 {
-            safe_tv::emit_string_error(c"E475: Invalid value for argument %s", c"lnum");
-            return;
-        }
-        let mut end = tv_get_lnum_buf(&args[3], LiveBuffer::from_raw(buffer));
-        if reovim_base::editor_globals::did_emsg() > before {
-            return;
-        }
-        if end < 1 || end < start {
-            safe_tv::emit_string_error(c"E475: Invalid value for argument %s", c"end_lnum");
-            return;
-        }
-        end = end.min(
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_line_count(
-                buffer,
-            ) as i32,
-        );
-        (buffer, start, end)
+        return;
     };
+    if live_buf
+        .read(reovim_state::typed_refs::buf::MEMFILE)
+        .is_null()
+    {
+        safe_tv::emit_error(c"E681: Buffer is not loaded");
+        return;
+    }
+    let before = reovim_base::editor_globals::did_emsg();
+    let mut start = tv_get_lnum_buf(&args[2], Some(live_buf));
+    if reovim_base::editor_globals::did_emsg() > before {
+        return;
+    }
+    if start < 1 {
+        safe_tv::emit_string_error(c"E475: Invalid value for argument %s", c"lnum");
+        return;
+    }
+    let mut end = tv_get_lnum_buf(&args[3], Some(live_buf));
+    if reovim_base::editor_globals::did_emsg() > before {
+        return;
+    }
+    if end < 1 || end < start {
+        safe_tv::emit_string_error(c"E475: Invalid value for argument %s", c"end_lnum");
+        return;
+    }
+    end = end.min(live_buf.read(reovim_state::typed_refs::buf::LINES));
+    let buffer = live_buf.as_ptr();
     let Some(mut reg) = CompiledRegex::compile(pattern, userfunc::host_ignorecase()) else {
         return;
     };
@@ -6174,10 +5871,6 @@ pub mod eval_host {
     pub use super::vars::retired::eval_host_fns::*;
     use super::*;
 
-    pub(crate) use crate::value::window::{
-        reovim_find_tabpage as find_tab, reovim_goto_tabpage_tp as goto_tab,
-        reovim_valid_tabpage as valid_tab,
-    };
     pub(crate) fn scope_dict(a0: i32) -> *mut Dict {
         match a0 as u8 {
             b'b' => crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
@@ -6877,7 +6570,7 @@ mod plain_name_tests {
     #[test]
     fn safe_escape_var_scope_vvar_and_optval_helpers() {
         use super::{
-            BOOL, NUMBER, SPECIAL, ScopedContainerKind, VVarSideEffect, VarNameParse, VarScope,
+            BOOL, NUMBER, SPECIAL, VVarSideEffect, VarNameParse, VarScope,
             classify_vvar_side_effect, coerce_optval_bool, escape_bytes_with, optval_bool_to_value,
             parse_var_name,
         };
@@ -6949,19 +6642,6 @@ mod plain_name_tests {
 
         let true_bool = optval_bool_to_value(1, false);
         assert_eq!(true_bool.kind, BOOL);
-
-        assert_eq!(
-            ScopedContainerKind::from_scope(i32::from(b'b')),
-            ScopedContainerKind::Buffer
-        );
-        assert_eq!(
-            ScopedContainerKind::from_scope(i32::from(b'w')),
-            ScopedContainerKind::Window
-        );
-        assert_eq!(
-            ScopedContainerKind::from_scope(i32::from(b't')),
-            ScopedContainerKind::Tab
-        );
     }
 
     #[test]

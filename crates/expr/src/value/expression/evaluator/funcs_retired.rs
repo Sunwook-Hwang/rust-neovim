@@ -579,6 +579,16 @@ builtin_wrappers!(@typed;
 builtin_wrappers!(@typed; f_garbagecollect => gc::reovim_f_garbagecollect);
 builtin_wrappers!(@typed; f_islocked => lvalue::reovim_f_islocked);
 builtin_wrappers!(@typed;
+    f_getbufvar => scoped_vars::reovim_f_getbufvar,
+    f_gettabvar => scoped_vars::reovim_f_gettabvar,
+    f_gettabwinvar => scoped_vars::reovim_f_gettabwinvar,
+    f_getwinvar => scoped_vars::reovim_f_getwinvar,
+    f_setbufvar => scoped_vars::reovim_f_setbufvar,
+    f_settabvar => scoped_vars::reovim_f_settabvar,
+    f_settabwinvar => scoped_vars::reovim_f_settabwinvar,
+    f_setwinvar => scoped_vars::reovim_f_setwinvar,
+);
+builtin_wrappers!(@typed;
     f_py3eval => provider::reovim_f_py3eval,
     f_perleval => provider::reovim_f_perleval,
     f_rubyeval => provider::reovim_f_rubyeval,

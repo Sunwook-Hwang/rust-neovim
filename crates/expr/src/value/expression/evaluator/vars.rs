@@ -2000,34 +2000,6 @@ variable!(reovim_vars_list_tab,(first:*mut i32)->(),{
         first,
     )
 });
-variable!(reovim_vars_gettabwinvar,(args:*mut Value,result:*mut Value)->(),{
-    reovim_getwinvar(args, result, 1)
-});
-variable!(reovim_vars_getwinvar,(args:*mut Value,result:*mut Value)->(),{
-    reovim_getwinvar(args, result, 0)
-});
-variable!(reovim_vars_settabwinvar,(args:*mut Value)->(),{
-    reovim_setwinvar(args, 1)
-});
-variable!(reovim_vars_setwinvar,(args:*mut Value)->(),{
-    reovim_setwinvar(args, 0)
-});
-variable!(reovim_vars_getbufvar,(args:*mut Value,result:*mut Value)->(),{
-    let mut storage = [0u8; 65];
-    let name = reovim_tv_get_string_buf_chk(args.add(1), storage.as_mut_ptr());
-    // tv_get_buf_from_arg(): rejects non-number/string arguments and resolves "%", "#", "$" and patterns.
-    let buffer = crate::value::buffer::buf_arg(args);
-    reovim_get_var_from(
-        name,
-        result,
-        args.add(2),
-        i32::from(b'b'),
-        *super::eval_host::current_tab(),
-        *super::eval_host::current_window(),
-        buffer,
-    )
-});
-
 /// Variable table completed for scope `a0` (1 = `b:`, 2 = `w:`, 3 = `t:`); `b:` and `w:` come
 /// from `context`, the command line's context window.
 #[inline]

@@ -33,7 +33,6 @@ pub(super) use crate::options::option_retired::c_get_option_sctx as get_option_s
 pub(super) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 use crate::options::option_retired::c_is_tty_option as is_tty_option;
 use crate::options::option_retired::c_option_has_type as option_has_type;
-use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf;
 
 #[repr(transparent)]
 pub struct SyncConstU8(*const u8);
@@ -476,14 +475,6 @@ pub(crate) fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
     unsafe { (*get_option(opt_idx).cast::<u8>().add(16).cast::<u32>() & OPT_FLAG_FUNC) != 0 }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_value_buffer(
-    tv: *const Value,
-    curtab_only: bool,
-) -> *mut c_void {
-    // SAFETY: Caller passes a valid `Value` pointer; `tv_get_buf` preserves read-only semantics on `tv`.
-    unsafe { tv_get_buf(&mut *tv.cast_mut(), i32::from(curtab_only)) }
-}
-
 pub(crate) use crate::environment::expand::expand_env_save as reovim_evaluator_expand_env;
 pub(crate) use crate::search::patterns::retired::entry_set_search_direction as reovim_evaluator_search_direction;
 
@@ -906,51 +897,3 @@ eval_entry!(internal "var_check_fixed", entry_var_check_fixed, super::super::reo
 var_entry!(internal "assert_error", entry_assert_error, reovim_vars_assert_error, (array:*const GArray) -> ());
 eval_entry!(internal "var_redir_start", entry_var_redir_start, super::super::parser::reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
 eval_entry!(internal "var_redir_stop", entry_var_redir_stop, super::super::parser::reovim_var_redir_stop, () -> ());
-/// # Safety
-/// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-pub unsafe extern "C" fn f_gettabvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the builtin function ABI (`argvars`, `rettv`).
-    unsafe { super::super::reovim_f_gettabvar(argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-pub unsafe extern "C" fn f_gettabwinvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the builtin function ABI (`argvars`, `rettv`).
-    unsafe { super::reovim_vars_gettabwinvar(argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-pub unsafe extern "C" fn f_getwinvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the builtin function ABI (`argvars`, `rettv`).
-    unsafe { super::reovim_vars_getwinvar(argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-pub unsafe extern "C" fn f_getbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the builtin function ABI (`argvars`, `rettv`).
-    unsafe { super::reovim_vars_getbufvar(argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-pub unsafe extern "C" fn f_settabvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the builtin function ABI (`argvars`, `rettv`).
-    unsafe { super::super::reovim_f_settabvar(argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-pub unsafe extern "C" fn f_settabwinvar(argvars: *mut Value, _rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the builtin function ABI (`argvars`).
-    unsafe { super::reovim_vars_settabwinvar(argvars) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-pub unsafe extern "C" fn f_setwinvar(argvars: *mut Value, _rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the builtin function ABI (`argvars`).
-    unsafe { super::reovim_vars_setwinvar(argvars) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-pub unsafe extern "C" fn f_setbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller upholds the builtin function ABI (`argvars`, `rettv`).
-    unsafe { super::super::reovim_f_setbufvar(argvars, rettv) }
-}

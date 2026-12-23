@@ -44,11 +44,7 @@ fn prompt_input_bytes(live_buf: LiveBuffer<'_>) -> Option<Vec<u8>> {
 
 fn prompt_buffer_from_arg<'a>(args: &mut [Value]) -> Option<LiveBuffer<'a>> {
     let arg = args.first_mut()?;
-    let b = buffer_builtins::reovim_tv_get_buf_from_arg(arg);
-    if b.is_null() {
-        return None;
-    }
-    let live_buf = crate::value::window::host::buffers_live_iter().find(|buf| buf.as_ptr() == b)?;
+    let live_buf = buffer_builtins::reovim_tv_get_buf_from_arg(arg)?;
     buffer_type_live(live_buf, BufferTypeKind::Prompt).then_some(live_buf)
 }
 

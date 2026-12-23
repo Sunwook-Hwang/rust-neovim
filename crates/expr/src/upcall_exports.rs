@@ -92,19 +92,11 @@ table_callback!(
     f_expand,
     ee::remaining_builtins::remaining_builtins_funcs_retired::f_expand
 );
-table_callback!(f_getbufvar, evr::f_getbufvar);
-table_callback!(f_gettabvar, evr::f_gettabvar);
-table_callback!(f_gettabwinvar, evr::f_gettabwinvar);
-table_callback!(f_getwinvar, evr::f_getwinvar);
 table_callback!(f_has_key, er::f_has_key);
 table_callback!(f_items, er::f_items);
 table_callback!(f_join, er::f_join);
 table_callback!(f_list2str, er::f_list2str);
-table_callback!(f_setbufvar, evr::f_setbufvar);
 table_callback!(f_setcharsearch, ee::funcs_retired::f_setcharsearch);
-table_callback!(f_settabvar, evr::f_settabvar);
-table_callback!(f_settabwinvar, evr::f_settabwinvar);
-table_callback!(f_setwinvar, evr::f_setwinvar);
 table_callback!(f_strftime, ee::datetime::datetime_funcs_retired::f_strftime);
 table_callback!(f_strptime, ee::datetime::datetime_funcs_retired::f_strptime);
 table_callback!(
@@ -329,9 +321,9 @@ mod c6b {
     e!(reovim_upcall_l4e_e_user_get_scriptlocal_funcname, (a: *mut u8) -> *mut u8, ee::userfunc::reovim_user_get_scriptlocal_funcname(a));
     e!(reovim_upcall_l4e_e_func_ref, (a: *mut u8), ee::userfunc::retired::entry_func_ref(a));
     e!(reovim_upcall_l4e_e_func_unref, (a: *mut u8), ee::userfunc::retired::entry_func_unref(a));
-    e!(reovim_upcall_l4e_e_get_buf_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::get_buf_arg(&mut *a));
-    e!(reovim_upcall_l4e_e_tv_get_buf, (a: *mut Tv, b: N) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf(&mut *a, b));
-    e!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf_from_arg(&mut *a));
+    e!(reovim_upcall_l4e_e_get_buf_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::get_buf_arg(&*a).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
+    e!(reovim_upcall_l4e_e_tv_get_buf, (a: *mut Tv, b: N) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf(&*a, b).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
+    e!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf_from_arg(&*a).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
     e!(reovim_upcall_l4e_e_execute_common, (a: *mut Tv, b: *mut Tv, c: N), ee::capture::capture_funcs_retired::execute_common(a, b, c));
     e!(reovim_upcall_l4e_e_eexe_mod_op, (a: *mut Tv, b: *mut Tv, c: U) -> N, ex::executor::entry_eexe_mod_op(a, b, c));
     e!(reovim_upcall_l4e_e_value_check_lock, (a: N, b: U, c: usize) -> B, ex::reovim_value_check_lock(a, b, c));

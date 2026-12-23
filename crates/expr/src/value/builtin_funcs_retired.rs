@@ -66,9 +66,7 @@ pub(super) fn reovim_builtin_find_buffer<'a>(
     diff: bool,
 ) -> Option<LiveBuffer<'a>> {
     use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired;
-    let ptr = buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff));
-    // SAFETY: `tv_get_buf` returns null or a live `buf_T*` on the editor main thread.
-    unsafe { LiveBuffer::from_raw(ptr) }
+    buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff))
 }
 #[inline(always)]
 pub(crate) fn typebuf_length() -> *const i32 {

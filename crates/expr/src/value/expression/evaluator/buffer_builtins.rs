@@ -1,6 +1,7 @@
 //! Buffer argument lookup preserves temporary option and diagnostic state.
 use super::*;
 use core::ffi::CStr;
+use reovim_state::typed_refs::LiveBuffer;
 
 /// Pure Safe Rust classification of string buffer selectors (`""`, `"$"`, or pattern).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,23 +20,30 @@ pub(crate) fn classify_buffer_name(name: &[u8]) -> BufferNameKind {
     }
 }
 
-pub(crate) fn reovim_tv_get_buf(tv: &mut Value, current_tab: i32) -> *mut c_void {
-    // SAFETY: `tv` is a valid `Value` reference on the editor main thread.
+pub(crate) fn reovim_tv_get_buf<'a>(tv: &Value, current_tab: i32) -> Option<LiveBuffer<'a>> {
+    // SAFETY: `tv` is a valid `Value` reference on the editor main thread; the buffer lookups and
+    // the `curbuf`/`lastbuf` slots yield null or a live buffer.
     unsafe {
         if tv.kind == NUMBER {
-            return funcs_retired::native::buflist_findnr(tv.data.number as i32);
+            return LiveBuffer::from_raw(funcs_retired::native::buflist_findnr(
+                tv.data.number as i32,
+            ));
         }
         if tv.kind != STRING {
-            return ptr::null_mut();
+            return None;
         }
         let name = tv.data.string;
         if name.is_null() {
-            return *buffer_builtins_funcs_retired::current();
+            return LiveBuffer::from_raw(*buffer_builtins_funcs_retired::current());
         }
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
         match classify_buffer_name(name_bytes) {
-            BufferNameKind::Current => return *buffer_builtins_funcs_retired::current(),
-            BufferNameKind::Last => return *buffer_builtins_funcs_retired::last(),
+            BufferNameKind::Current => {
+                return LiveBuffer::from_raw(*buffer_builtins_funcs_retired::current());
+            }
+            BufferNameKind::Last => {
+                return LiveBuffer::from_raw(*buffer_builtins_funcs_retired::last());
+            }
             BufferNameKind::Pattern => {}
         }
         let saved_magic = reovim_base::option_values::MAGIC.get();
@@ -53,16 +61,15 @@ pub(crate) fn reovim_tv_get_buf(tv: &mut Value, current_tab: i32) -> *mut c_void
         reovim_base::option_values::MAGIC.set(saved_magic);
         *buffer_builtins_funcs_retired::compatibility() = saved_compat;
         if buffer.is_null() {
-            buffer = funcs_retired::native::find_buffer(tv);
+            buffer = funcs_retired::native::find_buffer(ptr::from_ref(tv).cast_mut());
         }
-        buffer
+        LiveBuffer::from_raw(buffer)
     }
 }
 
-pub(crate) fn reovim_tv_get_buf_from_arg(tv: &mut Value) -> *mut c_void {
-    // SAFETY: `tv` is a valid `Value` reference on the editor main thread.
-    if unsafe { !crate::value::expression::reovim_tv_check_str_or_nr(tv) } {
-        return ptr::null_mut();
+pub(crate) fn reovim_tv_get_buf_from_arg<'a>(tv: &Value) -> Option<LiveBuffer<'a>> {
+    if !crate::value::expression::check_str_or_nr_val(tv) {
+        return None;
     }
     reovim_base::editor_globals::add_emsg_off(1);
     let buffer = reovim_tv_get_buf(tv, 0);
@@ -70,11 +77,11 @@ pub(crate) fn reovim_tv_get_buf_from_arg(tv: &mut Value) -> *mut c_void {
     buffer
 }
 
-pub(crate) fn reovim_get_buf_arg(tv: &mut Value) -> *mut c_void {
+pub(crate) fn reovim_get_buf_arg<'a>(tv: &Value) -> Option<LiveBuffer<'a>> {
     reovim_base::editor_globals::add_emsg_off(1);
     let buffer = reovim_tv_get_buf(tv, 0);
     reovim_base::editor_globals::add_emsg_off(-1);
-    if buffer.is_null() {
+    if buffer.is_none() {
         let mut numbuf = [0u8; 65];
         let text = safe_tv::get_string_buf(tv, &mut numbuf).unwrap_or(c"");
         safe_tv::emit_string_error(c"E158: Invalid buffer name: %s", text);
