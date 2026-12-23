@@ -405,7 +405,7 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_do_ucmd, (eap: *mut c_void, preview: bool) -> i32, couc::do_ucmd(eap, preview));
     cmp_e_safe!(reovim_upcall_feat_cmp_find_ucmd, (eap: *mut c_void, p: *mut u8, full: *mut i32, xp: *mut c_void, complp: *mut i32) -> *mut u8, couc::find_ucmd(eap, p, full, xp, complp));
     cmp_e_safe!(reovim_upcall_feat_cmp_parse_compl_arg, (value: *const u8, vallen: i32, complp: *mut i32, argt: *mut u32, compl_arg: *mut *mut u8) -> i32, couc::parse_compl_arg(value, vallen, complp, argt, compl_arg));
-    cmp_e_safe!(reovim_upcall_feat_cmp_uc_mods, (buf: *mut u8, cmod: *const c_void, quote: bool) -> usize, couc::uc_mods(buf, cmod, quote));
+    cmp_e_safe!(reovim_upcall_feat_cmp_uc_mods, (buf: &mut [u8; 200], cmod: *const c_void, quote: bool) -> usize, couc::uc_mods(buf, cmod, quote));
 
     // Table entry shims for eval_funcs.rs & options_table.rs:
     cmp_e_safe!(reovim_upcall_feat_cmp_f_getcmdcomplpat, (a: *mut Value, r: *mut Value, d: EvalFuncData), cog::f_getcmdcomplpat(a, r, d));

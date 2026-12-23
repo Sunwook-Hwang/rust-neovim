@@ -395,11 +395,6 @@ pub(in crate::completion) fn reovim_usercmd_native_attribute_error(kind: i32, te
     }
 }
 
-/// `static bool reovim_expansion_arabic(void) { return p_arshape && !p_tbidi; }`
-pub(in crate::completion) fn reovim_usercmd_native_expansion_arabic() -> bool {
-    reovim_base::live_state::arabic_shaping()
-}
-
 /// `static int reovim_registry_sourcing(void) { return SOURCING_LNUM; }`
 pub(in crate::completion) fn reovim_usercmd_native_registry_sourcing() -> i32 {
     // SAFETY: Main-thread exestack is initialized.
@@ -542,7 +537,9 @@ pub(crate) extern "C" fn add_win_cmd_modifiers(
 }
 
 /// `size_t uc_mods(char *buf, const cmdmod_T *cmod, bool quote)`
-pub(crate) extern "C" fn uc_mods(buf: *mut u8, cmod: *const c_void, quote: bool) -> usize {
-    let state = modifiers(cmod);
-    reovim_uc_mods(buf, &state, quote)
+pub(crate) extern "C" fn uc_mods(buf: &mut [u8; 200], cmod: *const c_void, quote: bool) -> usize {
+    let text = reovim_uc_mods(&modifiers(cmod), quote);
+    buf[..text.len()].copy_from_slice(&text);
+    buf[text.len()] = 0;
+    text.len()
 }

@@ -2555,7 +2555,7 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
     lua.push_bytes(&[nargs]);
     lua.set_field(-2, c"nargs");
     let mut buffer = [0u8; 200];
-    retired::uc_mods(buffer.as_mut_ptr(), crate::startup::globals_retired::cmdmod.get().cast_const().cast(), false);
+    retired::uc_mods(&mut buffer, crate::startup::globals_retired::cmdmod.get().cast_const().cast(), false);
     lua.push_cstr(core::ffi::CStr::from_ptr(buffer.as_ptr().cast()));
     lua.set_field(-2, c"mods");
     lua.create_table(0, 0);

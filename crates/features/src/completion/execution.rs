@@ -1,54 +1,61 @@
 //! User-command execution and substitution, preserving reentrant command lifetimes.
-use super::expansion::{ExpansionState, reovim_uc_check_code};
+use super::expansion::{ExpansionState, expand_token};
 use super::modifiers::CommandModifiers;
 use super::registry::Command;
 use super::user_context::usercmd_retired as retired;
 use super::*;
 use crate::startup::globals_retired;
 
-#[derive(Debug, PartialEq, Eq)]
-enum ReplacementStep {
-    Special { prefix_len: usize },
-    Code { prefix_len: usize, code_len: usize },
-    Tail,
-}
-
-fn next_replacement_step(input: &[u8], decode_special: bool) -> ReplacementStep {
-    let start = input.iter().position(|&b| b == b'<');
-    let end = start.and_then(|s| {
-        input[s + 1..]
-            .iter()
-            .position(|&b| b == b'>')
-            .map(|rel| s + 1 + rel)
-    });
-    if decode_special
-        && let Some(special) = input.iter().position(|&b| b == retired::K_SPECIAL)
-        && (start.is_none_or(|s| special < s) || end.is_none())
-        && input.get(special + 1) == Some(&retired::KS_SPECIAL)
-        && input.get(special + 2) == Some(&retired::KE_FILLER)
+/// The command to execute for one call: `replacement` with its `<...>` tokens expanded and
+/// `K_SPECIAL` decoded.
+fn expand_replacement(replacement: &[u8], state: &ExpansionState<'_>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(replacement.len() + state.argument.len() + 1);
+    let mut rest = replacement;
+    while let Some(at) = rest
+        .iter()
+        .position(|&byte| matches!(byte, b'<' | retired::K_SPECIAL))
     {
-        return ReplacementStep::Special {
-            prefix_len: special,
-        };
+        out.extend_from_slice(&rest[..at]);
+        rest = &rest[at..];
+        if let [
+            retired::K_SPECIAL,
+            retired::KS_SPECIAL,
+            retired::KE_FILLER,
+            tail @ ..,
+        ] = rest
+        {
+            out.push(retired::K_SPECIAL);
+            rest = tail;
+            continue;
+        }
+        if rest[0] == b'<'
+            && let Some(end) = rest.iter().position(|&byte| byte == b'>')
+            && expand_token(&rest[..=end], state, &mut out)
+        {
+            rest = &rest[end + 1..];
+            continue;
+        }
+        out.push(rest[0]);
+        rest = &rest[1..];
     }
-    match (start, end) {
-        (Some(s), Some(e)) => ReplacementStep::Code {
-            prefix_len: s,
-            code_len: (e + 1) - s,
-        },
-        _ => ReplacementStep::Tail,
-    }
+    out.extend_from_slice(rest);
+    out
 }
 
-fn state(eap: *mut c_void, cmd: &Command) -> ExpansionState {
-    // SAFETY: Caller passes a valid `exarg_T` pointer and editor `cmdmod` is initialized.
+fn state<'a>(eap: *mut c_void, cmd: &Command) -> ExpansionState<'a> {
+    // SAFETY: Caller passes a valid `exarg_T` pointer whose argument arrays hold `EA_ARGC`
+    // entries, and editor `cmdmod` is initialized.
     unsafe {
         let modifiers: *mut c_void = globals_retired::cmdmod.get().cast();
+        let arguments: *const *const u8 = load(eap, retired::EA_ARGS);
+        let lengths: *const usize = load(eap, retired::EA_ARGLENS);
         ExpansionState {
-            argument: load(eap, retired::EA_ARG),
-            arguments: load(eap, retired::EA_ARGS),
-            lengths: load(eap, retired::EA_ARGLENS),
-            count: load(eap, retired::EA_ARGC),
+            argument: bytes(load(eap, retired::EA_ARG)),
+            arguments: (!arguments.is_null()).then(|| {
+                (0..load::<usize>(eap, retired::EA_ARGC))
+                    .map(|at| core::slice::from_raw_parts(*arguments.add(at), *lengths.add(at)))
+                    .collect()
+            }),
             line1: load::<i32>(eap, retired::EA_LINE1) as i64,
             line2: load::<i32>(eap, retired::EA_LINE2) as i64,
             default: cmd.default,
@@ -94,69 +101,8 @@ pub(crate) extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
             retired::nlua_do_ucmd(cmd.cast(), eap.cast(), false);
             return 0;
         }
-        let mut split_length = 0;
-        let mut split_buffer = ptr::null_mut();
-        let mut buffer: *mut u8 = ptr::null_mut();
-        let replacement = bytes((*cmd).replacement);
-        loop {
-            let mut offset = 0;
-            let mut q = buffer;
-            let mut total = 0;
-            loop {
-                let p = (*cmd).replacement.add(offset);
-                match next_replacement_step(&replacement[offset..], !buffer.is_null()) {
-                    ReplacementStep::Special { prefix_len } => {
-                        if prefix_len != 0 {
-                            ptr::copy(p, q, prefix_len);
-                            q = q.add(prefix_len);
-                        }
-                        *q = retired::K_SPECIAL;
-                        q = q.add(1);
-                        offset += prefix_len + 3;
-                    }
-                    ReplacementStep::Code {
-                        prefix_len,
-                        code_len,
-                    } => {
-                        if buffer.is_null() {
-                            total += prefix_len;
-                        } else {
-                            ptr::copy(p, q, prefix_len);
-                            q = q.add(prefix_len);
-                        }
-                        // Snapshot each token at the original call site, without caching across services.
-                        let snapshot = state(eap, &*cmd);
-                        let mut length = reovim_uc_check_code(
-                            p.add(prefix_len),
-                            code_len,
-                            q,
-                            &snapshot,
-                            &mut split_buffer,
-                            &mut split_length,
-                        );
-                        if length == usize::MAX {
-                            offset += prefix_len + 1;
-                            length = 1;
-                        } else {
-                            offset += prefix_len + code_len;
-                        }
-                        if buffer.is_null() {
-                            total += length;
-                        } else {
-                            q = q.add(length);
-                        }
-                    }
-                    ReplacementStep::Tail => break,
-                }
-            }
-            let remaining = replacement.len() - offset;
-            if !buffer.is_null() {
-                ptr::copy((*cmd).replacement.add(offset), q, remaining + 1);
-                break;
-            }
-            total += remaining;
-            buffer = reovim_base::allocation::ops::malloc(total + 1).cast::<u8>();
-        }
+        let mut command = expand_replacement(bytes((*cmd).replacement), &state(eap, &*cmd));
+        command.push(0);
         let restore = (*cmd).flags & retired::ATTRIBUTE_MASKS[2] == 0;
         let context = globals_retired::current_sctx
             .get()
@@ -165,13 +111,15 @@ pub(crate) extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
         if restore {
             (*context).id = (*cmd).context.id;
         }
-        retired::reovim_usercmd_native_execution_command(buffer, eap, retired::DOCMD_FLAGS);
+        retired::reovim_usercmd_native_execution_command(
+            command.as_mut_ptr(),
+            eap,
+            retired::DOCMD_FLAGS,
+        );
         // execute can redefine commands and invalidate cmd; do not dereference it again.
         if restore {
             ptr::write(context, saved);
         }
-        reovim_base::allocation::ops::free(buffer.cast());
-        reovim_base::allocation::ops::free(split_buffer.cast());
         0
     }
 }
@@ -180,47 +128,40 @@ pub(crate) extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
 mod tests {
     use super::*;
 
-    #[test]
-    fn next_replacement_step_finds_angle_codes_and_tails() {
-        assert_eq!(
-            next_replacement_step(b"echo <args>!", false),
-            ReplacementStep::Code {
-                prefix_len: 5,
-                code_len: 6,
-            }
-        );
-        assert_eq!(
-            next_replacement_step(b"plain text", false),
-            ReplacementStep::Tail
-        );
-        assert_eq!(
-            next_replacement_step(b"unclosed <args", false),
-            ReplacementStep::Tail
-        );
+    fn expand(replacement: &[u8]) -> Vec<u8> {
+        let state = ExpansionState {
+            argument: b"x y",
+            arguments: None,
+            line1: 1,
+            line2: 1,
+            default: 0,
+            address_count: 0,
+            register: 0,
+            force: false,
+            single_argument: false,
+            modifiers: CommandModifiers {
+                flags: 0,
+                split: 0,
+                tab: 0,
+                verbose: 0,
+            },
+        };
+        expand_replacement(replacement, &state)
     }
 
     #[test]
-    fn next_replacement_step_decodes_k_special_only_in_write_pass_and_before_code() {
-        let mut buf = b"ab".to_vec();
-        buf.extend_from_slice(&[retired::K_SPECIAL, retired::KS_SPECIAL, retired::KE_FILLER]);
-        buf.extend_from_slice(b"<args>");
-
-        assert_eq!(
-            next_replacement_step(&buf, false),
-            ReplacementStep::Code {
-                prefix_len: 5,
-                code_len: 6,
-            }
-        );
-        assert_eq!(
-            next_replacement_step(&buf, true),
-            ReplacementStep::Special { prefix_len: 2 }
-        );
+    fn replacement_expands_tokens_and_keeps_other_text() {
+        assert_eq!(expand(b"echo <args>!"), b"echo x y!");
+        assert_eq!(expand(b"<f-args>,<args>"), b"\"x\", \"y\",x y");
+        assert_eq!(expand(b"plain text"), b"plain text");
+        assert_eq!(expand(b"unclosed <args"), b"unclosed <args");
+        assert_eq!(expand(b"map <Tab> <<args>>"), b"map <Tab> <x y>");
     }
 
     #[test]
-    fn next_replacement_step_ignores_incomplete_k_special_sequence() {
-        let buf = [b'x', retired::K_SPECIAL, retired::KS_SPECIAL];
-        assert_eq!(next_replacement_step(&buf, true), ReplacementStep::Tail);
+    fn replacement_decodes_escaped_k_special() {
+        assert_eq!(expand(b"a\x80\xfeX<args>"), b"a\x80x y");
+        assert_eq!(expand(b"<\x80\xfeX>\x80\xfeX<"), b"<\x80>\x80<");
+        assert_eq!(expand(b"x\x80\xfe"), b"x\x80\xfe");
     }
 }

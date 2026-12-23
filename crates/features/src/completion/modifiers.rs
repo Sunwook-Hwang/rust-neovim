@@ -172,23 +172,13 @@ pub(super) fn reovim_add_win_cmd_modifiers(
     out.len()
 }
 
-pub(super) fn reovim_uc_mods(output: *mut u8, state: &CommandModifiers, quote: bool) -> usize {
+pub(super) fn reovim_uc_mods(state: &CommandModifiers, quote: bool) -> Vec<u8> {
     let current_tab = if state.tab > 0 {
         Some(current_tab_index())
     } else {
         None
     };
-    let out = format_uc_modifiers(state, current_tab, quote);
-    if !output.is_null() {
-        // SAFETY: Caller passes a writable `output` buffer with sufficient capacity.
-        unsafe {
-            ptr::copy_nonoverlapping(out.as_ptr(), output, out.len());
-            if !quote {
-                *output.add(out.len()) = 0;
-            }
-        }
-    }
-    out.len()
+    format_uc_modifiers(state, current_tab, quote)
 }
 
 #[cfg(test)]

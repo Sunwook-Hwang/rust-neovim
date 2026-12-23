@@ -1,13 +1,11 @@
-//! User-command quoting and replacement tokens, using the adopted Rust child kernels.
-use super::modifiers::CommandModifiers;
-use super::user_context::usercmd_retired as retired;
-use super::*;
-#[repr(C)]
-pub struct ExpansionState {
-    pub argument: *const u8,
-    pub arguments: *const *const u8,
-    pub lengths: *const usize,
-    pub count: usize,
+//! User-command quoting and replacement tokens (`<args>`, `<q-args>`, `<mods>`, ...).
+use super::modifiers::{CommandModifiers, reovim_uc_mods};
+
+/// What the replacement tokens of one user-command call stand for.
+pub struct ExpansionState<'a> {
+    pub argument: &'a [u8],
+    /// The arguments as `nvim_cmd()` split them; `None` when `argument` is still to be split.
+    pub arguments: Option<Vec<&'a [u8]>>,
     pub line1: i64,
     pub line2: i64,
     pub default: i64,
@@ -17,344 +15,253 @@ pub struct ExpansionState {
     pub single_argument: bool,
     pub modifiers: CommandModifiers,
 }
-fn emit(output: *mut u8, position: &mut usize, text: &[u8]) {
-    if !output.is_null() {
-        // SAFETY: `output` has sufficient capacity for `*position + text.len()` bytes.
-        unsafe {
-            ptr::copy_nonoverlapping(text.as_ptr(), output.add(*position), text.len());
-        }
-    }
-    *position += text.len();
+
+/// The `q-` or `f-` in front of a token name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quote {
+    None,
+    Quoted,
+    Split,
 }
-fn quote_argument<const WRITE: bool, const BATCH: bool>(
-    mut input: *const u8,
-    end: Option<*const u8>,
-    output: *mut u8,
-    position: &mut usize,
-    arabic: bool,
-) {
-    // SAFETY: `input` is a valid NUL-terminated or `end`-bounded byte string and `output` is writable when `WRITE`.
-    unsafe {
-        while end.map_or(*input != 0, |end| input < end) {
-            let byte = *input;
-            if end.is_none() && byte == b'\\' && *input.add(1) == b'\\' {
-                emit(output, position, b"\\\\");
-                input = input.add(2);
-            } else if end.is_none() && byte == b'\\' && matches!(*input.add(1), b' ' | b'\t') {
-                emit(
-                    output,
-                    position,
-                    core::slice::from_raw_parts(input.add(1), 1),
-                );
-                input = input.add(2);
-            } else if matches!(byte, b'\\' | b'"') {
-                emit(output, position, b"\\");
-                emit(output, position, core::slice::from_raw_parts(input, 1));
-                input = input.add(1);
-            } else if end.is_none() && matches!(byte, b' ' | b'\t') {
-                while matches!(*input, b' ' | b'\t') {
-                    input = input.add(1);
-                }
-                if *input == 0 {
-                    break;
-                }
-                emit(output, position, b"\", \"");
-            } else if BATCH && byte < 128 && *input.add(1) < 128 {
-                let start = input;
-                while end.map_or(*input != 0, |end| input < end)
-                    && *input < 128
-                    && !matches!(*input, b'\\' | b'"')
-                    && (end.is_some() || !matches!(*input, b' ' | b'\t'))
-                    && *input.add(1) < 128
-                {
-                    input = input.add(1);
-                }
-                emit(
-                    output,
-                    position,
-                    core::slice::from_raw_parts(start, input.offset_from(start) as usize),
-                );
-            } else {
-                if WRITE {
-                    let mut destination = output.add(*position);
-                    let before = input;
-                    crate::text_unicode::reovim_text_copy_char(
-                        &mut input,
-                        &mut destination,
-                        retired::utf8proc_grapheme_break_stateful,
-                        arabic,
-                    );
-                    *position += input.offset_from(before) as usize;
-                } else {
-                    let length = crate::grapheme::reovim_cluster_len(
-                        input,
-                        0,
-                        false,
-                        retired::utf8proc_grapheme_break_stateful,
-                        arabic,
-                    ) as usize;
-                    *position += length;
-                    input = input.add(length);
-                }
-            }
-        }
-    }
+
+#[derive(Clone, Copy)]
+enum Token {
+    Arguments,
+    Bang,
+    Count,
+    Line1,
+    Line2,
+    Range,
+    LessThan,
+    Register,
+    Modifiers,
 }
-fn quote_selected<const WRITE: bool>(
-    input: *const u8,
-    end: Option<*const u8>,
-    output: *mut u8,
-    position: &mut usize,
-    arabic: bool,
-) {
-    // SAFETY: `input` is a valid NUL-terminated or `end`-bounded byte string.
-    unsafe {
-        if *input != 0 && *input < 128 && *input.add(1) < 128 {
-            quote_argument::<WRITE, true>(input, end, output, position, arabic);
-        } else {
-            quote_argument::<WRITE, false>(input, end, output, position, arabic);
-        }
+
+const TOKENS: [(&[u8], Token); 10] = [
+    (b"args>", Token::Arguments),
+    (b"bang>", Token::Bang),
+    (b"count>", Token::Count),
+    (b"line1>", Token::Line1),
+    (b"line2>", Token::Line2),
+    (b"range>", Token::Range),
+    (b"lt>", Token::LessThan),
+    (b"reg>", Token::Register),
+    (b"register>", Token::Register),
+    (b"mods>", Token::Modifiers),
+];
+
+/// Appends `text` with a backslash before every backslash and double quote.
+fn escape(text: &[u8], out: &mut Vec<u8>) {
+    let mut rest = text;
+    while let Some(at) = rest.iter().position(|byte| matches!(byte, b'\\' | b'"')) {
+        out.extend_from_slice(&rest[..at]);
+        out.extend_from_slice(&[b'\\', rest[at]]);
+        rest = &rest[at + 1..];
     }
+    out.extend_from_slice(rest);
 }
-fn split<const WRITE: bool>(
-    argument: *const u8,
-    arguments: *const *const u8,
-    lengths: *const usize,
-    count: usize,
-    output: *mut u8,
-    arabic: bool,
-) -> usize {
-    // SAFETY: `argument`/`arguments`/`lengths` match `count` and `output` is writable when `WRITE`.
-    unsafe {
-        let mut position = 0;
-        emit(output, &mut position, b"\"");
-        if arguments.is_null() {
-            quote_selected::<WRITE>(argument, None, output, &mut position, arabic);
-        } else {
-            for index in 0..count {
-                let input = *arguments.add(index);
-                quote_selected::<WRITE>(
-                    input,
-                    Some(input.add(*lengths.add(index))),
-                    output,
-                    &mut position,
-                    arabic,
-                );
-                if index + 1 < count {
-                    emit(output, &mut position, b"\", \"");
-                }
+
+/// Appends the unsplit `text` with `", "` for each run of blanks. `\\` stays as it is and an
+/// escaped blank belongs to its argument; blanks at the end are dropped.
+///
+/// A multibyte character and its composing characters hold no ASCII byte after the first one, so
+/// every byte that is not special here is copied as it is.
+fn escape_and_split(text: &[u8], out: &mut Vec<u8>) {
+    let mut rest = text;
+    while let Some(at) = rest
+        .iter()
+        .position(|byte| matches!(byte, b'\\' | b'"' | b' ' | b'\t'))
+    {
+        out.extend_from_slice(&rest[..at]);
+        rest = &rest[at..];
+        match *rest {
+            [b'\\', b'\\', ref tail @ ..] => {
+                out.extend_from_slice(b"\\\\");
+                rest = tail;
             }
-        }
-        emit(output, &mut position, b"\"");
-        position
-    }
-}
-fn reovim_uc_split_args(
-    argument: *const u8,
-    arguments: *const *const u8,
-    lengths: *const usize,
-    count: usize,
-    output_length: &mut usize,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated `argument` or bounded `arguments`/`lengths`.
-    unsafe {
-        if arguments.is_null() && *argument == 0 {
-            let output = crate::allocation::xmalloc(3).cast::<u8>();
-            ptr::copy_nonoverlapping(c"\"\"".as_ptr().cast(), output, 3);
-            *output_length = 2;
-            return output;
-        }
-        let arabic = retired::reovim_usercmd_native_expansion_arabic();
-        let length = split::<false>(argument, arguments, lengths, count, ptr::null_mut(), arabic);
-        let output = crate::allocation::xmalloc(length + 1).cast::<u8>();
-        let written = split::<true>(argument, arguments, lengths, count, output, arabic);
-        *output.add(written) = 0;
-        *output_length = length;
-        output
-    }
-}
-fn decimal(number: i64, storage: &mut [u8; 20]) -> &[u8] {
-    let mut magnitude = number.unsigned_abs();
-    let mut start = storage.len();
-    loop {
-        start -= 1;
-        storage[start] = b'0' + (magnitude % 10) as u8;
-        magnitude /= 10;
-        if magnitude == 0 {
-            break;
-        }
-    }
-    if number < 0 {
-        start -= 1;
-        storage[start] = b'-';
-    }
-    // Native snprintf has capacity20 including NUL: preserve truncation of INT64_MIN.
-    &storage[start..storage.len().min(start + 19)]
-}
-#[allow(clippy::too_many_arguments)]
-pub(super) fn reovim_uc_check_code(
-    code: *const u8,
-    length: usize,
-    output: *mut u8,
-    state: &ExpansionState,
-    split_buffer: &mut *mut u8,
-    split_length: &mut usize,
-) -> usize {
-    // SAFETY: `code` is a readable `<...>` token, `output` is null or has sufficient space.
-    unsafe {
-        let mut input = code.add(1);
-        let mut count = length.wrapping_sub(2);
-        let mut quote = 0;
-        if matches!(*input, b'q' | b'Q' | b'f' | b'F') && *input.add(1) == b'-' {
-            quote = if matches!(*input, b'q' | b'Q') { 1 } else { 2 };
-            input = input.add(2);
-            count = count.wrapping_sub(2);
-        }
-        count = count.wrapping_add(1);
-        let names = [
-            c"args>",
-            c"bang>",
-            c"count>",
-            c"line1>",
-            c"line2>",
-            c"range>",
-            c"lt>",
-            c"reg>",
-            c"register>",
-            c"mods>",
-        ];
-        let kind = if count <= 1 {
-            None
-        } else {
-            names
-                .iter()
-                .position(|name| retired::strncasecmp(input, name.as_ptr().cast(), count) == 0)
-        };
-        let mut position = 0;
-        match kind {
-            Some(0) => {
-                if *state.argument == 0 {
-                    if quote == 1 {
-                        if !output.is_null() {
-                            ptr::copy_nonoverlapping(c"''".as_ptr().cast(), output, 3);
-                        }
-                        return 2;
-                    }
-                    return 0;
-                }
-                if state.single_argument && quote == 2 {
-                    quote = 1;
-                }
-                match quote {
-                    0 => {
-                        let text = bytes(state.argument);
-                        emit(output, &mut position, text);
-                        if !output.is_null() {
-                            *output.add(position) = 0;
-                        }
-                    }
-                    1 => {
-                        emit(output, &mut position, b"\"");
-                        let text = bytes(state.argument);
-                        let mut prefix = 0;
-                        if text.len() >= 32 {
-                            let start = text.as_ptr();
-                            let slash =
-                                crate::text::reovim_text_memscan(start, b'\\' as _, text.len());
-                            let end = crate::text::reovim_text_memscan(
-                                start,
-                                b'"' as _,
-                                slash.offset_from(start) as usize,
-                            );
-                            prefix = end.offset_from(start) as usize;
-                            emit(output, &mut position, &text[..prefix]);
-                        }
-                        for &byte in &text[prefix..] {
-                            if matches!(byte, b'\\' | b'"') {
-                                emit(output, &mut position, b"\\");
-                            }
-                            emit(output, &mut position, &[byte]);
-                        }
-                        emit(output, &mut position, b"\"");
-                    }
-                    _ => {
-                        if (*split_buffer).is_null() {
-                            *split_buffer = reovim_uc_split_args(
-                                state.argument,
-                                state.arguments,
-                                state.lengths,
-                                state.count,
-                                split_length,
-                            );
-                        }
-                        position = *split_length;
-                        if !output.is_null() && position != 0 {
-                            ptr::copy_nonoverlapping(*split_buffer, output, position + 1);
-                        }
-                    }
-                }
+            [b'\\', blank @ (b' ' | b'\t'), ref tail @ ..] => {
+                out.push(blank);
+                rest = tail;
             }
-            Some(1) => {
-                if quote != 0 {
-                    emit(output, &mut position, b"\"");
-                }
-                if state.force {
-                    emit(output, &mut position, b"!");
-                }
-                if quote != 0 {
-                    emit(output, &mut position, b"\"");
-                }
-            }
-            Some(kind @ 2..=5) => {
-                let number = match kind {
-                    2 => {
-                        if state.address_count > 0 {
-                            state.line2
-                        } else {
-                            state.default
-                        }
-                    }
-                    3 => state.line1,
-                    4 => state.line2,
-                    _ => state.address_count as i64,
-                };
-                let mut storage = [0; 20];
-                let text = decimal(number, &mut storage);
-                if quote != 0 {
-                    emit(output, &mut position, b"\"");
-                }
-                emit(output, &mut position, text);
-                if !output.is_null() {
-                    *output.add(position) = 0;
-                }
-                if quote != 0 {
-                    emit(output, &mut position, b"\"");
-                }
-            }
-            Some(6) => {
-                emit(output, &mut position, b"<");
-            }
-            Some(7 | 8) => {
-                if quote != 0 {
-                    emit(output, &mut position, b"'");
-                }
-                if state.register != 0 {
-                    emit(output, &mut position, &[state.register as u8]);
-                }
-                if quote != 0 {
-                    emit(output, &mut position, b"'");
-                }
-            }
-            Some(9) => {
-                return super::modifiers::reovim_uc_mods(output, &state.modifiers, quote != 0);
+            [special @ (b'\\' | b'"'), ref tail @ ..] => {
+                out.extend_from_slice(&[b'\\', special]);
+                rest = tail;
             }
             _ => {
-                if !output.is_null() {
-                    *output = b'<';
+                let blanks = rest.iter().take_while(|byte| matches!(byte, b' ' | b'\t'));
+                rest = &rest[blanks.count()..];
+                if rest.is_empty() {
+                    return;
                 }
-                return usize::MAX;
+                out.extend_from_slice(b"\", \"");
             }
         }
-        position
+    }
+    out.extend_from_slice(rest);
+}
+
+/// `<f-args>`: the arguments as a list of quoted strings, `"a", "b"`.
+fn split_arguments(state: &ExpansionState<'_>, out: &mut Vec<u8>) {
+    out.push(b'"');
+    match &state.arguments {
+        None => escape_and_split(state.argument, out),
+        Some(arguments) => {
+            for (index, argument) in arguments.iter().enumerate() {
+                if index != 0 {
+                    out.extend_from_slice(b"\", \"");
+                }
+                escape(argument, out);
+            }
+        }
+    }
+    out.push(b'"');
+}
+
+/// Appends `text`, between two `mark`s when the token had a `q-` or `f-`.
+fn enclose(text: &[u8], mark: u8, quote: Quote, out: &mut Vec<u8>) {
+    if quote == Quote::None {
+        out.extend_from_slice(text);
+    } else {
+        out.push(mark);
+        out.extend_from_slice(text);
+        out.push(mark);
+    }
+}
+
+/// Appends what `code` (`<...>`, up to the first `>`) stands for. Returns false, with `out`
+/// untouched, when it is not a replacement token.
+pub(super) fn expand_token(code: &[u8], state: &ExpansionState<'_>, out: &mut Vec<u8>) -> bool {
+    let (quote, name) = match code.get(1..).unwrap_or_default() {
+        [b'q' | b'Q', b'-', name @ ..] => (Quote::Quoted, name),
+        [b'f' | b'F', b'-', name @ ..] => (Quote::Split, name),
+        name => (Quote::None, name),
+    };
+    let Some(&(_, token)) = TOKENS
+        .iter()
+        .find(|(token, _)| token.eq_ignore_ascii_case(name))
+    else {
+        return false;
+    };
+    match token {
+        Token::Arguments => {
+            if state.argument.is_empty() {
+                if quote == Quote::Quoted {
+                    out.extend_from_slice(b"''");
+                }
+                return true;
+            }
+            match quote {
+                Quote::None => out.extend_from_slice(state.argument),
+                Quote::Split if !state.single_argument => split_arguments(state, out),
+                Quote::Quoted | Quote::Split => {
+                    out.push(b'"');
+                    escape(state.argument, out);
+                    out.push(b'"');
+                }
+            }
+        }
+        Token::Bang => {
+            let bang: &[u8] = if state.force { b"!" } else { b"" };
+            enclose(bang, b'"', quote, out);
+        }
+        Token::Count | Token::Line1 | Token::Line2 | Token::Range => {
+            let number = match token {
+                Token::Count if state.address_count > 0 => state.line2,
+                Token::Count => state.default,
+                Token::Line1 => state.line1,
+                Token::Line2 => state.line2,
+                _ => i64::from(state.address_count),
+            };
+            // nvim formats into 20 bytes including the NUL, which cuts the last digit of i64::MIN.
+            let text = number.to_string();
+            enclose(&text.as_bytes()[..text.len().min(19)], b'"', quote, out);
+        }
+        Token::LessThan => out.push(b'<'),
+        Token::Register => {
+            let name = [state.register as u8];
+            let name: &[u8] = if state.register != 0 { &name } else { b"" };
+            enclose(name, b'\'', quote, out);
+        }
+        Token::Modifiers => {
+            out.extend_from_slice(&reovim_uc_mods(&state.modifiers, quote != Quote::None));
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(argument: &[u8]) -> ExpansionState<'_> {
+        ExpansionState {
+            argument,
+            arguments: None,
+            line1: 3,
+            line2: i64::MIN,
+            default: 7,
+            address_count: 0,
+            register: 0,
+            force: true,
+            single_argument: false,
+            modifiers: CommandModifiers {
+                flags: 0,
+                split: 0,
+                tab: 0,
+                verbose: 0,
+            },
+        }
+    }
+
+    fn expand(code: &[u8], state: &ExpansionState<'_>) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        expand_token(code, state, &mut out).then_some(out)
+    }
+
+    #[test]
+    fn arguments_are_quoted_and_split() {
+        let text = state(br#"a\ b  c\\d "e\f "#);
+        assert_eq!(expand(b"<args>", &text).unwrap(), text.argument);
+        assert_eq!(
+            expand(b"<Q-ARGS>", &text).unwrap(),
+            br#""a\\ b  c\\\\d \"e\\f ""#
+        );
+        assert_eq!(
+            expand(b"<f-args>", &text).unwrap(),
+            br#""a b", "c\\d", "\"e\\f""#
+        );
+        let mut split = state(b"a b c");
+        split.arguments = Some(vec![b"a b", b"c\\"]);
+        assert_eq!(expand(b"<f-args>", &split).unwrap(), br#""a b", "c\\""#);
+        split.single_argument = true;
+        assert_eq!(expand(b"<f-args>", &split).unwrap(), br#""a b c""#);
+    }
+
+    #[test]
+    fn empty_arguments_and_unknown_tokens() {
+        let empty = state(b"");
+        assert_eq!(expand(b"<args>", &empty).unwrap(), b"");
+        assert_eq!(expand(b"<q-args>", &empty).unwrap(), b"''");
+        assert_eq!(expand(b"<f-args>", &empty).unwrap(), b"");
+        let mut single = state(b"");
+        single.single_argument = true;
+        assert_eq!(expand(b"<f-args>", &single).unwrap(), b"");
+        for code in [b"<>".as_slice(), b"<q->", b"<arg>", b"<argss>", b"<x-args>"] {
+            assert_eq!(expand(code, &empty), None);
+        }
+    }
+
+    #[test]
+    fn numbers_marks_and_registers() {
+        let mut call = state(b"");
+        assert_eq!(expand(b"<count>", &call).unwrap(), b"7");
+        assert_eq!(expand(b"<q-line1>", &call).unwrap(), b"\"3\"");
+        assert_eq!(expand(b"<line2>", &call).unwrap(), b"-922337203685477580");
+        assert_eq!(expand(b"<q-bang>", &call).unwrap(), b"\"!\"");
+        assert_eq!(expand(b"<q-reg>", &call).unwrap(), b"''");
+        call.register = i32::from(b'x');
+        assert_eq!(expand(b"<f-register>", &call).unwrap(), b"'x'");
+        assert_eq!(expand(b"<reg>", &call).unwrap(), b"x");
+        assert_eq!(expand(b"<lt>", &call).unwrap(), b"<");
     }
 }
