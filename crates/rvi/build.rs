@@ -143,6 +143,9 @@ fn link_external_c_libraries(target_os: &str) {
                 macos_unexported.display()
             );
             println!("cargo:rustc-link-arg=-Wl,-dead_strip");
+            // Nested Vim script runs on the main thread's stack, and only 'maxfuncdepth' and the
+            // 1000 levels of E1169 end a recursion: reaching them takes more than the default 8 MB.
+            println!("cargo:rustc-link-arg=-Wl,-stack_size,0x4000000");
             let keep_local_symbols = env::var("REOVIM_PROFILE_SYMBOLS")
                 .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
                 .unwrap_or(false);

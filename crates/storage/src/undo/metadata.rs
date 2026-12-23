@@ -74,7 +74,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_hash(b: *mut c_void, hash: *mut u8) 
             sha256::reovim_sha256_update(&mut ctx, p, string_len(p) + 1);
             n += 1;
         }
-        sha256::reovim_sha256_finish(&mut ctx, hash);
+        hash.cast::<[u8; 32]>()
+            .write(sha256::reovim_sha256_finish(&mut ctx));
     }
 }
 

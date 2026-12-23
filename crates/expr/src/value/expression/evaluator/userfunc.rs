@@ -3800,7 +3800,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
     // SAFETY: `fp`, `args`, `result`, and `selfdict` satisfy the user-function invocation ABI contract.
     unsafe {
         let depth = fn_host::depth();
-        if i64::from(depth)>=reovim_base::option_values::MAXFUNCDEPTH.get(){safe_tv::emit_error(c"E132: Function call depth is higher than 'maxfuncdepth'");*result = number_value(-1);return;}
+        if i64::from(depth)>=reovim_base::option_values::MAXFUNCDEPTH.get()||reovim_base::main_stack::is_exhausted(){safe_tv::emit_error(c"E132: Function call depth is higher than 'maxfuncdepth'");*result = number_value(-1);return;}
         fn_host::set_depth(depth + 1);crate::search::patterns::retired::entry_save_search_patterns();let mut redo = SavedRedo::default();let saved_redo=!retired::ins_compl_active();
         if saved_redo{retired::saveRedobuff(ptr::addr_of_mut!(redo).cast());}
         (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp,result);

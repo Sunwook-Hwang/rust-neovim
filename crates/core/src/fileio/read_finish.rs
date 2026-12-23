@@ -218,8 +218,7 @@ impl Reader {
                 reovim_undo_first_changed();
             }
             if s.read_undo {
-                let mut hash = [0u8; 32];
-                reovim_sha256_finish(&mut s.hash, hash.as_mut_ptr());
+                let hash = reovim_sha256_finish(&mut s.hash);
                 reovim_undo_read_file(ptr::null_mut(), hash.as_ptr(), i.name);
             }
             if !i.stdin() && !i.fifo() && (!i.buffer() || !self.short.is_null()) {

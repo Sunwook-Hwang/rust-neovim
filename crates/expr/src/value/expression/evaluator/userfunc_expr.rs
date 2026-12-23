@@ -168,6 +168,8 @@ pub(super) enum Expr {
         def: Option<&'static Builtin>,
         name: Box<[u8]>,
         args: Box<[Expr]>,
+        /// How many `eval7` calls are open around this call in the source text.
+        depth: i32,
     },
     /// `subject =~ 'pat'`, `!~` (`kind` 7/8, case mode as in `Cmp`), or `match(subject,
     /// 'pat')` (`kind` 0, `def` is `match`), with the pattern NUL-terminated.
@@ -186,6 +188,8 @@ pub(super) struct CompileEnv<'a> {
     pub(super) params: Vec<&'a [u8]>,
     locals: Vec<&'a [u8]>,
     builtin_calls: Vec<&'a [u8]>,
+    /// The deepest `eval7` nesting of any expression parsed so far.
+    pub(super) max_depth: i32,
 }
 
 impl<'a> CompileEnv<'a> {
@@ -194,6 +198,7 @@ impl<'a> CompileEnv<'a> {
             params,
             locals: Vec::new(),
             builtin_calls: Vec::new(),
+            max_depth: 0,
         }
     }
 
@@ -243,6 +248,8 @@ fn ident_len(s: &[u8]) -> usize {
 struct Parser<'a, 'b> {
     src: &'a [u8],
     pos: usize,
+    /// `eval7` calls open at `pos`.
+    depth: i32,
     env: &'b mut CompileEnv<'a>,
 }
 
@@ -349,7 +356,13 @@ impl<'a> Parser<'a, '_> {
                     (_, rhs) => Expr::Leader(op, Box::new(rhs)),
                 })
             }
-            _ => self.primary(),
+            _ => {
+                self.depth += 1;
+                self.env.max_depth = self.env.max_depth.max(self.depth);
+                let operand = self.primary();
+                self.depth -= 1;
+                operand
+            }
         }
     }
 
@@ -474,6 +487,7 @@ impl<'a> Parser<'a, '_> {
                 def: None,
                 name,
                 args,
+                depth: self.depth,
             });
         }
         if !PURE_BUILTINS.contains(&ident) {
@@ -505,14 +519,21 @@ impl<'a> Parser<'a, '_> {
             def: Some(def),
             name,
             args,
+            depth: self.depth,
         })
     }
 }
 
 /// Parses a whole `:call`/`:return`/`:if` argument; a trailing `"` comment is allowed.
+/// `depth` is 0, or -1 for `:call`, whose function name `eval7` does not read.
 #[inline(never)]
-pub(super) fn parse_expr<'a>(src: &'a [u8], env: &mut CompileEnv<'a>) -> Option<Expr> {
-    let mut p = Parser { src, pos: 0, env };
+pub(super) fn parse_expr<'a>(src: &'a [u8], env: &mut CompileEnv<'a>, depth: i32) -> Option<Expr> {
+    let mut p = Parser {
+        src,
+        pos: 0,
+        depth,
+        env,
+    };
     let expr = p.logic(false)?;
     p.skip_ws();
     matches!(p.peek(), None | Some(b'"')).then_some(expr)
@@ -549,7 +570,7 @@ pub(super) fn parse_let<'a>(rest: &'a [u8], env: &mut CompileEnv<'a>) -> Option<
         [b'=', next, ..] if !matches!(next, b'=' | b'~') => (b'=', 1),
         _ => return None,
     };
-    let rhs = parse_expr(&after[op_len..], env)?;
+    let rhs = parse_expr(&after[op_len..], env, 0)?;
     let slot = if option {
         None
     } else if op == b'=' {
@@ -778,7 +799,12 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             TypvalMut::from_mut(out).set_number(i64::from(super::host_ignorecase()));
             true
         }
-        Expr::Call { def, name, args } => {
+        Expr::Call {
+            def,
+            name,
+            args,
+            depth,
+        } => {
             let mut argv = [super::empty_value(); MAX_CALL_ARGS + 1];
             for (i, arg) in args.iter().enumerate() {
                 if !eval(ctx, arg, &mut argv[i]) {
@@ -795,6 +821,7 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
                     return false;
                 }
             }
+            let _nested = super::parser::ParserRecurseGuard::add(*depth);
             invoke(ctx, *def, name, &mut argv, args.len(), out)
         }
         Expr::Regex {

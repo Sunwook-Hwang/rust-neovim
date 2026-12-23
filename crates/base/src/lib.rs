@@ -52,6 +52,7 @@ pub mod literal_replace;
 pub mod live_state;
 pub mod logging_records;
 pub mod logging_trace;
+pub mod main_stack;
 pub mod maps;
 pub mod memory_retired;
 pub mod mpack;

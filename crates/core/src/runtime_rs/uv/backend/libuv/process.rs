@@ -183,14 +183,13 @@ pub fn spawn(
         uid: options.uid.unwrap_or_default(),
         gid: options.gid.unwrap_or_default(),
     };
-    let id = ProcessId(handles::register_handle(
-        HandleKind::Process,
-        |loop_, raw| {
+    let id = ProcessId(reovim_base::main_stack::spawning(|| {
+        handles::register_handle(HandleKind::Process, |loop_, raw| {
             // SAFETY: the registry provides the stable process slot and live loop, and all options
             // and initialized pipes outlive this synchronous spawn call.
             unsafe { ffi::uv_spawn(loop_, raw, (&raw const raw_options).cast()) }
-        },
-    )?);
+        })
+    })?);
     let raw = handles::handle_ptr(id.0, HandleKind::Process)?;
     // SAFETY: successful spawn initialized this process slot. The callback can run only after
     // returning to the loop.

@@ -741,6 +741,7 @@ pub(super) fn early_init(params: Option<&StartupParams>) {
 #[cfg(all(feature = "nvim-main", not(test)))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
+    reovim_base::main_stack::begin();
     // SAFETY: OS entry point passes valid `argc`/`argv` with `argv[0]` readable when non-null.
     unsafe {
         if !argv.is_null() && !(*argv).is_null() {

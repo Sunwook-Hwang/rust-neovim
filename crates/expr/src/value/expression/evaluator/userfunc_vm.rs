@@ -79,6 +79,9 @@ struct Compiled {
     stmts: Box<[Stmt]>,
     /// Locals live in slots (`expr` subset) instead of the `l:` dict.
     slots: bool,
+    /// The deepest `eval7` nesting in the parsed expressions; 0 for source text, which
+    /// `eval7` counts itself.
+    max_depth: i32,
 }
 
 type CacheEntry = (usize, usize, i32, Option<Rc<Compiled>>);
@@ -174,9 +177,10 @@ fn is_empty_or_comment(s: &[u8]) -> bool {
 fn compile_expr<'a>(
     rest: &'a [u8],
     env: &mut Option<&mut expr::CompileEnv<'a>>,
+    depth: i32,
 ) -> Option<expr::Expr> {
     match env {
-        Some(env) => expr::parse_expr(trim_ascii(rest), env),
+        Some(env) => expr::parse_expr(trim_ascii(rest), env, depth),
         None => Some(expr::Expr::Raw(nul_box(rest))),
     }
 }
@@ -260,7 +264,7 @@ fn compile_lines<'a>(
                 if rest.is_empty() || rest[0] == b'"' {
                     return None;
                 }
-                let expr = compile_expr(rest, &mut env)?;
+                let expr = compile_expr(rest, &mut env, -1)?;
                 // ex_call needs a function call.
                 if env.is_some()
                     && !matches!(
@@ -282,7 +286,7 @@ fn compile_lines<'a>(
                 let expr = if rest.is_empty() {
                     None
                 } else {
-                    Some(compile_expr(rest, &mut env)?)
+                    Some(compile_expr(rest, &mut env, 0)?)
                 };
                 stmts.push(Stmt::Return { line_no, expr });
             }
@@ -294,7 +298,7 @@ fn compile_lines<'a>(
                 stmts.push(Stmt::IfFalse {
                     line_no,
                     cmd: c"if",
-                    cond: compile_expr(rest, &mut env)?,
+                    cond: compile_expr(rest, &mut env, 0)?,
                     jump_false: 0,
                     jump_err: 0,
                 });
@@ -322,7 +326,7 @@ fn compile_lines<'a>(
                 stmts.push(Stmt::IfFalse {
                     line_no,
                     cmd: c"elseif",
-                    cond: compile_expr(rest, &mut env)?,
+                    cond: compile_expr(rest, &mut env, 0)?,
                     jump_false: 0,
                     jump_err: 0,
                 });
@@ -376,7 +380,7 @@ fn compile_lines<'a>(
                 stmts.push(Stmt::IfFalse {
                     line_no,
                     cmd: c"while",
-                    cond: compile_expr(rest, &mut env)?,
+                    cond: compile_expr(rest, &mut env, 0)?,
                     jump_false: 0,
                     jump_err: 0,
                 });
@@ -506,13 +510,14 @@ fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
         .then(|| compile_lines(&slices, Some(&mut env)))
         .flatten()
     {
-        Some(stmts) if env.consistent() => Some((stmts, true)),
-        _ => compile_lines(&slices, None).map(|stmts| (stmts, false)),
+        Some(stmts) if env.consistent() => Some((stmts, Some(env.max_depth))),
+        _ => compile_lines(&slices, None).map(|stmts| (stmts, None)),
     };
-    let compiled = compiled.map(|(stmts, slots)| {
+    let compiled = compiled.map(|(stmts, parsed_depth)| {
         Rc::new(Compiled {
             stmts: stmts.into_boxed_slice(),
-            slots,
+            slots: parsed_depth.is_some(),
+            max_depth: parsed_depth.unwrap_or(0),
         })
     });
     COMPILED.with(|c| {
@@ -620,6 +625,10 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
     let Some(compiled) = get_or_compile(fp) else {
         return false;
     };
+    // This close to E1169 only the source text knows which operand is one too many.
+    if !super::parser::ParserRecurseGuard::fits(compiled.max_depth) {
+        return false;
+    }
     let Some(mut body) = CompiledBody::begin(fc) else {
         return true;
     };

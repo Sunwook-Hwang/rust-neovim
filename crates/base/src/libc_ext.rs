@@ -9,6 +9,14 @@ pub struct Iovec {
     pub len: usize,
 }
 
+/// `struct rlimit` of 64-bit macOS and Linux.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit {
+    pub soft: u64,
+    pub hard: u64,
+}
+
 #[allow(clashing_extern_declarations, dead_code)]
 #[cfg_attr(all(test, target_os = "macos"), link(name = "iconv"))]
 unsafe extern "C" {
@@ -141,6 +149,8 @@ unsafe extern "C" {
     pub fn tcsetattr(fd: i32, action: i32, termios: *const c_void) -> i32;
     #[cfg(unix)]
     pub fn setsid() -> i32;
+    pub fn getrlimit(resource: i32, limit: *mut Limit) -> i32;
+    pub fn setrlimit(resource: i32, limit: *const Limit) -> i32;
     #[cfg(unix)]
     pub fn fork() -> i32;
     #[cfg(unix)]

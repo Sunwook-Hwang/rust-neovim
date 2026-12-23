@@ -1,5 +1,4 @@
 //! Pinned SHA-256 state, byte counters and static result lifetime.
-use core::ptr;
 
 use std::sync::OnceLock;
 #[repr(C)]
@@ -227,14 +226,10 @@ fn sha256_self_test_safe() -> bool {
     })
 }
 
-/// # Safety
-/// Context is writable; its buffer need not be initialized until update uses it.
-pub unsafe fn reovim_sha256_start(context: *mut Context) {
-    // SAFETY: Caller provides writable `Context` storage.
-    unsafe {
-        ptr::write(ptr::addr_of_mut!((*context).total), [0; 2]);
-        ptr::write(ptr::addr_of_mut!((*context).state), INITIAL);
-    }
+/// Starts a new digest in `context`; what its buffer holds does not matter.
+pub fn reovim_sha256_start(context: &mut Context) {
+    context.total = [0; 2];
+    context.state = INITIAL;
 }
 /// # Safety
 /// Context state and its buffered prefix are initialized; input is readable for
@@ -247,12 +242,9 @@ pub unsafe fn reovim_sha256_update(context: *mut Context, input: *const u8, leng
     let (ctx, slice) = unsafe { (&mut *context, core::slice::from_raw_parts(input, length)) };
     sha256_update_slice(ctx, slice);
 }
-/// # Safety
-/// Context is initialized by start/update, and digest is writable for 32 bytes.
-pub unsafe fn reovim_sha256_finish(context: *mut Context, digest: *mut u8) {
-    // SAFETY: `context` is initialized and `digest` is writable for 32 bytes.
-    let (ctx, out) = unsafe { (&mut *context, core::slice::from_raw_parts_mut(digest, 32)) };
-    out.copy_from_slice(&sha256_finish_digest(ctx));
+/// The digest of everything `context` was updated with since its start.
+pub fn reovim_sha256_finish(context: &mut Context) -> [u8; 32] {
+    sha256_finish_digest(context)
 }
 /// # Safety
 /// Buffer and optional salt are readable for their lengths, host state is live

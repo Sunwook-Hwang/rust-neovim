@@ -2121,8 +2121,7 @@ fn buf_write(
         }
         reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         if status == 1 && undo_file {
-            let mut hash = [0u8; 32];
-            super::host::write_hash_finish(&mut hash_context, hash.as_mut_ptr());
+            let mut hash = super::host::write_hash_finish(&mut hash_context);
             if let Some(live_buf) = LiveBuffer::from_raw(buffer) {
                 super::host::write_undo(live_buf, &mut hash);
             }

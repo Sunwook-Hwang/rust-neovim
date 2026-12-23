@@ -26,25 +26,36 @@ pub type ParserHost = u8;
 const RECURSION_LIMIT: i32 = if cfg!(target_env = "msvc") { 300 } else { 1000 };
 const INVALID_OPTION: i32 = -1;
 
-/// Safe RAII guard for `parser_recurse` depth counter in `eval7`.
-struct ParserRecurseGuard;
+/// RAII guard for the `eval7` nesting depth: the levels it added.
+pub(super) struct ParserRecurseGuard(i32);
 
 impl ParserRecurseGuard {
     #[inline]
     fn enter() -> Option<Self> {
+        (Self::fits(1) && !reovim_base::main_stack::is_exhausted()).then(|| Self::add(1))
+    }
+
+    /// Whether `levels` more operands may nest before E1169.
+    #[inline]
+    pub(super) fn fits(levels: i32) -> bool {
+        super::retired::hosts::parser_recurse_get() + levels <= RECURSION_LIMIT
+    }
+
+    /// Counts `levels` nested operands that `eval7` did not evaluate itself.
+    #[inline]
+    pub(super) fn add(levels: i32) -> Self {
         let cur = super::retired::hosts::parser_recurse_get();
-        if cur == RECURSION_LIMIT {
-            return None;
-        }
-        super::retired::hosts::parser_recurse_set(cur + 1);
-        Some(Self)
+        super::retired::hosts::parser_recurse_set(cur + levels);
+        Self(levels)
     }
 }
 
 impl Drop for ParserRecurseGuard {
     #[inline]
     fn drop(&mut self) {
-        super::retired::hosts::parser_recurse_set(super::retired::hosts::parser_recurse_get() - 1);
+        super::retired::hosts::parser_recurse_set(
+            super::retired::hosts::parser_recurse_get() - self.0,
+        );
     }
 }
 

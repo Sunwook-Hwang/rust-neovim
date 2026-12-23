@@ -301,6 +301,7 @@ fn init_child(proc: LivePtyProc<'_>) -> ! {
     let argv = proc.argv_ptr();
     let exepath = proc.exepath_ptr();
     let env = proc.env_ptr();
+    reovim_base::main_stack::restore_limit();
     // SAFETY: Running in the newly forked child of `forkpty`; `proc` fields hold valid C pointers.
     unsafe {
         let _ph = proc_host::native_host();

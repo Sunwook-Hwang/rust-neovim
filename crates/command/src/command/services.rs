@@ -91,8 +91,9 @@ pub fn reovim_do_cmdline_start() -> i32 {
     // SAFETY: Main-thread command depth globals are initialized.
     unsafe {
         assert!(*self::depth() >= 0);
-        if *self::depth() >= 200
-            && i64::from(*self::depth()) >= reovim_base::option_values::MAXFUNCDEPTH.get()
+        if reovim_base::main_stack::is_exhausted()
+            || *self::depth() >= 200
+                && i64::from(*self::depth()) >= reovim_base::option_values::MAXFUNCDEPTH.get()
         {
             return 0;
         }
