@@ -7,9 +7,10 @@ use super::{
         SubJoinFlag, reovim_print_line, reovim_print_line_body, reovim_sub_join_lines,
         reovim_sub_message,
     },
-    ranges::{Exarg, lines},
+    ranges::{Exarg, lines, live_window},
     sub_preview::{OptVal, PreviewLines, Results, SubResult, reovim_show_sub},
     substitute_argument::{SubError, SubTail, SubText},
+    substitute_literal::substitute_text,
     substitution::{
         Flags, Replacement, SubIgnoreCase, parse_sub_flags, reovim_sub_grow, reovim_sub_set,
     },
@@ -30,7 +31,9 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::literal_replace::LiteralReplace;
 use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::win;
 
 #[derive(Clone, Copy)]
 struct LineData {
@@ -112,6 +115,48 @@ fn disable_preview() {
     );
 }
 
+/// What the command did to the buffer so far, for the messages, marks and updates at its end.
+#[derive(Default)]
+pub(super) struct Changes {
+    found: bool,
+    undo_saved: bool,
+    /// The first changed line and the line below the last one.
+    lines: Option<(i32, i32)>,
+}
+
+impl Changes {
+    /// Notes a match. The first one sets the previous context mark.
+    fn found(&mut self) {
+        if !core::mem::replace(&mut self.found, true) {
+            super::ex_cmds_retired::setpcmark();
+        }
+    }
+
+    /// Saves the cursor line for undo before the first change.
+    fn save_cursor_line(&mut self) {
+        if !core::mem::replace(&mut self.undo_saved, true) {
+            crate::storage::undo::reovim_undo_save_cursor();
+        }
+    }
+
+    /// Notes a match in `line` that is about to be replaced and moves the cursor there.
+    pub(super) fn matched_in(&mut self, line: i32) {
+        self.found();
+        if let Some(mut window) = crate::value::window::host::curwin_live_mut() {
+            let mut position = window.read(win::CURSOR);
+            position.line = line;
+            position.col = 0;
+            window.write(win::CURSOR, position);
+        }
+        self.save_cursor_line();
+    }
+
+    pub(super) fn changed(&mut self, line: i32) {
+        let first = self.lines.map_or(line, |(first, _)| first);
+        self.lines = Some((first, line + 1));
+    }
+}
+
 #[inline]
 fn is_sub_expr(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\\=")
@@ -178,9 +223,7 @@ pub(crate) fn reovim_do_sub(
     // read only once compiled, and the current buffer and window again after each callback.
     unsafe {
         let mut quit = false;
-        let mut got_match = false;
-        let mut first_changed = 0;
-        let mut last_changed = 0;
+        let mut changes = Changes::default();
         let old_count = lines();
         let mut first_text: *mut u8 = ptr::null_mut();
         let mut endcolumn = false;
@@ -188,7 +231,6 @@ pub(crate) fn reovim_do_sub(
         let old_cursor = *cursor();
         let mut preview_results = Vec::new();
         let mut preview_needed = 0;
-        let mut undo_saved = false;
         if reovim_base::editor_globals::global_busy() == 0 {
             reovim_base::editor_globals::set_sub_nsubs(0);
             reovim_base::editor_globals::set_sub_nlines(0);
@@ -230,9 +272,7 @@ pub(crate) fn reovim_do_sub(
                 SubError::NoPrevious.report();
                 return 0;
             }
-            endcolumn = crate::command::ranges::live_window()
-                .read(reovim_state::typed_refs::win::CURSWANT)
-                == IDS[5];
+            endcolumn = crate::command::ranges::live_window().read(win::CURSWANT) == IDS[5];
         }
         let flags_at = given.as_ref().map_or(0, |given| given.flags_at);
         let mut flags = SUB_STATE.with(|state| state.flags.get());
@@ -320,269 +360,30 @@ pub(crate) fn reovim_do_sub(
             new_text = CStr::from_ptr(expanded.cast()).to_bytes_with_nul().to_vec();
             reovim_xfree(expanded.cast());
         }
-        let sub = new_text.as_mut_ptr();
         let mut line2 = e.line2;
         let mut timed_out = 0;
         let mut line = e.line1;
-        let sub_bytes = core::slice::from_raw_parts(sub, string_len(sub));
-        let literal_pat: Option<&[u8]> = if namespace <= 0
-            && !flags.do_ask
-            && !flags.do_count
-            && !flags.do_print
-            && !flags.do_list
-            && !flags.do_number
-            && (*m).ic == 0
-            && !pat.is_null()
-            && patlen > 0
-            && re_multiline((*m).prog.cast()) == 0
-            && !is_sub_expr(core::ffi::CStr::from_ptr(sub.cast()).to_bytes())
-            && sub_bytes
-                .iter()
-                .all(|&b| (0x20..=0x7E).contains(&b) && !matches!(b, b'\\' | b'&' | b'~'))
-        {
-            let pbytes = core::slice::from_raw_parts(pat, patlen);
-            if pbytes.iter().all(|&b| {
-                (0x20..=0x7E).contains(&b)
-                    && !matches!(
-                        b,
-                        b'\\'
-                            | b'.'
-                            | b'*'
-                            | b'^'
-                            | b'$'
-                            | b'['
-                            | b']'
-                            | b'~'
-                            | b'&'
-                            | b'?'
-                            | b'+'
-                            | b'='
-                            | b'('
-                            | b')'
-                            | b'{'
-                            | b'}'
-                            | b'|'
-                            | b'<'
-                            | b'>'
-                            | b'@'
-                            | b'%'
-                            | b'#'
-                    )
-            }) {
-                Some(pbytes)
-            } else {
-                None
-            }
+        let literal = pattern
+            .as_ref()
+            .filter(|_| {
+                namespace <= 0
+                    && !(flags.do_ask || flags.do_count)
+                    && !(flags.do_print || flags.do_list || flags.do_number)
+                    && (*m).ic == 0
+                    && re_multiline((*m).prog.cast()) == 0
+            })
+            .and_then(|old| LiteralReplace::new(old.to_bytes(), new_text.strip_suffix(b"\0")?));
+        if let Some(literal) = literal {
+            substitute_text(&literal, flags.do_all, (line, line2), &mut changes);
         } else {
-            None
-        };
-        if let Some(pat_bytes) = literal_pat {
-            let finder = reovim_state::memchr::memmem::Finder::new(pat_bytes);
-            let mut out_buf: Vec<u8> = Vec::with_capacity(256);
-            let mut match_cols: Vec<i32> = Vec::with_capacity(8);
-            let pat_len_i32 = pat_bytes.len() as i32;
-            let pat_len_isize = pat_bytes.len() as isize;
-            let sub_len_i32 = sub_bytes.len() as i32;
-            let sub_len_isize = sub_bytes.len() as isize;
-            let same_len = pat_bytes.len() == sub_bytes.len();
-            let do_all = flags.do_all;
-            let find_next = |raw: *const u8, line_bytes: &[u8], mut from: usize| -> Option<usize> {
-                while let Some(rel) = finder.find(&line_bytes[from..]) {
-                    let mpos = from + rel;
-                    let end = mpos + pat_bytes.len();
-                    if end < line_bytes.len()
-                        && line_bytes[end] >= 0x80
-                        && crate::os_shell::utfc_ptr2len(raw.add(end - 1)) > 1
-                    {
-                        from = mpos + 1;
-                        continue;
-                    }
-                    return Some(mpos);
-                }
-                None
-            };
-            const SIMD_WINDOW_LINES: i32 = 65_536;
-            let sp = crate::storage::parallel_search::SimplePattern {
-                kind: crate::storage::parallel_search::SimplePatKind::Contains,
-                needle: pat_bytes,
-                ignore_case: false,
-            };
-            let mut allow_simd_jump = true;
-            let mut miss_streak: u32 = 0;
-            let mut pending_hits: Vec<crate::storage::parallel_search::LineHit> = Vec::new();
-            let mut pending_idx: usize = 0;
-            let mut pending_end: i32 = 0;
-            let mut window_was_sparse = false;
-            while line <= line2 && !reovim_aborting() {
-                if pending_idx < pending_hits.len() {
-                    line = pending_hits[pending_idx].lnum;
-                    pending_idx += 1;
-                    if line > line2 {
-                        break;
-                    }
-                } else if pending_end > 0 {
-                    let next_line = pending_end.saturating_add(1);
-                    pending_hits.clear();
-                    pending_idx = 0;
-                    pending_end = 0;
-                    if next_line > line2 {
-                        break;
-                    }
-                    line = next_line;
-                    if window_was_sparse {
-                        miss_streak = 8;
-                    }
-                }
-                if pending_end == 0
-                    && allow_simd_jump
-                    && miss_streak >= 8
-                    && line2.saturating_sub(line) >= 1024
-                {
-                    let win_end = line.saturating_add(SIMD_WINDOW_LINES - 1).min(line2);
-                    let deadline = if time != 0 {
-                        let now_ns = crate::os_time::reovim_os_hrtime();
-                        if time <= now_ns {
-                            break;
-                        }
-                        Some(
-                            std::time::Instant::now()
-                                + std::time::Duration::from_nanos(time - now_ns),
-                        )
-                    } else {
-                        None
-                    };
-                    match crate::storage::parallel_search::scan_matching_lines_with_deadline(
-                        super::ranges::cur_buffer(),
-                        line,
-                        win_end,
-                        sp,
-                        Some(crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck),
-                        deadline,
-                    ) {
-                        crate::storage::parallel_search::ScanOutcome::Done(hits) => {
-                            let win_len = (win_end - line + 1) as usize;
-                            if hits.is_empty() {
-                                if win_end >= line2 {
-                                    break;
-                                }
-                                line = win_end.saturating_add(1);
-                                continue;
-                            }
-                            window_was_sparse = hits.len() * 4 < win_len;
-                            miss_streak = 0;
-                            pending_hits = hits;
-                            pending_idx = 1;
-                            pending_end = win_end;
-                            line = pending_hits[0].lnum;
-                        }
-                        crate::storage::parallel_search::ScanOutcome::Interrupted => {
-                            break;
-                        }
-                        crate::storage::parallel_search::ScanOutcome::Fallback => {
-                            allow_simd_jump = false;
-                        }
-                    }
-                }
-                let (raw, raw_len_i32) =
-                    crate::storage::memline::ml_get_with_length(super::ranges::cur_buffer(), line);
-                let raw_len = raw_len_i32.max(0) as usize;
-                let line_bytes = core::slice::from_raw_parts(raw, raw_len);
-                if let Some(first_pos) = find_next(raw, line_bytes, 0) {
-                    miss_streak = 0;
-                    if !got_match {
-                        super::ex_cmds_retired::setpcmark();
-                        got_match = true;
-                    }
-                    (*cursor()).line = line;
-                    (*cursor()).col = 0;
-                    if !undo_saved {
-                        crate::storage::undo::reovim_undo_save_cursor();
-                        undo_saved = true;
-                    }
-                    out_buf.clear();
-                    match_cols.clear();
-                    out_buf.extend_from_slice(&line_bytes[..first_pos]);
-                    match_cols.push(out_buf.len() as i32);
-                    out_buf.extend_from_slice(sub_bytes);
-                    let mut pos = first_pos + pat_bytes.len();
-                    if do_all {
-                        while !reovim_base::editor_globals::got_int() {
-                            let Some(mpos) = find_next(raw, line_bytes, pos) else {
-                                break;
-                            };
-                            // The general path polls after discovering the next match.
-                            // That match is still replaced if the poll observes Ctrl-C.
-                            crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
-                            out_buf.extend_from_slice(&line_bytes[pos..mpos]);
-                            match_cols.push(out_buf.len() as i32);
-                            out_buf.extend_from_slice(sub_bytes);
-                            pos = mpos + pat_bytes.len();
-                        }
-                    }
-                    out_buf.extend_from_slice(&line_bytes[pos..]);
-                    let new_len = out_buf.len();
-                    out_buf.push(0);
-                    // One entry per line, as in nvim: undo counts b:changedtick per entry.
-                    if crate::storage::undo::reovim_undo_save_range(line, 1, 0) != 1 {
-                        break;
-                    }
-                    let replaced_in_place = same_len
-                        && crate::storage::memline::reovim_ml_replace_same_len_in_place(
-                            line,
-                            &out_buf[..new_len],
-                        );
-                    if !replaced_in_place {
-                        crate::storage::memline::reovim_ml_replace_current_len(
-                            line,
-                            out_buf.as_mut_ptr(),
-                            new_len,
-                            true,
-                        );
-                    }
-                    for &start_col in &match_cols {
-                        crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-                            super::ranges::cur_buffer(),
-                            line - 1,
-                            start_col,
-                            0,
-                            pat_len_i32,
-                            pat_len_isize,
-                            0,
-                            sub_len_i32,
-                            sub_len_isize,
-                            IDS[11],
-                        );
-                    }
-                    reovim_base::editor_globals::add_sub_nsubs(match_cols.len() as i32);
-                    reovim_base::editor_globals::add_sub_nlines(1);
-                    if first_changed == 0 {
-                        first_changed = line;
-                    }
-                    last_changed = line + 1;
-                } else {
-                    miss_streak = miss_streak.saturating_add(1);
-                }
-                crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
-                if time != 0
-                    && crate::profile::reovim_profile_passed_limit(
-                        time,
-                        crate::os_time::reovim_os_hrtime,
-                    )
-                {
-                    break;
-                }
-                line += 1;
-            }
-        } else {
+            let sub = new_text.as_mut_ptr();
             while line <= line2
                 && !quit
                 && timed_out == 0
                 && !reovim_aborting()
                 && (namespace <= 0
                     || preview_needed as i64 <= reovim_base::option_values::CMDWINHEIGHT.get()
-                    || line
-                        <= crate::command::ranges::live_window()
-                            .read(reovim_state::typed_refs::win::BOTLINE))
+                    || line <= crate::command::ranges::live_window().read(win::BOTLINE))
             {
                 let mut nmatch = reovim_vim_regexec_multi(
                     m,
@@ -604,10 +405,7 @@ pub(crate) fn reovim_do_sub(
                     let mut skip_match = false;
                     let mut first_line = line;
                     let mut line_matches = Vec::<LineData>::new();
-                    if !got_match {
-                        super::ex_cmds_retired::setpcmark();
-                        got_match = true;
-                    }
+                    changes.found();
                     'matches: loop {
                         let mut current = SubResult {
                             start: MarkPos { row: 0, col: 0 },
@@ -670,9 +468,7 @@ pub(crate) fn reovim_do_sub(
                                 let mut typed = 0;
                                 let saved_state = normal_native::state();
                                 (*cursor()).col = (*m).start[0].col;
-                                if crate::command::ranges::live_window()
-                                    .read(reovim_state::typed_refs::win::CURSORBIND)
-                                    != 0
+                                if crate::command::ranges::live_window().read(win::CURSORBIND) != 0
                                 {
                                     do_check_cursorbind();
                                 }
@@ -714,7 +510,7 @@ pub(crate) fn reovim_do_sub(
                                         (*cursor()).col = (*m).start[0].col;
                                         if flags.do_number
                                             || crate::command::ranges::live_window()
-                                                .read(reovim_state::typed_refs::win::NUMBER)
+                                                .read(win::NUMBER)
                                                 != 0
                                         {
                                             let width =
@@ -758,9 +554,8 @@ pub(crate) fn reovim_do_sub(
                                             reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                                                 super::ranges::cur_window(),
                                             );
-                                        let fold =
-                                            cur_win.read(reovim_state::typed_refs::win::FOLDENABLE);
-                                        cur_win.write(reovim_state::typed_refs::win::FOLDENABLE, 0);
+                                        let fold = cur_win.read(win::FOLDENABLE);
+                                        cur_win.write(win::FOLDENABLE, 0);
                                         let disabled =
                                             reovim_base::editor_globals::redrawing_disabled();
                                         reovim_base::editor_globals::set_redrawing_disabled(0);
@@ -820,7 +615,7 @@ pub(crate) fn reovim_do_sub(
                                         reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                                             super::ranges::cur_window(),
                                         )
-                                        .write(reovim_state::typed_refs::win::FOLDENABLE, fold);
+                                        .write(win::FOLDENABLE, fold);
                                         let sub_bytes =
                                             core::slice::from_raw_parts(sub, string_len(sub));
                                         let mut prompt = build_replace_confirm_prompt(sub_bytes);
@@ -1051,10 +846,7 @@ pub(crate) fn reovim_do_sub(
                                                     1,
                                                 );
                                             } else {
-                                                if first_changed == 0 {
-                                                    first_changed = line;
-                                                }
-                                                last_changed = line + 1;
+                                                changes.changed(line);
                                             }
                                             first_line += 1;
                                             line += 1;
@@ -1081,10 +873,7 @@ pub(crate) fn reovim_do_sub(
                                     end.col - if end.line == start.line { start.col } else { 0 };
                                 let subcols =
                                     end_col - if line == line_start { start_col } else { 0 };
-                                if !undo_saved {
-                                    crate::storage::undo::reovim_undo_save_cursor();
-                                    undo_saved = true;
-                                }
+                                changes.save_cursor_line();
                                 line_matches.push(LineData {
                                     start_col,
                                     start,
@@ -1187,10 +976,7 @@ pub(crate) fn reovim_do_sub(
                                 if flags.do_ask {
                                     crate::storage::change::views::reovim_change_bytes(line, 0);
                                 } else {
-                                    if first_changed == 0 {
-                                        first_changed = line;
-                                    }
-                                    last_changed = line + 1;
+                                    changes.changed(line);
                                 }
                                 first_line = line;
                                 reovim_xfree(first_text.cast());
@@ -1253,7 +1039,7 @@ pub(crate) fn reovim_do_sub(
         }
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(super::ranges::cur_buffer())
             .write(reovim_state::typed_refs::buf::DELETED_BYTES2, 0);
-        if first_changed != 0 {
+        if let Some((first_changed, last_changed)) = changes.lines {
             let delta = lines() - old_count;
             crate::storage::change::views::changed_lines(
                 super::ranges::cur_buffer(),
@@ -1311,7 +1097,7 @@ pub(crate) fn reovim_do_sub(
         } else if reovim_base::editor_globals::global_busy() == 0 {
             if reovim_base::editor_globals::got_int() {
                 SubError::Interrupted.report();
-            } else if got_match {
+            } else if changes.found {
                 if reovim_base::option_values::CMDHEIGHT.get() > 0
                     && !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4)
                 {

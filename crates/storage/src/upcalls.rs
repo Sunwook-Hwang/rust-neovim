@@ -107,7 +107,7 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void);
     pub fn reovim_upcall_l4e_t_chartab() -> *mut u8;
-    pub fn reovim_upcall_l5i_os_breakcheck();
+    pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub fn reovim_upcall_l2_fileio_convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut u8;
     pub fn reovim_upcall_l2_fileio_exarg_info(
         cmd: *mut c_void,

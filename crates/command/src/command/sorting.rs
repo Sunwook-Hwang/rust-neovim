@@ -2,7 +2,7 @@
 use super::{
     arguments::check_nextcmd_offset,
     ex_cmds_retired::ExCmdsRuntimeState,
-    line_editing::{append_line, delete_line, save_range},
+    line_editing::{Extent, append_line, delete_line, save_range, splice_marks},
     operations::cursor,
     printing::compare_text,
 };
@@ -505,21 +505,16 @@ fn sort_range(e: &mut ExCommand<'_>) -> Option<()> {
     }
     let changed = changed || deleted != 0;
     if changed {
-        // SAFETY: The current buffer is live and the splice covers the lines just replaced.
-        unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-                super::ranges::cur_buffer(),
-                first - 1,
-                0,
-                removed,
-                0,
-                old_bytes,
-                target - last,
-                0,
-                new_bytes,
-                IDS[6],
-            );
-        }
+        let extent = |lines, bytes| Extent {
+            lines,
+            columns: 0,
+            bytes,
+        };
+        splice_marks(
+            (first - 1, 0),
+            extent(removed, old_bytes),
+            extent(target - last, new_bytes),
+        );
     }
     finish_range(first, last, deleted, changed);
     Some(())

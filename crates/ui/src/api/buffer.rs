@@ -413,7 +413,7 @@ fn collect_into(
     let raw_b = b.as_ptr();
     // SAFETY: `b` is a live buffer on the main thread; `sink`/`arena` match caller's destination.
     unsafe {
-        if crate::storage::large_file::is_active(raw_b) {
+        if LiveBuffer::from_raw(raw_b).is_some_and(crate::storage::large_file::is_active) {
             memline::reovim_ml_flush(raw_b, false);
             if crate::storage::large_file::for_each_line_range(raw_b, start, n, |i, s, len| {
                 if let Some(sink) = sink.as_deref_mut() {

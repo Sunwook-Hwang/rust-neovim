@@ -329,7 +329,7 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
             slice::from_raw_parts(rptr, rlen as usize).to_vec()
         };
 
-        let text = if crate::storage::large_file::is_active(buffer) {
+        let text = if crate::storage::large_file::is_active(live_buf) {
             use reovim_base::typed_refs::buf;
             let count = live_buf.line_count();
             let binary = live_buf.read(buf::BINARY);

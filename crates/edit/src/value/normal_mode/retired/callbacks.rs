@@ -877,8 +877,7 @@ pub(in crate::value::normal_mode) fn move_to_fold_edge(first: bool) {
     });
 }
 pub(in crate::value::normal_mode) fn save(top: i32, bot: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { u_save(top, bot) != 0 }
+    u_save(top, bot) != 0
 }
 pub(in crate::value::normal_mode) fn open(dir: i32) -> bool {
     let flags = if has_format_option(FO_OPEN_COMS) {
@@ -934,8 +933,7 @@ pub(in crate::value::normal_mode) fn save_cursor() -> bool {
     save(top, bot)
 }
 pub(in crate::value::normal_mode) fn save_sub(lnum: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { u_savesub(lnum) != 0 }
+    u_savesub(lnum) != 0
 }
 pub(in crate::value::normal_mode) fn clear_line() {
     if let Some(buf) = crate::value::window::host::curbuf_live() {

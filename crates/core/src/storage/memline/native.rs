@@ -939,6 +939,9 @@ macro_rules! entry {
     )*};
 }
 safe_entry! {
+    "ml_delete" fn ml_delete(lnum: i32) -> i32 = reovim_ml_delete_current(lnum, 0);
+    "ml_delete_flags" fn ml_delete_flags(lnum: i32, flags: i32) -> i32 =
+        reovim_ml_delete_current(lnum, flags);
     "ml_open_files" fn ml_open_files() = reovim_storage_all(0, false);
     "check_need_swap" fn check_need_swap(newfile: bool) = reovim_storage_check_swap(newfile);
     "ml_close_all" fn ml_close_all(del_file: bool) = reovim_storage_all(1, del_file);
@@ -1025,9 +1028,6 @@ entry! {
     ) -> i32 = reovim_ml_replace(buf, lnum, line, len, copy, noalloc);
     "ml_delete_buf" fn ml_delete_buf(buf: *mut c_void, lnum: i32, message: bool) -> i32 =
         reovim_ml_delete_buffer(buf, lnum, message);
-    "ml_delete" fn ml_delete(lnum: i32) -> i32 = reovim_ml_delete_current(lnum, 0);
-    "ml_delete_flags" fn ml_delete_flags(lnum: i32, flags: i32) -> i32 =
-        reovim_ml_delete_current(lnum, flags);
     "ml_flush_deleted_bytes" fn ml_flush_deleted_bytes(
         buf: *mut c_void,
         codepoints: *mut usize,

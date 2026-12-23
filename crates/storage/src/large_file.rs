@@ -136,16 +136,8 @@ pub fn has_active() -> bool {
 
 /// Returns whether `buf` is currently backed by a `LargeFileStore`.
 #[inline]
-pub unsafe fn is_active(buf: *mut c_void) -> bool {
-    if !has_active() {
-        return false;
-    }
-    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
-    let Some(buffer) = (unsafe { LiveBuffer::from_raw(buf) }) else {
-        return false;
-    };
-    let fnum = buffer.number();
-    STORES.with_borrow(|reg| reg.get(buf as usize, fnum).is_some())
+pub fn is_active(buf: LiveBuffer<'_>) -> bool {
+    has_active() && STORES.with_borrow(|reg| reg.get(buf.as_ptr() as usize, buf.number()).is_some())
 }
 
 /// Detaches and drops any `LargeFileStore` attached to `buf`, closing its backing `File` fd.

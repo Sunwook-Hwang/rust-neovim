@@ -390,13 +390,8 @@ fn matches(
             && let Some(sp) =
                 crate::storage::parallel_search::parse_simple_pattern(pat_bytes, m.ic != 0)
         {
-            match crate::storage::parallel_search::scan_matching_lines(
-                b.as_ptr(),
-                1,
-                total_lines,
-                sp,
-                Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
-            ) {
+            match crate::storage::parallel_search::scan_matching_lines(b, 1, total_lines, sp, None)
+            {
                 crate::storage::parallel_search::ScanOutcome::Done(hits) => {
                     for hit in hits {
                         if *maximum <= 0 || reovim_base::editor_globals::got_int() {

@@ -137,8 +137,7 @@ fn lines_mut<'a>(buf: &'a mut LiveBufferMut<'_>) -> &'a mut Lines {
 
 #[inline]
 fn is_large_file(buf: &LiveBufferMut<'_>) -> bool {
-    // SAFETY: `LiveBufferMut` guarantees `buf.as_ptr()` is a live `buf_T*`.
-    unsafe { crate::large_file::is_active(buf.as_ptr()) }
+    crate::large_file::is_active(buf.as_ref())
 }
 
 #[inline]
@@ -2112,6 +2111,23 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
         )
     }
 }
+/// Replaces line `n` of the current buffer by `text`, which holds no NUL. False when there is no
+/// such line.
+pub fn replace_current_line(n: i32, text: &[u8]) -> bool {
+    replace_same_len_in_place(n, text)
+        || current_opened_mut()
+            .is_some_and(|mut buf| ml_replace_bytes_live(&mut buf, n, text, false) != 0)
+}
+
+/// The current buffer once its memline is open.
+fn current_opened_mut<'a>() -> Option<LiveBufferMut<'a>> {
+    let mut buf = current_live_mut()?;
+    // SAFETY: Opening only needs a live current buffer, which it leaves in place.
+    let opened =
+        !lines_mut(&mut buf).file.is_null() || unsafe { reovim_upcall_l2_ml_open_buffer() } != 0;
+    opened.then_some(buf)
+}
+
 fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noalloc: bool) -> i32 {
     if !noalloc
         && !is_large_file(buf)
@@ -2130,10 +2146,7 @@ fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noal
 /// Overwrites line `n` in place inside its memline data block when its byte length is unchanged
 /// and no `on_bytes` update callbacks or dirty/allocated cached line flags are active.
 /// Returns `true` if replaced in place, `false` if the caller should fall back to `ml_replace`.
-///
-/// # Safety
-/// Current buffer and host pointers are live; `new_bytes` contains no interior NUL bytes.
-pub unsafe fn reovim_ml_replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
+fn replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
     let Some(mut buf) = current_live_mut() else {
         return false;
     };
@@ -3435,9 +3448,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_buffer(
     };
     ml_append_flush_live(&mut buf, n, slice, i32::from(newfile))
 }
-/// # Safety
-/// Current buffer and line number obey Native delete flags and cache ownership.
-pub unsafe extern "C-unwind" fn reovim_ml_delete_current(n: i32, flags: i32) -> i32 {
+/// Deletes line `n` of the current buffer; 0 when there is no such line.
+pub extern "C-unwind" fn reovim_ml_delete_current(n: i32, flags: i32) -> i32 {
     let Some(mut buf) = current_live_mut() else {
         return 0;
     };

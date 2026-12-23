@@ -625,7 +625,7 @@ fn preserve(live_b: LiveBuffer<'_>, message: bool, fsync: bool, before_write: bo
         }
         reovim_base::editor_globals::set_got_int(false);
         reovim_ml_flush(b, false);
-        if reovim_storage::large_file::is_active(b) {
+        if reovim_storage::large_file::is_active(live_b) {
             let (_, flags) = preserve_sync_flags(before_write, fsync, false);
             let blocks = live_b
                 .read_linked::<MemfileTag>(buf::MEMFILE)
@@ -748,7 +748,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                     crate::value::window::host::is_buffer_changed(buf_ref),
                 );
                 let m = mf_now.as_ptr().cast::<memfile::MemFile>();
-                let blocks = if reovim_storage::large_file::is_active(b) {
+                let blocks = if reovim_storage::large_file::is_active(buf_ref) {
                     sync_large_file(buf_ref, mf_now, false, || {
                         let typed = check_char != 0
                             && crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail();

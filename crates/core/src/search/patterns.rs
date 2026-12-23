@@ -2588,14 +2588,12 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                             } else {
                                 None
                             };
+                            let Some(live) = reovim_base::typed_refs::LiveBuffer::from_raw(buf)
+                            else {
+                                break 'lines;
+                            };
                             match crate::storage::parallel_search::find_first_matching_line(
-                                buf,
-                                r_lo,
-                                r_hi,
-                                dir,
-                                sp,
-                                Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
-                                deadline,
+                                live, r_lo, r_hi, dir, sp, deadline,
                             ) {
                                 crate::storage::parallel_search::ScanOutcome::Done(Some(hit)) => {
                                     line_number = hit;

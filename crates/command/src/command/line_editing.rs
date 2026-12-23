@@ -232,14 +232,52 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
 
 /// Saves lines `first..=last` for undo; false when the buffer cannot be changed.
 pub(super) fn save_range(first: i32, last: i32) -> bool {
-    // SAFETY: The command's range is validated against the current buffer.
-    unsafe { crate::storage::undo::reovim_undo_save_current(first - 1, last + 1) != 0 }
+    crate::storage::undo::reovim_undo_save_current(first - 1, last + 1) != 0
+}
+
+/// How much text a change removes or adds: whole lines, columns of the last one, and bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Extent {
+    pub(super) lines: i32,
+    pub(super) columns: i32,
+    pub(super) bytes: isize,
+}
+
+impl Extent {
+    /// `len` bytes inside one line.
+    pub(super) fn in_line(len: usize) -> Self {
+        Self {
+            lines: 0,
+            columns: len as i32,
+            bytes: len as isize,
+        }
+    }
+}
+
+/// Moves the extmarks of the current buffer, and tells its listeners, when `old` at `row` and
+/// `column` (from 0) became `new`. Undo does the same backwards.
+pub(super) fn splice_marks((row, column): (i32, i32), old: Extent, new: Extent) {
+    const FOR_UNDO: i32 = 1;
+    // SAFETY: The current buffer is live; marks outside the splice are only moved.
+    unsafe {
+        crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
+            super::ranges::cur_buffer(),
+            row,
+            column,
+            old.lines,
+            old.columns,
+            old.bytes,
+            new.lines,
+            new.columns,
+            new.bytes,
+            FOR_UNDO,
+        );
+    }
 }
 
 /// Deletes line `lnum` of the current buffer, which undo has saved.
 pub(super) fn delete_line(lnum: i32) {
-    // SAFETY: Memline refuses a line that is not in the current buffer.
-    unsafe { crate::storage::memline::reovim_ml_delete_current(lnum, 0) };
+    crate::storage::memline::reovim_ml_delete_current(lnum, 0);
 }
 
 /// Inserts `text` below line `after` of the current buffer.

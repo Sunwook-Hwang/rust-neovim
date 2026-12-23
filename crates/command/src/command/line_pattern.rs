@@ -1,7 +1,7 @@
 //! The compiled pattern of a command that works on whole lines: `:global` and `:substitute`.
 use super::{
     ex_cmds_retired::{re_multiline, search_regcomp, vim_regfree},
-    ranges::{cur_buffer, cur_window},
+    ranges::{cur_buffer, cur_window, live_buffer},
 };
 use crate::{
     regex::{MultiMatch, reovim_vim_regexec_multi},
@@ -136,9 +136,7 @@ impl LinePattern {
         let Some(simple) = simple else {
             return ScanOutcome::Fallback;
         };
-        let interrupt = crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck;
-        // SAFETY: The current buffer is live, and this is the main thread, which owns its lines.
-        match unsafe { scan_matching_lines(cur_buffer(), first, last, simple, Some(interrupt)) } {
+        match scan_matching_lines(live_buffer(), first, last, simple, None) {
             ScanOutcome::Done(hits) => ScanOutcome::Done(
                 hits.into_iter()
                     .filter(|hit| {

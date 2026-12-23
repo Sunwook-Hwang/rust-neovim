@@ -213,8 +213,7 @@ fn replace(n: i32, line: XmallocLineBuf) {
 
 #[inline]
 fn save(a: i32, b: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `curbuf` undo state is live.
-    unsafe { undo::reovim_undo_save_current(a, b) != 0 }
+    undo::reovim_undo_save_current(a, b) != 0
 }
 
 #[inline]

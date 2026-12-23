@@ -222,8 +222,7 @@ fn changed_lines_full(lnum: i32, lnume: i32) {
 
 #[inline]
 fn u_save(top: i32, bot: i32) -> bool {
-    // SAFETY: Main-thread editor runtime; `curbuf` undo state is live for `top..bot`.
-    unsafe { ops_hf::u_save(top, bot) != 0 }
+    ops_hf::u_save(top, bot) != 0
 }
 
 #[inline]

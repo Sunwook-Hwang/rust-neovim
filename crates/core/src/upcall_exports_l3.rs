@@ -567,8 +567,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_cursor_line(
 /// Saves undo state at cursor and returns whether `u_save_cursor` succeeded (`OK == 1`).
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_undo_save_cursor")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_undo_save_cursor() -> bool {
-    // SAFETY: calls global `reovim_undo_save_cursor`.
-    unsafe { crate::storage::undo::reovim_undo_save_cursor() == 1 }
+    crate::storage::undo::reovim_undo_save_cursor() == 1
 }
 
 /// # Safety

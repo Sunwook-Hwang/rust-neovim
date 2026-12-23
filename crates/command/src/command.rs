@@ -190,6 +190,7 @@ pub mod file_edit;
 
 mod substitute_argument;
 pub mod substitute_controller;
+mod substitute_literal;
 
 pub mod ex_cmds_retired;
 pub mod ex_docmd_retired;

@@ -189,6 +189,7 @@ dependencies = [
 name = "reovim-base"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "mimalloc",
 ]
 

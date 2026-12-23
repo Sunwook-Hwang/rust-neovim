@@ -2332,8 +2332,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn ml_delete_current(line: i32, flags: i32) -> i32 {
-        // SAFETY: `line` is a valid line number in `curbuf`.
-        unsafe { crate::storage::memline::reovim_ml_delete_current(line, flags) }
+        crate::storage::memline::reovim_ml_delete_current(line, flags)
     }
 
     #[inline]

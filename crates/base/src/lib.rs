@@ -46,6 +46,7 @@ pub mod key_trace;
 pub mod keycodes;
 pub mod layout;
 pub mod libc_ext;
+pub mod literal_replace;
 pub mod live_state;
 pub mod logging_records;
 pub mod logging_trace;

@@ -95,7 +95,7 @@ pub fn undo_apply(undo: bool, event: bool) {
             let mut empty = false;
             let new_array = if old_size > 0
                 && old_size == new_size
-                && !crate::large_file::is_active(buf.as_ptr())
+                && !crate::large_file::is_active(buf.as_ref())
             {
                 let array = allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
                     .cast::<*mut u8>();

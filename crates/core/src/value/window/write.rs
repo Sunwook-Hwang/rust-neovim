@@ -1670,7 +1670,7 @@ fn buf_write(
                     && state.fd >= 0
                     && !mac
                     && start <= end
-                    && reovim_storage::large_file::is_active(buffer)
+                    && LiveBuffer::from_raw(buffer).is_some_and(reovim_storage::large_file::is_active)
                 {
                     // Flush any buffered header bytes (e.g. BOM) before streaming directly to `fd`.
                     let mut flush_ok = true;

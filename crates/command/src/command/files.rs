@@ -84,7 +84,7 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
         return;
     }
     // SAFETY: The range check kept `line2` inside the buffer.
-    if unsafe { super::ex_docmd_retired::u_save(e.line2, e.line2 + 1) } == 0 {
+    if super::ex_docmd_retired::u_save(e.line2, e.line2 + 1) == 0 {
         return;
     }
     let (full, short) = if e.arg().is_empty() {
