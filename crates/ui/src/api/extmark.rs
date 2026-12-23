@@ -2194,6 +2194,9 @@ pub fn buf_loaded_line_count(buf: i32) -> Option<i32> {
 /// Converts LSP `(start_line, start_char, end_line, end_char)` ranges into byte columns
 /// `(start_col, end_col)` directly from memline for a loaded buffer.
 ///
+/// As in `vim.lsp.diagnostic`, the end line is read only when it comes after the start line: a
+/// reversed range has its end character converted on the start line.
+///
 /// Returns `false` if the buffer does not exist or is not loaded.
 ///
 /// Must be called on the main editor thread with live Neovim state.
@@ -2214,7 +2217,7 @@ pub fn resolve_lsp_ranges(
     out_cols.reserve(ranges.len());
 
     for &(start_line, start_char, end_line, end_char) in ranges {
-        let cols = if end_line == start_line {
+        let cols = if end_line <= start_line {
             with_buf_line_bytes(b, count, start_line, |bytes| {
                 (
                     str_byteindex(bytes, encoding, start_char) as i32,

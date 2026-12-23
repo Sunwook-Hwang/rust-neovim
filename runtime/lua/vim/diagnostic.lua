@@ -451,10 +451,11 @@ local diag_templates = {} --- @type table<integer,table<integer,table>>
 local diag_ns_keys = {} --- @type table<integer,table<integer,true>>
 local diag_wipeout_watched = {} --- @type table<integer,true>
 local diag_wipeout_group = api.nvim_create_augroup('nvim.diagnostic.buf_wipeout', {})
+--- Every function that looks at the diagnostics of one buffer calls this first: creating the
+--- autocommand is what raises for a buffer that does not exist.
 local function ensure_wipeout_watch(bufnr)
   if not diag_wipeout_watched[bufnr] then
     assert(bufnr > 0, 'Invalid buffer number')
-    diag_wipeout_watched[bufnr] = true
     api.nvim_create_autocmd('BufWipeout', {
       group = diag_wipeout_group,
       buf = bufnr,
@@ -469,7 +470,27 @@ local function ensure_wipeout_watch(bufnr)
         end
       end,
     })
+    diag_wipeout_watched[bufnr] = true
   end
+end
+
+--- Resolves the buffer of a query. Nothing looks at it if the query names no namespace at all.
+local function resolve_filter_buf(bufnr, opts)
+  local resolved = bufnr and vim._resolve_bufnr(bufnr) or nil
+  local namespace = opts and opts.namespace
+  if resolved and not (type(namespace) == 'table' and next(namespace) == nil) then
+    ensure_wipeout_watch(resolved)
+  end
+  return resolved
+end
+
+--- Namespaces with diagnostics in `bufnr`, which must exist.
+local function buf_namespaces(bufnr)
+  if rvim_diag then
+    ensure_wipeout_watch(bufnr)
+    return rvim_diag.diag_namespaces(bufnr)
+  end
+  return vim.tbl_keys(diagnostic_cache[bufnr])
 end
 
 local function mark_diag_ns(bufnr, namespace)
@@ -592,6 +613,7 @@ end
 --- @return integer
 local function count_sources(bufnr)
   if rvim_diag then
+    ensure_wipeout_watch(bufnr)
     return rvim_diag.diag_count_sources(bufnr)
   end
   local seen = {} --- @type table<string,true>
@@ -976,7 +998,7 @@ end
 --- @return vim.Diagnostic[]
 local function get_diagnostics(bufnr, opts, clamp)
   if rvim_diag then
-    local resolved = bufnr and vim._resolve_bufnr(bufnr) or nil
+    local resolved = resolve_filter_buf(bufnr, opts)
     return diag_get_ordered(resolved, opts, clamp, false)
   end
   opts = opts or {}
@@ -2053,7 +2075,7 @@ function M.get(bufnr, opts)
   vim.validate('opts', opts, 'table', true)
 
   if rvim_diag then
-    local resolved = bufnr and vim._resolve_bufnr(bufnr) or nil
+    local resolved = resolve_filter_buf(bufnr, opts)
     if
       resolved
       and (
@@ -2128,7 +2150,7 @@ function M.count(bufnr, opts)
   vim.validate('opts', opts, 'table', true)
 
   if rvim_diag then
-    local resolved = bufnr and vim._resolve_bufnr(bufnr) or nil
+    local resolved = resolve_filter_buf(bufnr, opts)
     return rvim_diag.diag_count(resolved, opts, is_enabled_pair)
   end
 
@@ -3551,8 +3573,7 @@ function M.hide(namespace, bufnr)
   local buffers = bufnr and { vim._resolve_bufnr(bufnr) }
     or (rvim_diag and rvim_diag.diag_buffers() or vim.tbl_keys(diagnostic_cache))
   for _, iter_bufnr in ipairs(buffers) do
-    local namespaces = namespace and { namespace }
-      or (rvim_diag and rvim_diag.diag_namespaces(iter_bufnr) or vim.tbl_keys(diagnostic_cache[iter_bufnr]))
+    local namespaces = namespace and { namespace } or buf_namespaces(iter_bufnr)
     for _, iter_namespace in ipairs(namespaces) do
       cancel_chunk_show(iter_bufnr, iter_namespace)
       for _, handler in pairs(M.handlers) do
@@ -3620,14 +3641,8 @@ function M.show(namespace, bufnr, diagnostics, opts)
     else
       -- namespace is nil
       bufnr = vim._resolve_bufnr(bufnr)
-      if rvim_diag then
-        for _, iter_namespace in ipairs(rvim_diag.diag_namespaces(bufnr)) do
-          M.show(iter_namespace, bufnr, nil, opts)
-        end
-      else
-        for iter_namespace in pairs(diagnostic_cache[bufnr]) do
-          M.show(iter_namespace, bufnr, nil, opts)
-        end
+      for _, iter_namespace in ipairs(buf_namespaces(bufnr)) do
+        M.show(iter_namespace, bufnr, nil, opts)
       end
     end
     return
@@ -3642,6 +3657,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
   if diagnostics then
     has_diags = not vim.tbl_isempty(diagnostics)
   elseif rvim_diag then
+    ensure_wipeout_watch(resolved_bufnr)
     has_diags = rvim_diag.diag_has(resolved_bufnr, namespace)
   else
     local cached = diagnostic_cache[resolved_bufnr][namespace]
@@ -4181,12 +4197,12 @@ function M.reset(namespace, bufnr)
   local buffers = bufnr and { vim._resolve_bufnr(bufnr) }
     or (rvim_diag and rvim_diag.diag_buffers() or vim.tbl_keys(diagnostic_cache))
   for _, iter_bufnr in ipairs(buffers) do
-    local namespaces = namespace and { namespace }
-      or (rvim_diag and rvim_diag.diag_namespaces(iter_bufnr) or vim.tbl_keys(diagnostic_cache[iter_bufnr]))
+    local namespaces = namespace and { namespace } or buf_namespaces(iter_bufnr)
     for _, iter_namespace in ipairs(namespaces) do
       set_diag_template(iter_bufnr, iter_namespace, nil)
       clear_diag_ns(iter_bufnr, iter_namespace)
       if rvim_diag then
+        ensure_wipeout_watch(iter_bufnr)
         rvim_diag.diag_clear(iter_bufnr, iter_namespace)
       else
         diagnostic_cache[iter_bufnr][iter_namespace] = nil
