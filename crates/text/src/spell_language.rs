@@ -162,7 +162,9 @@ unsafe extern "C" fn runtime_callback(
 ) -> bool {
     callback(count, names, all, cookie.cast::<LoadState>())
 }
-fn load(lang_cstr: &CStr) {
+/// Loads the spell files of `lang_cstr`. `again`: an earlier call for the same part of `'spelllang'`
+/// already ran the SpellFileMissing autocommands and gave the warning.
+fn load(lang_cstr: &CStr, again: bool) {
     let lang: *const u8 = lang_cstr.as_ptr().cast();
     // SAFETY: `lang` is a valid NUL-terminated `CStr`; runtimepath and buffer lock run on the main thread.
     unsafe {
@@ -197,6 +199,7 @@ fn load(lang_cstr: &CStr) {
                 if result == 0
                     && state.sl_lang[0] != 0
                     && round == 1
+                    && !again
                     && apply_autocmds(
                         106,
                         lang.cast_mut(),
@@ -212,7 +215,9 @@ fn load(lang_cstr: &CStr) {
             break;
         }
         if result == 0 {
-            if reovim_base::editor_globals::starting() != 0 {
+            if again {
+                // The user has seen the warning.
+            } else if reovim_base::editor_globals::starting() != 0 {
                 let mut command = [0u8; 512];
                 join(
                     &mut command,
@@ -304,7 +309,10 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
         let mut nobreak = false;
         let result = 'parse: {
             let mut source = copy;
+            // The part of 'spelllang' up to here was visited before an autocommand freed the files.
+            let mut visited = copy;
             while *source != 0 {
+                let again = source < visited;
                 let len = part(&mut source, name, 254);
                 let mut region: *mut u8 = ptr::null_mut();
                 if !characters::reovim_spell_valid_language(name) {
@@ -362,12 +370,24 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     if filename {
                         spell_file_read::reovim_spell_file_load(name, name, ptr::null_mut(), false);
                     } else {
-                        load(CStr::from_ptr(name.cast()));
+                        let freed = dictionary::times_freed();
+                        load(CStr::from_ptr(name.cast()), again);
                         if !bufref_and_win_valid((&raw mut reference).cast(), w) {
                             break 'parse c"E797: SpellFileMissing autocommand deleted buffer"
                                 .as_ptr()
                                 .cast_mut()
                                 .cast();
+                        }
+                        if dictionary::times_freed() != freed {
+                            // `array` points at freed spell files: collect the languages again.
+                            array.len = 0;
+                            dictionary::clear_midword(w);
+                            use_region = ptr::null_mut();
+                            dont_use_region = false;
+                            nobreak = false;
+                            visited = source;
+                            source = copy;
+                            continue;
                         }
                     }
                 }
@@ -394,7 +414,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                                     if (*language).sl_regions[0] != 0 {
                                         mask = 0;
                                     }
-                                } else {
+                                } else if source >= visited {
                                     crate::spell_affix::smsg_fmt(
                                         0,
                                         b"Warning: region %s not supported",

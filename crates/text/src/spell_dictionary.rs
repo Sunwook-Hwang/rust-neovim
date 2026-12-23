@@ -14,7 +14,7 @@ use crate::{
         reovim_upcall_l3_regex_free_program as regex_free_program,
     },
 };
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf, win};
 use reovim_base::{allocation, live_state};
@@ -573,7 +573,15 @@ pub(crate) fn delete_wordlist() {
     }
     let _ = take_int_wordlist();
 }
+/// How often `free_all` ran. A list that no block owns yet points at freed files when this changed.
+static TIMES_FREED: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn times_freed() -> u32 {
+    TIMES_FREED.load(Ordering::Relaxed)
+}
+
 pub(crate) fn free_all() {
+    TIMES_FREED.fetch_add(1, Ordering::Relaxed);
     for buffer in live_state::buffers() {
         SpellBlock::of_buffer(buffer).clear_languages();
     }
