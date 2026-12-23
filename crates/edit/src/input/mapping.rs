@@ -1987,7 +1987,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     } else {
         let mode=crate::value::typval_retired::reovim_value_string(arguments,number_buffer.as_mut_ptr(),true);if mode.is_null() {return;}
         abbreviation=host::boolean(arguments.add(1)) as i32;
-        if crate::value::expression::reovim_tv_check_for_dict_arg(arguments,2)==0 {return;}
+        if crate::value::expression::entry_tv_check_for_dict_arg(arguments,2)==0 {return;}
         dictionary=(*arguments.add(2)).data.dict;mode
     };
     let mode=reovim_get_map_mode_string(mode_text,abbreviation!=0);

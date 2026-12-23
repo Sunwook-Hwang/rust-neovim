@@ -190,16 +190,8 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
     if args.len() < 2 {
         return None;
     }
-    if super::super::argument::<{ 1 << LIST }, false>(
-        &args[0],
-        0,
-        c"E1211: List required for argument %d",
-    ) == 0
-        || super::super::argument::<{ 1 << LIST }, false>(
-            &args[1],
-            1,
-            c"E1211: List required for argument %d",
-        ) == 0
+    if !super::super::ArgType::List.check(&args[0], 0)
+        || !super::super::ArgType::List.check(&args[1], 1)
         || (args.len() >= 3 && !safe_tv::check_dict_arg(args, 2))
     {
         return None;

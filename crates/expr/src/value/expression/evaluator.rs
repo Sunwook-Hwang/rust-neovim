@@ -601,21 +601,13 @@ impl Drop for CompiledRegex {
 
 #[inline]
 fn check_list_arg(args: &[Value], idx: usize) -> bool {
-    args.get(idx).is_some_and(|v| {
-        argument::<{ 1 << LIST }, false>(v, idx as i32, c"E1211: List required for argument %d")
-            != 0
-    })
+    args.get(idx).is_some_and(|v| ArgType::List.check(v, idx))
 }
 
 #[inline]
 fn check_string_or_number_arg(args: &[Value], idx: usize) -> bool {
-    args.get(idx).is_some_and(|v| {
-        argument::<{ (1 << STRING) | (1 << NUMBER) }, false>(
-            v,
-            idx as i32,
-            c"E1220: String or Number required for argument %d",
-        ) != 0
-    })
+    args.get(idx)
+        .is_some_and(|v| ArgType::StringOrNumber.check(v, idx))
 }
 
 #[inline]

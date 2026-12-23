@@ -279,239 +279,120 @@ macro_rules! expression {
     };
 }
 pub mod executor;
-#[inline]
-fn is_valid_typed_arg(kind: i32, number_val: i64, mask: u32, bool_number: bool) -> bool {
-    (mask & (1 << kind)) != 0 && (!bool_number || kind != NUMBER || matches!(number_val, 0 | 1))
+/// Type a builtin argument must have, with Neovim's diagnostic for a mismatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ArgType {
+    Blob,
+    Bool,
+    Dict,
+    FloatOrNumber,
+    List,
+    ListOrBlob,
+    Number,
+    String,
+    StringOrFunc,
+    StringOrList,
+    StringOrListOrBlob,
+    StringOrNumber,
 }
-fn argument<const MASK: u32, const BOOL_NUMBER: bool>(tv: &Value, idx: i32, message: &CStr) -> i32 {
-    let number_val = match tv.scalar_snapshot() {
-        Some(crate::value::ScalarSnapshot::Number(n)) => n,
-        _ => 0,
-    };
-    if is_valid_typed_arg(tv.kind, number_val, MASK, BOOL_NUMBER) {
-        1
-    } else {
-        safe_tv::emit_arg_error(message, idx + 1);
-        0
+
+impl ArgType {
+    /// Accepted `typval_T` kinds, one bit per kind.
+    const fn kinds(self) -> u32 {
+        match self {
+            Self::Blob => 1 << BLOB,
+            Self::Bool => (1 << BOOL) | (1 << NUMBER),
+            Self::Dict => 1 << DICT,
+            Self::FloatOrNumber => (1 << FLOAT) | (1 << NUMBER),
+            Self::List => 1 << LIST,
+            Self::ListOrBlob => (1 << LIST) | (1 << BLOB),
+            Self::Number => 1 << NUMBER,
+            Self::String => 1 << STRING,
+            Self::StringOrFunc => (1 << STRING) | (1 << FUNC) | (1 << PARTIAL),
+            Self::StringOrList => (1 << STRING) | (1 << LIST),
+            Self::StringOrListOrBlob => (1 << STRING) | (1 << LIST) | (1 << BLOB),
+            Self::StringOrNumber => (1 << STRING) | (1 << NUMBER),
+        }
+    }
+
+    const fn message(self) -> &'static CStr {
+        match self {
+            Self::Blob => c"E1238: Blob required for argument %d",
+            Self::Bool => c"E1212: Bool required for argument %d",
+            Self::Dict => c"E1206: Dictionary required for argument %d",
+            Self::FloatOrNumber => c"E1219: Float or Number required for argument %d",
+            Self::List => c"E1211: List required for argument %d",
+            Self::ListOrBlob => c"E1226: List or Blob required for argument %d",
+            Self::Number => c"E1210: Number required for argument %d",
+            Self::String => c"E1174: String required for argument %d",
+            Self::StringOrFunc => c"E1256: String or function required for argument %d",
+            Self::StringOrList => c"E1222: String or List required for argument %d",
+            Self::StringOrListOrBlob => c"E1252: String, List or Blob required for argument %d",
+            Self::StringOrNumber => c"E1220: String or Number required for argument %d",
+        }
+    }
+
+    /// Whether `tv` has this type; a `Bool` argument also takes the Numbers 0 and 1.
+    #[inline]
+    fn accepts(self, tv: &Value) -> bool {
+        (self.kinds() & (1 << tv.kind)) != 0
+            && (self != Self::Bool
+                || match tv.scalar_snapshot() {
+                    Some(crate::value::ScalarSnapshot::Number(n)) => matches!(n, 0 | 1),
+                    _ => true,
+                })
+    }
+
+    /// Checks zero-based argument `idx`, reporting a mismatch to the user.
+    #[inline]
+    pub(crate) fn check(self, tv: &Value, idx: usize) -> bool {
+        let ok = self.accepts(tv);
+        if !ok {
+            safe_tv::emit_arg_error(self.message(), idx as i32 + 1);
+        }
+        ok
+    }
+
+    /// Checks slot `idx` of `args`; an absent argument is a mismatch and is reported.
+    #[inline]
+    fn check_slot(self, args: &[Value], idx: usize) -> bool {
+        self.check(args.get(idx).unwrap_or(&empty_value()), idx)
     }
 }
-#[inline]
-fn check_arg_slot<const MASK: u32, const BOOL_NUMBER: bool>(
-    args: &[Value],
-    idx: usize,
-    message: &CStr,
-) -> bool {
-    let unknown = empty_value();
-    let tv = args.get(idx).unwrap_or(&unknown);
-    argument::<MASK, BOOL_NUMBER>(tv, idx as i32, message) != 0
-}
-#[inline]
-fn check_arg_list_or_blob(args: &[Value], idx: usize) -> bool {
-    check_arg_slot::<{ (1 << LIST) | (1 << BLOB) }, false>(
-        args,
-        idx,
-        c"E1226: List or Blob required for argument %d",
-    )
-}
-#[inline]
-fn check_arg_string_or_func(args: &[Value], idx: usize) -> bool {
-    check_arg_slot::<{ (1 << STRING) | (1 << FUNC) | (1 << PARTIAL) }, false>(
-        args,
-        idx,
-        c"E1256: String or function required for argument %d",
-    )
-}
-#[inline]
-fn check_arg_string_or_list_or_blob(args: &[Value], idx: usize) -> bool {
-    check_arg_slot::<{ (1 << STRING) | (1 << LIST) | (1 << BLOB) }, false>(
-        args,
-        idx,
-        c"E1252: String, List or Blob required for argument %d",
-    )
-}
-#[inline]
-fn check_nonempty_string_val(tv: &Value, idx: i32) -> i32 {
-    if argument::<{ 1 << STRING }, false>(tv, idx, c"E1174: String required for argument %d") == 0 {
-        return 0;
+
+/// `tv_check_for_nonempty_string_arg`.
+fn check_nonempty_string(tv: &Value, idx: usize) -> bool {
+    if !ArgType::String.check(tv, idx) {
+        return false;
     }
-    if safe_tv::get_string(tv).is_empty() {
-        safe_tv::emit_arg_error(c"E1175: Non-empty string required for argument %d", idx + 1);
-        0
-    } else {
-        1
+    let ok = !safe_tv::get_string(tv).is_empty();
+    if !ok {
+        safe_tv::emit_arg_error(
+            c"E1175: Non-empty string required for argument %d",
+            idx as i32 + 1,
+        );
     }
+    ok
 }
-#[inline]
-fn check_nonnull_dict_val(tv: &Value, idx: i32) -> i32 {
-    if argument::<{ 1 << DICT }, false>(tv, idx, c"E1206: Dictionary required for argument %d") == 0
-    {
-        return 0;
+
+/// `tv_check_for_nonnull_dict_arg`.
+fn check_nonnull_dict(tv: &Value, idx: usize) -> bool {
+    if !ArgType::Dict.check(tv, idx) {
+        return false;
     }
-    if tv.scalar_snapshot() == Some(crate::value::ScalarSnapshot::NullContainer(DICT)) {
+    let ok = safe_tv::dict_ref(tv).is_some();
+    if !ok {
         safe_tv::emit_arg_error(
             c"E1297: Non-NULL Dictionary required for argument %d",
-            idx + 1,
+            idx as i32 + 1,
         );
-        0
-    } else {
-        1
     }
+    ok
 }
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_blob_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ 1 << BLOB }, false>(tv, idx, c"E1238: Blob required for argument %d")
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_bool_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ (1 << BOOL) | (1 << NUMBER) }, true>(
-        tv,
-        idx,
-        c"E1212: Bool required for argument %d",
-    )
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_dict_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ 1 << DICT }, false>(tv, idx, c"E1206: Dictionary required for argument %d")
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_float_or_nr_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ (1 << FLOAT) | (1 << NUMBER) }, false>(
-        tv,
-        idx,
-        c"E1219: Float or Number required for argument %d",
-    )
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_list_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ 1 << LIST }, false>(tv, idx, c"E1211: List required for argument %d")
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_list_or_blob_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ (1 << LIST) | (1 << BLOB) }, false>(
-        tv,
-        idx,
-        c"E1226: List or Blob required for argument %d",
-    )
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_number_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ 1 << NUMBER }, false>(tv, idx, c"E1210: Number required for argument %d")
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_string_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ 1 << STRING }, false>(tv, idx, c"E1174: String required for argument %d")
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_string_or_func_arg(
-    args: *const Value,
-    idx: i32,
-) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ (1 << STRING) | (1 << FUNC) | (1 << PARTIAL) }, false>(
-        tv,
-        idx,
-        c"E1256: String or function required for argument %d",
-    )
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_string_or_list_arg(
-    args: *const Value,
-    idx: i32,
-) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ (1 << STRING) | (1 << LIST) }, false>(
-        tv,
-        idx,
-        c"E1222: String or List required for argument %d",
-    )
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_string_or_list_or_blob_arg(
-    args: *const Value,
-    idx: i32,
-) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ (1 << STRING) | (1 << LIST) | (1 << BLOB) }, false>(
-        tv,
-        idx,
-        c"E1252: String, List or Blob required for argument %d",
-    )
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_string_or_number_arg(
-    args: *const Value,
-    idx: i32,
-) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    argument::<{ (1 << STRING) | (1 << NUMBER) }, false>(
-        tv,
-        idx,
-        c"E1220: String or Number required for argument %d",
-    )
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_opt_bool_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    if tv.kind == UNKNOWN {
-        1
-    } else {
-        argument::<{ (1 << BOOL) | (1 << NUMBER) }, true>(
-            tv,
-            idx,
-            c"E1212: Bool required for argument %d",
-        )
-    }
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_nonempty_string_arg(
-    args: *const Value,
-    idx: i32,
-) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    check_nonempty_string_val(tv, idx)
-}
-/// # Safety
-/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
-pub unsafe extern "C" fn reovim_tv_check_for_nonnull_dict_arg(args: *const Value, idx: i32) -> i32 {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    check_nonnull_dict_val(tv, idx)
+
+/// `tv_check_for_opt_bool_arg`: an omitted (`UNKNOWN`) argument is accepted.
+fn check_opt_bool(tv: &Value, idx: usize) -> bool {
+    tv.kind == UNKNOWN || ArgType::Bool.check(tv, idx)
 }
 #[inline]
 fn tv_check_str_or_nr_error(kind: i32) -> Result<(), Option<&'static core::ffi::CStr>> {
@@ -2251,7 +2132,7 @@ fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
     }
 }
 fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
-    if !check_arg_string_or_list_or_blob(args, 0) {
+    if !ArgType::StringOrListOrBlob.check_slot(args, 0) {
         return;
     }
     match args[0].kind {
@@ -3238,8 +3119,8 @@ fn indexof_list(e: &ExpressionFrame, list_val: &Value, start: i64, expr: &mut Va
 }
 pub fn reovim_f_indexof(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, -1);
-    if !check_arg_list_or_blob(args, 0)
-        || !check_arg_string_or_func(args, 1)
+    if !ArgType::ListOrBlob.check_slot(args, 0)
+        || !ArgType::StringOrFunc.check_slot(args, 1)
         || (args.get(2).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_dict_arg(args, 2))
     {
         return;
@@ -3493,21 +3374,95 @@ expr_entry!("tv_check_num", entry_tv_check_num, reovim_tv_check_num, (tv: *const
 expr_entry!("tv_check_str", entry_tv_check_str, reovim_tv_check_str, (tv: *const Value) -> bool);
 expr_entry!("tv_get_lnum", entry_tv_get_lnum, reovim_tv_get_lnum, (tv: *const Value) -> i32);
 expr_entry!("tv_get_lnum_buf", entry_tv_get_lnum_buf, reovim_tv_get_lnum_buf, (tv: *const Value, buf: *const c_void) -> i32);
-expr_entry!("tv_check_for_string_arg", entry_tv_check_for_string_arg, reovim_tv_check_for_string_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_nonempty_string_arg", entry_tv_check_for_nonempty_string_arg, reovim_tv_check_for_nonempty_string_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_number_arg", entry_tv_check_for_number_arg, reovim_tv_check_for_number_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_float_or_nr_arg", entry_tv_check_for_float_or_nr_arg, reovim_tv_check_for_float_or_nr_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_bool_arg", entry_tv_check_for_bool_arg, reovim_tv_check_for_bool_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_opt_bool_arg", entry_tv_check_for_opt_bool_arg, reovim_tv_check_for_opt_bool_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_blob_arg", entry_tv_check_for_blob_arg, reovim_tv_check_for_blob_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_list_arg", entry_tv_check_for_list_arg, reovim_tv_check_for_list_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_dict_arg", entry_tv_check_for_dict_arg, reovim_tv_check_for_dict_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_nonnull_dict_arg", entry_tv_check_for_nonnull_dict_arg, reovim_tv_check_for_nonnull_dict_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_string_or_number_arg", entry_tv_check_for_string_or_number_arg, reovim_tv_check_for_string_or_number_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_string_or_list_arg", entry_tv_check_for_string_or_list_arg, reovim_tv_check_for_string_or_list_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_string_or_list_or_blob_arg", entry_tv_check_for_string_or_list_or_blob_arg, reovim_tv_check_for_string_or_list_or_blob_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_string_or_func_arg", entry_tv_check_for_string_or_func_arg, reovim_tv_check_for_string_or_func_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_list_or_blob_arg", entry_tv_check_for_list_or_blob_arg, reovim_tv_check_for_list_or_blob_arg, (args: *const Value, idx: i32) -> i32);
+
+/// C argument checkers: `args` is a builtin's argument array and `idx` a slot inside it.
+macro_rules! arg_entry {
+    ($c:literal, $name:ident, $check:expr) => {
+        /// # Safety
+        /// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name(args: *const Value, idx: i32) -> i32 {
+            // SAFETY: the caller passes an argument array with slot `idx` initialized.
+            let tv = unsafe { &*args.add(idx as usize) };
+            i32::from($check(tv, idx as usize))
+        }
+    };
+}
+arg_entry!(
+    "tv_check_for_string_arg",
+    entry_tv_check_for_string_arg,
+    (|tv, idx| ArgType::String.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_nonempty_string_arg",
+    entry_tv_check_for_nonempty_string_arg,
+    check_nonempty_string
+);
+arg_entry!(
+    "tv_check_for_number_arg",
+    entry_tv_check_for_number_arg,
+    (|tv, idx| ArgType::Number.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_float_or_nr_arg",
+    entry_tv_check_for_float_or_nr_arg,
+    (|tv, idx| ArgType::FloatOrNumber.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_bool_arg",
+    entry_tv_check_for_bool_arg,
+    (|tv, idx| ArgType::Bool.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_opt_bool_arg",
+    entry_tv_check_for_opt_bool_arg,
+    check_opt_bool
+);
+arg_entry!(
+    "tv_check_for_blob_arg",
+    entry_tv_check_for_blob_arg,
+    (|tv, idx| ArgType::Blob.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_list_arg",
+    entry_tv_check_for_list_arg,
+    (|tv, idx| ArgType::List.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_dict_arg",
+    entry_tv_check_for_dict_arg,
+    (|tv, idx| ArgType::Dict.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_nonnull_dict_arg",
+    entry_tv_check_for_nonnull_dict_arg,
+    check_nonnull_dict
+);
+arg_entry!(
+    "tv_check_for_string_or_number_arg",
+    entry_tv_check_for_string_or_number_arg,
+    (|tv, idx| ArgType::StringOrNumber.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_string_or_list_arg",
+    entry_tv_check_for_string_or_list_arg,
+    (|tv, idx| ArgType::StringOrList.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_string_or_list_or_blob_arg",
+    entry_tv_check_for_string_or_list_or_blob_arg,
+    (|tv, idx| ArgType::StringOrListOrBlob.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_string_or_func_arg",
+    entry_tv_check_for_string_or_func_arg,
+    (|tv, idx| ArgType::StringOrFunc.check(tv, idx))
+);
+arg_entry!(
+    "tv_check_for_list_or_blob_arg",
+    entry_tv_check_for_list_or_blob_arg,
+    (|tv, idx| ArgType::ListOrBlob.check(tv, idx))
+);
 
 #[cfg(test)]
 mod safe_helper_tests {
@@ -3869,23 +3824,23 @@ mod safe_helper_tests {
     #[test]
     fn typed_arg_validation_str_or_nr_and_abs_helpers() {
         use super::{
-            BOOL, FLOAT, LIST, NUMBER, STRING, UNKNOWN, is_valid_typed_arg,
-            tv_check_str_or_nr_error, vim_abs_i64,
+            ArgType, FLOAT, NUMBER, STRING, UNKNOWN, Value, empty_value, tv_check_str_or_nr_error,
+            vim_abs_i64,
         };
-        assert!(is_valid_typed_arg(STRING, 0, 1 << STRING, false));
-        assert!(!is_valid_typed_arg(LIST, 0, 1 << STRING, false));
-        assert!(is_valid_typed_arg(
-            NUMBER,
-            1,
-            (1 << BOOL) | (1 << NUMBER),
-            true
-        ));
-        assert!(!is_valid_typed_arg(
-            NUMBER,
-            2,
-            (1 << BOOL) | (1 << NUMBER),
-            true
-        ));
+        use crate::value::ScalarSnapshot;
+        let number = |n| Value::from_scalar(ScalarSnapshot::Number(n), 0);
+        let float = Value::from_scalar(ScalarSnapshot::Float(1.0), 0);
+        let boolean = Value::from_scalar(ScalarSnapshot::Bool(1), 0);
+        assert!(ArgType::Number.accepts(&number(7)));
+        assert!(ArgType::FloatOrNumber.accepts(&float));
+        assert!(!ArgType::StringOrNumber.accepts(&float));
+        assert!(!ArgType::List.accepts(&number(0)));
+        assert!(!ArgType::String.accepts(&empty_value()));
+        // A Bool argument takes a Bool or the Numbers 0 and 1 only.
+        assert!(ArgType::Bool.accepts(&boolean));
+        assert!(ArgType::Bool.accepts(&number(0)) && ArgType::Bool.accepts(&number(1)));
+        assert!(!ArgType::Bool.accepts(&number(2)));
+        assert!(!ArgType::Bool.accepts(&float));
 
         assert_eq!(tv_check_str_or_nr_error(NUMBER), Ok(()));
         assert_eq!(tv_check_str_or_nr_error(STRING), Ok(()));

@@ -320,14 +320,7 @@ pub(crate) fn check_str(v: &Value) -> bool {
 pub(crate) fn check_opt_bool_arg(args: &[Value], idx: usize) -> bool {
     match args.get(idx) {
         None => true,
-        Some(v) if v.kind == UNKNOWN => true,
-        Some(v) => {
-            argument::<{ (1 << BOOL) | (1 << NUMBER) }, true>(
-                v,
-                idx as i32,
-                c"E1212: Bool required for argument %d",
-            ) != 0
-        }
+        Some(v) => check_opt_bool(v, idx),
     }
 }
 
@@ -470,13 +463,7 @@ pub(crate) fn get_bool_checked(v: &Value) -> (i64, bool) {
 #[inline]
 pub(crate) fn check_string_arg(args: &[Value], idx: usize) -> bool {
     match args.get(idx) {
-        Some(v) => {
-            argument::<{ 1 << STRING }, false>(
-                v,
-                idx as i32,
-                c"E1174: String required for argument %d",
-            ) != 0
-        }
+        Some(v) => ArgType::String.check(v, idx),
         None => false,
     }
 }
@@ -485,13 +472,7 @@ pub(crate) fn check_string_arg(args: &[Value], idx: usize) -> bool {
 #[inline]
 pub(crate) fn check_number_arg(args: &[Value], idx: usize) -> bool {
     match args.get(idx) {
-        Some(v) => {
-            argument::<{ 1 << NUMBER }, false>(
-                v,
-                idx as i32,
-                c"E1210: Number required for argument %d",
-            ) != 0
-        }
+        Some(v) => ArgType::Number.check(v, idx),
         None => false,
     }
 }
@@ -500,13 +481,7 @@ pub(crate) fn check_number_arg(args: &[Value], idx: usize) -> bool {
 #[inline]
 pub(crate) fn check_dict_arg(args: &[Value], idx: usize) -> bool {
     match args.get(idx) {
-        Some(v) => {
-            argument::<{ 1 << DICT }, false>(
-                v,
-                idx as i32,
-                c"E1206: Dictionary required for argument %d",
-            ) != 0
-        }
+        Some(v) => ArgType::Dict.check(v, idx),
         None => false,
     }
 }

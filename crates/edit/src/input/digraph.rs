@@ -70,7 +70,7 @@ fn format_digraph_number(out: &mut [u8], number: i32) {
     let pos = w.pos;
     out[pos] = 0;
 }
-pub(crate) use crate::value::expression::reovim_tv_check_for_opt_bool_arg as optional_bool;
+pub(crate) use crate::value::expression::entry_tv_check_for_opt_bool_arg as optional_bool;
 pub(crate) use crate::value::reovim_tv_get_string_buf_chk as string_buffer_checked;
 #[inline]
 fn boolean(value: &Value) -> i64 {

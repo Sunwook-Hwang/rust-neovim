@@ -31,9 +31,9 @@ macro_rules! e {
 }
 
 e!(reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
-e!(reovim_upcall_l4e_x_tv_check_for_number_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_number_arg(args, idx));
-e!(reovim_upcall_l4e_x_tv_check_for_string_or_number_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_string_or_number_arg(args, idx));
-e!(reovim_upcall_l4e_x_tv_check_for_string_or_list_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_string_or_list_arg(args, idx));
+e!(reovim_upcall_l4e_x_tv_check_for_number_arg, (args: *const Tv, idx: N) -> N, ex::entry_tv_check_for_number_arg(args, idx));
+e!(reovim_upcall_l4e_x_tv_check_for_string_or_number_arg, (args: *const Tv, idx: N) -> N, ex::entry_tv_check_for_string_or_number_arg(args, idx));
+e!(reovim_upcall_l4e_x_tv_check_for_string_or_list_arg, (args: *const Tv, idx: N) -> N, ex::entry_tv_check_for_string_or_list_arg(args, idx));
 e!(reovim_upcall_l4e_x_tv_dict2list, (args: *mut Tv, ret: *mut Tv, what: N), ex::reovim_tv_dict2list(args, ret, what));
 e!(reovim_upcall_l4e_x_encode_tv2string, (tv: *mut Tv, len: *mut usize) -> *mut u8, ep::reovim_encode_tv2string(tv, len));
 e!(reovim_upcall_l4e_x_partial_name, (partial: *mut Partial) -> *mut u8, ee::reovim_partial_name(partial));
@@ -266,10 +266,10 @@ mod c6b {
     e!(reovim_upcall_l4e_e_cb_from_tv, (a: *mut Cb, b: *const Tv) -> B, ee::reovim_callback_from_typval(a, b));
     e!(reovim_upcall_l4e_e_cb_set_ref, (a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B, ee::reovim_set_ref_in_callback(a, b, c, d));
     e!(reovim_upcall_l4e_e_string2float, (a: U, b: *mut f64) -> usize, ex::reovim_string2float(a, b));
-    e!(reovim_upcall_l4e_e_tv_check_dict, (a: *const Tv, b: N) -> N, ex::reovim_tv_check_for_dict_arg(a, b));
-    e!(reovim_upcall_l4e_e_tv_check_nonempty_str, (a: *const Tv, b: N) -> N, ex::reovim_tv_check_for_nonempty_string_arg(a, b));
-    e!(reovim_upcall_l4e_e_tv_check_nonnull_dict, (a: *const Tv, b: N) -> N, ex::reovim_tv_check_for_nonnull_dict_arg(a, b));
-    e!(reovim_upcall_l4e_e_tv_check_str, (a: *const Tv, b: N) -> N, ex::reovim_tv_check_for_string_arg(a, b));
+    e!(reovim_upcall_l4e_e_tv_check_dict, (a: *const Tv, b: N) -> N, ex::entry_tv_check_for_dict_arg(a, b));
+    e!(reovim_upcall_l4e_e_tv_check_nonempty_str, (a: *const Tv, b: N) -> N, ex::entry_tv_check_for_nonempty_string_arg(a, b));
+    e!(reovim_upcall_l4e_e_tv_check_nonnull_dict, (a: *const Tv, b: N) -> N, ex::entry_tv_check_for_nonnull_dict_arg(a, b));
+    e!(reovim_upcall_l4e_e_tv_check_str, (a: *const Tv, b: N) -> N, ex::entry_tv_check_for_string_arg(a, b));
     e!(reovim_upcall_l4e_e_tv_check_str_or_nr, (a: *const Tv) -> B, ex::reovim_tv_check_str_or_nr(a));
     e!(reovim_upcall_l4e_e_tv_dict_watcher_free, (a: V), ex::reovim_tv_dict_watcher_free(a.cast()));
     e!(reovim_upcall_l4e_e_tv_dict_watcher_notify, (a: *mut crate::value::Dict, b: U, c: *mut Tv, d: *mut Tv), ex::reovim_tv_dict_watcher_notify(a, b, c, d));
@@ -335,8 +335,8 @@ mod c6b {
     e!(reovim_upcall_l4e_e_execute_common, (a: *mut Tv, b: *mut Tv, c: N), ee::capture::capture_funcs_retired::execute_common(a, b, c));
     e!(reovim_upcall_l4e_e_eexe_mod_op, (a: *mut Tv, b: *mut Tv, c: U) -> N, ex::executor::entry_eexe_mod_op(a, b, c));
     e!(reovim_upcall_l4e_e_value_check_lock, (a: N, b: U, c: usize) -> B, ex::reovim_value_check_lock(a, b, c));
-    e!(reovim_upcall_l4e_e_tv_check_blob, (a: *const Tv, b: N) -> N, ex::reovim_tv_check_for_blob_arg(a, b));
-    e!(reovim_upcall_l4e_e_tv_check_list, (a: *const Tv, b: N) -> N, ex::reovim_tv_check_for_list_arg(a, b));
+    e!(reovim_upcall_l4e_e_tv_check_blob, (a: *const Tv, b: N) -> N, ex::entry_tv_check_for_blob_arg(a, b));
+    e!(reovim_upcall_l4e_e_tv_check_list, (a: *const Tv, b: N) -> N, ex::entry_tv_check_for_list_arg(a, b));
 }
 
 // L3 regex shims into the expression text/evaluator code.
