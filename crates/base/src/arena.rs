@@ -2,12 +2,20 @@
 //! `TabpageId`, `FrameId`) for Stage 3 owned editor state.
 //!
 //! All storage, generational invalidation, and slot reuse in this module are 100% Safe Rust.
+//!
+//! # Address rule
+//!
+//! A stored value keeps its address from [`SlotArena::insert`] until [`SlotArena::remove`]:
+//! the arena grows by adding chunks and never reallocates an existing one. Plugins and exported
+//! functions hold `win_T *` / `buf_T *`, so an entity must not move while it is alive. At that
+//! edge [`SlotArena::id_at_addr`] turns an address back into the entity's ID.
 
 use core::{
     cmp::Ordering,
     fmt,
     hash::{Hash, Hasher},
     marker::PhantomData,
+    mem::size_of,
     num::NonZeroU64,
 };
 
@@ -149,14 +157,41 @@ struct Slot<T> {
     value: Option<T>,
 }
 
+/// Slot count of the first chunk; every later chunk doubles the one before it.
+const FIRST_CHUNK_SLOTS: usize = 4;
+
+/// Slot count of chunk number `chunk`.
+#[inline]
+const fn chunk_slots(chunk: usize) -> usize {
+    FIRST_CHUNK_SLOTS << chunk
+}
+
+/// Index of the first slot in chunk number `chunk`.
+#[inline]
+const fn chunk_start(chunk: usize) -> usize {
+    chunk_slots(chunk) - FIRST_CHUNK_SLOTS
+}
+
+/// Returns the `(chunk, offset)` that holds slot `index`.
+#[inline]
+const fn locate(index: usize) -> (usize, usize) {
+    let biased = index + FIRST_CHUNK_SLOTS;
+    let chunk = (biased.ilog2() - FIRST_CHUNK_SLOTS.ilog2()) as usize;
+    (chunk, biased - chunk_slots(chunk))
+}
+
 /// 100% Safe Rust generational slot arena.
+///
+/// Slots live in chunks of doubling size. A chunk is allocated once at its full capacity, so a
+/// value never moves while it is alive, and finding a slot by index is O(1).
 ///
 /// Removing a value bumps the slot's generation and pushes its index onto an internal
 /// free list for O(1) reuse. Any stale [`SlotId`] pointing to a removed or reused slot
 /// deterministically resolves to `None`.
 #[derive(Debug)]
 pub struct SlotArena<Tag, T> {
-    slots: Vec<Slot<T>>,
+    chunks: Vec<Vec<Slot<T>>>,
+    slot_count: usize,
     free_list: Vec<u32>,
     len: usize,
     _tag: PhantomData<fn() -> Tag>,
@@ -174,18 +209,8 @@ impl<Tag, T> SlotArena<Tag, T> {
     #[inline]
     pub const fn new() -> Self {
         Self {
-            slots: Vec::new(),
-            free_list: Vec::new(),
-            len: 0,
-            _tag: PhantomData,
-        }
-    }
-
-    /// Creates an empty arena with pre-allocated slot capacity.
-    #[inline]
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            slots: Vec::with_capacity(capacity),
+            chunks: Vec::new(),
+            slot_count: 0,
             free_list: Vec::new(),
             len: 0,
             _tag: PhantomData,
@@ -206,19 +231,30 @@ impl<Tag, T> SlotArena<Tag, T> {
 
     /// Returns the total number of allocated slots (live + vacant).
     #[inline]
-    pub fn capacity(&self) -> usize {
-        self.slots.len()
+    pub const fn capacity(&self) -> usize {
+        self.slot_count
     }
 
-    /// Reserves a slot index and returns `(index, generation, reused)`.
-    fn allocate_slot_id(&mut self) -> (u32, u32, bool) {
-        if let Some(index) = self.free_list.pop() {
-            let generation = self.slots[index as usize].generation;
-            (index, generation, true)
-        } else {
-            let index = u32::try_from(self.slots.len()).expect("SlotArena exceeded u32::MAX slots");
-            (index, 1, false)
+    #[inline]
+    fn slot(&self, index: u32) -> Option<&Slot<T>> {
+        let (chunk, offset) = locate(index as usize);
+        self.chunks.get(chunk)?.get(offset)
+    }
+
+    #[inline]
+    fn slot_mut(&mut self, index: u32) -> Option<&mut Slot<T>> {
+        let (chunk, offset) = locate(index as usize);
+        self.chunks.get_mut(chunk)?.get_mut(offset)
+    }
+
+    /// Appends a slot, opening a new chunk when the last one is full.
+    fn push_slot(&mut self, slot: Slot<T>) {
+        let (chunk, _) = locate(self.slot_count);
+        if chunk == self.chunks.len() {
+            self.chunks.push(Vec::with_capacity(chunk_slots(chunk)));
         }
+        self.chunks[chunk].push(slot);
+        self.slot_count += 1;
     }
 
     /// Inserts `value` into the arena and returns its generational [`SlotId`].
@@ -230,33 +266,26 @@ impl<Tag, T> SlotArena<Tag, T> {
     /// Inserts a value constructed from its assigned [`SlotId`].
     ///
     /// If `f` panics before returning, the reserved slot index is not leaked onto
-    /// a corrupted occupied state (a reused index is returned to `free_list`).
+    /// a corrupted occupied state.
     pub fn insert_with_id(&mut self, f: impl FnOnce(SlotId<Tag>) -> T) -> SlotId<Tag> {
-        let (index, generation, reused) = self.allocate_slot_id();
+        let reused = self.free_list.last().copied();
+        let (index, generation) = match reused {
+            Some(index) => (index, self.slot(index).map_or(1, |slot| slot.generation)),
+            None => (
+                u32::try_from(self.slot_count).expect("SlotArena exceeded u32::MAX slots"),
+                1,
+            ),
+        };
         let id = SlotId::from_parts(index, generation);
-        if reused {
-            // Re-push on unwind so a panicking constructor does not leak the free slot.
-            struct Rollback<'a>(&'a mut Vec<u32>, u32, bool);
-            impl Drop for Rollback<'_> {
-                fn drop(&mut self) {
-                    if self.2 {
-                        self.0.push(self.1);
-                    }
-                }
+        // The slot stays free until `f` has returned, so a panicking constructor leaks nothing.
+        let value = Some(f(id));
+        if reused.is_some() {
+            self.free_list.pop();
+            if let Some(slot) = self.slot_mut(index) {
+                slot.value = value;
             }
-            let mut guard = Rollback(&mut self.free_list, index, true);
-            let value = f(id);
-            guard.2 = false;
-            drop(guard);
-            let slot = &mut self.slots[index as usize];
-            debug_assert!(slot.value.is_none());
-            slot.value = Some(value);
         } else {
-            let value = f(id);
-            self.slots.push(Slot {
-                generation,
-                value: Some(value),
-            });
+            self.push_slot(Slot { generation, value });
         }
         self.len += 1;
         id
@@ -266,7 +295,7 @@ impl<Tag, T> SlotArena<Tag, T> {
     /// Returns `None` if `id` is out of bounds, vacant, or stale.
     pub fn remove(&mut self, id: SlotId<Tag>) -> Option<T> {
         let index = id.index();
-        let slot = self.slots.get_mut(index as usize)?;
+        let slot = self.slot_mut(index)?;
         if slot.generation != id.generation() {
             return None;
         }
@@ -280,7 +309,7 @@ impl<Tag, T> SlotArena<Tag, T> {
     /// Returns a shared reference to the live value at `id`, or `None` if stale/vacant.
     #[inline]
     pub fn get(&self, id: SlotId<Tag>) -> Option<&T> {
-        let slot = self.slots.get(id.index() as usize)?;
+        let slot = self.slot(id.index())?;
         if slot.generation == id.generation() {
             slot.value.as_ref()
         } else {
@@ -291,7 +320,7 @@ impl<Tag, T> SlotArena<Tag, T> {
     /// Returns a mutable reference to the live value at `id`, or `None` if stale/vacant.
     #[inline]
     pub fn get_mut(&mut self, id: SlotId<Tag>) -> Option<&mut T> {
-        let slot = self.slots.get_mut(id.index() as usize)?;
+        let slot = self.slot_mut(id.index())?;
         if slot.generation == id.generation() {
             slot.value.as_mut()
         } else {
@@ -305,10 +334,24 @@ impl<Tag, T> SlotArena<Tag, T> {
         self.get(id).is_some()
     }
 
+    /// Returns the ID of the live value that starts at address `addr`, or `None` when no live
+    /// value of this arena starts there (freed, foreign, or pointing inside a value).
+    ///
+    /// Costs O(log n): one range check per chunk.
+    pub fn id_at_addr(&self, addr: usize) -> Option<SlotId<Tag>> {
+        self.chunks.iter().enumerate().find_map(|(chunk, slots)| {
+            let offset = addr.checked_sub(slots.as_ptr().addr())? / size_of::<Slot<T>>();
+            let slot = slots.get(offset)?;
+            let value = slot.value.as_ref()?;
+            (core::ptr::from_ref(value).addr() == addr)
+                .then(|| SlotId::from_parts((chunk_start(chunk) + offset) as u32, slot.generation))
+        })
+    }
+
     /// Removes all live entries, bumping every occupied slot's generation so all
     /// previously issued [`SlotId`]s become stale.
     pub fn clear(&mut self) {
-        for (idx, slot) in self.slots.iter_mut().enumerate() {
+        for (idx, slot) in self.chunks.iter_mut().flatten().enumerate() {
             if slot.value.take().is_some() {
                 slot.generation = next_generation(slot.generation);
                 self.free_list.push(idx as u32);
@@ -320,40 +363,124 @@ impl<Tag, T> SlotArena<Tag, T> {
     /// Iterates over all live `(SlotId<Tag>, &T)` pairs in slot-index order.
     #[inline]
     pub fn iter(&self) -> impl Iterator<Item = (SlotId<Tag>, &T)> {
-        self.slots.iter().enumerate().filter_map(|(idx, slot)| {
-            slot.value
-                .as_ref()
-                .map(|v| (SlotId::from_parts(idx as u32, slot.generation), v))
-        })
+        self.chunks
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(idx, slot)| {
+                slot.value
+                    .as_ref()
+                    .map(|v| (SlotId::from_parts(idx as u32, slot.generation), v))
+            })
     }
 
     /// Iterates over all live `(SlotId<Tag>, &mut T)` pairs in slot-index order.
     #[inline]
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (SlotId<Tag>, &mut T)> {
-        self.slots.iter_mut().enumerate().filter_map(|(idx, slot)| {
-            let generation = slot.generation;
-            slot.value
-                .as_mut()
-                .map(|v| (SlotId::from_parts(idx as u32, generation), v))
-        })
+        self.chunks
+            .iter_mut()
+            .flatten()
+            .enumerate()
+            .filter_map(|(idx, slot)| {
+                let generation = slot.generation;
+                slot.value
+                    .as_mut()
+                    .map(|v| (SlotId::from_parts(idx as u32, generation), v))
+            })
     }
 
     /// Iterates over all live [`SlotId<Tag>`] handles in slot-index order.
     #[inline]
     pub fn ids(&self) -> impl Iterator<Item = SlotId<Tag>> + '_ {
-        self.slots.iter().enumerate().filter_map(|(idx, slot)| {
-            slot.value
-                .as_ref()
-                .map(|_| SlotId::from_parts(idx as u32, slot.generation))
-        })
+        self.chunks
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(idx, slot)| {
+                slot.value
+                    .as_ref()
+                    .map(|_| SlotId::from_parts(idx as u32, slot.generation))
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::mem::size_of;
     use std::cell::RefCell;
+
+    #[test]
+    fn slot_index_maps_to_every_chunk_position_once() {
+        let mut expected = (0, 0);
+        for index in 0..1000 {
+            assert_eq!(locate(index), expected);
+            assert_eq!(chunk_start(expected.0) + expected.1, index);
+            expected.1 += 1;
+            if expected.1 == chunk_slots(expected.0) {
+                expected = (expected.0 + 1, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn values_keep_their_address_while_the_arena_grows_and_reuses_slots() {
+        let addr = |arena: &SlotArena<WindowTag, [u64; 3]>, id| {
+            arena.get(id).map(|v| core::ptr::from_ref(v).addr())
+        };
+        let mut arena: SlotArena<WindowTag, [u64; 3]> = SlotArena::new();
+        let first: Vec<_> = (0..5).map(|n| arena.insert([n; 3])).collect();
+        let before: Vec<_> = first.iter().map(|&id| addr(&arena, id)).collect();
+        let rest: Vec<_> = (5..500).map(|n| arena.insert([n; 3])).collect();
+        for &id in rest.iter().step_by(2) {
+            arena.remove(id);
+        }
+        for n in 0..300 {
+            arena.insert([n; 3]);
+        }
+        let after: Vec<_> = first.iter().map(|&id| addr(&arena, id)).collect();
+        assert!(before.iter().all(Option::is_some));
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn address_lookup_finds_only_live_values_at_their_start() {
+        let mut arena: SlotArena<BufferTag, [u64; 3]> = SlotArena::new();
+        let ids: Vec<_> = (0..40).map(|n| arena.insert([n; 3])).collect();
+        let addrs: Vec<_> = ids
+            .iter()
+            .filter_map(|&id| arena.get(id).map(|v| core::ptr::from_ref(v).addr()))
+            .collect();
+        for (&id, &addr) in ids.iter().zip(&addrs) {
+            assert_eq!(arena.id_at_addr(addr), Some(id));
+            assert_eq!(arena.id_at_addr(addr + 8), None);
+        }
+        assert_eq!(arena.id_at_addr(0), None);
+        assert_eq!(arena.id_at_addr(usize::MAX), None);
+
+        arena.remove(ids[7]);
+        assert_eq!(arena.id_at_addr(addrs[7]), None);
+        let reused = arena.insert([99; 3]);
+        assert_ne!(reused, ids[7]);
+        assert_eq!(arena.id_at_addr(addrs[7]), Some(reused));
+    }
+
+    #[test]
+    fn iteration_follows_slot_order_across_chunks() {
+        let mut arena: SlotArena<BufferTag, u32> = SlotArena::new();
+        let ids: Vec<_> = (0..20).map(|n| arena.insert(n)).collect();
+        arena.remove(ids[3]);
+        arena.remove(ids[11]);
+        arena.insert(111);
+        let mut expected: Vec<u32> = (0..20).filter(|&n| n != 3).collect();
+        expected[10] = 111;
+        assert_eq!(arena.iter().map(|(_, &v)| v).collect::<Vec<_>>(), expected);
+        assert!(
+            arena
+                .ids()
+                .map(SlotId::index)
+                .eq(expected.iter().map(|&v| if v == 111 { 11 } else { v }))
+        );
+    }
 
     #[test]
     fn insert_get_remove_reuses_slot_with_bumped_generation() {
@@ -383,7 +510,7 @@ mod tests {
 
     #[test]
     fn stale_id_after_remove_returns_none() {
-        let mut arena: SlotArena<WindowTag, i32> = SlotArena::with_capacity(4);
+        let mut arena: SlotArena<WindowTag, i32> = SlotArena::new();
         let a = arena.insert(10);
         let b = arena.insert(20);
         assert_eq!(arena.remove(a), Some(10));
