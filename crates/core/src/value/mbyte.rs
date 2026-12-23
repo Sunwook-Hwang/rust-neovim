@@ -781,7 +781,7 @@ pub unsafe extern "C" fn reovim_convert_setup_ext(
     convert_setup_ext_live(conv_ref, from_cstr, from_unicode, to_cstr, to_unicode)
 }
 /// Pure Safe Rust UTF-8 → Latin1/Latin9 converter replacing raw `xmalloc`/pointer-stepping
-/// in `string_convert_ext` (`kind == 3 || kind == 4`). Returns `None` on invalid UTF-8 lead
+/// in `string_convert_ext` (`kind == 3 || kind == 4`). Returns `None` on an illegal UTF-8 lead
 /// byte or unrepresentable codepoint when `fail` is set; otherwise `(encoded, unconverted_tail)`.
 fn convert_utf8_to_single_byte(
     input: &[u8],
@@ -793,39 +793,27 @@ fn convert_utf8_to_single_byte(
     let mut out = Vec::with_capacity(input.len());
     let mut i = 0;
     while i < input.len() {
-        let b = input[i];
-        if b == 0 {
-            out.push(0);
-            i += 1;
-            continue;
-        }
-        let expected = retired::utf8len_tab_zero[b as usize] as usize;
-        if expected == 0 {
-            return None;
-        }
-        if expected == 1 {
-            out.push(b);
-            i += 1;
-            continue;
-        }
-        if expected > input.len() - i {
-            if stop_on_incomplete {
-                return Some((out, input.len() - i));
+        let rest = &input[i..];
+        let mut len = utf8::byte_length_slice(rest);
+        if len == 1 {
+            let expected = retired::utf8len_tab_zero[usize::from(rest[0])] as usize;
+            if expected == 0 {
+                return None;
             }
-            out.push(b);
-            i += 1;
-            continue;
-        }
-        if let Ok(s) = core::str::from_utf8(&input[i..i + expected])
-            && let Some(ch) = s.chars().next()
-        {
-            let mut c = ch as i32;
+            if stop_on_incomplete && expected > rest.len() {
+                return Some((out, rest.len()));
+            }
+            out.push(rest[0]);
+        } else {
+            // Not only Unicode scalars: a surrogate, an overlong form and a 5 or 6 byte form are
+            // characters here, and a sequence cut off by the end stands for its lead byte.
+            let (_, mut c) = utf8::decode_with_length_slice(rest);
             if latin9 {
                 c = unicode_to_latin9_codepoint(c);
             }
             if !iscomposing_legacy_direct(c) {
-                if c < 256 {
-                    out.push(c as u8);
+                if let Ok(byte) = u8::try_from(c) {
+                    out.push(byte);
                 } else if fail {
                     return None;
                 } else {
@@ -835,11 +823,9 @@ fn convert_utf8_to_single_byte(
                     }
                 }
             }
-            i += expected;
-        } else {
-            out.push(b);
-            i += 1;
+            len = len.min(rest.len());
         }
+        i += len;
     }
     Some((out, 0))
 }
@@ -859,7 +845,9 @@ fn iconv_string_slice(
         let mut buf: Vec<u8> = Vec::new();
         let mut out;
         loop {
-            if buf.is_empty() || retired::mbyte_hf::get_errno() == errnos[0] {
+            // Two bytes stay free for the end of the text, and the marks of a character that could
+            // not be converted may have used them up.
+            if buf.len() < done + 4 || retired::mbyte_hf::get_errno() == errnos[0] {
                 let new_cap = buf.len() + left * 2 + 40;
                 buf.resize(new_cap, 0);
             }
@@ -892,6 +880,8 @@ fn iconv_string_slice(
                     left as i32,
                     retired::utf_composinglike,
                 ) as usize;
+                // It is 0 at a NUL, and past the end when that cuts the character off.
+                let n = n.clamp(1, left);
                 from = from.add(n);
                 left -= n;
             } else if error != errnos[0] {
