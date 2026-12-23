@@ -1,6 +1,7 @@
 //! Window/tab API contracts compose canonical window and cursor owners.
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
+use super::{helpers::OwnedError, variables::Scope};
 use crate::event_args::{Arg, leading};
 use crate::{
     allocation::Arena,
@@ -232,36 +233,6 @@ use reovim_state::typed_refs::{
     BufferRef, LiveBuffer, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef,
     WindowRef, tab as tab_fields, win as win_fields,
 };
-
-/// RAII owner for an API `Error` that clears any heap-allocated error message on drop.
-struct OwnedError(Error);
-
-impl OwnedError {
-    fn new() -> Self {
-        Self(Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        })
-    }
-
-    fn as_mut(&mut self) -> &mut Error {
-        &mut self.0
-    }
-
-    fn has_error(&self) -> bool {
-        self.0.kind != -1
-    }
-
-    fn take_message(&mut self, fallback: &str) -> std::string::String {
-        helpers::take_error_message(&mut self.0, fallback)
-    }
-}
-
-impl Drop for OwnedError {
-    fn drop(&mut self) {
-        helpers::clear_error_ref(&mut self.0);
-    }
-}
 
 fn is_curtab(tab: LiveTabpage<'_>) -> bool {
     is_same_tab(
@@ -506,33 +477,30 @@ fn set_height(id: i32, n: i64, e: &mut Error) {
 fn set_width(id: i32, n: i64, e: &mut Error) {
     set_dimension::<false>(id, n, e)
 }
-fn vars<const TAB: bool>(id: i32, e: &mut Error) -> Option<ptr::NonNull<crate::value::Dict>> {
-    let raw = if TAB {
-        helpers::find_tab_live(id, e)?.read(tab_fields::VARS)
+fn scope<const TAB: bool>(id: i32) -> Scope {
+    if TAB {
+        Scope::Tabpage(id)
     } else {
-        helpers::find_window_live(id, e)?.read(win_fields::VARS)
-    };
-    ptr::NonNull::new(raw.cast())
+        Scope::Window(id)
+    }
 }
 fn get_var<const TAB: bool>(id: i32, n: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
-    let Some(d) = vars::<TAB>(id, e) else {
-        return helpers::nil();
-    };
-    // SAFETY: `d` is a live vars dict returned by `vars` and `a` is `None` or a valid exclusive `Arena`.
-    unsafe { helpers::dict_get(d.as_ptr(), n, helpers::arena_ptr(a), e) }
+    scope::<TAB>(id).get(&n, a, e)
 }
 fn set_var<const TAB: bool, const DELETE: bool>(id: i32, n: String, v: Object, e: &mut Error) {
-    if let Some(d) = vars::<TAB>(id, e) {
-        // SAFETY: `d` is a live vars dict returned by `vars` on the main thread.
-        unsafe { helpers::dict_set(d.as_ptr(), n, v, DELETE, false, ptr::null_mut(), e) };
+    let Some(mut variables) = scope::<TAB>(id).variables(e) else {
+        return;
+    };
+    if DELETE {
+        variables.remove(&n, false, None, e);
+    } else {
+        variables.set(&n, v, false, None, e);
     }
 }
 /// Non-erroring window variable lookup (zero allocations on miss).
 pub fn try_win_get_var(id: i32, n: String, a: Option<&mut Arena>) -> Option<Object> {
     let mut err = OwnedError::new();
-    let d = vars::<false>(id, err.as_mut())?;
-    // SAFETY: `d` is a live window vars dict and `n`/`a` follow the API lookup contract.
-    unsafe { helpers::try_dict_get_value(d.as_ptr(), n, helpers::arena_ptr(a)) }
+    Scope::Window(id).variables(err.as_mut())?.get(&n, a)
 }
 
 fn win_get_var(id: i32, n: String, a: Option<&mut Arena>, e: &mut Error) -> Object {

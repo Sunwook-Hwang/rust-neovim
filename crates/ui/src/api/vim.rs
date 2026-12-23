@@ -1,5 +1,6 @@
 //! Editor APIs compose canonical owners; callbacks retain Native ordering and lifetimes.
 #![allow(clippy::too_many_arguments)]
+use super::variables::{Scope, Variables, report_missing_key};
 use core::cell::Cell;
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
@@ -300,120 +301,61 @@ fn invalid_integer(err: &mut Error, name: &'static CStr, n: i64) {
     helpers::set_invalid_num(err, name, n);
 }
 /// Non-erroring global variable lookup (zero allocations on miss).
-pub fn try_get_var(name: String, arena: Option<&mut Arena>) -> Option<Object> {
-    let arena_ptr = arena.map_or(ptr::null_mut(), |a| a as *mut Arena);
-    // SAFETY: Runs on the main editor thread; `name` is a live `ApiString` and `arena_ptr` is null or caller-owned.
-    unsafe {
-        let global_dict = crate::value::expression::evaluator::eval_host::global_dict();
-        if let Some(obj) = helpers::try_dict_get_value(global_dict, name, arena_ptr) {
-            return Some(obj);
-        }
-        // Only try autoload when the name contains `#` (autoload global variable).
-        if name.size > 0
-            && !name.data.is_null()
-            && core::slice::from_raw_parts(name.data, name.size).contains(&b'#')
-            && script_autoload(name.data, name.size, false)
-            && !crate::ex_eval::reovim_aborting()
-        {
-            let global_dict = crate::value::expression::evaluator::eval_host::global_dict();
-            return helpers::try_dict_get_value(global_dict, name, arena_ptr);
-        }
-        None
+pub fn try_get_var(name: String, mut arena: Option<&mut Arena>) -> Option<Object> {
+    let mut err = helpers::OwnedError::new();
+    let mut variables = Scope::Global.variables(err.as_mut())?;
+    if let Some(found) = variables.get(&name, arena.as_deref_mut()) {
+        return Some(found);
     }
+    // Only a name with `#` can name a variable of an autoload script.
+    if !helpers::string_bytes(&name).contains(&b'#') {
+        return None;
+    }
+    autoloaded_variables(&name)?.get(&name, arena)
 }
 
-fn get_var(name: String, arena: *mut Arena, err: &mut Error) -> Object {
-    // SAFETY: Runs on the main editor thread; `name` is a live `ApiString` and `arena` is caller-owned.
-    unsafe {
-        let key_bytes = (!name.data.is_null()).then(|| helpers::bytes(name.data));
-        let mut item = value::reovim_tv_dict_find(
-            crate::value::expression::evaluator::eval_host::global_dict(),
-            name.data,
-            name.size as isize,
-        );
-        if item.is_null() {
-            let found =
-                script_autoload(name.data, name.size, false) && !crate::ex_eval::reovim_aborting();
-            if !found {
-                return missing_var(key_bytes, err);
-            }
-            // Autoload can replace the dictionary and its entries. Never retain a pre-callback slot.
-            item = value::reovim_tv_dict_find(
-                crate::value::expression::evaluator::eval_host::global_dict(),
-                name.data,
-                name.size as isize,
-            );
-        }
-        if item.is_null() {
-            return missing_var(key_bytes, err);
-        }
-        converter::vim_to_object(&mut (*item).value, arena.as_mut(), true)
+/// The global variables after the autoload script that `name` refers to was sourced; `None` when
+/// there is none. The script can replace the dictionary and its entries.
+fn autoloaded_variables<'a>(name: &String) -> Option<Variables<'a>> {
+    // SAFETY: `name` is a live string on the main editor thread.
+    let sourced = unsafe { script_autoload(name.data, name.size, false) };
+    if !sourced || crate::ex_eval::reovim_aborting() {
+        return None;
     }
+    Scope::Global.variables(helpers::OwnedError::new().as_mut())
 }
-fn format_missing_var_error(key: Option<&[u8]>) -> Vec<u8> {
-    let key_bytes = key.unwrap_or(b"(null)");
-    let mut message = Vec::with_capacity(15 + key_bytes.len());
-    message.extend_from_slice(b"Key not found: ");
-    message.extend_from_slice(key_bytes);
-    message
+
+fn get_var(name: String, arena: Option<&mut Arena>, err: &mut Error) -> Object {
+    let key = helpers::string_bytes(&name);
+    if let Some(mut variables) = Scope::Global.variables(err)
+        && let Some(value) = variables.value_mut(key)
+    {
+        return converter::vim_to_object(value, arena, true);
+    }
+    let found = autoloaded_variables(&name).and_then(|mut variables| variables.get(&name, arena));
+    found.unwrap_or_else(|| {
+        report_missing_key(&name, err);
+        helpers::nil()
+    })
 }
-fn missing_var(key: Option<&[u8]>, err: &mut Error) -> Object {
-    let message = format_missing_var_error(key);
-    validation(err, &message);
-    helpers::nil()
+fn set_scope_var(scope: Scope, name: String, o: Object, err: &mut Error) {
+    if let Some(mut variables) = scope.variables(err) {
+        variables.set(&name, o, false, None, err);
+    }
 }
 fn set_var(name: String, o: Object, err: &mut Error) {
-    // SAFETY: Global dict is live on the main thread and `name`/`o` are valid API values.
-    unsafe {
-        helpers::dict_set(
-            crate::value::expression::evaluator::eval_host::global_dict(),
-            name,
-            o,
-            false,
-            false,
-            ptr::null_mut(),
-            err,
-        );
-    }
+    set_scope_var(Scope::Global, name, o, err);
 }
 fn del_var(name: String, err: &mut Error) {
-    // SAFETY: Global dict is live on the main thread and `name` is a valid `ApiString`.
-    unsafe {
-        helpers::dict_set(
-            crate::value::expression::evaluator::eval_host::global_dict(),
-            name,
-            helpers::nil(),
-            true,
-            false,
-            ptr::null_mut(),
-            err,
-        );
+    if let Some(mut variables) = Scope::Global.variables(err) {
+        variables.remove(&name, false, None, err);
     }
 }
-fn get_vvar(name: String, arena: *mut Arena, err: &mut Error) -> Object {
-    // SAFETY: Vim dict is live on the main thread; `name` and `arena` are caller-owned.
-    unsafe {
-        helpers::dict_get(
-            crate::value::expression::evaluator::eval_host::vim_dict(),
-            name,
-            arena,
-            err,
-        )
-    }
+fn get_vvar(name: String, arena: Option<&mut Arena>, err: &mut Error) -> Object {
+    Scope::Vim.get(&name, arena, err)
 }
 fn set_vvar(name: String, o: Object, err: &mut Error) {
-    // SAFETY: Vim dict is live on the main thread and `name`/`o` are valid API values.
-    unsafe {
-        helpers::dict_set(
-            crate::value::expression::evaluator::eval_host::vim_dict(),
-            name,
-            o,
-            false,
-            false,
-            ptr::null_mut(),
-            err,
-        );
-    }
+    set_scope_var(Scope::Vim, name, o, err);
 }
 fn list_buffers(arena: Option<&mut Arena>) -> Array {
     let items: Vec<Object> = crate::value::window::host::buffers_live_iter()
@@ -2663,10 +2605,10 @@ api_entry!("nvim__get_runtime",nvim__get_runtime,(patterns:Array,all:bool,opts:*
 api_entry!("nvim_get_current_line",nvim_get_current_line,(arena:*mut Arena,err:*mut Error)->String,get_current_line(arena,&mut *err));
 api_entry!("nvim_set_current_line",nvim_set_current_line,(line:String,arena:*mut Arena,err:*mut Error)->(),set_current_line(line,arena,&mut *err));
 api_entry!("nvim_del_current_line",nvim_del_current_line,(arena:*mut Arena,err:*mut Error)->(),del_current_line(arena,&mut *err));
-api_entry!("nvim_get_var",nvim_get_var,(name:String,arena:*mut Arena,err:*mut Error)->Object,get_var(name,arena,&mut *err));
+api_entry!("nvim_get_var",nvim_get_var,(name:String,arena:*mut Arena,err:*mut Error)->Object,get_var(name,arena.as_mut(),&mut *err));
 api_entry!("nvim_set_var",nvim_set_var,(name:String,o:Object,err:*mut Error)->(),set_var(name,o,&mut *err));
 api_entry!("nvim_del_var",nvim_del_var,(name:String,err:*mut Error)->(),del_var(name,&mut *err));
-api_entry_export!("nvim_get_vvar",nvim_get_vvar,(name:String,arena:*mut Arena,err:*mut Error)->Object,get_vvar(name,arena,&mut *err));
+api_entry_export!("nvim_get_vvar",nvim_get_vvar,(name:String,arena:*mut Arena,err:*mut Error)->Object,get_vvar(name,arena.as_mut(),&mut *err));
 api_entry!("nvim_set_vvar",nvim_set_vvar,(name:String,o:Object,err:*mut Error)->(),set_vvar(name,o,&mut *err));
 api_entry!("nvim_echo",nvim_echo,(chunks:Array,history:bool,opts:*const EchoOptions,err:*mut Error)->Object,echo(chunks,history,&*opts,&mut *err));
 api_entry!("nvim_list_bufs",nvim_list_bufs,(arena:*mut Arena)->Array,list_buffers(arena.as_mut()));
@@ -2973,15 +2915,7 @@ mod vim_api_safe_tests {
     }
 
     #[test]
-    fn missing_var_error_and_cstr_literal_preserve_expected_bytes() {
-        assert_eq!(
-            super::format_missing_var_error(Some(b"foo")),
-            b"Key not found: foo"
-        );
-        assert_eq!(
-            super::format_missing_var_error(None),
-            b"Key not found: (null)"
-        );
+    fn cstr_literal_preserves_expected_bytes() {
         let empty = super::cstr_literal(c"");
         assert!(!empty.data.is_null());
         assert_eq!(empty.size, 0);

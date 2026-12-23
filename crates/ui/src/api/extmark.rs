@@ -1,5 +1,6 @@
 //! Public extmark APIs compose canonical Rust marktree, decoration and API owners.
 #![allow(clippy::too_many_arguments)]
+use super::helpers::OwnedError;
 use super::{helpers, keydict_masks::set_extmark as set_bits};
 use crate::{
     allocation::{self, Arena},
@@ -300,28 +301,6 @@ fn array(a: Array) -> Object {
     Object {
         kind: 5,
         data: crate::decoration::ApiData { array: a },
-    }
-}
-
-/// RAII owner for an API `Error` that frees any allocated error message on drop.
-struct OwnedError(Error);
-
-impl OwnedError {
-    fn new() -> Self {
-        Self(Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        })
-    }
-
-    fn as_mut(&mut self) -> &mut Error {
-        &mut self.0
-    }
-}
-
-impl Drop for OwnedError {
-    fn drop(&mut self) {
-        helpers::clear_error_ref(&mut self.0);
     }
 }
 

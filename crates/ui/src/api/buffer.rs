@@ -1,6 +1,7 @@
 //! Buffer APIs compose storage, undo, marks and notifications in Native order.
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
+use super::variables::Scope;
 use crate::autocmd::context::{aucmd_prepbuf, aucmd_restbuf};
 use crate::value::abi_types::{AutoCommandSave, BufferReference};
 /// Pure Safe Rust equivalent of `strchr(s, '\n')` bounded by `bytes.len()`:
@@ -1062,38 +1063,21 @@ fn offset(id: i32, index: i64, e: &mut Error) -> i64 {
 }
 /// Non-erroring buffer variable lookup (zero allocations on miss).
 pub fn try_get_var(id: i32, name: String, arena: Option<&mut Arena>) -> Option<Object> {
-    let mut err = empty_error();
-    let Some(b) = helpers::find_buffer_live(id, &mut err) else {
-        helpers::clear_error_ref(&mut err);
-        return None;
-    };
-    let arena_ptr = arena.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: `b` is a live buffer whose `VARS` dict is live on the main thread, and `arena_ptr` is null or caller-owned.
-    unsafe { helpers::try_dict_get_value(b.read(buf_fields::VARS).cast(), name, arena_ptr) }
+    let mut err = helpers::OwnedError::new();
+    Scope::Buffer(id).variables(err.as_mut())?.get(&name, arena)
 }
 
-fn get_var(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Object {
-    let Some(b) = helpers::find_buffer_live(id, e) else {
-        return helpers::nil();
-    };
-    // SAFETY: `b` is a live buffer whose `VARS` dict is live on the main thread.
-    unsafe { helpers::dict_get(b.read(buf_fields::VARS).cast(), name, arena, e) }
+fn get_var(id: i32, name: String, arena: Option<&mut Arena>, e: &mut Error) -> Object {
+    Scope::Buffer(id).get(&name, arena, e)
 }
 fn mutate_var<const DELETE: bool>(id: i32, name: String, value: Object, e: &mut Error) {
-    let Some(b) = helpers::find_buffer_live(id, e) else {
+    let Some(mut variables) = Scope::Buffer(id).variables(e) else {
         return;
     };
-    // SAFETY: `b` is a live buffer whose `VARS` dict is live on the main thread.
-    unsafe {
-        helpers::dict_set(
-            b.read(buf_fields::VARS).cast(),
-            name,
-            value,
-            DELETE,
-            false,
-            ptr::null_mut(),
-            e,
-        );
+    if DELETE {
+        variables.remove(&name, false, None, e);
+    } else {
+        variables.set(&name, value, false, None, e);
     }
 }
 fn tick(id: i32, e: &mut Error) -> i64 {
@@ -1487,7 +1471,7 @@ entry_export!("nvim_buf_set_lines",entry_nvim_buf_set_lines,(c:u64,id:i32,start:
 entry!("nvim_buf_set_text",entry_nvim_buf_set_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,replacement:Array,arena:*mut Arena,e:*mut Error)->(),set_text(c,id,sr,sc,er,ec,replacement,arena,&mut *e));
 entry!("nvim_buf_get_text",entry_nvim_buf_get_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,opts:*const u8,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array,get_text(c,id,sr,sc,er,ec,opts,arena,state,&mut *e));
 entry!("nvim_buf_get_offset",entry_nvim_buf_get_offset,(id:i32,index:i64,e:*mut Error)->i64,offset(id,index,&mut *e));
-entry!("nvim_buf_get_var",entry_nvim_buf_get_var,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Object,get_var(id,name,arena,&mut *e));
+entry!("nvim_buf_get_var",entry_nvim_buf_get_var,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Object,get_var(id,name,arena.as_mut(),&mut *e));
 entry!("nvim_buf_get_changedtick",entry_nvim_buf_get_changedtick,(id:i32,e:*mut Error)->i64,tick(id,&mut *e));
 entry!("nvim_buf_get_keymap",entry_nvim_buf_get_keymap,(id:i32,mode:String,arena:*mut Arena,e:*mut Error)->Array,get_keymap(id,mode,arena,&mut *e));
 entry!("nvim_buf_set_keymap",entry_nvim_buf_set_keymap,(c:u64,id:i32,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,e:*mut Error)->(),modify_keymap::<false>(c,id,mode,lhs,rhs,opts,&mut *e));

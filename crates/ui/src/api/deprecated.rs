@@ -8,7 +8,6 @@ use crate::{
         ApiString as String, NativeVec, VirtText,
     },
     highlight_group, options, upcalls as executor,
-    value::Dict as VimDict,
 };
 use core::{
     cell::RefCell,
@@ -37,15 +36,7 @@ fn array(a: Array) -> Object {
         data: ApiData { array: a },
     }
 }
-use super::helpers::set_validation as fail;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VarScope {
-    Buffer,
-    Window,
-    Tabpage,
-    Global,
-}
-
+use super::{helpers::set_validation as fail, variables::Scope};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 enum OptionScope {
@@ -324,53 +315,23 @@ fn set_slice(
         e,
     )
 }
-fn vars(
-    scope: VarScope,
-    id: i32,
+fn set_scope_var(
+    scope: Scope,
     name: String,
-    value: Object,
-    delete: bool,
-    a: *mut Arena,
+    v: Object,
+    a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Object {
-    use reovim_state::typed_refs::{buf, tab, win};
-    let scoped_dict = match scope {
-        VarScope::Buffer => helpers::find_buffer_live(id, e).map(|p| p.read(buf::VARS)),
-        VarScope::Window => helpers::find_window_live(id, e).map(|p| p.read(win::VARS)),
-        VarScope::Tabpage => helpers::find_tab_live(id, e).map(|p| p.read(tab::VARS)),
-        VarScope::Global => Some(ptr::null_mut()),
-    };
-    let Some(raw_dict) = scoped_dict else {
+    let Some(mut variables) = scope.variables(e) else {
         return NIL;
     };
-    // SAFETY: `raw_dict` (or `global_dict` for `Global`) is a live `VimDict`, `name` is valid, and `a` is caller-owned.
-    unsafe {
-        let d = if matches!(scope, VarScope::Global) {
-            crate::value::expression::evaluator::eval_host::global_dict()
-        } else {
-            raw_dict.cast::<VimDict>()
-        };
-        helpers::dict_set(d, name, value, delete, true, a, e)
-    }
+    variables.set(&name, v, true, a, e)
 }
-macro_rules! scope_vars {
-    ($set:ident,$del:ident,$scope:expr) => {
-        fn $set(id: i32, name: String, value: Object, a: *mut Arena, e: &mut Error) -> Object {
-            vars($scope, id, name, value, false, a, e)
-        }
-        fn $del(id: i32, name: String, a: *mut Arena, e: &mut Error) -> Object {
-            vars($scope, id, name, NIL, true, a, e)
-        }
+fn del_scope_var(scope: Scope, name: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
+    let Some(mut variables) = scope.variables(e) else {
+        return NIL;
     };
-}
-scope_vars!(buffer_set_var, buffer_del_var, VarScope::Buffer);
-scope_vars!(window_set_var, window_del_var, VarScope::Window);
-scope_vars!(tab_set_var, tab_del_var, VarScope::Tabpage);
-fn global_set_var(name: String, value: Object, a: *mut Arena, e: &mut Error) -> Object {
-    vars(VarScope::Global, 0, name, value, false, a, e)
-}
-fn global_del_var(name: String, a: *mut Arena, e: &mut Error) -> Object {
-    vars(VarScope::Global, 0, name, NIL, true, a, e)
+    variables.remove(&name, true, a, e)
 }
 fn option_info(name: String, a: *mut Arena, e: &mut Error) -> Dict {
     let curbuf = crate::value::window::host::curbuf_live().map_or(
@@ -722,14 +683,14 @@ entry!(entry_nvim_get_hl_by_name="nvim_get_hl_by_name",(name:String,rgb:bool,a:*
 entry_export!(entry_buffer_insert="buffer_insert",(b:i32,line:i64,lines:Array,a:*mut Arena,e:*mut Error)->(),insert(b,line,lines,a,&mut *e));
 entry_export!(entry_buffer_get_line_slice="buffer_get_line_slice",(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,a:*mut Arena,e:*mut Error)->Array,get_slice(b,start,end,include_start,include_end,a,&mut *e));
 entry_export!(entry_buffer_set_line_slice="buffer_set_line_slice",(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,lines:Array,a:*mut Arena,e:*mut Error)->(),set_slice(b,start,end,include_start,include_end,lines,a,&mut *e));
-entry_export!(entry_buffer_set_var="buffer_set_var",(b:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,buffer_set_var(b,name,value,a,&mut *e));
-entry_export!(entry_buffer_del_var="buffer_del_var",(b:i32,name:String,a:*mut Arena,e:*mut Error)->Object,buffer_del_var(b,name,a,&mut *e));
-entry_export!(entry_window_set_var="window_set_var",(w:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,window_set_var(w,name,value,a,&mut *e));
-entry_export!(entry_window_del_var="window_del_var",(w:i32,name:String,a:*mut Arena,e:*mut Error)->Object,window_del_var(w,name,a,&mut *e));
-entry_export!(entry_tabpage_set_var="tabpage_set_var",(t:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,tab_set_var(t,name,value,a,&mut *e));
-entry_export!(entry_tabpage_del_var="tabpage_del_var",(t:i32,name:String,a:*mut Arena,e:*mut Error)->Object,tab_del_var(t,name,a,&mut *e));
-entry_export!(entry_vim_set_var="vim_set_var",(name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,global_set_var(name,value,a,&mut *e));
-entry_export!(entry_vim_del_var="vim_del_var",(name:String,a:*mut Arena,e:*mut Error)->Object,global_del_var(name,a,&mut *e));
+entry_export!(entry_buffer_set_var="buffer_set_var",(b:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,set_scope_var(Scope::Buffer(b),name,value,a.as_mut(),&mut *e));
+entry_export!(entry_buffer_del_var="buffer_del_var",(b:i32,name:String,a:*mut Arena,e:*mut Error)->Object,del_scope_var(Scope::Buffer(b),name,a.as_mut(),&mut *e));
+entry_export!(entry_window_set_var="window_set_var",(w:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,set_scope_var(Scope::Window(w),name,value,a.as_mut(),&mut *e));
+entry_export!(entry_window_del_var="window_del_var",(w:i32,name:String,a:*mut Arena,e:*mut Error)->Object,del_scope_var(Scope::Window(w),name,a.as_mut(),&mut *e));
+entry_export!(entry_tabpage_set_var="tabpage_set_var",(t:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,set_scope_var(Scope::Tabpage(t),name,value,a.as_mut(),&mut *e));
+entry_export!(entry_tabpage_del_var="tabpage_del_var",(t:i32,name:String,a:*mut Arena,e:*mut Error)->Object,del_scope_var(Scope::Tabpage(t),name,a.as_mut(),&mut *e));
+entry_export!(entry_vim_set_var="vim_set_var",(name:String,value:Object,a:*mut Arena,e:*mut Error)->Object,set_scope_var(Scope::Global,name,value,a.as_mut(),&mut *e));
+entry_export!(entry_vim_del_var="vim_del_var",(name:String,a:*mut Arena,e:*mut Error)->Object,del_scope_var(Scope::Global,name,a.as_mut(),&mut *e));
 entry!(entry_nvim_get_option_info="nvim_get_option_info",(name:String,a:*mut Arena,e:*mut Error)->Dict,option_info(name,a,&mut *e));
 entry!(entry_nvim_set_option="nvim_set_option",(id:u64,name:String,value:Object,e:*mut Error)->(),global_set_option(id,name,value,&mut *e));
 entry!(entry_nvim_get_option="nvim_get_option",(name:String,e:*mut Error)->Object,global_get_option(name,&mut *e));

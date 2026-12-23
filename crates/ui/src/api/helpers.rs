@@ -588,14 +588,14 @@ fn format_key_error(key: &[u8], lua_only: bool) -> Vec<u8> {
     out
 }
 
-fn format_key_not_found(key: &[u8]) -> Vec<u8> {
+pub(super) fn format_key_not_found(key: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(15 + key.len());
     out.extend_from_slice(b"Key not found: ");
     out.extend_from_slice(key);
     out
 }
 
-fn format_vvar_type_error(key: &[u8]) -> Vec<u8> {
+pub(super) fn format_vvar_type_error(key: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(10 + key.len() + 25);
     out.extend_from_slice(b"Setting v:");
     out.extend_from_slice(key);
@@ -603,7 +603,7 @@ fn format_vvar_type_error(key: &[u8]) -> Vec<u8> {
     out
 }
 
-fn check_dict_item_writable(flags: u8, del: bool, key: &[u8]) -> Result<(), Vec<u8>> {
+pub(super) fn check_dict_item_writable(flags: u8, del: bool, key: &[u8]) -> Result<(), Vec<u8>> {
     let prefix: Option<&[u8]> = if flags & 1 != 0 {
         Some(b"Key is read-only: ")
     } else if flags & 8 != 0 {
@@ -622,7 +622,7 @@ fn check_dict_item_writable(flags: u8, del: bool, key: &[u8]) -> Result<(), Vec<
     Ok(())
 }
 
-fn check_new_dict_key_writable(
+pub(super) fn check_new_dict_key_writable(
     dict_locked: bool,
     key_len: usize,
 ) -> Result<(), (i32, &'static [u8])> {
@@ -695,6 +695,35 @@ pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut
         }
     }
     true
+}
+/// An API error that is released with its owner, for calls whose error is not reported.
+pub(super) struct OwnedError(Error);
+
+impl OwnedError {
+    pub(super) fn new() -> Self {
+        Self(Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        })
+    }
+
+    pub(super) fn as_mut(&mut self) -> &mut Error {
+        &mut self.0
+    }
+
+    pub(super) fn has_error(&self) -> bool {
+        self.0.kind != -1
+    }
+
+    pub(super) fn take_message(&mut self, fallback: &str) -> std::string::String {
+        take_error_message(&mut self.0, fallback)
+    }
+}
+
+impl Drop for OwnedError {
+    fn drop(&mut self) {
+        clear_error_ref(&mut self.0);
+    }
 }
 /// # Safety
 /// Retains Neovim's `arena_array` C entry point contract (`arena` is null or a valid writable `Arena`).
@@ -1634,150 +1663,6 @@ pub(crate) fn find_window_live<'a>(id: i32, err: &mut Error) -> Option<LiveWindo
 pub(crate) fn find_tab_live<'a>(id: i32, err: &mut Error) -> Option<LiveTabpage<'a>> {
     find_live(id, HandleKind::Tabpage, err)
 }
-/// Non-erroring dictionary variable lookup (zero allocations on miss).
-///
-/// # Safety
-/// `d` is a live `VimDict`, `key` is a live `ApiString`, and `arena` is caller-owned.
-pub unsafe fn try_dict_get_value(
-    d: *mut VimDict,
-    key: String,
-    arena: *mut Arena,
-) -> Option<Object> {
-    // SAFETY: `d` is a live `VimDict`, `key` is a live `ApiString`, and `arena` is caller-owned.
-    unsafe {
-        let item = value::reovim_tv_dict_find(d, key.data, key.size as isize);
-        if item.is_null() {
-            return None;
-        }
-        Some(super::converter::vim_to_object(
-            &mut (*item).value,
-            arena.as_mut(),
-            true,
-        ))
-    }
-}
-
-pub(crate) unsafe fn dict_get(
-    d: *mut VimDict,
-    key: String,
-    arena: *mut Arena,
-    err: &mut Error,
-) -> Object {
-    // SAFETY: `d` is a live `VimDict`, `key.data` is NUL-terminated, and `arena` is caller-owned.
-    unsafe {
-        let item = value::reovim_tv_dict_find(d, key.data, key.size as isize);
-        if item.is_null() {
-            let out = format_key_not_found(bytes(key.data));
-            set_error(err, 1, &out);
-            return nil();
-        }
-        super::converter::vim_to_object(&mut (*item).value, arena.as_mut(), true)
-    }
-}
-pub(crate) unsafe fn writable(
-    d: *mut VimDict,
-    key: String,
-    del: bool,
-    err: &mut Error,
-) -> *mut DictItem {
-    // SAFETY: `d` is a live `VimDict` and `key.data` is NUL-terminated.
-    unsafe {
-        let item = value::reovim_tv_dict_find(d, key.data, key.size as isize);
-        if !item.is_null() {
-            if let Err(out) = check_dict_item_writable((*item).flags, del, bytes(key.data)) {
-                set_error(err, 0, &out);
-            }
-        } else if let Err((kind, msg)) = check_new_dict_key_writable((*d).lock != 0, key.size) {
-            set_error(err, kind, msg);
-        }
-        item
-    }
-}
-#[allow(clippy::too_many_arguments)] // Original dictionary mutation ABI.
-pub(crate) unsafe fn dict_set(
-    d: *mut VimDict,
-    key: String,
-    o: Object,
-    del: bool,
-    retval: bool,
-    arena: *mut Arena,
-    err: &mut Error,
-) -> Object {
-    // SAFETY: `d` is a live `VimDict`, `key` is a valid `ApiString`, and `arena` is caller-owned.
-    unsafe {
-        let mut ret = nil();
-        let mut item = writable(d, key, del, err);
-        if err.kind != -1 {
-            return ret;
-        }
-        let watched = (*d).watchers.next != ptr::addr_of_mut!((*d).watchers);
-        if del {
-            if item.is_null() {
-                let out = format_key_not_found(bytes(key.data));
-                set_error(err, 1, &out);
-            } else {
-                if watched {
-                    crate::value::expression::entry_tv_dict_watcher_notify(
-                        d,
-                        key.data,
-                        ptr::null_mut(),
-                        ptr::addr_of_mut!((*item).value),
-                    );
-                }
-                if retval {
-                    ret =
-                        super::converter::vim_to_object(&mut (*item).value, arena.as_mut(), false);
-                }
-                value::reovim_tv_dict_item_remove(d, item);
-            }
-        } else {
-            let mut o = o;
-            let mut tv = Value::unknown();
-            super::converter::object_to_vim(&mut o, &mut tv, false);
-            let mut old = Value::unknown();
-            if item.is_null() {
-                item = value::reovim_tv_dict_item_alloc_len(key.data, key.size);
-                value::reovim_tv_dict_add(d, item);
-            } else {
-                if retval {
-                    ret =
-                        super::converter::vim_to_object(&mut (*item).value, arena.as_mut(), false);
-                }
-                let mut type_error = false;
-                if d == crate::value::expression::evaluator::eval_host::vim_dict()
-                    && !evaluator::reovim_before_set_vvar(
-                        key.data,
-                        item,
-                        &mut tv,
-                        true,
-                        watched,
-                        &mut type_error,
-                    )
-                {
-                    crate::value::typval_retired::entry_tv_clear(&mut tv);
-                    if type_error {
-                        let out = format_vvar_type_error(bytes(key.data));
-                        set_error(err, 1, &out);
-                    }
-                    return ret;
-                }
-                if watched {
-                    value::reovim_tv_copy(ptr::addr_of!((*item).value), &mut old);
-                }
-                crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).value));
-            }
-            value::reovim_tv_copy(&tv, ptr::addr_of_mut!((*item).value));
-            if watched {
-                crate::value::expression::entry_tv_dict_watcher_notify(
-                    d, key.data, &mut tv, &mut old,
-                );
-                crate::value::typval_retired::entry_tv_clear(&mut old);
-            }
-            crate::value::typval_retired::entry_tv_clear(&mut tv);
-        }
-        ret
-    }
-}
 #[derive(Clone, Copy)]
 struct ApiMetadataCache {
     object: Object,
@@ -2090,21 +1975,6 @@ const IOSIZE: usize = 1024 + 1;
 static PACKED_API_METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/api_metadata.bin"));
 use crate::ffi::libc_ext::vsnprintf;
 
-/// # Safety
-/// Retains Neovim's `dict_set_var` C entry point contract.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn entry_dict_set_var(
-    d: *mut VimDict,
-    key: String,
-    o: Object,
-    del: bool,
-    retval: bool,
-    arena: *mut Arena,
-    err: *mut Error,
-) -> Object {
-    // SAFETY: Caller supplies valid `VimDict`, `ApiString`, `ApiObject`, optional `Arena`, and writable `Error`.
-    unsafe { dict_set(d, key, o, del, retval, arena, &mut *err) }
-}
 pub use cstr as entry_cstr_to_string;
 /// # Safety
 /// Retains Neovim's `cbuf_to_string` C entry point contract.
