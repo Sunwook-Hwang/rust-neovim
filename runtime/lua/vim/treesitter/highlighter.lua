@@ -590,7 +590,7 @@ local function on_range_impl(
       local plan = q.iter_captures == query._orig_iter_captures
         and state.highlighter_query:_get_rust_plan()
       if plan then
-        local ok, nr, nc, cur, root_skipped = rvim_highlight_range(
+        local ok, nr, nc, cur, root_skipped, region = rvim_highlight_range(
           buf,
           ns,
           state.tstree,
@@ -605,10 +605,12 @@ local function on_range_impl(
           range_end_col,
           subtree_counter,
           on_spell,
-          base_priority
+          base_priority,
+          state.rust_region
         )
         if ok then
           state.rust_cursor = cur
+          state.rust_region = region or state.rust_region
           if not root_skipped then
             state.next_row = nr
             state.next_col = nc

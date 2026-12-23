@@ -22,6 +22,7 @@ use core::{
     ptr,
 };
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 const PLAN_META: &CStr = c"reovim_ts_hl_plan";
 const CURSOR_META: &CStr = c"reovim_ts_hl_cursor";
@@ -98,8 +99,13 @@ struct TsHighlightCursor {
     match_cache: HashMap<u32, bool>,
     scratch: Vec<u8>,
     rhs_scratch: Vec<u8>,
-    pending_row: u32,
-    pending_spans: Vec<CachedTsSpan>,
+    /// Rows from here on are fully described by `consumed` plus what the cursor still returns.
+    complete_from: Point,
+    /// Spans the cursor already returned that reach the current range or a later one, in order.
+    consumed: Vec<CachedTsSpan>,
+    /// First and last row of every match over several rows whose predicates were evaluated and
+    /// that reaches the current range or a later one.
+    depends: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,6 +121,17 @@ struct CachedTsSpan {
 }
 
 impl CachedTsSpan {
+    #[inline]
+    fn is_multiline(&self) -> bool {
+        self.sr != self.er
+    }
+
+    /// Whether the span has text at or after the start of `row`.
+    #[inline]
+    fn reaches_row(&self, row: i32) -> bool {
+        self.er > row || (self.er == row && (self.ec > 0 || self.sr == row))
+    }
+
     #[inline]
     fn same_payload(&self, other: &Self) -> bool {
         self.sr == other.sr
@@ -133,7 +150,8 @@ struct TsHlCacheKey {
     ns: u32,
     query_ptr: usize,
     plan_ptr: usize,
-    subtree_counter: u16,
+    /// Which tree of the query's language: see `tree_region_key`.
+    region: u64,
     on_spell: bool,
     base_priority: u16,
 }
@@ -142,10 +160,50 @@ struct TsHlCacheKey {
 struct TsHlBufCache {
     rows: HashMap<u32, Vec<CachedTsSpan>>,
     multiline: Vec<CachedTsSpan>,
+    /// Rows whose text decided, through a predicate, what other rows show.
+    depends: Vec<(u32, u32)>,
     next_seq: u32,
 }
 
+impl TsHlBufCache {
+    /// Stores `spans`, everything the query gives for `rows`, in the order it gave them.
+    fn record(
+        &mut self,
+        rows: core::ops::Range<i32>,
+        spans: &[CachedTsSpan],
+        depends: &[(u32, u32)],
+    ) {
+        if self.rows.len() + rows.len() > TS_HL_CACHE_MAX_ROWS {
+            *self = Self::default();
+        }
+        for depend in depends {
+            if !self.depends.contains(depend) {
+                self.depends.push(*depend);
+            }
+        }
+        for row in rows.clone() {
+            self.rows.insert(row as u32, Vec::new());
+        }
+        for span in spans.iter().filter(|sp| sp.sr < rows.end) {
+            let span = CachedTsSpan {
+                seq: self.next_seq,
+                ..*span
+            };
+            self.next_seq = self.next_seq.wrapping_add(1);
+            if span.is_multiline() {
+                if !self.multiline.iter().any(|e| e.same_payload(&span)) {
+                    self.multiline.push(span);
+                }
+            } else if let Some(row) = self.rows.get_mut(&(span.sr as u32)) {
+                row.push(span);
+            }
+        }
+    }
+}
+
 const TS_HL_CACHE_MAX_ROWS: usize = 256;
+/// Trees with cached rows, over all buffers.
+const TS_HL_CACHE_MAX_TREES: usize = 1024;
 const TS_CURSOR_POOL_MAX: usize = 8;
 
 std::thread_local! {
@@ -203,6 +261,19 @@ fn release_ts_cursor(cursor: *mut c_void) {
     }
 }
 
+/// Identity of a tree among the trees of one language in a buffer, stable while the tree covers the
+/// same text. Its position in the list of visible trees is not: scrolling renumbers the trees.
+/// Fits a Lua number exactly.
+fn tree_region_key(ranges: &[Range]) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    for range in ranges {
+        for point in [range.start, range.end] {
+            (point.row, point.column).hash(&mut hasher);
+        }
+    }
+    hasher.finish() & ((1 << 53) - 1)
+}
+
 fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
     TS_HL_CACHE.with(|cache| {
         let mut map = cache.borrow_mut();
@@ -220,7 +291,11 @@ fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
                 .multiline
                 .iter()
                 .any(|s| s.sr <= er && (s.er > sr || (s.er == sr && s.ec > 0)));
-            if multi_hit {
+            let depend_hit = v
+                .depends
+                .iter()
+                .any(|&(first, last)| first as i32 <= er && last as i32 >= sr);
+            if multi_hit || depend_hit {
                 return false;
             }
             for r in sr..=er {
@@ -251,8 +326,9 @@ impl TsHighlightCursor {
             match_cache: HashMap::new(),
             scratch: Vec::new(),
             rhs_scratch: Vec::new(),
-            pending_row: u32::MAX,
-            pending_spans: Vec::new(),
+            complete_from: Point { row: 0, column: 0 },
+            consumed: Vec::new(),
+            depends: Vec::new(),
         }
     }
 
@@ -266,8 +342,10 @@ impl TsHighlightCursor {
         self.scratch.shrink_to_fit();
         self.rhs_scratch.clear();
         self.rhs_scratch.shrink_to_fit();
-        self.pending_row = u32::MAX;
-        self.pending_spans.clear();
+        self.consumed.clear();
+        self.consumed.shrink_to_fit();
+        self.depends.clear();
+        self.depends.shrink_to_fit();
     }
 }
 
@@ -1192,8 +1270,9 @@ extern "C-unwind" fn ts_cursor_close(lua: LuaStack) -> i32 {
 
 /// `vim.rvim.ts_highlight_range(buf, ns, tstree, tsquery, plan, cursor, next_row, next_col,
 ///     range_start_row, range_start_col, range_end_row, range_end_col,
-///     subtree_counter, on_spell, base_priority)`
-/// Returns `(ok, next_row, next_col, cursor_or_nil, root_skipped)`.
+///     subtree_counter, on_spell, base_priority, region_or_nil)`
+/// Returns `(ok, next_row, next_col, cursor_or_nil, root_skipped, region_or_nil)`; the caller hands
+/// `region` back for the same tree so that it is computed once.
 extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
     let buf = lua.to_integer(1) as i32;
     let ns = lua.to_integer(2) as i64;
@@ -1255,13 +1334,29 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
             return 5;
         }
 
+        let included_ranges = || {
+            let mut len = 0u32;
+            let raw =
+                crate::lua::OwnedCAlloc::from_xmalloc(ts_tree_included_ranges(tstree, &mut len));
+            if raw.is_null() || len == 0 {
+                Vec::new()
+            } else {
+                core::slice::from_raw_parts(raw.as_ptr(), len as usize).to_vec()
+            }
+        };
+        let region = if lua.type_at(16) == LUA_TNIL {
+            tree_region_key(&included_ranges())
+        } else {
+            lua.to_number(16) as u64
+        };
+
         let ns_u32 = ns as u32;
         let cache_key = TsHlCacheKey {
             buf,
             ns: ns_u32,
             query_ptr: tsquery as usize,
             plan_ptr: plan_ptr as usize,
-            subtree_counter,
+            region,
             on_spell,
             base_priority,
         };
@@ -1350,7 +1445,8 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                 lua.push_number(0.0);
                 lua.push_nil();
                 lua.push_bool(false);
-                return 5;
+                lua.push_number(region as f64);
+                return 6;
             }
         }
 
@@ -1377,7 +1473,6 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
             .check_udata(cursor_ud_idx, CURSOR_META)
             .cast::<*mut TsHighlightCursor>();
 
-        let mut did_exec = false;
         let need_acquire = state.cursor.is_none();
         let cursor_ptr = state
             .cursor
@@ -1388,51 +1483,18 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
             ts_query_cursor_set_match_limit(cursor_ptr, MATCH_LIMIT);
             ts_query_cursor_exec(cursor_ptr, tsquery, root_node);
             state.match_cache.clear();
-            state.pending_row = u32::MAX;
-            state.pending_spans.clear();
-            did_exec = true;
-
-            // Refresh included ranges once per exec and immediately free the C array.
-            let mut range_len = 0u32;
-            let raw_ranges = crate::lua::OwnedCAlloc::from_xmalloc(ts_tree_included_ranges(
-                tstree,
-                &mut range_len,
-            ));
-            state.tree_ranges.clear();
-            if !raw_ranges.is_null() && range_len > 0 {
-                state
-                    .tree_ranges
-                    .extend_from_slice(core::slice::from_raw_parts(
-                        raw_ranges.as_ptr(),
-                        range_len as usize,
-                    ));
-            }
-            drop(raw_ranges);
+            state.consumed.clear();
+            state.depends.clear();
+            state.complete_from = range_start;
+            // Refresh included ranges once per exec.
+            state.tree_ranges = included_ranges();
         }
 
-        let can_record_cache = row_range_cacheable
-            && (did_exec
-                || state.pending_row == range_start.row
-                || (next_pos.row == range_start.row
-                    && next_pos.column == 0
-                    && state.pending_row == u32::MAX));
-        let mut record_seq: u32 = 0;
-        let mut recorded_rows: Vec<Vec<CachedTsSpan>> = if can_record_cache {
-            let mut rows = vec![Vec::new(); (range_end.row - range_start.row) as usize];
-            if !did_exec && state.pending_row == range_start.row {
-                for mut sp in state.pending_spans.iter().copied() {
-                    sp.seq = record_seq;
-                    record_seq = record_seq.wrapping_add(1);
-                    rows[0].push(sp);
-                }
-            }
-            rows
-        } else {
-            Vec::new()
-        };
-        let mut recorded_multi: Vec<CachedTsSpan> = Vec::new();
-        state.pending_row = u32::MAX;
-        state.pending_spans.clear();
+        let first_row = range_start.row as i32;
+        let end_row = range_end.row as i32;
+        let can_record_cache = row_range_cacheable && pos_le(state.complete_from, range_start);
+        state.consumed.retain(|sp| sp.reaches_row(first_row));
+        state.depends.retain(|&(_, last)| last >= range_start.row);
 
         let mut exhausted = false;
 
@@ -1455,6 +1517,15 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                 let passed = match state.match_cache.get(&matched.id) {
                     Some(&v) => v,
                     None => {
+                        let rows = captures.iter().fold((u32::MAX, 0), |(first, last), c| {
+                            (
+                                first.min(ts_node_start_point(c.node).row),
+                                last.max(ts_node_end_point(c.node).row),
+                            )
+                        });
+                        if rows.0 < rows.1 && state.depends.last() != Some(&rows) {
+                            state.depends.push(rows);
+                        }
                         let Some(ok) = eval_predicates(
                             &pat_plan.predicates,
                             &matched,
@@ -1525,61 +1596,40 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                             cap_meta.spell,
                             subtree_counter,
                         );
-                        if can_record_cache {
-                            let seq = record_seq;
-                            record_seq = record_seq.wrapping_add(1);
-                            let span = CachedTsSpan {
-                                sr: is.row as i32,
-                                sc: is.column as i32,
-                                er: ie.row as i32,
-                                ec: ie.column as i32,
-                                hl_id: cap_meta.hl_id,
-                                priority,
-                                spell: cap_meta.spell,
-                                seq,
-                            };
-                            if is.row == ie.row {
-                                if is.row >= range_start.row && is.row < range_end.row {
-                                    recorded_rows[(is.row - range_start.row) as usize].push(span);
-                                } else if is.row >= range_end.row {
-                                    if state.pending_row != is.row {
-                                        state.pending_row = is.row;
-                                        state.pending_spans.clear();
-                                    }
-                                    state.pending_spans.push(span);
-                                }
-                            } else {
-                                recorded_multi.push(span);
-                            }
-                        }
+                        state.consumed.push(CachedTsSpan {
+                            sr: is.row as i32,
+                            sc: is.column as i32,
+                            er: ie.row as i32,
+                            ec: ie.column as i32,
+                            hl_id: cap_meta.hl_id,
+                            priority,
+                            spell: cap_meta.spell,
+                            seq: 0,
+                        });
                     }
                 }
             }
         }
 
+        let end_row_start = Point {
+            row: range_end.row,
+            column: 0,
+        };
+        if pos_lt(state.complete_from, end_row_start) {
+            state.complete_from = end_row_start;
+        }
+
         if can_record_cache {
             TS_HL_CACHE.with(|cache| {
                 let mut map = cache.borrow_mut();
-                let entry = map.entry(cache_key).or_default();
-                if entry.rows.len() + recorded_rows.len() > TS_HL_CACHE_MAX_ROWS {
-                    entry.rows.clear();
-                    entry.multiline.clear();
-                    entry.next_seq = 0;
+                if map.len() >= TS_HL_CACHE_MAX_TREES && !map.contains_key(&cache_key) {
+                    map.clear();
                 }
-                let seq_base = entry.next_seq;
-                entry.next_seq = entry.next_seq.wrapping_add(record_seq);
-                for (offset, mut spans) in recorded_rows.into_iter().enumerate() {
-                    for sp in &mut spans {
-                        sp.seq = seq_base.wrapping_add(sp.seq);
-                    }
-                    entry.rows.insert(range_start.row + offset as u32, spans);
-                }
-                for mut sp in recorded_multi {
-                    sp.seq = seq_base.wrapping_add(sp.seq);
-                    if !entry.multiline.iter().any(|e| e.same_payload(&sp)) {
-                        entry.multiline.push(sp);
-                    }
-                }
+                map.entry(cache_key).or_default().record(
+                    first_row..end_row,
+                    &state.consumed,
+                    &state.depends,
+                );
             });
         }
 
@@ -1590,7 +1640,8 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
             lua.push_number(f64::INFINITY);
             lua.push_nil();
             lua.push_bool(false);
-            return 5;
+            lua.push_number(region as f64);
+            return 6;
         }
 
         lua.push_bool(true);
@@ -1598,7 +1649,8 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
         lua.push_number(f64::from(next_pos.column));
         lua.push_value(cursor_ud_idx);
         lua.push_bool(false);
-        5
+        lua.push_number(region as f64);
+        6
     }
 }
 
