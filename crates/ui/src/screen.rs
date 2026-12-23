@@ -631,17 +631,12 @@ pub fn reovim_win_redraw_signcols(live_win: &mut LiveWindowMut<'_>) -> bool {
         {
             live_buf.write(BUF_SIGN_AUTO, true);
             let line_count = live_buf.as_ref().line_count();
-            let buf_ptr = live_buf.as_ptr();
-            // SAFETY: `buf_ptr` is a live `buf_T` and decoration globals are live on the main thread.
-            unsafe {
-                crate::decoration::reovim_buf_signcols_count_range(
-                    buf_ptr,
-                    0,
-                    line_count - 1,
-                    i32::MAX,
-                    0,
-                );
-            }
+            crate::decoration::buf_signcols_count_range(
+                &mut live_buf,
+                0,
+                line_count - 1,
+                crate::decoration::SignRecount::Enter,
+            );
         }
         let counts = live_buf.read(BUF_SIGN_COUNT);
         let maximum = trim_trailing_zero_sign_width(live_buf.read(BUF_SIGN_MAX), &counts);

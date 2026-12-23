@@ -1315,7 +1315,7 @@ fn put_sign(
     if sh.flags & 1 != 0 {
         sh.sign_add_id = crate::decoration_retired::next_sign_add_id();
         if sh.text[0] != 0 {
-            buf_signcols_count_range(buffer, row1, row2, 1, 0);
+            buf_signcols_count_range(buffer, row1, row2, SignRecount::Added(1));
             recompute_number_width(h, buffer.as_ref(), false);
         }
     }
@@ -1372,7 +1372,7 @@ fn remove_sign(
 ) {
     if sh.flags & 1 != 0 && sh.text[0] != 0 {
         if crate::decoration_retired::sign_meta(buffer.as_ref()) != 0 {
-            buf_signcols_count_range(buffer, row1, row2, -1, 0);
+            buf_signcols_count_range(buffer, row1, row2, SignRecount::Added(-1));
         } else {
             recompute_number_width(h, buffer.as_ref(), true);
             buffer.write(BUF_SIGN_COUNT_0, 0);
@@ -2877,21 +2877,36 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
         }
     }
 }
+/// What a recount of the signs in a row range does to the buffer's sign-width histogram.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignRecount {
+    /// Every row of the range now holds this many more signs than the histogram knows.
+    Added(i32),
+    /// The rows are about to change place: take them out of the histogram.
+    Leave,
+    /// The rows are in their new place: put them back in.
+    Enter,
+}
+
 /// Pure Safe Rust update of the 9-bucket signcolumn width histogram and maximum.
 fn update_signcol_histogram(
     histogram: &mut [i32; 9],
     maximum: &mut i32,
     counts: &[i32],
-    add: i32,
-    clear: i32,
+    recount: SignRecount,
 ) {
+    let (previously, now) = match recount {
+        SignRecount::Added(added) => (Some(added), true),
+        SignRecount::Leave => (Some(0), false),
+        SignRecount::Enter => (None, true),
+    };
     for &count in counts {
-        let previous = 9.min(count - add);
-        if clear != -1 && previous > 0 {
+        let previous = previously.map_or(0, |added| 9.min(count.saturating_sub(added)));
+        if previous > 0 {
             histogram[(previous - 1) as usize] -= 1;
         }
         let width = 9.min(count);
-        if clear != 1 && width > 0 {
+        if now && width > 0 {
             histogram[(width - 1) as usize] += 1;
             if width > *maximum {
                 *maximum = width;
@@ -2900,12 +2915,12 @@ fn update_signcol_histogram(
     }
 }
 
-pub(crate) fn buf_signcols_count_range(
+/// Counts the signs of each row in `row1..=row2` into the buffer's sign-width histogram.
+pub fn buf_signcols_count_range(
     buffer: &mut LiveBufferMut<'_>,
     row1: i32,
     row2: i32,
-    add: i32,
-    clear: i32,
+    recount: SignRecount,
 ) {
     let buf_ref = buffer.as_ref();
     if !buf_ref.read(BUF_SIGN_AUTO) || row2 < row1 || buf_ref.read(BUF_MARKTREE_META)[3] == 0 {
@@ -2962,7 +2977,7 @@ pub(crate) fn buf_signcols_count_range(
     }
     let mut histogram = buffer.read(BUF_SIGN_COUNT);
     let mut maximum = buffer.read(BUF_SIGN_MAX);
-    update_signcol_histogram(&mut histogram, &mut maximum, &counts, add, clear);
+    update_signcol_histogram(&mut histogram, &mut maximum, &counts, recount);
     buffer.write(BUF_SIGN_COUNT, histogram);
     buffer.write(BUF_SIGN_MAX, maximum);
 }
@@ -2978,7 +2993,12 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
 ) {
     // SAFETY: Caller passes a live writable `buf_T` pointer.
     let mut buf = unsafe { LiveBufferMut::from_raw(buffer) }.expect("non-null buffer");
-    buf_signcols_count_range(&mut buf, row1, row2, add, clear);
+    let recount = match clear {
+        -1 => SignRecount::Enter,
+        0 => SignRecount::Added(add),
+        _ => SignRecount::Leave,
+    };
+    buf_signcols_count_range(&mut buf, row1, row2, recount);
 }
 /// # Safety
 /// Window, line vector and host reference live native decoration and fold storage.
@@ -3729,15 +3749,21 @@ mod layout_tests {
     fn update_signcol_histogram_updates_buckets_and_maximum() {
         let mut hist = [0i32; 9];
         let mut max = 0i32;
-        update_signcol_histogram(&mut hist, &mut max, &[1, 2, 12], 1, -1);
+        update_signcol_histogram(&mut hist, &mut max, &[1, 2, 12], SignRecount::Enter);
         assert_eq!(hist[0], 1);
         assert_eq!(hist[1], 1);
         assert_eq!(hist[8], 1);
         assert_eq!(max, 9);
 
-        update_signcol_histogram(&mut hist, &mut max, &[2], 1, 0);
+        update_signcol_histogram(&mut hist, &mut max, &[2], SignRecount::Added(1));
         assert_eq!(hist[0], 0);
         assert_eq!(hist[1], 2);
+
+        let before = hist;
+        update_signcol_histogram(&mut hist, &mut max, &[2, 12], SignRecount::Leave);
+        assert_eq!((hist[1], hist[8]), (1, 0));
+        update_signcol_histogram(&mut hist, &mut max, &[12, 2], SignRecount::Enter);
+        assert_eq!(hist, before);
     }
 
     #[test]

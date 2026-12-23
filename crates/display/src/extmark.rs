@@ -5,14 +5,14 @@ pub mod abi;
 pub mod native;
 use crate::{
     allocation,
-    decoration::{self, InlineDecoration, NativeVec},
+    decoration::{self, InlineDecoration, NativeVec, SignRecount},
     maps::{self, Map},
     marktree::{
         self, END, INVALID, Iter, Key, PAIRED, Pair, Pos, RIGHT, Tree, iterator::*, mutation::*,
     },
     storage::{memline, undo},
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, mem, ops::RangeInclusive, ptr};
 pub use reovim_state::extmark::{Move, NAMESPACE, SavePos, Splice, UndoData, UndoObject};
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf as buf_fields,
@@ -95,8 +95,19 @@ fn undo_vector(buf: LiveBuffer<'_>) -> *mut NativeVec<UndoObject> {
         }
     }
 }
-fn signs(buf: &mut LiveBufferMut<'_>, first: i32, last: i32, clear: i32) {
-    decoration::buf_signcols_count_range(buf, first, last, 0, clear);
+/// Moves marks with `splice` while the signs on the changed rows leave the sign-width histogram
+/// (`before`) and come back at their new rows (`after`).
+fn move_signs(
+    buf: &mut LiveBufferMut<'_>,
+    before: RangeInclusive<i32>,
+    after: RangeInclusive<i32>,
+    splice: impl FnOnce(),
+) {
+    let (first, last) = before.into_inner();
+    decoration::buf_signcols_count_range(buf, first, last, SignRecount::Leave);
+    splice();
+    let (first, last) = after.into_inner();
+    decoration::buf_signcols_count_range(buf, first, last, SignRecount::Enter);
 }
 fn build_extmark_flags(
     decor_flags: u16,
@@ -231,10 +242,8 @@ pub unsafe extern "C" fn extmark_setraw(
         }
         let mut altitr = itr;
         let alt = marktree_get_alt(&mut *t, key, Some(&mut altitr));
-        let (mut row1, mut row2) = (0, 0);
-        let count_signs = key.flags & INVALID == 0
-            && key.flags & (1 << 9) != 0
-            && buf.as_ref().read(buf_sign_auto_offset());
+        let count_signs =
+            !invalid && key.flags & (1 << 9) != 0 && buf.as_ref().read(buf_sign_auto_offset());
         if invalid {
             (*raw_key(&itr)).flags &= !INVALID;
             (*raw_key(&altitr)).flags &= !INVALID;
@@ -243,14 +252,19 @@ pub unsafe extern "C" fn extmark_setraw(
             } else {
                 marktree_revise_meta(&mut *t, &itr, key);
             }
-        } else if count_signs {
-            let curbuf = LiveBuffer::from_raw(*current_buf()).expect("non-null curbuf");
-            row1 = alt.pos.row.min(key.pos.row.min(row));
-            row2 = alt.pos.row.max(key.pos.row.max(row));
-            signs(&mut buf, row1, row2.min(curbuf.line_count() - 1), 1);
         }
-        if moving {
-            marktree_move(&mut *t, &mut itr, row, col);
+        let mut move_mark = || {
+            if moving {
+                marktree_move(&mut *t, &mut itr, row, col);
+            }
+        };
+        if count_signs {
+            let last_line = buf.as_ref().line_count() - 1;
+            let first = alt.pos.row.min(key.pos.row.min(row));
+            let last = alt.pos.row.max(key.pos.row.max(row)).min(last_line);
+            move_signs(&mut buf, first..=last, first..=last, move_mark);
+        } else {
+            move_mark();
         }
         if invalid {
             decoration::reovim_buf_put_decor(
@@ -259,9 +273,6 @@ pub unsafe extern "C" fn extmark_setraw(
                 row.min(alt.pos.row),
                 row.max(alt.pos.row),
             );
-        } else if count_signs {
-            let curbuf = LiveBuffer::from_raw(*current_buf()).expect("non-null curbuf");
-            signs(&mut buf, row1, row2.min(curbuf.line_count() - 1), 0);
         }
     }
 }
@@ -996,20 +1007,21 @@ pub unsafe extern "C" fn extmark_splice_impl(
                 let uv = undo_vector(buf.as_ref());
                 extmark_splice_delete(b, row, col, end_row, end_col, uv, false, op);
             }
+            let splice = || {
+                marktree_splice(&mut *t, row, col, old_row, old_col, new_row, new_col);
+            };
             if old_row > 0 || new_row > 0 {
-                let previous = buf.as_ref().read(buf_fields::PREV_LINE_COUNT);
-                let count = if previous > 0 {
-                    previous
-                } else {
-                    buf.as_ref().line_count()
+                let count = buf.as_ref().line_count();
+                let previous = match buf.as_ref().read(buf_fields::PREV_LINE_COUNT) {
+                    previous if previous > 0 => previous,
+                    _ => count,
                 };
-                signs(&mut buf, row, (count - 1).min(row + old_row), 1);
                 buf.write(buf_fields::PREV_LINE_COUNT, 0);
-            }
-            marktree_splice(&mut *t, row, col, old_row, old_col, new_row, new_col);
-            if old_row > 0 || new_row > 0 {
-                let last = (buf.as_ref().line_count() - 1).min(row + new_row);
-                signs(&mut buf, row, last, 0);
+                let before = row..=(previous - 1).min(row + old_row);
+                let after = row..=(count - 1).min(row + new_row);
+                move_signs(&mut buf, before, after, splice);
+            } else {
+                splice();
             }
         } else if old_row > 0 || new_row > 0 {
             buf.write(buf_fields::PREV_LINE_COUNT, 0);
@@ -1120,17 +1132,10 @@ pub unsafe extern "C" fn extmark_move_region(
         );
         let row1 = row.min(new_row);
         let row2 = row.max(new_row) + extent_row;
-        signs(&mut buf, row1, row2, 1);
-        marktree_move_region(
-            &mut *tree(buf.as_ref()),
-            row,
-            col,
-            extent_row,
-            extent_col,
-            new_row,
-            new_col,
-        );
-        signs(&mut buf, row1, row2, 0);
+        let t = tree(buf.as_ref());
+        move_signs(&mut buf, row1..=row2, row1..=row2, || {
+            marktree_move_region(&mut *t, row, col, extent_row, extent_col, new_row, new_col);
+        });
         crate::storage::updates::reovim_update_splice(
             b,
             new_row,
