@@ -209,8 +209,7 @@ pub fn has_ascii_whitespace(bytes: &[u8]) -> bool {
 /// The first language of the current window that has sound folding.
 fn first_sal_lang() -> Option<*mut Slang> {
     for lp in win_lang_slice() {
-        // SAFETY: Each `Language::lp_slang` in `b_langp` points to a live `Slang` on the main thread.
-        if unsafe { (*lp.lp_slang).sl_sal.has_rules() } {
+        if lp.slang().sl_sal.has_rules() {
             return Some(lp.lp_slang);
         }
     }

@@ -3,7 +3,7 @@ use crate::{
     regex_types::Position,
     spell_affix::{FormatArg, semsg_fmt},
     spell_characters as characters, spell_dictionary as dictionary, spell_language as language,
-    spell_models::{Language, Slang},
+    spell_models::Slang,
     spell_suggest_list::win_lang_slice,
     spell_wordfile::{check_interrupt, copy_cstr_buf, cstr_bytes},
     upcalls::{
@@ -89,11 +89,6 @@ fn add_completion_infercase(word_z: &CStr, len: i32, dir: i32) -> i32 {
             0,
         )
     }
-}
-
-fn lang_slang(lp: &Language) -> &Slang {
-    // SAFETY: `Language` entries in `win_lang_slice()` reference live `Slang` allocations.
-    unsafe { &*lp.lp_slang }
 }
 
 fn is_compl_interrupted() -> bool {
@@ -420,7 +415,7 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
     }
     let langs = win_lang_slice();
     for lp in langs {
-        let reg = cstr_bytes(&lang_slang(lp).sl_regions);
+        let reg = cstr_bytes(&lp.slang().sl_regions);
         if !reg.is_empty() {
             match regions {
                 None => regions = Some(reg),
@@ -565,7 +560,7 @@ fn info() {
             if reovim_base::editor_globals::got_int() {
                 break;
             }
-            let slang = lang_slang(lp);
+            let slang = lp.slang();
             msg_puts(c"file: ".as_ptr().cast());
             msg_puts(slang.fname_ptr());
             let info = slang.sl_info.as_deref();

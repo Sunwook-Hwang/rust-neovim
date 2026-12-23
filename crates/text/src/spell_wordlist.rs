@@ -1,8 +1,7 @@
 //! Adding a word to, or removing it from, a 'spellfile' word list (`zg`, `zw`, `zug`,
 //! `:spellgood` and friends), and choosing the default 'spellfile' name.
 use crate::spell_builder as builder;
-use crate::spell_characters::{OFF_B_LANGP, OFF_B_P_SPL};
-use crate::spell_dictionary::{self as dictionary, OFF_BUF_LANGP};
+use crate::spell_dictionary as dictionary;
 use crate::upcalls::{
     reovim_upcall_l3_directory_exists as directory_exists,
     reovim_upcall_l3_get_xdg_home as get_xdg_home, reovim_upcall_l3_os_fopen as os_fopen,
@@ -17,14 +16,10 @@ use crate::upcalls::{
 };
 use core::{ffi::CStr, ffi::c_void, ptr};
 use reovim_base::allocation;
-use reovim_base::paths::{
-    is_pathsep, path_tail_cstr as path_tail, path_tail_with_sep_cstr as path_tail_with_sep,
-};
+use reovim_base::libc_ext::{fclose, fputc, fseek, ftell, fwrite};
+use reovim_base::paths::{is_pathsep, path_tail_with_sep_cstr as path_tail_with_sep};
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
-use reovim_base::{
-    garray::GArray,
-    libc_ext::{fclose, fputc, fseek, ftell, fwrite},
-};
+use reovim_base::typed_refs::{SynBlockTag, synblock, win};
 
 const OFF_B_P_SPF: usize = 1096;
 const SPELL_ADD_BAD: i32 = 1;
@@ -43,38 +38,45 @@ const M_SEEK: i32 = 6;
 const M_NOTOPEN: i32 = 7;
 const M_ADDED: i32 = 8;
 
-/// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
-fn init_spellfile() {
-    // SAFETY: Reads live current window/buffer `'spelllang'` and updates `'spellfile'` on the main thread.
-    unsafe {
-        let win_syn =
-            crate::spell_characters::syntax(reovim_base::live_state::current_window_ptr());
-        let buf_syn_offset = OFF_BUF_LANGP - OFF_B_LANGP;
-        let buffer_lang = *(reovim_base::live_state::current_buffer_ptr())
-            .cast::<u8>()
-            .add(buf_syn_offset + OFF_B_P_SPL)
-            .cast::<*mut u8>();
-        let window_lang = *win_syn.cast::<u8>().add(OFF_B_P_SPL).cast::<*mut u8>();
-        let langp = &*win_syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
-        if *window_lang == 0 || langp.len == 0 {
-            return;
-        }
-        // Find the end of the language name. Exclude the region. If there is a path
-        // separator remember the start of the tail.
-        let mut aspath = false;
-        let mut lstart = buffer_lang;
-        let mut lend = window_lang;
-        while *lend != 0 && !b",._".contains(&*lend) {
-            if is_pathsep(i32::from(*lend)) {
-                aspath = true;
-                lstart = lend.add(1);
-            }
-            lend = lend.add(1);
-        }
+/// Splits a 'spelllang' value into its first language without the region, including any
+/// directory, and the length of that directory part (0 without a path separator).
+fn first_language(spelllang: &[u8]) -> (&[u8], usize) {
+    let end = spelllang
+        .iter()
+        .position(|b| b",._".contains(b))
+        .unwrap_or(spelllang.len());
+    let language = &spelllang[..end];
+    let tail = language
+        .iter()
+        .rposition(|&b| is_pathsep(i32::from(b)))
+        .map_or(0, |sep| sep + 1);
+    (language, tail)
+}
 
-        let mut buf: Vec<u8>;
-        if !aspath {
-            // Use the "site/spell" directory below the data home; create it when needed.
+/// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
+///
+/// The name comes from the window's own syntax block only: after `:ownsyntax` the buffer has
+/// a different 'spelllang' string.
+fn init_spellfile() {
+    let Some(syntax) = reovim_base::live_state::current_window()
+        .and_then(|win| win.read_linked::<SynBlockTag>(win::SYNTAX))
+    else {
+        return;
+    };
+    let spelllang = syntax.read_cstr_bytes(synblock::SPELL_LANGUAGE);
+    let Some(loaded) = crate::spell_suggest_list::win_lang_slice().first() else {
+        return;
+    };
+    if spelllang.is_empty() {
+        return;
+    }
+    let (language, tail) = first_language(spelllang);
+    let mut buf: Vec<u8>;
+    if tail == 0 {
+        // Use the "site/spell" directory below the data home; create it when needed.
+        // SAFETY: `get_xdg_home` returns an owned NUL-terminated string, freed once here;
+        // `buf` is NUL-terminated and `failed` receives null or an owned string.
+        unsafe {
             let home = get_xdg_home(1);
             buf = CStr::from_ptr(home.cast()).to_bytes().to_vec();
             allocation::xfree(home.cast());
@@ -86,37 +88,37 @@ fn init_spellfile() {
                 allocation::xfree(failed.cast());
                 return;
             }
-            buf.pop();
-        } else {
-            // Use the directory that is part of the 'spelllang' value.
-            let len = (lend as usize).wrapping_sub(buffer_lang as usize);
-            if len >= MAXPATHL {
-                return;
-            }
-            buf = core::slice::from_raw_parts(buffer_lang, len).to_vec();
         }
+        buf.pop();
+    } else {
+        // Use the directory that is part of the 'spelllang' value.
+        if language.len() >= MAXPATHL {
+            return;
+        }
+        buf = language.to_vec();
+    }
 
-        // Append the language name, the encoding and ".add".
-        let name =
-            core::slice::from_raw_parts(lstart, (lend as usize).wrapping_sub(lstart as usize));
-        buf.push(b'/');
-        buf.extend_from_slice(name);
-        buf.truncate(MAXPATHL - 1);
-        let fname = (*(*langp.data.cast::<crate::spell_models::Language>()).lp_slang).fname_ptr();
-        let ascii = !fname.is_null()
-            && CStr::from_ptr(path_tail(fname).cast())
-                .to_bytes()
-                .windows(7)
-                .any(|w| w == b".ascii.");
-        buf.push(b'.');
-        buf.extend_from_slice(if ascii {
-            b"ascii"
-        } else {
-            CStr::from_ptr(crate::spell_characters::encoding().cast()).to_bytes()
-        });
-        buf.extend_from_slice(b".add");
-        buf.truncate(MAXPATHL - 1);
-        buf.push(0);
+    // Append the language name, the encoding and ".add".
+    buf.push(b'/');
+    buf.extend_from_slice(&language[tail..]);
+    buf.truncate(MAXPATHL - 1);
+    let ascii = loaded.slang().fname_cstr().is_some_and(|fname| {
+        let mut parts = fname.to_bytes().rsplit(|&b| is_pathsep(i32::from(b)));
+        parts
+            .next()
+            .is_some_and(|tail| tail.windows(7).any(|w| w == b".ascii."))
+    });
+    buf.push(b'.');
+    buf.extend_from_slice(if ascii {
+        b"ascii"
+    } else {
+        crate::spell_characters::encoding_bytes()
+    });
+    buf.extend_from_slice(b".add");
+    buf.truncate(MAXPATHL - 1);
+    buf.push(0);
+    // SAFETY: `buf` is a NUL-terminated option value that the host copies.
+    unsafe {
         reovim_spell_wordlist_set(buf.as_ptr());
     }
 }
@@ -331,4 +333,19 @@ pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
     // SAFETY: Caller guarantees `word[..len]` is readable.
     let bytes = unsafe { core::slice::from_raw_parts(word, len.max(0) as usize) };
     add_word(bytes, what, idx, undo);
+}
+
+#[cfg(test)]
+mod spell_wordlist_safe_tests {
+    use super::first_language;
+
+    #[test]
+    fn first_language_drops_region_encoding_and_later_languages() {
+        assert_eq!(first_language(b"en"), (&b"en"[..], 0));
+        assert_eq!(first_language(b"en_us,de"), (&b"en"[..], 0));
+        assert_eq!(first_language(b"en,de_19"), (&b"en"[..], 0));
+        assert_eq!(first_language(b""), (&b""[..], 0));
+        assert_eq!(first_language(b"/dir/lg.utf-8.spl"), (&b"/dir/lg"[..], 5));
+        assert_eq!(first_language(b"/dir.d/lg.spl"), (&b"/dir"[..], 1));
+    }
 }
