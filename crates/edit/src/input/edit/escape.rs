@@ -117,7 +117,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
             crate::input::edit::controller::show_mode();
         } else if reovim_base::option_values::SHOWMODE.get()
             && (reovim_base::editor_globals::got_int() || !skip_mode())
-            && !(*super::retired::p_ch() == 0 && !external_messages())
+            && !(reovim_base::option_values::CMDHEIGHT.get() == 0 && !external_messages())
         {
             unshow(false);
         }

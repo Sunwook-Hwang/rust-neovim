@@ -1797,7 +1797,7 @@ variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,
     reovim_prepare_vimvar(index, &mut old);
     reovim_set_vim_var_string(index, word, -1);
     let list = {
-        let _emsg_guard = EmsgOffGuard::new(*retired::var_runtime_host::verbose() == 0);
+        let _emsg_guard = EmsgOffGuard::new(reovim_base::option_values::VERBOSE.get() == 0);
         adopt_option_context(3);
         let mut result = Value::unknown();
         let mut status = reovim_may_call_simple_func(cursor, &mut result);

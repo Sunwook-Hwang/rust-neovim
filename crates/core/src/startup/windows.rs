@@ -140,7 +140,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
                 .cast::<*mut core::ffi::c_void>() = curbuf;
             from_start = LiveBuffer::from_raw(curbuf).is_none_or(|b| b.read(bf::MEMFILE).is_null());
             if from_start {
-                let p_fdls = *globals_retired::p_fdls.get().cast_const().cast::<i64>();
+                let p_fdls = reovim_base::option_values::FOLDLEVELSTART.get();
                 if p_fdls >= 0
                     && let Some(mut live_w) = win_host::curwin_live_mut()
                 {

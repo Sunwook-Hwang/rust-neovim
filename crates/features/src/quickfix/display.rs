@@ -332,7 +332,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
         {
             reovim_base::editor_globals::set_msg_scroll(1);
         } else if (reovim_base::editor_globals::msg_scrolled() == 0
-            || (*crate::message::host::command_height() == 0
+            || (reovim_base::option_values::CMDHEIGHT.get() == 0
                 && reovim_base::editor_globals::msg_scrolled() == 1))
             && crate::options::reovim_shortmess(i32::from(b'O'))
         {

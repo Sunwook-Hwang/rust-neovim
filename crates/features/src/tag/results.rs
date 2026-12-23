@@ -164,7 +164,7 @@ fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) -> i32 
     // SAFETY: Caller guarantees `d` is valid, `key` is NUL-terminated, and `start..end` is readable.
     unsafe {
         if !value::reovim_tv_dict_find(d, key, -1).is_null() {
-            if *super::retired::p_verbose_ptr() > 0 {
+            if reovim_base::option_values::VERBOSE.get() > 0 {
                 let key_bytes =
                     (!key.is_null()).then(|| core::ffi::CStr::from_ptr(key.cast()).to_bytes());
                 duplicate(key_bytes);

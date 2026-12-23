@@ -130,15 +130,7 @@ pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
 
 pub unsafe extern "C" fn os_chdir(path: *const u8) -> i32 {
     // SAFETY: Called on the main thread with null or a valid NUL-terminated `path`.
-    unsafe {
-        reovim_os_chdir(
-            path,
-            *crate::startup::globals_retired::p_verbose
-                .get()
-                .cast_const()
-                .cast::<i64>(),
-        )
-    }
+    unsafe { reovim_os_chdir(path, reovim_base::option_values::VERBOSE.get()) }
 }
 
 #[cfg(unix)]

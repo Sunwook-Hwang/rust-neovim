@@ -5624,7 +5624,7 @@ pub mod host {
 
     #[inline]
     pub(super) fn command_height_val() -> i64 {
-        read_global(command_height())
+        reovim_base::option_values::CMDHEIGHT.get()
     }
 
     #[inline]
@@ -5697,12 +5697,12 @@ pub mod host {
 
     #[inline]
     pub(super) fn report_val() -> i64 {
-        read_global(report())
+        reovim_base::option_values::REPORT.get()
     }
 
     #[inline]
     pub(super) fn verbose_level_val() -> i64 {
-        read_global(verbose_level())
+        reovim_base::option_values::VERBOSE.get()
     }
 
     #[inline]

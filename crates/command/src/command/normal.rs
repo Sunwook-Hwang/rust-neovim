@@ -475,7 +475,9 @@ pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
         emsg_cstr(filename_error_cstr(14));
         return;
     }
-    if i64::from(reovim_base::editor_globals::ex_normal_busy()) >= native::maximum_depth() {
+    if i64::from(reovim_base::editor_globals::ex_normal_busy())
+        >= reovim_base::option_values::MAXMAPDEPTH.get()
+    {
         emsg_cstr(filename_error_cstr(15));
         return;
     }

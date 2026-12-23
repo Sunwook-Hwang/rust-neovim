@@ -16,8 +16,8 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
     unsafe {
         let h = tinput_layout();
         let stdin_fd = 0;
-        let timeout = *h.ttimeout_opt != 0;
-        let timeoutlen = *h.ttm_opt;
+        let timeout = reovim_base::option_values::TTIMEOUT.get();
+        let timeoutlen = reovim_base::option_values::TTIMEOUTLEN.get();
         write(input, h.loop_, loop_);
         write(input, h.paste, 0i8);
         write(input, h.in_fd, stdin_fd);

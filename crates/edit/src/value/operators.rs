@@ -898,7 +898,7 @@ fn op_shift(oap: &mut OperatorArguments, curs_top: bool, amount: i32) {
     // The cursor line is not in a closed fold
     crate::fold::reovim_fold_open_cursor();
 
-    if i64::from(line_count) > read_global::<i64, _>(&crate::startup::globals_retired::p_report) {
+    if i64::from(line_count) > reovim_base::option_values::REPORT.get() {
         ops_hf::shift_message(line_count, op_type == OP_RSHIFT, amount);
     }
 
@@ -1538,7 +1538,7 @@ fn op_tilde(oap: &mut OperatorArguments) {
     // Set '[ and '] marks.
     set_curbuf_op_marks(oap.start, oap.end);
 
-    if i64::from(line_count) > read_global::<i64, _>(&crate::startup::globals_retired::p_report) {
+    if i64::from(line_count) > reovim_base::option_values::REPORT.get() {
         let mut buf = [0u8; 64];
         let word = if line_count == 1 { "line" } else { "lines" };
         let n = crate::message::format_into_stack_buf(
@@ -2525,7 +2525,7 @@ fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) {
             curbuf_live_mut().write(buf::OP_START, startpos);
         }
 
-        if change_cnt > read_global::<i64, _>(&crate::startup::globals_retired::p_report) {
+        if change_cnt > reovim_base::option_values::REPORT.get() {
             let mut buf = [0u8; 64];
             let n = crate::message::format_into_stack_buf(
                 &mut buf,

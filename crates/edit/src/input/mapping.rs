@@ -723,7 +723,7 @@ export!(reovim_showmap,(entry:*mut MapBlock,local:bool)->(),h,{
     if !(*entry).description.is_null() {
         host::put_string(c"\n                 ".as_ptr().cast());host::put_string((*entry).description);
     }
-    if *host::verbose()>0 {host::last_set((*entry).script);}
+    if reovim_base::option_values::VERBOSE.get()>0 {host::last_set((*entry).script);}
     host::clear_message();
 });
 export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviation:bool,buffer:*mut c_void)->i32,h,{

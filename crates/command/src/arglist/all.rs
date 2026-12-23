@@ -367,7 +367,7 @@ fn reovim_arglist_open_windows(s: &mut State, count: i32, a: &AllCfg) {
             crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck();
             if s.tab > 0
                 && i64::from(reovim_tabpage_index(ptr::null_mut()))
-                    <= *crate::value::window::host::tab_max()
+                    <= reovim_base::option_values::TABPAGEMAX.get()
             {
                 *crate::value::window::host::tab_modifier() = 9999;
             }

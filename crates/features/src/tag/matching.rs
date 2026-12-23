@@ -88,7 +88,7 @@ pub(crate) fn reovim_tag_parse_candidate(
                 return 2;
             }
             let raw_name_len = t.name_end.offset_from(t.name) as i32;
-            let mut n = clamp_tag_length(raw_name_len, *super::retired::p_tl_ptr());
+            let mut n = clamp_tag_length(raw_name_len, reovim_base::option_values::TAGLENGTH.get());
             if s.flags & 4 != 0 && (*pattern).head_len < n {
                 n = (*pattern).head_len;
             } else if s.state == 1 && (*pattern).head_len != n {
@@ -171,7 +171,7 @@ pub(crate) fn reovim_tag_match_candidate(
     unsafe {
         let pattern = &raw mut s.pattern;
         let raw_name_len = (*t).name_end.offset_from((*t).name) as i32;
-        let n = clamp_tag_length(raw_name_len, *super::retired::p_tl_ptr());
+        let n = clamp_tag_length(raw_name_len, reovim_base::option_values::TAGLENGTH.get());
         let mut matched = false;
         if (*pattern).len == n {
             let name_slice = core::slice::from_raw_parts((*t).name, n as usize);

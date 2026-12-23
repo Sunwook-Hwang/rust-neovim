@@ -97,7 +97,7 @@ fn with_cstr_global<R>(
 
 #[inline]
 pub(super) fn verbose_level() -> i64 {
-    read_global(&crate::startup::globals_retired::p_verbose)
+    reovim_base::option_values::VERBOSE.get()
 }
 
 #[inline]

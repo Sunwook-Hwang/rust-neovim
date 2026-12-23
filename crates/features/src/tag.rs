@@ -326,8 +326,10 @@ fn prepare(p: *mut Pattern, has_regex: bool) {
                     (*p).head_len += 1;
                 }
             }
-            if *retired::p_tl_ptr() != 0 && i64::from((*p).head_len) > *retired::p_tl_ptr() {
-                (*p).head_len = *retired::p_tl_ptr() as i32;
+            if reovim_base::option_values::TAGLENGTH.get() != 0
+                && i64::from((*p).head_len) > reovim_base::option_values::TAGLENGTH.get()
+            {
+                (*p).head_len = reovim_base::option_values::TAGLENGTH.get() as i32;
             }
         }
         (*p).matched.prog = if has_regex {

@@ -23,12 +23,6 @@ use core::{
 };
 use std::borrow::Cow;
 
-/// `&p_ttm`
-const P_TTM: *const i64 = crate::startup::globals_retired::p_ttm
-    .get()
-    .cast_const()
-    .cast();
-
 #[track_caller]
 fn log(level: i32, func: &CStr, message: core::fmt::Arguments<'_>) {
     let line = core::panic::Location::caller().line();

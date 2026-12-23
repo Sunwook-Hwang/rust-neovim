@@ -1567,9 +1567,6 @@ pub(crate) mod directory_native {
     pub(crate) fn previous() -> *mut *mut u8 {
         prev_dir_ptr()
     }
-    pub(crate) fn verbose() -> i64 {
-        crate::startup::globals_retired::p_verbose.long(0)
-    }
     pub(crate) fn cpoptions() -> *const *mut u8 {
         crate::startup::globals_retired::p_cpo
             .get()
@@ -1737,10 +1734,6 @@ pub mod normal_native {
         .cast()
     }
     #[inline]
-    pub(crate) fn maximum_depth() -> i64 {
-        crate::startup::globals_retired::p_mmd.long(0)
-    }
-    #[inline]
     pub(crate) fn modifier_split() -> i32 {
         crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
             crate::command::dispatch::NativeModifiers,
@@ -1847,14 +1840,6 @@ pub mod dispatch_native {
     #[inline]
     pub(crate) fn id(i: usize) -> i32 {
         reovim_dispatch_ids[i]
-    }
-    #[inline]
-    pub(crate) fn verbose() -> i64 {
-        crate::startup::globals_retired::p_verbose.long(0)
-    }
-    #[inline(always)]
-    pub(crate) fn set_verbose(value: i64) {
-        crate::startup::globals_retired::p_verbose.set_long(0, value);
     }
     #[inline]
     pub(crate) fn eventignore() -> *const *mut u8 {

@@ -5,13 +5,6 @@ use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
 #[inline]
-pub(super) fn scrolljump_ptr() -> *const i64 {
-    crate::startup::globals_retired::p_sj
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 fn current_buf_ptr() -> *mut *mut c_void {
     crate::startup::globals_retired::curbuf.get().cast()
 }
@@ -673,7 +666,7 @@ viewport!(reovim_set_topline,(w:*mut c_void,n:i32)->(),h,{
     *win.field(win::BOTLINE)+=n-win.read(win::TOPLINE);*win.field(win::BOTLINE)=win.read(win::BOTLINE).min(BufferRef::from_raw_unchecked(win.read(win::BUFFER).cast()).read(buf::LINES)+1);
     *win.field(win::TOPLINE)=n;*win.field(win::TOPLINE_WAS_SET)=1;if n!=previous{*win.field(win::TOPFILL)=0;}*flags(win)&=!(crate::cursor::VALID_WROW | crate::cursor::VALID_CROW | crate::cursor::VALID_BOTLINE | crate::cursor::VALID_TOPLINE);redraw(w,10);
 });
-viewport!(safe reovim_scrolljump_value,(win:WindowRef)->i32,_h,{if *scrolljump_ptr()>=0{*scrolljump_ptr() as i32}else{win.read(win::VIEW_HEIGHT)*(-*scrolljump_ptr()) as i32/100}});
+viewport!(safe reovim_scrolljump_value,(win:WindowRef)->i32,_h,{if reovim_base::option_values::SCROLLJUMP.get()>=0{reovim_base::option_values::SCROLLJUMP.get() as i32}else{win.read(win::VIEW_HEIGHT)*(-reovim_base::option_values::SCROLLJUMP.get()) as i32/100}});
 viewport!(reovim_sms_marker_overlap,(w:*mut c_void,extra:i32)->i32,h,{marker(WindowRef::from_raw_unchecked(w),extra)});
 pub fn reovim_skipcol_from_plines(win: WindowRef, offset: i32) -> i32 {
     let width = super::win_read(win, win::VIEW_WIDTH) - col_off(win);

@@ -2048,7 +2048,7 @@ runtime!(reovim_lua_set_sctx,(_h,current:*mut crate::value::expression::evaluato
         return;
     }
     (*current).line = 0;
-    if *crate::startup::globals_retired::p_verbose.get().cast_const().cast::<i64>() <= 0 {
+    if reovim_base::option_values::VERBOSE.get() <= 0 {
         return;
     }
     let state = *crate::lua::converter::executor::retired::active_lstate.get().cast::<*mut crate::lua::converter::State>();

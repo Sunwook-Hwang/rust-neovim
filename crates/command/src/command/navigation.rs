@@ -326,10 +326,6 @@ pub(crate) fn columns() -> i32 {
 pub(crate) fn rows() -> i32 {
     crate::startup::globals_retired::Rows.int(0)
 }
-#[inline(always)]
-pub(crate) fn preview_height() -> i64 {
-    crate::startup::globals_retired::p_pvh.long(0)
-}
 fn nav_errmsg(kind: NavErrMsg, arg: *const u8) -> *mut u8 {
     let fmt = match kind {
         NavErrMsg::InvalidRange => return c"E16: Invalid range".as_ptr().cast_mut().cast(),
@@ -438,7 +434,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
 /// # Safety
 /// Preview state and Native service callback remain live.
 pub fn reovim_ex_prepare_preview() {
-    let pvh = self::preview_height() as i32;
+    let pvh = reovim_base::option_values::PREVIEWHEIGHT.get() as i32;
     reovim_base::editor_globals::set_g_do_tagpreview(pvh);
     super::ex_docmd_retired::prepare_tagpreview(true);
 }

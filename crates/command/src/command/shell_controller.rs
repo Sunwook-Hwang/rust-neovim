@@ -445,7 +445,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 }
                 crate::command::ex_docmd_retired::beginline(id(12));
                 reovim_base::editor_globals::adjust_no_wait_return(-1);
-                if i64::from(count) > super::ex_cmds_retired::printing_native::report() {
+                if i64::from(count) > reovim_base::option_values::REPORT.get() {
                     if input {
                         let formatted = format!("{} lines filtered", i64::from(count));
                         let dst = core::slice::from_raw_parts_mut(

@@ -397,7 +397,7 @@ pub(crate) fn reovim_tag_in_file(
         if s.file.is_none() {
             return;
         }
-        if *super::retired::p_verbose_ptr() >= 5 {
+        if reovim_base::option_values::VERBOSE.get() >= 5 {
             let fname = core::ffi::CStr::from_ptr(s.filename.as_ptr().cast()).to_bytes();
             searching(Some(fname));
         }

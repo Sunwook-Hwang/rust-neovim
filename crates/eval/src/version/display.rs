@@ -19,10 +19,6 @@ use std::ffi::CString;
 
 use crate::startup::globals_retired;
 
-const fn p_verbose_ptr() -> *const i64 {
-    globals_retired::p_verbose.get().cast_const().cast::<i64>()
-}
-
 use super::retired::{list_lua_version, list_version};
 
 fn text(s: &CStr) -> *const u8 {
@@ -191,7 +187,7 @@ pub(super) fn reovim_list_version(info: &VersionInfo<'_>) {
         msg_puts(text(info.build_type));
         msg_putchar(10);
         list_lua_version();
-        let verbose = *p_verbose_ptr() > 0;
+        let verbose = reovim_base::option_values::VERBOSE.get() > 0;
         if verbose {
             msg_putchar(10);
             msg_puts(text(c"Vim versions: "));

@@ -1006,7 +1006,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
             msg_text.as_bytes(),
         );
         let _shm_guard = ShortmessGuard::clear();
-        if super::read_global::<i64, _>(&crate::startup::globals_retired::p_ch) < 1 {
+        if reovim_base::option_values::CMDHEIGHT.get() < 1 {
             msg_start();
             reovim_base::editor_globals::set_msg_scroll(1);
         }
@@ -1266,13 +1266,6 @@ pub(crate) mod ops_hf {
     #[inline(always)]
     pub(crate) fn opchars_table() -> &'static [[u8; 3]] {
         &super::opchars
-    }
-    #[inline(always)]
-    pub(crate) fn report() -> *const i64 {
-        crate::startup::globals_retired::p_report
-            .get()
-            .cast_const()
-            .cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn state() -> *mut i32 {

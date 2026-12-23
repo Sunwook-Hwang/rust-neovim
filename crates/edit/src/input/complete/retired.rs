@@ -405,13 +405,6 @@ pub mod host_retired {
         [64, 256, 32, 1]
     }
     #[inline(always)]
-    pub fn autocomplete_delay() -> *const i64 {
-        crate::startup::globals_retired::p_acl
-            .get()
-            .cast_const()
-            .cast::<i64>()
-    }
-    #[inline(always)]
     pub fn local_autocomplete_offset() -> usize {
         10104
     }
@@ -432,13 +425,6 @@ pub mod host_retired {
         1036
     }
     pub(crate) use crate::fileio::retired::c_vim_fgets as read_dictionary;
-    #[inline(always)]
-    pub fn timeout_option() -> *const i64 {
-        crate::startup::globals_retired::p_cto
-            .get()
-            .cast_const()
-            .cast::<i64>()
-    }
     #[inline(always)]
     pub fn deleted_completion_error() -> *const u8 {
         s(c"E840: Completion function deleted text")
@@ -530,13 +516,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn next_state() -> *mut NextState {
         super::super::compl_state(|s| s.next_state.get())
-    }
-    #[inline(always)]
-    pub fn autocomplete_timeout() -> *const i64 {
-        crate::startup::globals_retired::p_act
-            .get()
-            .cast_const()
-            .cast::<i64>()
     }
     #[inline(always)]
     pub fn collection_timeouts() -> [u64; 3] {

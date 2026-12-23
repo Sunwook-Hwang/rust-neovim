@@ -365,22 +365,8 @@ pub(crate) mod os_hf {
             .cast::<c_void>()
     }
     #[inline(always)]
-    pub(crate) fn hold_option() -> *const i64 {
-        crate::startup::globals_retired::p_ut
-            .get()
-            .cast_const()
-            .cast::<i64>()
-    }
-    #[inline(always)]
     pub(crate) fn hold_events() -> [i32; 2] {
         [retired::EVENT_CURSORHOLD, retired::EVENT_CURSORHOLDI]
-    }
-    #[inline(always)]
-    pub(crate) fn mouse_time() -> *const i64 {
-        crate::startup::globals_retired::p_mouset
-            .get()
-            .cast_const()
-            .cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn mouse_ranges() -> [[i32; 2]; 3] {
@@ -595,7 +581,7 @@ export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->us
 });
 export!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,_h,{
     let (mask, should_skip) = MOUSE_CLICKS_STATE.with_borrow_mut(|clicks| {
-        clicks.record_click(code, grid, row, column, os_hf::clock(), *os_hf::mouse_time())
+        clicks.record_click(code, grid, row, column, os_hf::clock(), reovim_base::option_values::MOUSETIME.get())
     });
     if should_skip {
         *skip = true;
@@ -769,7 +755,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
         }
     } else {
         let started = os_hf::clock();
-        let hold_opt = *os_hf::hold_option() as i32;
+        let hold_opt = reovim_base::option_values::UPDATETIME.get() as i32;
         let wait_ms = with_os_state(|s| {
             s.cursorhold_time = s.cursorhold_time.min(hold_opt);
             hold_opt - s.cursorhold_time

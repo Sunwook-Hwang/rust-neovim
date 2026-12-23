@@ -394,10 +394,6 @@ pub(crate) mod printing_native {
         EX_CMDS_STATE.with(|s| s.global_need_beginline.set(needed));
     }
     #[inline(always)]
-    pub(crate) fn report() -> i64 {
-        crate::startup::globals_retired::p_report.long(0)
-    }
-    #[inline(always)]
     pub(crate) fn message_buffer() -> *mut u8 {
         crate::startup::globals_retired::msg_buf.get().cast::<u8>()
     }
@@ -408,14 +404,6 @@ pub(crate) mod printing_native {
     #[inline(always)]
     pub(crate) fn columns() -> i32 {
         crate::startup::globals_retired::Columns.int(0)
-    }
-    #[inline(always)]
-    pub(crate) fn window_height() -> i64 {
-        crate::startup::globals_retired::p_window.long(0)
-    }
-    #[inline(always)]
-    pub(crate) fn set_window_height(value: i64) {
-        crate::startup::globals_retired::p_window.set_long(0, value);
     }
     #[inline(always)]
     pub(crate) fn modifier_flags() -> i32 {
@@ -495,18 +483,6 @@ pub(crate) mod file_edit_native {
     #[inline]
     pub(crate) fn id(index: usize) -> i32 {
         reovim_file_edit_ids[index]
-    }
-    #[inline]
-    pub(crate) fn scrolloff() -> i64 {
-        crate::startup::globals_retired::p_so.long(0)
-    }
-    #[inline(always)]
-    pub(crate) fn set_scrolloff(value: i64) {
-        crate::startup::globals_retired::p_so.set_long(0, value);
-    }
-    #[inline]
-    pub(crate) fn undo_reload() -> i64 {
-        crate::startup::globals_retired::p_ur.long(0)
     }
     #[inline]
     pub(crate) fn command_window_buffer() -> *const *mut c_void {

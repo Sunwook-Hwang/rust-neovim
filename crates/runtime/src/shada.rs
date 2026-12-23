@@ -218,11 +218,6 @@ enum Status {
 pub(crate) use crate::message::retired::msg::{verbose_enter, verbose_leave};
 use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
 use crate::runtime_rs::uv::error::UvError;
-/// `&p_verbose`
-const P_VERBOSE: *const i64 = crate::startup::globals_retired::p_verbose
-    .get()
-    .cast_const()
-    .cast();
 /// `&curbuf`
 const CURBUF: *const Native = crate::startup::globals_retired::curbuf
     .get()
@@ -301,7 +296,7 @@ fn report_verbose(fmt: &CStr, args: &[MsgArg<'_>]) {
     let (raw, n) = pack_msg_args(args);
     // SAFETY: Main-thread read of `p_verbose` and formatting of NUL-terminated `fmt`/`args`.
     unsafe {
-        if *P_VERBOSE > 1 {
+        if reovim_base::option_values::VERBOSE.get() > 1 {
             verbose_enter();
             smsg_fmt(0, fmt.as_ptr().cast(), &raw[..n]);
             verbose_leave();
@@ -314,8 +309,7 @@ fn now_timestamp() -> u64 {
 }
 
 fn p_hi_limit() -> i64 {
-    // SAFETY: Main-thread read of `'history'` option global `p_hi`.
-    unsafe { *crate::startup::globals_retired::p_hi.get().cast::<i64>() }
+    reovim_base::option_values::HISTORY.get()
 }
 
 fn file_try_read_slice(fp: &mut File, len: usize) -> Option<&[u8]> {

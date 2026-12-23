@@ -217,13 +217,6 @@ pub mod reg_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn command_height() -> *const i64 {
-        crate::startup::globals_retired::p_ch
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn recording_events() -> [i32; 3] {
         retired::RECORDING_EVENTS
     }
@@ -1084,7 +1077,7 @@ export!(safe reovim_do_record,(character:i32)->i32,h,{
     crate::value::reovim_tv_dict_set_keys_readonly(event);
     host::recording_event(false);reovim_restore_v_event(event,&mut saved);
     reovim_base::editor_globals::set_reg_recorded(reovim_base::editor_globals::reg_recording());reovim_base::editor_globals::set_reg_recording(0);
-    if *reg_hf::command_height()==0 || host::ui_messages() {host::show_mode();} else {crate::message::reovim_msg(c"".as_ptr().cast(), 0);}
+    if reovim_base::option_values::CMDHEIGHT.get()==0 || host::ui_messages() {host::show_mode();} else {crate::message::reovim_msg(c"".as_ptr().cast(), 0);}
     if text.is_null() {return 0;}
     let previous=previous_reg_get();let result=reovim_stuff_yank(REG_STATE.with(|s| s.recording_name.get()),text);
     previous_reg_set(previous);result

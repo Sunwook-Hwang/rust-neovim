@@ -7,13 +7,6 @@ use super::super::{
 use super::*;
 pub(crate) use crate::value::abi_types::W_BOTFILL;
 #[inline]
-fn side_scroll_ptr() -> *const i64 {
-    crate::startup::globals_retired::p_ss
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 fn invalid_line_error_ptr() -> *const u8 {
     reovim_base::errors::E_INVALID_LINE_NUMBER_NR
         .as_ptr()
@@ -1732,7 +1725,7 @@ fn update_top(win: WindowRef) {
         let so = if *local >= 0 {
             local
         } else {
-            crate::options::host::global_scrolloff().cast_mut()
+            reovim_base::option_values::SCROLLOFF.as_ptr()
         };
         let saved = *so;
         let view_height = win_read(win, win::VIEW_HEIGHT);
@@ -2013,20 +2006,22 @@ pub(super) fn columns_win(win: WindowRef, may_scroll: bool) {
             let right = i64::from(end - leftcol) - (i64::from(view_width) - siso) + 1;
             if left < 0 || right > 0 {
                 let mut diff = if left < 0 { -left } else { right };
-                let new_left =
-                    if *side_scroll_ptr() == 0 || diff >= i64::from(width1 / 2) || right >= left {
-                        win_read(win, win::WCOL) - extra - width1 / 2
-                    } else {
-                        if diff < *side_scroll_ptr() {
-                            diff = *side_scroll_ptr();
-                        }
-                        if left < 0 {
-                            leftcol - diff as i32
-                        } else {
-                            leftcol + diff as i32
-                        }
+                let new_left = if reovim_base::option_values::SIDESCROLL.get() == 0
+                    || diff >= i64::from(width1 / 2)
+                    || right >= left
+                {
+                    win_read(win, win::WCOL) - extra - width1 / 2
+                } else {
+                    if diff < reovim_base::option_values::SIDESCROLL.get() {
+                        diff = reovim_base::option_values::SIDESCROLL.get();
                     }
-                    .max(0);
+                    if left < 0 {
+                        leftcol - diff as i32
+                    } else {
+                        leftcol + diff as i32
+                    }
+                }
+                .max(0);
                 if new_left != leftcol {
                     win_write(win, win::LEFTCOL, new_left);
                     anchored(w);

@@ -85,10 +85,6 @@ pub(crate) mod host_retired {
         globals::current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn verbose() -> *const i64 {
-        globals::p_verbose.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn global_maps() -> *mut *mut MapBlock {
         MAPPING_TABLE_STATE.with(|s| s.maphash.get().cast())
     }

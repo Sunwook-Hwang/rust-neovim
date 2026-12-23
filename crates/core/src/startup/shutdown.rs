@@ -210,7 +210,7 @@ pub(crate) fn reovim_free_all_mem() {
         reovim_base::editor_globals::LAST_CMDLINE.take();
         reovim_base::editor_globals::NEW_LAST_CMDLINE.take();
         set_keep_msg(ptr::null(), 0);
-        *crate::startup::globals_retired::p_hi.get().cast::<i64>() = 0;
+        reovim_base::option_values::HISTORY.set(0);
         init_history();
         free_quickfix();
         close_all_scripts();

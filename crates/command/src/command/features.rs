@@ -100,7 +100,7 @@ fn fold_pos(line: i32) -> Position {
 }
 
 fn preview_height() -> i32 {
-    super::navigation::preview_height() as i32
+    reovim_base::option_values::PREVIEWHEIGHT.get() as i32
 }
 
 fn name(e: &Exarg) -> &'static [u8] {

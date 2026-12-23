@@ -2975,7 +2975,7 @@ fn do_bufdel(
             );
             super::IO_BUFFER
         } else {
-            if i64::from(deleted) >= *super::BUFFER_REPORT {
+            if i64::from(deleted) >= reovim_base::option_values::REPORT.get() {
                 super::host::buffer_delete_report(command, deleted);
             }
             ptr::null_mut()
@@ -3645,8 +3645,8 @@ pub fn maketitle() {
         let mut buffer = [0u8; 1025];
         let mut title = ptr::null_mut();
         if reovim_base::option_values::TITLE.get() {
-            let width = if *super::TITLE_LENGTH > 0 {
-                ((*super::TITLE_LENGTH * i64::from(super::host::columns_val()) / 100) as i32)
+            let width = if reovim_base::option_values::TITLELEN.get() > 0 {
+                ((reovim_base::option_values::TITLELEN.get() * i64::from(super::host::columns_val()) / 100) as i32)
                     .max(10)
             } else {
                 0

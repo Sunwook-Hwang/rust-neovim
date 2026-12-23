@@ -105,10 +105,10 @@ pub(crate) fn reovim_tag_find(
                 s.pattern.len -= 3;
             }
         }
-        if *super::retired::p_tl_ptr() != 0
-            && i64::from(s.pattern.len) > *super::retired::p_tl_ptr()
+        if reovim_base::option_values::TAGLENGTH.get() != 0
+            && i64::from(s.pattern.len) > reovim_base::option_values::TAGLENGTH.get()
         {
-            s.pattern.len = *super::retired::p_tl_ptr() as i32;
+            s.pattern.len = reovim_base::option_values::TAGLENGTH.get() as i32;
         }
         let saved_errors = reovim_base::editor_globals::emsg_off();
         reovim_base::editor_globals::set_emsg_off(1);

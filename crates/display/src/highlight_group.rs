@@ -2017,7 +2017,7 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32) {
                 c"".as_ptr().cast(),
             );
         }
-        if *host::verbose() > 0 {
+        if reovim_base::option_values::VERBOSE.get() > 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(g.script_context);
         }
     }

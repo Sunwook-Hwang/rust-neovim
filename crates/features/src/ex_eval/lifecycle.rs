@@ -135,7 +135,7 @@ pub(crate) fn format_exception_string_bytes(message: &[u8], command: Option<&[u8
 fn report(ex: &Exception, kind: ReportKind, preserve_io: bool) {
     // SAFETY: `ex.value` is a live NUL-terminated string and main-thread verbose/IO globals are valid.
     unsafe {
-        if life::verbose() < VERBOSE_REPORT_THRESHOLD
+        if reovim_base::option_values::VERBOSE.get() < VERBOSE_REPORT_THRESHOLD
             && reovim_base::editor_globals::debug_break_level() <= 0
         {
             return;

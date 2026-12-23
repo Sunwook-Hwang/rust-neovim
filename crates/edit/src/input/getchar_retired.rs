@@ -391,13 +391,6 @@ pub mod buffer_hf {
             .cast::<*mut c_void>()
     }
     #[inline(always)]
-    pub(crate) fn update_count() -> *const i64 {
-        crate::startup::globals_retired::p_uc
-            .get()
-            .cast_const()
-            .cast::<i64>()
-    }
-    #[inline(always)]
     pub(crate) fn no_mapping() -> *mut i32 {
         crate::startup::globals_retired::no_mapping
             .get()

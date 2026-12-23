@@ -242,7 +242,7 @@ pub(crate) fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value)
 }
 
 fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
-    let silent_verbose = retired::hosts::p_verbose() == 0;
+    let silent_verbose = reovim_base::option_values::VERBOSE.get() == 0;
     let emsg_guard = EmsgOffGuard::enter(silent_verbose);
     let mut length = 0;
     let mut message = ptr::null();

@@ -3305,7 +3305,7 @@ evaluation!(callback_from_typval, reovim_callback_from_typval, (e, callback: *mu
 evaluation!(callback_call, reovim_callback_call, (e, callback: *mut Callback, argc: i32, argv: *mut Value, ret: *mut Value) -> bool, {
     // SAFETY: callback depth is balanced across C dispatch via RAII guard; Lua callbacks keep their separate truthiness service.
     unsafe {
-        if i64::from(*eval_host::callback_depth()) > *eval_host::max_callback_depth() {
+        if i64::from(*eval_host::callback_depth()) > reovim_base::option_values::MAXFUNCDEPTH.get() {
             (crate::value::typval_retired::reovim_value_message)(eval_host::command_recursive());
             return false;
         }

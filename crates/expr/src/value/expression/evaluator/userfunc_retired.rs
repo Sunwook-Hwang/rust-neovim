@@ -91,11 +91,6 @@ thread_local! {
             item: ptr::null_mut(),
         })
     };
-    static USER_RUNTIME_TLS: core::cell::UnsafeCell<UserRuntime> = const {
-        core::cell::UnsafeCell::new(UserRuntime {
-            max_depth: globals_retired::p_mfd.get().cast_const().cast(),
-        })
-    };
     static FUNCARGS: core::cell::UnsafeCell<GArray> =
         const { core::cell::UnsafeCell::new(crate::value::expression::empty_zeroed_garray()) };
     static CURRENT_FUNCCAL: core::cell::Cell<*mut Call> =
@@ -210,8 +205,6 @@ pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort
 pub(crate) fn function_arguments() -> *mut GArray {
     FUNCARGS.with(core::cell::UnsafeCell::get)
 }
-
-unsafe impl Sync for UserRuntime {}
 
 pub mod def_host_fns {
     use super::*;
@@ -342,22 +335,12 @@ pub mod user_host {
         globals_retired::Rows.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn verbose() -> *const i64 {
-        globals_retired::p_verbose.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn script_count() -> *const i32 {
         script_items.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn local_usage() -> *mut *mut bool {
         super::super::super::retired::eval_lavars_used_ptr()
-    }
-    #[inline(always)]
-    pub fn runtime() -> *const UserRuntime {
-        USER_RUNTIME_TLS
-            .with(core::cell::UnsafeCell::get)
-            .cast_const()
     }
     #[inline(always)]
     pub fn completion() -> *mut CompletionCursor {

@@ -175,13 +175,6 @@ impl Compositor {
             .cast_const()
             .cast()
     }
-    #[inline(always)]
-    pub(crate) fn write_delay(&self) -> *const i64 {
-        crate::startup::globals_retired::p_wd
-            .get()
-            .cast_const()
-            .cast()
-    }
 }
 /// Owned scratch line buffers for UI layer composition, replacing the raw
 /// `xmalloc`/`xfree` `linebuf`/`attrbuf`/`bufsize` globals.
@@ -550,10 +543,9 @@ fn set_grid(handle: i32) -> bool {
         false
     }
 }
-fn debug_delay(h: &Compositor, lines: i64) {
+fn debug_delay(lines: i64) {
     retired::ui_call_flush();
-    // SAFETY: Main-thread write-delay global is initialized.
-    let delay_ms = unsafe { debug_delay_ms(lines, *h.write_delay()) };
+    let delay_ms = debug_delay_ms(lines, reovim_base::option_values::WRITEDELAY.get());
     // SAFETY: Main-thread OS sleep accepts any non-negative millisecond duration.
     unsafe {
         crate::os_time::entry_os_sleep(delay_ms);
@@ -579,7 +571,7 @@ fn compose_debug(
         let end = end.min((*h.default_grid()).cols as i64);
         let attr = crate::highlight_group::boundary::reovim_group_syn_id2attr(syntax);
         if delay {
-            debug_delay(h, end_row - start_row);
+            debug_delay(end_row - start_row);
         }
         let buf = ComposeLineGuard::acquire(0);
         let mut row = start_row as i32;
@@ -598,7 +590,7 @@ fn compose_debug(
             row += 1;
         }
         if delay {
-            debug_delay(h, end_row - start_row);
+            debug_delay(end_row - start_row);
         }
     }
 }
@@ -1078,7 +1070,7 @@ internal!(safe_unsafe reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom
         }
     } else {
         retired::ui_composed_call_grid_scroll(1, top, bottom, left, right, rows, cols);
-        if reovim_base::editor_globals::RDB_FLAGS.intersects(retired::RDB_COMPOSITOR) { debug_delay(h, 2); }
+        if reovim_base::editor_globals::RDB_FLAGS.intersects(retired::RDB_COMPOSITOR) { debug_delay(2); }
     }
 });
 internal!(safe reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> (), _h, {
@@ -1091,7 +1083,7 @@ internal!(safe reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64
 // Support bodies share the same kernels without adding to the original-function count.
 internal!(reovim_ui_comp_compose_grid, (grid: *mut Grid) -> (), h, { compose_grid(h, grid); });
 internal!(safe reovim_curgrid_covered_above, (row: i32) -> bool, h, { covered_above(h, row) });
-internal!(safe reovim_debug_delay, (lines: i64) -> (), h, { debug_delay(h, lines); });
+internal!(safe reovim_debug_delay, (lines: i64) -> (), _h, { debug_delay(lines); });
 
 /// Initializes compositor layer state with `default_grid`.
 pub fn reovim_ui_comp_init() {

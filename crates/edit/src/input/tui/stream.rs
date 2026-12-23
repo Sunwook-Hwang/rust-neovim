@@ -52,8 +52,6 @@ struct Layout {
     timer: usize,
     loop_: usize,
     stream: usize,
-    ttimeout_opt: *const i32,
-    ttm_opt: *const i64,
 }
 
 use super::termkey::TermKey;

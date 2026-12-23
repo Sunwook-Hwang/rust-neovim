@@ -9,7 +9,7 @@ use super::{
     prepare_search_hl, prepare_search_hl_line, update_search_hl,
 };
 use crate::fold::retired::entry_hasFolding as hasFolding;
-pub(super) use crate::startup::globals_retired::{curwin, p_cpo, p_rdt};
+pub(super) use crate::startup::globals_retired::{curwin, p_cpo};
 use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;
 

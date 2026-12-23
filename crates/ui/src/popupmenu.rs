@@ -514,7 +514,7 @@ fn vertical(
     // SAFETY: Caller invokes on the main editor thread with valid window/global state.
     unsafe {
         pum_state(|s| {
-            let p_ph = *globals_retired::p_ph.get().cast_const().cast::<i64>();
+            let p_ph = reovim_base::option_values::PUMHEIGHT.get();
             let place_above = should_place_above(size, cursor, above, below, border, p_ph);
             s.above.set(place_above);
             let is_cmd = *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE
@@ -738,13 +738,10 @@ fn horizontal(target: Option<WindowRef>, cursor: i32, border: i32) {
             live_win.read(win::COL) + live_win.read(win::VIEW_WIDTH)
         }
     });
-    // SAFETY: `p_pw` and `p_pmw` are live main-thread option globals.
-    let (p_pw, p_pmw) = unsafe {
-        (
-            *globals_retired::p_pw.get().cast_const().cast::<i64>(),
-            *globals_retired::p_pmw.get().cast_const().cast::<i64>(),
-        )
-    };
+    let (p_pw, p_pmw) = (
+        reovim_base::option_values::PUMWIDTH.get(),
+        reovim_base::option_values::PUMMAXWIDTH.get(),
+    );
     pum_state(|s| {
         let (col, width) = compute_horizontal_layout(HorizontalLayoutInput {
             max,
@@ -2243,7 +2240,7 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                         crate::autocmd::retired::block_autocmds();
                     }
                     reovim_base::editor_globals::set_g_do_tagpreview(3);
-                    let p_pvh = *globals_retired::p_pvh.get().cast_const().cast::<i64>();
+                    let p_pvh = reovim_base::option_values::PREVIEWHEIGHT.get();
                     if p_pvh > 0 && p_pvh < reovim_base::editor_globals::g_do_tagpreview() as i64 {
                         reovim_base::editor_globals::set_g_do_tagpreview(p_pvh as i32);
                     }
@@ -2765,8 +2762,7 @@ fn redraw() {
                     col_off += 1;
                 }
             }
-            (*pum_grid()).blending =
-                *globals_retired::p_pb.get().cast_const().cast::<i64>() > 0 || shadow;
+            (*pum_grid()).blending = reovim_base::option_values::PUMBLEND.get() > 0 || shadow;
             grid::reovim_grid_grid_assign_handle(pum_grid());
             s.left_col.set(s.col.get() - col_off);
             s.right_col.set(s.left_col.get() + grid_width);

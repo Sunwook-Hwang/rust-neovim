@@ -1188,8 +1188,10 @@ pub fn reovim_start_search_hl() {
         }
         reovim_end_search_hl();
         crate::search::patterns::reovim_last_pat_prog(SEARCH_MATCH.cast());
-        *SEARCH_TIMEOUT =
-            crate::profile::reovim_profile_setlimit(*REDRAW_TIME, crate::os_time::reovim_os_hrtime);
+        *SEARCH_TIMEOUT = crate::profile::reovim_profile_setlimit(
+            reovim_base::option_values::REDRAWTIME.get(),
+            crate::os_time::reovim_os_hrtime,
+        );
     }
 }
 pub fn reovim_recording_mode(highlight: i32) {
@@ -1411,11 +1413,11 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
             let cur_rows = host::rows_val();
             let cur_tab_ptr = host::curtab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
             if let Some(clamped) = clamp_tab_cmdheight(
-                *COMMAND_HEIGHT,
+                reovim_base::option_values::CMDHEIGHT.get(),
                 cur_rows,
                 crate::value::window::control::min_rows(cur_tab_ptr),
             ) {
-                *COMMAND_HEIGHT = clamped;
+                reovim_base::option_values::CMDHEIGHT.set(clamped);
                 if let Some(mut cur_tab) = host::curtab_live_mut() {
                     cur_tab.write(tab::CH_USED, clamped);
                 }
@@ -1436,8 +1438,8 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
         }
         let height = host::rows_val();
         let width = host::columns_val();
-        *OPTION_LINES = i64::from(height);
-        *OPTION_COLUMNS = i64::from(width);
+        reovim_base::option_values::LINES.set(i64::from(height));
+        reovim_base::option_values::COLUMNS.set(i64::from(width));
         crate::ui::retired::ui_call_grid_resize(1, width as i64, height as i64);
         let mut retries = 0;
         {
@@ -3727,8 +3729,10 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         let buf_ref = buf_handle.as_live();
         let saved_interrupt = reovim_base::editor_globals::got_int();
         reovim_base::editor_globals::set_got_int(false);
-        let mut timeout =
-            crate::profile::reovim_profile_setlimit(*REDRAW_TIME, crate::os_time::reovim_os_hrtime);
+        let mut timeout = crate::profile::reovim_profile_setlimit(
+            reovim_base::option_values::REDRAWTIME.get(),
+            crate::os_time::reovim_os_hrtime,
+        );
         crate::syntax::reovim_syn_set_timeout(&mut timeout);
         clear_window_extmarks();
         crate::decoration::decor_redraw_reset(win.as_ref());

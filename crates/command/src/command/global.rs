@@ -297,7 +297,7 @@ pub(crate) fn reovim_ex_substitute_preview_entry(
     if e.arg().first().is_none_or(u8::is_ascii_alphanumeric) {
         return 0;
     }
-    let limit = crate::startup::globals_retired::p_rdt.long(0);
+    let limit = reovim_base::option_values::REDRAWTIME.get();
     // SAFETY: The clock takes no arguments and only returns the time.
     let timeout =
         unsafe { crate::profile::reovim_profile_setlimit(limit, crate::os_time::reovim_os_hrtime) };

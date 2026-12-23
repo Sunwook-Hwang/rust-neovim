@@ -472,8 +472,7 @@ pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
 }
 
 pub(super) fn undo_limit() -> i64 {
-    // SAFETY: Accessed on the editor main thread where global option `p_ur` is initialized.
-    unsafe { *globals_retired::p_ur.get().cast_const().cast::<i64>() }
+    reovim_base::option_values::UNDORELOAD.get()
 }
 
 /// Typed autocmd events fired across `readfile` (replacing magic `INPUT_EVENTS[0..=10]` indices).

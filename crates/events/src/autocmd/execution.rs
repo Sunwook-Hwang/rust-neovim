@@ -320,7 +320,7 @@ pub(super) fn next(apc: &mut ActiveCommand) {
                         (*pat).name = duplicate_bytes(&buf[..written]);
                     }
                     let text = (*pat).name;
-                    if *crate::autocmd::registration::VERBOSE >= 8 {
+                    if reovim_base::option_values::VERBOSE.get() >= 8 {
                         super::retired::reovim_autocmd_execution_verbose(0, None);
                         super::retired::reovim_autocmd_execution_verbose(
                             1,
@@ -496,7 +496,7 @@ fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
             let ac = &mut commands[apc.index];
             debug_assert!(!ac.pattern.is_null());
             let oneshot = ac.once;
-            if *crate::autocmd::registration::VERBOSE >= 9 {
+            if reovim_base::option_values::VERBOSE.get() >= 9 {
                 super::retired::reovim_autocmd_execution_verbose(3, None);
                 let text = registry::handler_string(ac);
                 super::retired::reovim_autocmd_execution_verbose(4, super::groups::opt_cstr(text));

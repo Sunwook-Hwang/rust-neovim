@@ -4475,7 +4475,7 @@ fn alloc_tabpage() -> *mut c_void {
         tp.write(tab::VARS, vars.cast());
         super::host::init_vars(&mut *vars, &mut tp, tab::WINVAR);
         tp.write(tab::DIFF_INVALID, 1);
-        tp.write(tab::CH_USED, *super::host::command_height());
+        tp.write(tab::CH_USED, reovim_base::option_values::CMDHEIGHT.get());
         tp.as_ptr()
     }
 }
@@ -6503,10 +6503,12 @@ pub fn win_split_ins(
         };
         let mut need_status = 0;
         if one_window(*super::host::first_win(), ptr::null_mut())
-            && *super::host::last_status() == 1
+            && reovim_base::option_values::LASTSTATUS.get() == 1
             && live_old.read(win::STATUS_HEIGHT) == 0
         {
-            if i64::from(live_old.read(win::HEIGHT)) <= *super::host::min_height() {
+            if i64::from(live_old.read(win::HEIGHT))
+                <= reovim_base::option_values::WINMINHEIGHT.get()
+            {
                 super::host::error(5);
                 return ptr::null_mut();
             }
@@ -6520,14 +6522,14 @@ pub fn win_split_ins(
         // Both axes walk the borrowed frame tree. No temporary frame arrays are needed.
         let win_extent = if vertical { win::WIDTH } else { win::HEIGHT };
         let minimum = if vertical {
-            *super::MIN_WIDTH
+            reovim_base::option_values::WINMINWIDTH.get()
         } else {
-            *super::host::min_height()
+            reovim_base::option_values::WINMINHEIGHT.get()
         };
         let wanted = if vertical {
-            *super::WANTED_WIDTH
+            reovim_base::option_values::WINWIDTH.get()
         } else {
-            *super::WANTED_HEIGHT
+            reovim_base::option_values::WINHEIGHT.get()
         };
         let bar = if vertical {
             0
@@ -6543,7 +6545,7 @@ pub fn win_split_ins(
         if flags & super::SPLIT_ROOM != 0 {
             needed += wanted as i32 - min_one + bar;
         }
-        if !vertical && *super::host::command_height() < 1 {
+        if !vertical && reovim_base::option_values::CMDHEIGHT.get() < 1 {
             needed += 1;
         }
         let old_frame = live_old.as_ref().frame();
@@ -6780,8 +6782,10 @@ pub fn win_split_ins(
             let cur_fr_height = current_frame.height();
             if top_level {
                 live_win.write(win::ROW, tabline_height());
-                let status =
-                    i32::from(*super::host::last_status() == 1 || *super::host::last_status() == 2);
+                let status = i32::from(
+                    reovim_base::option_values::LASTSTATUS.get() == 1
+                        || reovim_base::option_values::LASTSTATUS.get() == 2,
+                );
                 super::win_new_height_live(&mut live_win, cur_fr_height - status);
                 live_win.write(win::STATUS_HEIGHT, status);
                 live_win.write(win::HSEP, 0);
@@ -6857,7 +6861,9 @@ pub fn win_split_ins(
                         height -= 1;
                     }
                 } else {
-                    if !(flags & super::SPLIT_BOTTOM != 0 && *super::host::last_status() == 0) {
+                    if !(flags & super::SPLIT_BOTTOM != 0
+                        && reovim_base::option_values::LASTSTATUS.get() == 0)
+                    {
                         height -= 1;
                     }
                     if flags & super::SPLIT_BOTTOM != 0 {
@@ -6927,13 +6933,13 @@ pub fn win_split_ins(
             win_fix_scroll(false);
         }
         let desired = if vertical {
-            super::WANTED_WIDTH
+            &reovim_base::option_values::WINWIDTH
         } else {
-            super::WANTED_HEIGHT
+            &reovim_base::option_values::WINHEIGHT
         };
-        let saved = *desired as i32;
+        let saved = desired.get();
         if size != 0 {
-            *desired.cast_mut() = i64::from(size);
+            desired.set(i64::from(size));
         }
         if flags & super::SPLIT_NOENTER == 0 {
             win_enter_ext(
@@ -6943,7 +6949,7 @@ pub fn win_split_ins(
                     | crate::value::window::LEAVE_AUTOCMD,
             );
         }
-        *desired.cast_mut() = i64::from(saved);
+        desired.set(saved);
         if tabpage_win_valid(*super::host::current_tab(), old) {
             live_old.write(win::POS_CHANGED, true);
         }
@@ -7362,7 +7368,7 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
                     if count != 0 {
                         count
                     } else {
-                        *super::PREVIEW_HEIGHT as i32
+                        reovim_base::option_values::PREVIEWHEIGHT.get() as i32
                     }
                 } else {
                     0
@@ -7413,7 +7419,7 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
                             reovim_base::editor_globals::set_g_do_tagpreview(if count != 0 {
                                 count
                             } else {
-                                *super::PREVIEW_HEIGHT as i32
+                                reovim_base::option_values::PREVIEWHEIGHT.get() as i32
                             });
                         }
                         reovim_base::editor_globals::set_postponed_split(if count != 0 {

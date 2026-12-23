@@ -79,7 +79,6 @@ pub static reovim_edit_native_callbacks: [NativeCallback; 4] = [
 ];
 
 // Globals another host already exposes; the collapsed host fields above read these.
-pub(super) use crate::value::window::host::command_height as p_ch;
 
 // C entry points of the retired file.
 macro_rules! entry {

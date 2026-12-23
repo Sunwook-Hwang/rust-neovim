@@ -114,7 +114,7 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, main_loop, msg_grid_adj,
-    on_print, p_ch, p_debug, p_mopt, p_report, p_verbose, redir_fd, resize_events,
+    on_print, p_debug, p_mopt, redir_fd, resize_events,
 };
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
@@ -339,10 +339,6 @@ pub mod host_fns {
         &super::MESSAGE_SHOWMODE_CLEAR
     }
     #[inline(always)]
-    pub fn command_height() -> *const i64 {
-        super::p_ch.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn default_grid() -> *const crate::value::abi_types::ScreenGrid {
         super::default_grid.get().cast_const().cast()
     }
@@ -365,10 +361,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn print_callback() -> *mut crate::value::Callback {
         super::on_print.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn verbose_level() -> *const i64 {
-        super::p_verbose.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn standard_out() -> *const *mut c_void {
@@ -528,10 +520,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn multiline_capacity() -> usize {
         8192
-    }
-    #[inline(always)]
-    pub(crate) fn report() -> *const i64 {
-        super::p_report.get().cast_const().cast()
     }
 }
 

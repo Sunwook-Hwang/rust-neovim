@@ -56,19 +56,8 @@ pub(crate) const SEARCH_TIMEOUT: *mut u64 = crate::startup::globals_retired::scr
     .get()
     .wrapping_byte_add(224)
     .cast();
-/// `&p_rdt`
-pub(crate) const REDRAW_TIME: *const i64 = crate::startup::globals_retired::p_rdt
-    .get()
-    .cast_const()
-    .cast();
 /// `HLF_CM`
 pub(crate) const MODE_HIGHLIGHT: i32 = 11;
-/// `&p_ch`
-pub(crate) const COMMAND_HEIGHT: *mut i64 = crate::startup::globals_retired::p_ch.get().cast();
-/// `&p_lines`
-pub(crate) const OPTION_LINES: *mut i64 = crate::startup::globals_retired::p_lines.get().cast();
-/// `&p_columns`
-pub(crate) const OPTION_COLUMNS: *mut i64 = crate::startup::globals_retired::p_columns.get().cast();
 /// `&display_tick`
 pub(crate) const DISPLAY_TICK: *mut u64 =
     crate::startup::globals_retired::display_tick.get().cast();

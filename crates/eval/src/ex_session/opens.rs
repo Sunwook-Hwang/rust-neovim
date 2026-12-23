@@ -56,18 +56,9 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
             .get()
             .cast_const()
             .cast();
-        let show_tabline = *crate::startup::globals_retired::p_stal
-            .get()
-            .cast_const()
-            .cast::<i64>();
-        let window_height = *crate::startup::globals_retired::p_wh
-            .get()
-            .cast_const()
-            .cast::<i64>();
-        let window_width = *crate::startup::globals_retired::p_wiw
-            .get()
-            .cast_const()
-            .cast::<i64>();
+        let show_tabline = reovim_base::option_values::SHOWTABLINE.get();
+        let window_height = reovim_base::option_values::WINHEIGHT.get();
+        let window_width = reovim_base::option_values::WINWIDTH.get();
         let short_messages = *crate::startup::globals_retired::p_shm
             .get()
             .cast_const()

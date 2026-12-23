@@ -42,11 +42,8 @@ pub(crate) use crate::startup::globals_retired::p_breakat;
 pub(crate) use crate::startup::globals_retired::p_bs;
 use crate::startup::globals_retired::p_cdpath;
 pub(crate) use crate::startup::globals_retired::p_cedit;
-pub(crate) use crate::startup::globals_retired::p_chi;
 pub(crate) use crate::startup::globals_retired::p_cia;
-pub(crate) use crate::startup::globals_retired::p_columns;
 pub(crate) use crate::startup::globals_retired::p_cot;
-use crate::startup::globals_retired::p_cwh;
 use crate::startup::globals_retired::p_dir;
 pub(crate) use crate::startup::globals_retired::p_enc;
 pub(crate) use crate::startup::globals_retired::p_ep;
@@ -57,17 +54,13 @@ use crate::startup::globals_retired::p_ffs;
 pub(crate) use crate::startup::globals_retired::p_ffu;
 pub(crate) use crate::startup::globals_retired::p_flp;
 use crate::startup::globals_retired::p_ft;
-pub(crate) use crate::startup::globals_retired::p_hh;
 pub(crate) use crate::startup::globals_retired::p_hlg;
 use crate::startup::globals_retired::p_icm;
-use crate::startup::globals_retired::p_iminsert;
-use crate::startup::globals_retired::p_imsearch;
 pub(crate) use crate::startup::globals_retired::p_isk;
 use crate::startup::globals_retired::p_keymap;
 pub(crate) use crate::startup::globals_retired::p_km;
 pub(crate) use crate::startup::globals_retired::p_kp;
 pub(crate) use crate::startup::globals_retired::p_lcs;
-pub(crate) use crate::startup::globals_retired::p_lines;
 pub(crate) use crate::startup::globals_retired::p_mouse;
 pub(crate) use crate::startup::globals_retired::p_mousescroll;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
@@ -81,31 +74,17 @@ pub(crate) use crate::startup::globals_retired::p_ruf;
 pub(crate) use crate::startup::globals_retired::p_sbr;
 pub(crate) use crate::startup::globals_retired::p_shada;
 pub(crate) use crate::startup::globals_retired::p_shm;
-pub(crate) use crate::startup::globals_retired::p_sj;
-use crate::startup::globals_retired::p_so;
 pub(crate) use crate::startup::globals_retired::p_sps;
 use crate::startup::globals_retired::p_syn;
 pub(crate) use crate::startup::globals_retired::p_tags;
 use crate::startup::globals_retired::p_tal;
 pub(crate) use crate::startup::globals_retired::p_tc;
-pub(crate) use crate::startup::globals_retired::p_titlelen;
-pub(crate) use crate::startup::globals_retired::p_ts;
-pub(crate) use crate::startup::globals_retired::p_uc;
-pub(crate) use crate::startup::globals_retired::p_ul;
 use crate::startup::globals_retired::p_vdir;
 pub(crate) use crate::startup::globals_retired::p_ve;
-pub(crate) use crate::startup::globals_retired::p_verbose;
 pub(crate) use crate::startup::globals_retired::p_vts;
 use crate::startup::globals_retired::p_wbr;
-use crate::startup::globals_retired::p_wc;
-use crate::startup::globals_retired::p_wcm;
-pub(crate) use crate::startup::globals_retired::p_wh;
 use crate::startup::globals_retired::p_wim;
 use crate::startup::globals_retired::p_winborder;
-pub(crate) use crate::startup::globals_retired::p_window;
-pub(crate) use crate::startup::globals_retired::p_wiw;
-pub(crate) use crate::startup::globals_retired::p_wmh;
-pub(crate) use crate::startup::globals_retired::p_wmw;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 use crate::startup::globals_retired::textlock;
@@ -1556,10 +1535,6 @@ pub(super) mod host_fns {
         State.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn global_scrolloff() -> *const i64 {
-        (p_so.get().cast_const()).cast()
-    }
-    #[inline(always)]
     pub(crate) fn modifiable_error() -> *const u8 {
         c"E21: Cannot make changes, 'modifiable' is off"
             .as_ptr()
@@ -1574,14 +1549,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn name_buffer() -> *mut u8 {
         NameBuff.get().cast()
-    }
-    #[inline(always)]
-    pub fn insert_mode_global() -> *mut i64 {
-        p_iminsert.get().cast()
-    }
-    #[inline(always)]
-    pub fn search_mode_global() -> *mut i64 {
-        p_imsearch.get().cast()
     }
     #[inline(always)]
     pub fn io_buffer() -> *mut u8 {
@@ -1619,14 +1586,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn scroll_error() -> *const u8 {
         c"E49: Invalid scroll size".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub fn wild_character() -> *mut i64 {
-        p_wc.get().cast()
-    }
-    #[inline(always)]
-    pub fn wild_character_mapping() -> *mut i64 {
-        p_wcm.get().cast()
     }
     #[inline(always)]
     pub fn winbar_global() -> *mut *mut u8 {
@@ -1774,10 +1733,6 @@ pub(super) mod host_fns {
         CMDLINE_DELETE_KEYS.as_ptr()
     }
     #[inline(always)]
-    pub fn cmdpreview_height() -> *const i64 {
-        p_cwh.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn cmdpreview_modifiers() -> *mut c_void {
         cmdmod.get().cast()
     }
@@ -1844,10 +1799,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_shell_backslashes() -> bool {
         false
-    }
-    #[inline(always)]
-    pub fn cmdwin_height() -> *const i64 {
-        p_cwh.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdwin_constants() -> *const i32 {

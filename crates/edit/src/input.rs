@@ -502,8 +502,8 @@ fn migrate_history_entries(
 pub fn reovim_init_history() {
     // SAFETY: Single-threaded editor runtime; history tables/indices/option globals are live.
     unsafe {
-        debug_assert!((0..=i32::MAX as i64).contains(&*input_hf::option_length()));
-        let new_length = *input_hf::option_length() as i32;
+        debug_assert!((0..=i32::MAX as i64).contains(&reovim_base::option_values::HISTORY.get()));
+        let new_length = reovim_base::option_values::HISTORY.get() as i32;
         let old_length = input_hf::length();
         if new_length == old_length {
             return;

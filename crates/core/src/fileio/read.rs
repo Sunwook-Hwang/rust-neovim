@@ -207,7 +207,7 @@ impl Reader {
                 !((reovim_shortmess(b'o'.into()) && retired::msg_listdo_overwrite() == 0
                     || LiveBuffer::from_raw(*crate::value::window::host::current_buf())
                         .is_some_and(|lb| lb.read(buf::HELP)))
-                    && *crate::message::host::verbose_level() == 0),
+                    && reovim_base::option_values::VERBOSE.get() == 0),
             ));
             let name = self.i.name;
             let reject = |msg: FileInputMsg, status| {

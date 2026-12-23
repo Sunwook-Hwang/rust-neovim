@@ -322,7 +322,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         core::ffi::CStr::from_ptr(new_name.cast()),
                                     ),
                                 );
-                            } else if *crate::spell::retired::p_verbose_ptr() >= 5 {
+                            } else if reovim_base::option_values::VERBOSE.get() >= 5 {
                                 super::retired::emit_path_ui(
                                     super::retired::PathUiEvent::SearchingVerbose(
                                         core::ffi::CStr::from_ptr(new_name.cast()),

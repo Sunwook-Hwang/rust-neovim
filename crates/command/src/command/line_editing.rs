@@ -180,7 +180,7 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
             crate::storage::memline::reovim_ml_delete_current(first + extra, IDS[3]);
         }
         if reovim_base::editor_globals::global_busy() == 0
-            && i64::from(count) > super::ex_cmds_retired::printing_native::report()
+            && i64::from(count) > reovim_base::option_values::REPORT.get()
         {
             let fmt = if count == 1 {
                 c"%lld line moved"

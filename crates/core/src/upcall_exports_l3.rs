@@ -509,7 +509,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_state(
     unsafe {
         *scroll_out = reovim_base::editor_globals::msg_scroll();
         *rows_out = *crate::message::host::rows();
-        *verbose_out = *crate::message::host::verbose_level() as i32;
+        *verbose_out = reovim_base::option_values::VERBOSE.get() as i32;
     }
 }
 

@@ -172,12 +172,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
             .get()
             .cast_const()
             .cast::<*mut u8>();
-        if *crate::startup::globals_retired::p_verbose
-            .get()
-            .cast_const()
-            .cast::<i64>()
-            > 3
-        {
+        if reovim_base::option_values::VERBOSE.get() > 3 {
             message::reovim_verbose_enter();
             message::smsg_fmt(
                 0,

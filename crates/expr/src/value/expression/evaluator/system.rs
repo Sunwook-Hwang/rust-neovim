@@ -249,7 +249,7 @@ pub(crate) fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist:
             crate::allocation::xfree(input.cast());
             return;
         }
-        if hosts::p_verbose() > 3 {
+        if reovim_base::option_values::VERBOSE.get() > 3 {
             let description = hosts::shell_argv_to_str(argv.cast());
             hosts::reovim_system_verbose_message(description);
             crate::allocation::xfree(description.cast());

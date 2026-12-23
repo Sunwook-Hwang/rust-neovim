@@ -41,7 +41,6 @@ macro_rules! global_ptr {
 global_ptr!(cell curwin_ptr, curwin, *mut c_void);
 global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
 global_ptr!(cell p_enc_ptr, p_enc, *mut u8);
-global_ptr!(cell p_verbose_ptr, p_verbose, i64);
 
 pub(crate) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,

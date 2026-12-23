@@ -20,13 +20,6 @@ pub struct FileStat {
 pub(crate) const PATH_CAPACITY: usize = 4096;
 
 #[inline(always)]
-pub(crate) fn update_count() -> *const i64 {
-    crate::startup::globals_retired::p_uc
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline(always)]
 pub(crate) fn directory() -> *mut *mut u8 {
     crate::startup::globals_retired::p_dir.get().cast()
 }
@@ -303,7 +296,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
             buf_mut.write(buf::SWAPFILE, 0);
         }
         let may_swap = buf_mut.read(buf::TERMINAL).is_null()
-            && *update_count() != 0
+            && reovim_base::option_values::UPDATECOUNT.get() != 0
             && buf_mut.read(buf::SWAPFILE) != 0;
         buf_mut.write(buf::MAY_SWAP, may_swap);
         let m = memfile::reovim_mf_open(ptr::null_mut(), 0);
@@ -449,7 +442,8 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(b: *mut c_void) {
         let mut buf_mut = LiveBufferMut::from_raw(b).expect("live buffer");
         let m = buf_mut.read(buf::MEMFILE).cast::<memfile::MemFile>();
         if (*m).fd < 0 {
-            if *update_count() != 0 && crate::value::window::host::command_flags_val() & 0x2000 == 0
+            if reovim_base::option_values::UPDATECOUNT.get() != 0
+                && crate::value::window::host::command_flags_val() & 0x2000 == 0
             {
                 open_file(&mut buf_mut);
             }

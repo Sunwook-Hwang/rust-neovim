@@ -8,26 +8,6 @@ use super::*;
 pub(crate) const LAST_TAB: *mut *mut c_void = crate::value::window::eval_retired::lastused_tabpage
     .get()
     .cast();
-/// `&p_wh`
-pub(crate) const WANTED_HEIGHT: *const i64 = crate::value::window::eval_retired::p_wh
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_wmw`
-pub(crate) const MIN_WIDTH: *const i64 = crate::value::window::eval_retired::p_wmw
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_wiw`
-pub(crate) const WANTED_WIDTH: *const i64 = crate::value::window::eval_retired::p_wiw
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_stal`
-pub(crate) const SHOW_TABLINE: *const i64 = crate::value::window::eval_retired::p_stal
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_spk`
 pub(crate) const SPLIT_KEEP: *const *mut u8 = crate::value::window::eval_retired::p_spk
     .get()
@@ -84,24 +64,9 @@ pub(crate) const DEFAULT_GRID: *mut c_void = crate::value::window::eval_retired:
     .cast();
 /// `&no_mapping`
 pub(crate) const NO_MAPPING: *mut i32 = crate::value::window::eval_retired::no_mapping.get().cast();
-/// `&p_pvh`
-pub(crate) const PREVIEW_HEIGHT: *const i64 = crate::value::window::eval_retired::p_pvh
-    .get()
-    .cast_const()
-    .cast();
 /// `(void **)&lastbuf`
 pub(crate) const LAST_BUFFER: *mut *mut c_void =
     crate::value::window::eval_retired::lastbuf.get().cast();
-/// `&p_fdls`
-pub(crate) const FOLDLEVEL_START: *const i64 = crate::value::window::eval_retired::p_fdls
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_mls`
-pub(crate) const MODELINE_LINES: *const i64 = crate::value::window::eval_retired::p_mls
-    .get()
-    .cast_const()
-    .cast();
 /// `&current_sctx`
 pub(crate) const MODELINE_CONTEXT: *mut crate::value::abi_types::ScriptContext =
     crate::value::window::eval_retired::current_sctx
@@ -114,16 +79,6 @@ pub(crate) const PENDING_FREE_BUFFER: *mut *mut c_void =
     crate::value::window::eval_retired::au_pending_free_buf
         .get()
         .cast();
-/// `&p_report`
-pub(crate) const BUFFER_REPORT: *const i64 = crate::value::window::eval_retired::p_report
-    .get()
-    .cast_const()
-    .cast();
-/// `&p_titlelen`
-pub(crate) const TITLE_LENGTH: *const i64 = crate::value::window::eval_retired::p_titlelen
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_titlestring`
 pub(crate) const TITLE_FORMAT: *mut *mut u8 = crate::value::window::eval_retired::p_titlestring
     .get()

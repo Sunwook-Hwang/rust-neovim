@@ -8,13 +8,6 @@ const RECURSIVE_ERROR_TEXT: *const u8 = c"E223: Recursive mapping".as_ptr().cast
 pub(crate) mod mr_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn maximum_depth() -> *const i64 {
-        crate::startup::globals_retired::p_mmd
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn recursive_error_text() -> *const u8 {
         RECURSIVE_ERROR_TEXT
     }
@@ -299,7 +292,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         reovim_base::editor_globals::set_cmd_silent((*t).silent > 0);
         buffer::reovim_del_typebuf(keylen, 0);
         *depth += 1;
-        if *depth as i64 >= *mr_hf::maximum_depth() {
+        if *depth as i64 >= reovim_base::option_values::MAXMAPDEPTH.get() {
             recursive_error();
             if *crate::input::state::state_hf::mode() & 8 != 0 {
                 redraw_command_line();
@@ -442,20 +435,6 @@ pub(crate) const SHOW_COLUMNS: i32 = 10;
 #[allow(unused)]
 pub(crate) mod rh_hf {
     use super::*;
-    #[inline(always)]
-    pub(crate) fn timeout_length() -> *const i64 {
-        crate::startup::globals_retired::p_tm
-            .get()
-            .cast_const()
-            .cast::<i64>()
-    }
-    #[inline(always)]
-    pub(crate) fn terminal_timeout_length() -> *const i64 {
-        crate::startup::globals_retired::p_ttm
-            .get()
-            .cast_const()
-            .cast::<i64>()
-    }
 }
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as display_mode;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode as hide_mode;
@@ -812,10 +791,11 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                             || (reovim_base::option_values::TTIMEOUT.get() && key_length == -1))
                     {
                         -1
-                    } else if key_length == -1 && *rh_hf::terminal_timeout_length() >= 0 {
-                        *rh_hf::terminal_timeout_length() as i32
+                    } else if key_length == -1 && reovim_base::option_values::TTIMEOUTLEN.get() >= 0
+                    {
+                        reovim_base::option_values::TTIMEOUTLEN.get() as i32
                     } else {
-                        *rh_hf::timeout_length() as i32
+                        reovim_base::option_values::TIMEOUTLEN.get() as i32
                     };
                     let waiting_length = (*t).length;
                     character = buffer::reovim_inchar(

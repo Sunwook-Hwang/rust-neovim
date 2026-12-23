@@ -936,28 +936,14 @@ pub(crate) use crate::startup::globals_retired::p_bdir;
 pub(crate) use crate::startup::globals_retired::p_bex;
 pub(crate) use crate::startup::globals_retired::p_bsk;
 pub(crate) use crate::startup::globals_retired::p_ccv;
-use crate::startup::globals_retired::p_ch;
 use crate::startup::globals_retired::p_cpo;
 pub(crate) use crate::startup::globals_retired::p_ead;
-pub(crate) use crate::startup::globals_retired::p_fdls;
 pub(crate) use crate::startup::globals_retired::p_iconstring;
 use crate::startup::globals_retired::p_langmap;
-use crate::startup::globals_retired::p_ls;
-pub(crate) use crate::startup::globals_retired::p_mls;
 pub(crate) use crate::startup::globals_retired::p_pm;
-pub(crate) use crate::startup::globals_retired::p_pvh;
-pub(crate) use crate::startup::globals_retired::p_report;
 pub(crate) use crate::startup::globals_retired::p_spk;
-pub(crate) use crate::startup::globals_retired::p_stal;
-pub(crate) use crate::startup::globals_retired::p_titlelen;
 pub(crate) use crate::startup::globals_retired::p_titlestring;
-use crate::startup::globals_retired::p_tpm;
 use crate::startup::globals_retired::p_wbr;
-pub(crate) use crate::startup::globals_retired::p_wh;
-use crate::startup::globals_retired::p_window;
-pub(crate) use crate::startup::globals_retired::p_wiw;
-use crate::startup::globals_retired::p_wmh;
-pub(crate) use crate::startup::globals_retired::p_wmw;
 use crate::startup::globals_retired::prevwin;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
@@ -1110,18 +1096,6 @@ pub mod host_fns {
         super::cmdwin_win.get().cast()
     }
     #[inline(always)]
-    pub fn min_height() -> *const i64 {
-        super::p_wmh.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn command_height() -> *const i64 {
-        super::p_ch.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn last_status() -> *const i64 {
-        super::p_ls.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn rows() -> *const i32 {
         super::Rows.get().cast_const().cast()
     }
@@ -1138,16 +1112,8 @@ pub mod host_fns {
         super::lastused_tabpage.get().cast()
     }
     #[inline(always)]
-    pub fn tab_max() -> *const i64 {
-        super::p_tpm.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn cmdline_win() -> *mut *mut c_void {
         super::cmdline_win.get().cast()
-    }
-    #[inline(always)]
-    pub fn window_option() -> *mut i64 {
-        super::p_window.get().cast()
     }
     #[inline(always)]
     pub fn split_modifiers() -> *const i32 {

@@ -100,8 +100,6 @@ use crate::startup::globals_retired::p_cpt;
 use crate::startup::globals_retired::p_fex;
 use crate::startup::globals_retired::p_flp;
 use crate::startup::globals_retired::p_fo;
-use crate::startup::globals_retired::p_iminsert;
-use crate::startup::globals_retired::p_imsearch;
 use crate::startup::globals_retired::p_inde;
 use crate::startup::globals_retired::p_indk;
 use crate::startup::globals_retired::p_inex;
@@ -111,19 +109,13 @@ use crate::startup::globals_retired::p_mps;
 use crate::startup::globals_retired::p_nf;
 use crate::startup::globals_retired::p_ofu;
 use crate::startup::globals_retired::p_qe;
-use crate::startup::globals_retired::p_scbk;
-use crate::startup::globals_retired::p_smc;
 use crate::startup::globals_retired::p_spc;
 use crate::startup::globals_retired::p_spf;
 use crate::startup::globals_retired::p_spl;
 use crate::startup::globals_retired::p_spo;
-use crate::startup::globals_retired::p_sts;
 use crate::startup::globals_retired::p_sua;
-use crate::startup::globals_retired::p_sw;
 use crate::startup::globals_retired::p_tfu;
-use crate::startup::globals_retired::p_tw;
 use crate::startup::globals_retired::p_vsts;
-use crate::startup::globals_retired::p_wm;
 #[cfg(feature = "exitfree")]
 #[cfg(feature = "exitfree")]
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_free_tagfunc_option as free_tagfunc_option;
@@ -315,15 +307,55 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     ), // offsetof(buf_T,b_p_ai)
     op(2, 9, 7920, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptAutoindent]) kOptAutoindent
     op(0, 0, 10112, 4, P_AI_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ai_nopaste)
-    op(0, 0, 10624, 8, p_sw.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sw)
+    op(
+        0,
+        0,
+        10624,
+        8,
+        reovim_base::option_values::SHIFTWIDTH
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_sw)
     op(2, 266, 9552, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptShiftwidth]) kOptShiftwidth
-    op(0, 0, 10632, 8, p_scbk.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_scbk)
+    op(
+        0,
+        0,
+        10632,
+        8,
+        reovim_base::option_values::SCROLLBACK
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_scbk)
     op(2, 244, 9528, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptScrollback]) kOptScrollback
-    op(0, 0, 10704, 8, p_tw.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tw)
+    op(
+        0,
+        0,
+        10704,
+        8,
+        reovim_base::option_values::TEXTWIDTH
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_tw)
     op(2, 318, 9912, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptTextwidth]) kOptTextwidth
     op(0, 0, 10720, 8, P_TW_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tw_nopaste)
     op(0, 0, 10712, 8, P_TW_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tw_nobin)
-    op(0, 0, 10728, 8, p_wm.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm)
+    op(
+        0,
+        0,
+        10728,
+        8,
+        reovim_base::option_values::WRAPMARGIN
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_wm)
     op(2, 368, 10080, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptWrapmargin]) kOptWrapmargin
     op(0, 0, 10744, 8, P_WM_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm_nopaste)
     op(0, 0, 10736, 8, P_WM_NOBIN.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_wm_nobin)
@@ -425,7 +457,17 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(1, 0, 10328, 8, p_tfu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tfu)
     op(2, 307, 9864, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptTagfunc]) kOptTagfunc
     op(5, 0, 0, 0, ptr::null(), 3),       // 0 3
-    op(0, 0, 10648, 8, p_sts.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sts)
+    op(
+        0,
+        0,
+        10648,
+        8,
+        reovim_base::option_values::SOFTTABSTOP
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_sts)
     op(2, 282, 9600, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSofttabstop]) kOptSofttabstop
     op(0, 0, 10656, 8, P_STS_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sts_nopaste)
     op(1, 0, 10752, 8, p_vsts.get().cast_const().cast(), 0),        // offsetof(buf_T,b_p_vsts)
@@ -517,7 +559,17 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     ), // offsetof(buf_T,b_p_lisp)
     op(2, 171, 9168, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptLisp]) kOptLisp
     op(3, 0, 10688, 8, ptr::null(), 0),  // offsetof(buf_T,b_p_syn)
-    op(0, 0, 10680, 8, p_smc.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_smc)
+    op(
+        0,
+        0,
+        10680,
+        8,
+        reovim_base::option_values::SYNMAXCOL
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_smc)
     op(2, 299, 9768, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSynmaxcol]) kOptSynmaxcol
     op(3, 0, 12424, 8, ptr::null(), 0),   // offsetof(buf_T,b_s.b_syn_isk)
     op(1, 0, 12344, 8, p_spc.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spc)
@@ -542,9 +594,29 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(1, 0, 10792, 8, p_keymap.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_keymap)
     op(2, 158, 9120, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptKeymap]) kOptKeymap
     op(9, 0, 7856, 2, ptr::null(), 1),    // offsetof(buf_T,b_kmap_state) KEYMAP_INIT
-    op(0, 0, 7840, 8, p_iminsert.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_iminsert)
+    op(
+        0,
+        0,
+        7840,
+        8,
+        reovim_base::option_values::IMINSERT
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_iminsert)
     op(2, 142, 8928, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIminsert]) kOptIminsert
-    op(0, 0, 7848, 8, p_imsearch.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_imsearch)
+    op(
+        0,
+        0,
+        7848,
+        8,
+        reovim_base::option_values::IMSEARCH
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_imsearch)
     op(2, 143, 8952, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptImsearch]) kOptImsearch
     op(4, 0, 10104, 4, ptr::null(), -1),  // offsetof(buf_T,b_p_ac) -1
     op(4, 0, 10848, 4, ptr::null(), -1),  // offsetof(buf_T,b_p_ar) -1
@@ -591,8 +663,20 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(3, 0, 10560, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_menc)
 ];
 static BINARY_FIELDS: [DependentOptionField; 4] = [
-    dep(10704, 10712, 8, p_tw.get().cast(), P_TW_NOBIN.get().cast()), // b_p_tw, b_p_tw_nobin
-    dep(10728, 10736, 8, p_wm.get().cast(), P_WM_NOBIN.get().cast()), // b_p_wm, b_p_wm_nobin
+    dep(
+        10704,
+        10712,
+        8,
+        reovim_base::option_values::TEXTWIDTH.as_ptr().cast(),
+        P_TW_NOBIN.get().cast(),
+    ), // b_p_tw, b_p_tw_nobin
+    dep(
+        10728,
+        10736,
+        8,
+        reovim_base::option_values::WRAPMARGIN.as_ptr().cast(),
+        P_WM_NOBIN.get().cast(),
+    ), // b_p_wm, b_p_wm_nobin
     dep(
         10576,
         10580,
@@ -613,21 +697,21 @@ static PASTE_FIELDS: [DependentOptionField; 5] = [
         10704,
         10720,
         8,
-        p_tw.get().cast(),
+        reovim_base::option_values::TEXTWIDTH.as_ptr().cast(),
         P_TW_NOPASTE.get().cast(),
     ), // b_p_tw, b_p_tw_nopaste
     dep(
         10728,
         10744,
         8,
-        p_wm.get().cast(),
+        reovim_base::option_values::WRAPMARGIN.as_ptr().cast(),
         P_WM_NOPASTE.get().cast(),
     ), // b_p_wm, b_p_wm_nopaste
     dep(
         10648,
         10656,
         8,
-        p_sts.get().cast(),
+        reovim_base::option_values::SOFTTABSTOP.as_ptr().cast(),
         P_STS_NOPASTE.get().cast(),
     ), // b_p_sts, b_p_sts_nopaste
     dep(

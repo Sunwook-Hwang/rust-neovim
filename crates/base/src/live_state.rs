@@ -138,7 +138,7 @@ pub fn buffers<'a>() -> impl Iterator<Item = LiveBuffer<'a>> {
 /// `'verbose'`.
 #[inline]
 pub fn verbose() -> i64 {
-    read_scalar(&globals::p_verbose)
+    option_values::VERBOSE.get()
 }
 
 /// The editor mode bits (`State`).
@@ -225,7 +225,7 @@ pub fn replace_wrapscan(value: bool) -> bool {
 /// `'regexpengine'`.
 #[inline]
 pub fn regexpengine() -> i64 {
-    read_scalar(&globals::p_re)
+    option_values::REGEXPENGINE.get()
 }
 
 /// `'fileignorecase'`.

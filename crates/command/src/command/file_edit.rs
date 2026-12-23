@@ -411,7 +411,8 @@ pub unsafe fn reovim_do_ecmd(
                 };
                 super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
                 if crate::command::ranges::live_buffer().read(buf::FLAGS) & 4 == 0
-                    && (native::undo_reload() < 0 || lines() as i64 <= native::undo_reload())
+                    && (reovim_base::option_values::UNDORELOAD.get() < 0
+                        || lines() as i64 <= reovim_base::option_values::UNDORELOAD.get())
                 {
                     crate::storage::undo::reovim_undo_sync(false);
                     if crate::storage::undo::save::reovim_undo_save_common(
@@ -565,7 +566,7 @@ pub unsafe fn reovim_do_ecmd(
                 if super::ex_cmds_retired::shortmess(id(17))
                     && reovim_base::editor_globals::msg_listdo_overwrite() == 0
                     && !reovim_base::editor_globals::exiting()
-                    && crate::ex_eval::retired::life::verbose() == 0
+                    && reovim_base::option_values::VERBOSE.get() == 0
                 {
                     reovim_base::editor_globals::set_msg_scroll(0);
                 }
@@ -592,13 +593,13 @@ pub unsafe fn reovim_do_ecmd(
             redraw_inc = false;
             if !reovim_base::editor_globals::skip_redraw() {
                 let saved = if global_so {
-                    native::scrolloff()
+                    reovim_base::option_values::SCROLLOFF.get()
                 } else {
                     *local_so
                 };
                 if topline == 0 && command.is_null() {
                     if global_so {
-                        native::set_scrolloff(999);
+                        reovim_base::option_values::SCROLLOFF.set(999);
                     } else {
                         *local_so = 999;
                     }
@@ -615,7 +616,7 @@ pub unsafe fn reovim_do_ecmd(
                     ),
                 );
                 if global_so {
-                    native::set_scrolloff(saved);
+                    reovim_base::option_values::SCROLLOFF.set(saved);
                 } else {
                     *local_so = saved;
                 }

@@ -132,11 +132,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn update_count() -> ConstGlobal<i64> {
-        ConstGlobal(buffer_hf::update_count())
-    }
-
-    #[inline(always)]
     pub(super) fn events() -> ConstGlobal<*mut c_void> {
         ConstGlobal(crate::input::state::state_hf::events())
     }
@@ -1835,7 +1830,7 @@ fn update_script(character: i32) {
     let sync = if idle {
         true
     } else {
-        let uc = host::update_count().get();
+        let uc = reovim_base::option_values::UPDATECOUNT.get();
         retired::with_getchar_state(|s| s.bump_script_count(uc))
     };
     let do_fsync = reovim_base::option_values::FSYNC.get() || idle;

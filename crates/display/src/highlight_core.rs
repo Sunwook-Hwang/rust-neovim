@@ -493,13 +493,6 @@ pub(crate) fn current_window() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline(always)]
-pub(crate) fn popup_blend() -> *const i64 {
-    crate::startup::globals_retired::p_pb
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline(always)]
 pub fn window_offsets() -> [usize; 13] {
     retired::WINDOW_OFFSETS
 }
@@ -907,8 +900,8 @@ pub unsafe extern "C" fn hl_get_ui_attr(
         let available =
             final_id > 0 && namespace::hl_ns_get_attrs(ns, final_id, &mut optional, &mut attrs);
         if self::constants()[2] <= index && index <= self::constants()[3] {
-            if attrs.hl_blend == -1 && *self::popup_blend() > 0 {
-                attrs.hl_blend = *self::popup_blend() as i32;
+            if attrs.hl_blend == -1 && reovim_base::option_values::PUMBLEND.get() > 0 {
+                attrs.hl_blend = reovim_base::option_values::PUMBLEND.get() as i32;
             }
             if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() {
                 reovim_base::editor_globals::set_must_redraw_pum(true);

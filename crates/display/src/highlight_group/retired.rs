@@ -3393,10 +3393,6 @@ pub(super) mod host_fns {
         HLF_D
     }
     #[inline(always)]
-    pub(crate) fn verbose() -> *const i64 {
-        globals_retired::p_verbose.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
         globals_retired::Columns.get().cast_const().cast()
     }

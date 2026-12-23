@@ -97,7 +97,7 @@ pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &C
         if reovim_shortmess(b'O'.into())
             && msg_listdo_overwrite() == 0
             && !reovim_base::editor_globals::exiting()
-            && *crate::message::host::verbose_level() == 0
+            && reovim_base::option_values::VERBOSE.get() == 0
         {
             reovim_base::editor_globals::set_msg_scroll(0);
         }

@@ -535,7 +535,7 @@ pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
     let lines = i64::from(reovim_base::editor_globals::sub_nlines());
     // SAFETY: Substitute counter globals and fixed-size message buffer are valid during synchronous message reporting.
     unsafe {
-        let report = super::ex_cmds_retired::printing_native::report();
+        let report = reovim_base::option_values::REPORT.get();
         let key_typed = reovim_base::editor_globals::key_typed();
         let interrupted = reovim_base::editor_globals::got_int();
         if should_report_sub_message(subs, lines, report, key_typed, count_only)
@@ -812,7 +812,7 @@ pub(crate) fn reovim_ex_z(e: &mut ExCommand<'_>) {
         let size = if let Some(explicit) = spec.explicit_size {
             let (display_size, win_height) =
                 clamp_z_explicit_size(explicit, total_lines, spec.kind);
-            super::ex_cmds_retired::printing_native::set_window_height(win_height);
+            reovim_base::option_values::WINDOW.set(win_height);
             display_size
         } else {
             base_size

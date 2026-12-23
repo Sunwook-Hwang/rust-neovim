@@ -44,7 +44,7 @@ option_cb!(reovim_get_varp,(option:*mut c_void)->*mut c_void,{reovim_get_varp_fr
 option_cb!(reovim_get_varp_scope,(option:*mut c_void,flags:i32)->*mut c_void,{reovim_get_varp_scope_from(option,flags,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win())});
 option_cb!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,{let value=BufferRef::from_raw_unchecked(buffer).read(buf::BACKUP_FLAGS);if value!=0 {value} else {reovim_base::editor_globals::BKC_FLAGS.get()}});
 option_cb!(reovim_get_ve_flags,(window:*mut c_void)->u32,{let value=WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_FLAGS);(if value!=0 {value} else {reovim_base::editor_globals::VE_FLAGS.get()}) & !VIRTUAL_MASK});
-option_cb!(reovim_get_sidescrolloff_value,(window:*mut c_void)->i64,{let value=WindowRef::from_raw_unchecked(window).read(win::SIDE_SCROLL);if value<0 {*crate::startup::globals_retired::p_siso.get().cast_const().cast::<i64>()} else {value}});
+option_cb!(reovim_get_sidescrolloff_value,(window:*mut c_void)->i64,{let value=WindowRef::from_raw_unchecked(window).read(win::SIDE_SCROLL);if value<0 {reovim_base::option_values::SIDESCROLLOFF.get()} else {value}});
 option_cb!(reovim_check_redraw,(flags:u32)->(),{reovim_check_redraw_for(*crate::value::window::host::current_buf(),*crate::value::window::host::current_win(),flags)});
 pub extern "C" fn reovim_redraw_titles() {
     reovim_base::editor_globals::set_need_maketitle(1);
@@ -116,8 +116,8 @@ pub(super) fn default_is_owned(index: i32) -> bool {
 option_cb!(reovim_own_hidden_defaults,()->(),{for index in 0..super::OPTION_COUNT as i32 {if reovim_is_option_hidden(index) {let value=field::<OptionValue>(reovim_get_option(index),super::OPTION_DEFAULT);if value.read().kind==2 {value.write(reovim_optval_copy(value.read()));set_default_owned(index,true);}}}});
 option_cb!(reovim_change_option_default,(index:i32,value:OptionValue)->(),{let slot=field::<OptionValue>(reovim_get_option(index),super::OPTION_DEFAULT);if default_is_owned(index) {reovim_optval_free(slot.read());}set_default_owned(index,value.kind==2);slot.write(value)});
 option_cb!(reovim_set_string_default,(index:i32,value:*mut u8,allocated:bool)->(),{debug_assert_ne!(index,-1);let source=bytes(value);let len=source.len();let text=if allocated {value} else {duplicate_option_text(source)};reovim_change_option_default(index,OptionValue{kind:2,data:OptionData{string:OptionString{data:text,size:len}}})});
-option_safe!(reovim_set_init_tablocal,()->(),{*crate::startup::globals_retired::p_ch.get().cast::<i64>()=(*field::<OptionValue>(reovim_get_option(COMMAND_HEIGHT_INDEX),super::OPTION_DEFAULT)).data.number});
-option_cb!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),{*crate::options::host::insert_mode_global()=BufferRef::from_raw_unchecked(buffer).read(buf::INSERT_MODE)});
-option_cb!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),{*crate::options::host::search_mode_global()=BufferRef::from_raw_unchecked(buffer).read(buf::SEARCH_MODE)});
+option_safe!(reovim_set_init_tablocal,()->(),{reovim_base::option_values::CMDHEIGHT.set((*field::<OptionValue>(reovim_get_option(COMMAND_HEIGHT_INDEX),super::OPTION_DEFAULT)).data.number)});
+option_cb!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),{reovim_base::option_values::IMINSERT.set(BufferRef::from_raw_unchecked(buffer).read(buf::INSERT_MODE))});
+option_cb!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),{reovim_base::option_values::IMSEARCH.set(BufferRef::from_raw_unchecked(buffer).read(buf::SEARCH_MODE))});
 option_safe!(reovim_reset_modifiable,()->(),{BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).write(buf::MODIFIABLE,0);reovim_base::option_values::MODIFIABLE.set(false);let index=super::lookup::find(b"modifiable");reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}})});
 option_cb!(reovim_set_title_defaults,()->(),{for (index,option) in [(TITLE_INDEX,&reovim_base::option_values::TITLE),(ICON_INDEX,&reovim_base::option_values::ICON)] {if !reovim_option_was_set(index) {reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}});option.set(false);}}});

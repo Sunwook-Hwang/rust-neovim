@@ -78,13 +78,6 @@ pub const B_U_SAVE_NR_CUR: usize = 7808;
 pub const B_DID_WARN: usize = 11169;
 
 #[inline(always)]
-pub fn global_level() -> *const i64 {
-    crate::startup::globals_retired::p_ul
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline(always)]
 pub const fn no_local() -> i64 {
     -123456
 }
@@ -257,8 +250,7 @@ pub(crate) fn cursor() -> *mut Position {
 
 /// Effective `'undolevels'` for `b`: the buffer-local value, else the global one.
 pub(crate) fn undo_level(b: LiveBuffer<'_>) -> i64 {
-    // SAFETY: `p_ul` is the always-initialized global `'undolevels'` option.
-    let global = unsafe { *global_level() };
+    let global = reovim_base::option_values::UNDOLEVELS.get();
     resolve_undo_level(b.read(buf::UNDOLEVELS), global)
 }
 

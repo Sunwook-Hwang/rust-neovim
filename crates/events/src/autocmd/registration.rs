@@ -606,7 +606,7 @@ export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
             |pat, _| pat.buffer == buf_num,
             |ac| {
                 registry::release(ac);
-                if *VERBOSE >= 6 {
+                if reovim_base::option_values::VERBOSE.get() >= 6 {
                     super::retired::verbose_enter();
                     crate::message::smsg_fmt(
                         0,
@@ -697,11 +697,6 @@ pub(crate) const STACK_LINE: usize = 0;
 /// `&active_apc_list`
 pub(crate) const ACTIVE: *const *mut ActiveCommand =
     crate::autocmd::retired::active_apc_list.get().cast_const();
-/// `&p_verbose`
-pub(crate) const VERBOSE: *const i64 = crate::startup::globals_retired::p_verbose
-    .get()
-    .cast_const()
-    .cast();
 
 #[cfg(test)]
 mod tests {

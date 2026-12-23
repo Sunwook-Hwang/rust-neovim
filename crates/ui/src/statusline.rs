@@ -832,7 +832,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
                 column = win_live.read(win::COL_OFFSET);
                 width = win_live.read(win::VIEW_WIDTH);
             } else {
-                row = if global { *screen.rows() - *crate::value::window::host::command_height() as i32 - 1 }
+                row = if global { *screen.rows() - reovim_base::option_values::CMDHEIGHT.get() as i32 - 1 }
                     else { win_live.read(win::ROW) + win_live.read(win::HEIGHT) };
                 width = if in_status && !global { win_live.read(win::WIDTH) } else { *screen.columns() };
             }
@@ -1207,7 +1207,7 @@ export!(reovim_redraw_ruler, () -> (), {
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
     let global = crate::value::window::reovim_global_stl_height() > 0;
     if !reovim_base::option_values::RULER.get() || win_live.status_height() > 0 || global
-        || (*crate::value::window::host::command_height() == 0 && !crate::ui::reovim_ui_has(4)) {
+        || (reovim_base::option_values::CMDHEIGHT.get() == 0 && !crate::ui::reovim_ui_has(4)) {
         if status_hf::external_ruler() && crate::ui::reovim_ui_has(4) {
             crate::ui::retired::ui_call_msg_ruler(ApiArray { size: 0, capacity: 0, items: ptr::null_mut() });
             status_hf::set_external_ruler(false);
@@ -1224,7 +1224,7 @@ export!(reovim_redraw_ruler, () -> (), {
     if cursor.line > buf_live.line_count() { return; }
     if win_live.status_height() == 0 && !global && reovim_base::editor_globals::has_edit_submode(reovim_base::editor_globals::EditSubmode::Mode) { return; }
     let part_of_status = win_live.status_height() != 0 || global;
-    if **status_hf::ruler_format() != 0 && (*crate::value::window::host::command_height() > 0 || (crate::ui::reovim_ui_has(4) && !part_of_status)) {
+    if **status_hf::ruler_format() != 0 && (reovim_base::option_values::CMDHEIGHT.get() > 0 || (crate::ui::reovim_ui_has(4) && !part_of_status)) {
         reovim_win_redr_custom(win, false, true, crate::ui::reovim_ui_has(4));
         return;
     }

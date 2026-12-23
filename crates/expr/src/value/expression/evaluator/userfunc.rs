@@ -310,7 +310,7 @@ pub(super) fn host_ignorecase() -> bool {
 
 #[inline]
 pub(super) fn host_verbose() -> i64 {
-    crate::value::expression::evaluator::retired::hosts::p_verbose()
+    reovim_base::option_values::VERBOSE.get()
 }
 
 #[inline]
@@ -3693,10 +3693,6 @@ pub struct SavedRedo {
     current: BufferHeader,
     previous: BufferHeader,
 }
-#[repr(C)]
-pub struct UserRuntime {
-    max_depth: *const i64,
-}
 fn verbose_value(value: &mut Value, returning: bool) {
     // SAFETY: `value` is a valid mutable Value on the main editor thread.
     unsafe {
@@ -3777,9 +3773,8 @@ fn record_profile_call_timing(
 function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,args:*mut Value,result:*mut Value,firstline:i32,lastline:i32,selfdict:*mut Dict)->(),{
     // SAFETY: `fp`, `args`, `result`, and `selfdict` satisfy the user-function invocation ABI contract.
     unsafe {
-        let r=&*fn_host::runtime();
         let depth = fn_host::depth();
-        if i64::from(depth)>=*r.max_depth{safe_tv::emit_error(c"E132: Function call depth is higher than 'maxfuncdepth'");*result = number_value(-1);return;}
+        if i64::from(depth)>=reovim_base::option_values::MAXFUNCDEPTH.get(){safe_tv::emit_error(c"E132: Function call depth is higher than 'maxfuncdepth'");*result = number_value(-1);return;}
         fn_host::set_depth(depth + 1);crate::search::patterns::retired::entry_save_search_patterns();let mut redo = SavedRedo::default();let saved_redo=!retired::ins_compl_active();
         if saved_redo{retired::saveRedobuff(ptr::addr_of_mut!(redo).cast());}
         (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp,result);

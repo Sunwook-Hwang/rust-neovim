@@ -164,10 +164,6 @@ pub(crate) fn current_window() -> *mut *mut c_void {
     retired::curwin.get().cast()
 }
 #[inline(always)]
-pub(crate) fn redraw_time() -> *const i64 {
-    retired::p_rdt.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn compatibility() -> *const *const u8 {
     retired::p_cpo.get().cast_const().cast()
 }
@@ -413,8 +409,10 @@ pub(crate) fn init_search_hl(win: LiveWindow<'_>, search: &mut Search) {
             item.search.buffer = buffer;
             item.search.line = 0;
             item.search.first = 0;
-            item.search.deadline =
-                crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(*redraw_time(), clock());
+            item.search.deadline = crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(
+                reovim_base::option_values::REDRAWTIME.get(),
+                clock(),
+            );
         }
         search.buffer = buffer;
         search.line = 0;

@@ -54,12 +54,6 @@ pub(crate) fn curbuf() -> *mut c_void {
 pub(crate) fn curwin() -> *mut c_void {
     crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
 }
-#[inline]
-pub(crate) fn p_verbose() -> i64 {
-    // SAFETY: `p_verbose` global is initialized on the editor main thread.
-    unsafe { *globals::p_verbose.get().cast_const().cast::<i64>() }
-}
-
 pub(crate) use crate::os_shell::argv::entry_shell_argv_to_str as shell_argv_to_str;
 pub(crate) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
 pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;

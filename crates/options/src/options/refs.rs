@@ -71,23 +71,6 @@ pub(crate) const VIRTUAL_VALUES: &[&CStr] = crate::options::retired::OPT_VE_VALU
 pub(crate) const SESSION_VALUES: &[&CStr] = crate::options::retired::OPT_SSOP_VALUES;
 /// `opt_spo_values`
 pub(crate) const SPELL_VALUES: &[&CStr] = crate::options::retired::OPT_SPO_VALUES;
-/// `&p_wh`
-pub(crate) const DESIRED_HEIGHT: *const i64 =
-    crate::options::retired::p_wh.get().cast_const().cast();
-/// `&p_wiw`
-pub(crate) const DESIRED_WIDTH: *const i64 =
-    crate::options::retired::p_wiw.get().cast_const().cast();
-/// `&p_hh`
-pub(crate) const HELP_HEIGHT: *const i64 = crate::options::retired::p_hh.get().cast_const().cast();
-/// `&p_titlelen`
-pub(crate) const TITLE_LENGTH: *const i64 =
-    (crate::options::retired::p_titlelen.get().cast_const()).cast();
-/// `&p_window`
-pub(crate) const WINDOW_LINES: *mut i64 = crate::options::retired::p_window.get().cast();
-/// `&p_uc`
-pub(crate) const UPDATE_COUNT: *mut i64 = crate::options::retired::p_uc.get().cast();
-/// `&p_ul`
-pub(crate) const UNDO_LEVELS: *mut i64 = (crate::options::retired::p_ul.get()).cast();
 /// `&Rows`
 pub(crate) const SCREEN_ROWS: *const i32 = crate::options::retired::Rows.get().cast_const().cast();
 /// `&p_mousescroll`
@@ -188,11 +171,6 @@ pub(crate) const INSECURE_GLOBAL_FIELDS: *const LocalOptionField =
 /// `reovim_option_number_rules`
 pub(crate) const NUMBER_RULES: *const NumberRule =
     crate::options::retired::OPTION_NUMBER_RULES.as_ptr();
-/// `&p_wmh`
-pub(crate) const MIN_HEIGHT: *const i64 =
-    (crate::options::retired::p_wmh.get().cast_const()).cast();
-/// `&p_wmw`
-pub(crate) const MIN_WIDTH: *const i64 = (crate::options::retired::p_wmw.get().cast_const()).cast();
 /// `&p_mouse`
 pub(crate) const MOUSE_OPTION: *mut *mut u8 = (crate::options::retired::p_mouse.get()).cast();
 /// `&p_flp`
@@ -212,22 +190,11 @@ pub(crate) const WINDOW_COPY_FIELDS: *const OptionCopyField =
 /// `reovim_window_option_string_fields`
 pub(crate) const WINDOW_STRING_FIELDS: *const usize =
     crate::options::retired::WINDOW_OPTION_STRING_FIELDS.as_ptr();
-/// `&p_chi`
-pub(crate) const QUICKFIX_HISTORY: *mut i64 = (crate::options::retired::p_chi.get()).cast();
-/// `&p_lines`
-pub(crate) const SCREEN_LINES: *mut i64 = crate::options::retired::p_lines.get().cast();
-/// `&p_columns`
-pub(crate) const SCREEN_COLUMNS: *mut i64 = crate::options::retired::p_columns.get().cast();
-/// `&p_sj`
-pub(crate) const SCROLL_JUMP: *mut i64 = (crate::options::retired::p_sj.get()).cast();
 /// `&p_shm`
 pub(crate) const SHORT_MESSAGE: *const *mut u8 =
     (crate::options::retired::p_shm.get().cast_const()).cast();
 /// `reovim_paste_globals`
 pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
-/// `&p_verbose`
-pub(crate) const OPTION_VERBOSE: *const i64 =
-    (crate::options::retired::p_verbose.get().cast_const()).cast();
 /// `&p_cedit`
 pub(crate) const CMDLINE_EDIT_OPTION: *const *mut u8 =
     crate::options::retired::p_cedit.get().cast_const().cast();
@@ -248,9 +215,6 @@ pub(crate) const FILEFORMAT_GLOBAL: *const *mut u8 =
     crate::options::retired::p_ff.get().cast_const().cast();
 /// `&cmdmod.cmod_flags`
 pub(crate) const BUFFER_SWAP_FLAGS: *const i32 = crate::options::retired::cmdmod.get().cast();
-/// `&p_ts`
-pub(crate) const BUFFER_TABSTOP_GLOBAL: *const i64 =
-    crate::options::retired::p_ts.get().cast_const().cast();
 /// `&p_vts`
 pub(crate) const VARIABLE_TABSTOPS_GLOBAL: *const *mut u8 =
     crate::options::retired::p_vts.get().cast_const().cast();

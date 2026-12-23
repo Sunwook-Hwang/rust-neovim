@@ -120,7 +120,7 @@ pub(crate) fn reovim_f_inputsave(_args: *mut Value, _ret: *mut Value) {
 
 pub(crate) fn reovim_f_inputrestore(ret: &mut Value) {
     let mut popped = USER_INPUT_STACK.with(|stack| stack.borrow_mut().pop());
-    let should_warn = popped.is_none() && super::retired::hosts::p_verbose() > 1;
+    let should_warn = popped.is_none() && reovim_base::option_values::VERBOSE.get() > 1;
     if popped.is_none() && !should_warn {
         return;
     }

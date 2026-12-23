@@ -638,10 +638,6 @@ pub mod eval_host_fns {
         super::super::super::retired::reovim_callback_depth_ptr()
     }
     #[inline(always)]
-    pub(crate) fn max_callback_depth() -> *const i64 {
-        globals_retired::p_mfd.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn empty_func() -> *const u8 {
         c"E1192: Empty function name".as_ptr().cast()
     }
@@ -803,10 +799,6 @@ pub mod var_runtime_host {
     #[inline(always)]
     pub(crate) fn patch_expr() -> *mut *mut u8 {
         globals_retired::p_pex.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn verbose() -> *const i64 {
-        globals_retired::p_verbose.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {

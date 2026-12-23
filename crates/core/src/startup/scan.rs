@@ -300,7 +300,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                         b'R' => {
                             reovim_base::editor_globals::set_readonlymode(true);
                             host::scan_buffer_readonly();
-                            *globals_retired::p_uc.get().cast::<i64>() = 10000;
+                            reovim_base::option_values::UPDATECOUNT.set(10000);
                         }
                         b'r' | b'L' => {
                             reovim_base::editor_globals::set_recoverymode(true);
@@ -315,8 +315,11 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             host::os_exit(0);
                         }
                         b'V' => {
-                            *globals_retired::p_verbose.get().cast::<i64>() =
-                                i64::from(parse_number_arg(bytes, &mut cursor, 10));
+                            reovim_base::option_values::VERBOSE.set(i64::from(parse_number_arg(
+                                bytes,
+                                &mut cursor,
+                                10,
+                            )));
                             if cursor < bytes.len() {
                                 host::scan_set_string(
                                     host::K_OPT_VERBOSEFILE,
@@ -382,7 +385,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             b'l' => {
                                 reovim_base::editor_globals::set_headless_mode(true);
                                 reovim_base::editor_globals::set_silent_mode(true);
-                                *globals_retired::p_verbose.get().cast::<i64>() = 1;
+                                reovim_base::option_values::VERBOSE.set(1);
                                 p.no_swap_file = 1;
                                 if p.use_vimrc.is_null() {
                                     p.use_vimrc = NONE;

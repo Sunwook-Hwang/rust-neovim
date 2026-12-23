@@ -353,10 +353,10 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
         set_init_3();
         host::startup_time_msg(c"inits 3");
         if params.no_swap_file != 0 {
-            *globals_retired::p_uc.get().cast::<i64>() = 0;
+            reovim_base::option_values::UPDATECOUNT.set(0);
         }
         if reovim_base::editor_globals::silent_mode() {
-            *globals_retired::p_ut.get().cast::<i64>() = 1;
+            reovim_base::option_values::UPDATETIME.set(1);
         }
         let p_shada = *globals_retired::p_shada
             .get()

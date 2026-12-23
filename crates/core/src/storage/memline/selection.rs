@@ -131,12 +131,7 @@ pub fn select_swap(
                     ) && lifecycle::reovim_storage_swap_unchanged(CStr::from_ptr(name.cast()))
                     {
                         choice = SwapExistsChoice::Delete;
-                        if *crate::startup::globals_retired::p_verbose
-                            .get()
-                            .cast_const()
-                            .cast::<i64>()
-                            > 0
-                        {
+                        if reovim_base::option_values::VERBOSE.get() > 0 {
                             native::selection_message(native::SelectionNotice::DeletingUnused);
                         }
                     }

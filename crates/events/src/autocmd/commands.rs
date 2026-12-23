@@ -225,7 +225,7 @@ fn show(group: i32, event: i32, text: &[u8]) {
                         );
                     }
                     reovim_base::array_host::free(handler.cast());
-                    if *VERBOSE > 0 {
+                    if reovim_base::option_values::VERBOSE.get() > 0 {
                         super::retired::last_set_msg(ac.script);
                     }
                     if reovim_base::editor_globals::got_int() {
@@ -455,13 +455,6 @@ pub fn reovim_autocmd_context(
 export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT);});
 export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED);});
 
-// Compile-time values that replaced `CommandHost` fields (batch 21 h2). Each doc comment is the
-// C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&p_verbose`
-pub(crate) const VERBOSE: *const i64 = crate::startup::globals_retired::p_verbose
-    .get()
-    .cast_const()
-    .cast();
 /// `{HLF_E, HLF_T, HLF_8}`
 pub(crate) const HIGHLIGHTS: [i32; 3] = [6, 23, 1];
 /// `{EXPAND_EVENTS, EXPAND_FILES, EXPAND_NOTHING}`

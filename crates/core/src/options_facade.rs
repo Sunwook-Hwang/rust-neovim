@@ -83,13 +83,6 @@ pub mod host {
             )
         }
     }
-    #[inline(always)]
-    pub fn global_scrolloff() -> *const i64 {
-        crate::startup::globals_retired::p_so
-            .get()
-            .cast_const()
-            .cast()
-    }
     pub use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as fuzzy_string_match;
     #[inline(always)]
     pub unsafe fn fuzzy_string_convert(

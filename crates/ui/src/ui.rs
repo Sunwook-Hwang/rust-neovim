@@ -1138,10 +1138,7 @@ pub unsafe extern "C" fn reovim_ui_line(
             grid_ref.chars.add(offset),
             grid_ref.attributes.add(offset),
         );
-        let wd = *crate::startup::globals_retired::p_wd
-            .get()
-            .cast_const()
-            .cast::<i64>();
+        let wd = reovim_base::option_values::WRITEDELAY.get();
         if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_LINE) {
             retired::reovim_ui_cursor_event(grid_ref.handle, row, clear.min(grid_ref.cols - 1));
             retired::ui_call_flush();
@@ -1233,10 +1230,7 @@ pub fn reovim_ui_flush() {
         }
         retired::ui_call_flush();
         crate::key_trace::record_ui_flush(trace_t0);
-        let wd = *crate::startup::globals_retired::p_wd
-            .get()
-            .cast_const()
-            .cast::<i64>();
+        let wd = reovim_base::option_values::WRITEDELAY.get();
         if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_FLUSH) {
             sleep_ms_u64(wd.unsigned_abs());
         }

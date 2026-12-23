@@ -557,7 +557,7 @@ fn gc_collect_inner(testing: bool) -> bool {
         let freed = free_unref_items(id);
         userfunc::reovim_user_free_unref_funccal(id, i32::from(testing)) || freed
     } else {
-        if hosts::p_verbose() > 0 {
+        if reovim_base::option_values::VERBOSE.get() > 0 {
             hosts::reovim_gc_aborted();
         }
         false

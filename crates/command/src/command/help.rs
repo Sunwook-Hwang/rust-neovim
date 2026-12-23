@@ -64,10 +64,6 @@ fn modifier_flags() -> i32 {
         flags
     ))
 }
-#[inline(always)]
-fn height() -> i64 {
-    crate::startup::globals_retired::p_hh.long(0)
-}
 enum HelpError<'a> {
     NoIdentifier,
     NoLangHelp { lang: &'a [u8], subject: &'a [u8] },
@@ -723,8 +719,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                         proceed = false;
                     } else {
                         let cur_h = host::curwin_live().map_or(0, LiveWindow::height);
-                        if i64::from(cur_h) < height() {
-                            crate::value::window::control::reovim_win_setheight(height() as i32);
+                        if i64::from(cur_h) < reovim_base::option_values::HELPHEIGHT.get() {
+                            crate::value::window::control::reovim_win_setheight(
+                                reovim_base::option_values::HELPHEIGHT.get() as i32,
+                            );
                         }
                         alt = host::curbuf_live().map_or(0, LiveBuffer::number);
                         crate::command::file_edit::reovim_do_ecmd(

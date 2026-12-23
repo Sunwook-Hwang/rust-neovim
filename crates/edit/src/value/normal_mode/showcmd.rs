@@ -176,8 +176,7 @@ fn display_showcmd_tabline(clear: bool) {
 }
 
 fn display_showcmd_grid(clear: bool, text: &core::ffi::CStr) {
-    // SAFETY: Single-threaded editor runtime; `command_height` is a live `i32` global.
-    if unsafe { *crate::message::host::command_height() } == 0 {
+    if reovim_base::option_values::CMDHEIGHT.get() == 0 {
         return;
     }
     // SAFETY: Single-threaded editor runtime; message grid state is live.

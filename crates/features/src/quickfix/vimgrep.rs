@@ -241,10 +241,10 @@ fn load(name: *mut u8, start: &mut [u8], now: &mut [u8]) -> *mut c_void {
     // SAFETY: `name`, `start`, and `now` are valid main-thread buffers for dummy buffer loading.
     unsafe {
         let saved = dispatch::reovim_autocmd_disable_event(c",Filetype".as_ptr().cast_mut().cast());
-        let modelines = *retired::p_mls_ptr();
-        *retired::p_mls_ptr() = 0;
+        let modelines = reovim_base::option_values::MODELINES.get();
+        reovim_base::option_values::MODELINES.set(0);
         let b = dummy::load(name, start.as_mut_ptr(), now.as_mut_ptr());
-        *retired::p_mls_ptr() = modelines;
+        reovim_base::option_values::MODELINES.set(modelines);
         dispatch::reovim_autocmd_restore_event(saved);
         b
     }

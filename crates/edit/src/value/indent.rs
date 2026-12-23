@@ -38,13 +38,6 @@ mod host {
             .cast()
     }
     #[inline(always)]
-    pub(super) fn report() -> *const i64 {
-        crate::startup::globals_retired::p_report
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(super) fn cmd_flags() -> *const i32 {
         crate::startup::globals_retired::cmdmod
             .get()
@@ -1407,7 +1400,10 @@ fn op_reindent(
         if retired::native_edit_undo_lines(start - 1, start + count) == 1 {
             i = count - 1;
             while i >= 0 && !reovim_base::editor_globals::got_int() {
-                if i > 1 && (i % 50 == 0 || i == count - 1) && i64::from(count) > *host::report() {
+                if i > 1
+                    && (i % 50 == 0 || i == count - 1)
+                    && i64::from(count) > reovim_base::option_values::REPORT.get()
+                {
                     let line = (*cursor()).line;
                     (*cursor()).line = start;
                     retired::native_edit_progress(i, false);
@@ -1450,7 +1446,7 @@ fn op_reindent(
         } else if visual {
             retired::native_edit_redraw_inverted();
         }
-        if i64::from(count) > *host::report() {
+        if i64::from(count) > reovim_base::option_values::REPORT.get() {
             retired::native_edit_progress(count - (i + 1), true);
         }
         if *host::cmd_flags() & 0x800 == 0 {

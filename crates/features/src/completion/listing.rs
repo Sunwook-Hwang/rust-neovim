@@ -194,12 +194,7 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                         0
                     },
                 );
-                if *crate::startup::globals_retired::p_verbose
-                    .get()
-                    .cast_const()
-                    .cast::<i64>()
-                    > 0
-                {
+                if reovim_base::option_values::VERBOSE.get() > 0 {
                     crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg((*cmd).context);
                 }
                 retired::line_breakcheck();

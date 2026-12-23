@@ -38,10 +38,8 @@ macro_rules! global_ptr {
         }
     };
 }
-global_ptr!(cell p_tl_ptr, p_tl, i64);
 global_ptr!(cell p_hlg_ptr, p_hlg, *mut u8);
 global_ptr!(cell p_enc_ptr, p_enc, *mut u8);
-global_ptr!(cell p_verbose_ptr, p_verbose, i64);
 global_ptr!(cell p_tags_ptr, p_tags, *mut u8);
 global_ptr!(cell p_hf_ptr, p_hf, *mut u8);
 global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);

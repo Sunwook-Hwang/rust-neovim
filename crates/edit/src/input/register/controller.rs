@@ -398,12 +398,7 @@ pub unsafe fn reovim_op_yank_reg(
             } else {
                 line_count
             };
-            if reported
-                > *crate::startup::globals_retired::p_report
-                    .get()
-                    .cast_const()
-                    .cast::<i64>() as usize
-            {
+            if reported > reovim_base::option_values::REPORT.get() as usize {
                 update_top(*super::reg_hf::current_window());
                 if reovim_base::editor_globals::must_redraw() != 0 {
                     update_screen();

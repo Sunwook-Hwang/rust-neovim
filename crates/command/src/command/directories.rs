@@ -125,7 +125,7 @@ fn print_working_directory() {
             if cfg!(windows) {
                 crate::paths::native::adjust_slashes(native::name());
             }
-            if native::verbose() > 0 {
+            if reovim_base::option_values::VERBOSE.get() > 0 {
                 let context = reovim_base::editor_globals::last_chdir_reason()
                     .unwrap_or_else(|| {
                         pwd_scope_label(
@@ -263,7 +263,8 @@ pub(crate) fn reovim_ex_cd(e: &mut ExCommand<'_>) {
         }
         let scope = DirScope::from_cmdidx(e.cmdidx, [id(0), id(1), id(2), id(3)]).as_raw();
         if reovim_cmd_change_directory(new_dir, scope)
-            && (reovim_base::editor_globals::key_typed() || native::verbose() >= 5)
+            && (reovim_base::editor_globals::key_typed()
+                || reovim_base::option_values::VERBOSE.get() >= 5)
         {
             print_working_directory();
         }

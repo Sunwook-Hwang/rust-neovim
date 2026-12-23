@@ -6,7 +6,7 @@
 //! The generated table (`core/build_codegen/options.rs`) derives its pointer from
 //! `as_ptr()`; that is the only place that needs the address of an option by index.
 
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 
 /// Global value of a boolean option: C `int p_xx`, zero is off.
 ///
@@ -68,6 +68,50 @@ impl Drop for RestoreBool {
 }
 
 impl Default for BoolOption {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Global value of a number option: C `OptInt p_xx`, 64 bits for every number option.
+///
+/// `repr(transparent)` for the same reason as [`BoolOption`]. The setters check the range
+/// (`E487` and friends) before they store; nothing here clamps.
+#[repr(transparent)]
+pub struct NumberOption(AtomicI64);
+
+impl NumberOption {
+    /// An option that is zero until `set_init_1` applies the defaults.
+    pub const fn new() -> Self {
+        Self(AtomicI64::new(0))
+    }
+
+    /// Current value.
+    #[inline]
+    pub fn get(&self) -> i64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Replace the value without running its `did_set` callback.
+    #[inline]
+    pub fn set(&self, value: i64) {
+        self.0.store(value, Ordering::Relaxed);
+    }
+
+    /// Set the option and return the previous value, for a save and restore around a call.
+    #[inline]
+    pub fn replace(&self, value: i64) -> i64 {
+        self.0.swap(value, Ordering::Relaxed)
+    }
+
+    /// Address of the value for the `options[]` table and the option copy tables.
+    #[inline]
+    pub const fn as_ptr(&self) -> *mut i64 {
+        self.0.as_ptr()
+    }
+}
+
+impl Default for NumberOption {
     fn default() -> Self {
         Self::new()
     }
@@ -251,6 +295,137 @@ pub static WRITE: BoolOption = BoolOption::new();
 pub static WRITEANY: BoolOption = BoolOption::new();
 /// Global `'writebackup'` (`p_wb`).
 pub static WRITEBACKUP: BoolOption = BoolOption::new();
+
+/// Global `'autocompletedelay'` (`p_acl`).
+pub static AUTOCOMPLETEDELAY: NumberOption = NumberOption::new();
+/// Global `'autocompletetimeout'` (`p_act`).
+pub static AUTOCOMPLETETIMEOUT: NumberOption = NumberOption::new();
+/// Global `'busy'` (`p_busy`).
+pub static BUSY: NumberOption = NumberOption::new();
+/// Global `'channel'` (`p_channel`).
+pub static CHANNEL: NumberOption = NumberOption::new();
+/// Global `'chistory'` (`p_chi`).
+pub static CHISTORY: NumberOption = NumberOption::new();
+/// Global `'cmdheight'` (`p_ch`).
+pub static CMDHEIGHT: NumberOption = NumberOption::new();
+/// Global `'cmdwinheight'` (`p_cwh`).
+pub static CMDWINHEIGHT: NumberOption = NumberOption::new();
+/// Global `'columns'` (`p_columns`).
+pub static COLUMNS: NumberOption = NumberOption::new();
+/// Global `'completetimeout'` (`p_cto`).
+pub static COMPLETETIMEOUT: NumberOption = NumberOption::new();
+/// Global `'foldlevelstart'` (`p_fdls`).
+pub static FOLDLEVELSTART: NumberOption = NumberOption::new();
+/// Global `'helpheight'` (`p_hh`).
+pub static HELPHEIGHT: NumberOption = NumberOption::new();
+/// Global `'history'` (`p_hi`).
+pub static HISTORY: NumberOption = NumberOption::new();
+/// Global `'iminsert'` (`p_iminsert`).
+pub static IMINSERT: NumberOption = NumberOption::new();
+/// Global `'imsearch'` (`p_imsearch`).
+pub static IMSEARCH: NumberOption = NumberOption::new();
+/// Global `'laststatus'` (`p_ls`).
+pub static LASTSTATUS: NumberOption = NumberOption::new();
+/// Global `'lines'` (`p_lines`).
+pub static LINES: NumberOption = NumberOption::new();
+/// Global `'linespace'` (`p_linespace`).
+pub static LINESPACE: NumberOption = NumberOption::new();
+/// Global `'matchtime'` (`p_mat`).
+pub static MATCHTIME: NumberOption = NumberOption::new();
+/// Global `'maxcombine'` (`p_mco`).
+pub static MAXCOMBINE: NumberOption = NumberOption::new();
+/// Global `'maxfuncdepth'` (`p_mfd`).
+pub static MAXFUNCDEPTH: NumberOption = NumberOption::new();
+/// Global `'maxmapdepth'` (`p_mmd`).
+pub static MAXMAPDEPTH: NumberOption = NumberOption::new();
+/// Global `'maxmempattern'` (`p_mmp`).
+pub static MAXMEMPATTERN: NumberOption = NumberOption::new();
+/// Global `'maxsearchcount'` (`p_msc`).
+pub static MAXSEARCHCOUNT: NumberOption = NumberOption::new();
+/// Global `'menuitems'` (`p_mis`).
+pub static MENUITEMS: NumberOption = NumberOption::new();
+/// Global `'modelines'` (`p_mls`).
+pub static MODELINES: NumberOption = NumberOption::new();
+/// Global `'mousetime'` (`p_mouset`).
+pub static MOUSETIME: NumberOption = NumberOption::new();
+/// Global `'previewheight'` (`p_pvh`).
+pub static PREVIEWHEIGHT: NumberOption = NumberOption::new();
+/// Global `'pumblend'` (`p_pb`).
+pub static PUMBLEND: NumberOption = NumberOption::new();
+/// Global `'pumheight'` (`p_ph`).
+pub static PUMHEIGHT: NumberOption = NumberOption::new();
+/// Global `'pummaxwidth'` (`p_pmw`).
+pub static PUMMAXWIDTH: NumberOption = NumberOption::new();
+/// Global `'pumwidth'` (`p_pw`).
+pub static PUMWIDTH: NumberOption = NumberOption::new();
+/// Global `'pyxversion'` (`p_pyx`).
+pub static PYXVERSION: NumberOption = NumberOption::new();
+/// Global `'redrawtime'` (`p_rdt`).
+pub static REDRAWTIME: NumberOption = NumberOption::new();
+/// Global `'regexpengine'` (`p_re`).
+pub static REGEXPENGINE: NumberOption = NumberOption::new();
+/// Global `'report'` (`p_report`).
+pub static REPORT: NumberOption = NumberOption::new();
+/// Global `'scrollback'` (`p_scbk`).
+pub static SCROLLBACK: NumberOption = NumberOption::new();
+/// Global `'scrolljump'` (`p_sj`).
+pub static SCROLLJUMP: NumberOption = NumberOption::new();
+/// Global `'scrolloff'` (`p_so`).
+pub static SCROLLOFF: NumberOption = NumberOption::new();
+/// Global `'shiftwidth'` (`p_sw`).
+pub static SHIFTWIDTH: NumberOption = NumberOption::new();
+/// Global `'showtabline'` (`p_stal`).
+pub static SHOWTABLINE: NumberOption = NumberOption::new();
+/// Global `'sidescroll'` (`p_ss`).
+pub static SIDESCROLL: NumberOption = NumberOption::new();
+/// Global `'sidescrolloff'` (`p_siso`).
+pub static SIDESCROLLOFF: NumberOption = NumberOption::new();
+/// Global `'softtabstop'` (`p_sts`).
+pub static SOFTTABSTOP: NumberOption = NumberOption::new();
+/// Global `'synmaxcol'` (`p_smc`).
+pub static SYNMAXCOL: NumberOption = NumberOption::new();
+/// Global `'tabpagemax'` (`p_tpm`).
+pub static TABPAGEMAX: NumberOption = NumberOption::new();
+/// Global `'tabstop'` (`p_ts`).
+pub static TABSTOP: NumberOption = NumberOption::new();
+/// Global `'taglength'` (`p_tl`).
+pub static TAGLENGTH: NumberOption = NumberOption::new();
+/// Global `'textwidth'` (`p_tw`).
+pub static TEXTWIDTH: NumberOption = NumberOption::new();
+/// Global `'timeoutlen'` (`p_tm`).
+pub static TIMEOUTLEN: NumberOption = NumberOption::new();
+/// Global `'titlelen'` (`p_titlelen`).
+pub static TITLELEN: NumberOption = NumberOption::new();
+/// Global `'ttimeoutlen'` (`p_ttm`).
+pub static TTIMEOUTLEN: NumberOption = NumberOption::new();
+/// Global `'undolevels'` (`p_ul`).
+pub static UNDOLEVELS: NumberOption = NumberOption::new();
+/// Global `'undoreload'` (`p_ur`).
+pub static UNDORELOAD: NumberOption = NumberOption::new();
+/// Global `'updatecount'` (`p_uc`).
+pub static UPDATECOUNT: NumberOption = NumberOption::new();
+/// Global `'updatetime'` (`p_ut`).
+pub static UPDATETIME: NumberOption = NumberOption::new();
+/// Global `'verbose'` (`p_verbose`).
+pub static VERBOSE: NumberOption = NumberOption::new();
+/// Global `'wildchar'` (`p_wc`).
+pub static WILDCHAR: NumberOption = NumberOption::new();
+/// Global `'wildcharm'` (`p_wcm`).
+pub static WILDCHARM: NumberOption = NumberOption::new();
+/// Global `'window'` (`p_window`).
+pub static WINDOW: NumberOption = NumberOption::new();
+/// Global `'winheight'` (`p_wh`).
+pub static WINHEIGHT: NumberOption = NumberOption::new();
+/// Global `'winminheight'` (`p_wmh`).
+pub static WINMINHEIGHT: NumberOption = NumberOption::new();
+/// Global `'winminwidth'` (`p_wmw`).
+pub static WINMINWIDTH: NumberOption = NumberOption::new();
+/// Global `'winwidth'` (`p_wiw`).
+pub static WINWIDTH: NumberOption = NumberOption::new();
+/// Global `'wrapmargin'` (`p_wm`).
+pub static WRAPMARGIN: NumberOption = NumberOption::new();
+/// Global `'writedelay'` (`p_wd`).
+pub static WRITEDELAY: NumberOption = NumberOption::new();
 
 #[cfg(test)]
 mod tests {

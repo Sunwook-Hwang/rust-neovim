@@ -620,24 +620,8 @@ pub fn cpo() -> *const *mut u8 {
     globals::p_cpo.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn scrolloff() -> *mut i64 {
-    globals::p_so.get().cast()
-}
-#[inline(always)]
-pub fn sidescrolloff() -> *mut i64 {
-    globals::p_siso.get().cast()
-}
-#[inline(always)]
-pub fn matchtime() -> *const i64 {
-    globals::p_mat.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn state() -> *mut i32 {
     globals::State.get().cast()
-}
-#[inline(always)]
-pub fn max_search_count() -> *const i64 {
-    globals::p_msc.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn stat_cache() -> *mut SearchStatCache {
@@ -716,23 +700,23 @@ pub(super) fn is_selection_exclusive() -> bool {
 }
 #[inline(always)]
 pub(super) fn scrolloff_val() -> i64 {
-    read_global(&globals::p_so)
+    reovim_base::option_values::SCROLLOFF.get()
 }
 #[inline(always)]
 pub(super) fn set_scrolloff_val(val: i64) {
-    write_global(&globals::p_so, val);
+    reovim_base::option_values::SCROLLOFF.set(val);
 }
 #[inline(always)]
 pub(super) fn sidescrolloff_val() -> i64 {
-    read_global(&globals::p_siso)
+    reovim_base::option_values::SIDESCROLLOFF.get()
 }
 #[inline(always)]
 pub(super) fn set_sidescrolloff_val(val: i64) {
-    write_global(&globals::p_siso, val);
+    reovim_base::option_values::SIDESCROLLOFF.set(val);
 }
 #[inline(always)]
 pub(super) fn matchtime_val() -> i64 {
-    read_global(&globals::p_mat)
+    reovim_base::option_values::MATCHTIME.get()
 }
 #[inline(always)]
 pub(super) fn editor_state() -> i32 {
@@ -748,11 +732,11 @@ pub(super) fn fold_flags_val() -> u32 {
 }
 #[inline(always)]
 pub(super) fn max_search_count_val() -> i64 {
-    read_global(&globals::p_msc)
+    reovim_base::option_values::MAXSEARCHCOUNT.get()
 }
 #[inline(always)]
 pub(super) fn maxmempattern_val() -> i64 {
-    read_global(&globals::p_mmp)
+    reovim_base::option_values::MAXMEMPATTERN.get()
 }
 #[inline(always)]
 pub(super) fn cmd_flags_val() -> i32 {

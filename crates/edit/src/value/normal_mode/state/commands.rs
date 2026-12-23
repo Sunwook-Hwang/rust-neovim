@@ -130,10 +130,10 @@ fn normal_get_additional_char(s: &mut NormalState) {
             } else if s.ca.character == i32::from(b'g') && matches!(s.ca.next, 110 | 78) {
                 (*s.ca.operator).operation = crate::value::operators::reovim_get_op_type(*key, 0);
             } else if *key == 28 {
-                let mut wait = if *crate::input::reader::rh_hf::terminal_timeout_length() >= 0 {
-                    *crate::input::reader::rh_hf::terminal_timeout_length()
+                let mut wait = if reovim_base::option_values::TTIMEOUTLEN.get() >= 0 {
+                    reovim_base::option_values::TTIMEOUTLEN.get()
                 } else {
-                    *crate::input::reader::rh_hf::timeout_length()
+                    reovim_base::option_values::TIMEOUTLEN.get()
                 } as i32;
                 loop {
                     s.c = buffer::reovim_vpeekc();

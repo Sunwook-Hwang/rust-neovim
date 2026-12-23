@@ -734,11 +734,7 @@ pub(crate) fn reovim_do_sub(
                 && timed_out == 0
                 && !reovim_aborting()
                 && (namespace <= 0
-                    || preview_needed as i64
-                        <= (*crate::startup::globals_retired::p_cwh
-                            .get()
-                            .cast_const()
-                            .cast::<i64>())
+                    || preview_needed as i64 <= reovim_base::option_values::CMDWINHEIGHT.get()
                     || line
                         <= crate::command::ranges::live_window()
                             .read(reovim_state::typed_refs::win::BOTLINE))
@@ -1456,11 +1452,7 @@ pub(crate) fn reovim_do_sub(
                 if namespace <= 0
                     && !reovim_sub_message((*flags_ptr()).do_count)
                     && (*flags_ptr()).do_ask
-                    && (*crate::startup::globals_retired::p_ch
-                        .get()
-                        .cast_const()
-                        .cast::<i64>())
-                        > 0
+                    && reovim_base::option_values::CMDHEIGHT.get() > 0
                 {
                     crate::message::reovim_msg(c"".as_ptr().cast(), 0);
                 }
@@ -1479,11 +1471,7 @@ pub(crate) fn reovim_do_sub(
             if reovim_base::editor_globals::got_int() {
                 sub_error(7, ptr::null(), 0);
             } else if got_match {
-                if (*crate::startup::globals_retired::p_ch
-                    .get()
-                    .cast_const()
-                    .cast::<i64>())
-                    > 0
+                if reovim_base::option_values::CMDHEIGHT.get() > 0
                     && !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4)
                 {
                     crate::message::reovim_msg(c"".as_ptr().cast(), 0);

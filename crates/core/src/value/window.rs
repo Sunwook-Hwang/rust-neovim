@@ -3394,12 +3394,12 @@ pub mod host {
 
     #[inline]
     pub fn show_tabline() -> i64 {
-        read_global(super::SHOW_TABLINE)
+        reovim_base::option_values::SHOWTABLINE.get()
     }
 
     #[inline]
     pub fn last_status_val() -> i64 {
-        read_global(last_status())
+        reovim_base::option_values::LASTSTATUS.get()
     }
 
     #[inline]
@@ -3414,12 +3414,12 @@ pub mod host {
 
     #[inline]
     pub fn command_height_val() -> i64 {
-        read_global(command_height())
+        reovim_base::option_values::CMDHEIGHT.get()
     }
 
     #[inline]
     pub fn set_command_height(val: i64) {
-        write_global(command_height().cast_mut(), val);
+        reovim_base::option_values::CMDHEIGHT.set(val);
     }
 
     #[inline]
@@ -3440,27 +3440,27 @@ pub mod host {
 
     #[inline]
     pub fn min_height_val() -> i64 {
-        read_global(min_height())
+        reovim_base::option_values::WINMINHEIGHT.get()
     }
 
     #[inline]
     pub fn set_min_height(val: i64) {
-        write_global(min_height().cast_mut(), val);
+        reovim_base::option_values::WINMINHEIGHT.set(val);
     }
 
     #[inline]
     pub fn min_width_val() -> i64 {
-        read_global(super::MIN_WIDTH)
+        reovim_base::option_values::WINMINWIDTH.get()
     }
 
     #[inline]
     pub fn set_min_width(val: i64) {
-        write_global(super::MIN_WIDTH.cast_mut(), val);
+        reovim_base::option_values::WINMINWIDTH.set(val);
     }
 
     #[inline]
     pub fn tab_max_val() -> i64 {
-        read_global(tab_max())
+        reovim_base::option_values::TABPAGEMAX.get()
     }
 
     #[inline]
@@ -3480,22 +3480,22 @@ pub mod host {
 
     #[inline]
     pub fn window_option_val() -> i64 {
-        read_global(window_option())
+        reovim_base::option_values::WINDOW.get()
     }
 
     #[inline]
     pub fn set_window_option(val: i64) {
-        write_global(window_option(), val);
+        reovim_base::option_values::WINDOW.set(val);
     }
 
     #[inline]
     pub fn wanted_height_val() -> i64 {
-        read_global(super::WANTED_HEIGHT)
+        reovim_base::option_values::WINHEIGHT.get()
     }
 
     #[inline]
     pub fn wanted_width_val() -> i64 {
-        read_global(super::WANTED_WIDTH)
+        reovim_base::option_values::WINWIDTH.get()
     }
 
     #[inline]
@@ -3586,7 +3586,7 @@ pub mod host {
 
     #[inline]
     pub fn modeline_lines_val() -> i64 {
-        read_global(super::MODELINE_LINES)
+        reovim_base::option_values::MODELINES.get()
     }
 
     #[inline]
@@ -3601,7 +3601,7 @@ pub mod host {
 
     #[inline]
     pub fn foldlevel_start_val() -> i64 {
-        read_global(super::FOLDLEVEL_START)
+        reovim_base::option_values::FOLDLEVELSTART.get()
     }
 
     #[inline]
