@@ -329,20 +329,26 @@ fn cluster_len_at_pos(pos: Position) -> i32 {
     })
 }
 
-fn gchar_at_pos(pos: Position) -> i32 {
+/// The character at `pos` without its composing characters, and its length in bytes.
+fn base_char_at_pos(pos: Position) -> (i32, i32) {
     if pos.col == i32::MAX {
-        return 0;
+        return (0, 0);
     }
     let Ok(col) = usize::try_from(pos.col) else {
-        return 0;
+        return (0, 0);
     };
     crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
         if col >= line.len() {
-            0
+            (0, 0)
         } else {
-            crate::utf8::decode_with_length_slice(&line[col..]).1
+            let (len, c) = crate::utf8::decode_with_length_slice(&line[col..]);
+            (c, len as i32)
         }
     })
+}
+
+fn gchar_at_pos(pos: Position) -> i32 {
+    base_char_at_pos(pos).0
 }
 
 fn pos_line_tail_len(pos: Position) -> i32 {
@@ -1586,7 +1592,7 @@ fn swapchars(op_type: i32, pos: &mut Position, length: i32) -> i32 {
 ///
 /// @return  true when something actually changed.
 pub(crate) fn swapchar(op_type: i32, pos: &Position) -> bool {
-    let c = gchar_at_pos(*pos);
+    let (c, len) = base_char_at_pos(*pos);
 
     // Only do rot13 encoding for ASCII characters.
     if c >= 0x80 && op_type == OP_ROT13 {
@@ -1613,7 +1619,6 @@ pub(crate) fn swapchar(op_type: i32, pos: &Position) -> bool {
             let sp = cursor_pos();
             set_cursor_pos(*pos);
             // don't use del_char(), it also removes composing chars
-            let len = cluster_len_at_pos(*pos);
             del_bytes(len, false, false);
             ins_char(nc);
             set_cursor_pos(sp);
