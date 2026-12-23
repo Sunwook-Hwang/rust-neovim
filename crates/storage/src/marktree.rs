@@ -467,19 +467,10 @@ pub fn key_cmp_ref(a: &Key, b: &Key) -> i32 {
 /// (or `-1` if `keys` is empty or `target < keys[0]`).
 #[inline]
 pub(crate) fn search_keys(keys: &[Key], target: &Key) -> (i32, bool) {
-    let end = keys.len();
-    if end == 0 {
-        return (-1, false);
-    }
-    let c0 = key_cmp_ref(&keys[0], target);
-    if c0 >= 0 {
-        return if c0 == 0 { (0, true) } else { (-1, false) };
-    }
-    if key_cmp_ref(&keys[end - 1], target) < 0 {
-        return (end as i32 - 1, false);
-    }
-    let mut begin = 1usize;
-    let mut hi = end - 1;
+    // An undo can leave the marks of one position out of gravity order. Which slot is found then
+    // depends on the keys compared, so they are nvim's (marktree_getp_aux): no look at the ends.
+    let mut begin = 0usize;
+    let mut hi = keys.len();
     while begin < hi {
         let middle = (begin + hi) >> 1;
         if key_cmp_ref(&keys[middle], target) < 0 {
@@ -488,7 +479,10 @@ pub(crate) fn search_keys(keys: &[Key], target: &Key) -> (i32, bool) {
             hi = middle;
         }
     }
-    if key_cmp_ref(target, &keys[begin]) == 0 {
+    if keys
+        .get(begin)
+        .is_some_and(|key| key_cmp_ref(target, key) == 0)
+    {
         (begin as i32, true)
     } else {
         (begin as i32 - 1, false)
