@@ -666,7 +666,7 @@ pub mod retired {
                     set_arglist_locked(false);
                 }
                 alist_add(al, name, if use_curbuf != 0 { 2 } else { 1 });
-                crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
+                crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck();
             }
             reovim_xfree(files.cast());
         }
@@ -696,7 +696,10 @@ pub mod retired {
     pub(crate) use index::reovim_arglist_check_index_default as check_arg_idx;
     pub(crate) use index::reovim_arglist_editing_index_default as editing_arg_idx;
     crate::ex_cmd!(ex_argdedupe, index::reovim_ex_argdedupe);
-    pub(crate) use commands::reovim_arglist_argfile as do_argfile;
+    pub(crate) use all::reovim_arglist_ex_all as open_all;
+    pub(crate) use commands::{
+        reovim_arglist_argfile as do_argfile, reovim_arglist_rewind as rewind,
+    };
     crate::ex_cmd!(ex_previous, commands::reovim_arglist_previous);
     crate::ex_cmd!(ex_rewind, commands::reovim_arglist_rewind);
     crate::ex_cmd!(ex_last, commands::reovim_arglist_last);

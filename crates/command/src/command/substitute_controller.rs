@@ -29,6 +29,7 @@ use core::{
     ffi::c_void,
     ptr,
 };
+use reovim_features::ex_command::ExCommand;
 
 #[derive(Clone, Copy)]
 struct LineData {
@@ -43,16 +44,6 @@ struct LineData {
     after: i32,
 }
 
-#[repr(C)]
-pub(super) struct Callback {
-    data: *mut c_void,
-    kind: i32,
-}
-
-const CALLBACK_NONE: Callback = Callback {
-    data: ptr::null_mut(),
-    kind: 0,
-};
 const OPT_VAL_STRING: i32 = 2;
 const OPT_INCCOMMAND: i32 = crate::options::ids::K_OPT_INCCOMMAND;
 const SID_NONE: i32 = -6;
@@ -244,14 +235,16 @@ fn push_preview(results: &mut Vec<SubResult>, needed: &mut i32, result: SubResul
     }
 }
 
-/// # Safety
-/// Match captures are read only after Native compilation/execution initializes their active slots. Callbacks may reenter and change static substitute flags; saved flags are restored at the original boundaries.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
-    e: *mut Exarg,
+/// Runs `:substitute`, or previews it in buffer `preview_number` when `namespace` is positive.
+/// Callbacks may run this again and change the static flags, which are put back afterwards.
+pub(crate) fn reovim_do_sub(
+    e: &mut ExCommand<'_>,
     mut time: u64,
     namespace: i32,
     preview_number: i32,
 ) -> i32 {
+    // SAFETY: `pat`, `sub` and `command` walk the NUL-terminated argument. The regex match is
+    // read only once compiled, and the current buffer and window again after each callback.
     unsafe {
         let mut pat = ptr::null_mut();
         let mut sub: *mut u8 = ptr::null_mut();
@@ -259,7 +252,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         let mut has_delimiter = false;
         let mut quit = false;
         let mut got_match = false;
-        let mut command = (*e).arg;
+        let mut command = e.arg;
         let mut first_changed = 0;
         let mut last_changed = 0;
         let old_count = lines();
@@ -275,12 +268,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             reovim_base::editor_globals::set_sub_nlines(0);
         }
         let start_substitutions = reovim_base::editor_globals::sub_nsubs();
-        let mut which = if (*e).cmdidx == IDS[1] {
-            IDS[2]
-        } else {
-            IDS[3]
-        };
-        if *(*e).cmd == b's'
+        let mut which = if e.cmdidx == IDS[1] { IDS[2] } else { IDS[3] };
+        if *e.cmd == b's'
             && *command != 0
             && !matches!(*command, b' ' | b'\t')
             && !b"0123456789cegriIp|\"".contains(&*command)
@@ -307,11 +296,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 delimiter = *command as i32;
                 command = command.add(1);
                 pat = command;
+                // A pattern with "\?" is shortened in place, as this pointer is not null.
+                let mut in_place = pat;
                 command = crate::regex::reovim_skip_regexp_ex(
                     command,
                     delimiter,
                     crate::options::magic_isset() as i32,
-                    &mut (*e).arg,
+                    &raw mut in_place,
                     ptr::null_mut(),
                     ptr::null_mut(),
                 );
@@ -325,14 +316,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             let replacement = command;
             command = reovim_sub_skip(command, delimiter);
             sub = reovim_xstrdup(replacement);
-            if (*e).skip == 0 && !keep && namespace <= 0 {
+            if e.skip == 0 && !keep && namespace <= 0 {
                 reovim_sub_set(Replacement {
                     sub: reovim_xstrdup(sub),
                     timestamp: crate::os_time::reovim_os_time() as i64,
                     additional_data: ptr::null_mut(),
                 });
             }
-        } else if (*e).skip == 0 {
+        } else if e.skip == 0 {
             if (*substitution_native::replacement()).sub.is_null() {
                 sub_error(1, ptr::null(), 0);
                 return 0;
@@ -343,7 +334,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 == IDS[5];
         }
         if !sub.is_null()
-            && reovim_sub_join_lines(e, pat, patlen, sub, command, namespace <= 0, keep)
+            && reovim_sub_join_lines(
+                e.as_mut_ptr(),
+                pat,
+                patlen,
+                sub,
+                command,
+                namespace <= 0,
+                keep,
+            )
         {
             reovim_xfree(sub.cast());
             return 0;
@@ -355,7 +354,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         if (*command).is_ascii_digit() {
             let count_start = command;
             let count = reovim_getdigits_int(&mut command, false, i32::MAX);
-            if count <= 0 && (*e).skip == 0 && (*flags_ptr()).do_error {
+            if count <= 0 && e.skip == 0 && (*flags_ptr()).do_error {
                 sub_error(2, ptr::null(), 0);
                 reovim_xfree(sub.cast());
                 return 0;
@@ -364,19 +363,19 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 reovim_xfree(sub.cast());
                 return 0;
             }
-            (*e).line1 = (*e).line2;
-            (*e).line2 = ((*e).line2 + count - 1).min(lines());
+            e.set_line1(e.line2);
+            e.set_line2((e.line2 + count - 1).min(lines()));
         }
         command = crate::text::reovim_text_skipwhite(command);
         if *command != 0 && *command != b'"' {
-            (*e).nextcmd = reovim_cmd_check_nextcmd(command);
-            if (*e).nextcmd.is_null() {
+            (*e.as_mut_ptr()).nextcmd = reovim_cmd_check_nextcmd(command);
+            if e.nextcmd.is_null() {
                 sub_error(4, command, 0);
                 reovim_xfree(sub.cast());
                 return 0;
             }
         }
-        if (*e).skip != 0 {
+        if e.skip != 0 {
             reovim_xfree(sub.cast());
             return 0;
         }
@@ -421,9 +420,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 sub = replacement;
             }
         }
-        let mut line2 = (*e).line2;
+        let mut line2 = e.line2;
         let mut timed_out = 0;
-        let mut line = (*e).line1;
+        let mut line = e.line1;
         let sub_bytes = core::slice::from_raw_parts(sub, string_len(sub));
         let literal_pat: Option<&[u8]> = if namespace <= 0
             && !(*flags_ptr()).do_ask
@@ -559,7 +558,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         line,
                         win_end,
                         sp,
-                        Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
+                        Some(crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck),
                         deadline,
                     ) {
                         crate::storage::parallel_search::ScanOutcome::Done(hits) => {
@@ -619,7 +618,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             };
                             // The general path polls after discovering the next match.
                             // That match is still replaced if the poll observes Ctrl-C.
-                            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+                            crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
                             out_buf.extend_from_slice(&line_bytes[pos..mpos]);
                             match_cols.push(out_buf.len() as i32);
                             out_buf.extend_from_slice(sub_bytes);
@@ -710,7 +709,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     consecutive_matches = 0;
                     miss_streak = miss_streak.saturating_add(1);
                 }
-                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+                crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
                 if time != 0
                     && crate::profile::reovim_profile_passed_limit(
                         time,
@@ -891,7 +890,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             0,
                                             EXPAND_NOTHING,
                                             ptr::null_mut(),
-                                            CALLBACK_NONE,
+                                            super::ex_docmd_retired::empty_callback(),
                                             false,
                                             ptr::null_mut(),
                                         );
@@ -1396,7 +1395,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             current,
                             namespace,
                         );
-                        crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+                        crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
                     }
                     if did_sub {
                         reovim_base::editor_globals::add_sub_nlines(1);
@@ -1405,7 +1404,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     reovim_xfree(first_text.cast());
                     first_text = ptr::null_mut();
                 }
-                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+                crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
                 if timed_out != 0
                     || crate::profile::reovim_profile_passed_limit(
                         time,
@@ -1448,7 +1447,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 );
                 let start = cur_buf.field(reovim_state::typed_refs::buf::OP_START);
                 let end = cur_buf.field(reovim_state::typed_refs::buf::OP_END);
-                (*start).line = (*e).line1;
+                (*start).line = e.line1;
                 (*end).line = line2;
                 (*start).col = 0;
                 (*end).col = 0;
@@ -1473,7 +1472,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     crate::message::reovim_msg(c"".as_ptr().cast(), 0);
                 }
             } else {
-                *super::ex_cmds_retired::printing_native::need_begin() = 1;
+                super::ex_cmds_retired::printing_native::set_need_begin(true);
             }
             if (*flags_ptr()).do_print {
                 reovim_print_line(
@@ -1539,7 +1538,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     lines_needed: preview_needed,
                 };
                 result = reovim_show_sub(
-                    e,
+                    e.as_mut_ptr(),
                     old_cursor,
                     &preview,
                     *preview_highlight_ptr(),

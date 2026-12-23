@@ -2,7 +2,7 @@
 use super::{
     operations::cursor,
     printing::{reovim_global_execute, reovim_global_execute_one},
-    ranges::{Exarg, lines},
+    ranges::lines,
     substitute_controller::reovim_do_sub,
     substitution::reovim_sub_delimiter,
 };
@@ -10,7 +10,8 @@ use crate::command::ex_docmd_retired::dispatch_native;
 use crate::{
     allocation::reovim_xfree, garray::string_len, regex::MultiMatch, value::reovim_tv_list_find_str,
 };
-use core::{mem, ptr};
+use core::{ffi::CStr, mem, ptr};
+use reovim_features::ex_command::ExCommand;
 
 const IDS: [i32; 7] = [2, 1, 0, 2, 32, 64, 133];
 
@@ -55,17 +56,15 @@ fn global_message(kind: i32, pattern: *const u8) {
 
 /// # Safety
 /// Regex storage initializes only active slots; marked-line execution may replace current buffer/window.
-pub(crate) fn reovim_ex_global(e: *mut Exarg) {
+pub(crate) fn reovim_ex_global(e: &mut ExCommand<'_>) {
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:global`/`:vglobal`.
     unsafe {
-        if reovim_base::editor_globals::global_busy() != 0
-            && ((*e).line1 != 1 || (*e).line2 != lines())
-        {
+        if reovim_base::editor_globals::global_busy() != 0 && (e.line1 != 1 || e.line2 != lines()) {
             global_error(0);
             return;
         }
-        let kind = if (*e).forceit != 0 { b'v' } else { *(*e).cmd };
-        let mut cmd = (*e).arg;
+        let kind = if e.forceit != 0 { b'v' } else { *e.cmd };
+        let mut cmd = e.arg;
         let mut which = IDS[0];
         let pat;
         let len;
@@ -88,11 +87,13 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
             let delimiter = *cmd;
             cmd = cmd.add(1);
             pat = cmd;
+            // A pattern with "\?" is shortened in place, as this pointer is not null.
+            let mut in_place = pat;
             cmd = crate::regex::reovim_skip_regexp_ex(
                 cmd,
                 i32::from(delimiter as i8),
                 i32::from(crate::options::magic_isset()),
-                ptr::addr_of_mut!((*e).arg),
+                &raw mut in_place,
                 ptr::null_mut(),
                 ptr::null_mut(),
             );
@@ -124,7 +125,7 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
             }
         } else {
             let mut count = 0;
-            let mut line = (*e).line1;
+            let mut line = e.line1;
             let simple_pat =
                 if !used.is_null() && !regex.prog.is_null() && re_multiline(regex.prog.cast()) == 0
                 {
@@ -138,10 +139,10 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                 let buf = super::ranges::cur_buffer();
                 match parallel_search::scan_matching_lines(
                     buf,
-                    (*e).line1,
-                    (*e).line2,
+                    e.line1,
+                    e.line2,
                     sp,
-                    Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
+                    Some(crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck),
                 ) {
                     ScanOutcome::Done(hits) => {
                         ran_fast = true;
@@ -170,7 +171,7 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                             }
                         } else {
                             let mut ci = 0usize;
-                            for lnum in (*e).line1..=(*e).line2 {
+                            for lnum in e.line1..=e.line2 {
                                 if ci < confirmed.len() && confirmed[ci] == lnum {
                                     ci += 1;
                                 } else {
@@ -187,7 +188,7 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                 }
             }
             if !ran_fast {
-                while line <= (*e).line2 && !reovim_base::editor_globals::got_int() {
+                while line <= e.line2 && !reovim_base::editor_globals::got_int() {
                     let matched = crate::regex::reovim_vim_regexec_multi(
                         &raw mut regex,
                         super::ranges::cur_window(),
@@ -204,7 +205,7 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                         crate::storage::memline::reovim_ml_mark(line);
                         count += 1;
                     }
-                    crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+                    crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
                     line += 1;
                 }
             }
@@ -223,7 +224,7 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
 
 /// # Safety
 /// Oldfile list remains Native-owned across messages; expansion string is freed after the editor callback.
-pub(crate) fn reovim_ex_oldfiles(e: *mut Exarg) {
+pub(crate) fn reovim_ex_oldfiles(e: &mut ExCommand<'_>) {
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:oldfiles`.
     unsafe {
         let list = super::ex_docmd_retired::reovim_filename_oldfiles();
@@ -271,52 +272,34 @@ pub(crate) fn reovim_ex_oldfiles(e: *mut Exarg) {
                     return;
                 }
                 let s = super::ex_docmd_retired::expand_env_save(p.cast_mut());
-                (*e).arg = s;
-                (*e).cmdidx = IDS[6];
-                (*dispatch_native::modifiers()).flags &= !IDS[5];
-                super::editing::reovim_do_exedit(e, ptr::null_mut());
+                let mut name = CStr::from_ptr(s.cast()).to_bytes_with_nul().to_vec();
                 reovim_xfree(s.cast());
+                e.set_cmdidx(IDS[6]);
+                (*dispatch_native::modifiers()).flags &= !IDS[5];
+                e.with_arg(&mut name, |e| {
+                    super::editing::edit_command(e, ptr::null_mut())
+                });
             }
         }
     }
 }
 
-/// # Safety
-/// Exarg is borrowed through synchronous substitution execution; profile callback supplies Native zero time.
-pub(crate) fn reovim_ex_substitute_entry(e: *mut Exarg) {
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:substitute`.
-    unsafe {
-        reovim_do_sub(e, crate::profile::reovim_profile_zero(), 0, 0);
-    }
+pub(crate) fn reovim_ex_substitute_entry(e: &mut ExCommand<'_>) {
+    reovim_do_sub(e, crate::profile::reovim_profile_zero(), 0, 0);
 }
 
-/// # Safety
-/// Argument pointer is restored after preview substitution; bytes are interpreted with Native ASCII classification.
+/// Previews `:substitute` once its argument has a delimiter; the argument is left as it was.
 pub(crate) fn reovim_ex_substitute_preview_entry(
-    e: *mut Exarg,
+    e: &mut ExCommand<'_>,
     namespace: i32,
     buffer: i32,
 ) -> i32 {
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:substitute` preview.
-    unsafe {
-        if *(*e).arg != 0 && !(*(*e).arg).is_ascii_alphanumeric() {
-            let saved = (*e).arg;
-            let result = reovim_do_sub(
-                e,
-                crate::profile::reovim_profile_setlimit(
-                    *crate::startup::globals_retired::p_rdt
-                        .get()
-                        .cast_const()
-                        .cast::<i64>(),
-                    crate::os_time::reovim_os_hrtime,
-                ),
-                namespace,
-                buffer,
-            );
-            (*e).arg = saved;
-            result
-        } else {
-            0
-        }
+    if e.arg().first().is_none_or(u8::is_ascii_alphanumeric) {
+        return 0;
     }
+    let limit = crate::startup::globals_retired::p_rdt.long(0);
+    // SAFETY: The clock takes no arguments and only returns the time.
+    let timeout =
+        unsafe { crate::profile::reovim_profile_setlimit(limit, crate::os_time::reovim_os_hrtime) };
+    e.restoring_arg(|e| reovim_do_sub(e, timeout, namespace, buffer))
 }

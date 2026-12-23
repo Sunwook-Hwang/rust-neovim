@@ -81,8 +81,7 @@ pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {
 pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
     let empty = live_buffer().read(buf::MLFLAGS) & id(6) != 0;
     if e.usefilter != 0 {
-        // SAFETY: `e` is the running command.
-        unsafe { super::ex_docmd_retired::do_bang(1, e.as_mut_ptr(), false, false, true) };
+        super::ex_docmd_retired::do_bang(1, e, false, false, true);
         return;
     }
     // SAFETY: The range check kept `line2` inside the buffer.

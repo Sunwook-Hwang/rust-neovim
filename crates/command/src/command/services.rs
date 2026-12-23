@@ -1,6 +1,9 @@
 //! Ex command depth accounting and uncredited thin service entry points.
 use super::{lines::Getter, ranges::Exarg};
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 use reovim_features::ex_command::ExCommand;
 
 #[inline(always)]
@@ -123,6 +126,11 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(command: *const u8) -> i32
         )
     }
 }
+/// Runs the Ex commands in `text`.
+pub(crate) fn run_command(text: &CStr) {
+    // SAFETY: `text` is NUL-terminated and not written to.
+    unsafe { reovim_do_cmdline_cmd(text.as_ptr().cast()) };
+}
 /// # Safety
 /// Message/argument are terminated; the returned error buffer is shared Native storage.
 pub unsafe extern "C" fn reovim_ex_errmsg(message: *const u8, arg: *const u8) -> *mut u8 {
@@ -141,16 +149,7 @@ pub(crate) fn reovim_ex_redo(_e: &mut ExCommand<'_>) {
     unsafe { super::ex_docmd_retired::u_redo(1) };
 }
 pub(crate) fn reovim_ex_bang(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` is the live command record.
-    unsafe {
-        crate::command::ex_docmd_retired::do_bang(
-            e.addr_count,
-            e.as_mut_ptr(),
-            e.forceit != 0,
-            true,
-            true,
-        )
-    };
+    super::ex_docmd_retired::do_bang(e.addr_count, e, e.forceit != 0, true, true);
 }
 pub(crate) fn reovim_ex_fclose(e: &mut ExCommand<'_>) {
     // SAFETY: Closes floats of the live main-thread window list.

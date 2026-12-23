@@ -58,7 +58,7 @@ pub(crate) fn reovim_ex_exit(e: &mut ExCommand<'_>) {
     // SAFETY: `e` is the running command, and the current window and buffer are live.
     let stay = unsafe {
         (e.cmdidx == id(1) || super::ex_cmds_retired::bufIsChanged(cur_buffer()))
-            && super::ex_docmd_retired::do_write(e.as_mut_ptr()) == 0
+            && super::ex_docmd_retired::do_write(e) == 0
     } || quit_is_vetoed(live_window(), false, force)
         || reovim_cmd_check_more(true, force) == 0
         || (only_one_window() && reovim_cmd_changed_any(force, false));
@@ -456,8 +456,7 @@ fn visit_in_normal_mode(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_msg_scroll(0);
     crate::upcalls_ui::reovim_upcall_l6s_redraw_all_later(id(9));
     reovim_base::editor_globals::set_pending_exmode_active(true);
-    // SAFETY: Normal mode may nest inside an Ex command.
-    unsafe { super::ex_docmd_retired::normal_enter(false, true) };
+    super::ex_docmd_retired::normal_enter(false, true);
     reovim_base::editor_globals::set_pending_exmode_active(false);
     reovim_base::editor_globals::set_redrawing_disabled(disabled);
     reovim_base::editor_globals::set_no_wait_return(wait);

@@ -25,8 +25,8 @@ impl<'a> ExCommand<'a> {
     ///
     /// # Safety
     /// While the result lives, `raw` is accessed only through it and [`ExCommand::as_mut_ptr`].
-    /// Its `arg` and `cmd` are each null or point into writable NUL-terminated text that stays
-    /// allocated for `'a`. Its `cmdlinep` is null, or points to null or to the start of the line
+    /// Its `arg`, `cmd` and `nextcmd` are each null or point into writable NUL-terminated text that
+    /// stays allocated for `'a`. Its `cmdlinep` is null, or points to null or to the start of the line
     /// that holds `cmd`.
     pub unsafe fn new(raw: &'a mut Exarg) -> Self {
         Self {
@@ -80,12 +80,21 @@ impl<'a> ExCommand<'a> {
         if text.is_null() {
             return &[];
         }
-        // SAFETY: Both constructors require `arg` and `cmd` to be NUL-terminated for `'a`, and every
-        // method that changes them stays at or before that NUL.
+        // SAFETY: Both constructors require `arg`, `cmd` and `nextcmd` to be NUL-terminated for
+        // `'a`, and every method that changes them stays at or before that NUL.
         unsafe { CStr::from_ptr(text.cast()) }.to_bytes()
     }
 
-    /// Runs `run` with `text`, which ends in a NUL, in place of the argument.
+    /// Runs `run`, which may move along the argument, and puts the argument back where it was.
+    pub fn restoring_arg<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
+        let typed = self.raw.arg;
+        let result = run(self);
+        self.raw.arg = typed;
+        result
+    }
+
+    /// Runs `run` with `text`, which ends in a NUL, in place of the argument. A next command that
+    /// `run` finds in `text` is dropped, as `text` ends with the call.
     ///
     /// # Panics
     /// When `text` holds no NUL.
@@ -94,7 +103,25 @@ impl<'a> ExCommand<'a> {
         let typed = core::mem::replace(&mut self.raw.arg, text.as_mut_ptr());
         let result = run(self);
         self.raw.arg = typed;
+        if text.as_ptr_range().contains(&self.raw.nextcmd.cast_const()) {
+            self.raw.nextcmd = ptr::null_mut();
+        }
         result
+    }
+
+    /// Replaces the first byte of the command name, which tells `:snext` from `:next`.
+    ///
+    /// # Panics
+    /// When there is no command name.
+    pub fn set_cmd_byte(&mut self, byte: u8) {
+        self.put(self.raw.cmd, 0, byte);
+    }
+
+    /// Writes `byte` over byte `at` of `text`, one of this command's texts.
+    fn put(&mut self, text: *mut u8, at: usize, byte: u8) {
+        assert!(at < self.text_at(text).len());
+        // SAFETY: `at` is before the terminating NUL of the writable text.
+        unsafe { text.add(at).write(byte) };
     }
 
     /// Drops the first `count` bytes of the argument.
@@ -111,11 +138,8 @@ impl<'a> ExCommand<'a> {
     /// # Panics
     /// When the argument has no byte `at`.
     pub fn split_arg_at(&mut self, at: usize) -> &[u8] {
-        assert!(at < self.arg().len());
-        let cut = self.raw.arg.wrapping_add(at);
-        // SAFETY: `at` is before the terminating NUL of the writable argument text.
-        unsafe { cut.write(0) };
-        self.text_at(cut.wrapping_add(1))
+        self.put(self.raw.arg, at, 0);
+        self.text_at(self.raw.arg.wrapping_add(at + 1))
     }
 
     /// Continues with the command `offset` bytes into the text [`ExCommand::split_arg_at`]
@@ -131,6 +155,20 @@ impl<'a> ExCommand<'a> {
             assert!(offset <= self.arg().len());
             self.raw.arg.wrapping_add(offset)
         });
+    }
+
+    /// Takes the first line of the text after this command; the command after that line is next.
+    /// `None` when no command follows.
+    pub fn take_next_line(&mut self) -> Option<Vec<u8>> {
+        let next = self.raw.nextcmd;
+        if next.is_null() {
+            return None;
+        }
+        let text = self.text_at(next);
+        let end = text.iter().position(|&byte| byte == b'\n');
+        let line = text[..end.unwrap_or(text.len())].to_vec();
+        self.raw.nextcmd = end.map_or(ptr::null_mut(), |end| next.wrapping_add(end + 1));
+        Some(line)
     }
 
     /// Reports `message` when the handler returns.
@@ -160,17 +198,20 @@ impl<'a> ExCommand<'a> {
     }
 }
 
-/// Exports the command-table entry `$name`, which runs the handler `$target`.
+/// Exports the command-table entry `$name`, which runs the handler `$target`. A preview callback
+/// takes more arguments and returns a value.
 #[macro_export]
 macro_rules! ex_cmd {
-    ($name:ident, $target:path) => {
+    ($name:ident, $target:path $(, ($($arg:ident: $ty:ty),*) -> $ret:ty)?) => {
         /// # Safety
         /// `eap` is the `exarg_T` of the command being executed: nothing else accesses it during
-        /// the call, and its `arg` and `cmd` are null or writable NUL-terminated text.
+        /// the call, and its `arg`, `cmd` and `nextcmd` are null or writable NUL-terminated text.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name(eap: &mut $crate::ex_command::Exarg) {
+        pub unsafe extern "C-unwind" fn $name(
+            eap: &mut $crate::ex_command::Exarg $($(, $arg: $ty)*)?
+        ) $(-> $ret)? {
             // SAFETY: The caller contract is the one of `ExCommand::new`.
-            $target(&mut unsafe { $crate::ex_command::ExCommand::new(eap) });
+            $target(&mut unsafe { $crate::ex_command::ExCommand::new(eap) } $($(, $arg)*)?)
         }
     };
 }

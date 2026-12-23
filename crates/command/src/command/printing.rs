@@ -5,6 +5,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 
 #[inline(always)]
@@ -484,12 +485,12 @@ pub(crate) fn reovim_print_line(line: i32, number: bool, list: bool, first: bool
         reovim_base::editor_globals::set_silent_mode(false);
         reovim_base::editor_globals::set_info_message(true);
         if (reovim_base::editor_globals::global_busy() == 0
-            || *super::ex_cmds_retired::printing_native::need_kind())
+            || super::ex_cmds_retired::printing_native::need_kind())
             && first
         {
             crate::message::reovim_msg_start();
             crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-            *super::ex_cmds_retired::printing_native::need_kind() = false;
+            super::ex_cmds_retired::printing_native::set_need_kind(false);
         } else if !saved {
             crate::message::msg_putchar(i32::from(b'\n'));
         }
@@ -562,7 +563,7 @@ pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
 }
 
 /// Executes `:left`, `:right`, or `:center` alignment over the `Exarg` line range.
-pub(crate) fn reovim_ex_align(e: *mut Exarg) {
+pub(crate) fn reovim_ex_align(e: &mut ExCommand<'_>) {
     let win_ref = curwin_live();
     let buf_ref = curbuf_live();
     let rightleft = win_ref.read(win::RIGHTLEFT) != 0;
@@ -572,12 +573,11 @@ pub(crate) fn reovim_ex_align(e: *mut Exarg) {
     let view_width = win_ref.read(win::VIEW_WIDTH);
     let buf_ptr = buf_ref.as_ptr();
 
-    // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; buffer/window globals remain live.
+    // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; buffer/window globals remain live.
     unsafe {
-        let ex = &mut *e;
-        let mode = AlignMode::from_cmdidx(ex.cmdidx, rightleft);
-        ex.cmdidx = mode.into_cmdidx();
-        let arg_width = parse_c_i64(CStr::from_ptr(ex.arg.cast()).to_bytes()) as i32;
+        let mode = AlignMode::from_cmdidx(e.cmdidx, rightleft);
+        e.set_cmdidx(mode.into_cmdidx());
+        let arg_width = parse_c_i64(e.arg()) as i32;
         let (width, indent) = resolve_align_width(
             arg_width,
             mode == AlignMode::Left,
@@ -585,11 +585,11 @@ pub(crate) fn reovim_ex_align(e: *mut Exarg) {
             wrapmargin,
             view_width,
         );
-        if crate::storage::undo::reovim_undo_save_current(ex.line1 - 1, ex.line2 + 1) == 0 {
+        if crate::storage::undo::reovim_undo_save_current(e.line1 - 1, e.line2 + 1) == 0 {
             return;
         }
         let mut scratch = Vec::new();
-        for line in ex.line1..=ex.line2 {
+        for line in e.line1..=e.line2 {
             set_cursor_line(line);
             let new_indent = if mode == AlignMode::Left {
                 indent
@@ -627,8 +627,8 @@ pub(crate) fn reovim_ex_align(e: *mut Exarg) {
         }
         // As in nvim the cursor is below the range here: a change that includes the cursor line
         // makes CursorMoved fire even when the cursor ends where it was.
-        set_cursor_line(ex.line2 + 1);
-        crate::storage::change::views::changed_lines(buf_ptr, ex.line1, 0, ex.line2 + 1, 0, true);
+        set_cursor_line(e.line2 + 1);
+        crate::storage::change::views::changed_lines(buf_ptr, e.line1, 0, e.line2 + 1, 0, true);
         set_current_cursor(saved);
         crate::command::ex_docmd_retired::beginline(id(6));
     }
@@ -708,8 +708,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
     // SAFETY: `cmd` is a NUL-terminated Ex command string on the editor main thread.
     unsafe {
         crate::command::ex_docmd_retired::setpcmark();
-        *super::ex_cmds_retired::printing_native::need_kind() = true;
-        *super::ex_cmds_retired::printing_native::need_begin() = 0;
+        super::ex_cmds_retired::printing_native::set_need_kind(true);
+        super::ex_cmds_retired::printing_native::set_need_begin(false);
         reovim_base::editor_globals::set_global_busy(1);
         loop {
             // Native polling/command callbacks can mutate the shared interrupt flag.
@@ -724,7 +724,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
             crate::command::ex_docmd_retired::os_breakcheck();
         }
         reovim_base::editor_globals::set_global_busy(0);
-        if *super::ex_cmds_retired::printing_native::need_begin() != 0 {
+        if super::ex_cmds_retired::printing_native::need_begin() {
             crate::command::ex_docmd_retired::beginline(id(6));
         } else {
             super::ex_cmds_retired::check_cursor(curwin_live().as_ptr());
@@ -798,7 +798,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(command: *mut u8, 
 }
 
 /// Executes `:z` paging and updates cursor/window-height state.
-pub(crate) fn reovim_ex_z(e: *mut Exarg) {
+pub(crate) fn reovim_ex_z(e: &mut ExCommand<'_>) {
     let total_lines = super::ranges::lines();
     let win = curwin_live();
     let rows = crate::value::window::host::rows_val();
@@ -806,32 +806,27 @@ pub(crate) fn reovim_ex_z(e: *mut Exarg) {
     let scroll = win.read(win::SCROLL);
     let view_height = win.read(win::VIEW_HEIGHT);
 
-    // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; `window_height` is initialized.
-    let z_plan = unsafe {
-        let ex = &*e;
-        let arg_bytes = CStr::from_ptr(ex.arg.cast()).to_bytes();
-        parse_z_arg(arg_bytes).map(|spec| {
-            let base_size =
-                resolve_z_window_size(ex.forceit != 0, rows, single_win, scroll, view_height);
-            let size = if let Some(explicit) = spec.explicit_size {
-                let (display_size, win_height) =
-                    clamp_z_explicit_size(explicit, total_lines, spec.kind);
-                super::ex_cmds_retired::printing_native::set_window_height(win_height);
-                display_size
-            } else {
-                base_size
-            };
-            let range = compute_z_range(
-                ex.line2,
-                total_lines,
-                ex.addr_count,
-                size as i32,
-                spec.kind,
-                spec.distance,
-            );
-            (ex.line2, ex.flags, range)
-        })
-    };
+    let z_plan = parse_z_arg(e.arg()).map(|spec| {
+        let base_size =
+            resolve_z_window_size(e.forceit != 0, rows, single_win, scroll, view_height);
+        let size = if let Some(explicit) = spec.explicit_size {
+            let (display_size, win_height) =
+                clamp_z_explicit_size(explicit, total_lines, spec.kind);
+            super::ex_cmds_retired::printing_native::set_window_height(win_height);
+            display_size
+        } else {
+            base_size
+        };
+        let range = compute_z_range(
+            e.line2,
+            total_lines,
+            e.addr_count,
+            size as i32,
+            spec.kind,
+            spec.distance,
+        );
+        (e.line2, e.flags, range)
+    });
 
     let Ok((line, flags, range)) = z_plan else {
         crate::message::emsg_cstr(c"E144: Non-numeric argument to :z");
@@ -872,62 +867,49 @@ pub(crate) fn compare_sort_bytes(a: &[u8], b: &[u8]) -> i32 {
     }
 }
 
-/// # Safety
-/// Strings are terminated; locale and case globals are consulted for every comparison.
-pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
-    a: *const c_void,
-    b: *const c_void,
-) -> i32 {
-    // SAFETY: `a` and `b` are valid NUL-terminated C strings and sort globals are initialized.
-    unsafe {
-        use crate::ffi::libc_ext::{strcasecmp, strcoll};
-        let mode = SortCompareMode::select(
-            *super::ex_cmds_retired::printing_native::locale_sort(),
-            *super::ex_cmds_retired::printing_native::ignore_case_sort(),
-        );
-        match mode {
-            SortCompareMode::Locale => strcoll(a.cast(), b.cast()),
-            // Preserve Neovim's STRICMP (`strcasecmp`) semantics, which follow LC_CTYPE
-            // byte-wise `tolower` under UTF-8 locales such as `en_US.UTF-8`.
-            SortCompareMode::IgnoreCase => strcasecmp(a.cast(), b.cast()),
-            SortCompareMode::ExactBytes => {
-                let a_bytes = CStr::from_ptr(a.cast()).to_bytes();
-                let b_bytes = CStr::from_ptr(b.cast()).to_bytes();
-                compare_sort_bytes(a_bytes, b_bytes)
-            }
-        }
+/// Compares two keys of `:sort` or `:uniq` as its `i` and `l` flags ask.
+pub(crate) fn compare_text(a: &CStr, b: &CStr) -> i32 {
+    use super::ex_cmds_retired::printing_native::{ignore_case_sort, locale_sort};
+    use crate::ffi::libc_ext::{strcasecmp, strcoll};
+    match SortCompareMode::select(locale_sort(), ignore_case_sort()) {
+        // SAFETY: Both strings end in a NUL.
+        SortCompareMode::Locale => unsafe { strcoll(a.as_ptr().cast(), b.as_ptr().cast()) },
+        // Neovim's STRICMP follows LC_CTYPE byte-wise `tolower`, also under UTF-8 locales.
+        // SAFETY: Both strings end in a NUL.
+        SortCompareMode::IgnoreCase => unsafe { strcasecmp(a.as_ptr().cast(), b.as_ptr().cast()) },
+        SortCompareMode::ExactBytes => compare_sort_bytes(a.to_bytes(), b.to_bytes()),
     }
 }
 
 /// Executes `:change` by deleting the target range and entering Ex append.
-pub(crate) fn reovim_ex_change(e: *mut Exarg) {
+pub(crate) fn reovim_ex_change(e: &mut ExCommand<'_>) {
     let buf_ref = curbuf_live();
     let auto = buf_ref.read(buf::AUTOINDENT) != 0;
     let win_ptr = curwin_live().as_ptr();
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:change`.
     unsafe {
-        let ex = &mut *e;
-        if ex.line2 >= ex.line1
-            && crate::storage::undo::reovim_undo_save_current(ex.line1 - 1, ex.line2 + 1) == 0
+        if e.line2 >= e.line1
+            && crate::storage::undo::reovim_undo_save_current(e.line1 - 1, e.line2 + 1) == 0
         {
             return;
         }
-        if if ex.forceit != 0 { !auto } else { auto } {
-            *super::ex_cmds_retired::printing_native::append_indent() =
-                super::ex_cmds_retired::get_indent_lnum(ex.line1);
+        if if e.forceit != 0 { !auto } else { auto } {
+            super::ex_cmds_retired::set_append_indent(super::ex_cmds_retired::get_indent_lnum(
+                e.line1,
+            ));
         }
-        let mut line = ex.line2;
-        while line >= ex.line1 {
+        let mut line = e.line2;
+        while line >= e.line1 {
             if buf_ref.read(buf::MLFLAGS) & id(15) != 0 {
                 break;
             }
-            crate::storage::memline::reovim_ml_delete_current(ex.line1, 0);
+            crate::storage::memline::reovim_ml_delete_current(e.line1, 0);
             line -= 1;
         }
         super::ex_cmds_retired::check_cursor_lnum(win_ptr);
-        crate::storage::change::reovim_change_line_marks(ex.line1, ex.line2 - line, true);
-        ex.line2 = ex.line1;
-        super::ex_cmds_retired::retired_ex_append(e);
+        crate::storage::change::reovim_change_line_marks(e.line1, e.line2 - line, true);
+        e.set_line2(e.line1);
+        super::line_editing::reovim_ex_append(e);
     }
 }
 

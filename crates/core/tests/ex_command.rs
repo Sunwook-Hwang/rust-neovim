@@ -101,3 +101,51 @@ fn a_command_without_its_line_has_nothing_before_it() {
     let command = ExCommand::with_line(&mut raw, &mut line, 4).unwrap();
     assert_eq!(command.text_before_cmd(), None);
 }
+
+#[test]
+fn a_next_command_in_borrowed_text_ends_with_that_text() {
+    let mut raw = exarg();
+    let mut line = *b"edit x\0";
+    let mut command = ExCommand::with_line(&mut raw, &mut line, 5).unwrap();
+    command.with_arg(&mut b"y|echo\0".to_vec(), |command| {
+        command.set_next_in_arg(Some(2));
+        assert_eq!(command.take_next_line().as_deref(), Some(&b"echo"[..]));
+        command.set_next_in_arg(Some(2));
+    });
+    assert!(command.nextcmd.is_null());
+    assert_eq!(command.arg(), b"x");
+}
+
+#[test]
+fn lines_are_taken_from_the_text_after_the_command_until_it_ends() {
+    let mut raw = exarg();
+    let mut line = *b"append\0first\n\nlast\0";
+    let mut command = ExCommand::with_line(&mut raw, &mut line, 6).unwrap();
+    assert_eq!(command.take_next_line(), None);
+    command.set_next_after_split(Some(0));
+    let taken: Vec<_> = std::iter::from_fn(|| command.take_next_line()).collect();
+    assert_eq!(taken, [b"first".to_vec(), Vec::new(), b"last".to_vec()]);
+}
+
+#[test]
+fn the_argument_returns_to_its_start_and_the_name_can_change() {
+    let mut raw = exarg();
+    let mut line = *b"next a b\0";
+    let mut command = ExCommand::with_line(&mut raw, &mut line, 5).unwrap();
+    let rest = command.restoring_arg(|command| {
+        command.advance_arg(2);
+        command.arg().to_vec()
+    });
+    command.set_cmd_byte(b's');
+    assert_eq!((&rest[..], command.arg()), (&b"b"[..], &b"a b"[..]));
+    assert_eq!(command.cmd(), b"sext a b");
+}
+
+#[test]
+#[should_panic(expected = "at < self.text_at(text).len()")]
+fn a_missing_command_name_cannot_change() {
+    let mut raw = exarg();
+    ExCommand::with_line(&mut raw, &mut [0], 0)
+        .unwrap()
+        .set_cmd_byte(b's');
+}

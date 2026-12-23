@@ -51,8 +51,7 @@ pub(crate) fn reovim_ex_startinsert(e: &mut ExCommand<'_>) {
             cursor.line = 1;
             win.write(win::CURSOR, cursor);
         }
-        // SAFETY: The cursor of the current window is on a line.
-        unsafe { super::ex_docmd_retired::set_cursor_for_append_to_line() };
+        super::ex_docmd_retired::set_cursor_for_append_to_line();
     }
     if self::state() & self::insert_mode() != 0 {
         return;

@@ -51,7 +51,7 @@ const fn string_optval(data: ApiString) -> OptionValue {
 }
 
 #[inline(always)]
-const fn empty_callback() -> Callback {
+pub(super) const fn empty_callback() -> Callback {
     Callback {
         data: CallbackPayload {
             pointer: ptr::null_mut(),
@@ -431,8 +431,8 @@ pub(crate) use crate::upcalls_features::reovim_upcall_feat_qf_get_valid_size as 
 pub(super) fn get_highest_fnum() -> i32 {
     crate::storage::buffer_retired::get_highest_fnum()
 }
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep_flush;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5i_buf_beep_flush as beep_flush;
+pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 #[inline]
 pub(crate) extern "C" fn win_valid(win: *const c_void) -> bool {
     crate::value::window::retired::win_valid(win.cast_mut().cast())
@@ -445,10 +445,10 @@ pub(crate) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
 use crate::paths::file_search::vim_chdir;
 pub(crate) use crate::regex::entry_skip_regexp as skip_regexp;
 pub(super) use crate::storage::buffer_retired::otherfile;
+pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_cb_start_batch as start_batch_changes;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline as update_topline;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor as validate_cursor;
 use crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch as end_batch_changes;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_cb_start_batch as start_batch_changes;
 pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 pub(crate) use crate::value::window::retired::find_tabpage;
 pub(crate) use crate::value::window::retired::valid_tabpage;
@@ -508,10 +508,10 @@ extern "C" fn restore_typeahead(tp: *mut c_void) {
     // SAFETY: Caller passes previously saved `tasave_T` storage on the editor main thread.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(tp.cast()) }
 }
-pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as setmouse;
+pub(crate) use crate::upcalls_edit::reovim_upcall_l5c_setmouse as setmouse;
+pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_stuff_empty as stuff_empty;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5i_buf_typebuf_typed as typebuf_typed;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty as stuff_empty;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed as typebuf_typed;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit;
 pub(crate) use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
@@ -569,7 +569,7 @@ pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave
 use crate::message::emsg;
 pub(super) use crate::profile::script_line_end;
 pub(super) use crate::profile::script_line_start;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 
 pub(super) use crate::ffi::libc_ext::fclose;
 use crate::runtime::retired::exestack;
@@ -602,11 +602,11 @@ pub(crate) use crate::storage::memline::native::goto_byte;
 pub(super) use crate::storage::memline::native::ml_clearmarked;
 pub(super) use crate::storage::memline::native::ml_delete;
 pub(super) use crate::storage::memline::native::ml_setmarked;
+pub(crate) use crate::upcalls_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
+pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_nm_set_cursor_for_append as set_cursor_for_append_to_line;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_check as mark_check;
-pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline as beginline;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_set_cursor_for_append as set_cursor_for_append_to_line;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as setcursor_mayforce;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_clearmode as clearmode;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
@@ -755,8 +755,8 @@ extern "C-unwind" fn find_pattern_in_path(
 pub(super) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
 pub(super) use crate::storage::memline::native::ml_preserve;
 pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
+pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_vpeekc as vpeekc;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc as vpeekc;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_start as var_redir_start;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_stop as var_redir_stop;
@@ -806,8 +806,8 @@ pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
 pub(super) use crate::message::reovim_msg_scroll_flush as msg_scroll_flush;
 pub(super) use crate::search::patterns::retired::entry_do_search as do_search;
 pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5i_st_may_trigger_modechanged as may_trigger_modechanged;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged as may_trigger_modechanged;
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn channel_job_start(
@@ -1413,8 +1413,8 @@ const fn build_skip_flags() -> [u8; CMD_SIZE as usize] {
 }
 static reovim_parser_skip_flags: [u8; CMD_SIZE as usize] = build_skip_flags();
 
-pub(super) use crate::command::ex_cmds_retired::retired_ex_substitute as ex_substitute;
-pub(crate) use crate::command::ex_cmds_retired::retired_ex_substitute_preview as ex_substitute_preview;
+pub(super) use crate::command::ex_cmds_retired::ex_substitute;
+pub(crate) use crate::command::ex_cmds_retired::ex_substitute_preview;
 
 use crate::upcalls_l5_input::{
     reovim_upcall_l5i_map_ex_abbreviate as ex_abbreviate,
@@ -2003,7 +2003,6 @@ use crate::command::normal::reovim_ex_syncbind;
 use crate::command::normal::reovim_execute_normal;
 use crate::command::normal::reovim_execute_normal_command;
 use crate::command::normal::reovim_handle_did_throw;
-use crate::command::operations::reovim_ex_submagic_preview;
 use crate::command::parser::reovim_get_address;
 use crate::command::parser::reovim_parse_address;
 use crate::command::parser::reovim_parse_modifiers;
@@ -2056,24 +2055,24 @@ pub(super) use crate::storage::undo::retired::entry_u_undo_and_forget as u_undo_
 pub(super) use crate::storage::undo::retired::entry_undo_time as undo_time;
 pub(super) use crate::upcalls::ex_lua;
 use crate::upcalls::nlua_exec;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5c_update_curswant as update_curswant;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5e_m_checkpcmark as checkpcmark;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5e_m_setmark as setmark;
+pub use crate::upcalls_edit::reovim_upcall_l5i_nm_end_visual_mode as end_visual_mode;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5i_nm_normal_enter as normal_enter;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5i_reg_valid_yank as valid_yank_reg;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_moved as check_cursor_moved;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_correct as cursor_correct;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_valid as cursor_valid;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_m_win_fill as plines_m_win_fill;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrolldown as scrolldown;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrollup as scrollup;
-pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant as update_curswant;
-pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_checkpcmark as checkpcmark;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_visual as mark_get_visual;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_move_to as mark_move_to;
-pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark as setmark;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_shift as op_shift;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind as do_check_scrollbind;
-pub use crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode as end_visual_mode;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor as find_ident_under_cursor;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_vtopline as get_vtopline;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank as valid_yank_reg;
 pub(super) use crate::upcalls_l5_input::{
     reovim_upcall_l5i_reg_do_execreg as do_execreg, reovim_upcall_l5i_reg_do_put as do_put,
     reovim_upcall_l5i_reg_op_yank as op_yank, reovim_upcall_l5i_reg_set_expr_line as set_expr_line,
@@ -2128,7 +2127,6 @@ pub use crate::command::lookup::{
 pub use crate::command::normal::{
     reovim_execute_normal_command as exec_normal_cmd, reovim_handle_did_throw as handle_did_throw,
 };
-pub(crate) use crate::command::operations::reovim_ex_submagic_preview as ex_submagic_preview;
 pub use crate::command::parser::{
     reovim_get_address as get_address, reovim_parse_address as parse_cmd_address,
     reovim_parse_modifiers as parse_command_modifiers,
@@ -2230,6 +2228,11 @@ crate::ex_cmd!(ex_put, super::operations::reovim_ex_put);
 crate::ex_cmd!(ex_iput, super::operations::reovim_ex_iput);
 crate::ex_cmd!(ex_copymove, super::operations::reovim_ex_copymove);
 crate::ex_cmd!(ex_submagic, super::operations::reovim_ex_submagic);
+crate::ex_cmd!(
+    ex_submagic_preview,
+    super::operations::reovim_ex_submagic_preview,
+    (namespace: i32, buffer: i32) -> i32
+);
 crate::ex_cmd!(ex_join, super::operations::reovim_ex_join);
 crate::ex_cmd!(ex_at, crate::command::normal::reovim_ex_at);
 crate::ex_cmd!(ex_bang, super::services::reovim_ex_bang);

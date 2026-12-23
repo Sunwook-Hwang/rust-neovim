@@ -18,6 +18,13 @@ type V = *mut c_void;
 type CV = *const c_void;
 type U = *const u8;
 macro_rules! e {
+    // For a definition that is itself a safe `fn` over scalars: a caller has nothing to uphold.
+    (safe $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+            $b
+        }
+    };
     ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
         #[allow(unused_unsafe, clippy::too_many_arguments)]
@@ -36,17 +43,17 @@ macro_rules! e {
     };
 }
 e!(reovim_upcall_l5e_m_free_all, (), mr::entry_free_all_marks());
-e!(reovim_upcall_l5e_m_adjust, (a: N, b: N, c: N, d: N, e: N), mr::entry_mark_adjust(a, b, c, d, e));
-e!(reovim_upcall_l5e_m_adjust_nofold, (a: N, b: N, c: N, d: N, e: N), mr::entry_mark_adjust_nofold(a, b, c, d, e));
+e!(safe reovim_upcall_l5e_m_adjust, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust(a, b, c, d, e));
+e!(safe reovim_upcall_l5e_m_adjust_nofold, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust_nofold(a, b, c, d, e));
 e!(reovim_upcall_l5e_m_adjust_buf, (a: V, b: N, c: N, d: N, e: N, f: B, g: N, h: N), mr::entry_mark_adjust_buf(a, b, c, d, e, f, g, h));
 e!(reovim_upcall_l5e_m_col_adjust, (a: N, b: N, c: N, d: N, e: N), mr::entry_mark_col_adjust(a, b, c, d, e));
-e!(reovim_upcall_l5e_m_setpcmark, (), m::direct::setpcmark());
-e!(reovim_upcall_l5e_m_checkpcmark, (), mr::entry_checkpcmark());
+e!(safe reovim_upcall_l5e_m_setpcmark, (), m::direct::setpcmark());
+e!(safe reovim_upcall_l5e_m_checkpcmark, (), crate::value::marks::reovim_checkpcmark());
 e!(reovim_upcall_l5e_m_check, (a: *mut Mark, b: *mut U) -> B, mr::entry_mark_check(a, b));
 e!(reovim_upcall_l5e_m_get, (a: V, b: V, c: *mut Mark, d: N, e: N) -> *mut Mark, m::direct::mark_get(a, b, c, d, e));
 e!(reovim_upcall_l5e_m_get_visual, (a: V, b: N) -> *mut Mark, mr::entry_mark_get_visual(a, b));
 e!(reovim_upcall_l5e_m_move_to, (a: *mut Mark, b: N) -> N, mr::entry_mark_move_to(a, b));
-e!(reovim_upcall_l5e_m_setmark, (a: N) -> N, mr::entry_setmark(a));
+e!(safe reovim_upcall_l5e_m_setmark, (a: N) -> N, crate::value::marks::reovim_setmark(a));
 e!(reovim_upcall_l5e_m_setmark_pos, (a: N, b: *mut Position, c: N, d: *mut MarkView) -> N, mr::entry_setmark_pos(a, b, c, d));
 e!(reovim_upcall_l5e_m_set_last_cursor, (a: V), m::direct::set_last_cursor(reovim_state::typed_refs::WindowRef::from_raw_unchecked(a)));
 e!(reovim_upcall_l5e_m_free_fmark, (a: Mark), m::direct::free_fmark(a));
@@ -65,8 +72,8 @@ e!(reovim_upcall_l5e_m_jumplist_forget_file, (a: V, b: N), mr::entry_mark_jumpli
 e!(reovim_upcall_l5e_m_global_iter, (a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV, m::direct::mark_global_iter(a, b, c));
 e!(reovim_upcall_l5e_i_set_indent, (a: N, b: N) -> B, ir::entry_set_indent(a, b));
 e!(reovim_upcall_l5e_i_copy_indent, (a: N, b: *mut u8) -> B, ind::reovim_copy_indent(a, b));
-e!(reovim_upcall_l5e_i_get_indent, () -> N, io::get_indent());
-e!(reovim_upcall_l5e_i_get_indent_lnum, (a: N) -> N, io::get_indent_lnum(a));
+e!(safe reovim_upcall_l5e_i_get_indent, () -> N, io::get_indent());
+e!(safe reovim_upcall_l5e_i_get_indent_lnum, (a: N) -> N, io::get_indent_lnum(a));
 e!(reovim_upcall_l5e_i_get_indent_buf, (a: V, b: N) -> N, ir::entry_get_indent_buf(a, b));
 e!(reovim_upcall_l5e_i_get_sw_value, (a: V) -> N, ir::entry_get_sw_value(a));
 e!(reovim_upcall_l5e_i_get_sw_value_col, (a: V, b: N, c: B) -> N, ir::entry_get_sw_value_col(a, b, c));

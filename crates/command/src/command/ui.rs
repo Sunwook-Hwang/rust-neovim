@@ -4,7 +4,7 @@ use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 use crate::{
     decoration::ApiError, environment::access::os_getenv_noalloc, message::msg_putchar,
-    upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck,
+    upcalls_edit::reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
 use core::{
     ffi::{CStr, c_void},

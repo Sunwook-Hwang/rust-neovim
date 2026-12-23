@@ -236,7 +236,8 @@ pub unsafe fn reovim_do_ecmd(
                     }
                 }
                 if (old_buffer && new_line == 0) || new_line == -1 {
-                    let position = super::ex_cmds_retired::reovim_file_edit_last_position(buffer);
+                    let position = *crate::storage::buffer_retired::buflist_findfmark(buffer)
+                        .cast::<Position>();
                     new_line = position.line;
                     saved_column = position.col;
                 }

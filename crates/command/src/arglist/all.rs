@@ -367,7 +367,7 @@ fn reovim_arglist_open_windows(s: &mut State, count: i32, a: &AllCfg) {
                 }
                 s.use_firstwin = false;
             }
-            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
+            crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck();
             if s.tab > 0
                 && i64::from(reovim_tabpage_index(ptr::null_mut()))
                     <= *crate::value::window::host::tab_max()
@@ -393,7 +393,7 @@ fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
         if (*current_list(h)).entries.len <= 0 {
             return;
         }
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
+        crate::upcalls_edit::reovim_upcall_l5e_m_setpcmark();
         let len = (*current_list(h)).entries.len;
         let mut s = State {
             list: ptr::null_mut(),
@@ -410,7 +410,7 @@ fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
         (*s.list).refs += 1;
         super::set_arglist_locked(true);
         let original_tab = *crate::value::window::host::current_tab();
-        crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual_and_resel();
+        crate::upcalls_edit::reovim_upcall_l5i_nm_reset_visual_and_resel();
         reovim_arglist_close_unused(&mut s, a);
         let count = if count > len || count <= 0 {
             len
@@ -447,7 +447,7 @@ fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
     }
 }
 
-pub(super) fn reovim_arglist_ex_all(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_ex_all(e: &mut ExCommand<'_>) {
     let a = super::retired::all_host();
     if e.addr_count == 0 {
         e.set_line2(9999);

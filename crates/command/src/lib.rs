@@ -15,6 +15,8 @@ pub mod host_tables {
 pub mod arglist;
 pub mod command;
 pub mod upcall_exports;
+#[macro_use]
 mod upcalls_ui;
+mod upcalls_edit;
 
 pub(crate) use reovim_features::ex_eval;

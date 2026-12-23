@@ -102,3 +102,18 @@ table_callback!(did_set_omnifunc, (args: *mut OptionSet) -> *const u8, crate::in
 table_callback!(did_set_thesaurusfunc, (args: *mut OptionSet) -> *const u8, crate::input::complete::retired::did_set_thesaurusfunc);
 table_callback!(safe did_set_operatorfunc, (args: *mut OptionSet) -> *const u8, crate::value::operators::retired::did_set_operatorfunc);
 table_callback!(f_cindent, (args: *mut Value, ret: *mut Value, data: Data), crate::value::cindent::retired::f_cindent);
+
+/// `reovim-command` declares these services as safe. A definition that is an `unsafe fn`, or that
+/// has another signature, is not one of these function pointers.
+mod safe_service_checks {
+    use crate::cursor::upcall_exports::*;
+    use crate::input::upcall_exports::*;
+    use crate::value::marks::upcall_exports::*;
+
+    macro_rules! check_definitions {
+        ($($name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?, $declared:ident;)*) => {
+            $(const _: extern "C-unwind" fn($($ty),*) $(-> $ret)? = $name;)*
+        };
+    }
+    reovim_command::safe_edit_services!(check_definitions);
+}

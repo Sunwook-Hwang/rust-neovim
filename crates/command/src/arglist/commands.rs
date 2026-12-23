@@ -212,7 +212,7 @@ pub(crate) fn reovim_arglist_argfile(e: &mut ExCommand<'_>, arg: i32) {
         if !split && entry_buf_num != cur_buf_num && !reovim_check_can_set_curbuf_forceit(forceit) {
             return;
         }
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
+        crate::upcalls_edit::reovim_upcall_l5e_m_setpcmark();
         if split || tab_mod != 0 {
             if reovim_win_split(0, 0) == 0 {
                 return;
@@ -253,7 +253,7 @@ pub(crate) fn reovim_arglist_argfile(e: &mut ExCommand<'_>, arg: i32) {
         if reovim_do_ecmd(0, name, ptr::null_mut(), e.as_mut_ptr(), -1, flags, win_ptr) == 0 {
             set_cur_arg_idx(saved);
         } else if !is_argdo {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(i32::from(b'\''));
+            crate::upcalls_edit::reovim_upcall_l5e_m_setmark(i32::from(b'\''));
         }
     }
 }
@@ -265,7 +265,7 @@ pub(super) fn reovim_arglist_previous(e: &mut ExCommand<'_>) {
     reovim_arglist_argfile(e, target);
 }
 
-pub(super) fn reovim_arglist_rewind(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_rewind(e: &mut ExCommand<'_>) {
     reovim_arglist_argfile(e, 0);
 }
 

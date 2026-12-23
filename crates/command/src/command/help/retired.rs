@@ -29,7 +29,7 @@ pub(crate) use crate::paths::retired::entry_free_wild as FreeWild;
 pub(crate) use crate::paths::retired::entry_gen_expand_wildcards as gen_expand_wildcards;
 pub(super) use crate::paths::retired::entry_path_full_compare as path_full_compare;
 use crate::upcalls::nlua_exec;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
+pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 
 pub(crate) use crate::ffi::libc_ext::fclose;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_do_tag as do_tag;
@@ -184,17 +184,13 @@ pub use super::{
     reovim_help_prepare_buffer as prepare_help_buffer,
 };
 pub(crate) use super::{reovim_ex_helpclose as ex_helpclose, reovim_ex_helptags as ex_helptags};
-
-fn show_help(command: &core::ffi::CStr) {
-    // SAFETY: `command` is NUL-terminated.
-    unsafe { reovim_do_cmdline_cmd(command.as_ptr().cast()) };
-}
+use crate::command::services::run_command;
 
 /// `void ex_exusage(exarg_T *eap)`
 pub extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
-    show_help(c"help ex-cmd-index");
+    run_command(c"help ex-cmd-index");
 }
 /// `void ex_viusage(exarg_T *eap)`
 pub extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
-    show_help(c"help normal-index");
+    run_command(c"help normal-index");
 }

@@ -4,14 +4,16 @@ use super::{
     display::reovim_not_exiting,
     ex_cmds_retired::write_controller_native as native,
     lifecycle::reovim_cmd_before_quit_all,
-    ranges::{Exarg, lines},
-    write_commands::{reovim_write_disabled, reovim_write_mkdir, reovim_write_writable},
+    ranges::lines,
+    write_commands::{make_parent_dir, reovim_write_disabled, reovim_write_writable},
 };
 use crate::allocation::reovim_xfree;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{LiveBuffer, buf};
 fn write_ctrl_error(kind: i32, text: *const u8, number: i64) {
     // SAFETY: Static format strings are NUL-terminated; `text` is valid when required by `kind`.
     unsafe {
@@ -92,47 +94,48 @@ fn prompt(kind: i32, name: *mut u8) -> bool {
         confirm_dialog(storage.as_mut_ptr()) == id(1)
     }
 }
-/// # Safety
-/// Native filenames/options remain readable; dialogs may modify host state before forceit is written.
-pub(crate) unsafe extern "C-unwind" fn reovim_check_readonly(
-    force: *mut i32,
-    buffer: *mut c_void,
-) -> i32 {
-    unsafe {
-        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
-        let readonly = buf_ref.read(reovim_state::typed_refs::buf::READONLY) != 0;
-        let full_name = buf_ref.read(reovim_state::typed_refs::buf::FULL_NAME);
-        let fname = buf_ref.read(reovim_state::typed_refs::buf::FNAME);
-        if *force == 0
-            && (readonly
-                || (crate::filesystem::os_path_exists(full_name)
-                    && crate::filesystem::reovim_os_file_is_writable(full_name) == 0))
-        {
-            if confirmed() && !fname.is_null() {
-                if prompt(if readonly { 2 } else { 3 }, fname) {
-                    *force = 1;
-                    return 0;
-                }
-                return 1;
-            } else if readonly {
-                write_ctrl_error(0, ptr::null(), 0);
-            } else {
-                write_ctrl_error(1, fname, 0);
-            }
-            return 1;
-        }
-        0
+/// Checks that `buffer` is not read-only, asking the user when that is on. Returns the "force" flag
+/// to write with, or `None` when the write is refused; the user knows why.
+fn check_readonly(force: bool, buffer: LiveBuffer<'_>) -> Option<bool> {
+    if force {
+        return Some(true);
     }
+    let readonly = buffer.read(buf::READONLY) != 0;
+    let full_name = buffer.read(buf::FULL_NAME);
+    // SAFETY: The name of a live buffer is null or NUL-terminated.
+    let protected = readonly
+        || unsafe {
+            crate::filesystem::os_path_exists(full_name)
+                && crate::filesystem::reovim_os_file_is_writable(full_name) == 0
+        };
+    if !protected {
+        return Some(false);
+    }
+    let name = buffer.read(buf::FNAME);
+    if confirmed() && !name.is_null() {
+        return prompt(if readonly { 2 } else { 3 }, name).then_some(true);
+    }
+    if readonly {
+        write_ctrl_error(0, ptr::null(), 0);
+    } else {
+        write_ctrl_error(1, name, 0);
+    }
+    None
 }
+/// Checks that writing `buffer` as `name` overwrites nothing by accident, asking the user when that
+/// is on. Returns the "force" flag to write with, or `None` when the write is refused.
+///
 /// # Safety
-/// Path and buffer follow Native overwrite checks; temporary directory/swap strings are freed on every branch.
-pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
-    e: *mut Exarg,
+/// `buffer` is a live buffer; `name` and `full` are NUL-terminated paths.
+pub(crate) unsafe fn check_overwrite(
+    mut force: bool,
+    append: bool,
     buffer: *mut c_void,
     name: *mut u8,
     full: *mut u8,
     other: bool,
-) -> i32 {
+) -> Option<bool> {
+    // SAFETY: The caller's paths and buffer are live; the swap name is owned and freed on every path.
     unsafe {
         let flags = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
             .read(reovim_state::typed_refs::buf::FLAGS);
@@ -147,19 +150,19 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
             && native::write_any() == 0
             && crate::filesystem::os_path_exists(full)
         {
-            if (*e).forceit == 0 && (*e).append == 0 {
+            if !force && !append {
                 if cfg!(unix) && crate::filesystem::os_isdir(full) {
                     write_ctrl_error(2, full, 0);
-                    return 0;
+                    return None;
                 }
                 if confirmed() {
                     if !prompt(0, name) {
-                        return 0;
+                        return None;
                     }
-                    (*e).forceit = 1;
+                    force = true;
                 } else {
                     write_ctrl_error(3, ptr::null(), 0);
-                    return 0;
+                    return None;
                 }
             }
             if other && reovim_base::editor_globals::emsg_silent() == 0 {
@@ -186,27 +189,58 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
                     if confirmed() {
                         if !prompt(1, swap) {
                             reovim_xfree(swap.cast());
-                            return 0;
+                            return None;
                         }
-                        (*e).forceit = 1;
+                        force = true;
                     } else {
                         write_ctrl_error(4, swap, 0);
                         reovim_xfree(swap.cast());
-                        return 0;
+                        return None;
                     }
                 }
                 reovim_xfree(swap.cast());
             }
         }
-        1
+        Some(force)
     }
 }
+/// [`check_readonly`] for a command, whose "!" the user may add when asked.
+fn allow_readonly(e: &mut ExCommand<'_>, buffer: LiveBuffer<'_>) -> bool {
+    let force = check_readonly(e.forceit != 0, buffer);
+    if force == Some(true) {
+        e.set_forceit(1);
+    }
+    force.is_some()
+}
+
+/// [`check_overwrite`] for a command, whose "!" the user may add when asked.
+///
 /// # Safety
-/// Write/autocommand callbacks may switch current buffers or names; each state probe is performed in original order.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
+/// As for [`check_overwrite`].
+unsafe fn allow_overwrite(
+    e: &mut ExCommand<'_>,
+    buffer: *mut c_void,
+    name: *mut u8,
+    full: *mut u8,
+    other: bool,
+) -> bool {
+    // SAFETY: The caller contract is the same.
+    let force =
+        unsafe { check_overwrite(e.forceit != 0, e.append != 0, buffer, name, full, other) };
+    if force == Some(true) {
+        e.set_forceit(1);
+    }
+    force.is_some()
+}
+
+/// Writes the current buffer, or its lines in the command's range, to the file named in the
+/// argument or to its own. Autocommands may switch buffers or names in between.
+pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
+    // SAFETY: The argument is NUL-terminated, and the current buffer and its names are live at
+    // every step: they are read again after each callback.
     unsafe {
         let mut name = ptr::null_mut();
-        let mut full = (*e).arg;
+        let mut full = e.arg;
         let mut allocated = ptr::null_mut();
         let mut alternate = ptr::null_mut();
         let mut result = 0;
@@ -215,7 +249,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
         }
         'write: {
             let other = if *full == 0 {
-                if (*e).cmdidx == id(6) {
+                if e.cmdidx == id(6) {
                     write_ctrl_error(5, ptr::null(), 0);
                     break 'write;
                 }
@@ -232,7 +266,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                 alternate = if CStr::from_ptr((*native::cpoptions()).cast())
                     .to_bytes()
                     .contains(&(id(7) as u8))
-                    || (*e).cmdidx == id(6)
+                    || e.cmdidx == id(6)
                 {
                     super::ex_cmds_retired::setaltfname(full, name, 1)
                 } else {
@@ -256,8 +290,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                                 .read(reovim_state::typed_refs::buf::FULL_NAME)
                                 .cast_const(),
                         ) == 0)
-                    || reovim_check_readonly(&raw mut (*e).forceit, super::ranges::cur_buffer())
-                        != 0)
+                    || !allow_readonly(e, crate::command::ranges::live_buffer()))
             {
                 break 'write;
             }
@@ -267,24 +300,24 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                 );
                 full = cur_ref.read(reovim_state::typed_refs::buf::FULL_NAME);
                 name = cur_ref.read(reovim_state::typed_refs::buf::FNAME);
-                if ((*e).line1 != 1 || (*e).line2 != lines())
-                    && (*e).forceit == 0
-                    && (*e).append == 0
+                if (e.line1 != 1 || e.line2 != lines())
+                    && e.forceit == 0
+                    && e.append == 0
                     && native::write_any() == 0
                 {
                     if confirmed() {
                         if confirm_dialog(prompt_text(4)) != id(1) {
                             break 'write;
                         }
-                        (*e).forceit = 1;
+                        e.set_forceit(1);
                     } else {
                         write_ctrl_error(7, ptr::null(), 0);
                         break 'write;
                     }
                 }
             }
-            if reovim_check_overwrite(e, super::ranges::cur_buffer(), name, full, other) == 1 {
-                if (*e).cmdidx == id(6) && !alternate.is_null() {
+            if allow_overwrite(e, super::ranges::cur_buffer(), name, full, other) {
+                if e.cmdidx == id(6) && !alternate.is_null() {
                     let original = super::ranges::cur_buffer();
                     crate::autocmd::apply_autocmds(
                         id(8),
@@ -364,7 +397,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                     name = crate::command::ranges::live_buffer()
                         .read(reovim_state::typed_refs::buf::SFNAME);
                 }
-                if reovim_write_mkdir(e, name) == 0 {
+                if !make_parent_dir(e, name) {
                     break 'write;
                 }
                 let missing = crate::command::ranges::live_buffer()
@@ -374,22 +407,22 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                     super::ranges::cur_buffer(),
                     full,
                     name,
-                    (*e).line1,
-                    (*e).line2,
-                    e.cast(),
-                    (*e).append != 0,
-                    (*e).forceit != 0,
+                    e.line1,
+                    e.line2,
+                    e.as_mut_ptr().cast(),
+                    e.append != 0,
+                    e.forceit != 0,
                     true,
                     false,
                 );
-                if (*e).cmdidx == id(6) && result == 1 {
+                if e.cmdidx == id(6) && result == 1 {
                     reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         super::ranges::cur_buffer(),
                     )
                     .write(reovim_state::typed_refs::buf::READONLY, 0);
                     reovim_base::editor_globals::set_redraw_tabline(true);
                 }
-                if (*e).cmdidx == id(6) || missing {
+                if e.cmdidx == id(6) || missing {
                     crate::value::window::frame::direct::do_autochdir();
                 }
             }
@@ -400,13 +433,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
 }
 /// # Safety
 /// Buffer references are validated after writes/autocommands; iteration restarts exactly as Native when a buffer was deleted.
-pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
+pub(crate) fn reovim_do_wqall(e: &mut ExCommand<'_>) {
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:wqall`/`:wall`.
     unsafe {
         let mut errors = 0;
-        let force = (*e).forceit;
+        let force = e.forceit;
         let exiting = reovim_base::editor_globals::exiting();
-        if matches_command((*e).cmdidx, &[11, 12]) {
+        if matches_command(e.cmdidx, &[11, 12]) {
             if !reovim_cmd_before_quit_all(force != 0) {
                 return;
             }
@@ -416,7 +449,7 @@ pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
         while !buffer.is_null() {
             let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
             if reovim_base::editor_globals::exiting()
-                && (*e).forceit == 0
+                && e.forceit == 0
                 && !buf_ref
                     .read(reovim_state::typed_refs::buf::TERMINAL)
                     .is_null()
@@ -438,6 +471,9 @@ pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
                 errors += 1;
                 break;
             }
+            let Some(live) = LiveBuffer::from_raw(buffer) else {
+                break;
+            };
             let full_name = buf_ref.read(reovim_state::typed_refs::buf::FULL_NAME);
             let fname = buf_ref.read(reovim_state::typed_refs::buf::FNAME);
             if full_name.is_null() {
@@ -447,23 +483,21 @@ pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
                     i64::from(buf_ref.read(reovim_state::typed_refs::buf::NUMBER)),
                 );
                 errors += 1;
-            } else if reovim_check_readonly(&raw mut (*e).forceit, buffer) != 0
-                || reovim_check_overwrite(e, buffer, fname, full_name, false) == 0
+            } else if !allow_readonly(e, live)
+                || !allow_overwrite(e, buffer, fname, full_name, false)
             {
                 errors += 1;
             } else {
                 let mut reference = BufferReference::default();
                 super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
-                if reovim_write_mkdir(e, fname) == 0
-                    || reovim_cmd_write_all(buffer, (*e).forceit != 0) == 0
-                {
+                if !make_parent_dir(e, fname) || reovim_cmd_write_all(buffer, e.forceit != 0) == 0 {
                     errors += 1;
                 }
                 if !super::ex_cmds_retired::bufref_valid((&raw mut reference).cast()) {
                     buffer = *super::ranges::first_buffer();
                 }
             }
-            (*e).forceit = force;
+            e.set_forceit(force);
             buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
                 .read(reovim_state::typed_refs::buf::NEXT);
         }

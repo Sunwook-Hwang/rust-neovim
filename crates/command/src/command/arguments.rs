@@ -18,7 +18,7 @@ fn space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 
-fn skipwhite_offset(bytes: &[u8]) -> usize {
+pub(crate) fn skipwhite_offset(bytes: &[u8]) -> usize {
     bytes
         .iter()
         .position(|&b| !matches!(b, b' ' | b'\t'))

@@ -1,10 +1,11 @@
 //! File naming, write dispatch and buffer transition policy live in Rust.
 use super::{
     buffer_commands::{reovim_cmd_autowrite, reovim_cmd_dialog_changed},
-    ranges::{Exarg, lines},
+    ranges::lines,
 };
 use crate::allocation::reovim_xfree;
 use core::{ffi::CStr, ptr};
+use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 
 enum WriteError<'a> {
@@ -178,20 +179,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8) {
     }
 }
 
+/// Makes the directory of `name` when the command has "++p"; false when that fails.
+///
 /// # Safety
-/// Exarg and name are valid for the synchronous filesystem callback.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_mkdir(e: *mut Exarg, name: *mut u8) -> i32 {
-    // SAFETY: `e` is a valid `Exarg*` and `name` is a NUL-terminated path.
-    unsafe {
-        i32::from(
-            (*e).mkdir_p == 0 || crate::filesystem::operations::os_file_mkdir(name, 0o755) >= 0,
-        )
-    }
+/// `name` is a NUL-terminated path.
+pub(crate) unsafe fn make_parent_dir(e: &ExCommand<'_>, name: *mut u8) -> bool {
+    // SAFETY: The caller's path is only read.
+    e.mkdir_p == 0 || unsafe { crate::filesystem::operations::os_file_mkdir(name, 0o755) >= 0 }
 }
 
 /// # Safety
 /// Buffer fields are re-read after Native services that may reenter the editor.
-pub(crate) fn reovim_ex_update(e: *mut Exarg) {
+pub(crate) fn reovim_ex_update(e: &mut ExCommand<'_>) {
     let cur = curbuf_live();
     let full_name = cur.read(buf::FULL_NAME);
     let changed = crate::value::window::host::is_buffer_changed(cur);
@@ -207,52 +206,24 @@ pub(crate) fn reovim_ex_update(e: *mut Exarg) {
     }
 }
 
-/// # Safety
-/// Exarg is mutable and all line counts come from the live current buffer.
-pub(crate) fn reovim_ex_write(e: *mut Exarg) {
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:write`.
-    unsafe {
-        let usefilter = {
-            let ex = &mut *e;
-            if ex.cmdidx == id(1) {
-                ex.line1 = 1;
-                ex.line2 = lines();
-            }
-            ex.usefilter != 0
-        };
-        if usefilter {
-            super::shell_controller::reovim_do_bang(1, e, false, true, false);
-        } else {
-            super::write_controller::reovim_do_write(e);
-        }
+pub(crate) fn reovim_ex_write(e: &mut ExCommand<'_>) {
+    if e.cmdidx == id(1) {
+        e.set_line1(1);
+        e.set_line2(lines());
+    }
+    if e.usefilter != 0 {
+        super::shell_controller::reovim_do_bang(1, e, false, true, false);
+    } else {
+        super::write_controller::reovim_do_write(e);
     }
 }
 
-/// # Safety
-/// Command has a second character, as required by the Native command table.
-pub(crate) fn reovim_ex_wnext(e: *mut Exarg) {
-    let index = curwin_live().read(win::ARG_INDEX);
-    let line_count = lines();
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer with NUL-terminated `cmd` for `:wnext`/`:wprevious`.
-    unsafe {
-        let next = {
-            let ex = &mut *e;
-            let cmd_bytes = if ex.cmd.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(ex.cmd.cast()).to_bytes()
-            };
-            let next = wnext_target_index(cmd_bytes, index, ex.line2);
-            ex.line1 = 1;
-            ex.line2 = line_count;
-            next
-        };
-        if super::write_controller::reovim_do_write(e) != 0 {
-            super::ex_cmds_retired::do_argfile(
-                &mut reovim_features::ex_command::ExCommand::new(&mut *e),
-                next,
-            );
-        }
+pub(crate) fn reovim_ex_wnext(e: &mut ExCommand<'_>) {
+    let next = wnext_target_index(e.cmd(), curwin_live().read(win::ARG_INDEX), e.line2);
+    e.set_line1(1);
+    e.set_line2(lines());
+    if super::write_controller::reovim_do_write(e) != 0 {
+        super::ex_cmds_retired::do_argfile(e, next);
     }
 }
 
@@ -321,38 +292,23 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
     }
 }
 
-/// # Safety
-/// Exarg strings and live current buffer fields retain Native command lifetimes.
-pub(crate) fn reovim_ex_file(e: *mut Exarg) {
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer with null or NUL-terminated `arg` for `:file`.
-    unsafe {
-        let (arg_ptr, addr_count, line2, forceit, empty_arg) = {
-            let ex = &*e;
-            let arg_bytes = if ex.arg.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(ex.arg.cast()).to_bytes()
-            };
-            (
-                ex.arg,
-                ex.addr_count,
-                ex.line2,
-                ex.forceit != 0,
-                arg_bytes.is_empty(),
-            )
-        };
-        if is_invalid_ex_file_args(!empty_arg, addr_count, line2) {
-            write_error(WriteError::InvalidArgument);
+pub(crate) fn reovim_ex_file(e: &mut ExCommand<'_>) {
+    let named = !e.arg().is_empty();
+    if is_invalid_ex_file_args(named, e.addr_count, e.line2) {
+        write_error(WriteError::InvalidArgument);
+        return;
+    }
+    if named || e.addr_count == 1 {
+        // SAFETY: The argument is a NUL-terminated name.
+        if unsafe { reovim_write_rename(e.arg) } == 0 {
             return;
         }
-        if !empty_arg || addr_count == 1 {
-            if reovim_write_rename(arg_ptr) == 0 {
-                return;
-            }
-            reovim_base::editor_globals::set_redraw_tabline(true);
-        }
-        if empty_arg || !super::ex_cmds_retired::shortmess(id(6)) {
-            super::ex_cmds_retired::fileinfo(0, 0, forceit);
+        reovim_base::editor_globals::set_redraw_tabline(true);
+    }
+    // SAFETY: Reads 'shortmess' and the live current buffer.
+    unsafe {
+        if !named || !super::ex_cmds_retired::shortmess(id(6)) {
+            super::ex_cmds_retired::fileinfo(0, 0, e.forceit != 0);
         }
     }
 }

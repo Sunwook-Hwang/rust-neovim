@@ -173,6 +173,7 @@ pub mod line_editing;
 
 pub mod write_controller;
 
+pub mod job_text;
 pub mod shell_controller;
 
 pub mod restart;

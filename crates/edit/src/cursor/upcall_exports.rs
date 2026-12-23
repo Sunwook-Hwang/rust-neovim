@@ -19,6 +19,13 @@ type V = *mut c_void;
 type CV = *const c_void;
 type U = *const u8;
 macro_rules! e {
+    // For a definition that is itself a safe `fn` over scalars: a caller has nothing to uphold.
+    (safe $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+            $b
+        }
+    };
     ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
         #[allow(unused_unsafe, clippy::too_many_arguments)]
@@ -76,24 +83,24 @@ e!(
     vr::entry_changed_window_setting_all()
 );
 e!(
-    reovim_upcall_l5c_changed_line_abv_curs,
+    safe reovim_upcall_l5c_changed_line_abv_curs,
     (),
     vr::entry_changed_line_abv_curs()
 );
 e!(reovim_upcall_l5c_changed_line_abv_curs_win, (a: V), vr::entry_changed_line_abv_curs_win(a));
 e!(reovim_upcall_l5c_changed_cline_bef_curs, (a: V), vr::entry_changed_cline_bef_curs(a));
 e!(
-    reovim_upcall_l5c_do_check_cursorbind,
+    safe reovim_upcall_l5c_do_check_cursorbind,
     (),
     vr::entry_do_check_cursorbind()
 );
 e!(
-    reovim_upcall_l5c_scrolldown_clamp,
+    safe reovim_upcall_l5c_scrolldown_clamp,
     (),
     vr::entry_scrolldown_clamp()
 );
 e!(
-    reovim_upcall_l5c_scrollup_clamp,
+    safe reovim_upcall_l5c_scrollup_clamp,
     (),
     vr::entry_scrollup_clamp()
 );
@@ -103,7 +110,7 @@ e!(reovim_upcall_l5c_check_cursor_moved, (a: V), vr::entry_check_cursor_moved(a)
 e!(reovim_upcall_l5c_cursor_correct, (a: V), vr::entry_cursor_correct(a));
 e!(reovim_upcall_l5c_cursor_valid, (a: V) -> N, vr::entry_cursor_valid(a));
 e!(
-    reovim_upcall_l5c_update_curswant,
+    safe reovim_upcall_l5c_update_curswant,
     (),
     vr::entry_update_curswant()
 );
@@ -118,7 +125,7 @@ e!(reovim_upcall_l5c_update_topline, (a: V), sc::update_topline(a));
 e!(reovim_upcall_l5c_curs_columns, (a: V, b: N), sc::reovim_curs_columns(a, b));
 e!(reovim_upcall_l5c_scroll_cursor_halfway, (a: V, b: B, c: B), sc::reovim_scroll_cursor_halfway(a, b, c));
 e!(reovim_upcall_l5c_textpos2screenpos, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N, f: *mut N, g: B), sc::reovim_textpos2screenpos(a, b, c, d, e, f, g));
-e!(reovim_upcall_l5c_setmouse, (), ms::setmouse());
+e!(safe reovim_upcall_l5c_setmouse, (), ms::setmouse());
 e!(
     reovim_upcall_l5c_reset_dragwin,
     (),

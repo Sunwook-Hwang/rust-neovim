@@ -14,6 +14,13 @@ type N = i32;
 type V = *mut c_void;
 type U = *const u8;
 macro_rules! e {
+    // For a definition that is itself a safe `fn` over scalars: a caller has nothing to uphold.
+    (safe $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+            $b
+        }
+    };
     ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
         #[allow(unused_unsafe, clippy::too_many_arguments)]
@@ -36,19 +43,19 @@ e!(
     (),
     nmr::entry_init_normal_cmds()
 );
-e!(reovim_upcall_l5i_nm_normal_enter, (a: B, b: B), nmr::entry_normal_enter(a, b));
+e!(safe reovim_upcall_l5i_nm_normal_enter, (a: B, b: B), nmr::entry_normal_enter(a, b));
 e!(
-    reovim_upcall_l5i_nm_end_visual_mode,
+    safe reovim_upcall_l5i_nm_end_visual_mode,
     (),
     nmr::entry_end_visual_mode()
 );
 e!(
-    reovim_upcall_l5i_nm_reset_visual_and_resel,
+    safe reovim_upcall_l5i_nm_reset_visual_and_resel,
     (),
     nmr::entry_reset_VIsual_and_resel()
 );
 e!(
-    reovim_upcall_l5i_nm_reset_visual,
+    safe reovim_upcall_l5i_nm_reset_visual,
     (),
     nmr::entry_reset_VIsual()
 );
@@ -61,7 +68,7 @@ e!(reovim_upcall_l5i_nm_get_visual_text, (a: V, b: *mut *mut c_char, c: *mut usi
 e!(reovim_upcall_l5i_nm_may_start_select, (a: N), nmr::entry_may_start_select(a));
 e!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (a: V) -> B, nmr::entry_unadjust_for_sel_inner(a.cast()));
 e!(
-    reovim_upcall_l5i_nm_set_cursor_for_append,
+    safe reovim_upcall_l5i_nm_set_cursor_for_append,
     (),
     nmr::entry_set_cursor_for_append_to_line()
 );
@@ -75,8 +82,8 @@ e!(reovim_upcall_l5i_nm_add_to_showcmd, (a: N) -> B, nm::showcmd::reovim_add_to_
 e!(reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (a: V) -> B, nm::state::reovim_check_text_or_curbuf_locked(a.cast::<crate::input::buffer::OperatorArguments>().as_mut()));
 e!(reovim_upcall_l5i_nm_do_nv_ident, (a: N, b: N), nm::ident::reovim_do_nv_ident(a, b));
 e!(reovim_upcall_l5i_nm_cursor_line_len, () -> N, nmr::get_cursor_line_len());
-e!(reovim_upcall_l5i_buf_beep_flush, (), ibr::beep_flush());
-e!(reovim_upcall_l5i_buf_stuff_empty, () -> B, ibr::stuff_empty());
+e!(safe reovim_upcall_l5i_buf_beep_flush, (), ibr::beep_flush());
+e!(safe reovim_upcall_l5i_buf_stuff_empty, () -> B, ibr::stuff_empty());
 e!(reovim_upcall_l5i_buf_save_redobuff, (a: V), ibr::saveRedobuff(a.cast()));
 e!(reovim_upcall_l5i_buf_restore_redobuff, (a: V), ibr::restoreRedobuff(a.cast()));
 e!(reovim_upcall_l5i_buf_append_redobuff, (a: U), ibr::AppendToRedobuff(a));
@@ -86,10 +93,10 @@ e!(reovim_upcall_l5i_buf_stuff_readbuff_spec, (a: U), ib::reovim_stuffReadbuffSp
 e!(reovim_upcall_l5i_buf_stuffchar_readbuff, (a: N), ib::reovim_stuffcharReadbuff(a));
 e!(reovim_upcall_l5i_buf_ins_typebuf, (a: *mut u8, b: N, c: N, d: B, e: B) -> N, ibr::ins_typebuf(a, b, c, d, e));
 e!(reovim_upcall_l5i_buf_ins_char_typebuf, (a: N, b: N, c: B) -> N, ib::reovim_ins_char_typebuf(a, b, c));
-e!(reovim_upcall_l5i_buf_typebuf_typed, () -> N, ibr::typebuf_typed());
+e!(safe reovim_upcall_l5i_buf_typebuf_typed, () -> N, ibr::typebuf_typed());
 e!(reovim_upcall_l5i_buf_save_typeahead, (a: V), ibr::save_typeahead(a.cast()));
 e!(reovim_upcall_l5i_buf_restore_typeahead, (a: V), ibr::restore_typeahead(a.cast()));
-e!(reovim_upcall_l5i_buf_vpeekc, () -> N, ibr::vpeekc());
+e!(safe reovim_upcall_l5i_buf_vpeekc, () -> N, ibr::vpeekc());
 e!(reovim_upcall_l5i_buf_vpeekc_any, () -> N, ib::reovim_vpeekc_any());
 e!(reovim_upcall_l5i_buf_vungetc, (a: N), ib::reovim_vungetc(a));
 e!(reovim_upcall_l5i_buf_vgetc, () -> N, ib::reovim_vgetc());
@@ -100,14 +107,14 @@ e!(reovim_upcall_l5i_buf_flush_buffers, (a: N), ib::reovim_flush_buffers(a));
 e!(reovim_upcall_l5i_buf_typeahead_noflush, (a: N), ib::reovim_typeahead_noflush(a));
 e!(reovim_upcall_l5i_buf_getcmdkeycmd, (a: N, b: V, c: N, d: B) -> *mut u8, ibr::getcmdkeycmd(a, b, c, d));
 e!(reovim_upcall_l5i_buf_map_execute_lua, (a: B, b: B) -> B, ib::reovim_map_execute_lua(a, b));
-e!(reovim_upcall_l5i_os_breakcheck, (), ios::os_breakcheck());
+e!(safe reovim_upcall_l5i_os_breakcheck, (), ios::os_breakcheck());
 e!(
-    reovim_upcall_l5i_os_line_breakcheck,
+    safe reovim_upcall_l5i_os_line_breakcheck,
     (),
     iosr::line_breakcheck()
 );
 e!(
-    reovim_upcall_l5i_os_fast_breakcheck,
+    safe reovim_upcall_l5i_os_fast_breakcheck,
     (),
     iosr::fast_breakcheck()
 );
@@ -121,12 +128,12 @@ e!(
     ist::reovim_state_handle_k_event()
 );
 e!(
-    reovim_upcall_l5i_st_may_trigger_modechanged,
+    safe reovim_upcall_l5i_st_may_trigger_modechanged,
     (),
     ist::reovim_may_trigger_modechanged()
 );
 e!(
-    reovim_upcall_l5i_cb_start_batch,
+    safe reovim_upcall_l5i_cb_start_batch,
     (),
     icb::start_batch_changes()
 );
@@ -218,7 +225,7 @@ e!(reovim_upcall_l5i_reg_do_execreg, (a: N, b: N, c: N, d: N) -> N, irr::entry_d
 e!(reovim_upcall_l5i_reg_do_put, (a: N, b: V, c: N, d: N, e: N), irr::entry_do_put(a, b.cast(), c, d, e));
 e!(reovim_upcall_l5i_reg_op_yank, (a: V, b: B) -> B, irr::entry_op_yank(a, b));
 e!(reovim_upcall_l5i_reg_set_expr_line, (a: *mut u8), irr::entry_set_expr_line(a));
-e!(reovim_upcall_l5i_reg_valid_yank, (a: N, b: B) -> B, irr::entry_valid_yank_reg(a, b));
+e!(safe reovim_upcall_l5i_reg_valid_yank, (a: N, b: B) -> B, irr::entry_valid_yank_reg(a, b));
 e!(reovim_upcall_l5i_reg_write_contents, (a: N, b: U, c: isize, d: N), irr::entry_write_reg_contents(a, b, c, d));
 e!(reovim_upcall_l5i_reg_write_contents_ex, (a: N, b: U, c: isize, d: B, e: N, f: N), irr::entry_write_reg_contents_ex(a, b, c, d, e, f));
 e!(reovim_upcall_l5i_reg_write_contents_lst, (a: N, b: *mut *mut u8, c: B, d: N, e: N), irr::entry_write_reg_contents_lst(a, b, c, d, e));

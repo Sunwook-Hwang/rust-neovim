@@ -508,8 +508,7 @@ pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
     unsafe { super::ex_docmd_retired::update_topline_cursor() };
     reovim_restore_current_state(&raw mut saved);
     reovim_base::editor_globals::add_ex_normal_busy(-1);
-    // SAFETY: The mouse mode follows the editor state restored above.
-    unsafe { super::ex_docmd_retired::setmouse() };
+    super::ex_docmd_retired::setmouse();
     crate::upcalls_ui::reovim_upcall_l6u_cursor_shape();
 }
 pub(crate) fn reovim_ex_wincmd(e: &mut ExCommand<'_>) {

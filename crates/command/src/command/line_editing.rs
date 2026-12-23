@@ -1,9 +1,9 @@
 //! Line movement, Ex insertion and character display controllers.
 use super::{
-    ex_cmds_retired::append_indent_ptr,
+    ex_cmds_retired::{set_append_indent, take_append_indent},
     lines::Getter,
     operations::cursor,
-    ranges::{Exarg, lines},
+    ranges::lines,
 };
 use crate::command::ex_docmd_retired::normal_native;
 use crate::{
@@ -13,7 +13,11 @@ use crate::{
     utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len},
     value::mbyte::Position,
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
+use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
 
 const IOSIZE: usize = 1025;
@@ -239,174 +243,175 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
     }
 }
 
-/// # Safety
-/// Getter owns each returned line; the Ex stack and buffer remain live while the callback may replace current state.
-pub(crate) fn reovim_ex_append(e: *mut Exarg) {
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:append`/`:insert`.
-    unsafe {
-        let mut undo = false;
-        let mut line = (*e).line2;
-        let mut indent = 0;
-        let mut empty = crate::command::ranges::live_buffer().read(buf::MLFLAGS) & IDS[4] != 0;
-        if (*e).forceit != 0 {
-            let cur_buf = BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
-            cur_buf.write(
-                buf::AUTOINDENT,
-                i32::from(cur_buf.read(buf::AUTOINDENT) == 0),
-            );
-        }
-        if (*e).cmdidx != IDS[5]
-            && crate::command::ranges::live_buffer().read(buf::AUTOINDENT) != 0
-            && line > 0
-        {
-            *append_indent_ptr() = get_indent_lnum(line);
-        }
-        if (*e).cmdidx != IDS[6] {
-            line -= 1;
-        }
-        if empty && line == 1 {
-            line = 0;
-        }
-        normal_native::set_state(IDS[7]);
-        if crate::command::ranges::live_buffer().read(buf::INSERT_MODE) == i64::from(IDS[8]) {
-            normal_native::set_state(normal_native::state() | IDS[9]);
-        }
-        loop {
-            reovim_base::editor_globals::set_msg_scroll(1);
-            reovim_base::editor_globals::set_need_wait_return(false);
-            if crate::command::ranges::live_buffer().read(buf::AUTOINDENT) != 0 {
-                if *append_indent_ptr() >= 0 {
-                    indent = *append_indent_ptr();
-                    *append_indent_ptr() = -1;
-                } else if line > 0 {
-                    indent = get_indent_lnum(line);
-                }
+/// Saves lines `first..=last` for undo; false when the buffer cannot be changed.
+pub(super) fn save_range(first: i32, last: i32) -> bool {
+    // SAFETY: The command's range is validated against the current buffer.
+    unsafe { crate::storage::undo::reovim_undo_save_current(first - 1, last + 1) != 0 }
+}
+
+/// Deletes line `lnum` of the current buffer, which undo has saved.
+pub(super) fn delete_line(lnum: i32) {
+    // SAFETY: Memline refuses a line that is not in the current buffer.
+    unsafe { crate::storage::memline::reovim_ml_delete_current(lnum, 0) };
+}
+
+/// Inserts `text` below line `after` of the current buffer.
+pub(super) fn append_line(after: i32, text: &CStr) -> bool {
+    let text = text.as_ptr().cast_mut().cast();
+    // SAFETY: The NUL-terminated text is copied; memline refuses a line that is not there.
+    unsafe { crate::storage::memline::reovim_ml_append_current(after, text, 0, 0) != 0 }
+}
+
+/// The next line `:append` inserts: the text after a `|`, the next line of the command text, or
+/// what the source of the command reads. `None` at the end of the input.
+fn next_appended_line(e: &mut ExCommand<'_>, indent: i32) -> Option<Vec<u8>> {
+    if let Some((b'|', rest)) = e.arg().split_first() {
+        let line = rest.to_vec();
+        e.split_arg_at(0);
+        return Some(line);
+    }
+    if e.ea_getline.is_null() {
+        return e.take_next_line();
+    }
+    let saved = normal_native::state();
+    normal_native::set_state(IDS[10]);
+    // SAFETY: A non-null `ea_getline` is the command's line getter and `cookie` its argument;
+    // `cstack` is the running condition stack. The getter returns null or an owned C string.
+    let line = unsafe {
+        let getter: Getter = mem::transmute(e.ea_getline);
+        let conditions = &*e.cstack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
+        let first_char = if conditions.loop_level > 0 { -1 } else { 0 };
+        let line = getter(first_char, e.cookie, indent, true);
+        let owned = (!line.is_null()).then(|| CStr::from_ptr(line.cast()).to_bytes().to_vec());
+        reovim_xfree(line.cast());
+        owned
+    };
+    normal_native::set_state(saved);
+    line
+}
+
+/// How many leading blanks of `text` make up `indent` columns.
+fn indent_len(text: &[u8], indent: i32) -> usize {
+    let mut column = 0;
+    text.iter()
+        .take_while(|&&byte| {
+            let inside = column < indent;
+            match byte {
+                b' ' => column += 1,
+                b'\t' => column += 8 - column % 8,
+                _ => return false,
             }
-            let text = if *(*e).arg == b'|' {
-                let text = reovim_xstrdup((*e).arg.add(1));
-                *(*e).arg = 0;
-                text
-            } else if (*e).ea_getline.is_null() {
-                if (*e).nextcmd.is_null() {
-                    break;
-                }
-                let mut end = (*e).nextcmd;
-                while !matches!(*end, 0 | b'\n') {
-                    end = end.add(1);
-                }
-                let text =
-                    reovim_xmemdupz((*e).nextcmd.cast(), end.offset_from((*e).nextcmd) as usize)
-                        .cast::<u8>();
-                (*e).nextcmd = if *end != 0 {
-                    end.add(1)
-                } else {
-                    ptr::null_mut()
-                };
-                text
-            } else {
-                let saved = normal_native::state();
-                normal_native::set_state(IDS[10]);
-                let getter: Getter = mem::transmute((*e).ea_getline);
-                let text = getter(
-                    if (*(*e)
-                        .cstack
-                        .cast::<crate::ex_eval::cleanup::ConditionalStack>())
-                    .loop_level
-                        > 0
-                    {
-                        -1
-                    } else {
-                        0
-                    },
-                    (*e).cookie,
-                    indent,
-                    true,
-                );
-                normal_native::set_state(saved);
-                text
-            };
+            inside
+        })
+        .count()
+}
+
+fn toggle_autoindent() {
+    if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
+        let on = buffer.read(buf::AUTOINDENT) != 0;
+        buffer.write(buf::AUTOINDENT, i32::from(!on));
+    }
+}
+
+/// `:append`, `:insert` and the second half of `:change`.
+pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
+    let autoindent = || super::ranges::live_buffer().read(buf::AUTOINDENT) != 0;
+    let mut undo = false;
+    let mut line = e.line2;
+    let mut indent = 0;
+    let mut empty = super::ranges::live_buffer().read(buf::MLFLAGS) & IDS[4] != 0;
+    if e.forceit != 0 {
+        toggle_autoindent();
+    }
+    if e.cmdidx != IDS[5] && autoindent() && line > 0 {
+        set_append_indent(get_indent_lnum(line));
+    }
+    if e.cmdidx != IDS[6] {
+        line -= 1;
+    }
+    if empty && line == 1 {
+        line = 0;
+    }
+    normal_native::set_state(IDS[7]);
+    if super::ranges::live_buffer().read(buf::INSERT_MODE) == i64::from(IDS[8]) {
+        normal_native::set_state(normal_native::state() | IDS[9]);
+    }
+    loop {
+        reovim_base::editor_globals::set_msg_scroll(1);
+        reovim_base::editor_globals::set_need_wait_return(false);
+        if autoindent() {
+            if let Some(left) = take_append_indent() {
+                indent = left;
+            } else if line > 0 {
+                indent = get_indent_lnum(line);
+            }
+        }
+        let read = next_appended_line(e, indent);
+        if read.is_some() || !e.ea_getline.is_null() {
             reovim_base::editor_globals::set_lines_left(
                 super::ex_cmds_retired::printing_native::rows() - 1,
             );
-            if text.is_null() {
-                break;
-            }
-            let mut position = text;
-            let mut column = 0;
-            while indent > column {
-                match *position {
-                    b' ' => column += 1,
-                    b'\t' => column += 8 - column % 8,
-                    _ => break,
-                }
-                position = position.add(1);
-            }
-            if (*position == b'.' && *position.add(1) == 0)
-                || (!undo
-                    && crate::storage::undo::reovim_undo_save_current(
-                        line,
-                        line + 1 + i32::from(empty),
-                    ) == 0)
-            {
-                reovim_xfree(text.cast());
-                break;
-            }
-            if *position == 0 {
-                *text = 0;
-            }
-            undo = true;
-            crate::storage::memline::reovim_ml_append_current(line, text, 0, 0);
-            if empty {
+        }
+        let Some(mut text) = read else {
+            break;
+        };
+        let content = &text[indent_len(&text, indent)..];
+        if content == b"." || (!undo && !save_range(line + 1, line + i32::from(empty))) {
+            break;
+        }
+        if content.is_empty() {
+            text.clear();
+        }
+        undo = true;
+        text.push(0);
+        append_line(line, CStr::from_bytes_until_nul(&text).unwrap_or(c""));
+        if empty {
+            // SAFETY: The current buffer is live and now holds the line after `line`.
+            unsafe {
                 crate::storage::change::reovim_change_appended(
                     super::ranges::cur_buffer(),
                     line,
                     1,
                 );
-            } else {
-                crate::storage::change::reovim_change_line_marks(line, 1, false);
             }
-            reovim_xfree(text.cast());
-            line += 1;
-            if empty {
-                crate::storage::memline::reovim_ml_delete_current(2, 0);
-                empty = false;
-            }
+        } else {
+            // SAFETY: As above.
+            unsafe { crate::storage::change::reovim_change_line_marks(line, 1, false) };
         }
-        normal_native::set_state(IDS[11]);
-        super::ex_docmd_retired::ui_cursor_shape();
-        if (*e).forceit != 0 {
-            let cur_buf = BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
-            cur_buf.write(
-                buf::AUTOINDENT,
-                i32::from(cur_buf.read(buf::AUTOINDENT) == 0),
-            );
+        line += 1;
+        if empty {
+            delete_line(2);
+            empty = false;
         }
-        if super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
-            let cur_buf = BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
-            let start = cur_buf.field(buf::OP_START);
-            let end = cur_buf.field(buf::OP_END);
-            (*start).line = if (*e).line2 < lines() {
-                (*e).line2 + 1
-            } else {
-                lines()
-            };
-            if (*e).cmdidx != IDS[6] {
-                (*start).line -= 1;
-            }
-            (*end).line = if (*e).line2 < line {
-                line
-            } else {
-                (*start).line
-            };
-            (*start).col = 0;
-            (*end).col = 0;
+    }
+    normal_native::set_state(IDS[11]);
+    super::ex_docmd_retired::ui_cursor_shape();
+    if e.forceit != 0 {
+        toggle_autoindent();
+    }
+    if super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0
+        && let Some(mut buffer) = crate::value::window::host::curbuf_live_mut()
+    {
+        let mut start = (e.line2 + 1).min(lines());
+        if e.cmdidx != IDS[6] {
+            start -= 1;
         }
+        let end = if e.line2 < line { line } else { start };
+        for (mark, line) in [(buf::OP_START, start), (buf::OP_END, end)] {
+            let mut position = buffer.read(mark);
+            position.line = line;
+            position.col = 0;
+            buffer.write(mark, position);
+        }
+    }
+    // SAFETY: The current window is live and `line` is in its buffer.
+    unsafe {
         (*cursor()).line = line;
         check_cursor_lnum(super::ranges::cur_window());
         crate::command::ex_docmd_retired::beginline(IDS[12]);
-        reovim_base::editor_globals::set_need_wait_return(false);
-        reovim_base::editor_globals::set_ex_no_reprint(true);
     }
+    reovim_base::editor_globals::set_need_wait_return(false);
+    reovim_base::editor_globals::set_ex_no_reprint(true);
 }
 
 /// # Safety

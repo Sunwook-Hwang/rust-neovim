@@ -154,19 +154,19 @@ pub(crate) fn wrap_shell_quote_cstr(cmd: &[u8], quote: &[u8]) -> Vec<u8> {
     out
 }
 
-/// # Safety
-/// Command expansion retains Native allocator ownership and scans escaped bang bytes in order; filter callbacks may recurse.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
+/// Runs the shell command in the argument, with "!" replaced by the previous command. Filter
+/// callbacks may run this again.
+pub(crate) fn reovim_do_bang(
     addresses: i32,
-    e: *mut Exarg,
+    e: &mut ExCommand<'_>,
     force: bool,
     input: bool,
     output: bool,
 ) {
     // SAFETY: `e` is a valid `Exarg` and shell/filter globals are initialized for the call.
     unsafe {
-        let first = (*e).line1;
-        let last = (*e).line2;
+        let first = e.line1;
+        let last = e.line2;
         let scroll = reovim_base::editor_globals::msg_scroll();
         if reovim_write_secure() {
             return;
@@ -176,7 +176,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
             reovim_cmd_autowrite_all();
             reovim_base::editor_globals::set_msg_scroll(scroll);
         }
-        let arg_bytes = CStr::from_ptr(reovim_text_skipwhite((*e).arg).cast()).to_bytes();
+        let arg_bytes = e.arg();
+        let arg_bytes = &arg_bytes[super::arguments::skipwhite_offset(arg_bytes)..];
         let prev_bytes = (!(*sub::previous()).is_null())
             .then(|| CStr::from_ptr((*sub::previous()).cast()).to_bytes());
         let Some(expanded) = expand_bang_command(arg_bytes, prev_bytes, force) else {
@@ -230,7 +231,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
             );
             reovim_do_shell(command, 0);
         } else {
-            reovim_do_filter(first, last, e, command, input, output);
+            reovim_do_filter(first, last, e.as_mut_ptr(), command, input, output);
             crate::autocmd::apply_autocmds(
                 id(1),
                 ptr::null(),
@@ -360,7 +361,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             reovim_xfree(command.cast());
             reovim_base::editor_globals::set_did_check_timestamps(false);
             reovim_base::editor_globals::set_need_check_timestamps(true);
-            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
+            crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck();
             reovim_base::editor_globals::set_got_int(false);
             if output {
                 if !otmp.is_null() {
@@ -546,7 +547,7 @@ pub(crate) fn reovim_ex_terminal(e: &mut ExCommand<'_>) {
             &mut command[len..],
             &[
                 b" | call jobstart([",
-                &quote_job_words(&argv),
+                &super::job_text::quote_words(&argv),
                 b"], {'term':v:true})",
             ],
         );
@@ -555,13 +556,12 @@ pub(crate) fn reovim_ex_terminal(e: &mut ExCommand<'_>) {
             &mut command[len..],
             &[
                 b" | call jobstart(\"",
-                &escape_job_text(e.arg()),
+                &super::job_text::escape(e.arg()),
                 b"\",{'term':v:true})",
             ],
         );
     }
-    // SAFETY: `bounded_write_slice` ends `command` with a NUL.
-    unsafe { crate::command::ex_docmd_retired::do_cmdline_cmd(command.as_ptr()) };
+    super::services::run_command(CStr::from_bytes_until_nul(&command).unwrap_or(c""));
 }
 
 /// The words of 'shell', or `None` when it is empty.
@@ -583,50 +583,9 @@ fn shell_argv() -> Option<Vec<Vec<u8>>> {
     }
 }
 
-/// `text` for the inside of a double-quoted Vim string.
-fn escape_job_text(text: &[u8]) -> Vec<u8> {
-    let mut escaped = Vec::with_capacity(text.len());
-    for &byte in text {
-        if matches!(byte, b'"' | b'\\') {
-            escaped.push(b'\\');
-        }
-        escaped.push(byte);
-    }
-    escaped
-}
-
-/// `words` as the items of a Vim list, cut like Nvim cuts them: a word and the whole list each
-/// have a buffer of 512 bytes.
-fn quote_job_words(words: &[Vec<u8>]) -> Vec<u8> {
-    const LIMIT: usize = 511;
-    let mut list = Vec::new();
-    for word in words {
-        let mut item = [b",\"".as_slice(), &escape_job_text(word), b"\""].concat();
-        item.truncate(LIMIT);
-        list.extend_from_slice(&item);
-        list.truncate(LIMIT);
-    }
-    list.split_off(list.len().min(1))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        bounded_write_slice, escape_job_text, expand_bang_command, quote_job_words,
-        wrap_shell_quote_cstr,
-    };
-
-    #[test]
-    fn job_words_are_escaped_and_cut() {
-        assert_eq!(escape_job_text(br#"a"b\c"#), br#"a\"b\\c"#);
-        assert_eq!(quote_job_words(&[]), b"");
-        assert_eq!(
-            quote_job_words(&[b"zsh".to_vec(), b"-l".to_vec()]),
-            br#""zsh","-l""#
-        );
-        let long = vec![b'x'; 600];
-        assert_eq!(quote_job_words(&[long, b"y".to_vec()]).len(), 510);
-    }
+    use super::{bounded_write_slice, expand_bang_command, wrap_shell_quote_cstr};
 
     #[test]
     fn bounded_write_slice_concatenates_truncates_and_nul_terminates() {

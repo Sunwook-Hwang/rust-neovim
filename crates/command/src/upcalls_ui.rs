@@ -5,7 +5,7 @@
 
 macro_rules! ui_services {
     ($($name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?, $declared:ident;)*) => {
-        // SAFETY: `reovim-ui` exports these names with these signatures, as safe functions.
+        // SAFETY: The crate above exports these names with these signatures, as safe functions.
         unsafe extern "C-unwind" {
             $(pub safe fn $name($($arg: $ty),*) $(-> $ret)?;)*
         }

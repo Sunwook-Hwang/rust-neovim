@@ -694,8 +694,7 @@ pub(crate) fn reovim_ex_tabclose(e: &mut ExCommand<'_>) {
         return;
     }
     let Some(tab) = TabpageRef::from_raw(super::ex_docmd_retired::find_tabpage(n)) else {
-        // SAFETY: The typeahead is not being read during a command.
-        unsafe { super::ex_docmd_retired::beep_flush() };
+        super::ex_docmd_retired::beep_flush();
         return;
     };
     if Some(tab) != crate::value::window::host::curtab_live().map(LiveTabpage::raw) {

@@ -630,8 +630,7 @@ pub(crate) fn reovim_ex_operators(e: &mut ExCommand<'_>) {
             begin_line(BeginLineMode::StartOfLine);
         }
         if reovim_base::editor_globals::visual_active() {
-            // SAFETY: The current window and buffer are live on the main thread.
-            unsafe { super::ex_docmd_retired::end_visual_mode() };
+            super::ex_docmd_retired::end_visual_mode();
         }
         match kind {
             ExOperatorKind::Delete => {
@@ -665,8 +664,7 @@ pub(crate) fn reovim_ex_print(e: &mut ExCommand<'_>) {
     while line <= e.line2 && !reovim_base::editor_globals::got_int() {
         super::printing::reovim_print_line(line, mode.number, mode.list, line == e.line1);
         line += 1;
-        // SAFETY: Main-thread interrupt poll.
-        unsafe { super::ex_docmd_retired::os_breakcheck() };
+        super::ex_docmd_retired::os_breakcheck();
     }
     super::ex_docmd_retired::setpcmark();
     set_current_cursor_line(e.line2);
@@ -712,8 +710,7 @@ pub(crate) fn reovim_ex_join(e: &mut ExCommand<'_>) {
         match plan {
             JoinPlan::Noop => return,
             JoinPlan::Beep => {
-                // SAFETY: Main-thread typeahead flush.
-                unsafe { super::ex_docmd_retired::beep_flush() };
+                super::ex_docmd_retired::beep_flush();
                 return;
             }
             JoinPlan::Join {
@@ -781,16 +778,15 @@ pub(crate) fn reovim_ex_copymove(e: &mut ExCommand<'_>) {
 
 pub(crate) fn reovim_ex_submagic(e: &mut ExCommand<'_>) {
     let _guard = MagicOverruleGuard::enter(e.cmdidx);
-    super::global::reovim_ex_substitute_entry(e.as_mut_ptr());
+    super::global::reovim_ex_substitute_entry(e);
 }
 
-pub(crate) extern "C-unwind" fn reovim_ex_submagic_preview(
-    e: *mut Exarg,
+pub(crate) fn reovim_ex_submagic_preview(
+    e: &mut ExCommand<'_>,
     namespace: i32,
     buffer: i32,
 ) -> i32 {
-    // SAFETY: The preview callback gets the running command.
-    let _guard = MagicOverruleGuard::enter(unsafe { (*e).cmdidx });
+    let _guard = MagicOverruleGuard::enter(e.cmdidx);
     super::global::reovim_ex_substitute_preview_entry(e, namespace, buffer)
 }
 
@@ -806,8 +802,7 @@ pub(crate) fn reovim_ex_mark(e: &mut ExCommand<'_>) {
     let _restore_cursor = CursorGuard(current_cursor());
     set_current_cursor_line(e.line2);
     begin_line(BeginLineMode::FirstNonBlank);
-    // SAFETY: Sets a mark at the cursor of the live current window.
-    if unsafe { super::ex_docmd_retired::setmark(mark_char) } == 0 {
+    if super::ex_docmd_retired::setmark(mark_char) == 0 {
         emit_operation_error(OperationError::InvalidMark);
     }
 }
