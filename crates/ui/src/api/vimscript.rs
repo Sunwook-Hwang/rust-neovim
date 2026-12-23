@@ -341,8 +341,7 @@ fn eval(expr: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
     let Some(mut owned) = eval_expr_to_value(string(expr), true, e) else {
         return helpers::nil();
     };
-    let arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    converter::vim_to_object(&mut owned.value, arena, false)
+    converter::vim_to_object(&mut owned.value, a, false)
 }
 
 /// Invoke a Vimscript function directly with caller-owned `Value` (`typval_T`) arguments.
@@ -396,7 +395,6 @@ fn call(
         return helpers::nil();
     }
     let selfdict: *mut VimDict = selfdict.map_or(ptr::null_mut(), core::ptr::from_mut);
-    let arena: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
     let mut values = [empty_value(); 21];
     let mut out = OwnedValue::new(true);
     // SAFETY: `name`/`args` are valid API values (`args.size <= 20` is checked above),
@@ -421,7 +419,7 @@ fn call(
         );
     }
     let result = if e.kind == -1 {
-        converter::vim_to_object(&mut out.value, arena, false)
+        converter::vim_to_object(&mut out.value, a, false)
     } else {
         helpers::nil()
     };

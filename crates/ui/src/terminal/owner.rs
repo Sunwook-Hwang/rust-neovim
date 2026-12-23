@@ -116,7 +116,7 @@ unsafe extern "C" fn reovim_terminal_get_config_string(buf: Terminal, key: *cons
                 continue;
             }
             // Copy strings so nested values and the selected name have independent ownership.
-            let value = vim_to_object(&mut (*item).value, ptr::null_mut(), false);
+            let value = vim_to_object(&mut (*item).value, None, false);
             if value.kind == 4 {
                 return value.data.string.data;
             }

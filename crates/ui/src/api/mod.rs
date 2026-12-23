@@ -1,5 +1,6 @@
 //! Public API contracts share the canonical Object/value and allocator owners.
 pub mod buffer;
+mod builder;
 pub mod command;
 pub mod converter;
 pub mod dispatch;

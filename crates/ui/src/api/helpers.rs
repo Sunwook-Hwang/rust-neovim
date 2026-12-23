@@ -1651,7 +1651,7 @@ pub unsafe fn try_dict_get_value(
         }
         Some(super::converter::vim_to_object(
             &mut (*item).value,
-            arena,
+            arena.as_mut(),
             true,
         ))
     }
@@ -1671,7 +1671,7 @@ pub(crate) unsafe fn dict_get(
             set_error(err, 1, &out);
             return nil();
         }
-        super::converter::vim_to_object(&mut (*item).value, arena, true)
+        super::converter::vim_to_object(&mut (*item).value, arena.as_mut(), true)
     }
 }
 pub(crate) unsafe fn writable(
@@ -1725,7 +1725,8 @@ pub(crate) unsafe fn dict_set(
                     );
                 }
                 if retval {
-                    ret = super::converter::vim_to_object(&mut (*item).value, arena, false);
+                    ret =
+                        super::converter::vim_to_object(&mut (*item).value, arena.as_mut(), false);
                 }
                 value::reovim_tv_dict_item_remove(d, item);
             }
@@ -1739,7 +1740,8 @@ pub(crate) unsafe fn dict_set(
                 value::reovim_tv_dict_add(d, item);
             } else {
                 if retval {
-                    ret = super::converter::vim_to_object(&mut (*item).value, arena, false);
+                    ret =
+                        super::converter::vim_to_object(&mut (*item).value, arena.as_mut(), false);
                 }
                 let mut type_error = false;
                 if d == crate::value::expression::evaluator::eval_host::vim_dict()

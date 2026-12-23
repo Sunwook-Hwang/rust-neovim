@@ -607,6 +607,12 @@ impl<'a> ListMut<'a> {
         self.0.append_number(n);
     }
 
+    /// Moves `value` to the end of the list.
+    #[inline]
+    pub fn append_value(&mut self, value: Value) {
+        self.0.append_owned(value);
+    }
+
     /// Appends a byte string to the list.
     #[inline]
     pub fn append_bytes(&mut self, bytes: &[u8]) {
@@ -749,6 +755,13 @@ impl<'a> DictMut<'a> {
     #[inline]
     pub fn add_value(&mut self, key: &[u8], value: Value) -> i32 {
         self.0.add_owned(key, value)
+    }
+
+    /// Moves `value` into the dictionary under `key`, together with the reference that a list or
+    /// dictionary value holds. Returns whether `key` was free; if not, `value` is released.
+    #[inline]
+    pub fn insert_value(&mut self, key: &[u8], value: Value) -> bool {
+        self.0.insert(key, value, false)
     }
 
     /// Transfers an owned dictionary (`refs >= 1`) into `self` under `key`.
@@ -1292,19 +1305,26 @@ impl Dict {
     /// Inserts an owned `Value` under `key` into this dictionary.
     #[inline]
     pub fn add_owned(&mut self, key: &[u8], value: Value) -> i32 {
+        i32::from(self.insert(key, value, true))
+    }
+
+    /// Moves `value` under `key`, or releases it when the key is taken. With `share`, the caller
+    /// keeps its reference to a list or dictionary and the dictionary takes one of its own.
+    #[inline]
+    fn insert(&mut self, key: &[u8], value: Value, share: bool) -> bool {
         // SAFETY: ownership of `value` transfers even when duplicate insertion fails.
         unsafe {
             let item = dict_item_alloc(key.as_ptr(), key.len());
             (*item).value.kind = value.kind;
             (*item).value.data = value.data;
             match value.kind {
-                LIST => {
+                LIST if share => {
                     let l = value.data.list;
                     if !l.is_null() {
                         (*l).refs += 1;
                     }
                 }
-                DICT => {
+                DICT if share => {
                     let d = value.data.dict;
                     if ptr::eq(d, self) {
                         self.refs += 1;
@@ -1316,9 +1336,9 @@ impl Dict {
             }
             if dict_add(self, item) == 0 {
                 dict_item_free(item);
-                return 0;
+                return false;
             }
-            1
+            true
         }
     }
 

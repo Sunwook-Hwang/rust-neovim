@@ -80,7 +80,8 @@ fn should_decode_as_blob(bytes: Option<&[u8]>, force_blob: bool) -> bool {
     force_blob || bytes.is_some_and(|slice| slice.contains(&0))
 }
 
-pub(crate) fn decode_bytes(bytes: Option<&[u8]>, force_blob: bool) -> Value {
+/// A string value, or a blob when `bytes` holds a NUL or `force_blob` is set.
+pub fn decode_bytes(bytes: Option<&[u8]>, force_blob: bool) -> Value {
     let mut result = Value::unknown();
     if should_decode_as_blob(bytes, force_blob) {
         let b = result.alloc_blob();

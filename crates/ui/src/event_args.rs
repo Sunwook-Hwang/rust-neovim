@@ -60,6 +60,35 @@ pub(crate) fn take_lua_ref(object: &mut ApiObject) -> Option<i32> {
     Some(reference)
 }
 
+/// The content of an [`ApiObject`], borrowed from it to be changed.
+pub(crate) enum ContentMut<'a> {
+    Elements(&'a mut [ApiObject]),
+    Pairs(&'a mut [ApiPair]),
+    /// Any other value, or an object whose `kind` is unknown.
+    Scalar(&'a mut ApiObject),
+}
+
+pub(crate) fn content_mut(object: &mut ApiObject) -> ContentMut<'_> {
+    let value = ApiValue::decode(object);
+    // SAFETY: a container holds `size` live elements, which belong to `object`, and `object` stays
+    // exclusively borrowed as long as they are.
+    unsafe {
+        match value {
+            Some(ApiValue::Array(array)) if array_items(array).is_empty() => {
+                ContentMut::Elements(&mut [])
+            }
+            Some(ApiValue::Array(&ApiArray { items, size, .. })) => {
+                ContentMut::Elements(core::slice::from_raw_parts_mut(items, size))
+            }
+            Some(ApiValue::Dict(dict)) if dict_pairs(dict).is_empty() => ContentMut::Pairs(&mut []),
+            Some(ApiValue::Dict(&ApiDict { items, size, .. })) => {
+                ContentMut::Pairs(core::slice::from_raw_parts_mut(items, size))
+            }
+            _ => ContentMut::Scalar(object),
+        }
+    }
+}
+
 /// The content of an event argument.
 #[derive(Clone, Copy)]
 pub(crate) enum Arg<'a> {

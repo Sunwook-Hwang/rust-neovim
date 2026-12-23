@@ -347,7 +347,7 @@ fn get_var(name: String, arena: *mut Arena, err: &mut Error) -> Object {
         if item.is_null() {
             return missing_var(key_bytes, err);
         }
-        converter::vim_to_object(&mut (*item).value, arena, true)
+        converter::vim_to_object(&mut (*item).value, arena.as_mut(), true)
     }
 }
 fn format_missing_var_error(key: Option<&[u8]>) -> Vec<u8> {
