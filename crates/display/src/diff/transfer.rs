@@ -1,6 +1,6 @@
 //! Copy a range of changed lines between diff buffers, preserving marks and folds.
 use super::{
-    Block, BlockList, BlockSpan, Buffers, DiffTabs, compact_blocks,
+    Block, BlockSlot, BlockSpan, Buffers, DiffTabs, compact_blocks,
     compare::reovim_diff_equal_entry, retired::diff_tabs, status::reovim_diff_fold_update,
 };
 use crate::{
@@ -205,7 +205,7 @@ pub(super) fn reovim_diffgetput(
                 {
                     removed = Some(BlockSpan::from_block(&blocks[idx]));
                     blocks.remove(idx);
-                    compact_blocks(field::<*mut BlockList>(
+                    compact_blocks(&mut *field::<BlockSlot>(
                         *crate::value::window::host::current_tab(),
                         tabs.first,
                     ));

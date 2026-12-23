@@ -196,7 +196,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_xdiff_out(
     0
 }
 
-use super::{Block, BlockList, Buffers, DiffTabs, compact_blocks, diff_copy_entry, ensure_blocks};
+use super::{Block, BlockList, Buffers, DiffTabs, compact_blocks, diff_copy_entry};
 use core::ptr;
 
 pub(super) fn reovim_clear_diffin(filename: *const u8, data: &mut *mut u8) {
@@ -346,20 +346,20 @@ pub(super) fn reovim_diff_read(
     hunks: &[Hunk],
     tabs: &DiffTabs,
 ) -> bool {
-    let Some(tab) = crate::value::window::host::curtab_live_mut() else {
+    let Some(mut tab) = crate::value::window::host::curtab_live_mut() else {
         return false;
     };
-    let head = tab.field_ptr(tabs.first_field()).cast::<*mut BlockList>();
     let buffers = tab.as_ref().read(tabs.buffers_field());
+    let slot = tabs.blocks_mut(&mut tab);
+    let blocks = slot.get_or_insert_default();
     // SAFETY: Main-thread read of current tab diff state and optional external diff file.
     unsafe {
-        let blocks = ensure_blocks(head);
         if internal {
             merge_internal(blocks, &buffers, src as usize, dst as usize, hunks);
         } else {
             let file = os_fopen(filename, c"r".as_ptr().cast());
             if file.is_null() {
-                compact_blocks(head);
+                compact_blocks(slot);
                 return false;
             }
             let mut style = Style::Unknown;
@@ -372,7 +372,7 @@ pub(super) fn reovim_diff_read(
             );
             fclose(file);
         }
-        compact_blocks(head);
+        compact_blocks(slot);
         true
     }
 }

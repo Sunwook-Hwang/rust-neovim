@@ -53,30 +53,13 @@ impl Block {
 
 type BlockList = Vec<Block>;
 
-/// Ensure a tabpage's `BlockList` is allocated and return a mutable reference to it.
-///
-/// # Safety
-/// `head` must point to a valid tabpage `tp_first_diff` slot.
-unsafe fn ensure_blocks<'a>(head: *mut *mut BlockList) -> &'a mut BlockList {
-    // SAFETY: Caller guarantees `head` is a valid `tp_first_diff` slot.
-    unsafe {
-        if (*head).is_null() {
-            *head = Box::into_raw(Box::new(Vec::new()));
-        }
-        &mut **head
-    }
-}
+/// A tabpage's `tp_first_diff`: `None` (null), or the blocks the tabpage owns.
+type BlockSlot = Option<Box<BlockList>>;
 
-/// Free a tabpage's `BlockList` if it is empty so `tp_first_diff` stays null when no diffs exist.
-///
-/// # Safety
-/// `head` must point to a valid tabpage `tp_first_diff` slot.
-unsafe fn compact_blocks(head: *mut *mut BlockList) {
-    // SAFETY: Caller guarantees `head` is a valid `tp_first_diff` slot.
-    unsafe {
-        if !(*head).is_null() && (**head).is_empty() {
-            reovim_diff_clear(head);
-        }
+/// Free the blocks if none is left, so `tp_first_diff` stays null when no diffs exist.
+fn compact_blocks(slot: &mut BlockSlot) {
+    if slot.as_ref().is_some_and(|blocks| blocks.is_empty()) {
+        *slot = None;
     }
 }
 
@@ -164,17 +147,6 @@ fn reovim_diff_linematch(block: &Block, buffers: &Buffers, enabled: bool, limit:
 
 fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i32 {
     BlockSpan::from_block(block).max_diff_length(active_mask(buffers))
-}
-
-fn reovim_diff_clear(first: *mut *mut BlockList) {
-    // SAFETY: `first` points to a tabpage `tp_first_diff` slot holding null or `Box<BlockList>`.
-    unsafe {
-        let raw = *first;
-        if !raw.is_null() {
-            *first = ptr::null_mut();
-            drop(Box::from_raw(raw));
-        }
-    }
 }
 
 /// Partition a diff block according to linematch `decisions` into one or more `BlockSpan`s.
@@ -469,7 +441,7 @@ fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) 
         let Some(tab) = curtab_live() else {
             return;
         };
-        let spans = DiffTabs::spans_from_head(tab.read(tabs.first_field()));
+        let spans = tabs.spans(tab);
         let line = from_win.read(win::TOPLINE);
         let (to_buf_ptr, last) = {
             let Some(to_buf) = to_win.as_ref().buffer() else {
@@ -566,10 +538,17 @@ impl DiffTabs {
         FieldOffset::new(self.first)
     }
 
-    fn spans_from_head(head: *const BlockList) -> Vec<BlockSpan> {
-        // SAFETY: `head` is null or points to a live `BlockList` owned by the tabpage.
-        let slice = unsafe { head.as_ref().map_or(&[][..], Vec::as_slice) };
-        collect_spans(slice)
+    /// The slot that owns `tab`'s blocks.
+    fn blocks_mut<'a>(&self, tab: &'a mut LiveTabpageMut<'_>) -> &'a mut BlockSlot {
+        // SAFETY: `tp_first_diff` of a live tabpage is null or a `Box<BlockList>`, which is the layout
+        // of `Option<Box<BlockList>>`, and `tab` is borrowed for as long as the slot.
+        unsafe { &mut *tab.field_ptr(self.first_field()).cast::<BlockSlot>() }
+    }
+
+    fn spans(&self, tab: LiveTabpage<'_>) -> Vec<BlockSpan> {
+        // SAFETY: `tp_first_diff` of a live tabpage is null or points to the blocks it owns.
+        let blocks = unsafe { tab.read(self.first_field()).as_ref() };
+        collect_spans(blocks.map_or(&[][..], Vec::as_slice))
     }
 
     fn slot(&self, tab: LiveTabpage<'_>, buffer: *mut c_void) -> Option<usize> {
@@ -599,7 +578,8 @@ impl DiffTabs {
     }
 
     fn updated_spans(&self) -> Vec<BlockSpan> {
-        Self::spans_from_head(self.updated_head())
+        self.updated_head();
+        curtab_live().map_or_else(Vec::new, |tab| self.spans(tab))
     }
 }
 

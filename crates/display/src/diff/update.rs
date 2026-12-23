@@ -1,13 +1,12 @@
 //! Rebuild a tab's diff blocks, combining the sections between ordered anchors.
 pub(super) use super::retired::diff_update_host;
 use super::{
-    BlockList, Buffers, SLOTS,
+    BlockSlot, Buffers, SLOTS,
     anchors::{self, Anchors, MAX_ANCHORS},
     diff_redraw,
     files::{self, Files, Io},
     hunk,
     options::reovim_diff_internal,
-    reovim_diff_clear,
 };
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 use crate::{
@@ -27,10 +26,14 @@ pub(super) struct Update {
 type Lines = [[i32; MAX_ANCHORS]; SLOTS];
 
 impl Update {
-    fn first(&self) -> *mut *mut BlockList {
-        crate::value::window::host::curtab_live_mut().map_or(ptr::null_mut(), |t| {
-            t.field_ptr(self.files.tabs.first_field()).cast()
-        })
+    fn take_blocks(&self) -> BlockSlot {
+        let mut tab = crate::value::window::host::curtab_live_mut()?;
+        self.files.tabs.blocks_mut(&mut tab).take()
+    }
+
+    fn has_blocks(&self) -> bool {
+        crate::value::window::host::curtab_live()
+            .is_some_and(|tab| !tab.read(self.files.tabs.first_field()).is_null())
     }
 
     fn buffers(&self) -> Buffers {
@@ -69,31 +72,21 @@ fn section(row: &[i32; MAX_ANCHORS], index: usize, count: usize) -> (i32, i32) {
     (start, end)
 }
 
-fn join_section(
-    first: *mut *mut BlockList,
-    previous: *mut BlockList,
-    lines: &Lines,
-    anchor: usize,
-) {
-    // SAFETY: `first` points to a live `BlockList` head and `previous` is null or a live `Box<BlockList>`.
-    unsafe {
-        if let Some(cur) = (*first).as_mut() {
-            for block in cur.iter_mut() {
-                for (line, row) in block.line.iter_mut().zip(lines) {
-                    if row[anchor] > 0 {
-                        *line += row[anchor] - 1;
-                    }
+fn join_section(first: &mut BlockSlot, previous: BlockSlot, lines: &Lines, anchor: usize) {
+    if let Some(cur) = first {
+        for block in cur.iter_mut() {
+            for (line, row) in block.line.iter_mut().zip(lines) {
+                if row[anchor] > 0 {
+                    *line += row[anchor] - 1;
                 }
             }
         }
-        if !previous.is_null() {
-            let mut prev_vec = Box::from_raw(previous);
-            if !(*first).is_null() {
-                let cur_vec = Box::from_raw(*first);
-                prev_vec.extend(*cur_vec);
-            }
-            *first = Box::into_raw(prev_vec);
+    }
+    if let Some(mut joined) = previous {
+        if let Some(cur) = first.take() {
+            joined.extend(*cur);
         }
+        *first = Some(joined);
     }
 }
 
@@ -128,17 +121,9 @@ fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
         let mut lines = [[0; MAX_ANCHORS]; SLOTS];
         let count = h.anchors(&mut lines);
         for index in 0..=count {
-            let previous = if index == 0 {
-                ptr::null_mut()
-            } else {
-                h.first().replace(ptr::null_mut())
-            };
+            let previous = if index == 0 { None } else { h.take_blocks() };
             let (start, end) = section(&lines[src], index, count);
             if !files::reovim_diff_write(h.buffers()[src], &mut io.original, start, end, files) {
-                if !previous.is_null() {
-                    *h.first() = previous;
-                    reovim_diff_clear(h.first());
-                }
                 return;
             }
             for (slot, row) in lines.iter().enumerate().skip(src + 1) {
@@ -166,8 +151,10 @@ fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
                 hunk::reovim_clear_diffout(io.output.filename, &mut io.output.hunks);
             }
             hunk::reovim_clear_diffin(io.original.filename, &mut io.original.memory.data);
-            if index != 0 {
-                join_section(h.first(), previous, &lines, index - 1);
+            if index != 0
+                && let Some(mut tab) = crate::value::window::host::curtab_live_mut()
+            {
+                join_section(tabs.blocks_mut(&mut tab), previous, &lines, index - 1);
             }
         }
     }
@@ -183,8 +170,7 @@ pub(super) fn reovim_ex_diffupdate(force: bool) {
         }
         let files = h.files;
         let tabs = files.tabs;
-        let had_diffs = !(*h.first()).is_null();
-        reovim_diff_clear(h.first());
+        let had_diffs = h.take_blocks().is_some();
         if let Some(mut tab) = crate::value::window::host::curtab_live_mut() {
             tab.write(tabs.invalid_field(), 0);
         }
@@ -208,7 +194,7 @@ pub(super) fn reovim_ex_diffupdate(force: bool) {
                 cur_win.write(reovim_state::typed_refs::win::VALID_CURSOR, valid_cursor);
             }
         }
-        if had_diffs || !(*h.first()).is_null() {
+        if had_diffs || h.has_blocks() {
             diff_redraw(true);
             let cur_buf = crate::value::window::host::curbuf_live()
                 .map_or(ptr::null_mut(), LiveBuffer::as_ptr);

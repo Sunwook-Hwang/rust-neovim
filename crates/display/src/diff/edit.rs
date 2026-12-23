@@ -1,8 +1,8 @@
 //! Adjust the diff block list when an edit inserts or removes buffer lines.
 use super::{
-    Block, BlockList, Buffers, DiffTabs, active_slots, compact_blocks,
-    compare::reovim_diff_check_unchanged, ensure_blocks, options::reovim_diff_internal,
-    retired::diff_tabs, retired::diff_update_host,
+    Block, BlockSlot, Buffers, DiffTabs, active_slots, compact_blocks,
+    compare::reovim_diff_check_unchanged, options::reovim_diff_internal, retired::diff_tabs,
+    retired::diff_update_host,
 };
 use crate::options::field;
 use core::ffi::c_void;
@@ -99,8 +99,8 @@ fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTa
             *field::<i32>(tab, h.update) = 1;
         }
         let slots = &*field::<Buffers>(tab, h.buffers);
-        let head = field::<*mut BlockList>(tab, h.first);
-        let blocks = ensure_blocks(head);
+        let slot_blocks = &mut *field::<BlockSlot>(tab, h.first);
+        let blocks = slot_blocks.get_or_insert_default();
         let mut idx = 0usize;
         loop {
             let before_next = idx >= blocks.len()
@@ -173,7 +173,7 @@ fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTa
             }
         }
         blocks.retain(|b| !active_slots(slots).all(|i| b.count[i] == 0));
-        compact_blocks(head);
+        compact_blocks(slot_blocks);
         if tab == *crate::value::window::host::current_tab() {
             reovim_base::editor_globals::set_need_diff_redraw(true);
             reovim_base::editor_globals::set_diff_need_scrollbind(true);

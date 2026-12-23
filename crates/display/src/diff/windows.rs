@@ -1,6 +1,6 @@
 //! Save and restore window-local settings when entering or leaving diff mode.
 use super::{
-    reovim_diff_buf_add, reovim_diff_buf_adjust, reovim_diff_buf_clear, reovim_diff_clear,
+    BlockSlot, reovim_diff_buf_add, reovim_diff_buf_adjust, reovim_diff_buf_clear,
     retired::diff_update_host,
     retired::{diff_tabs, diff_window_host},
 };
@@ -312,7 +312,7 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
             let tab = *crate::value::window::host::current_tab();
             *field::<i32>(tab, tabs.invalid) = 0;
             *field::<i32>(tab, tabs.update) = 0;
-            reovim_diff_clear(field(tab, tabs.first));
+            *field::<BlockSlot>(tab, tabs.first) = None;
             horizontal_scroll(false);
         }
     }

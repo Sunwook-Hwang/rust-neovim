@@ -1,7 +1,7 @@
 //! Window-visible diff status, filler rows and cached inline ranges.
 pub(super) use super::retired::diff_tabs;
 use super::{
-    Block, BlockList, BlockSpan, Buffers, DiffTabs, SLOTS, active_slots,
+    Block, BlockSlot, BlockSpan, Buffers, DiffTabs, SLOTS, active_slots,
     compare::reovim_diff_equal_entry, reovim_diff_check_sanity, reovim_diff_linematch,
     reovim_diff_set_topline, reovim_get_max_diff_length, reovim_run_linematch_algorithm,
     update::reovim_ex_diffupdate,
@@ -32,14 +32,12 @@ pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
     let Some(slot) = tabs.current_slot(cur_buf.as_ptr()) else {
         return;
     };
-    // SAFETY: `tabs.current_head()` is null or points to a live `BlockList` owned by `curtab`.
-    unsafe {
-        if let Some(blocks) = tabs.current_head().cast_mut().as_mut()
-            && let Some(idx) = find_block_idx(blocks, slot, line)
-        {
-            blocks[idx].has_changes = false;
-            blocks[idx].changes.clear();
-        }
+    if let Some(mut tab) = crate::value::window::host::curtab_live_mut()
+        && let Some(blocks) = tabs.blocks_mut(&mut tab)
+        && let Some(idx) = find_block_idx(blocks, slot, line)
+    {
+        blocks[idx].has_changes = false;
+        blocks[idx].changes.clear();
     }
 }
 
@@ -150,8 +148,7 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
             return 0;
         }
         let tab = *crate::value::window::host::current_tab();
-        let first = field::<*mut BlockList>(tab, tabs.first);
-        let Some(blocks) = (*first).as_mut() else {
+        let Some(blocks) = (*field::<BlockSlot>(tab, tabs.first)).as_mut() else {
             return 0;
         };
         let Some(mut idx) = find_block_idx(blocks, slot, line) else {
