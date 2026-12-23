@@ -7,6 +7,7 @@ use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_byte
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use source::{Cursor, Name, NameError, with_cursor};
+use std::borrow::Cow;
 use std::ffi::CString;
 pub mod buffer_builtins;
 pub mod capture;
@@ -1601,22 +1602,22 @@ fn parse_lit_string_cstr(input: &CStr, evaluate: bool, interpolate: bool) -> Lit
     }
 }
 
-/// `'text'`, or with `interpolate` the part of `$'text{expr}'` up to the next `{` or the end.
-fn eval_lit_string(
-    cursor: &mut Cursor<'_>,
-    ret: &mut Value,
+/// Moves over `'text'`, or with `interpolate` over the part of `$'text{expr}'` up to the next `{`
+/// or the end. The text it stands for is only complete with `evaluate`.
+fn read_lit_string<'a>(
+    cursor: &mut Cursor<'a>,
     evaluate: bool,
     interpolate: bool,
-) -> bool {
+) -> Option<Cow<'a, [u8]>> {
     let input = cursor.rest();
     match parse_lit_string_cstr(input, evaluate, interpolate) {
         LitStringOutcome::StrayCurly => {
             safe_tv::emit_string_error(STRAY_CURLY, input);
-            false
+            None
         }
         LitStringOutcome::MissingQuote => {
             safe_tv::emit_string_error(c"E115: Missing quote: %s", input);
-            false
+            None
         }
         LitStringOutcome::Parsed {
             consumed,
@@ -1624,16 +1625,18 @@ fn eval_lit_string(
             end,
             unescaped,
         } => {
-            if evaluate {
-                let bytes = unescaped
-                    .as_deref()
-                    .unwrap_or(&input.to_bytes()[start..end]);
-                safe_tv::set_string_bytes(ret, bytes);
-            }
             cursor.advance(consumed);
-            true
+            Some(unescaped.map_or_else(|| Cow::Borrowed(&input.to_bytes()[start..end]), Cow::Owned))
         }
     }
+}
+/// `'text'`.
+fn eval_lit_string(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> bool {
+    let text = read_lit_string(cursor, evaluate, false);
+    if evaluate && let Some(text) = &text {
+        safe_tv::set_string_bytes(ret, text);
+    }
+    text.is_some()
 }
 /// `[item, ...]`.
 fn eval_list(
@@ -1816,17 +1819,21 @@ fn eval_interp_string(
     cursor.advance(2);
     let mut out = Vec::with_capacity(80);
     loop {
-        let mut part = empty_value();
-        let parsed = if double_quoted {
-            parser::eval_string(cursor, &mut part, evaluate, true)
+        if double_quoted {
+            let part = out.len();
+            if !parser::read_string(cursor, evaluate.then_some(&mut out), true) {
+                break;
+            }
+            // A "\x00" ends this part, not the whole string.
+            if let Some(len) = out[part..].iter().position(|&b| b == 0) {
+                out.truncate(part + len);
+            }
         } else {
-            eval_lit_string(cursor, &mut part, evaluate, true)
-        };
-        if !parsed {
-            break;
+            let Some(text) = read_lit_string(cursor, evaluate, true) else {
+                break;
+            };
+            out.extend_from_slice(&text);
         }
-        out.extend_from_slice(TypvalRef::from_ref(&part).as_str_bytes().unwrap_or(b""));
-        TypvalMut::from_mut(&mut part).clear();
         if cursor.peek() != b'{' {
             cursor.advance(1);
             break;

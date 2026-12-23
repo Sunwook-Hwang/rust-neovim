@@ -438,8 +438,8 @@ pub(super) fn eval7(
             eval_number(cursor, ret, evaluate, want_string)
                 && (!evaluate || leaders.is_empty() || eval7_leader(ret, true, &mut leaders)),
         ),
-        b'"' => Some(eval_string(cursor, ret, evaluate, false)),
-        b'\'' => Some(eval_lit_string(cursor, ret, evaluate, false)),
+        b'"' => Some(eval_string(cursor, ret, evaluate)),
+        b'\'' => Some(eval_lit_string(cursor, ret, evaluate)),
         b'[' => Some(eval_list(e, cursor, ret, context.as_deref_mut())),
         b'#' if cursor.peek_at(1) == b'{' => {
             cursor.advance(1);
@@ -782,11 +782,24 @@ fn push_special_key(bytes: &[u8], out: &mut Vec<u8>) -> Option<usize> {
     (len != 0).then_some(used)
 }
 
-/// `"text"`, or with `interpolate` the part of `$"text{expr}"` up to the next `{` or the end.
-pub(super) fn eval_string(
+/// `"text"`.
+fn eval_string(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> bool {
+    if !evaluate {
+        return read_string(cursor, None, false);
+    }
+    let mut text = Vec::new();
+    let valid = read_string(cursor, Some(&mut text), false);
+    if valid {
+        safe_tv::set_string_bytes(ret, &text);
+    }
+    valid
+}
+
+/// Moves over `"text"`, or with `interpolate` over the part of `$"text{expr}"` up to the next `{`
+/// or the end, and appends the text to `out`.
+pub(super) fn read_string(
     cursor: &mut Cursor<'_>,
-    ret: &mut Value,
-    evaluate: bool,
+    out: Option<&mut Vec<u8>>,
     interpolate: bool,
 ) -> bool {
     let source = cursor.bytes();
@@ -818,22 +831,22 @@ pub(super) fn eval_string(
         safe_tv::emit_string_error(c"E114: Missing quote: %s", cursor.rest());
         return false;
     }
-    if !evaluate {
+    let Some(out) = out else {
         cursor.advance(idx + off);
         return true;
-    }
-    let mut out = Vec::with_capacity(idx.saturating_sub(off));
+    };
+    out.reserve(idx.saturating_sub(off));
     let mut pos = off;
     while pos < source.len() && source[pos] != b'"' {
         match source[pos] {
             b'\\' => {
                 pos += 1;
-                if let Some(consumed) = decode_string_backslash_escape(&source[pos..], &mut out) {
+                if let Some(consumed) = decode_string_backslash_escape(&source[pos..], out) {
                     pos += consumed;
                     continue;
                 }
                 if source[pos] == b'<'
-                    && let Some(consumed) = push_special_key(&source[pos..], &mut out)
+                    && let Some(consumed) = push_special_key(&source[pos..], out)
                 {
                     pos += consumed;
                     continue;
@@ -847,7 +860,6 @@ pub(super) fn eval_string(
         out.extend_from_slice(&source[pos..pos + step]);
         pos += step;
     }
-    safe_tv::set_string_bytes(ret, &out);
     if source.get(pos) == Some(&b'"') && !interpolate {
         pos += 1;
     }
