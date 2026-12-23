@@ -703,11 +703,12 @@ fn fix_columns(
             new_cols,
             mode,
         );
+        // The column check reads the window's cursor: it must already hold the new position.
+        win.write(win_fields::CURSOR, cursor_pos);
         cursor::reovim_check_cursor_col(raw_win);
         cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
         cursor::viewport::reovim_invalidate_botline_win(raw_win);
     }
-    win.write(win_fields::CURSOR, cursor_pos);
 }
 fn mutate_after_undo(
     b: BufferRef,
