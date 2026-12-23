@@ -609,8 +609,9 @@ fn eval_func(
     let name = name.as_cstr().unwrap_or(c"");
     let called = get_func_tv(e, (name, length), ret, cursor, context, &mut call);
     if !evaluate && ret.kind == UNKNOWN && cursor.peek() == b'(' {
+        // What follows is parsed as another call. The value owns its name, so there is none.
         ret.kind = FUNC;
-        ret.data.string = crate::value::host::empty().cast_mut();
+        ret.data.string = ptr::null_mut();
     }
     if evaluate && safe_tv::is_aborting() {
         if called {
