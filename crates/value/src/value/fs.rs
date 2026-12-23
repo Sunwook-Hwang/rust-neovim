@@ -363,25 +363,6 @@ fn find_tabpage_safe<'a>(tab_nr: i32) -> Option<reovim_base::typed_refs::LiveTab
     }
 }
 
-/// Pure Safe Rust lookup of a window by 1-based number or window handle (`>= 1000`) within `tab`.
-fn find_window_safe<'a>(
-    win_nr: i32,
-    tab: Option<reovim_base::typed_refs::LiveTabpage<'a>>,
-) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-    if win_nr == 0 {
-        return crate::value::window::host::curwin_live();
-    }
-    let search_tab = tab.or_else(crate::value::window::host::curtab_live)?;
-    let mut wins = core::iter::successors(search_tab.first_win(), |w| w.next());
-    if win_nr >= 1000 {
-        wins.find(|w| w.handle() == win_nr)
-    } else if win_nr > 0 {
-        wins.nth((win_nr - 1) as usize)
-    } else {
-        None
-    }
-}
-
 // Scope parsing retains Native argument narrowing, lookup order and diagnostics.
 fn directory_scope(
     h: Fs,
@@ -430,7 +411,7 @@ fn directory_scope(
         }
     }
     if req.win_nr > 0 {
-        window = find_window_safe(req.win_nr, tab);
+        window = crate::value::window::find_win_by_nr_live_view(req.win_nr, tab);
         if window.is_none() {
             crate::message::emsg_cstr(c"E5002: Cannot find window number.");
             return None;

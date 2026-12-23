@@ -1441,6 +1441,9 @@ impl<'a> LiveTabpage<'a> {
         self.read_linked(tab::FRAME)
     }
 
+    // `tp_curwin`, `tp_prevwin`, `tp_firstwin` and `tp_lastwin` are saved when a tab page is
+    // left. For the current tab page they are stale: use `curwin`, `prevwin`, `firstwin` and
+    // `lastwin` instead.
     #[inline(always)]
     pub fn current_win(self) -> Option<LiveWindow<'a>> {
         self.read_linked(tab::CURRENT)

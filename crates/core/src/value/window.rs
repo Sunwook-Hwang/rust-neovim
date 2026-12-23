@@ -882,7 +882,7 @@ pub unsafe extern "C" fn reovim_win_findbuf(args: *mut Value, list: *mut List) {
 }
 /// Pure Safe Rust lookup of a live window in `tp` (defaulting to current tabpage) by 1-based number
 /// or window handle (`nr >= 1000`).
-fn find_win_by_nr_live_view<'a>(
+pub fn find_win_by_nr_live_view<'a>(
     mut nr: i32,
     tp: Option<reovim_base::typed_refs::LiveTabpage<'a>>,
 ) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
