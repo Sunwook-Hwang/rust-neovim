@@ -377,20 +377,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_same_file_nonunix(
 }
 
 /// # Safety
-/// Checks both `reovim_bufref_valid` and `reovim_win_valid_any_tab` for `reovim-text::spell_language`.
-#[unsafe(export_name = "reovim_upcall_l3_bufref_and_win_valid")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_bufref_and_win_valid(
-    bufref: *mut c_void,
-    w: *mut c_void,
-) -> bool {
-    // SAFETY: caller guarantees `bufref` points to an initialized `Reference`.
-    unsafe {
-        crate::value::window::reovim_bufref_valid(bufref.cast())
-            && crate::value::window::reovim_win_valid_any_tab(w)
-    }
-}
-
-/// # Safety
 /// Emits the wrap-around navigation warning unless `shortmess` contains `'s'`.
 #[unsafe(export_name = "reovim_upcall_l3_nav_wrap_warn")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_nav_wrap_warn(backwards: bool) {
