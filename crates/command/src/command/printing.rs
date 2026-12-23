@@ -794,12 +794,14 @@ pub(crate) fn reovim_ex_z(e: &mut ExCommand<'_>) {
 }
 
 fn separator() {
-    let columns = crate::value::window::host::columns_val();
     // SAFETY: Main-thread message output is initialized.
     unsafe {
         crate::message::msg_putchar(i32::from(b'\n'));
-        for _ in 1..columns {
+        // Each character may wait at the more prompt, where the terminal can be resized.
+        let mut column = 1;
+        while column < crate::value::window::host::columns_val() {
             crate::message::msg_putchar(i32::from(b'-'));
+            column += 1;
         }
     }
 }

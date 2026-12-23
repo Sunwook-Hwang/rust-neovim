@@ -2736,9 +2736,8 @@ fn more_prompt(typed: i32) -> bool {
                     host::resize_events_ptr(),
                 )
             };
-            let rows = host::rows_val();
             let mut scroll;
-            match classify_pager_key(code, rows) {
+            match classify_pager_key(code, host::rows_val()) {
                 PagerAction::Scroll(delta) => scroll = delta,
                 PagerAction::ScrollToEnd => {
                     scroll = 999999;
@@ -2751,7 +2750,7 @@ fn more_prompt(typed: i32) -> bool {
                         crate::upcalls_l5_input::reovim_upcall_l5i_buf_typeahead_noflush(
                             i32::from(b':'),
                         );
-                        reovim_base::editor_globals::set_cmdline_row(rows - 1);
+                        reovim_base::editor_globals::set_cmdline_row(host::rows_val() - 1);
                         reovim_base::editor_globals::set_skip_redraw(true);
                         host::set_wait_return(false);
                     }
@@ -2761,7 +2760,7 @@ fn more_prompt(typed: i32) -> bool {
                         reovim_base::editor_globals::set_got_int(true);
                         reovim_base::editor_globals::set_quit_more(true);
                     }
-                    reovim_base::editor_globals::set_lines_left(rows - 1);
+                    reovim_base::editor_globals::set_lines_left(host::rows_val() - 1);
                 }
                 PagerAction::ProcessEvents => {
                     retired::multiqueue_process_events(host::resize_events_ptr().cast());
@@ -2774,6 +2773,8 @@ fn more_prompt(typed: i32) -> bool {
                 }
             }
             debug_assert!(scroll == 0 || !redraw);
+            // Read after the events: one of them may have resized the screen.
+            let rows = host::rows_val();
             if scroll != 0 || redraw {
                 if scroll < 0 || redraw {
                     let mut chunk = SCROLLBACK.with(|sb| {
