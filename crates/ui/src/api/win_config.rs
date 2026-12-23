@@ -1749,9 +1749,6 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: &Config, e: &mut Error) ->
 }
 fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, was_split: bool) -> bool {
     let win = wref.as_ptr();
-    if !was_split {
-        clear_float_config_fields(c);
-    }
     // SAFETY: `wref` is a live `WindowRef` on the main thread.
     unsafe {
         if o.has(OptionKey::Width) {
@@ -1759,6 +1756,10 @@ fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, was_split: bo
         }
         if o.has(OptionKey::Height) {
             window::reovim_win_setheight_win(c.height, win);
+        }
+        // `width` and `height` are fields of a float too: they are used before being cleared.
+        if !was_split {
+            clear_float_config_fields(c);
         }
         window::reovim_merge_win_config(
             wref.field_ptr(win::CONFIG).cast(),
