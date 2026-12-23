@@ -202,11 +202,14 @@ fn vertical(start_column: bool, up: bool) {
             == 1
         {
             if start_column {
+                // The column lookup moves a start position that is past the end of a shortened line
+                // back to its end. That is where the insert starts from now on: '[ is set from it.
+                let mut start = reovim_base::editor_globals::INSSTART.get();
+                let column = crate::input::edit::movement::start_column(&mut start);
+                reovim_base::editor_globals::INSSTART.set(start);
                 crate::input::edit::lifecycle::advance(
                     reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),
-                    crate::input::edit::movement::start_column(
-                        &mut reovim_base::editor_globals::INSSTART.get(),
-                    ),
+                    column,
                 );
             }
             if top != *window().add(TOP_LINE_OFFSET).cast::<i32>()
