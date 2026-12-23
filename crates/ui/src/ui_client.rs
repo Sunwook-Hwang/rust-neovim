@@ -3,13 +3,15 @@
 pub(crate) mod retired;
 use crate::event::{channel, rpc_channel, socket, stream_host};
 use crate::{
+    api::helpers::{array_items, dict_pairs, string_bytes},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
+    event_args::{self, ApiValue, Arg},
     highlight::{HlAttrs, core::dictionary::KeyHighlight},
 };
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{ffi::c_void, ptr};
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 
 /// Safe Rust runtime state for UI client TUI/restart bookkeeping, replacing all 7 raw `SyncCell`
 /// globals in `ui_client_retired.rs`.
@@ -94,9 +96,12 @@ fn with_client_state<R>(f: impl FnOnce(&mut UiClientState) -> R) -> R {
     CLIENT_STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
-/// Pure Safe Rust validator for `grid_resize` event arg kinds (`[grid, width, height]`, all integer).
-fn validate_grid_resize_kinds(kinds: &[i32]) -> bool {
-    kinds.len() >= 3 && kinds[..3].iter().all(|&k| k == 2)
+/// The width and height of a `grid_resize` event: `[grid, width, height]`, all integers.
+fn grid_size(args: &ApiArray) -> Option<(i64, i64)> {
+    match event_args::leading(args) {
+        Some([Arg::Int(_), Arg::Int(width), Arg::Int(height)]) => Some((width, height)),
+        _ => None,
+    }
 }
 
 /// Pure Safe Rust span calculation for `raw_line` events (`(end_col, clear_col)`).
@@ -106,9 +111,12 @@ fn raw_line_span(start_col: i32, column: i32, clear: i32) -> (i64, i64) {
     (end, clear_end)
 }
 
-/// Pure Safe Rust validator for `error_exit` event arg kind (`[status]`, integer).
-fn validate_error_exit_kind(first_kind: Option<i32>) -> bool {
-    first_kind == Some(2)
+/// The first argument of an event whose first argument must be text.
+fn leading_text(args: &ApiArray) -> Option<&ApiString> {
+    match ApiValue::decode(array_items(args).first()?) {
+        Some(ApiValue::String(text)) => Some(text),
+        _ => None,
+    }
 }
 
 /// The server is this binary (`start_server` spawned it with `--embed`), so it
@@ -131,18 +139,6 @@ pub struct GridLine {
     pub attribute: i32,
     pub clear: i32,
     pub wrap: bool,
-}
-unsafe fn string(text: *const u8) -> ApiString {
-    unsafe {
-        ApiString {
-            data: text.cast_mut(),
-            size: if text.is_null() {
-                0
-            } else {
-                crate::garray::string_len(text)
-            },
-        }
-    }
 }
 fn integer(n: i64) -> ApiObject {
     ApiObject {
@@ -168,12 +164,16 @@ fn dict(n: ApiDict) -> ApiObject {
         data: ApiData { dict: n },
     }
 }
-unsafe fn text(n: *const u8) -> ApiObject {
-    unsafe {
-        ApiObject {
-            kind: 4,
-            data: ApiData { string: string(n) },
-        }
+/// A string object that borrows `text`, which must outlive it.
+const fn text(text: &CStr) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: ApiString {
+                data: text.as_ptr().cast_mut().cast(),
+                size: text.count_bytes(),
+            },
+        },
     }
 }
 const fn empty_api_string() -> ApiString {
@@ -269,12 +269,7 @@ pub(crate) const fn empty_callback_reader() -> crate::value::expression::evaluat
     }
 }
 
-fn push_pair(
-    pairs: &mut [ApiPair],
-    size: &mut usize,
-    key: &'static core::ffi::CStr,
-    value: ApiObject,
-) {
+fn push_pair(pairs: &mut [ApiPair], size: &mut usize, key: &'static CStr, value: ApiObject) {
     pairs[*size] = ApiPair {
         key: ApiString {
             data: key.as_ptr().cast_mut().cast(),
@@ -285,7 +280,7 @@ fn push_pair(
     *size += 1;
 }
 
-unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
+unsafe fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
     // SAFETY: Caller guarantees editor globals and RPC channel state are live on the main thread.
     unsafe {
         let mut opts = [empty_api_pair(); 9];
@@ -298,7 +293,7 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
         if ascii_runs {
             push_pair(&mut opts, &mut size, c"rvi_ascii_runs", boolean(true));
         }
-        if !term.is_null() {
+        if let Some(term) = term {
             push_pair(&mut opts, &mut size, c"term_name", text(term));
         }
         push_pair(
@@ -344,28 +339,21 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
         reovim_base::editor_globals::set_ui_client_attached(true);
         crate::profile::reovim_startup_message(c"nvim_ui_attach".as_ptr().cast(), ptr::null());
         let m = crate::api::incoming::reovim_api_direct_api_metadata();
-        let metadata = m.data.dict;
-        assert!(metadata.size > 0);
-        let metadata_items = core::slice::from_raw_parts(metadata.items, metadata.size);
-        let version = metadata_items
-            .iter()
-            .find(|item| core::ffi::CStr::from_ptr(item.key.data.cast()) == c"version")
-            .map(|item| item.value.data.dict)
-            .unwrap_or_else(|| std::process::abort());
+        let Some(ApiValue::Dict(&version)) = ApiValue::decode(&m)
+            .and_then(|metadata| match metadata {
+                ApiValue::Dict(entries) => dict_pairs(entries)
+                    .iter()
+                    .find(|entry| string_bytes(&entry.key) == b"version"),
+                _ => None,
+            })
+            .and_then(|entry| ApiValue::decode(&entry.value))
+        else {
+            std::process::abort()
+        };
         let mut info = [empty_api_pair(); 9];
         let mut size = 0;
-        push_pair(
-            &mut info,
-            &mut size,
-            c"website",
-            text(c"https://neovim.io".as_ptr().cast()),
-        );
-        push_pair(
-            &mut info,
-            &mut size,
-            c"license",
-            text(c"Apache 2".as_ptr().cast()),
-        );
+        push_pair(&mut info, &mut size, c"website", text(c"https://neovim.io"));
+        push_pair(&mut info, &mut size, c"license", text(c"Apache 2"));
         push_pair(
             &mut info,
             &mut size,
@@ -378,9 +366,9 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
             items: ptr::null_mut(),
         };
         let mut args = [
-            text(c"nvim-tui".as_ptr().cast()),
+            text(c"nvim-tui"),
             dict(version),
-            text(c"ui".as_ptr().cast()),
+            text(c"ui"),
             array(empty),
             dict(ApiDict {
                 size,
@@ -434,29 +422,10 @@ unsafe fn start_server(exepath: *const u8, argc: usize, argv: *const *const u8) 
 fn resize(args: ApiArray) {
     // SAFETY: Main-thread UI event handler; `args.items` is valid for `args.size` entries when non-empty.
     unsafe {
-        let kinds = [
-            if args.size > 0 {
-                (*args.items).kind
-            } else {
-                -1
-            },
-            if args.size > 1 {
-                (*args.items.add(1)).kind
-            } else {
-                -1
-            },
-            if args.size > 2 {
-                (*args.items.add(2)).kind
-            } else {
-                -1
-            },
-        ];
-        if !validate_grid_resize_kinds(&kinds[..args.size.min(3)]) {
+        let Some((width, height)) = grid_size(&args) else {
             retired::reovim_ui_client_log(0, c"grid_resize".as_ptr().cast(), ptr::null(), 0);
             return;
-        }
-        let width = (*args.items.add(1)).data.integer;
-        let height = (*args.items.add(2)).data.integer;
+        };
         crate::tui::with_active(|tui| tui.grid_resize(width, height));
         if reovim_base::editor_globals::grid_line_buf_size() < width as usize {
             reovim_base::allocation::ops::free(
@@ -546,7 +515,7 @@ pub unsafe extern "C" fn connect_event(args: *mut *mut c_void) {
         }
         reovim_base::editor_globals::set_ui_client_channel_id(channel);
         let (width, height, term, rgb) = with_client_state(|s| s.attach_params());
-        attach(width, height, term.as_ptr().cast(), rgb);
+        attach(width, height, Some(&term), rgb);
         retired::reovim_ui_client_log(3, address, ptr::null(), channel);
         reovim_base::allocation::ops::free(address.cast());
     }
@@ -557,10 +526,7 @@ fn restart() {
     };
     // SAFETY: `args` is a valid copied `ApiArray` owned by `UiClientState`, and channel services are live.
     unsafe {
-        if args.size < 1 || (*args.items).kind != 4 {
-            retired::reovim_ui_client_log(0, c"restart".as_ptr().cast(), ptr::null(), 0);
-        } else {
-            let address = (*args.items).data.string.data;
+        if let Some(&ApiString { data: address, .. }) = leading_text(&args) {
             let tcp =
                 !crate::event::socket::reovim_event_socket_socket_address_tcp_host_end(address)
                     .is_null();
@@ -574,9 +540,11 @@ fn restart() {
             } else {
                 reovim_base::editor_globals::set_ui_client_channel_id(channel);
                 let (width, height, term, rgb) = with_client_state(|s| s.attach_params());
-                attach(width, height, term.as_ptr().cast(), rgb);
+                attach(width, height, Some(&term), rgb);
                 retired::reovim_ui_client_log(4, address, ptr::null(), channel);
             }
+        } else {
+            retired::reovim_ui_client_log(0, c"restart".as_ptr().cast(), ptr::null(), 0);
         }
         // Reload after callbacks, matching Native cleanup of its current restart array.
         let to_free = with_client_state(UiClientState::clear_restart_args);
@@ -592,7 +560,7 @@ fn run() -> ! {
             term,
             rgb,
         } = crate::tui::start();
-        attach(width, height, term.as_ptr().cast(), rgb);
+        attach(width, height, Some(&term), rgb);
         with_client_state(|s| s.set_started(width, height, term, rgb));
         if crate::environment::reovim_os_env_exists(c"__NVIM_TEST_LOG".as_ptr().cast(), true) {
             retired::reovim_ui_client_log(5, ptr::null(), ptr::null(), 0);
@@ -646,7 +614,7 @@ macro_rules! internal {
     };
 }
 internal!(reovim_ui_client_start_server,(exepath:*const u8,argc:usize,argv:*const *const u8)->u64,{start_server(exepath,argc,argv)});
-export!(reovim_ui_client_attach,(width:i32,height:i32,term:*const u8,rgb:bool)->(),{attach(width,height,term,rgb)});
+export!(reovim_ui_client_attach,(width:i32,height:i32,term:*const u8,rgb:bool)->(),{attach(width,height,(!term.is_null()).then(||CStr::from_ptr(term.cast())),rgb)});
 internal!(safe reovim_ui_client_detach,()->(),{crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(reovim_base::editor_globals::ui_client_channel_id(),c"nvim_ui_detach".as_ptr().cast(),ApiArray{size:0,capacity:0,items:ptr::null_mut()});reovim_base::editor_globals::set_ui_client_attached(false);});
 internal!(safe_body reovim_ui_client_run,()->!,{run()});
 export!(safe_body reovim_ui_client_stop,()->(),{reovim_base::editor_globals::set_ui_client_attached(false);if crate::tui::with_active(|tui|!tui.is_stopped())==Some(true){crate::tui::stop();}});
@@ -671,10 +639,10 @@ export!(reovim_ui_client_event_raw_line,(line:*mut GridLine)->(),{
     let cells=chars.iter().zip(attrs).map(|(&data,&attr)|crate::grid::tui::Cell{data,attr});
     crate::tui::with_active(|tui|tui.raw_line(g.args[1],start,clear as i32,g.attribute,g.wrap,cells));
 });
-internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),{if args.size<1 || (*args.items).kind!=4 {retired::reovim_ui_client_log(6,c"connect".as_ptr().cast(),ptr::null(),0);return;}let text=(*args.items).data.string;let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size).cast();OWN_SERVER.store(false,Relaxed);retired::reovim_ui_client_enqueue_connect(reovim_channel_connect_callback,address);reovim_base::editor_globals::set_ui_client_channel_id(u64::MAX);});
+internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),{let Some(text)=leading_text(&args) else {retired::reovim_ui_client_log(6,c"connect".as_ptr().cast(),ptr::null(),0);return;};let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size).cast();OWN_SERVER.store(false,Relaxed);retired::reovim_ui_client_enqueue_connect(reovim_channel_connect_callback,address);reovim_base::editor_globals::set_ui_client_channel_id(u64::MAX);});
 export!(reovim_ui_client_event_restart,(args:ApiArray)->(),{let copied=crate::api::incoming::reovim_api_direct_copy_array(args,ptr::null_mut());let prev=with_client_state(|s|s.schedule_restart(copied));crate::api::incoming::reovim_api_direct_api_free_array(prev);});
 export!(safe_body reovim_ui_client_attach_to_restarted_server,()->(),{restart()});
-export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),{let first_kind=(args.size>=1 && !args.items.is_null()).then(||(*args.items).kind);if !validate_error_exit_kind(first_kind){retired::reovim_ui_client_log(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;}reovim_base::editor_globals::set_ui_client_error_exit((*args.items).data.integer as i32);});
+export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),{let Some([Arg::Int(status)])=event_args::leading(&args) else {retired::reovim_ui_client_log(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;};reovim_base::editor_globals::set_ui_client_error_exit(status as i32);});
 internal!(safe reovim_ui_client_free_all_mem,()->(),{crate::tui::free_all_mem();reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_char.get().cast::<*mut u32>()).cast());reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_attr.get().cast::<*mut i32>()).cast());});
 pub use self::connect_event as reovim_channel_connect_callback;
 
@@ -709,16 +677,30 @@ mod tests {
     }
 
     #[test]
-    fn validate_grid_resize_raw_line_span_and_error_exit() {
-        assert!(validate_grid_resize_kinds(&[2, 2, 2]));
-        assert!(!validate_grid_resize_kinds(&[2, 2]));
-        assert!(!validate_grid_resize_kinds(&[2, 4, 2]));
+    fn event_arguments_are_checked_by_count_and_type() {
+        let event = |objects: &mut [ApiObject]| ApiArray {
+            size: objects.len(),
+            capacity: objects.len(),
+            items: objects.as_mut_ptr(),
+        };
+        let name = text(c"addr");
+        let mut size = [integer(1), integer(80), integer(24)];
+        assert_eq!(grid_size(&event(&mut size)), Some((80, 24)));
+        assert_eq!(grid_size(&event(&mut size[..2])), None);
+        size[1] = name;
+        assert_eq!(grid_size(&event(&mut size)), None);
 
+        assert_eq!(
+            leading_text(&event(&mut [name])).map(string_bytes),
+            Some(&b"addr"[..])
+        );
+        assert!(leading_text(&event(&mut [integer(1)])).is_none());
+        assert!(leading_text(&event(&mut [])).is_none());
+    }
+
+    #[test]
+    fn raw_line_span_ends_after_the_cleared_cells() {
         assert_eq!(raw_line_span(5, 10, 4), (15, 19));
-
-        assert!(validate_error_exit_kind(Some(2)));
-        assert!(!validate_error_exit_kind(None));
-        assert!(!validate_error_exit_kind(Some(4)));
     }
 
     #[test]
