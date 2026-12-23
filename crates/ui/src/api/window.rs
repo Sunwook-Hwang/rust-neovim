@@ -231,7 +231,7 @@ use super::helpers::{
 };
 use reovim_state::typed_refs::{
     BufferRef, LiveBuffer, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef,
-    WindowRef, tab as tab_fields, win as win_fields,
+    WindowRef, win as win_fields,
 };
 
 fn is_curtab(tab: LiveTabpage<'_>) -> bool {

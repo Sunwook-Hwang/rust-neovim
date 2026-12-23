@@ -853,7 +853,6 @@ pub const WIN_WCOL: usize = 604;
 /// `offsetof(win_T, w_wrow)`
 pub const WIN_WROW: usize = 600;
 /// `offsetof(tabpage_T, tp_vars)`
-pub const TAB_VARS: usize = 216;
 /// `offsetof(buf_T, b_fnum)`
 pub const BUF_NUMBER: usize = 0;
 /// `offsetof(buf_T, b_ml.ml_line_count)`
@@ -937,7 +936,6 @@ pub const CONFIG_CMDLINE_OFFSET: usize = 472;
 /// `offsetof(win_T,w_winvar)`
 pub const WIN_WINVAR: usize = 4128;
 /// `offsetof(tabpage_T,tp_winvar)`
-pub const TAB_WINVAR: usize = 192;
 /// `offsetof(tabpage_T,tp_diff_invalid)`
 /// `offsetof(win_T,w_scbind_pos)`
 pub const WIN_SCBIND_POS: usize = 4120;

@@ -7,7 +7,7 @@ use super::{
 use crate::garray::GArray;
 use core::ffi::{CStr, c_void};
 use reovim_base::arena::WindowId;
-use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, win};
 use std::io::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

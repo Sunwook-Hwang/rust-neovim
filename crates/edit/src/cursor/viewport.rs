@@ -4,7 +4,7 @@ use super::{field, load, plines};
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::LiveTabpage;
-use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
+use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, win};
 #[inline]
 fn current_buf_ptr() -> *mut *mut c_void {
     crate::startup::globals_retired::curbuf.get().cast()

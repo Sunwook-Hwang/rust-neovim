@@ -8,7 +8,7 @@ use core::{
 use reovim_base::buffer_store::BufferNumber;
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{
-    BufferRef, LiveBuffer, LiveBufferMut, LiveTabpage, LiveWindow, buf, tab, win,
+    BufferRef, LiveBuffer, LiveBufferMut, LiveTabpage, LiveWindow, buf, win,
 };
 use std::ffi::CString;
 #[inline(always)]

@@ -1,12 +1,12 @@
 //! `getbufvar()`, `getwinvar()`, `gettabvar()` and their setters: variables and options of a
 //! buffer, window or tab page other than the current one.
 use super::*;
-use crate::value::window::{SwitchWin, find_win_by_nr_live_view, host};
+use crate::value::window::{SwitchWin, find_win_by_nr_live_view, host, tab_scope};
 use reovim_base::arena::TabpageId;
 use reovim_base::tabpage_store;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{
-    BufferRef, FieldOffset, LiveBuffer, LiveRef, LiveTabpage, LiveWindow, buf, tab, win,
+    BufferRef, FieldOffset, LiveBuffer, LiveRef, LiveTabpage, LiveWindow, buf, win,
 };
 
 /// The object whose variable or option is read.
@@ -23,17 +23,19 @@ fn scope_dict_value<Tag>(owner: LiveRef<'_, Tag>, item: FieldOffset<Tag, c_void>
 }
 
 impl Scope<'_> {
-    fn variables(self) -> Value {
+    fn variables(self) -> Option<Value> {
         match self {
-            Self::Buffer(b) => scope_dict_value(b, buf::SCOPE_VARIABLE),
-            Self::Window(w) => scope_dict_value(w, win::WINVAR),
-            Self::Tab(t) => scope_dict_value(t, tab::WINVAR),
+            Self::Buffer(b) => Some(scope_dict_value(b, buf::SCOPE_VARIABLE)),
+            Self::Window(w) => Some(scope_dict_value(w, win::WINVAR)),
+            Self::Tab(t) => tab_scope::value(t.id()),
         }
     }
 
     /// Stores the variable `name` in `ret`, or the whole scope dictionary for an empty name.
     fn copy_variable(self, name: &CStr, ret: &mut Value) -> bool {
-        let variables = self.variables();
+        let Some(variables) = self.variables() else {
+            return false;
+        };
         if name.is_empty() {
             safe_tv::copy_temporary(&variables, ret);
             return true;

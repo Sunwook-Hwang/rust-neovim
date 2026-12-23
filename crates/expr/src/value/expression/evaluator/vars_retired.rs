@@ -84,14 +84,6 @@ const fn zero_dict() -> Dict {
     }
 }
 
-const fn zero_scope_item() -> ScopeItem {
-    ScopeItem {
-        value: zero_value(0),
-        flags: 0,
-        key: 0,
-    }
-}
-
 const fn vim_var(name: *const u8, kind: i32, flags: i8) -> VimVar {
     VimVar {
         name: name.cast_mut(),
@@ -106,7 +98,7 @@ const fn vim_var(name: *const u8, kind: i32, flags: i8) -> VimVar {
 
 thread_local! {
     static GLOBVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
-        const { core::cell::UnsafeCell::new(zero_scope_item()) };
+        const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static GLOBVARDICT: core::cell::UnsafeCell<Dict> =
         const { core::cell::UnsafeCell::new(zero_dict()) };
     static COMPAT_HASHTAB: core::cell::UnsafeCell<HashTable> = const {
@@ -126,7 +118,7 @@ thread_local! {
         })
     };
     static VIMVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
-        const { core::cell::UnsafeCell::new(zero_scope_item()) };
+        const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static VIMVARDICT: core::cell::UnsafeCell<Dict> =
         const { core::cell::UnsafeCell::new(zero_dict()) };
     static REOVIM_RANDOM_STATE: core::cell::UnsafeCell<RandomState> = const {

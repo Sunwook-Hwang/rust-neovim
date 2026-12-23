@@ -1517,16 +1517,6 @@ impl WindowRef {
     );
 }
 
-impl TabpageRef {
-    typed_getter!(
-        /// Returns the tab-local variable dict pointer (`tp_vars`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `tabpage_T`.
-        vars -> *mut c_void, tab::VARS
-    );
-}
-
 /// Typed `buf_T` field offsets derived from the single-source-of-truth constants.
 pub mod buf {
     use super::{BufferTag, FieldOffset};
@@ -2269,16 +2259,6 @@ pub mod win {
     pub const NRWIDTH_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(10920);
 }
 
-/// Typed `tabpage_T` field offsets derived from the single-source-of-truth constants.
-pub mod tab {
-    use super::{FieldOffset, TabpageTag};
-    use crate::window_consts as window;
-    use core::ffi::c_void;
-
-    pub const WINVAR: FieldOffset<TabpageTag, c_void> = FieldOffset::new(window::TAB_WINVAR);
-    pub const VARS: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_VARS);
-}
-
 // Compile-time zero-overhead layout and niche invariants.
 const _: () = {
     assert!(core::mem::size_of::<BufferRef>() == core::mem::size_of::<*mut c_void>());
@@ -2513,10 +2493,6 @@ mod tests {
         );
         assert_eq!(win::CONFIG.offset(), crate::window_consts::WIN_CONFIG);
         assert_eq!(win::BLEND.offset(), crate::options_consts::WINDOW_BLEND);
-
-        assert_aligned(tab::VARS);
-
-        assert_eq!(tab::VARS.offset(), crate::window_consts::TAB_VARS);
 
         // Wave 2 edit/ui/display buffer & window descriptors: alignment + single-source parity.
         assert_aligned(buf::INFOS_SIZE);

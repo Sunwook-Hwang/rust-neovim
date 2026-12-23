@@ -11,7 +11,8 @@
 //! the tab pages they opened, closed or moved, as nvim's loops do.
 
 use core::ffi::c_void;
-use std::cell::{Cell, RefCell, UnsafeCell};
+use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::CString;
 
@@ -86,21 +87,16 @@ impl<T: Copy + Eq> TabOrder<T> {
     }
 }
 
-/// Bytes of `tabpage_T` in nvim's layout.
-const C_SIZE: usize = 240;
-
 /// Number of layout snapshots a tab page keeps (`SNAPSHOT_COUNT`).
 const SNAPSHOTS: usize = 3;
 
-/// One tab page.
-#[repr(C)]
+/// One tab page. A C handle to it is the address of this value, which nothing reads through.
 struct Tabpage {
-    /// The fields that are still read by offset: the `t:` variables.
-    /// A C handle to the tab page is the address of this block, so it must stay first.
-    c_fields: UnsafeCell<[u64; C_SIZE / 8]>,
     fields: Fields,
     directories: Directories,
     diff: TabDiff,
+    /// The `t:` variables, of a type that belongs to the evaluator.
+    scope: Option<Box<dyn Any>>,
 }
 
 /// What `:tcd` left in a tab page.
@@ -230,10 +226,10 @@ impl TabpageId {
             let mut diff = TabDiff::default();
             diff.invalid.set(true);
             let id = store.arena.insert(Tabpage {
-                c_fields: UnsafeCell::new([0; C_SIZE / 8]),
                 fields,
                 directories: Directories::default(),
                 diff,
+                scope: None,
             });
             store.handles.insert(fields.handle, id);
             id
@@ -243,12 +239,15 @@ impl TabpageId {
     /// Unlists and frees the tab page; every remaining copy of this ID is stale from here on.
     #[track_caller]
     pub fn free(self) {
-        let freed = STORE.with_borrow_mut(|store| {
+        let removed = STORE.with_borrow_mut(|store| {
             store.order.remove(self);
-            let removed = store.arena.remove(self);
-            removed.is_some_and(|tab| store.handles.remove(&tab.fields.handle).is_some())
+            let tab = store.arena.remove(self)?;
+            store.handles.remove(&tab.fields.handle);
+            Some(tab)
         });
-        if !freed {
+        // The tab page is dropped out here: its variables can hold Lua functions, and freeing
+        // those runs code that asks for tab pages.
+        if removed.is_none() {
             report_stale("tab page freed", self);
         }
     }
@@ -266,13 +265,13 @@ impl TabpageId {
     /// The C handle of the tab page, null when the ID is stale.
     #[track_caller]
     pub fn as_ptr(self) -> *mut c_void {
-        let found = STORE.with_borrow(|store| Some(store.arena.get(self)?.c_fields.get()));
+        let found = STORE.with_borrow(|store| store.arena.get(self).map(core::ptr::from_ref));
         found.map_or_else(
             || {
                 report_stale("tab page read", self);
                 core::ptr::null_mut()
             },
-            <*mut _>::cast,
+            |tab| tab.cast_mut().cast(),
         )
     }
 
@@ -338,6 +337,36 @@ impl TabpageId {
         found.unwrap_or_else(|| {
             report_stale("tab page directory", self);
             R::default()
+        })
+    }
+
+    /// Gives the tab page its `t:` scope.
+    #[track_caller]
+    pub fn set_scope(self, scope: Option<Box<dyn Any>>) {
+        let previous = STORE.with_borrow_mut(|store| {
+            let tab = store.arena.get_mut(self)?;
+            Some(core::mem::replace(&mut tab.scope, scope))
+        });
+        if previous.is_none() {
+            report_stale("tab page variables written", self);
+        }
+    }
+
+    /// Reads the `t:` scope, `None` when the ID is stale. `body` must not use the tab pages.
+    #[track_caller]
+    pub fn with_scope<S: Any, R>(self, body: impl FnOnce(&S) -> R) -> Option<R> {
+        let found = STORE.with_borrow(|store| {
+            let tab = store.arena.get(self)?;
+            Some(
+                tab.scope
+                    .as_ref()
+                    .and_then(|scope| scope.downcast_ref())
+                    .map(body),
+            )
+        });
+        found.unwrap_or_else(|| {
+            report_stale("tab page variables read", self);
+            None
         })
     }
 

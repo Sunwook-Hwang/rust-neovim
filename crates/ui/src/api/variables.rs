@@ -7,6 +7,7 @@ use super::{
         string_bytes,
     },
 };
+use crate::value::window::tab_scope;
 use crate::value::{
     self, Dict, DictItem, DictMut, FUNC, PARTIAL, Value,
     expression::{self, evaluator, evaluator::eval_host},
@@ -16,7 +17,7 @@ use crate::{
     decoration::{ApiError as Error, ApiObject as Object, ApiString as String},
 };
 use core::{marker::PhantomData, ptr::NonNull};
-use reovim_state::typed_refs::{buf, tab, win};
+use reovim_state::typed_refs::{buf, win};
 
 /// The owner of a variable dictionary, by handle.
 #[derive(Clone, Copy)]
@@ -40,7 +41,7 @@ impl Scope {
                 Self::Vim => eval_host::vim_dict(),
                 Self::Buffer(id) => find_buffer_live(id, err)?.read(buf::VARS).cast(),
                 Self::Window(id) => find_window_live(id, err)?.read(win::VARS).cast(),
-                Self::Tabpage(id) => find_tab_live(id, err)?.read(tab::VARS).cast(),
+                Self::Tabpage(id) => tab_scope::dict(find_tab_live(id, err)?.id()),
             })
         }
     }

@@ -523,7 +523,7 @@ fn native_tab_arg(tp: *mut c_void, current_tab: *mut c_void) -> *mut c_void {
 use super::helpers::set_error as fail;
 use reovim_state::typed_refs::{
     FieldOffset, LiveBuffer, LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, WindowRef,
-    WindowTag, buf, tab, win,
+    WindowTag, buf, win,
 };
 
 const WIN_CONFIG: FieldOffset<WindowTag, Config> = FieldOffset::new(win::CONFIG.offset());

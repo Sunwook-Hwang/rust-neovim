@@ -19,7 +19,7 @@ use core::{
 };
 use reovim_base::typed_refs::LiveTabpage;
 use reovim_features::ex_command::ExCommand;
-use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
+use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, win};
 
 const IOSIZE: usize = 1025;
 const IDS: [i32; 14] = [0, 1, 2048, 1, 1, 43, 0, 16, 1, 32, 8, 1, 6, 2];

@@ -24,12 +24,6 @@ pub struct InitSeed {
     value: i64,
 }
 #[repr(C)]
-pub struct ScopeItem {
-    value: Value,
-    flags: u8,
-    key: u8,
-}
-#[repr(C)]
 pub struct ScriptVars {
     pub(super) item: ScopeItem,
     pub(super) dict: Dict,
@@ -1897,7 +1891,7 @@ pub(crate) fn completion_table(
     a0: i32,
     context: Option<reovim_base::typed_refs::LiveWindow<'_>>,
 ) -> *mut HashTable {
-    use reovim_state::typed_refs::{buf, tab, win};
+    use reovim_state::typed_refs::{buf, win};
     let dict = if a0 == 1 || a0 == 2 {
         context.map_or(ptr::null_mut(), |w| {
             if a0 == 1 {
@@ -1908,8 +1902,9 @@ pub(crate) fn completion_table(
             }
         })
     } else {
-        crate::value::window::host::curtab_live()
-            .map_or(ptr::null_mut(), |t| t.read(tab::VARS).cast::<Dict>())
+        crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| {
+            crate::value::window::tab_scope::dict(t.id())
+        })
     };
     if dict.is_null() {
         ptr::null_mut()

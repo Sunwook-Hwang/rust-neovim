@@ -15,7 +15,7 @@ use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_text_locked as text_locked,
 };
 use reovim_state::typed_refs::{
-    LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, WindowRef, tab, win,
+    LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, WindowRef, win,
 };
 
 #[repr(i32)]

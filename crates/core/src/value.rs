@@ -659,7 +659,7 @@ impl LiveVarsOwner for reovim_base::typed_refs::LiveWindow<'_> {
 impl LiveVarsOwner for reovim_base::typed_refs::LiveTabpage<'_> {
     #[inline]
     fn vars_dict_ptr(self) -> *mut Dict {
-        self.read(reovim_base::typed_refs::tab::VARS).cast()
+        crate::value::window::tab_scope::dict(self.id())
     }
 }
 
@@ -963,6 +963,26 @@ pub struct DictItem {
     pub value: Value,
     pub flags: u8,
     pub key: [u8; 0],
+}
+/// The item that stands for a whole scope like `t:`: a `DictItem` without a name.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ScopeItem {
+    pub value: Value,
+    pub flags: u8,
+    pub key: u8,
+}
+
+impl ScopeItem {
+    pub const EMPTY: Self = Self {
+        value: Value {
+            kind: 0,
+            lock: 0,
+            data: Payload { number: 0 },
+        },
+        flags: 0,
+        key: 0,
+    };
 }
 #[repr(C)]
 pub struct Blob {

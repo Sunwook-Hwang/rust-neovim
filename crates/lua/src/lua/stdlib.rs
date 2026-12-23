@@ -173,16 +173,15 @@ unsafe fn scope(lua: LuaStack) -> *mut Dict {
                 if object.is_null() {
                     ptr::null_mut()
                 } else {
-                    use reovim_base::typed_refs::{
-                        LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win,
-                    };
+                    use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, win};
                     match index {
                         0 => LiveBuffer::from_raw(object)
                             .map_or(ptr::null_mut(), |b| b.read(buf::VARS).cast::<Dict>()),
                         1 => LiveWindow::from_raw(object)
                             .map_or(ptr::null_mut(), |w| w.read(win::VARS).cast::<Dict>()),
-                        _ => LiveTabpage::from_raw(object)
-                            .map_or(ptr::null_mut(), |t| t.read(tab::VARS).cast::<Dict>()),
+                        _ => LiveTabpage::from_raw(object).map_or(ptr::null_mut(), |t| {
+                            crate::value::window::tab_scope::dict(t.id())
+                        }),
                     }
                 }
             }

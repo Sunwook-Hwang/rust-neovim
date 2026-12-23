@@ -3,9 +3,7 @@ use super::retired::hosts;
 use super::*;
 use crate::value::expression::{CallbackKind, DictWatcher, Partial};
 use reovim_features::safe_facade::{TypvalKind, TypvalRef};
-use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveRef, WindowRef, buf, tab, win,
-};
+use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveRef, WindowRef, buf, win};
 
 #[repr(C)]
 pub struct HashStack {
@@ -531,7 +529,9 @@ fn gc_collect_inner(testing: bool) -> bool {
         unsafe { hosts::reovim_gc_mark_next(c) }
     });
     for live_tab in crate::value::window::host::tabpages_live_iter() {
-        abort = abort || gc_mark_scope_tv(live_tab, tab::WINVAR, id);
+        abort = abort
+            || crate::value::window::tab_scope::value(live_tab.id())
+                .is_some_and(|scope| reovim_gc_item(&scope, id, None, None));
     }
     abort = abort || reovim_gc_globals(id) != 0;
     abort = abort || userfunc::reovim_user_set_ref_in_call_stack(id);

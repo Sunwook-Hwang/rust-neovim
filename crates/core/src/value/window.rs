@@ -3057,6 +3057,7 @@ pub mod eval_retired;
 pub mod ffi_bridge;
 pub mod frame;
 pub mod retired;
+pub mod tab_scope;
 pub mod tabpage_store;
 pub mod win_store;
 pub use consts::*;

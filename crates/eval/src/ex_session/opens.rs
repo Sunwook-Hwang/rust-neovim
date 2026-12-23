@@ -8,7 +8,7 @@ use super::{
 };
 use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::{
-    LiveBuffer, LiveTabpage, LiveWinInfo, LiveWindow, WindowRef, buf, fmark, tab, win,
+    LiveBuffer, LiveTabpage, LiveWinInfo, LiveWindow, WindowRef, buf, fmark, win,
 };
 use std::io::Write;
 

@@ -16,7 +16,7 @@ use crate::{
 use core::{ffi::c_void, ptr};
 use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_base::typed_refs::{LiveBuffer, LiveTabpage};
-use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
+use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, win};
 use std::ffi::CString;
 /// Parse a signed ASCII decimal integer after skipping C whitespace (` `, `\t`, `\n`, `\r`, `\x0b`, `\x0c`).
 pub(crate) fn parse_atol_bytes(bytes: &[u8]) -> i64 {

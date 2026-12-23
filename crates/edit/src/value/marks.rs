@@ -5,7 +5,7 @@ use core::ffi::{CStr, c_char};
 use reovim_base::arena::WindowId;
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveExarg, LiveTabpage,
-    LiveWinInfoMut, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, exarg, tab, win, wininfo,
+    LiveWinInfoMut, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, exarg, win, wininfo,
 };
 
 #[inline]

@@ -1,8 +1,6 @@
 //! Frame resizing and separator allocation preserve the editor's traversal order.
+use super::reovim_switch_win_noblock as switch_win_noblock;
 use super::*;
-use super::{
-    reovim_clear_snapshot as clear_snapshot, reovim_switch_win_noblock as switch_win_noblock,
-};
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::click_table::ClickArea;
@@ -2682,22 +2680,16 @@ fn win_init_some(live_new: Option<LiveWindowMut<'_>>, live_old: Option<LiveWindo
 }
 export!(live_win_mut_win reovim_win_init_some, win_init_some, () -> ());
 fn free_tabpage(live_tab: Option<LiveTabpage<'_>>) {
-    use reovim_base::typed_refs::tab as tab_fields;
-    let tab = live_tab.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
-    // SAFETY: `live_tab` is null or a live `tabpage_T` being torn down on the editor main thread.
-    unsafe {
-        eval_retired::reovim_window_diff_clear(live_tab);
+    let Some(tab) = live_tab.map(LiveTabpage::id) else {
+        return;
+    };
+    if let Some(mut tab) = LiveTabpageMut::from_id(tab) {
         for index in 0..super::SNAPSHOT_COUNT {
-            clear_snapshot(tab, index);
-        }
-        if let Some(live_tab) = live_tab {
-            let variables = live_tab.read(tab_fields::VARS).cast::<Dict>();
-            super::host::vars_clear(ptr::addr_of_mut!((*variables).table));
-            crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));
-            super::host::unref_var_dict(variables);
-            live_tab.id().free();
+            clear_snapshot_live(&mut tab, index);
         }
     }
+    // This drops its diff blocks and `t:` variables too.
+    tab.free();
 }
 export!(live_tab reovim_free_tabpage,free_tabpage,()->());
 fn close_tabpage(live_tab: Option<LiveTabpage<'_>>) {
@@ -4253,16 +4245,8 @@ fn is_win(link: Option<WindowRef>, window: *mut c_void) -> bool {
 }
 
 fn alloc_tabpage() -> TabpageId {
-    use reovim_base::typed_refs::{LiveTabpageMut, tab};
     let id = TabpageId::alloc(reovim_base::option_values::CMDHEIGHT.get());
-    // SAFETY: The tab page was allocated above; its `t:` dict is made here on the main thread.
-    unsafe {
-        if let Some(mut tp) = LiveTabpageMut::from_raw(id.as_ptr()) {
-            let vars = reovim_tv_dict_alloc();
-            tp.write(tab::VARS, vars.cast());
-            super::host::init_vars(&mut *vars, &mut tp, tab::WINVAR);
-        }
-    }
+    super::tab_scope::create(id);
     id
 }
 fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {

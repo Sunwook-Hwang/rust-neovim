@@ -7,7 +7,7 @@ use core::ptr;
 use reovim_base::arena::FrameId;
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, FrameLayout, LiveBuffer, LiveBufferMut, LiveTabpage,
-    LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef, WindowRef, WindowTag, buf, tab, win,
+    LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef, WindowRef, WindowTag, buf, win,
 };
 
 /// `offsetof(win_T, w_grid_view)` (`GridView`).

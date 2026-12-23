@@ -11,7 +11,7 @@ use crate::allocation::reovim_arena_free_reuse_blks;
 use core::{ffi::c_void, ptr};
 
 #[cfg(feature = "exitfree")]
-use reovim_base::typed_refs::{LiveBufferMut, LiveTabpage, buf, tab};
+use reovim_base::typed_refs::{LiveBufferMut, LiveTabpage, buf};
 
 #[cfg(feature = "exitfree")]
 const MAP_ALL_MODES: i32 = 255;
