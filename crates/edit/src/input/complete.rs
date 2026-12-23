@@ -7211,7 +7211,7 @@ fn ins_compl_next(allow_expansion: bool, count: i32, insert_match: bool) -> i32 
 }
 
 pub fn reovim_ins_ctrl_x() {
-    if compl_state(|s| s.mode.get()) != 11 {
+    if !tail::reovim_ctrl_x_mode_cmdline() {
         if compl_state(|s| s.continuation.get()) & 4 != 0 {
             compl_state(|s| s.or_continuation(6));
         } else {
@@ -7649,7 +7649,7 @@ fn compl_get_info(start: i32, column: i32) -> (i32, bool) {
             host::with_current_line(|line| get_filename_compl_info(line, start, column)),
             false,
         )
-    } else if mode == 11 {
+    } else if tail::reovim_ctrl_x_mode_cmdline() {
         (
             host::with_current_line(|line| get_cmdline_compl_info(line, column)),
             false,
