@@ -731,24 +731,36 @@ pub(in crate::value::normal_mode) fn literal() -> i32 {
 pub(in crate::value::normal_mode) fn jop_view() -> bool {
     (reovim_base::editor_globals::JOP_FLAGS.get() & OPT_JOP_FLAG_VIEW) != 0
 }
-pub(in crate::value::normal_mode) fn get_mark(name: i32) -> *mut c_void {
-    match classify_mark_scope(name) {
-        MarkScope::Global => crate::value::marks::reovim_mark_get_global(true, name).cast(),
-        MarkScope::Local => with_curbuf_mut(|b| {
-            with_curwin_mut(|w| crate::value::marks::reovim_mark_get_local(b.raw(), w.raw(), name))
-        })
-        .cast(),
-        MarkScope::Invalid => ptr::null_mut(),
-    }
+/// Where a normal-mode mark motion takes its mark from.
+pub(in crate::value::normal_mode) enum MarkSource {
+    /// `'x` and `` `x ``: the mark's name.
+    Named(i32),
+    /// `g;` and `g,`: steps through the change list.
+    ChangeList(i32),
+    /// `CTRL-O` and `CTRL-I`: steps through the jump list.
+    JumpList(i32),
 }
-pub(in crate::value::normal_mode) fn changelist(count: i32) -> *mut c_void {
-    with_curbuf_mut(|b| {
-        with_curwin_mut(|w| crate::value::marks::reovim_get_changelist(b.raw(), w.raw(), count))
-    })
-    .cast()
-}
-pub(in crate::value::normal_mode) fn jumplist(count: i32) -> *mut c_void {
-    with_curwin_mut(|w| crate::value::marks::reovim_get_jumplist(w.raw(), count)).cast()
+pub(in crate::value::normal_mode) fn find_mark(
+    source: MarkSource,
+) -> Option<crate::value::marks::Mark> {
+    use crate::value::marks;
+    let found = match source {
+        MarkSource::Named(name) => match classify_mark_scope(name) {
+            MarkScope::Global => marks::reovim_mark_get_global(true, name).cast(),
+            MarkScope::Local => with_curbuf_mut(|b| {
+                with_curwin_mut(|w| marks::reovim_mark_get_local(b.raw(), w.raw(), name))
+            }),
+            MarkScope::Invalid => return None,
+        },
+        MarkSource::ChangeList(count) => with_curbuf_mut(|b| {
+            with_curwin_mut(|w| marks::reovim_get_changelist(b.raw(), w.raw(), count))
+        }),
+        MarkSource::JumpList(count) => {
+            with_curwin_mut(|w| marks::reovim_get_jumplist(w.raw(), count))
+        }
+    };
+    // SAFETY: each getter returns null or a mark of the current window, buffer or global list.
+    unsafe { found.as_ref() }.copied()
 }
 pub(in crate::value::normal_mode) fn changelist_error(count1: i32) {
     let change_count = with_curbuf(|b| b.read(reovim_state::typed_refs::buf::CHANGE_COUNT));

@@ -1523,9 +1523,9 @@ static NORMAL_EVENTS: crate::value::normal_events::NormalEvents =
 pub struct Callback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for Callback {}
-/// The ported static C functions (76) then the host callbacks (106),
+/// The ported static C functions (76) then the host callbacks (104),
 /// in this order, for `tests/normal_retired_normal_verify.py`.
-pub static reovim_normal_native_callbacks: [Callback; 182] = [
+pub static reovim_normal_native_callbacks: [Callback; 180] = [
     Callback(normal_execute as *const ()),
     Callback(normal_check as *const ()),
     Callback(nv_ignore as *const ()),
@@ -1637,9 +1637,7 @@ pub static reovim_normal_native_callbacks: [Callback; 182] = [
     Callback(callbacks::coladvance_viscol as *const ()),
     Callback(callbacks::literal as *const ()),
     Callback(callbacks::jop_view as *const ()),
-    Callback(callbacks::get_mark as *const ()),
-    Callback(callbacks::changelist as *const ()),
-    Callback(callbacks::jumplist as *const ()),
+    Callback(callbacks::find_mark as *const ()),
     Callback(callbacks::changelist_error as *const ()),
     Callback(callbacks::suspend as *const ()),
     Callback(callbacks::redo as *const ()),

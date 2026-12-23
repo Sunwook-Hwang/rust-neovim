@@ -187,7 +187,7 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
                     }
                     mark = next;
                 }
-                nv_mark_move_to(cap, 2 | i32::from(beginning), mark.cast());
+                nv_mark_move_to(cap, 2 | i32::from(beginning), Some(*mark));
             }
             b'z' | b'c' => {
                 let moved = if key == b'z' {

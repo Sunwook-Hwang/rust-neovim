@@ -895,22 +895,11 @@ pub fn reovim_nv_kundo(cap: &mut Command) {
 }
 use reovim_nv_kundo as nv_kundo;
 
-#[inline]
-fn with_mark_mut<R>(
-    raw: *mut c_void,
-    f: impl FnOnce(Option<&mut crate::value::marks::Mark>) -> R,
-) -> R {
-    // SAFETY: `raw` is either null or a valid `Mark` pointer on the main editor thread.
-    let mark = unsafe { raw.cast::<crate::value::marks::Mark>().as_mut() };
-    f(mark)
-}
-
-fn nv_mark_move_to_opt(
-    cap: &mut Command,
-    flags: i32,
-    fm: Option<&mut crate::value::marks::Mark>,
-) -> i32 {
-    let res = crate::value::marks::mark_move_to_opt(fm.map(|m| *m), flags);
+/// Move the cursor to the mark position
+///
+/// Wrapper to mark_move_to() that also handles normal mode command arguments.
+fn nv_mark_move_to(cap: &mut Command, flags: i32, mark: Option<crate::value::marks::Mark>) -> i32 {
+    let res = crate::value::marks::mark_move_to_opt(mark, flags);
     if res & MARK_MOVE_FAILED != 0 {
         clear_cap_op(cap);
     }
@@ -929,16 +918,6 @@ fn nv_mark_move_to_opt(
     set_curswant_later(true);
     res
 }
-
-/// Move the cursor to the mark position
-///
-/// Wrapper to mark_move_to() that also handles normal mode command arguments.
-/// # Safety
-/// Raw pointer arguments satisfy the normal-mode C ABI contract.
-pub unsafe fn reovim_nv_mark_move_to(cap: &mut Command, flags: i32, fm: *mut c_void) -> i32 {
-    with_mark_mut(fm, |mark| nv_mark_move_to_opt(cap, flags, mark))
-}
-use reovim_nv_mark_move_to as nv_mark_move_to;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct VisualOpTranslation {
@@ -1581,8 +1560,8 @@ pub fn reovim_nv_gomark(cap: &mut Command) {
         flags |= MARK_SET_VIEW;
     }
 
-    let fm = retired::callbacks::get_mark(name);
-    let move_res = with_mark_mut(fm, |mark| nv_mark_move_to_opt(cap, flags, mark));
+    let mark = retired::callbacks::find_mark(retired::callbacks::MarkSource::Named(name));
+    let move_res = nv_mark_move_to(cap, flags, mark);
 
     // May need to clear the coladd that a mark includes.
     if !retired::callbacks::virtual_is_active() {
@@ -1623,18 +1602,19 @@ pub fn reovim_nv_pcmark(cap: &mut Command) {
         return;
     }
 
-    let fm = if cap.character == i32::from(b'g') {
-        retired::callbacks::changelist(cap.count_one)
+    use retired::callbacks::MarkSource;
+    let source = if cap.character == i32::from(b'g') {
+        MarkSource::ChangeList(cap.count_one)
     } else {
         flags |= MARK_NO_CONTEXT | MARK_JUMP_LIST;
-        retired::callbacks::jumplist(cap.count_one)
+        MarkSource::JumpList(cap.count_one)
     };
 
-    if !fm.is_null() {
+    if let Some(mark) = retired::callbacks::find_mark(source) {
         // Changelist and jumplist have their own error messages. Therefore avoid
         // calling nv_mark_move_to() when not found to avoid incorrect error
         // messages.
-        move_res = with_mark_mut(fm, |mark| nv_mark_move_to_opt(cap, flags, mark));
+        move_res = nv_mark_move_to(cap, flags, Some(mark));
     } else if cap.character == i32::from(b'g') {
         retired::callbacks::changelist_error(cap.count_one);
     } else {

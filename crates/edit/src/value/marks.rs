@@ -231,31 +231,20 @@ fn global_mark_ptr(idx: usize) -> *mut ExtendedMark {
 }
 
 #[inline]
-fn live_buf_mut_from_raw<'a>(raw: *mut c_void) -> Option<LiveBufferMut<'a>> {
-    // SAFETY: `raw` is null or a live writable `buf_T*` on the main editor thread.
-    unsafe { LiveBufferMut::from_raw(raw) }
-}
-
-#[inline]
 fn find_buf_live_mut<'a>(num: i32) -> Option<LiveBufferMut<'a>> {
-    live_buf_mut_from_raw(crate::value::window::reovim_buflist_findnr(num))
+    BufferRef::from_raw(crate::value::window::reovim_buflist_findnr(num)).map(buf_live_mut)
 }
 
 #[inline]
 fn buf_live_mut<'a>(b: BufferRef) -> LiveBufferMut<'a> {
-    live_buf_mut_from_raw(b.as_ptr()).expect("BufferRef is non-null")
+    // SAFETY: `b` is a non-null live `buf_T` handle on the main editor thread.
+    unsafe { b.as_live_mut() }
 }
 
 #[inline]
 fn win_live_mut<'a>(w: WindowRef) -> LiveWindowMut<'a> {
     // SAFETY: `w` is a non-null live `win_T` handle on the main editor thread.
     unsafe { w.as_live_mut() }
-}
-
-#[inline]
-fn opt_exarg<'a>(eap: *mut c_void) -> Option<LiveExarg<'a>> {
-    // SAFETY: `eap` is null or a live readable `exarg_T*` on the main editor thread.
-    unsafe { LiveExarg::from_raw(eap) }
 }
 
 fn for_each_wininfo_mut(b: &LiveBufferMut<'_>, mut f: impl FnMut(LiveWinInfoMut<'_>)) {
@@ -2449,10 +2438,8 @@ fn ex_marks_live(arg: Option<&CStr>) {
     show_one_mark(-1, arg, None, None, false);
 }
 
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_ex_marks(eap: *mut c_void) {
-    let raw_arg = opt_exarg(eap).map_or(ptr::null_mut(), |e| e.read(exarg::ARGUMENT));
+pub fn reovim_ex_marks(eap: Option<LiveExarg<'_>>) {
+    let raw_arg = eap.map_or(ptr::null_mut(), |e| e.read(exarg::ARGUMENT));
     let arg = cstr_from_raw(raw_arg).filter(|s| !s.to_bytes().is_empty());
     ex_marks_live(arg);
 }
@@ -2547,10 +2534,8 @@ fn ex_delmarks_live(arg_cstr: &CStr, force: bool) {
     }
 }
 
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_ex_delmarks(eap: *mut c_void) {
-    let Some(ex) = opt_exarg(eap) else {
+pub fn reovim_ex_delmarks(eap: Option<LiveExarg<'_>>) {
+    let Some(ex) = eap else {
         return;
     };
     let arg_cstr = cstr_from_raw(ex.read(exarg::ARGUMENT).cast_const()).unwrap_or(c"");
@@ -2991,7 +2976,7 @@ pub unsafe fn reovim_mark_adjust_buf(
     mode: i32,
     op: i32,
 ) {
-    let Some(live_b) = live_buf_mut_from_raw(b) else {
+    let Some(live_b) = BufferRef::from_raw(b).map(buf_live_mut) else {
         return;
     };
     mark_adjust_live_buf(
