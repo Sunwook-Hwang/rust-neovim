@@ -1211,51 +1211,11 @@ fn try_load_embedded_stdlib(lua: LuaStack, path_bytes: &[u8]) -> bool {
     let Ok(chunk_cstr) = std::ffi::CString::new(chunk_name) else {
         return false;
     };
-    let Some(bytecode) = bytecode_with_chunk_name(entry.bytecode, chunk_cstr.as_bytes()) else {
-        return false;
-    };
-    if lua.load_buffer(&bytecode, &chunk_cstr) != 0 {
+    if lua.load_buffer(entry.bytecode, &chunk_cstr) != 0 {
         lua.pop(1);
         return false;
     }
     true
-}
-
-/// Splits the ULEB128 number at the start of `bytes` from what follows it.
-fn split_uleb128(bytes: &[u8]) -> Option<(usize, &[u8])> {
-    let end = bytes.iter().position(|b| b & 0x80 == 0)?;
-    let value = bytes[..=end].iter().rev().try_fold(0usize, |value, b| {
-        Some(value.checked_mul(128)? | usize::from(b & 0x7f))
-    })?;
-    Some((value, &bytes[end + 1..]))
-}
-
-/// `dump`, an unstripped LuaJIT dump, with its chunk name replaced by `name`.
-///
-/// LuaJIT takes the chunk name from such a dump and not from the loader's argument, and the build
-/// does not know where the runtime will be installed.
-fn bytecode_with_chunk_name(dump: &[u8], name: &[u8]) -> Option<Vec<u8>> {
-    const STRIPPED: usize = 0x02;
-    // ESC "LJ", version, flags, name length, name, prototypes.
-    let (flags, rest) = split_uleb128(dump.strip_prefix(b"\x1bLJ")?.get(1..)?)?;
-    if flags & STRIPPED != 0 {
-        return None;
-    }
-    let head = &dump[..dump.len() - rest.len()];
-    let (old_len, rest) = split_uleb128(rest)?;
-    let prototypes = rest.get(old_len..)?;
-
-    let mut out = Vec::with_capacity(dump.len() + name.len() + 2);
-    out.extend_from_slice(head);
-    let mut len = name.len();
-    while len >= 0x80 {
-        out.push(len as u8 | 0x80);
-        len >>= 7;
-    }
-    out.push(len as u8);
-    out.extend_from_slice(name);
-    out.extend_from_slice(prototypes);
-    Some(out)
 }
 
 extern "C-unwind" fn rvim_load_embedded_stdlib(lua: LuaStack) -> i32 {
