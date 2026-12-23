@@ -421,7 +421,7 @@ impl SortCompareMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SubJoinFlag {
+pub(crate) enum SubJoinFlag {
     List,
     Number,
     Print,
@@ -429,6 +429,12 @@ enum SubJoinFlag {
 }
 
 impl SubJoinFlag {
+    /// How `:s/pat/sub/cmd` prints the line that it makes by joining all lines, or `None` when it
+    /// does not just delete line breaks.
+    pub(crate) fn for_joining(pat: &[u8], sub: &[u8], cmd: &[u8]) -> Option<Self> {
+        is_sub_join_lines_candidate(pat, sub, cmd).then(|| Self::from_cmd(cmd))
+    }
+
     fn from_cmd(cmd: &[u8]) -> Self {
         match cmd.first().copied() {
             Some(b'l') => Self::List,
@@ -853,34 +859,24 @@ pub(crate) fn reovim_ex_change(e: &mut ExCommand<'_>) {
     }
 }
 
-/// # Safety
-/// Pattern, replacement and command are terminated strings; Native services borrow them synchronously.
-pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
-    e: *mut Exarg,
-    pat: *mut u8,
-    len: usize,
-    sub: *const u8,
-    cmd: *const u8,
+/// `:s/\n//`: joins the lines of the range instead of substituting in each.
+pub(crate) fn reovim_sub_join_lines(
+    e: &mut ExCommand<'_>,
+    flag: SubJoinFlag,
+    pattern: &CStr,
     save: bool,
     keep: bool,
-) -> bool {
-    if pat.is_null() {
-        return false;
+) {
+    if e.skip != 0 {
+        return;
     }
-    // SAFETY: `e` is valid; `pat`, `sub`, and `cmd` are NUL-terminated strings.
+    let (pat, len) = (pattern.as_ptr().cast_mut().cast(), pattern.count_bytes());
+    // SAFETY: `ex` is only borrowed between the calls that may run callbacks, and `pat` is a
+    // NUL-terminated text that is only read.
     unsafe {
-        let pat_bytes = CStr::from_ptr(pat.cast()).to_bytes();
-        let sub_bytes = CStr::from_ptr(sub.cast()).to_bytes();
-        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
-        if !is_sub_join_lines_candidate(pat_bytes, sub_bytes, cmd_bytes) {
-            return false;
-        }
-        let ex = &mut *e;
-        if ex.skip != 0 {
-            return true;
-        }
+        let ex = &mut *e.as_mut_ptr();
         set_cursor_line(ex.line1);
-        if let Some(flag) = SubJoinFlag::from_cmd(cmd_bytes).ex_flag() {
+        if let Some(flag) = flag.ex_flag() {
             ex.flags = flag;
         }
         let count = ex.line2 - ex.line1 + 1 + i32::from(ex.line2 < super::ranges::lines());
@@ -902,7 +898,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
             }
             super::ex_cmds_retired::add_to_history(id(13), pat, len, true, 0);
         }
-        true
     }
 }
 

@@ -1,11 +1,11 @@
 //! Replacement ownership, substitute flags and shell redirection builders.
 use super::ex_cmds_retired::substitution_native as native;
+use super::line_pattern::LastPattern;
 use crate::allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc};
 pub use crate::value::abi_types::Replacement;
 use core::{ffi::CStr, ptr, slice};
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Flags {
+pub(crate) struct Flags {
     pub do_all: bool,
     pub do_ask: bool,
     pub do_count: bool,
@@ -13,28 +13,32 @@ pub struct Flags {
     pub do_print: bool,
     pub do_list: bool,
     pub do_number: bool,
-    pub do_ic: i32,
+    pub do_ic: SubIgnoreCase,
 }
 
 /// Ignore-case override specified by `:substitute` flags (`i` / `I`).
-#[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SubIgnoreCase {
+    /// As the options and the pattern say.
     #[default]
-    Default = 0,
-    Ignore = 1,
-    NoIgnore = 2,
+    HonorOptions,
+    Ignore,
+    Match,
 }
 
 impl Flags {
-    /// Reset flags to defaults for a fresh `:substitute` invocation.
-    pub(crate) fn reset(&mut self, global_default: bool) {
-        *self = Self {
+    /// The flags before any is given.
+    pub(crate) const fn new(global_default: bool) -> Self {
+        Self {
             do_all: global_default,
+            do_ask: false,
+            do_count: false,
             do_error: true,
-            do_ic: SubIgnoreCase::Default as i32,
-            ..Self::default()
-        };
+            do_print: false,
+            do_list: false,
+            do_number: false,
+            do_ic: SubIgnoreCase::HonorOptions,
+        }
     }
 }
 
@@ -132,19 +136,18 @@ pub(crate) fn append_redir_slice(buf: &mut [u8], opt: &[u8], name: &[u8]) {
 }
 
 /// Parse `:substitute` flags from `cmd`, updating `flags` and returning
-/// `(consumed_bytes, optional_pattern_override)`.
+/// `(consumed_bytes, pattern that an empty one stands for)`, which only the `r` flag sets.
 pub(crate) fn parse_sub_flags(
     cmd: &[u8],
     flags: &mut Flags,
     global_default: bool,
-    r_pattern_id: i32,
-) -> (usize, Option<i32>) {
+) -> (usize, Option<LastPattern>) {
     let mut i = 0usize;
     let mut pattern_override = None;
     if cmd.first() == Some(&b'&') {
         i = 1;
     } else {
-        flags.reset(global_default);
+        *flags = Flags::new(global_default);
     }
     while i < cmd.len() {
         match cmd[i] {
@@ -152,7 +155,7 @@ pub(crate) fn parse_sub_flags(
             b'c' => flags.do_ask = !flags.do_ask,
             b'n' => flags.do_count = true,
             b'e' => flags.do_error = !flags.do_error,
-            b'r' => pattern_override = Some(r_pattern_id),
+            b'r' => pattern_override = Some(LastPattern::Either),
             b'p' => flags.do_print = true,
             b'#' => {
                 flags.do_print = true;
@@ -162,8 +165,8 @@ pub(crate) fn parse_sub_flags(
                 flags.do_print = true;
                 flags.do_list = true;
             }
-            b'i' => flags.do_ic = SubIgnoreCase::Ignore as i32,
-            b'I' => flags.do_ic = SubIgnoreCase::NoIgnore as i32,
+            b'i' => flags.do_ic = SubIgnoreCase::Ignore,
+            b'I' => flags.do_ic = SubIgnoreCase::Match,
             _ => break,
         }
         i += 1;
@@ -474,55 +477,17 @@ pub(crate) fn reovim_sub_grow(start: *mut *mut u8, capacity: *mut i32, needed: i
         }
     }
 }
-/// # Safety
-/// Flags and pattern selector are writable and command is terminated.
-pub(crate) fn reovim_sub_flags(cmd: *mut u8, f: *mut Flags, pattern: *mut i32) -> *mut u8 {
-    // SAFETY: `cmd` is NUL-terminated, `f` and `pattern` are valid writable pointers.
-    unsafe {
-        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
-        let (consumed, pat) = parse_sub_flags(
-            cmd_bytes,
-            &mut *f,
-            reovim_base::option_values::GDEFAULT.get(),
-            id(0),
-        );
-        if let Some(p) = pat {
-            *pattern = p;
-        }
-        cmd.add(consumed)
-    }
-}
-fn is_valid_sub_delimiter(c: i32) -> bool {
+pub(crate) const E146: &CStr = c"E146: Regular expressions can't be delimited by letters";
+pub(crate) fn is_valid_sub_delimiter(c: i32) -> bool {
     !u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic())
 }
 
 pub(crate) fn reovim_sub_delimiter(c: i32) -> i32 {
     if !is_valid_sub_delimiter(c) {
-        crate::message::emsg_cstr(c"E146: Regular expressions can't be delimited by letters");
+        crate::message::emsg_cstr(E146);
         0
     } else {
         1
-    }
-}
-/// # Safety
-/// Replacement is writable through NUL and the composed-character service preserves Native stepping.
-pub(crate) fn reovim_sub_skip(p: *mut u8, delimiter: i32) -> *mut u8 {
-    // SAFETY: `p` is a writable NUL-terminated C string.
-    unsafe {
-        let len = CStr::from_ptr(p.cast()).count_bytes();
-        let bytes = slice::from_raw_parts(p, len);
-        match scan_sub_replacement(bytes, delimiter, |rest| {
-            crate::os_shell::utfc_ptr2len(rest.as_ptr()) as usize
-        }) {
-            SubSkipOutcome::Delimited {
-                delim_offset,
-                next_offset,
-            } => {
-                *p.add(delim_offset) = 0;
-                p.add(next_offset)
-            }
-            SubSkipOutcome::Unterminated { end_offset } => p.add(end_offset),
-        }
     }
 }
 /// # Safety
@@ -709,19 +674,19 @@ mod tests {
     #[test]
     fn parse_sub_flags_resets_toggles_and_clears_ask_on_count() {
         let mut f = Flags::default();
-        let (n, pat) = parse_sub_flags(b"gcer#liI tail", &mut f, false, 7);
+        let (n, pat) = parse_sub_flags(b"gcer#liI tail", &mut f, false);
         assert_eq!(n, 8);
-        assert_eq!(pat, Some(7));
+        assert_eq!(pat, Some(LastPattern::Either));
         assert!(f.do_all);
         assert!(f.do_ask);
         assert!(!f.do_error);
         assert!(f.do_print);
         assert!(f.do_number);
         assert!(f.do_list);
-        assert_eq!(f.do_ic, 2);
+        assert_eq!(f.do_ic, SubIgnoreCase::Match);
 
         // Leading '&' preserves prior flags; 'n' forces do_ask = false.
-        let (n2, pat2) = parse_sub_flags(b"&n", &mut f, false, 7);
+        let (n2, pat2) = parse_sub_flags(b"&n", &mut f, false);
         assert_eq!(n2, 2);
         assert_eq!(pat2, None);
         assert!(f.do_all);
@@ -729,7 +694,7 @@ mod tests {
         assert!(!f.do_ask);
 
         // global_default = true toggled off by 'g'.
-        let (n3, _) = parse_sub_flags(b"g", &mut f, true, 7);
+        let (n3, _) = parse_sub_flags(b"g", &mut f, true);
         assert_eq!(n3, 1);
         assert!(!f.do_all);
         assert!(f.do_error);
