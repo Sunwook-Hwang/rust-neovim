@@ -18,14 +18,10 @@ pub(crate) const FORMAT_EXPRESSION_OFFSET: usize = 10520;
 /// `offsetof(buf_T,b_chartab)`.
 pub(crate) const KEYWORD_OFFSET: usize = 5592;
 pub(crate) use crate::autocmd::dispatch::reovim_autocmd_has_event as has_event;
+pub(crate) use crate::value::normal_mode::showcmd::reovim_clear_showcmd as clear_show;
 pub(crate) use crate::value::textformat::retired::entry_comp_textwidth as text_width;
 pub(crate) use crate::value::textformat::retired::entry_fex_format as expression_format;
 pub(crate) use crate::value::textformat::retired::entry_internal_format as internal_format;
-#[inline]
-pub(crate) fn alphanumeric(c: i32) -> bool {
-    (0..=255).contains(&c) && (c as u8).is_ascii_alphanumeric()
-}
-pub(crate) use crate::value::normal_mode::showcmd::reovim_clear_showcmd as clear_show;
 #[inline]
 pub(crate) fn no_text() {
     crate::input::buffer::host::error(reovim_base::errors::E_NOINSTEXT);
@@ -241,7 +237,8 @@ let mut character=typed;
  }else{
   character=reovim_ins_copychar((*super::cursor()).line+if character==25{-1}else{1});
   if character!=0{
-   if character<256&&!alphanumeric(character){buffer::reovim_AppendToRedobuff(c"\x16".as_ptr().cast());}
+   // isalnum() as the locale has it: in a UTF-8 locale of macOS a Latin-1 letter is one.
+   if character<256&&reovim_base::libc_ext::isalnum(character)==0{buffer::reovim_AppendToRedobuff(c"\x16".as_ptr().cast());}
    let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(super::buffer().cast());
    let saved = buf_ref.read(reovim_state::typed_refs::buf::TEXTWIDTH);
    buf_ref.write(reovim_state::typed_refs::buf::TEXTWIDTH, -1);
@@ -268,17 +265,10 @@ pub(crate) use crate::cursor::viewport::scroll::reovim_scrollup_clamp as scroll_
 
 #[cfg(test)]
 mod tests {
-    use super::{alphanumeric, special, white};
+    use super::{special, white};
 
     #[test]
     fn insert_text_char_predicates() {
-        assert!(alphanumeric(b'a' as i32));
-        assert!(alphanumeric(b'Z' as i32));
-        assert!(alphanumeric(b'7' as i32));
-        assert!(!alphanumeric(b'_' as i32));
-        assert!(!alphanumeric(-1));
-        assert!(!alphanumeric(256));
-
         assert!(white(b' ' as i32));
         assert!(white(b'\t' as i32));
         assert!(!white(b'\n' as i32));
