@@ -2377,12 +2377,10 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                     format_sid_prefix(None)
                 }
             } else {
-                if flags & 1 == 0
-                    && parser::is_builtin_function_bytes(core::slice::from_raw_parts(
-                        (*lp).name,
-                        (*lp).len,
-                    ))
-                {
+                let name_slice = core::slice::from_raw_parts((*lp).name, (*lp).len);
+                // `g:a:b` ends the name at "a"; the colon after it still makes it a scope.
+                let scoped = CStr::from_ptr((*lp).name.cast()).to_bytes().get(1) == Some(&b':');
+                if flags & 1 == 0 && !scoped && parser::is_builtin_function_bytes(name_slice) {
                     argument_error(
                         FuncArgError::InvalidFuncNameStart,
                         Some(CStr::from_ptr(start.cast())),
@@ -3924,6 +3922,7 @@ fn find_byte_offset(bytes: &[u8], byte: u8) -> Option<usize> {
     bytes.iter().position(|&b| b == byte)
 }
 
+/// An empty name passes, as in nvim: `:function g:()` defines one.
 fn is_valid_funcname_suffix(arg_bytes: &[u8]) -> bool {
     let base_off = if arg_bytes.first() == Some(&128) {
         find_byte_offset(arg_bytes, b'_').map_or(3, |off| off + 1)
@@ -3931,7 +3930,7 @@ fn is_valid_funcname_suffix(arg_bytes: &[u8]) -> bool {
         0
     };
     let base = &arg_bytes[base_off..];
-    base.first().is_some_and(|&b| {
+    base.first().is_none_or(|&b| {
         crate::value::expression::is_name_start_char(i32::from(b as i8))
             && base[1..]
                 .iter()
@@ -4599,7 +4598,8 @@ mod heredoc_tests {
         assert!(super::is_valid_funcname_suffix(b"Foo_1"));
         assert!(super::is_valid_funcname_suffix(b"\x80\xfdR12_bar#baz"));
         assert!(!super::is_valid_funcname_suffix(b"1Bad"));
-        assert!(!super::is_valid_funcname_suffix(b""));
+        assert!(super::is_valid_funcname_suffix(b""));
+        assert!(super::is_valid_funcname_suffix(b"\x80\xfdR12_"));
     }
 
     #[test]
