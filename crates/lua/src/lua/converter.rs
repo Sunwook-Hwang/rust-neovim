@@ -438,13 +438,18 @@ pub(super) fn pop_boolean(lua: LuaStack, _arena: *mut Arena, _error: *mut ApiErr
     value
 }
 
-pub(super) fn pop_boolean_strict_val(lua: LuaStack) -> Result<bool, ConvError> {
-    let res = match lua.type_at(-1) {
-        BOOLEAN => Ok(lua.to_bool(-1)),
-        NUMBER => Ok(lua.to_number(-1) != 0.0),
+/// The value at `idx` as a boolean option: a number stands for whether it is not 0.
+pub(super) fn read_boolean_at(lua: LuaStack, idx: i32) -> Result<bool, ConvError> {
+    match lua.type_at(idx) {
+        BOOLEAN => Ok(lua.to_bool(idx)),
+        NUMBER => Ok(lua.to_number(idx) != 0.0),
         NIL => Ok(false),
         _ => Err(ConvError::NotBoolean),
-    };
+    }
+}
+
+pub(super) fn pop_boolean_strict_val(lua: LuaStack) -> Result<bool, ConvError> {
+    let res = read_boolean_at(lua, -1);
     lua.pop(1);
     res
 }

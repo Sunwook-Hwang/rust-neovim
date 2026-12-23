@@ -231,38 +231,45 @@ fn conv_err_bytes(err: ConvError) -> Vec<u8> {
         .to_vec()
 }
 
+/// The text of the string at the top of the stack up to its first NUL, or `None` for another type.
+fn option_name(lua: &LuaStack) -> Option<&[u8]> {
+    if lua.type_at(-1) != STRING {
+        return None;
+    }
+    lua.bytes_at(-1).split(|byte| *byte == 0).next()
+}
+
 /// Pure Safe Rust parser for the `vim.diff(a, b, opts)` options table at `opts_idx`.
+///
+/// Reading stops at the first value of a wrong type, in table order. The options read by then are
+/// checked in a fixed order, and what that finds is reported before the type error.
 fn parse_diff_options(lua: LuaStack, opts_idx: i32) -> Result<ParsedDiffOptions, Vec<u8>> {
     let mut opts = ParsedDiffOptions::default();
-    let mut indices = false;
-    let mut has_on_hunk = false;
+    // The outer `None` stands for an option that is not given, the inner one for a wrong value.
+    let mut result_type: Option<Option<DiffResultType>> = None;
+    let mut algorithm: Option<Option<DiffAlgorithm>> = None;
+    let mut linematch: Option<Option<i64>> = None;
+    let mut on_hunk_is_function: Option<bool> = None;
 
     lua.push_nil();
-    let res: Result<(), Vec<u8>> = (|| {
+    let read: Result<(), Vec<u8>> = (|| {
         while lua.next(opts_idx) {
             if lua.type_at(-2) != STRING {
-                return Err(b"invalid key: ".to_vec());
+                return Err([b"invalid key: ", lua.bytes_at(-2)].concat());
             }
             let key = lua.bytes_at(-2);
             match key {
                 b"result_type" => {
-                    if lua.type_at(-1) != STRING {
-                        return Err(b"not a valid result_type".to_vec());
-                    }
-                    match DiffResultType::parse(lua.bytes_at(-1)) {
-                        Some(DiffResultType::Unified) => {}
-                        Some(DiffResultType::Indices) => indices = true,
-                        None => return Err(b"not a valid result_type".to_vec()),
-                    }
+                    let name = option_name(&lua);
+                    result_type = Some(name.and_then(DiffResultType::parse));
+                    name.ok_or(ConvError::ExpectedString)
+                        .map_err(conv_err_bytes)?;
                 }
                 b"algorithm" => {
-                    if lua.type_at(-1) != STRING {
-                        return Err(b"Expected Lua string".to_vec());
-                    }
-                    let Some(alg) = DiffAlgorithm::parse(lua.bytes_at(-1)) else {
-                        return Err(b"not a valid algorithm".to_vec());
-                    };
-                    opts.flags |= alg.xdiff_flag();
+                    let name = option_name(&lua);
+                    algorithm = Some(name.and_then(DiffAlgorithm::parse));
+                    name.ok_or(ConvError::ExpectedString)
+                        .map_err(conv_err_bytes)?;
                 }
                 b"ctxlen" => {
                     opts.ctxlen = read_integer_at(lua, -1).map_err(conv_err_bytes)? as isize;
@@ -271,34 +278,21 @@ fn parse_diff_options(lua: LuaStack, opts_idx: i32) -> Result<ParsedDiffOptions,
                     opts.interhunkctxlen =
                         read_integer_at(lua, -1).map_err(conv_err_bytes)? as isize;
                 }
-                b"linematch" => match lua.type_at(-1) {
-                    BOOLEAN => {
-                        opts.linematch = if lua.to_bool(-1) { i64::MAX } else { 0 };
-                    }
-                    NUMBER => {
-                        let Some(n) = lua_number_to_i64(lua.to_number(-1)) else {
-                            return Err(b"linematch must be a boolean or integer".to_vec());
-                        };
-                        opts.linematch = n;
-                    }
-                    _ => return Err(b"linematch must be a boolean or integer".to_vec()),
-                },
-                b"on_hunk" => {
-                    if lua.type_at(-1) != 6 {
-                        return Err(b"on_hunk is not a function".to_vec());
-                    }
-                    has_on_hunk = true;
+                b"linematch" => {
+                    linematch = Some(match lua.type_at(-1) {
+                        BOOLEAN if lua.to_bool(-1) => Some(i64::MAX),
+                        BOOLEAN => Some(0),
+                        NUMBER => lua_number_to_i64(lua.to_number(-1)),
+                        _ => None,
+                    });
                 }
+                b"on_hunk" => on_hunk_is_function = Some(lua.type_at(-1) == FUNCTION),
                 other => {
-                    if let Some(flag) = parse_diff_flag_key(other) {
-                        if lua.type_at(-1) != BOOLEAN {
-                            return Err(b"not a boolean".to_vec());
-                        }
-                        if lua.to_bool(-1) {
-                            opts.flags |= flag;
-                        }
-                    } else {
+                    let Some(flag) = parse_diff_flag_key(other) else {
                         return Err([b"invalid key: ", other].concat());
+                    };
+                    if read_boolean_at(lua, -1).map_err(conv_err_bytes)? {
+                        opts.flags |= flag;
                     }
                 }
             }
@@ -307,14 +301,28 @@ fn parse_diff_options(lua: LuaStack, opts_idx: i32) -> Result<ParsedDiffOptions,
         Ok(())
     })();
     lua.set_top(opts_idx);
-    res?;
-    opts.mode = if has_on_hunk {
-        DiffMode::OnHunk
-    } else if indices {
-        DiffMode::Indices
-    } else {
-        DiffMode::Unified
-    };
+
+    match result_type {
+        Some(None) => return Err(b"not a valid result_type".to_vec()),
+        Some(Some(DiffResultType::Indices)) => opts.mode = DiffMode::Indices,
+        Some(Some(DiffResultType::Unified)) | None => {}
+    }
+    match algorithm {
+        Some(None) => return Err(b"not a valid algorithm".to_vec()),
+        Some(Some(algorithm)) => opts.flags |= algorithm.xdiff_flag(),
+        None => {}
+    }
+    match linematch {
+        Some(None) => return Err(b"linematch must be a boolean or integer".to_vec()),
+        Some(Some(size)) => opts.linematch = size,
+        None => {}
+    }
+    match on_hunk_is_function {
+        Some(false) => return Err(b"on_hunk is not a function".to_vec()),
+        Some(true) => opts.mode = DiffMode::OnHunk,
+        None => {}
+    }
+    read?;
     Ok(opts)
 }
 
