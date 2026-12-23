@@ -163,13 +163,7 @@ fn prepare(
     unsafe {
         if path_bytes[0] == b'.'
             && (path_bytes[1] == 0 || separator(path_bytes[1].into(), flags, false))
-            && (ctx.tag == 0
-                || !CStr::from_ptr(
-                    (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(7).cast::<*const u8>())
-                        .cast(),
-                )
-                .to_bytes()
-                .contains(&b'd'))
+            && (ctx.tag == 0 || !reovim_base::live_state::StringOption::CpOptions.has_flag(b'd'))
             && let Some(related_cstr) = related
         {
             let related_bytes = related_cstr.to_bytes();

@@ -1,7 +1,5 @@
 //! L2 upcall bridge and typed host-global keys for `reovim_storage::change`.
 #![allow(non_upper_case_globals, non_snake_case)]
-use crate::upcalls::*;
-use core::{ffi::c_void, marker::PhantomData};
 use reovim_base::typed_refs::{LiveBuffer, buf};
 
 pub(super) use crate::upcalls::{
@@ -76,51 +74,6 @@ const KEY_OPEN_BACK: i32 = 0x102;
 pub(super) const FO_NO_OPEN_COMS: i32 = b'/' as i32;
 const K_MT_META_INLINE: usize = 0;
 const K_MT_META_LINES: usize = 1;
-
-/// Strongly-typed handle to a process-lifetime host global in the `change` global table.
-pub(super) struct GlobalKey<T>(i32, PhantomData<*mut T>);
-
-impl<T> Copy for GlobalKey<T> {}
-impl<T> Clone for GlobalKey<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> GlobalKey<T> {
-    pub(super) const fn new(id: i32) -> Self {
-        Self(100 + id, PhantomData)
-    }
-
-    pub(super) const fn undo(id: i32) -> Self {
-        Self(id, PhantomData)
-    }
-
-    #[inline(always)]
-    pub(super) fn ptr(self) -> *mut T {
-        // SAFETY: Each `GlobalKey<T>` constant binds a verified host global index to its exact ABI type `T`; only the address is returned.
-        unsafe { reovim_upcall_l2_undo_global_ptr(self.0).cast() }
-    }
-}
-
-pub(super) mod glob {
-    use super::{GlobalKey, c_void};
-
-    pub(in super::super) const CURWIN: GlobalKey<*mut c_void> = GlobalKey::undo(19);
-    pub(in super::super) const FIRST_WIN: GlobalKey<*mut c_void> = GlobalKey::undo(23);
-    pub(in super::super) const DELCOMBINE: GlobalKey<i32> = GlobalKey::new(3);
-    pub(in super::super) const STATE: GlobalKey<i32> = GlobalKey::new(5);
-    pub(in super::super) const SHOWMATCH: GlobalKey<i32> = GlobalKey::new(6);
-    pub(in super::super) const RIGHTLEFT: GlobalKey<i32> = GlobalKey::new(7);
-    pub(in super::super) const CPO: GlobalKey<*const u8> = GlobalKey::new(9);
-    pub(in super::super) const ROWS: GlobalKey<i32> = GlobalKey::new(11);
-    pub(in super::super) const FIRST_TAB: GlobalKey<*mut c_void> = GlobalKey::new(21);
-    pub(in super::super) const CURRENT_TAB: GlobalKey<*mut c_void> = GlobalKey::new(22);
-    pub(in super::super) const CMDMOD: GlobalKey<i32> = GlobalKey::new(27);
-    pub(in super::super) const LAST_CURSORMOVED_WIN: GlobalKey<*mut c_void> = GlobalKey::new(33);
-    pub(in super::super) const PASTE: GlobalKey<i32> = GlobalKey::new(35);
-    pub(in super::super) const SHIFTROUND: GlobalKey<i32> = GlobalKey::new(36);
-}
 
 /// `extern "C"` bridge for `grapheme::reovim_utfc_ptr2len*` callbacks.
 pub(super) unsafe extern "C" fn utf_composinglike(

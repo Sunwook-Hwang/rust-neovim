@@ -151,12 +151,10 @@ pub fn win_langs() -> *mut GArray {
     // SAFETY: global slot 19 is `curwin`, a live window on the main editor thread whose
     // `w_s` synblock embeds the `b_langp` array at `OFF_B_LANGP`; only an address is computed.
     unsafe {
-        characters::syntax(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
-        )
-        .cast::<u8>()
-        .add(OFF_B_LANGP)
-        .cast::<GArray>()
+        characters::syntax(reovim_base::live_state::current_window_ptr())
+            .cast::<u8>()
+            .add(OFF_B_LANGP)
+            .cast::<GArray>()
     }
 }
 
@@ -528,8 +526,7 @@ pub fn check(su: &mut SugInfo, target: SugTarget) {
         // SAFETY: Main-thread call to `reovim_spell_lookup_check` with NUL-terminated `longword`.
         unsafe {
             lookup::reovim_spell_lookup_check(
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                    .cast::<*mut core::ffi::c_void>(),
+                reovim_base::live_state::current_window_ptr(),
                 longword.as_mut_ptr(),
                 &mut attr,
                 ptr::null_mut(),

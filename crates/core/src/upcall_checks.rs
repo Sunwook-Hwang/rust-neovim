@@ -496,8 +496,6 @@ const _: () = {
 };
 
 const _: () = {
-    let _: unsafe extern "C-unwind" fn(i32) -> *mut c_void =
-        reovim_text::upcalls::reovim_upcall_l2_undo_global_ptr;
     let _: unsafe extern "C-unwind" fn(i32) -> *const c_void =
         reovim_text::upcalls::reovim_upcall_l2_path_option_var;
     let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =

@@ -1,5 +1,5 @@
 //! Modified ranges, changelist ownership and window invalidation compose directly in Rust.
-use super::retired::{self, glob};
+use super::retired;
 use super::*;
 use abi_types::{Mark, MarkView as View};
 
@@ -90,21 +90,22 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
     unsafe {
         let buffer = buf_ref.as_ptr();
         notify::reovim_change_modified(buffer);
-        for win in WindowIter::from_raw(*window::first_win()) {
+        for win in WindowIter::from_raw(reovim_base::live_state::first_window_ptr()) {
             if win.read(win::BUFFER) == buffer
                 && win.read(win::DIFF) != 0
                 && retired::diff_internal() != 0
             {
-                TabpageRef::from_raw_unchecked(*glob::CURRENT_TAB.ptr()).write(tab::DIFF_UPDATE, 1);
+                TabpageRef::from_raw_unchecked(reovim_base::live_state::current_tabpage_ptr())
+                    .write(tab::DIFF_UPDATE, 1);
                 retired::diff_update_line(line);
             }
         }
-        if *glob::CMDMOD.ptr() & KEEP_JUMPS == 0 {
+        if reovim_base::live_state::command_modifiers() & KEEP_JUMPS == 0 {
             let mut view = View {
                 top_offset: i32::MAX,
                 skipcol: 0,
             };
-            let current = WindowRef::from_raw_unchecked(*window::current_win());
+            let current = super::curwin();
             if current.read(win::BUFFER) == buffer
                 && line >= current.read(win::TOPLINE)
                 && line <= current.read(win::BOTLINE)
@@ -136,8 +137,11 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 retired::comp_textwidth(false)
             });
             if update.appended {
-                for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
-                    for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
+                for tab in TabpageIter::from_raw(reovim_base::live_state::first_tabpage_ptr()) {
+                    for win in tab.windows(
+                        reovim_base::live_state::current_tabpage_ptr(),
+                        reovim_base::live_state::first_window_ptr(),
+                    ) {
                         if win.read(win::BUFFER) == buffer {
                             let index = win.field(win::CHANGELIST_INDEX);
                             if update.shifted && *index > 0 {
@@ -150,18 +154,21 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                     }
                 }
             }
-            let curwin = WindowRef::from_raw_unchecked(*window::current_win());
+            let mut curwin = super::curwin_mut();
             if curwin.read(win::BUFFER) == buffer {
                 curwin.write(win::CHANGELIST_INDEX, *length);
             }
         }
-        if WindowRef::from_raw_unchecked(*window::current_win()).read(win::BUFFER) == buffer
+        if super::curwin().read(win::BUFFER) == buffer
             && reovim_base::editor_globals::visual_active()
         {
             retired::check_visual_pos();
         }
-        for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
-            for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
+        for tab in TabpageIter::from_raw(reovim_base::live_state::first_tabpage_ptr()) {
+            for win in tab.windows(
+                reovim_base::live_state::current_tabpage_ptr(),
+                reovim_base::live_state::first_window_ptr(),
+            ) {
                 let win_ptr = win.as_ptr();
                 if win.read(win::BUFFER) == buffer {
                     let redraw = win.field(win::REDRAW_TYPE);
@@ -221,7 +228,10 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                     }
                 }
                 let search_cursor_line = reovim_base::editor_globals::search_hl_has_cursor_lnum();
-                if win_ptr == *window::current_win() && extra != 0 && search_cursor_line >= line {
+                if win_ptr == reovim_base::live_state::current_window_ptr()
+                    && extra != 0
+                    && search_cursor_line >= line
+                {
                     reovim_base::editor_globals::set_search_hl_has_cursor_lnum(
                         search_cursor_line + extra,
                     );
@@ -229,9 +239,9 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
             }
         }
         retired::set_must_redraw(views::UPD_VALID);
-        let current = WindowRef::from_raw_unchecked(*window::current_win());
+        let current = super::curwin();
         let cursor = current.read(win::CURSOR).line;
-        if *glob::LAST_CURSORMOVED_WIN.ptr() == current.as_ptr()
+        if reovim_base::live_state::last_cursormoved_window_ptr() == current.as_ptr()
             && current.read(win::BUFFER) == buffer
             && line <= cursor
             && end + extra.abs() > cursor

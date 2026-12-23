@@ -1,5 +1,5 @@
 //! Readonly warning and modified-state transitions compose Rust swap and undo services.
-use super::retired::{self, glob};
+use super::retired;
 use super::*;
 
 /// # Safety
@@ -10,7 +10,9 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
         let raw_buf = BufferRef::from_raw_unchecked(buffer);
         let buf_ref = raw_buf.as_live();
         if !buf_ref.read(buf::WARNED)
-            && !crate::undo::reovim_undo_buffer_changed(*crate::memline::current())
+            && !crate::undo::reovim_undo_buffer_changed(
+                reovim_base::live_state::current_buffer_ptr(),
+            )
             && reovim_base::editor_globals::autocmd_busy() == 0
             && buf_ref.read(buf::READONLY) != 0
         {
@@ -27,7 +29,8 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
                 return;
             }
             retired::msg_start();
-            if reovim_base::editor_globals::msg_row() == *glob::ROWS.ptr() - 1 {
+            if reovim_base::editor_globals::msg_row() == reovim_base::live_state::screen_rows() - 1
+            {
                 reovim_base::editor_globals::set_msg_col(column);
             }
             retired::readonly_warning();
@@ -41,7 +44,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             }
             raw_buf.write(buf::WARNED, true);
             reovim_base::editor_globals::set_redraw_cmdline(false);
-            if reovim_base::editor_globals::msg_row() < *glob::ROWS.ptr() - 1 {
+            if reovim_base::editor_globals::msg_row() < reovim_base::live_state::screen_rows() - 1 {
                 retired::showmode();
             }
         }

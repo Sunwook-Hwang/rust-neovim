@@ -8,7 +8,7 @@ use reovim_base::{
     Mark, Position, Vector,
     allocation::{self},
     garray::string_len,
-    typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, LiveWindowMut, WindowIter, buf, win},
+    typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, WindowIter, buf, win},
 };
 
 pub(super) const UPDATE_INVALID: i32 = 40;
@@ -247,11 +247,7 @@ pub(crate) fn current_live_mut<'a>() -> LiveBufferMut<'a> {
     memline::current_live_mut().expect("curbuf must be live")
 }
 pub(crate) fn current_window_mut<'a>() -> Option<LiveWindowMut<'a>> {
-    // SAFETY: Global index 19 yields the address of live `curwin` on the main editor thread.
-    unsafe {
-        let raw = *retired::global_ptr::<*mut c_void>(19);
-        LiveWindowMut::from_raw(raw)
-    }
+    reovim_base::live_state::current_window_mut()
 }
 pub(crate) fn cursor() -> *mut Position {
     current_window_mut()
@@ -789,17 +785,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_buffer_changed(b: *mut c_void) -> bo
 /// # Safety
 /// Buffer chain is live through option/line-state checks; links are reread after callbacks.
 pub unsafe extern "C-unwind" fn reovim_undo_any_changed() -> bool {
-    // SAFETY: Caller guarantees the global buffer list is live on the main editor thread.
-    unsafe {
-        let mut b = BufferRef::from_raw(*retired::global_ptr::<*mut c_void>(22));
-        while let Some(buf) = b {
-            if undo_buffer_changed(buf.as_live()) {
-                return true;
-            }
-            b = buf.next();
-        }
-        false
-    }
+    reovim_base::live_state::buffers().any(undo_buffer_changed)
 }
 
 /// # Safety

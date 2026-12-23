@@ -7,7 +7,7 @@ use crate::{
     spell_suggest_list::win_lang_slice,
     spell_wordfile::{check_interrupt, copy_cstr_buf, cstr_bytes},
     upcalls::{
-        reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2_undo_msg_end as msg_end,
+        reovim_upcall_l2_undo_msg_end as msg_end,
         reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
         reovim_upcall_l2_undo_msg_start as msg_start,
         reovim_upcall_l2s_inserted_bytes as change_inserted,
@@ -45,17 +45,11 @@ const ONE: i32 = 8;
 const ALL: i32 = 16;
 
 pub(crate) fn window() -> *mut c_void {
-    // SAFETY: `curwin_ptr` returns a valid pointer to the global current window slot.
-    unsafe {
-        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>()
-    }
+    reovim_base::live_state::current_window_ptr()
 }
 
 pub(crate) fn buffer() -> *mut c_void {
-    // SAFETY: `curbuf_ptr` returns a valid pointer to the global current buffer slot.
-    unsafe {
-        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>()
-    }
+    reovim_base::live_state::current_buffer_ptr()
 }
 
 fn line_count() -> i32 {
@@ -84,7 +78,7 @@ fn append_line(n: i32, line_z: &CStr) {
 fn add_completion_infercase(word_z: &CStr, len: i32, dir: i32) -> i32 {
     // SAFETY: Slot 18 (`p_ic`) is an `i32` global and `word_z` is NUL-terminated.
     unsafe {
-        let ic = *reovim_upcall_l2_undo_global_ptr(18).cast::<i32>() != 0;
+        let ic = reovim_base::live_state::ignorecase();
         compl_add_infercase(
             word_z.as_ptr().cast_mut().cast(),
             len,
@@ -653,9 +647,7 @@ fn replace() {
 
     // SAFETY: Caller invokes `:spellrepall` on a live editor buffer and window.
     unsafe {
-        let p_ws = crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>();
-        let wrap = *p_ws != 0;
-        *p_ws = 0;
+        let wrap = reovim_base::live_state::replace_wrapscan(false);
         loop {
             if reovim_base::editor_globals::got_int()
                 || do_search(pattern_buf.as_mut_ptr(), length) == 0
@@ -695,7 +687,7 @@ fn replace() {
                 );
             });
         }
-        *p_ws = i32::from(wrap);
+        reovim_base::live_state::replace_wrapscan(wrap);
         if editor_globals::sub_nsubs() != 0 {
             sub_message(false);
         }

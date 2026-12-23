@@ -4,7 +4,7 @@ use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
 use crate::upcalls::{
     arabic_shaping as regex_arabic_shaping, reovim_upcall_l2_path_option_var,
-    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
+    reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
     reovim_upcall_l3_regex_input_unicode_property as regex_input_unicode_property,
     reovim_upcall_l3_regex_is_file as regex_is_file,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
@@ -33,7 +33,7 @@ use core::{
 use reovim_base::{
     allocation, garray, grapheme,
     libc_ext::{malloc, strnlen},
-    text, text_unicode, unicode, utf8,
+    text_unicode, unicode, utf8,
 };
 use std::{ffi::CString, rc::Rc};
 
@@ -212,8 +212,7 @@ pub(crate) fn report_pattern_error(kind: i32, magic: bool, c: i32, set_rc_did_em
 }
 #[inline]
 pub(crate) fn verbose_level() -> i64 {
-    // SAFETY: Global `'verbose'` option pointer is valid on the editor thread.
-    unsafe { *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() }
+    reovim_base::live_state::verbose()
 }
 #[inline]
 pub fn recursive_error() {
@@ -232,7 +231,7 @@ pub fn mark_position(name: i32) -> Option<Pos> {
         let mut col = 0;
         if !regex_mark_position(
             buf,
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+            reovim_base::live_state::current_window_ptr(),
             name,
             &mut line,
             &mut col,
@@ -1250,7 +1249,7 @@ pub(crate) fn cursor_and_end_vcol_for_program(need_vcol: bool) -> (Position, i32
     set_regex_program_embeds_state(true);
     // SAFETY: Global current-window pointer (`curwin`) and `w_cursor` are valid on the editor thread.
     unsafe {
-        let win = *reovim_upcall_l2_undo_global_ptr(19).cast::<*mut c_void>();
+        let win = reovim_base::live_state::current_window_ptr();
         let mut cursor = ptr::read(win.cast::<u8>().add(window_cursor()).cast::<Position>());
         let mut end = 0;
         if need_vcol {
@@ -2222,11 +2221,7 @@ pub unsafe fn cluster(p: *const u8) -> usize {
 }
 #[inline]
 fn arabic_enabled() -> bool {
-    // SAFETY: `arabic_shape()` and `terminal_bidi()` return process-lifetime option pointers.
-    unsafe {
-        *reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-            && *reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
-    }
+    reovim_base::live_state::arabic_shaping()
 }
 #[inline]
 fn compose_slice(first: &[u8], second: &[u8], state: &mut i32, arabic: bool) -> bool {
@@ -5092,7 +5087,7 @@ kernel!(nfa_regexec_nl,(m:*mut Match,input:*mut u8,col:i32,linebreak:bool)->i32,
     (*r).multi = ptr::null_mut();
     (*r).maxline = 0;
     (*r).linebreak = linebreak;
-    (*r).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>();
+    (*r).buf = reovim_base::live_state::current_buffer_ptr();
     (*r).win = ptr::null_mut();
     (*r).ic = (*m).ic;
     (*r).icombine = false;
@@ -5215,16 +5210,14 @@ fn reg_match_visual() -> bool {
     unsafe {
         type Position = super::regex_engine::Position;
         let rex = rex();
-        if (*rex).buf
-            != *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
-                .cast::<*mut core::ffi::c_void>()
+        if (*rex).buf != reovim_base::live_state::current_buffer_ptr()
             || reovim_base::editor_globals::VISUAL.get().line == 0
             || !(*rex).single.is_null()
         {
             return false;
         }
         let win = if (*rex).win.is_null() {
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>()
+            reovim_base::live_state::current_window_ptr()
         } else {
             (*rex).win
         };
@@ -5238,9 +5231,7 @@ fn reg_match_visual() -> bool {
             mode = reovim_base::editor_globals::visual_mode();
             want = ptr::read(win.cast::<u8>().add(window_curswant()).cast::<i32>());
         } else {
-            let b = (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
-                .cast::<*mut core::ffi::c_void>())
-            .cast::<u8>();
+            let b = (reovim_base::live_state::current_buffer_ptr()).cast::<u8>();
             top = ptr::read(b.add(buffer_visual_start()).cast::<Position>());
             bottom = ptr::read(b.add(buffer_visual_end()).cast::<Position>());
             mode = ptr::read(b.add(buffer_visual_mode()).cast::<i32>());
@@ -5251,11 +5242,10 @@ fn reg_match_visual() -> bool {
         }
         if !reovim_base::editor_globals::visual_active() {
             let lines = ptr::read(
-                (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
-                    .cast::<*mut core::ffi::c_void>())
-                .cast::<u8>()
-                .add(buffer_line_count())
-                .cast::<i32>(),
+                (reovim_base::live_state::current_buffer_ptr())
+                    .cast::<u8>()
+                    .add(buffer_line_count())
+                    .cast::<i32>(),
             );
             bottom.line = bottom.line.min(lines);
         }
@@ -5270,7 +5260,8 @@ fn reg_match_visual() -> bool {
                     && col
                         >= bottom.col
                             + i32::from(
-                                **reovim_upcall_l2_undo_global_ptr(29).cast::<*mut u8>() != b'e',
+                                reovim_base::live_state::StringOption::Selection.first_byte()
+                                    != Some(b'e'),
                             )
             {
                 return false;
@@ -5311,7 +5302,8 @@ fn reg_match_visual() -> bool {
                 || width
                     > end
                         - i32::from(
-                            **reovim_upcall_l2_undo_global_ptr(29).cast::<*mut u8>() == b'e',
+                            reovim_base::live_state::StringOption::Selection.first_byte()
+                                == Some(b'e'),
                         )
             {
                 return false;
@@ -5334,21 +5326,13 @@ pub fn cpo_has_literal_backslash(cpo: &[u8]) -> bool {
 }
 
 fn cpo_literal() -> bool {
-    // SAFETY: the editor thread owns the live NUL-terminated option string.
-    unsafe {
-        let cpo = *reovim_upcall_l2_undo_global_ptr(7).cast::<*mut u8>();
-        !cpo.is_null()
-            && cpo_has_literal_backslash(core::ffi::CStr::from_ptr(cpo.cast()).to_bytes())
-    }
+    reovim_base::live_state::StringOption::CpOptions
+        .with(|cpo| cpo_has_literal_backslash(cpo.to_bytes()))
 }
 
 /// Live option key for callers retaining a compiled program with fixed flags.
-///
-/// # Safety
-/// Must run on the editor thread after option initialization.
-pub unsafe fn compile_options_key() -> RegexCompileKey {
-    // SAFETY: the editor thread owns the initialized options.
-    unsafe { reovim_base::globals_retired::regex_compile_options_key() }
+pub fn compile_options_key() -> RegexCompileKey {
+    reovim_base::globals_retired::regex_compile_options_key()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -5378,11 +5362,10 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
     unsafe {
         // Synchronize all compiler-visible global/TLS state so a warm `ProgCache` hit
         // produces the exact same observable side effects as a cold `vim_regcomp()` miss
-        // (including `(*rex()).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>()` during reentrant `:s/\=.../g` + `nvim_buf_call`).
+        // (including `(*rex()).buf = reovim_base::live_state::current_buffer_ptr()` during reentrant `:s/\=.../g` + `nvim_buf_call`).
         let sync_warm_hit =
             |prog: *mut Prog, flags: i32, options: RegexCompileKey, had_eol_val: i32| {
-                (*rex()).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
-                    .cast::<*mut core::ffi::c_void>();
+                (*rex()).buf = reovim_base::live_state::current_buffer_ptr();
                 compiler_engine_set((*prog).engine_number as i32);
                 had_eol_set(had_eol_val);
                 reg_magic_set(if flags & 1 != 0 { 3 } else { 2 });
@@ -5430,8 +5413,7 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
                 compiler_engine_set(0);
             }
         }
-        (*rex()).buf =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>();
+        (*rex()).buf = reovim_base::live_state::current_buffer_ptr();
         let errors = reovim_base::editor_globals::called_emsg();
         REGCOMP_COUNT.fetch_add(1, Ordering::Relaxed);
         let mut prog = if compiler_engine_get() != 1 {
@@ -5623,67 +5605,56 @@ fn reg_submatch(no: i32) -> *mut u8 {
                 None => ptr::null_mut(),
             };
         }
-        let mut output: *mut u8 = ptr::null_mut();
-        for round in 0..2 {
-            let m = (*rsm).multi;
-            let start = (*m).start[n];
-            let end = (*m).end[n];
-            if start.line < 0 || end.line < 0 {
-                return ptr::null_mut();
-            }
-            let s = submatch_line(start.line);
-            if s.is_null() {
-                break;
-            }
-            let s = s.add(start.col as usize);
-            let mut len;
-            if start.line == end.line {
-                len = group_len(start.col as usize, end.col as usize, || {
-                    garray::string_len(s)
-                });
-                if round == 1 {
-                    ptr::copy_nonoverlapping(s, output, len);
-                    *output.add(len) = 0;
-                }
-                len += 1;
-            } else {
-                len = (submatch_length(start.line) - start.col) as usize;
-                if round == 1 {
-                    ptr::copy_nonoverlapping(s, output, garray::string_len(s) + 1);
-                    *output.add(len) = b'\n';
-                }
-                len += 1;
-                let mut line = start.line + 1;
-                while line < end.line {
-                    let s = submatch_line(line);
-                    if round == 1 {
-                        ptr::copy_nonoverlapping(s, output.add(len), garray::string_len(s) + 1);
-                    }
-                    len += submatch_length(line) as usize;
-                    if round == 1 {
-                        *output.add(len) = b'\n';
-                    }
-                    len += 1;
-                    line += 1;
-                }
-                if round == 1 {
-                    // strncpy pads the last capture slice after an embedded NUL.
-                    let s = submatch_line(line);
-                    let width = end.col as usize;
-                    text::reovim_text_stpncpy(output.add(len), s, width);
-                }
-                len += end.col as usize;
-                if round == 1 {
-                    *output.add(len) = 0;
-                }
-                len += 1;
-            }
-            if output.is_null() {
-                output = alloc(len).cast();
-            }
+        let m = (*rsm).multi;
+        let start = (*m).start[n];
+        let end = (*m).end[n];
+        if start.line < 0 || end.line < 0 {
+            return ptr::null_mut();
         }
-        output
+        let first = submatch_line(start.line);
+        if first.is_null() {
+            return ptr::null_mut();
+        }
+        if start.line == end.line {
+            // A callback can leave `rex().buf` at another buffer, so the columns may lie past the
+            // end of this line. As in nvim the text then comes from the memory after it.
+            let s = first.add(start.col as usize);
+            let len = group_len(start.col as usize, end.col as usize, || {
+                garray::string_len(s)
+            });
+            return duplicate(core::slice::from_raw_parts(s, len));
+        }
+        duplicate(&submatch_lines(start, end))
     }
+}
+/// Text between match positions in two different lines, joined by NL. A group that ends in an
+/// earlier line takes the line after its start as the last one, as in nvim.
+fn submatch_lines(start: Pos, end: Pos) -> Vec<u8> {
+    let last = end.line.max(start.line + 1);
+    let mut text = Vec::new();
+    for line in start.line..=last {
+        let ptr = submatch_line(line);
+        if !ptr.is_null() {
+            // SAFETY: `getline_ptr` returned a NUL-terminated buffer line that stays valid until
+            // the next line fetch, and the bytes are copied before that.
+            let bytes = unsafe { core::ffi::CStr::from_ptr(ptr.cast()) }.to_bytes();
+            let from = if line == start.line {
+                start.col as usize
+            } else {
+                0
+            };
+            let to = if line == last {
+                bytes.len().min(end.col as usize)
+            } else {
+                bytes.len()
+            };
+            text.extend_from_slice(bytes.get(from..to).unwrap_or(&[]));
+        }
+        if line < last {
+            text.push(b'\n');
+        }
+    }
+    text
 }
 fn reg_submatch_list(no: i32) -> *mut c_void {
     // SAFETY: caller upholds active submatch state contract.

@@ -313,7 +313,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         super::lifecycle::reovim_replace_do_bs(-1);
                     } else {
                         let mut composing = false;
-                        if *crate::storage::change::delcombine() != 0 {
+                        if reovim_base::live_state::delcombine() {
                             let p = super::lifecycle::cursor_text();
                             composing = (crate::value::mbyte::retired::utf_composinglike)(
                                 p,

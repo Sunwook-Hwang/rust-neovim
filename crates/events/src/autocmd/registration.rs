@@ -59,8 +59,7 @@ fn next_intern_tick() -> u64 {
 
 #[inline(never)]
 pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, i8)> {
-    // SAFETY: Main-thread editor call; reads option globals used as regex cache key.
-    let compile_opts = unsafe { reovim_base::globals_retired::regex_compile_options_key() };
+    let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
     if let Some(hit) = INTERNED_REGEX.with(|c| {
         let mut cache = c.borrow_mut();
         cache

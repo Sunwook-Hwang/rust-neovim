@@ -83,12 +83,7 @@ pub unsafe fn undo_command(mut count: i32, redo: bool) {
         undo_sync(true);
         count = 1;
     }
-    // SAFETY: Caller guarantees global `'cpoptions'` string is initialized.
-    let vi = unsafe {
-        CStr::from_ptr((*super::retired::global_ptr::<*mut u8>(7)).cast())
-            .to_bytes()
-            .contains(&b'u')
-    };
+    let vi = reovim_base::live_state::StringOption::CpOptions.has_flag(b'u');
     retired::set_undo_undoes(next_undo_direction(redo, vi, retired::get_undo_undoes()));
     undo_do(count, false, true);
 }

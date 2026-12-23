@@ -43,8 +43,8 @@ fn missing(line: &mut i32, marker: RecoveryMarker) {
 fn changed() {
     // SAFETY: Marks the live current buffer changed and increments its changedtick on the main thread.
     unsafe {
-        change::reovim_change_internal(*super::current());
-        buffer::reovim_buffer_increment_tick(*super::current());
+        change::reovim_change_internal(reovim_base::live_state::current_buffer_ptr());
+        buffer::reovim_buffer_increment_tick(reovim_base::live_state::current_buffer_ptr());
     }
 }
 pub(crate) fn reovim_storage_recover(check_extension: bool) {
@@ -57,7 +57,9 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
         let mut block: *mut Block = ptr::null_mut();
         let mut serious = true;
         reovim_base::editor_globals::set_recoverymode(true);
-        let called_main = (*lines(*super::current())).file.is_null();
+        let called_main = (*lines(reovim_base::live_state::current_buffer_ptr()))
+            .file
+            .is_null();
         'recover: {
             let mut name = crate::value::window::host::curbuf_live()
                 .expect("live curbuf")
@@ -113,7 +115,10 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             if used.is_null() {
                 break 'recover;
             }
-            if called_main && lifecycle::reovim_storage_open(*super::current()) == 0 {
+            if called_main
+                && lifecycle::reovim_storage_open(reovim_base::live_state::current_buffer_ptr())
+                    == 0
+            {
                 native::getout(1);
             }
             let temp_slot = temporary_buf.insert(Box::new([0u64; 12752 / 8]));
@@ -210,7 +215,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             native::recovery_message(RecoveryMessage::UsingSwapFile(CStr::from_ptr(
                 native::NameBuff.get().cast_const().cast(),
             )));
-            let special = native::recovery_special(*super::current());
+            let special = native::recovery_special(reovim_base::live_state::current_buffer_ptr());
             if !special.is_null() {
                 crate::text::reovim_text_strlcpy(
                     native::NameBuff.get().cast::<u8>(),
@@ -254,7 +259,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             });
             memfile::reovim_mf_put(file, block, false, false);
             block = ptr::null_mut();
-            while (*lines(*super::current())).flags & 1 == 0 {
+            while (*lines(reovim_base::live_state::current_buffer_ptr())).flags & 1 == 0 {
                 reovim_ml_delete_current(1, 0);
             }
             let full = crate::value::window::host::curbuf_live()
@@ -271,7 +276,11 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             if let Some(enc) = encoding {
                 native::recovery_encoding(CStr::from_ptr(enc.as_ptr().cast()));
             }
-            change::reovim_change_unchanged(*super::current(), true, true);
+            change::reovim_change_unchanged(
+                reovim_base::live_state::current_buffer_ptr(),
+                true,
+                true,
+            );
             let mut number = 1i64;
             let mut pages = 1u32;
             let mut line = 0i32;
@@ -458,15 +467,21 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 pages = 1;
                 native::line_breakcheck();
             }
-            if original_status != 1 || (*lines(*super::current())).count != line * 2 + 1 {
-                if !((*lines(*super::current())).count == 2 && *reovim_ml_get(1) == 0) {
+            if original_status != 1
+                || (*lines(reovim_base::live_state::current_buffer_ptr())).count != line * 2 + 1
+            {
+                if !((*lines(reovim_base::live_state::current_buffer_ptr())).count == 2
+                    && *reovim_ml_get(1) == 0)
+                {
                     changed();
                 }
             } else {
                 let mut line_copy = Vec::new();
                 for n in 1..=line {
                     let text = reovim_ml_get(n);
-                    let size = reovim_ml_get_length(*super::current(), n) as usize;
+                    let size =
+                        reovim_ml_get_length(reovim_base::live_state::current_buffer_ptr(), n)
+                            as usize;
                     line_copy.clear();
                     line_copy.extend_from_slice(core::slice::from_raw_parts(text, size));
                     let first_nul = line_copy
@@ -482,10 +497,13 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                     }
                 }
             }
-            while (*lines(*super::current())).count > line
-                && (*lines(*super::current())).flags & 1 == 0
+            while (*lines(reovim_base::live_state::current_buffer_ptr())).count > line
+                && (*lines(reovim_base::live_state::current_buffer_ptr())).flags & 1 == 0
             {
-                reovim_ml_delete_current((*lines(*super::current())).count, 0);
+                reovim_ml_delete_current(
+                    (*lines(reovim_base::live_state::current_buffer_ptr())).count,
+                    0,
+                );
             }
             let mut cur_buf = crate::value::window::host::curbuf_live_mut().expect("live curbuf");
             let flags = cur_buf.read(buf::FLAGS);
@@ -543,7 +561,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             allocation::reovim_xfree((*lines(temporary)).stack.cast());
         }
         if serious && called_main {
-            lifecycle::reovim_storage_close(*super::current(), 1);
+            lifecycle::reovim_storage_close(reovim_base::live_state::current_buffer_ptr(), 1);
         } else {
             let cur_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
             native::recovery_post(RecoveryAutocmd::BufReadPost, cur_buf);

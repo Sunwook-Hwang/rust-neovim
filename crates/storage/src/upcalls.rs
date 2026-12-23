@@ -195,7 +195,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_os_fast_breakcheck();
     pub fn reovim_upcall_l6s_redraw_later(wp: *mut c_void, kind: i32);
     pub fn reovim_upcall_l6s_redraw_winline(wp: *mut c_void, lnum: i32);
-    pub fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void;
     pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_buffer_type(buf: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
@@ -373,9 +372,5 @@ unsafe extern "C-unwind" {
 /// # Safety
 /// Must be called on the main editor thread with initialized global options.
 pub unsafe fn arabic_shaping() -> bool {
-    // SAFETY: `p_arshape` and `p_tbidi` are live process-global `i32` options.
-    unsafe {
-        *reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-            && *reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
-    }
+    reovim_base::live_state::arabic_shaping()
 }

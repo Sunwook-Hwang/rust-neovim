@@ -9,8 +9,7 @@ use crate::spell_sugtable as sugtable;
 use crate::spell_wordtree as wordtree;
 use crate::spell_write as write;
 use crate::upcalls::{
-    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
-    reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len,
+    reovim_upcall_l2s_ml_get_buf as ml_get_buf, reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
@@ -36,7 +35,7 @@ pub fn say(spin: &SpellInfo, text: &CStr) {
     // SAFETY: Global verbose level pointer is initialized and `text` is a valid `CStr`.
     unsafe {
         let verbose = spin.verbose;
-        if verbose || *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 {
+        if verbose || reovim_base::live_state::verbose() > 2 {
             if !verbose {
                 verbose_enter();
             }

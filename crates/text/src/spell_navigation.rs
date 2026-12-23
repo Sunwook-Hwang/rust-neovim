@@ -161,17 +161,9 @@ fn move_to(
                 }
                 if capcol == 0 {
                     capcol = text::reovim_text_white_columns(input) as i32;
-                } else if current_line
-                    && w == *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                        .cast::<*mut core::ffi::c_void>()
-                {
+                } else if current_line && w == reovim_base::live_state::current_window_ptr() {
                     let column = text::reovim_text_white_columns(input) as i32;
-                    if needs_cap(
-                        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                            .cast::<*mut core::ffi::c_void>(),
-                        n,
-                        column,
-                    ) {
+                    if needs_cap(reovim_base::live_state::current_window_ptr(), n, column) {
                         capcol = column;
                     }
                     input = line(w, n);
@@ -263,9 +255,7 @@ fn move_to(
                 if dir == -1 {
                     if n > 1 {
                         n -= 1;
-                    } else if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>()
-                        == 0
-                    {
+                    } else if !reovim_base::live_state::wrapscan() {
                         break;
                     } else {
                         n = lines(w);
@@ -276,9 +266,7 @@ fn move_to(
                 } else {
                     if n < lines(w) {
                         n += 1;
-                    } else if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>()
-                        == 0
-                    {
+                    } else if !reovim_base::live_state::wrapscan() {
                         break;
                     } else {
                         n = 1;
@@ -309,8 +297,7 @@ fn move_to(
 fn word_start(start: i32) -> i32 {
     // SAFETY: Reads current window/cursor/line on the main editor thread.
     unsafe {
-        let w =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
+        let w = reovim_base::live_state::current_window_ptr();
         if characters::reovim_spell_no_check(w) {
             return start;
         }
@@ -337,8 +324,7 @@ fn word_start(start: i32) -> i32 {
 fn expand_cap(col: i32) {
     // SAFETY: Reads current window/cursor and updates `spell_expand_need_cap` on the main editor thread.
     unsafe {
-        let w =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
+        let w = reovim_base::live_state::current_window_ptr();
         *spell_expand_need_cap.get() = needs_cap(w, (*cursor(w)).line, col);
     }
 }

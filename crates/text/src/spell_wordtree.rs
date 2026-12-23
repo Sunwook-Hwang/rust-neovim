@@ -3,7 +3,6 @@
 use crate::spell_characters::{caps_slice, casefold_curwin};
 use crate::spell_models::SpellInfo;
 use crate::upcalls::{
-    reovim_upcall_l2_undo_global_ptr,
     reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
     reovim_upcall_l5i_os_veryfast_breakcheck as veryfast_breakcheck,
 };
@@ -266,8 +265,7 @@ pub fn compress(spin: &mut SpellInfo, root: Option<NodeId>, name: &CStr) {
             }
         },
     );
-    // SAFETY: Global verbose level pointer is initialized on the main editor thread.
-    let verbose = spin.verbose || unsafe { *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 };
+    let verbose = spin.verbose || reovim_base::live_state::verbose() > 2;
     if verbose {
         let perc = if tot > 1_000_000 {
             (tot - n) / (tot / 100)

@@ -16,9 +16,7 @@ use crate::{
 use core::sync::atomic::{AtomicPtr, Ordering};
 use core::{ffi::c_void, ptr};
 use reovim_base::allocation;
-use reovim_base::typed_refs::{
-    LiveBuffer, LiveBufferMut, LiveWindow, SynBlockTag, buf, synblock, win,
-};
+use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, SynBlockTag, buf, synblock, win};
 use reovim_base::{garray, grapheme, render, utf8proc};
 use std::sync::Mutex;
 
@@ -104,9 +102,7 @@ pub(crate) fn clone_repl_pair() -> Option<(Vec<u8>, Vec<u8>)> {
 }
 
 const OFF_B_SPELL: usize = 11171;
-pub const OFF_B_NEXT: usize = 120;
 pub const OFF_BUF_LANGP: usize = 12056;
-pub const OFF_W_NEXT: usize = 112;
 
 use characters::arabic_shaping;
 
@@ -580,12 +576,8 @@ pub(crate) fn delete_wordlist() {
 pub(crate) fn free_all() {
     // SAFETY: Traverses live buffer list and loaded `first_lang` chain during dictionary teardown.
     unsafe {
-        let mut cur = LiveBuffer::from_raw(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(22).cast::<*mut core::ffi::c_void>(),
-        );
-        while let Some(b) = cur {
+        for b in reovim_base::live_state::buffers() {
             garray::ga_clear(field(b.as_ptr(), OFF_BUF_LANGP));
-            cur = b.next();
         }
         while !first_lang_get().is_null() {
             let p = first_lang_get();
@@ -601,10 +593,7 @@ pub(crate) fn reload() {
     unsafe {
         characters::reovim_spell_table_init();
         free_all();
-        let mut cur = LiveWindow::from_raw(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast::<*mut core::ffi::c_void>(),
-        );
-        while let Some(w) = cur {
+        for w in reovim_base::live_state::windows() {
             let has_spl = w
                 .read_linked::<SynBlockTag>(win::SYNTAX)
                 .is_some_and(|syn| !syn.read_cstr_bytes(synblock::SPELL_LANGUAGE).is_empty());
@@ -612,7 +601,6 @@ pub(crate) fn reload() {
                 reovim_spell_language_parse_direct(w.as_ptr());
                 break;
             }
-            cur = w.next();
         }
     }
 }

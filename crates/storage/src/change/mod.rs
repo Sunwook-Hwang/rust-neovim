@@ -9,24 +9,10 @@ use reovim_base::{
     allocation::{self},
     garray::string_len,
     typed_refs::{
-        BufferRef, BufferTag, FieldOffset, LiveBuffer, TabpageIter, TabpageRef, WindowIter,
-        WindowRef, buf, tab, win,
+        BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
+        TabpageIter, TabpageRef, WindowIter, buf, tab, win,
     },
 };
-use retired::glob;
-
-pub(super) mod window {
-    use super::retired::glob;
-    use core::ffi::c_void;
-    #[inline(always)]
-    pub fn current_win() -> *mut *mut c_void {
-        glob::CURWIN.ptr()
-    }
-    #[inline(always)]
-    pub fn first_win() -> *mut *mut c_void {
-        glob::FIRST_WIN.ptr()
-    }
-}
 
 pub(super) mod abi_types {
     pub use reovim_base::{Mark, MarkView};
@@ -38,19 +24,28 @@ pub(super) const MODE_REPLACE_FLAG: i32 = 256;
 pub(super) const MODE_VREPLACE_FLAG: i32 = 512;
 pub(super) const MODE_INSERT: i32 = 16;
 
-#[inline(always)]
-pub fn delcombine() -> *const i32 {
-    glob::DELCOMBINE.ptr()
+use reovim_base::live_state::current_buffer_ptr as current;
+
+/// The current window; every caller runs after startup created one.
+fn curwin<'a>() -> LiveWindow<'a> {
+    reovim_base::live_state::current_window().expect("curwin must be live")
 }
 
-fn current() -> *mut c_void {
-    // SAFETY: `memline::current()` returns the address of the process-lifetime curbuf pointer.
-    unsafe { *memline::current() }
+/// The current buffer; every caller runs after startup created one.
+fn curbuf<'a>() -> LiveBuffer<'a> {
+    reovim_base::live_state::current_buffer().expect("curbuf must be live")
+}
+
+fn curwin_mut<'a>() -> LiveWindowMut<'a> {
+    reovim_base::live_state::current_window_mut().expect("curwin must be live")
+}
+
+fn curbuf_mut<'a>() -> LiveBufferMut<'a> {
+    reovim_base::live_state::current_buffer_mut().expect("curbuf must be live")
 }
 
 fn cursor() -> *mut Position {
-    // SAFETY: Main-thread current window pointer is live and owns `w_cursor`.
-    unsafe { WindowRef::from_raw_unchecked(*window::current_win()).field(win::CURSOR) }
+    curwin().field_ptr(win::CURSOR)
 }
 
 const BUF_LINES_STRUCT: FieldOffset<BufferTag, Lines> = FieldOffset::new(memline::LINES_OFFSET);
@@ -62,7 +57,9 @@ fn lines(b: LiveBuffer<'_>) -> *mut Lines {
 fn visual() {
     // SAFETY: Main-thread current window and cursor are live across virtual-column expansion.
     unsafe {
-        if retired::virtual_active(*window::current_win()) && (*cursor()).extra > 0 {
+        if retired::virtual_active(reovim_base::live_state::current_window_ptr())
+            && (*cursor()).extra > 0
+        {
             retired::coladvance_force(retired::getviscol());
         }
     }
@@ -290,8 +287,7 @@ pub unsafe extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, 
     // SAFETY: Main-thread current buffer is live through mark/extmark adjustments and notifications.
     unsafe {
         if delete {
-            let empty = count > 0
-                && (*lines(BufferRef::from_raw_unchecked(current()).as_live())).flags & 1 != 0;
+            let empty = count > 0 && (*lines(curbuf())).flags & 1 != 0;
             retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
             retired::extmark_adjust(
                 current(),
@@ -419,7 +415,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
             retired::siemsg_bytes(msg.as_ptr(), msg.len());
             return 0;
         }
-        if *glob::DELCOMBINE.ptr() != 0
+        if reovim_base::live_state::delcombine()
             && combine
             && crate::grapheme::reovim_utfc_ptr2len(
                 old.add(col as usize),
@@ -454,7 +450,8 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
             && col > 0
             && fix
             && reovim_base::editor_globals::restart_edit() == 0
-            && retired::get_ve_flags(*window::current_win()) & VE_ONEMORE == 0
+            && retired::get_ve_flags(reovim_base::live_state::current_window_ptr()) & VE_ONEMORE
+                == 0
         {
             (*cursor()).col -= 1;
             (*cursor()).extra = 0;
@@ -467,13 +464,10 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
         let count_u = count as usize;
         let moved_u = moved as usize;
         if !allocate {
-            memline::reovim_ml_current_deleted(
-                (*lines(BufferRef::from_raw_unchecked(current()).as_live())).text,
-                old_len as isize,
-            );
+            memline::reovim_ml_current_deleted((*lines(curbuf())).text, old_len as isize);
             let buf = core::slice::from_raw_parts_mut(old, old_len as usize + 1);
             splice_delete_in_place(buf, col_u, count_u, moved_u);
-            (*lines(BufferRef::from_raw_unchecked(current()).as_live())).text_length = new_len + 1;
+            (*lines(curbuf())).text_length = new_len + 1;
         } else {
             let new = allocation::reovim_xmallocz(new_len as usize).cast::<u8>();
             let old_slice = core::slice::from_raw_parts(old, old_len as usize + 1);
@@ -555,7 +549,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_lines(count: i32, undo: boo
         }
         let n = memline::reovim_ml_delete_range(current(), first, count, 1);
         (*cursor()).col = 0;
-        retired::check_cursor_lnum(*window::current_win());
+        retired::check_cursor_lnum(reovim_base::live_state::current_window_ptr());
         reovim_change_line_marks(first, n, true);
     }
 }
@@ -577,31 +571,32 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         let text_len = line_len - 1;
         let mut old_len = 0usize;
         let mut new_len = char_len;
-        if *glob::STATE.ptr() & MODE_REPLACE_FLAG != 0 {
-            if *glob::STATE.ptr() & MODE_VREPLACE_FLAG != 0 {
-                let curwin = WindowRef::from_raw_unchecked(*window::current_win());
+        if reovim_base::live_state::mode_state() & MODE_REPLACE_FLAG != 0 {
+            if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
+                let mut curwin = curwin_mut();
                 let old_list = curwin.read(win::LIST);
-                if old_list != 0
-                    && !CStr::from_ptr((*glob::CPO.ptr()).cast())
-                        .to_bytes()
-                        .contains(&b'L')
+                if old_list != 0 && !reovim_base::live_state::StringOption::CpOptions.has_flag(b'L')
                 {
                     curwin.write(win::LIST, 0);
                 }
                 let mut column = 0;
                 retired::getvcol(
-                    *window::current_win(),
+                    reovim_base::live_state::current_window_ptr(),
                     cursor(),
                     ptr::null_mut(),
                     &mut column,
                     ptr::null_mut(),
                 );
-                let target =
-                    column + retired::win_chartabsize(*window::current_win(), text, column);
+                let target = column
+                    + retired::win_chartabsize(
+                        reovim_base::live_state::current_window_ptr(),
+                        text,
+                        column,
+                    );
                 while col + old_len < text_len && column < target {
                     let cur = &old_slice[col + old_len..];
                     column += retired::win_chartabsize(
-                        *window::current_win(),
+                        reovim_base::live_state::current_window_ptr(),
                         cur.as_ptr().cast_mut(),
                         column,
                     );
@@ -616,7 +611,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                         new_len += (column - target) as usize;
                     }
                 }
-                WindowRef::from_raw_unchecked(*window::current_win()).write(win::LIST, old_list);
+                curwin_mut().write(win::LIST, old_list);
             } else if col < text_len {
                 old_len = crate::grapheme::reovim_utfc_ptr2len(
                     old_slice[col..].as_ptr(),
@@ -638,14 +633,16 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         debug_assert_eq!(spliced, string_len(new));
         memline::reovim_ml_replace_current_len(line, new, spliced, false);
         reovim_change_inserted(line, col as i32, old_len as i32, new_len as i32);
-        if *glob::SHOWMATCH.ptr() != 0
-            && *glob::STATE.ptr() & MODE_INSERT != 0
+        if reovim_base::live_state::showmatch()
+            && reovim_base::live_state::mode_state() & MODE_INSERT != 0
             && reovim_base::editor_globals::msg_silent() == 0
             && !retired::ins_compl_active()
         {
             retired::showmatch(crate::utf8::reovim_utf_ptr2char(text));
         }
-        if *glob::RIGHTLEFT.ptr() == 0 || *glob::STATE.ptr() & MODE_REPLACE_FLAG != 0 {
+        if !reovim_base::live_state::revins()
+            || reovim_base::live_state::mode_state() & MODE_REPLACE_FLAG != 0
+        {
             (*cursor()).col += char_len as i32;
         }
     }

@@ -100,10 +100,7 @@ pub fn reload_one(fname: &core::ffi::CStr, added_word: bool) {
         }
         // When a word was added to a new file, 'spelllang' needs to find it.
         if added_word && !didit {
-            reovim_spell_language_parse_direct(
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                    .cast::<*mut core::ffi::c_void>(),
-            );
+            reovim_spell_language_parse_direct(reovim_base::live_state::current_window_ptr());
         }
     }
 }
@@ -162,11 +159,9 @@ pub unsafe fn ex_mkspell(eap: *mut c_void) {
 pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
     // SAFETY: reads process-lifetime `'mkspellmem'` option string and updates spell compression limits.
     unsafe {
-        let input = core::ffi::CStr::from_ptr(
-            (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(28).cast::<*mut u8>()).cast(),
-        )
-        .to_bytes();
-        let Some(limits) = parse_mkspellmem(input) else {
+        let Some(limits) = reovim_base::live_state::StringOption::MkSpellMem
+            .with(|msm| parse_mkspellmem(msm.to_bytes()))
+        else {
             return FAIL;
         };
         *compress_start.get() = limits.start;

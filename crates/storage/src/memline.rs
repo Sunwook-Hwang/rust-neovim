@@ -1,9 +1,8 @@
 //! Cached lines and block-tree traversal compose the Rust memfile controller directly.
 use crate::memfile::{self, Block, MemFile};
 use crate::upcalls::{
-    reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l2_undo_global_ptr,
-    reovim_upcall_l3_utf_head_off, reovim_upcall_l3_utfc_ptr2len,
-    reovim_upcall_opt_reovim_get_fileformat,
+    reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l3_utf_head_off,
+    reovim_upcall_l3_utfc_ptr2len, reovim_upcall_opt_reovim_get_fileformat,
 };
 use reovim_base::{
     Position,
@@ -124,17 +123,10 @@ const BUF_DELETED_BYTES: FieldOffset<BufferTag, usize> = FieldOffset::new(DELETE
 /// `offsetof(buf_T, deleted_bytes2)`.
 pub const DELETED_BYTES2: usize = 12720;
 
-#[inline(always)]
-pub fn current() -> *mut *mut c_void {
-    // SAFETY: Delegates to `reovim_upcall_l3_curbuf_ptr`.
-    unsafe { reovim_upcall_l2_undo_global_ptr(21).cast() }
-}
-
 /// Returns a borrowed live mutable view of the current buffer when non-null.
 #[inline]
 pub(crate) fn current_live_mut<'a>() -> Option<LiveBufferMut<'a>> {
-    // SAFETY: Runs on the main editor thread where `curbuf` is null or a live `buf_T*`.
-    unsafe { LiveBufferMut::from_raw(*current()) }
+    reovim_base::live_state::current_buffer_mut()
 }
 
 /// Borrows the embedded [`Lines`] controller inside a live mutable buffer.
@@ -2066,7 +2058,7 @@ pub unsafe extern "C" fn reovim_ml_allocated() -> i32 {
 /// Current buffer and deleted text obey the Native length-count contract.
 pub unsafe extern "C" fn reovim_ml_current_deleted(text: *mut u8, len: isize) {
     // SAFETY: Caller guarantees `curbuf` is live and `text` obeys Native's length contract.
-    unsafe { reovim_ml_deleted_len(*current(), text, len) }
+    unsafe { reovim_ml_deleted_len(reovim_base::live_state::current_buffer_ptr(), text, len) }
 }
 /// # Safety
 /// Replacement text may be NULL; otherwise it is terminated and follows Native ownership rules.
@@ -2094,7 +2086,15 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current(
     copy: bool,
 ) -> i32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { reovim_ml_replace_buf(*current(), n, text, copy, false) }
+    unsafe {
+        reovim_ml_replace_buf(
+            reovim_base::live_state::current_buffer_ptr(),
+            n,
+            text,
+            copy,
+            false,
+        )
+    }
 }
 /// # Safety
 /// Current buffer and text length/ownership obey ml_replace_len's Native contract.
@@ -2105,7 +2105,16 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
     copy: bool,
 ) -> i32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { reovim_ml_replace(*current(), n, text, len, copy, false) }
+    unsafe {
+        reovim_ml_replace(
+            reovim_base::live_state::current_buffer_ptr(),
+            n,
+            text,
+            len,
+            copy,
+            false,
+        )
+    }
 }
 /// Returns whether buffer `b` has any active `nvim_buf_attach` channels or callbacks.
 ///

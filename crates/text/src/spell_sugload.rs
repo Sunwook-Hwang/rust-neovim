@@ -78,9 +78,7 @@ fn read(slang: &mut Slang, r: &mut Reader) -> Option<i32> {
 pub fn load() {
     // SAFETY: Reads current window's live language list and opens matching `.sug` files on the main thread.
     unsafe {
-        let syn = characters::syntax(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
-        );
+        let syn = characters::syntax(reovim_base::live_state::current_window_ptr());
         let langp = &*syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
         // Do this for all languages that support sound folding.
         for lpi in 0..langp.len {

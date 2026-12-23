@@ -241,18 +241,10 @@ fn trie_walk(
         let utf_ptr2len = utf8::reovim_utf_ptr2len;
         let byte2len = |c: i32| grapheme::reovim_utf_byte2len(c) as u8;
         let iswordp = |p: *const u8| {
-            characters::reovim_spell_isword(
-                p,
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                    .cast::<*mut core::ffi::c_void>(),
-            )
+            characters::reovim_spell_isword(p, reovim_base::live_state::current_window_ptr())
         };
         let iswordp_nmw = |p: *const u8| {
-            characters::reovim_spell_isword_nmw(
-                p,
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                    .cast::<*mut core::ffi::c_void>(),
-            )
+            characters::reovim_spell_isword_nmw(p, reovim_base::live_state::current_window_ptr())
         };
         let mb_charlen = |p: *const u8| {
             text_unicode::reovim_text_clusters(
@@ -260,8 +252,7 @@ fn trie_walk(
                 0,
                 false,
                 utf8proc_grapheme_break_stateful,
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-                    && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
+                reovim_base::live_state::arabic_shaping(),
             )
         };
         let iscomposing = |c: i32| utf_iscomposing(c);

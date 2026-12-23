@@ -15,7 +15,7 @@ export!(reovim_regex_bt_multi,(matched:*mut MultiMatch,win:*mut c_void,buf:*mut 
 export!(reovim_regex_bt_string,(matched:*mut Match,line:*mut u8,col:i32,newlines:bool)->i32,r,{
     let state=super::rex();
     (*state).single=matched;(*state).multi=ptr::null_mut();(*state).maxline=0;
-    (*state).linebreak=newlines;(*state).buf= *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>();(*state).win=ptr::null_mut();
+    (*state).linebreak=newlines;(*state).buf= reovim_base::live_state::current_buffer_ptr();(*state).win=ptr::null_mut();
     (*state).ic=(*matched).ic;(*state).icombine=false;
     (*state).nobreak=(*(*matched).prog).re_flags&16!=0;(*state).maxcol=0;
     super::bt::bt_regexec_both(line,col,ptr::null_mut(),ptr::null_mut())

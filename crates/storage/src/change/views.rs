@@ -1,5 +1,5 @@
 //! Changed-range invalidation and diff/spell notifications use Native window caches.
-use super::retired::{self, glob};
+use super::retired;
 use super::*;
 use reovim_base::typed_refs::LiveWindow;
 
@@ -173,8 +173,11 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
 ) {
     // SAFETY: Caller guarantees tab/window chains and `b` remain live on the main thread.
     unsafe {
-        for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
-            for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
+        for tab in TabpageIter::from_raw(reovim_base::live_state::first_tabpage_ptr()) {
+            for win in tab.windows(
+                reovim_base::live_state::current_tabpage_ptr(),
+                reovim_base::live_state::first_window_ptr(),
+            ) {
                 if win.read(win::BUFFER) == b {
                     invalidate_window(win.as_live(), line, col, end, extra);
                 }
@@ -186,8 +189,10 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
 fn diff_redraw(line: i32, end: i32) {
     // SAFETY: Main-thread window chain is live across diff redraw notifications.
     unsafe {
-        for win in WindowIter::from_raw(*window::first_win()) {
-            if win.read(win::DIFF) != 0 && win.as_ptr() != *window::current_win() {
+        for win in WindowIter::from_raw(reovim_base::live_state::first_window_ptr()) {
+            if win.read(win::DIFF) != 0
+                && win.as_ptr() != reovim_base::live_state::current_window_ptr()
+            {
                 retired::redraw_later(win.as_ptr(), UPD_VALID);
                 let translated = retired::diff_lnum_win(line, win.as_ptr());
                 if translated > 0 {
@@ -216,7 +221,7 @@ pub unsafe extern "C-unwind" fn reovim_change_lines(
     // SAFETY: Caller guarantees `b` and current window/tab chains obey Native notification contracts.
     unsafe {
         reovim_change_redraw_range(b, line, end, extra);
-        let curwin = WindowRef::from_raw_unchecked(*window::current_win());
+        let curwin = super::curwin();
         if extra == 0
             && curwin.read(win::DIFF) != 0
             && curwin.read(win::BUFFER) == b
@@ -248,26 +253,15 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32) {
     // SAFETY: Main-thread current buffer and window globals are live across notification callbacks.
     unsafe {
         reovim_change_redraw_range(current(), line, line + 1, 0);
-        common::change_common(
-            BufferRef::from_raw_unchecked(current()).as_live(),
-            line,
-            col,
-            line + 1,
-            0,
-        );
-        if retired::spell_check_window(*window::current_win())
-            && line
-                < BufferRef::from_raw_unchecked(current())
-                    .as_live()
-                    .line_count()
-            && !CStr::from_ptr((*glob::CPO.ptr()).cast())
-                .to_bytes()
-                .contains(&b'$')
+        common::change_common(super::curbuf(), line, col, line + 1, 0);
+        if retired::spell_check_window(reovim_base::live_state::current_window_ptr())
+            && line < super::curbuf().line_count()
+            && !reovim_base::live_state::StringOption::CpOptions.has_flag(b'$')
         {
-            retired::window_redraw_line(*window::current_win(), line + 1);
+            retired::window_redraw_line(reovim_base::live_state::current_window_ptr(), line + 1);
         }
         retired::update_changes(current(), line, 1, 1);
-        if WindowRef::from_raw_unchecked(*window::current_win()).read(win::DIFF) != 0 {
+        if super::curwin().read(win::DIFF) != 0 {
             diff_redraw(line, line + 1);
         }
     }

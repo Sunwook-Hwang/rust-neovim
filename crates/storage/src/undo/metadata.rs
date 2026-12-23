@@ -99,7 +99,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
             filename
         };
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        let parts_ptr = *super::retired::global_ptr::<*const u8>(5);
+        let parts_ptr = reovim_base::live_state::StringOption::UndoDir.as_ptr();
         let mut rest = if parts_ptr.is_null() {
             &[][..]
         } else {

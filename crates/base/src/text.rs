@@ -23,18 +23,6 @@ fn matches<const KIND: u8>(c: u8) -> bool {
         _ => c.is_ascii_hexdigit(),
     }
 }
-#[inline]
-fn scan_offset<const KIND: u8, const SEEK: bool>(bytes: &[u8]) -> usize {
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i];
-        if (SEEK && c == 0) || matches::<KIND>(c) == SEEK {
-            break;
-        }
-        i += 1;
-    }
-    i
-}
 
 unsafe fn scan<const KIND: u8, const SEEK: bool>(mut p: *const u8) -> *mut u8 {
     // SAFETY: terminated input; seeking stops at NUL.
@@ -54,19 +42,6 @@ unsafe fn scan<const KIND: u8, const SEEK: bool>(mut p: *const u8) -> *mut u8 {
 pub unsafe extern "C" fn entry_skipwhite(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<0, false>(p) }
-}
-/// # Safety
-/// Same terminated/bounded input contract as the C entry point.
-#[inline(always)]
-pub unsafe fn entry_skipwhite_len(p: *const u8, n: usize) -> *mut u8 {
-    if n == 0 {
-        return p.cast_mut();
-    }
-    // SAFETY: caller guarantees `n` readable bytes at `p`.
-    unsafe {
-        let bytes = core::slice::from_raw_parts(p, n);
-        p.add(scan_offset::<0, false>(bytes)).cast_mut()
-    }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
@@ -124,7 +99,6 @@ pub use entry_skiptodigit as reovim_text_skiptodigit;
 pub use entry_skiptohex as reovim_text_skiptohex;
 pub use entry_skiptowhite as reovim_text_skiptowhite;
 pub use entry_skipwhite as reovim_text_skipwhite;
-pub use entry_skipwhite_len as reovim_text_skipwhite_len;
 
 /// Length of the leading word of `bytes` up to unescaped white space (`skiptowhite_esc`).
 #[inline]
@@ -499,23 +473,14 @@ fn append_digit_int(x: i32, digit: i32) -> Option<i32> {
     }
 }
 
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn entry_vim_append_digit_int(value: *mut i32, digit: i32) -> i32 {
-    // SAFETY: caller supplies a valid writable `value` pointer.
-    unsafe {
-        match append_digit_int(*value, digit) {
-            Some(next) => {
-                *value = next;
-                1
-            }
-            None => 0,
-        }
+/// Appends decimal `digit` to `value`; returns false and leaves it unchanged on overflow.
+pub fn append_digit(value: &mut i32, digit: i32) -> bool {
+    let next = append_digit_int(*value, digit);
+    if let Some(next) = next {
+        *value = next;
     }
+    next.is_some()
 }
-pub use entry_vim_append_digit_int as reovim_number_append;
 
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
@@ -593,31 +558,6 @@ pub unsafe fn entry_memchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_ch
 }
 pub use entry_memchrsub as reovim_text_memsub;
 
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn entry_memcnt(p: *const u8, c: std::ffi::c_char, n: usize) -> usize {
-    let c = c as u8;
-    if n == 0 {
-        return 0;
-    }
-    // SAFETY: caller supplies `n` readable bytes at `p`.
-    unsafe { std::slice::from_raw_parts(p, n) }
-        .iter()
-        .filter(|b| **b == c)
-        .count()
-}
-pub use entry_memcnt as reovim_text_memcount;
-
-#[inline]
-fn stpncpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
-    let used = src.len().min(dst.len());
-    dst[..used].copy_from_slice(&src[..used]);
-    dst[used..].fill(0);
-    used
-}
-
 #[inline]
 pub fn strlcpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
     if let Some(limit) = dst.len().checked_sub(1) {
@@ -627,27 +567,6 @@ pub fn strlcpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
     }
     src.len()
 }
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn entry_xstpncpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
-    if n == 0 {
-        return dst;
-    }
-    // SAFETY: caller supplies `n` writable bytes at `dst` and disjoint readable `src`.
-    unsafe {
-        // Source may terminate before n: never construct a slice beyond that object.
-        let used = strnlen(src.cast(), n);
-        let written = stpncpy_bytes(
-            core::slice::from_raw_parts_mut(dst, n),
-            core::slice::from_raw_parts(src, used),
-        );
-        dst.add(written)
-    }
-}
-pub use entry_xstpncpy as reovim_text_stpncpy;
 
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
@@ -1555,7 +1474,6 @@ mod striequal_tests {
 
     #[test]
     fn pure_text_helpers_cover_halve_copy_scan_and_clamp() {
-        assert_eq!(scan_offset::<0, false>(b" \t abc"), 3);
         assert_eq!(hexbyte_pair(b'a', b'F'), 0xaf);
         assert_eq!(hexbyte_pair(b'g', b'0'), -1);
 
@@ -1571,10 +1489,11 @@ mod striequal_tests {
 
         assert_eq!(append_digit_int(12, 3), Some(123));
         assert_eq!(append_digit_int(i32::MAX / 10 + 1, 0), None);
+        let mut count = i32::MAX / 10 + 1;
+        assert!(!append_digit(&mut count, 0));
+        assert_eq!(count, i32::MAX / 10 + 1);
 
         let mut dst = [0xffu8; 6];
-        assert_eq!(stpncpy_bytes(&mut dst, b"hi"), 2);
-        assert_eq!(&dst, b"hi\0\0\0\0");
         assert_eq!(strlcpy_bytes(&mut dst[..4], b"hello"), 5);
         assert_eq!(&dst[..4], b"hel\0");
 

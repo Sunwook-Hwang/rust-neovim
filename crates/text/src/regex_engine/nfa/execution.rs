@@ -679,8 +679,7 @@ pub(super) fn nfa_regmatch(
                                 continue;
                             }
                             let win = if (*rex()).win.is_null() {
-                                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                                    .cast::<*mut core::ffi::c_void>()
+                                reovim_base::live_state::current_window_ptr()
                             } else {
                                 (*rex()).win
                             };

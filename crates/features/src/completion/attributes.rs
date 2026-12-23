@@ -131,10 +131,11 @@ pub(crate) extern "C" fn reovim_parse_compl_arg(
             return fail(3, ptr::null());
         }
         if let Some(extra_bytes) = extra {
-            let output = crate::options::retired::xmalloc(extra_bytes.len() + 1);
-            crate::text::reovim_text_stpncpy(output, extra_bytes.as_ptr(), extra_bytes.len());
-            *output.add(extra_bytes.len()) = 0;
-            *argument = output;
+            *argument = reovim_base::allocation::reovim_xmemdupz(
+                extra_bytes.as_ptr().cast(),
+                extra_bytes.len(),
+            )
+            .cast();
         }
         1
     }

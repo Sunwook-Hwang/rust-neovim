@@ -99,7 +99,7 @@ pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
 pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
     // SAFETY: Current buffer, undo tree, window list, and editor globals are live on the main thread.
     unsafe {
-        if *super::retired::global_ptr::<u32>(11) & retired::FDO_FLAG_UNDO != 0
+        if reovim_base::live_state::foldopen_flags() & retired::FDO_FLAG_UNDO != 0
             && reovim_base::editor_globals::key_typed()
         {
             retired::foldOpenCursor();
@@ -131,9 +131,7 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         if !header.is_null() {
             format_time_slice(&mut text, (*header).time);
         }
-        for win in
-            WindowIter::from_raw(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast())
-        {
+        for win in WindowIter::from_raw(reovim_base::live_state::first_window_ptr()) {
             if win.read(win::BUFFER) == current() && win.read(win::CONCEAL) > 0 {
                 crate::upcalls::reovim_upcall_l6s_redraw_later(win.as_ptr(), UPDATE_INVALID);
             }

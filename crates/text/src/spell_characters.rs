@@ -73,11 +73,7 @@ pub(crate) fn cstr_slice(buf: &[u8]) -> &[u8] {
 
 #[inline]
 pub(crate) fn arabic_shaping() -> bool {
-    // SAFETY: Global option slots 25 (`p_arshape`) and 26 (`p_tbidi`) are initialized `i32`s.
-    unsafe {
-        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-            && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
-    }
+    reovim_base::live_state::arabic_shaping()
 }
 
 #[inline]
@@ -182,11 +178,7 @@ pub fn class(c: i32) -> i32 {
     unsafe {
         utf_class(
             c,
-            field(
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
-                    .cast::<*mut core::ffi::c_void>(),
-                OFF_B_CHARTAB,
-            ),
+            field(reovim_base::live_state::current_buffer_ptr(), OFF_B_CHARTAB),
         )
     }
 }
@@ -196,8 +188,7 @@ pub fn class(c: i32) -> i32 {
 pub(crate) fn is_word_char_curwin(c: i32) -> bool {
     // SAFETY: Main-thread read of current window's `OFF_B_CJK` and initialized `spelltab`.
     let (table, cjk) = unsafe {
-        let curwin =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
+        let curwin = reovim_base::live_state::current_window_ptr();
         (
             &*spelltab.get(),
             *field::<i32>(syntax(curwin), OFF_B_CJK) != 0,
@@ -236,8 +227,7 @@ impl<'a> WindowWordTable<'a> {
     fn with_curwin<R>(f: impl FnOnce(&WindowWordTable<'_>) -> R) -> R {
         // SAFETY: `curwin` and `spelltab` are initialized on the main thread.
         let wt = unsafe {
-            let curwin = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                .cast::<*mut core::ffi::c_void>();
+            let curwin = reovim_base::live_state::current_window_ptr();
             WindowWordTable::from_window(curwin)
         };
         f(&wt)
@@ -780,8 +770,11 @@ pub use reovim_spell_encoding as encoding;
 pub(crate) fn raw_encoding_cstr() -> &'static CStr {
     // SAFETY: `p_enc_ptr` yields the live NUL-terminated encoding option string.
     unsafe {
-        let p = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>();
-        CStr::from_ptr(p.cast())
+        CStr::from_ptr(
+            reovim_base::live_state::StringOption::Encoding
+                .as_ptr()
+                .cast(),
+        )
     }
 }
 

@@ -344,7 +344,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                     }
                 }
             }
-            let current_file = (*lines(*super::current())).file;
+            let current_file = (*lines(reovim_base::live_state::current_buffer_ptr())).file;
             if !current_file.is_null() && !(*current_file).name.is_null() && list.is_null() {
                 let own = (*current_file).name;
                 let mut i = 0;

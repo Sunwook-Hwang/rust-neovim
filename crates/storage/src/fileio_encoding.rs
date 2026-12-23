@@ -1,8 +1,5 @@
 //! Input encoding selection and Unicode byte-order marks.
-use crate::upcalls::{
-    reovim_upcall_l2_fileio_enc_canon_props, reovim_upcall_l2_undo_global_ptr,
-    reovim_upcall_l3_enc_canonize,
-};
+use crate::upcalls::{reovim_upcall_l2_fileio_enc_canon_props, reovim_upcall_l3_enc_canonize};
 use core::{ffi::CStr, ptr, slice};
 use reovim_base::text::length;
 
@@ -62,7 +59,7 @@ pub unsafe extern "C" fn reovim_fileio_encoding_flags(mut name: *const u8) -> i3
     // SAFETY: Caller passes a valid NUL-terminated encoding name; upcalls return valid C strings/props.
     let props = unsafe {
         if *name == 0 {
-            name = *reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>();
+            name = reovim_base::live_state::StringOption::Encoding.as_ptr();
         }
         reovim_upcall_l2_fileio_enc_canon_props(name)
     };
@@ -72,7 +69,7 @@ pub unsafe extern "C" fn reovim_fileio_encoding_flags(mut name: *const u8) -> i3
 pub unsafe extern "C" fn reovim_fileio_need_conversion(name: *const u8) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated encoding name; `p_enc` is a valid C string.
     let (enc_flags, flags) = unsafe {
-        let enc = *reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>();
+        let enc = reovim_base::live_state::StringOption::Encoding.as_ptr();
         if *name == 0 || CStr::from_ptr(name.cast()) == CStr::from_ptr(enc.cast()) {
             return false;
         }

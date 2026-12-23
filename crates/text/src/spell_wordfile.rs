@@ -6,8 +6,7 @@ use crate::spell_characters as characters;
 use crate::spell_models::SpellInfo;
 use crate::spell_wordtree as wordtree;
 use crate::upcalls::{
-    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_enc_canonize as enc_canonize,
-    reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l3_enc_canonize as enc_canonize, reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
     reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
     reovim_upcall_l3_spell_wordfile_progress as reovim_spell_wordfile_progress,
@@ -104,8 +103,7 @@ impl Drop for XFreeGuard {
 }
 
 pub(crate) fn verbose_level() -> i64 {
-    // SAFETY: Slot 4 is the global `p_verbose: i64` option exported by the core runtime.
-    unsafe { *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() }
+    reovim_base::live_state::verbose()
 }
 
 pub(crate) fn check_interrupt() {

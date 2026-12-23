@@ -91,7 +91,7 @@ pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
             {
                 count /= 10;
             } else if (48..=57).contains(&c) {
-                if crate::text::reovim_number_append(&mut count, c - 48) == 0 {
+                if !crate::text::append_digit(&mut count, c - 48) {
                     clearopbeep(&mut *oa);
                     break;
                 }

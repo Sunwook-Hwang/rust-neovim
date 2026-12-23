@@ -1699,8 +1699,7 @@ fn index_key(text: BufferText, ic: i32, magic: bool) -> IndexKey {
             .load(std::sync::atomic::Ordering::Relaxed),
         ic,
         magic,
-        // SAFETY: Called on the editor main thread where regex option globals are initialized.
-        compile_options: unsafe { crate::regex::compile_options_key() },
+        compile_options: crate::regex::compile_options_key(),
         maxmem: retired::maxmempattern_val(),
         cpo_c: retired::cpo_contains(b'c'),
     }

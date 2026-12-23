@@ -388,11 +388,7 @@ fn find(m: &mut MatchInfo, mode: i32) {
                             length - m.mi_compoff,
                             true,
                             utf8proc_grapheme_break_stateful,
-                            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>()
-                                != 0
-                                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26)
-                                    .cast::<i32>()
-                                    == 0,
+                            reovim_base::live_state::arabic_shaping(),
                         );
                         if count < (*p).sl_compminlen {
                             continue;

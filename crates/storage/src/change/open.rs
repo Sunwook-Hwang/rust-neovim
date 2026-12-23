@@ -1,6 +1,9 @@
 //! Open-line composition retains Native cursor/options while owning split/comment decisions.
-use super::retired::{self, glob};
+use super::retired;
 use super::*;
+
+/// `b_p_ci`: `'copyindent'`.
+const BUF_COPYINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10132);
 
 struct Work {
     saved: *mut u8,
@@ -644,7 +647,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
 ) -> bool {
     // SAFETY: Main-thread cursor, buffer, options, and replace stack remain live across open-line callbacks.
     unsafe {
-        let curbuf = BufferRef::from_raw_unchecked(current()).as_live();
+        let curbuf = super::curbuf();
         let do_si = retired::may_do_si();
         let saved_pi = curbuf.read(buf::PRESERVEINDENT);
         let lnum = (*cursor()).line;
@@ -665,7 +668,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             truncate: false,
             first_char: 0,
         };
-        if *glob::STATE.ptr() & MODE_VREPLACE_FLAG != 0 {
+        if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
             w.next = if (*cursor()).line < reovim_base::editor_globals::orig_line_count() {
                 save_line((*cursor()).line + 1)
             } else {
@@ -679,7 +682,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             retired::replace_push(tail, string_len(tail));
             *tail = 0;
         }
-        if *glob::STATE.ptr() & MODE_INSERT != 0 && *glob::STATE.ptr() & MODE_VREPLACE_FLAG == 0 {
+        if reovim_base::live_state::mode_state() & MODE_INSERT != 0
+            && reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG == 0
+        {
             w.extra = w.saved.add((*cursor()).col as usize);
             if do_si {
                 let extra_bytes = CStr::from_ptr(w.extra.cast()).to_bytes();
@@ -697,7 +702,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
         reovim_base::editor_globals::set_ai_col(0);
         w.truncate = dir == retired::FORWARD && reovim_base::editor_globals::did_ai();
         smart(&mut w, curbuf, dir, flags, second, do_si);
-        let do_cindent = *glob::PASTE.ptr() == 0
+        let do_cindent = !reovim_base::live_state::paste()
             && (curbuf.read(buf::CINDENT) != 0 || *curbuf.read(buf::INDENTEXPR) != 0)
             && retired::open_cinkeys(dir, retired::linewhite((*cursor()).line))
             && flags & 64 == 0;
@@ -716,7 +721,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
         let mut less_off = 0;
         if !w.extra.is_null() {
             *w.extra = w.saved_char;
-            if is_normal_replace(*glob::STATE.ptr()) {
+            if is_normal_replace(reovim_base::live_state::mode_state()) {
                 retired::replace_push_nul();
             }
             if curbuf.read(buf::AUTOINDENT) != 0 || flags & 1 != 0 {
@@ -725,7 +730,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                         w.extra.add(1),
                     ))
                 {
-                    if is_normal_replace(*glob::STATE.ptr()) {
+                    if is_normal_replace(reovim_base::live_state::mode_state()) {
                         retired::replace_push(w.extra, 1);
                     }
                     w.extra = w.extra.add(1);
@@ -765,7 +770,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             reovim_base::editor_globals::curbuf_splice_pending() + 1,
         );
         let old = *cursor();
-        let old_flags = *glob::CMDMOD.ptr();
+        let old_flags = reovim_base::live_state::command_modifiers();
         let mut prompt_moved: Vec<u8> = Vec::new();
         let result = 'edit: {
             if dir != retired::FORWARD {
@@ -785,7 +790,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                     let prefix = CStr::from_ptr(prompt.cast()).to_bytes();
                     if bytes.starts_with(prefix) {
                         ptr::copy(text.add(len), text, string_len(text.add(len)) + 1);
-                        *glob::CMDMOD.ptr() |= 2048;
+                        reovim_base::live_state::set_command_modifiers(
+                            reovim_base::live_state::command_modifiers() | 2048,
+                        );
                         memline::reovim_ml_replace_current((*cursor()).line, text, true);
                         let extra_bytes = CStr::from_ptr(w.extra.cast()).to_bytes();
                         prompt_moved.clear();
@@ -799,7 +806,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 (*cursor()).line -= 1;
             }
             let mut appended;
-            if *glob::STATE.ptr() & MODE_VREPLACE_FLAG == 0
+            if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG == 0
                 || old.line >= reovim_base::editor_globals::orig_line_count()
             {
                 if memline::reovim_ml_append_current((*cursor()).line, w.extra, 0, 0) == 0 {
@@ -830,20 +837,20 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 (*cursor()).line += 1;
                 if reovim_base::editor_globals::did_si() {
                     let sw = retired::get_sw_value(current());
-                    if *glob::SHIFTROUND.ptr() != 0 {
+                    if reovim_base::live_state::shiftround() {
                         w.new_indent -= w.new_indent % sw;
                     }
                     w.new_indent += sw;
                 }
-                if BufferRef::from_raw_unchecked(current()).read_raw::<i32>(10132) != 0 {
+                if super::curbuf().read(BUF_COPYINDENT) != 0 {
                     retired::copy_indent(w.new_indent, w.saved);
-                    BufferRef::from_raw_unchecked(current()).write(buf::PRESERVEINDENT, 1);
+                    super::curbuf_mut().write(buf::PRESERVEINDENT, 1);
                 } else {
                     retired::set_indent(w.new_indent, 10);
                 }
                 less_cols -= (*cursor()).col;
                 reovim_base::editor_globals::set_ai_col((*cursor()).col);
-                if is_normal_replace(*glob::STATE.ptr()) {
+                if is_normal_replace(reovim_base::live_state::mode_state()) {
                     for _ in 0..(*cursor()).col {
                         retired::replace_push_nul();
                     }
@@ -856,7 +863,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             reovim_base::editor_globals::set_inhibit_delete_count(
                 reovim_base::editor_globals::inhibit_delete_count() - 1,
             );
-            if is_normal_replace(*glob::STATE.ptr()) {
+            if is_normal_replace(reovim_base::live_state::mode_state()) {
                 while w.lead_len > 0 {
                     retired::replace_push_nul();
                     w.lead_len -= 1;
@@ -865,7 +872,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             }
             *cursor() = old;
             if dir == retired::FORWARD {
-                if w.truncate || *glob::STATE.ptr() & MODE_INSERT != 0 {
+                if w.truncate || reovim_base::live_state::mode_state() & MODE_INSERT != 0 {
                     let col = (*cursor()).col as usize;
                     *w.saved.add(col) = 0;
                     if w.truncate && flags & 4 == 0 {
@@ -954,14 +961,12 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             );
             (*cursor()).col = w.new_column;
             (*cursor()).extra = 0;
-            let virtual_state = if *glob::STATE.ptr() & MODE_VREPLACE_FLAG != 0 {
-                let saved = *glob::STATE.ptr();
-                *glob::STATE.ptr() = MODE_INSERT;
-                saved
+            let virtual_state = if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
+                reovim_base::live_state::replace_mode_state(MODE_INSERT)
             } else {
                 0
             };
-            if *glob::PASTE.ptr() == 0 {
+            if !reovim_base::live_state::paste() {
                 if w.leader.is_null()
                     && !retired::use_indentexpr_for_lisp()
                     && curbuf.read(buf::LISP) != 0
@@ -977,9 +982,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 }
             }
             if virtual_state != 0 {
-                *glob::STATE.ptr() = virtual_state;
+                reovim_base::live_state::replace_mode_state(virtual_state);
             }
-            if *glob::STATE.ptr() & MODE_VREPLACE_FLAG != 0 {
+            if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
                 let cur_line = (*cursor()).line;
                 let raw_text = memline::reovim_ml_get(cur_line);
                 let raw_len = memline::reovim_ml_get_length(current(), cur_line) as usize;
@@ -994,10 +999,10 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             }
             true
         };
-        BufferRef::from_raw_unchecked(current()).write(buf::PRESERVEINDENT, saved_pi);
+        super::curbuf_mut().write(buf::PRESERVEINDENT, saved_pi);
         allocation::reovim_xfree(w.saved.cast());
         allocation::reovim_xfree(w.next.cast());
-        *glob::CMDMOD.ptr() = old_flags;
+        reovim_base::live_state::set_command_modifiers(old_flags);
         result
     }
 }

@@ -145,7 +145,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
             name.cast_mut()
         };
         if filename.is_null() {
-            if *super::retired::global_ptr::<i64>(4) > 0 {
+            if reovim_base::live_state::verbose() > 0 {
                 message(0, filename, true);
             }
             return;
@@ -163,7 +163,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 if name.is_null() || !force {
                     let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
                     if fd < 0 {
-                        if !name.is_null() || *super::retired::global_ptr::<i64>(4) > 0 {
+                        if !name.is_null() || reovim_base::live_state::verbose() > 0 {
                             message(1, filename, name.is_null());
                         }
                         break 'write;
@@ -178,7 +178,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     );
                     retired::close(fd);
                     if len < 9 || magic != io::MAGIC {
-                        if !name.is_null() || *super::retired::global_ptr::<i64>(4) > 0 {
+                        if !name.is_null() || reovim_base::live_state::verbose() > 0 {
                             message(2, filename, name.is_null());
                         }
                         break 'write;
@@ -187,7 +187,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 retired::os_remove(filename);
             }
             if buf.read(buf::U_NUMHEAD) == 0 && buf.read(buf::U_LINE_PTR).is_null() {
-                if *super::retired::global_ptr::<i64>(4) > 0 {
+                if reovim_base::live_state::verbose() > 0 {
                     message(3, filename, false);
                 }
                 break 'write;
@@ -198,7 +198,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 break 'write;
             }
             retired::os_setperm(filename, perm);
-            if *super::retired::global_ptr::<i64>(4) > 0 {
+            if reovim_base::live_state::verbose() > 0 {
                 message(5, filename, true);
             }
             retired::reovim_undo_native_file_group(
@@ -251,7 +251,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     };
                 }
                 write_ok = info.write_number(io::END_MAGIC, 2);
-                if should_fsync(buf.read(buf::FSYNC), *super::retired::global_ptr::<i32>(6))
+                if should_fsync(buf.read(buf::FSYNC), reovim_base::live_state::fsync())
                     && retired::fflush(fp) == 0
                     && retired::os_fsync(fd) != 0
                 {
@@ -294,13 +294,13 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             return;
         }
         if name.is_null() && !retired::reovim_undo_native_owner_matches(original, filename) {
-            if *super::retired::global_ptr::<i64>(4) > 0 {
+            if reovim_base::live_state::verbose() > 0 {
                 message(7, filename, true);
             }
             // Preserve the Native early return, including its allocated-name ownership.
             return;
         }
-        if *super::retired::global_ptr::<i64>(4) > 0 {
+        if reovim_base::live_state::verbose() > 0 {
             message(8, filename, true);
         }
         let fp = retired::os_fopen(filename, c"r".as_ptr().cast());
@@ -309,7 +309,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
         let mut accepted = false;
         'read: {
             if fp.is_null() {
-                if !name.is_null() || *super::retired::global_ptr::<i64>(4) > 0 {
+                if !name.is_null() || reovim_base::live_state::verbose() > 0 {
                     message(9, filename, false);
                 }
                 break 'read;
@@ -333,7 +333,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             if core::slice::from_raw_parts(hash, 32) != digest
                 || count != current_live_mut().as_ref().line_count()
             {
-                if *super::retired::global_ptr::<i64>(4) > 0 || !name.is_null() {
+                if reovim_base::live_state::verbose() > 0 || !name.is_null() {
                     message(12, filename, name.is_null());
                 }
                 break 'read;

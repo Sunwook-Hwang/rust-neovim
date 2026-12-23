@@ -16,12 +16,11 @@ pub mod wildcard;
 pub(crate) mod retired {
     use super::compare;
     use super::*;
-    use crate::upcalls::reovim_upcall_l2_undo_global_ptr;
     pub(super) use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
     pub(super) use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
-    use reovim_base::typed_refs::{BufferRef, buf};
+    use reovim_base::typed_refs::buf;
 
     #[cfg(not(unix))]
     #[repr(C, align(8))]
@@ -88,24 +87,14 @@ pub(crate) mod retired {
     }
 
     pub(super) fn path_local_option() -> *mut u8 {
-        // SAFETY: `curbuf` is live and `buf::PATH` is the verified offset of `b_p_path`.
-        unsafe {
-            BufferRef::from_raw_unchecked(
-                *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>(),
-            )
-            .read(buf::PATH)
-        }
+        reovim_base::live_state::current_buffer()
+            .map_or(core::ptr::null_mut(), |curbuf| curbuf.read(buf::PATH))
     }
 
     pub(super) extern "C" fn path_buffer_file() -> *const u8 {
-        // SAFETY: `curbuf` is live and `buf::FULL_NAME` is the verified offset of `b_ffname`.
-        unsafe {
-            BufferRef::from_raw_unchecked(
-                *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>(),
-            )
-            .read(buf::FULL_NAME)
-            .cast_const()
-        }
+        reovim_base::live_state::current_buffer().map_or(core::ptr::null(), |curbuf| {
+            curbuf.read(buf::FULL_NAME).cast_const()
+        })
     }
 
     pub(super) unsafe extern "C" fn entry_path_fnamencmp(

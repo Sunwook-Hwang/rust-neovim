@@ -253,7 +253,7 @@ pub unsafe extern "C" fn reovim_change_leader_length(
     // SAFETY: Caller guarantees `line` and the current buffer's `comments` option are NUL-terminated.
     unsafe {
         let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
-        let comments_ptr = BufferRef::from_raw_unchecked(current()).read(buf::COMMENTS);
+        let comments_ptr = super::curbuf().read(buf::COMMENTS);
         let comments_bytes = CStr::from_ptr(comments_ptr.cast()).to_bytes();
         let (result, flag_off) = leader_length_bytes(line_bytes, comments_bytes, backward, space);
         if let (Some(off), false) = (flag_off, flags.is_null()) {
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn reovim_change_last_leader(line: *mut u8, flags: *mut *m
     // SAFETY: Caller guarantees `line` and the current buffer's `comments` option are NUL-terminated.
     unsafe {
         let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
-        let comments_ptr = BufferRef::from_raw_unchecked(current()).read(buf::COMMENTS);
+        let comments_ptr = super::curbuf().read(buf::COMMENTS);
         let comments_bytes = CStr::from_ptr(comments_ptr.cast()).to_bytes();
         let (result, flag_off) = last_leader_bytes(line_bytes, comments_bytes);
         if let (Some(off), false) = (flag_off, flags.is_null()) {

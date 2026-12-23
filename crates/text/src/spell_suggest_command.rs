@@ -190,13 +190,13 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
     // SAFETY: live editor state satisfies the `z=` command contract.
     unsafe {
         let cursor = || {
-            (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>())
+            (reovim_base::live_state::current_window_ptr())
                 .cast::<u8>()
                 .add(OFF_W_CURSOR)
                 .cast::<Pos>()
         };
         let spell_slot = || {
-            (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>())
+            (reovim_base::live_state::current_window_ptr())
                 .cast::<u8>()
                 .add(OFF_W_P_SPELL)
                 .cast::<i32>()
@@ -212,18 +212,14 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
         'skip: {
             if wo_spell_save == 0 {
                 language::reovim_spell_language_parse_direct(
-                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                        .cast::<*mut core::ffi::c_void>(),
+                    reovim_base::live_state::current_window_ptr(),
                 );
                 *spell_slot() = 1;
             }
-            let spl = *characters::syntax(
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                    .cast::<*mut core::ffi::c_void>(),
-            )
-            .cast::<u8>()
-            .add(OFF_B_P_SPL)
-            .cast::<*const u8>();
+            let spl = *characters::syntax(reovim_base::live_state::current_window_ptr())
+                .cast::<u8>()
+                .add(OFF_B_P_SPL)
+                .cast::<*const u8>();
             if *spl == 0 {
                 reovim_spell_sugcommand_message(M_NO_SPELL, 0, &[]);
                 break 'skip;
@@ -234,8 +230,7 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
                 break 'skip;
             } else if vis == 0
                 && (navigation::reovim_spell_navigation_move(
-                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                        .cast::<*mut core::ffi::c_void>(),
+                    reovim_base::live_state::current_window_ptr(),
                     FORWARD,
                     SMT_ALL,
                     true,
@@ -249,8 +244,7 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
                 while p > curline
                     && characters::reovim_spell_isword_nmw(
                         p,
-                        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                            .cast::<*mut core::ffi::c_void>(),
+                        reovim_base::live_state::current_window_ptr(),
                     )
                 {
                     p = p.sub(utf_head_off(curline, p.sub(1)) as usize + 1);
@@ -258,16 +252,14 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
                 while *p != 0
                     && !characters::reovim_spell_isword_nmw(
                         p,
-                        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                            .cast::<*mut core::ffi::c_void>(),
+                        reovim_base::live_state::current_window_ptr(),
                     )
                 {
                     p = p.add(suggest_score::char_len(p) as usize);
                 }
                 if !characters::reovim_spell_isword_nmw(
                     p,
-                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                        .cast::<*mut core::ffi::c_void>(),
+                    reovim_base::live_state::current_window_ptr(),
                 ) {
                     sugcmd_beep_flush();
                     break 'skip;
@@ -276,8 +268,7 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             }
 
             let need_cap = navigation::reovim_spell_navigation_cap(
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                    .cast::<*mut core::ffi::c_void>(),
+                reovim_base::live_state::current_window_ptr(),
                 (*cursor()).lnum,
                 (*cursor()).col,
             );

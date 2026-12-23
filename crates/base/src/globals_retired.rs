@@ -534,22 +534,13 @@ pub static psepcN: SyncCell<core::ffi::c_char> = SyncCell::new(b'/' as core::ffi
 
 /// Live regex compile options key `(regexpengine, cpo_contains_l)` shared by
 /// file-pattern and autocmd regex caches.
-///
-/// # Safety
-/// Must be called on the main editor thread after option initialization.
 #[inline]
-pub unsafe fn regex_compile_options_key() -> RegexCompileKey {
-    // SAFETY: Caller guarantees main-thread access to initialized option globals.
-    unsafe {
-        let cpo_ptr = *p_cpo.get().cast_const().cast::<*const u8>();
-        RegexCompileKey {
-            engine: *p_re.get().cast::<i64>() as i32,
-            cpo_literal: !cpo_ptr.is_null()
-                && core::ffi::CStr::from_ptr(cpo_ptr.cast())
-                    .to_bytes()
-                    .contains(&b'l'),
-            arabic: *p_arshape.get().cast::<i32>() != 0 && *p_tbidi.get().cast::<i32>() == 0,
-        }
+pub fn regex_compile_options_key() -> RegexCompileKey {
+    use crate::live_state::{StringOption, arabic_shaping, regexpengine};
+    RegexCompileKey {
+        engine: regexpengine() as i32,
+        cpo_literal: StringOption::CpOptions.has_flag(b'l'),
+        arabic: arabic_shaping(),
     }
 }
 

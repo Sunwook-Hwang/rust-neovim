@@ -47,15 +47,13 @@ const M_ADDED: i32 = 8;
 fn init_spellfile() {
     // SAFETY: Reads live current window/buffer `'spelllang'` and updates `'spellfile'` on the main thread.
     unsafe {
-        let win_syn = crate::spell_characters::syntax(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
-        );
+        let win_syn =
+            crate::spell_characters::syntax(reovim_base::live_state::current_window_ptr());
         let buf_syn_offset = OFF_BUF_LANGP - OFF_B_LANGP;
-        let buffer_lang = *(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
-            .cast::<*mut core::ffi::c_void>())
-        .cast::<u8>()
-        .add(buf_syn_offset + OFF_B_P_SPL)
-        .cast::<*mut u8>();
+        let buffer_lang = *(reovim_base::live_state::current_buffer_ptr())
+            .cast::<u8>()
+            .add(buf_syn_offset + OFF_B_P_SPL)
+            .cast::<*mut u8>();
         let window_lang = *win_syn.cast::<u8>().add(OFF_B_P_SPL).cast::<*mut u8>();
         let langp = &*win_syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
         if *window_lang == 0 || langp.len == 0 {
@@ -138,10 +136,8 @@ pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
     // SAFETY: `word_z` is NUL-terminated for all FFI upcalls on the main editor thread.
     unsafe {
         let get_spellfile = || -> *mut u8 {
-            let syn = crate::spell_characters::syntax(
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                    .cast::<*mut core::ffi::c_void>(),
-            );
+            let syn =
+                crate::spell_characters::syntax(reovim_base::live_state::current_window_ptr());
             *syn.cast::<u8>().add(OFF_B_P_SPF).cast::<*mut u8>()
         };
         let mut buffer: *mut c_void = ptr::null_mut();

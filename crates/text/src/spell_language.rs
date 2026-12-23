@@ -3,9 +3,8 @@
 use crate::upcalls::reovim_upcall_l3_same_file_nonunix as same_file_nonunix;
 use crate::{
     regex_types::Prog,
-    spell_characters::{self as characters, OFF_B_CJK, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
-    spell_dictionary::{self as dictionary, OFF_W_NEXT},
-    spell_file_read,
+    spell_characters::{self as characters, OFF_B_CJK, OFF_B_LANGP, OFF_B_P_SPL},
+    spell_dictionary as dictionary, spell_file_read,
     spell_models::{Language, Slang},
     upcalls::{
         reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
@@ -26,6 +25,7 @@ use core::{
 use reovim_base::SyncCell;
 use reovim_base::paths::path_tail_cstr as path_tail;
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
+use reovim_base::typed_refs::win;
 use reovim_base::upcalls::path_fnamecmp as fnamecmp;
 use reovim_base::{
     garray::{self, GArray},
@@ -418,12 +418,9 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     language = (*language).sl_next;
                 }
             }
-            // The source is *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>()'s spellfile, deliberately distinct from wp in Native.
+            // The source is reovim_base::live_state::current_window_ptr()'s spellfile, deliberately distinct from wp in Native.
             let mut spellfile = *field::<*mut u8>(
-                syntax(
-                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                        .cast::<*mut core::ffi::c_void>(),
-                ),
+                syntax(reovim_base::live_state::current_window_ptr()),
                 OFF_B_P_SPF,
             );
             let mut round = 0;
@@ -554,20 +551,13 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
     }
 }
 fn option() -> *const u8 {
-    // SAFETY: walks global window list starting at `firstwin` on the main editor thread.
-    unsafe {
-        let mut w =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast::<*mut core::ffi::c_void>();
-        while !w.is_null() {
-            if *field::<*mut c_void>(w, OFF_W_BUFFER) == current_buffer()
-                && *field::<i32>(w, OFF_W_P_SPELL) != 0
-            {
-                return parse(w);
-            }
-            w = *field(w, OFF_W_NEXT);
-        }
-        ptr::null()
-    }
+    let curbuf = reovim_base::live_state::current_buffer();
+    reovim_base::live_state::windows()
+        .find(|w| w.buffer() == curbuf && w.read(win::SPELL) != 0)
+        .map_or(ptr::null(), |w| {
+            // SAFETY: `w` is a live window of the current tab page.
+            unsafe { parse(w.as_ptr()) }
+        })
 }
 fn compile(syn: *mut c_void) -> *const u8 {
     // SAFETY: caller guarantees `syn` is a valid syntax/buffer struct with `OFF_B_CAP_PROG`/`OFF_B_P_SPC`.

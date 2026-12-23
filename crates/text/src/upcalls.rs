@@ -3,7 +3,6 @@
 use core::ffi::c_void;
 
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void;
     pub fn reovim_upcall_l2_path_option_var(which: i32) -> *const c_void;
     pub fn reovim_upcall_l5i_os_veryfast_breakcheck();
     pub fn reovim_upcall_l5i_os_fast_breakcheck();
@@ -215,9 +214,5 @@ unsafe extern "C-unwind" {
 
 /// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).
 pub fn arabic_shaping() -> bool {
-    // SAFETY: `p_arshape` and `p_tbidi` are live process-global `i32` options.
-    unsafe {
-        *reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-            && *reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
-    }
+    reovim_base::live_state::arabic_shaping()
 }

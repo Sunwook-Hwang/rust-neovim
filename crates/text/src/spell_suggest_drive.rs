@@ -100,7 +100,9 @@ pub unsafe fn check_sps() -> i32 {
         let mut buf = vec![0u8; MAXPATHL];
         *sps_flags.get() = 0;
         *sps_limit.get() = 9999;
-        let mut p = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(27).cast::<*mut u8>();
+        let mut p = reovim_base::live_state::StringOption::SpellSuggest
+            .as_ptr()
+            .cast_mut();
         while *p != 0 {
             copy_option_part(
                 &mut p,
@@ -410,8 +412,7 @@ pub(crate) fn find_suggest(
         } else {
             let mut attr = HLF_COUNT;
             let len = lookup::reovim_spell_lookup_check(
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                    .cast::<*mut core::ffi::c_void>(),
+                reovim_base::live_state::current_window_ptr(),
                 badptr,
                 &mut attr,
                 ptr::null_mut(),
@@ -427,7 +428,7 @@ pub(crate) fn find_suggest(
         ptr::copy_nonoverlapping(badptr, (*su).badword.as_mut_ptr(), len);
         (*su).badword[len] = 0;
         characters::reovim_spell_casefold(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+            reovim_base::live_state::current_window_ptr(),
             badptr,
             (*su).badlen,
             (*su).fbadword.as_mut_ptr(),
@@ -444,11 +445,10 @@ pub(crate) fn find_suggest(
         }
 
         // Find the default language for sound folding.
-        let buf_langs = (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
-            .cast::<*mut core::ffi::c_void>())
-        .cast::<u8>()
-        .add(OFF_BUF_LANGP)
-        .cast::<GArray>();
+        let buf_langs = (reovim_base::live_state::current_buffer_ptr())
+            .cast::<u8>()
+            .add(OFF_BUF_LANGP)
+            .cast::<GArray>();
         for i in 0..(*buf_langs).len {
             let lp = (*buf_langs).data.cast::<LangP>().add(i as usize);
             if !(*lp).sallang.is_null() {
@@ -494,7 +494,7 @@ pub(crate) fn find_suggest(
 
         // Make a copy of 'spellsuggest', because the expression may change it.
         let sps_copy =
-            bytes(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(27).cast::<*mut u8>()).to_vec();
+            reovim_base::live_state::StringOption::SpellSuggest.with(|sps| sps.to_bytes().to_vec());
         let mut sps_copy = [sps_copy, vec![0]].concat();
         // Loop over the items in 'spellsuggest'.
         let mut p = sps_copy.as_mut_ptr();

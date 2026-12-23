@@ -15,7 +15,7 @@ use crate::upcalls::{
     reovim_upcall_l2_fileio_convert, reovim_upcall_l2_fileio_exarg_info,
     reovim_upcall_l2_fileio_iconv_close,
     reovim_upcall_l2_fileio_my_iconv_open as reovim_my_iconv_open,
-    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_enc_canonize as reovim_enc_canonize,
+    reovim_upcall_l3_enc_canonize as reovim_enc_canonize,
     reovim_upcall_l3_os_remove as reovim_os_remove, reovim_upcall_l5i_os_breakcheck,
     reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat,
     reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force,
@@ -280,10 +280,9 @@ impl<'a> Stream<'a> {
     pub unsafe fn new(input: &'a mut Input) -> Self {
         // SAFETY: Upheld by caller; current buffer and global pointers are live on the main thread.
         unsafe {
-            let mut current = LiveBufferMut::from_raw(
-                *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-            )
-            .expect("curbuf must be non-null");
+            let mut current =
+                LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+                    .expect("curbuf must be non-null");
             let mut state = Output {
                 fd: input.fd,
                 line: input.from,
@@ -319,10 +318,15 @@ impl<'a> Stream<'a> {
             } else if current.read(buf::HELP) {
                 next = c"latin1".as_ptr().cast_mut().cast();
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
-            } else if **reovim_upcall_l2_undo_global_ptr(15).cast::<*mut u8>() == 0 {
+            } else if reovim_base::live_state::StringOption::FileEncodings
+                .first_byte()
+                .is_none()
+            {
                 state.encoding = current.read(buf::FILEENCODING);
             } else {
-                next = *reovim_upcall_l2_undo_global_ptr(15).cast::<*mut u8>();
+                next = reovim_base::live_state::StringOption::FileEncodings
+                    .as_ptr()
+                    .cast_mut();
                 state.encoding = reovim_fileio_next_encoding(&mut next, &mut state.owned);
             }
             Self {
@@ -346,10 +350,8 @@ impl<'a> Stream<'a> {
     fn prepare(&mut self) -> Action {
         // SAFETY: `Stream` was constructed on the main thread with a live current buffer and valid `Input`.
         unsafe {
-            let mut curbuf = LiveBufferMut::from_raw(
-                *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-            )
-            .expect("curbuf must be non-null");
+            let mut curbuf = LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+                .expect("curbuf must be non-null");
             let mut _bad_char = 0i32;
             let mut force_ff = 0i32;
             let mut _force_enc_ptr = ptr::null_mut();
@@ -391,7 +393,10 @@ impl<'a> Stream<'a> {
                 };
             } else if curbuf.read(buf::BINARY) != 0 {
                 s.format = read_lines::UNIX;
-            } else if **reovim_upcall_l2_undo_global_ptr(16).cast::<*mut u8>() == 0 {
+            } else if reovim_base::live_state::StringOption::FileFormats
+                .first_byte()
+                .is_none()
+            {
                 s.format = reovim_get_fileformat(curbuf.as_ptr());
             } else {
                 s.format = read_lines::UNKNOWN;
@@ -435,7 +440,9 @@ impl<'a> Stream<'a> {
                 if self.fio == 0 && s.iconv == NO_ICONV {
                     if !self.input.stdin()
                         && !self.input.buffer()
-                        && **reovim_upcall_l2_undo_global_ptr(14).cast::<*mut u8>() != 0
+                        && reovim_base::live_state::StringOption::CharConvert
+                            .first_byte()
+                            .is_some()
                         && !self.input.fifo()
                     {
                         self.tried_iconv = false;
@@ -496,10 +503,9 @@ impl<'a> Stream<'a> {
                 self.buffer_col = 0;
                 self.buffer_line += 1;
                 if self.buffer_line > self.input.from {
-                    let curbuf = LiveBuffer::from_raw(
-                        *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-                    )
-                    .expect("curbuf must be non-null");
+                    let curbuf =
+                        LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
+                            .expect("curbuf must be non-null");
                     if curbuf.read(buf::EOL) == 0 {
                         total -= 1;
                     }
@@ -512,10 +518,8 @@ impl<'a> Stream<'a> {
     fn refill(&mut self, can_retry: bool) -> Action {
         // SAFETY: Current buffer, file descriptor, and block pointers satisfy the Stream invariants.
         unsafe {
-            let mut curbuf = LiveBufferMut::from_raw(
-                *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-            )
-            .expect("curbuf must be non-null");
+            let mut curbuf = LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+                .expect("curbuf must be non-null");
             let b = &mut self.block;
             if !self.reuse {
                 b.size = (0x10000 + b.linerest).min(0x100000);
@@ -666,17 +670,16 @@ impl<'a> Stream<'a> {
         }
     }
     fn retry_encoding(&mut self) {
-        // SAFETY: Global `p_ccv` pointer is live on the main editor thread.
-        unsafe {
-            if **reovim_upcall_l2_undo_global_ptr(14).cast::<*mut u8>() != 0
-                && self.state.iconv != NO_ICONV
-            {
-                self.tried_iconv = true;
-            } else {
-                self.advance = true;
-            }
-            self.rewind = true;
+        if reovim_base::live_state::StringOption::CharConvert
+            .first_byte()
+            .is_some()
+            && self.state.iconv != NO_ICONV
+        {
+            self.tried_iconv = true;
+        } else {
+            self.advance = true;
         }
+        self.rewind = true;
     }
 
     #[cfg(unix)]
@@ -822,10 +825,9 @@ impl<'a> Stream<'a> {
         // SAFETY: `self.state.fd` is an open file descriptor owned by `Reader`, the current buffer
         // and read host are live on the main thread, and `MmapGuard` unmaps before returning.
         unsafe {
-            let mut current = LiveBufferMut::from_raw(
-                *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-            )
-            .expect("curbuf must be non-null");
+            let mut current =
+                LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+                    .expect("curbuf must be non-null");
             if current.read(buf::BINARY) != 0 {
                 return false;
             }
@@ -1024,10 +1026,9 @@ impl<'a> Stream<'a> {
                     self.skip = self.input.skip;
                     self.state.remaining = self.input.count;
                     self.block.carry_len = 0;
-                    let curbuf = LiveBuffer::from_raw(
-                        *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-                    )
-                    .expect("curbuf must be non-null");
+                    let curbuf =
+                        LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
+                            .expect("curbuf must be non-null");
                     let b_ffname = curbuf.read(buf::FULL_NAME);
                     self.state.read_undo = self.input.newfile()
                         && self.input.flags & 0x20 == 0
