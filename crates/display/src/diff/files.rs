@@ -4,7 +4,7 @@ use crate::{
     allocation::xstrdup,
     environment::{reovim_os_env_exists as os_env_exists, reovim_os_unsetenv as os_unsetenv},
     fileio::vim_fgets,
-    filesystem::{operations::reovim_os_remove as os_remove, reovim_os_fopen as os_fopen},
+    filesystem::{operations::os_remove, reovim_os_fopen as os_fopen},
     linematch::File,
     options::{field, strings::reovim_free_string_option},
     os_shell::reovim_call_shell as call_shell,
@@ -253,10 +253,10 @@ pub(super) fn reovim_check_external_diff(io: &mut Io, h: &Files) -> bool {
                         }
                         hunk::fclose(output);
                     }
-                    os_remove(out);
-                    os_remove(b);
+                    os_remove(CStr::from_ptr(out.cast()));
+                    os_remove(CStr::from_ptr(b.cast()));
                 }
-                os_remove(a);
+                os_remove(CStr::from_ptr(a.cast()));
             }
             if **h.expr == 0 && super::retired::diff_a_works() == -1 {
                 super::retired::set_diff_a_works(i32::from(ok));

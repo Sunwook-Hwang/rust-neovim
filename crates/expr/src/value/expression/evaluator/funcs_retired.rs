@@ -329,7 +329,6 @@ pub mod native {
     pub(crate) use crate::event::proc::entry_proc_stop as proc_stop;
     pub(crate) use crate::event::proc::entry_proc_wait as proc_wait;
     pub(crate) use crate::event::server::entry_server_address_list as server_address_list;
-    pub(crate) use crate::filesystem::operations::reovim_os_setperm as os_setperm;
     pub(crate) use crate::filesystem::reovim_os_isdir as os_isdir;
     pub(crate) use crate::options::option_retired::c_set_option_value_give_err as set_option_value_give_err;
     pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;

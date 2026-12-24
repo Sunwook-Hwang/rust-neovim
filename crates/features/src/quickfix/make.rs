@@ -3,6 +3,7 @@ use super::{command, intake, jump, properties, retired, window_state};
 use crate::{autocmd::dispatch, garray::string_len, message, value::abi_types::Exarg};
 use core::{ffi::CStr, ptr};
 use reovim_state::typed_refs::{BufferRef, buf};
+use std::ffi::CString;
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
 const LOCAL_GREP: usize = 10808;
 const LOCAL_GREPFORMAT: usize = 10800;
@@ -66,7 +67,7 @@ fn full_command(command: *const u8, file: *const u8) -> Vec<u8> {
         out
     }
 }
-fn errorfile() -> Option<Vec<u8>> {
+fn errorfile() -> Option<CString> {
     // SAFETY: Option pointers and tempname allocation run on the editor main thread.
     unsafe {
         if reovim_base::option_values::MAKEEF.first_byte() == 0 {
@@ -75,18 +76,14 @@ fn errorfile() -> Option<Vec<u8>> {
                 crate::message::emsg_cstr(c"E483: Can't get temp file name");
                 return None;
             }
-            let mut out = CStr::from_ptr(p.cast()).to_bytes().to_vec();
-            out.push(0);
+            let out = CStr::from_ptr(p.cast()).to_owned();
             crate::allocation::xfree(p.cast());
             return Some(out);
         }
         let template = reovim_base::option_values::MAKEEF.read();
         let template = template.to_bytes();
         let Some(index) = template.windows(2).position(|w| w == b"##") else {
-            let mut out = Vec::with_capacity(template.len() + 1);
-            out.extend_from_slice(template);
-            out.push(0);
-            return Some(out);
+            return Some(CString::new(template).expect("an option value holds no NUL"));
         };
         loop {
             if retired::make_start() == -1 {
@@ -100,7 +97,7 @@ fn errorfile() -> Option<Vec<u8>> {
             let cut = number.len().min(template.len() - 1);
             for digits in [&number[..cut], &number[..]] {
                 let candidate = errorfile_candidate(template, index, digits);
-                if !retired::reovim_qf_make_exists(candidate.as_ptr()) {
+                if !retired::make_exists(&candidate) {
                     return Some(candidate);
                 }
             }
@@ -167,8 +164,8 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
         let Some(file) = errorfile() else {
             return;
         };
-        crate::filesystem::operations::reovim_os_remove(file.as_ptr());
-        let mut cmd = full_command((*e).arg, file.as_ptr());
+        crate::filesystem::operations::os_remove(&file);
+        let mut cmd = full_command((*e).arg, file.as_ptr().cast());
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd.as_mut_ptr(), 0);
         super::reovim_qf_increment_busy();
         let errorformat = reovim_base::option_values::ERRORFORMAT.read();
@@ -186,7 +183,7 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
         };
         let result = command::reovim_qf_command_initialize(
             win,
-            file.as_ptr(),
+            file.as_ptr().cast(),
             format,
             i32::from(!IDS[4..].contains(&(*e).cmdidx)),
             command::reovim_qf_command_title(*(*e).cmdlinep),
@@ -211,18 +208,18 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
             }
         }
         super::reovim_qf_decrement_busy();
-        crate::filesystem::operations::reovim_os_remove(file.as_ptr());
+        crate::filesystem::operations::os_remove(&file);
     }
 }
-/// The NUL-terminated errorfile name of `template` with `digits` for the `##` at `marker`.
-fn errorfile_candidate(template: &[u8], marker: usize, digits: &str) -> Vec<u8> {
-    [
+/// The errorfile name of `template` with `digits` for the `##` at `marker`.
+fn errorfile_candidate(template: &[u8], marker: usize, digits: &str) -> CString {
+    let name = [
         &template[..marker],
         digits.as_bytes(),
         &template[marker + 2..],
-        b"\0",
     ]
-    .concat()
+    .concat();
+    CString::new(name).expect("an option value holds no NUL")
 }
 
 #[cfg(test)]
@@ -243,7 +240,7 @@ mod make_format_tests {
     #[test]
     fn errorfile_candidate_expands_marker_preserving_raw_bytes() {
         let name = super::errorfile_candidate(b"err_##_\xfe.log", 4, "12319");
-        assert_eq!(name, b"err_12319_\xfe.log\0");
-        assert_eq!(super::errorfile_candidate(b"##", 0, "1"), b"1\0");
+        assert_eq!(name, c"err_12319_\xfe.log");
+        assert_eq!(super::errorfile_candidate(b"##", 0, "1"), c"1");
     }
 }

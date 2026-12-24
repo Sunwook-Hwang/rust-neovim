@@ -328,13 +328,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_same_file_nonunix(
 ) -> bool {
     // SAFETY: caller guarantees NUL-terminated paths `a` and `b`.
     unsafe {
-        let mut sa = crate::filesystem::Stat::default();
-        let mut sb = crate::filesystem::Stat::default();
-        if !crate::filesystem::reovim_os_fileinfo(a, &mut sa)
-            || !crate::filesystem::reovim_os_fileinfo(b, &mut sb)
-        {
+        let (Some(sa), Some(sb)) = (
+            crate::filesystem::fileinfo(core::ffi::CStr::from_ptr(a.cast())),
+            crate::filesystem::fileinfo(core::ffi::CStr::from_ptr(b.cast())),
+        ) else {
             return false;
-        }
+        };
         let a_words = (&raw const sa).cast::<u64>();
         let b_words = (&raw const sb).cast::<u64>();
         *a_words == *b_words && *a_words.add(6) == *b_words.add(6)

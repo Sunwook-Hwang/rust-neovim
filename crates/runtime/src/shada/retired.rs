@@ -5,10 +5,7 @@ use super::{
     emit::Layout as WriteLayout, merge::FileMarks, restore::Layout as RestoreLayout,
     snapshots::Layout as SnapshotsLayout, write_file::Info,
 };
-use crate::{
-    filesystem::{Stat, reovim_os_fileinfo},
-    value::mbyte::Position,
-};
+use crate::{filesystem::fileinfo, value::mbyte::Position};
 use core::{
     ffi::c_char,
     mem::{offset_of, size_of},
@@ -135,11 +132,7 @@ fn op_reg_index(regname: i32) -> i32 {
 }
 
 pub(super) fn file_info(path: &core::ffi::CStr) -> Option<Info> {
-    let mut stat = Stat::default();
-    // SAFETY: `path` is a valid NUL-terminated C string and `stat` is a valid `Stat` output slot.
-    if !unsafe { reovim_os_fileinfo(path.as_ptr().cast(), &raw mut stat) } {
-        return None;
-    }
+    let stat = fileinfo(path)?;
     Some(Info {
         mode: stat.mode,
         uid: stat.uid,

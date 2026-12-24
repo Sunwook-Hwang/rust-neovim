@@ -8,7 +8,7 @@ use crate::{
     allocation::reovim_xfree,
     autocmd::dispatch::reovim_autocmd_apply,
     codec::sha256::{reovim_sha256_finish, reovim_sha256_update},
-    filesystem::operations::reovim_os_remove,
+    filesystem::operations::os_remove,
     options::{OptionData, OptionString, OptionValue, reovim_set_option_direct},
     storage::{
         change::{reovim_change_line_marks, reovim_change_save_format},
@@ -99,7 +99,7 @@ impl Reader {
                 }
             }
             if !s.temp.is_null() {
-                reovim_os_remove(s.temp);
+                os_remove(CStr::from_ptr(s.temp.cast()));
                 reovim_xfree(s.temp.cast());
             }
             reovim_base::editor_globals::adjust_no_wait_return(-1);

@@ -4,7 +4,7 @@ use crate::{
     allocation::reovim_xfree,
     autocmd::dispatch::reovim_autocmd_apply,
     environment::reovim_home_replace_save,
-    filesystem::{Stat, reovim_os_fileinfo, reovim_os_isdir, reovim_os_path_exists},
+    filesystem::{fileinfo, reovim_os_isdir, reovim_os_path_exists},
     message,
     storage::{
         buffer,
@@ -237,22 +237,22 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         let size = live_b.field_ptr(buf::ORIG_SIZE);
         let flags = live_b.field_ptr(buf::FLAGS);
         let prev = *sec;
-        let mut stat = Stat::default();
-        let mut exists = false;
+        let mut found = None;
         let slop = u64::from(cfg!(any(target_os = "linux")));
         let changed = *flags & retired::BF_NOTEDITED == 0 && prev != 0 && {
-            exists = reovim_os_fileinfo(full, &mut stat);
-            let (time, nsec) = stat.modified_time();
-            !exists
-                || reovim_fileio_time_differs(time, nsec, prev, *ns, slop)
-                || stat.mode as i32 != old_mode
+            found = fileinfo(CStr::from_ptr(full.cast()));
+            found.as_ref().is_none_or(|stat| {
+                let (time, nsec) = stat.modified_time();
+                reovim_fileio_time_differs(time, nsec, prev, *ns, slop)
+                    || stat.mode as i32 != old_mode
+            })
         };
         let mut result = 0;
         let mut reload_kind = Reload::None;
         let mut warn = None;
         if changed {
             result = 1;
-            if exists {
+            if let Some(stat) = &found {
                 let (time, nsec) = stat.modified_time();
                 store_buffer_metadata(&mut live_b, time, nsec, stat.size, stat.mode);
             } else {
@@ -270,11 +270,11 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     i32::from(reovim_base::option_values::AUTOREAD.get())
                 }) != 0
                     && !changed()
-                    && exists
+                    && found.is_some()
                 {
                     reload_kind = Reload::Normal;
                 } else {
-                    let reason = if !exists {
+                    let reason = if found.is_none() {
                         Reason::Deleted
                     } else if changed() {
                         Reason::Conflict

@@ -840,7 +840,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
     unsafe {
         reovim_mf_set_names(m, name);
         assert!(!(*m).name.is_null());
-        if flags & OPEN_FLAGS[3] != 0 && link_exists((*m).name) {
+        if flags & OPEN_FLAGS[3] != 0 && link_exists(CStr::from_ptr((*m).name.cast())) {
             (*m).fd = -1;
             error(6);
         } else {

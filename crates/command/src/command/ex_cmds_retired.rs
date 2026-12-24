@@ -34,7 +34,7 @@ fn s(text: &CStr) -> *const u8 {
 
 pub(super) use crate::command::ex_docmd_retired::dialog_msg;
 use crate::filesystem::operations::os_file_mkdir;
-pub(crate) use crate::filesystem::operations::reovim_os_remove as os_remove;
+pub(crate) use crate::filesystem::operations::os_remove;
 pub(super) use crate::fold::retired::entry_foldMoveRange as foldMoveRange;
 pub(super) use crate::fold::retired::entry_foldUpdate as foldUpdate;
 pub(super) use crate::fold::retired::entry_foldUpdateAll as foldUpdateAll;

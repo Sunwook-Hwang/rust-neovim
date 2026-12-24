@@ -10,7 +10,7 @@ use crate::{
         dispatch::{reovim_autocmd_apply, reovim_autocmd_do},
         groups::reovim_autocmd_group_exists,
     },
-    filesystem::{operations::reovim_os_remove, reovim_os_open},
+    filesystem::{operations::os_remove, reovim_os_open},
     message::reovim_msg,
     storage::memline::{reovim_ml_append_current, reovim_ml_delete_current, reovim_ml_get_buf},
     upcalls_features::reovim_upcall_feat_ex_aborting,
@@ -57,7 +57,7 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
                 0,
             );
             if !temp.is_null() {
-                reovim_os_remove(temp);
+                os_remove(CStr::from_ptr(temp.cast()));
                 reovim_xfree(temp.cast());
                 temp = ptr::null_mut();
             }

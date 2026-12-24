@@ -157,14 +157,14 @@ filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
     let bytes = std::ffi::CStr::from_ptr(flags.cast()).to_bytes();
     match parse_delete_mode(bytes) {
         Some(DeleteMode::File) => {
-            (*result).data.number = if crate::filesystem::operations::reovim_os_remove(name) == 0 {
+            (*result).data.number = if crate::filesystem::operations::os_remove(std::ffi::CStr::from_ptr(name.cast())) == 0 {
                 0
             } else {
                 -1
             };
         }
         Some(DeleteMode::Dir) => {
-            (*result).data.number = if retired::os_rmdir(name) == 0 { 0 } else { -1 };
+            (*result).data.number = if retired::os_rmdir(std::ffi::CStr::from_ptr(name.cast())) == 0 { 0 } else { -1 };
         }
         Some(DeleteMode::Recursive) => {
             (*result).data.number = i64::from(retired::delete_recursive(name));

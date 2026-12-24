@@ -199,7 +199,7 @@ pub struct StateCfg {
     pub breaks: Break,
     pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub compare_n: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    pub stat: unsafe extern "C" fn(*const u8, *mut FileId) -> bool,
+    pub stat: fn(&core::ffi::CStr) -> Option<FileId>,
     pub trace_list: Option<unsafe extern "C" fn(bool, *const u8)>,
 }
 

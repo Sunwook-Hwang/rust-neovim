@@ -192,7 +192,7 @@ pub fn select_swap(
                             reovim_base::editor_globals::set_swap_exists_action(ACTIONS[2]);
                         }
                         SwapExistsChoice::Delete => {
-                            native::os_remove(name);
+                            native::os_remove(CStr::from_ptr(name.cast()));
                         }
                         SwapExistsChoice::Quit => {
                             reovim_base::editor_globals::set_swap_exists_action(ACTIONS[3]);

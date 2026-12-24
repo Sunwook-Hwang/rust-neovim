@@ -5,11 +5,17 @@
 //! `nm -gU` diff. Exact signatures are verified at compile time in `reovim-core`'s
 //! `upcall_checks.rs`.
 
+use crate::paths::identity::FileId;
 use core::ffi::c_void;
 use reovim_base::array_host::GArray;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64;
+    pub safe fn reovim_upcall_l2_path_os_file_is_readable(name: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_l2_path_os_fileid(path: &core::ffi::CStr) -> Option<FileId>;
+    pub safe fn reovim_upcall_l2_path_link_exists(name: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_l2_path_link_id(name: &core::ffi::CStr) -> Option<FileId>;
     pub safe fn reovim_upcall_l2_fs_os_file_mkdir(path: &core::ffi::CStr, mode: i32) -> i32;
     pub safe fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32;
     pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
@@ -63,7 +69,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32;
     /// `os_remove` callback for `memfile`.
     /// `block_size` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64;
     /// `link_exists` callback for `memfile`.
     /// `cloexec` callback for `memfile`.
     /// `os_breakcheck` callback for `memfile`.
@@ -184,13 +189,9 @@ unsafe extern "C-unwind" {
     ) -> bool;
     pub fn reovim_upcall_l2_path_os_dirname(buf: *mut u8, len: usize) -> i32;
     pub fn reovim_upcall_l2_path_os_realpath(name: *const u8, buf: *mut u8, len: usize) -> *mut u8;
-    pub fn reovim_upcall_l2_path_os_file_is_readable(name: *const u8) -> bool;
-    pub fn reovim_upcall_l2_path_os_fileid(path: *const u8, id: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_path_os_scandir(dir: *mut c_void, path: *const u8) -> bool;
     pub fn reovim_upcall_l2_path_os_scandir_next(dir: *mut c_void) -> *const u8;
     pub fn reovim_upcall_l2_path_os_closedir(dir: *mut c_void);
-    pub fn reovim_upcall_l2_path_link_exists(name: *const u8) -> bool;
-    pub fn reovim_upcall_l2_path_link_id(name: *const u8, id: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
     pub fn reovim_upcall_l2_path_expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8;
     pub fn reovim_upcall_l2_path_get_cmd_output(

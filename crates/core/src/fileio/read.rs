@@ -12,9 +12,7 @@ pub(super) use crate::ffi::libc_ext::_close as close;
 pub(super) use crate::ffi::libc_ext::close;
 use crate::{
     autocmd::dispatch::reovim_autocmd_apply_exarg,
-    filesystem::{
-        Stat, reovim_os_file_is_writable, reovim_os_fileinfo, reovim_os_getperm, reovim_os_open,
-    },
+    filesystem::{Stat, file_is_writable, fileinfo, os_getperm, reovim_os_open},
     message::{emsg_cstr, reovim_msg_end},
     options::reovim_shortmess,
     storage::{
@@ -235,7 +233,7 @@ impl Reader {
             let perm = if self.i.stdin() || name.is_null() {
                 0
             } else {
-                reovim_os_getperm(name)
+                os_getperm(CStr::from_ptr(name.cast()))
             };
             let kind = FileInputKind::from_perm(perm);
             if !self.i.stdin()
@@ -272,7 +270,9 @@ impl Reader {
             #[cfg(unix)]
             let mut swap_mode = -1;
             if self.i.newfile() && !self.i.stdin() && !self.i.buffer() && !self.i.fifo() {
-                reovim_os_fileinfo(name, &mut info);
+                if !name.is_null() {
+                    info = fileinfo(CStr::from_ptr(name.cast())).unwrap_or_default();
+                }
                 let (sec, ns) = info.modified_time();
                 super::store_buffer_metadata(&mut live_b, sec, ns, info.size, info.mode);
                 live_b.write(buf::MTIME_READ, sec);
@@ -292,7 +292,7 @@ impl Reader {
                 file_ro = !self.i.newfile()
                     || reovim_base::editor_globals::readonlymode()
                     || perm & 0o222 == 0
-                    || reovim_os_file_is_writable(name) == 0;
+                    || !file_is_writable(CStr::from_ptr(name.cast()));
                 self.i.fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
             }
             if self.i.fd < 0 {
@@ -381,10 +381,9 @@ impl Reader {
                             lb.read(buf::MEMFILE).cast::<MemFile>()
                         });
                     if !mf.is_null() && !(*mf).name.is_null() {
-                        let mut swap = Stat::default();
+                        let swap_name = CStr::from_ptr((*mf).name.cast());
                         if swap_mode & 0o44 == 0o40
-                            && reovim_os_fileinfo((*mf).name, &mut swap)
-                            && info.gid != swap.gid
+                            && fileinfo(swap_name).is_some_and(|swap| info.gid != swap.gid)
                             && crate::filesystem::operations::reovim_os_fchown(
                                 (*mf).fd,
                                 u32::MAX,
@@ -393,7 +392,7 @@ impl Reader {
                         {
                             swap_mode &= 0o600;
                         }
-                        crate::filesystem::operations::reovim_os_setperm((*mf).name, swap_mode);
+                        let _ = crate::runtime_rs::uv::fs::chmod(swap_name, swap_mode);
                     }
                 }
             }

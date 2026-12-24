@@ -100,7 +100,7 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
         if vim_rename(temp.as_ptr().cast(), file.as_ptr().cast()) == -1 {
             false
         } else {
-            os_remove(temp.as_ptr().cast());
+            os_remove(temp);
             true
         }
     };
@@ -142,8 +142,7 @@ fn create_direct(file: &OwnedCPath) -> Option<ShadaFile> {
     }
 }
 fn create_temp(temp: &mut [u8], file: &CStr) -> Option<ShadaFile> {
-    // SAFETY: `file` is a valid NUL-terminated path buffer.
-    let mode = unsafe { os_getperm(file.as_ptr().cast()) };
+    let mode = os_getperm(file);
     let mode = if mode < 0 {
         0o600
     } else {

@@ -19,7 +19,7 @@ pub(super) use crate::upcalls_l6_screen::{
 pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 pub(super) use crate::value::window::retired::check_lnums;
 use crate::{
-    filesystem::{Stat, reovim_os_fileinfo_link},
+    filesystem::fileinfo_link,
     regex::{Match, MultiMatch},
     startup::globals_retired,
     storage::buffer,
@@ -557,10 +557,8 @@ pub(super) fn reovim_qf_buffer_splice(
     }
 }
 
-pub(super) fn reovim_qf_make_exists(name: *const u8) -> bool {
-    let mut info = Stat::default();
-    // SAFETY: Caller passes a valid NUL-terminated path and `info` is initialized `Stat` storage.
-    unsafe { reovim_os_fileinfo_link(name, &raw mut info) }
+pub(super) fn make_exists(name: &core::ffi::CStr) -> bool {
+    fileinfo_link(name).is_some()
 }
 
 // Exported C entry points and stateful startup shim of the retired `quickfix.c`.

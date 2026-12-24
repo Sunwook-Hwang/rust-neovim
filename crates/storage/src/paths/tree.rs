@@ -380,7 +380,7 @@ impl Expansion<'_> {
                         );
                     } else {
                         let exists = if self.flags & ALLLINKS != 0 {
-                            path_link_exists(buf)
+                            path_link_exists(CStr::from_ptr(buf.cast()))
                         } else {
                             os_path_exists(CStr::from_ptr(buf.cast()))
                         };
@@ -400,7 +400,7 @@ impl Expansion<'_> {
                         crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
                     });
                     let exists = if self.flags & ALLLINKS != 0 {
-                        path_link_exists(buf)
+                        path_link_exists(CStr::from_ptr(buf.cast()))
                     } else {
                         os_path_exists(CStr::from_ptr(buf.cast()))
                     };
@@ -453,7 +453,7 @@ impl Expansion<'_> {
                 }
             }
             #[cfg(not(unix))]
-            if os_file_is_readable(dirpath) {
+            if os_file_is_readable(CStr::from_ptr(dirpath.cast())) {
                 let mut dir = DirectoryStorage::zeroed();
                 let dir_ptr = core::ptr::addr_of_mut!(dir).cast();
                 if os_scandir(dir_ptr, dirpath) {

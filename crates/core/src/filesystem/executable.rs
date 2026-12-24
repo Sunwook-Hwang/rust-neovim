@@ -1,5 +1,5 @@
 //! Executable search, node kinds, and directory-change notifications.
-use super::{Query, metadata, reovim_fs_modes};
+use super::{fileinfo, reovim_fs_modes};
 use crate::allocation::xstrdup;
 use crate::decoration::ApiString;
 use crate::environment::access::getenv_bytes;
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
     unsafe {
         #[cfg(unix)]
         {
-            let Ok(stat) = metadata(Query::Path(super::path_arg(name))) else {
+            let Some(stat) = super::path_arg(name).and_then(fileinfo) else {
                 return 0;
             };
             classify_unix_nodetype(
@@ -182,10 +182,10 @@ pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
 }
 
 fn is_executable(name: &CStr, absolute: Option<&mut *mut u8>) -> bool {
-    let regular = metadata(Query::Path(Some(name)))
-        .is_ok_and(|stat| stat.mode & reovim_fs_modes.type_mask == S_IFREG);
+    let regular =
+        fileinfo(name).is_some_and(|stat| stat.mode & reovim_fs_modes.type_mask == S_IFREG);
     #[cfg(unix)]
-    let ok = regular && super::accessible(name, X_OK);
+    let ok = regular && crate::runtime_rs::uv::fs::access(name, X_OK).is_ok();
     #[cfg(not(unix))]
     let ok = regular;
     if !ok {

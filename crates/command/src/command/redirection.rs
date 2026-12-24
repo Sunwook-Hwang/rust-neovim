@@ -214,7 +214,7 @@ pub(crate) fn reovim_ex_redir(e: &mut ExCommand<'_>) {
 /// Name is terminated; Native mkdir status and strerror are preserved verbatim.
 pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(name: *const u8, mode: i32) -> i32 {
     unsafe {
-        let result = super::ex_docmd_retired::os_mkdir(name, mode);
+        let result = super::ex_docmd_retired::os_mkdir(CStr::from_ptr(name.cast()), mode);
         if result != 0 {
             semsg_fmt(
                 c"E739: Cannot create directory %s: %s".as_ptr().cast(),

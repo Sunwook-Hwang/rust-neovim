@@ -6,7 +6,7 @@ use super::search::path_limit;
 use crate::{
     allocation::Arena,
     decoration::{ApiArray as Array, ApiObject},
-    filesystem::{reovim_os_file_is_readable, reovim_os_isdir},
+    filesystem::{file_is_readable, reovim_os_isdir},
     script::api_object::{append, boolean, borrowed, dictionary, integer, put, string},
     upcalls_l6_api::reovim_upcall_l6a_arena_string as arena_string,
 };
@@ -102,7 +102,7 @@ fn reovim_runtime_get_named_common(
                 }
                 let pat = CStr::from_ptr(pattern.data.string.data.cast()).to_bytes();
                 if format_cpath_join(&mut scratch, item_path, pat)
-                    && reovim_os_file_is_readable(scratch.as_ptr())
+                    && CStr::from_bytes_until_nul(&scratch).is_ok_and(file_is_readable)
                 {
                     append(
                         &mut found,

@@ -489,10 +489,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             cur_buf.write(reovim_state::typed_refs::buf::OP_END, original_end);
         }
         if !itmp.is_null() {
-            super::ex_cmds_retired::os_remove(itmp);
+            super::ex_cmds_retired::os_remove(CStr::from_ptr(itmp.cast()));
         }
         if !otmp.is_null() {
-            super::ex_cmds_retired::os_remove(otmp);
+            super::ex_cmds_retired::os_remove(CStr::from_ptr(otmp.cast()));
         }
         reovim_xfree(itmp.cast());
         reovim_xfree(otmp.cast());

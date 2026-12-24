@@ -1,7 +1,8 @@
 //! Per-editor private temporary directory, name counter, and directory lock.
 use super::{
-    operations::{mkdtemp, reovim_os_mkdir, reovim_os_rmdir},
-    reovim_os_file_owned, reovim_os_getperm, reovim_os_isdir,
+    file_owned,
+    operations::{mkdtemp, os_mkdir, os_rmdir},
+    os_getperm, reovim_os_isdir,
 };
 use crate::allocation::reovim_xmemdupz;
 use crate::environment::{reovim_expand_env, reovim_os_env_exists, reovim_os_get_username};
@@ -167,14 +168,11 @@ fn make() {
                 rest.write_all(&[0]).unwrap();
             }
             n += 5 + user.len();
-            reovim_os_mkdir(data, 0o700);
-            let owned = reovim_os_file_owned(data);
+            let root = CStr::from_bytes_until_nul(&tmp).unwrap_or(c"");
+            os_mkdir(root, 0o700);
+            let owned = file_owned(root);
             let is_dir = reovim_os_isdir(data);
-            let perm = if cfg!(unix) {
-                reovim_os_getperm(data)
-            } else {
-                0o700
-            };
+            let perm = if cfg!(unix) { os_getperm(root) } else { 0o700 };
             if is_dir && owned && (perm & 0o777) == 0o700 {
                 append_sep(&mut n);
             } else {
@@ -202,7 +200,7 @@ fn make() {
                     if set(created_cstr) {
                         break;
                     }
-                    reovim_os_rmdir(created_cstr.as_ptr().cast());
+                    os_rmdir(created_cstr);
                 }
             }
         }

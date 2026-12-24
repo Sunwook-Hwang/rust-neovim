@@ -80,9 +80,8 @@ unsafe extern "C-unwind" fn fs_expand_env_esc(
     }
 }
 
-unsafe extern "C" fn fs_fileid(path: *const u8, id: *mut FileId) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `path` and writable `FileId` pointer.
-    unsafe { crate::filesystem::reovim_os_fileid(path, id.cast()) }
+fn fs_fileid(path: &core::ffi::CStr) -> Option<FileId> {
+    crate::filesystem::fileinfo(path).map(|stat| stat.id())
 }
 
 extern "C" fn fs_buffer_name() -> *mut u8 {

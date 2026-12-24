@@ -16,11 +16,9 @@ pub mod tempdir;
 #[cfg(windows)]
 mod windows_links;
 
-use crate::runtime_rs::uv::{
-    error::{UvError, UvResult},
-    fs,
-};
+use crate::runtime_rs::uv::fs;
 use core::ffi::{CStr, c_long};
+use reovim_storage::paths::identity::FileId;
 
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
@@ -38,13 +36,6 @@ pub struct Stat {
     pub flags: u64,
     pub generation: u64,
     pub times: [[c_long; 2]; 4],
-}
-
-#[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FileId {
-    inode: u64,
-    device: u64,
 }
 
 impl Stat {
@@ -91,12 +82,6 @@ pub(super) static reovim_fs_modes: Modes = Modes {
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
-enum Query<'a> {
-    Path(Option<&'a CStr>),
-    Link(Option<&'a CStr>),
-    Fd(i32),
-}
-
 /// Borrow the path argument of a C entry point; null is a path that names nothing.
 ///
 /// # Safety
@@ -106,108 +91,61 @@ unsafe fn path_arg<'a>(path: *const u8) -> Option<&'a CStr> {
     (!path.is_null()).then(|| unsafe { CStr::from_ptr(path.cast()) })
 }
 
-fn metadata(query: Query<'_>) -> UvResult<Stat> {
-    match query {
-        Query::Path(Some(path)) => fs::stat(path),
-        Query::Link(Some(path)) => fs::lstat(path),
-        Query::Path(None) | Query::Link(None) => Err(UvError(reovim_fs_modes.invalid)),
-        Query::Fd(fd) => fs::fstat(fd),
-    }
+/// What `path` is, links followed; `None` when it cannot be read.
+pub fn fileinfo(path: &CStr) -> Option<Stat> {
+    fs::stat(path).ok()
 }
 
-fn fileinfo(query: Query<'_>, out: &mut Stat) -> bool {
-    let stat = metadata(query);
-    let found = stat.is_ok();
-    *out = stat.unwrap_or_default();
-    found
+/// What `path` is, a link standing for itself; `None` when it cannot be read.
+pub fn fileinfo_link(path: &CStr) -> Option<Stat> {
+    fs::lstat(path).ok()
 }
 
-pub unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
-    // SAFETY: Caller passes null or NUL-terminated `path` and writable `out`.
-    unsafe { fileinfo(Query::Path(path_arg(path)), &mut *out) }
-}
-pub unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
-    // SAFETY: Caller passes null or NUL-terminated `path` and writable `out`.
-    unsafe { fileinfo(Query::Link(path_arg(path)), &mut *out) }
-}
-pub unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
-    // SAFETY: Caller passes writable `out` `Stat` pointer.
-    unsafe { fileinfo(Query::Fd(fd), &mut *out) }
+/// The block size of the file system `fd` is on; 0 when it cannot be read.
+pub(crate) fn block_size(fd: i32) -> u64 {
+    fs::fstat(fd).map_or(0, |stat| stat.block_size)
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) -> u64 {
-    // SAFETY: Caller passes a valid readable `Stat` pointer.
-    unsafe { (*info).block_size }
+/// The mode of `path`, or a negative libuv code.
+pub fn os_getperm(path: &CStr) -> i32 {
+    fs::stat(path).map_or_else(|error| error.0, |stat| stat.mode as i32)
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileId) -> bool {
-    // SAFETY: Caller passes null or NUL-terminated `path` and writable `id`.
-    unsafe {
-        if let Ok(info) = metadata(Query::Path(path_arg(path))) {
-            id.write(info.id());
-            true
-        } else {
-            false
-        }
-    }
-}
-
-pub unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
-    // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { metadata(Query::Path(path_arg(path))).map_or_else(|error| error.0, |s| s.mode as i32) }
-}
 pub unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
     // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { metadata(Query::Path(path_arg(path))).is_ok() }
+    unsafe { path_arg(path) }.is_some_and(|path| fileinfo(path).is_some())
 }
 
-pub unsafe fn has_nonempty_file(path: *const u8) -> bool {
-    // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { metadata(Query::Path(path_arg(path))).is_ok_and(|stat| stat.size != 0) }
+pub fn has_nonempty_file(path: &CStr) -> bool {
+    fileinfo(path).is_some_and(|stat| stat.size != 0)
 }
 
 pub unsafe extern "C" fn reovim_os_isdir(path: *const u8) -> bool {
     // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { metadata(Query::Path(path_arg(path))).is_ok_and(|s| s.is_dir()) }
-}
-unsafe extern "C" fn reovim_os_file_owned(_path: *const u8) -> bool {
-    #[cfg(unix)]
-    // SAFETY: Caller passes null or a valid NUL-terminated `_path`; `getuid()` has no preconditions.
-    unsafe {
-        let uid = u64::from(getuid());
-        let path = path_arg(_path);
-        let file = metadata(Query::Path(path));
-        let link = metadata(Query::Link(path));
-        file.is_ok_and(|f| f.uid == uid) && link.is_ok_and(|f| f.uid == uid)
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    unsafe { path_arg(path) }.is_some_and(|path| fileinfo(path).is_some_and(|stat| stat.is_dir()))
 }
 
-fn accessible(path: &CStr, mode: i32) -> bool {
-    fs::access(path, mode).is_ok()
+/// Whether both `path` and what it links to belong to this user.
+#[cfg(unix)]
+fn file_owned(path: &CStr) -> bool {
+    // SAFETY: `getuid()` has no preconditions.
+    let uid = u64::from(unsafe { getuid() });
+    [fileinfo(path), fileinfo_link(path)]
+        .iter()
+        .all(|stat| stat.as_ref().is_some_and(|stat| stat.uid == uid))
+}
+#[cfg(not(unix))]
+fn file_owned(_path: &CStr) -> bool {
+    true
 }
 
-pub unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `path`.
-    unsafe { accessible(CStr::from_ptr(path.cast()), reovim_fs_modes.read_mode) }
+pub fn file_is_readable(path: &CStr) -> bool {
+    fs::access(path, reovim_fs_modes.read_mode).is_ok()
 }
-pub unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated `path`.
-    unsafe {
-        if !accessible(CStr::from_ptr(path.cast()), reovim_fs_modes.write_mode) {
-            0
-        } else if reovim_os_isdir(path) {
-            2
-        } else {
-            1
-        }
-    }
+pub fn file_is_writable(path: &CStr) -> bool {
+    fs::access(path, reovim_fs_modes.write_mode).is_ok()
 }
 
-pub use reovim_os_getperm as os_getperm;
 pub use reovim_os_isdir as os_isdir;
 pub use reovim_os_path_exists as os_path_exists;
 

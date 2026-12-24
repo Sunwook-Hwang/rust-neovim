@@ -106,7 +106,7 @@ pub unsafe extern "C" fn reovim_path_add_file(
     unsafe {
         if expand & EW_NOTFOUND == 0 {
             let exists = if expand & EW_ALLLINKS != 0 {
-                path_link_exists(name)
+                path_link_exists(CStr::from_ptr(name.cast()))
             } else {
                 os_path_exists(CStr::from_ptr(name.cast()))
             };

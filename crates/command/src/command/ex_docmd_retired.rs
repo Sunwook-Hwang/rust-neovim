@@ -563,7 +563,7 @@ pub(super) use crate::text::strings_retired::vim_strsave_escaped;
 pub(super) use crate::autocmd::retired::check_nomodeline;
 pub(super) use crate::event::channel::reovim_channel_find_native;
 pub(super) use crate::event::proc::entry_proc_stop as proc_stop;
-pub(super) use crate::filesystem::operations::reovim_os_mkdir as os_mkdir;
+pub(super) use crate::filesystem::operations::os_mkdir;
 pub(crate) use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(super) use crate::foundations::memory_retired::arena_mem_free;
 pub(super) use crate::message::reovim_msg_make as msg_make;

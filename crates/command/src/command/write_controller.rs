@@ -105,7 +105,7 @@ fn check_readonly(force: bool, buffer: LiveBuffer<'_>) -> Option<bool> {
     let protected = readonly
         || unsafe {
             crate::filesystem::os_path_exists(full_name)
-                && crate::filesystem::reovim_os_file_is_writable(full_name) == 0
+                && !crate::filesystem::file_is_writable(CStr::from_ptr(full_name.cast()))
         };
     if !protected {
         return Some(false);

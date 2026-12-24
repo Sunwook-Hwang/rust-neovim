@@ -14,7 +14,10 @@ use crate::{
     allocation::xfree, autocmd::dispatch::reovim_autocmd_apply,
     filesystem::tempdir::tempname as vim_tempname, options::load, value::window::reovim_buf_valid,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 use reovim_base::diff_store::{Block, Buffers, TabDiff};
 use reovim_base::typed_refs::LiveBuffer;
 
@@ -78,6 +81,8 @@ fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
     // SAFETY: `io` and `h` hold initialized diff file/anchor descriptors on the main thread.
     unsafe {
         let files = h.files;
+        // The names stay allocated until the caller of this function frees them.
+        let name = |file: *mut u8| (!file.is_null()).then(|| CStr::from_ptr(file.cast()));
         if io.internal != 0 {
             io.output.hunks.reserve(100);
         } else {
@@ -135,10 +140,10 @@ fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
                 ) {
                     (files.error)(3);
                 }
-                hunk::reovim_clear_diffin(io.new.filename, &mut io.new.memory.data);
-                hunk::reovim_clear_diffout(io.output.filename, &mut io.output.hunks);
+                hunk::reovim_clear_diffin(name(io.new.filename), &mut io.new.memory.data);
+                hunk::reovim_clear_diffout(name(io.output.filename), &mut io.output.hunks);
             }
-            hunk::reovim_clear_diffin(io.original.filename, &mut io.original.memory.data);
+            hunk::reovim_clear_diffin(name(io.original.filename), &mut io.original.memory.data);
             if index != 0 {
                 update_current_diff(|diff| {
                     join_section(&mut diff.blocks, previous, &lines, index - 1);

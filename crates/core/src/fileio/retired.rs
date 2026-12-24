@@ -719,7 +719,7 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
         }
         let acl = crate::filesystem::attributes::reovim_os_get_acl(from);
         let copied =
-            crate::filesystem::operations::reovim_os_copy(from, to, UV_FS_COPYFILE_EXCL) == 0;
+            crate::runtime_rs::uv::fs::copyfile(from_cstr, to_cstr, UV_FS_COPYFILE_EXCL).is_ok();
         if copied {
             crate::filesystem::attributes::reovim_os_set_acl(to, acl);
         }

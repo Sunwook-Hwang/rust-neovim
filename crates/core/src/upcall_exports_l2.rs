@@ -1,7 +1,7 @@
 //! Link-time upcall targets exported for L2 `reovim-storage` (`R1b`).
 
-use core::ffi::c_void;
-use core::mem;
+use core::ffi::{CStr, c_void};
+use reovim_storage::paths::identity::FileId;
 
 /// # Safety
 /// Forwards `os_fsync` for `reovim-storage::memfile`.
@@ -11,19 +11,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32 {
     unsafe { crate::filesystem::operations::os_fsync(fd) }
 }
 
-/// # Safety
-/// Returns filesystem block size for open descriptor `fd`.
+/// The block size of the file system the open descriptor `fd` is on.
 #[unsafe(export_name = "reovim_upcall_l2_mf_block_size")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64 {
-    // SAFETY: `info` is written by `reovim_os_fileinfo_fd` before reading blocksize.
-    unsafe {
-        let mut info = mem::MaybeUninit::<crate::filesystem::Stat>::uninit();
-        if crate::filesystem::reovim_os_fileinfo_fd(fd, info.as_mut_ptr()) {
-            crate::filesystem::reovim_os_fileinfo_blocksize(info.as_ptr())
-        } else {
-            0
-        }
-    }
+pub fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64 {
+    crate::filesystem::block_size(fd)
 }
 
 /// # Safety
@@ -274,19 +265,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_realpath(
 
 /// Checks if file is readable for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_os_file_is_readable")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_file_is_readable(name: *const u8) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated path.
-    unsafe { crate::filesystem::reovim_os_file_is_readable(name) }
+pub fn reovim_upcall_l2_path_os_file_is_readable(name: &CStr) -> bool {
+    crate::filesystem::file_is_readable(name)
 }
 
-/// Queries OS file ID for `reovim-storage::paths`.
+/// Which file `path` is, links followed, for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_os_fileid")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_fileid(
-    path: *const u8,
-    id: *mut c_void,
-) -> bool {
-    // SAFETY: Caller passes valid path and `FileId` out pointer.
-    unsafe { crate::filesystem::reovim_os_fileid(path, id.cast()) }
+pub fn reovim_upcall_l2_path_os_fileid(path: &CStr) -> Option<FileId> {
+    crate::filesystem::fileinfo(path).map(|stat| stat.id())
 }
 
 /// Opens a directory scan for `reovim-storage::paths`.
@@ -317,29 +303,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_closedir(dir: *mut c_vo
 
 /// Checks if symlink/file exists without following links for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_link_exists")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_link_exists(name: *const u8) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated path.
-    unsafe {
-        let mut info = crate::filesystem::Stat::default();
-        crate::filesystem::reovim_os_fileinfo_link(name, &mut info)
-    }
+pub fn reovim_upcall_l2_path_link_exists(name: &CStr) -> bool {
+    crate::filesystem::fileinfo_link(name).is_some()
 }
 
-/// Queries link `FileId` without following links for `reovim-storage::paths`.
+/// Which file `name` is without following links for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_link_id")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_link_id(
-    name: *const u8,
-    id: *mut c_void,
-) -> bool {
-    // SAFETY: Caller passes valid path and `FileId` out pointer.
-    unsafe {
-        let mut info = crate::filesystem::Stat::default();
-        if !crate::filesystem::reovim_os_fileinfo_link(name, &mut info) {
-            return false;
-        }
-        id.cast::<crate::filesystem::FileId>().write(info.id());
-        true
-    }
+pub fn reovim_upcall_l2_path_link_id(name: &CStr) -> Option<FileId> {
+    crate::filesystem::fileinfo_link(name).map(|stat| stat.id())
 }
 
 /// Expands environment variables allocating a copy for `reovim-storage::paths`.

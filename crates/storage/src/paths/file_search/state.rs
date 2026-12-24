@@ -82,10 +82,9 @@ pub fn visit_entry(
     wild: Option<&[u8]>,
     h: &StateCfg,
 ) -> bool {
-    let name_ptr = name.as_ptr().cast::<u8>();
     let name_bytes = name.to_bytes();
     let url = with_url_bytes(name_bytes) != 0;
-    // SAFETY: `name_ptr` is a valid NUL-terminated CStr and `h` holds live `StateCfg` callbacks.
+    // SAFETY: `h` holds live `StateCfg` callbacks.
     unsafe {
         let mut id = FileId::default();
         let stored_name = if url {
@@ -94,9 +93,10 @@ pub fn visit_entry(
             }
             CBytes::from_bytes(name_bytes)
         } else {
-            if !(h.stat)(name_ptr, &mut id) {
+            let Some(found) = (h.stat)(name) else {
                 return false;
-            }
+            };
+            id = found;
             CBytes::empty()
         };
         let wild_cbytes = wild.map(CBytes::from_bytes);

@@ -8,10 +8,7 @@ use crate::filesystem::{
 use crate::{
     allocation::xfree,
     autocmd::{dispatch, groups},
-    filesystem::{
-        has_nonempty_file, operations::reovim_os_remove as os_remove,
-        tempdir::tempname as vim_tempname,
-    },
+    filesystem::{has_nonempty_file, operations::os_remove, tempdir::tempname as vim_tempname},
     options::load,
     os_shell::reovim_call_shell as call_shell,
     value::abi_types::Exarg,
@@ -21,6 +18,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use std::ffi::CString;
 
 struct TempFile(*mut u8);
 impl Drop for TempFile {
@@ -28,7 +26,7 @@ impl Drop for TempFile {
         // SAFETY: `self.0` is null or a heap-allocated NUL-terminated path from `vim_tempname`.
         unsafe {
             if !self.0.is_null() {
-                os_remove(self.0);
+                os_remove(CStr::from_ptr(self.0.cast()));
             }
             xfree(self.0.cast());
         }
@@ -109,8 +107,10 @@ fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
             xfree(full.cast());
         }
         xfree(escaped.cast());
-        for suffix in [b".orig\0".as_slice(), b".rej\0"] {
-            os_remove([bytes(new), suffix].concat().as_ptr());
+        for suffix in [b".orig".as_slice(), b".rej"] {
+            if let Ok(left) = CString::new([bytes(new), suffix].concat()) {
+                os_remove(&left);
+            }
         }
     }
 }
@@ -142,7 +142,7 @@ pub unsafe extern "C" fn reovim_ex_diffpatch(e: *mut Exarg) {
             return;
         }
         apply(e, orig.0, new.0);
-        if !has_nonempty_file(new.0) {
+        if !has_nonempty_file(CStr::from_ptr(new.0.cast())) {
             error(6);
             return;
         }

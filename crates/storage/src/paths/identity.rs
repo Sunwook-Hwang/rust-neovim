@@ -13,23 +13,18 @@ use core::{
 use reovim_base::grapheme::reovim_cluster_len;
 use reovim_base::text::{case_compare::strcasecmp, length, reovim_text_strlcpy};
 
-#[derive(Default, PartialEq)]
-#[repr(C)]
+/// Which file a path leads to: equal for two names of the same file.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileId {
-    inode: u64,
-    device: u64,
+    pub inode: u64,
+    pub device: u64,
 }
-type Stat = unsafe extern "C-unwind" fn(*const u8, *mut c_void) -> bool;
-fn identity(name: &CStr, stat: Stat) -> Option<FileId> {
-    let mut id = FileId::default();
-    // SAFETY: `name` is a valid NUL-terminated CStr and `id` is a valid `FileId` out buffer.
-    unsafe { stat(name.as_ptr().cast(), (&mut id as *mut FileId).cast()) }.then_some(id)
-}
+type Stat = fn(&CStr) -> Option<FileId>;
 fn prefix_identity(name: &mut [u8], end: usize, stat: Stat) -> Option<FileId> {
     let saved = name[end];
     name[end] = 0;
     let cstr = CStr::from_bytes_until_nul(&name[..=end]).expect("prefix is NUL-terminated");
-    let id = identity(cstr, stat);
+    let id = stat(cstr);
     name[end] = saved;
     id
 }
@@ -99,8 +94,8 @@ pub unsafe extern "C" fn reovim_path_full_compare(
         } else {
             reovim_text_strlcpy(expanded, a, MAXPATHL);
         }
-        let id_a = identity(CStr::from_ptr(expanded.cast()), os_fileid);
-        let id_b = identity(CStr::from_ptr(b.cast()), os_fileid);
+        let id_a = os_fileid(CStr::from_ptr(expanded.cast()));
+        let id_b = os_fileid(CStr::from_ptr(b.cast()));
         classify_file_ids(id_a.as_ref(), id_b.as_ref(), check_name, || {
             reovim_path_full_name(expanded, full_a, MAXPATHL, false, flags);
             reovim_path_full_name(b, full_b, MAXPATHL, false, flags);
@@ -116,7 +111,7 @@ pub unsafe extern "C" fn reovim_path_fix_case(
 ) {
     // SAFETY: Caller passes valid NUL-terminated `name`, writable `candidate[..=MAXPATHL]`, and an uninitialized `directory` handle buffer.
     unsafe {
-        let Some(id) = identity(CStr::from_ptr(name.cast()), path_link_id) else {
+        let Some(id) = path_link_id(CStr::from_ptr(name.cast())) else {
             return;
         };
         let bytes = slice::from_raw_parts(name, length(name));
@@ -145,7 +140,7 @@ pub unsafe extern "C" fn reovim_path_fix_case(
                 }
                 reovim_text_strlcpy(candidate, name, cap);
                 reovim_text_strlcpy(candidate.add(offset), entry, cap - offset);
-                if identity(CStr::from_ptr(candidate.cast()), path_link_id).as_ref() == Some(&id) {
+                if path_link_id(CStr::from_ptr(candidate.cast())) == Some(id) {
                     ptr::copy_nonoverlapping(entry, tail, size + 1);
                     break;
                 }
@@ -250,7 +245,7 @@ pub unsafe extern "C" fn reovim_path_simplify(
                         prefix_identity(slice::from_raw_parts_mut(name, end + 1), tail, os_fileid)
                     {
                         let stripped = if p == start && relative {
-                            identity(c".", os_fileid)
+                            os_fileid(c".")
                         } else {
                             prefix_identity(slice::from_raw_parts_mut(name, end + 1), p, os_fileid)
                         };

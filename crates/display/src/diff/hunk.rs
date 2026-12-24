@@ -1,9 +1,9 @@
 //! Read ed and unified diff headers, or take hunks directly from xdiff output.
 use crate::{
     fileio::vim_fgets,
-    filesystem::{operations::reovim_os_remove as os_remove, reovim_os_fopen as os_fopen},
+    filesystem::{operations::os_remove, reovim_os_fopen as os_fopen},
 };
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,24 +199,21 @@ pub(crate) unsafe extern "C-unwind" fn reovim_xdiff_out(
 use super::{Block, Buffers, diff_copy_entry, update_current_diff};
 use core::ptr;
 
-pub(super) fn reovim_clear_diffin(filename: *const u8, data: &mut *mut u8) {
-    // SAFETY: Caller passes null or NUL-terminated `filename` and valid `data` reference.
-    unsafe {
-        if filename.is_null() {
-            crate::allocation::xfree((*data).cast());
-            *data = ptr::null_mut();
-        } else {
-            os_remove(filename);
-        }
+pub(super) fn reovim_clear_diffin(filename: Option<&CStr>, data: &mut *mut u8) {
+    if let Some(filename) = filename {
+        os_remove(filename);
+    } else {
+        // SAFETY: `data` is null or the allocation of the internal diff, freed once.
+        unsafe { crate::allocation::xfree((*data).cast()) };
+        *data = ptr::null_mut();
     }
 }
 
-pub(super) fn reovim_clear_diffout(filename: *const u8, hunks: &mut Vec<Hunk>) {
-    if filename.is_null() {
-        hunks.clear();
+pub(super) fn reovim_clear_diffout(filename: Option<&CStr>, hunks: &mut Vec<Hunk>) {
+    if let Some(filename) = filename {
+        os_remove(filename);
     } else {
-        // SAFETY: `filename` is a NUL-terminated path.
-        unsafe { os_remove(filename) };
+        hunks.clear();
     }
 }
 
