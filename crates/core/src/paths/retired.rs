@@ -12,7 +12,6 @@ use crate::environment::access::reovim_os_getenv as os_getenv;
 pub(super) extern "C" fn isalpha(c: i32) -> i32 {
     i32::from(u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic()))
 }
-pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
 pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 
 pub(super) const MAXPATHL: usize = 4096;
@@ -138,7 +137,7 @@ reovim_path_shorten_dir(
     reovim_base::live_state::arabic_shaping(),
 ));
 entry!("dir_of_file_exists", entry_dir_of_file_exists, (fname: *mut u8) -> bool,
-    directory::reovim_path_directory_exists(fname, PLATFORM, isalpha, os_isdir));
+    super::native::directory_exists(core::ffi::CStr::from_ptr(fname.cast())));
 entry!("path_fnamecmp", entry_path_fnamecmp, (f1: *const u8, f2: *const u8) -> i32,
     compare::reovim_path_fnamecmp(f1, f2, PLATFORM));
 entry!("path_fnamencmp", entry_path_fnamencmp,

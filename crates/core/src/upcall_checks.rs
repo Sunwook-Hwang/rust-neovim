@@ -581,9 +581,8 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_tempname;
     let _: unsafe extern "C-unwind" fn() -> *mut u8 =
         crate::upcall_exports_l3::reovim_upcall_l3_tempname;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_directory_exists;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+    let _: fn(&core::ffi::CStr) -> bool = reovim_text::upcalls::reovim_upcall_l3_directory_exists;
+    let _: fn(&core::ffi::CStr) -> bool =
         crate::upcall_exports_l3::reovim_upcall_l3_directory_exists;
     let _: unsafe extern "C-unwind" fn(*mut u8, *mut i32, *mut *mut *mut u8) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_spell_command_arglist;

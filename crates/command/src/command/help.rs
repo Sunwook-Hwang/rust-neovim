@@ -1101,10 +1101,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
                 id(18),
                 id(19),
             );
-            if dir.is_null() || !crate::filesystem::os_isdir(dir) {
-                emit_help_error(HelpError::NotADirectory { path: arg_bytes });
-            } else {
-                helptags_directory(CStr::from_ptr(dir.cast()), add, false);
+            let path = (!dir.is_null()).then(|| CStr::from_ptr(dir.cast()));
+            match path {
+                Some(path) if crate::filesystem::os_isdir(path) => {
+                    helptags_directory(path, add, false);
+                }
+                _ => emit_help_error(HelpError::NotADirectory { path: arg_bytes }),
             }
             reovim_xfree(dir.cast());
         }

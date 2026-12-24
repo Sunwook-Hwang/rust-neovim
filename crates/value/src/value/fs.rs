@@ -1436,7 +1436,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                     return -1;
                 }
             }
-            if crate::filesystem::reovim_os_isdir(*filename) {
+            if crate::filesystem::os_isdir(core::ffi::CStr::from_ptr((*filename).cast())) {
                 let count = garray::string_len(*filename);
                 let expanded = crate::allocation::xmalloc(count + 3).cast::<u8>();
                 ptr::copy_nonoverlapping(*filename, expanded, count + 1);

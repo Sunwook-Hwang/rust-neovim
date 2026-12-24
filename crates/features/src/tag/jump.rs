@@ -97,7 +97,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                 true,
             );
             owned_filename = filename;
-            if !crate::filesystem::reovim_os_path_exists(filename)
+            if !crate::filesystem::os_path_exists(CStr::from_ptr(filename.cast()))
                 && !crate::autocmd::execution::reovim_autocmd_has_match(
                     BUFREAD_EVENT,
                     filename,

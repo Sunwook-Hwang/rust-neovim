@@ -209,7 +209,6 @@ pub(super) mod host_fns {
     host_forward!(call menu_separator(name: *const u8) -> bool => {
         reovim_base::text::menu_is_separator_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes())
     });
-    host_forward!(completion_is_directory(name: *const u8) -> bool => crate::filesystem::reovim_os_isdir);
     host_forward!(completion_next_command(p: *const u8) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd);
 
     // ── Evaluator / Expression / Vars / Userfunc / Lua / Hashtab ────────────

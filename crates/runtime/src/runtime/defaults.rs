@@ -6,7 +6,7 @@ use crate::{
         reovim_get_appname, reovim_stdpaths_get_xdg_var, reovim_vim_get_prefix_from_exepath,
         reovim_vim_getenv,
     },
-    filesystem::reovim_os_isdir,
+    filesystem::os_isdir,
 };
 use core::{ffi::CStr, ptr};
 
@@ -15,7 +15,7 @@ pub fn reovim_get_lib_dir() -> *mut u8 {
     // SAFETY: `default_dir` is a NUL-terminated constant; the exe prefix is
     // written into a local buffer of `path_limit()` bytes.
     unsafe {
-        if !default_dir.is_empty() && reovim_os_isdir(default_dir.as_ptr().cast()) {
+        if !default_dir.is_empty() && os_isdir(default_dir) {
             return xstrdup(default_dir.as_ptr().cast());
         }
         let mut path = vec![0; path_limit()];

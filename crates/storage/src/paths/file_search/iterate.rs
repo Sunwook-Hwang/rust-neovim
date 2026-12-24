@@ -6,6 +6,9 @@ use crate::paths::{
     is_abs_name_bytes, reovim_path_shorten, separator, wildcard::reovim_path_free_wild,
     with_url_bytes,
 };
+use crate::upcalls::{
+    reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
+};
 use core::{ffi::CStr, ptr};
 use reovim_base::allocation::reovim_xmemdupz;
 use reovim_base::text::{copy_option_part_bytes, length, skip_to_option_part_offset};
@@ -108,7 +111,6 @@ pub struct WalkCfg {
     pub options: *const core::ffi::c_void,
     pub breakcheck: unsafe extern "C-unwind" fn(),
     pub expand: Expand,
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
     pub suffixes: unsafe extern "C" fn() -> *mut u8,
     pub simplify: unsafe extern "C" fn(*mut u8) -> usize,
     pub signed_char: bool,
@@ -236,9 +238,7 @@ fn check_names(
             return Ok(false);
         };
         for (i, dir) in names.iter().enumerate().skip(stack.index) {
-            if with_url_bytes(dir.as_bytes()) == 0
-                && !crate::upcalls::reovim_upcall_l3_os_isdir(dir.as_c_str())
-            {
+            if with_url_bytes(dir.as_bytes()) == 0 && !os_isdir(dir.as_c_str()) {
                 continue;
             }
             let n = dir.len();
@@ -261,10 +261,8 @@ fn check_names(
             loop {
                 let url = with_url_bytes(file.as_bytes()) != 0;
                 if url
-                    || ((h.exists)(file.as_ptr())
-                        && (ctx.what == 2
-                            || ((ctx.what == 1)
-                                == crate::upcalls::reovim_upcall_l3_os_isdir(file.as_c_str()))))
+                    || (os_path_exists(file.as_c_str())
+                        && (ctx.what == 2 || ((ctx.what == 1) == os_isdir(file.as_c_str()))))
                 {
                     let visited = visit_entry(
                         &mut ctx.file_lists[files_idx].visited,
@@ -330,7 +328,7 @@ fn push_dirs(stack: &StackFrame, ctx: &mut Context, wild: &[u8], star: bool) {
             if star && (state.compare)(dir.as_ptr(), stack.fixed.as_ptr()) == 0 {
                 continue;
             }
-            if crate::upcalls::reovim_upcall_l3_os_isdir(dir.as_c_str()) {
+            if os_isdir(dir.as_c_str()) {
                 ctx.stack.push(StackFrame::new(
                     dir.as_bytes(),
                     wild,

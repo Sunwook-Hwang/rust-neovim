@@ -3187,10 +3187,10 @@ safe_export!(reovim_showmatches_oneline, (xp:&Expand,matches:*mut *mut u8,count:
                 let expanded = crate::environment::expand::expand_env_save_opt_c(name.cast_const().cast(),true);
                 let path = if expanded.is_null() { name } else { expanded };
                 let halved = crate::options::retired::backslash_halve_save(path);
-                directory = crate::options::host::completion_is_directory(halved);
+                directory = crate::filesystem::os_isdir(core::ffi::CStr::from_ptr(halved.cast()));
                 crate::allocation::xfree(expanded.cast());
                 if halved != path { crate::allocation::xfree(halved.cast()); }
-            } else { directory = crate::options::host::completion_is_directory(name); }
+            } else { directory = crate::filesystem::os_isdir(core::ffi::CStr::from_ptr(name.cast())); }
             if tail { reovim_showmatches_gettail(name,false) }
                 else { crate::options::host::completion_home_display(name,crate::options::host::name_buffer(),crate::options::PATH_CAPACITY); crate::options::host::name_buffer() }
         } else { if tail { reovim_showmatches_gettail(name,false) } else { name } };

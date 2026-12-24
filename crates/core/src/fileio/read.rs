@@ -330,7 +330,7 @@ impl Reader {
                 if !self.silent {
                     self.message(
                         (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
-                        if crate::paths::native::directory_exists(name) {
+                        if crate::paths::native::directory_exists(CStr::from_ptr(name.cast())) {
                             FileInputMsg::New
                         } else {
                             FileInputMsg::NewDirectory

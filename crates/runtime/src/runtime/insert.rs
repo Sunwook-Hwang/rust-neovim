@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     allocation::xfree,
-    filesystem::reovim_os_isdir,
+    filesystem::os_isdir,
     options::{OptionData, OptionString, OptionValue, reovim_set_option_value_give_err},
 };
 use core::ffi::CStr;
@@ -144,7 +144,7 @@ pub(super) fn reovim_add_pack_dir_to_rtp(fname: &CStr, is_pack: bool) -> i32 {
         let has_after = if is_pack {
             reovim_pack_has_entries(ad_cstr)
         } else {
-            reovim_os_isdir(afterdir)
+            os_isdir(ad_cstr)
         };
         let old_rtp = super::retired::rtp_cstring();
         let old = old_rtp.as_bytes();

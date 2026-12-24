@@ -4,7 +4,7 @@ use crate::{
     allocation::reovim_xfree,
     autocmd::dispatch::reovim_autocmd_apply,
     environment::reovim_home_replace_save,
-    filesystem::{fileinfo, reovim_os_isdir, reovim_os_path_exists},
+    filesystem::{fileinfo, os_isdir, os_path_exists},
     message,
     storage::{
         buffer,
@@ -251,10 +251,9 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                 live_b.write(buf::ORIG_SIZE, 0);
                 live_b.write(buf::ORIG_MODE, 0);
             }
-            let name = live_b.read(buf::FNAME);
             let auto = live_b.read(buf::AUTOREAD);
             let changed = || undo::reovim_undo_buffer_changed(b);
-            if !reovim_os_isdir(name) {
+            if !live_b.read_cstr(buf::FNAME).is_some_and(os_isdir) {
                 if (if auto >= 0 {
                     auto
                 } else {
@@ -345,7 +344,10 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     }
                 }
             }
-        } else if *flags & 0x10 != 0 && *flags & 0x20 == 0 && reovim_os_path_exists(full) {
+        } else if *flags & 0x10 != 0
+            && *flags & 0x20 == 0
+            && live_b.read_cstr(buf::FULL_NAME).is_some_and(os_path_exists)
+        {
             result = 1;
             *flags |= 0x20;
             warn = Some((retired::TimestampMsg::CreatedAfter, None, true));

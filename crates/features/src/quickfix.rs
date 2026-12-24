@@ -61,8 +61,8 @@ pub struct List {
     pub title: *mut u8,
     pub context: *mut Value,
     pub callback: Callback,
-    pub directories: Vec<Vec<u8>>,
-    pub files: Vec<Vec<u8>>,
+    pub directories: Vec<std::ffi::CString>,
+    pub files: Vec<std::ffi::CString>,
     pub multiline: bool,
     pub ignore: bool,
     pub scan: bool,
@@ -192,7 +192,7 @@ impl List {
     pub fn current_directory_ptr(&self) -> *mut u8 {
         self.directories
             .last()
-            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut())
+            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut().cast())
     }
 
     /// Returns a NUL-terminated pointer to the current top file on the `%P`/`%Q` stack, or null.
@@ -200,7 +200,7 @@ impl List {
     pub fn current_filename_ptr(&self) -> *mut u8 {
         self.files
             .last()
-            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut())
+            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut().cast())
     }
 }
 
@@ -808,8 +808,8 @@ mod tests {
             id: 7,
             index: 3,
             none_valid: false,
-            directories: vec![b"dir".to_vec()],
-            files: vec![b"file".to_vec()],
+            directories: vec![c"dir".to_owned()],
+            files: vec![c"file".to_owned()],
             multiline: true,
             ignore: true,
             scan: true,

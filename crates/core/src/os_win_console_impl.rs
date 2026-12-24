@@ -3,7 +3,7 @@ use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::xfree,
     environment::{reovim_os_getenv, reovim_os_getenv_noalloc},
-    filesystem::reovim_os_path_exists,
+    filesystem::os_path_exists,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -136,7 +136,7 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
         let runtime = reovim_os_getenv(c"VIMRUNTIME".as_ptr().cast());
         if !runtime.is_null() {
             snprintf(buffer, size, c"%s/neovim.ico".as_ptr().cast(), runtime);
-            if reovim_os_path_exists(buffer) {
+            if os_path_exists(CStr::from_ptr(buffer.cast())) {
                 let icon = LoadImageA(ptr::null_mut(), buffer, 1, 64, 64, 0x1010);
                 *SMALL_ICON.get() = SendMessageA(*WINDOW.get(), 0x80, 0, icon as isize) as Handle;
                 *BIG_ICON.get() = SendMessageA(*WINDOW.get(), 0x80, 1, icon as isize) as Handle;

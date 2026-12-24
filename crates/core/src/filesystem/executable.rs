@@ -69,15 +69,26 @@ fn format_chdir_verbose(path: Option<&[u8]>) -> Vec<u8> {
     text
 }
 
+/// What a path names, as far as writing to it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeType {
+    /// A file, a directory or nothing.
+    Normal,
+    /// A device, a socket or a pipe that takes text.
+    Writable,
+    /// Something that takes no text, such as a block device.
+    Other,
+}
+
 #[cfg(unix)]
-fn classify_unix_nodetype(mode: u64, type_mask: u64, dir_mode: u64) -> i32 {
+fn classify_unix_nodetype(mode: u64, type_mask: u64, dir_mode: u64) -> NodeType {
     let kind = mode & type_mask;
     if kind == S_IFREG || kind == dir_mode {
-        0
+        NodeType::Normal
     } else if kind == S_IFBLK {
-        2
+        NodeType::Other
     } else {
-        1
+        NodeType::Writable
     }
 }
 
@@ -134,49 +145,44 @@ pub unsafe extern "C" fn os_chdir(path: *const u8) -> i32 {
 #[cfg(unix)]
 pub use os_chdir as chdir;
 
-pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    unsafe {
-        #[cfg(unix)]
-        {
-            let Some(stat) = super::path_arg(name).and_then(fileinfo) else {
-                return 0;
-            };
+/// What `name` is for a command that writes to it; a file that does not exist is a normal one.
+pub fn os_nodetype(name: &CStr) -> NodeType {
+    #[cfg(unix)]
+    {
+        fileinfo(name).map_or(NodeType::Normal, |stat| {
             classify_unix_nodetype(
                 stat.mode,
                 reovim_fs_modes.type_mask,
                 reovim_fs_modes.directory,
             )
+        })
+    }
+    #[cfg(windows)]
+    {
+        if name.to_bytes().starts_with(br"\\.\") {
+            return NodeType::Writable;
         }
-        #[cfg(windows)]
-        {
-            if CStr::from_ptr(name.cast()).to_bytes().starts_with(br"\\.\") {
-                return 1;
-            }
-            let fd = super::descriptors::reovim_os_open(name, OPEN_FLAGS, 0);
+        // SAFETY: `name` is NUL-terminated, and `fd` is closed once.
+        let (fd, kind, closed) = unsafe {
+            let fd = super::descriptors::reovim_os_open(name.as_ptr().cast(), OPEN_FLAGS, 0);
             if fd < 0 {
-                return 0;
+                return NodeType::Normal;
             }
-            let kind = legacy::guess_handle(fd);
-            if _close(fd) == -1 {
-                crate::logging::log_line(
-                    LOGLVL_ERR,
-                    c"os_nodetype",
-                    line!(),
-                    true,
-                    format_args!(
-                        "close({fd}) failed. name='{}'",
-                        crate::logging::cstr_lossy(name),
-                    ),
-                );
-            }
-            if kind == UV_TTY {
-                1
-            } else if kind == UV_FILE {
-                0
-            } else {
-                2
-            }
+            (fd, legacy::guess_handle(fd), _close(fd))
+        };
+        if closed == -1 {
+            crate::logging::log_line(
+                LOGLVL_ERR,
+                c"os_nodetype",
+                line!(),
+                true,
+                format_args!("close({fd}) failed. name='{}'", name.to_string_lossy()),
+            );
+        }
+        match kind {
+            UV_TTY => NodeType::Writable,
+            UV_FILE => NodeType::Normal,
+            _ => NodeType::Other,
         }
     }
 }
@@ -374,10 +380,22 @@ mod tests {
         const MASK: u64 = 0o170000;
         const DIR: u64 = 0o040000;
         const CHR: u64 = 0o020000;
-        assert_eq!(classify_unix_nodetype(S_IFREG | 0o644, MASK, DIR), 0);
-        assert_eq!(classify_unix_nodetype(DIR | 0o755, MASK, DIR), 0);
-        assert_eq!(classify_unix_nodetype(S_IFBLK | 0o600, MASK, DIR), 2);
-        assert_eq!(classify_unix_nodetype(CHR | 0o600, MASK, DIR), 1);
+        assert_eq!(
+            classify_unix_nodetype(S_IFREG | 0o644, MASK, DIR),
+            NodeType::Normal
+        );
+        assert_eq!(
+            classify_unix_nodetype(DIR | 0o755, MASK, DIR),
+            NodeType::Normal
+        );
+        assert_eq!(
+            classify_unix_nodetype(S_IFBLK | 0o600, MASK, DIR),
+            NodeType::Other
+        );
+        assert_eq!(
+            classify_unix_nodetype(CHR | 0o600, MASK, DIR),
+            NodeType::Writable
+        );
     }
 
     #[test]

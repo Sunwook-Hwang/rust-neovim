@@ -229,16 +229,10 @@ pub(crate) fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
         if let Some(fallback) = XDG_DEFAULTS[index] {
             value = Some(expand::expand_env_bytes(fallback, false, NAME_BUFF_SIZE));
         } else if index == RUNTIME {
-            // SAFETY: `tempdir::get()` returns null or a NUL-terminated path on the main thread.
-            let bytes = unsafe {
-                let mut temp = tempdir::get();
-                if temp.is_null() {
-                    temp = c"/tmp/".as_ptr().cast_mut().cast();
-                }
-                CStr::from_ptr(temp.cast()).to_bytes()
-            };
-            let len = bytes.len().saturating_sub(1);
-            value = Some(bytes[..len].to_vec());
+            let mut dir =
+                tempdir::get().map_or_else(|| b"/tmp/".to_vec(), std::ffi::CString::into_bytes);
+            dir.pop();
+            value = Some(dir);
         }
     }
     if matches!(index, CONFIG_DIRS | DATA_DIRS)

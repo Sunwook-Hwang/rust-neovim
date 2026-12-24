@@ -4,6 +4,9 @@ use super::{
     state::{reovim_file_search_cleanup, split_stopdir_in_place},
 };
 use crate::paths::{Alpha, WINDOWS, is_abs_name_bytes, separator, tail_bytes, with_url_bytes};
+use crate::upcalls::{
+    reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
+};
 use core::{
     ffi::CStr,
     ptr, slice,
@@ -39,8 +42,6 @@ pub struct FindCfg {
     pub local: unsafe extern "C" fn() -> *mut u8,
     pub suffixes: unsafe extern "C" fn() -> *mut u8,
     pub expand: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, bool, bool, *mut u8) -> usize,
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub isdir: unsafe extern "C" fn(*const u8) -> bool,
     pub init: Init,
     pub next: unsafe extern "C-unwind" fn(*mut Context) -> *mut u8,
     pub errors: [*const u8; 4],
@@ -202,7 +203,9 @@ pub unsafe fn reovim_file_search_option(
                     let mut written = base;
                     let mut suf_off = 0usize;
                     loop {
-                        if (h.exists)(buf) && (what == 2 || ((what == 1) == (h.isdir)(buf))) {
+                        if CStr::from_bytes_until_nul(buf_slice).is_ok_and(|path| {
+                            os_path_exists(path) && (what == 2 || (what == 1) == os_isdir(path))
+                        }) {
                             return reovim_xmemdupz(buf.cast(), written).cast();
                         }
                         if suf_off >= suffix_bytes.len() {

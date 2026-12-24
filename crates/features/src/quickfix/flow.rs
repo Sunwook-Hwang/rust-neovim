@@ -7,12 +7,15 @@ use super::{
 };
 use crate::allocation::reovim_xstrdup as duplicate;
 use crate::{
+    filesystem::{os_isdir, os_path_exists},
+    paths::native::join,
     storage::buffer,
     value::{self, Value, window},
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{LiveBuffer, buf};
+use std::ffi::CString;
 
 const BUFFER_ENTRY: usize = 10168;
 const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
@@ -103,42 +106,39 @@ fn merge_multiline_metadata(
         entry.end_column = fields.end_column;
     }
 }
-/// Pushes `name` (NUL-terminated byte slice) onto a directory/file stack.
+/// Pushes `name` onto a directory/file stack.
 ///
 /// For relative directory pushes (`!is_file && !is_abs`) onto a non-empty stack, searches
 /// from top to bottom for an existing directory formed by `concat_and_check_dir(ancestor, name)`,
 /// unwinding any non-matching entries above it; if none matches, clears the stack and pushes `name`.
 fn push_path_stack_safe(
-    stack: &mut Vec<Vec<u8>>,
-    name: &[u8],
+    stack: &mut Vec<CString>,
+    name: &CStr,
     is_file: bool,
     is_abs: bool,
-    mut concat_if_dir: impl FnMut(&[u8], &[u8]) -> Option<Vec<u8>>,
+    mut concat_if_dir: impl FnMut(&CStr, &CStr) -> Option<CString>,
 ) {
-    let mut owned = Vec::with_capacity(name.len() + 1);
-    owned.extend_from_slice(name);
-    owned.push(0);
     if is_abs || stack.is_empty() || is_file {
-        stack.push(owned);
+        stack.push(name.to_owned());
         return;
     }
     for idx in (0..stack.len()).rev() {
-        if let Some(joined) = concat_if_dir(&stack[idx], &owned) {
+        if let Some(joined) = concat_if_dir(&stack[idx], name) {
             stack.truncate(idx + 1);
             stack.push(joined);
             return;
         }
     }
     stack.clear();
-    stack.push(owned);
+    stack.push(name.to_owned());
 }
 
 /// Unwinds intermediate entries below the top of `stack` until an ancestor satisfies
 /// `exists_in_dir(ancestor, name)`. Keeps the current top entry intact and returns the index
 /// of the matched ancestor (if any).
 fn guess_dir_stack_safe(
-    stack: &mut Vec<Vec<u8>>,
-    mut exists_in_dir: impl FnMut(&[u8]) -> bool,
+    stack: &mut Vec<CString>,
+    mut exists_in_dir: impl FnMut(&CStr) -> bool,
 ) -> Option<usize> {
     if stack.len() < 2 {
         return None;
@@ -165,78 +165,46 @@ fn guess_dir_stack_safe(
     }
 }
 
-fn push_path(name: *mut u8, stack: &mut Vec<Vec<u8>>, file: bool) -> *mut u8 {
-    // SAFETY: `name` is a valid NUL-terminated C string on the editor main thread.
-    unsafe {
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        let is_abs = crate::paths::reovim_path_abs_name(name, PATH_FLAGS);
-        push_path_stack_safe(stack, name_bytes, file, is_abs, |ancestor, rel| {
-            let path = crate::paths::native::concat_fnames(
-                ancestor.as_ptr().cast_mut(),
-                rel.as_ptr().cast_mut(),
-            );
-            let is_dir = crate::filesystem::reovim_os_isdir(path);
-            if is_dir {
-                let bytes = CStr::from_ptr(path.cast()).to_bytes_with_nul().to_vec();
-                crate::allocation::xfree(path.cast());
-                Some(bytes)
-            } else {
-                crate::allocation::xfree(path.cast());
-                None
-            }
-        });
-        stack
-            .last()
-            .map_or(ptr::null_mut(), |v| v.as_ptr().cast_mut())
-    }
+fn push_path(name: &CStr, stack: &mut Vec<CString>, file: bool) {
+    let is_abs = crate::paths::is_abs_name_bytes(name.to_bytes(), PATH_FLAGS);
+    push_path_stack_safe(stack, name, file, is_abs, |ancestor, rel| {
+        Some(join(ancestor, rel)).filter(|path| os_isdir(path))
+    });
 }
 
-fn guess(list: &mut List, name: *mut u8) -> *mut u8 {
-    // SAFETY: `name` and entries in `list.directories` are valid NUL-terminated C strings.
-    unsafe {
-        let matched = guess_dir_stack_safe(&mut list.directories, |ancestor| {
-            let full = crate::paths::native::concat_fnames(ancestor.as_ptr().cast_mut(), name);
-            let exists = crate::filesystem::reovim_os_path_exists(full);
-            crate::allocation::xfree(full.cast());
-            exists
-        });
-        matched.map_or(ptr::null_mut(), |idx| {
-            list.directories[idx].as_ptr().cast_mut()
-        })
-    }
+/// The directory of the stack that `name` exists in, the top one left out.
+fn guess<'a>(directories: &'a mut Vec<CString>, name: &CStr) -> Option<&'a CStr> {
+    guess_dir_stack_safe(directories, |ancestor| {
+        os_path_exists(&join(ancestor, name))
+    })
+    .map(|index| directories[index].as_c_str())
 }
 
-fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
+fn fnum(list: *mut List, directory: *mut u8, name: *mut u8) -> i32 {
     // SAFETY: `list` is a live `List`; `directory` and `name` are null or NUL-terminated C strings.
     unsafe {
         if name.is_null() || *name == 0 {
             return 0;
         }
-        let mut allocated = ptr::null_mut();
-        let text = if !directory.is_null() && !crate::paths::reovim_path_abs_name(name, PATH_FLAGS)
-        {
-            allocated = crate::paths::native::concat_fnames(directory, name);
-            if !crate::filesystem::reovim_os_path_exists(allocated) {
-                crate::allocation::xfree(allocated.cast());
-                directory = guess(&mut *list, name);
-                allocated = if !directory.is_null() {
-                    crate::paths::native::concat_fnames(directory, name)
-                } else {
-                    duplicate(name)
-                };
+        let name = CStr::from_ptr(name.cast());
+        let mut joined = None;
+        if !directory.is_null() && !crate::paths::is_abs_name_bytes(name.to_bytes(), PATH_FLAGS) {
+            let mut path = join(CStr::from_ptr(directory.cast()), name);
+            if !os_path_exists(&path) {
+                path = guess(&mut (*list).directories, name)
+                    .map_or_else(|| name.to_owned(), |directory| join(directory, name));
             }
-            allocated
-        } else {
-            name
-        };
-        let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
+            joined = Some(path);
+        }
+        let text = joined.as_deref().unwrap_or(name);
+        let text_bytes = text.to_bytes();
         let made = retired::last_buffer(text_bytes).unwrap_or_else(|| {
-            let made = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16);
+            let made =
+                window::reovim_buflist_new(text.as_ptr().cast_mut().cast(), ptr::null_mut(), 0, 16);
             let made = BufferNumber::of_opt(LiveBuffer::from_raw(made));
             retired::set_last_buffer(text_bytes, made);
             made
         });
-        crate::allocation::xfree(allocated.cast());
         let Some(mut b) = made.get_mut() else {
             return 0;
         };
@@ -252,9 +220,7 @@ fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> bool {
                 crate::message::emsg_cstr(c"E379: Missing or empty directory name");
                 return false;
             }
-            if push_path(f.filename_ptr(), &mut (*list).directories, false).is_null() {
-                return false;
-            }
+            push_path(f.filename(), &mut (*list).directories, false);
         } else if code == b'X' as i32 {
             (*list).directories.pop();
         }
@@ -265,9 +231,9 @@ fn file_prefix(code: i32, f: &mut Fields, list: *mut List, tail: *const u8) -> F
     // SAFETY: `list` and optional `tail` are valid pointers on the editor main thread.
     unsafe {
         f.valid = false;
-        if !f.has_filename() || crate::filesystem::reovim_os_path_exists(f.filename_ptr()) {
+        if !f.has_filename() || os_path_exists(f.filename()) {
             if f.has_filename() && code == b'P' as i32 {
-                let _ = push_path(f.filename_ptr(), &mut (*list).files, true);
+                push_path(f.filename(), &mut (*list).files, true);
             } else if code == b'Q' as i32 {
                 (*list).files.pop();
             }
@@ -637,31 +603,31 @@ mod tests {
 
     #[test]
     fn dir_and_file_stack_push_and_guess_unwind_stale_ancestors() {
-        let mut dirs: Vec<Vec<u8>> = Vec::new();
-        push_path_stack_safe(&mut dirs, b"/root", false, true, |_, _| None);
-        assert_eq!(dirs, vec![b"/root\0".to_vec()]);
+        let mut dirs: Vec<CString> = Vec::new();
+        push_path_stack_safe(&mut dirs, c"/root", false, true, |_, _| None);
+        assert_eq!(dirs, vec![c"/root".to_owned()]);
 
         // Relative subdir found under /root
-        push_path_stack_safe(&mut dirs, b"sub", false, false, |anc, rel| {
-            if anc == b"/root\0" && rel == b"sub\0" {
-                Some(b"/root/sub\0".to_vec())
+        push_path_stack_safe(&mut dirs, c"sub", false, false, |anc, rel| {
+            if anc == c"/root" && rel == c"sub" {
+                Some(c"/root/sub".to_owned())
             } else {
                 None
             }
         });
-        assert_eq!(dirs, vec![b"/root\0".to_vec(), b"/root/sub\0".to_vec()]);
+        assert_eq!(dirs, vec![c"/root".to_owned(), c"/root/sub".to_owned()]);
 
         // Push a third nested dir, then guess finds /root (index 0) and unwinds /root/sub
-        push_path_stack_safe(&mut dirs, b"/other", false, true, |_, _| None);
-        let found = guess_dir_stack_safe(&mut dirs, |anc| anc == b"/root\0");
+        push_path_stack_safe(&mut dirs, c"/other", false, true, |_, _| None);
+        let found = guess_dir_stack_safe(&mut dirs, |anc| anc == c"/root");
         assert_eq!(found, Some(0));
-        assert_eq!(dirs, vec![b"/root\0".to_vec(), b"/other\0".to_vec()]);
+        assert_eq!(dirs, vec![c"/root".to_owned(), c"/other".to_owned()]);
 
         // File stack always pushes without directory lookup
-        let mut files: Vec<Vec<u8>> = Vec::new();
-        push_path_stack_safe(&mut files, b"a.rs", true, false, |_, _| unreachable!());
-        push_path_stack_safe(&mut files, b"b.rs", true, false, |_, _| unreachable!());
-        assert_eq!(files.pop(), Some(b"b.rs\0".to_vec()));
-        assert_eq!(files, vec![b"a.rs\0".to_vec()]);
+        let mut files: Vec<CString> = Vec::new();
+        push_path_stack_safe(&mut files, c"a.rs", true, false, |_, _| unreachable!());
+        push_path_stack_safe(&mut files, c"b.rs", true, false, |_, _| unreachable!());
+        assert_eq!(files.pop(), Some(c"b.rs".to_owned()));
+        assert_eq!(files, vec![c"a.rs".to_owned()]);
     }
 }

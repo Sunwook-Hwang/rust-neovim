@@ -236,7 +236,7 @@ pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
                 // We just initialized the 'spellfile' option and can't open the file. We may
                 // need to create the "spell" directory first. We already checked the runtime
                 // directory is writable in init_spellfile().
-                if !directory_exists(fname) {
+                if !directory_exists(CStr::from_ptr(fname.cast())) {
                     let p = path_tail_with_sep(fname);
                     if p != fname {
                         let c = *p;

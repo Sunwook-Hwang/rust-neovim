@@ -125,9 +125,10 @@ pub fn select_swap(
                     .contains(&ATTENTION_FLAG)
                 {
                     let mut choice = SwapExistsChoice::None;
-                    if crate::filesystem::reovim_os_path_exists(
-                        buf_mut.read(buf::FNAME).cast_const(),
-                    ) && lifecycle::reovim_storage_swap_unchanged(CStr::from_ptr(name.cast()))
+                    if buf_mut
+                        .read_cstr(buf::FNAME)
+                        .is_some_and(crate::filesystem::os_path_exists)
+                        && lifecycle::reovim_storage_swap_unchanged(CStr::from_ptr(name.cast()))
                     {
                         choice = SwapExistsChoice::Delete;
                         if reovim_base::option_values::VERBOSE.get() > 0 {
@@ -209,7 +210,7 @@ pub fn select_swap(
                         }
                     }
                     if choice != SwapExistsChoice::None
-                        && !crate::filesystem::reovim_os_path_exists(name)
+                        && !crate::filesystem::os_path_exists(CStr::from_ptr(name.cast()))
                     {
                         break;
                     }
@@ -223,7 +224,7 @@ pub fn select_swap(
                 break;
             }
         }
-        if native::os_isdir(directory) {
+        if native::os_isdir(CStr::from_ptr(directory.cast())) {
             *found_directory = true;
         } else if !*found_directory && parts.rest().is_empty() {
             native::make_directory(CStr::from_ptr(directory.cast()));

@@ -3,7 +3,7 @@ use super::access::{getenv_bytes, reovim_os_getenv, reovim_os_setenv};
 use crate::allocation::xmemdupz;
 #[cfg(windows)]
 use crate::allocation::xstrdup;
-use crate::filesystem::reovim_os_isdir as os_isdir;
+use crate::filesystem::os_isdir;
 use crate::paths::{after_pathsep, path_tail, path_tail_with_sep};
 use crate::text::reovim_text_strlcpy;
 use core::{ffi::CStr, ptr};
@@ -173,7 +173,7 @@ fn installed_path(runtime: bool) -> *mut u8 {
         let mut candidate_z = Vec::with_capacity(end + 1);
         candidate_z.extend_from_slice(&path_bytes[..end]);
         candidate_z.push(0);
-        if os_isdir(candidate_z.as_ptr()) {
+        if CStr::from_bytes_until_nul(&candidate_z).is_ok_and(os_isdir) {
             return xmemdupz(candidate_z.as_ptr().cast(), end).cast();
         }
         if !use_help {

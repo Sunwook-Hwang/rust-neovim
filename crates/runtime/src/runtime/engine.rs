@@ -3,7 +3,7 @@ use super::{ScriptContext, reovim_estack_pop, reovim_estack_push, retired, scrip
 use crate::{
     allocation::{xfree, xstrdup},
     environment::expand::expand_env_save,
-    filesystem::reovim_os_isdir,
+    filesystem::os_isdir,
     garray::{GArray, ga_clear_strings},
     options::{field, load, vimrc_found},
     upcalls::{nlua_exec_file, nlua_exec_ga},
@@ -270,7 +270,7 @@ pub(crate) fn reovim_do_source_ext(
                     OwnedCString::from_raw(crate::paths::native::fix_name(expanded.as_mut_ptr()));
                 drop(expanded);
                 if let Some(ref resolved) = name
-                    && reovim_os_isdir(resolved.as_mut_ptr())
+                    && os_isdir(CStr::from_ptr(resolved.as_mut_ptr().cast()))
                 {
                     retired::source_message(0, Some(fname));
                     return 0;

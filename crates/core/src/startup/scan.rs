@@ -114,9 +114,9 @@ fn file(params: &mut StartupParams, arg: &CStr) {
     let flag = if edit_stdin_params(params) { 1 } else { 2 };
     // SAFETY: `name` is a freshly allocated NUL-terminated path string registered into the arglist.
     unsafe {
-        if params.diff_mode != 0 && os_isdir(name.cast()) {
+        if params.diff_mode != 0 && os_isdir(arg) {
             let first = host::scan_first_argument();
-            if !first.is_null() && !os_isdir(first.cast()) {
+            if !first.is_null() && !os_isdir(CStr::from_ptr(first)) {
                 let tail = crate::paths::native::path_tail_slice(CStr::from_ptr(first).to_bytes());
                 let base = CStr::from_ptr(name).to_bytes();
                 let mut buf = Vec::with_capacity(base.len() + 1 + tail.len());

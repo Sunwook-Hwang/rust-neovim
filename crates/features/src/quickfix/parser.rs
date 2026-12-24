@@ -1,6 +1,6 @@
 //! Errorformat grammar compiles directly into the canonical regex owner.
 use crate::regex::Prog;
-use core::ptr;
+use core::{ffi::CStr, ptr};
 const COMPILE_FLAGS: i32 = 3;
 const COMMAND_SIZE: usize = 1024;
 
@@ -75,6 +75,11 @@ impl Fields {
     #[inline]
     pub(super) fn has_message(&self) -> bool {
         self.message.first().copied().unwrap_or(0) != 0
+    }
+
+    #[inline]
+    pub(super) fn filename(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.filename).unwrap_or(c"")
     }
 
     #[inline]
@@ -530,7 +535,7 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
                 );
                 *end = c;
                 if b"OPQ".contains(&(prefix as u8))
-                    && !crate::filesystem::reovim_os_path_exists(f.filename_ptr())
+                    && !crate::filesystem::os_path_exists(f.filename())
                 {
                     return false;
                 }

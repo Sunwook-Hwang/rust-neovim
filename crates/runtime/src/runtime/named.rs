@@ -6,7 +6,7 @@ use super::search::path_limit;
 use crate::{
     allocation::Arena,
     decoration::{ApiArray as Array, ApiObject},
-    filesystem::{file_is_readable, reovim_os_isdir},
+    filesystem::{file_is_readable, os_isdir},
     script::api_object::{append, boolean, borrowed, dictionary, integer, put, string},
     upcalls_l6_api::reovim_upcall_l6a_arena_string as arena_string,
 };
@@ -90,7 +90,7 @@ fn reovim_runtime_get_named_common(
             if lua && item.has_lua() == -1 {
                 item.set_has_lua(
                     format_cpath_with_suffix(&mut scratch, item_path, b"/lua/")
-                        && reovim_os_isdir(scratch.as_ptr()),
+                        && CStr::from_bytes_until_nul(&scratch).is_ok_and(os_isdir),
                 );
             }
             if lua && item.has_lua() == 0 {

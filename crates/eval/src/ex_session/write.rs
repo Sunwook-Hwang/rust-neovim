@@ -6,7 +6,10 @@ use super::{
     view::{ViewOptions, put_view},
 };
 use crate::value::abi_types::Exarg;
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 use reovim_base::typed_refs::LiveBuffer;
 use std::ffi::CString;
 
@@ -74,13 +77,13 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
             command.default_filename().as_ptr().cast()
         };
         let view_dir = reovim_base::option_values::VIEWDIR.read();
-        if using_directory && !super::retired::os_isdir(view_dir.as_ptr().cast()) {
+        if using_directory && !super::retired::os_isdir(&view_dir) {
             super::retired::vim_mkdir_emsg(view_dir.as_ptr().cast(), 0o755);
         }
         let raw_file = super::retired::open_exfile(
-            filename.cast_mut(),
-            (*exarg).forceit,
-            c"wb".as_ptr().cast_mut().cast(),
+            CStr::from_ptr(filename.cast()),
+            (*exarg).forceit != 0,
+            c"wb",
         );
         if let Some(mut out) = SessionFile::from_raw(raw_file) {
             let mut failed = false;

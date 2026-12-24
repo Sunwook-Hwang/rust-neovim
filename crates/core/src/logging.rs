@@ -5,7 +5,7 @@ use crate::{
         reovim_expand_env, reovim_get_xdg_home, reovim_os_setenv,
         reovim_stdpaths_user_state_subpath,
     },
-    filesystem::{operations::mkdir_recurse, reovim_os_isdir},
+    filesystem::{operations::mkdir_recurse, os_isdir},
     text::reovim_text_strlcpy,
 };
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -183,7 +183,8 @@ pub unsafe extern "C" fn reovim_log_path_init(
             (capacity - 1) as i32,
         );
         let user_set = CStr::from_ptr(path) != requested;
-        if user_set && *path != 0 && !reovim_os_isdir(path.cast()) && reovim_log_try_create(path) {
+        if user_set && *path != 0 && !os_isdir(CStr::from_ptr(path)) && reovim_log_try_create(path)
+        {
             return;
         }
         if user_set {

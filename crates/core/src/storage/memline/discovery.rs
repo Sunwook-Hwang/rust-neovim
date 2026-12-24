@@ -334,7 +334,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
             if rest.is_empty() && total + found == 0 && !filename.is_null() {
                 let swap = native::modname(name, c".swp".as_ptr().cast(), true);
                 if !swap.is_null() {
-                    if crate::filesystem::reovim_os_path_exists(swap) {
+                    if crate::filesystem::os_path_exists(CStr::from_ptr(swap.cast())) {
                         files = allocation::reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
                         *files = swap;
                         found = 1;

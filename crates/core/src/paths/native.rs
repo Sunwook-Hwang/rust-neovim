@@ -6,6 +6,9 @@ use super::retired::{
     utf8proc_grapheme_break_stateful,
 };
 
+use core::ffi::CStr;
+use std::ffi::CString;
+
 pub use tail as path_tail;
 
 pub unsafe fn path_tail_with_sep(path: *mut u8) -> *mut u8 {
@@ -30,16 +33,24 @@ pub use after_separator as after_pathsep;
 
 pub use full_name as full_name_save;
 
-pub unsafe fn directory_exists(path: *mut u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated path buffer.
-    unsafe {
-        super::directory::reovim_path_directory_exists(
-            path,
-            PLATFORM,
-            isalpha,
-            crate::filesystem::reovim_os_isdir,
-        )
-    }
+/// Whether the directory of the file `path` exists; true for a name without one.
+pub fn directory_exists(path: &CStr) -> bool {
+    use crate::filesystem::operations::{is_dir_bytes, tail_sep_offset};
+    let path = path.to_bytes();
+    let end = tail_sep_offset(path);
+    end == 0 || is_dir_bytes(&path[..end])
+}
+
+/// `name` in the directory `dir`, with a separator between the two where `dir` has none.
+pub fn join(dir: &CStr, name: &CStr) -> CString {
+    let path = super::directory::concat(
+        dir.to_bytes(),
+        name.to_bytes(),
+        true,
+        PLATFORM,
+        PATHSEP_BYTE,
+    );
+    CString::new(path).expect("C strings hold no NUL")
 }
 
 pub fn native_separator() -> u8 {

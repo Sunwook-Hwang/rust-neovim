@@ -82,14 +82,6 @@ pub(super) static reovim_fs_modes: Modes = Modes {
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
-/// Borrow the path argument of a C entry point; null is a path that names nothing.
-///
-/// # Safety
-/// `path` is null or a NUL-terminated string that stays live and unchanged for `'a`.
-unsafe fn path_arg<'a>(path: *const u8) -> Option<&'a CStr> {
-    // SAFETY: Non-null `path` is NUL-terminated per this function's contract.
-    (!path.is_null()).then(|| unsafe { CStr::from_ptr(path.cast()) })
-}
 
 /// What `path` is, links followed; `None` when it cannot be read.
 pub fn fileinfo(path: &CStr) -> Option<Stat> {
@@ -111,18 +103,18 @@ pub fn os_getperm(path: &CStr) -> i32 {
     fs::stat(path).map_or_else(|error| error.0, |stat| stat.mode as i32)
 }
 
-pub unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
-    // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { path_arg(path) }.is_some_and(|path| fileinfo(path).is_some())
+/// Whether `path` names something, links followed.
+pub fn os_path_exists(path: &CStr) -> bool {
+    fs::stat(path).is_ok()
 }
 
 pub fn has_nonempty_file(path: &CStr) -> bool {
     fileinfo(path).is_some_and(|stat| stat.size != 0)
 }
 
-pub unsafe extern "C" fn reovim_os_isdir(path: *const u8) -> bool {
-    // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { path_arg(path) }.is_some_and(|path| fileinfo(path).is_some_and(|stat| stat.is_dir()))
+/// Whether `path` is a directory, links followed.
+pub fn os_isdir(path: &CStr) -> bool {
+    fs::stat(path).is_ok_and(|stat| stat.is_dir())
 }
 
 /// Whether both `path` and what it links to belong to this user.
@@ -145,9 +137,6 @@ pub fn file_is_readable(path: &CStr) -> bool {
 pub fn file_is_writable(path: &CStr) -> bool {
     fs::access(path, reovim_fs_modes.write_mode).is_ok()
 }
-
-pub use reovim_os_isdir as os_isdir;
-pub use reovim_os_path_exists as os_path_exists;
 
 #[cfg(test)]
 mod tests {

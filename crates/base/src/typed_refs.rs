@@ -771,13 +771,16 @@ impl<'a, Tag> LiveRef<'a, Tag> {
     /// Safely reads a NUL-terminated `*mut u8` string field as a borrowed byte slice (`&[]` if null).
     #[inline(always)]
     pub fn read_cstr_bytes(self, offset: FieldOffset<Tag, *mut u8>) -> &'a [u8] {
+        self.read_cstr(offset)
+            .map_or(&[], core::ffi::CStr::to_bytes)
+    }
+
+    /// Safely borrows a NUL-terminated `*mut u8` string field; `None` if null.
+    #[inline(always)]
+    pub fn read_cstr(self, offset: FieldOffset<Tag, *mut u8>) -> Option<&'a core::ffi::CStr> {
         let ptr = self.read(offset);
-        if ptr.is_null() {
-            &[]
-        } else {
-            // SAFETY: `LiveRef<'a, Tag>` guarantees non-null string fields are valid NUL-terminated C strings.
-            unsafe { core::ffi::CStr::from_ptr(ptr.cast()).to_bytes() }
-        }
+        // SAFETY: `LiveRef<'a, Tag>` guarantees non-null string fields are valid NUL-terminated C strings.
+        (!ptr.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(ptr.cast()) })
     }
 
     /// Safely follows a typed nullable pointer field to another live native struct.
@@ -862,6 +865,12 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     #[inline(always)]
     pub fn read_cstr_bytes(&self, offset: FieldOffset<Tag, *mut u8>) -> &[u8] {
         self.as_ref().read_cstr_bytes(offset)
+    }
+
+    /// Safely borrows a NUL-terminated `*mut u8` string field; `None` if null.
+    #[inline(always)]
+    pub fn read_cstr(&self, offset: FieldOffset<Tag, *mut u8>) -> Option<&core::ffi::CStr> {
+        self.as_ref().read_cstr(offset)
     }
 
     /// Safely writes a value to the field described by `offset`.

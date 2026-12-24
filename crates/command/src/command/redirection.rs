@@ -79,37 +79,31 @@ fn file() -> *mut *mut c_void {
         .get()
         .cast::<*mut c_void>()
 }
-/// # Safety
-/// Terminated file/mode strings are borrowed; returned stream is owned by the caller.
-pub unsafe extern "C-unwind" fn reovim_cmd_open_output(
-    name: *mut u8,
-    force: i32,
-    mode: *mut u8,
-) -> *mut c_void {
-    unsafe {
-        if cfg!(unix) && os_isdir(name) {
+/// Opens the output file `name` of a command, which `force` lets overwrite another one; null, and the
+/// user knows why, when that fails. The stream is the caller's.
+pub fn reovim_cmd_open_output(name: &CStr, force: bool, mode: &CStr) -> *mut c_void {
+    let failed = |format: &CStr| {
+        // SAFETY: `format` takes the one string `name`.
+        unsafe {
             semsg_fmt(
-                c"E17: \"%s\" is a directory".as_ptr().cast(),
-                &[FormatArg::Str(name)],
-            );
-            return ptr::null_mut();
-        }
-        if force == 0 && *mode != b'a' && os_path_exists(name) {
-            semsg_fmt(
-                c"E189: \"%s\" exists (add ! to override)".as_ptr().cast(),
-                &[FormatArg::Str(name)],
-            );
-            return ptr::null_mut();
-        }
-        let stream = reovim_os_fopen(name, mode);
-        if stream.is_null() {
-            semsg_fmt(
-                c"E190: Cannot open \"%s\" for writing".as_ptr().cast(),
-                &[FormatArg::Str(name)],
-            );
-        }
-        stream
+                format.as_ptr().cast(),
+                &[FormatArg::Str(name.as_ptr().cast())],
+            )
+        };
+        ptr::null_mut()
+    };
+    if cfg!(unix) && os_isdir(name) {
+        return failed(c"E17: \"%s\" is a directory");
     }
+    if !force && !mode.to_bytes().starts_with(b"a") && os_path_exists(name) {
+        return failed(c"E189: \"%s\" exists (add ! to override)");
+    }
+    // SAFETY: Both are NUL-terminated.
+    let stream = unsafe { reovim_os_fopen(name.as_ptr().cast(), mode.as_ptr().cast()) };
+    if stream.is_null() {
+        return failed(c"E190: Cannot open \"%s\" for writing");
+    }
+    stream
 }
 /// # Safety
 /// Redirection stream/variable services retain Native close and callback ordering.
@@ -140,17 +134,13 @@ pub(crate) fn reovim_ex_redir(e: &mut ExCommand<'_>) {
                 append,
                 path_offset,
             } => {
-                let mode = if append {
-                    c"a".as_ptr().cast_mut().cast()
-                } else {
-                    c"w".as_ptr().cast_mut().cast()
-                };
+                let mode = if append { c"a" } else { c"w" };
                 reovim_cmd_close_redirection();
                 let name = expand_env_save(arg.add(path_offset));
                 if name.is_null() {
                     return;
                 }
-                *file() = reovim_cmd_open_output(name, e.forceit, mode);
+                *file() = reovim_cmd_open_output(CStr::from_ptr(name.cast()), e.forceit != 0, mode);
                 crate::allocation::reovim_xfree(name.cast());
             }
             RedirTarget::RegisterEmpty => {

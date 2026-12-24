@@ -134,8 +134,7 @@ fn path_exists(path: &CStr) -> bool {
 
 #[cfg(not(unix))]
 fn path_exists(path: &CStr) -> bool {
-    // SAFETY: `path` is a valid NUL-terminated path string.
-    unsafe { crate::filesystem::os_path_exists(path.as_ptr().cast()) }
+    crate::filesystem::os_path_exists(path)
 }
 
 fn exrc_enabled() -> bool {

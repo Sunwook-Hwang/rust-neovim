@@ -54,11 +54,7 @@ fn enter_tempdir() -> Option<Vec<u8>> {
             return None;
         }
         let temp = vim_gettempdir();
-        os_chdir(if temp.is_null() {
-            c"/tmp".as_ptr().cast()
-        } else {
-            temp
-        });
+        os_chdir(temp.as_deref().unwrap_or(c"/tmp").as_ptr().cast());
         shorten_fnames(1);
         Some(current)
     }

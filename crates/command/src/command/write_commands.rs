@@ -131,25 +131,14 @@ pub extern "C-unwind" fn reovim_write_secure() -> bool {
     false
 }
 
-/// # Safety
-/// Name is a terminated Native path, borrowed by the filesystem and message services.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_writable(name: *const u8) -> i32 {
-    // SAFETY: Caller supplies a valid NUL-terminated path pointer.
-    let (not_writable, name_bytes) = unsafe {
-        let nodetype = crate::filesystem::executable::reovim_os_nodetype(name);
-        let bytes = if name.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(name.cast()).to_bytes()
-        };
-        (nodetype == id(0), bytes)
-    };
-    if not_writable {
-        write_error(WriteError::NotWritable(name_bytes));
-        0
-    } else {
-        1
+/// Whether `name` is something that can be written to; the user knows when it is not.
+pub(crate) fn reovim_write_writable(name: &CStr) -> bool {
+    use crate::filesystem::executable::{NodeType, os_nodetype};
+    let writable = os_nodetype(name) != NodeType::Other;
+    if !writable {
+        write_error(WriteError::NotWritable(name.to_bytes()));
     }
+    writable
 }
 
 /// # Safety
@@ -183,14 +172,14 @@ pub(crate) unsafe fn make_parent_dir(e: &ExCommand<'_>, name: *mut u8) -> bool {
 /// Buffer fields are re-read after Native services that may reenter the editor.
 pub(crate) fn reovim_ex_update(e: &mut ExCommand<'_>) {
     let cur = curbuf_live();
-    let full_name = cur.read(buf::FULL_NAME);
     let changed = crate::value::window::host::is_buffer_changed(cur);
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer and `cur`/`full_name` are live for `:update`.
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer and `cur` is live for `:update`.
     unsafe {
         if changed
             || (!crate::value::window::bt_nofilename(cur.as_ptr())
-                && !full_name.is_null()
-                && !crate::filesystem::os_path_exists(full_name))
+                && cur
+                    .read_cstr(buf::FULL_NAME)
+                    .is_some_and(|name| !crate::filesystem::os_path_exists(name)))
         {
             super::write_controller::reovim_do_write(e);
         }

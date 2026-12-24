@@ -236,8 +236,6 @@ static FIND_HOST: find::FindCfg = find::FindCfg {
     local: fs_local_path,
     suffixes: fs_suffixes,
     expand: fs_expand_env_esc,
-    exists: crate::filesystem::reovim_os_path_exists,
-    isdir: crate::filesystem::reovim_os_isdir,
     init: vim_findfile_init,
     next: vim_findfile,
     errors: [
@@ -257,7 +255,6 @@ static WALK_HOST: iterate::WalkCfg = iterate::WalkCfg {
     options: core::ptr::null(),
     breakcheck: fs_breakcheck,
     expand: expand_wildcards,
-    exists: crate::filesystem::reovim_os_path_exists,
     suffixes: fs_suffixes,
     simplify: simplify_filename,
     signed_char: core::ffi::c_char::MIN != 0,

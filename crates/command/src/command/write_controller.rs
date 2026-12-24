@@ -101,13 +101,10 @@ fn check_readonly(force: bool, buffer: LiveBuffer<'_>) -> Option<bool> {
         return Some(true);
     }
     let readonly = buffer.read(buf::READONLY) != 0;
-    let full_name = buffer.read(buf::FULL_NAME);
-    // SAFETY: The name of a live buffer is null or NUL-terminated.
     let protected = readonly
-        || unsafe {
-            crate::filesystem::os_path_exists(full_name)
-                && !crate::filesystem::file_is_writable(CStr::from_ptr(full_name.cast()))
-        };
+        || buffer.read_cstr(buf::FULL_NAME).is_some_and(|name| {
+            crate::filesystem::os_path_exists(name) && !crate::filesystem::file_is_writable(name)
+        });
     if !protected {
         return Some(false);
     }
@@ -149,10 +146,10 @@ pub(crate) unsafe fn check_overwrite(
                             .contains(&(id(4) as u8)))
                     || flags & id(5) != 0)))
             && !reovim_base::option_values::WRITEANY.get()
-            && crate::filesystem::os_path_exists(full)
+            && crate::filesystem::os_path_exists(CStr::from_ptr(full.cast()))
         {
             if !force && !append {
-                if cfg!(unix) && crate::filesystem::os_isdir(full) {
+                if cfg!(unix) && crate::filesystem::os_isdir(CStr::from_ptr(full.cast())) {
                     write_ctrl_error(2, full, 0);
                     return None;
                 }
@@ -180,7 +177,8 @@ pub(crate) unsafe fn check_overwrite(
                     super::ranges::cur_buffer(),
                     dir_buf.as_mut_ptr(),
                 );
-                if crate::filesystem::os_path_exists(swap) {
+                if !swap.is_null() && crate::filesystem::os_path_exists(CStr::from_ptr(swap.cast()))
+                {
                     if confirmed() {
                         if !prompt(1, swap) {
                             reovim_xfree(swap.cast());
@@ -281,11 +279,9 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                 && (super::ex_cmds_retired::bt_dontwrite_msg(super::ranges::cur_buffer())
                     || reovim_cmd_check_filename() == 0
                     || (cfg!(unix)
-                        && reovim_write_writable(
-                            crate::command::ranges::live_buffer()
-                                .read(reovim_state::typed_refs::buf::FULL_NAME)
-                                .cast_const(),
-                        ) == 0)
+                        && crate::command::ranges::live_buffer()
+                            .read_cstr(buf::FULL_NAME)
+                            .is_some_and(|name| !reovim_write_writable(name)))
                     || !allow_readonly(e, crate::command::ranges::live_buffer()))
             {
                 break 'write;

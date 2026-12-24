@@ -171,13 +171,13 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_verbose_leave() {
 /// Whether `path` names something, links followed.
 #[unsafe(export_name = "reovim_upcall_l3_os_path_exists")]
 pub fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool {
-    crate::runtime_rs::uv::fs::stat(path).is_ok()
+    crate::filesystem::os_path_exists(path)
 }
 
 /// Whether `path` is a directory, links followed.
 #[unsafe(export_name = "reovim_upcall_l3_os_isdir")]
 pub fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool {
-    crate::runtime_rs::uv::fs::stat(path).is_ok_and(|stat| stat.is_dir())
+    crate::filesystem::os_isdir(path)
 }
 
 /// # Safety
@@ -236,12 +236,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_tempname() -> *mut u8 {
     unsafe { crate::filesystem::tempdir::tempname() }
 }
 
-/// # Safety
-/// Forwards `crate::paths::native::directory_exists` for `reovim-text::spell_wordlist`.
+/// Whether the directory of the file `path` exists.
 #[unsafe(export_name = "reovim_upcall_l3_directory_exists")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_directory_exists(path: *const u8) -> bool {
-    // SAFETY: caller guarantees NUL-terminated `path`.
-    unsafe { crate::paths::native::directory_exists(path.cast_mut()) }
+pub fn reovim_upcall_l3_directory_exists(path: &core::ffi::CStr) -> bool {
+    crate::paths::native::directory_exists(path)
 }
 
 /// # Safety

@@ -7,6 +7,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32;
     pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_l3_directory_exists(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> bool;
 }
 
@@ -62,7 +63,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8);
     pub safe fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8;
     pub fn reovim_upcall_l3_tempname() -> *mut u8;
-    pub fn reovim_upcall_l3_directory_exists(path: *const u8) -> bool;
     pub fn reovim_upcall_l3_spell_command_arglist(
         arg: *mut u8,
         fcount: *mut i32,

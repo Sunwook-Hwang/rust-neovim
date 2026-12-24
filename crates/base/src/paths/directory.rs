@@ -1,5 +1,5 @@
 //! Directory components and construction of editor-owned pathnames.
-use super::{Alpha, ends_with_separator, reovim_path_tail_sep, separator};
+use super::{ends_with_separator, separator};
 use crate::allocation::{reovim_xmalloc, reovim_xrealloc};
 use crate::grapheme::{Break, reovim_cluster_len};
 use crate::text::length;
@@ -53,6 +53,19 @@ fn directory_end_offset(
         idx += cluster_len_at(idx);
     }
     end
+}
+
+/// `second` after `first`, with a separator between the two when `sep` is on and `first` ends in none.
+pub fn concat(first: &[u8], second: &[u8], sep: bool, flags: u32, pathsep: u8) -> Vec<u8> {
+    let add_sep = sep && !first.is_empty() && !ends_with_separator(first, flags);
+    // Room for the NUL and no more: `CString::new` then keeps this allocation.
+    let mut path = Vec::with_capacity(first.len() + usize::from(add_sep) + second.len() + 1);
+    path.extend_from_slice(first);
+    if add_sep {
+        path.push(pathsep);
+    }
+    path.extend_from_slice(second);
+    path
 }
 
 /// # Safety
@@ -128,28 +141,6 @@ pub unsafe fn reovim_path_add_separator(
 }
 
 /// # Safety
-/// path is writable through its NUL. is_dir only borrows the temporary prefix.
-pub unsafe fn reovim_path_directory_exists(
-    path: *mut u8,
-    flags: u32,
-    alpha: Alpha,
-    is_dir: unsafe extern "C" fn(*const u8) -> bool,
-) -> bool {
-    // SAFETY: `path` is writable through its NUL; `*tail` is temporarily NUL-terminated for `is_dir` and restored.
-    unsafe {
-        let tail = reovim_path_tail_sep(path, flags, alpha);
-        if tail == path {
-            return true;
-        }
-        let saved = *tail;
-        *tail = 0;
-        let exists = is_dir(path);
-        *tail = saved;
-        exists
-    }
-}
-
-/// # Safety
 /// path is NUL-terminated. breaks is the host Unicode grapheme predicate.
 pub unsafe fn reovim_path_directory_end(
     path: *const u8,
@@ -174,6 +165,11 @@ mod tests {
 
     #[test]
     fn concat_add_sep_and_directory_end_helpers() {
+        assert_eq!(concat(b"/tmp", b"a", true, UNIX, b'/'), b"/tmp/a");
+        assert_eq!(concat(b"/tmp/", b"a", true, UNIX, b'/'), b"/tmp/a");
+        assert_eq!(concat(b"", b"a", true, UNIX, b'/'), b"a");
+        assert_eq!(concat(b"/tmp", b"a", false, UNIX, b'/'), b"/tmpa");
+
         let mut buf = [0u8; 32];
         buf[..4].copy_from_slice(b"/tmp");
         write_concat_suffix(&mut buf, 4, b"file.txt", true, UNIX, b'/');

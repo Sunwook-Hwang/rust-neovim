@@ -156,7 +156,7 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 funcs_retired::native::tv_dict_get_string(options, c"cwd".as_ptr().cast(), false);
             if !directory.is_null() && *directory != 0 {
                 cwd = directory;
-                if !funcs_retired::native::os_isdir(cwd) {
+                if !funcs_retired::native::os_isdir(core::ffi::CStr::from_ptr(cwd.cast())) {
                     job_start_funcs_retired::reovim_job_diagnostic(
                         0,
                         Some(c"expected valid directory"),
