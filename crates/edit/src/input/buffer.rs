@@ -255,12 +255,7 @@ pub(crate) mod host {
     pub(crate) use crate::message::reovim_internal_error as internal_error;
     #[inline]
     pub(crate) fn error(text: &CStr) -> bool {
-        // SAFETY: `text` is NUL-terminated and message translation/output globals are live.
-        unsafe {
-            crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(
-                text.as_ptr().cast(),
-            ))
-        }
+        crate::message::emsg_cstr(text)
     }
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor as set_cursor;
     #[inline]

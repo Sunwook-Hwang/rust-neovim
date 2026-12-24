@@ -497,10 +497,8 @@ pub fn window_offsets() -> [usize; 13] {
     retired::WINDOW_OFFSETS
 }
 #[inline(always)]
-pub(crate) fn too_many_text() -> *const u8 {
+pub(crate) fn too_many_text() -> &'static core::ffi::CStr {
     c"E424: Too many different highlighting attributes in use"
-        .as_ptr()
-        .cast()
 }
 pub fn empty_attrs() -> HlAttrs {
     HlAttrs {
@@ -714,8 +712,7 @@ pub fn get_attr_entry_safe(mut value: Entry) -> i32 {
             InsertOutcome::Existing(id) => return id,
             InsertOutcome::Overflow => {
                 if ATTRIBUTE_RECURSIVE.load(Ordering::Relaxed) || retried {
-                    // SAFETY: `too_many_text()` is a static NUL-terminated error message.
-                    unsafe { crate::message::reovim_emsg(self::too_many_text()) };
+                    crate::message::emsg_cstr(too_many_text());
                     return 0;
                 }
                 ATTRIBUTE_RECURSIVE.store(true, Ordering::Relaxed);

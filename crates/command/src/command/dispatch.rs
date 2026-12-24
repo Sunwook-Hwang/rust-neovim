@@ -32,16 +32,12 @@ pub struct NativeModifiers {
     pub saved_scroll: i32,
     pub error_silent: i32,
 }
-fn dispatch_error_text(kind: i32) -> *const u8 {
+fn dispatch_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
-        0 => c"E16: Invalid range".as_ptr().cast(),
-        1 => c"E169: Command too recursive".as_ptr().cast(),
-        2 => c"E21: Cannot make changes, 'modifiable' is off"
-            .as_ptr()
-            .cast(),
-        _ => c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits"
-            .as_ptr()
-            .cast(),
+        0 => c"E16: Invalid range",
+        1 => c"E169: Command too recursive",
+        2 => c"E21: Cannot make changes, 'modifiable' is off",
+        _ => c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits",
     }
 }
 fn id(i: usize) -> i32 {
@@ -146,7 +142,7 @@ pub unsafe extern "C-unwind" fn reovim_range_without_command(e: *mut Exarg) -> *
         } else if (*e).addr_count != 0 {
             (*e).line2 = (*e).line2.min(lines());
             if (*e).line2 < 0 {
-                error = dispatch_error_text(0).cast_mut();
+                error = dispatch_error_text(0).as_ptr().cast_mut().cast();
             } else {
                 (*cursor()).line = if (*e).line2 == 0 { 1 } else { (*e).line2 };
                 crate::command::ex_docmd_retired::beginline(id(7));
@@ -248,7 +244,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
     unsafe {
         let mut result = 0;
         if reovim_do_cmdline_start() == 0 {
-            crate::message::emsg(dispatch_error_text(1));
+            crate::message::emsg_cstr(dispatch_error_text(1));
             return result;
         }
         let mut error = ptr::null();
@@ -265,13 +261,13 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                 && (*e).argt & id(15) as u32 != 0
                 && !(!terminal.is_null() && ((*e).cmdidx == id(16) || (*e).cmdidx == id(17)))
             {
-                error = dispatch_error_text(2);
+                error = dispatch_error_text(2).as_ptr().cast();
                 break 'execute;
             }
             if (*e).cmdidx >= 0 {
                 if reovim_base::editor_globals::cmdwin_type() != 0 && (*e).argt & id(18) as u32 == 0
                 {
-                    error = dispatch_error_text(3);
+                    error = dispatch_error_text(3).as_ptr().cast();
                     break 'execute;
                 }
                 if native::text_locked() && (*e).argt & id(19) as u32 == 0 {

@@ -18,7 +18,7 @@ use std::ffi::CString;
 use crate::completion::ex_getln_retired::{
     c_getcmdline_prompt as getcmdline_prompt, c_getexline as getexline,
 };
-use crate::message::emsg;
+use crate::message::emsg_cstr;
 use crate::paths::retired::entry_fix_fname as fix_fname;
 use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
@@ -297,7 +297,7 @@ pub(super) fn emit_message(kind: DebugMsg<'_>) {
                 );
             }
             DebugMsg::NoName => {
-                emsg(reovim_base::errors::E_NONAME.as_ptr().cast());
+                emsg_cstr(reovim_base::errors::E_NONAME);
             }
             DebugMsg::NotFound(arg) => {
                 semsg_fmt(

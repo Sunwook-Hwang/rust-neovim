@@ -7,7 +7,7 @@ use crate::value::Value;
 use core::ffi::c_void;
 
 pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
-pub(super) use crate::message::emsg;
+pub(super) use crate::message::emsg_cstr;
 pub(super) use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 pub(super) use crate::value::expression::evaluator::parser::encoding::retired::{
     retired_encode_tv2echo as encode_tv2echo, retired_encode_tv2string as encode_tv2string,

@@ -212,7 +212,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                 }
                 if absolute {
                     let msg = format!("E830: Undo number {step} not found");
-                    crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+                    reovim_base::upcalls::semsg(msg.as_bytes());
                     return;
                 }
                 if closest == closest_start {
@@ -319,7 +319,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                     header = (*header).previous.pointer;
                     if header.is_null() || (*header).walk != mark {
                         const MSG: &[u8] = b"E685: Internal error: undo_time()";
-                        crate::upcalls::reovim_upcall_l0_siemsg_bytes(MSG.as_ptr(), MSG.len());
+                        reovim_base::upcalls::siemsg(MSG);
                         break;
                     }
                 }

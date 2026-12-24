@@ -5,7 +5,7 @@ use crate::{
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     environment::expand::expand_env,
     message::retired::msg::{verbose_enter, verbose_leave},
-    message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
+    message::{FormatArg, emsg_cstr, semsg_fmt, smsg_fmt},
     upcalls::nlua_exec,
     value::Value,
     value::abi_types::{Exarg, ScriptContext},
@@ -171,10 +171,10 @@ pub(super) fn source_command_error(kind: i32, filename: Option<&CStr>) {
     unsafe {
         match kind {
             0 => {
-                emsg(c"E481: No range allowed".as_ptr().cast());
+                emsg_cstr(c"E481: No range allowed");
             }
             1 => {
-                emsg(c"E471: Argument required".as_ptr().cast());
+                emsg_cstr(c"E471: Argument required");
             }
             2 => {
                 semsg_fmt(
@@ -185,18 +185,10 @@ pub(super) fn source_command_error(kind: i32, filename: Option<&CStr>) {
                 );
             }
             3 => {
-                emsg(
-                    c"E167: :scriptencoding used outside of a sourced file"
-                        .as_ptr()
-                        .cast(),
-                );
+                emsg_cstr(c"E167: :scriptencoding used outside of a sourced file");
             }
             4 => {
-                emsg(
-                    c"E168: :finish used outside of a sourced file"
-                        .as_ptr()
-                        .cast(),
-                );
+                emsg_cstr(c"E168: :finish used outside of a sourced file");
             }
             _ => {}
         }
@@ -215,7 +207,7 @@ pub(super) fn script_id_error(value: Option<&CStr>) {
     unsafe {
         match value {
             None => {
-                let _ = emsg(c"E474: Invalid argument".as_ptr().cast());
+                let _ = emsg_cstr(c"E474: Invalid argument");
             }
             Some(value) => {
                 semsg_fmt(
@@ -459,7 +451,7 @@ pub(super) fn source_message(kind: i32, name: Option<&CStr>) {
                 }
             }
             4 => {
-                emsg(reovim_base::errors::E_INTERR.as_ptr().cast());
+                emsg_cstr(reovim_base::errors::E_INTERR);
             }
             _ => {}
         }

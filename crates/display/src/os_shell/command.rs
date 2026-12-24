@@ -188,9 +188,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
             crate::upcalls_features::reovim_upcall_feat_prof_child_enter(&raw mut time);
         }
         let code = if shell.is_empty() {
-            message::emsg(reovim_text_gettext(
-                reovim_base::errors::E_SHELLEMPTY.as_ptr().cast(),
-            ));
+            message::emsg_cstr(reovim_base::errors::E_SHELLEMPTY);
             -1
         } else {
             crate::upcalls_features::reovim_upcall_feat_tag_freematch();
@@ -252,9 +250,7 @@ pub unsafe extern "C" fn reovim_get_cmd_output(
         }
         let temp = vim_tempname();
         if temp.is_null() {
-            message::emsg(reovim_text_gettext(
-                reovim_base::errors::E_NOTMP.as_ptr().cast(),
-            ));
+            message::emsg_cstr(reovim_base::errors::E_NOTMP);
             return ptr::null_mut();
         }
         let command = reovim_filter_command(cmd, input, temp, false);

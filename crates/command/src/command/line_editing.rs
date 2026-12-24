@@ -49,11 +49,7 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
     // SAFETY: Main-thread buffer/undo/mark/fold globals are initialized.
     unsafe {
         if dest >= first && dest < last {
-            crate::message::emsg(
-                c"E134: Cannot move a range of lines into itself"
-                    .as_ptr()
-                    .cast(),
-            );
+            crate::message::emsg_cstr(c"E134: Cannot move a range of lines into itself");
             return 0;
         }
         if dest == first - 1 || dest == last {

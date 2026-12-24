@@ -146,8 +146,7 @@ pub unsafe fn undo_join() {
     }
     if !buf.as_ref().read(buf::U_CURHEAD).is_null() {
         const MSG: &[u8] = b"E790: undojoin is not allowed after undo";
-        // SAFETY: `MSG` is a valid static byte slice passed to the editor error reporter.
-        unsafe { reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len()) };
+        reovim_base::upcalls::semsg(MSG);
         return;
     }
     if !buf.as_ref().read(buf::UNDO_SYNCED) || undo_level(buf.as_ref()) < 0 {

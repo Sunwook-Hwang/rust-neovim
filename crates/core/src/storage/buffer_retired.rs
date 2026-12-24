@@ -128,10 +128,7 @@ pub(super) fn storage_no_write_error(kind: i32) {
     let Some(text) = no_write_error_text(kind) else {
         return;
     };
-    // SAFETY: `text` is a static NUL-terminated error message string.
-    unsafe {
-        crate::message::emsg(text.as_ptr().cast());
-    }
+    crate::message::emsg_cstr(text);
 }
 
 pub(super) fn top_number_load() -> i32 {

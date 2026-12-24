@@ -44,7 +44,7 @@ fn clipboard_message(kind: ClipboardMessage) {
                 );
             }
             ClipboardMessage::InvalidData => {
-                crate::message::emsg(c"clipboard: provider returned invalid data".as_ptr().cast());
+                crate::message::emsg_cstr(c"clipboard: provider returned invalid data");
             }
         }
     }

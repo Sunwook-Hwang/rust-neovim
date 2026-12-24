@@ -21,10 +21,7 @@ pub(super) const WINDOW_LENGTH: usize = 10300;
 pub(super) const WINDOW_INDEX: usize = 10296;
 pub(super) const WINDOW_CURSOR: usize = 136;
 fn invalid() {
-    // SAFETY: Static NUL-terminated error string on the editor main thread.
-    unsafe {
-        crate::message::reovim_emsg(c"E987: Invalid return value from tagfunc".as_ptr().cast());
-    }
+    crate::message::emsg_cstr(c"E987: Invalid return value from tagfunc");
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TagFieldKey {

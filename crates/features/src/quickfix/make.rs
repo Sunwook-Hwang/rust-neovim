@@ -72,7 +72,7 @@ fn errorfile() -> Option<Vec<u8>> {
         if reovim_base::option_values::MAKEEF.first_byte() == 0 {
             let p = crate::fileio::retired::c_vim_tempname();
             if p.is_null() {
-                crate::message::emsg(c"E483: Can't get temp file name".as_ptr().cast());
+                crate::message::emsg_cstr(c"E483: Can't get temp file name");
                 return None;
             }
             let mut out = CStr::from_ptr(p.cast()).to_bytes().to_vec();

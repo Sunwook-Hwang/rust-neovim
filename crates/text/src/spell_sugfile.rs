@@ -18,7 +18,7 @@ use crate::upcalls::{
 };
 use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::{LiveBuffer, buf as typed_buf};
-use reovim_base::upcalls::emsg_cstr as emsg;
+use reovim_base::upcalls::emsg_cstr;
 
 fn buf_line_count(buf: *mut c_void) -> i32 {
     // SAFETY: `buf` is null or a live spell suggestion buffer opened on the main thread.
@@ -189,10 +189,7 @@ fn write_file(spin: &mut SpellInfo, fname: &CStr) {
             );
         }
         Err(write::SpellFileWriteError::WriteFailed) => {
-            // SAFETY: Static NUL-terminated C string passed to `emsg`.
-            unsafe {
-                emsg(c"E80: Error while writing".as_ptr().cast());
-            }
+            emsg_cstr(c"E80: Error while writing");
         }
     }
 }

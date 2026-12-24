@@ -184,7 +184,6 @@ unsafe extern "C-unwind" {
     ) -> bool;
     // PR A4l (`paths/file_search` 5 submodules)
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
-    pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
     pub safe fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void;
     // PR A4m (`storage/undo` 11 files, 112 KB) — reuse existing Track C + L2 undo upcalls
     pub fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
@@ -359,7 +358,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_chg_msg_clr_eos();
     pub safe fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool);
     pub fn reovim_upcall_l2_chg_wait_return(redraw: i32);
-    pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_ev_ac_apply_autocmds(
         event: i32,
         fname: *mut u8,

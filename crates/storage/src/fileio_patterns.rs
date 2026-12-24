@@ -207,7 +207,7 @@ pub unsafe fn translate(
                     true,
                 )
             },
-            |msg| reovim_base::upcalls::emsg_cstr(msg.as_ptr().cast()),
+            reovim_base::upcalls::emsg_cstr,
         ) else {
             return ptr::null_mut();
         };
@@ -327,7 +327,7 @@ pub unsafe fn matches_list(
                             true,
                         )
                     },
-                    |msg| reovim_base::upcalls::emsg_cstr(msg.as_ptr().cast()),
+                    reovim_base::upcalls::emsg_cstr,
                 ) else {
                     if !entry.failed {
                         entry.failed = true;

@@ -177,7 +177,7 @@ fn warning(
             || ALREADY_WARNED.load(Ordering::Relaxed)
         {
             append_warning_details(&mut out, b"; ", details_bytes);
-            message::reovim_emsg(out.as_ptr());
+            message::emsg_cstr(core::ffi::CStr::from_bytes_until_nul(&out).unwrap_or(c""));
             error = true;
         } else {
             if !(reovim_base::editor_globals::autocmd_busy() != 0) {
@@ -314,12 +314,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     BUSY.store(false, Ordering::Relaxed);
                     if handled {
                         if !window::reovim_bufref_valid(&raw mut saved) {
-                            message::reovim_emsg(
-                                retired::TimestampMsg::BufferDeleted
-                                    .as_cstr()
-                                    .as_ptr()
-                                    .cast(),
-                            );
+                            message::emsg_cstr(retired::TimestampMsg::BufferDeleted.as_cstr());
                         }
                         match CStr::from_ptr(
                             crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(

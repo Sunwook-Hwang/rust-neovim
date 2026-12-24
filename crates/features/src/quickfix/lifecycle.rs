@@ -96,10 +96,8 @@ pub(crate) fn reovim_qf_set_errors(
             return 1;
         }
         if !items.is_null() && (*items).len != 0 && !what.is_null() {
-            crate::message::emsg(
-                c"E475: Invalid argument: cannot have both a list and a \"what\" argument"
-                    .as_ptr()
-                    .cast(),
+            crate::message::emsg_cstr(
+                c"E475: Invalid argument: cannot have both a list and a \"what\" argument",
             );
             return 0;
         }

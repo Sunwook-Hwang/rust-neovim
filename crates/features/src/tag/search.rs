@@ -177,7 +177,7 @@ pub(crate) fn reovim_tag_find(
             }
             if !s.stop {
                 if !s.opened && flags & 32 != 0 {
-                    crate::message::reovim_emsg(c"E433: No tags file".as_ptr().cast());
+                    crate::message::emsg_cstr(c"E433: No tags file");
                 }
                 result = 1;
             }

@@ -869,10 +869,7 @@ use crate::upcalls::{
 
 fn error(kind: i32) {
     let emit_err = |msg: &[u8]| {
-        // SAFETY: `msg` is a valid readable byte slice for the duration of the upcall.
-        unsafe {
-            reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
-        }
+        reovim_base::upcalls::semsg(msg);
     };
     let perror = |prefix: &str| {
         // Rust appends " (os error N)" to the system's text.
@@ -885,10 +882,7 @@ fn error(kind: i32) {
         0 => emit_err(b"E72: Close error on swap file"),
         1 => {
             let msg = b"E293: Block was not locked";
-            // SAFETY: Static byte slice passed to `siemsg_bytes` upcall.
-            unsafe {
-                reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
-            }
+            reovim_base::upcalls::siemsg(msg);
         }
         2 => perror("E294: Seek error in swap file read"),
         3 => perror("E295: Read error in swap file"),

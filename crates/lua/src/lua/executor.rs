@@ -1357,7 +1357,7 @@ runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::expression::evaluator::
         if (*command).address_count > 0 {
             retired::cmd_source_buffer(command.cast(), true);
         } else {
-            retired::emsg(reovim_base::errors::E_ARGREQ.as_ptr().cast());
+            crate::message::emsg_cstr(reovim_base::errors::E_ARGREQ);
         }
         return;
     }
@@ -2328,7 +2328,7 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::expression::evaluator
         (*command).lastline.wrapping_add(1),
     ) == 0
     {
-        retired::emsg(retired::s(c"cannot save undo information"));
+        crate::message::emsg_cstr(c"cannot save undo information");
         return;
     }
     let code = (*command).arg;

@@ -276,9 +276,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                             }
                         }
                         if found == 0 {
-                            crate::message::reovim_emsg(super::display::translate(
-                                c"E434: Can't find tag pattern".as_ptr().cast(),
-                            ));
+                            crate::message::emsg_cstr(c"E434: Can't find tag pattern");
                             (*slot::<Position>(
                                 *crate::value::window::host::current_win(),
                                 super::function::WINDOW_CURSOR,

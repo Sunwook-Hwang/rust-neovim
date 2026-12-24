@@ -7,7 +7,7 @@ use crate::{
     allocation::{reovim_xcalloc, reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
     garray::string_len,
-    message::{FormatArg, emsg, semsg_fmt},
+    message::{FormatArg, emsg, emsg_cstr, semsg_fmt},
     upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush,
     value::expression::evaluator::direct::set_vim_var_string,
 };
@@ -29,17 +29,13 @@ fn restart_error(kind: i32, text: *const u8) {
                 );
             }
             1 => {
-                emsg(c"cannot create a channel job".as_ptr().cast());
+                emsg_cstr(c"cannot create a channel job");
             }
             2 => {
-                emsg(
-                    c"restart failed: could not get listen address from new server"
-                        .as_ptr()
-                        .cast(),
-                );
+                emsg_cstr(c"restart failed: could not get listen address from new server");
             }
             3 => {
-                emsg(c"killing new nvim server failed".as_ptr().cast());
+                emsg_cstr(c"killing new nvim server failed");
             }
             4 => {
                 semsg_fmt(

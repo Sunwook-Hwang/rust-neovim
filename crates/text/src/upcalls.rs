@@ -41,7 +41,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_affix_conv_setup_failed(spin: *mut c_void, enc: *mut u8) -> bool;
     pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, w: *const u8);
-    pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
     pub fn reovim_upcall_rt_estack_pop();
     pub fn reovim_upcall_l3_verbose_enter();
@@ -50,7 +49,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_os_isdir(path: *const u8) -> bool;
     pub fn reovim_upcall_l3_spell_sugfile_show(text: *const u8);
     pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
-    pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub safe fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;

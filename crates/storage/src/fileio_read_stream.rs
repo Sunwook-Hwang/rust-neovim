@@ -453,7 +453,7 @@ impl<'a> Stream<'a> {
                         }
                         if s.fd < 0 {
                             reovim_base::upcalls::emsg_cstr(
-                                c"E202: Conversion made file unreadable!".as_ptr().cast(),
+                                c"E202: Conversion made file unreadable!",
                             );
                             s.error = true;
                             return Action::Stop;

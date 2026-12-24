@@ -10,7 +10,6 @@ use reovim_base::SyncCell;
 use reovim_base::text::{copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset};
 use reovim_base::typed_refs::LiveWindow;
 use reovim_base::unicode::utf_class_with_chartab as utf_class;
-use reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
 use reovim_base::{grapheme, render, text_unicode, unicode, utf8, utf8proc};
 
 const MAXWLEN: usize = 254;
@@ -447,10 +446,7 @@ pub fn valid_case(word: i32, tree: i32) -> bool {
 
 pub fn no_spell_error() {
     let msg = b"E756: Spell checking is not possible";
-    // SAFETY: `msg` is a valid static byte slice for the duration of the upcall.
-    unsafe {
-        reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
-    }
+    reovim_base::upcalls::semsg(msg);
 }
 
 /// Skip comment/whitespace prefix on `line` and write indented copy into NUL-terminated `buf`.

@@ -11,7 +11,7 @@ use crate::{
 };
 use core::{cell::Cell, ffi::c_char};
 
-use crate::message::emsg;
+use crate::message::emsg_cstr;
 pub(super) use crate::storage::change::retired::changed_lines;
 pub(super) use crate::storage::memline::native::{
     ml_get_buf, ml_get_buf_len, ml_get_len, ml_replace_buf,
@@ -240,29 +240,17 @@ pub(super) fn reovim_fold_native_text_plural(builtin: bool, count: i32) -> *cons
     text.as_ptr().cast()
 }
 pub(super) fn reovim_fold_native_marker_error() {
-    // SAFETY: `e_modifiable` is a valid NUL-terminated global error string.
-    unsafe {
-        emsg(reovim_base::errors::E_MODIFIABLE.as_ptr().cast());
-    }
+    emsg_cstr(reovim_base::errors::E_MODIFIABLE);
 }
 pub(super) fn reovim_fold_native_manual_error(create: bool) {
-    // SAFETY: Static NUL-terminated error strings passed to `emsg` on the editor thread.
-    unsafe {
-        emsg(
-            if create {
-                s(c"E350: Cannot create fold with current 'foldmethod'")
-            } else {
-                s(c"E351: Cannot delete fold with current 'foldmethod'")
-            }
-            .cast(),
-        );
-    }
+    emsg_cstr(if create {
+        c"E350: Cannot create fold with current 'foldmethod'"
+    } else {
+        c"E351: Cannot delete fold with current 'foldmethod'"
+    });
 }
 pub(super) fn reovim_fold_native_nofold_error() {
-    // SAFETY: Static NUL-terminated error string passed to `emsg` on the editor thread.
-    unsafe {
-        emsg(s(c"E490: No fold found").cast());
-    }
+    emsg_cstr(c"E490: No fold found");
 }
 // The `foldlevel*` level getters: `foldUpdateIEMSRecurse` callers identify the method by
 // these addresses.

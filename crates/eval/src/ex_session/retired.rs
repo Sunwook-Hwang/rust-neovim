@@ -18,7 +18,7 @@ pub(super) use crate::filesystem::executable::os_chdir;
 pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
 pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
 pub(super) use crate::fold::retired::entry_put_folds as put_folds;
-pub(super) use crate::message::emsg;
+pub(super) use crate::message::emsg_cstr;
 pub(super) use crate::paths::file_search::vim_chdirfile;
 pub(super) use crate::paths::retired::entry_vim_full_name as vim_FullName;
 pub(super) use crate::profile_retired::hash_removed;

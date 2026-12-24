@@ -43,7 +43,7 @@ pub(super) use reovim_command::command::ex_docmd_retired::{
 
 pub(super) use crate::autocmd::retired::apply_autocmds;
 pub use crate::message::reovim_msg_outtrans as msg_outtrans;
-pub(super) use crate::message::{emsg, msg_putchar};
+pub(super) use crate::message::{emsg_cstr, msg_putchar};
 pub(super) use crate::message::{
     reovim_msg_outnum as msg_outnum, reovim_msg_outtrans_special as msg_outtrans_special,
     reovim_msg_puts as msg_puts, reovim_msg_puts_hl as msg_puts_hl,
@@ -154,9 +154,7 @@ impl MenuTreeError<'_> {
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_translation_error() {
-    unsafe {
-        emsg(reovim_base::errors::E_INVARG.as_ptr().cast());
-    }
+    emsg_cstr(reovim_base::errors::E_INVARG);
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
     kind: i32,
@@ -183,19 +181,19 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_registry_error(
     unsafe {
         match kind {
             0 => {
-                emsg(s(c"E792: Empty menu name"));
+                emsg_cstr(c"E792: Empty menu name");
             }
             1 => {
-                emsg(s(c"E330: Menu path must not lead to a sub-menu"));
+                emsg_cstr(c"E330: Menu path must not lead to a sub-menu");
             }
             2 => {
-                emsg(s(c"E327: Part of menu-item path is not sub-menu"));
+                emsg_cstr(c"E327: Part of menu-item path is not sub-menu");
             }
             3 => {
-                emsg(s(c"E331: Must not add menu items directly to menu bar"));
+                emsg_cstr(c"E331: Must not add menu items directly to menu bar");
             }
             4 => {
-                emsg(s(c"E332: Separator cannot be part of a menu path"));
+                emsg_cstr(c"E332: Separator cannot be part of a menu path");
             }
             5 => {
                 crate::message::semsg_fmt(

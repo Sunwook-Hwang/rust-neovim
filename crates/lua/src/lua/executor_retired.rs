@@ -41,7 +41,7 @@ pub(super) use crate::lua::converter::{
     api_wrappers_retired::nlua_add_api_functions,
     converter_retired::entry_nlua_init_types as nlua_init_types,
 };
-pub(super) use crate::message::{emsg, msg_putchar};
+pub(super) use crate::message::msg_putchar;
 pub(super) use crate::paths::retired::entry_fix_fname as fix_fname;
 pub(super) use crate::profile_retired::time_msg;
 pub(super) use crate::profile_retired::{time_pop, time_push};

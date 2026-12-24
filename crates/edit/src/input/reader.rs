@@ -3,15 +3,6 @@ use super::{buffer, mapping, state};
 use core::{ffi::CStr, ptr};
 
 pub(crate) const BEEP_FLAGS: u32 = 64;
-const RECURSIVE_ERROR_TEXT: *const u8 = c"E223: Recursive mapping".as_ptr().cast();
-#[allow(unused)]
-pub(crate) mod mr_hf {
-    use super::*;
-    #[inline(always)]
-    pub(crate) fn recursive_error_text() -> *const u8 {
-        RECURSIVE_ERROR_TEXT
-    }
-}
 #[inline]
 pub(crate) fn compose(first: &core::ffi::CStr, second: &core::ffi::CStr, state: &mut i32) -> bool {
     // SAFETY: `first` and `second` are NUL-terminated UTF-8 strings; grapheme globals are live.
@@ -27,12 +18,7 @@ pub(crate) fn compose(first: &core::ffi::CStr, second: &core::ffi::CStr, state: 
 }
 #[inline]
 pub(crate) fn recursive_error() {
-    // SAFETY: Single-threaded editor runtime; recursive error string is static.
-    unsafe {
-        crate::message::reovim_emsg(crate::input::prompt::prompt_hf::translate(
-            mr_hf::recursive_error_text(),
-        ));
-    }
+    crate::message::emsg_cstr(c"E223: Recursive mapping");
 }
 pub(crate) use crate::completion::reovim_redrawcmd as redraw_command;
 pub(crate) use crate::completion::reovim_redrawcmdline as redraw_command_line;

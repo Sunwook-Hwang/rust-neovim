@@ -234,7 +234,7 @@ pub(crate) fn reovim_qf_display_list(e: *mut Exarg) {
             return;
         }
         if (*s).count <= 0 || (&*s).lists[(*s).current as usize].count <= 0 {
-            crate::message::emsg(c"E42: No Errors".as_ptr().cast());
+            crate::message::emsg_cstr(c"E42: No Errors");
             return;
         }
         let mut arg = (*e).arg;

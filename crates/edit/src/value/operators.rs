@@ -3,6 +3,7 @@
 pub mod retired;
 use crate::cursor::mouse::control::Command;
 use crate::input::buffer::OperatorArguments;
+use crate::message::emsg_cstr;
 use crate::value::mbyte::Position;
 use core::cell::Cell;
 use core::ffi::c_void;
@@ -251,13 +252,6 @@ fn del_bytes(count: i32, fixpos: bool, use_delcombine: bool) {
 #[inline]
 fn smsg_bytes_safe(attr: i32, bytes: &[u8]) {
     crate::message::smsg_bytes(attr, bytes);
-}
-
-fn emsg_cstr(msg: &core::ffi::CStr) {
-    // SAFETY: `msg` is a valid NUL-terminated static diagnostic string.
-    unsafe {
-        crate::message::retired::msg::emsg(msg.as_ptr().cast::<u8>());
-    }
 }
 
 #[inline]

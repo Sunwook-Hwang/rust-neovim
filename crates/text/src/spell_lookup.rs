@@ -8,7 +8,7 @@ use crate::{
     upcalls::reovim_upcall_l3_utf_head_off as utf_head_off,
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::upcalls::emsg_cstr as emsg;
+use reovim_base::upcalls::emsg_cstr;
 use reovim_base::{
     grapheme::utf8proc_grapheme_break_stateful, text, text_unicode, typed_refs::LiveWindow, utf8,
 };
@@ -272,7 +272,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
             index += 1;
             if bytes[index as usize] == 0 {
                 if ends == 254 {
-                    emsg(c"E759: Format error in spell file".as_ptr().cast());
+                    emsg_cstr(c"E759: Format error in spell file");
                     return;
                 }
                 endings[ends] = length;

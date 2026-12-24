@@ -139,10 +139,8 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                                 && reovim_base::editor_globals::GLOBALDIR.is_set())
                     {
                         if super::retired::os_chdir(dir_buf.as_ptr()) != 0 {
-                            let _ = super::retired::emsg(
-                                c"E459: Cannot go back to previous directory"
-                                    .as_ptr()
-                                    .cast(),
+                            let _ = super::retired::emsg_cstr(
+                                c"E459: Cannot go back to previous directory",
                             );
                         }
                         super::retired::shorten_fnames(1);
@@ -184,7 +182,7 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
             }
             failed |= super::retired::fclose(out.as_ptr()) != 0;
             if failed {
-                let _ = super::retired::emsg(c"E80: Error while writing".as_ptr().cast());
+                let _ = super::retired::emsg_cstr(c"E80: Error while writing");
             } else if command == WriteCommand::Session {
                 let mut full_buf = [0u8; super::path::MAXPATHL];
                 if super::retired::vim_FullName(

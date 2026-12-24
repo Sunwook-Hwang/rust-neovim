@@ -205,7 +205,7 @@ fn prepare(
         ctx.level = level;
         let (ok, err_msg) = parts(ctx, &path_bytes[..path_bytes.len() - 1], flags);
         if let Some(msg) = err_msg {
-            crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+            reovim_base::upcalls::semsg(msg);
         }
         if !ok {
             return false;
@@ -217,7 +217,7 @@ fn prepare(
         let start = ctx.start.as_ref().expect("start initialized above");
         if start.len() + ctx.fixed.len() + 3 >= cap {
             const MSG: &[u8] = b"E854: Path too long for completion";
-            crate::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len());
+            reovim_base::upcalls::semsg(MSG);
             return false;
         }
         let mut fixed_buf = Vec::with_capacity(start.len() + ctx.fixed.len() + 2);

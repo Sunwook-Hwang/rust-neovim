@@ -565,7 +565,9 @@ fn emit_byte(error: bool, c: u8) {
         // `slot` is held while `reovim_emsg`/`reovim_msg` may reentrantly write.
         unsafe {
             if error {
-                crate::message::reovim_emsg(line.as_ptr());
+                crate::message::emsg_cstr(
+                    core::ffi::CStr::from_bytes_until_nul(&line).unwrap_or(c""),
+                );
             } else {
                 crate::message::reovim_msg(line.as_ptr(), 0);
             }

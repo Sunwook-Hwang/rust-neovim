@@ -317,10 +317,7 @@ fn option_has_byte<const N: usize>(
 }
 
 fn emsg_cstr(msg: &CStr) {
-    // SAFETY: Single-threaded editor runtime; `msg` is a valid NUL-terminated C string.
-    unsafe {
-        crate::message::emsg(msg.as_ptr().cast());
-    }
+    crate::message::emsg_cstr(msg);
 }
 
 pub(in crate::value::normal_mode) fn with_curwin<R>(

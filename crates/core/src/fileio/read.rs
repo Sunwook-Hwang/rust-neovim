@@ -15,7 +15,7 @@ use crate::{
     filesystem::{
         Stat, reovim_os_file_is_writable, reovim_os_fileinfo, reovim_os_getperm, reovim_os_open,
     },
-    message::{reovim_emsg, reovim_msg_end},
+    message::{emsg_cstr, reovim_msg_end},
     options::reovim_shortmess,
     storage::{
         change::reovim_change_save_format, memfile::MemFile,
@@ -466,15 +466,13 @@ impl Reader {
                     if changed || self.i.fd < 0 {
                         reovim_base::editor_globals::adjust_no_wait_return(-1);
                         reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
-                        reovim_emsg(
+                        emsg_cstr(
                             if self.i.fd < 0 {
                                 FileInputMsg::ReadPreUnreadable
                             } else {
                                 FileInputMsg::ReadPreChangedBuf
                             }
-                            .as_cstr()
-                            .as_ptr()
-                            .cast(),
+                            .as_cstr(),
                         );
                         if let Some(mut cur) =
                             LiveBufferMut::from_raw(*crate::value::window::host::current_buf())

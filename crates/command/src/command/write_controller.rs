@@ -21,11 +21,7 @@ fn write_ctrl_error(kind: i32, text: *const u8, number: i64) {
     unsafe {
         match kind {
             0 => {
-                crate::message::emsg(
-                    c"E45: 'readonly' option is set (add ! to override)"
-                        .as_ptr()
-                        .cast(),
-                );
+                crate::message::emsg_cstr(c"E45: 'readonly' option is set (add ! to override)");
             }
             1 => {
                 crate::message::semsg_fmt(
@@ -42,7 +38,7 @@ fn write_ctrl_error(kind: i32, text: *const u8, number: i64) {
                 );
             }
             3 => {
-                crate::message::emsg(c"E13: File exists (add ! to override)".as_ptr().cast());
+                crate::message::emsg_cstr(c"E13: File exists (add ! to override)");
             }
             4 => {
                 crate::message::semsg_fmt(
@@ -53,13 +49,13 @@ fn write_ctrl_error(kind: i32, text: *const u8, number: i64) {
                 );
             }
             5 => {
-                crate::message::emsg(c"E471: Argument required".as_ptr().cast());
+                crate::message::emsg_cstr(c"E471: Argument required");
             }
             6 => {
-                crate::message::emsg(c"E139: File is loaded in another buffer".as_ptr().cast());
+                crate::message::emsg_cstr(c"E139: File is loaded in another buffer");
             }
             7 => {
-                crate::message::emsg(c"E140: Use ! to write partial buffer".as_ptr().cast());
+                crate::message::emsg_cstr(c"E140: Use ! to write partial buffer");
             }
             _ => {
                 crate::message::semsg_fmt(

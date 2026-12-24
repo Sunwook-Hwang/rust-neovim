@@ -7,9 +7,7 @@ use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk as suggest_walk;
 use crate::spell_window::SpellBlock;
-use crate::upcalls::{
-    reovim_upcall_l0_siemsg_bytes as siemsg_bytes, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
-};
+use crate::upcalls::reovim_upcall_l2s_ml_get_buf as ml_get_buf;
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicI32, Ordering};
 use reovim_base::utf8;
@@ -317,8 +315,7 @@ pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &L
     let sfwordnr = soundfold_find(slang, good_bytes);
     if sfwordnr < 0 {
         const MSG: &[u8] = b"E685: Internal error: add_sound_suggest()";
-        // SAFETY: `MSG` is a static UTF-8 slice of length `MSG.len()`.
-        unsafe { siemsg_bytes(MSG.as_ptr(), MSG.len()) };
+        reovim_base::upcalls::siemsg(MSG);
         return;
     }
 

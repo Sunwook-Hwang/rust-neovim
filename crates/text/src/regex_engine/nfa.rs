@@ -1010,7 +1010,7 @@ fn check_char_class(cls: i32, c: i32) -> i32 {
             NFA_CLASS_FNAME => super::reovim_regex_is_file(c),
             _ => {
                 let msg = format!("E877: (NFA regexp) Invalid character class: {}", cls as i64);
-                crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
+                reovim_base::upcalls::siemsg(msg.as_bytes());
                 return 0;
             }
         };
@@ -1331,7 +1331,7 @@ fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
                     match stack.pop() {
                         Some(f) => f,
                         None => {
-                            message(c"E874: (NFA) Could not pop the stack!".as_ptr().cast());
+                            emsg_cstr(c"E874: (NFA) Could not pop the stack!");
                             break 'build ptr::null_mut();
                         }
                     }

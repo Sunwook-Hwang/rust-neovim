@@ -262,11 +262,7 @@ builtin!(reovim_testing_assert_report, (h, args, ret), {
 });
 builtin!(reovim_testing_garbagecollect, (h, _args, _ret), {
     if retired::get_vim_var_nr(retired::VV_TESTING) == 0 {
-        retired::emsg(
-            c"E1142: Calling test_garbagecollect_now() while v:testing is not set"
-                .as_ptr()
-                .cast(),
-        );
+        retired::emsg_cstr(c"E1142: Calling test_garbagecollect_now() while v:testing is not set");
     } else {
         retired::garbage_collect(true);
     }
@@ -874,7 +870,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         crate::allocation::xfree(allocated.cast());
         retired::set_vim_var_string(retired::VV_ERRMSG, ptr::null(), 0);
         if wrong != 0 {
-            retired::emsg(wrong_argument_msg(wrong).as_ptr().cast());
+            retired::emsg_cstr(wrong_argument_msg(wrong));
         }
     }
 }

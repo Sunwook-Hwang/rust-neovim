@@ -252,9 +252,9 @@ pub unsafe extern "C-unwind" fn reovim_undo_allowed(b: *mut c_void) -> bool {
         if let Some(reason) = failure {
             if let Some((msg, internal)) = retired::undo_error_msg(reason.error_id()) {
                 if internal {
-                    reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
+                    reovim_base::upcalls::siemsg(msg);
                 } else {
-                    reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+                    reovim_base::upcalls::semsg(msg);
                 }
             }
             false
@@ -569,7 +569,7 @@ pub(crate) fn undo_head_entry(buf: LiveBuffer<'_>) -> *mut Entry {
     unsafe {
         if newest.is_null() || (*newest).entry.is_null() {
             let msg = b"E439: Undo list corrupt";
-            reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
+            reovim_base::upcalls::siemsg(msg);
             ptr::null_mut()
         } else {
             (*newest).entry
@@ -591,7 +591,7 @@ pub(crate) fn undo_bottom(buf: &mut LiveBufferMut<'_>) {
                 Ok(bottom) => (*e).bottom = bottom,
                 Err(fallback) => {
                     let msg = b"E440: Undo line missing";
-                    reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
+                    reovim_base::upcalls::siemsg(msg);
                     (*e).bottom = fallback;
                 }
             }

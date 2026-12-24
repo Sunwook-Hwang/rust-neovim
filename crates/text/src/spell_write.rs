@@ -6,7 +6,7 @@ use crate::spell_wordtree::{self as wordtree, NodeId, WordTreeArena};
 use crate::upcalls::reovim_upcall_l3_os_fopen as os_fopen;
 use core::ffi::CStr;
 use reovim_base::libc_ext::{fclose, fwrite};
-use reovim_base::upcalls::emsg_cstr as emsg;
+use reovim_base::upcalls::emsg_cstr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const OK: i32 = 1;
@@ -479,10 +479,7 @@ pub fn write(spin: &mut SpellInfo, fname: &CStr) -> i32 {
             FAIL
         }
         Err(SpellFileWriteError::WriteFailed) => {
-            // SAFETY: Error message literal is a valid NUL-terminated C string.
-            unsafe {
-                emsg(c"E80: Error while writing".as_ptr().cast());
-            }
+            emsg_cstr(c"E80: Error while writing");
             FAIL
         }
     }

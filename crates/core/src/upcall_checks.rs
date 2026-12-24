@@ -563,8 +563,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_spell_wordfile_progress;
     let _: unsafe extern "C-unwind" fn(i32, i32, *const u8) =
         crate::upcall_exports_l3::reovim_upcall_l3_spell_wordfile_progress;
-    let _: unsafe extern "C-unwind" fn(*const u8, usize) =
-        reovim_text::upcalls::reovim_upcall_l0_semsg_bytes;
     let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32) -> *mut c_void =
         reovim_text::upcalls::reovim_upcall_rt_estack_push;
     let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_rt_estack_pop;

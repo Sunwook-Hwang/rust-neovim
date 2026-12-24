@@ -71,7 +71,7 @@ pub(crate) fn save_common(
             }
             if bottom > buf.as_ref().line_count() + 1 {
                 let msg = b"E881: Line count changed unexpectedly";
-                reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+                reovim_base::upcalls::semsg(msg);
                 return 0;
             }
         }

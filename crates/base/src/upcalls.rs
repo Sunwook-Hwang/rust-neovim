@@ -58,15 +58,15 @@ unsafe extern "C-unwind" {
     ) -> i32;
 }
 
-/// Emits a NUL-terminated error message via `reovim_upcall_l0_semsg_bytes`.
-///
-/// # Safety
-/// `msg` must point to a valid NUL-terminated byte string.
-pub unsafe fn emsg_cstr(msg: *const u8) {
-    // SAFETY: Caller guarantees `msg` is a valid NUL-terminated C string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(msg.cast()).to_bytes() };
-    // SAFETY: `bytes` is a valid readable slice for the duration of the upcall.
-    unsafe { reovim_upcall_l0_semsg_bytes(bytes.as_ptr(), bytes.len()) };
+/// Emits an error message already in its final form (nvim's `semsg`).
+pub fn semsg(text: &[u8]) {
+    // SAFETY: `text` is a readable slice for the duration of the upcall.
+    unsafe { reovim_upcall_l0_semsg_bytes(text.as_ptr(), text.len()) };
+}
+
+/// Emits an error message (nvim's `emsg`).
+pub fn emsg_cstr(msg: &core::ffi::CStr) {
+    semsg(msg.to_bytes());
 }
 
 /// Emits an internal error message (nvim's `siemsg`).

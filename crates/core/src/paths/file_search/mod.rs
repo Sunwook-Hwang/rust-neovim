@@ -132,7 +132,7 @@ unsafe extern "C-unwind" fn fs_name_error(name: *const u8) {
     // SAFETY: `name` is null or a valid NUL-terminated string on the main thread.
     unsafe {
         if name.is_null() {
-            crate::message::emsg(c"E446: No file name under cursor".as_ptr().cast());
+            crate::message::emsg_cstr(c"E446: No file name under cursor");
         } else {
             crate::message::semsg_fmt(
                 c"E447: Can't find file \"%s\" in path".as_ptr().cast(),

@@ -419,7 +419,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
         }
         if count < 1 {
             let msg = format!("E292: Invalid count for del_bytes(): {}", i64::from(count));
-            retired::siemsg_bytes(msg.as_ptr(), msg.len());
+            reovim_base::upcalls::siemsg(msg.as_bytes());
             return 0;
         }
         if reovim_base::live_state::delcombine()

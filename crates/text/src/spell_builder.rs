@@ -15,7 +15,7 @@ use crate::upcalls::{
 };
 use core::ffi::CStr;
 use reovim_base::paths::path_tail_cstr as path_tail;
-use reovim_base::upcalls::emsg_cstr as emsg;
+use reovim_base::upcalls::emsg_cstr;
 
 const MAXPATHL: usize = 4096;
 const MAXREGIONS: usize = 8;
@@ -74,16 +74,12 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
         let wf = wfname.as_ptr();
 
         if incount <= 0 {
-            emsg(c"E474: Invalid argument".as_ptr().cast());
+            emsg_cstr(c"E474: Invalid argument");
         } else if CStr::from_ptr(path_tail(wf).cast())
             .to_bytes()
             .contains(&b'_')
         {
-            emsg(
-                c"E751: Output file name must not have region name"
-                    .as_ptr()
-                    .cast(),
-            );
+            emsg_cstr(c"E751: Output file name must not have region name");
         } else if incount > MAXREGIONS as isize {
             crate::spell_affix::semsg_fmt(
                 b"E754: Only up to %d regions supported",
@@ -93,7 +89,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
             let incount = incount as usize;
             // Check for overwriting before doing things that may take a lot of time.
             if !over_write && os_path_exists(wf) {
-                emsg(c"E13: File exists (add ! to override)".as_ptr().cast());
+                emsg_cstr(c"E13: File exists (add ! to override)");
                 return;
             }
             if os_isdir(wf) {

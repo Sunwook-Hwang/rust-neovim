@@ -109,7 +109,7 @@ pub(crate) fn reovim_qf_initialize(
                         }
                         result = (*list).count;
                     } else {
-                        crate::message::emsg(c"E47: Error while reading errorfile".as_ptr().cast());
+                        crate::message::emsg_cstr(c"E47: Error while reading errorfile");
                         failed = true;
                     }
                 }
@@ -396,10 +396,7 @@ pub(crate) fn reovim_qf_get_entry(list: &List, n: i32, dir: i32, index: &mut i32
     match get_safe(list, n, dir, index) {
         Ok(opt) => opt.map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut()),
         Err(()) => {
-            // SAFETY: Static NUL-terminated error message on the editor main thread.
-            unsafe {
-                crate::message::emsg(c"E553: No more items".as_ptr().cast());
-            }
+            crate::message::emsg_cstr(c"E553: No more items");
             ptr::null_mut()
         }
     }

@@ -56,7 +56,7 @@ pub(crate) use crate::upcalls::reovim_upcall_l2s_ml_get_buf as get_line;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_islower as is_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_isupper as is_upper;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_toupper as case_upper;
-pub(crate) use reovim_base::upcalls::emsg_cstr as message;
+pub(crate) use reovim_base::upcalls::emsg_cstr;
 pub(crate) fn format_regex_bt_error(kind: i32, magic: bool, c: i32) -> Option<(bool, String)> {
     let slash = if magic { "" } else { "\\" };
     let ch = (c as u8) as char;
@@ -184,19 +184,12 @@ pub fn strnicmp(a: &[u8], b: &[u8]) -> i32 {
     compare(a, b)
 }
 #[inline]
-pub(crate) fn emsg_cstr(msg: &core::ffi::CStr) {
-    // SAFETY: `msg` is a valid NUL-terminated CStr on the editor thread.
-    unsafe { message(msg.as_ptr().cast()) }
-}
-#[inline]
 pub(crate) fn siemsg_str(msg: &str) {
-    // SAFETY: `msg` is valid UTF-8 for `msg.len()` bytes on the editor thread.
-    unsafe { crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len()) }
+    reovim_base::upcalls::siemsg(msg.as_bytes());
 }
 #[inline]
 pub(crate) fn semsg_str(msg: &str) {
-    // SAFETY: `msg` is valid UTF-8 for `msg.len()` bytes on the editor thread.
-    unsafe { crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len()) }
+    reovim_base::upcalls::semsg(msg.as_bytes());
 }
 pub(crate) fn report_pattern_error(kind: i32, magic: bool, c: i32, set_rc_did_emsg: bool) {
     if let Some((is_internal, msg)) = format_regex_bt_error(kind, magic, c) {
@@ -2764,7 +2757,7 @@ safe_kernel!(prog_magic_wrong,()->i32, {
         return 0;
     }
     if *p.cast::<u8>().add(bt_program_offset()) != 0o234 {
-        message(c"E44: Corrupted regexp program".as_ptr().cast());
+        emsg_cstr(c"E44: Corrupted regexp program");
         return 1;
     }
     0
@@ -5483,7 +5476,7 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
                 expr = expr.add(advance);
             }
             RegexEngineDirective::Invalid => {
-                message(c"E864: \\%#= can only be followed by 0, 1, or 2. The automatic engine will be used ".as_ptr().cast());
+                emsg_cstr(c"E864: \\%#= can only be followed by 0, 1, or 2. The automatic engine will be used ");
                 compiler_engine_set(0);
             }
         }

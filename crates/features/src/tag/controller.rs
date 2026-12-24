@@ -61,10 +61,7 @@ const ERRORS: [&CStr; 8] = [
     c"E428: Cannot go beyond last matching tag",
 ];
 fn error(id: usize) {
-    // SAFETY: Static error string translated and emitted on the editor main thread.
-    unsafe {
-        crate::message::reovim_emsg(super::display::translate(ERRORS[id].as_ptr().cast()));
-    }
+    crate::message::emsg_cstr(ERRORS[id]);
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TagLookupMessage {

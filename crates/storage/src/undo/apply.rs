@@ -61,7 +61,7 @@ pub fn undo_apply(undo: bool, event: bool) {
             if !validate_entry_bounds(top, bottom, line_count) {
                 retired::unblock_autocmds();
                 const MSG: &[u8] = b"E438: u_undo: line numbers wrong";
-                crate::upcalls::reovim_upcall_l0_siemsg_bytes(MSG.as_ptr(), MSG.len());
+                reovim_base::upcalls::siemsg(MSG);
                 retired::changed(buf.as_ptr());
                 return;
             }

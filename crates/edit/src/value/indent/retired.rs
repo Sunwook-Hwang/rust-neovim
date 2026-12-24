@@ -20,7 +20,7 @@ pub(super) use crate::input::edit::retired::{
 };
 pub(crate) use crate::input::edit::ui::reovim_get_nolist_virtcol as get_nolist_virtcol;
 pub(super) use crate::input::os::retired::line_breakcheck;
-use crate::message::emsg;
+use crate::message::{emsg, emsg_cstr};
 use crate::options::copy_option_part;
 pub(super) use crate::regex::{
     entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
@@ -144,15 +144,6 @@ pub(crate) extern "C" fn native_tabstop() -> i32 {
     crate::value::window::host::curbuf_live().map_or(0, |b| {
         b.read(reovim_state::typed_refs::buf::TABSTOP_VALUE) as i32
     })
-}
-
-/// Emits a NUL-terminated diagnostic message via `emsg`.
-#[inline]
-fn emsg_cstr(msg: &CStr) {
-    // SAFETY: `msg` is a valid NUL-terminated error string on the main editor thread.
-    unsafe {
-        emsg(msg.as_ptr().cast());
-    }
 }
 
 /// Pending screen redraw scope for the current buffer.

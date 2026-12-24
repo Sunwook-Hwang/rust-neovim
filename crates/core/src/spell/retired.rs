@@ -9,7 +9,7 @@ use crate::{
     fileio::retired::c_buf_reload as buf_reload,
     garray::string_len,
     message::{
-        emsg, reovim_give_warning, reovim_msg, reovim_msg_clr_eos, reovim_msg_outtrans_long,
+        emsg_cstr, reovim_give_warning, reovim_msg, reovim_msg_clr_eos, reovim_msg_outtrans_long,
         reovim_msg_puts, reovim_msg_start,
     },
     startup::globals_retired,
@@ -253,7 +253,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
     unsafe {
         match kind {
             1 => {
-                emsg(s(c"E1280: Illegal character in word"));
+                emsg_cstr(c"E1280: Illegal character in word");
             }
             2 => {
                 crate::message::semsg_bytes(b"E764: Option 'spellfile' is not set");
@@ -267,7 +267,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
                 crate::message::semsg_bytes(&buf[..written]);
             }
             4 => {
-                emsg(s(c"E139: File is loaded in another buffer"));
+                emsg_cstr(c"E139: File is loaded in another buffer");
             }
             5 | 8 => {
                 let nb = globals_retired::NameBuff.get().cast::<u8>();

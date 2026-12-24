@@ -34,7 +34,7 @@ pub(crate) use crate::completion::user_context::set_context_in_user_cmd;
 use crate::decoration::{ApiDict, ApiString};
 use crate::garray::GArray;
 pub(in crate::completion) use crate::keycodes::retired::entry_replace_termcodes as replace_termcodes;
-pub(in crate::completion) use crate::message::{emsg, msg_putchar};
+pub(in crate::completion) use crate::message::{emsg_cstr, msg_putchar};
 use crate::startup::globals_retired;
 use crate::upcalls_l4_eval::Getter;
 pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
@@ -370,10 +370,7 @@ pub(in crate::completion) static addr_type_complete: Addresses = Addresses([
 // `reovim_execution_lua` -> `nlua_do_ucmd`) are replaced by that function.
 
 fn emit_emsg(message: &CStr) {
-    // SAFETY: `message` is a static NUL-terminated error string on the editor main thread.
-    unsafe {
-        emsg(s(message));
-    }
+    emsg_cstr(message);
 }
 
 fn emit_semsg_str(format: &CStr, arg: *const u8) {

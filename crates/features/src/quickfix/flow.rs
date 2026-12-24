@@ -252,7 +252,7 @@ fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> bool {
     unsafe {
         if code == b'D' as i32 {
             if !f.has_filename() {
-                crate::message::emsg(c"E379: Missing or empty directory name".as_ptr().cast());
+                crate::message::emsg_cstr(c"E379: Missing or empty directory name");
                 return false;
             }
             if push_path(f.filename_ptr(), &mut (*list).directories, false).is_null() {

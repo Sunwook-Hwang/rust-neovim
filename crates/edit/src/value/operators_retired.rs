@@ -99,7 +99,6 @@ use crate::input::register::retired::entry_op_yank as op_yank;
 use crate::input::register::retired::entry_op_yank_reg as op_yank_reg;
 use crate::input::register::retired::entry_shift_delete_registers as shift_delete_registers;
 use crate::input::register::retired::entry_valid_yank_reg as valid_yank_reg;
-use crate::message::retired::msg::emsg;
 pub(crate) use crate::message::retired::msg::internal_error;
 use crate::message::retired::msg::msg;
 use crate::message::retired::msg::msg_keep;

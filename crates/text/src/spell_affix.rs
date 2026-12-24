@@ -291,10 +291,7 @@ fn format_c_bytes(fmt: &[u8], args: &[FormatArg<'_>]) -> Vec<u8> {
 
 pub(crate) fn semsg_fmt(fmt: &[u8], args: &[FormatArg<'_>]) {
     let formatted = format_c_bytes(fmt, args);
-    // SAFETY: `formatted` is a valid byte slice for the duration of the upcall.
-    unsafe {
-        crate::upcalls::reovim_upcall_l0_semsg_bytes(formatted.as_ptr(), formatted.len());
-    }
+    reovim_base::upcalls::semsg(&formatted);
 }
 
 pub(crate) fn smsg_fmt(_: i32, fmt: &[u8], args: &[FormatArg<'_>]) {

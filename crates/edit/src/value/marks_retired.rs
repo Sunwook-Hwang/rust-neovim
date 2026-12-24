@@ -119,10 +119,10 @@ pub(super) fn emit_mark_ui_error(err: MarkUiError<'_>) {
                 );
             }
             MarkUiError::InvalidArgument => {
-                crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
+                crate::message::emsg_cstr(c"E474: Invalid argument");
             }
             MarkUiError::ArgumentRequired => {
-                crate::message::emsg(c"E471: Argument required".as_ptr().cast());
+                crate::message::emsg_cstr(c"E471: Argument required");
             }
             MarkUiError::InvalidArgumentDetail(arg) => {
                 crate::message::semsg_fmt(

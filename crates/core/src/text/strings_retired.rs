@@ -61,10 +61,7 @@ pub(crate) unsafe fn format_error(kind: i32, arg: i32, fmt: *const u8) {
             crate::message::siemsg_bytes(msg.as_bytes());
         }
         FormatErrorAction::TooManyArgs => {
-            // SAFETY: Static NUL-terminated error message literal.
-            unsafe {
-                crate::message::emsg(c"E767: Too many arguments to printf()".as_ptr().cast());
-            }
+            crate::message::emsg_cstr(c"E767: Too many arguments to printf()");
         }
     }
 }

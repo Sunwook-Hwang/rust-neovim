@@ -15,7 +15,7 @@ use core::ptr;
 pub(crate) use crate::allocation::xrealloc;
 pub(crate) use crate::ffi::libc_ext::abort;
 pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::message::emsg;
+use crate::message::emsg_cstr;
 pub(crate) use crate::text::case_compare::strncasecmp;
 
 pub(crate) use reovim_state::xmalloc_u8 as xmalloc;
@@ -515,9 +515,9 @@ pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const
                     &[FormatArg::Str(text)],
                 )
             }
-            1 => _ = emsg(reovim_base::errors::E_INVARG.as_ptr().cast()),
-            3 => _ = emsg(reovim_base::errors::E_INVCHANJOB.as_ptr().cast()),
-            4 => _ = emsg(reovim_base::errors::E_INVCHAN.as_ptr().cast()),
+            1 => _ = emsg_cstr(reovim_base::errors::E_INVARG),
+            3 => _ = emsg_cstr(reovim_base::errors::E_INVCHANJOB),
+            4 => _ = emsg_cstr(reovim_base::errors::E_INVCHAN),
             _ => {
                 let mut buf = [0u8; IOSIZE];
                 let cmd_bytes = if text.is_null() {

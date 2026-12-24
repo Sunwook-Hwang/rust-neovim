@@ -33,7 +33,7 @@ use reovim_base::typed_refs::{buf, win};
 use crate::ffi::libc_ext::nl_langinfo;
 use crate::ffi::libc_ext::{setlocale, strcmp, towlower, towupper};
 use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::message::retired::msg::emsg;
+use crate::message::emsg_cstr;
 use crate::message::retired::msg::msg;
 pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
@@ -453,17 +453,12 @@ pub extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
     let Some(err) = format_width_error(kind, value, &mut buf) else {
         return;
     };
-    // SAFETY: Emits translated static or stack-formatted error message on the main thread.
-    unsafe {
-        match err {
-            WidthError::Static(msg_cstr) => {
-                emsg(crate::os_shell::reovim_text_gettext(
-                    msg_cstr.as_ptr().cast(),
-                ));
-            }
-            WidthError::Formatted(n) => {
-                crate::message::semsg_bytes(&buf[..n]);
-            }
+    match err {
+        WidthError::Static(msg_cstr) => {
+            emsg_cstr(msg_cstr);
+        }
+        WidthError::Formatted(n) => {
+            crate::message::semsg_bytes(&buf[..n]);
         }
     }
 }

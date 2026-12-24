@@ -33,10 +33,7 @@ impl NavigationError {
     }
 
     fn emit(self) {
-        // SAFETY: Message is a static NUL-terminated Vim error literal.
-        unsafe {
-            crate::message::emsg(self.message().as_ptr().cast());
-        }
+        crate::message::emsg_cstr(self.message());
     }
 }
 

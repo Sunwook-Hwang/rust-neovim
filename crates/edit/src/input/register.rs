@@ -227,21 +227,6 @@ pub mod reg_hf {
     pub(crate) fn missing_buffer_format() -> *const u8 {
         reovim_base::errors::E_NOBUFNR.as_ptr().cast()
     }
-    #[inline(always)]
-    pub(crate) fn multiline_error_text() -> *const u8 {
-        c"E883: Search pattern and expression register may not contain two or more lines"
-            .as_ptr()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn execution_error_texts() -> [*const u8; 4] {
-        [
-            c"E748: No previously used register".as_ptr().cast(),
-            reovim_base::errors::E_NOLASTCMD.as_ptr().cast(),
-            reovim_base::errors::E_NOINSTEXT.as_ptr().cast(),
-            reovim_base::errors::E_NOPREVRE.as_ptr().cast(),
-        ]
-    }
 }
 pub(crate) mod host {
     use super::*;
@@ -315,21 +300,12 @@ pub(crate) mod host {
     }
     #[inline]
     pub(crate) fn execution_error(kind: i32) {
-        // SAFETY: Single-threaded editor runtime; static error texts and message output are live.
-        unsafe {
-            let index = if kind == 0 {
-                0
-            } else if kind == 1 {
-                1
-            } else if kind == 2 {
-                2
-            } else {
-                3
-            };
-            crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(
-                reg_hf::execution_error_texts()[index],
-            ));
-        }
+        crate::message::emsg_cstr(match kind {
+            0 => c"E748: No previously used register",
+            1 => reovim_base::errors::E_NOLASTCMD,
+            2 => reovim_base::errors::E_NOINSTEXT,
+            _ => reovim_base::errors::E_NOPREVRE,
+        });
     }
     pub(crate) use crate::command::ex_cmds_retired::retired_check_fname as check_filename;
     pub(crate) use crate::input::prompt::external_messages as ui_messages;
@@ -884,7 +860,7 @@ export!(reovim_write_reg_contents,(name:i32,text:*const u8,length:isize,append:i
 export!(reovim_write_reg_contents_lst,(name:i32,strings:*mut *mut u8,append:bool,motion:i32,width:i32)->(),h,{
     if matches!(name,47|61) {
         let text=if (*strings).is_null() {c"".as_ptr().cast::<u8>()}
-            else {if !(*strings.add(1)).is_null() {crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(reg_hf::multiline_error_text()));return;}*strings};
+            else {if !(*strings.add(1)).is_null() {crate::message::emsg_cstr(c"E883: Search pattern and expression register may not contain two or more lines");return;}*strings};
         reovim_write_reg_contents_ex(name,text,-1,append,motion,width);return;
     }
     if name==95 {return;}

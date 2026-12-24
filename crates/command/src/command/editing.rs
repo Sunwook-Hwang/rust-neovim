@@ -33,14 +33,12 @@ use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_text_locked as text_locked,
 };
 use reovim_state::typed_refs::{LiveTabpage, LiveWindow, LiveWindowMut, buf, win};
-fn editing_error_text(kind: i32) -> *const u8 {
+fn editing_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
-        0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
-            .as_ptr()
-            .cast(),
-        1 => c"E749: Empty buffer".as_ptr().cast(),
-        2 => c"E501: At end-of-file".as_ptr().cast(),
-        _ => c"E813: Cannot close autocmd window".as_ptr().cast(),
+        0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode.",
+        1 => c"E749: Empty buffer",
+        2 => c"E501: At end-of-file",
+        _ => c"E813: Cannot close autocmd window",
     }
 }
 fn id(i: usize) -> i32 {
@@ -222,7 +220,7 @@ pub fn reovim_do_exmode() {
         let saved = reovim_base::editor_globals::msg_scroll();
         reovim_base::editor_globals::adjust_redrawing_disabled(1);
         reovim_base::editor_globals::adjust_no_wait_return(1); // message dispatch uses the Native text, without error severity.
-        super::ex_docmd_retired::msg(editing_error_text(0), 0);
+        super::ex_docmd_retired::msg(editing_error_text(0).as_ptr().cast(), 0);
         while reovim_base::editor_globals::exmode_active() {
             if reovim_base::editor_globals::ex_normal_busy() > 0
                 && (*normal_native::type_buffer()).length == 0
@@ -253,7 +251,7 @@ pub fn reovim_do_exmode() {
                     & id(8)
                     != 0
                 {
-                    emsg(editing_error_text(1));
+                    crate::message::emsg_cstr(editing_error_text(1));
                 } else {
                     if super::ex_docmd_retired::ex_pressedreturn() {
                         super::ex_docmd_retired::msg_scroll_flush();
@@ -271,7 +269,7 @@ pub fn reovim_do_exmode() {
             } else if super::ex_docmd_retired::ex_pressedreturn()
                 && !reovim_base::editor_globals::ex_no_reprint()
             {
-                emsg(editing_error_text(
+                crate::message::emsg_cstr(editing_error_text(
                     if crate::command::ranges::live_buffer()
                         .read(reovim_state::typed_refs::buf::MLFLAGS)
                         & id(8)

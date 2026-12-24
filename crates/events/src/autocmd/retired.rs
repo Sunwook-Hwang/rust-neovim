@@ -11,7 +11,7 @@ use super::{
     registry, triggers,
 };
 use crate::{
-    message::{emsg, msg_putchar},
+    message::{emsg_cstr, msg_putchar},
     script::api_object::{ApiObject, ApiString},
     value::abi_types::{Commands, Config},
     value::{Callback, abi_types::AutoCommandSave},
@@ -426,7 +426,7 @@ pub(super) fn reovim_autocmd_group_message(kind: i32, name: Option<&CStr>) {
                 );
             }
             1 => {
-                emsg(c"E936: Cannot delete the current group".as_ptr().cast());
+                emsg_cstr(c"E936: Cannot delete the current group");
             }
             2 => give_warning(
                 c"W19: Deleting augroup that is still in use"
@@ -523,14 +523,10 @@ pub(super) fn reovim_autocmd_command_message(kind: i32, text: Option<&CStr>, num
             9 => msg_puts_title(c"\n--- Autocommands ---".as_ptr().cast()),
             // _(e_argreq), _(e_cannot_define_autocommands_for_all_events)
             10 => {
-                emsg(c"E471: Argument required".as_ptr().cast());
+                emsg_cstr(c"E471: Argument required");
             }
             11 => {
-                emsg(
-                    c"E1155: Cannot define autocommands for ALL events"
-                        .as_ptr()
-                        .cast(),
-                );
+                emsg_cstr(c"E1155: Cannot define autocommands for ALL events");
             }
             _ => {}
         }
@@ -557,10 +553,7 @@ pub(super) fn reovim_autocmd_set_bang(number: i64) {
 }
 
 pub(super) fn reovim_autocmd_deep_error() {
-    // SAFETY: Static NUL-terminated error message on the main thread.
-    unsafe {
-        emsg(c"E218: Autocommand nesting too deep".as_ptr().cast());
-    }
+    emsg_cstr(c"E218: Autocommand nesting too deep");
 }
 
 pub(super) fn reovim_autocmd_stack_check(_before: i32) {}
@@ -579,11 +572,7 @@ pub(super) fn reovim_autocmd_dispatch_message(kind: i32, text: Option<&CStr>) {
     // SAFETY: Format strings are static literals; `text_ptr` is a valid NUL-terminated C string.
     unsafe {
         if kind == 0 {
-            emsg(
-                c"E217: Can't execute autocommands for ALL events"
-                    .as_ptr()
-                    .cast(),
-            );
+            emsg_cstr(c"E217: Can't execute autocommands for ALL events");
         } else {
             crate::message::smsg_fmt(
                 0,

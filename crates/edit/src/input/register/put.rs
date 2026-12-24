@@ -154,14 +154,7 @@ fn empty_register(name: i32) {
 
 #[inline]
 fn too_long() {
-    // SAFETY: Single-threaded editor runtime; static error message global is live.
-    unsafe {
-        crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(
-            reovim_base::errors::E_RESULTING_TEXT_TOO_LONG
-                .as_ptr()
-                .cast(),
-        ));
-    }
+    crate::message::emsg_cstr(reovim_base::errors::E_RESULTING_TEXT_TOO_LONG);
 }
 
 #[inline]

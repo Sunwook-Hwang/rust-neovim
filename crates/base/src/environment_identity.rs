@@ -38,7 +38,7 @@ fn write_windows_hostname(dst: &mut [u8], wide: &mut [u16]) {
             dst[0] = 0;
             let err = GetLastError();
             let msg = format!("GetComputerNameW failed: {}", err as i32);
-            crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+            crate::upcalls::semsg(msg);
             return;
         }
         wide[size as usize] = 0;
@@ -46,7 +46,7 @@ fn write_windows_hostname(dst: &mut [u8], wide: &mut [u16]) {
         let status = crate::upcalls::reovim_upcall_l0_utf16_to_utf8(wide.as_ptr(), -1, &mut utf8);
         if status != 0 {
             let msg = format!("utf16_to_utf8 failed: {status}");
-            crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+            crate::upcalls::semsg(msg);
             return;
         }
         reovim_text_strlcpy(dst.as_mut_ptr(), utf8, dst.len());

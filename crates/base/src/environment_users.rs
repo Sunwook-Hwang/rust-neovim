@@ -138,7 +138,7 @@ fn collect_usernames() -> Vec<CString> {
                         crate::upcalls::reovim_upcall_l0_utf16_to_utf8(*info.add(i), -1, &mut name);
                     if status != 0 {
                         let msg = format!("utf16_to_utf8 failed: {status}");
-                        crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+                        crate::upcalls::semsg(msg);
                         break;
                     }
                     if !name.is_null() && *name != 0 {

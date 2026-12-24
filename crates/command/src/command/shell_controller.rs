@@ -26,7 +26,7 @@ fn shell_error(kind: i32, text: *const u8) {
     unsafe {
         match kind {
             0 => {
-                crate::message::emsg(c"E483: Can't get temp file name".as_ptr().cast());
+                crate::message::emsg_cstr(c"E483: Can't get temp file name");
             }
             1 => {
                 crate::message::semsg_fmt(
@@ -41,14 +41,12 @@ fn shell_error(kind: i32, text: *const u8) {
                 );
             }
             3 => {
-                crate::message::emsg(
-                    c"E135: *Filter* Autocommands must not change current buffer"
-                        .as_ptr()
-                        .cast(),
+                crate::message::emsg_cstr(
+                    c"E135: *Filter* Autocommands must not change current buffer",
                 );
             }
             _ => {
-                crate::message::emsg(c"E91: 'shell' option is empty".as_ptr().cast());
+                crate::message::emsg_cstr(c"E91: 'shell' option is empty");
             }
         }
     }

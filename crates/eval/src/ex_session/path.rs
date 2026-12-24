@@ -216,7 +216,7 @@ pub(super) fn get_view_file(character: u8) -> Option<CString> {
     // SAFETY: `full` is null or NUL-terminated; `emsg` runs on the main thread.
     let home_bytes = unsafe {
         if full.is_null() {
-            let _ = super::retired::emsg(c"E32: No file name".as_ptr().cast());
+            let _ = super::retired::emsg_cstr(c"E32: No file name");
             return None;
         }
         let home = super::retired::home_replace_save_c(ptr::null(), full);

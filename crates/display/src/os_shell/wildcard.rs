@@ -456,9 +456,7 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
         }
         let name = vim_tempname();
         if name.is_null() {
-            crate::message::emsg(reovim_text_gettext(
-                reovim_base::errors::E_NOTMP.as_ptr().cast(),
-            ));
+            crate::message::emsg_cstr(reovim_base::errors::E_NOTMP);
             return 0;
         }
         let shell_option = reovim_base::option_values::SHELL.read();

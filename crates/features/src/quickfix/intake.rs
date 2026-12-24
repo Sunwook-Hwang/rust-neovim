@@ -73,10 +73,7 @@ fn intake_error(code: i32) {
     let Some(msg) = intake_error_message(code) else {
         return;
     };
-    // SAFETY: `msg` is a static NUL-terminated error message.
-    unsafe {
-        crate::message::emsg(msg.as_ptr().cast());
-    }
+    crate::message::emsg_cstr(msg);
 }
 use crate::options::field;
 fn name(cmd: i32, group: usize) -> *mut u8 {

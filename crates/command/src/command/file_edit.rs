@@ -211,9 +211,7 @@ pub unsafe fn reovim_do_ecmd(
                             wb.write(buf::WINDOWS, nwin - 1);
                         }
                     }
-                    crate::message::emsg(
-                        c"E1546: Cannot switch to a closing buffer".as_ptr().cast(),
-                    );
+                    crate::message::emsg_cstr(c"E1546: Cannot switch to a closing buffer");
                     break 'edit;
                 }
                 if crate::command::ranges::live_window().read(win::ALT_FNUM)

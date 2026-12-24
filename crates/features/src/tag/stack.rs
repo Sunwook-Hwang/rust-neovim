@@ -120,10 +120,7 @@ fn error(code: i32) {
     } else {
         c"E714: List required"
     };
-    // SAFETY: `msg` is a static NUL-terminated error message.
-    unsafe {
-        crate::message::reovim_emsg(msg.as_ptr().cast());
-    }
+    crate::message::emsg_cstr(msg);
 }
 
 // Immutable literal hashes avoid recomputation; table and values stay live.
