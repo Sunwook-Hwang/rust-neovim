@@ -3164,6 +3164,11 @@ fn ml_append_flush_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags:
     ml_append_live(buf, n, text, flags)
 }
 
+/// Puts `text` behind line `n` of a buffer that has lines; false when there is no such line.
+pub(crate) fn append_line(buf: &mut LiveBufferMut<'_>, n: i32, text: &CStr) -> bool {
+    !lines_mut(buf).file.is_null() && ml_append_flush_live(buf, n, text.to_bytes_with_nul(), 0) != 0
+}
+
 /// # Safety
 /// Current-buffer globals remain live through open/flush callbacks; input survives those callbacks.
 pub unsafe extern "C-unwind" fn reovim_ml_append_current(

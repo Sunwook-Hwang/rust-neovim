@@ -1826,10 +1826,12 @@ fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
 }
 pub(crate) fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
     let w = live_window(window);
+    let foldmethod = w.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
+    let method = |index, letter| method_matches(foldmethod, index, letter);
     // SAFETY: `window` is a live `win_T` with an initialized fold tree on the main thread.
     unsafe {
         if reovim_base::editor_globals::disable_fold_update() != 0
-            || (*host::state() & MODE_INSERT != 0 && !window_method(w, 0, b'i'))
+            || (*host::state() & MODE_INSERT != 0 && !method(0, b'i'))
             || reovim_base::editor_globals::need_diff_redraw()
         {
             return;
@@ -1850,11 +1852,11 @@ pub(crate) fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
                 fold.small = NONE;
             }
         }
-        if window_method(w, 0, b'i')
-            || window_method(w, 1, b'x')
-            || window_method(w, 2, b'r')
-            || window_method(w, 0, b'd')
-            || window_method(w, 0, b's')
+        if method(0, b'i')
+            || method(1, b'x')
+            || method(2, b'r')
+            || method(0, b'd')
+            || method(0, b's')
         {
             let previous = reovim_base::editor_globals::got_int();
             reovim_base::editor_globals::set_got_int(false);

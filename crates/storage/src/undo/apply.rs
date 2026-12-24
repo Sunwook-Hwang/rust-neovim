@@ -72,6 +72,14 @@ pub fn undo_apply(undo: bool, event: bool) {
             } else {
                 &[]
             };
+            // The first text is measured once: most entries of a :global hold one line.
+            let first_text = entry_lines
+                .first()
+                .map_or(c"", |&text| CStr::from_ptr(text.cast()));
+            let text_at = |i: i32| match i {
+                0 => first_text,
+                _ => CStr::from_ptr((*(*entry).lines.add(i as usize)).cast()),
+            };
             let saved_line = (*header).cursor.line;
             if saved_line >= top && saved_line <= top + new_size + 1 {
                 new_cursor = (*header).cursor;
@@ -80,7 +88,7 @@ pub fn undo_apply(undo: bool, event: bool) {
                 let mut i = 0;
                 while i < new_size && i < old_size {
                     let old = memline::ml_get_line_bytes(&mut buf, top + 1 + i);
-                    if CStr::from_ptr(entry_lines[i as usize].cast()).to_bytes() != old {
+                    if text_at(i).to_bytes() != old {
                         break;
                     }
                     i += 1;
@@ -94,9 +102,14 @@ pub fn undo_apply(undo: bool, event: bool) {
                 }
             }
             let mut empty = false;
+            // One line for one line: the array serves again.
+            let kept_array = (old_size, new_size) == (1, 1);
             let new_array = if old_size > 0 {
-                let array = allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
-                    .cast::<*mut u8>();
+                let array = if kept_array {
+                    (*entry).lines
+                } else {
+                    allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize).cast()
+                };
                 let array_slice = core::slice::from_raw_parts_mut(array, old_size as usize);
                 for (i, slot) in array_slice.iter_mut().enumerate() {
                     *slot = memline::ml_dup_line(&mut buf, top + 1 + i as i32);
@@ -108,16 +121,16 @@ pub fn undo_apply(undo: bool, event: bool) {
                 ptr::null_mut()
             };
             retired::check_cursor_lnum(curwin);
-            if !entry_lines.is_empty() {
-                for (i, &text) in entry_lines.iter().enumerate() {
-                    let line = top + i as i32;
-                    if empty && line == 0 {
-                        memline::reovim_ml_replace_current(1, text, true);
-                    } else {
-                        memline::reovim_ml_append_current(line, text, 0, 0);
-                    }
-                    allocation::reovim_xfree(text.cast());
+            for i in 0..new_size {
+                let (line, text) = (top + i, text_at(i));
+                if empty && line == 0 {
+                    memline::reovim_ml_replace_current(1, text.as_ptr().cast_mut().cast(), true);
+                } else {
+                    memline::append_line(&mut buf, line, text);
                 }
+                allocation::reovim_xfree(text.as_ptr().cast_mut().cast());
+            }
+            if new_size > 0 && !kept_array {
                 allocation::reovim_xfree((*entry).lines.cast());
             }
             if old_size != new_size {

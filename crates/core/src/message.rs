@@ -1055,6 +1055,20 @@ fn puts_bytes(bytes: &[u8], highlight: i32, history: bool) {
     deliver_bytes(bytes, highlight, history, bytes.is_empty());
 }
 
+/// How many bytes at the start of `bytes` are printable ASCII letters that stand alone: one cell
+/// each, whatever 'isprint' says. The last letter before a byte of a longer character is left out,
+/// a composing character may follow it.
+fn plain_letters(bytes: &[u8]) -> usize {
+    let run = bytes
+        .iter()
+        .position(|byte| !matches!(byte, b' '..=b'~'))
+        .unwrap_or(bytes.len());
+    match bytes.get(run) {
+        Some(0x80..) => run.saturating_sub(1),
+        _ => run,
+    }
+}
+
 fn cluster_slice(bytes: &[u8], bounded: bool) -> i32 {
     let arabic = host::arabic_bidi_active();
     let mut cb = |a: i32, b: i32, state: &mut i32| -> bool {
@@ -1150,6 +1164,12 @@ fn outtrans_part(bytes: &[u8], highlight: i32, history: bool, empty_text: bool) 
         highlight
     };
     while pos < bytes.len() && !reovim_base::editor_globals::got_int() {
+        let letters = plain_letters(&bytes[pos..]);
+        if letters > 0 {
+            pos += letters;
+            result += letters as i32;
+            continue;
+        }
         let rest = &bytes[pos..];
         let size = cluster_slice(rest, true);
         if size > 1 {
@@ -3128,6 +3148,12 @@ fn screen_size_bytes(bytes: &[u8]) -> i32 {
     let mut offset = 0usize;
     let mut width = 0i32;
     while offset < bytes.len() && bytes[offset] != 0 {
+        let letters = plain_letters(&bytes[offset..]);
+        if letters > 0 {
+            offset += letters;
+            width = width.wrapping_add(letters as i32);
+            continue;
+        }
         let rest = &bytes[offset..];
         width = width.wrapping_add(pointer_cells_slice(rest));
         offset += (cluster_slice(rest, false) as usize).max(1);
@@ -7109,6 +7135,12 @@ mod tests {
     fn stage3_safe_cluster_progress_and_pager_helpers_work() {
         // Pure Safe Rust cluster_slice handles ASCII, UTF-8, and combining marks.
         assert_eq!(super::cluster_slice(b"abc", true), 1);
+        assert_eq!(super::plain_letters(b""), 0);
+        assert_eq!(super::plain_letters(b" az~"), 4);
+        assert_eq!(super::plain_letters(b"ab\tc"), 2);
+        assert_eq!(super::plain_letters(b"\x7fab"), 0);
+        assert_eq!(super::plain_letters("ae\u{0301}x".as_bytes()), 1);
+        assert_eq!(super::plain_letters("e\u{0301}".as_bytes()), 0);
         assert_eq!(super::cluster_slice("한a".as_bytes(), false), 3);
         assert_eq!(super::cluster_slice("e\u{0301}x".as_bytes(), false), 3);
 
