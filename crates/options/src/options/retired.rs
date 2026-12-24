@@ -87,7 +87,6 @@ pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsete
 pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
 pub(crate) use crate::options::option_retired::buffer_option_operations;
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
-pub use crate::options::option_retired::c_find_option_len as find_option_len;
 pub use crate::options::option_retired::c_get_option as get_option;
 pub(crate) use crate::options::option_retired::c_reovim_buffer_option_callback as reovim_buffer_option_callback;
 pub(crate) use crate::options::option_retired::c_reovim_dependent_option_fields as reovim_dependent_option_fields;

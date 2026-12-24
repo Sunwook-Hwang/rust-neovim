@@ -18,7 +18,7 @@ pub use reovim_base::options_consts::*;
 mod direct;
 pub mod initial;
 pub mod lifecycle;
-pub mod lookup;
+pub use reovim_base::option_lookup as lookup;
 pub mod option_retired;
 mod parse;
 mod refs;
@@ -2065,9 +2065,9 @@ export!(reovim_find_option_end, (argument:*const u8, index:*mut i32) -> *const u
     let tty = reovim_find_tty_option_end(argument);
     if !tty.is_null() { *index = -1; return tty; }
     if !(*argument).is_ascii_alphabetic() { *index = -1; return ptr::null(); }
-    let length = bytes(argument).iter().take_while(|c| c.is_ascii_alphabetic()).count();
-    *index = crate::options::retired::find_option_len(argument,length);
-    argument.add(length)
+    let name = bytes(argument).split(|c| !c.is_ascii_alphabetic()).next().unwrap_or_default();
+    *index = lookup::find(name);
+    argument.add(name.len())
 });
 
 fn global_local_option(index: i32) -> bool {
@@ -3529,7 +3529,7 @@ export!(reovim_vimoption2dict, (option:*mut c_void, flags:i32, buffer:*mut c_voi
 });
 export!(reovim_get_vimoption, (name:OptionString, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:*mut c_void, error:*mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, {
 
-    let index = crate::options::retired::find_option_len(name.data,name.size);
+    let index = if name.data.is_null() { -1 } else { lookup::find(core::slice::from_raw_parts(name.data, name.size)) };
     if index == -1 { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(error,name.data); return crate::script::api_object::ApiDict{size:0,capacity:0,items:ptr::null_mut()}; }
     reovim_vimoption2dict(lifecycle::reovim_get_option(index),flags,buffer,window,arena)
 });
@@ -3677,7 +3677,7 @@ export!(reovim_ExpandOldSetting, (count:*mut i32, matches:*mut *mut *mut u8) -> 
     *count = 0;
     *matches = crate::allocation::xmalloc(size_of::<*mut u8>()).cast();
     let state = &*crate::options::retired::reovim_option_completion_state();
-    if *state.index == -1 { *state.index = crate::options::retired::find_option_len(state.name,bytes(state.name).len()); }
+    if *state.index == -1 { *state.index = lookup::find(bytes(state.name)); }
     let value = if *state.index != -1 {
         reovim_option_value2string(lifecycle::reovim_get_option(*state.index),*state.flags);
         crate::options::host::name_buffer()

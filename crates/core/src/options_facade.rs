@@ -238,14 +238,7 @@ pub mod lifecycle {
     pub use up::reovim_upcall_opt_lc_set_init_tablocal as set_init_tablocal;
 }
 
-pub mod lookup {
-    use super::*;
-    pub fn find(name: &[u8]) -> i32 {
-        // SAFETY: `name.as_ptr()` is readable for `name.len()` bytes.
-        unsafe { up::reovim_upcall_opt_lk_find(name.as_ptr(), name.len()) }
-    }
-    pub use up::reovim_upcall_opt_lk_reovim_find_option as reovim_find_option;
-}
+pub use reovim_base::option_lookup as lookup;
 
 pub mod strings {
     use super::*;

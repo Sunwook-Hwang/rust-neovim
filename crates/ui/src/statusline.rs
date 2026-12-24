@@ -2387,11 +2387,8 @@ fn stl_basic_value(
             b'S' => {
                 if reovim_base::option_values::SHOWCMD.get()
                     && (option_index == INVALID_OPTION
-                        || crate::options::lookup::reovim_find_option(
-                            reovim_base::option_values::SHOWCMDLOC
-                                .read()
-                                .as_ptr()
-                                .cast(),
+                        || crate::options::lookup::find(
+                            reovim_base::option_values::SHOWCMDLOC.read().to_bytes(),
                         ) == option_index)
                 {
                     let showcmd = reovim_base::editor_globals::showcmd_buf();

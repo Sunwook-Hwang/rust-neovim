@@ -31,8 +31,6 @@ check_upcall_opt!(
     (*mut c_void, *mut c_void)
 );
 check_upcall_opt!(reovim_upcall_opt_lc_set_init_tablocal, ());
-check_upcall_opt!(reovim_upcall_opt_lk_find, (*const u8, usize) -> i32);
-check_upcall_opt!(reovim_upcall_opt_lk_reovim_find_option, (*const u8) -> i32);
 check_upcall_opt!(reovim_upcall_opt_or_c_buf_copy_options, (*mut c_void, i32));
 check_upcall_opt!(reovim_upcall_opt_or_c_csh_like_shell, () -> i32);
 check_upcall_opt!(

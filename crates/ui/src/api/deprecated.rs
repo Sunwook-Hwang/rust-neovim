@@ -365,7 +365,7 @@ fn get_option(from: *mut c_void, scope: OptionScope, name: String, e: &mut Error
     // SAFETY: `name.data` is NUL-terminated and option lookups run on the main thread.
     unsafe {
         let name_bytes = CStr::from_ptr(name.data.cast()).to_bytes();
-        let idx = options::lookup::reovim_find_option(name.data);
+        let idx = options::lookup::find(name_bytes);
         if idx == -1 {
             invalid(e, c"option name", Some(name_bytes), 0, true);
             return NIL;
@@ -403,7 +403,7 @@ fn set_option(
     // SAFETY: `name.data` is NUL-terminated and option mutation runs on the main thread.
     unsafe {
         let name_bytes = CStr::from_ptr(name.data.cast()).to_bytes();
-        let idx = options::lookup::reovim_find_option(name.data);
+        let idx = options::lookup::find(name_bytes);
         if idx == -1 {
             invalid(e, c"option name", Some(name_bytes), 0, true);
             return;

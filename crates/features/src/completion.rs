@@ -1203,7 +1203,7 @@ safe_export!(reovim_set_context_in_set_cmd, (xp:&Expand,argument:&CStr,option_fl
             *state.name.add(3) = b1;
         }
         SetOptionName::Plain { len } => {
-            index = crate::options::retired::find_option_len(name_ptr, len);
+            index = crate::options::lookup::find(&bytes(name_ptr)[..len]);
             if index == -1 || option_hidden(index) {
                 xp.context.set(expand::NOTHING);
                 return;
