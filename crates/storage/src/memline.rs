@@ -438,9 +438,11 @@ impl<'a> LockedDataBlock<'a> {
             let end_rel = offset - DATA_HEADER_BYTES;
             self.body.copy_within(old_start_rel..end_rel, dst_rel);
             let chunks = self.indices_chunks_mut(count as usize + 1);
-            for i in (slot..count as usize).rev() {
-                let shifted = u32::from_ne_bytes(chunks[i]).wrapping_sub(len_u32);
-                chunks[i + 1] = shifted.to_ne_bytes();
+            chunks.copy_within(slot..count as usize, slot + 1);
+            for chunk in &mut chunks[slot + 1..] {
+                *chunk = u32::from_ne_bytes(*chunk)
+                    .wrapping_sub(len_u32)
+                    .to_ne_bytes();
             }
             (offset - len) as u32
         } else {
@@ -487,10 +489,12 @@ impl<'a> LockedDataBlock<'a> {
         if end_rel > src_rel {
             self.body.copy_within(src_rel..end_rel, dst_rel);
         }
-        let moved = blk_count - index - k;
-        for j in 0..moved {
-            let shifted = self.index(index + k + j).wrapping_add(total_bytes);
-            self.set_index(index + j, shifted);
+        let slots = self.indices_chunks_mut(blk_count);
+        slots.copy_within(index + k.., index);
+        for slot in &mut slots[index..blk_count - k] {
+            *slot = u32::from_ne_bytes(*slot)
+                .wrapping_add(total_bytes)
+                .to_ne_bytes();
         }
         self.header.free = self.header.free.wrapping_add(total_bytes + 4 * k as u32);
         self.header.start = self.header.start.wrapping_add(total_bytes);
@@ -2567,15 +2571,21 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         buf.write(buf::PREV_LINE_COUNT, cur_count);
     }
     lines_mut(buf).count -= 1;
-    let (size, deleted_copy) = {
+    let need_utf_sizes = buf.read(buf::UPDATE_NEED_CODEPOINTS);
+    let (size, utf_sizes) = {
         let Some(db) = handle.lock_data() else {
             return 0;
         };
-        let (_, size) = db.line_span(index);
-        assert!(size >= 1);
-        (size as i32, db.line_bytes(index)[..size - 1].to_vec())
+        let line = db.line_bytes(index);
+        let (_, text) = line.split_last().expect("a line ends in a NUL");
+        (
+            line.len() as i32,
+            need_utf_sizes.then(|| utflen_slice(text)),
+        )
     };
-    ml_deleted_len_live(buf, &deleted_copy);
+    if reovim_base::editor_globals::inhibit_delete_count() == 0 {
+        ml_add_deleted(buf, size as usize - 1, utf_sizes);
+    }
     if count == 1 {
         lines_mut(buf).locked = ptr::null_mut();
         if let Some(mut mf) = buf.linked_mut::<MemfileTag>(BUF_MEMFILE) {

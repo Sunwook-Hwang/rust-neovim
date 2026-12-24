@@ -1,7 +1,7 @@
 //! `:sort` and `:uniq`: the argument, the per-line keys and the rewrite of the range.
 use super::{
     arguments::check_nextcmd_offset,
-    ex_cmds_retired::ExCmdsRuntimeState,
+    ex_cmds_retired::{ExCmdsRuntimeState, printing_native},
     line_editing::{Extent, append_line, delete_line, save_range, splice_marks},
     operations::cursor,
     printing::compare_text,
@@ -548,8 +548,8 @@ fn uniq_range(e: &mut ExCommand<'_>) -> Option<()> {
 
     let (first, last) = (e.line1, e.line2);
     let mut count = last - first + 1;
+    let exact = !printing_native::locale_sort() && !printing_native::ignore_case_sort();
     let mut text = Vec::new();
-    let mut key = Vec::new();
     let mut previous = Vec::new();
     let mut continuing = false;
     let mut next_unmatched = false;
@@ -558,16 +558,32 @@ fn uniq_range(e: &mut ExCommand<'_>) -> Option<()> {
     let mut i = 0;
     while i < count {
         let line = first + i;
-        let bytes = span.of(copy_line(line, &mut text));
-        // An empty key at the start of the line stands for the whole line.
-        let end = if bytes.end > 0 {
-            bytes.end
-        } else {
-            text.len() - 1
-        };
-        set_text(&mut key, &text[bytes.start..end]);
-        let equal =
-            i > 0 && compare_text(terminated(&key), terminated(&previous)) == 0 && !next_unmatched;
+        let equal = with_buf_line(live_buffer(), line, |bytes| {
+            let found = if span.pattern.is_some() {
+                set_text(&mut text, bytes);
+                span.of(terminated(&text))
+            } else {
+                0..bytes.len()
+            };
+            // An empty key at the start of the line stands for the whole line.
+            let end = if found.end > 0 {
+                found.end
+            } else {
+                bytes.len()
+            };
+            let key = &bytes[found.start..end];
+            let same = if exact {
+                previous.strip_suffix(b"\0") == Some(key)
+            } else {
+                set_text(&mut text, key);
+                compare_text(terminated(&text), terminated(&previous)) == 0
+            };
+            let equal = same && i > 0 && !next_unmatched;
+            if !equal {
+                set_text(&mut previous, key);
+            }
+            equal
+        });
         next_unmatched = false;
         let mut remove = 0;
         if equal {
@@ -592,7 +608,6 @@ fn uniq_range(e: &mut ExCommand<'_>) -> Option<()> {
                 remove = line;
             }
             continuing = false;
-            core::mem::swap(&mut key, &mut previous);
         }
         if remove > 0 {
             delete_line(remove);
