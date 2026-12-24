@@ -54,22 +54,24 @@ pub struct ConversionValue {
     pub data: ConversionPayload,
 }
 
+/// How an expression is read. A command is complete when its expression is: nothing asks for more
+/// lines.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EvalArg {
+    /// 1: evaluate it, 0: only parse it.
     pub flags: i32,
-    pub getline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
-    pub cookie: *mut c_void,
-    pub tofree: *mut u8,
 }
 
 impl EvalArg {
     pub const fn parsing() -> Self {
+        Self { flags: 0 }
+    }
+
+    /// For the expression of a command, which is only parsed when the command is skipped.
+    pub const fn for_command(skip: bool) -> Self {
         Self {
-            flags: 0,
-            getline: None,
-            cookie: ptr::null_mut(),
-            tofree: ptr::null_mut(),
+            flags: !skip as i32,
         }
     }
 }

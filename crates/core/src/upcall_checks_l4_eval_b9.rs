@@ -28,11 +28,6 @@ c!(reovim_upcall_l4e_x_var_wrong_func_name, (U, B) -> B);
 c!(reovim_upcall_l4e_x_global_dict, () -> *mut Dict);
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
 c!(reovim_upcall_l4e_x_eval_to_bool, (CV, *mut u8, *mut B, V, B, B) -> B);
-c!(
-    reovim_upcall_l4e_x_fill_evalarg_from_eap,
-    (CV, *mut EvalArg, V, B)
-);
-c!(reovim_upcall_l4e_x_clear_evalarg, (CV, *mut EvalArg, V));
 c!(reovim_upcall_l4e_x_eval0, (CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N);
 c!(reovim_upcall_l4e_x_eval_to_string_skip, (CV, *mut u8, V, B) -> *mut u8);
 c!(reovim_upcall_l4e_x_iteration_eval, (CV, U, *mut B, V, *mut EvalArg) -> V);

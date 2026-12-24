@@ -2701,7 +2701,6 @@ function!(ex_return,reovim_user_ex_return,(command:*mut ExCommand)->(),{
         }
         if returning{(*command).next=ptr::null_mut();}else if (*command).next.is_null(){(*command).next=super::eval_host::next_command(arg);}
         drop(_skip_guard);
-        reovim_clear_evalarg(&mut context,command.cast());
     }
 });
 function!(ex_delfunction,reovim_user_ex_delfunction,(command:*mut ExCommand)->(),{
@@ -2817,8 +2816,7 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
     unsafe {
         let cmd = &mut *command;
         let mut cursor = cmd.arg;
-        let mut context = EvalArg::parsing();
-        reovim_fill_evalarg_from_eap(&mut context, command.cast(), cmd.skip != 0);
+        let mut context = EvalArg::for_command(cmd.skip != 0);
         if cmd.skip != 0 {
             let mut result = empty_value();
             {
@@ -2827,7 +2825,6 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
                     TypvalMut::from_mut(&mut result).clear();
                 }
             }
-            reovim_clear_evalarg(&mut context, command.cast());
             return;
         }
         let mut dict = FunctionDict::default();
@@ -2905,7 +2902,6 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
                     cmd.next = super::eval_host::next_command(cursor);
                 }
             }
-            reovim_clear_evalarg(&mut context, command.cast());
         }
         crate::value::reovim_tv_dict_unref(dict.dict);
     }

@@ -286,21 +286,14 @@ fn eval_expr_to_value(expr: &String, format_error: bool, e: &mut Error) -> Optio
     begin(&mut s);
     // SAFETY: an API string is NUL-terminated and `EVALARG_EVALUATE` is live on the main editor thread.
     let ok = unsafe {
-        let ok = evaluator::reovim_eval0(
+        evaluator::reovim_eval0(
             expr.data,
             &mut owned.value,
             ptr::null_mut(),
             crate::startup::globals_retired::EVALARG_EVALUATE
                 .get()
                 .cast::<EvalArg>(),
-        );
-        evaluator::reovim_clear_evalarg(
-            crate::startup::globals_retired::EVALARG_EVALUATE
-                .get()
-                .cast::<EvalArg>(),
-            ptr::null_mut(),
-        );
-        ok
+        )
     };
     end(&s, e);
     if e.kind != -1 {

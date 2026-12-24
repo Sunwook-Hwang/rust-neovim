@@ -1456,26 +1456,18 @@ parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) 
     // SAFETY: `source` is a NUL-terminated expression and `command` is NULL or a live `ExCommand`.
     unsafe {
         let tv = crate::allocation::xmalloc(size_of::<Value>()).cast();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(
-            e,
-            &mut context,
-            command,
-            !command.is_null() && (*command.cast::<userfunc::ExCommand>()).skip != 0,
-        );
+        let mut context = EvalArg::for_command(!command.is_null() && (*command.cast::<userfunc::ExCommand>()).skip != 0);
         let result = if simple {
             eval0_simple_funccal(e, source, tv, command, &mut context)
         } else {
             eval0(e, source, tv, command, &mut context)
         };
-        let out = if result == 0 {
+        if result == 0 {
             crate::allocation::xfree(tv.cast());
             ptr::null_mut()
         } else {
             tv
-        };
-        clear_evalarg(e, &mut context, command);
-        out
+        }
     }
 });
 /// Calls a Vimscript function into an owned `Value`, returning `None` on failure.
@@ -2760,6 +2752,15 @@ fn encode_result(tv: &mut Value, len: Option<&mut usize>, kind: EncodeKind) -> *
     }
     array.append(b"\0");
     array.into_raw()
+}
+/// `tv` as `:echo` shows it, or as `string()` gives it.
+pub(super) fn encode_owned(tv: &mut Value, echo: bool) -> userfunc::OwnedXString {
+    let kind = if echo {
+        EncodeKind::Echo
+    } else {
+        EncodeKind::String
+    };
+    userfunc::OwnedXString::from_raw(encode_result(tv, None, kind))
 }
 macro_rules! encode_export {
     ($export:ident, $kind:expr) => {

@@ -1100,17 +1100,11 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
     let mut value = userfunc::empty_value();
     let op = Some(assign_op.op_cstr());
     let expr = whitespace(expr.add(consumed));
-    let mut context = EvalArg::parsing();
-    reovim_fill_evalarg_from_eap(
-        &mut context,
-        command.cast(),
-        (*command).skip != 0,
-    );
+    let mut context = EvalArg::for_command((*command).skip != 0);
     let result = {
         let _skip_guard = EmsgSkipGuard::new((*command).skip != 0);
         reovim_eval0(expr, &mut value, command.cast(), &mut context)
     };
-    reovim_clear_evalarg(&mut context, command.cast());
     if (*command).skip == 0 && result != 0 {
         let mode = LetMode { constant, endchars: op.map(CStr::to_bytes), op };
         let_vars(targets, &mut value, None, false, count, &mode);

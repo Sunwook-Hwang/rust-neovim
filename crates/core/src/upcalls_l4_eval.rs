@@ -392,8 +392,6 @@ unsafe extern "C-unwind" {
         skip: B,
         simple: B,
     ) -> B;
-    pub fn reovim_upcall_l4e_x_fill_evalarg_from_eap(_h: CV, arg: *mut EvalArg, cmd: V, skip: B);
-    pub fn reovim_upcall_l4e_x_clear_evalarg(_h: CV, arg: *mut EvalArg, cmd: V);
     pub fn reovim_upcall_l4e_x_eval0(
         _h: CV,
         arg: *mut u8,
@@ -540,8 +538,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_global_dict() -> *mut Dict;
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_eval_to_bool(CV, *mut u8, *mut B, V, B, B) -> B;
-        reovim_upcall_l4e_x_fill_evalarg_from_eap(CV, *mut EvalArg, V, B);
-        reovim_upcall_l4e_x_clear_evalarg(CV, *mut EvalArg, V);
         reovim_upcall_l4e_x_eval0(CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N;
         reovim_upcall_l4e_x_eval_to_string_skip(CV, *mut u8, V, B) -> *mut u8;
         reovim_upcall_l4e_x_iteration_eval(CV, U, *mut B, V, *mut EvalArg) -> V;

@@ -6,7 +6,7 @@ use crate::value::expression::safe_tv;
 use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
-use source::{Cursor, Name, NameError, command_text, with_cursor};
+use source::{Cursor, Name, NameError, command_argument, command_text, with_cursor};
 use std::borrow::Cow;
 use std::ffi::CString;
 pub mod buffer_builtins;
@@ -642,43 +642,6 @@ const STRAY_CURLY: &CStr = c"E1278: Stray '}' without a matching '{': %s";
 fn is_evaluating(arg: Option<&EvalArg>) -> bool {
     arg.is_some_and(|a| a.flags & 1 != 0)
 }
-evaluation!(fill_evalarg_from_eap, reovim_fill_evalarg_from_eap, (e, arg: *mut EvalArg, command: *mut c_void, skip: bool) -> (), {
-    // SAFETY: initialize the full context before borrowing optional command fields.
-    unsafe {
-        ptr::write(
-            arg,
-            EvalArg {
-                flags: i32::from(!skip),
-                ..EvalArg::parsing()
-            },
-        );
-        if !command.is_null() && crate::value::expression::evaluator::vars::retired::reovim_evaluator_sourcing(command) {
-            let ea = command.cast::<userfunc::ExCommand>();
-            (*arg).getline = (*ea).getline;
-            (*arg).cookie = (*ea).cookie;
-        }
-    }
-});
-evaluation!(clear_evalarg, reovim_clear_evalarg, (e, arg: *mut EvalArg, command: *mut c_void) -> (), {
-    // SAFETY: transfer or release the owned source line exactly once.
-    unsafe {
-        if arg.is_null() {
-            return;
-        }
-        let line = (*arg).tofree;
-        if !line.is_null() {
-            if command.is_null() {
-                crate::allocation::xfree(line.cast());
-            } else {
-                let ea = command.cast::<userfunc::ExCommand>();
-                crate::allocation::xfree((*ea).command_line_free.cast());
-                (*ea).command_line_free = *(*ea).command_line;
-                *(*ea).command_line = line;
-            }
-            (*arg).tofree = ptr::null_mut();
-        }
-    }
-});
 /// Evaluates `text`, which must be one expression up to its end or the next command. Returns
 /// whether it is and where parsing stopped; a failure that nothing has reported yet is.
 fn eval0_text(
@@ -924,10 +887,7 @@ fn with_evaluate_context<R>(parse: impl FnOnce(&mut EvalArg) -> R) -> R {
     let shared = eval_host::evaluate_context();
     // SAFETY: a main-thread static; it is not borrowed while `parse` runs.
     let flags = unsafe { (*shared).flags };
-    let mut context = EvalArg {
-        flags,
-        ..EvalArg::parsing()
-    };
+    let mut context = EvalArg { flags };
     let result = parse(&mut context);
     // SAFETY: as above.
     unsafe { (*shared).flags = context.flags };
@@ -1459,46 +1419,36 @@ impl Default for RegMatch {
         Self::new(ptr::null_mut(), false)
     }
 }
-/// [`eval1`] that reports E15 with all of the text when nothing else has been reported.
+/// The errors reported up to a point, to learn whether a failure after it has been reported.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ReportedErrors {
+    did_emsg: i32,
+    called: i32,
+}
+impl ReportedErrors {
+    fn now() -> Self {
+        Self {
+            did_emsg: reovim_base::editor_globals::did_emsg(),
+            called: reovim_base::editor_globals::called_emsg(),
+        }
+    }
+}
+/// [`eval1`] that reports E15 with all of the text when nothing else has been reported since
+/// `before`.
 fn eval1_reporting(
     e: &EvaluatorFrame,
     cursor: &mut Cursor<'_>,
     ret: &mut Value,
     evaluate: bool,
+    before: ReportedErrors,
 ) -> bool {
     let start = cursor.rest();
-    let before = reovim_base::editor_globals::did_emsg();
-    let called = reovim_base::editor_globals::called_emsg();
-    let mut context = EvalArg {
-        flags: i32::from(evaluate),
-        ..EvalArg::parsing()
-    };
+    let mut context = EvalArg::for_command(!evaluate);
     let parsed = eval1(e, cursor, ret, Some(&mut context));
-    if !parsed
-        && !safe_tv::is_aborting()
-        && reovim_base::editor_globals::did_emsg() == before
-        && reovim_base::editor_globals::called_emsg() == called
-    {
+    if !parsed && !safe_tv::is_aborting() && ReportedErrors::now() == before {
         safe_tv::emit_string_error(INVALID_EXPRESSION, start);
     }
     parsed
-}
-/// # Safety
-/// `*arg` is NUL-terminated, `ret` a live value and `command` NULL or a live `ExCommand`.
-pub unsafe extern "C-unwind" fn reovim_eval1_emsg(
-    arg: *mut *mut u8,
-    ret: *mut Value,
-    command: *mut c_void,
-) -> i32 {
-    // SAFETY: forwarded from the caller.
-    unsafe {
-        let command = command.cast::<userfunc::ExCommand>().as_ref();
-        let evaluate = command.is_none_or(|command| command.skip == 0);
-        with_cursor(arg, command, |cursor| {
-            let frame = EvaluatorFrame::new();
-            i32::from(eval1_reporting(&frame, cursor, &mut *ret, evaluate))
-        })
-    }
 }
 #[derive(Debug, PartialEq, Eq)]
 enum LitStringOutcome {
@@ -1865,7 +1815,7 @@ fn eval_expr_string(e: &EvaluatorFrame, expr: &Value, ret: &mut Value) -> i32 {
     };
     let mut cursor = Cursor::new(text);
     cursor.skip_white();
-    if !eval1_reporting(e, &mut cursor, ret, true) {
+    if !eval1_reporting(e, &mut cursor, ret, true, ReportedErrors::now()) {
         return 0;
     }
     if cursor.peek_after_white() != 0 {
@@ -1933,36 +1883,28 @@ evaluation!(eval_to_bool, reovim_eval_to_bool, (e, arg: *mut u8, error: *mut boo
     // SAFETY: skip suppresses evaluation while retaining syntax diagnostics and next-command handling.
     unsafe {
         let mut ret = empty_value();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(e, &mut context, command, skip);
-        let boolean = {
-            let _emsg_skip = EmsgSkipGuard::enter(skip);
-            let result = if simple {
-                eval0_simple_funccal(e, arg, &mut ret, command, &mut context)
-            } else {
-                eval0(e, arg, &mut ret, command, &mut context)
-            };
-            let mut boolean = false;
-            *error = result == 0;
-            if result != 0 && !skip {
-                let (n, err) = safe_tv::get_number_checked(&ret);
-                *error = err;
-                boolean = n != 0;
-                TypvalMut::from_mut(&mut ret).clear();
-            }
-            boolean
+        let mut context = EvalArg::for_command(skip);
+        let _emsg_skip = EmsgSkipGuard::enter(skip);
+        let result = if simple {
+            eval0_simple_funccal(e, arg, &mut ret, command, &mut context)
+        } else {
+            eval0(e, arg, &mut ret, command, &mut context)
         };
-        clear_evalarg(e, &mut context, command);
+        let mut boolean = false;
+        *error = result == 0;
+        if result != 0 && !skip {
+            let (n, err) = safe_tv::get_number_checked(&ret);
+            *error = err;
+            boolean = n != 0;
+            TypvalMut::from_mut(&mut ret).clear();
+        }
         boolean
     }
 });
 /// Evaluates `text` as one expression and returns its value as an owned string, NULL on failure.
 fn eval_to_owned_string(e: &EvaluatorFrame, text: &CStr, join: bool, simple: bool) -> *mut u8 {
     let mut ret = empty_value();
-    let mut context = EvalArg {
-        flags: 1,
-        ..EvalArg::parsing()
-    };
+    let mut context = EvalArg::for_command(false);
     let evaluated = if simple {
         eval0_simple(e, text, &mut ret, Some(&mut context))
     } else {
@@ -1984,23 +1926,18 @@ evaluation!(eval_to_string_skip, reovim_eval_to_string_skip, (e, arg: *mut u8, c
     // SAFETY: suppressed parse never reads an unevaluated value; live values are duplicated before release.
     unsafe {
         let mut ret = empty_value();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(e, &mut context, command, skip);
-        let string = {
-            let _emsg_skip = EmsgSkipGuard::enter(skip);
-            let result = eval0(e, arg, &mut ret, command, &mut context);
-            if result == 0 || skip {
-                ptr::null_mut()
-            } else {
-                let mut buf = [0u8; 65];
-                let p = safe_tv::get_string_buf(&ret, &mut buf).unwrap_or(c"");
-                let s = duplicate_bytes(p.to_bytes());
-                TypvalMut::from_mut(&mut ret).clear();
-                s
-            }
-        };
-        clear_evalarg(e, &mut context, command);
-        string
+        let mut context = EvalArg::for_command(skip);
+        let _emsg_skip = EmsgSkipGuard::enter(skip);
+        let result = eval0(e, arg, &mut ret, command, &mut context);
+        if result == 0 || skip {
+            ptr::null_mut()
+        } else {
+            let mut buf = [0u8; 65];
+            let p = safe_tv::get_string_buf(&ret, &mut buf).unwrap_or(c"");
+            let s = duplicate_bytes(p.to_bytes());
+            TypvalMut::from_mut(&mut ret).clear();
+            s
+        }
     }
 });
 evaluation!(partial_name, reovim_partial_name, (e, partial: *mut Partial) -> *mut u8, {

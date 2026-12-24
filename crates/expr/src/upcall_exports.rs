@@ -41,8 +41,6 @@ e!(reovim_upcall_l4e_x_var_wrong_func_name, (name: U, new_var: B) -> B, ee::reov
 e!(reovim_upcall_l4e_x_global_dict, () -> *mut Dict, crate::value::expression::evaluator::eval_host::global_dict());
 e!(reovim_upcall_l4e_x_get_copy_id, () -> N, ee::reovim_get_copyID());
 e!(reovim_upcall_l4e_x_eval_to_bool, (_h: CV, arg: *mut u8, error: *mut B, cmd: V, skip: B, simple: B) -> B, ee::reovim_eval_to_bool(arg, error, cmd, skip, simple));
-e!(reovim_upcall_l4e_x_fill_evalarg_from_eap, (_h: CV, arg: *mut EvalArg, cmd: V, skip: B), ee::reovim_fill_evalarg_from_eap(arg, cmd, skip));
-e!(reovim_upcall_l4e_x_clear_evalarg, (_h: CV, arg: *mut EvalArg, cmd: V), ee::reovim_clear_evalarg(arg, cmd));
 e!(reovim_upcall_l4e_x_eval0, (_h: CV, arg: *mut u8, ret: *mut Tv, cmd: V, ctx: *mut EvalArg) -> N, ee::reovim_eval0(arg, ret, cmd, ctx));
 e!(reovim_upcall_l4e_x_eval_to_string_skip, (_h: CV, arg: *mut u8, cmd: V, skip: B) -> *mut u8, ee::reovim_eval_to_string_skip(arg, cmd, skip));
 e!(reovim_upcall_l4e_x_iteration_eval, (_h: CV, arg: U, error: *mut B, cmd: V, ctx: *mut EvalArg) -> V, Box::into_raw(ei::reovim_iteration_eval(core::ffi::CStr::from_ptr(arg.cast()), &mut *error, cmd.cast::<crate::value::abi_types::ExCommand>().as_mut(), &mut *ctx)).cast());
