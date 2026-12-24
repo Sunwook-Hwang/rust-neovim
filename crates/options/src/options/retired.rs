@@ -34,15 +34,15 @@ use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::p_breakat;
-pub(crate) use crate::startup::globals_retired::p_bs;
+
 pub(crate) use crate::startup::globals_retired::p_cot;
 pub(crate) use crate::startup::globals_retired::p_fcs;
 pub(crate) use crate::startup::globals_retired::p_lcs;
-pub(crate) use crate::startup::globals_retired::p_mouse;
+
 pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
 pub(crate) use crate::startup::globals_retired::p_sbr;
-pub(crate) use crate::startup::globals_retired::p_shm;
+
 pub(crate) use crate::startup::globals_retired::p_ve;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
@@ -1530,10 +1530,7 @@ pub(super) mod host_fns {
     pub fn current_context() -> *const OptionContext {
         current_sctx.get().cast_const().cast()
     }
-    #[inline(always)]
-    pub(crate) fn short_message_abbreviations() -> *const u8 {
-        c"rmlw".as_ptr().cast()
-    }
+
     #[inline(always)]
     pub fn fuzzy_blocked_contexts() -> *const i32 {
         FUZZY_BLOCKED_CONTEXTS.as_ptr()

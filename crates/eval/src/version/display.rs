@@ -234,15 +234,9 @@ pub fn should_show_intro(
     buf_number: i32,
     first_win_id: bool,
     single_window: bool,
-    shortmess: &[u8],
-    intro_flag: u8,
+    hidden: bool,
 ) -> bool {
-    buf_empty
-        && !named
-        && buf_number == 1
-        && first_win_id
-        && single_window
-        && !shortmess.contains(&intro_flag)
+    buf_empty && !named && buf_number == 1 && first_win_id && single_window && !hidden
 }
 
 pub(super) struct IntroInfo<'a> {
@@ -450,29 +444,13 @@ mod intro_tests {
 
     #[test]
     fn should_show_intro_checks_all_conditions() {
-        assert!(should_show_intro(
-            true,
-            false,
-            1,
-            true,
-            true,
-            b"filnxtToOF",
-            b'I'
-        ));
-        assert!(!should_show_intro(
-            true,
-            false,
-            1,
-            true,
-            true,
-            b"filnxtToOFI",
-            b'I'
-        ));
-        assert!(!should_show_intro(false, false, 1, true, true, b"", b'I'));
-        assert!(!should_show_intro(true, true, 1, true, true, b"", b'I'));
-        assert!(!should_show_intro(true, false, 2, true, true, b"", b'I'));
-        assert!(!should_show_intro(true, false, 1, false, true, b"", b'I'));
-        assert!(!should_show_intro(true, false, 1, true, false, b"", b'I'));
+        assert!(should_show_intro(true, false, 1, true, true, false));
+        assert!(!should_show_intro(true, false, 1, true, true, true));
+        assert!(!should_show_intro(false, false, 1, true, true, false));
+        assert!(!should_show_intro(true, true, 1, true, true, false));
+        assert!(!should_show_intro(true, false, 2, true, true, false));
+        assert!(!should_show_intro(true, false, 1, false, true, false));
+        assert!(!should_show_intro(true, false, 1, true, false, false));
     }
 
     #[test]

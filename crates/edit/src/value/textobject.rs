@@ -95,21 +95,6 @@ fn swap_global<T: Copy, const N: usize>(
 }
 
 #[inline]
-fn with_option_bytes<R, const N: usize>(
-    slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
-    f: impl FnOnce(&[u8]) -> R,
-) -> R {
-    let p = read_global::<*const core::ffi::c_char, N>(slot);
-    let bytes = if p.is_null() {
-        &[]
-    } else {
-        // SAFETY: Non-null `p` from option slot points to a valid NUL-terminated C string.
-        unsafe { CStr::from_ptr(p).to_bytes() }
-    };
-    f(bytes)
-}
-
-#[inline]
 fn visual_pos() -> Position {
     reovim_base::editor_globals::VISUAL.get()
 }

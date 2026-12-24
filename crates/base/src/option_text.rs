@@ -15,7 +15,7 @@
 use core::ffi::CStr;
 use core::ops::Deref;
 use core::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::allocation::{xfree, xmemdupz};
@@ -249,6 +249,126 @@ impl Drop for OverriddenOption {
     }
 }
 
+/// The set of the ASCII letters in `text`, one bit per letter.
+fn letter_set(text: &[u8]) -> [u64; 2] {
+    let (mut low, mut high) = (0, 0);
+    for &letter in text {
+        let bit = 1 << (letter & 63);
+        match letter >> 6 {
+            0 => low |= bit,
+            1 => high |= bit,
+            _ => {}
+        }
+    }
+    [low, high]
+}
+
+/// Global value of a string option that callers ask for single letters, such as `'shortmess'`.
+///
+/// nvim searches the text with `vim_strchr` for every message and key. Here the letters are parsed
+/// when the option gets a value, so [`LetterOption::has`] is one load and a bit test. The option
+/// setters write the text through [`LetterOption::as_ptr`] and call [`LetterOption::refresh`].
+#[derive(Debug)]
+pub struct LetterOption {
+    text: StringOption,
+    letters: [AtomicU64; 2],
+}
+
+impl LetterOption {
+    /// An option without letters until `set_init_1` applies the defaults.
+    pub const fn new() -> Self {
+        Self {
+            text: StringOption::new(),
+            letters: [const { AtomicU64::new(0) }; 2],
+        }
+    }
+
+    /// Whether `set_init_1` gave the option a value yet: C `p_xx != NULL`.
+    pub fn is_initialized(&self) -> bool {
+        self.text.is_initialized()
+    }
+
+    /// Whether the value contains the ASCII character `letter`.
+    #[inline]
+    pub fn has(&self, letter: u8) -> bool {
+        debug_assert_eq!(
+            self.letters
+                .each_ref()
+                .map(|half| half.load(Ordering::Relaxed)),
+            letter_set(self.text.0.to_bytes()),
+            "a value was stored without a refresh"
+        );
+        self.letters
+            .get(usize::from(letter >> 6))
+            .is_some_and(|half| half.load(Ordering::Relaxed) >> (letter & 63) & 1 != 0)
+    }
+
+    /// Whether the value is empty: C `*p_xx == NUL`.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.text.first_byte() == 0
+    }
+
+    /// The current text.
+    #[inline]
+    pub fn read(&self) -> OptionTextRef {
+        self.text.read()
+    }
+
+    /// Parse the letters again after the text was stored through [`LetterOption::as_ptr`].
+    ///
+    /// Out of line: the setter that every option goes through stays small enough to be inlined.
+    #[inline(never)]
+    pub fn refresh(&self) {
+        for (half, bits) in self.letters.iter().zip(letter_set(self.text.0.to_bytes())) {
+            half.store(bits, Ordering::Relaxed);
+        }
+    }
+
+    fn replace(&self, text: OptionText) -> OptionText {
+        let old = self.text.replace(text);
+        self.refresh();
+        old
+    }
+
+    /// Make the option empty until the returned guard puts the value back:
+    /// C `save = p_xx; p_xx = empty_string_option;`.
+    #[must_use = "the value is restored as soon as the guard is dropped"]
+    pub fn blank(&'static self) -> BlankedLetters {
+        BlankedLetters {
+            option: self,
+            saved: Some(self.replace(OptionText::unset())),
+        }
+    }
+
+    /// Address of the text for the `options[]` table.
+    #[inline]
+    pub const fn as_ptr(&self) -> *mut *mut u8 {
+        self.text.as_ptr()
+    }
+}
+
+impl Default for LetterOption {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A [`LetterOption`] that is empty for a while. Dropping this restores the value.
+#[derive(Debug)]
+pub struct BlankedLetters {
+    option: &'static LetterOption,
+    saved: Option<OptionText>,
+}
+
+impl Drop for BlankedLetters {
+    fn drop(&mut self) {
+        if let Some(saved) = self.saved.take() {
+            self.option.replace(saved);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,6 +441,33 @@ mod tests {
         OPTION.set(b"");
         assert_eq!(blanked.restore_unless_set().as_deref(), Some(c"old"));
         assert_eq!(&*OPTION.read(), c"");
+    }
+
+    #[test]
+    fn letters_follow_the_text() {
+        let _main = main_thread();
+        static OPTION: LetterOption = LetterOption::new();
+        assert!(OPTION.is_empty() && !OPTION.has(b'a'));
+        drop(OPTION.replace(OptionText::copy_of(b"ltT<[~\xe9")));
+        for letter in 0..=u8::MAX {
+            assert_eq!(OPTION.has(letter), b"ltT<[~".contains(&letter), "{letter}");
+        }
+        {
+            let _blanked = OPTION.blank();
+            assert!(OPTION.is_empty() && !OPTION.has(b'l'));
+        }
+        assert!(OPTION.has(b'l') && OPTION.read().to_bytes() == b"ltT<[~\xe9");
+        drop(OPTION.replace(OptionText::unset()));
+    }
+
+    #[test]
+    fn shortmess_a_stands_for_four_flags() {
+        use crate::option_values::{SHORTMESS, shortmess};
+        let _main = main_thread();
+        drop(SHORTMESS.replace(OptionText::copy_of(b"aF")));
+        let on = (0..=u8::MAX).filter(|&flag| shortmess(flag));
+        assert_eq!(on.collect::<Vec<_>>(), b"Falmrw");
+        drop(SHORTMESS.replace(OptionText::unset()));
     }
 
     #[test]

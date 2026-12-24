@@ -3208,7 +3208,7 @@ fn truncate_in_place_slice(buf: &mut [u8], text_len: usize, room_in: i32) {
 fn should_truncate_room(text: &core::ffi::CStr, force: bool) -> Option<i32> {
     if (reovim_base::editor_globals::msg_scroll() == 0
         && !host::wait_return_val()
-        && host::shortmess(retired::TRUNCATE_FLAGS[0])
+        && reovim_base::option_values::shortmess(retired::TRUNCATE_FLAGS[0])
         && !reovim_base::editor_globals::exmode_active()
         && reovim_base::editor_globals::msg_silent() == 0
         && !host::ui_ext_messages())
@@ -3280,7 +3280,7 @@ fn may_truncate_bytes(force: bool, buf: &mut [u8]) -> usize {
     let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     if room > 0
         && (force
-            || (host::shortmess(retired::TRUNCATE_FLAGS[1])
+            || (reovim_base::option_values::shortmess(retired::TRUNCATE_FLAGS[1])
                 && !reovim_base::editor_globals::exmode_active()))
         && len as i32 - room > 0
     {
@@ -5819,12 +5819,6 @@ pub mod host {
     #[inline]
     pub(super) fn message_grid_pending_comp_index_update() -> bool {
         message_grid_ref().is_some_and(|g| !g.chars.is_null() && g.pending_comp_index_update)
-    }
-
-    #[inline]
-    pub(super) fn shortmess(flag: i32) -> bool {
-        // SAFETY: Main-thread options lookup for `shortmess` flag.
-        unsafe { crate::options::reovim_shortmess(flag) }
     }
 
     #[inline]

@@ -189,7 +189,7 @@ unsafe extern "C-unwind" {
     ) -> *const u8;
     pub safe fn reovim_upcall_opt_reovim_set_options_bin(old: i32, new: i32, flags: i32);
     pub fn reovim_upcall_opt_reovim_set_tty_option(name: *const u8, value: *mut u8) -> bool;
-    pub fn reovim_upcall_opt_reovim_shortmess(character: i32) -> bool;
+
     pub safe fn reovim_upcall_opt_reovim_ui_refresh_options();
     pub fn reovim_upcall_opt_reovim_was_set_insecurely(
         window: *mut c_void,
@@ -224,7 +224,7 @@ mod link_test_stubs_split {
         reovim_upcall_opt_reovim_parse_winhl_opt(*const u8, *mut c_void, *const c_void) -> bool;
         reovim_upcall_opt_reovim_set_option_direct(i32, OptionValue, i32, i32, *const c_void);
         reovim_upcall_opt_reovim_set_option_value(i32, OptionValue, i32, *const c_void) -> *const u8;
-        reovim_upcall_opt_reovim_shortmess(i32, *const c_void) -> bool;
+
         reovim_upcall_opt_st_reovim_free_string_option(*mut u8);
     }
     crate::upcall_link_test_stubs! {

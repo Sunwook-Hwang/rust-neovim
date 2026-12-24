@@ -219,7 +219,7 @@ pub use up::reovim_upcall_opt_reovim_set_option_value_give_err as reovim_set_opt
 pub use up::reovim_upcall_opt_reovim_set_option_value_handle_tty as reovim_set_option_value_handle_tty;
 pub use up::reovim_upcall_opt_reovim_set_options_bin as reovim_set_options_bin;
 pub use up::reovim_upcall_opt_reovim_set_tty_option as reovim_set_tty_option;
-pub use up::reovim_upcall_opt_reovim_shortmess as reovim_shortmess;
+
 pub use up::reovim_upcall_opt_reovim_ui_refresh_options as reovim_ui_refresh_options;
 pub use up::reovim_upcall_opt_reovim_was_set_insecurely as reovim_was_set_insecurely;
 pub use up::reovim_upcall_opt_vimrc_found as vimrc_found;
@@ -286,7 +286,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_reovim_optval_free as c_optval_free;
     pub use up::reovim_upcall_opt_reovim_set_fileformat as c_set_fileformat;
     pub use up::reovim_upcall_opt_reovim_set_options_bin as c_set_options_bin;
-    pub use up::reovim_upcall_opt_reovim_shortmess as c_shortmess;
 }
 
 pub mod retired {

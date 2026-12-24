@@ -225,10 +225,7 @@ pub mod host_retired {
     pub fn redraw_valid_kind() -> i32 {
         10
     }
-    #[inline(always)]
-    pub fn short_message_flags() -> [i32; 2] {
-        [67, 99]
-    }
+
     #[inline(always)]
     pub fn drive_letter_platform() -> bool {
         cfg!(windows)

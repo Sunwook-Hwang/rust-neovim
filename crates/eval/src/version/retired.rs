@@ -19,7 +19,6 @@ const K_UI_MESSAGES: i32 = 4;
 const K_UI_MULTIGRID: i32 = 6;
 const HLF_8: usize = 1;
 const LOWEST_WIN_ID: i32 = 1000;
-const SHM_INTRO: u8 = b'I';
 
 use crate::startup::globals_retired;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start as grid_line_start;
@@ -225,26 +224,14 @@ pub unsafe extern "C" fn may_show_intro() -> bool {
     let named = live_buf.is_some_and(|b| !b.read(buf::FNAME).is_null());
     let buf_handle = live_buf.map_or(0, LiveBuffer::number);
     let win_handle = live_win.map_or(0, LiveWindow::handle);
-    // SAFETY: `p_shm` is a live NUL-terminated option string (or null) on the main thread.
-    let shortmess = unsafe {
-        let p_shm = *globals_retired::p_shm
-            .get()
-            .cast_const()
-            .cast::<*const c_char>();
-        if p_shm.is_null() {
-            &[]
-        } else {
-            CStr::from_ptr(p_shm).to_bytes()
-        }
-    };
+
     display::should_show_intro(
         buf_empty,
         named,
         buf_handle,
         win_handle == LOWEST_WIN_ID,
         single_window,
-        shortmess,
-        SHM_INTRO,
+        reovim_base::option_values::SHORTMESS.has(b'I'),
     )
 }
 

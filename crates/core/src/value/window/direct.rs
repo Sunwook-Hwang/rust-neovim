@@ -5,9 +5,7 @@ use core::ffi::c_void;
 const K_UI_TABLINE: i32 = 2;
 const K_UI_MULTIGRID: i32 = 6;
 const HLF_E: i32 = 6;
-const SHM_FILEINFO: i32 = b'F' as i32;
-const SHM_MOD: i32 = b'm' as i32;
-const SHM_RO: i32 = b'r' as i32;
+
 const BCO_ENTER: i32 = 1;
 const BCO_NOHELP: i32 = 4;
 const OPT_LOCAL: i32 = 2;
@@ -855,26 +853,22 @@ pub mod host_fns {
         unsafe { crate::options::reovim_buf_copy_options(b.as_ptr(), BCO_ENTER | BCO_NOHELP) }
     }
     pub(crate) use crate::options::reovim_buf_copy_options as copy_buffer_options_flags;
-    #[inline]
-    fn shortmess_flag(flag: i32) -> bool {
-        // SAFETY: Main-thread `'shortmess'` option flag query.
-        unsafe { crate::options::reovim_shortmess(flag) }
-    }
+
     #[inline]
     pub(crate) fn fileinfo_silent() -> bool {
-        shortmess_flag(SHM_FILEINFO)
+        reovim_base::option_values::shortmess(b'F')
     }
     #[inline]
     pub(crate) fn shortmessage_modified() -> bool {
-        shortmess_flag(SHM_MOD)
+        reovim_base::option_values::shortmess(b'm')
     }
     #[inline]
     pub(crate) fn shortmessage_readonly() -> bool {
-        shortmess_flag(SHM_RO)
+        reovim_base::option_values::shortmess(b'r')
     }
     pub(crate) use crate::options::reovim_do_set as modeline_do_set;
     pub(crate) use crate::options::reovim_get_fileformat_force as write_file_format;
-    pub(crate) use crate::options::reovim_shortmess as write_shortmessage;
+
     #[inline]
     pub(crate) fn parse_highlights(w: reovim_base::typed_refs::LiveWindow<'_>) {
         // SAFETY: `w` is a live `win_T` on the editor main thread.

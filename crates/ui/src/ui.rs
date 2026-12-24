@@ -494,27 +494,10 @@ fn with_ui_event_cbs<R>(f: impl FnOnce(&mut UiEventCallbackRegistry) -> R) -> R 
 }
 
 /// Pure Safe Rust mouse option matcher for `'mouse'`.
-fn mouse_option_matches(p_mouse: &[u8], mode: u8, is_help_buf: bool) -> bool {
-    for &c in p_mouse {
-        match c {
-            b'a' => {
-                if matches!(mode, b'n' | b'v' | b'i' | b'c' | b'h' | 0) {
-                    return true;
-                }
-            }
-            b'h' => {
-                if mode != b'r' && is_help_buf {
-                    return true;
-                }
-            }
-            other => {
-                if mode == other {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+fn mouse_option_matches(has: impl Fn(u8) -> bool, mode: u8, is_help_buf: bool) -> bool {
+    has(b'a') && matches!(mode, b'n' | b'v' | b'i' | b'c' | b'h' | 0)
+        || has(b'h') && mode != b'r' && is_help_buf
+        || !matches!(mode, b'a' | b'h') && has(mode)
 }
 
 /// Pure Safe Rust mapping from editor `(State, VIsual_active)` to `'mouse'` mode letter.
@@ -803,15 +786,14 @@ pub fn reovim_ui_grid_cursor_goto(grid: i32, row: i32, col: i32) {
 fn mouse_has(mode: i32) -> bool {
     let is_help = crate::value::window::host::curbuf_live()
         .is_some_and(reovim_base::typed_refs::LiveBuffer::is_help);
-    // SAFETY: Main-thread `p_mouse` is a valid NUL-terminated option string.
-    let bytes = unsafe {
-        let p_mouse = *crate::startup::globals_retired::p_mouse
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        core::ffi::CStr::from_ptr(p_mouse.cast()).to_bytes()
-    };
-    u8::try_from(mode).is_ok_and(|m| mouse_option_matches(bytes, m, is_help))
+
+    u8::try_from(mode).is_ok_and(|m| {
+        mouse_option_matches(
+            |letter| reovim_base::option_values::MOUSE.has(letter),
+            m,
+            is_help,
+        )
+    })
 }
 /// Reports whether `'mouse'` enables mouse support for `mode`.
 pub fn reovim_ui_mouse_has(mode: i32) -> bool {
@@ -820,25 +802,13 @@ pub fn reovim_ui_mouse_has(mode: i32) -> bool {
 /// Recomputes whether mouse support is active for the current editor mode.
 pub fn reovim_ui_check_mouse() {
     with_ui_state(|s| s.has_mouse = false);
-    // SAFETY: Main-thread `p_mouse`, `State` globals are initialized.
-    let (empty, state, visual_active) = unsafe {
-        (
-            **crate::startup::globals_retired::p_mouse
-                .get()
-                .cast_const()
-                .cast::<*mut u8>()
-                == 0,
-            *crate::startup::globals_retired::State
-                .get()
-                .cast_const()
-                .cast::<i32>(),
-            reovim_base::editor_globals::visual_active(),
-        )
-    };
-    if empty {
+    if reovim_base::option_values::MOUSE.is_empty() {
         return;
     }
-    let mode = mouse_mode_for_state(state, visual_active);
+    let mode = mouse_mode_for_state(
+        reovim_base::live_state::mode_state(),
+        reovim_base::editor_globals::visual_active(),
+    );
     if mouse_has(i32::from(mode)) {
         with_ui_state(|s| s.has_mouse = true);
     }
@@ -1754,14 +1724,14 @@ mod tests {
 
     #[test]
     fn mouse_option_and_state_mapping_match_neovim_rules() {
-        assert!(mouse_option_matches(b"a", b'n', false));
-        assert!(mouse_option_matches(b"a", b'i', false));
-        assert!(!mouse_option_matches(b"a", b'r', false));
-        assert!(mouse_option_matches(b"h", b'n', true));
-        assert!(!mouse_option_matches(b"h", b'n', false));
-        assert!(!mouse_option_matches(b"h", b'r', true));
-        assert!(mouse_option_matches(b"nv", b'v', false));
-        assert!(!mouse_option_matches(b"nv", b'c', false));
+        assert!(mouse_option_matches(|c| b"a".contains(&c), b'n', false));
+        assert!(mouse_option_matches(|c| b"a".contains(&c), b'i', false));
+        assert!(!mouse_option_matches(|c| b"a".contains(&c), b'r', false));
+        assert!(mouse_option_matches(|c| b"h".contains(&c), b'n', true));
+        assert!(!mouse_option_matches(|c| b"h".contains(&c), b'n', false));
+        assert!(!mouse_option_matches(|c| b"h".contains(&c), b'r', true));
+        assert!(mouse_option_matches(|c| b"nv".contains(&c), b'v', false));
+        assert!(!mouse_option_matches(|c| b"nv".contains(&c), b'c', false));
 
         assert_eq!(mouse_mode_for_state(0, true), b'v');
         assert_eq!(mouse_mode_for_state(0x3000, false), b'r');

@@ -1124,7 +1124,7 @@ pub fn reovim_end_search_hl() {
 fn recording_mode(_h: &Screen, highlight: i32) {
     // SAFETY: Option/message globals are live on the main editor thread.
     unsafe {
-        if crate::options::reovim_shortmess(b'q' as i32) {
+        if reovim_base::option_values::shortmess(b'q') {
             return;
         }
         crate::message::reovim_msg_puts_hl(c"recording".as_ptr().cast(), highlight, false);
@@ -2066,7 +2066,7 @@ pub fn reovim_showmode() -> i32 {
             if do_mode {
                 crate::message::reovim_msg_puts_hl(c"--".as_ptr().cast(), highlight, false);
                 if let Some(sub) = reovim_base::editor_globals::edit_submode(EditSubmode::Mode)
-                    && !crate::options::reovim_shortmess(b'c' as i32)
+                    && !reovim_base::option_values::shortmess(b'c')
                 {
                     let pre = reovim_base::editor_globals::edit_submode(EditSubmode::Pre);
                     let extra = reovim_base::editor_globals::edit_submode(EditSubmode::Extra);

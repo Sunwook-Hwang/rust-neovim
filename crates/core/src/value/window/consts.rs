@@ -773,11 +773,11 @@ pub const WRITE_EOL_MAC: i32 = 2;
 /// `O_WRONLY`
 pub const WRITE_OPEN_BASE: i32 = 1;
 /// `SHM_OVER`
-pub const SHORTMESS_OVERWRITE_FLAG: i32 = 111;
+pub const SHORTMESS_OVERWRITE_FLAG: u8 = b'o';
 /// `SHM_WRITE`
-pub const SHORTMESS_WRITE_FLAG: i32 = 87;
+pub const SHORTMESS_WRITE_FLAG: u8 = b'W';
 /// `SHM_WRI`
-pub const SHORTMESS_ABBREVIATION_FLAG: i32 = 119;
+pub const SHORTMESS_ABBREVIATION_FLAG: u8 = b'w';
 /// `offsetof(win_T,w_grid_alloc.handle)`
 pub const GRID_HANDLE: usize = 10320;
 /// `offsetof(win_T,w_viewport_invalid)`

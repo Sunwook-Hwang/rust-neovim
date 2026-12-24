@@ -23,17 +23,14 @@ use crate::{
 use core::ffi::{CStr, c_char};
 use core::ptr;
 use reovim_base::buffer_store::BufferNumber;
+use std::ffi::CString;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_name as alist_name;
 
-/// Pure Safe Rust formatter for prepending `'F'` to `'shortmess'` into a fixed NUL-terminated buffer.
-pub(super) fn format_shortmess_with_f(current: &[u8]) -> [u8; 100] {
-    let mut out = [0u8; 100];
-    out[0] = b'F';
-    let copy_len = current.len().min(out.len() - 2);
-    out[1..1 + copy_len].copy_from_slice(&current[..copy_len]);
-    out[1 + copy_len] = 0;
-    out
+/// The `'shortmess'` value with `F` in front, cut to the 100 byte buffer nvim uses for it.
+pub(super) fn shortmess_with_f(current: &CStr) -> CString {
+    let kept = current.to_bytes().iter().copied().take(98);
+    CString::new(std::iter::once(b'F').chain(kept).collect::<Vec<u8>>()).unwrap_or_default()
 }
 
 fn rewind(tabs: bool) {
@@ -178,7 +175,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
     unsafe {
         let tabs = p.window_layout == 3;
         let mut advance = true;
-        let mut saved_shortmess: Option<Vec<u8>> = None;
+        let mut saved_shortmess: Option<CString> = None;
         reovim_base::editor_globals::add_autocmd_no_enter(1);
         reovim_base::editor_globals::add_autocmd_no_leave(1);
         if let Some(w) = win_host::curwin_live()
@@ -204,23 +201,9 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                     }
                     goto_tabpage(0);
                     if i == 1 {
-                        let p_shm = *globals_retired::p_shm
-                            .get()
-                            .cast_const()
-                            .cast::<*const c_char>();
-                        let shm_bytes = if p_shm.is_null() {
-                            &[][..]
-                        } else {
-                            CStr::from_ptr(p_shm).to_bytes()
-                        };
-                        let mut owned = Vec::with_capacity(shm_bytes.len() + 1);
-                        owned.extend_from_slice(shm_bytes);
-                        owned.push(0);
-                        saved_shortmess = Some(owned);
-                        let shortmess = format_shortmess_with_f(shm_bytes);
-                        host::startup_set_shortmess(core::ffi::CStr::from_ptr(
-                            shortmess.as_ptr().cast(),
-                        ));
+                        let current = reovim_base::option_values::SHORTMESS.read().to_owned();
+                        host::startup_set_shortmess(&shortmess_with_f(&current));
+                        saved_shortmess = Some(current);
                     }
                 } else {
                     let next =
@@ -280,7 +263,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
             }
         }
         if let Some(saved) = saved_shortmess {
-            host::startup_set_shortmess(core::ffi::CStr::from_ptr(saved.as_ptr().cast()));
+            host::startup_set_shortmess(&saved);
         }
         if tabs {
             goto_tabpage(1);

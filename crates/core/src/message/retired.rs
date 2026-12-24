@@ -34,8 +34,8 @@ const IGNORED_KEYS: [i32; 12] = [
     -13821, -11773, -12029, -12541, -12797, -13309, -13565, -19965, -20221, -19453, -19709, -25853,
 ];
 pub(super) const CLICK_KEYS: [i32; 5] = [-11517, -12285, -13053, -23037, -23805];
-pub(super) const SHM_TRUNCALL: i32 = 84;
-pub(super) const SHM_TRUNC: i32 = 116;
+pub(super) const SHM_TRUNCALL: u8 = b'T';
+pub(super) const SHM_TRUNC: u8 = b't';
 pub(super) const VV_STATUSMSG: i32 = 5;
 pub(super) const VV_ERRMSG: i32 = 3;
 pub(super) const VV_SCROLLSTART: i32 = 46;
@@ -48,7 +48,7 @@ pub(super) const K_OPT_MOPT_FLAG_HISTORY: i32 = 4;
 pub(super) const K_OPT_MOPT_FLAG_PROGRESS: i32 = 8;
 pub(super) const FLUSH_MINIMAL: i32 = 0;
 pub(super) const MB_MAXBYTES: i32 = 21;
-pub(super) const TRUNCATE_FLAGS: [i32; 2] = [SHM_TRUNCALL, SHM_TRUNC];
+pub(super) const TRUNCATE_FLAGS: [u8; 2] = [SHM_TRUNCALL, SHM_TRUNC];
 pub(super) const REDRAW_KINDS: [i32; 2] = [UPD_VALID, UPD_NOT_VALID];
 pub(super) const POLICY_FLAGS: [i32; 4] = [
     K_OPT_MOPT_FLAG_HIT_ENTER,

@@ -38,7 +38,7 @@ pub(super) use crate::fold::retired::entry_foldUpdateAll as foldUpdateAll;
 pub(super) use crate::fold::retired::entry_hasAnyFolding as hasAnyFolding;
 pub(super) use crate::options::option_retired::c_buf_copy_options as buf_copy_options;
 pub(super) use crate::options::option_retired::c_get_fileformat as get_fileformat;
-pub(super) use crate::options::option_retired::c_shortmess as shortmess;
+
 pub(super) use crate::paths::retired::entry_invocation_path_tail as invocation_path_tail;
 use crate::paths::retired::entry_vim_full_name;
 pub(super) use crate::storage::buffer_retired::bt_dontwrite_msg;

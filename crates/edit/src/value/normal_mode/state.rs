@@ -567,16 +567,6 @@ fn update_normal_cursor() {
     validate_current_cursor();
 }
 
-const SHORTMESS_A_ABBREV: &[u8] = b"rmlw";
-
-fn shortmess_has_bytes(bytes: &[u8], flag: u8) -> bool {
-    bytes.contains(&flag) || (bytes.contains(&b'a') && SHORTMESS_A_ABBREV.contains(&flag))
-}
-
-fn shortmess_has(flag: u8) -> bool {
-    callbacks::with_option_bytes(&globals::p_shm, |bytes| shortmess_has_bytes(bytes, flag))
-}
-
 fn show_fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
     // SAFETY: Single-threaded editor runtime; `curbuf` and message state are live.
     unsafe {
@@ -610,7 +600,8 @@ fn normal_redraw() {
         b.write(reovim_state::typed_refs::buf::LAST_USED, now);
     });
     display_kept_message(true);
-    if reovim_base::editor_globals::need_fileinfo() && !shortmess_has(b'F') {
+    if reovim_base::editor_globals::need_fileinfo() && !reovim_base::option_values::shortmess(b'F')
+    {
         show_fileinfo(0, 1, false);
         reovim_base::editor_globals::set_need_fileinfo(false);
     }
@@ -704,7 +695,7 @@ pub unsafe fn reovim_normal_check(state: *mut VimState) -> i32 {
 mod state_safe_tests {
     use super::{
         KEYS_LEN, NV_NCH, NV_NCH_ALW, NV_NCH_NOP, accumulate_count_digit, combine_operator_count,
-        invert_horizontal_key, needs_additional_char_for, shortmess_has_bytes,
+        invert_horizontal_key, needs_additional_char_for,
     };
 
     #[test]
@@ -792,16 +783,6 @@ mod state_safe_tests {
         assert_eq!(invert_horizontal_key(1002, &keys), 1000);
         assert_eq!(invert_horizontal_key(1020, &keys), 1019);
         assert_eq!(invert_horizontal_key(b'j' as i32, &keys), b'j' as i32);
-    }
-
-    #[test]
-    fn shortmess_has_bytes_matches_direct_and_abbrev_flags() {
-        assert!(!shortmess_has_bytes(b"", b'F'));
-        assert!(shortmess_has_bytes(b"filnxtToOSF", b'F'));
-        assert!(!shortmess_has_bytes(b"a", b'F'));
-        assert!(shortmess_has_bytes(b"a", b'r'));
-        assert!(shortmess_has_bytes(b"a", b'w'));
-        assert!(!shortmess_has_bytes(b"l", b'w'));
     }
 
     #[test]

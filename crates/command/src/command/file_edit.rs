@@ -536,7 +536,7 @@ pub unsafe fn reovim_do_ecmd(
             super::ex_cmds_retired::check_lnums(false);
             if old_buffer && !auto_buffer {
                 let saved = reovim_base::editor_globals::msg_scroll();
-                if super::ex_cmds_retired::shortmess(id(17))
+                if reovim_base::option_values::shortmess(b'O')
                     && reovim_base::editor_globals::msg_listdo_overwrite() == 0
                     && !reovim_base::editor_globals::exiting()
                     && reovim_base::option_values::VERBOSE.get() == 0
@@ -549,7 +549,7 @@ pub unsafe fn reovim_do_ecmd(
                 crate::message::reovim_msg_start();
                 reovim_base::editor_globals::set_msg_scroll(saved);
                 reovim_base::editor_globals::set_msg_scrolled_ign(true);
-                if !super::ex_cmds_retired::shortmess(id(18)) {
+                if !reovim_base::option_values::shortmess(b'F') {
                     super::ex_cmds_retired::fileinfo_unwind(0, 1, false);
                 }
                 reovim_base::editor_globals::set_msg_scrolled_ign(false);

@@ -4300,8 +4300,7 @@ unsafe fn read_path_line(line: *mut u8, fp: *mut c_void) -> bool {
 }
 #[inline]
 fn short_message(flag: u8) -> bool {
-    // SAFETY: Called on the editor main thread where `'shortmess'` is initialized.
-    unsafe { crate::options::reovim_shortmess(i32::from(flag)) }
+    reovim_base::option_values::shortmess(flag)
 }
 
 /// Typed search error messages replacing magic integer codes in `search_error`.
