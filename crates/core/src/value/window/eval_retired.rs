@@ -47,7 +47,6 @@ pub(crate) struct KVec<T> {
     pub items: *mut T,
 }
 
-const ZINDEX_FLOAT_DEFAULT: i32 = 50;
 /// `kUIMessages`, `kUIMultigrid` (ui_defs.h).
 const UI_MESSAGES: i32 = 4;
 const UI_MULTIGRID: i32 = 6;
@@ -63,9 +62,7 @@ const MAXLNUM: i32 = 0x7fff_ffff;
 const READ_BUFFER: i32 = 0x08;
 /// `ICONV_EINVAL` is `EINVAL`.
 const EINVAL: i32 = 22;
-/// `EXITFREE` is the `exitfree` cargo feature (src/nvim/CMakeLists.txt passes it);
 /// `CASE_INSENSITIVE_FILENAME` is set for macOS and Windows (top-level CMakeLists.txt).
-const EXITFREE: bool = cfg!(feature = "exitfree");
 const CASE_INSENSITIVE_FILENAME: bool = cfg!(any(target_os = "macos", windows));
 
 /// `HAVE_XATTR` (config.h): only probed on Linux.
@@ -103,64 +100,6 @@ pub(crate) const PATCH_OPEN_FLAGS: i32 = O_CREAT | O_EXCL | O_NOFOLLOW;
 /// `reovim_buffer_skip_help_commands`: `CMD_bnext, CMD_sbnext, CMD_bNext, CMD_bprevious,
 /// CMD_sbNext, CMD_sbprevious`.
 pub(crate) static SKIP_HELP_COMMANDS: [i32; 6] = [30, 394, 21, 32, 389, 395];
-
-/// `pos_T` passed by value to `mark_view_make`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Pos {
-    lnum: i32,
-    col: i32,
-    coladd: i32,
-}
-/// `fmarkv_T` returned by value from `mark_view_make`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct MarkView {
-    topline_offset: i32,
-    pub skipcol: i32,
-}
-
-/// Struct offsets and constants the callback bodies use, for tests/eval_retired_window_verify.py.
-pub static reovim_eval_window_native_layout: [usize; 17] = [
-    offset_of!(CmdModHeader, cmod_flags),
-    offset_of!(CmdModHeader, cmod_split),
-    offset_of!(CmdModHeader, cmod_tab),
-    offset_of!(KVec<*mut c_void>, size),
-    offset_of!(KVec<*mut c_void>, capacity),
-    offset_of!(KVec<*mut c_void>, items),
-    win::P_EIW.offset(),
-    win::NS_SET.offset(),
-    size_of::<Set>(),
-    fmark::VIEW.offset(),
-    size_of::<MarkView>(),
-    size_of::<Pos>(),
-    size_of::<crate::value::abi_types::Config>(),
-    size_of::<ApiString>(),
-    size_of::<usize>(),
-    size_of::<*mut c_void>(),
-    size_of::<i64>(),
-];
-pub static reovim_eval_window_native_constants: [i64; 18] = [
-    UI_MESSAGES as i64,
-    UI_MULTIGRID as i64,
-    CD_SCOPE_WINDOW as i64,
-    CD_SCOPE_TABPAGE as i64,
-    CD_SCOPE_GLOBAL as i64,
-    CD_CAUSE_WINDOW as i64,
-    CD_CAUSE_AUTO as i64,
-    MAXLNUM as i64,
-    READ_BUFFER as i64,
-    EINVAL as i64,
-    EXITFREE as i64,
-    CASE_INSENSITIVE_FILENAME as i64,
-    ZINDEX_FLOAT_DEFAULT as i64,
-    (offset_of!(crate::value::abi_types::Config, bufpos)
-        + offset_of!(crate::value::abi_types::LinePosition, line)) as i64,
-    offset_of!(crate::value::abi_types::Config, focusable) as i64,
-    offset_of!(crate::value::abi_types::Config, mouse) as i64,
-    offset_of!(crate::value::abi_types::Config, zindex) as i64,
-    offset_of!(crate::value::abi_types::Config, cmdline_offset) as i64,
-];
 
 #[inline]
 fn window_resize_event_id(resize: bool) -> i32 {
@@ -264,11 +203,6 @@ pub(crate) fn reovim_window_viewport_margins(live_win: LiveWindow<'_>) {
     }
 }
 pub(crate) use redrawWinline as reovim_window_redraw_line;
-pub(crate) fn reovim_window_diff_clear(tab: Option<TabpageId>) {
-    if let Some(tab) = tab {
-        tab.update_diff(|diff| diff.blocks.clear());
-    }
-}
 pub(crate) extern "C" fn reovim_window_hide_grid(grid: i32) {
     ui_call_win_hide(i64::from(grid))
 }
@@ -534,17 +468,10 @@ pub(crate) fn reovim_buffer_chdir_file(name: &core::ffi::CStr) -> i32 {
     // SAFETY: `name` is a valid NUL-terminated file path C string on the editor main thread.
     unsafe { crate::paths::file_search::vim_chdirfile(name.as_ptr().cast(), CD_CAUSE_AUTO) }
 }
+#[cfg(windows)]
 pub(crate) fn reovim_buffer_resolve_shortcut(name: &core::ffi::CStr) -> *mut u8 {
-    #[cfg(windows)]
     // SAFETY: `name` is a valid NUL-terminated path C string on the editor main thread.
-    unsafe {
-        os_resolve_shortcut(name.as_ptr().cast_mut().cast())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = name;
-        ptr::null_mut()
-    }
+    unsafe { os_resolve_shortcut(name.as_ptr().cast_mut().cast()) }
 }
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf as reovim_buffer_get_line;
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf_len as reovim_buffer_get_line_len;
@@ -600,7 +527,6 @@ pub(crate) fn reovim_buffer_read_file(
         )
     }
 }
-pub(crate) use time_differs as reovim_buffer_time_differs;
 pub(crate) fn reovim_buffer_file_pattern(pattern: &[u8]) -> *mut u8 {
     let range = pattern.as_ptr_range();
     // SAFETY: `range.start..range.end` is a valid byte slice range.
@@ -696,85 +622,6 @@ pub(crate) extern "C" fn reovim_write_message_counts(space: bool, lines: i32, ch
     // SAFETY: Appends line/char counts to the main-thread `IObuff` message buffer.
     unsafe { msg_add_lines(i32::from(space), lines, chars) }
 }
-pub(crate) use buf_store_file_info as reovim_write_store_file_info;
-
-/// The ported callbacks in eval/window.c source order, for tests/eval_retired_window_verify.py.
-pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
-    reovim_window_aucmd as *const c_void,
-    reovim_window_block as *const c_void,
-    reovim_window_redraw_level as *const c_void,
-    reovim_window_event_ignored as *const c_void,
-    reovim_window_folding as *const c_void,
-    reovim_window_terminal_size as *const c_void,
-    reovim_window_viewport_margins as *const c_void,
-    reovim_window_redraw_line as *const c_void,
-    reovim_window_diff_clear as *const c_void,
-    reovim_window_hide_grid as *const c_void,
-    reovim_window_copy_loclist as *const c_void,
-    reovim_window_buffer_changed as *const c_void,
-    reovim_window_has_event as *const c_void,
-    reovim_window_path_compare as *const c_void,
-    reovim_window_dirchanged as *const c_void,
-    reovim_window_shorten_names as *const c_void,
-    reovim_window_destroy_aucmd_vec as *const c_void,
-    reovim_window_init_config as *const c_void,
-    reovim_window_init_namespace_set as *const c_void,
-    reovim_window_unlink_alist as *const c_void,
-    reovim_window_destroy_namespace_set as *const c_void,
-    reovim_window_free_quickfix as *const c_void,
-    reovim_window_virtual_active as *const c_void,
-    reovim_window_clear_command_area as *const c_void,
-    reovim_window_send_viewport as *const c_void,
-    reovim_window_help_buffer as *const c_void,
-    reovim_window_send_position as *const c_void,
-    reovim_window_send_float_position as *const c_void,
-    reovim_window_send_external_position as *const c_void,
-    reovim_window_langmap_key as *const c_void,
-    reovim_window_view_quickfix as *const c_void,
-    reovim_buffer_replace_home as *const c_void,
-    reovim_buffer_history_push as *const c_void,
-    reovim_buffer_history_view as *const c_void,
-    reovim_buffer_didset_options as *const c_void,
-    reovim_buffer_iconv_native as *const c_void,
-    reovim_buffer_terminal_close as *const c_void,
-    reovim_buffer_chdir_file as *const c_void,
-    reovim_buffer_resolve_shortcut as *const c_void,
-    reovim_buffer_check_arg_index as *const c_void,
-    reovim_buffer_prep_buffer as *const c_void,
-    reovim_buffer_restore_buffer as *const c_void,
-    reovim_buffer_get_line as *const c_void,
-    reovim_buffer_get_line_len as *const c_void,
-    reovim_buffer_builder_extend as *const c_void,
-    reovim_buffer_read_file as *const c_void,
-    reovim_buffer_time_differs as *const c_void,
-    reovim_buffer_file_pattern as *const c_void,
-    reovim_buffer_apply_event as *const c_void,
-    reovim_buffer_remove_local_autocommands as *const c_void,
-    reovim_buffer_fix_filename_case as *const c_void,
-    reovim_buffer_may_end_visual as *const c_void,
-    reovim_buffer_check_timestamp as *const c_void,
-    reovim_buffer_keymap_init as *const c_void,
-    reovim_buffer_parse_spell_language as *const c_void,
-    reovim_buffer_current_time as *const c_void,
-    reovim_buffer_recover as *const c_void,
-    reovim_buffer_prepare_read_arguments as *const c_void,
-    reovim_buffer_open_memline as *const c_void,
-    reovim_buffer_allocation_error as *const c_void,
-    reovim_buffer_autowrite as *const c_void,
-    reovim_buffer_messages_ui as *const c_void,
-    reovim_buffer_terminal_running as *const c_void,
-    reovim_buffer_list_format_time as *const c_void,
-    reovim_write_busy_message as *const c_void,
-    reovim_write_need_conversion as *const c_void,
-    reovim_write_iconv_close as *const c_void,
-    reovim_write_quoted_name as *const c_void,
-    reovim_write_message_counts as *const c_void,
-    reovim_write_store_file_info as *const c_void,
-]);
-#[repr(transparent)]
-pub struct SyncCallbacks(pub [*const c_void; 70]);
-// SAFETY: Function pointers in `SyncCallbacks` are immutable static code addresses.
-unsafe impl Sync for SyncCallbacks {}
 
 use reovim_storage::filesystem_buffered::errno_ptr as errno;
 

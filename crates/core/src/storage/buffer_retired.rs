@@ -6,8 +6,6 @@
 //! `reovim_window_host` for the `value::window` kernels, `reovim_storage_buffer_host` for the
 //! `storage::buffer` ones. The C helpers `reovim_buffer_init_tick`, `_sort_list`,
 //! `_sort_completions` and `_in_use_error` are not ported: nothing names them any more.
-//! `tests/storage_retired_buffer_verify.py` checks the table and the helpers against the
-//! original C definitions.
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::buffer::{reovim_buffer_highest_number, reovim_buffer_type};
 use crate::value::window::frame;
