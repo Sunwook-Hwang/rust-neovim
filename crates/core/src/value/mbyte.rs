@@ -1609,9 +1609,16 @@ mod tests {
             super::convert_utf8_to_single_byte("한".as_bytes(), false, false, false, |_| 2),
             Some((vec![0xbf, b'?'], 0))
         );
-        // Incomplete trailing multibyte sequence stops and reports tail length.
+        // A sequence cut off by the end stands for its lead byte, with and without a tail wanted:
+        // the tail is only for a lead byte that something else follows.
+        for want_tail in [false, true] {
+            assert_eq!(
+                super::convert_utf8_to_single_byte(b"ok\xe2\x82", false, false, want_tail, |_| 1),
+                Some((vec![b'o', b'k', 0xe2], 0))
+            );
+        }
         assert_eq!(
-            super::convert_utf8_to_single_byte(b"ok\xe2\x82", false, false, true, |_| 1),
+            super::convert_utf8_to_single_byte(b"ok\xe2x", false, false, true, |_| 1),
             Some((vec![b'o', b'k'], 2))
         );
         // Invalid lead byte 0xff returns None.

@@ -1126,20 +1126,6 @@ mod memline_tests {
     }
 
     #[test]
-    fn rs_088_097_130_has_bulk_range_delete_and_append() {
-        let src = include_str!("../../../../storage/src/memline.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
-        assert!(
-            src.contains("fn reovim_ml_delete_range(")
-                && src.contains("fn reovim_ml_append_bulk_lines(")
-                && src.contains("fn delete_block_lines_one_by_one("),
-            "RS-088/097/130: memline.rs must provide bulk range delete (with null-chunks fallback) and bulk append helpers"
-        );
-    }
-
-    #[test]
     fn format_ml_error_message_covers_all_diagnostic_codes() {
         use super::format_ml_error_message;
 

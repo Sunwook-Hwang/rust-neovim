@@ -671,7 +671,8 @@ mod spell_suggest_list_safe_tests {
         let trim = |good: &str, bad: &str| {
             super::trim_common_suffix(good.as_bytes(), bad.as_bytes(), bad.len())
         };
-        assert_eq!(trim("thee the", "the the"), (4, 3));
+        // The last "e" of "thee" goes with the " the" both end in.
+        assert_eq!(trim("thee the", "the the"), (3, 2));
         assert_eq!(super::trim_common_suffix(b"cafe", b"cafe", 5), (4, 5));
         assert_eq!(trim("thex the", "the the"), (4, 3));
         assert_eq!(trim("same", "same"), (0, 0));
