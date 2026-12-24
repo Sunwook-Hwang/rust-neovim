@@ -117,10 +117,9 @@ impl BufferWordIndex {
             + bucket_bytes
             + self.occ_start.capacity() * core::mem::size_of::<u32>()
             + self.occurrences.capacity() * core::mem::size_of::<Occurrence>()
-            + self
-                .query
-                .as_ref()
-                .map_or(0, |q| q.hits.capacity() * core::mem::size_of::<QueryHit>())
+            + self.query.as_ref().map_or(0, |q| {
+                q.hits.as_ref().map_or(0, Vec::capacity) * core::mem::size_of::<QueryHit>()
+            })
     }
     #[inline]
     pub(crate) fn word_bytes(&self, e: &WordEntry) -> &[u8] {
@@ -181,7 +180,8 @@ struct CachedQuery {
     ignore_case: bool,
     fuzzy: bool,
     backward: bool,
-    hits: Vec<QueryHit>,
+    /// `None` when only the search can tell, see [`BufferWordIndex::query_hits`].
+    hits: Option<Vec<QueryHit>>,
 }
 
 impl CachedQuery {
@@ -729,11 +729,15 @@ fn has_at_least_chars(idx: &BufferWordIndex, entry: &WordEntry, min_chars: usize
 
 impl BufferWordIndex {
     /// Every occurrence of a word matching `q`, in the order the scan of `q` reaches them.
+    ///
+    /// `None` when a word has the pattern's bytes but not at a character boundary: a composing
+    /// character or the rest of a broken sequence follows. Whether that is a match depends on the
+    /// length of the pattern and on 'regexpengine', which the index leaves to the search.
     fn query_hits(
         &self,
         q: &ScanQuery<'_>,
         mut fuzzy_score: impl FnMut(&[u8]) -> i32,
-    ) -> Vec<QueryHit> {
+    ) -> Option<Vec<QueryHit>> {
         let mut hits = Vec::new();
         let candidates: Box<dyn Iterator<Item = u32> + '_> = match self.bucket_for_prefix(q.pattern)
         {
@@ -742,20 +746,9 @@ impl BufferWordIndex {
         };
         for ei in candidates {
             let entry = &self.entries[ei as usize];
-            if (entry.len as usize) < q.min_word_len
-                || (q.min_word_chars > 1 && !has_at_least_chars(self, entry, q.min_word_chars))
-            {
-                continue;
-            }
             let word = self.word_bytes(entry);
-            let score = if q.fuzzy {
-                let score = fuzzy_score(word);
-                if score == i32::MIN {
-                    continue;
-                }
-                score
-            } else {
-                let Some(head) = word.get(..q.pattern.len()) else {
+            if !q.fuzzy {
+                let Some((head, rest)) = word.split_at_checked(q.pattern.len()) else {
                     continue;
                 };
                 let starts = if q.ignore_case {
@@ -766,6 +759,23 @@ impl BufferWordIndex {
                 if !starts {
                     continue;
                 }
+                if rest.first().is_some_and(|b| !b.is_ascii())
+                    && crate::value::mbyte::utf_head_off_slice(word, head.len()) != 0
+                {
+                    return None;
+                }
+            }
+            if word.len() < q.min_word_len
+                || (q.min_word_chars > 1 && !has_at_least_chars(self, entry, q.min_word_chars))
+            {
+                continue;
+            }
+            let score = if q.fuzzy {
+                match fuzzy_score(word) {
+                    i32::MIN => continue,
+                    score => score,
+                }
+            } else {
                 i32::MIN
             };
             hits.extend(self.occurrences_of(ei).iter().map(|o| QueryHit {
@@ -784,7 +794,7 @@ impl BufferWordIndex {
             }
             (true, false) => hits.sort_unstable_by_key(|h| core::cmp::Reverse((h.lnum, h.col))),
         }
-        hits
+        Some(hits)
     }
 }
 
@@ -800,6 +810,18 @@ fn scanned_before(hit: &QueryHit, from: (i32, i32), q: &ScanQuery<'_>) -> bool {
         (true, false) => pos >= from,
         (true, true) => hit.lnum > from.0 || (hit.lnum == from.0 && hit.col < from.1),
     }
+}
+
+/// Whether the keyword search for `pattern` finds the words that start with its very bytes. What a
+/// broken sequence matches depends on the bytes around it, and composing characters match in any
+/// order and among others: both are left to the search.
+fn matches_bytewise(pattern: &[u8]) -> bool {
+    pattern.is_ascii()
+        || core::str::from_utf8(pattern).is_ok_and(|text| {
+            !text
+                .chars()
+                .any(|c| reovim_base::grapheme::utf_iscomposing_legacy(c as i32))
+        })
 }
 
 /// One step of the completion scan of another buffer, answered from its word index: the first
@@ -823,6 +845,9 @@ pub(crate) fn next_match(
     // The edited buffer stays on the scanner: its changedtick moves on every key, so an index
     // would be rebuilt per keystroke.
     if buf == curbuf || (query.ignore_case && !query.pattern.is_ascii()) {
+        return None;
+    }
+    if !query.fuzzy && !matches_bytewise(query.pattern) {
         return None;
     }
     // Locale case mapping (`:language`) has no key: its fuzzy scores are never cached.
@@ -922,7 +947,7 @@ pub(crate) fn next_match(
             });
             *total_bytes = total_bytes.saturating_sub(before) + idx.approx_bytes();
         }
-        let hits = &idx.query.as_ref()?.hits;
+        let hits = idx.query.as_ref()?.hits.as_ref()?;
         let Some(hit) = hits.get(hits.partition_point(|h| scanned_before(h, from, query))) else {
             return Some(None);
         };
