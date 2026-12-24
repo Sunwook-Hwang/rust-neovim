@@ -1000,11 +1000,17 @@ pub unsafe extern "C" fn extmark_splice_impl(
         );
         let t = tree(buf.as_ref());
         let has_marks = !t.is_null() && (*t).key_count != 0;
+        let deletes = old_row > 0 || old_col > 0;
+        // Deleted text takes an undo header, and with it an undo number, marks or not (#600).
+        let kept = if deletes {
+            undo_objects(buf.as_ref())
+        } else {
+            None
+        };
         if has_marks {
-            if old_row > 0 || old_col > 0 {
+            if deletes {
                 let end_row = row + old_row;
                 let end_col = if old_row != 0 { 0 } else { col } + old_col;
-                let kept = undo_objects(buf.as_ref());
                 extmark_splice_delete(b, row, col, end_row, end_col, kept, false, op);
             }
             let splice = || {
