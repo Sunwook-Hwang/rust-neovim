@@ -309,24 +309,6 @@ pub(crate) fn check_str_or_nr_val(tv: &Value) -> bool {
         }
     }
 }
-/// # Safety
-/// `tv` must point to a live initialized `Value`.
-pub unsafe extern "C" fn reovim_tv_check_num(tv: *const Value) -> bool {
-    // SAFETY: caller passes a valid live `Value` pointer.
-    safe_tv::check_num(unsafe { &*tv })
-}
-/// # Safety
-/// `tv` must point to a live initialized `Value`.
-pub unsafe extern "C" fn reovim_tv_check_str(tv: *const Value) -> bool {
-    // SAFETY: caller passes a valid live `Value` pointer.
-    safe_tv::check_str(unsafe { &*tv })
-}
-/// # Safety
-/// `tv` must point to a live initialized `Value`.
-pub unsafe extern "C" fn reovim_tv_check_str_or_nr(tv: *const Value) -> bool {
-    // SAFETY: caller passes a valid live `Value` pointer.
-    check_str_or_nr_val(unsafe { &*tv })
-}
 #[inline]
 pub(crate) fn classify_lock_error(lock: i32, has_name: bool) -> Option<&'static core::ffi::CStr> {
     if lock == 0 {
@@ -408,10 +390,6 @@ expression!(tv_check_lock, reovim_tv_check_lock, (e, tv: *const Value, name: *co
             || (lock != 0 && value_check_lock(e, lock, name, len))
     }
 });
-expression!(tv_get_lnum_raw, reovim_tv_get_lnum, (_e, tv: *const Value) -> i32, {
-    // SAFETY: caller passes a valid live `Value` pointer on the main thread.
-    tv_get_lnum(unsafe { &*tv })
-});
 /// `tv_get_lnum()`: the line number `tv` names, resolving `"."`, `"$"` and marks like `line()`.
 pub fn tv_get_lnum(tv: &Value) -> i32 {
     let before = reovim_base::editor_globals::did_emsg();
@@ -427,10 +405,6 @@ pub fn tv_get_lnum(tv: &Value) -> i32 {
     }
     line
 }
-expression!(tv_get_lnum_buf_raw, reovim_tv_get_lnum_buf, (_e, tv: *const Value, buf: *const c_void) -> i32, {
-    // SAFETY: caller passes a live `Value` and a null or live `buf_T*` on the main thread.
-    unsafe { tv_get_lnum_buf(&*tv, LiveBuffer::from_raw(buf.cast_mut())) }
-});
 /// `tv_get_lnum_buf()`: like [`tv_get_lnum`] but `"$"` names the last line of `buf`.
 pub fn tv_get_lnum_buf(tv: &Value, buf: Option<LiveBuffer<'_>>) -> i32 {
     match buf {
@@ -1735,23 +1709,6 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
         }
     }
 }
-/// # Safety
-/// `args` is `UNKNOWN`-terminated, `ret` is writable, and `message` is a valid C string.
-pub unsafe extern "C" fn reovim_tv_list_remove(
-    args: *mut Value,
-    ret: *mut Value,
-    message: *const u8,
-) {
-    // SAFETY: `args` is `UNKNOWN`-terminated, `ret` is writable, and `message` is a valid C string.
-    let (args_slice, ret_ref, msg) = unsafe {
-        (
-            safe_tv::argvars_slice_mut(args),
-            &mut *ret,
-            CStr::from_ptr(message.cast()),
-        )
-    };
-    tv_list_remove_impl(args_slice, ret_ref, msg);
-}
 fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
     if !is_new && check_lock_msg(list_lock_val(&args[0]), Some(message)) {
         return;
@@ -2086,7 +2043,7 @@ fn callback_equal(one: &Callback, two: &Callback) -> bool {
 }
 
 /// Drops the reference `cb` holds and leaves it empty.
-pub(crate) fn callback_release(cb: &mut Callback) {
+pub fn callback_release(cb: &mut Callback) {
     let old = core::mem::replace(cb, NO_CALLBACK);
     if let Some(mut funcref) = callback_funcref(&old) {
         clear_val(&mut funcref);
@@ -2096,7 +2053,7 @@ pub(crate) fn callback_release(cb: &mut Callback) {
 }
 
 /// A second callback holding its own reference to what `src` refers to.
-fn callback_duplicate(src: &Callback) -> Callback {
+pub fn callback_duplicate(src: &Callback) -> Callback {
     let data = if let Some(funcref) = callback_funcref(src) {
         let mut owned = empty_value();
         funcref.clone_into(&mut owned);
@@ -2130,35 +2087,6 @@ pub(crate) fn callback_store(cb: &Callback, tv: &mut Value) {
     tv.lock = lock;
 }
 
-/// # Safety
-/// `one` and `two` must point to live `Callback`s.
-pub unsafe extern "C" fn reovim_tv_callback_equal(
-    one: *const Callback,
-    two: *const Callback,
-) -> bool {
-    // SAFETY: caller passes valid `Callback` pointers.
-    let (one, two) = unsafe { (&*one, &*two) };
-    callback_equal(one, two)
-}
-/// # Safety
-/// `cb` must point to a live `Callback` that owns its reference.
-pub unsafe extern "C" fn reovim_callback_free(cb: *mut Callback) {
-    // SAFETY: caller passes a valid `Callback` pointer.
-    callback_release(unsafe { &mut *cb });
-}
-/// # Safety
-/// `src` must point to a live `Callback` and `dest` to writable `Callback` storage.
-pub unsafe extern "C" fn reovim_callback_copy(dest: *mut Callback, src: *mut Callback) {
-    // SAFETY: caller passes valid pointers; the old bytes of `dest` are not dropped, as in C.
-    unsafe { dest.write(callback_duplicate(&*src)) };
-}
-/// # Safety
-/// `cb` and `tv` must point to a live `Callback` and an initialized `Value`.
-pub unsafe extern "C" fn reovim_callback_put(cb: *mut Callback, tv: *mut Value) {
-    // SAFETY: caller passes valid, distinct pointers.
-    let (cb, tv) = unsafe { (&*cb, &mut *tv) };
-    callback_store(cb, tv);
-}
 expression!(callback_to_string, reovim_callback_to_string, (_e, cb: *mut Callback, arena: *mut c_void) -> *mut u8, {
     use crate::script::ScriptEngine;
     use crate::value::expression::evaluator::retired::hosts;
@@ -2397,23 +2325,6 @@ fn tv_dict_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
         }
     }
 }
-/// # Safety
-/// `args` is `UNKNOWN`-terminated, `ret` is writable, and `message` is a valid C string.
-pub unsafe extern "C" fn reovim_tv_dict_remove(
-    args: *mut Value,
-    ret: *mut Value,
-    message: *const u8,
-) {
-    // SAFETY: `args` is `UNKNOWN`-terminated, `ret` is writable, and `message` is a valid C string.
-    let (args_slice, ret_ref, msg) = unsafe {
-        (
-            safe_tv::argvars_slice_mut(args),
-            &mut *ret,
-            CStr::from_ptr(message.cast()),
-        )
-    };
-    tv_dict_remove_impl(args_slice, ret_ref, msg);
-}
 fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
     let message = c"remove() argument";
     match args[0].kind {
@@ -2469,38 +2380,6 @@ fn collect_join_parts(list_val: &Value, sep_len: usize) -> Option<(JoinParts, us
     }
     Some((parts, sum))
 }
-expression!(tv_list_join, reovim_tv_list_join, (_e, gap: *mut GArray, l: *mut List, sep: *const u8) -> i32, {
-    // SAFETY: `gap` is a live `GArray`, `l` is null or a live `List`, and `sep` is a valid C string.
-    unsafe {
-        if list_len(l) == 0 {
-            return 1;
-        }
-        let list_val = Value {
-            kind: LIST,
-            lock: 0,
-            data: Payload { list: l },
-        };
-        let sep_bytes = CStr::from_ptr(sep.cast()).to_bytes();
-        let Some((parts, sum)) = collect_join_parts(&list_val, sep_bytes.len()) else {
-            return 0;
-        };
-        garray::grow(gap, (sum as i32).wrapping_add(2));
-        for (i, &(start, end)) in parts.spans.iter().enumerate() {
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            if i != 0 {
-                garray::concat(gap, sep_bytes.as_ptr(), sep_bytes.len());
-            }
-            let part = &parts.buf[start..end];
-            if !part.is_empty() {
-                garray::concat(gap, part.as_ptr(), part.len());
-            }
-            safe_tv::fast_breakcheck();
-        }
-        1
-    }
-});
 pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
     if args[0].kind != LIST {
         safe_tv::emit_error(c"E714: List required");
@@ -3193,37 +3072,6 @@ list_builtin_entry!(
 list_builtin_entry!("f_insert", entry_f_insert, reovim_f_insert);
 list_builtin_entry!("f_remove", entry_f_remove, reovim_f_remove);
 list_builtin_entry!("f_reverse", entry_f_reverse, reovim_f_reverse);
-
-macro_rules! expr_entry {
-    ($c:literal, $name:ident, $target:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the C entry-point contract for `$c`.
-            unsafe { $target($($arg),*) }
-        }
-    };
-}
-expr_entry!("tv_list_join", entry_tv_list_join, reovim_tv_list_join, (gap: *mut GArray, l: *mut List, sep: *const u8) -> i32);
-expr_entry!("tv_list_remove", entry_tv_list_remove, reovim_tv_list_remove, (args: *mut Value, ret: *mut Value, message: *const u8) -> ());
-expr_entry!("tv_dict_watcher_add", entry_tv_dict_watcher_add, reovim_tv_dict_watcher_add, (d: *mut Dict, pattern: *const u8, len: usize, cb: *const Callback) -> ());
-expr_entry!("tv_callback_equal", entry_tv_callback_equal, reovim_tv_callback_equal, (one: *const Callback, two: *const Callback) -> bool);
-expr_entry!("callback_free", entry_callback_free, reovim_callback_free, (cb: *mut Callback) -> ());
-expr_entry!("callback_put", entry_callback_put, reovim_callback_put, (cb: *mut Callback, tv: *mut Value) -> ());
-expr_entry!("callback_copy", entry_callback_copy, reovim_callback_copy, (dest: *mut Callback, src: *mut Callback) -> ());
-expr_entry!("callback_to_string", entry_callback_to_string, reovim_callback_to_string, (cb: *mut Callback, arena: *mut c_void) -> *mut u8);
-expr_entry!("tv_dict_watcher_remove", entry_tv_dict_watcher_remove, reovim_tv_dict_watcher_remove, (d: *mut Dict, pattern: *const u8, len: usize, cb: *const Callback) -> bool);
-expr_entry!("tv_dict_watcher_notify", entry_tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (d: *mut Dict, key: *const u8, new_value: *mut Value, old_value: *mut Value) -> ());
-expr_entry!("tv_dict_remove", entry_tv_dict_remove, reovim_tv_dict_remove, (args: *mut Value, ret: *mut Value, message: *const u8) -> ());
-expr_entry!("tv_check_lock", entry_tv_check_lock, reovim_tv_check_lock, (tv: *const Value, name: *const u8, len: usize) -> bool);
-expr_entry!("value_check_lock", entry_value_check_lock, reovim_value_check_lock, (lock: i32, name: *const u8, name_len: usize) -> bool);
-expr_entry!("tv_check_str_or_nr", entry_tv_check_str_or_nr, reovim_tv_check_str_or_nr, (tv: *const Value) -> bool);
-expr_entry!("tv_check_num", entry_tv_check_num, reovim_tv_check_num, (tv: *const Value) -> bool);
-expr_entry!("tv_check_str", entry_tv_check_str, reovim_tv_check_str, (tv: *const Value) -> bool);
-expr_entry!("tv_get_lnum", entry_tv_get_lnum, reovim_tv_get_lnum, (tv: *const Value) -> i32);
-expr_entry!("tv_get_lnum_buf", entry_tv_get_lnum_buf, reovim_tv_get_lnum_buf, (tv: *const Value, buf: *const c_void) -> i32);
 
 #[cfg(test)]
 mod safe_helper_tests {

@@ -319,7 +319,7 @@ pub(crate) fn reovim_system_job_callbacks(
         if !loaded {
             hosts::reovim_channel_reader_free_native(stdout);
             hosts::reovim_channel_reader_free_native(stderr);
-            crate::value::expression::reovim_callback_free(exit);
+            crate::value::expression::callback_release(exit);
         }
         loaded
     };

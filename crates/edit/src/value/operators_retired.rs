@@ -138,7 +138,7 @@ use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_cu
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 use crate::value::cindent::retired::get_c_indent_c as get_c_indent;
-use crate::value::expression::entry_callback_free as callback_free;
+use crate::value::expression::callback_release;
 use crate::value::expression::evaluator::retired::callback_call;
 use crate::value::expression::evaluator::retired::set_ref_in_callback;
 use crate::value::expression::text::retired::entry_getwhitecols as getwhitecols;
@@ -1204,7 +1204,7 @@ pub(crate) fn reovim_ops_is_command_key(c: i32) -> bool {
 
 pub(crate) fn reovim_ops_opfunc_free() {
     // SAFETY: Main-thread callback teardown for `'operatorfunc'`.
-    unsafe { callback_free(opfunc_cb_ptr()) };
+    unsafe { callback_release(&mut *opfunc_cb_ptr()) };
 }
 
 pub(crate) fn reovim_ops_opfunc_set_ref(copy_id: i32) -> bool {

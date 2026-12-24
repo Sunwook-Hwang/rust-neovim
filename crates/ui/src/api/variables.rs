@@ -135,7 +135,7 @@ impl Variables<'_> {
         // SAFETY: the dictionary, the NUL-terminated key and both values are live; the values
         // are copied before the first callback runs.
         unsafe {
-            expression::entry_tv_dict_watcher_notify(
+            expression::reovim_tv_dict_watcher_notify(
                 self.dict.as_ptr(),
                 key.data,
                 raw(new),

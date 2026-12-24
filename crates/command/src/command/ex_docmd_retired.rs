@@ -594,7 +594,7 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_clearmode as clearmode;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
-use crate::value::expression::entry_callback_free as callback_free;
+use crate::value::expression::callback_release;
 use crate::value::expression::evaluator::retired::set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_current_func_returned as current_func_returned;
 pub(crate) use crate::value::expression::evaluator::userfunc::retired::entry_func_breakpoint as func_breakpoint;
@@ -1564,8 +1564,8 @@ pub mod filename_native {
         unsafe { option_set_callback_func(option, callback) }
     }
     pub(crate) fn free_callback(callback: *mut ValueCallback) {
-        // SAFETY: `callback_free` releases a live callback on the editor main thread.
-        unsafe { callback_free(callback) }
+        // SAFETY: `callback` is a live callback slot on the editor main thread.
+        unsafe { callback_release(&mut *callback) }
     }
     pub(crate) fn reference(
         callback: *mut ValueCallback,

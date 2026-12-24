@@ -2163,22 +2163,13 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn clear_callback(cb: *mut Callback) {
-        if !cb.is_null() {
-            // SAFETY: `cb` points to an initialized `Callback`.
-            unsafe { free_callback(cb) }
-        }
+    pub(super) fn clear_callback(cb: &mut Callback) {
+        crate::value::expression::callback_release(cb);
     }
 
     #[inline]
     pub(super) fn copy_cb(dst: &mut Callback, src: &Callback) {
-        // SAFETY: `dst` and `src` are valid `Callback` slots.
-        unsafe {
-            crate::value::expression::reovim_callback_copy(
-                dst,
-                (src as *const Callback).cast_mut(),
-            );
-        }
+        *dst = crate::value::expression::callback_duplicate(src);
     }
 
     #[inline]
@@ -3679,8 +3670,6 @@ fn local_function_bytes<'a>(buffer: BufferRef, index: usize) -> &'a [u8] {
     host::live_ref(buffer).read_cstr_bytes(host::buf_func_str(index))
 }
 
-use crate::value::expression::reovim_callback_free as free_callback;
-
 /// # Safety
 /// If `callbacks` and `*callbacks` are non-null, `*callbacks` must point to `count` initialized `Callback`s allocated via `xcalloc`.
 pub unsafe fn reovim_clear_cpt_callbacks(callbacks: *mut *mut Callback, count: i32) {
@@ -3846,7 +3835,9 @@ pub unsafe fn reovim_did_set_thesaurusfunc(args: *mut crate::options::OptionSet)
         let global = reovim_base::option_values::THESAURUSFUNC.read();
         let res = host::set_callback_func_bytes(global.to_bytes(), host::global_callbacks()[2]);
         if res == 1 && flags & 1 == 0 {
-            host::clear_callback(local_callback(buffer, 2));
+            let mut local = host::live_ref(buffer).read(host::buf_func_cb(2));
+            host::clear_callback(&mut local);
+            host::live_ref_mut(buffer).write(host::buf_func_cb(2), local);
         }
         res
     };

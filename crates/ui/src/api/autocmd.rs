@@ -585,8 +585,7 @@ struct OwnedCreateResources {
 impl Drop for OwnedCreateResources {
     fn drop(&mut self) {
         if self.command.is_none() {
-            // SAFETY: `self.callback` holds valid callback resources initialized in `create`.
-            unsafe { expression::reovim_callback_free(&mut self.callback) };
+            expression::callback_release(&mut self.callback);
         }
     }
 }

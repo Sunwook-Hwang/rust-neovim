@@ -145,7 +145,7 @@ export_c!(reovim_ins_compl_win_active,(window:*mut c_void)->bool,h,{compl_state(
 export_c!(reovim_f_complete_add,(args:*mut Value,result:*mut Value)->(),h,{(*result).data.number=reovim_ins_compl_add_tv(args,0,false) as i64});
 export_c!(reovim_f_preinserted,(result:*mut Value)->(),h,{if preinsert_effect(){(*result).data.number=1;}});
 export_c!(safe reovim_thesaurus_func_complete,(kind:i32)->bool,h,{kind==266&&(*local_function(reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buffer()),2)!=0||reovim_base::option_values::THESAURUSFUNC.first_byte()!=0)});
-export_c!(safe reovim_free_insexpand_stuff,()->(),h,{crate::input::free((*host::original()).data.cast());*host::original()=ApiString{data:ptr::null_mut(),size:0};clear_extmarks();for callback in host::global_callbacks(){free_callback(callback);}clear_cached_cpt_callbacks();});
+export_c!(safe reovim_free_insexpand_stuff,()->(),h,{crate::input::free((*host::original()).data.cast());*host::original()=ApiString{data:ptr::null_mut(),size:0};clear_extmarks();for callback in host::global_callbacks(){crate::value::expression::callback_release(&mut *callback);}clear_cached_cpt_callbacks();});
 export_c!(safe reovim_save_orig_extmarks,()->(),h,{
     let row=(*completion_cursor()).line-1;
     let col=compl_state(|s| s.column.get());
