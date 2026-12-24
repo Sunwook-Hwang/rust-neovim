@@ -88,22 +88,21 @@ fn errorfile() -> Option<Vec<u8>> {
             out.push(0);
             return Some(out);
         };
-        let mut candidate = vec![0u8; template.len() + 30];
         loop {
             if retired::make_start() == -1 {
                 retired::set_make_start(crate::environment::identity::reovim_os_get_pid() as i32);
             } else {
                 retired::bump_make_offset();
             }
-            format_errorfile_candidate(
-                &mut candidate,
-                template,
-                index,
-                retired::make_start(),
-                retired::make_offset(),
-            );
-            if !retired::reovim_qf_make_exists(candidate.as_ptr()) {
-                return Some(candidate);
+            let number = format!("{}{}", retired::make_start(), retired::make_offset());
+            // nvim cuts the number to one byte less than the option is long. A cut name is the
+            // same in every round, so when it exists (nvim never returns then) use all digits.
+            let cut = number.len().min(template.len() - 1);
+            for digits in [&number[..cut], &number[..]] {
+                let candidate = errorfile_candidate(template, index, digits);
+                if !retired::reovim_qf_make_exists(candidate.as_ptr()) {
+                    return Some(candidate);
+                }
             }
         }
     }
@@ -215,58 +214,15 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
         crate::filesystem::operations::reovim_os_remove(file.as_ptr());
     }
 }
-/// # Safety
-/// Returns a static NUL-terminated command name or null.
-fn push_i32(dst: &mut [u8], pos: &mut usize, value: i32) {
-    let mut tmp = [0u8; 16];
-    let mut start = tmp.len();
-    let mut mag = value.unsigned_abs();
-    loop {
-        start -= 1;
-        tmp[start] = b'0' + (mag % 10) as u8;
-        mag /= 10;
-        if mag == 0 {
-            break;
-        }
-    }
-    if value < 0 {
-        start -= 1;
-        tmp[start] = b'-';
-    }
-    let max_len = dst.len().saturating_sub(1);
-    let digits = &tmp[start..];
-    let take = digits.len().min(max_len.saturating_sub(*pos));
-    dst[*pos..*pos + take].copy_from_slice(&digits[..take]);
-    *pos += take;
-}
-
-/// Formats a `:make` errorfile candidate by replacing the 2-byte `##` marker at
-/// `marker_offset` in `template` with decimal `start` + `offset`.
-fn format_errorfile_candidate(
-    dst: &mut [u8],
-    template: &[u8],
-    marker_offset: usize,
-    start: i32,
-    offset: i32,
-) -> usize {
-    if dst.is_empty() {
-        return 0;
-    }
-    let max_len = dst.len() - 1;
-    let mut pos = 0usize;
-    let push_bytes = |dst: &mut [u8], pos: &mut usize, bytes: &[u8]| {
-        let take = bytes.len().min(max_len.saturating_sub(*pos));
-        dst[*pos..*pos + take].copy_from_slice(&bytes[..take]);
-        *pos += take;
-    };
-    let prefix = &template[..marker_offset.min(template.len())];
-    let suffix = template.get(marker_offset + 2..).unwrap_or(b"");
-    push_bytes(dst, &mut pos, prefix);
-    push_i32(dst, &mut pos, start);
-    push_i32(dst, &mut pos, offset);
-    push_bytes(dst, &mut pos, suffix);
-    dst[pos] = 0;
-    pos
+/// The NUL-terminated errorfile name of `template` with `digits` for the `##` at `marker`.
+fn errorfile_candidate(template: &[u8], marker: usize, digits: &str) -> Vec<u8> {
+    [
+        &template[..marker],
+        digits.as_bytes(),
+        &template[marker + 2..],
+        b"\0",
+    ]
+    .concat()
 }
 
 #[cfg(test)]
@@ -285,9 +241,9 @@ mod make_format_tests {
     }
 
     #[test]
-    fn format_errorfile_candidate_expands_marker_preserving_raw_bytes() {
-        let mut buf = [0xffu8; 64];
-        let n = super::format_errorfile_candidate(&mut buf, b"err_##_\xfe.log", 4, 123, 19);
-        assert_eq!(&buf[..n + 1], b"err_12319_\xfe.log\0");
+    fn errorfile_candidate_expands_marker_preserving_raw_bytes() {
+        let name = super::errorfile_candidate(b"err_##_\xfe.log", 4, "12319");
+        assert_eq!(name, b"err_12319_\xfe.log\0");
+        assert_eq!(super::errorfile_candidate(b"##", 0, "1"), b"1\0");
     }
 }
