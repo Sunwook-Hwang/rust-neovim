@@ -2,15 +2,13 @@
 use super::{List, Stack, buffer, command, dummy, flow, intake, jump, retired, window_state};
 use crate::{
     autocmd::{context, dispatch},
+    ex_command::ExCommand,
     fold,
     regex::{self, MultiMatch},
     search::patterns::state,
     storage::memline,
     text,
-    value::{
-        abi_types::{AutoCommandSave, Exarg},
-        window,
-    },
+    value::{abi_types::AutoCommandSave, window},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -500,12 +498,11 @@ fn jump_match(
     }
 }
 
-fn arguments(e: &Exarg, a: &mut Arguments) -> bool {
+fn arguments(e: &ExCommand<'_>, a: &mut Arguments) -> bool {
     a.maximum = if e.addr_count > 0 { e.line2 } else { i32::MAX };
-    // SAFETY: `e` is a valid Ex command `Exarg` on the editor main thread.
+    a.title = command::title_of(e.line()).into_bytes_with_nul();
+    // SAFETY: `e.arg` is the writable NUL-terminated argument; the parts found in it stay in it.
     unsafe {
-        let title = command::reovim_qf_command_title(*e.cmdlinep);
-        a.title = to_nul_vec(CStr::from_ptr(title.cast()).to_bytes());
         let p = crate::upcalls_l4_eval::reovim_upcall_l4e_vimgrep_pattern(
             e.arg,
             &mut a.pattern,
@@ -666,16 +663,14 @@ fn files(
     status
 }
 
-/// # Safety
-/// Native Ex caller supplies a valid `Exarg` pointer on the editor main thread.
-pub(crate) fn reovim_qf_vimgrep(e: *mut Exarg) {
-    // SAFETY: Caller invokes `:vimgrep`/`:grep` on the editor main thread with a valid `Exarg`.
+/// `:vimgrep`, `:vimgrepadd` and their `:l...` forms, and `:grep` with an internal 'grepprg'.
+pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
+    // SAFETY: Caller invokes `:vimgrep`/`:grep` on the editor main thread; the stack and its lists are live.
     unsafe {
-        let exarg = &*e;
-        if !window::reovim_check_can_set_curbuf_forceit(exarg.forceit) {
+        if !window::reovim_check_can_set_curbuf_forceit(e.forceit) {
             return;
         }
-        let au_name = vimgrep_autocmd_name(exarg.cmdidx)
+        let au_name = vimgrep_autocmd_name(e.cmdidx)
             .map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
         let event = |post: bool| {
             let Some(b) = window::host::curbuf_live() else {
@@ -695,12 +690,11 @@ pub(crate) fn reovim_qf_vimgrep(e: *mut Exarg) {
         {
             return;
         }
-        let mut win = ptr::null_mut();
-        let s = command::reovim_qf_command_allocate(e, &mut win);
+        let (s, win) = command::allocated_stack(e.cmdidx);
         let mut target: Option<Vec<u8>> = None;
         let mut a = Arguments::new();
-        if arguments(exarg, &mut a) {
-            if !is_add_command(exarg.cmdidx) || s.as_ref().is_none_or(Stack::is_empty) {
+        if arguments(e, &mut a) {
+            if !is_add_command(e.cmdidx) || s.as_ref().is_none_or(Stack::is_empty) {
                 let title_ptr = a.title_cstr().map_or(ptr::null(), CStr::as_ptr).cast();
                 super::reovim_qf_new_list(s, title_ptr);
             }
@@ -734,7 +728,7 @@ pub(crate) fn reovim_qf_vimgrep(e: *mut Exarg) {
                         .is_some_and(|st| st.current_list().is_none_or(List::is_empty))
                     {
                         if !a.no_jump() {
-                            jump_match(s, exarg.forceit, &mut redraw, first, target.as_deref_mut());
+                            jump_match(s, e.forceit, &mut redraw, first, target.as_deref_mut());
                         }
                     } else {
                         let pat_bytes = if a.pattern.is_null() {
@@ -757,8 +751,6 @@ pub(crate) fn reovim_qf_vimgrep(e: *mut Exarg) {
         regex::boundaries::reovim_regex_free_program(a.matched.prog);
     }
 }
-
-pub(super) use reovim_qf_vimgrep as reovim_qf_vimgrep_native;
 
 #[cfg(test)]
 mod tests {

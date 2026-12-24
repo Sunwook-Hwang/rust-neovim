@@ -1,9 +1,8 @@
 //! Ex navigation and history preserve range, message and buffer-update ordering.
-use super::{Stack, adjacent, buffer, command, jump, properties};
-use crate::options::field;
-use crate::{message, value::abi_types::Exarg, value::mbyte::Position};
-use command::reovim_qf_command_stack as stack;
+use super::{StackHandle, adjacent, buffer, command, jump, properties};
+use crate::{ex_command::ExCommand, message, value::window::host};
 use core::{ffi::CStr, ptr};
+use reovim_state::typed_refs::{buf, win};
 
 const IDS: [i32; 32] = [
     91, 257, 59, 243, 104, 261, 67, 235, 62, 228, 66, 234, 101, 259, 44, 211, 86, 252, 102, 260,
@@ -39,7 +38,7 @@ impl NavigationError {
 
 // These are compiler-provided command identities, grouped by their original switch cases.
 #[inline]
-fn command_in(e: &Exarg, range: core::ops::Range<usize>) -> bool {
+fn command_in(e: &ExCommand<'_>, range: core::ops::Range<usize>) -> bool {
     IDS[range].contains(&e.cmdidx)
 }
 
@@ -143,193 +142,150 @@ fn format_history_message(
 }
 
 #[inline(never)]
-fn history_message(s: &Stack, index: i32, lead: &CStr) {
-    let Some(l) = usize::try_from(index).ok().and_then(|idx| s.slot(idx)) else {
+fn history_message(s: StackHandle, index: i32, lead: &CStr) {
+    let mut text = [0u8; 1025];
+    let shown = s.with(|s| {
+        let l = s.slot(usize::try_from(index).ok()?)?;
+        // SAFETY: `l.title` is null or a NUL-terminated text the list owns.
+        let title = (!l.title.is_null()).then(|| unsafe { CStr::from_ptr(l.title.cast()) });
+        let (at, title) = (index + 1, title.map(CStr::to_bytes));
+        format_history_message(&mut text, lead.to_bytes(), at, s.count, l.count, title);
+        Some(())
+    });
+    if shown.is_none() {
+        return;
+    }
+    let width = crate::value::window::host::columns_val() - 1;
+    // SAFETY: `text` is NUL-terminated and 1025 bytes long.
+    unsafe { message::reovim_trunc_string(text.as_ptr(), text.as_mut_ptr(), width, 1025) };
+    if let Ok(text) = CStr::from_bytes_until_nul(&text) {
+        message::msg_cstr(text, 0);
+    }
+}
+
+/// Tells which list is current and shows it in the quickfix window.
+fn show_current(s: StackHandle) {
+    history_message(s, s.with(|s| s.current), c"");
+    buffer::reovim_qf_buffer_update(s.as_ptr(), ptr::null_mut());
+}
+
+/// `:chistory` and `:lhistory`.
+pub fn reovim_qf_history(e: &mut ExCommand<'_>) {
+    let s = command::selected_stack(e.cmdidx, false);
+    let (count, current) = s.map_or((0, 0), |s| s.with(|s| (s.count, s.current)));
+    if e.addr_count > 0 {
+        let Some(s) = s else {
+            NavigationError::NoLocationList.emit();
+            return;
+        };
+        if e.line2 > 0 && e.line2 <= count {
+            s.with(|s| s.current = e.line2 - 1);
+            show_current(s);
+        } else {
+            NavigationError::InvalidRange.emit();
+        }
+        return;
+    }
+    let Some(s) = s.filter(|_| count > 0) else {
+        message::msg_cstr(c"No entries", 0);
         return;
     };
-    // SAFETY: `l.title` is NULL or a NUL-terminated C string; `columns` and `reovim_msg` run on the main thread.
-    unsafe {
-        let mut text = [0u8; 1025];
-        let title_bytes = (!l.title.is_null()).then(|| CStr::from_ptr(l.title.cast()).to_bytes());
-        format_history_message(
-            &mut text,
-            lead.to_bytes(),
-            index + 1,
-            s.count,
-            l.count,
-            title_bytes,
-        );
-        message::reovim_trunc_string(
-            text.as_ptr(),
-            text.as_mut_ptr(),
-            *crate::message::host::columns() - 1,
-            1025,
-        );
-        message::reovim_msg(text.as_ptr(), 0);
+    for i in 0..count {
+        history_message(s, i, if i == current { c"> " } else { c"  " });
     }
 }
 
-/// # Safety
-/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub(crate) fn reovim_qf_history(e: *mut Exarg) {
-    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
-    unsafe {
-        let s = stack(e, false);
-        if (*e).addr_count > 0 {
-            if s.is_null() {
-                NavigationError::NoLocationList.emit();
-                return;
-            }
-            if (*e).line2 > 0 && (*e).line2 <= (*s).count {
-                (*s).current = (*e).line2 - 1;
-                history_message(&*s, (*s).current, c"");
-                buffer::reovim_qf_buffer_update(s, ptr::null_mut());
-            } else {
-                NavigationError::InvalidRange.emit();
-            }
-            return;
-        }
-        if s.is_null() || (*s).count <= 0 {
-            message::reovim_msg(c"No entries".as_ptr().cast(), 0);
-        } else {
-            for i in 0..(*s).count {
-                history_message(&*s, i, if i == (*s).current { c"> " } else { c"  " });
-            }
-        }
+/// `:colder`, `:cnewer`, `:lolder` and `:lnewer`.
+pub fn reovim_qf_age(e: &mut ExCommand<'_>) {
+    let Some(s) = command::selected_stack(e.cmdidx, true) else {
+        return;
+    };
+    let n = if e.addr_count != 0 { e.line2 } else { 1 };
+    let (current, count) = s.with(|s| (s.current, s.count));
+    let (current, error) = step_history_age(current, count, n, command_in(e, 0..2));
+    s.with(|s| s.current = current);
+    if let Some(error) = error {
+        error.emit();
     }
+    show_current(s);
 }
 
-/// # Safety
-/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub(crate) fn reovim_qf_age(e: *mut Exarg) {
-    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
-    unsafe {
-        let s = stack(e, true);
-        if s.is_null() {
-            return;
-        }
-        let n = if (*e).addr_count != 0 { (*e).line2 } else { 1 };
-        let (next_cur, err) = step_history_age((*s).current, (*s).count, n, command_in(&*e, 0..2));
-        (*s).current = next_cur;
-        if let Some(error) = err {
-            error.emit();
-        }
-        history_message(&*s, (*s).current, c"");
-        buffer::reovim_qf_buffer_update(s, ptr::null_mut());
-    }
-}
-
-/// # Safety
-/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub(crate) fn reovim_qf_select(e: *mut Exarg) {
-    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
-    unsafe {
-        let s = stack(e, true);
-        if s.is_null() {
-            return;
-        }
-        let mut index = if (*e).addr_count > 0 {
-            (*e).line2
-        } else if command_in(&*e, 2..4) {
-            0
-        } else if command_in(&*e, 4..8) {
-            1
-        } else {
-            32767
-        };
-        if command_in(&*e, 8..12) {
-            let n = if (*e).addr_count > 0 {
-                assert!((*e).line1 >= 0);
-                (*e).line1 as usize
-            } else {
-                1
-            };
-            let valid = adjacent::reovim_qf_nth_file_or_entry(
-                (*s).current_list_ptr(),
-                n,
-                command_in(&*e, 10..12),
-            );
-            assert!(valid <= i32::MAX as usize);
-            index = valid as i32;
-        }
-        jump::reovim_qf_jump(s, 0, index, (*e).forceit);
-    }
-}
-
-/// # Safety
-/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub(crate) fn reovim_qf_next(e: *mut Exarg) {
-    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
-    unsafe {
-        let s = stack(e, true);
-        if s.is_null() {
-            return;
-        }
-        let n = if (*e).addr_count > 0 && !command_in(&*e, 8..12) {
-            (*e).line2
+/// `:cc`, `:cfirst`, `:clast`, `:cdo`, `:cfdo` and their `:l...` forms.
+pub fn reovim_qf_select(e: &mut ExCommand<'_>) {
+    let Some(s) = command::selected_stack(e.cmdidx, true) else {
+        return;
+    };
+    let mut index = if e.addr_count > 0 {
+        e.line2
+    } else if command_in(e, 2..4) {
+        0
+    } else if command_in(e, 4..8) {
+        1
+    } else {
+        32767
+    };
+    if command_in(e, 8..12) {
+        let n = if e.addr_count > 0 {
+            usize::try_from(e.line1).expect("a range starts at line 0 or later")
         } else {
             1
         };
-        let direction = next_jump_direction((*e).cmdidx);
-        jump::reovim_qf_jump(s, direction, n, (*e).forceit);
+        let files = command_in(e, 10..12);
+        let valid = s.with(|s| {
+            s.current_slot()
+                .map_or(1, |l| adjacent::nth_file_or_entry(l, n, files))
+        });
+        index = i32::try_from(valid).expect("an entry number fits a line number");
     }
+    jump::reovim_qf_jump(s.as_ptr(), 0, index, e.forceit);
 }
 
-/// # Safety
-/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-pub(crate) fn reovim_qf_nearby(e: *mut Exarg) {
-    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
-    unsafe {
-        if (*e).addr_count > 0 && (*e).line2 <= 0 {
-            NavigationError::InvalidRange.emit();
-            return;
-        }
-        let flags = if command_in(&*e, 22..26) { 1 } else { 2 };
-        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::window::host::current_buf(),
-        )
-        .field(reovim_state::typed_refs::buf::HAS_QF_ENTRY)
-            & flags
-            == 0
-        {
-            NavigationError::NoErrors.emit();
-            return;
-        }
-        let s = stack(e, true);
-        if s.is_null() {
-            return;
-        }
-        let l = (*s).current_list_ptr();
-        if !l.as_ref().is_some_and(super::List::is_valid) {
-            NavigationError::NoErrors.emit();
-            return;
-        }
-        let direction = if [IDS[23], IDS[25], IDS[27], IDS[29]].contains(&(*e).cmdidx) {
-            1
-        } else {
-            -1
-        };
-        let mut p = *field::<Position>(
-            *crate::value::window::host::current_win(),
-            crate::value::window::host::win_cursor(),
-        );
-        p.col += 1;
-        let index = adjacent::reovim_qf_adjacent(
-            l,
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
-            )
-            .field(reovim_state::typed_refs::buf::NUMBER),
-            &mut p,
-            if (*e).addr_count > 0 { (*e).line2 } else { 0 },
-            direction,
-            [IDS[22], IDS[23], IDS[26], IDS[27]].contains(&(*e).cmdidx),
-        );
-        if index > 0 {
-            jump::reovim_qf_jump(s, 0, index, 0);
-        } else {
-            NavigationError::NoMoreItems.emit();
-        }
+/// `:cnext`, `:cprevious`, `:cnfile`, `:cpfile` and their `:l...` forms.
+pub fn reovim_qf_next(e: &mut ExCommand<'_>) {
+    let Some(s) = command::selected_stack(e.cmdidx, true) else {
+        return;
+    };
+    let n = if e.addr_count > 0 && !command_in(e, 8..12) {
+        e.line2
+    } else {
+        1
+    };
+    jump::reovim_qf_jump(s.as_ptr(), next_jump_direction(e.cmdidx), n, e.forceit);
+}
+
+/// `:cabove`, `:cbelow`, `:cbefore`, `:cafter` and their `:l...` forms.
+pub fn reovim_qf_nearby(e: &mut ExCommand<'_>) {
+    if e.addr_count > 0 && e.line2 <= 0 {
+        NavigationError::InvalidRange.emit();
+        return;
+    }
+    let flags = if command_in(e, 22..26) { 1 } else { 2 };
+    let Some(b) = host::curbuf_live().filter(|b| b.read(buf::HAS_QF_ENTRY) & flags != 0) else {
+        NavigationError::NoErrors.emit();
+        return;
+    };
+    let Some(s) = command::selected_stack(e.cmdidx, true) else {
+        return;
+    };
+    let Some(mut position) = host::curwin_live().map(|w| w.read(win::CURSOR)) else {
+        return;
+    };
+    position.col += 1;
+    let number = b.read(buf::NUMBER);
+    let n = if e.addr_count > 0 { e.line2 } else { 0 };
+    let is_one_of = |ids: [usize; 4]| ids.iter().any(|&id| IDS[id] == e.cmdidx);
+    let direction = if is_one_of([23, 25, 27, 29]) { 1 } else { -1 };
+    let linewise = is_one_of([22, 23, 26, 27]);
+    let index = s.with(|s| {
+        let l = s.current_slot().filter(|l| l.is_valid())?;
+        Some(adjacent::from_position(
+            l, number, &position, n, direction, linewise,
+        ))
+    });
+    match index {
+        None => NavigationError::NoErrors.emit(),
+        Some(index) if index > 0 => jump::reovim_qf_jump(s.as_ptr(), 0, index, 0),
+        Some(_) => NavigationError::NoMoreItems.emit(),
     }
 }
 
@@ -348,18 +304,9 @@ pub extern "C-unwind" fn reovim_qf_view(split: bool) {
             NavigationError::NoErrors.emit();
             return;
         }
+        let curwin_line = host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line);
         if split {
-            jump::reovim_qf_jump_new(
-                s,
-                0,
-                (*field::<Position>(
-                    *crate::value::window::host::current_win(),
-                    crate::value::window::host::win_cursor(),
-                ))
-                .line,
-                0,
-                true,
-            );
+            jump::reovim_qf_jump_new(s, 0, curwin_line, 0, true);
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"clearjumps".as_ptr().cast());
             return;
         }

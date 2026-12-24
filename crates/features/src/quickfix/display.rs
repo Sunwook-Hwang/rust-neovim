@@ -1,6 +1,6 @@
 //! List and jump messages preserve filtering, scratch lifetime and scroll order.
-use super::{Entry, Stack, command, render, retired};
-use crate::{message, text, value::abi_types::Exarg, value::window};
+use super::{Entry, Stack, StackHandle, command, render, retired};
+use crate::{ex_command::ExCommand, message, text, value::window};
 use core::{ffi::c_void, ptr};
 const FALLBACK: [i32; 3] = [5, 12, 58];
 use crate::options::field;
@@ -224,21 +224,19 @@ fn list_entry(e: &Entry, index: i32, selected: bool) {
         message::reovim_msg_prt_line(buf.as_ptr(), false);
     }
 }
-/// # Safety
-/// Native Exarg, quickfix stack, and message state obey their live-editor contracts.
-pub(crate) fn reovim_qf_display_list(e: *mut Exarg) {
-    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
+/// `:clist` and `:llist`.
+pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
+    // SAFETY: The selected stack and the list it shows are live on the editor main thread.
     unsafe {
-        let s = command::reovim_qf_command_stack(e, true);
-        if s.is_null() {
+        let Some(s) = command::selected_stack(e.cmdidx, true).map(StackHandle::as_ptr) else {
             return;
-        }
+        };
         if (*s).count <= 0 || (&*s).lists[(*s).current as usize].count <= 0 {
             crate::message::emsg_cstr(c"E42: No Errors");
             return;
         }
-        let mut arg = (*e).arg;
-        let plus = *arg == b'+';
+        let mut arg = e.arg;
+        let plus = e.arg().starts_with(b"+");
         if plus {
             arg = arg.add(1);
         }
@@ -270,7 +268,7 @@ pub(crate) fn reovim_qf_display_list(e: *mut Exarg) {
                 id
             };
         }
-        let all = (*e).forceit != 0 || (*l).none_valid;
+        let all = e.forceit != 0 || (*l).none_valid;
         message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
         let mut item = (*l).first;
         let mut i = 1;

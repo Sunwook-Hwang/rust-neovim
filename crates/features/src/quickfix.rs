@@ -133,6 +133,33 @@ impl Stack {
         }
     }
 }
+/// A quickfix/location stack that a command works on.
+///
+/// Commands run autocommands (BufEnter, WinEnter, BufReadPost, ...) that may change the stack
+/// through the global or window pointer (`:colder`, `:lolder`, `setqflist()`, ...). A `&mut Stack`
+/// held across such a callback would let the compiler assume the stack is unchanged (`noalias`)
+/// and hide those changes from the E925/E926 checks. The handle therefore only lends borrows
+/// scoped to a closure that must not run editor callbacks; every check re-reads the stack.
+#[derive(Clone, Copy)]
+struct StackHandle(ptr::NonNull<Stack>);
+
+impl StackHandle {
+    fn new(s: *mut Stack) -> Option<Self> {
+        ptr::NonNull::new(s).map(Self)
+    }
+
+    const fn as_ptr(self) -> *mut Stack {
+        self.0.as_ptr()
+    }
+
+    /// Lends the stack for `f`, which must not run autocommands or other editor callbacks.
+    fn with<R>(self, f: impl FnOnce(&mut Stack) -> R) -> R {
+        // SAFETY: the stack is live on the editor main thread for the whole command, and the borrow
+        // ends with `f`, before any callback can reach the stack through another pointer.
+        f(unsafe { &mut *self.0.as_ptr() })
+    }
+}
+
 impl List {
     /// Returns `true` if the list contains no quickfix entries.
     #[inline]

@@ -68,10 +68,10 @@ check_upcall_feat!(
 );
 check_upcall_feat!(reovim_upcall_feat_qf_free_all, (*mut c_void));
 check_upcall_feat!(reovim_upcall_feat_qf_view_result, (bool));
-check_upcall_feat!(reovim_upcall_feat_qf_get_cur_idx, (*mut c_void) -> usize);
-check_upcall_feat!(reovim_upcall_feat_qf_get_cur_valid_idx, (*mut c_void) -> i32);
-check_upcall_feat!(reovim_upcall_feat_qf_get_valid_size, (*mut c_void) -> usize);
-check_upcall_feat!(reovim_upcall_feat_qf_get_size, (*mut c_void) -> usize);
+check_upcall_feat!(reovim_upcall_feat_qf_get_cur_idx, (i32) -> usize);
+check_upcall_feat!(reovim_upcall_feat_qf_get_cur_valid_idx, (i32) -> i32);
+check_upcall_feat!(reovim_upcall_feat_qf_get_valid_size, (i32) -> usize);
+check_upcall_feat!(reovim_upcall_feat_qf_get_size, (i32) -> usize);
 check_upcall_feat!(reovim_upcall_feat_qf_grep_internal, (i32) -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_init_stack, ());
 check_upcall_feat!(

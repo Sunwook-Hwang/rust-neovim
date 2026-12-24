@@ -68,12 +68,21 @@ impl<'a> ExCommand<'a> {
     /// The part of the command line before the command name: its range and modifiers. `None` when
     /// the command starts the line.
     pub fn text_before_cmd(&self) -> Option<&[u8]> {
-        // SAFETY: `ExCommand::new` requires `cmdlinep` to be null or readable.
-        let line = unsafe { self.raw.cmdlinep.as_ref() }.copied()?;
+        let line = self.line_start()?;
         let len = (self.raw.cmd as usize).checked_sub(line as usize)?;
         self.text_at(line)
             .get(..len)
             .filter(|text| !text.is_empty())
+    }
+
+    /// The whole line that holds this command; empty when it is not known.
+    pub fn line(&self) -> &[u8] {
+        self.line_start().map_or(&[], |line| self.text_at(line))
+    }
+
+    fn line_start(&self) -> Option<*mut u8> {
+        // SAFETY: `ExCommand::new` requires `cmdlinep` to be null or readable.
+        unsafe { self.raw.cmdlinep.as_ref() }.copied()
     }
 
     fn text_at(&self, text: *const u8) -> &[u8] {

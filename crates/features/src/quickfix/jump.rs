@@ -1,7 +1,7 @@
 //! Jump controllers preserve list invalidation, live window state and recovery order.
 use super::{
-    Entry, List, Stack, buffer, control, display, lifecycle, open, properties, retired,
-    window_state,
+    Entry, List, Stack, StackHandle, buffer, control, display, lifecycle, open, properties,
+    retired, window_state,
 };
 use crate::{
     fold, search::patterns, storage::buffer::reovim_buffer_current_no_write, value::window,
@@ -145,33 +145,6 @@ impl ListSnapshot {
             jump_error(JumpError::changed(self.kind));
             false
         }
-    }
-}
-
-/// A quickfix/location stack that a jump works on.
-///
-/// A jump runs autocommands (BufEnter, WinEnter, BufReadPost, ...) that may change the stack
-/// through the global or window pointer (`:colder`, `:lolder`, `setqflist()`, ...). A `&mut Stack`
-/// held across such a callback would let the compiler assume the stack is unchanged (`noalias`)
-/// and hide those changes from the E925/E926 checks. The handle therefore only lends borrows
-/// scoped to a closure that must not run editor callbacks; every check re-reads the stack.
-#[derive(Clone, Copy)]
-struct StackHandle(ptr::NonNull<Stack>);
-
-impl StackHandle {
-    fn new(s: *mut Stack) -> Option<Self> {
-        ptr::NonNull::new(s).map(Self)
-    }
-
-    const fn as_ptr(self) -> *mut Stack {
-        self.0.as_ptr()
-    }
-
-    /// Lends the stack for `f`, which must not run autocommands or other editor callbacks.
-    fn with<R>(self, f: impl FnOnce(&mut Stack) -> R) -> R {
-        // SAFETY: the stack is live on the editor main thread for the whole jump, and the borrow
-        // ends with `f`, before any callback can reach the stack through another pointer.
-        f(unsafe { &mut *self.0.as_ptr() })
     }
 }
 

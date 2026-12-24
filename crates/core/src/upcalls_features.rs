@@ -94,22 +94,6 @@ unsafe extern "C-unwind" {
 
     // --- F2: quickfix ---
     #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
-    #[cfg(not(test))]
     pub fn reovim_upcall_feat_qf_current_entry(wp: *mut c_void) -> i32;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_set_ref_in_quickfix(copy_id: i32) -> bool;
@@ -137,13 +121,13 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_view_result(split: bool);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_get_cur_idx(eap: *mut c_void) -> usize;
+    pub safe fn reovim_upcall_feat_qf_get_cur_idx(cmdidx: i32) -> usize;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_get_cur_valid_idx(eap: *mut c_void) -> i32;
+    pub safe fn reovim_upcall_feat_qf_get_cur_valid_idx(cmdidx: i32) -> i32;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_get_valid_size(eap: *mut c_void) -> usize;
+    pub safe fn reovim_upcall_feat_qf_get_valid_size(cmdidx: i32) -> usize;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_get_size(eap: *mut c_void) -> usize;
+    pub safe fn reovim_upcall_feat_qf_get_size(cmdidx: i32) -> usize;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_grep_internal(cmdidx: i32) -> i32;
     #[cfg(not(test))]
@@ -290,7 +274,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_cmp_cmdline_compl_pattern() -> *mut u8;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() -> bool;
-    #[cfg(not(test))]
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_expand_generic(
         pat: *const u8,
@@ -707,16 +690,16 @@ mod test_stubs {
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_free_all(_: *mut c_void) {}
     pub extern "C-unwind" fn reovim_upcall_feat_qf_view_result(_: bool) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_idx(_: *mut c_void) -> usize {
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_idx(_: i32) -> usize {
         0
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_valid_idx(_: *mut c_void) -> i32 {
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_valid_idx(_: i32) -> i32 {
         0
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_get_valid_size(_: *mut c_void) -> usize {
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_valid_size(_: i32) -> usize {
         0
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_get_size(_: *mut c_void) -> usize {
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_size(_: i32) -> usize {
         0
     }
     pub extern "C-unwind" fn reovim_upcall_feat_qf_grep_internal(_: i32) -> i32 {

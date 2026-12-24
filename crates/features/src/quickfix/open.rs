@@ -1,16 +1,14 @@
 //! Quickfix window creation and file-window selection preserve live editor state.
-use super::{Stack, buffer, command, lifecycle, properties, retired, window_state};
+use super::{Stack, StackHandle, buffer, command, lifecycle, properties, retired, window_state};
 use crate::{
+    ex_command::ExCommand,
     options::{
         self, OptionData, OptionString, OptionValue,
         ids::{K_OPT_BUFHIDDEN, K_OPT_BUFTYPE, K_OPT_FOLDMETHOD, K_OPT_SWAPFILE},
     },
     storage::buffer::{BufferTypeKind, buffer_type_live},
     upcalls_l4_eval::reovim_upcall_l4e_do_ecmd as reovim_do_ecmd,
-    value::{
-        abi_types::Exarg,
-        window::{self, host},
-    },
+    value::window::{self, host},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -359,18 +357,16 @@ fn open_new(s: *mut Stack, height: i32) -> i32 {
     }
 }
 
-/// # Safety
-/// Native supplies a live Ex command and the canonical Quickfix owner.
-pub(crate) fn reovim_qf_open(e: *mut Exarg) {
-    let s = command::reovim_qf_command_stack(e, true);
-    if s.is_null() {
+/// `:copen` and `:lopen`.
+pub fn reovim_qf_open(e: &mut ExCommand<'_>) {
+    let Some(s) = command::selected_stack(e.cmdidx, true).map(StackHandle::as_ptr) else {
         return;
-    }
+    };
     super::reovim_qf_increment_busy();
-    // SAFETY: `e` is a live `exarg_T*` and `s` is a live `Stack*` on the editor main thread.
+    // SAFETY: `s` is a live `Stack*` on the editor main thread.
     unsafe {
-        let has_addr = (*e).addr_count != 0;
-        let height = if has_addr { (*e).line2 } else { 10 };
+        let has_addr = e.addr_count != 0;
+        let height = if has_addr { e.line2 } else { 10 };
         crate::value::window::eval_retired::reset_VIsual_and_resel();
         let mut status = 0;
         if host::tab_modifier_val() == 0 {
@@ -400,10 +396,6 @@ pub(crate) fn reovim_qf_open(e: *mut Exarg) {
         }
     }
 }
-
-/// # Safety
-/// Native supplies a live Ex command and the canonical Quickfix owner.
-pub(super) use reovim_qf_open as reovim_qf_open_native;
 
 #[cfg(test)]
 mod tests {

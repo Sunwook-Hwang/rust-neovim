@@ -1,16 +1,17 @@
 //! Command selection and public value validation call canonical Quickfix owners.
 use super::{
-    Stack,
+    List, Stack, StackHandle,
     adjacent::{EntryNode, count_valid_entries, count_valid_index},
     buffer, control, lifecycle, properties, retired,
 };
 use crate::{
+    ex_command::ExCommand,
     safe_facade::{TypvalKind, TypvalMut, TypvalRef},
-    value::abi_types::Exarg,
     value::{self, Value, window},
 };
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, win};
+use std::ffi::CString;
 const IDS: [i32; 4] = [62, 228, 66, 234];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,86 +56,72 @@ fn format_invalid_action_msg(act: &[u8]) -> Option<std::ffi::CString> {
     std::ffi::CString::new(msg).ok()
 }
 
-pub(crate) fn reovim_qf_command_stack(e: *const Exarg, print: bool) -> *mut Stack {
-    let mut s = retired::global_stack_ptr();
-    assert!(!s.is_null());
-    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
-    let is_loc = unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) };
-    if is_loc {
-        s = window::host::curwin_live().map_or(ptr::null_mut(), properties::window_stack);
-        if s.is_null() {
-            if print {
-                emit_error(QfCommandError::NoLoclist);
-            }
-            return ptr::null_mut();
-        }
+/// The stack an Ex command works on: the location stack of the current window for `:l...`, else the
+/// quickfix stack. `None` when the window has no location stack, which `report` tells the user.
+pub(super) fn selected_stack(cmdidx: i32, report: bool) -> Option<StackHandle> {
+    if !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(cmdidx) {
+        return StackHandle::new(retired::global_stack_ptr());
     }
-    s
+    let stack = window::host::curwin_live()
+        .map(properties::window_stack)
+        .and_then(StackHandle::new);
+    if stack.is_none() && report {
+        emit_error(QfCommandError::NoLoclist);
+    }
+    stack
 }
 
-fn stack_ref(e: *const Exarg, print: bool) -> Option<&'static Stack> {
-    retired::stack_ref(reovim_qf_command_stack(e, print))
-}
-
-fn exarg_cmdidx(e: *const Exarg) -> i32 {
-    // SAFETY: Caller passes a live `exarg_T*` on the editor main thread.
-    unsafe { (*e).cmdidx }
-}
-
-pub(crate) fn reovim_qf_command_allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
-    // SAFETY: `e` is a live `exarg_T*` and `w` is a valid out-pointer on the editor main thread.
-    unsafe {
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            let cur = retired::current_win();
-            *w = cur;
-            lifecycle::reovim_qf_location(cur)
-        } else {
-            retired::global_stack_ptr()
-        }
+/// The stack an Ex command fills and, for `:l...`, the window that owns it. A window without a
+/// location stack gets one.
+pub(super) fn allocated_stack(cmdidx: i32) -> (*mut Stack, *mut c_void) {
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(cmdidx) {
+        let window = retired::current_win();
+        (lifecycle::reovim_qf_location(window), window)
+    } else {
+        (retired::global_stack_ptr(), ptr::null_mut())
     }
 }
 
-pub(crate) fn reovim_qf_command_size(e: *const Exarg) -> usize {
-    stack_ref(e, false)
-        .and_then(Stack::current_slot)
-        .map_or(0, |l| l.count as usize)
+/// Reads the current list of the stack that command `cmdidx` works on.
+fn current_list<R>(cmdidx: i32, read: impl FnOnce(&List) -> R) -> Option<R> {
+    selected_stack(cmdidx, false)?.with(|stack| stack.current_slot().map(read))
 }
 
-pub(crate) fn reovim_qf_command_valid_size(e: *const Exarg) -> usize {
-    let Some(l) = stack_ref(e, false).and_then(Stack::current_slot) else {
-        return 0;
-    };
-    let first = EntryNode::list_nodes(l).first;
-    let cmdidx = exarg_cmdidx(e);
+pub(crate) fn reovim_qf_command_size(cmdidx: i32) -> usize {
+    current_list(cmdidx, |l| l.count as usize).unwrap_or(0)
+}
+
+pub(crate) fn reovim_qf_command_valid_size(cmdidx: i32) -> usize {
     let by_file = !(cmdidx == IDS[0] || cmdidx == IDS[1]);
-    count_valid_entries(
-        first,
-        l.count,
-        by_file,
-        reovim_base::editor_globals::got_int,
-    )
+    current_list(cmdidx, |l| {
+        count_valid_entries(
+            EntryNode::list_nodes(l).first,
+            l.count,
+            by_file,
+            reovim_base::editor_globals::got_int,
+        )
+    })
+    .unwrap_or(0)
 }
 
-pub(crate) fn reovim_qf_command_index(e: *const Exarg) -> usize {
-    let Some(l) = stack_ref(e, false).and_then(Stack::current_slot) else {
-        return 0;
-    };
-    assert!(l.index >= 0);
-    l.index as usize
+pub(crate) fn reovim_qf_command_index(cmdidx: i32) -> usize {
+    current_list(cmdidx, |l| {
+        assert!(l.index >= 0);
+        l.index as usize
+    })
+    .unwrap_or(0)
 }
 
-pub(crate) fn reovim_qf_command_valid_index(e: *const Exarg) -> i32 {
-    let Some(l) = stack_ref(e, false).and_then(Stack::current_slot) else {
-        return 1;
-    };
-    if !l.is_valid() {
-        return 1;
-    }
-    assert!(l.index >= 0);
-    let first = EntryNode::list_nodes(l).first;
-    let cmdidx = exarg_cmdidx(e);
+pub(crate) fn reovim_qf_command_valid_index(cmdidx: i32) -> i32 {
     let by_file = cmdidx == IDS[2] || cmdidx == IDS[3];
-    count_valid_index(first, l.index as usize, by_file)
+    current_list(cmdidx, |l| {
+        if !l.is_valid() {
+            return 1;
+        }
+        assert!(l.index >= 0);
+        count_valid_index(EntryNode::list_nodes(l).first, l.index as usize, by_file)
+    })
+    .unwrap_or(1)
 }
 
 fn get(quick: bool, w: Option<LiveWindow<'_>>, what: *const Value, ret: *mut Value) {
@@ -337,42 +324,26 @@ pub(crate) fn reovim_qf_command_initialize(
         encoding,
     )
 }
-/// Formats a quickfix command title (`:<cmd>`) into `out` with trailing NUL,
-/// returning the number of non-NUL bytes written.
-pub(crate) fn format_qf_title(cmd: &[u8], out: &mut [u8]) -> usize {
-    if out.is_empty() {
-        return 0;
-    }
-    if out.len() == 1 {
-        out[0] = 0;
-        return 0;
-    }
-    out[0] = b':';
-    let copy_len = cmd.len().min(out.len() - 2);
-    out[1..1 + copy_len].copy_from_slice(&cmd[..copy_len]);
-    let total = 1 + copy_len;
-    out[total] = 0;
-    total
+
+/// The title of a list made by the command line `line`: `:<line>`, at most `IOSIZE` with its NUL.
+/// `:helpgrep` cuts its line at the language, `pat@en`, with a NUL: the title ends there.
+pub(super) fn title_of(line: &[u8]) -> CString {
+    let end = line
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(line.len());
+    let line = &line[..end.min(retired::IOSIZE - 2)];
+    let mut title = Vec::with_capacity(line.len() + 2);
+    title.push(b':');
+    title.extend_from_slice(line);
+    CString::new(title).expect("the title is cut at the first NUL")
 }
 
-pub(crate) fn reovim_qf_command_title(cmd: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated command string; `reovim_qf_command_title_buffer`
-    // is an editor-thread static buffer of `IOSIZE` bytes.
-    unsafe {
-        let buf = retired::command_title_buffer_ptr();
-        let out = core::slice::from_raw_parts_mut(buf, retired::IOSIZE);
-        let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
-        format_qf_title(cmd_bytes, out);
-        buf
-    }
-}
-
-pub(crate) fn reovim_qf_command_bottom(e: *mut Exarg) {
-    let s = reovim_qf_command_stack(e, true);
-    if s.is_null() {
+pub fn reovim_qf_command_bottom(e: &mut ExCommand<'_>) {
+    let Some(s) = selected_stack(e.cmdidx, true) else {
         return;
-    }
-    if let Some(w) = properties::find_window_live(s)
+    };
+    if let Some(w) = properties::find_window_live(s.as_ptr())
         && let Some(b) = w.buffer()
     {
         let n = b.line_count();
@@ -382,29 +353,27 @@ pub(crate) fn reovim_qf_command_bottom(e: *mut Exarg) {
     }
 }
 
-pub(crate) fn reovim_qf_command_close(e: *mut Exarg) {
-    let s = reovim_qf_command_stack(e, false);
-    if s.is_null() {
+pub fn reovim_qf_command_close(e: &mut ExCommand<'_>) {
+    let Some(s) = selected_stack(e.cmdidx, false) else {
         return;
-    }
-    if let Some(w) = properties::find_window_live(s) {
+    };
+    if let Some(w) = properties::find_window_live(s.as_ptr()) {
         // SAFETY: `w` is a live main-thread `win_T*`.
         unsafe { window::reovim_win_close(w.as_ptr(), false, false) };
     }
 }
 
-pub(crate) fn reovim_qf_command_window(e: *mut Exarg) {
-    let Some(s) = stack_ref(e, true) else {
+pub fn reovim_qf_command_window(e: &mut ExCommand<'_>) {
+    let Some(s) = selected_stack(e.cmdidx, true) else {
         return;
     };
-    let l = s.current_slot();
-    let w = properties::reovim_qf_find_window(s);
-    if s.is_empty() || !l.is_some_and(super::List::is_valid) {
-        if !w.is_null() {
-            reovim_qf_command_close(e);
-        }
-    } else if w.is_null() {
-        super::open::reovim_qf_open_native(e);
+    let shown = properties::find_window_live(s.as_ptr()).is_some();
+    let nothing_to_show =
+        s.with(|s| s.is_empty() || !s.current_slot().is_some_and(super::List::is_valid));
+    match (nothing_to_show, shown) {
+        (true, true) => reovim_qf_command_close(e),
+        (false, false) => super::open::reovim_qf_open(e),
+        _ => {}
     }
 }
 
@@ -423,28 +392,12 @@ mod tests {
     }
 
     #[test]
-    fn format_qf_title_prefixes_colon_and_respects_bounds() {
-        let mut buf = [0xAAu8; 16];
-        let len = format_qf_title(b"make", &mut buf);
-        assert_eq!(len, 5);
-        assert_eq!(&buf[..5], b":make");
-        assert_eq!(buf[5], 0);
-
-        let empty_len = format_qf_title(b"", &mut buf);
-        assert_eq!(empty_len, 1);
-        assert_eq!(&buf[..2], b":\0");
-
-        let mut small = [0xAAu8; 4];
-        let trunc = format_qf_title(b"vimgrep", &mut small);
-        assert_eq!(trunc, 3);
-        assert_eq!(&small[..4], b":vi\0");
-
-        let mut one = [0xAAu8; 1];
-        assert_eq!(format_qf_title(b"x", &mut one), 0);
-        assert_eq!(one[0], 0);
-
-        let mut zero: [u8; 0] = [];
-        assert_eq!(format_qf_title(b"x", &mut zero), 0);
+    fn title_prefixes_a_colon_and_fits_iosize() {
+        assert_eq!(title_of(b"make").as_c_str(), c":make");
+        assert_eq!(title_of(b"").as_c_str(), c":");
+        assert_eq!(title_of(b"helpgrep a\0en").as_c_str(), c":helpgrep a");
+        let long = [b'x'; 2 * retired::IOSIZE];
+        assert_eq!(title_of(&long).as_bytes_with_nul().len(), retired::IOSIZE);
     }
 
     #[test]

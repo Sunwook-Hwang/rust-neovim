@@ -2,9 +2,9 @@
 use super::{List, Stack, command, control, jump, properties, retired, window_state};
 use crate::{
     autocmd::dispatch,
+    ex_command::ExCommand,
     options::{self, OptionData, OptionString, OptionValue},
     storage::memline::Lines,
-    value::abi_types::Exarg,
     value::{self, Value, window},
 };
 use core::ptr;
@@ -140,25 +140,24 @@ fn new_list(cmd: i32, group: usize) -> bool {
 fn jumps(cmd: i32, group: usize) -> bool {
     cmd == IDS[group * 6] || cmd == IDS[group * 6 + 3]
 }
-/// # Safety
-/// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
-pub(crate) fn reovim_qf_intake_file(e: *mut Exarg) {
+/// `:cfile`, `:cgetfile`, `:caddfile` and their `:l...` forms.
+pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
-        if !pre((*e).cmdidx, 0, false) {
+        if !pre(e.cmdidx, 0, false) {
             return;
         }
-        if *(*e).arg != 0 {
+        if !e.arg().is_empty() {
             options::reovim_set_option_direct(
                 ERRORFILE_OPTION,
                 OptionValue {
                     kind: 2,
                     data: OptionData {
                         string: OptionString {
-                            data: (*e).arg,
-                            size: crate::garray::string_len((*e).arg),
+                            data: e.arg,
+                            size: e.arg().len(),
                         },
                     },
                 },
@@ -176,7 +175,7 @@ pub(crate) fn reovim_qf_intake_file(e: *mut Exarg) {
         } else {
             makeencoding.as_ptr().cast_mut().cast()
         };
-        let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
+        let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx) {
             *crate::value::window::host::current_win()
         } else {
             ptr::null_mut()
@@ -190,8 +189,8 @@ pub(crate) fn reovim_qf_intake_file(e: *mut Exarg) {
                 .as_ptr()
                 .cast_mut()
                 .cast(),
-            i32::from(new_list((*e).cmdidx, 0)),
-            command::reovim_qf_command_title(*(*e).cmdlinep),
+            i32::from(new_list(e.cmdidx, 0)),
+            command::title_of(e.line()).as_ptr().cast(),
             encoding,
         );
         if let Some(live_win) = reovim_state::typed_refs::LiveWindow::from_raw(win) {
@@ -207,18 +206,17 @@ pub(crate) fn reovim_qf_intake_file(e: *mut Exarg) {
             l.bump_changed();
         }
         let id = (*s).current_slot().map_or(0, |l| l.id);
-        apply((*e).cmdidx, 0, true, false);
-        if result > 0 && jumps((*e).cmdidx, 0) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(s, id, (*e).forceit);
+        apply(e.cmdidx, 0, true, false);
+        if result > 0 && jumps(e.cmdidx, 0) && window_state::reovim_qf_valid_id(win, id) {
+            jump::reovim_qf_jump_first(s, id, e.forceit);
         }
         super::reovim_qf_decrement_busy();
     }
 }
-fn buffer_args(e: &mut Exarg) -> Option<reovim_state::typed_refs::BufferRef> {
+fn buffer_args(e: &mut ExCommand<'_>) -> Option<reovim_state::typed_refs::BufferRef> {
     // SAFETY: Caller guarantees `e` and `e.arg` are valid on the editor main thread.
     unsafe {
-        let arg_bytes = core::ffi::CStr::from_ptr(e.arg.cast()).to_bytes();
-        let b = match parse_buffer_arg(arg_bytes) {
+        let b = match parse_buffer_arg(e.arg()) {
             BufferArgTarget::Current => *crate::value::window::host::current_buf(),
             BufferArgTarget::Number(nr) => window::reovim_buflist_findnr(nr),
             BufferArgTarget::Invalid => ptr::null_mut(),
@@ -235,39 +233,37 @@ fn buffer_args(e: &mut Exarg) -> Option<reovim_state::typed_refs::BufferRef> {
         let Some((l1, l2)) = validate_line_range(e.addr_count, e.line1, e.line2, lines.count())
         else {
             if e.addr_count == 0 {
-                e.line1 = 1;
-                e.line2 = lines.count();
+                e.set_line1(1);
+                e.set_line2(lines.count());
             }
             intake_error(2);
             return None;
         };
-        e.line1 = l1;
-        e.line2 = l2;
+        e.set_line1(l1);
+        e.set_line2(l2);
         Some(buf_ref)
     }
 }
-/// # Safety
-/// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
-pub(crate) fn reovim_qf_intake_buffer(e: *mut Exarg) {
+/// `:cbuffer`, `:cgetbuffer`, `:caddbuffer` and their `:l...` forms.
+pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
-        if !pre((*e).cmdidx, 1, true) {
+        if !pre(e.cmdidx, 1, true) {
             return;
         }
-        let mut win = ptr::null_mut();
-        let s = command::reovim_qf_command_allocate(e, &mut win);
-        let Some(buf_ref) = buffer_args(&mut *e) else {
+        let (s, win) = command::allocated_stack(e.cmdidx);
+        let Some(buf_ref) = buffer_args(e) else {
             return;
         };
         let b = buf_ref.as_ptr();
-        let mut title = command::reovim_qf_command_title(*(*e).cmdlinep);
+        let typed = command::title_of(e.line());
+        let mut title: *const u8 = typed.as_ptr().cast();
         let short = buf_ref.read(reovim_state::typed_refs::buf::SFNAME);
         if !short.is_null() {
             let io = retired::iobuff_ptr();
             let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
-            let title_bytes = core::ffi::CStr::from_ptr(title.cast()).to_bytes();
             let short_bytes = core::ffi::CStr::from_ptr(short.cast()).to_bytes();
-            format_buffer_title(io_buf, title_bytes, short_bytes);
+            format_buffer_title(io_buf, typed.to_bytes(), short_bytes);
             title = io;
         }
         super::reovim_qf_increment_busy();
@@ -282,9 +278,9 @@ pub(crate) fn reovim_qf_intake_buffer(e: *mut Exarg) {
                 .as_ptr()
                 .cast_mut()
                 .cast(),
-            new_list((*e).cmdidx, 1),
-            (*e).line1,
-            (*e).line2,
+            new_list(e.cmdidx, 1),
+            e.line1,
+            e.line2,
             title,
             ptr::null_mut(),
         );
@@ -299,23 +295,22 @@ pub(crate) fn reovim_qf_intake_buffer(e: *mut Exarg) {
         }
         let id = (*s).current_slot().map_or(0, |l| l.id);
         let previous = *crate::value::window::host::current_buf();
-        if !name((*e).cmdidx, 1).is_null() {
-            apply((*e).cmdidx, 1, true, true);
+        if !name(e.cmdidx, 1).is_null() {
+            apply(e.cmdidx, 1, true, true);
             if *crate::value::window::host::current_buf() != previous {
                 result = 0;
             }
         }
-        if result > 0 && jumps((*e).cmdidx, 1) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(s, id, (*e).forceit);
+        if result > 0 && jumps(e.cmdidx, 1) && window_state::reovim_qf_valid_id(win, id) {
+            jump::reovim_qf_jump_first(s, id, e.forceit);
         }
         super::reovim_qf_decrement_busy();
     }
 }
-fn expr_core(e: &Exarg, tv: *mut Value) -> i32 {
+fn expr_core(e: &ExCommand<'_>, tv: *mut Value) -> i32 {
     // SAFETY: Caller guarantees `e` and `tv` are valid pointers.
     unsafe {
-        let mut win = ptr::null_mut();
-        let s = command::reovim_qf_command_allocate(e, &mut win);
+        let (s, win) = command::allocated_stack(e.cmdidx);
         if !is_valid_expr_value((*tv).kind, !(*tv).data.string.is_null()) {
             intake_error(3);
             return 0;
@@ -335,7 +330,7 @@ fn expr_core(e: &Exarg, tv: *mut Value) -> i32 {
             new_list(e.cmdidx, 2),
             0,
             0,
-            command::reovim_qf_command_title(*e.cmdlinep),
+            command::title_of(e.line()).as_ptr().cast(),
             ptr::null_mut(),
         );
         if (*s).count <= 0 {
@@ -356,20 +351,22 @@ fn expr_core(e: &Exarg, tv: *mut Value) -> i32 {
         1
     }
 }
-/// # Safety
-/// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
-pub(crate) fn reovim_qf_intake_expr(e: *mut Exarg) {
+/// `:cexpr`, `:cgetexpr`, `:caddexpr` and their `:l...` forms.
+pub fn reovim_qf_intake_expr(e: &mut ExCommand<'_>) {
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
-        if !pre((*e).cmdidx, 2, true) {
+        if !pre(e.cmdidx, 2, true) {
             return;
         }
-        let tv = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr((*e).arg.cast(), e.cast())
-            .cast::<Value>();
+        let tv = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(
+            e.arg.cast(),
+            e.as_mut_ptr().cast(),
+        )
+        .cast::<Value>();
         if tv.is_null() {
             return;
         }
-        expr_core(&*e, tv);
+        expr_core(e, tv);
         value::reovim_tv_free(tv);
     }
 }

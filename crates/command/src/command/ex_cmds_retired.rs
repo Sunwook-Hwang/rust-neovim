@@ -152,8 +152,6 @@ pub(super) use crate::storage::buffer_retired::no_write_message_buf;
 pub(super) use crate::storage::buffer_retired::setaltfname;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init as keymap_init;
 pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
-pub(super) use reovim_features::upcall_exports::reovim_upcall_feat_qf_ex_cc as ex_cc;
-pub(super) use reovim_features::upcall_exports::reovim_upcall_feat_qf_ex_cnext as ex_cnext;
 
 pub(super) use crate::completion::ex_getln_retired::c_getcmdline_prompt as getcmdline_prompt;
 pub(super) use crate::value::window::frame::buf_write_entry as buf_write;

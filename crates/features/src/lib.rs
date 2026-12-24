@@ -119,100 +119,6 @@ pub mod upcall_exports {
     use crate::quickfix as qf;
     use crate::quickfix::retired as qr;
 
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cbelow")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbelow(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::navigation::reovim_qf_nearby(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cbottom")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbottom(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::command::reovim_qf_command_bottom(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cbuffer")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbuffer(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::intake::reovim_qf_intake_buffer(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cc")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cc(eap: *mut crate::value::abi_types::Exarg) {
-        qf::navigation::reovim_qf_select(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cclose")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cclose(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::command::reovim_qf_command_close(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cexpr")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cexpr(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::intake::reovim_qf_intake_expr(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cfile")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cfile(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::intake::reovim_qf_intake_file(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cnext")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cnext(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::navigation::reovim_qf_next(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_copen")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_copen(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::open::reovim_qf_open(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_cwindow")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_cwindow(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::command::reovim_qf_command_window(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_helpgrep")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_helpgrep(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::help::reovim_qf_help(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_make")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_make(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::make::reovim_qf_make(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_ex_vimgrep")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_ex_vimgrep(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::vimgrep::reovim_qf_vimgrep(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_qf_age")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_qf_age(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::navigation::reovim_qf_age(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_qf_history")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_qf_history(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::navigation::reovim_qf_history(eap);
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_qf_list")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_qf_list(
-        eap: *mut crate::value::abi_types::Exarg,
-    ) {
-        qf::display::reovim_qf_display_list(eap);
-    }
     #[unsafe(export_name = "reovim_upcall_feat_qf_current_entry")]
     /// # Safety
     /// `wp` is null or a live main-thread `win_T*`.
@@ -274,20 +180,20 @@ pub mod upcall_exports {
         qf::navigation::reovim_qf_view(split)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_get_cur_idx")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_idx(eap: *mut c_void) -> usize {
-        qf::command::reovim_qf_command_index(eap.cast())
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_idx(cmdidx: i32) -> usize {
+        qf::command::reovim_qf_command_index(cmdidx)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_get_cur_valid_idx")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_valid_idx(eap: *mut c_void) -> i32 {
-        qf::command::reovim_qf_command_valid_index(eap.cast())
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_valid_idx(cmdidx: i32) -> i32 {
+        qf::command::reovim_qf_command_valid_index(cmdidx)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_get_valid_size")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_valid_size(eap: *mut c_void) -> usize {
-        qf::command::reovim_qf_command_valid_size(eap.cast())
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_valid_size(cmdidx: i32) -> usize {
+        qf::command::reovim_qf_command_valid_size(cmdidx)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_get_size")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_size(eap: *mut c_void) -> usize {
-        qf::command::reovim_qf_command_size(eap.cast())
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_get_size(cmdidx: i32) -> usize {
+        qf::command::reovim_qf_command_size(cmdidx)
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_grep_internal")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_grep_internal(cmdidx: i32) -> i32 {

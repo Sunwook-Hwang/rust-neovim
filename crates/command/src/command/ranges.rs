@@ -20,12 +20,6 @@ pub(crate) fn first_buffer() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
-pub(crate) fn last_buffer() -> *mut *mut c_void {
-    crate::startup::globals_retired::lastbuf
-        .get()
-        .cast::<*mut c_void>()
-}
-#[inline(always)]
 pub(crate) fn buffer() -> *mut *mut c_void {
     crate::startup::globals_retired::curbuf
         .get()
@@ -145,27 +139,27 @@ pub(super) fn win_arglist_len(win: *mut c_void) -> i32 {
         .map_or(0, |a| a.read(alist::COUNT))
 }
 
-fn curwin_arglist_len() -> i32 {
+pub(super) fn curwin_arglist_len() -> i32 {
     crate::value::window::host::curwin_live()
         .and_then(LiveWindow::alist)
         .map_or(0, |a| a.read(alist::COUNT))
 }
 
-fn current_window_number() -> i32 {
+pub(super) fn current_window_number() -> i32 {
     let cur =
         crate::value::window::host::curwin_live().map_or(ptr::null(), |w| w.as_ptr().cast_const());
     reovim_cmd_current_window(cur)
 }
 
-fn window_count() -> i32 {
+pub(super) fn window_count() -> i32 {
     crate::value::window::host::windows_live_iter().count() as i32
 }
 
-fn current_tab_number() -> i32 {
+pub(super) fn current_tab_number() -> i32 {
     current_tab_nr(reovim_base::live_state::current_tab())
 }
 
-fn tab_count() -> i32 {
+pub(super) fn tab_count() -> i32 {
     TabpageId::all().count() as i32
 }
 
@@ -174,7 +168,7 @@ fn first_loaded_buffer<'a>() -> Option<LiveBuffer<'a>> {
         .find(|b| b.is_loaded())
 }
 
-fn last_loaded_buffer<'a>() -> Option<LiveBuffer<'a>> {
+pub(super) fn last_loaded_buffer<'a>() -> Option<LiveBuffer<'a>> {
     iter::successors(crate::value::window::host::lastbuf_live(), |b| b.prev())
         .find(|b| b.is_loaded())
 }
@@ -401,8 +395,10 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg) -> i32 {
     let (addr_type, qf_idx) = unsafe {
         let addr_type = (*e).addr_type;
         let qf_idx = match AddrDomain::from_raw(addr_type) {
-            Some(AddrDomain::Quickfix) => super::ex_docmd_retired::qf_get_cur_idx(e.cast()) as i32,
-            Some(AddrDomain::Valid) => super::ex_docmd_retired::qf_get_cur_valid_idx(e.cast()),
+            Some(AddrDomain::Quickfix) => {
+                super::ex_docmd_retired::qf_get_cur_idx((*e).cmdidx) as i32
+            }
+            Some(AddrDomain::Valid) => super::ex_docmd_retired::qf_get_cur_valid_idx((*e).cmdidx),
             _ => 0,
         };
         (addr_type, qf_idx)
@@ -463,7 +459,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg) {
     let (ex, qf_valid_size) = unsafe {
         let addr_type = (*e).addr_type;
         let qf_valid_size = if AddrDomain::from_raw(addr_type) == Some(AddrDomain::Valid) {
-            super::ex_docmd_retired::qf_get_valid_size(e.cast()) as i32
+            super::ex_docmd_retired::qf_get_valid_size((*e).cmdidx) as i32
         } else {
             0
         };
@@ -627,7 +623,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(e: *mut Exarg) -> *mut 
             && AddrDomain::from_raw((*e).addr_type) == Some(AddrDomain::Valid)
             && (*e).line2 != 1
         {
-            super::ex_docmd_retired::qf_get_valid_size(e.cast())
+            super::ex_docmd_retired::qf_get_valid_size((*e).cmdidx)
         } else {
             0
         };

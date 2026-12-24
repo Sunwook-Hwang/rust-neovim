@@ -125,7 +125,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_is_redraw_handler(a: CV) -> B;
     #[cfg(not(test))]
-    #[cfg(not(test))]
     pub fn reovim_upcall_l6u_c_hl_group_set(a: S, b: I);
     pub fn reovim_upcall_l6u_syn_set_context_echohl(xp: *mut c_void, arg: *const u8);
     pub fn reovim_upcall_l6u_syn_set_context_syntax(xp: *mut c_void, arg: *const u8);

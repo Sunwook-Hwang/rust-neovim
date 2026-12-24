@@ -11,14 +11,20 @@ use super::{
     lookup::reovim_cmd_after_range,
     operations::cursor,
     ranges::{
-        AddrDomain, Exarg, current_tab_nr, lines, reovim_cmd_all_range, reovim_cmd_current_window,
-        reovim_cmd_default_range, reovim_cmd_parse_count, reovim_cmd_set_address, win_arglist_len,
+        AddrDomain, Exarg, current_tab_nr, current_tab_number, current_window_number,
+        curwin_arglist_len, last_loaded_buffer, lines, reovim_cmd_all_range,
+        reovim_cmd_default_range, reovim_cmd_parse_count, reovim_cmd_set_address, tab_count,
+        win_arglist_len, window_count,
     },
     substitution::reovim_vimgrep_pattern,
 };
 use crate::command::ex_docmd_retired::dispatch_native;
-use crate::{allocation::reovim_xstrdup, garray::string_len, text::reovim_text_skipwhite};
+use crate::{
+    allocation::reovim_xstrdup, garray::string_len, text::reovim_text_skipwhite,
+    value::window::host,
+};
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::win;
 #[repr(C)]
 pub struct ParseInfo {
     pub modifiers: NativeModifiers,
@@ -377,7 +383,8 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                     (*e).line1 =
                                         reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                                             .read(reovim_state::typed_refs::buf::NUMBER);
-                                    (*e).line2 = last_address(e, addr).unwrap_or_default();
+                                    (*e).line2 =
+                                        last_address((*e).cmdidx, addr).unwrap_or_default();
                                 }
                                 Some(AddrDomain::Buffers) => {
                                     (*e).line1 =
@@ -385,7 +392,8 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                             *super::ranges::first_buffer(),
                                         )
                                         .read(reovim_state::typed_refs::buf::NUMBER);
-                                    (*e).line2 = last_address(e, addr).unwrap_or_default();
+                                    (*e).line2 =
+                                        last_address((*e).cmdidx, addr).unwrap_or_default();
                                 }
                                 Some(AddrDomain::Windows | AddrDomain::Tabs) => {
                                     // No builtin command takes '%' with window/tab addresses.
@@ -394,7 +402,8 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                         break 'parse 0;
                                     }
                                     (*e).line1 = 1;
-                                    (*e).line2 = last_address(e, addr).unwrap_or_default();
+                                    (*e).line2 =
+                                        last_address((*e).cmdidx, addr).unwrap_or_default();
                                 }
                                 Some(
                                     AddrDomain::Relative
@@ -411,7 +420,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                 }
                                 Some(AddrDomain::Valid) => {
                                     (*e).line1 = 1;
-                                    (*e).line2 = last_address(e, addr).unwrap_or(1);
+                                    (*e).line2 = last_address((*e).cmdidx, addr).unwrap_or(1);
                                 }
                                 // ADDR_NONE gives its error later if a range was found.
                                 Some(AddrDomain::None) | None => {}
@@ -615,69 +624,39 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
     }
 }
 
-/// Value of `.`, and the base of a bare `+N`/`-N`, in `domain` (nvim's `get_address()`).
-fn current_address(e: *mut Exarg, domain: Option<AddrDomain>) -> i32 {
-    // SAFETY: `e` is a valid `Exarg*` and current window/buffer/tab globals are initialized.
-    unsafe {
-        match domain {
-            Some(AddrDomain::Lines | AddrDomain::Other) => (*cursor()).line,
-            Some(AddrDomain::Windows) => reovim_cmd_current_window(super::ranges::cur_window()),
-            Some(AddrDomain::Arguments) => {
-                crate::command::ranges::live_window().read(reovim_state::typed_refs::win::ARG_INDEX)
-                    + 1
-            }
-            Some(AddrDomain::Loaded | AddrDomain::Buffers) => {
-                crate::command::ranges::live_buffer().read(reovim_state::typed_refs::buf::NUMBER)
-            }
-            Some(AddrDomain::Tabs) => current_tab_nr(reovim_base::live_state::current_tab()),
-            Some(AddrDomain::Quickfix) => {
-                crate::command::ex_docmd_retired::qf_get_cur_idx(e.cast()) as i32
-            }
-            Some(AddrDomain::Valid) => super::ex_docmd_retired::qf_get_cur_valid_idx(e.cast()),
-            Some(AddrDomain::Relative) => 1,
-            Some(AddrDomain::Unsigned | AddrDomain::None) | None => 0,
-        }
+/// Value of `.`, and the base of a bare `+N`/`-N`, in `domain` for command `cmdidx` (nvim's
+/// `get_address()`).
+fn current_address(cmdidx: i32, domain: Option<AddrDomain>) -> i32 {
+    let window = super::ranges::live_window();
+    match domain {
+        Some(AddrDomain::Lines | AddrDomain::Other) => window.read(win::CURSOR).line,
+        Some(AddrDomain::Windows) => current_window_number(),
+        Some(AddrDomain::Arguments) => window.read(win::ARG_INDEX) + 1,
+        Some(AddrDomain::Loaded | AddrDomain::Buffers) => super::ranges::live_buffer().number(),
+        Some(AddrDomain::Tabs) => current_tab_number(),
+        Some(AddrDomain::Quickfix) => super::ex_docmd_retired::qf_get_cur_idx(cmdidx) as i32,
+        Some(AddrDomain::Valid) => super::ex_docmd_retired::qf_get_cur_valid_idx(cmdidx),
+        Some(AddrDomain::Relative) => 1,
+        Some(AddrDomain::Unsigned | AddrDomain::None) | None => 0,
     }
 }
 
-/// Value of `$` in `domain` (nvim's `get_address()`); `None` where `$` is not an address.
-fn last_address(e: *mut Exarg, domain: Option<AddrDomain>) -> Option<i32> {
-    // SAFETY: `e` is a valid `Exarg*` and buffer/window/tab/quickfix globals are initialized.
-    unsafe {
-        Some(match domain? {
-            AddrDomain::Lines | AddrDomain::Other => lines(),
-            AddrDomain::Windows => reovim_cmd_current_window(ptr::null()),
-            AddrDomain::Arguments => win_arglist_len(super::ranges::cur_window()),
-            AddrDomain::Loaded => {
-                let mut b = *super::ranges::last_buffer();
-                while reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                    .read(reovim_state::typed_refs::buf::MEMFILE)
-                    .is_null()
-                {
-                    let previous = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                        .read(reovim_state::typed_refs::buf::PREV);
-                    if previous.is_null() {
-                        break;
-                    }
-                    b = previous;
-                }
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                    .read(reovim_state::typed_refs::buf::NUMBER)
-            }
-            AddrDomain::Buffers => reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *super::ranges::last_buffer(),
-            )
-            .read(reovim_state::typed_refs::buf::NUMBER),
-            AddrDomain::Tabs => current_tab_nr(None),
-            // Every entry counts for ADDR_QUICKFIX; only valid entries (or, for
-            // :cfdo/:lfdo, files) for ADDR_QUICKFIX_VALID.
-            AddrDomain::Quickfix => (super::ex_docmd_retired::qf_get_size(e.cast()) as i32).max(1),
-            AddrDomain::Valid => {
-                (super::ex_docmd_retired::qf_get_valid_size(e.cast()) as i32).max(1)
-            }
-            AddrDomain::Relative | AddrDomain::Unsigned | AddrDomain::None => return None,
-        })
-    }
+/// Value of `$` in `domain` for command `cmdidx` (nvim's `get_address()`); `None` where `$` is not
+/// an address.
+fn last_address(cmdidx: i32, domain: Option<AddrDomain>) -> Option<i32> {
+    Some(match domain? {
+        AddrDomain::Lines | AddrDomain::Other => lines(),
+        AddrDomain::Windows => window_count(),
+        AddrDomain::Arguments => curwin_arglist_len(),
+        AddrDomain::Loaded => last_loaded_buffer().or_else(host::firstbuf_live)?.number(),
+        AddrDomain::Buffers => host::lastbuf_live()?.number(),
+        AddrDomain::Tabs => tab_count(),
+        // Every entry counts for ADDR_QUICKFIX; only valid entries (or, for
+        // :cfdo/:lfdo, files) for ADDR_QUICKFIX_VALID.
+        AddrDomain::Quickfix => (super::ex_docmd_retired::qf_get_size(cmdidx) as i32).max(1),
+        AddrDomain::Valid => (super::ex_docmd_retired::qf_get_valid_size(cmdidx) as i32).max(1),
+        AddrDomain::Relative | AddrDomain::Unsigned | AddrDomain::None => return None,
+    })
 }
 /// # Safety
 /// Search and mark callbacks may switch the current window/buffer; cursor restoration reads live host state after each callback.
@@ -714,9 +693,9 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         break;
                     }
                     line = if last {
-                        last_address(e, addr).unwrap_or(line)
+                        last_address((*e).cmdidx, addr).unwrap_or(line)
                     } else {
-                        current_address(e, addr)
+                        current_address((*e).cmdidx, addr)
                     };
                 }
                 b'\'' => {
@@ -879,7 +858,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                     break;
                 }
                 if line == i32::MAX {
-                    line = current_address(e, addr);
+                    line = current_address((*e).cmdidx, addr);
                 }
                 let sign = if (*cmd).is_ascii_digit() {
                     b'+'

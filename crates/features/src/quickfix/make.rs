@@ -1,6 +1,6 @@
 //! Make/external grep command construction and cleanup retain Native ownership.
 use super::{command, intake, jump, properties, retired, window_state};
-use crate::{autocmd::dispatch, garray::string_len, message, value::abi_types::Exarg};
+use crate::{autocmd::dispatch, ex_command::ExCommand, garray::string_len, message};
 use core::{ffi::CStr, ptr};
 use reovim_state::typed_refs::{BufferRef, buf};
 use std::ffi::CString;
@@ -119,10 +119,9 @@ pub extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
         })
     }
 }
-/// # Safety
-/// Native options, Ex arguments, buffers and allocator/services follow the original live-state contracts.
-pub(crate) fn reovim_qf_make(e: *mut Exarg) {
-    // SAFETY: Caller invokes `:make`/`:grep` on the editor main thread with a valid `Exarg`.
+/// `:make`, `:grep`, `:grepadd` and their `:l...` forms.
+pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
+    // SAFETY: Caller invokes `:make`/`:grep` on the editor main thread with a live stack.
     unsafe {
         let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::window::host::current_buf(),
@@ -134,11 +133,11 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
         } else {
             makeencoding.as_ptr().cast_mut().cast()
         };
-        if reovim_qf_make_internal((*e).cmdidx) != 0 {
-            super::vimgrep::reovim_qf_vimgrep_native(e);
+        if reovim_qf_make_internal(e.cmdidx) != 0 {
+            super::vimgrep::reovim_qf_vimgrep(e);
             return;
         }
-        let au = name((*e).cmdidx);
+        let au = name(e.cmdidx);
         let event = |post: bool| {
             let b = *crate::value::window::host::current_buf();
             dispatch::reovim_autocmd_apply(
@@ -155,7 +154,7 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
         {
             return;
         }
-        let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
+        let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx) {
             *crate::value::window::host::current_win()
         } else {
             ptr::null_mut()
@@ -165,12 +164,12 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
             return;
         };
         crate::filesystem::operations::os_remove(&file);
-        let mut cmd = full_command((*e).arg, file.as_ptr().cast());
+        let mut cmd = full_command(e.arg, file.as_ptr().cast());
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd.as_mut_ptr(), 0);
         super::reovim_qf_increment_busy();
         let errorformat = reovim_base::option_values::ERRORFORMAT.read();
         let grepformat = reovim_base::option_values::GREPFORMAT.read();
-        let format = if IDS[..2].contains(&(*e).cmdidx) {
+        let format = if IDS[..2].contains(&e.cmdidx) {
             errorformat.as_ptr().cast_mut().cast()
         } else {
             let local =
@@ -185,8 +184,8 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
             win,
             file.as_ptr().cast(),
             format,
-            i32::from(!IDS[4..].contains(&(*e).cmdidx)),
-            command::reovim_qf_command_title(*(*e).cmdlinep),
+            i32::from(!IDS[4..].contains(&e.cmdidx)),
+            command::title_of(e.line()).as_ptr().cast(),
             encoding,
         );
         let mut s = *super::global();
@@ -203,7 +202,7 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
             if !au.is_null() {
                 event(true);
             }
-            if result > 0 && (*e).forceit == 0 && window_state::reovim_qf_valid_id(win, id) {
+            if result > 0 && e.forceit == 0 && window_state::reovim_qf_valid_id(win, id) {
                 jump::reovim_qf_jump_first(s, id, 0);
             }
         }

@@ -6,11 +6,11 @@ use super::{
 };
 use crate::{
     autocmd::dispatch,
+    ex_command::ExCommand,
     garray::string_len,
     options::{self, PATH_CAPACITY},
     paths::native::is_after_pathsep_slice,
     regex::{self, Match},
-    value::abi_types::Exarg,
 };
 use core::{ffi::c_char, ptr};
 use reovim_base::text::option_parts;
@@ -166,16 +166,15 @@ fn runtime(list: *mut List, m: &mut Match, lang: Option<&[u8]>) {
         directory(list, &path, m, lang);
     }
 }
-/// # Safety
-/// Native hosts, borrowed inputs and Quickfix lifetimes follow their original contracts.
-pub(crate) fn reovim_qf_help(e: *mut Exarg) {
-    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
+/// `:helpgrep` and `:lhelpgrep`.
+pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
+    // SAFETY: The stack, its lists and the option texts are live on the editor main thread.
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
-        let name: *mut u8 = if (*e).cmdidx == IDS[0] {
+        let name: *mut u8 = if e.cmdidx == IDS[0] {
             c"helpgrep".as_ptr().cast_mut().cast()
-        } else if (*e).cmdidx == IDS[1] {
+        } else if e.cmdidx == IDS[1] {
             c"lhelpgrep".as_ptr().cast_mut().cast()
         } else {
             ptr::null_mut()
@@ -198,18 +197,18 @@ pub(crate) fn reovim_qf_help(e: *mut Exarg) {
         }
         let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
         let mut new = false;
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx) {
             s = location(&mut new);
         }
         super::reovim_qf_increment_busy();
-        let lang_ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_help_language((*e).arg);
+        let lang_ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_help_language(e.arg);
         let lang =
             (!lang_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(lang_ptr.cast()).to_bytes());
         let mut m = retired::empty_match();
-        m.prog = regex::reovim_vim_regcomp((*e).arg, FLAGS[1]);
+        m.prog = regex::reovim_vim_regcomp(e.arg, FLAGS[1]);
         let updated = !m.prog.is_null();
         if updated {
-            super::reovim_qf_new_list(s, command::reovim_qf_command_title(*(*e).cmdlinep));
+            super::reovim_qf_new_list(s, command::title_of(e.line()).as_ptr().cast());
             let list = (*s).current_list_ptr();
             runtime(list, &mut m, lang);
             regex::boundaries::reovim_regex_free_program(m.prog);
@@ -234,11 +233,11 @@ pub(crate) fn reovim_qf_help(e: *mut Exarg) {
         } else {
             crate::message::semsg_fmt(
                 c"E480: No match: %s",
-                &[crate::message::FormatArg::from_ptr((*e).arg)],
+                &[crate::message::FormatArg::from_ptr(e.arg)],
             );
         }
         super::reovim_qf_decrement_busy();
-        if (*e).cmdidx == IDS[1] {
+        if e.cmdidx == IDS[1] {
             let curwin = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
             let slot = field::<*mut Stack>(curwin.as_ptr(), crate::quickfix::OFF_WIN_LL);
             if !LiveBuffer::from_raw(curwin.read(win::BUFFER).cast())

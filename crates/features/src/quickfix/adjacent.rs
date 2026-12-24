@@ -436,39 +436,39 @@ fn nth_valid_safe(
     if i <= count { i as usize } else { 1 }
 }
 
-/// # Safety
-/// Entries, positions, and interrupt state follow the original chain contract.
-pub unsafe extern "C" fn reovim_qf_adjacent(
-    l: *mut List,
+/// The entry of buffer `number` that is `n` entries from `position` in `direction`, 0 for none.
+pub(super) fn from_position(
+    list: &List,
     number: i32,
-    p: *mut Position,
+    position: &Position,
     n: i32,
     direction: i32,
     linewise: bool,
 ) -> i32 {
-    // SAFETY: Caller passes valid `l` and `p` pointers on the editor main thread.
-    unsafe {
-        let chain = EntryChain {
-            first: (*l).first.as_ref().map(EntryNode),
-            count: (*l).count,
-        };
-        let interrupted = || reovim_base::editor_globals::got_int();
-        adjacent_safe(chain, number, &*p, n, direction, linewise, &interrupted)
-    }
+    let chain = EntryChain {
+        first: EntryNode::list_nodes(list).first,
+        count: list.count,
+    };
+    let interrupted = || reovim_base::editor_globals::got_int();
+    adjacent_safe(
+        chain,
+        number,
+        position,
+        n,
+        direction,
+        linewise,
+        &interrupted,
+    )
 }
 
-/// # Safety
-/// `l` points to a valid `qf_list_T` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_nth_file_or_entry(l: *mut List, n: usize, files: bool) -> usize {
-    // SAFETY: Caller passes a valid `l` pointer on the editor main thread.
-    unsafe {
-        if !l.as_ref().is_some_and(super::List::is_valid) {
-            return 1;
-        }
-        let first = (*l).first.as_ref().map(EntryNode);
-        let interrupted = || reovim_base::editor_globals::got_int();
-        nth_valid_safe(first, (*l).count, n, files, &interrupted)
+/// The index of the `n`th valid entry, or of the `n`th file with one.
+pub(super) fn nth_file_or_entry(list: &List, n: usize, files: bool) -> usize {
+    if !list.is_valid() {
+        return 1;
     }
+    let first = EntryNode::list_nodes(list).first;
+    let interrupted = || reovim_base::editor_globals::got_int();
+    nth_valid_safe(first, list.count, n, files, &interrupted)
 }
 
 #[cfg(test)]

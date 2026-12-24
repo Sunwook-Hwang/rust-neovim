@@ -164,7 +164,6 @@ struct QuickfixRuntimeState {
     qf_render_buf: RefCell<Vec<u8>>,
     render_recursive: Cell<bool>,
     command_recursive: Cell<i32>,
-    command_title_buffer: UnsafeCell<[u8; IOSIZE]>,
     qf_file_hl_id: Cell<i32>,
     qf_sep_hl_id: Cell<i32>,
     qf_line_hl_id: Cell<i32>,
@@ -186,7 +185,6 @@ impl QuickfixRuntimeState {
             qf_render_buf: RefCell::new(Vec::new()),
             render_recursive: Cell::new(false),
             command_recursive: Cell::new(0),
-            command_title_buffer: UnsafeCell::new([0; IOSIZE]),
             qf_file_hl_id: Cell::new(0),
             qf_sep_hl_id: Cell::new(0),
             qf_line_hl_id: Cell::new(0),
@@ -343,11 +341,6 @@ impl Drop for QfCommandRecursiveGuard {
     fn drop(&mut self) {
         QF_STATE.with(|s| s.command_recursive.set(s.command_recursive.get() - 1));
     }
-}
-
-#[inline]
-pub(super) fn command_title_buffer_ptr() -> *mut u8 {
-    QF_STATE.with(|s| s.command_title_buffer.get().cast::<u8>())
 }
 
 #[inline]
