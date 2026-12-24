@@ -107,7 +107,7 @@ fn var2fpos_list(tv: &Value, buf: LiveBuffer<'_>, charcol: bool) -> Option<Posit
         .unwrap_or(0) as i32;
     Some(Position {
         line,
-        column: col - 1,
+        column: col.wrapping_sub(1),
         added,
     })
 }
