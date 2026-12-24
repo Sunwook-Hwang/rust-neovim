@@ -1139,20 +1139,17 @@ fn recording_mode(_h: &Screen, highlight: i32) {
     }
 }
 fn clear_mode(h: &Screen) {
-    // SAFETY: Message/mode globals are live on the main editor thread.
-    unsafe {
-        let row = reovim_base::editor_globals::msg_row();
-        let col = reovim_base::editor_globals::msg_col();
-        crate::message::reovim_msg_ext_ui_flush();
-        reovim_msg_pos_mode();
-        if reovim_base::editor_globals::reg_recording() != 0 {
-            recording_mode(h, MODE_HIGHLIGHT);
-        }
-        crate::message::reovim_msg_clr_eos();
-        crate::message::reovim_msg_ext_flush_showmode();
-        reovim_base::editor_globals::set_msg_col(col);
-        reovim_base::editor_globals::set_msg_row(row);
+    let row = reovim_base::editor_globals::msg_row();
+    let col = reovim_base::editor_globals::msg_col();
+    crate::message::reovim_msg_ext_ui_flush();
+    reovim_msg_pos_mode();
+    if reovim_base::editor_globals::reg_recording() != 0 {
+        recording_mode(h, MODE_HIGHLIGHT);
     }
+    crate::message::reovim_msg_clr_eos();
+    crate::message::reovim_msg_ext_flush_showmode();
+    reovim_base::editor_globals::set_msg_col(col);
+    reovim_base::editor_globals::set_msg_row(row);
 }
 pub fn reovim_start_search_hl() {
     // SAFETY: `HIGHLIGHT_SEARCH`, `SEARCH_MATCH`, `SEARCH_TIMEOUT`, and `REDRAW_TIME` globals are live.

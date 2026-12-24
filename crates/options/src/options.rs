@@ -497,9 +497,13 @@ option_cb!(reovim_did_set_matchpairs, (args:*mut OptionSet) -> *const u8, {
     );
     if valid { ptr::null() } else { crate::options::host::invalid_argument() }
 });
-option_cb!(reovim_did_set_messagesopt, (_args:*mut OptionSet) -> *const u8, {
-    if crate::message::reovim_messagesopt_changed() == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
-});
+pub extern "C" fn reovim_did_set_messagesopt(_args: *mut OptionSet) -> *const u8 {
+    if crate::message::reovim_messagesopt_changed() == 0 {
+        crate::options::host::invalid_argument()
+    } else {
+        ptr::null()
+    }
+}
 option_cb!(reovim_did_set_mkspellmem, (_args:*mut OptionSet) -> *const u8, {
     if crate::upcalls_l3::reovim_upcall_l3_spell_check_msm() == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
 });
@@ -543,7 +547,7 @@ option_cb!(reovim_did_set_signcolumn, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_spellsuggest, (_args:*mut OptionSet) -> *const u8, {
     if crate::upcalls_l3::reovim_upcall_l3_spell_check_sps() == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
 });
-option_cb!(reovim_did_set_verbosefile, (_args:*mut OptionSet) -> *const u8, {
+pub extern "C" fn reovim_did_set_verbosefile(_args: *mut OptionSet) -> *const u8 {
     crate::message::reovim_verbose_stop();
     if reovim_base::option_values::VERBOSEFILE.first_byte() != 0
         && crate::message::reovim_verbose_open() == 0
@@ -552,7 +556,7 @@ option_cb!(reovim_did_set_verbosefile, (_args:*mut OptionSet) -> *const u8, {
     } else {
         ptr::null()
     }
-});
+}
 pub extern "C" fn reovim_did_set_wildmode(_args: *mut OptionSet) -> *const u8 {
     if crate::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim() == 0 {
         crate::options::host::invalid_argument()
@@ -4091,7 +4095,7 @@ export!(reovim_showoneopt, (option:*mut c_void,flags:i32) -> (), {
     crate::value::window::eval_retired::msg_puts(prefix.as_ptr().cast());
     crate::value::window::eval_retired::msg_puts(load(option,OPTION_NAME));
     if !boolean {
-        crate::options::host::message_character(61);
+        crate::message::reovim_msg_putchar(61);
         reovim_option_value2string(option,flags);
         if *crate::options::host::name_buffer() != 0 { crate::options::host::message_text(crate::options::host::name_buffer(),bytes(crate::options::host::name_buffer()).len() as i32,0,false); }
     }
@@ -4100,7 +4104,7 @@ export!(reovim_showoneopt, (option:*mut c_void,flags:i32) -> (), {
 });
 export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
     let mut items = Vec::with_capacity(OPTION_COUNT);
-    crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+    crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     let title = crate::options::retired::translate(if flags & 1 != 0 { c"\n--- Global option values ---".as_ptr().cast() } else if flags & 2 != 0 { c"\n--- Local option values ---".as_ptr().cast() } else { c"\n--- Options ---".as_ptr().cast() });
     crate::message::reovim_msg_puts_title(title);
     for run in 1..=2 {
@@ -4135,12 +4139,12 @@ export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
         } else { items.len() as i32 };
         for row in 0..rows {
             if reovim_base::editor_globals::got_int() { break; }
-            crate::options::host::message_character(10);
+            crate::message::reovim_msg_putchar(10);
             if reovim_base::editor_globals::got_int() { break; }
             let mut column = 0;
             let mut index = row as usize;
             while index < items.len() {
-                crate::options::host::message_advance(column);
+                crate::message::reovim_msg_advance(column);
                 reovim_showoneopt(items[index],flags);
                 column += 20;
                 index += rows as usize;
@@ -4191,8 +4195,8 @@ export!(reovim_do_one_set_option, (flags:i32,argument:*mut *mut u8,shown:*mut bo
     }
     let boolean = load::<i32>(option,OPTION_TYPE) == 0;
     if next == b'?' || (prefix == 1 && !matches!(next,b'=' | b':' | b'&' | b'<') && !boolean) {
-        if *shown { crate::options::host::message_character(10); }
-        else { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast()); crate::upcalls_features::reovim_upcall_feat_cmp_gotocmdline(true); *shown = true; }
+        if *shown { crate::message::reovim_msg_putchar(10); }
+        else { crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd); crate::upcalls_features::reovim_upcall_feat_cmp_gotocmdline(true); *shown = true; }
         reovim_showoneopt(option,flags);
         if reovim_base::option_values::VERBOSE.get() > 0 {
             if variable == load::<*mut c_void>(option,OPTION_VAR) {
@@ -4281,7 +4285,7 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
     if reovim_base::editor_globals::silent_mode() && shown {
         reovim_base::editor_globals::set_silent_mode(false);
         reovim_base::editor_globals::set_info_message(true);
-        crate::options::host::message_character(10);
+        crate::message::reovim_msg_putchar(10);
         reovim_base::editor_globals::set_silent_mode(true);
         reovim_base::editor_globals::set_info_message(false);
     }

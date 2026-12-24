@@ -218,7 +218,7 @@ pub(crate) fn reovim_ex_cquit(e: &mut ExCommand<'_>) {
 pub extern "C-unwind" fn reovim_ex_tabs() {
     // SAFETY: Tab/window linked lists and `filename_native::io()` (`IO_SIZE` bytes) are valid live globals.
     unsafe {
-        native::kind(c"list_cmd".as_ptr().cast());
+        native::kind(reovim_base::message_kind::MessageKind::ListCmd);
         super::ex_docmd_retired::msg_start();
         reovim_base::editor_globals::set_msg_scroll(1);
         let last = reovim_base::tabpage_store::last_used()

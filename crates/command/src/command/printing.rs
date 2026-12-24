@@ -495,7 +495,9 @@ pub(crate) fn reovim_print_line(line: i32, number: bool, list: bool, first: bool
             && first
         {
             crate::message::reovim_msg_start();
-            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+            crate::message::reovim_msg_ext_set_kind(
+                reovim_base::message_kind::MessageKind::ListCmd,
+            );
             super::ex_cmds_retired::printing_native::set_need_kind(false);
         } else if !saved {
             crate::message::msg_putchar(i32::from(b'\n'));

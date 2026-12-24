@@ -25,7 +25,7 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
         } else {
             0
         });
-        retired::msg_ext_set_kind(c"undo".as_ptr().cast());
+        retired::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Undo);
         let mut left = count;
         while left != 0 {
             left = left.wrapping_sub(1);

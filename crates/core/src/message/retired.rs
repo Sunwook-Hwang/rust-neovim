@@ -1,11 +1,13 @@
 //! Retired `src/nvim/message.c` symbols and host table (`reovim_message_core_host`).
 
-use super::{Highlighted, MessageData};
+use super::kind::KindSlot;
+use super::{Highlighted, MessageData, PendingKind};
 use crate::script::api_object::{ApiData, ApiObject, ApiString};
 use core::cell::Cell;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr};
+use std::rc::Rc;
 
 // Exact compile-time constants verified against Neovim C headers.
 const HLF_8: i32 = 1;
@@ -74,9 +76,10 @@ static PROGRESS_MSG_TARGET: AtomicI32 = AtomicI32::new(PROGRESS_TARGET_CMD);
 static VERBOSE_FD: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static VERBOSE_DID_OPEN: AtomicBool = AtomicBool::new(false);
 static KEEP_MSG_MORE: AtomicBool = AtomicBool::new(false);
-static MSG_EXT_KIND: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
-static MSG_EXT_TRIGGER: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 thread_local! {
+    static MSG_EXT_KIND_TEXT: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
+    static MSG_EXT_TRIGGER_TEXT: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
+    static PRE_VERBOSE_KIND_TEXT: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
     static MSG_EXT_ID: Cell<ApiObject> = const {
         Cell::new(ApiObject {
             kind: K_OBJECT_TYPE_INTEGER,
@@ -84,13 +87,14 @@ thread_local! {
         })
     };
 }
+static MSG_EXT_KIND: KindSlot = KindSlot::new(&MSG_EXT_KIND_TEXT);
+static MSG_EXT_TRIGGER: KindSlot = KindSlot::new(&MSG_EXT_TRIGGER_TEXT);
+static PRE_VERBOSE_KIND: KindSlot = KindSlot::new(&PRE_VERBOSE_KIND_TEXT);
 static MSG_EXT_HISTORY: AtomicBool = AtomicBool::new(false);
 static MSG_EXT_APPEND: AtomicBool = AtomicBool::new(false);
 static MSG_GRID_POS_AT_FLUSH: AtomicI32 = AtomicI32::new(0);
 static MSG_ID_NEXT: AtomicI64 = AtomicI64::new(1);
 static IS_MULTIHL: AtomicI32 = AtomicI32::new(0);
-static PRE_VERBOSE_KIND: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
-static VERBOSE_KIND_CSTR: &core::ffi::CStr = c"verbose";
 static REDIR_COL: AtomicI32 = AtomicI32::new(0);
 static MESSAGE_SHOWMODE_CLEAR: AtomicBool = AtomicBool::new(false);
 static MESSAGE_MORE_ENTERED: AtomicBool = AtomicBool::new(false);
@@ -247,8 +251,20 @@ pub(super) fn reovim_message_delay_log(ms: u64) {
 pub mod host_fns {
     use super::*;
     #[inline(always)]
-    pub(crate) fn kind() -> &'static AtomicPtr<u8> {
-        &super::MSG_EXT_KIND
+    pub(crate) fn kind() -> Option<PendingKind> {
+        super::MSG_EXT_KIND.get()
+    }
+    #[inline(always)]
+    pub(crate) fn set_kind(kind: Option<PendingKind>) {
+        super::MSG_EXT_KIND.set(kind);
+    }
+    #[inline(always)]
+    pub(crate) fn set_editor_kind(kind: reovim_base::message_kind::MessageKind) {
+        super::MSG_EXT_KIND.set_editor(kind);
+    }
+    #[inline(always)]
+    pub(crate) fn clear_kind() {
+        super::MSG_EXT_KIND.clear();
     }
     #[inline(always)]
     pub(crate) fn append() -> &'static AtomicBool {
@@ -263,20 +279,24 @@ pub mod host_fns {
         super::reovim_mb_unescape_buffer.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn trigger() -> &'static AtomicPtr<u8> {
-        &super::MSG_EXT_TRIGGER
+    pub(crate) fn trigger() -> Option<PendingKind> {
+        super::MSG_EXT_TRIGGER.get()
+    }
+    pub(crate) fn set_trigger(trigger: Option<PendingKind>) {
+        super::MSG_EXT_TRIGGER.set(trigger);
     }
     #[inline(always)]
     pub(crate) fn redirection_column() -> &'static AtomicI32 {
         &super::REDIR_COL
     }
     #[inline(always)]
-    pub(crate) fn previous_verbose_kind() -> &'static AtomicPtr<u8> {
-        &super::PRE_VERBOSE_KIND
+    pub(crate) fn take_previous_verbose_kind() -> Option<PendingKind> {
+        let kind = super::PRE_VERBOSE_KIND.get();
+        super::PRE_VERBOSE_KIND.clear();
+        kind
     }
-    #[inline(always)]
-    pub(crate) fn verbose_kind() -> *const u8 {
-        super::VERBOSE_KIND_CSTR.as_ptr().cast()
+    pub(crate) fn set_previous_verbose_kind(kind: Option<PendingKind>) {
+        super::PRE_VERBOSE_KIND.set(kind);
     }
     #[inline(always)]
     #[cfg(not(test))]
@@ -519,40 +539,77 @@ macro_rules! msg_wrap {
     };
 }
 
+/// The message kind that a plugin passes through the C ABI; its text is copied.
+///
+/// # Safety
+/// `kind` is null or a NUL-terminated string.
+unsafe fn foreign_kind(kind: *const u8) -> Option<PendingKind> {
+    if kind.is_null() {
+        return None;
+    }
+    // SAFETY: `kind` is not null, so it is a NUL-terminated string.
+    let text = unsafe { core::ffi::CStr::from_ptr(kind.cast()) };
+    Some(PendingKind::Caller(text.into()))
+}
+
 msg_wrap!(safe clear_sb_text, reovim_clear_sb_text, (all: bool) -> ());
 msg_wrap!(do_autocmd_progress, reovim_do_autocmd_progress, (id: ApiObject, message: Highlighted, data: *mut MessageData) -> ());
 msg_wrap!(do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *const u8, buttons: *const u8, default: i32, field: *const u8, ex_command: i32) -> i32);
 msg_wrap!(emsg, reovim_emsg, (text: *const u8) -> bool);
-msg_wrap!(emsg_invreg, reovim_emsg_invreg, (name: i32) -> ());
-msg_wrap!(emsg_multiline, reovim_emsg_multiline, (text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool);
+msg_wrap!(safe emsg_invreg, reovim_emsg_invreg, (name: i32) -> ());
+/// # Safety
+/// `text` is a NUL-terminated string; `kind` is null or one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn emsg_multiline(
+    text: *const u8,
+    kind: *const u8,
+    highlight: i32,
+    multiple: bool,
+) -> bool {
+    // SAFETY: the caller passes NUL-terminated strings.
+    let (text, kind) = unsafe { (core::ffi::CStr::from_ptr(text.cast()), foreign_kind(kind)) };
+    super::reovim_emsg_multiline(text, kind, highlight, multiple)
+}
 msg_wrap!(ex_messages, reovim_ex_messages, (command: *mut crate::value::abi_types::Exarg) -> ());
 msg_wrap!(give_warning, reovim_give_warning, (text: *const u8, highlight: bool, history: bool) -> ());
 msg_wrap!(hl_msg_free, reovim_hl_msg_free, (message: Highlighted) -> ());
 msg_wrap!(iemsg, reovim_iemsg, (text: *const u8) -> ());
 msg_wrap!(internal_error, reovim_internal_error, (where_: *const u8) -> ());
-msg_wrap!(may_clear_sb_text, reovim_may_clear_sb_text, () -> ());
+msg_wrap!(safe may_clear_sb_text, reovim_may_clear_sb_text, () -> ());
 msg_wrap!(message_filtered, reovim_message_filtered, (text: *const u8) -> bool);
-msg_wrap!(messagesopt_changed, reovim_messagesopt_changed, () -> i32);
-msg_wrap!(messaging, reovim_messaging, () -> bool);
+msg_wrap!(safe messagesopt_changed, reovim_messagesopt_changed, () -> i32);
+msg_wrap!(safe messaging, reovim_messaging, () -> bool);
 msg_wrap!(msg, reovim_msg, (text: *const u8, highlight: i32) -> bool);
-msg_wrap!(msg_advance, reovim_msg_advance, (column: i32) -> ());
+msg_wrap!(safe msg_advance, reovim_msg_advance, (column: i32) -> ());
 pub use super::reovim_msg_check as msg_check;
-msg_wrap!(msg_check_for_delay, reovim_msg_check_for_delay, (scroll: bool) -> ());
-msg_wrap!(msg_clr_cmdline, reovim_msg_clr_cmdline, () -> ());
-msg_wrap!(msg_clr_eos, reovim_msg_clr_eos, () -> ());
-msg_wrap!(msg_clr_eos_force, reovim_msg_clr_eos_force, () -> ());
-msg_wrap!(msg_cursor_goto, reovim_msg_cursor_goto, (row: i32, col: i32) -> ());
-msg_wrap!(msg_delay, reovim_msg_delay, (milliseconds: u64, ignore: bool) -> ());
+msg_wrap!(safe msg_check_for_delay, reovim_msg_check_for_delay, (scroll: bool) -> ());
+msg_wrap!(safe msg_clr_cmdline, reovim_msg_clr_cmdline, () -> ());
+msg_wrap!(safe msg_clr_eos, reovim_msg_clr_eos, () -> ());
+msg_wrap!(safe msg_clr_eos_force, reovim_msg_clr_eos_force, () -> ());
+msg_wrap!(safe msg_cursor_goto, reovim_msg_cursor_goto, (row: i32, col: i32) -> ());
+msg_wrap!(safe msg_delay, reovim_msg_delay, (milliseconds: u64, ignore: bool) -> ());
 pub use super::reovim_msg_do_throttle as msg_do_throttle;
-msg_wrap!(msg_end, reovim_msg_end, () -> bool);
-msg_wrap!(msg_end_prompt, reovim_msg_end_prompt, () -> ());
-msg_wrap!(msg_ext_flush_showmode, reovim_msg_ext_flush_showmode, () -> ());
-msg_wrap!(msg_ext_set_append, reovim_msg_ext_set_append, (append: bool) -> ());
-msg_wrap!(msg_ext_set_kind, reovim_msg_ext_set_kind, (kind: *const u8) -> ());
-msg_wrap!(msg_ext_set_trigger, reovim_msg_ext_set_trigger, (trigger: *const u8) -> ());
-msg_wrap!(msg_ext_ui_flush, reovim_msg_ext_ui_flush, () -> ());
-msg_wrap!(msg_grid_set_pos, reovim_msg_grid_set_pos, (row: i32, scrolled: bool) -> ());
-msg_wrap!(msg_grid_validate, reovim_msg_grid_validate, () -> ());
+msg_wrap!(safe msg_end, reovim_msg_end, () -> bool);
+msg_wrap!(safe msg_end_prompt, reovim_msg_end_prompt, () -> ());
+msg_wrap!(safe msg_ext_flush_showmode, reovim_msg_ext_flush_showmode, () -> ());
+msg_wrap!(safe msg_ext_set_append, reovim_msg_ext_set_append, (append: bool) -> ());
+/// # Safety
+/// `kind` is null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn msg_ext_set_kind(kind: *const u8) {
+    // SAFETY: the caller passes null or a NUL-terminated string.
+    super::set_kind(unsafe { foreign_kind(kind) });
+}
+/// # Safety
+/// `trigger` is null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn msg_ext_set_trigger(trigger: *const u8) {
+    // SAFETY: the caller passes null or a NUL-terminated string.
+    super::set_trigger(unsafe { foreign_kind(trigger) });
+}
+msg_wrap!(safe msg_ext_ui_flush, reovim_msg_ext_ui_flush, () -> ());
+msg_wrap!(safe msg_grid_set_pos, reovim_msg_grid_set_pos, (row: i32, scrolled: bool) -> ());
+msg_wrap!(safe msg_grid_validate, reovim_msg_grid_validate, () -> ());
 msg_wrap!(safe msg_hist_clear, reovim_msg_hist_clear, (keep: i32) -> ());
 msg_wrap!(safe msg_hist_clear_temp, reovim_msg_hist_clear_temp, () -> ());
 msg_wrap!(msg_home_replace, reovim_msg_home_replace, (name: *const u8) -> ());
@@ -560,12 +617,26 @@ pub extern "C" fn msg_id_exists(id: i64) -> bool {
     super::reovim_msg_id_exists(id)
 }
 msg_wrap!(msg_keep, reovim_msg_keep, (text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool);
-msg_wrap!(msg_line_flush, reovim_msg_line_flush, () -> ());
+msg_wrap!(safe msg_line_flush, reovim_msg_line_flush, () -> ());
 msg_wrap!(msg_make, reovim_msg_make, (text: *const u8) -> ());
 msg_wrap!(msg_may_trunc, reovim_msg_may_trunc, (force: bool, text: *mut u8) -> *mut u8);
-msg_wrap!(msg_multihl, reovim_msg_multihl, (id: ApiObject, chunks: Highlighted, kind: *const u8, history: bool, err: bool, data: *mut MessageData, clear: *mut bool) -> ApiObject);
+/// # Safety
+/// The pointers obey the contract of `reovim_msg_multihl`; `kind` is null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn msg_multihl(
+    id: ApiObject,
+    chunks: Highlighted,
+    kind: *const u8,
+    history: bool,
+    err: bool,
+    data: *mut MessageData,
+    clear: *mut bool,
+) -> ApiObject {
+    // SAFETY: the caller upholds the contract above.
+    unsafe { super::reovim_msg_multihl(id, chunks, foreign_kind(kind), history, err, data, clear) }
+}
 msg_wrap!(msg_multiline, reovim_msg_multiline, (text: ApiString, highlight: i32, interrupt: bool, history: bool, clear: *mut bool) -> ());
-msg_wrap!(msg_outnum, reovim_msg_outnum, (number: i32) -> ());
+msg_wrap!(safe msg_outnum, reovim_msg_outnum, (number: i32) -> ());
 msg_wrap!(msg_outtrans, reovim_msg_outtrans, (text: *const u8, highlight: i32, history: bool) -> i32);
 msg_wrap!(msg_outtrans_len, reovim_msg_outtrans_len, (text: *const u8, length: i32, highlight: i32, history: bool) -> i32);
 msg_wrap!(msg_outtrans_long, reovim_msg_outtrans_long, (text: *const u8, highlight: i32) -> ());
@@ -573,51 +644,51 @@ msg_wrap!(msg_outtrans_one, reovim_msg_outtrans_one, (text: *const u8, highlight
 msg_wrap!(msg_outtrans_special, reovim_msg_outtrans_special, (text: *const u8, spaces: bool, maximum: i32) -> i32);
 msg_wrap!(msg_progress, reovim_msg_progress, (text: *mut u8, id: *const u8, status: *const u8, highlight: i32, history: bool, trunc: bool) -> *mut u8);
 msg_wrap!(msg_prt_line, reovim_msg_prt_line, (text: *const u8, list: bool) -> ());
-msg_wrap!(msg_putchar, reovim_msg_putchar, (code: i32) -> ());
-msg_wrap!(msg_putchar_hl, reovim_msg_putchar_hl, (code: i32, highlight: i32) -> ());
+msg_wrap!(safe msg_putchar, reovim_msg_putchar, (code: i32) -> ());
+msg_wrap!(safe msg_putchar_hl, reovim_msg_putchar_hl, (code: i32, highlight: i32) -> ());
 msg_wrap!(msg_puts, reovim_msg_puts, (text: *const u8) -> ());
 msg_wrap!(msg_puts_hl, reovim_msg_puts_hl, (text: *const u8, highlight: i32, history: bool) -> ());
 msg_wrap!(msg_puts_len, reovim_msg_puts_len, (text: *const u8, length: isize, highlight: i32, history: bool) -> ());
 msg_wrap!(msg_puts_title, reovim_msg_puts_title, (text: *const u8) -> ());
-msg_wrap!(msg_reset_scroll, reovim_msg_reset_scroll, () -> ());
+msg_wrap!(safe msg_reset_scroll, reovim_msg_reset_scroll, () -> ());
 msg_wrap!(safe msg_sb_eol, reovim_msg_sb_eol, () -> ());
-msg_wrap!(msg_scroll_flush, reovim_msg_scroll_flush, () -> ());
-msg_wrap!(msg_scroll_up, reovim_msg_scroll_up, (may_throttle: bool, zero: bool) -> ());
+msg_wrap!(safe msg_scroll_flush, reovim_msg_scroll_flush, () -> ());
+msg_wrap!(safe msg_scroll_up, reovim_msg_scroll_up, (may_throttle: bool, zero: bool) -> ());
 pub use super::reovim_msg_scrollsize as msg_scrollsize;
-msg_wrap!(msg_source, reovim_msg_source, (highlight: i32) -> ());
-msg_wrap!(msg_start, reovim_msg_start, () -> ());
-msg_wrap!(msg_starthere, reovim_msg_starthere, () -> ());
+msg_wrap!(safe msg_source, reovim_msg_source, (highlight: i32) -> ());
+msg_wrap!(safe msg_start, reovim_msg_start, () -> ());
+msg_wrap!(safe msg_starthere, reovim_msg_starthere, () -> ());
 msg_wrap!(msg_strtrunc, reovim_msg_strtrunc, (text: *const u8, force: i32) -> *mut u8);
 msg_wrap!(msg_trunc, reovim_msg_trunc, (text: *mut u8, force: bool, highlight: i32) -> *mut u8);
-msg_wrap!(msg_ui_flush, reovim_msg_ui_flush, () -> ());
-msg_wrap!(msg_ui_refresh, reovim_msg_ui_refresh, () -> ());
+msg_wrap!(safe msg_ui_flush, reovim_msg_ui_flush, () -> ());
+msg_wrap!(safe msg_ui_refresh, reovim_msg_ui_refresh, () -> ());
 pub use super::reovim_msg_use_grid as msg_use_grid;
 pub use super::reovim_msg_use_printf as msg_use_printf;
-msg_wrap!(msgmore, reovim_msgmore, (n: i32) -> ());
+msg_wrap!(safe msgmore, reovim_msgmore, (n: i32) -> ());
 pub use super::reovim_redirecting as redirecting;
-msg_wrap!(repeat_message, reovim_repeat_message, () -> ());
+msg_wrap!(safe repeat_message, reovim_repeat_message, () -> ());
 msg_wrap!(safe reset_last_sourcing, reovim_reset_last_sourcing, () -> ());
 msg_wrap!(safe sb_text_end_cmdline, reovim_sb_text_end_cmdline, () -> ());
 msg_wrap!(safe sb_text_restart_cmdline, reovim_sb_text_restart_cmdline, () -> ());
 msg_wrap!(safe sb_text_start_cmdline, reovim_sb_text_start_cmdline, () -> ());
 msg_wrap!(set_keep_msg, reovim_set_keep_msg, (text: *const u8, highlight: i32) -> ());
-msg_wrap!(show_sb_text, reovim_show_sb_text, () -> ());
+msg_wrap!(safe show_sb_text, reovim_show_sb_text, () -> ());
 msg_wrap!(str2special, reovim_str2special, (cursor: *mut *const u8, spaces: bool, less: bool) -> *const u8);
 msg_wrap!(str2special_arena, reovim_str2special_arena, (text: *const u8, spaces: bool, less: bool, arena: *mut crate::allocation::Arena) -> *mut u8);
 msg_wrap!(str2special_save, reovim_str2special_save, (text: *const u8, spaces: bool, less: bool) -> *mut u8);
 msg_wrap!(str2specialbuf, reovim_str2specialbuf, (text: *const u8, output: *mut u8, length: usize) -> ());
 msg_wrap!(trunc_string, reovim_trunc_string, (text: *const u8, output: *mut u8, room: i32, capacity: i32) -> ());
 msg_wrap!(verb_msg, reovim_verb_msg, (text: *const u8) -> i32);
-msg_wrap!(verbose_enter, reovim_verbose_enter, () -> ());
-msg_wrap!(verbose_enter_scroll, reovim_verbose_enter_scroll, () -> ());
-msg_wrap!(verbose_leave, reovim_verbose_leave, () -> ());
-msg_wrap!(verbose_leave_scroll, reovim_verbose_leave_scroll, () -> ());
-msg_wrap!(verbose_open, reovim_verbose_open, () -> i32);
-msg_wrap!(verbose_stop, reovim_verbose_stop, () -> ());
+msg_wrap!(safe verbose_enter, reovim_verbose_enter, () -> ());
+msg_wrap!(safe verbose_enter_scroll, reovim_verbose_enter_scroll, () -> ());
+msg_wrap!(safe verbose_leave, reovim_verbose_leave, () -> ());
+msg_wrap!(safe verbose_leave_scroll, reovim_verbose_leave_scroll, () -> ());
+msg_wrap!(safe verbose_open, reovim_verbose_open, () -> i32);
+msg_wrap!(safe verbose_stop, reovim_verbose_stop, () -> ());
 msg_wrap!(vim_dialog_yesno, reovim_vim_dialog_yesno, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
 msg_wrap!(vim_dialog_yesnoallcancel, reovim_vim_dialog_yesnoallcancel, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
 msg_wrap!(vim_dialog_yesnocancel, reovim_vim_dialog_yesnocancel, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
-msg_wrap!(wait_return, reovim_wait_return, (redraw: i32) -> ());
+msg_wrap!(safe wait_return, reovim_wait_return, (redraw: i32) -> ());
 
 pub mod msg {
     pub use crate::message::{

@@ -688,8 +688,10 @@ pub extern "C-unwind" fn reovim_handle_did_throw() {
             ThrownPayload::Messages(mut messages) => {
                 while !messages.is_null() {
                     let next = (*messages).next;
-                    super::ex_docmd_retired::reovim_normal_command_multiline(
-                        (*messages).message,
+                    crate::message::reovim_emsg_multiline(
+                        CStr::from_ptr((*messages).message.cast()),
+                        Some(reovim_base::message_kind::MessageKind::Emsg.into()),
+                        super::ex_docmd_retired::HLF_E,
                         (*messages).multiline,
                     );
                     reovim_xfree((*messages).message.cast());

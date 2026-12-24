@@ -462,7 +462,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
         if !argument.is_null() && *argument == 0 {
             argument = ptr::null_mut();
         }
-        message_kind(c"list_cmd".as_ptr().cast());
+        message_kind(reovim_base::message_kind::MessageKind::ListCmd);
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         title();
         for index in -1..39 {

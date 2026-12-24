@@ -545,7 +545,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn list_message_kind() {
-        crate::message::msg_ext_set_kind_cstr(c"list_cmd");
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     }
     #[inline]
     pub(crate) fn list_message_newline() {

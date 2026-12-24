@@ -38,7 +38,7 @@ pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
             reovim_do_exedit(e, ptr::null_mut());
             return;
         }
-        message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
         let mut id = 1;
         while id <= (*script_items.get()).len && !reovim_base::editor_globals::got_int() {
             let filename = scripts::name(id);

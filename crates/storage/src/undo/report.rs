@@ -195,7 +195,7 @@ pub unsafe fn undo_list() {
                 }
             }
         }
-        retired::msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        retired::msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
         if entries.is_empty() {
             retired::reovim_undo_native_list_message(false);
         } else {

@@ -200,12 +200,9 @@ fn message(message: Message<'_>, verbose: bool) {
     if !verbose {
         return retired::file_message(message);
     }
-    // SAFETY: Entering and leaving verbose output is paired, on the main editor thread.
-    unsafe {
-        retired::verbose_enter();
-        retired::file_message(message);
-        retired::verbose_leave();
-    }
+    retired::verbose_enter();
+    retired::file_message(message);
+    retired::verbose_leave();
 }
 
 /// Reports `E825: Corrupted undo file`, with `tag` naming the damaged part.

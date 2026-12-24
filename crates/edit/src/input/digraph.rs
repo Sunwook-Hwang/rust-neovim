@@ -501,10 +501,7 @@ fn print(entry: &Digraph, previous: Option<&mut i32>) {
         crate::input::msg_putchar(10);
     }
     if let Some(target_col) = next_tab_stop_col(reovim_base::editor_globals::msg_col()) {
-        // SAFETY: Single-threaded editor runtime; message output state is live.
-        unsafe {
-            advance_message(target_col);
-        }
+        advance_message(target_col);
     }
     let pair_buf = format_digraph_pair(entry);
     if let Ok(pair_cstr) = CStr::from_bytes_until_nul(&pair_buf) {
@@ -521,7 +518,7 @@ fn print(entry: &Digraph, previous: Option<&mut i32>) {
 }
 pub fn reovim_listdigraphs(use_headers: bool) {
     let mut previous = 0;
-    crate::input::msg_ext_set_kind(c"list_cmd");
+    crate::input::msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     crate::input::msg_putchar(10);
     for entry in retired::DIGRAPHDEFAULT.iter().take_while(|e| e.first != 0) {
         if is_interrupted() {

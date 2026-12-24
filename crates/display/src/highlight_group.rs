@@ -161,8 +161,7 @@ fn group_error(kind: i32) {
         std::process::abort();
     }
     if kind == 1 {
-        // SAFETY: main-thread message state; the highlight id is a plain number.
-        unsafe { crate::message::reovim_msg_source(crate::message::host::warning_highlight()) };
+        crate::message::reovim_msg_source(crate::message::host::warning_highlight());
     }
     crate::message::emsg_cstr(retired::reovim_highlight_error_texts[kind as usize]);
 }
@@ -2191,7 +2190,9 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
         let (default, clear, name_ptr, name_len, rest) =
             match parse_highlight_command_header(line_bytes, init) {
                 HighlightCommandHead::ListAll => {
-                    crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+                    crate::message::reovim_msg_ext_set_kind(
+                        reovim_base::message_kind::MessageKind::ListCmd,
+                    );
                     let mut id = 1;
                     while id <= host::groups_len() && !reovim_base::editor_globals::got_int() {
                         reovim_highlight_list_one(id);
@@ -2208,7 +2209,9 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                     if id == 0 {
                         command_error(0, Some(core::ffi::CStr::from_ptr(name_ptr.cast())));
                     } else {
-                        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+                        crate::message::reovim_msg_ext_set_kind(
+                            reovim_base::message_kind::MessageKind::ListCmd,
+                        );
                         reovim_highlight_list_one(id);
                     }
                     return;

@@ -342,7 +342,7 @@ fn with_window_jumplist_mut<R>(
 
 #[inline]
 fn msg_ext_set_list_cmd() {
-    crate::input::msg_ext_set_kind(c"list_cmd");
+    crate::input::msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
 }
 
 #[inline]

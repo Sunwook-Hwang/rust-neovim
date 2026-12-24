@@ -1040,8 +1040,7 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
     }
     crate::input::edit::motion::reovim_beginline(retired::BL_WHITE_FIX);
     old_line_count = curbuf_live().line_count() - old_line_count;
-    // SAFETY: Single-threaded editor runtime; message subsystem and buffer state are live.
-    unsafe { crate::message::reovim_msgmore(old_line_count) };
+    crate::message::reovim_msgmore(old_line_count);
 
     // SAFETY: Single-threaded editor runtime; `cmdmod` is live.
     unsafe {

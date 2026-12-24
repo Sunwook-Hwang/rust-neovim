@@ -344,27 +344,23 @@ pub(crate) mod l2_upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_messaging")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_messaging() -> bool {
-        // SAFETY: Main-thread message subsystem state upholds `reovim_messaging` contract.
-        unsafe { messaging() }
+    pub extern "C-unwind" fn reovim_upcall_l2_undo_messaging() -> bool {
+        messaging()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_msg_start")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_start() {
-        // SAFETY: Main-thread message subsystem state upholds `reovim_msg_start` contract.
-        unsafe { msg_start() }
+    pub extern "C-unwind" fn reovim_upcall_l2_undo_msg_start() {
+        msg_start()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_msg_end")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_end() -> bool {
-        // SAFETY: Main-thread message subsystem state upholds `reovim_msg_end` contract.
-        unsafe { msg_end() }
+    pub extern "C-unwind" fn reovim_upcall_l2_undo_msg_end() -> bool {
+        msg_end()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_msg_ext_set_kind")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: *const u8) {
-        // SAFETY: Caller passes valid NUL-terminated kind string.
-        unsafe { msg_ext_set_kind(kind) }
+    pub fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: reovim_base::message_kind::MessageKind) {
+        msg_ext_set_kind(kind)
     }
 
     /// Formats the local time of `stamp` into `out`; 0 when it does not fit.

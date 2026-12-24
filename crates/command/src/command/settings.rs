@@ -215,7 +215,7 @@ pub(crate) fn reovim_ex_colorscheme(e: &mut ExCommand<'_>) {
             name
         };
         reovim_base::editor_globals::add_emsg_off(-1);
-        sn::kind(c"list_cmd".as_ptr().cast());
+        sn::kind(reovim_base::message_kind::MessageKind::ListCmd);
         crate::message::msg_cstr(name.as_deref().unwrap_or(c"default"), 0);
         return;
     }

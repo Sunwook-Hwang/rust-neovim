@@ -22,7 +22,9 @@ pub fn reovim_nv_colon(cap: &mut Command) {
             }
         }
         if reovim_base::editor_globals::key_typed() {
-            crate::message::reovim_msg_ext_set_trigger(c"typed_cmd".as_ptr().cast());
+            crate::message::reovim_msg_ext_set_trigger(Some(
+                reovim_base::message_kind::MessageKind::TypedCmd,
+            ));
             crate::completion::reovim_compute_cmdrow();
         }
         let ok = if lua {
@@ -33,7 +35,7 @@ pub fn reovim_nv_colon(cap: &mut Command) {
                 cap.operator.operation != OP_NOP,
             )
         };
-        crate::message::reovim_msg_ext_set_trigger(c"".as_ptr().cast());
+        crate::message::reovim_msg_ext_set_trigger(None);
         if !ok {
             clearop(&mut cap.operator);
         } else if cap.operator.operation != OP_NOP

@@ -207,8 +207,12 @@ unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
         let text = *argv;
         let size = (*argv.add(1)).addr();
         let err = (*argv.add(2)).addr() as i32 == STDERR_FILENO;
-        let kind = if err { c"shell_err" } else { c"shell_out" };
-        message::reovim_msg_ext_set_kind(kind.as_ptr().cast());
+        let kind = if err {
+            reovim_base::message_kind::MessageKind::ShellErr
+        } else {
+            reovim_base::message_kind::MessageKind::ShellOut
+        };
+        message::reovim_msg_ext_set_kind(kind);
         message::reovim_msg_ext_set_append(true);
         let mut clear = true;
         message::reovim_msg_multiline(

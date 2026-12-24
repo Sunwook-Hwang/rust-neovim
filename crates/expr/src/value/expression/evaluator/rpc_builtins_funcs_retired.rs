@@ -19,7 +19,11 @@ pub(crate) fn rpc_invalid(text: &CStr) {
 }
 /// `semsg_multiline("emsg", e_api_error, text)`.
 pub(super) fn rpc_api_error(text: &CStr) {
-    crate::message::semsg_multiline_fmt(c"emsg", c"E5555: API call: %s", &[FormatArg::Str(text)]);
+    crate::message::semsg_multiline_fmt(
+        reovim_base::message_kind::MessageKind::Emsg,
+        c"E5555: API call: %s",
+        &[FormatArg::Str(text)],
+    );
 }
 /// Reports the error of an `rpcrequest()` of `method` on `channel` (client `name`).
 pub(super) fn reovim_rpc_error(
@@ -32,12 +36,12 @@ pub(super) fn reovim_rpc_error(
     let channel = FormatArg::Unsigned(channel);
     match name {
         None => crate::message::semsg_multiline_fmt(
-            c"rpc_error",
+            reovim_base::message_kind::MessageKind::RpcError,
             c"Invoking '%s' on channel %llu:\n%s",
             &[method, channel, text],
         ),
         Some(name) => crate::message::semsg_multiline_fmt(
-            c"rpc_error",
+            reovim_base::message_kind::MessageKind::RpcError,
             c"Invoking '%s' on channel %llu (%s):\n%s",
             &[method, channel, FormatArg::Str(name), text],
         ),

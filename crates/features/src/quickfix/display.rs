@@ -271,7 +271,7 @@ pub(crate) fn reovim_qf_display_list(e: *mut Exarg) {
             };
         }
         let all = (*e).forceit != 0 || (*l).none_valid;
-        message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
         let mut item = (*l).first;
         let mut i = 1;
         while !reovim_base::editor_globals::got_int() && i <= (*l).count && !item.is_null() {
@@ -338,7 +338,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
         {
             reovim_base::editor_globals::set_msg_scroll(0);
         }
-        message::reovim_msg_ext_set_kind(c"quickfix".as_ptr().cast());
+        message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::Quickfix);
         message::reovim_msg_keep(buf.as_ptr(), 0, true, false);
         reovim_base::editor_globals::set_msg_scroll(scroll);
         render::scratch_clear();

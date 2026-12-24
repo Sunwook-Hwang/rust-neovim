@@ -28,7 +28,7 @@ fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut boo
     unsafe {
         if first {
             hosts::msg_ext_set_append(!with_spaces);
-            hosts::msg_ext_set_kind(c"echo".as_ptr().cast());
+            hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echo);
             if with_spaces {
                 if !reovim_base::editor_globals::msg_didout() {
                     hosts::msg_sb_eol();
@@ -100,7 +100,7 @@ fn run_joined(command: &mut ExCommand, text: &CStr) {
     unsafe {
         match command.index {
             CMD_ECHOMSG => {
-                hosts::msg_ext_set_kind(c"echomsg".as_ptr().cast());
+                hosts::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Echomsg);
                 hosts::msg(ptr, hosts::echo_hl_id_get());
             }
             CMD_ECHOERR => {

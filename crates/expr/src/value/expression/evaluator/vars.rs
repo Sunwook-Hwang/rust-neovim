@@ -1137,7 +1137,7 @@ fn list_variables(command: &mut userfunc::ExCommand) {
 variable!(reovim_vars_list_value,(prefix:*const u8,name:*const u8,length:isize,kind:i32,text:*const u8,first:*mut i32)->(),{
     let mut text = text;
     if *first != 0 {
-        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
         crate::message::reovim_msg_start();
     } else {
         crate::message::reovim_msg_putchar(10);

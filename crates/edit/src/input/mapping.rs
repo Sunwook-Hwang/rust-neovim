@@ -519,18 +519,11 @@ pub(crate) mod host {
         }
     }
     pub(crate) fn report_lua_error(text: &CStr) {
-        if crate::message::reovim_emsg_not_now() != 0 {
-            return;
-        }
-        // SAFETY: `multiline_buffer()` has `multiline_capacity()` bytes and `reovim_semsg_multiline` is live on the main thread.
-        unsafe {
-            let ml_buf = core::slice::from_raw_parts_mut(
-                crate::message::host::multiline_buffer(),
-                crate::message::host::multiline_capacity(),
-            );
-            format_chunks_into(ml_buf, &[b"E5108: ", text.to_bytes()]);
-            crate::message::reovim_semsg_multiline(c"emsg".as_ptr().cast());
-        }
+        crate::message::semsg_multiline_fmt(
+            reovim_base::message_kind::MessageKind::Emsg,
+            c"E5108: %s",
+            &[crate::message::FormatArg::Str(text)],
+        );
     }
 
     #[inline]
@@ -739,7 +732,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
     let has_lhs=(*args).lhs[0]!=0;
     let has_rhs=(*args).lua_reference != LUA_REF_NONE || *(*args).rhs!=0 || (*args).noop;
     let print= !has_lhs || (maptype!=MAPTYPE_UNMAP && !has_rhs);
-    if print {host::message_kind(c"list_cmd".as_ptr().cast());}
+    if print {host::message_kind(reovim_base::message_kind::MessageKind::ListCmd);}
     let simplified=(*args).alternate_length!=0;
     'finish: {
         if maptype==MAPTYPE_UNMAP && !has_lhs {result=1;break 'finish;}

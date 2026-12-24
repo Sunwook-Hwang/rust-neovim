@@ -61,6 +61,7 @@ pub mod logging_records;
 pub mod main_stack;
 pub mod maps;
 pub mod memory_retired;
+pub mod message_kind;
 pub mod mpack;
 pub mod option_text;
 pub mod option_values;

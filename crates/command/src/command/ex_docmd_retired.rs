@@ -120,7 +120,7 @@ const OPT_FILETYPE: i32 = crate::options::ids::K_OPT_FILETYPE;
 const OPT_EVENTIGNORE: i32 = crate::options::ids::K_OPT_EVENTIGNORE;
 const OPT_LOCAL: i32 = 2;
 const SID_NONE: i32 = -6;
-const HLF_E: i32 = 6;
+pub(super) const HLF_E: i32 = 6;
 const K_RET_OBJECT: i32 = 0;
 const K_RET_NIL_BOOL: i32 = 1;
 const VV_OLDFILES: i32 = 58;
@@ -930,13 +930,6 @@ pub(super) fn reovim_filename_source_line() -> i32 {
 
 pub(super) fn reovim_normal_command_stack_check(_expected: i32) {}
 
-pub(super) extern "C-unwind" fn reovim_normal_command_multiline(text: *const u8, multiline: bool) {
-    // SAFETY: Caller passes a valid NUL-terminated error string on the editor main thread.
-    unsafe {
-        emsg_multiline(text, s(c"emsg"), HLF_E, multiline);
-    }
-}
-
 pub(super) fn reovim_ui_command_console() {
     #[cfg(windows)]
     // SAFETY: Windows console swap on the editor main thread.
@@ -1071,12 +1064,20 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
                 // SAFETY: Caller passes a valid NUL-terminated or null `message`.
                 unsafe { CStr::from_ptr(message.cast()) }.to_bytes()
             };
-            crate::message::semsg_multiline_bytes(c"emsg", bytes);
+            crate::message::semsg_multiline_bytes(
+                reovim_base::message_kind::MessageKind::Emsg,
+                bytes,
+            );
         }
         UiCommandError::LuaError => {
             // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
             unsafe {
-                emsg_multiline(message, s(c"lua_error"), HLF_E, true);
+                emsg_multiline(
+                    CStr::from_ptr(message.cast()),
+                    Some(reovim_base::message_kind::MessageKind::LuaError.into()),
+                    HLF_E,
+                    true,
+                );
             }
         }
     }
@@ -1333,9 +1334,8 @@ pub(crate) mod setting_native {
     /// Former `SettingHost.evaluate`.
     pub(crate) use super::eval_to_string as evaluate;
     /// Former `SettingHost.kind`.
-    pub(crate) fn kind(kind: *const u8) {
-        // SAFETY: `msg_ext_set_kind` accepts a NUL-terminated kind string on the editor thread.
-        unsafe { msg_ext_set_kind(kind) }
+    pub(crate) fn kind(kind: reovim_base::message_kind::MessageKind) {
+        msg_ext_set_kind(kind)
     }
     #[inline(always)]
     pub(crate) fn detect() -> *mut i32 {
@@ -1639,7 +1639,7 @@ pub(crate) mod ui_native {
         // SAFETY: `nvim__chan_set_detach` runs on the editor main thread with valid `error`.
         unsafe { reovim_api_direct_nvim__chan_set_detach(channel, force, error) }
     }
-    pub(crate) fn kind(kind: *const u8) {
+    pub(crate) fn kind(kind: reovim_base::message_kind::MessageKind) {
         super::setting_native::kind(kind);
     }
     pub(crate) fn home_replace(

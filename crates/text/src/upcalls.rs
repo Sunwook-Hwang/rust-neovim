@@ -4,6 +4,9 @@ use core::ffi::c_void;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l2_undo_msg_ext_set_kind(
+        kind: reovim_base::message_kind::MessageKind,
+    );
     pub safe fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32;
     pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool;
@@ -46,8 +49,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, w: *const u8);
     pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
     pub fn reovim_upcall_rt_estack_pop();
-    pub fn reovim_upcall_l3_verbose_enter();
-    pub fn reovim_upcall_l3_verbose_leave();
+    pub safe fn reovim_upcall_l3_verbose_enter();
+    pub safe fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l3_spell_sugfile_show(text: *const u8);
     pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
@@ -110,7 +113,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
     pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;
     pub fn reovim_upcall_l3_sugcmd_msg_puts(s: *const u8);
-    pub fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
+    pub safe fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
     pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;
     pub fn reovim_upcall_l3_sugcmd_choose_prompt(count: i32, msg_scroll_save: i32) -> i32;
     pub fn reovim_upcall_l3_sugcmd_msg_state(
@@ -118,7 +121,6 @@ unsafe extern "C-unwind" {
         rows_out: *mut i32,
         verbose_out: *mut i32,
     );
-    pub fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: *const u8);
     pub fn reovim_upcall_l3_sugcmd_visual_select(
         cursor_lnum: i32,
         cursor_col: *mut i32,
@@ -201,9 +203,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_ml_replace_current(lnum: i32, line: *mut u8, copy: bool) -> i32;
     pub fn reovim_upcall_l2s_inserted_bytes(lnum: i32, col: i32, old_len: i32, new_len: i32);
     pub fn reovim_upcall_l3_out_do_search(pattern: *const u8, len: usize) -> i32;
-    pub fn reovim_upcall_l2_undo_msg_start();
-    pub fn reovim_upcall_l3_out_msg_putchar(c: i32);
-    pub fn reovim_upcall_l2_undo_msg_end() -> bool;
+    pub safe fn reovim_upcall_l2_undo_msg_start();
+    pub safe fn reovim_upcall_l3_out_msg_putchar(c: i32);
+    pub safe fn reovim_upcall_l2_undo_msg_end() -> bool;
     pub fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool;
 }
 

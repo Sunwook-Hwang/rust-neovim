@@ -14,6 +14,9 @@ pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l2_undo_msg_ext_set_kind(
+        kind: reovim_base::message_kind::MessageKind,
+    );
     pub safe fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64;
     pub safe fn reovim_upcall_l2_path_os_can_exe(name: &core::ffi::CStr, use_path: bool) -> bool;
     pub safe fn reovim_upcall_l2_path_os_dirname(
@@ -252,14 +255,13 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_block_autocmds();
     pub fn reovim_upcall_ev_ac_unblock_autocmds();
     pub safe fn reovim_upcall_feat_fold_open_cursor();
-    pub fn reovim_upcall_l2_undo_messaging() -> bool;
-    pub fn reovim_upcall_l2_undo_msg_start();
-    pub fn reovim_upcall_l2_undo_msg_end() -> bool;
-    pub fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: *const u8);
-    pub fn reovim_upcall_l3_out_msg_putchar(c: i32);
+    pub safe fn reovim_upcall_l2_undo_messaging() -> bool;
+    pub safe fn reovim_upcall_l2_undo_msg_start();
+    pub safe fn reovim_upcall_l2_undo_msg_end() -> bool;
+    pub safe fn reovim_upcall_l3_out_msg_putchar(c: i32);
     pub fn reovim_upcall_l3_sugcmd_msg_puts(text: *const u8);
-    pub fn reovim_upcall_l3_verbose_enter();
-    pub fn reovim_upcall_l3_verbose_leave();
+    pub safe fn reovim_upcall_l3_verbose_enter();
+    pub safe fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::UndoObject, undo: bool);
     pub safe fn reovim_upcall_l2_undo_native_list_message(header: bool);
     // `storage/change` (107 KB) — reuse Track C + L2 change upcalls
@@ -351,9 +353,9 @@ unsafe extern "C-unwind" {
         cache: bool,
         info: *mut c_void,
     ) -> bool;
-    pub fn reovim_upcall_l2_chg_msg_clr_eos();
+    pub safe fn reovim_upcall_l2_chg_msg_clr_eos();
     pub safe fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool);
-    pub fn reovim_upcall_l2_chg_wait_return(redraw: i32);
+    pub safe fn reovim_upcall_l2_chg_wait_return(redraw: i32);
     pub fn reovim_upcall_ev_ac_apply_autocmds(
         event: i32,
         fname: *mut u8,

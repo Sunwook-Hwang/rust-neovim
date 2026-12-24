@@ -177,10 +177,7 @@ fn display_showcmd_grid(clear: bool, text: &core::ffi::CStr) {
     if reovim_base::option_values::CMDHEIGHT.get() == 0 {
         return;
     }
-    // SAFETY: Single-threaded editor runtime; message grid state is live.
-    unsafe {
-        crate::message::reovim_msg_grid_validate();
-    }
+    crate::message::reovim_msg_grid_validate();
     let pad_bytes = b"          \0";
     let sc_col = reovim_base::editor_globals::sc_col();
     // SAFETY: Single-threaded editor runtime; message grid view, rows, and highlight are live.

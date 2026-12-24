@@ -176,10 +176,7 @@ pub fn reovim_runtime_search_path_validate() {
         return;
     }
     if Arc::strong_count(&CACHE.lock().unwrap_or_else(|e| e.into_inner()).main) <= 2 {
-        // SAFETY: Main-thread UI flush before replacing the cached runtime search path.
-        unsafe {
-            message::reovim_msg_ext_ui_flush();
-        }
+        message::reovim_msg_ext_ui_flush();
     }
     let rebuilt = super::build::reovim_runtime_search_path_build();
     {

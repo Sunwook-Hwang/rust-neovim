@@ -620,7 +620,7 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_sugcmd_msg_state;
     let _: unsafe extern "C-unwind" fn(*mut i32, *mut i32, *mut i32) =
         crate::upcall_exports_l3::reovim_upcall_l3_sugcmd_msg_state;
-    let _: unsafe extern "C-unwind" fn(*const u8) =
+    let _: fn(reovim_base::message_kind::MessageKind) =
         reovim_text::upcalls::reovim_upcall_l2_undo_msg_ext_set_kind;
     let _: unsafe extern "C-unwind" fn(i32, *mut i32, *mut i32) -> i32 =
         reovim_text::upcalls::reovim_upcall_l3_sugcmd_visual_select;

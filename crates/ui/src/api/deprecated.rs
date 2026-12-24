@@ -580,23 +580,19 @@ fn emit_byte(error: bool, c: u8) {
 }
 
 fn write(message: String, error: bool, writeln: bool) {
-    // SAFETY: Caller supplies a valid `message` slice (`message.data` readable for `message.size`)
-    // on the main editor thread.
-    unsafe {
-        reovim_base::editor_globals::adjust_no_wait_return(1);
-        let bytes = helpers::string_bytes(&message);
-        for &byte in bytes {
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            emit_byte(error, byte);
+    reovim_base::editor_globals::adjust_no_wait_return(1);
+    let bytes = helpers::string_bytes(&message);
+    for &byte in bytes {
+        if reovim_base::editor_globals::got_int() {
+            break;
         }
-        if writeln {
-            emit_byte(error, b'\n');
-        }
-        reovim_base::editor_globals::adjust_no_wait_return(-1);
-        crate::message::reovim_msg_end();
+        emit_byte(error, byte);
     }
+    if writeln {
+        emit_byte(error, b'\n');
+    }
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
+    crate::message::reovim_msg_end();
 }
 fn out(s: String) {
     write(s, false, false)

@@ -96,13 +96,7 @@ pub(crate) use crate::value::control::reovim_value_string_buffer as value_string
 pub(crate) use crate::value::control::reovim_value_string_checked as value_string_checked;
 
 pub(crate) use crate::message::reovim_msg_ext_set_kind as set_message_kind;
-#[inline]
-pub(crate) fn msg_ext_set_kind(kind: &CStr) {
-    // SAFETY: `kind` is a valid NUL-terminated string on the main editor thread.
-    unsafe {
-        crate::message::reovim_msg_ext_set_kind(kind.as_ptr().cast());
-    }
-}
+pub(crate) use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 #[inline]
 pub(crate) fn msg_puts_title(text: &CStr) {
     // SAFETY: `text` is a valid NUL-terminated string on the main editor thread.
@@ -119,10 +113,7 @@ pub(crate) fn msg_puts(text: &CStr) {
 }
 #[inline]
 pub(crate) fn msg_putchar(c: i32) {
-    // SAFETY: Single-threaded editor runtime; message subsystem is initialized.
-    unsafe {
-        crate::message::reovim_msg_putchar(c);
-    }
+    crate::message::reovim_msg_putchar(c);
 }
 #[inline]
 fn os_time_now() -> u64 {
@@ -1354,7 +1345,7 @@ fn run_ex_history(args: ExHistoryArgs) {
 /// # Safety
 /// `argument` must point to a valid `Exarg` struct for `:history`.
 pub unsafe fn reovim_ex_history(argument: *mut c_void) {
-    msg_ext_set_kind(c"list_cmd");
+    msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     if input_hf::length() <= 0 {
         message(c"'history' option is zero", 0);
         return;

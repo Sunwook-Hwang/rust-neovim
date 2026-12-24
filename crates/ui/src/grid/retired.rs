@@ -125,10 +125,9 @@ pub(super) fn glyph_destroy() {
 // C entry points of the retired file.
 macro_rules! entry {
     (safe $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `grid.c`; same contract as the C function.
+        /// Retains the C entry point of the retired `grid.c`.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
     };

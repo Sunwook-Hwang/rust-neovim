@@ -310,10 +310,7 @@ fn wait_return_pending() -> bool {
 }
 
 fn wait_return(redraw: i32) {
-    // SAFETY: Single-threaded editor runtime; message/prompt state is live.
-    unsafe {
-        crate::message::reovim_wait_return(redraw);
-    }
+    crate::message::reovim_wait_return(redraw);
 }
 
 fn normal_check_stuff_buffer() {
@@ -522,10 +519,7 @@ fn display_kept_message(hist_off: bool) {
 }
 
 fn msg_delay(milliseconds: u64, ignore_input: bool) {
-    // SAFETY: Single-threaded editor runtime; message state is live.
-    unsafe {
-        crate::message::reovim_msg_delay(milliseconds, ignore_input);
-    }
+    crate::message::reovim_msg_delay(milliseconds, ignore_input);
 }
 
 fn normal_redraw_mode_message() {
@@ -585,10 +579,7 @@ fn show_fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
 }
 
 fn may_clear_sb_text() {
-    // SAFETY: Single-threaded editor runtime; status/message state is live.
-    unsafe {
-        crate::message::reovim_may_clear_sb_text();
-    }
+    crate::message::reovim_may_clear_sb_text();
 }
 
 fn normal_redraw() {

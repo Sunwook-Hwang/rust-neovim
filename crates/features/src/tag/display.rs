@@ -217,7 +217,7 @@ pub(crate) fn reovim_tag_print_matches(
         if reovim_base::editor_globals::msg_col() == 0 {
             reovim_base::editor_globals::set_msg_didout(false);
         }
-        crate::message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast());
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::Confirm);
         crate::message::reovim_msg_start();
         crate::message::reovim_msg_puts_hl(
             translate(c"  # pri kind tag".as_ptr().cast()),

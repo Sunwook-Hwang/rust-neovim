@@ -81,7 +81,7 @@ pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
     let mut mouse = false;
     // SAFETY: `args[0]` is a live `LIST` and message hooks are valid on the editor main thread.
     let selected = unsafe {
-        funcs_retired::native::msg_ext_set_kind(c"confirm".as_ptr().cast());
+        funcs_retired::native::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Confirm);
         funcs_retired::native::msg_start();
         let rows = crate::value::window::host::rows_val();
         reovim_base::editor_globals::set_msg_row(rows - 1);

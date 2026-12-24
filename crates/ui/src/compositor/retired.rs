@@ -86,10 +86,9 @@ pub(super) extern "C" fn reovim_compositor_resized(width: i32, height: i32) {
 // C entry points of the retired file.
 macro_rules! entry {
     (safe $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `ui_compositor.c`; same contract as the C function.
+        /// Retains the C entry point of the retired `ui_compositor.c`.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
     };

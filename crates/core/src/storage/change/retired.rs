@@ -54,7 +54,7 @@ pub(super) fn readonly_warning() {
     // SAFETY: Main-thread message FFI calls with static NUL-terminated C strings.
     unsafe {
         msg_source(HLF_W);
-        msg_ext_set_kind(c"wmsg".as_ptr().cast());
+        msg_ext_set_kind(reovim_base::message_kind::MessageKind::Wmsg);
         msg_puts_hl_bytes(WARNING.to_bytes(), HLF_W, true);
         set_vim_var_string(VV_WARNINGMSG, WARNING.as_ptr().cast(), -1);
     }
@@ -143,9 +143,8 @@ pub(crate) mod l2_upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_msg_clr_eos")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_msg_clr_eos() {
-        // SAFETY: L2 upcall forwarding to main-thread `reovim_msg_clr_eos`.
-        unsafe { msg_clr_eos() }
+    pub extern "C-unwind" fn reovim_upcall_l2_chg_msg_clr_eos() {
+        msg_clr_eos()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_msg_delay")]
@@ -154,9 +153,8 @@ pub(crate) mod l2_upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_wait_return")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_wait_return(redraw: i32) {
-        // SAFETY: L2 upcall forwarding to main-thread `reovim_wait_return`.
-        unsafe { wait_return(redraw) }
+    pub extern "C-unwind" fn reovim_upcall_l2_chg_wait_return(redraw: i32) {
+        wait_return(redraw)
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_readonly_warning")]

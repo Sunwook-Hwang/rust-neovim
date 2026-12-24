@@ -398,8 +398,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, forc
         )
     };
     if host::curbuf_live().map(LiveBuffer::raw) != old {
-        // SAFETY: Main-thread message source highlight update with valid highlight id.
-        unsafe { crate::message::reovim_msg_source(id(1)) };
+        crate::message::reovim_msg_source(id(1));
         buffer_message(BufferMessage::EnteredOtherBuffer);
     }
     result

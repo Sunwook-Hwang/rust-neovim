@@ -3396,7 +3396,7 @@ fn list_functions(mut regexp: Option<&mut RegMatch>) {
     // SAFETY: `regexp` is `None` or a valid `RegMatch`; reads `fn_host::table().changed` on the main thread.
     unsafe {
         let changed = (*fn_host::table()).changed;
-        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
         for_each_user_func(|fp, key_cstr| {
             if reovim_base::editor_globals::got_int() {
                 return core::ops::ControlFlow::Break(false);
@@ -3463,7 +3463,7 @@ unsafe fn list_one_function(
             return ptr::null_mut();
         }
         let changed = (*fn_host::table()).changed;
-        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
         if list_func_head(&*fp, command.force == 0, command.force != 0) == 0 {
             return fp;
         }

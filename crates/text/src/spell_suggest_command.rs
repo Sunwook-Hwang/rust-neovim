@@ -230,8 +230,7 @@ fn suggest_word(count: i32, badlen: i32, old_cursor: Position, messages: Message
 
     let mut selected = count;
     let sug_count = sug.ga.len() as i32;
-    // SAFETY: the kind is NUL-terminated.
-    unsafe { msg_ext_set_kind(c"confirm".as_ptr().cast()) };
+    msg_ext_set_kind(reovim_base::message_kind::MessageKind::Confirm);
     if sug_count <= 0 {
         smsg_fmt(0, b"No suggestions", &[]);
     } else if count > sug_count {

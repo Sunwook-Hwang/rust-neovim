@@ -181,7 +181,7 @@ pub(super) struct VersionInfo<'a> {
 pub(super) fn reovim_list_version(info: &VersionInfo<'_>) {
     // SAFETY: `info` strings are valid NUL-terminated `&CStr`s and message/option globals are live.
     unsafe {
-        msg_ext_set_kind(text(c"list_cmd"));
+        msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
         msg_puts(text(info.long));
         msg_putchar(10);
         msg_puts(text(info.build_type));

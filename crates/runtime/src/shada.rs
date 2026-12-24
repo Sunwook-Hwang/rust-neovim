@@ -274,13 +274,10 @@ fn report_semsg(fmt: &CStr, args: &[FormatArg<'_>]) {
 }
 
 fn report_verbose(fmt: &CStr, args: &[FormatArg<'_>]) {
-    // SAFETY: Main-thread read of `p_verbose` and formatting of NUL-terminated `fmt`/`args`.
-    unsafe {
-        if reovim_base::option_values::VERBOSE.get() > 1 {
-            verbose_enter();
-            smsg_fmt(0, fmt, args);
-            verbose_leave();
-        }
+    if reovim_base::option_values::VERBOSE.get() > 1 {
+        verbose_enter();
+        smsg_fmt(0, fmt, args);
+        verbose_leave();
     }
 }
 

@@ -152,20 +152,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordfile_progress(
     unsafe { crate::spell::retired::reovim_spell_wordfile_progress(lnum, count, w) }
 }
 
-/// # Safety
 /// Forwards `verbose_enter` for `reovim-text::spell_sugfile`.
 #[unsafe(export_name = "reovim_upcall_l3_verbose_enter")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_verbose_enter() {
-    // SAFETY: global message host is live during editor execution.
-    unsafe { crate::spell::retired::verbose_enter() }
+pub extern "C-unwind" fn reovim_upcall_l3_verbose_enter() {
+    crate::spell::retired::verbose_enter()
 }
 
-/// # Safety
 /// Forwards `verbose_leave` for `reovim-text::spell_sugfile`.
 #[unsafe(export_name = "reovim_upcall_l3_verbose_leave")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_verbose_leave() {
-    // SAFETY: paired with a prior `verbose_enter`.
-    unsafe { crate::spell::retired::verbose_leave() }
+pub extern "C-unwind" fn reovim_upcall_l3_verbose_leave() {
+    crate::spell::retired::verbose_leave()
 }
 
 /// Whether `path` names something, links followed.
@@ -406,14 +402,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_puts(s: *const u8) {
     }
 }
 
-/// # Safety
 /// Advances message column via `reovim_msg_advance`.
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_msg_advance")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_advance(col: i32) {
-    // SAFETY: uses global message host.
-    unsafe {
-        crate::message::reovim_msg_advance(col);
-    }
+pub extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_advance(col: i32) {
+    crate::message::reovim_msg_advance(col);
 }
 
 /// # Safety
@@ -667,11 +659,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_do_search(
 
 /// Emits a single character via `msg_putchar` for `reovim-text::spell_output`.
 #[unsafe(export_name = "reovim_upcall_l3_out_msg_putchar")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_msg_putchar(c: i32) {
-    // SAFETY: `reovim_message_core_host` is a static immutable host descriptor.
-    unsafe {
-        crate::message::reovim_msg_putchar(c);
-    }
+pub extern "C-unwind" fn reovim_upcall_l3_out_msg_putchar(c: i32) {
+    crate::message::reovim_msg_putchar(c);
 }
 
 /// Opens a new window with copied `'spelllang'` and `'spell'` enabled for `:spelldump`,

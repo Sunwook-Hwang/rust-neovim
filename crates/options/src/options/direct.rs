@@ -154,13 +154,7 @@ pub(super) mod host_fns {
     host_forward!(completion_sign_context(xp: *mut c_void, arg: *mut u8) => crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd);
 
     // ── Messages & UI (reached via self.screen.messages / .ui) ──────────────
-    host_forward!(with_messages cmdline_grid_validate() => crate::message::reovim_msg_grid_validate);
-    host_forward!(with_messages message_goto(row: i32, col: i32) => crate::message::reovim_msg_cursor_goto);
-    host_forward!(with_messages message_clear() => crate::message::reovim_msg_clr_eos);
-    host_forward!(with_messages cmdline_clear_eos() => crate::message::reovim_msg_clr_eos);
-    host_forward!(with_messages message_character(c: i32) => crate::message::reovim_msg_putchar);
     host_forward!(with_messages message_text(text: *const u8, len: i32, hl: i32, hist: bool) -> i32 => crate::message::reovim_msg_outtrans_len);
-    host_forward!(with_messages message_advance(col: i32) => crate::message::reovim_msg_advance);
     pub extern "C" fn cmdline_message_check() {
         crate::message::reovim_msg_check();
     }
@@ -168,10 +162,7 @@ pub(super) mod host_fns {
     host_forward!(with_messages completion_display_text(s: *const u8, hl: i32, hist: bool) -> i32 => crate::message::reovim_msg_outtrans);
     host_forward!(with_messages completion_display_long(s: *const u8, hl: i32) => crate::message::reovim_msg_outtrans_long);
     host_forward!(with_messages completion_display_plain(s: *const u8) => crate::message::reovim_msg_puts);
-    host_forward!(with_messages completion_message_kind(kind: *const u8) => crate::message::reovim_msg_ext_set_kind);
     host_forward!(call empty_message() => { let _ = crate::message::reovim_msg(c"".as_ptr().cast(), 0); });
-    host_forward!(with_messages search_message_start() => crate::message::reovim_msg_starthere);
-    host_forward!(with_messages completion_message_scroll_up(throttle: bool, zerocmd: bool) => crate::message::reovim_msg_scroll_up);
     host_forward!(with_messages cmdline_message_puts_len(s: *const u8, len: isize, hl: i32, hist: bool) => crate::message::reovim_msg_puts_len);
     pub use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start as search_busy_start;
     pub use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop as search_busy_stop;

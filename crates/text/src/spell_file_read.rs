@@ -1041,12 +1041,9 @@ impl Drop for EStackGuard {
 
 fn verbose_msg(fmt: &[u8], arg: &[u8]) {
     if verbose_level() > 2 {
-        // SAFETY: `verbose_enter`/`verbose_leave` bracket `smsg_fmt` on the main editor thread.
-        unsafe {
-            verbose_enter();
-            smsg_fmt(0, fmt, &[FormatArg::Bytes(arg)]);
-            verbose_leave();
-        }
+        verbose_enter();
+        smsg_fmt(0, fmt, &[FormatArg::Bytes(arg)]);
+        verbose_leave();
     }
 }
 

@@ -97,7 +97,7 @@ unsafe fn report(state: *mut State, message: *const u8) {
             retired::fprintf(retired::stderr, retired::s(c"\n"));
         } else {
             crate::message::semsg_multiline_fmt(
-                c"lua_error",
+                reovim_base::message_kind::MessageKind::LuaError,
                 core::ffi::CStr::from_ptr(message.cast()),
                 &[
                     crate::message::FormatArg::Signed(text.map_or(0, <[u8]>::len) as i64),
@@ -1040,7 +1040,7 @@ runtime!(reovim_lua_print_event,(_h,args:*mut *mut c_void)->(),{
     crate::message::reovim_msg_multihl(
         super::nil_object(),
         ptr::read((&mut message as *mut PrintMessage).cast()),
-        retired::s(c"lua_print"),
+        Some(reovim_base::message_kind::MessageKind::LuaPrint.into()),
         true,
         false,
         ptr::null_mut(),
@@ -2222,7 +2222,7 @@ runtime!(reovim_lua_luv_error_event,(_h,args:*mut *mut c_void)->(),{
         _ => None,
     };
     if let Some(format) = format {
-        crate::message::semsg_multiline_fmt(c"lua_error",format, &[crate::message::FormatArg::from_ptr(text)]);
+        crate::message::semsg_multiline_fmt(reovim_base::message_kind::MessageKind::LuaError,format, &[crate::message::FormatArg::from_ptr(text)]);
     }
     if !text.is_null() {
         drop(std::ffi::CString::from_raw(text.cast()));

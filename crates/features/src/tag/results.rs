@@ -281,14 +281,11 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
     }
 }
 pub(crate) fn reovim_tag_length_advance(length: i32) {
-    // SAFETY: Caller guarantees the message output subsystem is initialized.
-    unsafe {
-        if length == i32::MAX {
-            crate::message::reovim_msg_putchar(i32::from(b'\n'));
-            crate::message::reovim_msg_advance(24);
-        } else {
-            crate::message::reovim_msg_advance(length.wrapping_add(13));
-        }
+    if length == i32::MAX {
+        crate::message::reovim_msg_putchar(i32::from(b'\n'));
+        crate::message::reovim_msg_advance(24);
+    } else {
+        crate::message::reovim_msg_advance(length.wrapping_add(13));
     }
 }
 

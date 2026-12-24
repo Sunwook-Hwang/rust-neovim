@@ -465,27 +465,23 @@ impl RemoteUiScalarEvent {
     }
 
     fn dispatch_compositor(self) {
-        // SAFETY: All payloads are pure scalars with no borrowed raw pointers; compositor
-        // entry points run on the main thread with valid global compositor state.
-        unsafe {
-            match self {
-                Self::GridResize {
-                    grid,
-                    width,
-                    height,
-                } => ui_comp_grid_resize(grid, width, height),
-                Self::GridCursorGoto { grid, row, col } => ui_comp_grid_cursor_goto(grid, row, col),
-                Self::GridScroll {
-                    grid,
-                    top,
-                    bot,
-                    left,
-                    right,
-                    rows,
-                    cols,
-                } => ui_comp_grid_scroll(grid, top, bot, left, right, rows, cols),
-                _ => {}
-            }
+        match self {
+            Self::GridResize {
+                grid,
+                width,
+                height,
+            } => ui_comp_grid_resize(grid, width, height),
+            Self::GridCursorGoto { grid, row, col } => ui_comp_grid_cursor_goto(grid, row, col),
+            Self::GridScroll {
+                grid,
+                top,
+                bot,
+                left,
+                right,
+                rows,
+                cols,
+            } => ui_comp_grid_scroll(grid, top, bot, left, right, rows, cols),
+            _ => {}
         }
     }
 

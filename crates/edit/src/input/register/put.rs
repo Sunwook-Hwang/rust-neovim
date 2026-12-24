@@ -726,8 +726,7 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
 
 /// Blockwise (`motion == 2`) put in Safe Rust; returns updated `added` line count.
 fn msgmore(added: i32) {
-    // SAFETY: `reovim_msgmore` emits a status message on the main editor thread.
-    unsafe { crate::message::reovim_msgmore(added) };
+    crate::message::reovim_msgmore(added);
 }
 
 fn put_blockwise(

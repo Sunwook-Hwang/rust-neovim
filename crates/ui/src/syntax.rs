@@ -4663,8 +4663,7 @@ fn syn_list_one(id: i32, items: &GroupItems, syncing: bool, link_only: bool) {
     }
 }
 fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
-    // SAFETY: Static NUL-terminated literal passed to `msg_ext_set_kind` on the main thread.
-    unsafe { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast()) };
+    crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     with_command_line(args, |args, line| {
         command_next(args, line.find_nextcmd(0));
         if command_skipped(args) {

@@ -567,7 +567,7 @@ fn info() {
     let langs = block.languages();
     // SAFETY: Caller invokes `:spellinfo` on a live editor window with valid spell language table.
     unsafe {
-        msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
         msg_start();
         for (i, lp) in langs.iter().enumerate() {
             if reovim_base::editor_globals::got_int() {

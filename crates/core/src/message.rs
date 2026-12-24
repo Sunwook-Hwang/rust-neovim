@@ -1,7 +1,10 @@
 //! Message history and scrollback borrow Native state and allocator ownership.
+mod kind;
 pub mod retired;
 use crate::script::api_object::ApiString;
 use core::{ffi::c_void, ptr};
+pub use kind::PendingKind;
+use reovim_base::message_kind::MessageKind;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Chunk {
@@ -44,8 +47,7 @@ impl HistoryChunk {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HistoryEntry {
     chunks: Vec<HistoryChunk>,
-    /// Optional NUL-terminated message kind (e.g. `b"echomsg\0"`).
-    kind: Option<Vec<u8>>,
+    kind: Option<PendingKind>,
     temporary: bool,
     append: bool,
 }
@@ -53,9 +55,7 @@ struct HistoryEntry {
 impl HistoryEntry {
     #[inline]
     fn kind_bytes(&self) -> Option<&[u8]> {
-        self.kind
-            .as_deref()
-            .map(|v| &v[..v.len().saturating_sub(1)])
+        self.kind.as_deref().map(core::ffi::CStr::to_bytes)
     }
 }
 
@@ -131,19 +131,13 @@ impl MessageHistory {
     fn push(
         &mut self,
         chunks: Vec<HistoryChunk>,
-        kind: Option<&[u8]>,
+        kind: Option<PendingKind>,
         append: bool,
         temporary: bool,
     ) {
-        let kind_owned = kind.map(|k| {
-            let mut v = Vec::with_capacity(k.len() + 1);
-            v.extend_from_slice(k);
-            v.push(0);
-            v
-        });
         self.entries.push_back(HistoryEntry {
             chunks,
-            kind: kind_owned,
+            kind,
             temporary,
             append,
         });
@@ -529,16 +523,8 @@ fn push_history_chunks(chunks: Vec<HistoryChunk>, temporary: bool) {
         return;
     }
     let append = host::append().load(core::sync::atomic::Ordering::Relaxed);
-    host::with_atomic_cstr(host::kind(), |kind| {
-        HISTORY.with(|h| {
-            h.borrow_mut().push(
-                chunks,
-                kind.map(core::ffi::CStr::to_bytes),
-                append,
-                temporary,
-            )
-        });
-    });
+    let kind = host::kind();
+    HISTORY.with(|h| h.borrow_mut().push(chunks, kind, append, temporary));
     host::history_added().store(true, core::sync::atomic::Ordering::Relaxed);
 }
 unsafe fn copy_highlighted_chunks(message: Highlighted) -> Vec<HistoryChunk> {
@@ -617,11 +603,6 @@ fn start_scroll() {
     SCROLLBACK.with(|sb| sb.borrow_mut().start_cmdline());
 }
 macro_rules! export {
-    (safe $name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Native message storage and allocator lifetimes obey the original message contract.
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret $body
-    };
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
         /// # Safety
         /// Native message storage and allocator lifetimes obey the original message contract.
@@ -664,7 +645,11 @@ export!(reovim_store_sb_text,(start:*mut *const u8,end:*const u8,highlight:i32,c
     *start = end;
     *column = 0;
 });
-export!(safe reovim_may_clear_sb_text,()->(), {flush_external();SCROLLBACK.with(|sb| sb.borrow_mut().set_clear_mode(1));HISTORY.with(|h| h.borrow_mut().mark_clear_temporary());});
+pub extern "C-unwind" fn reovim_may_clear_sb_text() {
+    flush_external();
+    SCROLLBACK.with(|sb| sb.borrow_mut().set_clear_mode(1));
+    HISTORY.with(|h| h.borrow_mut().mark_clear_temporary());
+}
 pub extern "C-unwind" fn reovim_sb_text_start_cmdline() {
     start_scroll();
 }
@@ -988,12 +973,16 @@ export!(reovim_str2specialbuf,(text:*const u8,output:*mut u8,length:usize)->(), 
     special_buffer_into(bytes, out);
 });
 
-fn set_kind(kind: *const u8) {
+/// Ends the message before the kind of the next one is set.
+fn start_kind() {
     flush_external();
-    host::kind().store(kind.cast_mut(), core::sync::atomic::Ordering::Relaxed);
     if !host::append().load(core::sync::atomic::Ordering::Relaxed) {
         host::redirection_column().store(0, core::sync::atomic::Ordering::Relaxed);
     }
+}
+fn set_kind(kind: Option<PendingKind>) {
+    start_kind();
+    host::set_kind(kind);
 }
 
 fn verbose_enter() {
@@ -1001,12 +990,11 @@ fn verbose_enter() {
         reovim_base::editor_globals::add_msg_silent(1);
     }
     if !reovim_base::editor_globals::msg_ext_skip_verbose() {
-        let current_kind = host::kind().load(core::sync::atomic::Ordering::Relaxed);
-        if current_kind.cast_const() != host::verbose_kind() {
-            host::previous_verbose_kind()
-                .store(current_kind, core::sync::atomic::Ordering::Relaxed);
+        let current_kind = host::kind();
+        if current_kind.as_deref() != Some(MessageKind::Verbose.name()) {
+            host::set_previous_verbose_kind(current_kind);
         }
-        set_kind(host::verbose_kind());
+        set_kind(Some(MessageKind::Verbose.into()));
     }
     reovim_base::editor_globals::set_msg_ext_skip_verbose(false);
 }
@@ -1017,25 +1005,51 @@ fn verbose_leave() {
             reovim_base::editor_globals::set_msg_silent(0);
         }
     }
-    let prev_kind = host::previous_verbose_kind().load(core::sync::atomic::Ordering::Relaxed);
-    if !prev_kind.is_null() {
-        set_kind(prev_kind.cast_const());
-        host::previous_verbose_kind().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
+    if let Some(previous) = host::take_previous_verbose_kind() {
+        set_kind(Some(previous));
     }
 }
-export!(safe reovim_msg_ext_set_kind,(kind:*const u8)->(), {set_kind(kind)});
-export!(safe reovim_msg_ext_set_append,(append:bool)->(), {flush_external();host::append().store(append, core::sync::atomic::Ordering::Relaxed);});
-export!(safe reovim_msg_ext_set_trigger,(trigger:*const u8)->(), {flush_external();host::trigger().store(trigger.cast_mut(), core::sync::atomic::Ordering::Relaxed);});
+/// Sets the kind that the `msg_show` UI event and the message history give to the next message.
+pub fn reovim_msg_ext_set_kind(kind: MessageKind) {
+    start_kind();
+    host::set_editor_kind(kind);
+}
+pub extern "C-unwind" fn reovim_msg_ext_set_append(append: bool) {
+    flush_external();
+    host::append().store(append, core::sync::atomic::Ordering::Relaxed);
+}
+fn set_trigger(trigger: Option<PendingKind>) {
+    flush_external();
+    host::set_trigger(trigger);
+}
+/// Sets what the `msg_show` UI event names as the trigger of the next messages.
+pub fn reovim_msg_ext_set_trigger(trigger: Option<MessageKind>) {
+    set_trigger(trigger.map(PendingKind::from));
+}
+pub extern "C-unwind" fn reovim_verbose_enter() {
+    verbose_enter()
+}
+pub extern "C-unwind" fn reovim_verbose_leave() {
+    verbose_leave()
+}
+pub extern "C-unwind" fn reovim_verbose_enter_scroll() {
+    verbose_enter();
+    if !host::has_verbose_file() {
+        reovim_base::editor_globals::set_msg_scroll(1);
+    }
+}
+pub extern "C-unwind" fn reovim_verbose_leave_scroll() {
+    verbose_leave();
+    if !host::has_verbose_file() {
+        reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+    }
+}
 /// Shows `text` as a message of its own that 'verbose' asked for.
 pub(crate) fn verbose_message(text: &[u8]) {
     verbose_enter();
     smsg_bytes(0, text);
     verbose_leave();
 }
-export!(safe reovim_verbose_enter,()->(), {verbose_enter()});
-export!(safe reovim_verbose_leave,()->(), {verbose_leave()});
-export!(safe reovim_verbose_enter_scroll,()->(), {verbose_enter();if !host::has_verbose_file() {reovim_base::editor_globals::set_msg_scroll(1);}});
-export!(safe reovim_verbose_leave_scroll,()->(), {verbose_leave();if !host::has_verbose_file() {reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());}});
 
 fn puts_bytes(bytes: &[u8], highlight: i32, history: bool) {
     deliver_bytes(bytes, highlight, history, bytes.is_empty());
@@ -1302,9 +1316,6 @@ pub fn msg_puts_hl_bytes(bytes: &[u8], highlight: i32, history: bool) {
 pub fn msg_outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
     outtrans_bytes(bytes, highlight, history)
 }
-pub(crate) fn msg_ext_set_kind_cstr(kind: &core::ffi::CStr) {
-    set_kind(kind.as_ptr().cast());
-}
 pub fn msg_putchar_safe(code: i32) {
     put_character(code, 0);
 }
@@ -1351,9 +1362,15 @@ pub fn msg_puts_title_bytes(bytes: &[u8]) {
 export!(reovim_msg_puts_title,(text:*const u8)->(), {
     msg_puts_title_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
 });
-export!(safe reovim_msg_putchar,(code:i32)->(), {put_character(code,0)});
-export!(safe reovim_msg_putchar_hl,(code:i32,highlight:i32)->(), {put_character(code,highlight)});
-export!(safe reovim_msg_outnum,(number:i32)->(), {out_number(number)});
+pub extern "C-unwind" fn reovim_msg_putchar(code: i32) {
+    put_character(code, 0)
+}
+pub extern "C-unwind" fn reovim_msg_putchar_hl(code: i32, highlight: i32) {
+    put_character(code, highlight)
+}
+pub extern "C-unwind" fn reovim_msg_outnum(number: i32) {
+    out_number(number)
+}
 export!(reovim_msg_outtrans,(text:*const u8,highlight:i32,history:bool)->i32, {
     outtrans_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight, history)
 });
@@ -1540,7 +1557,7 @@ fn emit_chunk() {
 }
 fn flush_external() {
     if !host::ui_ext_messages() {
-        host::kind().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
+        host::clear_kind();
         return;
     }
     if reovim_base::editor_globals::msg_ext_skip_flush() {
@@ -1551,19 +1568,17 @@ fn flush_external() {
     if !chunks.is_empty() {
         reovim_base::editor_globals::set_msg_col(0);
         with_ext_chunks_api_array(&chunks, |content| {
-            host::with_atomic_cstr(host::kind(), |kind| {
-                host::with_atomic_cstr(host::trigger(), |trigger| {
-                    host::ui_msg_show(
-                        api_string_opt_cstr(kind),
-                        content,
-                        reovim_base::editor_globals::msg_ext_overwrite(),
-                        host::history_added().load(core::sync::atomic::Ordering::Relaxed),
-                        host::append().load(core::sync::atomic::Ordering::Relaxed),
-                        host::get_message_id(),
-                        api_string_opt_cstr(trigger),
-                    );
-                });
-            });
+            let kind = host::kind();
+            let trigger = host::trigger();
+            host::ui_msg_show(
+                api_string_opt_cstr(kind.as_deref()),
+                content,
+                reovim_base::editor_globals::msg_ext_overwrite(),
+                host::history_added().load(core::sync::atomic::Ordering::Relaxed),
+                host::append().load(core::sync::atomic::Ordering::Relaxed),
+                host::get_message_id(),
+                api_string_opt_cstr(trigger.as_deref()),
+            );
         });
         if !host::history_added().load(core::sync::atomic::Ordering::Relaxed) {
             let history_chunks = chunks
@@ -1578,7 +1593,7 @@ fn flush_external() {
         reovim_base::editor_globals::set_msg_ext_overwrite(false);
         host::history_added().store(false, core::sync::atomic::Ordering::Relaxed);
         host::append().store(false, core::sync::atomic::Ordering::Relaxed);
-        host::kind().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
+        host::clear_kind();
         let cur_next = host::next_id().load(core::sync::atomic::Ordering::Relaxed);
         let (updated_next, next_obj) = next_ext_message_id(host::get_message_id(), cur_next);
         host::next_id().store(updated_next, core::sync::atomic::Ordering::Relaxed);
@@ -1655,12 +1670,18 @@ fn deliver_bytes(bytes: &[u8], highlight: i32, history: bool, empty_cstr: bool) 
     reovim_base::editor_globals::set_need_fileinfo(false);
 }
 
-export!(safe reovim_msg_ext_init_chunks,()->*mut crate::script::api_object::ApiArray, {init_chunks()});
+pub extern "C-unwind" fn reovim_msg_ext_init_chunks() -> *mut crate::script::api_object::ApiArray {
+    init_chunks()
+}
 pub extern "C-unwind" fn reovim_msg_ext_emit_chunk() {
     emit_chunk();
 }
-export!(safe reovim_msg_ext_ui_flush,()->(), {flush_external()});
-export!(safe reovim_msg_ext_flush_showmode,()->(), {flush_showmode()});
+pub extern "C-unwind" fn reovim_msg_ext_ui_flush() {
+    flush_external()
+}
+pub extern "C-unwind" fn reovim_msg_ext_flush_showmode() {
+    flush_showmode()
+}
 export!(reovim_msg_puts_len,(text:*const u8,length:isize,highlight:i32,history:bool)->(), {
     let bytes = cstr_bounded_bytes(text, length);
     deliver_bytes(bytes, highlight, history, *text == 0);
@@ -1892,8 +1913,12 @@ fn console_bytes(bytes: &[u8]) {
     }
 }
 
-export!(safe reovim_verbose_open,()->i32, {verbose_open()});
-export!(safe reovim_verbose_stop,()->(), {verbose_stop()});
+pub extern "C-unwind" fn reovim_verbose_open() -> i32 {
+    verbose_open()
+}
+pub extern "C-unwind" fn reovim_verbose_stop() {
+    verbose_stop()
+}
 pub extern "C-unwind" fn reovim_redirecting() -> i32 {
     i32::from(redirecting())
 }
@@ -2163,25 +2188,63 @@ fn reset_scroll() {
         reovim_base::editor_globals::set_msg_grid_scroll_discount(0);
     }
 }
-export!(safe reovim_ui_ext_msg_set_pos,(row:i32,scrolled:bool)->(), {position_event(row,scrolled)});
-export!(safe reovim_msg_grid_set_pos,(row:i32,scrolled:bool)->(), {set_position(row,scrolled)});
+pub extern "C-unwind" fn reovim_ui_ext_msg_set_pos(row: i32, scrolled: bool) {
+    position_event(row, scrolled)
+}
+pub extern "C-unwind" fn reovim_msg_grid_set_pos(row: i32, scrolled: bool) {
+    set_position(row, scrolled)
+}
 pub extern "C-unwind" fn reovim_msg_use_grid() -> bool {
     use_grid()
 }
-export!(safe reovim_msg_grid_validate,()->(), {validate_grid()});
-export!(safe reovim_msg_line_flush,()->(), {line_flush()});
-export!(safe reovim_msg_cursor_goto,(row:i32,col:i32)->(), {cursor_goto(row,col)});
+pub extern "C-unwind" fn reovim_msg_grid_validate() {
+    validate_grid()
+}
+pub extern "C-unwind" fn reovim_msg_line_flush() {
+    line_flush()
+}
+pub extern "C-unwind" fn reovim_msg_cursor_goto(row: i32, col: i32) {
+    cursor_goto(row, col)
+}
 pub extern "C-unwind" fn reovim_msg_scrollsize() -> i32 {
     scroll_size()
 }
 pub extern "C-unwind" fn reovim_msg_do_throttle() -> bool {
     throttle()
 }
-export!(safe reovim_msg_scroll_up,(may_throttle:bool,zero:bool)->(), {scroll_up(may_throttle,zero)});
-export!(safe reovim_msg_scroll_flush,()->(), {scroll_flush()});
-export!(safe reovim_msg_reset_scroll,()->(), {reset_scroll()});
-export!(safe reovim_msg_ui_refresh,()->(), {if host::ui_ext_multigrid() && let Some(g) = host::message_grid_ref() && !g.chars.is_null() {crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_resize(i64::from(g.handle),i64::from(g.cols),i64::from(g.rows));position_event(reovim_base::editor_globals::msg_grid_pos(),reovim_base::editor_globals::msg_scrolled()!=0);}});
-export!(safe reovim_msg_ui_flush,()->(), {if host::ui_ext_multigrid() && host::message_grid_pending_comp_index_update() {position_event(reovim_base::editor_globals::msg_grid_pos(),reovim_base::editor_globals::msg_scrolled()!=0);}});
+pub extern "C-unwind" fn reovim_msg_scroll_up(may_throttle: bool, zero: bool) {
+    scroll_up(may_throttle, zero)
+}
+pub extern "C-unwind" fn reovim_msg_scroll_flush() {
+    scroll_flush()
+}
+pub extern "C-unwind" fn reovim_msg_reset_scroll() {
+    reset_scroll()
+}
+pub extern "C-unwind" fn reovim_msg_ui_refresh() {
+    if host::ui_ext_multigrid()
+        && let Some(g) = host::message_grid_ref()
+        && !g.chars.is_null()
+    {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_resize(
+            i64::from(g.handle),
+            i64::from(g.cols),
+            i64::from(g.rows),
+        );
+        position_event(
+            reovim_base::editor_globals::msg_grid_pos(),
+            reovim_base::editor_globals::msg_scrolled() != 0,
+        );
+    }
+}
+pub extern "C-unwind" fn reovim_msg_ui_flush() {
+    if host::ui_ext_multigrid() && host::message_grid_pending_comp_index_update() {
+        position_event(
+            reovim_base::editor_globals::msg_grid_pos(),
+            reovim_base::editor_globals::msg_scrolled() != 0,
+        );
+    }
+}
 
 fn line_flush() {
     let cols = host::message_grid_ref().map_or(0, |g| g.cols);
@@ -2564,11 +2627,23 @@ fn display_scroll_line(row: i32, start_idx: usize) -> Option<usize> {
     }
     next
 }
-export!(safe reovim_msg_clr_eos_force,()->(), {clear_eos()});
-export!(safe reovim_msg_clr_eos,()->(), {msg_clr_eos_safe()});
-export!(safe reovim_msg_clr_cmdline,()->(), {reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::cmdline_row());reovim_base::editor_globals::set_msg_col(0);clear_eos();});
-export!(safe reovim_msg_starthere,()->(), {msg_starthere_safe()});
-export!(safe reovim_msg_advance,(column:i32)->(), {msg_advance_safe(column)});
+pub extern "C-unwind" fn reovim_msg_clr_eos_force() {
+    clear_eos()
+}
+pub extern "C-unwind" fn reovim_msg_clr_eos() {
+    msg_clr_eos_safe()
+}
+pub extern "C-unwind" fn reovim_msg_clr_cmdline() {
+    reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::cmdline_row());
+    reovim_base::editor_globals::set_msg_col(0);
+    clear_eos();
+}
+pub extern "C-unwind" fn reovim_msg_starthere() {
+    msg_starthere_safe()
+}
+pub extern "C-unwind" fn reovim_msg_advance(column: i32) {
+    msg_advance_safe(column)
+}
 /// Pads the message line with spaces up to `column` (capped at the last screen column).
 pub fn msg_advance_safe(column: i32) {
     if reovim_base::editor_globals::msg_silent() != 0 {
@@ -2880,8 +2955,12 @@ fn more_prompt(typed: i32) -> bool {
     host::pager_entered().store(false, core::sync::atomic::Ordering::Relaxed);
     result
 }
-export!(safe reovim_do_more_prompt,(typed:i32)->bool, {more_prompt(typed)});
-export!(safe reovim_msg_moremsg,(full:bool)->(), {more_message(full)});
+pub extern "C-unwind" fn reovim_do_more_prompt(typed: i32) -> bool {
+    more_prompt(typed)
+}
+pub extern "C-unwind" fn reovim_msg_moremsg(full: bool) {
+    more_message(full)
+}
 
 fn start() {
     let mut returned = false;
@@ -2997,9 +3076,22 @@ fn delay(milliseconds: u64, ignore: bool) {
         retired::os_delay(ms, ignore);
     }
 }
-export!(safe reovim_msg_start,()->(), {start()});
-export!(safe reovim_msg_end,()->bool, {end()});
-export!(safe reovim_msg_end_prompt,()->(), {host::set_wait_return(false);reovim_base::editor_globals::set_emsg_on_display(false);reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());reovim_base::editor_globals::set_msg_col(0);if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
+pub extern "C-unwind" fn reovim_msg_start() {
+    start()
+}
+pub extern "C-unwind" fn reovim_msg_end() -> bool {
+    end()
+}
+pub extern "C-unwind" fn reovim_msg_end_prompt() {
+    host::set_wait_return(false);
+    reovim_base::editor_globals::set_emsg_on_display(false);
+    reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+    reovim_base::editor_globals::set_msg_col(0);
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        clear_eos();
+    }
+    reovim_base::editor_globals::set_lines_left(-1);
+}
 pub fn is_messaging() -> bool {
     let lazyredraw = reovim_base::option_values::LAZYREDRAW.get();
     let key_typed = reovim_base::editor_globals::key_typed();
@@ -3010,9 +3102,27 @@ pub fn is_messaging() -> bool {
     };
     !lazy_suppressed && (host::command_height_val() > 0 || host::ui_ext_messages())
 }
-export!(safe reovim_messaging, () -> bool, { is_messaging() });
-export!(safe reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
-export!(safe reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && reovim_base::editor_globals::emsg_silent()==0 && !reovim_base::editor_globals::in_assert_fails() && !host::ui_ext_messages() {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
+pub extern "C-unwind" fn reovim_messaging() -> bool {
+    is_messaging()
+}
+pub extern "C-unwind" fn reovim_msg_delay(milliseconds: u64, ignore: bool) {
+    delay(milliseconds, ignore)
+}
+pub extern "C-unwind" fn reovim_msg_check_for_delay(scroll: bool) {
+    if (reovim_base::editor_globals::emsg_on_display()
+        || (scroll && reovim_base::editor_globals::msg_scroll() != 0))
+        && !reovim_base::editor_globals::did_wait_return()
+        && reovim_base::editor_globals::emsg_silent() == 0
+        && !reovim_base::editor_globals::in_assert_fails()
+        && !host::ui_ext_messages()
+    {
+        delay(1006, true);
+        reovim_base::editor_globals::set_emsg_on_display(false);
+        if scroll {
+            reovim_base::editor_globals::set_msg_scroll(0);
+        }
+    }
+}
 
 fn screen_size_bytes(bytes: &[u8]) -> i32 {
     let mut offset = 0usize;
@@ -3460,7 +3570,12 @@ pub fn msg_cstr(text: &core::ffi::CStr, highlight: i32) -> bool {
 /// Emits an error message (`emsg`) from a NUL-terminated `CStr` safely on the editor main thread.
 #[inline]
 pub fn emsg_cstr(text: &core::ffi::CStr) -> bool {
-    error_cstr(text, Some(c"emsg"), host::error_highlight(), false)
+    error_cstr(
+        text,
+        Some(MessageKind::Emsg.into()),
+        host::error_highlight(),
+        false,
+    )
 }
 export!(reovim_verb_msg,(text:*const u8)->i32, {verbose_enter();let result=message_cstr(core::ffi::CStr::from_ptr(text.cast()),0,false,false);verbose_leave();i32::from(result)});
 export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len+1);msg_trunc_buf(buf,force,highlight).map_or(ptr::null_mut(),|s| s.as_ptr().cast_mut().cast())});
@@ -3705,8 +3820,12 @@ fn wait_return(redraw: i32) {
 pub extern "C-unwind" fn reovim_reset_last_sourcing() {
     reset_source();
 }
-export!(safe reovim_hit_return_msg,(newline:bool)->(), {hit_return(newline)});
-export!(safe reovim_wait_return,(redraw:i32)->(), {wait_return(redraw)});
+pub extern "C-unwind" fn reovim_hit_return_msg(newline: bool) {
+    hit_return(newline)
+}
+pub extern "C-unwind" fn reovim_wait_return(redraw: i32) {
+    wait_return(redraw)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SourceLocation {
@@ -3831,7 +3950,9 @@ fn source(highlight: i32) {
     reovim_base::editor_globals::adjust_no_wait_return(-1);
     host::source_recursive().store(false, core::sync::atomic::Ordering::Relaxed);
 }
-export!(safe reovim_msg_source,(highlight:i32)->(), {source(highlight)});
+pub extern "C-unwind" fn reovim_msg_source(highlight: i32) {
+    source(highlight)
+}
 
 fn error_not_now() -> bool {
     (reovim_base::editor_globals::emsg_off() > 0
@@ -3857,7 +3978,7 @@ fn redirect_silent_error(text: &[u8]) {
 
 fn error_cstr(
     text: &core::ffi::CStr,
-    kind: Option<&core::ffi::CStr>,
+    kind: Option<PendingKind>,
     highlight: i32,
     multiple: bool,
 ) -> bool {
@@ -3943,7 +4064,7 @@ fn error_cstr(
     if reovim_base::editor_globals::msg_scrolled() != 0 {
         host::set_wait_return(true);
     }
-    set_kind(kind.map_or(ptr::null(), |k| k.as_ptr().cast()));
+    set_kind(kind);
     reovim_base::editor_globals::set_msg_scroll(1);
     let saved = reovim_base::editor_globals::msg_ext_skip_flush();
     reovim_base::editor_globals::set_msg_ext_skip_flush(true);
@@ -3958,7 +4079,12 @@ fn internal_message_cstr(text: &core::ffi::CStr) {
     if error_not_now() {
         return;
     }
-    error_cstr(text, Some(c"emsg"), host::error_highlight(), false);
+    error_cstr(
+        text,
+        Some(MessageKind::Emsg.into()),
+        host::error_highlight(),
+        false,
+    );
     if retired::ABORT_INTERNAL {
         host::v_set_cstr(retired::VV_ERRMSG, text);
         put_character(10, 0);
@@ -3969,13 +4095,16 @@ fn internal_message_cstr(text: &core::ffi::CStr) {
 pub extern "C-unwind" fn reovim_emsg_not_now() -> i32 {
     i32::from(error_not_now())
 }
-export!(reovim_emsg_multiline,(text:*const u8,kind:*const u8,highlight:i32,multiple:bool)->bool, {
-    let text_cstr = core::ffi::CStr::from_ptr(text.cast());
-    let kind_cstr = (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast()));
-    error_cstr(text_cstr, kind_cstr, highlight, multiple)
-});
+pub fn reovim_emsg_multiline(
+    text: &core::ffi::CStr,
+    kind: Option<PendingKind>,
+    highlight: i32,
+    multiple: bool,
+) -> bool {
+    error_cstr(text, kind, highlight, multiple)
+}
 export!(reovim_emsg,(text:*const u8)->bool, {
-    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(c"emsg"), host::error_highlight(), false)
+    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(MessageKind::Emsg.into()), host::error_highlight(), false)
 });
 export!(reovim_iemsg,(text:*const u8)->(), {
     internal_message_cstr(core::ffi::CStr::from_ptr(text.cast()));
@@ -3988,12 +4117,12 @@ pub fn iemsg_cstr(text: &core::ffi::CStr) {
 }
 export!(reovim_msg_semsg_event,(args:*mut *mut c_void)->(), {
     let text = (*args).cast::<u8>();
-    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(c"emsg"), host::error_highlight(), false);
+    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(MessageKind::Emsg.into()), host::error_highlight(), false);
     reovim_base::allocation::ops::free(text.cast());
 });
 export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(), {
     let text = (*args).cast::<u8>();
-    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(c"emsg"), host::error_highlight(), true);
+    error_cstr(core::ffi::CStr::from_ptr(text.cast()), Some(MessageKind::Emsg.into()), host::error_highlight(), true);
     reovim_base::allocation::ops::free(text.cast());
 });
 
@@ -4051,7 +4180,9 @@ fn increment_scrolled() {
 export!(reovim_message_filtered,(text:*const u8)->bool, {
     filtered_cstr(core::ffi::CStr::from_ptr(text.cast()))
 });
-export!(safe reovim_inc_msg_scrolled,()->(), {increment_scrolled()});
+pub extern "C-unwind" fn reovim_inc_msg_scrolled() {
+    increment_scrolled()
+}
 
 /// Pure Safe Rust formatter building the prefix chunks (`title`, `": "`, `percent% `)
 /// for a progress notification message. Returns an empty `Vec` if neither `title` nor
@@ -4170,10 +4301,14 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData) -> Highl
     }
 }
 #[allow(clippy::too_many_arguments)] // Preserve the connected Native message contract.
-unsafe fn multihl(
+/// Shows a highlighted message and returns its id.
+///
+/// # Safety
+/// `chunks` holds live text; `data` is null or a live `MessageData`; `clear` is writable.
+pub unsafe fn reovim_msg_multihl(
     mut id: crate::script::api_object::ApiObject,
     chunks: Highlighted,
-    kind: *const u8,
+    kind: Option<PendingKind>,
     history: bool,
     err: bool,
     data: *mut MessageData,
@@ -4189,8 +4324,7 @@ unsafe fn multihl(
         {
             std::process::abort();
         }
-        let kind_cstr = (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast()));
-        let progress = kind_cstr == Some(c"progress");
+        let progress = kind.as_deref() == Some(c"progress");
         if progress && host::progress_target().load(core::sync::atomic::Ordering::Relaxed) & 1 == 0
         {
             *clear = true;
@@ -4202,8 +4336,8 @@ unsafe fn multihl(
             clear_eos();
         }
         let mut need_clear = false;
-        if !kind.is_null() {
-            set_kind(kind);
+        if kind.is_some() {
+            set_kind(kind.clone());
         }
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         host::set_message_id(id);
@@ -4237,18 +4371,11 @@ unsafe fn multihl(
                 if err {
                     let text_cstr =
                         core::ffi::CStr::from_bytes_until_nul(&chunk.text).unwrap_or(c"");
-                    error_cstr(text_cstr, kind_cstr, chunk.highlight, true);
+                    error_cstr(text_cstr, kind.clone(), chunk.highlight, true);
                 } else {
                     multiline_bytes(chunk.bytes(), chunk.highlight, true, false, &mut need_clear);
                 }
-                debug_assert!(
-                    !host::ui_ext_messages()
-                        || kind.is_null()
-                        || host::kind()
-                            .load(core::sync::atomic::Ordering::Relaxed)
-                            .cast_const()
-                            == kind
-                );
+                debug_assert!(!host::ui_ext_messages() || kind.is_none() || host::kind() == kind);
             }
             if history && chunks.size != 0 {
                 push_history_chunks(owned, false);
@@ -4262,7 +4389,7 @@ unsafe fn multihl(
                     } else {
                         core::ffi::CStr::from_ptr(chunk.text.data.cast())
                     };
-                    error_cstr(text_cstr, kind_cstr, chunk.highlight, true);
+                    error_cstr(text_cstr, kind.clone(), chunk.highlight, true);
                 } else {
                     let slice = if chunk.text.data.is_null() || chunk.text.size == 0 {
                         &[]
@@ -4271,14 +4398,7 @@ unsafe fn multihl(
                     };
                     multiline_bytes(slice, chunk.highlight, true, false, &mut need_clear);
                 }
-                debug_assert!(
-                    !host::ui_ext_messages()
-                        || kind.is_null()
-                        || host::kind()
-                            .load(core::sync::atomic::Ordering::Relaxed)
-                            .cast_const()
-                            == kind
-                );
+                debug_assert!(!host::ui_ext_messages() || kind.is_none() || host::kind() == kind);
             }
             if history && chunks.size != 0 {
                 let owned = copy_highlighted_chunks(chunks);
@@ -4408,12 +4528,8 @@ fn emit_history_entry_chunks(entry: &HistoryEntry) {
     if reovim_base::editor_globals::msg_silent() == 0 {
         clear_eos();
     }
-    let kind_cstr = entry
-        .kind
-        .as_deref()
-        .and_then(|v| core::ffi::CStr::from_bytes_until_nul(v).ok());
-    if let Some(k) = kind_cstr {
-        set_kind(k.as_ptr().cast());
+    if entry.kind.is_some() {
+        set_kind(entry.kind.clone());
     }
     reovim_base::editor_globals::set_msg_ext_skip_flush(true);
     host::set_message_id(id);
@@ -4561,8 +4677,9 @@ fn show_history(only_recent: bool, address_count: i32, lastline: i32) {
     }
 }
 export!(reovim_format_progress_message,(message:Highlighted,data:*mut MessageData)->Highlighted, {progress_format(message,data)});
-export!(reovim_msg_multihl,(id:crate::script::api_object::ApiObject,chunks:Highlighted,kind:*const u8,history:bool,err:bool,data:*mut MessageData,clear:*mut bool)->crate::script::api_object::ApiObject, {multihl(id,chunks,kind,history,err,data,clear)});
-export!(safe reovim_messagesopt_changed,()->i32, {policy()});
+pub extern "C-unwind" fn reovim_messagesopt_changed() -> i32 {
+    policy()
+}
 export!(reovim_ex_messages,(command:*mut crate::value::abi_types::Exarg)->(), {
     let command = command.cast::<crate::value::abi_types::ExCommand>();
     let cmd = &*command;
@@ -4576,7 +4693,7 @@ export!(reovim_ex_messages,(command:*mut crate::value::abi_types::Exarg)->(), {
     } else if !arg.to_bytes().is_empty() {
         error_cstr(
             core::ffi::CStr::from_ptr(host::invalid_argument().cast()),
-            Some(c"emsg"),
+            Some(MessageKind::Emsg.into()),
             host::error_highlight(),
             false,
         );
@@ -4614,11 +4731,8 @@ fn warning_cstr(text: &core::ffi::CStr, highlight: bool, history: bool) {
     } else {
         0
     });
-    if host::kind()
-        .load(core::sync::atomic::Ordering::Relaxed)
-        .is_null()
-    {
-        set_kind(c"wmsg".as_ptr().cast());
+    if host::kind().is_none() {
+        reovim_msg_ext_set_kind(MessageKind::Wmsg);
     }
     if message_cstr(
         text,
@@ -4642,7 +4756,7 @@ fn confirm_message() {
     CONFIRM.with(|c| c.borrow_mut().used += 1);
     let text = CONFIRM.with(|c| c.borrow().text.clone());
     if let Some(text) = text {
-        set_kind(c"confirm".as_ptr().cast());
+        reovim_msg_ext_set_kind(MessageKind::Confirm);
         puts_bytes(&text[..text.len().saturating_sub(1)], retired::HLF_M, false);
     }
     CONFIRM.with(|c| c.borrow_mut().used -= 1);
@@ -4695,8 +4809,12 @@ fn show_scroll() {
 export!(reovim_give_warning,(text:*const u8,highlight:bool,history:bool)->(), {
     warning_cstr(core::ffi::CStr::from_ptr(text.cast()), highlight, history);
 });
-export!(safe reovim_repeat_message,()->(), {repeat()});
-export!(safe reovim_show_sb_text,()->(), {show_scroll()});
+pub extern "C-unwind" fn reovim_repeat_message() {
+    repeat()
+}
+pub extern "C-unwind" fn reovim_show_sb_text() {
+    show_scroll()
+}
 
 fn copy_character_slice(bytes: &[u8], out: &mut [u8], lower: bool) -> usize {
     if lower {
@@ -5318,14 +5436,9 @@ fn abort_formatted() {
 export!(reovim_smsg,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,false,false))});
 export!(reovim_smsg_keep,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true,false))});
 export!(reovim_swmsg,(highlight:bool)->(), {warning_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true)});
-export!(reovim_semsg,()->bool, {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()),Some(c"emsg"),host::error_highlight(),false)});
-export!(reovim_semsgv,()->bool, {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()),Some(c"emsg"),host::error_highlight(),false)});
-export!(reovim_semsg_multiline,(kind:*const u8)->bool, {
-    let text = core::ffi::CStr::from_ptr(host::multiline_buffer().cast());
-    let kind_cstr = (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast()));
-    error_cstr(text, kind_cstr, host::error_highlight(), true)
-});
-export!(reovim_siemsg,()->(), {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()),Some(c"emsg"),host::error_highlight(),false);abort_formatted();});
+export!(reovim_semsg,()->bool, {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()), Some(MessageKind::Emsg.into()),host::error_highlight(),false)});
+export!(reovim_semsgv,()->bool, {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()), Some(MessageKind::Emsg.into()),host::error_highlight(),false)});
+export!(reovim_siemsg,()->(), {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()), Some(MessageKind::Emsg.into()),host::error_highlight(),false);abort_formatted();});
 
 fn format_more_lines_message(
     n: i32,
@@ -5513,10 +5626,17 @@ fn emsg_invreg(name: i32) {
     let mut buf = [0u8; retired::IOSIZE];
     let len = format_invreg_error(&trans[..tlen], &mut buf);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf[..=len]).unwrap_or(c"");
-    error_cstr(cstr, Some(c"emsg"), host::error_highlight(), false);
+    error_cstr(
+        cstr,
+        Some(MessageKind::Emsg.into()),
+        host::error_highlight(),
+        false,
+    );
 }
 
-export!(safe reovim_emsg_invreg,(name:i32)->(), {emsg_invreg(name)});
+pub extern "C-unwind" fn reovim_emsg_invreg(name: i32) {
+    emsg_invreg(name)
+}
 export!(reovim_internal_error,(where_:*const u8)->(), {internal_error_arg(FormatArg::from_ptr(where_))});
 
 /// Reports `E685: Internal error` for the named function.
@@ -5530,7 +5650,9 @@ fn internal_error_arg(where_: FormatArg<'_>) {
         abort_formatted();
     }
 }
-export!(safe reovim_msgmore,(n:i32)->(), {more_lines(n)});
+pub extern "C-unwind" fn reovim_msgmore(n: i32) {
+    more_lines(n)
+}
 export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len+1);let id_cstr=core::ffi::CStr::from_ptr(id.cast());let status_cstr=core::ffi::CStr::from_ptr(status.cast());msg_progress_buf(buf,id_cstr,status_cstr,highlight,history,trunc).as_ptr().cast_mut().cast()});
 export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {
     progress_autocmd(id, highlighted_chunks(&message), data.as_ref());
@@ -5736,19 +5858,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn with_atomic_cstr<R>(
-        slot: &core::sync::atomic::AtomicPtr<u8>,
-        f: impl FnOnce(Option<&core::ffi::CStr>) -> R,
-    ) -> R {
-        let ptr = slot
-            .load(core::sync::atomic::Ordering::Relaxed)
-            .cast_const();
-        // SAFETY: `slot` holds null or a valid NUL-terminated C string pointer for the synchronous call.
-        let cstr = unsafe { (!ptr.is_null()).then(|| core::ffi::CStr::from_ptr(ptr.cast())) };
-        f(cstr)
-    }
-
-    #[inline]
     pub(super) fn set_view_row(row: i32) {
         // SAFETY: `view()` is a live main-thread `GridView*`.
         unsafe {
@@ -5934,7 +6043,12 @@ pub fn semsg_bytes(text: &[u8]) -> bool {
     }
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
-    error_cstr(cstr, Some(c"emsg"), host::error_highlight(), false)
+    error_cstr(
+        cstr,
+        Some(MessageKind::Emsg.into()),
+        host::error_highlight(),
+        false,
+    )
 }
 
 pub fn siemsg_bytes(text: &[u8]) {
@@ -5943,7 +6057,12 @@ pub fn siemsg_bytes(text: &[u8]) {
     }
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
-    error_cstr(cstr, Some(c"emsg"), host::error_highlight(), false);
+    error_cstr(
+        cstr,
+        Some(MessageKind::Emsg.into()),
+        host::error_highlight(),
+        false,
+    );
     abort_formatted();
 }
 
@@ -5967,7 +6086,7 @@ pub fn smsg_fmt(highlight: i32, format: &core::ffi::CStr, args: &[FormatArg<'_>]
     smsg_bytes(highlight, &format_message(format, args))
 }
 
-pub fn semsg_multiline_bytes(kind: &core::ffi::CStr, text: &[u8]) -> bool {
+pub fn semsg_multiline_bytes(kind: MessageKind, text: &[u8]) -> bool {
     if error_not_now() {
         return true;
     }
@@ -5976,11 +6095,11 @@ pub fn semsg_multiline_bytes(kind: &core::ffi::CStr, text: &[u8]) -> bool {
     buf.extend_from_slice(slice);
     buf.push(0);
     let text_cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
-    error_cstr(text_cstr, Some(kind), host::error_highlight(), true)
+    error_cstr(text_cstr, Some(kind.into()), host::error_highlight(), true)
 }
 
 pub fn semsg_multiline_fmt(
-    kind: &core::ffi::CStr,
+    kind: MessageKind,
     format: &core::ffi::CStr,
     args: &[FormatArg<'_>],
 ) -> bool {
@@ -6603,7 +6722,7 @@ mod tests {
         hist.take_pending_clear_temp();
         hist.push(
             vec![super::HistoryChunk::from_bytes(b"first", 1)],
-            Some(b"echomsg"),
+            Some(MessageKind::Echomsg.into()),
             false,
             false,
         );
@@ -6615,7 +6734,7 @@ mod tests {
         );
         hist.push(
             vec![super::HistoryChunk::from_bytes(b"second", 3)],
-            Some(b"echoerr"),
+            Some(MessageKind::Echoerr.into()),
             false,
             false,
         );

@@ -1796,8 +1796,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(crate) fn message_delay(msec: u64, ignoreinput: bool) {
-        // SAFETY: Main-thread message delay service is initialized.
-        unsafe { crate::message::reovim_msg_delay(msec, ignoreinput) }
+        crate::message::reovim_msg_delay(msec, ignoreinput)
     }
     pub(crate) use crate::value::cindent::retired::native_do_c_expr_indent as cindent;
     pub(crate) use crate::value::cindent::retired::native_in_cinkeys as cinkeys;
@@ -1986,12 +1985,11 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn clear_command_line() {
-        // SAFETY: Main-thread message state is live.
-        unsafe { crate::message::reovim_msg_clr_cmdline() }
+        crate::message::reovim_msg_clr_cmdline()
     }
 
     #[inline]
-    pub(super) fn set_message_kind(kind: &CStr) {
+    pub(super) fn set_message_kind(kind: reovim_base::message_kind::MessageKind) {
         crate::input::msg_ext_set_kind(kind);
     }
 
@@ -8109,7 +8107,7 @@ fn ins_compl_show_statusmsg() {
         ) {
             if !g.show_mode_option {
                 let _guard = MsgHistOffGuard::enter();
-                host::set_message_kind(c"completion");
+                host::set_message_kind(reovim_base::message_kind::MessageKind::Completion);
                 let hi = reovim_base::editor_globals::edit_submode_highl();
                 let attribute = if hi < host::highlights()[2] {
                     hi + 1

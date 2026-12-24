@@ -493,7 +493,7 @@ pub(super) fn reovim_autocmd_command_message(kind: i32, text: Option<&CStr>, num
     unsafe {
         match kind {
             0 => msg_start(),
-            1 => msg_ext_set_kind(c"list_cmd".as_ptr().cast()),
+            1 => msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd),
             2 => msg_puts(text_ptr),
             3 => msg_clr_eos(),
             4 => {

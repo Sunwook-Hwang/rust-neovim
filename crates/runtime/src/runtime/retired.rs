@@ -231,53 +231,50 @@ pub(super) fn runtime_path_message(
     second: Option<&CStr>,
     third: Option<&CStr>,
 ) {
-    // SAFETY: All `CStr` arguments are NUL-terminated and message formatting runs on the main thread.
-    unsafe {
-        if kind == 3 {
-            let label = first.unwrap_or(c"runtime path");
-            semsg_fmt(
-                c"E919: Directory not found in '%s': \"%s\"",
-                &[FormatArg::Str(label), second.into()],
-            );
-            return;
-        }
-        verbose_enter();
-        match kind {
-            0 => {
-                if second.is_some_and(|s| !s.is_empty()) {
-                    smsg_fmt(
-                        0,
-                        c"Searching for \"%s\" under \"%s\" in \"%s\"",
-                        &[first.into(), second.into(), third.into()],
-                    );
-                } else {
-                    smsg_fmt(
-                        0,
-                        c"Searching for \"%s\" in \"%s\"",
-                        &[first.into(), third.into()],
-                    );
-                }
-            }
-            1 => {
-                smsg_fmt(0, c"Searching for \"%s\" in runtime path", &[first.into()]);
-            }
-            2 => {
-                smsg_fmt(0, c"Searching for \"%s\"", &[first.into()]);
-            }
-            4 => {
+    if kind == 3 {
+        let label = first.unwrap_or(c"runtime path");
+        semsg_fmt(
+            c"E919: Directory not found in '%s': \"%s\"",
+            &[FormatArg::Str(label), second.into()],
+        );
+        return;
+    }
+    verbose_enter();
+    match kind {
+        0 => {
+            if second.is_some_and(|s| !s.is_empty()) {
                 smsg_fmt(
                     0,
-                    c"not found in '%s': \"%s\"",
-                    &[first.into(), second.into()],
+                    c"Searching for \"%s\" under \"%s\" in \"%s\"",
+                    &[first.into(), second.into(), third.into()],
+                );
+            } else {
+                smsg_fmt(
+                    0,
+                    c"Searching for \"%s\" in \"%s\"",
+                    &[first.into(), third.into()],
                 );
             }
-            5 => {
-                smsg_fmt(0, c"not found in runtime path: \"%s\"", &[second.into()]);
-            }
-            _ => {}
         }
-        verbose_leave();
+        1 => {
+            smsg_fmt(0, c"Searching for \"%s\" in runtime path", &[first.into()]);
+        }
+        2 => {
+            smsg_fmt(0, c"Searching for \"%s\"", &[first.into()]);
+        }
+        4 => {
+            smsg_fmt(
+                0,
+                c"not found in '%s': \"%s\"",
+                &[first.into(), second.into()],
+            );
+        }
+        5 => {
+            smsg_fmt(0, c"not found in runtime path: \"%s\"", &[second.into()]);
+        }
+        _ => {}
     }
+    verbose_leave();
 }
 
 pub(super) fn source_range_is_lua(e: &Exarg) -> bool {

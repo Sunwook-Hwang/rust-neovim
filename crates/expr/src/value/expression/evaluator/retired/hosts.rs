@@ -625,7 +625,14 @@ pub(crate) use crate::upcalls_l6_ui::ui_has_messages as reovim_message_has_messa
 pub(crate) use msg_end as reovim_message_end;
 pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated error string on the editor main thread.
-    unsafe { emsg_multiline(text, c"echoerr".as_ptr().cast(), HLF_E, true) }
+    unsafe {
+        emsg_multiline(
+            core::ffi::CStr::from_ptr(text.cast()),
+            Some(reovim_base::message_kind::MessageKind::Echoerr.into()),
+            HLF_E,
+            true,
+        )
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_message_execute_line(text: *const u8, command: *mut c_void) {
     const EX_GETLINE: reovim_state::typed_refs::FieldOffset<

@@ -1083,8 +1083,7 @@ pub(in crate::value::normal_mode) fn comment_leader(line: &core::ffi::CStr) -> b
     }
 }
 pub(in crate::value::normal_mode) fn show_search_count() -> bool {
-    // SAFETY: Single-threaded editor runtime; messaging state is initialized.
-    let messaging = unsafe { crate::message::reovim_messaging() };
+    let messaging = crate::message::reovim_messaging();
     with_option_bytes(&globals::p_shm, |shm| {
         should_show_search_count(messaging, reovim_base::editor_globals::msg_silent(), shm)
     })

@@ -1644,21 +1644,23 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             crate::message::reovim_hl_msg_free(message);
             return id;
         }
-        let mut kind = opts.kind.data.cast_const();
+        let mut kind: Option<crate::message::PendingKind> =
+            (!opts.kind.data.is_null()).then(|| {
+                crate::message::PendingKind::Caller(CStr::from_ptr(opts.kind.data.cast()).into())
+            });
         if opts.verbose {
             crate::message::reovim_verbose_enter();
-        } else if kind.is_null() {
-            kind = if opts.err {
-                c"echoerr"
+        } else if kind.is_none() {
+            let default = if opts.err {
+                reovim_base::message_kind::MessageKind::Echoerr
             } else if history {
-                c"echomsg"
+                reovim_base::message_kind::MessageKind::Echomsg
             } else {
-                c"echo"
-            }
-            .as_ptr()
-            .cast();
+                reovim_base::message_kind::MessageKind::Echo
+            };
+            kind = Some(default.into());
         }
-        let kind_slice = (!kind.is_null()).then(|| helpers::bytes(kind));
+        let kind_slice = kind.as_deref().map(CStr::to_bytes);
         let status_slice = helpers::text_or_null(&opts.status);
         let id_int = match Arg::from(&opts.id) {
             Arg::Int(id) => Some(id),

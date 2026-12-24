@@ -152,7 +152,7 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
         }
         let silent_after = reovim_base::editor_globals::emsg_silent();
         if should_report_shell_error(silent_after, code, flags) {
-            message::reovim_msg_ext_set_kind(c"shell_ret".as_ptr().cast());
+            message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ShellRet);
             if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
                 message::reovim_msg_putchar(10);
             }

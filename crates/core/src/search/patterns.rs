@@ -4158,7 +4158,7 @@ fn start_select() {
 #[inline]
 fn show_count(s: &core::ffi::CStr) {
     reovim_base::editor_globals::set_msg_ext_overwrite(true);
-    crate::message::msg_ext_set_kind_cstr(c"search_count");
+    crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::SearchCount);
     give_warning_cstr(s, false);
 }
 fn format_invalid_arg_error(arg: &[u8]) -> Vec<u8> {
@@ -4352,7 +4352,9 @@ fn command_ui(step: SearchCmdUiStep<'_>) {
         match step {
             SearchCmdUiStep::Start => {
                 crate::message::reovim_msg_start();
-                crate::message::reovim_msg_ext_set_kind(c"search_cmd".as_ptr().cast());
+                crate::message::reovim_msg_ext_set_kind(
+                    reovim_base::message_kind::MessageKind::SearchCmd,
+                );
             }
             SearchCmdUiStep::BusyStart => crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start(),
             SearchCmdUiStep::DisplayAndFinish(text) => {

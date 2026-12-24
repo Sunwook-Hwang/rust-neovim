@@ -378,11 +378,9 @@ fn msg_outnum_safe(number: i32) {
 
 #[inline]
 fn with_msg_block(f: impl FnOnce()) {
-    // SAFETY: Runs on the editor main thread with initialized message state.
-    unsafe { msg_start() };
+    msg_start();
     f();
-    // SAFETY: Pairs with `msg_start` on the editor main thread.
-    unsafe { msg_end() };
+    msg_end();
 }
 
 pub(crate) fn storage_stat(name: &core::ffi::CStr) -> Option<FileStat> {
@@ -499,7 +497,7 @@ pub(super) fn swap_event(name: Option<&core::ffi::CStr>) {
     apply_storage_autocmd(EVENT_SWAPEXISTS, name, None);
 }
 pub(super) fn recovery_start() {
-    message::msg_ext_set_kind_cstr(c"list_cmd");
+    message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     message::msg_cstr(c"Swap files found:", 0);
     message::msg_puts_hl_bytes(b"\n", 0, false);
 }
@@ -626,7 +624,7 @@ pub(super) fn swap_dialog(message: &core::ffi::CStr, running: bool) -> i32 {
     }
 }
 pub(super) fn swap_multiline(bytes: &[u8]) {
-    message::msg_ext_set_kind_cstr(c"wmsg");
+    message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::Wmsg);
     emit_multiline_bytes(bytes);
 }
 
@@ -719,10 +717,10 @@ pub(super) enum RecoveryMessage<'a> {
 
 pub(super) fn recovery_kind(kind: RecoveryMsgKind) {
     let label = match kind {
-        RecoveryMsgKind::Error => c"emsg",
-        RecoveryMsgKind::Warning => c"wmsg",
+        RecoveryMsgKind::Error => reovim_base::message_kind::MessageKind::Emsg,
+        RecoveryMsgKind::Warning => reovim_base::message_kind::MessageKind::Wmsg,
     };
-    crate::message::msg_ext_set_kind_cstr(label);
+    crate::message::reovim_msg_ext_set_kind(label);
 }
 pub(super) use crate::storage::buffer_retired::buf_spname as recovery_special;
 pub(super) fn recovery_name(buffer: LiveBuffer<'_>, name: &core::ffi::CStr) -> i32 {

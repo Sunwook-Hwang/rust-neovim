@@ -476,8 +476,8 @@ pub extern "C-unwind" fn reovim_help_local_additions() {
         let result = retired::help_lua(2, &mut error);
         if error.kind != -1 {
             crate::message::reovim_emsg_multiline(
-                error.message,
-                c"lua_error".as_ptr().cast(),
+                CStr::from_ptr(error.message.cast()),
+                Some(reovim_base::message_kind::MessageKind::LuaError.into()),
                 6,
                 true,
             );

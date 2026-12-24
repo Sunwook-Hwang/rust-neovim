@@ -211,7 +211,9 @@ pub(crate) fn reovim_do_bang(
         };
         if addresses == 0 {
             crate::message::reovim_msg_start();
-            crate::message::reovim_msg_ext_set_kind(c"shell_cmd".as_ptr().cast());
+            crate::message::reovim_msg_ext_set_kind(
+                reovim_base::message_kind::MessageKind::ShellCmd,
+            );
             crate::message::msg_putchar(58);
             crate::message::msg_putchar(33);
             crate::message::reovim_msg_outtrans(command, 0, false);
