@@ -1,5 +1,5 @@
-//! Zero-overhead typed handles (`BufferRef`, `WindowRef`, `TabpageRef`) over raw
-//! `buf_T*` / `win_T*` / `tabpage_T*` pointers.
+//! Zero-overhead typed handles (`BufferRef`, `WindowRef`) over raw `buf_T*` / `win_T*`
+//! pointers. A tab page is a [`crate::arena::TabpageId`].
 //!
 //! All field offsets are derived directly from the single-source-of-truth layout constants in
 //! `crate::options_consts` and `crate::window_consts`, pairing each offset with its tag
@@ -10,8 +10,7 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
-use crate::arena::{FrameId, TabpageId};
-use crate::{live_state, tabpage_store};
+use crate::arena::FrameId;
 
 /// Marker tag for Neovim `buf_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,10 +19,6 @@ pub struct BufferTag;
 /// Marker tag for Neovim `win_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowTag;
-
-/// Marker tag for Neovim `tabpage_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TabpageTag;
 
 /// Layout kind of a Neovim window `frame_T` (`fr_layout`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,9 +103,6 @@ pub type BufferRef = TypedRef<BufferTag>;
 /// Typed handle to a live `win_T`.
 pub type WindowRef = TypedRef<WindowTag>;
 
-/// Typed handle to a live `tabpage_T`.
-pub type TabpageRef = TypedRef<TabpageTag>;
-
 /// Borrowed, liveness-validated read-only view over a native editor struct.
 ///
 /// The liveness invariant is established **once** at construction (`TypedRef::as_live` or
@@ -179,10 +171,6 @@ pub type LiveBufferMut<'a> = LiveRefMut<'a, BufferTag>;
 pub type LiveWindow<'a> = LiveRef<'a, WindowTag>;
 /// Borrowed live mutable view of a `win_T`.
 pub type LiveWindowMut<'a> = LiveRefMut<'a, WindowTag>;
-/// Borrowed live read-only view of a `tabpage_T`.
-pub type LiveTabpage<'a> = LiveRef<'a, TabpageTag>;
-/// Borrowed live mutable view of a `tabpage_T`.
-pub type LiveTabpageMut<'a> = LiveRefMut<'a, TabpageTag>;
 
 /// Marker tag for Neovim `wininfo_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1263,146 +1251,19 @@ impl<'a> LiveWindowMut<'a> {
     }
 }
 
-impl<'a> LiveTabpage<'a> {
-    /// The ID of this tab page.
-    #[inline]
-    #[track_caller]
-    pub fn id(self) -> TabpageId {
-        TabpageId::from_ptr(self.as_ptr()).unwrap_or_else(TabpageId::unknown)
-    }
-
-    #[inline]
-    #[track_caller]
-    pub fn handle(self) -> i32 {
-        self.id().handle()
-    }
-
-    /// Leftmost tab page.
-    #[inline]
-    #[track_caller]
-    pub fn first() -> Option<Self> {
-        tabpage_store::first().and_then(Self::from_id)
-    }
-
-    /// Tab page to the right of this one now; `None` when this one is no longer listed.
-    #[inline]
-    #[track_caller]
-    pub fn next(self) -> Option<Self> {
-        self.id().next().and_then(Self::from_id)
-    }
-
-    /// Every tab page from left to right. The successor is looked up after the loop body ran.
-    pub fn all() -> impl Iterator<Item = Self> {
-        let mut last: Option<TabpageId> = None;
-        core::iter::from_fn(move || {
-            last = last.map_or_else(tabpage_store::first, TabpageId::next);
-            last.and_then(Self::from_id)
-        })
-        .fuse()
-    }
-
-    pub fn from_id(id: TabpageId) -> Option<Self> {
-        TabpageRef::from_raw(id.as_ptr()).map(|raw| Self {
-            raw,
-            _life: PhantomData,
-        })
-    }
-
-    /// Windows of this tab page. The current one keeps its list in `firstwin`; its own
-    /// `tp_firstwin` is stale until it is left.
-    pub fn windows(self) -> impl Iterator<Item = LiveWindow<'a>> {
-        let first = if self.as_ptr() == live_state::current_tabpage_ptr() {
-            live_state::windows().next()
-        } else {
-            self.first_win()
-        };
-        core::iter::successors(first, |win| win.next())
-    }
-
-    #[inline]
-    #[track_caller]
-    pub fn frame(self) -> Option<FrameId> {
-        self.id().frame()
-    }
-
-    // `tp_curwin`, `tp_prevwin`, `tp_firstwin` and `tp_lastwin` are saved when a tab page is
-    // left. For the current tab page they are stale: use `curwin`, `prevwin`, `firstwin` and
-    // `lastwin` instead.
-    #[inline]
-    #[track_caller]
-    pub fn current_win(self) -> Option<LiveWindow<'a>> {
-        self.id().current_win().map(listed_window)
-    }
-
-    #[inline]
-    #[track_caller]
-    pub fn prev_win(self) -> Option<LiveWindow<'a>> {
-        self.id().prev_win().map(listed_window)
-    }
-
-    #[inline]
-    #[track_caller]
-    pub fn first_win(self) -> Option<LiveWindow<'a>> {
-        self.id().first_win().map(listed_window)
-    }
-
-    #[inline]
-    #[track_caller]
-    pub fn last_win(self) -> Option<LiveWindow<'a>> {
-        self.id().last_win().map(listed_window)
-    }
-
-    #[inline]
-    #[track_caller]
-    pub fn old_rows(self) -> i32 {
-        self.id().old_rows()
-    }
-}
-
 /// A window a tab page names. Windows leave their tab page before they are freed.
-fn listed_window<'a>(raw: WindowRef) -> LiveWindow<'a> {
+pub(crate) fn listed_window<'a>(raw: WindowRef) -> LiveWindow<'a> {
     LiveRef {
         raw,
         _life: PhantomData,
     }
 }
 
-impl<'a> LiveTabpageMut<'a> {
-    /// The ID of this tab page.
-    #[inline]
-    #[track_caller]
-    pub fn id(&self) -> TabpageId {
-        self.as_ref().id()
-    }
-
-    /// Leftmost tab page.
-    #[inline]
-    #[track_caller]
-    pub fn first() -> Option<Self> {
-        tabpage_store::first().and_then(Self::from_id)
-    }
-
-    /// Tab page to the right of this one now; `None` when this one is no longer listed.
-    #[inline]
-    #[track_caller]
-    pub fn into_next(self) -> Option<Self> {
-        self.id().next().and_then(Self::from_id)
-    }
-
-    pub fn from_id(id: TabpageId) -> Option<Self> {
-        TabpageRef::from_raw(id.as_ptr()).map(|raw| Self {
-            raw,
-            _life: PhantomData,
-        })
-    }
-
-    #[inline]
-    #[track_caller]
-    pub fn first_win_mut(&mut self) -> Option<LiveWindowMut<'_>> {
-        self.id().first_win().map(|raw| LiveRefMut {
-            raw,
-            _life: PhantomData,
-        })
+/// [`listed_window`] with field write access.
+pub(crate) fn listed_window_mut<'a>(raw: WindowRef) -> LiveWindowMut<'a> {
+    LiveRefMut {
+        raw,
+        _life: PhantomData,
     }
 }
 
@@ -2267,9 +2128,6 @@ const _: () = {
     assert!(core::mem::size_of::<WindowRef>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::size_of::<Option<WindowRef>>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::align_of::<WindowRef>() == core::mem::align_of::<*mut c_void>());
-    assert!(core::mem::size_of::<TabpageRef>() == core::mem::size_of::<*mut c_void>());
-    assert!(core::mem::size_of::<Option<TabpageRef>>() == core::mem::size_of::<*mut c_void>());
-    assert!(core::mem::align_of::<TabpageRef>() == core::mem::align_of::<*mut c_void>());
     assert!(core::mem::size_of::<LiveWindow<'static>>() == core::mem::size_of::<*mut c_void>());
     assert!(
         core::mem::size_of::<Option<LiveWindow<'static>>>() == core::mem::size_of::<*mut c_void>()
@@ -2281,11 +2139,8 @@ const _: () = {
     );
     assert!(core::mem::size_of::<LiveBuffer<'static>>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::size_of::<LiveBufferMut<'static>>() == core::mem::size_of::<*mut c_void>());
-    assert!(core::mem::size_of::<LiveTabpage<'static>>() == core::mem::size_of::<*mut c_void>());
-    assert!(core::mem::size_of::<LiveTabpageMut<'static>>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::size_of::<FieldOffset<BufferTag, i64>>() == core::mem::size_of::<usize>());
     assert!(core::mem::size_of::<FieldOffset<WindowTag, i64>>() == core::mem::size_of::<usize>());
-    assert!(core::mem::size_of::<FieldOffset<TabpageTag, i64>>() == core::mem::size_of::<usize>());
 };
 
 #[cfg(test)]
@@ -2307,16 +2162,13 @@ mod tests {
     fn from_raw_null_and_roundtrip() {
         assert!(BufferRef::from_raw(core::ptr::null_mut()).is_none());
         assert!(WindowRef::from_raw(core::ptr::null_mut()).is_none());
-        assert!(TabpageRef::from_raw(core::ptr::null_mut()).is_none());
 
         let mut dummy = 0u64;
         let raw = (&raw mut dummy).cast::<c_void>();
         let bref = BufferRef::from_raw(raw).expect("non-null buffer ref");
         let wref = WindowRef::from_raw(raw).expect("non-null window ref");
-        let tref = TabpageRef::from_raw(raw).expect("non-null tabpage ref");
         assert_eq!(bref.as_ptr(), raw);
         assert_eq!(wref.as_ptr(), raw);
-        assert_eq!(tref.as_ptr(), raw);
     }
 
     #[test]

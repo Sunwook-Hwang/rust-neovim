@@ -152,7 +152,7 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                 } else {
                     failed |= match (
                         crate::value::window::host::curwin_live(),
-                        crate::value::window::host::curtab_live(),
+                        reovim_base::live_state::current_tab(),
                     ) {
                         (Some(win), Some(tab)) => !put_view(
                             &mut out,

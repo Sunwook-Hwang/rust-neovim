@@ -9,14 +9,13 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::arena::TabpageId;
 use reovim_features::ex_command::ExCommand;
 use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_curbuf_locked as curbuf_locked,
     reovim_upcall_feat_cmp_text_locked as text_locked,
 };
-use reovim_state::typed_refs::{
-    LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, WindowRef, win,
-};
+use reovim_state::typed_refs::{LiveWindow, WindowRef, win};
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,10 +283,6 @@ fn plan_tabnext_action(
     }
 }
 
-fn find_live_tab<'a>(tab: TabpageRef) -> Option<LiveTabpage<'a>> {
-    crate::value::window::host::tabpages_live_iter().find(|t| t.raw() == tab)
-}
-
 fn format_invalid_arg_msg(arg: &[u8]) -> Option<std::ffi::CString> {
     let mut msg = Vec::with_capacity(24 + arg.len());
     msg.extend_from_slice(b"E475: Invalid argument: ");
@@ -296,7 +291,7 @@ fn format_invalid_arg_msg(arg: &[u8]) -> Option<std::ffi::CString> {
 }
 
 fn is_single_tabpage() -> bool {
-    crate::value::window::host::firsttab_live().is_none_or(|t| t.next().is_none())
+    reovim_base::tabpage_store::first().is_none_or(|t| t.next().is_none())
 }
 
 #[inline(always)]
@@ -360,7 +355,7 @@ fn last_tab() -> i32 {
 }
 fn current_tab() -> i32 {
     reovim_cmd_current_tab(
-        crate::value::window::host::curtab_live().map_or(ptr::null(), |t| t.as_ptr().cast_const()),
+        reovim_base::live_state::current_tab().map_or(ptr::null(), |t| t.as_ptr().cast_const()),
     )
 }
 pub(crate) fn reovim_ex_do_buffer(e: &mut ExCommand<'_>) {
@@ -536,8 +531,8 @@ fn reovim_ex_tab_argument(e: &mut ExCommand<'_>) -> i32 {
             cur_tab: current_tab(),
         },
         || {
-            crate::value::window::host::lastused_tab_live()
-                .and_then(|t| find_live_tab(t.raw()))
+            reovim_base::tabpage_store::last_used()
+                .filter(|t| t.is_listed())
                 .map(|t| reovim_cmd_current_tab(t.as_ptr().cast_const()))
         },
     );
@@ -584,46 +579,37 @@ pub(crate) fn reovim_ex_tabnext(e: &mut ExCommand<'_>) {
 /// # Safety
 /// Tab pointers may be invalidated by close callbacks; validity is checked before reuse.
 pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(tab: *mut c_void, force: i32) {
-    if let Some(tab) = TabpageRef::from_raw(tab) {
+    if let Some(tab) = TabpageId::from_ptr(tab) {
         close_other_tab(tab, force);
-    }
-}
-fn set_closed_pre(page: TabpageRef, value: bool) {
-    if find_live_tab(page).is_some() {
-        // SAFETY: `page` is in the list of live tab pages.
-        if let Some(page) = unsafe { LiveTabpageMut::from_raw(page.as_ptr()) } {
-            page.id().set_closed_pre(value);
-        }
     }
 }
 /// Closes the windows of `tab` one by one until the page is gone or a window stays open. Nothing
 /// happens when `tab` is no longer in the list.
-fn close_other_tab(tab: TabpageRef, force: i32) {
-    if super::ex_docmd_retired::window_layout_locked(super::lookup::count())
-        || find_live_tab(tab).is_none()
-    {
+fn close_other_tab(tab: TabpageId, force: i32) {
+    if super::ex_docmd_retired::window_layout_locked(super::lookup::count()) || !tab.is_listed() {
         return;
     }
-    // SAFETY: `tab` is in the list of live tab pages.
-    unsafe { super::ex_docmd_retired::trigger_tabclosedpre(tab.as_ptr()) };
-    set_closed_pre(tab, true);
+    super::ex_docmd_retired::trigger_tabclosedpre(tab.as_ptr());
+    if tab.is_listed() {
+        tab.set_closed_pre(true);
+    }
     for _ in 0..999 {
-        let Some(page) = find_live_tab(tab) else {
+        if !tab.is_listed() {
             return;
-        };
-        let Some(last_win) = page.last_win() else {
+        }
+        let Some(last_win) = tab.last_win() else {
             break;
         };
         let closing = last_win.raw();
-        super::editing::close_window(force != 0, last_win, Some(page));
-        let Some(page) = find_live_tab(tab) else {
+        super::editing::close_window(force != 0, last_win, Some(tab));
+        if !tab.is_listed() {
             return;
-        };
-        if page.last_win().map(LiveWindow::raw) == Some(closing) {
+        }
+        if tab.last_win().map(LiveWindow::raw) == Some(closing) {
             break;
         }
     }
-    set_closed_pre(tab, false);
+    tab.set_closed_pre(false);
 }
 /// # Safety
 /// Live tab/window state is reacquired after autocommands; Native close ordering is retained.
@@ -632,17 +618,16 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
     if super::ex_docmd_retired::window_layout_locked(id(13)) {
         return;
     }
-    let Some(cur_tab) = host::curtab_live() else {
+    let Some(cur_tab) = reovim_base::live_state::current_tab() else {
         return;
     };
     // SAFETY: `cur_tab` and main-thread window/tab globals remain live or are reacquired after autocommands.
     unsafe {
         super::ex_docmd_retired::trigger_tabclosedpre(cur_tab.as_ptr());
-        let Some(cur_tab_mut) = host::curtab_live_mut() else {
+        let Some(saved) = reovim_base::live_state::current_tab() else {
             return;
         };
-        cur_tab_mut.id().set_closed_pre(true);
-        let saved = cur_tab_mut.raw();
+        saved.set_closed_pre(true);
         while let Some(w) = host::curwin_live().filter(|w| w.is_floating()) {
             super::ex_docmd_retired::ex_win_close(force, w.as_ptr(), ptr::null_mut());
         }
@@ -654,10 +639,8 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
         {
             super::ex_docmd_retired::ex_win_close(force, w.as_ptr(), ptr::null_mut());
         }
-        if host::curtab_live().map(LiveTabpage::raw) == Some(saved)
-            && let Some(tp_mut) = host::curtab_live_mut()
-        {
-            tp_mut.id().set_closed_pre(false);
+        if reovim_base::live_state::current_tab() == Some(saved) {
+            saved.set_closed_pre(false);
         }
     }
 }
@@ -677,11 +660,11 @@ pub(crate) fn reovim_ex_tabclose(e: &mut ExCommand<'_>) {
     if !e.errmsg.is_null() {
         return;
     }
-    let Some(tab) = TabpageRef::from_raw(super::ex_docmd_retired::find_tabpage(n)) else {
+    let Some(tab) = TabpageId::from_ptr(super::ex_docmd_retired::find_tabpage(n)) else {
         super::ex_docmd_retired::beep_flush();
         return;
     };
-    if Some(tab) != crate::value::window::host::curtab_live().map(LiveTabpage::raw) {
+    if Some(tab) != reovim_base::live_state::current_tab() {
         close_other_tab(tab, e.forceit);
     } else if !text_locked() && !curbuf_locked() {
         reovim_ex_close_tab(e.forceit);
@@ -709,14 +692,13 @@ pub(crate) fn reovim_ex_tabonly(e: &mut ExCommand<'_>) {
         let mut stop = false;
         // Closing a tabpage runs autocommands that can enter another tabpage.
         let top_frame = reovim_base::frame_store::topframe();
-        if let Some(tab) = host::tabpages_live_iter().find(|t| t.frame() != top_frame) {
-            let tab_ref = tab.raw();
-            close_other_tab(tab_ref, e.forceit);
-            if find_live_tab(tab_ref).is_some() {
+        if let Some(tab) = TabpageId::all().find(|t| t.frame() != top_frame) {
+            close_other_tab(tab, e.forceit);
+            if tab.is_listed() {
                 stop = true;
             }
         }
-        assert!(host::firsttab_live().is_some());
+        assert!(reovim_base::tabpage_store::first().is_some());
         if is_single_tabpage() || stop {
             break;
         }

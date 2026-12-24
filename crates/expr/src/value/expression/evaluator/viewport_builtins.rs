@@ -12,19 +12,17 @@ pub(crate) fn clamp_column(col: i32, line_len: i32) -> i32 {
 
 /// Pure Safe Rust window lookup by window handle ID across all tabpages.
 fn find_window_by_id<'a>(id: i32) -> Option<LiveWindow<'a>> {
-    let current_tab = crate::value::window::host::curtab_live();
-    core::iter::successors(crate::value::window::host::firsttab_live(), |tab| {
-        tab.next()
-    })
-    .flat_map(|tab| {
-        let first = if current_tab == Some(tab) {
-            crate::value::window::host::firstwin_live()
-        } else {
-            tab.first_win()
-        };
-        core::iter::successors(first, |win| win.next())
-    })
-    .find(|win| win.handle() == id)
+    let current_tab = reovim_base::live_state::current_tab();
+    core::iter::successors(reovim_base::tabpage_store::first(), |tab| tab.next())
+        .flat_map(|tab| {
+            let first = if current_tab == Some(tab) {
+                crate::value::window::host::firstwin_live()
+            } else {
+                tab.first_win()
+            };
+            core::iter::successors(first, |win| win.next())
+        })
+        .find(|win| win.handle() == id)
 }
 
 #[inline]

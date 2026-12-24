@@ -170,7 +170,7 @@ export!(safe reovim_buflist_nr2name,buflist_nr2name,(number:i32,full:i32,help:i3
 /// Pure Safe Rust check whether a `wininfo` entry represents a diff window in another tabpage.
 fn wininfo_other_tab_diff_live(diff: i32, win: Option<WindowRef>) -> bool {
     diff != 0
-        && !super::host::curtab_live()
+        && !reovim_base::live_state::current_tab()
             .zip(win)
             .is_some_and(|(ct, w)| tabpage_win_valid_live(ct, w))
 }
@@ -2131,7 +2131,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         {
             crate::value::window::eval_retired::reovim_window_block(true);
             goto_tabpage_win(
-                reovim_base::typed_refs::LiveTabpage::from_raw(old_tab),
+                TabpageId::from_ptr(old_tab),
                 old_window,
             );
             crate::value::window::eval_retired::reovim_window_block(false);
@@ -2148,7 +2148,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         {
             super::host::reset_syntax(cw.as_ptr());
         }
-        for tp in super::host::tabpages_live_iter() {
+        for tp in TabpageId::all() {
             for w in core::iter::successors(first_win_of_tab(tp), |w| w.next()) {
                 if w.read(win::BUFFER) == buffer {
                     super::host::clear_folds(w.as_ptr());
@@ -2370,7 +2370,7 @@ fn setfname(
             if let Some(other_buf) = LiveBuffer::from_raw(other)
                 && other != live_buf.as_ptr()
             {
-                let in_use = super::host::tabpages_live_iter().any(|live_tab| {
+                let in_use = TabpageId::all().any(|live_tab| {
                     core::iter::successors(first_win_of_tab(live_tab), |w| w.next())
                         .any(|live_win| live_win.read(win::BUFFER) == other)
                 });
@@ -2618,7 +2618,7 @@ fn set_curbuf(
                     false,
                 );
                 if super::host::curwin_live().is_none_or(|cw| cw.as_ptr() != previous_window)
-                    && super::host::curtab_live().is_some_and(|t| {
+                    && reovim_base::live_state::current_tab().is_some_and(|t| {
                         WindowRef::from_raw(previous_window)
                             .is_some_and(|w| tabpage_win_valid_live(t, w))
                     })
@@ -3388,7 +3388,7 @@ fn close_buffer(
     ignore_abort: bool,
 ) -> bool {
     use reovim_base::typed_refs::{
-        LiveBufferMut, LiveTabpage, LiveWindow, LiveWindowMut, buf, win,
+        LiveBufferMut, LiveWindow, LiveWindowMut, buf, win,
     };
     let Some(mut live_buf) = live_buf else {
         return false;
@@ -3474,7 +3474,7 @@ fn close_buffer(
             && win_valid_any_tab(original_window)
         {
             crate::value::window::eval_retired::reovim_window_block(true);
-            goto_tabpage_win(LiveTabpage::from_raw(original_tab), original_window);
+            goto_tabpage_win(TabpageId::from_ptr(original_tab), original_window);
             crate::value::window::eval_retired::reovim_window_block(false);
         }
         let original_windows = live_buf.read(buf::WINDOWS);
@@ -3528,7 +3528,7 @@ fn close_buffer(
                 w.write(win::BUFFER, ptr::null_mut());
             }
             let buf_nr = live_buf.read(buf::NUMBER);
-            for live_tab in super::host::tabpages_live_iter() {
+            for live_tab in TabpageId::all() {
                 for ow in core::iter::successors(first_win_of_tab(live_tab), |w| w.next()) {
                     crate::upcalls_l5_edit::reovim_upcall_l5e_m_forget_file(ow.as_ptr(), buf_nr);
                 }
@@ -3714,10 +3714,10 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
         crate::value::window::eval_retired::reset_VIsual_and_resel();
         super::host::set_previous_context_mark();
         if had_tab > 0 {
-            goto_tabpage_tp(super::host::firsttab_live(), true, true);
+            goto_tabpage_tp(reovim_base::tabpage_store::first(), true, true);
         }
         loop {
-            let mut next_tab = super::host::curtab_live()
+            let mut next_tab = reovim_base::live_state::current_tab()
                 .and_then(|t| t.next())
                 .map_or(ptr::null_mut(), |t| t.as_ptr());
             let mut window = super::host::lastwin_live()
@@ -3770,7 +3770,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                         .filter(|w| w.is_floating())
                         .or_else(super::host::firstwin_live)
                         .map_or(ptr::null_mut(), LiveWindow::as_ptr);
-                    next_tab = super::host::firsttab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
+                    next_tab = reovim_base::tabpage_store::first().map_or(ptr::null_mut(), |t| t.as_ptr());
                     open_windows = 0;
                 } else {
                     open_windows += 1;
@@ -3781,7 +3781,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                 break;
             }
             goto_tabpage_tp(
-                reovim_base::typed_refs::LiveTabpage::from_raw(next_tab),
+                TabpageId::from_ptr(next_tab),
                 true,
                 true,
             );
@@ -3884,7 +3884,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                 || !win_buf.is_some_and(super::host::is_buffer_changed)
                 || eval_retired::reovim_buffer_autowrite(buf_ptr) == 1)
                 && !super::host::is_window_aucmd(live_win);
-            if !super::host::curtab_live()
+            if !reovim_base::live_state::current_tab()
                 .is_some_and(|t| tabpage_win_valid_live(t, live_win.raw()))
             {
                 window = super::host::lastwin_live();
@@ -4470,7 +4470,7 @@ pub(super) fn do_buffer_ext(
                         && cw.buffer().is_some_and(|b| b.read(buf::LOCKED) <= 0)
                         && (super::host::lastwin_live().is_some_and(super::host::is_window_aucmd)
                             || !(one_window_live(cw, None)
-                                && super::host::firsttab_live().is_none_or(|t| t.next().is_none())))
+                                && reovim_base::tabpage_store::first().is_none_or(|t| t.next().is_none())))
                 })
             {
                 if win_close(super::host::curwin_live(), false, false) == 0 {

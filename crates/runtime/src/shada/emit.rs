@@ -67,23 +67,6 @@ struct Options {
     reg_lines: i32,
     history: [bool; 5],
 }
-pub(super) fn walk_windows(mut f: impl FnMut(&mut LiveWindowMut<'_>)) {
-    use crate::value::window::host as win_host;
-    let curtab_ptr = win_host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-    let mut tab_opt = win_host::firsttab_live_mut();
-    while let Some(mut tp) = tab_opt {
-        let mut win_opt = if tp.as_ptr() == curtab_ptr {
-            win_host::firstwin_live_mut()
-        } else {
-            tp.first_win_mut()
-        };
-        while let Some(mut wp) = win_opt {
-            f(&mut wp);
-            win_opt = wp.into_next();
-        }
-        tab_opt = tp.into_next();
-    }
-}
 fn mark_entry(kind: i32, name: u8, fname: *mut u8, m: EditorMark) -> Entry {
     let mark = Mark {
         name,
@@ -353,7 +336,7 @@ fn write_records(
 ) -> i32 {
     // SAFETY: Main-thread ShaDa gather, merge, and serialization with initialized `WriterState` and `Packer`.
     unsafe {
-        walk_windows(|win| set_last_cursor(win.as_ptr()));
+        reovim_base::live_state::for_each_window_mut(|win| set_last_cursor(win.as_ptr()));
         reovim_shada_find_removable_bufs(removable, part);
         if !header(out, o.limit) {
             return 2;

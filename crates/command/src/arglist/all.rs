@@ -12,11 +12,9 @@ use crate::{
     },
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
-use reovim_base::{
-    tabpage_store,
-    typed_refs::{LiveBuffer, LiveTabpage},
-};
+use reovim_base::{tabpage_store, typed_refs::LiveBuffer};
 use reovim_features::ex_command::ExCommand;
 
 #[repr(C)]
@@ -156,7 +154,7 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
         let original_tab = reovim_base::live_state::current_tabpage_ptr();
         if s.tab > 0 {
             reovim_goto_tabpage_tp(
-                LiveTabpage::first().map_or(ptr::null_mut(), LiveTabpage::as_ptr),
+                reovim_base::tabpage_store::first().map_or(ptr::null_mut(), TabpageId::as_ptr),
                 true,
                 true,
             );
@@ -165,9 +163,9 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
             reovim_base::editor_globals::tabpage_move_disallowed() + 1,
         );
         loop {
-            let mut next_tab = crate::value::window::host::curtab_live()
-                .and_then(LiveTabpage::next)
-                .map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+            let mut next_tab = reovim_base::live_state::current_tab()
+                .and_then(TabpageId::next)
+                .map_or(ptr::null_mut(), TabpageId::as_ptr);
             let mut win = starting_window();
             while !win.is_null() {
                 let mut next = next_window(win);
@@ -227,7 +225,8 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
                 break;
             }
             if !reovim_valid_tabpage(next_tab) {
-                next_tab = LiveTabpage::first().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+                next_tab =
+                    reovim_base::tabpage_store::first().map_or(ptr::null_mut(), TabpageId::as_ptr);
             }
             reovim_goto_tabpage_tp(next_tab, true, true);
         }

@@ -11,7 +11,7 @@ use crate::allocation::reovim_arena_free_reuse_blks;
 use core::{ffi::c_void, ptr};
 
 #[cfg(feature = "exitfree")]
-use reovim_base::typed_refs::{LiveBufferMut, LiveTabpage, buf};
+use reovim_base::typed_refs::{LiveBufferMut, buf};
 
 #[cfg(feature = "exitfree")]
 const MAP_ALL_MODES: i32 = 255;
@@ -212,7 +212,7 @@ pub(crate) fn reovim_free_all_mem() {
         ResetRedobuff();
         free_highlight();
         reset_last_sourcing();
-        if let Some(first) = LiveTabpage::first() {
+        if let Some(first) = reovim_base::tabpage_store::first() {
             crate::value::window::reovim_free_tabpage(first.as_ptr());
         }
         msg_hist_clear(0);

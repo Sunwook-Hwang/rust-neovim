@@ -3,6 +3,7 @@ use super::{Host, current_list, list_of, retired};
 use crate::allocation::reovim_xfree;
 use crate::options::{field, load};
 use core::{ffi::c_void, ptr};
+use reovim_base::arena::TabpageId;
 use reovim_features::ex_command::ExCommand;
 
 pub(super) fn matches_buffer(
@@ -84,9 +85,9 @@ pub(crate) fn reovim_arglist_check_index_default(win: *mut c_void) {
 
 pub(super) fn reovim_arglist_check_indices(h: &Host) {
     use crate::value::window::host;
-    let cur_tab = host::curtab_live();
+    let cur_tab = reovim_base::live_state::current_tab();
     let cur_list = current_list(h);
-    for tp in host::tabpages_live_iter() {
+    for tp in TabpageId::all() {
         if Some(tp) == cur_tab {
             for win in host::windows_live_iter() {
                 if list_of(win) == cur_list {

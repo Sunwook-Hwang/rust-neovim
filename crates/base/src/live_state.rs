@@ -6,11 +6,12 @@
 use core::ffi::c_void;
 
 use crate::SyncCell;
+use crate::arena::TabpageId;
 use crate::globals_retired as globals;
 use crate::globals_retired::Align8;
 use crate::option_values;
 use crate::typed_refs::{
-    LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut, LiveTabpage, LiveWindow, LiveWindowMut,
+    LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut, LiveWindow, LiveWindowMut,
 };
 
 type PointerCell = SyncCell<Align8<8>>;
@@ -87,14 +88,14 @@ pub fn first_window_ptr() -> *mut c_void {
 
 /// The current tab page, `None` before the first one exists.
 #[inline]
-pub fn current_tab() -> Option<crate::arena::TabpageId> {
+pub fn current_tab() -> Option<TabpageId> {
     crate::tabpage_store::current()
 }
 
 /// The current tab page as a C handle.
 #[inline]
 pub fn current_tabpage_ptr() -> *mut c_void {
-    current_tab().map_or(core::ptr::null_mut(), crate::arena::TabpageId::as_ptr)
+    current_tab().map_or(core::ptr::null_mut(), TabpageId::as_ptr)
 }
 
 /// The window the last `CursorMoved` was triggered for; only valid for identity comparison.
@@ -112,7 +113,23 @@ pub fn windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
 
 /// Windows of every tab page, in tab page order.
 pub fn all_windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
-    LiveTabpage::all().flat_map(LiveTabpage::windows)
+    TabpageId::all().flat_map(TabpageId::windows)
+}
+
+/// Calls `visit` for the windows of every tab page, in tab page order. The successor is looked up
+/// after the call.
+pub fn for_each_window_mut(mut visit: impl FnMut(&mut LiveWindowMut<'_>)) {
+    for tab in TabpageId::all() {
+        let mut next = if current_tab() == Some(tab) {
+            live_slot_mut(&globals::firstwin)
+        } else {
+            tab.first_win_mut()
+        };
+        while let Some(mut win) = next {
+            visit(&mut win);
+            next = win.into_next();
+        }
+    }
 }
 
 /// All buffers, first to last.

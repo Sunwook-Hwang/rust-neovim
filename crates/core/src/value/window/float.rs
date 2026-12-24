@@ -374,7 +374,7 @@ fn win_float_remove(bang: bool, mut count: i32) {
         windows.sort_by(|a, b| compare_zindex_desc(a.1, b.1));
         for (wref, _) in windows {
             if let Some(live_win) =
-                super::host::curtab_live().and_then(|tab| find_tabpage_win_live(tab, wref))
+                reovim_base::live_state::current_tab().and_then(|tab| find_tabpage_win_live(tab, wref))
                 && win_close(Some(live_win), false, false) == 0
             {
                 break;
@@ -529,16 +529,16 @@ pub use entry_win_float_find_preview as reovim_win_float_find_preview;
 
 fn win_float_find_altwin_live(
     target_ref: Option<WindowRef>,
-    explicit_tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
+    explicit_tab: Option<TabpageId>,
 ) -> Option<WindowRef> {
     let (alternate, fallback, check_tab) = match explicit_tab {
         None => (
             super::host::prevwin_live(),
             super::host::firstwin_live(),
-            super::host::curtab_live(),
+            reovim_base::live_state::current_tab(),
         ),
         Some(tp) => {
-            debug_assert!(super::host::curtab_live().is_none_or(|cur| cur.raw() != tp.raw()));
+            debug_assert!(reovim_base::live_state::current_tab().is_none_or(|cur| cur.as_ptr() != tp.as_ptr()));
             let first = tp.first_win();
             let previous = tp.prev_win();
             let alt = previous
@@ -564,8 +564,7 @@ export!(
     entry_win_float_find_altwin,
     (win: *const c_void, tp: *const c_void) -> *mut c_void,
     {
-        // SAFETY: When non-null, caller guarantees `tp` is a live `tabpage_T*`.
-        let explicit_tab = unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tp.cast_mut()) };
+        let explicit_tab = TabpageId::from_ptr(tp);
         win_float_find_altwin_live(WindowRef::from_raw(win.cast_mut()), explicit_tab)
             .map_or(ptr::null_mut(), WindowRef::as_ptr)
     }

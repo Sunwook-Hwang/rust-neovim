@@ -9,6 +9,7 @@ use crate::event_args::ApiValue;
 use crate::runtime_rs::uv::os;
 use core::cell::RefCell;
 use core::ffi::c_void;
+use reovim_base::arena::TabpageId;
 const EXT_COUNT: usize = 10;
 const GLOBAL_COUNT: usize = 5;
 /// `SHAPE_IDX_N` (`cursor_shape.h`), `DEFAULT_GRID_HANDLE` (`grid.h`).
@@ -684,8 +685,8 @@ pub fn refresh() {
                     },
                     0,
                 );
-                for tab in reovim_state::typed_refs::LiveTabpage::all() {
-                    tab.id().set_ch_used(i64::from(had_messages));
+                for tab in reovim_base::arena::TabpageId::all() {
+                    tab.set_ch_used(i64::from(had_messages));
                 }
             }
             crate::message::reovim_msg_scroll_flush();

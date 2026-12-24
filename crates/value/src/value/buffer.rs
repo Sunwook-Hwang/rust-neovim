@@ -1,5 +1,6 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
+use reovim_base::arena::TabpageId;
 use reovim_base::typed_refs::{
     LiveBuffer, LiveBufferMut, LiveWinInfo, LiveWindow, LiveWindowMut, buf, win,
 };
@@ -218,7 +219,7 @@ fn buf_win_common(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, get_nr: bool) {
     let Some(target_buf) = retired::native_buf_arg(arg0) else {
         return;
     };
-    let Some(tab) = crate::value::window::host::curtab_live() else {
+    let Some(tab) = reovim_base::live_state::current_tab() else {
         return;
     };
     let mut cur = crate::value::window::host::firstwin_live();
@@ -236,8 +237,8 @@ fn buf_win_common(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, get_nr: bool) {
     }
 }
 fn all_windows(mut visit: impl FnMut(reovim_base::typed_refs::LiveWindow<'_>)) {
-    let cur_tab = crate::value::window::host::curtab_live();
-    for live_tab in crate::value::window::host::tabpages_live_iter() {
+    let cur_tab = reovim_base::live_state::current_tab();
+    for live_tab in TabpageId::all() {
         let mut win = if Some(live_tab) == cur_tab {
             crate::value::window::host::firstwin_live()
         } else {
@@ -504,10 +505,10 @@ fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 }
 
 fn all_windows_mut(mut visit: impl FnMut(&mut reovim_base::typed_refs::LiveWindowMut<'_>)) {
-    let cur_tab_ptr = crate::value::window::host::curtab_live().map(|t| t.as_ptr());
-    let mut tab = crate::value::window::host::firsttab_live_mut();
-    while let Some(mut live_tab) = tab {
-        if Some(live_tab.as_ref().as_ptr()) == cur_tab_ptr {
+    let cur_tab_ptr = reovim_base::live_state::current_tab().map(|t| t.as_ptr());
+    let mut tab = reovim_base::tabpage_store::first();
+    while let Some(live_tab) = tab {
+        if Some(live_tab.as_ptr()) == cur_tab_ptr {
             let mut win = crate::value::window::host::firstwin_live_mut();
             while let Some(mut live_win) = win {
                 visit(&mut live_win);
@@ -520,7 +521,7 @@ fn all_windows_mut(mut visit: impl FnMut(&mut reovim_base::typed_refs::LiveWindo
                 win = live_win.into_next();
             }
         }
-        tab = live_tab.into_next();
+        tab = live_tab.next();
     }
 }
 

@@ -24,10 +24,9 @@ use core::{
     ffi::{CStr, VaList, c_void},
     mem, ptr,
 };
+use reovim_base::arena::TabpageId;
 use reovim_base::{buffer_store, window_store};
-use reovim_state::typed_refs::{
-    BufferRef, LiveBuffer, LiveRef, LiveTabpage, LiveWindow, WindowRef,
-};
+use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveRef, LiveWindow, WindowRef};
 #[repr(C)]
 pub struct TryState {
     pub exception: *mut c_void,
@@ -485,7 +484,6 @@ impl ApiObjectKind {
 enum HandleKind {
     Buffer,
     Window,
-    Tabpage,
 }
 
 impl HandleKind {
@@ -494,7 +492,6 @@ impl HandleKind {
         match self {
             Self::Buffer => c"buffer id",
             Self::Window => c"window id",
-            Self::Tabpage => c"tabpage id",
         }
     }
 }
@@ -1503,17 +1500,12 @@ fn handle(id: i32, kind: HandleKind, err: &mut Error) -> *mut c_void {
                 .map_or(ptr::null_mut(), LiveBuffer::as_ptr),
             HandleKind::Window => crate::value::window::host::curwin_live()
                 .map_or(ptr::null_mut(), LiveWindow::as_ptr),
-            HandleKind::Tabpage => crate::value::window::host::curtab_live()
-                .map_or(ptr::null_mut(), LiveTabpage::as_ptr),
         };
     }
     let p = match kind {
         HandleKind::Buffer => find_buffer(id),
         HandleKind::Window => {
             window_store::by_handle(id).map_or(ptr::null_mut(), |win| win.as_ptr())
-        }
-        HandleKind::Tabpage => {
-            reovim_base::tabpage_store::by_handle(id).map_or(ptr::null_mut(), |tab| tab.as_ptr())
         }
     };
     if p.is_null() {
@@ -1532,8 +1524,15 @@ pub(crate) fn find_buffer_live<'a>(id: i32, err: &mut Error) -> Option<LiveBuffe
 pub(crate) fn find_window_live<'a>(id: i32, err: &mut Error) -> Option<LiveWindow<'a>> {
     find_live(id, HandleKind::Window, err)
 }
-pub(crate) fn find_tab_live<'a>(id: i32, err: &mut Error) -> Option<LiveTabpage<'a>> {
-    find_live(id, HandleKind::Tabpage, err)
+pub(crate) fn find_tab_live(id: i32, err: &mut Error) -> Option<TabpageId> {
+    if id == 0 {
+        return reovim_base::live_state::current_tab();
+    }
+    let tab = reovim_base::tabpage_store::by_handle(id);
+    if tab.is_none() {
+        set_invalid_num(err, c"tabpage id", i64::from(id));
+    }
+    tab
 }
 #[derive(Clone, Copy)]
 struct ApiMetadataCache {
@@ -1793,12 +1792,6 @@ pub use entry_find_buffer_by_handle as reovim_api_find_buffer_by_handle;
 /// # Safety
 /// Host/current handle/error pointers follow the original Native API.
 pub use entry_find_window_by_handle as reovim_api_find_window_by_handle;
-/// # Safety
-/// Host/current handle/error pointers follow the original Native API.
-pub unsafe fn reovim_api_find_tab_by_handle(id: i32, e: *mut Error) -> *mut c_void {
-    // SAFETY: Caller supplies a valid writable `Error` pointer.
-    handle(id, HandleKind::Tabpage, unsafe { &mut *e })
-}
 /// # Safety
 /// String owns a canonical Native heap allocation or NULL.
 pub unsafe extern "C" fn reovim_api_api_free_string(s: String) {
@@ -2113,7 +2106,6 @@ mod tests {
     fn handle_kind_labels() {
         assert_eq!(HandleKind::Buffer.error_label(), c"buffer id");
         assert_eq!(HandleKind::Window.error_label(), c"window id");
-        assert_eq!(HandleKind::Tabpage.error_label(), c"tabpage id");
     }
 
     #[test]

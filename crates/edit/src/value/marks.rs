@@ -4,8 +4,8 @@ use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char};
 use reovim_base::arena::WindowId;
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveExarg, LiveTabpage,
-    LiveWinInfoMut, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, exarg, win, wininfo,
+    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveExarg, LiveWinInfoMut,
+    LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, exarg, win, wininfo,
 };
 
 #[inline]
@@ -2574,24 +2574,6 @@ fn adjust_window_topline(
     }
 }
 
-fn all_windows_live(mut visit: impl FnMut(&mut LiveWindowMut<'_>)) {
-    let curtab_raw = crate::value::window::host::curtab_live().map(LiveTabpage::raw);
-    let mut tab_opt = crate::value::window::host::firsttab_live_mut();
-    while let Some(mut tab) = tab_opt {
-        let is_curtab = curtab_raw == Some(tab.raw());
-        let mut win_opt = if is_curtab {
-            crate::value::window::host::firstwin_live_mut()
-        } else {
-            tab.first_win_mut()
-        };
-        while let Some(mut win) = win_opt {
-            visit(&mut win);
-            win_opt = win.into_next();
-        }
-        tab_opt = tab.into_next();
-    }
-}
-
 fn shift_buf_pos<const NODEL: bool>(
     b: &mut LiveBufferMut<'_>,
     off: FieldOffset<BufferTag, Position>,
@@ -2745,7 +2727,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
             live_b.write(buf::HAS_QF_ENTRY, qf);
         }
         let mut found = false;
-        all_windows_live(|w| {
+        reovim_base::live_state::for_each_window_mut(|w| {
             found |= qf_mark_adjust(b_raw, Some(w.raw()), first, last, amount, after);
         });
         if !found {
@@ -2775,7 +2757,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
     }
     let curwin_raw = crate::value::window::host::curwin_live().map(LiveWindow::raw);
     let buf_lines = live_b.as_ref().line_count();
-    all_windows_live(|w| {
+    reovim_base::live_state::for_each_window_mut(|w| {
         if !lockmarks {
             let jl_len =
                 (w.as_ref().read(win::JUMPLIST_LEN).max(0) as usize).min(JUMPLIST_CAPACITY);

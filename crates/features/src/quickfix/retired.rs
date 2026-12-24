@@ -37,6 +37,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicI32, AtomicU32},
 };
+use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, WindowTag, win};
 
@@ -117,8 +118,8 @@ pub(super) fn win_ll_ref(w: LiveWindow<'_>) -> *mut Stack {
 /// `FOR_ALL_TAB_WINDOWS`: every window of every tab page, in tab order.
 pub(super) fn all_tab_windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
     use crate::value::window::host;
-    let current_tab = host::curtab_live().map(|t| t.as_ptr());
-    host::tabpages_live_iter().flat_map(move |tab| {
+    let current_tab = reovim_base::live_state::current_tab().map(|t| t.as_ptr());
+    TabpageId::all().flat_map(move |tab| {
         let first = if Some(tab.as_ptr()) == current_tab {
             host::firstwin_live()
         } else {

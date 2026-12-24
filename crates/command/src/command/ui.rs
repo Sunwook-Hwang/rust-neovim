@@ -10,7 +10,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::typed_refs::LiveTabpage;
+use reovim_base::arena::TabpageId;
 use reovim_features::ex_command::ExCommand;
 
 fn write_tab_title(out: &mut [u8], count: i32) -> usize {
@@ -225,7 +225,7 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
             .filter(|tab| tab.slot().is_some())
             .and_then(|tab| tab.current_win())
             .map_or(ptr::null_mut(), |win| win.as_ptr());
-        for (count, tab) in (1..).zip(LiveTabpage::all()) {
+        for (count, tab) in (1..).zip(TabpageId::all()) {
             if reovim_base::editor_globals::got_int() {
                 break;
             }

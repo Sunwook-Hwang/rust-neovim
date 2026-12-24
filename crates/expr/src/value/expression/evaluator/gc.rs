@@ -2,6 +2,7 @@
 use super::retired::hosts;
 use super::*;
 use crate::value::expression::{CallbackKind, DictWatcher, Partial};
+use reovim_base::arena::TabpageId;
 use reovim_features::safe_facade::{TypvalKind, TypvalRef};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveRef, WindowRef, buf, win};
 
@@ -502,8 +503,8 @@ fn gc_collect_inner(testing: bool) -> bool {
     if !abort {
         abort = hosts::set_ref_in_findfunc(id);
     }
-    let curtab = crate::value::window::host::curtab_live();
-    for live_tab in crate::value::window::host::tabpages_live_iter() {
+    let curtab = reovim_base::live_state::current_tab();
+    for live_tab in TabpageId::all() {
         let first_win = if curtab.is_some_and(|ct| ct == live_tab) {
             crate::value::window::host::firstwin_live()
         } else {
@@ -528,9 +529,9 @@ fn gc_collect_inner(testing: bool) -> bool {
         // SAFETY: Main-thread mark iterator yields null or the next opaque mark cursor.
         unsafe { hosts::reovim_gc_mark_next(c) }
     });
-    for live_tab in crate::value::window::host::tabpages_live_iter() {
+    for live_tab in TabpageId::all() {
         abort = abort
-            || crate::value::window::tab_scope::value(live_tab.id())
+            || crate::value::window::tab_scope::value(live_tab)
                 .is_some_and(|scope| reovim_gc_item(&scope, id, None, None));
     }
     abort = abort || reovim_gc_globals(id) != 0;

@@ -10,6 +10,7 @@ use core::{
     ffi::{CStr, c_void},
     iter, mem, ptr, slice,
 };
+use reovim_base::arena::TabpageId;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, alist, win};
 
 #[inline(always)]
@@ -162,12 +163,12 @@ fn window_count() -> i32 {
 
 fn current_tab_number() -> i32 {
     let cur =
-        crate::value::window::host::curtab_live().map_or(ptr::null(), |t| t.as_ptr().cast_const());
+        reovim_base::live_state::current_tab().map_or(ptr::null(), |t| t.as_ptr().cast_const());
     reovim_cmd_current_tab(cur)
 }
 
 fn tab_count() -> i32 {
-    crate::value::window::host::tabpages_live_iter().count() as i32
+    TabpageId::all().count() as i32
 }
 
 fn first_loaded_buffer<'a>() -> Option<LiveBuffer<'a>> {
@@ -198,7 +199,7 @@ pub(crate) extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
 
 pub(crate) extern "C" fn reovim_cmd_current_tab(tab: *const c_void) -> i32 {
     let mut nr = 0;
-    for t in crate::value::window::host::tabpages_live_iter() {
+    for t in TabpageId::all() {
         nr += 1;
         if t.as_ptr().cast_const() == tab {
             break;

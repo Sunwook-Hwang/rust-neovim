@@ -28,9 +28,7 @@ use reovim_base::arena::TabpageId;
 use reovim_base::diff_store::{Block, Buffers, SLOTS, TabDiff};
 use reovim_base::live_state::current_tab;
 use reovim_base::tabpage_store::read_current_diff;
-use reovim_base::typed_refs::{
-    BufferRef, FieldOffset, LiveTabpage, LiveWindow, LiveWindowMut, WindowTag, win,
-};
+use reovim_base::typed_refs::{BufferRef, FieldOffset, LiveWindow, LiveWindowMut, WindowTag, win};
 
 /// Reads the diff state of the current tab page.
 fn current_diff<R: Default>(read: impl FnOnce(&TabDiff) -> R) -> R {
@@ -569,7 +567,7 @@ fn reovim_diff_buf_clear() {
 }
 
 pub(crate) fn reovim_diff_buf_delete(buffer: BufferRef, valid: i32) {
-    for tab in LiveTabpage::all().map(LiveTabpage::id) {
+    for tab in TabpageId::all() {
         let Some(slot) = tab.with_diff(|diff| diff.slot(buffer)) else {
             continue;
         };
@@ -586,7 +584,7 @@ pub(crate) fn reovim_diff_buf_delete(buffer: BufferRef, valid: i32) {
 }
 
 pub(crate) fn reovim_diff_invalidate(buffer: BufferRef) {
-    for tab in LiveTabpage::all().map(LiveTabpage::id) {
+    for tab in TabpageId::all() {
         if tab.with_diff(|diff| diff.slot(buffer)).is_none() {
             continue;
         }
@@ -599,7 +597,7 @@ pub(crate) fn reovim_diff_invalidate(buffer: BufferRef) {
 }
 
 pub(crate) fn reovim_diff_mode_buf(buffer: BufferRef) -> bool {
-    LiveTabpage::all().any(|tab| tab.id().with_diff(|diff| diff.slot(buffer)).is_some())
+    TabpageId::all().any(|tab| tab.with_diff(|diff| diff.slot(buffer)).is_some())
 }
 
 fn reovim_diff_move_to(dir: i32, count: i32) -> bool {

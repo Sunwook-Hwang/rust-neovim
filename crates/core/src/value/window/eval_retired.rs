@@ -24,6 +24,7 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
+use reovim_base::arena::TabpageId;
 use reovim_base::typed_refs::{
     LiveBufferMut, LiveFMark, LiveScreenGrid, LiveWindow, WindowRef, buf, fmark, screen_grid, win,
     win_config, wininfo,
@@ -263,11 +264,8 @@ pub(crate) fn reovim_window_viewport_margins(live_win: LiveWindow<'_>) {
     }
 }
 pub(crate) use redrawWinline as reovim_window_redraw_line;
-pub(crate) fn reovim_window_diff_clear(live_tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>) {
-    let tab = live_tab.map_or(
-        ptr::null_mut(),
-        reovim_base::typed_refs::LiveTabpage::as_ptr,
-    );
+pub(crate) fn reovim_window_diff_clear(live_tab: Option<TabpageId>) {
+    let tab = live_tab.map_or(ptr::null_mut(), TabpageId::as_ptr);
     // SAFETY: `tab` is null or a live `tabpage_T*` on the editor main thread.
     unsafe { diff_clear(tab) }
 }

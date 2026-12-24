@@ -15,8 +15,8 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::buffer_store::{self, BufferNumber};
-use reovim_base::typed_refs::{LiveBuffer, LiveTabpage};
-use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, win};
+use reovim_base::typed_refs::LiveBuffer;
+use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 use std::ffi::CString;
 /// Parse a signed ASCII decimal integer after skipping C whitespace (` `, `\t`, `\n`, `\r`, `\x0b`, `\x0c`).
 pub(crate) fn parse_atol_bytes(bytes: &[u8]) -> i64 {
@@ -437,7 +437,7 @@ pub unsafe fn reovim_do_ecmd(
             crate::command::ex_docmd_retired::check_arg_idx(super::ranges::cur_window());
             if !auto_buffer {
                 super::ex_cmds_retired::curwin_init();
-                for window in LiveTabpage::all().flat_map(LiveTabpage::windows) {
+                for window in reovim_base::live_state::all_windows() {
                     if window.read(win::BUFFER) == super::ranges::cur_buffer() {
                         super::ex_cmds_retired::foldUpdateAll(window.as_ptr());
                     }

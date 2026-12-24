@@ -5,14 +5,13 @@ fn grid_host() -> *const crate::grid::controller::GridCtl {
 }
 use crate::screen::Screen;
 use crate::value::window::host::{
-    buffers_live_iter, curbuf_live, curtab_live, curwin_live, firstwin_live, is_window_aucmd,
-    tabpages_live_iter,
+    buffers_live_iter, curbuf_live, curwin_live, firstwin_live, is_window_aucmd,
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::arena::WindowId;
+use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::click_table::{self, ClickAction, ClickArea, ClickTable};
 use reovim_state::typed_refs::{
     BufferRef, FieldOffset, LiveWindow, WindowRef, WindowTag, buf, win,
@@ -937,9 +936,9 @@ export!(reovim_ui_ext_tabline_update, () -> (), {
     use crate::decoration::{ApiData, ApiObject};
     let handle = |kind, handle: i64| ApiObject { kind, data: ApiData { integer: handle } };
     with_scratch_arena(|arena| {
-        let cur_tab_ptr = curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
+        let cur_tab_ptr = reovim_base::live_state::current_tab().map_or(ptr::null_mut(), |t| t.as_ptr());
         let cur_win = curwin_live();
-        let tabs: Vec<ApiObject> = tabpages_live_iter()
+        let tabs: Vec<ApiObject> = TabpageId::all()
             .map(|tab| {
                 let win = if tab.as_ptr() == cur_tab_ptr { cur_win } else { tab.current_win() };
                 if let Some(w) = win && let Some(b) = w.buffer() {
@@ -960,7 +959,7 @@ export!(reovim_ui_ext_tabline_update, () -> (), {
             })
             .collect();
         retired::reovim_status_tabline_event(
-            curtab_live().map_or(0, |t| t.handle()) as i64,
+            reovim_base::live_state::current_tab().map_or(0, |t| t.handle()) as i64,
             arena_array_of(Some(arena), &tabs),
             curbuf_live().map_or(0, |b| b.number()) as i64,
             arena_array_of(Some(arena), &buffers),
@@ -1038,7 +1037,7 @@ export!(reovim_draw_tabline, () -> (), {
     if reovim_base::option_values::TABLINE.first_byte() != 0 {
         reovim_win_redr_custom(ptr::null_mut(), false, false, false);
     } else {
-        let total_tabs = tabpages_live_iter().count() as i32;
+        let total_tabs = TabpageId::all().count() as i32;
         let mut column = 0;
         let cols = *s.columns();
         let arabic = reovim_base::live_state::arabic_shaping();
@@ -1047,9 +1046,9 @@ export!(reovim_draw_tabline, () -> (), {
         let tab_width = (if total_tabs > 0 { (cols - 1 + total_tabs / 2) / total_tabs } else { 0 }).max(6);
         let mut attr = inactive;
         let mut count = 0;
-        let cur_tab_ptr = curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
+        let cur_tab_ptr = reovim_base::live_state::current_tab().map_or(ptr::null_mut(), |t| t.as_ptr());
         let topframe = reovim_base::frame_store::topframe();
-        for tab in tabpages_live_iter() {
+        for tab in TabpageId::all() {
             if column >= cols - 4 { break; }
             let start = column;
             let (current_window_live, mut win_opt) = if tab.as_ptr() == cur_tab_ptr {

@@ -173,11 +173,9 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
 ) {
     // SAFETY: Caller guarantees tab/window chains and `b` remain live on the main thread.
     unsafe {
-        for tab in LiveTabpage::all() {
-            for win in tab.windows().map(LiveWindow::raw) {
-                if win.read(win::BUFFER) == b {
-                    invalidate_window(win.as_live(), line, col, end, extra);
-                }
+        for win in reovim_base::live_state::all_windows().map(LiveWindow::raw) {
+            if win.read(win::BUFFER) == b {
+                invalidate_window(win.as_live(), line, col, end, extra);
             }
         }
     }

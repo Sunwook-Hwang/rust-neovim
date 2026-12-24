@@ -17,9 +17,8 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_base::typed_refs::LiveTabpage;
 use reovim_features::ex_command::ExCommand;
-use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, win};
+use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 
 const IOSIZE: usize = 1025;
 const IDS: [i32; 14] = [0, 1, 2048, 1, 1, 43, 0, 16, 1, 32, 8, 1, 6, 2];
@@ -30,7 +29,7 @@ use super::ex_cmds_retired::{
 };
 
 fn move_folds(first: i32, last: i32, dest: i32) {
-    for win in LiveTabpage::all().flat_map(LiveTabpage::windows) {
+    for win in reovim_base::live_state::all_windows() {
         if win.read(win::BUFFER) == super::ranges::cur_buffer() {
             foldMoveRange(
                 win.as_ptr(),

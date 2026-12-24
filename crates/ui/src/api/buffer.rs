@@ -48,8 +48,8 @@ use core::{ffi::c_void, mem, ptr};
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
 
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveTabpage, LiveWindow, LiveWindowMut,
-    buf as buf_fields, win as win_fields,
+    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, buf as buf_fields,
+    win as win_fields,
 };
 
 const ML_NUMBER: FieldOffset<BufferTag, i32> =
@@ -141,25 +141,11 @@ use super::helpers::{
 use crate::screen::load as read;
 
 fn for_each_window_for_buf_mut(b: LiveBuffer<'_>, mut f: impl FnMut(&mut LiveWindowMut<'_>)) {
-    let curtab_raw = crate::value::window::host::curtab_live().map(LiveTabpage::raw);
-    let mut tab_opt = crate::value::window::host::firsttab_live_mut();
-    while let Some(mut tab) = tab_opt {
-        let is_curtab = curtab_raw.is_some_and(|ct| ct == tab.as_ref().raw());
-        {
-            let mut win_opt = if is_curtab {
-                crate::value::window::host::firstwin_live_mut()
-            } else {
-                tab.first_win_mut()
-            };
-            while let Some(mut win) = win_opt {
-                if win.as_ref().buffer().is_some_and(|wb| wb.raw() == b.raw()) {
-                    f(&mut win);
-                }
-                win_opt = win.into_next();
-            }
+    reovim_base::live_state::for_each_window_mut(|win| {
+        if win.as_ref().buffer().is_some_and(|wb| wb.raw() == b.raw()) {
+            f(win);
         }
-        tab_opt = tab.into_next();
-    }
+    });
 }
 
 fn ensure_loaded_live<'a>(id: i32, e: &mut Error) -> Option<LiveBuffer<'a>> {

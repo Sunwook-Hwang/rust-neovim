@@ -5,9 +5,10 @@ use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr;
 use reovim_base::arena::FrameId;
+use reovim_base::arena::TabpageId;
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, FrameLayout, LiveBuffer, LiveBufferMut, LiveTabpage,
-    LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef, WindowRef, WindowTag, buf, win,
+    BufferRef, BufferTag, FieldOffset, FrameLayout, LiveBuffer, LiveBufferMut, LiveWindow,
+    LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
 
 /// `offsetof(win_T, w_grid_view)` (`GridView`).
@@ -1374,29 +1375,29 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
         );
         if !crate::ui::reovim_ui_has(4) {
             let cur_rows = host::rows_val();
-            let cur_tab_ptr = host::curtab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+            let cur_tab_ptr = reovim_base::live_state::current_tabpage_ptr();
             if let Some(clamped) = clamp_tab_cmdheight(
                 reovim_base::option_values::CMDHEIGHT.get(),
                 cur_rows,
                 crate::value::window::control::min_rows(cur_tab_ptr),
             ) {
                 reovim_base::option_values::CMDHEIGHT.set(clamped);
-                if let Some(cur_tab) = host::curtab_live_mut() {
-                    cur_tab.id().set_ch_used(clamped);
+                if let Some(cur_tab) = reovim_base::live_state::current_tab() {
+                    cur_tab.set_ch_used(clamped);
                 }
             }
-            let mut tab = host::firsttab_live_mut();
+            let mut tab = reovim_base::tabpage_store::first();
             while let Some(t) = tab {
                 if t.as_ptr() != cur_tab_ptr
                     && let Some(clamped) = clamp_tab_cmdheight(
-                        t.id().ch_used(),
+                        t.ch_used(),
                         cur_rows,
                         crate::value::window::control::min_rows(t.as_ptr()),
                     )
                 {
-                    t.id().set_ch_used(clamped);
+                    t.set_ch_used(clamped);
                 }
-                tab = t.into_next();
+                tab = t.next();
             }
         }
         let height = host::rows_val();
@@ -1677,8 +1678,8 @@ pub fn reovim_update_screen() -> i32 {
                 host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
                 kind >= 40,
             );
-            let cur_tab_ptr = host::curtab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
-            for t in host::tabpages_live_iter() {
+            let cur_tab_ptr = reovim_base::live_state::current_tabpage_ptr();
+            for t in TabpageId::all() {
                 if t.as_ptr() != cur_tab_ptr
                     && let Some(tw) = t.current_win()
                 {

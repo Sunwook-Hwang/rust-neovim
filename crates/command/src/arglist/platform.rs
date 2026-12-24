@@ -5,6 +5,7 @@ use crate::{
     options::load,
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::arena::TabpageId;
 
 pub(crate) fn reovim_arglist_expand_startup(
     numbers: *const i32,
@@ -59,8 +60,8 @@ pub(crate) fn reovim_arglist_adjust_slashes(h: &Host) {
         return;
     };
     adjust_list(h.global, adjust);
-    let cur_tab = host::curtab_live();
-    for tp in host::tabpages_live_iter() {
+    let cur_tab = reovim_base::live_state::current_tab();
+    for tp in TabpageId::all() {
         if Some(tp) == cur_tab {
             for win in host::windows_live_iter() {
                 let list = list_of(win);

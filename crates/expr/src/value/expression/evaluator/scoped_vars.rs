@@ -5,16 +5,14 @@ use crate::value::window::{SwitchWin, find_win_by_nr_live_view, host, tab_scope}
 use reovim_base::arena::TabpageId;
 use reovim_base::tabpage_store;
 use reovim_features::safe_facade::TypvalRef;
-use reovim_state::typed_refs::{
-    BufferRef, FieldOffset, LiveBuffer, LiveRef, LiveTabpage, LiveWindow, buf, win,
-};
+use reovim_state::typed_refs::{BufferRef, FieldOffset, LiveBuffer, LiveRef, LiveWindow, buf, win};
 
 /// The object whose variable or option is read.
 #[derive(Clone, Copy)]
 enum Scope<'a> {
     Buffer(LiveBuffer<'a>),
     Window(LiveWindow<'a>),
-    Tab(LiveTabpage<'a>),
+    Tab(TabpageId),
 }
 
 /// The value of a scope's own dictionary item: a Dictionary holding its variables.
@@ -27,7 +25,7 @@ impl Scope<'_> {
         match self {
             Self::Buffer(b) => Some(scope_dict_value(b, buf::SCOPE_VARIABLE)),
             Self::Window(w) => Some(scope_dict_value(w, win::WINVAR)),
-            Self::Tab(t) => tab_scope::value(t.id()),
+            Self::Tab(t) => tab_scope::value(t),
         }
     }
 
@@ -121,7 +119,7 @@ impl Drop for AutocmdBuffer {
 /// if it is not the current one. `None` if the switch failed.
 fn in_window<R>(
     window: LiveWindow<'_>,
-    tab: Option<LiveTabpage<'_>>,
+    tab: Option<TabpageId>,
     f: impl FnOnce() -> R,
 ) -> Option<R> {
     struct Restore(SwitchWin);
@@ -130,7 +128,7 @@ fn in_window<R>(
             crate::value::window::restore_win_live(&mut self.0, true);
         }
     }
-    if tab == host::curtab_live() && Some(window) == host::curwin_live() {
+    if tab == reovim_base::live_state::current_tab() && Some(window) == host::curwin_live() {
         return Some(f());
     }
     let mut saved = Restore(SwitchWin::default());
@@ -156,18 +154,18 @@ fn value_or_default(
     }
 }
 
-fn tab_argument<'a>(arg: &Value) -> Option<LiveTabpage<'a>> {
+fn tab_argument(arg: &Value) -> Option<TabpageId> {
     crate::value::window::find_tabpage_live(safe_tv::number_or_minus_one(arg) as i32)
 }
 
-fn window_argument<'a>(arg: &Value, tab: Option<LiveTabpage<'a>>) -> Option<LiveWindow<'a>> {
+fn window_argument<'a>(arg: &Value, tab: Option<TabpageId>) -> Option<LiveWindow<'a>> {
     find_win_by_nr_live_view(
         TypvalRef::from_ref(arg).get_number_or_minus_one() as i32,
         tab,
     )
 }
 
-fn window_value(tab: Option<LiveTabpage<'_>>, window: &Value, rest: &[Value], ret: &mut Value) {
+fn window_value(tab: Option<TabpageId>, window: &Value, rest: &[Value], ret: &mut Value) {
     let window = window_argument(window, tab);
     let mut buf = [0u8; 65];
     let name = rest
@@ -183,7 +181,7 @@ fn window_value(tab: Option<LiveTabpage<'_>>, window: &Value, rest: &[Value], re
 
 pub(crate) fn reovim_f_getwinvar(args: &mut [Value], ret: &mut Value) {
     if let [window, rest @ ..] = args {
-        window_value(host::curtab_live(), window, rest, ret);
+        window_value(reovim_base::live_state::current_tab(), window, rest, ret);
     }
 }
 
@@ -218,7 +216,7 @@ pub(crate) fn reovim_f_gettabvar(args: &mut [Value], ret: &mut Value) {
     // The first window of the current tab page is not stored in the tab page itself.
     let window = tab.and_then(|t| {
         t.first_win()
-            .filter(|_| tab != host::curtab_live())
+            .filter(|_| tab != reovim_base::live_state::current_tab())
             .or_else(host::firstwin_live)
     });
     value_or_default(rest.first(), ret, |ret| {
@@ -238,7 +236,7 @@ fn set_scoped_variable(scope: u8, name: &CStr, value: &mut Value) {
     unsafe { eval_host::set_var(full.as_ptr(), full.len(), value, true) };
 }
 
-fn set_window_value(tab: Option<LiveTabpage<'_>>, args: &mut [Value]) {
+fn set_window_value(tab: Option<TabpageId>, args: &mut [Value]) {
     let [window, name, value, ..] = args else {
         return;
     };
@@ -255,7 +253,7 @@ fn set_window_value(tab: Option<LiveTabpage<'_>>, args: &mut [Value]) {
 
 pub(crate) fn reovim_f_setwinvar(args: &mut [Value], _ret: &mut Value) {
     if !safe_tv::is_secure() {
-        set_window_value(host::curtab_live(), args);
+        set_window_value(reovim_base::live_state::current_tab(), args);
     }
 }
 
@@ -303,13 +301,13 @@ pub(crate) fn reovim_f_settabvar(args: &mut [Value], _ret: &mut Value) {
     let (Some(name), Some(target)) = (safe_tv::get_string_buf(name, &mut buf), target) else {
         return;
     };
-    let original = host::curtab_live().map(LiveTabpage::id);
+    let original = reovim_base::live_state::current_tab();
     let last_used = tabpage_store::last_used();
     host::goto_tabpage_live(target, false, false);
     set_scoped_variable(b't', name, value);
     // Setting the variable can run a dictionary watcher that closes either tab page.
     let still_open = |tab: Option<TabpageId>| tab.filter(|tab| tab.slot().is_some());
-    if let Some(original) = still_open(original).and_then(LiveTabpage::from_id) {
+    if let Some(original) = still_open(original) {
         host::goto_tabpage_live(original, false, false);
         if still_open(last_used).is_some() {
             tabpage_store::set_last_used(last_used);

@@ -57,7 +57,7 @@ impl DirScope {
                 let window = host::curwin_live()?;
                 CString::new(window_dir(window, win::PREVDIR)?).ok()
             }
-            Self::Tabpage => host::curtab_live()?.id().previous_dir(),
+            Self::Tabpage => reovim_base::live_state::current_tab()?.previous_dir(),
             Self::Global => PREVIOUS_GLOBALDIR.get(),
         }
     }
@@ -66,8 +66,8 @@ impl DirScope {
         match self {
             Self::Window => replace_window_dir(win::PREVDIR, dir.as_deref()),
             Self::Tabpage => {
-                if let Some(tab) = host::curtab_live() {
-                    tab.id().set_previous_dir(dir);
+                if let Some(tab) = reovim_base::live_state::current_tab() {
+                    tab.set_previous_dir(dir);
                 }
             }
             Self::Global => {
@@ -150,7 +150,7 @@ fn print_working_directory() {
         let reason = reovim_base::editor_globals::last_chdir_reason().unwrap_or_else(|| {
             pwd_scope_label(
                 host::curwin_live().is_some_and(|w| window_dir(w, win::LOCALDIR).is_some()),
-                host::curtab_live().is_some_and(|tab| tab.id().has_local_dir()),
+                reovim_base::live_state::current_tab().is_some_and(|tab| tab.has_local_dir()),
             )
         });
         smsg_bytes(0, &[b"[", reason.to_bytes(), b"] ", &cwd].concat());
@@ -163,9 +163,9 @@ fn print_working_directory() {
 fn post_chdir(scope: DirScope, trigger: bool) {
     replace_window_dir(win::LOCALDIR, None);
     if scope != DirScope::Window
-        && let Some(tab) = host::curtab_live()
+        && let Some(tab) = reovim_base::live_state::current_tab()
     {
-        tab.id().replace_local_dir(None);
+        tab.replace_local_dir(None);
     }
     if scope != DirScope::Global && !GLOBALDIR.is_set() {
         // Leaving the local directory goes back to where the scope came from.
@@ -181,8 +181,8 @@ fn post_chdir(scope: DirScope, trigger: bool) {
             GLOBALDIR.take();
         }
         DirScope::Tabpage => {
-            if let Some(tab) = host::curtab_live() {
-                tab.id().replace_local_dir(Some(cwd.clone()));
+            if let Some(tab) = reovim_base::live_state::current_tab() {
+                tab.replace_local_dir(Some(cwd.clone()));
             }
         }
         DirScope::Window => replace_window_dir(win::LOCALDIR, Some(&cwd)),

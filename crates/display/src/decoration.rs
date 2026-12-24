@@ -2,7 +2,7 @@
 use core::ffi::c_void;
 use core::ptr;
 use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveTabpage, LiveWindow, LiveWindowMut, win,
+    BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, win,
 };
 
 const BUF_SIGN_MAX: FieldOffset<BufferTag, i32> = FieldOffset::new(12432);
@@ -1269,29 +1269,17 @@ pub unsafe extern "C" fn reovim_decor_redraw(
     redraw(&Decorations, buf, row1, row2, col1, decor);
 }
 fn recompute_number_width(_h: &Decorations, buffer: LiveBuffer<'_>, unplace: bool) {
-    // SAFETY: Walks live tabpage and window chains on the main editor thread.
-    unsafe {
-        let cur_tab = reovim_base::live_state::current_tabpage_ptr();
-        let mut tab_opt = LiveTabpage::first();
-        while let Some(tab) = tab_opt {
-            let mut win_opt = if tab.as_ptr() == cur_tab {
-                LiveWindow::from_raw(*crate::value::window::host::first_win())
-            } else {
-                tab.first_win()
-            };
-            while let Some(win) = win_opt {
-                if win.buffer().is_some_and(|b| b.raw() == buffer.raw())
-                    && win.read(win::MIN_SIGN_WIDTH) == -2
-                    && (win.read(win::NUMBER) != 0 || win.read(win::RELATIVENUMBER) != 0)
-                    && (unplace || win.read(win::NRWIDTH_WIDTH) < 2)
-                {
-                    let mut win_mut =
-                        LiveWindowMut::from_raw(win.as_ptr()).expect("non-null window");
-                    win_mut.write(win::NRWIDTH_LINES, 0);
-                }
-                win_opt = win.next();
-            }
-            tab_opt = tab.next();
+    for win in reovim_base::live_state::all_windows() {
+        if win.buffer().is_some_and(|b| b.raw() == buffer.raw())
+            && win.read(win::MIN_SIGN_WIDTH) == -2
+            && (win.read(win::NUMBER) != 0 || win.read(win::RELATIVENUMBER) != 0)
+            && (unplace || win.read(win::NRWIDTH_WIDTH) < 2)
+        {
+            // SAFETY: The window is listed, so it is live, and nothing else borrows it here.
+            let window = unsafe { LiveWindowMut::from_raw(win.as_ptr()) };
+            window
+                .expect("a listed window")
+                .write(win::NRWIDTH_LINES, 0);
         }
     }
 }

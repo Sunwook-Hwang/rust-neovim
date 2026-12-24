@@ -5,7 +5,7 @@ use super::{
 };
 use core::ffi::c_void;
 use reovim_base::arena::TabpageId;
-use reovim_base::typed_refs::{BufferRef, LiveTabpage};
+use reovim_base::typed_refs::BufferRef;
 
 struct Edit {
     first: i32,
@@ -195,7 +195,7 @@ pub unsafe extern "C" fn reovim_diff_mark_adjust(
     let Some(buffer) = BufferRef::from_raw(buf) else {
         return;
     };
-    for tab in LiveTabpage::all().map(LiveTabpage::id) {
+    for tab in TabpageId::all() {
         if let Some(slot) = tab.with_diff(|diff| diff.slot(buffer)) {
             diff_mark_adjust_tp(tab, slot, Edit::new(first, last, amount, after));
         }

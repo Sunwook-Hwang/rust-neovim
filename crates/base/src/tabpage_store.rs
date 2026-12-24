@@ -18,7 +18,8 @@ use std::ffi::CString;
 
 use crate::arena::{FrameId, SlotArena, TabpageId, TabpageTag, report_stale};
 use crate::diff_store::TabDiff;
-use crate::typed_refs::WindowRef;
+use crate::live_state;
+use crate::typed_refs::{LiveWindow, LiveWindowMut, WindowRef, listed_window, listed_window_mut};
 
 /// Tab pages from left to right. Slot 0 is the leftmost one.
 struct TabOrder<T> {
@@ -280,6 +281,32 @@ impl TabpageId {
         STORE.with_borrow(|store| store.order.after(self))
     }
 
+    /// Every tab page from left to right. The successor is looked up after the loop body ran.
+    pub fn all() -> impl Iterator<Item = Self> {
+        let mut last: Option<Self> = None;
+        core::iter::from_fn(move || {
+            last = last.map_or_else(first, Self::next);
+            last
+        })
+        .fuse()
+    }
+
+    /// Windows of this tab page. The current one keeps its list in `firstwin`; its own
+    /// `tp_firstwin` is stale until it is left.
+    pub fn windows<'a>(self) -> impl Iterator<Item = LiveWindow<'a>> {
+        let first = if current() == Some(self) {
+            live_state::windows().next()
+        } else {
+            self.first_win()
+        };
+        core::iter::successors(first, |win| win.next())
+    }
+
+    /// Whether the tab page is in the list (nvim's `valid_tabpage()`). `false` for a freed one.
+    pub fn is_listed(self) -> bool {
+        self.slot().is_some()
+    }
+
     /// Slot in the list, counted from 0, or `None` when it is not listed.
     pub fn slot(self) -> Option<usize> {
         STORE.with_borrow(|store| store.order.slot_of(self))
@@ -307,14 +334,12 @@ impl TabpageId {
     }
 
     #[track_caller]
-    fn fields(self) -> Fields {
-        match STORE.with_borrow(|store| store.arena.get(self).map(|tab| tab.fields)) {
-            Some(fields) => fields,
-            None => {
-                report_stale("tab page read", self);
-                Fields::EMPTY
-            }
-        }
+    fn read<R: Default>(self, get: impl FnOnce(&Fields) -> R) -> R {
+        let found = STORE.with_borrow(|store| store.arena.get(self).map(|tab| get(&tab.fields)));
+        found.unwrap_or_else(|| {
+            report_stale("tab page read", self);
+            R::default()
+        })
     }
 
     #[track_caller]
@@ -423,12 +448,12 @@ impl TabpageId {
 
     #[track_caller]
     pub fn handle(self) -> i32 {
-        self.fields().handle
+        self.read(|fields| fields.handle)
     }
 
     #[track_caller]
     pub fn frame(self) -> Option<FrameId> {
-        self.fields().frame.filter(|frame| frame.is_live())
+        self.read(|fields| fields.frame.filter(|frame| frame.is_live()))
     }
 
     #[track_caller]
@@ -437,8 +462,8 @@ impl TabpageId {
     }
 
     #[track_caller]
-    pub fn current_win(self) -> Option<WindowRef> {
-        self.fields().current_win
+    pub fn current_win<'a>(self) -> Option<LiveWindow<'a>> {
+        self.read(|fields| fields.current_win).map(listed_window)
     }
 
     #[track_caller]
@@ -447,8 +472,8 @@ impl TabpageId {
     }
 
     #[track_caller]
-    pub fn prev_win(self) -> Option<WindowRef> {
-        self.fields().prev_win
+    pub fn prev_win<'a>(self) -> Option<LiveWindow<'a>> {
+        self.read(|fields| fields.prev_win).map(listed_window)
     }
 
     #[track_caller]
@@ -457,8 +482,14 @@ impl TabpageId {
     }
 
     #[track_caller]
-    pub fn first_win(self) -> Option<WindowRef> {
-        self.fields().first_win
+    pub fn first_win<'a>(self) -> Option<LiveWindow<'a>> {
+        self.read(|fields| fields.first_win).map(listed_window)
+    }
+
+    /// [`Self::first_win`] with field write access.
+    #[track_caller]
+    pub fn first_win_mut<'a>(self) -> Option<LiveWindowMut<'a>> {
+        self.read(|fields| fields.first_win).map(listed_window_mut)
     }
 
     #[track_caller]
@@ -467,8 +498,8 @@ impl TabpageId {
     }
 
     #[track_caller]
-    pub fn last_win(self) -> Option<WindowRef> {
-        self.fields().last_win
+    pub fn last_win<'a>(self) -> Option<LiveWindow<'a>> {
+        self.read(|fields| fields.last_win).map(listed_window)
     }
 
     #[track_caller]
@@ -478,7 +509,7 @@ impl TabpageId {
 
     #[track_caller]
     pub fn old_rows(self) -> i32 {
-        self.fields().old_rows
+        self.read(|fields| fields.old_rows)
     }
 
     #[track_caller]
@@ -488,7 +519,7 @@ impl TabpageId {
 
     #[track_caller]
     pub fn old_columns(self) -> i32 {
-        self.fields().old_columns
+        self.read(|fields| fields.old_columns)
     }
 
     #[track_caller]
@@ -498,7 +529,7 @@ impl TabpageId {
 
     #[track_caller]
     pub fn ch_used(self) -> i64 {
-        self.fields().ch_used
+        self.read(|fields| fields.ch_used)
     }
 
     #[track_caller]
@@ -508,7 +539,7 @@ impl TabpageId {
 
     #[track_caller]
     pub fn closed_pre(self) -> bool {
-        self.fields().closed_pre
+        self.read(|fields| fields.closed_pre)
     }
 
     #[track_caller]
@@ -520,7 +551,7 @@ impl TabpageId {
     #[track_caller]
     pub fn snapshot(self, index: i32) -> Option<FrameId> {
         let slot = usize::try_from(index).ok()?;
-        let frame = self.fields().snapshots.get(slot).copied()?;
+        let frame = self.read(|fields| fields.snapshots.get(slot).copied().flatten());
         frame.filter(|frame| frame.is_live())
     }
 
@@ -542,7 +573,7 @@ mod tests {
     use super::TabOrder;
     use crate::arena::TabpageId;
     use crate::diff_store::Block;
-    use crate::typed_refs::WindowRef;
+    use crate::typed_refs::{LiveWindow, WindowRef};
 
     fn order(tabs: &str) -> TabOrder<char> {
         let mut order = TabOrder::new();
@@ -648,7 +679,6 @@ mod tests {
         assert_eq!(TabpageId::from_ptr(address), None);
 
         assert_eq!(left.next(), None);
-        assert_eq!(TabpageId::unknown().next(), None);
 
         let reused = TabpageId::alloc(3);
         assert_eq!(reused.as_ptr(), address);
@@ -691,7 +721,8 @@ mod tests {
         tab.set_last_win(last);
         tab.set_ch_used(4);
         tab.set_closed_pre(true);
-        assert_eq!((tab.first_win(), tab.last_win()), (first, last));
+        let raw = |win: Option<LiveWindow<'_>>| win.map(LiveWindow::raw);
+        assert_eq!((raw(tab.first_win()), raw(tab.last_win())), (first, last));
         assert_eq!((tab.ch_used(), tab.closed_pre()), (4, true));
         assert_eq!((other.first_win(), other.last_win()), (None, None));
         assert_eq!((other.ch_used(), other.closed_pre()), (1, false));

@@ -7,9 +7,8 @@ use super::{
     view::{ViewOptions, put_view},
 };
 use core::ffi::{CStr, c_void};
-use reovim_base::typed_refs::{
-    LiveBuffer, LiveTabpage, LiveWinInfo, LiveWindow, WindowRef, buf, fmark, win,
-};
+use reovim_base::arena::TabpageId;
+use reovim_base::typed_refs::{LiveBuffer, LiveWinInfo, LiveWindow, WindowRef, buf, fmark, win};
 use std::io::Write;
 
 // No callbacks occur in this predicate. Combine selection with edit eligibility
@@ -148,9 +147,9 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
         {
             return false;
         }
-        let first_tab = crate::value::window::host::firsttab_live();
+        let first_tab = reovim_base::tabpage_store::first();
         let mut restore_tabline = false;
-        if show_tabline == 1 && first_tab.and_then(LiveTabpage::next).is_some() {
+        if show_tabline == 1 && first_tab.and_then(TabpageId::next).is_some() {
             if !out.put_line("set stal=2") {
                 return false;
             }
@@ -164,11 +163,11 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
                 }
                 tab_opt = tab.next();
             }
-            if first_tab.and_then(LiveTabpage::next).is_some() && !out.put_line("tabrewind") {
+            if first_tab.and_then(TabpageId::next).is_some() && !out.put_line("tabrewind") {
                 return false;
             }
         }
-        let current_tab = crate::value::window::host::curtab_live();
+        let current_tab = reovim_base::live_state::current_tab();
         let first_window = crate::value::window::host::firstwin_live();
         let current_window_ref = crate::value::window::host::curwin_live().map(LiveWindow::raw);
         let mut restore_dimensions = false;
@@ -267,7 +266,7 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
                 return false;
             }
             if ssop_flags & 4096 != 0
-                && let Some(dir) = tab.id().local_dir()
+                && let Some(dir) = tab.local_dir()
             {
                 if !out.put_bytes(b"tcd ")
                     || !ses_put_fname(out, dir.as_ptr().cast())
@@ -311,7 +310,7 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
         }
         if ssop_flags & 32768 != 0 {
             let tab_index = super::retired::tabpage_index(
-                current_tab.map_or(core::ptr::null_mut(), LiveTabpage::as_ptr),
+                current_tab.map_or(core::ptr::null_mut(), TabpageId::as_ptr),
             );
             if writeln!(out, "tabnext {tab_index}").is_err() {
                 return false;

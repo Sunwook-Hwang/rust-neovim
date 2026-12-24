@@ -1,6 +1,5 @@
 //! Temporary window and deferred-event controllers preserve handle and borrowed-buffer lifetimes.
 use super::{dispatch, engine, execution, field};
-use crate::value::window::host;
 use crate::{
     event::multiqueue::{self, Event},
     hashtab,
@@ -13,10 +12,7 @@ use core::{
     ptr,
 };
 use reovim_base::buffer_store::BufferNumber;
-use reovim_base::{
-    editor_globals,
-    typed_refs::{LiveBuffer, LiveTabpage},
-};
+use reovim_base::{arena::TabpageId, editor_globals, typed_refs::LiveBuffer};
 use std::{cell::RefCell, ffi::CString};
 #[repr(C)]
 pub struct WindowSlot {
@@ -102,7 +98,7 @@ std::thread_local! {
 /// Takes the global directory and the one of the current tab page; returns the id restoring them.
 fn stash_directories() -> u64 {
     let global = editor_globals::GLOBALDIR.take();
-    let tab = host::curtab_live().and_then(|tab| tab.id().replace_local_dir(None));
+    let tab = reovim_base::live_state::current_tab().and_then(|tab| tab.replace_local_dir(None));
     STASHED_DIRS.with_borrow_mut(|stash| {
         let id = stash.last().map_or(1, |last| last.id + 1);
         stash.push(StashedDirs { id, global, tab });
@@ -118,8 +114,8 @@ fn unstash_directories(id: u64) {
         Some(stash.remove(at))
     });
     if let Some(StashedDirs { global, tab, .. }) = stashed {
-        if let Some(current) = host::curtab_live() {
-            current.id().replace_local_dir(tab);
+        if let Some(current) = reovim_base::live_state::current_tab() {
+            current.replace_local_dir(tab);
         }
         editor_globals::GLOBALDIR.replace(global);
     }
@@ -229,9 +225,9 @@ fn restore(save: &mut AutoCommandSave) {
             dispatch::reovim_autocmd_block();
             if *current != temporary {
                 let owner =
-                    LiveTabpage::all().find(|tab| tab.windows().any(|w| w.as_ptr() == temporary));
+                    TabpageId::all().find(|tab| tab.windows().any(|w| w.as_ptr() == temporary));
                 if let Some(tab) = owner {
-                    if tab.as_ptr() != reovim_base::live_state::current_tabpage_ptr() {
+                    if Some(tab) != reovim_base::live_state::current_tab() {
                         super::retired::goto_tabpage_tp(tab.as_ptr(), true, true);
                     }
                     super::retired::win_goto(temporary);

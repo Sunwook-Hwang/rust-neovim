@@ -44,7 +44,7 @@ pub(crate) fn called_emsg() -> i32 {
 }
 #[inline]
 pub(crate) fn first_tabpage() -> *mut c_void {
-    crate::value::window::host::firsttab_live().map_or(ptr::null_mut(), |t| t.as_ptr())
+    reovim_base::tabpage_store::first().map_or(ptr::null_mut(), |t| t.as_ptr())
 }
 #[inline]
 pub(crate) fn curbuf() -> *mut c_void {

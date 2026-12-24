@@ -1,11 +1,5 @@
 //! Restore selected ShaDa records into live editor state with timestamp and ownership checks.
-use super::{
-    emit::{Replacement, walk_windows},
-    history::*,
-    parse::reovim_shada_read_next_item,
-    snapshots::*,
-    *,
-};
+use super::{emit::Replacement, history::*, parse::reovim_shada_read_next_item, snapshots::*, *};
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark as free_fmark;
 use crate::{
     options::magic_isset,
@@ -385,7 +379,7 @@ impl Restore {
             }
         }
         if !self.changed.is_empty() {
-            walk_windows(|w| {
+            reovim_base::live_state::for_each_window_mut(|w| {
                 if let Some(b) = w.as_ref().buffer()
                     && self.changed.contains(&(b.as_ptr() as usize))
                 {

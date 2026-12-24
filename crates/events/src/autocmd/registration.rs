@@ -15,10 +15,10 @@ use core::{
     ptr,
     sync::atomic::{AtomicU64, Ordering},
 };
+use reovim_base::arena::TabpageId;
 use reovim_base::globals_retired::{
     RegexCompileKey, regex_compile_options_key, regex_program_embeds_state,
 };
-use reovim_base::typed_refs::LiveTabpage;
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::sync::OnceLock;
@@ -371,7 +371,7 @@ fn register_bytes(
                     && !registry::has_commands(EVENTS[4])
                 {
                     let saved = reovim_base::live_state::current_tabpage_ptr();
-                    for tab in LiveTabpage::all() {
+                    for tab in TabpageId::all() {
                         super::retired::unuse_tabpage(
                             reovim_base::live_state::current_tabpage_ptr(),
                         );

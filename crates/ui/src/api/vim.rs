@@ -2,6 +2,7 @@
 #![allow(clippy::too_many_arguments)]
 use super::variables::{Scope, Variables, report_missing_key};
 use core::cell::Cell;
+use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
@@ -36,7 +37,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_state::typed_refs::{BufferTag, LiveBufferMut, LiveTabpage, LiveWindow, buf, win};
+use reovim_state::typed_refs::{BufferTag, LiveBufferMut, LiveWindow, buf, win};
 
 #[repr(C)]
 pub struct ContextOptions {
@@ -362,19 +363,8 @@ fn list_buffers(arena: Option<&mut Arena>) -> Array {
         .collect();
     helpers::arena_array_of(arena, &items)
 }
-fn first_window<'a>(tab: LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
-    if crate::value::window::host::curtab_live().is_some_and(|ct| ct.as_ptr() == tab.as_ptr()) {
-        crate::value::window::host::firstwin_live()
-    } else {
-        tab.first_win()
-    }
-}
-fn tab_windows_live<'a>(tab: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {
-    core::iter::successors(first_window(tab), |w| w.next())
-}
 fn list_windows(arena: Option<&mut Arena>) -> Array {
-    let items: Vec<Object> = crate::value::window::host::tabpages_live_iter()
-        .flat_map(tab_windows_live)
+    let items: Vec<Object> = reovim_base::live_state::all_windows()
         .map(|w| Object {
             kind: 9,
             data: ApiData {
@@ -385,7 +375,7 @@ fn list_windows(arena: Option<&mut Arena>) -> Array {
     helpers::arena_array_of(arena, &items)
 }
 fn list_tabs(arena: Option<&mut Arena>) -> Array {
-    let items: Vec<Object> = crate::value::window::host::tabpages_live_iter()
+    let items: Vec<Object> = TabpageId::all()
         .map(|t| Object {
             kind: 10,
             data: ApiData {
@@ -402,7 +392,7 @@ fn get_current_window() -> i32 {
     crate::value::window::host::curwin_live().map_or(0, |w| w.handle())
 }
 fn get_current_tab() -> i32 {
-    crate::value::window::host::curtab_live().map_or(0, |t| t.handle())
+    reovim_base::live_state::current_tab().map_or(0, |t| t.handle())
 }
 fn parse_context_type_flag(name: &[u8]) -> Option<i32> {
     match name {
@@ -1062,14 +1052,11 @@ fn set_current_window(id: i32, err: &mut Error) {
     let tab = window::reovim_win_find_tabpage(win_ptr);
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
-    // SAFETY: `win_ptr` and `tab` are live window/tabpage pointers on the main thread.
-    unsafe {
-        if win_buf != cur_buf {
-            // This is the existing input owner service, not the original API body.
-            crate::value::window::eval_retired::reset_VIsual_and_resel();
-        }
-        window::reovim_goto_tabpage_win(tab, win_ptr);
+    if win_buf != cur_buf {
+        // This is the existing input owner service, not the original API body.
+        crate::value::window::eval_retired::reset_VIsual_and_resel();
     }
+    window::reovim_goto_tabpage_win(tab, win_ptr);
     helpers::try_leave(&saved, err);
 }
 fn set_current_tab(id: i32, err: &mut Error) {
@@ -1078,10 +1065,7 @@ fn set_current_tab(id: i32, err: &mut Error) {
     };
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
-    // SAFETY: `tab` is a live `tabpage_T` on the main thread.
-    unsafe {
-        window::reovim_goto_tabpage_tp(tab.as_ptr(), true, true);
-    }
+    window::reovim_goto_tabpage_tp(tab.as_ptr(), true, true);
     helpers::try_leave(&saved, err);
 }
 fn current_line() -> (i32, i64) {
@@ -1871,8 +1855,8 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             let mut flush_flag = opts.flush;
             if let Some(wref) = win {
                 redraw_status(wref, opts, &mut flush_flag);
-            } else if let Some(ct) = crate::value::window::host::curtab_live() {
-                for wref in tab_windows_live(ct) {
+            } else if let Some(ct) = reovim_base::live_state::current_tab() {
+                for wref in ct.windows() {
                     if buf.is_none_or(|b| wref.read(win::BUFFER) == b.as_ptr()) {
                         redraw_status(wref, opts, &mut flush_flag);
                     }

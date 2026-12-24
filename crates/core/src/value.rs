@@ -5,6 +5,7 @@ use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
+use reovim_base::arena::TabpageId;
 
 pub const UNKNOWN: i32 = 0;
 pub const NUMBER: i32 = 1;
@@ -656,10 +657,10 @@ impl LiveVarsOwner for reovim_base::typed_refs::LiveWindow<'_> {
     }
 }
 
-impl LiveVarsOwner for reovim_base::typed_refs::LiveTabpage<'_> {
+impl LiveVarsOwner for TabpageId {
     #[inline]
     fn vars_dict_ptr(self) -> *mut Dict {
-        crate::value::window::tab_scope::dict(self.id())
+        crate::value::window::tab_scope::dict(self)
     }
 }
 

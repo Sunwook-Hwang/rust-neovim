@@ -4,10 +4,9 @@ use crate::value::ValueMut;
 use crate::value::ValueRef;
 use crate::value::expression::safe_tv;
 use crate::value::window::find_win_by_nr_or_id_live;
+use reovim_base::arena::TabpageId;
 use reovim_features::safe_facade::TypvalRef;
-use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveBuffer, LiveTabpage, LiveWindow, buf, win,
-};
+use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveWindow, buf, win};
 
 /// `VALID_VIRTCOL` bit of `win_T.w_valid` (formerly `CursorHost::virtual_valid`).
 const VALID_VIRTCOL: i32 = 4;
@@ -24,26 +23,26 @@ enum BufIndexConv {
     CharToByte,
 }
 
-fn first_win_in_tab<'a>(tp: LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
-    if crate::value::window::host::curtab_live() == Some(tp) {
+fn first_win_in_tab<'a>(tp: TabpageId) -> Option<LiveWindow<'a>> {
+    if reovim_base::live_state::current_tab() == Some(tp) {
         crate::value::window::host::firstwin_live()
     } else {
         tp.first_win()
     }
 }
 
-fn find_tab_live<'a>(n: i32) -> Option<LiveTabpage<'a>> {
+fn find_tab_live(n: i32) -> Option<TabpageId> {
     if n == 0 {
-        return crate::value::window::host::curtab_live();
+        return reovim_base::live_state::current_tab();
     }
     if n < 0 {
         return None;
     }
-    crate::value::window::host::tabpages_live_iter().nth((n - 1) as usize)
+    TabpageId::all().nth((n - 1) as usize)
 }
 
 fn win_by_id_live<'a>(id: i32) -> Option<LiveWindow<'a>> {
-    crate::value::window::host::tabpages_live_iter()
+    TabpageId::all()
         .flat_map(|tab| core::iter::successors(first_win_in_tab(tab), |w| w.next()))
         .find(|w| w.handle() == id)
 }

@@ -5,11 +5,10 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_features::ex_command::ExCommand;
-use reovim_state::typed_refs::{
-    BufferRef, LiveBuffer, LiveBufferMut, LiveTabpage, LiveWindow, buf, win,
-};
+use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, LiveWindow, buf, win};
 use std::ffi::CString;
 #[inline(always)]
 pub(crate) fn ids() -> *const i32 {
@@ -434,19 +433,19 @@ pub(crate) fn reovim_ex_checktime(e: &mut ExCommand<'_>) {
 fn argument_count() -> i32 {
     super::ranges::win_arglist_len(window())
 }
-fn tab_first_live<'a>(t: LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
+fn tab_first_live<'a>(t: TabpageId) -> Option<LiveWindow<'a>> {
     use crate::value::window::host;
-    if Some(t) == host::curtab_live() {
+    if Some(t) == reovim_base::live_state::current_tab() {
         host::firstwin_live()
     } else {
         t.first_win()
     }
 }
-fn tab_windows_live<'a>(t: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {
+fn tab_windows_live<'a>(t: TabpageId) -> impl Iterator<Item = LiveWindow<'a>> {
     core::iter::successors(tab_first_live(t), |w| w.next())
 }
-fn find_buffer_tab_win<'a>(target: BufferRef) -> Option<(LiveTabpage<'a>, LiveWindow<'a>)> {
-    for t in crate::value::window::host::tabpages_live_iter() {
+fn find_buffer_tab_win<'a>(target: BufferRef) -> Option<(TabpageId, LiveWindow<'a>)> {
+    for t in TabpageId::all() {
         if let Some(w) = tab_windows_live(t).find(|w| w.buffer().is_some_and(|b| b.raw() == target))
         {
             return Some((t, w));
@@ -472,8 +471,8 @@ fn collect_changed_check_buf_nrs() -> Vec<i32> {
             push_unique_buf_nr(&mut numbers, wb.number());
         }
     }
-    let cur_tab = host::curtab_live();
-    for live_t in host::tabpages_live_iter() {
+    let cur_tab = reovim_base::live_state::current_tab();
+    for live_t in TabpageId::all() {
         if Some(live_t) != cur_tab {
             for win_ref in tab_windows_live(live_t) {
                 if let Some(wb) = win_ref.buffer() {
@@ -809,9 +808,9 @@ fn nth_window_from<'a>(n: i32) -> Option<LiveWindow<'a>> {
     let steps = usize::try_from(n.saturating_sub(1)).unwrap_or(0);
     crate::value::window::host::windows_live_iter().nth(steps)
 }
-fn nth_tabpage_from<'a>(n: i32) -> Option<LiveTabpage<'a>> {
+fn nth_tabpage_from(n: i32) -> Option<TabpageId> {
     let steps = usize::try_from(n.saturating_sub(1)).unwrap_or(0);
-    crate::value::window::host::tabpages_live_iter().nth(steps)
+    TabpageId::all().nth(steps)
 }
 fn find_first_listed_buf_in_range<'a>(min_nr: i32, max_nr: i32) -> Option<LiveBuffer<'a>> {
     for live_b in crate::value::window::host::buffers_live_iter() {
@@ -902,9 +901,9 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                 host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
             };
             let mut t = if e.cmdidx == id(5) {
-                nth_tabpage_from(e.line1).map_or(ptr::null_mut(), LiveTabpage::as_ptr)
+                nth_tabpage_from(e.line1).map_or(ptr::null_mut(), TabpageId::as_ptr)
             } else {
-                host::firsttab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr)
+                reovim_base::tabpage_store::first().map_or(ptr::null_mut(), TabpageId::as_ptr)
             };
             let mut has_target = !current().is_null();
             let mut qf_size = 0;
@@ -970,9 +969,9 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                     if !crate::value::window::reovim_valid_tabpage(t) {
                         break;
                     }
-                    let tp_ref = LiveTabpage::from_raw(t).expect("valid tabpage non-null");
+                    let tp_ref = TabpageId::from_ptr(t).expect("valid tabpage non-null");
                     crate::value::window::reovim_goto_tabpage_tp(t, true, true);
-                    t = tp_ref.next().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+                    t = tp_ref.next().map_or(ptr::null_mut(), TabpageId::as_ptr);
                 } else if e.cmdidx == id(7) {
                     next_number = host::curbuf_live().map_or(-1, find_next_listed_buf_nr);
                 }

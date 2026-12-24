@@ -1,7 +1,7 @@
 //! Parse 'diffopt' before committing changes to the editor's global diff state.
 use super::diff_redraw;
 use core::ffi::CStr;
-use reovim_base::typed_refs::LiveTabpage;
+use reovim_base::arena::TabpageId;
 
 const FILLER: i32 = 0x001;
 const HORIZONTAL: i32 = 0x040;
@@ -121,8 +121,8 @@ pub(super) fn reovim_diffopt_changed(option: *const u8) -> bool {
     if super::retired::diff_flags() != values.flags
         || super::retired::diff_algorithm() != values.algorithm
     {
-        for tab in LiveTabpage::all() {
-            tab.id().update_diff(|diff| diff.invalid.set(true));
+        for tab in TabpageId::all() {
+            tab.update_diff(|diff| diff.invalid.set(true));
         }
     }
     super::retired::set_diff_flags(values.flags);

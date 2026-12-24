@@ -6,8 +6,8 @@ use super::{
 };
 use crate::garray::GArray;
 use core::ffi::{CStr, c_void};
-use reovim_base::arena::WindowId;
-use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, win};
+use reovim_base::arena::{TabpageId, WindowId};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 use std::io::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +42,7 @@ fn editable_buffer(buffer: LiveBuffer<'_>) -> bool {
 pub(super) fn put_view(
     out: &mut SessionFile<'_>,
     window: LiveWindow<'_>,
-    tab: LiveTabpage<'_>,
+    tab: TabpageId,
     add_edit: bool,
     options: ViewOptions,
     current_argument: i32,
@@ -73,7 +73,7 @@ pub(super) fn put_view(
             arguments.map_or(core::ptr::null(), |a| a.as_ptr().cast()),
             options.is_view()
                 || options.bits() & 4096 == 0
-                || tab.id().has_local_dir()
+                || tab.has_local_dir()
                 || !window.read(win::LOCALDIR).is_null(),
         ) {
             return false;

@@ -26,13 +26,14 @@ use core::{
     mem,
     ptr::{self, NonNull},
 };
+use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_features::ex_command::ExCommand;
 use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_curbuf_locked as curbuf_locked,
     reovim_upcall_feat_cmp_text_locked as text_locked,
 };
-use reovim_state::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, LiveWindowMut, buf, win};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
 fn editing_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
         0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode.",
@@ -152,8 +153,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
     win: *mut c_void,
     tab: *mut c_void,
 ) {
-    // SAFETY: The caller passes null or a live window, and null or a live tab page.
-    let (win, tab) = unsafe { (LiveWindow::from_raw(win), LiveTabpage::from_raw(tab)) };
+    // SAFETY: The caller passes null or a live window.
+    let win = unsafe { LiveWindow::from_raw(win) };
+    let tab = TabpageId::from_ptr(tab);
     if let Some(win) = win {
         close_window(force != 0, win, tab);
     }
@@ -161,7 +163,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
 
 /// Closes `win`, in tab page `tab` when that is not the current one. A changed buffer that would
 /// be lost is asked about or keeps the window open.
-pub(crate) fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<LiveTabpage<'_>>) {
+pub(crate) fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
     // SAFETY: `win` is live.
     if unsafe { super::ex_docmd_retired::is_aucmd_win(win.as_ptr()) } {
         crate::message::emsg_cstr(c"E813: Cannot close autocmd window");

@@ -23,6 +23,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::arena::TabpageId;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf as buf_fields, win as win_fields};
 use std::collections::{HashMap, HashSet};
 
@@ -1084,8 +1085,8 @@ fn debug(buf: i32, keys: bool, dot: bool, err: &mut Error) -> String {
 }
 
 fn each_window(mut visit: impl FnMut(LiveWindow<'_>)) {
-    let curtab = crate::value::window::host::curtab_live();
-    for tab in crate::value::window::host::tabpages_live_iter() {
+    let curtab = reovim_base::live_state::current_tab();
+    for tab in TabpageId::all() {
         let mut win = if curtab == Some(tab) {
             crate::value::window::host::firstwin_live()
         } else {

@@ -1930,7 +1930,7 @@ pub(crate) mod host {
         let Some(win) = window else {
             return false;
         };
-        crate::value::window::host::curtab_live().is_some()
+        reovim_base::live_state::current_tab().is_some()
             && crate::value::window::host::windows_live_iter().any(|w| w.raw() == win)
     }
 

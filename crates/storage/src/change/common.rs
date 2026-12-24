@@ -135,16 +135,14 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 retired::comp_textwidth(false)
             });
             if update.appended {
-                for tab in LiveTabpage::all() {
-                    for win in tab.windows().map(LiveWindow::raw) {
-                        if win.read(win::BUFFER) == buffer {
-                            let index = win.field(win::CHANGELIST_INDEX);
-                            if update.shifted && *index > 0 {
-                                *index -= 1;
-                            }
-                            if *index == update.pre_increment_len {
-                                *index += 1;
-                            }
+                for win in reovim_base::live_state::all_windows().map(LiveWindow::raw) {
+                    if win.read(win::BUFFER) == buffer {
+                        let index = win.field(win::CHANGELIST_INDEX);
+                        if update.shifted && *index > 0 {
+                            *index -= 1;
+                        }
+                        if *index == update.pre_increment_len {
+                            *index += 1;
                         }
                     }
                 }
@@ -159,75 +157,72 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
         {
             retired::check_visual_pos();
         }
-        for tab in LiveTabpage::all() {
-            for win in tab.windows().map(LiveWindow::raw) {
-                let win_ptr = win.as_ptr();
-                if win.read(win::BUFFER) == buffer {
-                    let redraw = win.field(win::REDRAW_TYPE);
-                    if !reovim_base::editor_globals::redraw_not_allowed()
-                        && *redraw < views::UPD_VALID
-                    {
-                        *redraw = views::UPD_VALID;
-                    }
-                    if extra != 0 && win.read(win::REDRAW_TOP) != 0 {
-                        retired::redraw_later(win_ptr, NOT_VALID);
-                    }
-                    let mut last = end + extra - 1;
-                    let top = win.read(win::TOPLINE);
-                    let skip = win.field(win::SKIPCOL);
-                    if *skip > 0
-                        && (last < top
-                            || (top >= line
-                                && top < end
-                                && retired::linetabsize_eol(win_ptr, top)
-                                    <= *skip + retired::sms_marker_overlap(win_ptr, -1)))
-                    {
-                        *skip = 0;
-                    }
-                    retired::foldUpdate(win_ptr, line, last);
-                    let folded = retired::fold(
-                        win_ptr,
-                        line,
-                        &mut line,
-                        ptr::null_mut(),
-                        false,
-                        ptr::null_mut(),
-                    );
-                    if win.read(win::CURSOR).line == line {
-                        win.write(win::CLINE_FOLDED, folded);
-                    }
-                    let folded = retired::fold(
-                        win_ptr,
-                        last,
-                        ptr::null_mut(),
-                        &mut last,
-                        false,
-                        ptr::null_mut(),
-                    );
-                    if win.read(win::CURSOR).line == last {
-                        win.write(win::CLINE_FOLDED, folded);
-                    }
-                    views::invalidate_window(win.as_live(), line, column, end, extra);
-                    if retired::has_folding(win_ptr) != 0 {
-                        retired::set_topline(win_ptr, win.read(win::TOPLINE));
-                    }
-                    if win.read(win::RELATIVENUMBER) != 0 && extra != 0 {
-                        win.write(win::LAST_CURSOR_LNUM_RNU, 0);
-                    }
-                    let cursorline = win.field(win::LAST_CURSORLINE);
-                    if win.read(win::CURSORLINE) != 0 {
-                        *cursorline = adjust_cursorline(*cursorline, line, end, extra);
-                    }
-                }
-                let search_cursor_line = reovim_base::editor_globals::search_hl_has_cursor_lnum();
-                if win_ptr == reovim_base::live_state::current_window_ptr()
-                    && extra != 0
-                    && search_cursor_line >= line
+        for win in reovim_base::live_state::all_windows().map(LiveWindow::raw) {
+            let win_ptr = win.as_ptr();
+            if win.read(win::BUFFER) == buffer {
+                let redraw = win.field(win::REDRAW_TYPE);
+                if !reovim_base::editor_globals::redraw_not_allowed() && *redraw < views::UPD_VALID
                 {
-                    reovim_base::editor_globals::set_search_hl_has_cursor_lnum(
-                        search_cursor_line + extra,
-                    );
+                    *redraw = views::UPD_VALID;
                 }
+                if extra != 0 && win.read(win::REDRAW_TOP) != 0 {
+                    retired::redraw_later(win_ptr, NOT_VALID);
+                }
+                let mut last = end + extra - 1;
+                let top = win.read(win::TOPLINE);
+                let skip = win.field(win::SKIPCOL);
+                if *skip > 0
+                    && (last < top
+                        || (top >= line
+                            && top < end
+                            && retired::linetabsize_eol(win_ptr, top)
+                                <= *skip + retired::sms_marker_overlap(win_ptr, -1)))
+                {
+                    *skip = 0;
+                }
+                retired::foldUpdate(win_ptr, line, last);
+                let folded = retired::fold(
+                    win_ptr,
+                    line,
+                    &mut line,
+                    ptr::null_mut(),
+                    false,
+                    ptr::null_mut(),
+                );
+                if win.read(win::CURSOR).line == line {
+                    win.write(win::CLINE_FOLDED, folded);
+                }
+                let folded = retired::fold(
+                    win_ptr,
+                    last,
+                    ptr::null_mut(),
+                    &mut last,
+                    false,
+                    ptr::null_mut(),
+                );
+                if win.read(win::CURSOR).line == last {
+                    win.write(win::CLINE_FOLDED, folded);
+                }
+                views::invalidate_window(win.as_live(), line, column, end, extra);
+                if retired::has_folding(win_ptr) != 0 {
+                    retired::set_topline(win_ptr, win.read(win::TOPLINE));
+                }
+                if win.read(win::RELATIVENUMBER) != 0 && extra != 0 {
+                    win.write(win::LAST_CURSOR_LNUM_RNU, 0);
+                }
+                let cursorline = win.field(win::LAST_CURSORLINE);
+                if win.read(win::CURSORLINE) != 0 {
+                    *cursorline = adjust_cursorline(*cursorline, line, end, extra);
+                }
+            }
+            let search_cursor_line = reovim_base::editor_globals::search_hl_has_cursor_lnum();
+            if win_ptr == reovim_base::live_state::current_window_ptr()
+                && extra != 0
+                && search_cursor_line >= line
+            {
+                reovim_base::editor_globals::set_search_hl_has_cursor_lnum(
+                    search_cursor_line + extra,
+                );
             }
         }
         retired::set_must_redraw(views::UPD_VALID);

@@ -116,7 +116,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
             if from_start {
                 rewind(tabs);
             } else if tabs {
-                if win_host::curtab_live().is_none_or(|t| t.next().is_none()) {
+                if reovim_base::live_state::current_tab().is_none_or(|t| t.next().is_none()) {
                     break;
                 }
                 goto_tabpage(0);
@@ -199,7 +199,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
             }
             if advance {
                 if tabs {
-                    if win_host::curtab_live().is_none_or(|t| t.next().is_none()) {
+                    if reovim_base::live_state::current_tab().is_none_or(|t| t.next().is_none()) {
                         break;
                     }
                     goto_tabpage(0);

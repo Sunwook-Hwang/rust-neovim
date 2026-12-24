@@ -17,6 +17,7 @@ use crate::{
         window::{self},
     },
 };
+use reovim_base::arena::TabpageId;
 const WINDOW_KIND: i32 = 9;
 use core::{
     ffi::{CStr, c_void},
@@ -230,44 +231,11 @@ use super::helpers::{
     set_exception as error, set_out_of_range as range, set_validation as invalid,
 };
 use reovim_state::typed_refs::{
-    BufferRef, LiveBuffer, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef,
-    WindowRef, win as win_fields,
+    BufferRef, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, win as win_fields,
 };
 
-fn is_curtab(tab: LiveTabpage<'_>) -> bool {
-    is_same_tab(
-        window::host::curtab_live().map(LiveTabpage::raw),
-        Some(tab.raw()),
-    )
-}
-
-fn tab_windows_live<'a>(tab: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {
-    let first = if is_curtab(tab) {
-        window::host::firstwin_live()
-    } else {
-        tab.first_win()
-    };
-    core::iter::successors(first, |w| w.next())
-}
-
-fn find_win_tabpage_live<'a>(win: LiveWindow<'_>) -> Option<LiveTabpage<'a>> {
-    crate::value::window::host::tabpages_live_iter()
-        .find(|&tp| tab_windows_live(tp).any(|w| w.raw() == win.raw()))
-}
-
-fn find_tab_live_by_ptr<'a>(target: TabpageRef) -> Option<LiveTabpage<'a>> {
-    crate::value::window::host::tabpages_live_iter().find(|tp| tp.raw() == target)
-}
-
-fn find_tab_mut_by_ptr<'a>(target: TabpageRef) -> Option<LiveTabpageMut<'a>> {
-    let mut cur = crate::value::window::host::firsttab_live_mut();
-    while let Some(tp) = cur {
-        if tp.raw() == target {
-            return Some(tp);
-        }
-        cur = tp.into_next();
-    }
-    None
+fn find_win_tabpage_live(win: LiveWindow<'_>) -> Option<TabpageId> {
+    TabpageId::all().find(|&tp| tp.windows().any(|w| w.raw() == win.raw()))
 }
 
 fn find_window_live_mut<'a>(id: i32, err: &mut Error) -> Option<LiveWindowMut<'a>> {
@@ -276,13 +244,8 @@ fn find_window_live_mut<'a>(id: i32, err: &mut Error) -> Option<LiveWindowMut<'a
     unsafe { LiveWindowMut::from_raw(w.as_ptr()) }
 }
 
-fn tabpage_has_win_live(tab: LiveTabpage<'_>, target: WindowRef) -> bool {
-    window::reovim_valid_tabpage(tab.as_ptr())
-        && tab_windows_live(tab).any(|win| win.raw() == target)
-}
-
-fn is_same_tab(curtab: Option<TabpageRef>, target: Option<TabpageRef>) -> bool {
-    curtab.is_some_and(|ct| target.is_some_and(|tp| ct == tp))
+fn tabpage_has_win_live(tab: TabpageId, target: WindowRef) -> bool {
+    tab.is_listed() && tab.windows().any(|win| win.raw() == target)
 }
 
 fn with_try<R>(e: &mut Error, f: impl FnOnce() -> R) -> R {
@@ -521,7 +484,7 @@ fn get_position(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
 fn get_tabpage(id: i32, e: &mut Error) -> i32 {
     helpers::find_window_live(id, e)
         .and_then(find_win_tabpage_live)
-        .map_or(0, LiveTabpage::handle)
+        .map_or(0, TabpageId::handle)
 }
 fn resolve_window_number(
     windows: impl IntoIterator<Item = (WindowRef, bool)>,
@@ -538,10 +501,11 @@ fn resolve_window_number(
 }
 
 fn window_number_in_tab(target: WindowRef) -> i64 {
-    window::host::tabpages_live_iter()
+    TabpageId::all()
         .find_map(|tp| {
             resolve_window_number(
-                tab_windows_live(tp).map(|wp| (wp.raw(), window::win_has_winnr_live(wp, tp))),
+                tp.windows()
+                    .map(|wp| (wp.raw(), window::win_has_winnr_live(wp, tp))),
                 target,
             )
         })
@@ -565,7 +529,7 @@ fn is_valid(id: i32) -> bool {
 
 struct CloseTarget<'a> {
     win: LiveWindow<'a>,
-    tab: Option<LiveTabpage<'a>>,
+    tab: Option<TabpageId>,
     in_curtab: bool,
 }
 
@@ -574,7 +538,7 @@ impl CloseTarget<'_> {
         if self.in_curtab {
             ptr::null_mut()
         } else {
-            self.tab.map_or(ptr::null_mut(), LiveTabpage::as_ptr)
+            self.tab.map_or(ptr::null_mut(), TabpageId::as_ptr)
         }
     }
 }
@@ -632,8 +596,8 @@ fn prepare_window_close<'a>(id: i32, e: &mut Error) -> Option<CloseTarget<'a>> {
         return None;
     }
     let tab = find_win_tabpage_live(win);
-    let curtab = window::host::curtab_live().map(LiveTabpage::raw);
-    let in_curtab = is_same_tab(curtab, tab.map(LiveTabpage::raw));
+    let curtab = reovim_base::live_state::current_tab();
+    let in_curtab = tab.is_some() && curtab == tab;
     Some(CloseTarget {
         win,
         tab,
@@ -699,11 +663,11 @@ struct WinCallGuard<'a> {
 impl<'a> WinCallGuard<'a> {
     fn enter(
         win: LiveWindow<'_>,
-        tab: Option<LiveTabpage<'_>>,
+        tab: Option<TabpageId>,
         frame: &'a mut WinCallFrame,
     ) -> (Self, bool) {
         helpers::try_enter(&mut frame.saved);
-        let tab_ptr = tab.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+        let tab_ptr = tab.map_or(ptr::null_mut(), TabpageId::as_ptr);
         // SAFETY: `scratch` has `win_execute_T` layout and stays in the caller's frame across the synchronous call on the main thread.
         let entered = unsafe {
             window::reovim_win_execute_before(
@@ -867,12 +831,10 @@ fn list_wins(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
     let Some(t) = helpers::find_tab_live(id, e) else {
         return helpers::empty_array();
     };
-    if !window::reovim_valid_tabpage(t.as_ptr()) {
+    if !t.is_listed() {
         return helpers::empty_array();
     }
-    let items: Vec<Object> = tab_windows_live(t)
-        .map(|w| window_object(w.handle()))
-        .collect();
+    let items: Vec<Object> = t.windows().map(|w| window_object(w.handle())).collect();
     helpers::arena_array_of(a, &items)
 }
 fn tab_get_var(id: i32, n: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
@@ -888,14 +850,14 @@ fn tab_get_win(id: i32, e: &mut Error) -> i32 {
     let Some(t) = helpers::find_tab_live(id, e) else {
         return 0;
     };
-    if !window::reovim_valid_tabpage(t.as_ptr()) {
+    if !t.is_listed() {
         return 0;
     }
-    if is_curtab(t) {
+    if reovim_base::live_state::current_tab() == Some(t) {
         return window::host::curwin_live().map_or(0, LiveWindow::handle);
     }
     if let Some(current) = t.current_win()
-        && let Some(found) = tab_windows_live(t).find(|w| w.raw() == current.raw())
+        && let Some(found) = t.windows().find(|w| w.raw() == current.raw())
     {
         return found.handle();
     }
@@ -913,17 +875,14 @@ fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
         error(e, message.as_bytes());
         return;
     }
-    if is_curtab(t) {
+    if reovim_base::live_state::current_tab() == Some(t) {
         with_try(e, || {
             // SAFETY: `w` is a live window in the current tabpage inside a try block.
             unsafe { window::reovim_win_goto(w.as_ptr()) };
         });
-    } else if t.current_win().is_none_or(|cw| cw.raw() != w.raw())
-        && let Some(tp_mut) = find_tab_mut_by_ptr(t.raw())
-    {
-        let prev = tp_mut.as_ref().current_win().map(LiveWindow::raw);
-        tp_mut.id().set_prev_win(prev);
-        tp_mut.id().set_current_win(Some(w.raw()));
+    } else if t.current_win().is_none_or(|cw| cw.raw() != w.raw()) {
+        t.set_prev_win(t.current_win().map(LiveWindow::raw));
+        t.set_current_win(Some(w.raw()));
     }
 }
 fn tab_number(id: i32, e: &mut Error) -> i64 {
@@ -951,19 +910,19 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
         // SAFETY: `reovim_win_new_tabpage` runs on the main thread inside a try block.
         unsafe { window::reovim_win_new_tabpage(after.wrapping_add(1), ptr::null(), enter, &mut p) }
     });
-    let Some(tref) = TabpageRef::from_raw(t) else {
+    let Some(tref) = TabpageId::from_ptr(t) else {
         if e.kind == -1 {
             error(e, b"Failed to create new tabpage")
         }
         return 0;
     };
-    let Some(live_tp) = find_tab_live_by_ptr(tref) else {
+    let Some(live_tp) = Some(tref).filter(|tab| tab.is_listed()) else {
         helpers::clear_error_ref(e);
         error(e, b"Tabpage was closed immediately");
         return 0;
     };
     if let Some(target_win) = WindowRef::from_raw(p)
-        && let Some(live_win) = tab_windows_live(live_tp).find(|w| w.raw() == target_win)
+        && let Some(live_win) = live_tp.windows().find(|w| w.raw() == target_win)
         && live_win.buffer().is_none_or(|wb| wb.raw() != b.raw())
     {
         let block =
@@ -972,7 +931,7 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
             let _autocmd_guard = AutocmdBlockGuard::enter(block);
             win_set_buf_live(live_win, b, e);
         }
-        if !window::reovim_valid_tabpage(live_tp.as_ptr()) {
+        if !live_tp.is_listed() {
             helpers::clear_error_ref(e);
             error(e, b"Tabpage was closed immediately");
             return 0;
@@ -1123,11 +1082,10 @@ mod window_api_safe_tests {
     use super::{
         CmdwinCloseDecision, CursorPosError, HeightOptionError, HeightOptions, OwnedError,
         TabOptions, TextHeightMetrics, ValidatedHeightRange, WINDOW_KIND, WinExecute,
-        check_cmdwin_close, is_cmdwin_restricted, is_same_tab, resolve_hl_ns,
-        resolve_window_number, should_block_open_tab, validate_cursor_pos, validate_height_options,
-        window_object,
+        check_cmdwin_close, is_cmdwin_restricted, resolve_hl_ns, resolve_window_number,
+        should_block_open_tab, validate_cursor_pos, validate_height_options, window_object,
     };
-    use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef};
+    use reovim_state::typed_refs::{BufferRef, WindowRef};
 
     #[test]
     fn validate_cursor_pos_checks_shape_and_bounds() {
@@ -1295,20 +1253,10 @@ mod window_api_safe_tests {
         let mut w2 = 0u8;
         let mut b1 = 0u8;
         let mut b2 = 0u8;
-        let mut t1 = 0u8;
-        let mut t2 = 0u8;
         let win1 = WindowRef::from_raw(core::ptr::from_mut(&mut w1).cast()).unwrap();
         let win2 = WindowRef::from_raw(core::ptr::from_mut(&mut w2).cast()).unwrap();
         let buf1 = BufferRef::from_raw(core::ptr::from_mut(&mut b1).cast()).unwrap();
         let buf2 = BufferRef::from_raw(core::ptr::from_mut(&mut b2).cast()).unwrap();
-        let tab1 = TabpageRef::from_raw(core::ptr::from_mut(&mut t1).cast()).unwrap();
-        let tab2 = TabpageRef::from_raw(core::ptr::from_mut(&mut t2).cast()).unwrap();
-
-        assert!(!is_same_tab(None, None));
-        assert!(!is_same_tab(Some(tab1), None));
-        assert!(!is_same_tab(None, Some(tab1)));
-        assert!(!is_same_tab(Some(tab1), Some(tab2)));
-        assert!(is_same_tab(Some(tab1), Some(tab1)));
 
         assert!(!is_cmdwin_restricted(win1, buf1, None, None, None));
         assert!(is_cmdwin_restricted(win1, buf1, Some(win1), None, None));

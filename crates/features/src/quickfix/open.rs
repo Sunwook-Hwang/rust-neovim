@@ -16,7 +16,8 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_state::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, win};
+use reovim_base::arena::TabpageId;
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, win};
 
 const USE_LAST: u32 = 32;
 
@@ -137,9 +138,9 @@ fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
     1
 }
 
-fn find_tab_window_for_buf<'a>(number: i32) -> Option<(LiveTabpage<'a>, LiveWindow<'a>)> {
-    let curtab_ptr = host::curtab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
-    for tp in host::tabpages_live_iter() {
+fn find_tab_window_for_buf<'a>(number: i32) -> Option<(TabpageId, LiveWindow<'a>)> {
+    let curtab_ptr = reovim_base::live_state::current_tabpage_ptr();
+    for tp in TabpageId::all() {
         let first = if tp.as_ptr() == curtab_ptr {
             host::firstwin_live()
         } else {
@@ -160,10 +161,7 @@ pub fn reovim_qf_open_tab_file(number: i32) -> bool {
     let Some((tp, win)) = find_tab_window_for_buf(number) else {
         return false;
     };
-    // SAFETY: `tp` and `win` are live `tabpage_T*` and `win_T*` on the editor main thread.
-    unsafe {
-        window::reovim_goto_tabpage_win(tp.as_ptr(), win.as_ptr());
-    }
+    window::reovim_goto_tabpage_win(tp.as_ptr(), win.as_ptr());
     true
 }
 
@@ -307,7 +305,7 @@ fn set_options() {
 
 fn open_new(s: *mut Stack, height: i32) -> i32 {
     let old = host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    let tab = host::curtab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+    let tab = reovim_base::live_state::current_tabpage_ptr();
     let previous = old;
     // SAFETY: Caller supplies a live `Stack*` and editor window/buffer/option globals are live on the main thread.
     unsafe {
@@ -351,7 +349,7 @@ fn open_new(s: *mut Stack, height: i32) -> i32 {
             set_options();
         }
         if let Some(curwin) = host::curwin_live()
-            && host::curtab_live().is_some_and(|t| t.as_ptr() == tab)
+            && reovim_base::live_state::current_tab().is_some_and(|t| t.as_ptr() == tab)
             && curwin.width() == host::columns_val()
         {
             window::reovim_win_setheight_win(height, curwin.as_ptr());

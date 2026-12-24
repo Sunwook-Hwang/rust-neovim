@@ -41,7 +41,7 @@ impl Scope {
                 Self::Vim => eval_host::vim_dict(),
                 Self::Buffer(id) => find_buffer_live(id, err)?.read(buf::VARS).cast(),
                 Self::Window(id) => find_window_live(id, err)?.read(win::VARS).cast(),
-                Self::Tabpage(id) => tab_scope::dict(find_tab_live(id, err)?.id()),
+                Self::Tabpage(id) => tab_scope::dict(find_tab_live(id, err)?),
             })
         }
     }

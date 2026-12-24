@@ -24,7 +24,8 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
-use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, win};
+use reovim_base::arena::TabpageId;
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 
 type Handle = *mut c_void;
 
@@ -39,8 +40,8 @@ use crate::upcalls_l4_eval::reovim_upcall_l4e_profile_dump as profile_dump;
 
 use reovim_wait_return as wait_return;
 
-fn tab_first_window(tp: LiveTabpage<'_>) -> Handle {
-    if crate::value::window::host::curtab_live() == Some(tp) {
+fn tab_first_window(tp: TabpageId) -> Handle {
+    if reovim_base::live_state::current_tab() == Some(tp) {
         crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
     } else {
         tp.first_win().map_or(ptr::null_mut(), |w| w.as_ptr())
@@ -63,7 +64,7 @@ fn leave_buffers() {
     // SAFETY: Walks live tabpage/window/buffer lists on the main thread during editor exit,
     // starting over at the first tab page whenever a `BufWinLeave` autocmd may have mutated layout.
     unsafe {
-        let mut cur = LiveTabpage::first();
+        let mut cur = reovim_base::tabpage_store::first();
         while let Some(tp) = cur {
             let mut next = tp.next();
             let mut win_ptr = tab_first_window(tp);
@@ -76,7 +77,7 @@ fn leave_buffers() {
                         buf_set_changedtick(buf_ref.as_ptr(), -1);
                     }
                     // Any window or tab can disappear inside BufWinLeave.
-                    next = LiveTabpage::first();
+                    next = reovim_base::tabpage_store::first();
                     break;
                 }
                 win_ptr = win_ref.read(win::NEXT);

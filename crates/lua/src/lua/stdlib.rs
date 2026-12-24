@@ -2,6 +2,7 @@
 use super::*;
 use crate::value::{Dict, DictItem};
 use core::ffi::c_void;
+use reovim_base::arena::TabpageId;
 #[path = "stdlib_retired.rs"]
 pub(crate) mod retired;
 #[repr(C)]
@@ -173,14 +174,14 @@ unsafe fn scope(lua: LuaStack) -> *mut Dict {
                 if object.is_null() {
                     ptr::null_mut()
                 } else {
-                    use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, win};
+                    use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
                     match index {
                         0 => LiveBuffer::from_raw(object)
                             .map_or(ptr::null_mut(), |b| b.read(buf::VARS).cast::<Dict>()),
                         1 => LiveWindow::from_raw(object)
                             .map_or(ptr::null_mut(), |w| w.read(win::VARS).cast::<Dict>()),
-                        _ => LiveTabpage::from_raw(object).map_or(ptr::null_mut(), |t| {
-                            crate::value::window::tab_scope::dict(t.id())
+                        _ => TabpageId::from_ptr(object).map_or(ptr::null_mut(), |t| {
+                            crate::value::window::tab_scope::dict(t)
                         }),
                     }
                 }

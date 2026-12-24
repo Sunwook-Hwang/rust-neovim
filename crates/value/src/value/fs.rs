@@ -1,5 +1,6 @@
 //! Filesystem builtin control keeps OS operations as Native atomic services.
 use super::*;
+use reovim_base::arena::TabpageId;
 #[path = "fs_retired.rs"]
 pub mod retired;
 #[repr(C)]
@@ -130,7 +131,7 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
         scope = parsed;
     } else if !h.window_directory().is_null() {
         scope = 0;
-    } else if crate::value::window::host::curtab_live().is_some_and(|t| t.id().has_local_dir()) {
+    } else if reovim_base::live_state::current_tab().is_some_and(|t| t.has_local_dir()) {
         scope = 1;
     }
     if !retired::changedir_func((*args).data.string, scope) {
@@ -356,11 +357,11 @@ fn select_haslocaldir_scope(scope: i32, has_win_dir: bool, has_tab_dir: bool) ->
 }
 
 /// Pure Safe Rust lookup of a 1-based tabpage (0 returns current tabpage).
-fn find_tabpage_safe<'a>(tab_nr: i32) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+fn find_tabpage_safe(tab_nr: i32) -> Option<TabpageId> {
     if tab_nr == 0 {
-        crate::value::window::host::curtab_live()
+        reovim_base::live_state::current_tab()
     } else if tab_nr > 0 {
-        crate::value::window::host::tabpages_live_iter().nth((tab_nr - 1) as usize)
+        TabpageId::all().nth((tab_nr - 1) as usize)
     } else {
         None
     }
@@ -372,7 +373,7 @@ fn directory_scope(
     args: EvalArgs<'_>,
 ) -> Option<(
     i32,
-    Option<reovim_base::typed_refs::LiveTabpage<'static>>,
+    Option<TabpageId>,
     Option<reovim_base::typed_refs::LiveWindow<'static>>,
 )> {
     let mut parsed_args = [None; 2];
@@ -445,7 +446,7 @@ pub(super) fn f_getcwd(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
     if from.is_none() && (scope == 0 || scope == 1) {
         from = tab
-            .and_then(|t| t.id().local_dir())
+            .and_then(|t| t.local_dir())
             .map(std::ffi::CString::into_bytes);
     }
     if from.is_none() && scope >= 0 {
@@ -471,7 +472,7 @@ pub(super) fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(i64::from(select_haslocaldir_scope(
         scope,
         h.window_local(window).is_some(),
-        tab.is_some_and(|t| t.id().has_local_dir()),
+        tab.is_some_and(|t| t.has_local_dir()),
     )));
 }
 filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_what:i32)->(),{
@@ -1807,8 +1808,8 @@ impl Fs {
             .map(|st| FileData::from_stat(&st))
     }
     #[inline]
-    fn current_tab(&self) -> Option<reovim_base::typed_refs::LiveTabpage<'static>> {
-        crate::value::window::host::curtab_live()
+    fn current_tab(&self) -> Option<TabpageId> {
+        reovim_base::live_state::current_tab()
     }
     #[inline]
     fn current_window(&self) -> Option<reovim_base::typed_refs::LiveWindow<'static>> {

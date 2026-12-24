@@ -1,6 +1,7 @@
 //! Window and tab queries traverse borrowed editor objects inside Rust.
 use super::*;
 use core::ffi::CStr;
+use reovim_base::arena::TabpageId;
 pub(crate) const WIN_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 #[repr(C)]
 pub struct ApiError {
@@ -59,25 +60,17 @@ macro_rules! export {
         }
     };
     (live_tab $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        pub unsafe extern "C" fn $symbol(tab: *mut c_void, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller guarantees `tab` is null or a live `tabpage_T*` on the editor main thread.
-            $kernel(unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tab) }, $($arg),*)
+        pub extern "C" fn $symbol(tab: *mut c_void, $($arg: $ty),*) -> $ret {
+            $kernel(TabpageId::from_ptr(tab), $($arg),*)
         }
     };
     (live_win_tab $symbol:ident, $kernel:ident, ($a1:ident: $t1:ty $(, $arg:ident: $ty:ty)*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
         pub unsafe extern "C" fn $symbol(window: *mut c_void, $a1: $t1, tab: *mut c_void $(, $arg: $ty)*) -> $ret {
-            // SAFETY: Caller guarantees `window` and `tab` are null or live pointers on the editor main thread.
-            let (live_win, live_tab) = unsafe {
-                (
-                    reovim_base::typed_refs::LiveWindow::from_raw(window),
-                    reovim_base::typed_refs::LiveTabpage::from_raw(tab),
-                )
-            };
-            $kernel(live_win, $a1, live_tab $(, $arg)*)
+            // SAFETY: Caller guarantees `window` is null or a live window on the editor main thread.
+            let live_win = unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) };
+            $kernel(live_win, $a1, TabpageId::from_ptr(tab) $(, $arg)*)
         }
     };
     (cstr_opt $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -170,12 +163,12 @@ macro_rules! export {
             tab: *mut c_void
             $(, $out: *mut Option<FrameId>)?
         ) -> *mut c_void {
-            // SAFETY: Caller guarantees `window`/`tab` are null or live and out-pointers are null or writable on the main thread.
-            let (live_win, dir_ref, live_tab $(, $out)?) = unsafe {
+            let live_tab = TabpageId::from_ptr(tab);
+            // SAFETY: Caller guarantees `window` is null or live and out-pointers are null or writable on the main thread.
+            let (live_win, dir_ref $(, $out)?) = unsafe {
                 (
                     reovim_base::typed_refs::LiveWindow::from_raw(window),
-                    direction.as_mut(),
-                    reovim_base::typed_refs::LiveTabpage::from_raw(tab)
+                    direction.as_mut()
                     $(, $out.as_mut())?
                 )
             };
@@ -204,41 +197,27 @@ macro_rules! export {
             $kernel(live_buf, live_win, $($arg),*)
         }
     };
-    (live_tab_mut $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// `tp` must be null or a live writable `tabpage_T` on the editor main thread.
-        pub unsafe extern "C" fn $symbol(tp: *mut c_void, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller passes null or a live writable `tabpage_T` on the editor main thread.
-            $kernel(unsafe { reovim_base::typed_refs::LiveTabpageMut::from_raw(tp) }, $($arg),*)
-        }
-    };
     (live_win_append $symbol:ident, $kernel:ident) => {
         /// # Safety
         /// `after`, `wp`, and `tp` are null or live writable pointers on the editor main thread.
         pub unsafe extern "C" fn $symbol(after: *mut c_void, wp: *mut c_void, tp: *mut c_void) {
-            // SAFETY: Caller guarantees `after`, `wp`, and `tp` are null or live writable pointers.
-            let (live_after, live_wp, live_tp) = unsafe {
+            // SAFETY: Caller guarantees `after` and `wp` are null or live writable windows.
+            let (live_after, live_wp) = unsafe {
                 (
                     reovim_base::typed_refs::LiveWindowMut::from_raw(after),
                     reovim_base::typed_refs::LiveWindowMut::from_raw(wp),
-                    reovim_base::typed_refs::LiveTabpageMut::from_raw(tp),
                 )
             };
-            $kernel(live_after, live_wp, live_tp);
+            $kernel(live_after, live_wp, TabpageId::from_ptr(tp));
         }
     };
     (live_tab_buf $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// `tab` and `buffer` are null or live pointers on the editor main thread.
         pub unsafe extern "C" fn $symbol(tab: *mut c_void, buffer: *mut c_void, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller guarantees `tab` and `buffer` are null or live pointers.
-            let (live_tab, live_buf) = unsafe {
-                (
-                    reovim_base::typed_refs::LiveTabpage::from_raw(tab),
-                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
-                )
-            };
-            $kernel(live_tab, live_buf, $($arg),*)
+            // SAFETY: Caller guarantees `buffer` is null or a live buffer.
+            let live_buf = unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buffer) };
+            $kernel(TabpageId::from_ptr(tab), live_buf, $($arg),*)
         }
     };
     (live_wininfo_buf $symbol:ident, $kernel:ident) => {
@@ -288,13 +267,9 @@ macro_rules! export {
         /// # Safety
         /// `win` and `tp` are null or live pointers on the editor main thread.
         pub unsafe extern "C" fn $symbol(win: *mut c_void, tp: *mut c_void) -> bool {
-            // SAFETY: Caller guarantees `win` and `tp` are null or live on the main thread.
-            let (live_win, live_tp) = unsafe {
-                (
-                    reovim_base::typed_refs::LiveWindow::from_raw(win),
-                    reovim_base::typed_refs::LiveTabpage::from_raw(tp),
-                )
-            };
+            let live_tp = TabpageId::from_ptr(tp);
+            // SAFETY: Caller guarantees `win` is null or a live window on the main thread.
+            let live_win = unsafe { reovim_base::typed_refs::LiveWindow::from_raw(win) };
             $kernel(live_win, live_tp)
         }
     };
@@ -397,8 +372,9 @@ macro_rules! export {
             t: *mut c_void,
             no_display: bool,
         ) -> i32 {
-            // SAFETY: Caller passes writable `s` and null/live `t` on the editor main thread.
-            let (s_ref, target_tab) = unsafe { (&mut *s, LiveTabpage::from_raw(t)) };
+            let target_tab = TabpageId::from_ptr(t);
+            // SAFETY: Caller passes writable `s` on the editor main thread.
+            let s_ref = unsafe { &mut *s };
             $kernel(s_ref, WindowRef::from_raw(w), target_tab, no_display)
         }
     };
@@ -599,10 +575,7 @@ macro_rules! export {
 use reovim_base::arena::FrameId;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::frame_store::{Frame, set_topframe, topframe};
-use reovim_base::typed_refs::{
-    FrameLayout, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef, WindowRef,
-    buf, win,
-};
+use reovim_base::typed_refs::{FrameLayout, LiveWindow, LiveWindowMut, WindowRef, buf, win};
 
 fn is_window_numbered(is_current: bool, hidden: bool, focusable: bool) -> bool {
     is_current || (!hidden && focusable)
@@ -610,20 +583,16 @@ fn is_window_numbered(is_current: bool, hidden: bool, focusable: bool) -> bool {
 
 /// Pure Safe Rust lookup of the first window in `tp` (using `firstwin` when `tp == curtab`).
 #[inline]
-fn first_win_live<'a>(
-    tp: reovim_base::typed_refs::LiveTabpage<'a>,
-) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-    if host::curtab_live() == Some(tp) {
+fn first_win_live<'a>(tp: TabpageId) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+    if reovim_base::live_state::current_tab() == Some(tp) {
         host::firstwin_live()
     } else {
         tp.first_win()
     }
 }
 
-fn first_win_live_mut<'a>(
-    tp: &'a mut reovim_base::typed_refs::LiveTabpageMut<'_>,
-) -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
-    if Some(tp.as_ref()) == host::curtab_live() {
+fn first_win_live_mut<'a>(tp: TabpageId) -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
+    if reovim_base::live_state::current_tab() == Some(tp) {
         host::firstwin_live_mut()
     } else {
         tp.first_win_mut()
@@ -631,12 +600,9 @@ fn first_win_live_mut<'a>(
 }
 
 /// Pure Safe Rust check whether `wp` has a window number in `tp`.
-pub fn win_has_winnr_live(
-    wp: reovim_base::typed_refs::LiveWindow<'_>,
-    tp: reovim_base::typed_refs::LiveTabpage<'_>,
-) -> bool {
+pub fn win_has_winnr_live(wp: reovim_base::typed_refs::LiveWindow<'_>, tp: TabpageId) -> bool {
     use reovim_base::typed_refs::win;
-    let current = if host::curtab_live() == Some(tp) {
+    let current = if reovim_base::live_state::current_tab() == Some(tp) {
         host::curwin_live()
     } else {
         tp.current_win()
@@ -649,7 +615,7 @@ pub fn win_has_winnr_live(
 
 fn win_has_winnr_opt(
     live_win: Option<reovim_base::typed_refs::LiveWindow<'_>>,
-    live_tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
+    live_tab: Option<TabpageId>,
 ) -> bool {
     let (Some(w), Some(t)) = (live_win, live_tab) else {
         return false;
@@ -666,7 +632,7 @@ fn win_getid_live(nr: Option<i32>, tab_nr: Option<i32>) -> i32 {
         return 0;
     }
     let tab = if let Some(mut tabnr) = tab_nr {
-        let mut tp = host::firsttab_live();
+        let mut tp = reovim_base::tabpage_store::first();
         while let Some(cur) = tp {
             tabnr -= 1;
             if tabnr == 0 {
@@ -679,7 +645,7 @@ fn win_getid_live(nr: Option<i32>, tab_nr: Option<i32>) -> i32 {
         };
         found
     } else {
-        let Some(cur) = host::curtab_live() else {
+        let Some(cur) = reovim_base::live_state::current_tab() else {
             return 0;
         };
         cur
@@ -695,14 +661,9 @@ fn win_getid_live(nr: Option<i32>, tab_nr: Option<i32>) -> i32 {
     0
 }
 
-/// Pure Safe Rust lookup of `(LiveWindow, LiveTabpage)` by window handle `id`.
-fn win_id_to_live<'a>(
-    id: i32,
-) -> Option<(
-    reovim_base::typed_refs::LiveWindow<'a>,
-    reovim_base::typed_refs::LiveTabpage<'a>,
-)> {
-    let mut tab_cur = host::firsttab_live();
+/// Finds the window and its tab page by window handle `id`.
+fn win_id_to_live<'a>(id: i32) -> Option<(reovim_base::typed_refs::LiveWindow<'a>, TabpageId)> {
+    let mut tab_cur = reovim_base::tabpage_store::first();
     while let Some(tab) = tab_cur {
         let mut win_cur = first_win_live(tab);
         while let Some(win) = win_cur {
@@ -716,9 +677,9 @@ fn win_id_to_live<'a>(
     None
 }
 
-/// Pure Safe Rust lookup of `(WindowRef, TabpageRef)` by window handle `id`.
-fn win_id_to_refs(id: i32) -> Option<(WindowRef, TabpageRef)> {
-    win_id_to_live(id).map(|(w, t)| (w.raw(), t.raw()))
+/// Pure Safe Rust lookup of `(WindowRef, TabpageId)` by window handle `id`.
+fn win_id_to_refs(id: i32) -> Option<(WindowRef, TabpageId)> {
+    win_id_to_live(id).map(|(w, t)| (w.raw(), t))
 }
 /// # Safety
 /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -743,7 +704,7 @@ pub fn reovim_win_id2wp(id: i32) -> *mut c_void {
 /// Pure Safe Rust lookup of the 1-based window number for `id` in the current tabpage.
 fn win_id2win_live(id: i32) -> i32 {
     let mut n = 1;
-    let Some(tab) = host::curtab_live() else {
+    let Some(tab) = reovim_base::live_state::current_tab() else {
         return 0;
     };
     let mut cur = first_win_live(tab);
@@ -760,7 +721,7 @@ fn win_id2win_live(id: i32) -> i32 {
 /// Pure Safe Rust collector of window handles displaying buffer `bufnr`.
 fn win_findbuf_live(arg: Option<ValueRef<'_>>, list: &mut ListMut<'_>) {
     let n = arg.map_or(0, ValueRef::number_or_zero) as i32;
-    let mut tp_cur = host::firsttab_live();
+    let mut tp_cur = reovim_base::tabpage_store::first();
     while let Some(tp) = tp_cur {
         let mut wp_cur = first_win_live(tp);
         while let Some(wp) = wp_cur {
@@ -786,7 +747,7 @@ pub unsafe extern "C" fn reovim_win_findbuf(args: *mut Value, list: *mut List) {
 /// or window handle (`nr >= 1000`).
 pub fn find_win_by_nr_live_view<'a>(
     mut nr: i32,
-    tp: Option<reovim_base::typed_refs::LiveTabpage<'a>>,
+    tp: Option<TabpageId>,
 ) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
     if nr < 0 {
         return None;
@@ -794,7 +755,7 @@ pub fn find_win_by_nr_live_view<'a>(
     if nr == 0 {
         return host::curwin_live();
     }
-    let tab = tp.or_else(host::curtab_live)?;
+    let tab = tp.or_else(reovim_base::live_state::current_tab)?;
     let mut cur = first_win_live(tab);
     while let Some(wp) = cur {
         if nr >= 1000 {
@@ -830,13 +791,9 @@ pub fn find_win_by_nr_or_id_live<'a>(
 /// # Safety
 /// Borrowed editor objects and value arguments satisfy the pinned C contract.
 pub unsafe extern "C" fn reovim_find_win_by_nr(arg: *mut Value, tp: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes valid `Value` and optional live `tabpage_T` on the editor main thread.
-    let (val, live_tp) = unsafe {
-        (
-            ValueRef::from_raw(arg),
-            reovim_base::typed_refs::LiveTabpage::from_raw(tp),
-        )
-    };
+    let live_tp = TabpageId::from_ptr(tp);
+    // SAFETY: Caller passes a valid `Value` on the editor main thread.
+    let val = unsafe { ValueRef::from_raw(arg) };
     let nr = val.map_or(0, ValueRef::number_or_minus_one) as i32;
     find_win_by_nr_live_view(nr, live_tp).map_or(ptr::null_mut(), |w| w.as_ptr())
 }
@@ -864,7 +821,7 @@ fn find_tabwin_live<'a>(
             }
             find_tabpage_live(n)?
         }
-        _ => host::curtab_live()?,
+        _ => reovim_base::live_state::current_tab()?,
     };
     find_win_by_nr_live_view(w.number_or_minus_one() as i32, Some(tp))
 }
@@ -985,8 +942,8 @@ fn parse_winnr_query(bytes: &[u8]) -> Option<WinNrQuery> {
 }
 
 /// Pure Safe Rust resolution of a `WinNrQuery` to its 1-based window number in `tp`.
-fn resolve_winnr_live(tp: reovim_base::typed_refs::LiveTabpage<'_>, query: WinNrQuery) -> i32 {
-    let is_curtab = host::curtab_live() == Some(tp);
+fn resolve_winnr_live(tp: TabpageId, query: WinNrQuery) -> i32 {
+    let is_curtab = reovim_base::live_state::current_tab() == Some(tp);
     let current = if is_curtab {
         host::curwin_live()
     } else {
@@ -1056,7 +1013,7 @@ fn resolve_winnr_live(tp: reovim_base::typed_refs::LiveTabpage<'_>, query: WinNr
 }
 
 /// Pure Safe Rust `winnr()`/`tabpagewinnr()` resolver for a live tabpage and optional selector arg.
-fn get_winnr_live(tp: reovim_base::typed_refs::LiveTabpage<'_>, arg: Option<ValueRef<'_>>) -> i32 {
+fn get_winnr_live(tp: TabpageId, arg: Option<ValueRef<'_>>) -> i32 {
     let query = match arg {
         None => WinNrQuery::Current,
         Some(val) => {
@@ -1126,10 +1083,7 @@ fn get_win_info_ptr(
 }
 export!(live_win reovim_get_win_info, get_win_info_ptr, (tab: i16, win: i16) -> *mut Dict);
 /// Pure Safe Rust builder for a `gettabinfo()` dictionary entry.
-fn get_tabpage_info_live(
-    tp: reovim_base::typed_refs::LiveTabpage<'_>,
-    index: i32,
-) -> Option<DictMut<'static>> {
+fn get_tabpage_info_live(tp: TabpageId, index: i32) -> Option<DictMut<'static>> {
     let mut d = DictMut::alloc()?;
     d.add_number(b"tabnr", i64::from(index));
     d.add_new_list(b"windows", -2, |list| {
@@ -1156,7 +1110,7 @@ fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
             Some(t)
         }
     };
-    let mut tp = host::firsttab_live();
+    let mut tp = reovim_base::tabpage_store::first();
     let mut nr = 0;
     while let Some(live_tp) = tp {
         nr += 1;
@@ -1177,7 +1131,7 @@ fn f_getwininfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         return;
     };
     let target = args.get(0).map(|v| v.number_or_zero() as i32);
-    let mut tp = host::firsttab_live();
+    let mut tp = reovim_base::tabpage_store::first();
     let mut tab = 0i16;
     while let Some(live_tp) = tp {
         tab = tab.wrapping_add(1);
@@ -1202,15 +1156,17 @@ fn f_getwininfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 export!(eval reovim_f_getwininfo, f_getwininfo);
 fn f_tabpagenr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let n = match args.get(0) {
-        None => tabpage_index(host::curtab_live().map_or(ptr::null_mut(), |tp| tp.as_ptr())),
+        None => tabpage_index(
+            reovim_base::live_state::current_tab().map_or(ptr::null_mut(), |tp| tp.as_ptr()),
+        ),
         Some(arg) => {
             let mut buffer = [0u8; 65];
             match arg.str_bytes(&mut buffer) {
                 None => 0,
                 Some(b"$") => tabpage_index(ptr::null_mut()) - 1,
                 Some(b"#") => {
-                    let last =
-                        host::lastused_tab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+                    let last = reovim_base::tabpage_store::last_used()
+                        .map_or(ptr::null_mut(), TabpageId::as_ptr);
                     if frame::valid_tabpage(last) {
                         tabpage_index(last)
                     } else {
@@ -1288,7 +1244,9 @@ fn drag_window(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, status: bool) {
     if wp.is_floating() {
         return;
     }
-    if !host::curtab_live().is_some_and(|tp| tabpage_win_valid_live(tp, wp.raw())) {
+    if !reovim_base::live_state::current_tab()
+        .is_some_and(|tp| tabpage_win_valid_live(tp, wp.raw()))
+    {
         host::error(1);
         return;
     }
@@ -1428,7 +1386,7 @@ fn f_winline(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 }
 export!(eval reovim_f_winline, f_winline);
 fn f_winnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    let n = host::curtab_live().map_or(0, |tp| get_winnr_live(tp, args.get(0)));
+    let n = reovim_base::live_state::current_tab().map_or(0, |tp| get_winnr_live(tp, args.get(0)));
     ret.set_number(i64::from(n));
 }
 export!(eval reovim_f_winnr, f_winnr);
@@ -1437,7 +1395,7 @@ fn f_winlayout(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         return;
     };
     let tp = match args.get(0) {
-        None => host::curtab_live(),
+        None => reovim_base::live_state::current_tab(),
         Some(arg) => find_tabpage_live(arg.number_or_zero() as i32),
     };
     if let Some(fr) = tp.and_then(|t| t.frame()) {
@@ -1459,7 +1417,7 @@ fn format_winrestcmd(dims: impl IntoIterator<Item = (i32, i32)>) -> String {
 
 /// Pure Safe Rust `winrestcmd()` collector over the current tabpage's numbered windows.
 fn build_winrestcmd_live() -> String {
-    let Some(curtab) = host::curtab_live() else {
+    let Some(curtab) = reovim_base::live_state::current_tab() else {
         return String::new();
     };
     let mut dims = Vec::new();
@@ -1619,7 +1577,7 @@ impl Default for SwitchWin {
 fn switch_win_noblock_live(
     s: &mut SwitchWin,
     target_win: Option<WindowRef>,
-    target_tab: Option<LiveTabpage<'_>>,
+    target_tab: Option<TabpageId>,
     no_display: bool,
 ) -> i32 {
     *s = SwitchWin::default();
@@ -1632,19 +1590,19 @@ fn switch_win_noblock_live(
         reovim_base::editor_globals::set_visual_active(false);
     }
     if let Some(tab) = target_tab {
-        s.tab = host::curtab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+        s.tab = reovim_base::live_state::current_tabpage_ptr();
         if no_display {
-            if let Some(mut cur_tab) = host::curtab_live_mut() {
-                unuse_tabpage_live(&mut cur_tab);
+            if let Some(cur_tab) = reovim_base::live_state::current_tab() {
+                unuse_tabpage_live(cur_tab);
             }
             use_tabpage_live(Some(tab));
         } else {
             host::goto_tabpage_live(tab, false, false);
         }
     }
-    let Some(live_w) = target_win
-        .and_then(|wref| host::curtab_live().and_then(|tp| find_tabpage_win_live(tp, wref)))
-    else {
+    let Some(live_w) = target_win.and_then(|wref| {
+        reovim_base::live_state::current_tab().and_then(|tp| find_tabpage_win_live(tp, wref))
+    }) else {
         return 0;
     };
     host::set_current_win_and_buf(live_w);
@@ -1654,7 +1612,7 @@ fn switch_win_noblock_live(
 pub fn switch_win_live(
     s: &mut SwitchWin,
     target_win: Option<WindowRef>,
-    target_tab: Option<LiveTabpage<'_>>,
+    target_tab: Option<TabpageId>,
     no_display: bool,
 ) -> i32 {
     crate::value::window::eval_retired::reovim_window_block(true);
@@ -1665,14 +1623,17 @@ export!(switch_win reovim_switch_win, switch_win_live);
 
 /// Safe kernel restoring the window/tabpage saved by `switch_win_noblock_live`.
 pub(super) fn restore_win_noblock_live(s: &mut SwitchWin, no_display: bool) {
-    if let Some(target_tab) = TabpageRef::from_raw(s.tab)
-        && let Some(tab) = host::tabpages_live_iter().find(|t| t.raw() == target_tab)
+    if let Some(target_tab) = TabpageId::from_ptr(s.tab)
+        && let Some(tab) = Some(target_tab).filter(|t| t.is_listed())
     {
         if no_display {
-            let saved = host::curtab_live().expect("live curtab").id().current_win();
-            if let Some(mut cur_tab) = host::curtab_live_mut() {
-                unuse_tabpage_live(&mut cur_tab);
-                cur_tab.id().set_current_win(saved);
+            let saved = reovim_base::live_state::current_tab()
+                .expect("live curtab")
+                .current_win()
+                .map(LiveWindow::raw);
+            if let Some(cur_tab) = reovim_base::live_state::current_tab() {
+                unuse_tabpage_live(cur_tab);
+                cur_tab.set_current_win(saved);
             }
             use_tabpage_live(Some(tab));
         } else {
@@ -1682,9 +1643,9 @@ pub(super) fn restore_win_noblock_live(s: &mut SwitchWin, no_display: bool) {
     if !s.same {
         reovim_base::editor_globals::set_visual_active(s.visual);
     }
-    if let Some(live_w) = WindowRef::from_raw(s.window)
-        .and_then(|wref| host::curtab_live().and_then(|tp| find_tabpage_win_live(tp, wref)))
-    {
+    if let Some(live_w) = WindowRef::from_raw(s.window).and_then(|wref| {
+        reovim_base::live_state::current_tab().and_then(|tp| find_tabpage_win_live(tp, wref))
+    }) {
         host::set_current_win_and_buf(live_w);
     }
 }
@@ -1706,7 +1667,7 @@ fn c_bytes(buf: &[u8]) -> &[u8] {
 fn win_execute_before_live(
     ctx: &mut ExecuteContext,
     target_win: LiveWindow<'_>,
-    target_tab: LiveTabpage<'_>,
+    target_tab: TabpageId,
 ) -> bool {
     ctx.window = target_win.as_ptr();
     ctx.position = target_win.read(win::CURSOR);
@@ -1714,12 +1675,11 @@ fn win_execute_before_live(
     ctx.acd = false;
     ctx.short_name = ptr::null_mut();
     let cur_win = host::curwin_live().expect("live curwin");
-    let cur_tab = host::curtab_live().expect("live curtab");
+    let cur_tab = reovim_base::live_state::current_tab().expect("live curtab");
     if cur_win != target_win
         && (!cur_win.read(win::LOCALDIR).is_null()
             || !target_win.read(win::LOCALDIR).is_null()
-            || (cur_tab != target_tab
-                && (cur_tab.id().has_local_dir() || target_tab.id().has_local_dir()))
+            || (cur_tab != target_tab && (cur_tab.has_local_dir() || target_tab.has_local_dir()))
             || host::acd_val())
     {
         ctx.status = host::dirname_buf(&mut ctx.cwd);
@@ -1760,12 +1720,12 @@ pub unsafe extern "C" fn reovim_win_execute_before(
     wp: *mut c_void,
     tp: *mut c_void,
 ) -> bool {
-    // SAFETY: Caller passes writable `ExecuteContext` storage and live `wp`/`tp` on the main thread.
-    let (ctx, target_win, target_tab) = unsafe {
+    let target_tab = TabpageId::from_ptr(tp).expect("live target tab");
+    // SAFETY: Caller passes writable `ExecuteContext` storage and a live `wp` on the main thread.
+    let (ctx, target_win) = unsafe {
         (
             &mut *args.cast::<ExecuteContext>(),
             LiveWindow::from_raw(wp).expect("live target win"),
-            LiveTabpage::from_raw(tp).expect("live target tab"),
         )
     };
     win_execute_before_live(ctx, target_win, target_tab)
@@ -1796,8 +1756,8 @@ fn win_execute_after_live(ctx: &mut ExecuteContext) {
         }
     }
     if let Some(wref) = WindowRef::from_raw(ctx.window)
-        && let Some(mut cur_tab) = host::curtab_live_mut()
-        && let Some(mut win_mut) = find_tabpage_win_live_mut(&mut cur_tab, wref)
+        && let Some(cur_tab) = reovim_base::live_state::current_tab()
+        && let Some(mut win_mut) = find_tabpage_win_live_mut(cur_tab, wref)
     {
         let old = ctx.position;
         let now = win_mut.read(win::CURSOR);
@@ -1864,7 +1824,7 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let wp = find_win_by_nr_or_id_live(args.get(0));
     let target = find_win_by_nr_or_id_live(args.get(1));
     let old = host::curwin_live();
-    let curtab = host::curtab_live();
+    let curtab = reovim_base::live_state::current_tab();
     ret.set_number(-1);
     let (Some(wp), Some(target), Some(curtab)) = (wp, target, curtab) else {
         host::error(2);
@@ -1899,8 +1859,8 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         goto_window_live(target);
     }
     if host::curwin_live() == Some(target)
-        && let Some(mut cur_tab) = host::curtab_live_mut()
-        && let Some(wp_mut) = find_tabpage_win_live_mut(&mut cur_tab, wp.raw())
+        && let Some(cur_tab) = reovim_base::live_state::current_tab()
+        && let Some(wp_mut) = find_tabpage_win_live_mut(cur_tab, wp.raw())
     {
         if crate::value::window::frame::win_splitmove(Some(wp_mut), size, flags) == 1 {
             ret.set_number(0);
@@ -1910,7 +1870,8 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
     if let Some(old_win) = old
         && host::curwin_live() != Some(old_win)
-        && host::curtab_live().is_some_and(|tp| tabpage_win_valid_live(tp, old_win.raw()))
+        && reovim_base::live_state::current_tab()
+            .is_some_and(|tp| tabpage_win_valid_live(tp, old_win.raw()))
     {
         goto_window_live(old_win);
     }
@@ -1936,10 +1897,7 @@ fn f_getwinposy(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(-1);
 }
 export!(eval reovim_f_getwinposy, f_getwinposy);
-fn tabpage_win_valid_raw(
-    live_tp: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
-    win: *mut c_void,
-) -> bool {
+fn tabpage_win_valid_raw(live_tp: Option<TabpageId>, win: *mut c_void) -> bool {
     let (Some(live_tp), Some(target_win)) = (live_tp, WindowRef::from_raw(win)) else {
         return false;
     };
@@ -1968,7 +1926,7 @@ pub fn reovim_win_count() -> i32 {
 }
 fn one_window_live(
     live_win: reovim_base::typed_refs::LiveWindow<'_>,
-    tp: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
+    tp: Option<TabpageId>,
 ) -> bool {
     let first = match tp {
         None => host::firstwin_live(),
@@ -1983,7 +1941,7 @@ fn one_window_live(
 /// Borrowed editor objects and value arguments satisfy the pinned C contract.
 fn one_window_opt(
     live_win: Option<reovim_base::typed_refs::LiveWindow<'_>>,
-    live_tp: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
+    live_tp: Option<TabpageId>,
 ) -> bool {
     live_win.is_some_and(|w| one_window_live(w, live_tp))
 }
@@ -2076,23 +2034,23 @@ pub(super) fn frame_fix_height_live(wp: &mut reovim_base::typed_refs::LiveWindow
         fr.set_height(height);
     }
 }
-pub(super) fn unuse_tabpage_live(tab_mut: &mut LiveTabpageMut<'_>) {
-    tab_mut.id().set_frame(topframe());
-    let tab = tab_mut.id();
+pub(super) fn unuse_tabpage_live(tab_mut: TabpageId) {
+    tab_mut.set_frame(topframe());
+    let tab = tab_mut;
     tab.set_first_win(host::firstwin_live().map(LiveWindow::raw));
     tab.set_last_win(host::lastwin_live().map(LiveWindow::raw));
     tab.set_current_win(host::curwin_live().map(LiveWindow::raw));
 }
 
-fn unuse_tabpage_opt(tab_mut: Option<LiveTabpageMut<'_>>) {
-    if let Some(mut tab_mut) = tab_mut {
-        unuse_tabpage_live(&mut tab_mut);
+fn unuse_tabpage_opt(tab_mut: Option<TabpageId>) {
+    if let Some(tab_mut) = tab_mut {
+        unuse_tabpage_live(tab_mut);
     }
 }
-export!(live_tab_mut reovim_unuse_tabpage, unuse_tabpage_opt, () -> ());
+export!(live_tab reovim_unuse_tabpage, unuse_tabpage_opt, () -> ());
 
-pub(super) fn use_tabpage_live(live_tp: Option<LiveTabpage<'_>>) {
-    host::set_current_tab(live_tp.map(LiveTabpage::id));
+pub(super) fn use_tabpage_live(live_tp: Option<TabpageId>) {
+    host::set_current_tab(live_tp);
     if let Some(tp) = live_tp {
         set_topframe(tp.frame());
         host::set_first_win(tp.first_win().map_or(ptr::null_mut(), LiveWindow::as_ptr));
@@ -2102,11 +2060,11 @@ pub(super) fn use_tabpage_live(live_tp: Option<LiveTabpage<'_>>) {
 }
 
 export!(live_tab reovim_use_tabpage, use_tabpage_live, () -> ());
-pub fn find_tabpage_live<'a>(n: i32) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+pub fn find_tabpage_live(n: i32) -> Option<TabpageId> {
     if n == 0 {
-        return host::curtab_live();
+        return reovim_base::live_state::current_tab();
     }
-    let mut cur = host::firsttab_live();
+    let mut cur = reovim_base::tabpage_store::first();
     let mut i = 1;
     while let Some(tp) = cur {
         if i == n {
@@ -2124,9 +2082,9 @@ pub fn reovim_find_tabpage(n: i32) -> *mut c_void {
     find_tabpage(n)
 }
 fn tabpage_index(target: *mut c_void) -> i32 {
-    let target_ref = TabpageRef::from_raw(target);
+    let target_ref = TabpageId::from_ptr(target);
     let mut i = 1;
-    for tp in host::tabpages_iter() {
+    for tp in TabpageId::all() {
         if Some(tp) == target_ref {
             return i;
         }
@@ -2141,7 +2099,7 @@ fn win_find_tabpage(target: *mut c_void) -> *mut c_void {
     let Some(target_win) = WindowRef::from_raw(target) else {
         return ptr::null_mut();
     };
-    let mut tab_cur = host::firsttab_live();
+    let mut tab_cur = reovim_base::tabpage_store::first();
     while let Some(tp) = tab_cur {
         let mut win_cur = first_win_live(tp);
         while let Some(wp) = win_cur {
@@ -2181,7 +2139,7 @@ fn set_fraction_opt(live_win: Option<reovim_base::typed_refs::LiveWindowMut<'_>>
 export!(live_win_mut reovim_set_fraction, set_fraction_opt, () -> ());
 
 /// Pure Safe Rust lookup of the last non-floating window in `tp` (or current tabpage when `None`).
-pub(super) fn lastwin_nofloating_live<'a>(tp: Option<LiveTabpage<'a>>) -> Option<LiveWindow<'a>> {
+pub(super) fn lastwin_nofloating_live<'a>(tp: Option<TabpageId>) -> Option<LiveWindow<'a>> {
     let mut cur = match tp {
         None => host::lastwin_live(),
         Some(tab) => tab.last_win(),
@@ -2195,14 +2153,14 @@ pub(super) fn lastwin_nofloating_live<'a>(tp: Option<LiveTabpage<'a>>) -> Option
     None
 }
 
-fn lastwin_nofloating_ptr(live_tp: Option<LiveTabpage<'_>>) -> *mut c_void {
+fn lastwin_nofloating_ptr(live_tp: Option<TabpageId>) -> *mut c_void {
     lastwin_nofloating_live(live_tp).map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 export!(live_tab reovim_lastwin_nofloating, lastwin_nofloating_ptr, () -> *mut c_void);
 use reovim_lastwin_nofloating as lastwin_nofloating;
 /// Pure Safe Rust lookup of `(tabnr, winnr)` for window handle `id`.
 fn win_get_tabwin_live(id: i32) -> (i32, i32) {
-    let mut tab_cur = host::firsttab_live();
+    let mut tab_cur = reovim_base::tabpage_store::first();
     let mut t = 1;
     while let Some(tp) = tab_cur {
         let mut win_cur = first_win_live(tp);
@@ -2271,7 +2229,7 @@ fn clear_snapshot_rec_live(fr: Option<FrameId>) {
 
 /// Pure Safe Rust lookup of `target` in `tab`'s live window list.
 pub(super) fn find_tabpage_win_live<'a>(
-    tab: LiveTabpage<'a>,
+    tab: TabpageId,
     target: WindowRef,
 ) -> Option<LiveWindow<'a>> {
     let mut cur = first_win_live(tab);
@@ -2285,10 +2243,7 @@ pub(super) fn find_tabpage_win_live<'a>(
 }
 
 /// Pure Safe Rust mutable lookup of `target` in `tab`'s live window list.
-fn find_tabpage_win_live_mut<'a>(
-    tab: &'a mut LiveTabpageMut<'_>,
-    target: WindowRef,
-) -> Option<LiveWindowMut<'a>> {
+fn find_tabpage_win_live_mut<'a>(tab: TabpageId, target: WindowRef) -> Option<LiveWindowMut<'a>> {
     let mut cur = first_win_live_mut(tab);
     while let Some(w) = cur {
         if w.as_ref().raw() == target {
@@ -2300,10 +2255,7 @@ fn find_tabpage_win_live_mut<'a>(
 }
 
 /// Pure Safe Rust check whether `target` is a live window in `tab`.
-pub(super) fn tabpage_win_valid_live(
-    tab: reovim_base::typed_refs::LiveTabpage<'_>,
-    target: WindowRef,
-) -> bool {
+pub(super) fn tabpage_win_valid_live(tab: TabpageId, target: WindowRef) -> bool {
     find_tabpage_win_live(tab, target).is_some()
 }
 
@@ -2316,13 +2268,13 @@ fn get_snapshot_curwin_rec_live(fr: FrameId) -> Option<WindowRef> {
 }
 
 /// Returns the live snapshot root frame for `index` in `tab`'s `tp_snapshot[SNAPSHOT_COUNT]` array.
-fn tab_snapshot_frame(tab: LiveTabpage<'_>, index: i32) -> Option<FrameId> {
-    tab.id().snapshot(index)
+fn tab_snapshot_frame(tab: TabpageId, index: i32) -> Option<FrameId> {
+    tab.snapshot(index)
 }
 
 /// Pure Safe Rust lookup of the saved current window in snapshot `index` of the current tabpage.
 pub(super) fn get_snapshot_curwin_live(index: i32) -> *mut c_void {
-    host::curtab_live()
+    reovim_base::live_state::current_tab()
         .and_then(|tab| tab_snapshot_frame(tab, index))
         .and_then(get_snapshot_curwin_rec_live)
         .map_or(ptr::null_mut(), WindowRef::as_ptr)
@@ -2349,7 +2301,9 @@ fn check_snapshot_rec_live(sn: FrameId, fr: FrameId) -> bool {
     }
     match sn.win_ref() {
         None => true,
-        Some(wp) => host::curtab_live().is_some_and(|ct| tabpage_win_valid_live(ct, wp)),
+        Some(wp) => {
+            reovim_base::live_state::current_tab().is_some_and(|ct| tabpage_win_valid_live(ct, wp))
+        }
     }
 }
 /// Pure Safe Rust check that `fr` (and, when laid out along the orthogonal axis, all its
@@ -2687,29 +2641,27 @@ pub(super) fn frame_set_vsep_live(fr: FrameId, add: bool) {
 }
 
 /// Safe kernel clearing a tabpage snapshot slot at `index` (if in range).
-pub(super) fn clear_snapshot_live(tab_mut: &mut LiveTabpageMut<'_>, index: i32) {
-    let tab = tab_mut.id();
+pub(super) fn clear_snapshot_live(tab_mut: TabpageId, index: i32) {
+    let tab = tab_mut;
     clear_snapshot_rec_live(tab.snapshot(index));
     tab.set_snapshot(index, None);
 }
 
-fn clear_snapshot_opt(tab: Option<LiveTabpageMut<'_>>, index: i32) {
-    if let Some(mut tab_mut) = tab {
-        clear_snapshot_live(&mut tab_mut, index);
+fn clear_snapshot_opt(tab: Option<TabpageId>, index: i32) {
+    if let Some(tab_mut) = tab {
+        clear_snapshot_live(tab_mut, index);
     }
 }
-export!(live_tab_mut reovim_clear_snapshot, clear_snapshot_opt, (index: i32) -> ());
+export!(live_tab reovim_clear_snapshot, clear_snapshot_opt, (index: i32) -> ());
 
 /// Safe kernel replacing `curtab`'s snapshot slot `index` with a copy of `topframe`.
 pub(super) fn make_snapshot_live(index: i32) {
-    if let Some(mut cur_tab) = host::curtab_live_mut() {
-        clear_snapshot_live(&mut cur_tab, index);
+    if let Some(cur_tab) = reovim_base::live_state::current_tab() {
+        clear_snapshot_live(cur_tab, index);
         if let Some(top) = topframe()
             && (0..SNAPSHOT_COUNT).contains(&index)
         {
-            cur_tab
-                .id()
-                .set_snapshot(index, Some(make_snapshot_rec_live(top)));
+            cur_tab.set_snapshot(index, Some(make_snapshot_rec_live(top)));
         }
     }
 }
@@ -2727,8 +2679,8 @@ fn tabline_height() -> i32 {
     match host::show_tabline() {
         0 => 0,
         1 => i32::from(
-            host::firsttab_live()
-                .and_then(reovim_base::typed_refs::LiveTabpage::next)
+            reovim_base::tabpage_store::first()
+                .and_then(TabpageId::next)
                 .is_some(),
         ),
         _ => 1,
@@ -2966,9 +2918,9 @@ pub(crate) fn min_rows_for_all_tabpages() -> i32 {
     if host::firstwin_live().is_none() {
         return 2;
     }
-    let cur_tab = host::curtab_live();
+    let cur_tab = reovim_base::live_state::current_tab();
     let mut total = 0;
-    let mut tp = host::firsttab_live();
+    let mut tp = reovim_base::tabpage_store::first();
     while let Some(live_tp) = tp {
         let mut n = live_tp
             .frame()
@@ -2976,7 +2928,7 @@ pub(crate) fn min_rows_for_all_tabpages() -> i32 {
         let ch = if Some(live_tp) == cur_tab {
             host::command_height_val()
         } else {
-            live_tp.id().ch_used()
+            live_tp.ch_used()
         };
         if ch > 0 {
             n += 1;
@@ -3019,7 +2971,7 @@ fn restore_snapshot_rec_live(live_sn: FrameId, live_fr: FrameId) -> Option<Windo
 
 /// Safe kernel restoring `curtab`'s snapshot at `index` (if compatible with `topframe`) and clearing it.
 pub(super) fn restore_snapshot_live(index: i32, close: i32) {
-    let Some(cur_tab) = host::curtab_live() else {
+    let Some(cur_tab) = reovim_base::live_state::current_tab() else {
         return;
     };
     if let (Some(live_sn), Some(live_fr)) = (tab_snapshot_frame(cur_tab, index), topframe())
@@ -3037,8 +2989,8 @@ pub(super) fn restore_snapshot_live(index: i32, close: i32) {
         }
         host::redraw_live(None);
     }
-    if let Some(mut cur_tab_mut) = host::curtab_live_mut() {
-        clear_snapshot_live(&mut cur_tab_mut, index);
+    if let Some(cur_tab) = reovim_base::live_state::current_tab() {
+        clear_snapshot_live(cur_tab, index);
     }
 }
 
@@ -3173,7 +3125,7 @@ pub mod host {
     }
 
     #[inline]
-    pub fn goto_tabpage_live(tab: LiveTabpage<'_>, enter: bool, leave: bool) {
+    pub fn goto_tabpage_live(tab: TabpageId, enter: bool, leave: bool) {
         crate::value::window::frame::goto_tabpage_tp(Some(tab), enter, leave);
     }
 
@@ -3349,11 +3301,6 @@ pub mod host {
     }
 
     #[inline]
-    pub fn curtab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
-        reovim_base::live_state::current_tab().and_then(LiveTabpage::from_id)
-    }
-
-    #[inline]
     pub fn command_win_ptr() -> *mut c_void {
         read_global(command_win())
     }
@@ -3368,28 +3315,6 @@ pub mod host {
     #[inline]
     pub fn cmdwin_old_win_ptr() -> *mut c_void {
         read_global(cmdwin_old_win())
-    }
-
-    #[inline]
-    pub fn curtab_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveTabpageMut<'a>> {
-        reovim_base::live_state::current_tab()
-            .and_then(reovim_base::typed_refs::LiveTabpageMut::from_id)
-    }
-
-    #[inline]
-    pub fn firsttab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
-        LiveTabpage::first()
-    }
-
-    #[inline]
-    pub fn firsttab_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveTabpageMut<'a>> {
-        reovim_base::typed_refs::LiveTabpageMut::first()
-    }
-
-    #[inline]
-    pub fn lastused_tab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
-        reovim_base::tabpage_store::last_used()
-            .and_then(reovim_base::typed_refs::LiveTabpage::from_id)
     }
 
     #[inline]
@@ -3544,11 +3469,6 @@ pub mod host {
     }
 
     #[inline]
-    pub fn tabpages_iter() -> impl Iterator<Item = TabpageRef> {
-        tabpages_live_iter().map(LiveTabpage::raw)
-    }
-
-    #[inline]
     pub fn windows_iter() -> impl Iterator<Item = WindowRef> {
         windows_live_iter().map(LiveWindow::raw)
     }
@@ -3556,12 +3476,6 @@ pub mod host {
     #[inline]
     pub fn buffers_iter() -> impl Iterator<Item = reovim_base::typed_refs::BufferRef> {
         buffers_live_iter().map(reovim_base::typed_refs::LiveBuffer::raw)
-    }
-
-    #[inline]
-    pub fn tabpages_live_iter<'a>() -> impl Iterator<Item = reovim_base::typed_refs::LiveTabpage<'a>>
-    {
-        LiveTabpage::all()
     }
 
     #[inline]

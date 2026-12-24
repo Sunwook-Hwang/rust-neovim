@@ -149,42 +149,6 @@ fn decide_refresh_timer_action(
     (None, pending, waiting_on_non_damage)
 }
 
-fn windows(mut action: impl FnMut(LiveWindow<'_>)) {
-    use crate::value::window::host as win_host;
-    let curtab = win_host::curtab_live();
-    let mut tab = win_host::firsttab_live();
-    while let Some(tp) = tab {
-        let mut win = if Some(tp) == curtab {
-            win_host::firstwin_live()
-        } else {
-            tp.first_win()
-        };
-        while let Some(wp) = win {
-            action(wp);
-            win = wp.next();
-        }
-        tab = tp.next();
-    }
-}
-
-fn windows_mut(mut action: impl FnMut(&mut LiveWindowMut<'_>)) {
-    use crate::value::window::host as win_host;
-    let curtab = win_host::curtab_live();
-    let mut tab = win_host::firsttab_live_mut();
-    while let Some(mut tp) = tab {
-        let mut win = if curtab.is_some_and(|ct| ct.raw() == tp.as_ref().raw()) {
-            win_host::firstwin_live_mut()
-        } else {
-            tp.first_win_mut()
-        };
-        while let Some(mut wp) = win {
-            action(&mut wp);
-            win = wp.into_next();
-        }
-        tab = tp.into_next();
-    }
-}
-
 fn bump_fmark_line(mut mark: LiveFMarkMut<'_>, n: i32, added: i32) {
     let mut pos = mark.as_ref().read(fmark::POSITION);
     if n == pos.line + added {
@@ -349,7 +313,7 @@ pub unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
             return;
         };
         let (mut w, mut height) = (0u16, 0u16);
-        windows(|win| {
+        reovim_base::live_state::all_windows().for_each(|win| {
             if !is_aucmd_win(win.as_ptr())
                 && let Some(buf) = win.buffer()
                 && buf.read(buf::TERMINAL) == term
@@ -445,7 +409,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
             return;
         };
         let n = live_buf.as_ref().line_count();
-        windows_mut(|win| {
+        reovim_base::live_state::for_each_window_mut(|win| {
             if win
                 .as_ref()
                 .buffer()
@@ -515,7 +479,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal)
         reovim_terminal_refresh_screen(term, buf);
         reovim_terminal_adjust_topline_cursor(term, buf, live_buf.line_count() - n);
         if resized {
-            windows_mut(|win| {
+            reovim_base::live_state::for_each_window_mut(|win| {
                 if win
                     .as_ref()
                     .buffer()

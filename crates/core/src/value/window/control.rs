@@ -1,5 +1,6 @@
 //! Remaining window entry points compose the established Rust window controllers.
 use super::*;
+use reovim_base::arena::TabpageId;
 macro_rules! control {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
  /// # Safety
@@ -18,11 +19,11 @@ fn curwin_ptr() -> *mut c_void {
 
 #[inline]
 fn find_live_window<'a>(target: WindowRef) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-    let cur_tab = super::host::curtab_live();
+    let cur_tab = reovim_base::live_state::current_tab();
     if let Some(found) = super::host::windows_live_iter().find(|w| w.raw() == target) {
         return Some(found);
     }
-    super::host::tabpages_live_iter()
+    TabpageId::all()
         .filter(|tp| Some(*tp) != cur_tab)
         .flat_map(|tp| core::iter::successors(tp.first_win(), |w| w.next()))
         .find(|w| w.raw() == target)
@@ -55,13 +56,13 @@ pub fn last_window(window: *mut c_void) -> bool {
         w.raw() == target
             && w.next()
                 .is_none_or(reovim_base::typed_refs::LiveWindow::is_floating)
-    }) && super::host::firsttab_live()
-        .and_then(reovim_base::typed_refs::LiveTabpage::next)
+    }) && reovim_base::tabpage_store::first()
+        .and_then(TabpageId::next)
         .is_none()
 }
 pub use min_rows as reovim_min_rows;
 /// Pure Safe Rust minimum row count required to display `tab`.
-pub fn min_rows_live(tab: reovim_base::typed_refs::LiveTabpage<'_>) -> i32 {
+pub fn min_rows_live(tab: TabpageId) -> i32 {
     if super::host::firstwin_live().is_none() {
         return 2;
     }
@@ -70,10 +71,10 @@ pub fn min_rows_live(tab: reovim_base::typed_refs::LiveTabpage<'_>) -> i32 {
         .map_or(0, |f| frame_minimum_live::<true>(f, None))
         + tabline_height()
         + global_stl_height();
-    let ch = if super::host::curtab_live().is_some_and(|cur| cur.raw() == tab.raw()) {
+    let ch = if reovim_base::live_state::current_tab() == Some(tab) {
         super::host::command_height_val()
     } else {
-        tab.id().ch_used()
+        tab.ch_used()
     };
     if ch > 0 {
         total += 1;
@@ -81,16 +82,13 @@ pub fn min_rows_live(tab: reovim_base::typed_refs::LiveTabpage<'_>) -> i32 {
     total
 }
 pub fn min_rows(tab: *mut c_void) -> i32 {
-    let Some(target) = TabpageRef::from_raw(tab) else {
-        return 2;
-    };
-    super::host::tabpages_live_iter()
-        .find(|t| t.raw() == target)
+    TabpageId::from_ptr(tab)
+        .filter(|tab| tab.is_listed())
         .map_or(2, min_rows_live)
 }
 pub fn reovim_only_one_window() -> bool {
-    if super::host::firsttab_live()
-        .and_then(reovim_base::typed_refs::LiveTabpage::next)
+    if reovim_base::tabpage_store::first()
+        .and_then(TabpageId::next)
         .is_some()
     {
         return false;

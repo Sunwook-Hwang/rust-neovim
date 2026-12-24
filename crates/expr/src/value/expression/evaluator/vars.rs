@@ -1902,8 +1902,8 @@ pub(crate) fn completion_table(
             }
         })
     } else {
-        crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| {
-            crate::value::window::tab_scope::dict(t.id())
+        reovim_base::live_state::current_tab().map_or(ptr::null_mut(), |t| {
+            crate::value::window::tab_scope::dict(t)
         })
     };
     if dict.is_null() {

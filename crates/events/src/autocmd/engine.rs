@@ -89,23 +89,15 @@ pub(super) fn apply(
                         ptr::null(),
                     );
                 } else if !buf.is_null() && *field::<i32>(buf, BUFFER[4]) > 0 {
-                    use reovim_base::typed_refs::LiveTabpage;
-                    win_ignore = true;
-                    for tab in LiveTabpage::all() {
-                        for win in tab.windows() {
-                            if win.buffer().is_some_and(|b| b.as_ptr() == buf)
-                                && !super::reovim_autocmd_event_ignored(
-                                    event,
-                                    *field::<*mut u8>(win.as_ptr(), WINDOW[1]),
-                                    ptr::null(),
-                                )
-                            {
-                                win_ignore = false;
-                                break;
-                            }
-                        }
-                        // Native break exits only the inner window loop; visit later tabs too.
-                    }
+                    // Ignored when every window that shows the buffer ignores the event.
+                    win_ignore = !reovim_base::live_state::all_windows().any(|win| {
+                        win.buffer().is_some_and(|b| b.as_ptr() == buf)
+                            && !super::reovim_autocmd_event_ignored(
+                                event,
+                                *field::<*mut u8>(win.as_ptr(), WINDOW[1]),
+                                ptr::null(),
+                            )
+                    });
                 }
             }
             if win_ignore {

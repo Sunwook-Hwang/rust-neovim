@@ -3,8 +3,7 @@ pub mod scroll;
 use super::{field, load, plines};
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
-use reovim_base::typed_refs::LiveTabpage;
-use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, win};
+use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 #[inline]
 fn current_buf_ptr() -> *mut *mut c_void {
     crate::startup::globals_retired::curbuf.get().cast()
@@ -626,7 +625,7 @@ pub fn reovim_update_curswant_force() {
 viewport!(reovim_check_cursor_moved,(w:*mut c_void)->(),h,{check_moved(WindowRef::from_raw_unchecked(w))});
 viewport!(reovim_changed_window_setting,(w:*mut c_void)->(),h,{changed(WindowRef::from_raw_unchecked(w))});
 pub fn reovim_changed_window_setting_all() {
-    for win in LiveTabpage::all().flat_map(LiveTabpage::windows) {
+    for win in reovim_base::live_state::all_windows() {
         changed(win.raw());
     }
 }
