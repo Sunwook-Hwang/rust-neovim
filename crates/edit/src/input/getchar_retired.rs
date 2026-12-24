@@ -482,18 +482,6 @@ pub mod buffer_hf {
     pub(crate) fn window_mouse_offsets() -> [usize; 2] {
         [112, 0]
     }
-    #[inline(always)]
-    pub(crate) fn open_error_format() -> *const u8 {
-        s(c"E484: Can't open file %s: %s")
-    }
-    #[inline(always)]
-    pub(crate) fn invalid_number_format() -> *const u8 {
-        s(c"E475: Invalid argument: %s")
-    }
-    #[inline(always)]
-    pub(crate) fn invalid_cursor_format() -> *const u8 {
-        s(c"E475: Invalid value for argument %s: %s")
-    }
 }
 
 // Live `getchar.c` entry points re-exported directly without redundant wrappers.

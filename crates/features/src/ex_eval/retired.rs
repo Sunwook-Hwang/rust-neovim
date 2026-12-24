@@ -170,13 +170,13 @@ extern "C-unwind" fn reovim_exception_set_list(list: *mut c_void) {
 pub(super) fn format_throwpoint(dest: &mut [u8], name: &core::ffi::CStr, line: i64) -> usize {
     let name = crate::message::FormatArg::Str(name);
     if line != 0 {
-        crate::message::format_to_buf_safelen(
+        crate::message::format_to_buf(
             dest,
             c"%s, line %lld",
             &[name, crate::message::FormatArg::Signed(line)],
         )
     } else {
-        crate::message::format_to_buf_safelen(dest, c"%s", &[name])
+        crate::message::format_to_buf(dest, c"%s", &[name])
     }
 }
 

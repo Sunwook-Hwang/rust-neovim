@@ -232,10 +232,12 @@ pub(crate) mod host {
     pub(crate) use crate::value::expression::evaluator::gc::collect;
     #[inline]
     pub(crate) fn open_error(name: &CStr, error: i32) {
-        format_error_pair(
-            buffer_hf::open_error_format(),
-            name.as_ptr().cast(),
-            UvError(error).message_ptr(),
+        semsg_fmt(
+            c"E484: Can't open file %s: %s",
+            &[
+                FormatArg::Str(name),
+                FormatArg::Bytes(UvError(error).message().as_bytes()),
+            ],
         );
     }
     pub(crate) use crate::command::display::reovim_update_topline_cursor as update_topline;
@@ -245,14 +247,14 @@ pub(crate) mod host {
     }
     #[inline]
     pub(crate) fn invalid_cursor_option(value: &CStr) {
-        format_error_pair(
-            buffer_hf::invalid_cursor_format(),
-            c"cursor".as_ptr().cast(),
-            value.as_ptr().cast(),
+        semsg_fmt(
+            c"E475: Invalid value for argument %s: %s",
+            &[FormatArg::Str(c"cursor"), FormatArg::Str(value)],
         );
     }
 
     pub(crate) use crate::message::internal_error;
+    use crate::message::{FormatArg, semsg_fmt};
     #[inline]
     pub(crate) fn error(text: &CStr) -> bool {
         crate::message::emsg_cstr(text)
@@ -319,40 +321,6 @@ pub(crate) mod host {
     pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_number as set_variable;
 }
 
-fn string_value(text: *const u8) -> crate::value::Value {
-    crate::value::Value {
-        kind: 2,
-        lock: 0,
-        data: crate::value::Payload {
-            string: text.cast_mut(),
-        },
-    }
-}
-fn end_value() -> crate::value::Value {
-    crate::value::Value {
-        kind: 0,
-        lock: 0,
-        data: crate::value::Payload { number: 0 },
-    }
-}
-fn format_error_pair(fmt: *const u8, arg1: *const u8, arg2: *const u8) {
-    if crate::message::reovim_emsg_not_now() != 0 {
-        return;
-    }
-    let mut args = [string_value(arg1), string_value(arg2), end_value()];
-    // SAFETY: `fmt`, `arg1`, and `arg2` are NUL-terminated strings and `error_buffer()` has `IO_CAPACITY` bytes.
-    unsafe {
-        let fmt = (crate::input::prompt::prompt_hf::translate)(fmt);
-        crate::format::output::vsnprintf_values(
-            crate::message::host::error_buffer(),
-            crate::input::IO_CAPACITY,
-            fmt,
-            args.as_mut_ptr(),
-            crate::format::output::UnusedArgs::Ignore,
-        );
-        crate::message::reovim_semsg();
-    }
-}
 use crate::ffi::libc_ext::fputc;
 macro_rules! export {
     (safe $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {

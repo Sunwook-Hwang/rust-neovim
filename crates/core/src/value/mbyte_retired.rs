@@ -311,6 +311,10 @@ pub(super) fn cellwidths_swap(next: Vec<CellInterval>) -> Vec<CellInterval> {
     CELLWIDTHS.with(|c| core::mem::replace(&mut *c.borrow_mut(), next))
 }
 
+pub(super) fn with_cellwidths<R>(f: impl FnOnce(&[CellInterval]) -> R) -> R {
+    CELLWIDTHS.with_borrow(|intervals| f(intervals))
+}
+
 fn cellwidths_raw_parts() -> (*const CellInterval, usize) {
     CELLWIDTHS.with(|c| {
         let v = c.borrow();

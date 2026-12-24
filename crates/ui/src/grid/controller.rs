@@ -814,32 +814,7 @@ fn glyph_with_slice<T>(sc: u32, f: impl FnOnce(&[u8]) -> T) -> T {
         f(&bytes[..len])
     }
 }
-/// Borrows live display width tables as a Safe Rust `WidthTable` for the duration of `f`.
-pub(crate) fn with_width_table<R>(f: impl FnOnce(&crate::unicode::WidthTable<'_>) -> R) -> R {
-    static EMPTY_CHARTAB: [u8; 256] = [0; 256];
-    // SAFETY: Main-thread width options (`chartab`, `intervals`, `count`) remain live during `f`.
-    let (opts, chartab, intervals) = unsafe {
-        let opts = crate::value::mbyte::retired::reovim_width_options();
-        let chartab = if opts.chartab.is_null() {
-            &EMPTY_CHARTAB
-        } else {
-            &*opts.chartab.cast::<[u8; 256]>()
-        };
-        let intervals = if opts.intervals.is_null() || opts.count == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(opts.intervals, opts.count)
-        };
-        (opts, chartab, intervals)
-    };
-    let table = crate::unicode::WidthTable {
-        chartab,
-        intervals,
-        ambiguous: opts.ambiguous,
-        emoji: opts.emoji,
-    };
-    f(&table)
-}
+pub(crate) use crate::value::mbyte::with_width_table;
 
 #[inline]
 fn cluster_len_slice<const BOUNDED: bool>(bytes: &[u8], arabic: bool) -> usize {

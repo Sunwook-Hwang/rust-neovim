@@ -1070,15 +1070,13 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
             crate::message::emsg_cstr(c"E5009: Invalid 'runtimepath'");
         }
         UiCommandError::MultilineEmsg => {
-            // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
-            unsafe {
-                let bytes = if message.is_null() {
-                    b""
-                } else {
-                    CStr::from_ptr(message.cast()).to_bytes()
-                };
-                crate::message::semsg_multiline_bytes(s(c"emsg"), bytes);
-            }
+            let bytes = if message.is_null() {
+                b""
+            } else {
+                // SAFETY: Caller passes a valid NUL-terminated or null `message`.
+                unsafe { CStr::from_ptr(message.cast()) }.to_bytes()
+            };
+            crate::message::semsg_multiline_bytes(c"emsg", bytes);
         }
         UiCommandError::LuaError => {
             // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.

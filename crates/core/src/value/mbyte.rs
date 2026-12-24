@@ -52,6 +52,19 @@ pub fn cellwidths_generation() -> u64 {
 pub fn arabic_shaping() -> bool {
     reovim_base::live_state::arabic_shaping()
 }
+/// Lends `f` the tables that give a character its width: 'isprint', setcellwidths(), 'ambiwidth' and 'emoji'.
+pub fn with_width_table<R>(f: impl FnOnce(&unicode::WidthTable<'_>) -> R) -> R {
+    // SAFETY: only `init_chartab()` writes the table, on this thread, and no width lookup calls it.
+    let chartab = unsafe { &*abi_types::G_CHARTAB.get() };
+    retired::with_cellwidths(|intervals| {
+        f(&unicode::WidthTable {
+            chartab,
+            intervals,
+            ambiguous: reovim_base::option_values::AMBIWIDTH.first_byte() == b'd',
+            emoji: reovim_base::option_values::EMOJI.get(),
+        })
+    })
+}
 fn encoding_prefix_len(name: &[u8]) -> usize {
     if name.starts_with(b"2byte-") {
         6

@@ -7,7 +7,6 @@ pub extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
     message.cast_mut()
 }
 
-use crate::ffi::libc_ext::snprintf;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
     // SAFETY: C callback adapter for L4 rem_backslash upcall.
@@ -15,56 +14,6 @@ unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
 }
 
 use crate::xmalloc_u8 as alloc_u8;
-
-pub(crate) use crate::value::mbyte::retired::utf_ptr2cells as format_cells;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum FormatErrorAction {
-    InternalNullApTypes(String),
-    TooManyArgs,
-}
-
-fn build_format_error(kind: i32, arg: i32, fmt_s: &str) -> FormatErrorAction {
-    if kind == 0 {
-        FormatErrorAction::InternalNullApTypes(format!(
-            "E1507: Internal error: ap_types or ap_types[idx] is NULL: {arg}: {fmt_s}"
-        ))
-    } else {
-        FormatErrorAction::TooManyArgs
-    }
-}
-
-pub(crate) unsafe fn format_float(
-    out: *mut u8,
-    capacity: usize,
-    fmt: *const u8,
-    value: f64,
-) -> i32 {
-    // SAFETY: Caller guarantees `out` has `capacity` writable bytes and `fmt` is a valid C format string.
-    unsafe { snprintf(out, capacity, fmt, value) }
-}
-
-pub(crate) unsafe fn format_pointer(out: *mut u8, capacity: usize, value: *const c_void) -> i32 {
-    // SAFETY: Caller guarantees `out` has `capacity` writable bytes; `"%p"` is a valid format string.
-    unsafe { snprintf(out, capacity, c"%p".as_ptr().cast(), value) }
-}
-
-pub(crate) unsafe fn format_error(kind: i32, arg: i32, fmt: *const u8) {
-    // SAFETY: Caller guarantees `fmt` is a valid NUL-terminated string when `kind == 0`.
-    let fmt_s = if kind == 0 {
-        unsafe { crate::logging::cstr_lossy(fmt) }
-    } else {
-        std::borrow::Cow::Borrowed("")
-    };
-    match build_format_error(kind, arg, &fmt_s) {
-        FormatErrorAction::InternalNullApTypes(msg) => {
-            crate::message::siemsg_bytes(msg.as_bytes());
-        }
-        FormatErrorAction::TooManyArgs => {
-            crate::message::emsg_cstr(c"E767: Too many arguments to printf()");
-        }
-    }
-}
 
 // --- String utilities ------------------------------------------------------------------
 
@@ -221,25 +170,6 @@ pub unsafe extern "C" fn f_strwidth(argvars: *mut Value, rettv: *mut Value, _fpt
             crate::value::mbyte::retired::reovim_unicode_property,
             utf8proc_grapheme_break_stateful,
             reovim_base::live_state::arabic_shaping(),
-        );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn build_format_error_dispatches_null_ap_types_and_too_many_args() {
-        assert_eq!(
-            build_format_error(0, 3, "%s %d"),
-            FormatErrorAction::InternalNullApTypes(
-                "E1507: Internal error: ap_types or ap_types[idx] is NULL: 3: %s %d".to_string()
-            )
-        );
-        assert_eq!(
-            build_format_error(1, 0, "%s"),
-            FormatErrorAction::TooManyArgs
         );
     }
 }

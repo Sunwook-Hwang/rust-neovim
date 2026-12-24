@@ -533,34 +533,10 @@ fn argument_error(error: FuncArgError, arg: Option<&CStr>) {
     }
 }
 fn end_warning(arg: Option<&core::ffi::CStr>) {
-    // SAFETY: Formats a translated warning with a valid C string into the global message IO buffer.
-    unsafe {
-        let format = crate::value::typval_retired::reovim_value_translate(
-            c"W22: Text found after :endfunction: %s".as_ptr().cast(),
-        );
-        let mut values = [
-            Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload {
-                    string: arg.unwrap_or(c"[NULL]").as_ptr().cast_mut().cast(),
-                },
-            },
-            Value {
-                kind: UNKNOWN,
-                lock: 0,
-                data: Payload { number: 0 },
-            },
-        ];
-        crate::format::output::vsnprintf_values(
-            crate::message::host::io_buffer(),
-            crate::message::host::io_capacity(),
-            format,
-            values.as_mut_ptr(),
-            crate::format::output::UnusedArgs::Ignore,
-        );
-        crate::message::reovim_swmsg(true);
-    }
+    crate::message::swmsg_bytes(
+        true,
+        &crate::message::format_message(c"W22: Text found after :endfunction: %s", &[arg.into()]),
+    );
 }
 #[path = "userfunc_retired.rs"]
 pub mod retired;

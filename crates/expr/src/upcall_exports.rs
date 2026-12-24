@@ -144,12 +144,6 @@ mod c6b {
     e!(reovim_upcall_l4e_t_parse_isopt, (a: U, b: V, c: B) -> N, et::reovim_parse_isopt(a, b, c));
     e!(reovim_upcall_l4e_t_shellescape, (a: U, b: B, c: B) -> *mut u8, et::reovim_vim_strsave_shellescape(a, b, c));
     e!(reovim_upcall_l4e_t_strcase_save, (a: U, b: B) -> *mut u8, et::reovim_strcase_save(a, b));
-    e!(reovim_upcall_l4e_t_tv_nr, (a: *mut crate::value::Value, b: *mut N) -> i64, et::reovim_tv_nr(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b));
-    e!(reovim_upcall_l4e_t_tv_str, (a: *mut crate::value::Value, b: *mut N, c: *mut *mut u8) -> U, et::reovim_tv_str(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b, &mut *c));
-    e!(reovim_upcall_l4e_t_tv_ptr, (a: *mut crate::value::Value, b: *mut N) -> CV, et::reovim_tv_ptr(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b));
-    e!(reovim_upcall_l4e_t_tv_float, (a: *mut crate::value::Value, b: *mut N) -> f64, et::reovim_tv_float(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b));
-    e!(reovim_upcall_l4e_t_fmt_overflow, (a: U), et::reovim_format_overflow_error(a));
-    e!(reovim_upcall_l4e_t_parse_fmt_types, (a: *mut *mut U, b: *mut N, c: U, d: *mut crate::value::Value) -> N, et::reovim_parse_fmt_types(a, b, c, d.cast()));
     e!(reovim_upcall_l4e_t_f_charclass, (a: V, b: V, c: *const u64, d: crate::unicode::Property), et::reovim_f_charclass(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b.cast(), c, d));
     e!(reovim_upcall_l4e_t_byteidx_common, (a: V, b: V, c: B), et::reovim_byteidx_common(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b.cast(), c));
     e!(reovim_upcall_l4e_t_strchar_common, (a: V, b: V, c: B), et::reovim_strchar_common(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b.cast(), c));

@@ -112,6 +112,18 @@ impl Value {
             }
         }
     }
+
+    /// What `%p` and `id()` show: the address of the text or container, or a scalar as a word.
+    pub fn identity(&self) -> usize {
+        // SAFETY: `self.kind` tells which payload is set; all but the 32-bit `small` fill the union.
+        unsafe {
+            match self.kind {
+                BOOL | SPECIAL => self.data.small as usize,
+                _ => self.data.pointer.addr(),
+            }
+        }
+    }
+
     /// Clears any owned payload (string/list/dict/blob/partial) in this `Value` and resets it.
     #[inline]
     pub fn clear(&mut self) {

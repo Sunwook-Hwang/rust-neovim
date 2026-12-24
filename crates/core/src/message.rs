@@ -5315,13 +5315,6 @@ fn abort_formatted() {
         std::process::abort();
     }
 }
-fn schedule_error(multiple: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let text = crate::allocation::reovim_xstrdup(host::io_buffer());
-        retired::reovim_message_schedule(text, multiple);
-    }
-}
 export!(reovim_smsg,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,false,false))});
 export!(reovim_smsg_keep,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true,false))});
 export!(reovim_swmsg,(highlight:bool)->(), {warning_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true)});
@@ -5333,8 +5326,6 @@ export!(reovim_semsg_multiline,(kind:*const u8)->bool, {
     error_cstr(text, kind_cstr, host::error_highlight(), true)
 });
 export!(reovim_siemsg,()->(), {error_cstr(core::ffi::CStr::from_ptr(host::error_buffer().cast()),Some(c"emsg"),host::error_highlight(),false);abort_formatted();});
-export!(safe reovim_msg_schedule_semsg,()->(), {schedule_error(false)});
-export!(safe reovim_msg_schedule_semsg_multiline,()->(), {schedule_error(true)});
 
 fn format_more_lines_message(
     n: i32,
@@ -5544,20 +5535,6 @@ export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highligh
 export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {
     progress_autocmd(id, highlighted_chunks(&message), data.as_ref());
 });
-
-pub unsafe fn schedule_typed(format: *const u8, args: *mut crate::value::Value, multiple: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        crate::format::output::vsnprintf_values(
-            host::io_buffer(),
-            host::io_capacity(),
-            format,
-            args,
-            crate::format::output::UnusedArgs::Ignore,
-        );
-        schedule_error(multiple);
-    }
-}
 
 // The fixed "%s" scheduling bridge only copies bytes into IOSIZE before queueing.
 // Preserve its truncation and owned queue payload without mutating global `IObuff`.
@@ -5901,155 +5878,7 @@ pub fn copy_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
     copied
 }
 
-/// One argument of a C message format.
-#[derive(Clone, Copy)]
-pub enum FormatArg<'a> {
-    Str(&'a core::ffi::CStr),
-    /// A string C would pass as `NULL`: it prints as `[NULL]`.
-    Null,
-    Signed(i64),
-    Unsigned(u64),
-    Float(f64),
-}
-
-impl<'a> FormatArg<'a> {
-    /// The argument for text that arrives as a C pointer.
-    ///
-    /// # Safety
-    /// `text` is null or points to a NUL-terminated string that stays unchanged for `'a`.
-    pub unsafe fn from_ptr(text: *const u8) -> Self {
-        // SAFETY: not null, so the caller guarantees a NUL-terminated string.
-        (!text.is_null())
-            .then(|| unsafe { core::ffi::CStr::from_ptr(text.cast()) })
-            .into()
-    }
-}
-
-impl<'a> From<Option<&'a core::ffi::CStr>> for FormatArg<'a> {
-    fn from(text: Option<&'a core::ffi::CStr>) -> Self {
-        text.map_or(Self::Null, Self::Str)
-    }
-}
-
-/// Formats into `dst`, NUL-terminated and cut where it is full. Returns the untruncated length.
-pub fn format_values(dst: &mut [u8], format: &core::ffi::CStr, args: &[FormatArg<'_>]) -> i32 {
-    use crate::value::{Payload, Value};
-    let mut values = [Value {
-        kind: 0,
-        lock: 0,
-        data: Payload { number: 0 },
-    }; 8];
-    // The entry after the last argument ends the list.
-    assert!(args.len() < values.len());
-    for (slot, arg) in values.iter_mut().zip(args) {
-        let (kind, data) = match *arg {
-            FormatArg::Str(text) => (
-                2,
-                Payload {
-                    string: text.as_ptr().cast_mut().cast(),
-                },
-            ),
-            FormatArg::Null => (
-                2,
-                Payload {
-                    string: c"[NULL]".as_ptr().cast_mut().cast(),
-                },
-            ),
-            FormatArg::Signed(number) => (1, Payload { number }),
-            FormatArg::Unsigned(number) => (
-                1,
-                Payload {
-                    number: number as i64,
-                },
-            ),
-            FormatArg::Float(float) => (6, Payload { float }),
-        };
-        *slot = Value {
-            kind,
-            lock: 0,
-            data,
-        };
-    }
-    for index in null_string_star_precisions(format.to_bytes(), args) {
-        values[index].data = Payload { number: 6 };
-    }
-    // SAFETY: `dst` is writable for its length, `format` and every string value are borrowed C
-    // strings, and the values end with a kind 0 entry.
-    unsafe {
-        crate::format::output::vsnprintf_values(
-            dst.as_mut_ptr(),
-            dst.len(),
-            format.as_ptr().cast(),
-            values.as_mut_ptr(),
-            crate::format::output::UnusedArgs::Ignore,
-        )
-    }
-}
-
-/// Argument indexes of `*` precisions that belong to a `%.*s` whose string argument is NULL.
-///
-/// C's `vim_vsnprintf` prints the whole `"[NULL]"` for a NULL `%s` whatever the precision
-/// (`strings.c`: `str_arg_l = 6`). `format_values` substitutes the text up front, so the
-/// precision argument has to be widened to keep it from truncating the substitute.
-/// Positional (`%1$s`) formats are left alone; no internal message with a NULL string uses them.
-fn null_string_star_precisions(
-    format: &[u8],
-    args: &[FormatArg<'_>],
-) -> impl Iterator<Item = usize> {
-    let mut found = [usize::MAX; 8];
-    let mut count = 0;
-    let mut arg = 0;
-    let mut i = 0;
-    while i < format.len() {
-        if format[i] != b'%' {
-            i += 1;
-            continue;
-        }
-        i += 1;
-        let mut precision_arg = None;
-        while i < format.len() && matches!(format[i], b'-' | b'+' | b' ' | b'#' | b'0') {
-            i += 1;
-        }
-        if i < format.len() && format[i] == b'*' {
-            arg += 1;
-            i += 1;
-        }
-        while i < format.len() && format[i].is_ascii_digit() {
-            i += 1;
-        }
-        if i < format.len() && format[i] == b'$' {
-            return found.into_iter().take(0);
-        }
-        if i < format.len() && format[i] == b'.' {
-            i += 1;
-            if i < format.len() && format[i] == b'*' {
-                precision_arg = Some(arg);
-                arg += 1;
-                i += 1;
-            }
-            while i < format.len() && format[i].is_ascii_digit() {
-                i += 1;
-            }
-        }
-        while i < format.len() && matches!(format[i], b'h' | b'l' | b'L' | b'z' | b'j' | b't') {
-            i += 1;
-        }
-        let Some(&spec) = format.get(i) else { break };
-        i += 1;
-        if spec == b'%' {
-            continue;
-        }
-        if matches!(spec, b's' | b'S')
-            && let (Some(precision), Some(FormatArg::Null)) = (precision_arg, args.get(arg))
-            && count < found.len()
-        {
-            found[count] = precision;
-            count += 1;
-        }
-        arg += 1;
-    }
-    found.into_iter().take(count)
-}
+pub use crate::format::printf::{FormatArg, format_message};
 
 pub unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
     if capacity == 0 || dst.is_null() {
@@ -6072,24 +5901,9 @@ pub fn append_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
     copy_fixed_message(&mut dst[len..], text)
 }
 
-pub use self::format_values as format_to_buf;
-
-/// Like [`format_to_buf`], returning the length of the text that fitted.
-pub fn format_to_buf_safelen(
-    dst: &mut [u8],
-    format: &core::ffi::CStr,
-    args: &[FormatArg<'_>],
-) -> usize {
-    if dst.is_empty() {
-        return 0;
-    }
-    let printed = format_values(dst, format, args);
-    if printed < 0 {
-        dst[0] = 0;
-        0
-    } else {
-        (printed as usize).min(dst.len() - 1)
-    }
+/// Formats into `dst`, NUL-terminated and cut where it is full. Returns the length of the text that fitted.
+pub fn format_to_buf(dst: &mut [u8], format: &core::ffi::CStr, args: &[FormatArg<'_>]) -> usize {
+    copy_fixed_message(dst, &format_message(format, args))
 }
 
 pub use reovim_emsg as emsg;
@@ -6145,53 +5959,15 @@ pub(crate) fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
     i32::from(message_cstr(cstr, highlight, true, false))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HostScratchBuffer {
-    Io,
-    Error,
-    Multiline,
-}
-
-impl HostScratchBuffer {
-    #[inline]
-    fn as_raw(self) -> (*mut u8, usize) {
-        match self {
-            Self::Io => (host::io_buffer(), host::io_capacity()),
-            Self::Error => (host::error_buffer(), host::io_capacity()),
-            Self::Multiline => (host::multiline_buffer(), host::multiline_capacity()),
-        }
-    }
-}
-
-fn with_formatted_host_cstr<R>(
-    target: HostScratchBuffer,
-    format: &core::ffi::CStr,
-    args: &[FormatArg<'_>],
-    f: impl FnOnce(&core::ffi::CStr) -> R,
-) -> R {
-    let (buf, capacity) = target.as_raw();
-    // SAFETY: `buf` is a main-thread static scratch buffer of `capacity` bytes.
-    let buf = unsafe { core::slice::from_raw_parts_mut(buf, capacity) };
-    format_values(buf, format, args);
-    f(core::ffi::CStr::from_bytes_until_nul(buf).unwrap_or(c""))
-}
-
 pub fn semsg_fmt(format: &core::ffi::CStr, args: &[FormatArg<'_>]) -> bool {
-    if error_not_now() {
-        return true;
-    }
-    with_formatted_host_cstr(HostScratchBuffer::Error, format, args, |text| {
-        error_cstr(text, Some(c"emsg"), host::error_highlight(), false)
-    })
+    error_not_now() || semsg_bytes(&format_message(format, args))
 }
 
 pub fn smsg_fmt(highlight: i32, format: &core::ffi::CStr, args: &[FormatArg<'_>]) -> i32 {
-    with_formatted_host_cstr(HostScratchBuffer::Io, format, args, |text| {
-        i32::from(message_cstr(text, highlight, false, false))
-    })
+    smsg_bytes(highlight, &format_message(format, args))
 }
 
-pub unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
+pub fn semsg_multiline_bytes(kind: &core::ffi::CStr, text: &[u8]) -> bool {
     if error_not_now() {
         return true;
     }
@@ -6200,9 +5976,7 @@ pub unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
     buf.extend_from_slice(slice);
     buf.push(0);
     let text_cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
-    // SAFETY: Caller passes a valid NUL-terminated `kind` C string (or null).
-    let kind_cstr = unsafe { (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast())) };
-    error_cstr(text_cstr, kind_cstr, host::error_highlight(), true)
+    error_cstr(text_cstr, Some(kind), host::error_highlight(), true)
 }
 
 pub fn semsg_multiline_fmt(
@@ -6210,16 +5984,9 @@ pub fn semsg_multiline_fmt(
     format: &core::ffi::CStr,
     args: &[FormatArg<'_>],
 ) -> bool {
-    if error_not_now() {
-        return true;
-    }
-    with_formatted_host_cstr(HostScratchBuffer::Multiline, format, args, |text| {
-        error_cstr(text, Some(kind), host::error_highlight(), true)
-    })
+    error_not_now() || semsg_multiline_bytes(kind, &format_message(format, args))
 }
-
-#[allow(dead_code)]
-pub(crate) fn swmsg_bytes(highlight: bool, text: &[u8]) {
+pub fn swmsg_bytes(highlight: bool, text: &[u8]) {
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
     warning_cstr(cstr, highlight, true);
@@ -6234,6 +6001,10 @@ fn schedule_bytes(text: &[u8], multiple: bool) {
     }
 }
 
+/// Queues a formatted error, shown when the main loop can show one.
+pub fn schedule_semsg_fmt(multiple: bool, format: &core::ffi::CStr, args: &[FormatArg<'_>]) {
+    schedule_bytes(&format_message(format, args), multiple);
+}
 pub(crate) fn msg_schedule_semsg_bytes(text: &[u8]) {
     schedule_bytes(text, false);
 }

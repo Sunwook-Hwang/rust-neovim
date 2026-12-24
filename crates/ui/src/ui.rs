@@ -1044,7 +1044,14 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
             reovim_base::editor_globals::set_ui_event_ns_id(0);
             handled |= matches!(ApiValue::decode(&result), Some(ApiValue::Boolean(true)));
             if error.kind != -1 {
-                reovim_ui_attach_error(namespace, name, error.message);
+                let text = |text: *const u8| {
+                    if text.is_null() {
+                        c""
+                    } else {
+                        core::ffi::CStr::from_ptr(text.cast())
+                    }
+                };
+                reovim_ui_attach_error(namespace, text(name), text(error.message));
                 remove_callback(namespace, true);
             }
             crate::decoration::clear_api_error(&mut error);
@@ -1557,49 +1564,24 @@ pub fn reovim_ui_schedule_refresh() {
         retired::reovim_ui_enqueue_refresh(reovim_ui_refresh_callback, core::ptr::null_mut());
     }
 }
-const fn cstr_value(s: *const u8) -> crate::value::Value {
-    crate::value::Value {
-        kind: 2,
-        lock: 0,
-        data: crate::value::Payload {
-            string: s.cast_mut(),
-        },
-    }
+fn ui_namespace_name(namespace: u32) -> Vec<u8> {
+    crate::api::extmark::namespace_name(namespace as i32)
+        .unwrap_or_else(|| b"(UNKNOWN PLUGIN)".to_vec())
 }
 
-const fn sentinel_value() -> crate::value::Value {
-    crate::value::Value {
-        kind: 0,
-        lock: 0,
-        data: crate::value::Payload { number: 0 },
-    }
-}
-
-fn ui_namespace_name(namespace: u32) -> *const u8 {
-    crate::api::extmark::describe(namespace as i32, c"(UNKNOWN PLUGIN)".as_ptr().cast())
-}
-
-/// # Safety
-/// `name` and `text` must be valid NUL-terminated C strings.
-pub unsafe fn reovim_ui_attach_error(namespace: u32, name: *const u8, text: *const u8) {
+pub fn reovim_ui_attach_error(namespace: u32, name: &core::ffi::CStr, text: &core::ffi::CStr) {
+    use crate::message::FormatArg;
     let ns = ui_namespace_name(namespace);
-    let mut args = [
-        cstr_value(name),
-        cstr_value(ns),
-        cstr_value(text),
-        sentinel_value(),
-    ];
-    // SAFETY: Caller supplies valid NUL-terminated `name` and `text` on the main editor thread.
-    unsafe {
-        retired::reovim_ui_callback_log(name, ns, text);
-        crate::message::schedule_typed(
-            c"Error in \"%s\" UI event handler (ns=%s):\n%s"
-                .as_ptr()
-                .cast(),
-            args.as_mut_ptr(),
-            true,
-        );
-    }
+    retired::reovim_ui_callback_log(name, &ns, text);
+    crate::message::schedule_semsg_fmt(
+        true,
+        c"Error in \"%s\" UI event handler (ns=%s):\n%s",
+        &[
+            FormatArg::Str(name),
+            FormatArg::Bytes(&ns),
+            FormatArg::Str(text),
+        ],
+    );
 }
 /// # Safety
 /// Event argv[0] contains the live host enqueued by the matching scheduler.
@@ -1608,18 +1590,13 @@ pub unsafe extern "C" fn reovim_ui_refresh_callback(_args: *mut *mut c_void) {
 }
 
 fn excessive_errors(namespace: u32) {
-    let ns = ui_namespace_name(namespace);
-    let mut args = [cstr_value(ns), sentinel_value()];
-    // SAFETY: Main-thread message scheduling with valid namespace name and format string.
-    unsafe {
-        crate::message::schedule_typed(
-            c"Excessive errors in vim.ui_attach() callback (ns=%s)"
-                .as_ptr()
-                .cast(),
-            args.as_mut_ptr(),
-            false,
-        );
-    }
+    crate::message::schedule_semsg_fmt(
+        false,
+        c"Excessive errors in vim.ui_attach() callback (ns=%s)",
+        &[crate::message::FormatArg::Bytes(&ui_namespace_name(
+            namespace,
+        ))],
+    );
 }
 
 pub(crate) use reovim_do_autocmd_uienter_all as do_autocmd_uienter_all;

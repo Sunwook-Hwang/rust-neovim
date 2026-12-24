@@ -66,12 +66,6 @@ c!(reovim_upcall_l4e_t_buf_init_chartab, (V, B) -> N);
 c!(reovim_upcall_l4e_t_parse_isopt, (U, V, B) -> N);
 c!(reovim_upcall_l4e_t_shellescape, (U, B, B) -> *mut u8);
 c!(reovim_upcall_l4e_t_strcase_save, (U, B) -> *mut u8);
-c!(reovim_upcall_l4e_t_tv_nr, (*mut crate::value::Value, *mut N) -> i64);
-c!(reovim_upcall_l4e_t_tv_str, (*mut crate::value::Value, *mut N, *mut *mut u8) -> U);
-c!(reovim_upcall_l4e_t_tv_ptr, (*mut crate::value::Value, *mut N) -> CV);
-c!(reovim_upcall_l4e_t_tv_float, (*mut crate::value::Value, *mut N) -> f64);
-c!(reovim_upcall_l4e_t_fmt_overflow, (U));
-c!(reovim_upcall_l4e_t_parse_fmt_types, (*mut *mut U, *mut N, U, *mut crate::value::Value) -> N);
 c!(
     reovim_upcall_l4e_t_f_charclass,
     (V, V, *const u64, crate::unicode::Property)

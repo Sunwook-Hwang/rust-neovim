@@ -65,29 +65,3 @@ pub(crate) fn reovim_f_matchstrpos(args: &mut [Value], ret: &mut Value) {
     let frame = EvaluatorFrame::new();
     find_some_match(&frame, args, ret, 4);
 }
-
-pub(crate) fn reovim_f_id(args: &mut [Value], ret: &mut Value) {
-    let format = c"%p".as_ptr().cast();
-    let mut buf = Vec::new();
-    // SAFETY: `args[0]` is a valid `Value` on the editor main thread; `buf` is sized to `len + 1`.
-    let written = unsafe {
-        let len = crate::format::output::vsnprintf_values(
-            ptr::null_mut(),
-            0,
-            format,
-            &mut args[0],
-            crate::format::output::UnusedArgs::Ignore,
-        );
-        let buf_len = usize::try_from(len).unwrap_or(0);
-        buf.resize(buf_len + 1, 0);
-        crate::format::output::vsnprintf_values(
-            buf.as_mut_ptr(),
-            buf.len(),
-            format,
-            &mut args[0],
-            crate::format::output::UnusedArgs::Ignore,
-        );
-        buf_len
-    };
-    ValueMut::from_value(ret).set_bytes(&buf[..written]);
-}

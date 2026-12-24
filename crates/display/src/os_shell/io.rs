@@ -1,10 +1,6 @@
 //! Shell input from buffer ranges, captured byte streams and line-ending handling.
 use crate::{
-    decoration::NativeVec,
-    event::stream,
-    message::reovim_msg_schedule_semsg,
-    storage::memline,
-    value::{Payload, Value, window},
+    decoration::NativeVec, event::stream, message::FormatArg, storage::memline, value::window,
 };
 use core::{ffi::c_void, ptr};
 
@@ -94,35 +90,16 @@ pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
     crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     start
 }
-pub(super) fn reovim_shell_write_cb(stream: *mut c_void, status: i32, error: *const u8) {
-    // SAFETY: Caller passes a valid libuv `stream` pointer and NUL-terminated `error` format string.
-    unsafe {
-        if status != 0 {
-            let mut args = [
-                Value {
-                    kind: 2,
-                    lock: 0,
-                    data: Payload {
-                        string: UvError(status).name_ptr().cast_mut(),
-                    },
-                },
-                Value {
-                    kind: 0,
-                    lock: 0,
-                    data: Payload { number: 0 },
-                },
-            ];
-            crate::format::output::vsnprintf_values(
-                crate::message::host::io_buffer(),
-                crate::message::host::io_capacity(),
-                error,
-                args.as_mut_ptr(),
-                crate::format::output::UnusedArgs::Ignore,
-            );
-            reovim_msg_schedule_semsg();
-        }
-        stream::reovim_event_stream_stream_may_close(stream);
+pub(super) fn reovim_shell_write_cb(stream: *mut c_void, status: i32) {
+    if status != 0 {
+        crate::message::schedule_semsg_fmt(
+            false,
+            c"E5677: Error writing input to shell-command: %s",
+            &[FormatArg::Bytes(UvError(status).name().as_bytes())],
+        );
     }
+    // SAFETY: Caller passes a valid libuv `stream` pointer.
+    unsafe { stream::reovim_event_stream_stream_may_close(stream) };
 }
 
 #[cfg(test)]

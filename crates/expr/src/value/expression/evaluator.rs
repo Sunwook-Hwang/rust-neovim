@@ -33,6 +33,7 @@ use option_value::OptionRef;
 pub use option_value::reovim_optval_as_tv;
 pub mod parser;
 pub mod position;
+mod printf;
 pub mod prompt;
 pub mod provider;
 mod redirection;
@@ -3588,42 +3589,6 @@ pub(crate) fn reovim_f_eval(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
-    ValueMut::from_value(ret).set_empty_string();
-    let mut buf = [0u8; 65];
-    let fmt = args
-        .first()
-        .and_then(|v| safe_tv::get_string_buf(v, &mut buf))
-        .unwrap_or(c"");
-    let mut tvs = [empty_value(); 21];
-    let rest = args.get(1..).unwrap_or(&[]);
-    let n = rest.len().min(20);
-    tvs[..n].copy_from_slice(&rest[..n]);
-    // SAFETY: `fmt` is NUL-terminated and `tvs` is `UNKNOWN`-terminated; two formatting passes preserve `did_emsg`.
-    unsafe {
-        let saved = reovim_base::editor_globals::take_did_emsg();
-        let len = crate::format::output::vsnprintf_values(
-            ptr::null_mut(),
-            0,
-            fmt.as_ptr().cast(),
-            tvs.as_mut_ptr(),
-            crate::format::output::UnusedArgs::Error,
-        );
-        if reovim_base::editor_globals::did_emsg() == 0 {
-            let out =
-                crate::value::expression::evaluator::retired::hosts::xmalloc(len as usize + 1);
-            ValueMut::from_value(ret).set_owned_string(out);
-            crate::format::output::vsnprintf_values(
-                out,
-                len as usize + 1,
-                fmt.as_ptr().cast(),
-                tvs.as_mut_ptr(),
-                crate::format::output::UnusedArgs::Error,
-            );
-        }
-        reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved);
-    }
-}
 pub fn reovim_f_str2float(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let mut buf = [0u8; 65];

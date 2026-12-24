@@ -358,10 +358,7 @@ pub fn queue_error(prefix: &str, message: &str) {
 
 #[cfg(not(test))]
 fn emit_error(text: String) {
-    // SAFETY: the message core copies `text` into its own buffer before returning.
-    unsafe {
-        crate::message::semsg_multiline_bytes(c"lua_error".as_ptr().cast(), text.as_bytes());
-    }
+    crate::message::semsg_multiline_bytes(c"lua_error", text.as_bytes());
 }
 
 // Unit tests cannot link the message core; they collect reports instead.
@@ -401,10 +398,7 @@ fn queue_main(text: String) {
 unsafe extern "C" fn queued_error_event(argv: *mut *mut core::ffi::c_void) {
     // SAFETY: argv[0] is the `Box<String>` leaked by `queue_error`; it is taken once.
     let text = unsafe { Box::from_raw((*argv).cast::<String>()) };
-    // SAFETY: as `report_error`.
-    unsafe {
-        crate::message::semsg_multiline_bytes(c"lua_error".as_ptr().cast(), text.as_bytes());
-    }
+    crate::message::semsg_multiline_bytes(c"lua_error", text.as_bytes());
 }
 
 /// Serializes unit tests that read or mutate the process-global `in_fast_callback` counter.

@@ -40,24 +40,12 @@ pub(super) const RECORDING_EVENTS: [i32; 3] = [92, 93, 128];
 /// `HLF_8`
 pub(crate) const HLF_8: i32 = 1;
 
-#[cfg(target_os = "macos")]
-macro_rules! prid64 {
-    () => {
-        "lld"
-    };
-}
-#[cfg(not(target_os = "macos"))]
-macro_rules! prid64 {
-    () => {
-        "ld"
-    };
-}
-/// The four `"%" PRId64` yank messages of `op_yank_reg` (`register.c`).
-pub(crate) const YANK_FORMATS: [*const u8; 4] = [
-    concat!("block of %", prid64!(), " line yanked%s\0").as_ptr(),
-    concat!("block of %", prid64!(), " lines yanked%s\0").as_ptr(),
-    concat!("%", prid64!(), " line yanked%s\0").as_ptr(),
-    concat!("%", prid64!(), " lines yanked%s\0").as_ptr(),
+/// The four yank messages of `op_yank_reg` (`register.c`).
+pub(crate) const YANK_FORMATS: [&core::ffi::CStr; 4] = [
+    c"block of %lld line yanked%s",
+    c"block of %lld lines yanked%s",
+    c"%lld line yanked%s",
+    c"%lld lines yanked%s",
 ];
 
 pub(super) const EMPTY: YankRegister = YankRegister {
@@ -88,7 +76,11 @@ pub(super) fn empty_register_ptr() -> *mut YankRegister {
 }
 
 /// `NGETTEXT(one, many, count)` without libintl (`HAVE_WORKING_LIBINTL` is unset).
-pub(super) fn reovim_register_plural(one: *const u8, many: *const u8, count: usize) -> *const u8 {
+pub(super) fn reovim_register_plural<'a>(
+    one: &'a core::ffi::CStr,
+    many: &'a core::ffi::CStr,
+    count: usize,
+) -> &'a core::ffi::CStr {
     if count == 1 { one } else { many }
 }
 
@@ -190,7 +182,7 @@ mod tests {
 
     #[test]
     fn plural_matches_ngettext_fallback() {
-        let (one, many) = (c"one".as_ptr().cast(), c"many".as_ptr().cast());
+        let (one, many) = (c"one", c"many");
         assert_eq!(reovim_register_plural(one, many, 1), one);
         assert_eq!(reovim_register_plural(one, many, 0), many);
         assert_eq!(reovim_register_plural(one, many, 2), many);

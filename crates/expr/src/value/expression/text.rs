@@ -3,6 +3,8 @@ use super::*;
 #[path = "text_retired.rs"]
 pub mod retired;
 use crate::ffi::libc_ext::strtoimax;
+use crate::format::format_type_bytes;
+use crate::message::{FormatArg, semsg_fmt};
 use crate::utf8::reovim_utf_ptr2char as code;
 #[repr(C)]
 pub struct StringBuilder {
@@ -126,66 +128,6 @@ pub unsafe extern "C" fn reovim_strcase_save(source: *const u8, upper: bool) -> 
     alloc_nul_terminated(&strcase_bytes(bytes, |c| map(c)))
 }
 
-fn next_printf_arg<'a>(args: &'a [Value], index: &mut i32) -> Option<&'a Value> {
-    let slot = usize::try_from(*index - 1).ok().and_then(|i| args.get(i));
-    let Some(tv) = slot.filter(|v| v.kind != UNKNOWN) else {
-        super::safe_tv::emit_error(c"E766: Insufficient arguments for printf()");
-        return None;
-    };
-    *index += 1;
-    Some(tv)
-}
-
-pub fn reovim_tv_nr(args: &[Value], index: &mut i32) -> i64 {
-    let Some(tv) = next_printf_arg(args, index) else {
-        return 0;
-    };
-    let (n, error) = super::safe_tv::get_number_checked(tv);
-    if error { 0 } else { n }
-}
-
-pub fn reovim_tv_str(args: &[Value], index: &mut i32, owned: &mut *mut u8) -> *const u8 {
-    let Some(tv) = next_printf_arg(args, index) else {
-        return ptr::null();
-    };
-    if tv.kind == STRING {
-        *owned = ptr::null_mut();
-        // Not measured here: the text of a `%.*s` may end at its precision, without a NUL.
-        TypvalRef::from_ref(tv)
-            .as_str_ptr()
-            .unwrap_or(c"".as_ptr().cast())
-    } else if tv.kind == NUMBER {
-        *owned = ptr::null_mut();
-        super::safe_tv::get_string_checked(tv).map_or(ptr::null(), |s| s.as_ptr().cast())
-    } else {
-        // SAFETY: `tv` is a live `Value` reference on the editor main thread.
-        *owned = unsafe { retired::encode_tv2echo(ptr::from_ref(tv).cast_mut(), ptr::null_mut()) };
-        *owned
-    }
-}
-
-pub fn reovim_tv_ptr(args: &[Value], index: &mut i32) -> *const c_void {
-    let Some(tv) = next_printf_arg(args, index) else {
-        return ptr::null();
-    };
-    // SAFETY: `tv` is a live `Value` reference passed for `%p` formatting.
-    unsafe { tv.data.pointer }
-}
-
-pub fn reovim_tv_float(args: &[Value], index: &mut i32) -> f64 {
-    let Some(tv) = next_printf_arg(args, index) else {
-        return 0.0;
-    };
-    if let Some(f) = super::safe_tv::as_float(tv) {
-        f
-    } else if tv.kind == NUMBER {
-        super::safe_tv::number_or_minus_one(tv) as f64
-    } else {
-        super::safe_tv::emit_error(c"E807: Expected Float argument for printf()");
-        0.0
-    }
-}
-
 const FMT_TYPE_NAMES: [&core::ffi::CStr; 14] = [
     c"unknown",
     c"int",
@@ -203,12 +145,11 @@ const FMT_TYPE_NAMES: [&core::ffi::CStr; 14] = [
     c"float",
 ];
 
-fn format_typename(kind: i32) -> *mut u8 {
+fn format_typename(kind: i32) -> &'static core::ffi::CStr {
     let idx = usize::try_from(kind + 1)
         .unwrap_or(0)
         .min(FMT_TYPE_NAMES.len() - 1);
-    // SAFETY: `FMT_TYPE_NAMES[idx]` is a static NUL-terminated CStr.
-    unsafe { retired::text_gettext(FMT_TYPE_NAMES[idx].as_ptr().cast()) }
+    FMT_TYPE_NAMES[idx]
 }
 
 #[inline]
@@ -216,15 +157,12 @@ fn leading_ascii_digits(bytes: &[u8]) -> usize {
     bytes.iter().take_while(|b| b.is_ascii_digit()).count()
 }
 
-/// # Safety
-/// `start` must be a valid NUL-terminated string pointing to the overflowing digits.
-pub unsafe extern "C" fn reovim_format_overflow_error(start: *const u8) {
-    // SAFETY: `start` is a valid NUL-terminated format substring.
-    unsafe {
-        let slice = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
-        let digits = leading_ascii_digits(slice);
-        retired::text_format_error(3, digits as i32, start, ptr::null());
-    }
+/// Reports a `printf()` width, precision or position that is too large; `at` starts with its digits.
+pub(super) fn printf_width_error(at: &[u8]) {
+    semsg_fmt(
+        c"E1510: Value too large: %s",
+        &[FormatArg::Bytes(&at[..leading_ascii_digits(at)])],
+    );
 }
 pub use reovim_base::text::strrep_bytes;
 
@@ -2405,13 +2343,13 @@ const MAX_PRINTF_WIDTH: u32 = 1_048_576;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PrintfParseError {
     PositionalArg,
-    Overflow { start: usize, digit_len: usize },
+    Overflow { start: usize },
     MixedOrInvalid,
     TypeMismatch,
 }
 
 /// Pure Safe Rust unsigned width/position parser matching `reovim_text_format_uint`.
-fn parse_printf_uint(bytes: &[u8], max: u32, check_overflow: bool) -> Result<(u32, usize), usize> {
+fn parse_printf_uint(bytes: &[u8], max: u32) -> Option<(u32, usize)> {
     let mut v = u32::from(bytes[0].wrapping_sub(b'0'));
     let mut consumed = 1usize;
     while consumed < bytes.len() && bytes[consumed].is_ascii_digit() && v < max {
@@ -2420,14 +2358,7 @@ fn parse_printf_uint(bytes: &[u8], max: u32, check_overflow: bool) -> Result<(u3
             .wrapping_add(u32::from(bytes[consumed] - b'0'));
         consumed += 1;
     }
-    if v > max {
-        if check_overflow {
-            let digit_len = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-            return Err(digit_len);
-        }
-        v = max;
-    }
-    Ok((v, consumed))
+    (v <= max).then_some((v, consumed))
 }
 
 /// Pure Safe Rust printf format specifier parser (`parse_fmt_types`).
@@ -2435,7 +2366,6 @@ fn parse_printf_uint(bytes: &[u8], max: u32, check_overflow: bool) -> Result<(u3
 /// reference (`%N$`, `*%N$`, `.*%N$`) is encountered.
 fn parse_printf_format_bytes(
     format: &[u8],
-    check_overflow: bool,
     mut on_positional: impl FnMut(i32, usize) -> bool,
 ) -> Result<(), PrintfParseError> {
     let mut i = 0usize;
@@ -2449,19 +2379,10 @@ fn parse_printf_format_bytes(
         }
     };
     let parse_u = |start: usize, cursor: &mut usize| -> Result<u32, PrintfParseError> {
-        match parse_printf_uint(&format[*cursor..], MAX_PRINTF_WIDTH, check_overflow) {
-            Ok((n, consumed)) => {
-                *cursor += consumed;
-                Ok(n)
-            }
-            Err(_) => {
-                let digit_len = format[start..]
-                    .iter()
-                    .take_while(|b| b.is_ascii_digit())
-                    .count();
-                Err(PrintfParseError::Overflow { start, digit_len })
-            }
-        }
+        let (n, consumed) = parse_printf_uint(&format[*cursor..], MAX_PRINTF_WIDTH)
+            .ok_or(PrintfParseError::Overflow { start })?;
+        *cursor += consumed;
+        Ok(n)
     };
 
     while i < format.len() {
@@ -2603,71 +2524,10 @@ fn parse_printf_format_bytes(
     Ok(())
 }
 
-#[inline]
-fn format_spec_kind(bytes: &[u8]) -> i32 {
-    let Some(&first) = bytes.first() else {
-        return -1;
-    };
-    if !matches!(first, b'h' | b'l' | b'z') {
-        return i32::from(crate::format::REOVIM_FORMAT_TYPES[first as usize]);
-    }
-    let second = bytes.get(1).copied().unwrap_or(0);
-    let (modifier, mut spec) = if first == b'l' && second == b'l' {
-        (b'L', bytes.get(2).copied().unwrap_or(0))
-    } else {
-        (first, second)
-    };
-    let mut eff_mod = modifier;
-    match spec {
-        b'i' => spec = b'd',
-        b'*' => {
-            spec = b'd';
-            eff_mod = b'h';
-        }
-        b'D' => {
-            spec = b'd';
-            eff_mod = b'l';
-        }
-        b'U' => {
-            spec = b'u';
-            eff_mod = b'l';
-        }
-        b'O' => {
-            spec = b'o';
-            eff_mod = b'l';
-        }
-        _ => {}
-    }
-    match spec {
-        b'%' => 9,
-        b'c' => 10,
-        b's' | b'S' => 11,
-        b'p' => 8,
-        b'b' | b'B' => 6,
-        b'd' => match eff_mod {
-            0 | b'h' => 0,
-            b'l' => 1,
-            b'L' => 2,
-            b'z' => 3,
-            _ => -1,
-        },
-        b'u' | b'o' | b'x' | b'X' => match eff_mod {
-            0 | b'h' => 4,
-            b'l' => 5,
-            b'L' => 6,
-            b'z' => 7,
-            _ => -1,
-        },
-        b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => 12,
-        _ => -1,
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FmtValidateError {
     PositionalArg {
-        spec_off: Option<usize>,
-        arg: i32,
+        spec_off: usize,
     },
     WidthReuseMismatch {
         arg: i32,
@@ -2681,7 +2541,6 @@ enum FmtValidateError {
     },
     Overflow {
         start: usize,
-        digit_len: usize,
     },
     MixedOrInvalid,
     UnusedArg {
@@ -2694,17 +2553,13 @@ enum FmtValidateError {
 
 fn validate_fmt_slots_bytes(
     format: &[u8],
-    check_overflow: bool,
     has_value: impl Fn(usize) -> bool,
 ) -> Result<Vec<usize>, FmtValidateError> {
     let mut slots: Vec<Option<usize>> = Vec::new();
     let mut slot_err: Option<FmtValidateError> = None;
-    let res = parse_printf_format_bytes(format, check_overflow, |arg, spec_off| {
+    let res = parse_printf_format_bytes(format, |arg, spec_off| {
         if arg <= 0 {
-            slot_err = Some(FmtValidateError::PositionalArg {
-                spec_off: Some(spec_off),
-                arg,
-            });
+            slot_err = Some(FmtValidateError::PositionalArg { spec_off });
             return false;
         }
         let idx = (arg - 1) as usize;
@@ -2723,14 +2578,14 @@ fn validate_fmt_slots_bytes(
                 if !matches!(p_byte, b'*' | b'd' | b'i') {
                     slot_err = Some(FmtValidateError::WidthReuseMismatch {
                         arg,
-                        old_kind: format_spec_kind(&format[old_off..]),
-                        spec_kind: format_spec_kind(&format[spec_off..]),
+                        old_kind: format_type_bytes(&format[old_off..]),
+                        spec_kind: format_type_bytes(&format[spec_off..]),
                     });
                     return false;
                 }
             } else {
-                let old_kind = format_spec_kind(&format[old_off..]);
-                let spec_kind = format_spec_kind(&format[spec_off..]);
+                let old_kind = format_type_bytes(&format[old_off..]);
+                let spec_kind = format_type_bytes(&format[spec_off..]);
                 if old_kind != spec_kind {
                     slot_err = Some(FmtValidateError::TypeMismatch {
                         arg,
@@ -2747,13 +2602,10 @@ fn validate_fmt_slots_bytes(
     match res {
         Ok(()) => {}
         Err(PrintfParseError::PositionalArg) => {
-            return Err(FmtValidateError::PositionalArg {
-                spec_off: None,
-                arg: 0,
-            });
+            return Err(FmtValidateError::PositionalArg { spec_off: 0 });
         }
-        Err(PrintfParseError::Overflow { start, digit_len }) => {
-            return Err(FmtValidateError::Overflow { start, digit_len });
+        Err(PrintfParseError::Overflow { start }) => {
+            return Err(FmtValidateError::Overflow { start });
         }
         Err(PrintfParseError::MixedOrInvalid) => {
             return Err(FmtValidateError::MixedOrInvalid);
@@ -2779,98 +2631,56 @@ fn validate_fmt_slots_bytes(
     Ok(out)
 }
 
-/// # Safety
-/// `types`, `count`, `format`, and `values` must obey `parse_fmt_types` ABI invariants.
-pub unsafe extern "C" fn reovim_parse_fmt_types(
-    types: *mut *mut *const u8,
-    count: *mut i32,
-    format: *const u8,
-    values: *mut Value,
-) -> i32 {
-    if format.is_null() {
-        return 1;
-    }
-    // SAFETY: `format` is NUL-terminated; `types`, `count`, and `values` obey `parse_fmt_types` ABI.
-    unsafe {
-        let slice = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
-        let validated = validate_fmt_slots_bytes(slice, !values.is_null(), |index| {
-            values.is_null() || (*values.add(index)).kind != UNKNOWN
-        });
-        match validated {
-            Ok(offsets) => {
-                if !(*types).is_null() {
-                    crate::allocation::xfree((*types).cast());
-                }
-                let n = offsets.len();
-                let buf = if n == 0 {
-                    ptr::null_mut()
-                } else {
-                    let arr =
-                        crate::allocation::xcalloc(n, size_of::<*const u8>()).cast::<*const u8>();
-                    for (i, off) in offsets.into_iter().enumerate() {
-                        *arr.add(i) = format.add(off);
-                    }
-                    arr
-                };
-                *types = buf;
-                *count = n as i32;
-                1
-            }
-            Err(err) => {
-                match err {
-                    FmtValidateError::PositionalArg { spec_off, arg } => {
-                        let p = spec_off.map_or(format, |off| format.add(off));
-                        retired::text_format_error(0, arg, p, ptr::null());
-                    }
-                    FmtValidateError::WidthReuseMismatch {
-                        arg,
-                        old_kind,
-                        spec_kind,
-                    } => {
-                        retired::text_format_error(
-                            1,
-                            arg,
-                            format_typename(old_kind),
-                            format_typename(spec_kind),
-                        );
-                    }
-                    FmtValidateError::TypeMismatch {
-                        arg,
-                        spec_kind,
-                        old_kind,
-                    } => {
-                        retired::text_format_error(
-                            2,
-                            arg,
-                            format_typename(spec_kind),
-                            format_typename(old_kind),
-                        );
-                    }
-                    FmtValidateError::Overflow { start, digit_len } => {
-                        retired::text_format_error(
-                            3,
-                            digit_len as i32,
-                            format.add(start),
-                            ptr::null(),
-                        );
-                    }
-                    FmtValidateError::MixedOrInvalid => {
-                        retired::text_format_error(4, 0, format, ptr::null());
-                    }
-                    FmtValidateError::UnusedArg { arg } => {
-                        retired::text_format_error(5, arg, format, ptr::null());
-                    }
-                    FmtValidateError::MissingValue { arg } => {
-                        retired::text_format_error(6, arg, format, ptr::null());
-                    }
-                }
-                crate::allocation::xfree((*types).cast());
-                *types = ptr::null_mut();
-                *count = 0;
-                0
-            }
+/// Checks the `%N$` positions of a `printf()` format against the number of values that are `given`.
+/// Returns how many positions it names, 0 for a format that takes its values in order.
+pub(super) fn check_printf_format(format: &core::ffi::CStr, given: usize) -> Option<usize> {
+    let bytes = format.to_bytes();
+    let error = match validate_fmt_slots_bytes(bytes, |index| index < given) {
+        Ok(slots) => return Some(slots.len()),
+        Err(error) => error,
+    };
+    let number = |arg: i32| FormatArg::Signed(i64::from(arg));
+    let kind = |kind: i32| FormatArg::Str(format_typename(kind));
+    let whole = FormatArg::Str(format);
+    match error {
+        FmtValidateError::PositionalArg { spec_off } => semsg_fmt(
+            c"E1505: Invalid format specifier: %s",
+            &[FormatArg::Bytes(&bytes[spec_off..])],
+        ),
+        FmtValidateError::WidthReuseMismatch {
+            arg,
+            old_kind,
+            spec_kind,
+        } => semsg_fmt(
+            c"E1502: Positional argument %d used as field width reused as different type: %s/%s",
+            &[number(arg), kind(old_kind), kind(spec_kind)],
+        ),
+        FmtValidateError::TypeMismatch {
+            arg,
+            spec_kind,
+            old_kind,
+        } => semsg_fmt(
+            c"E1504: Positional argument %d type used inconsistently: %s/%s",
+            &[number(arg), kind(spec_kind), kind(old_kind)],
+        ),
+        FmtValidateError::Overflow { start } => {
+            printf_width_error(&bytes[start..]);
+            true
         }
-    }
+        FmtValidateError::MixedOrInvalid => semsg_fmt(
+            c"E1500: Cannot mix positional and non-positional arguments: %s",
+            &[whole],
+        ),
+        FmtValidateError::UnusedArg { arg } => semsg_fmt(
+            c"E1501: format argument %d unused in $-style format: %s",
+            &[number(arg), whole],
+        ),
+        FmtValidateError::MissingValue { arg } => semsg_fmt(
+            c"E1503: Positional argument %d out of bounds: %s",
+            &[number(arg), whole],
+        ),
+    };
+    None
 }
 
 /// # Safety
@@ -2981,13 +2791,13 @@ mod text_safe_tests {
     use super::{
         FmtValidateError, IsOptEntry, IsOptTarget, PrintfParseError, ShellEscapeOptions, TrimDir,
         apply_isopt_entries, ascii_leading_count_bytes, bounded_slice_bytes, byteidx_bytes,
-        charidx_bytes, chartab_has_flag, foldcase_bytes, format_spec_kind, init_chartab_tables,
-        leading_ascii_digits, next_pow2_capacity, parse_decimal_i64, parse_isopt_bytes,
-        parse_printf_format_bytes, parse_printf_uint, rem_backslash_bytes,
-        scanned_codepoint_length_bytes, shellescape_bytes, str2nr_eval_bytes, strcase_bytes,
-        strcharpart_bytes, strgetchar_bytes, strpart_bytes, trans_characters_slice,
-        translate_byte_pure, translate_bytes, transstr_buf_bytes, transstr_len_bytes, trim_bytes,
-        try_getdigits_parsed, utf16_index_bytes, utf16idx_cluster_bytes, validate_fmt_slots_bytes,
+        charidx_bytes, chartab_has_flag, foldcase_bytes, init_chartab_tables, leading_ascii_digits,
+        next_pow2_capacity, parse_decimal_i64, parse_isopt_bytes, parse_printf_format_bytes,
+        parse_printf_uint, rem_backslash_bytes, scanned_codepoint_length_bytes, shellescape_bytes,
+        str2nr_eval_bytes, strcase_bytes, strcharpart_bytes, strgetchar_bytes, strpart_bytes,
+        trans_characters_slice, translate_byte_pure, translate_bytes, transstr_buf_bytes,
+        transstr_len_bytes, trim_bytes, try_getdigits_parsed, utf16_index_bytes,
+        utf16idx_cluster_bytes, validate_fmt_slots_bytes,
     };
 
     #[test]
@@ -3317,16 +3127,12 @@ mod text_safe_tests {
 
     #[test]
     fn parse_printf_format_bytes_handles_positional_ordinary_and_errors() {
-        assert_eq!(parse_printf_uint(b"123x", 1_048_576, true), Ok((123, 3)));
-        assert_eq!(parse_printf_uint(b"2000000x", 1_048_576, true), Err(7));
-        assert_eq!(
-            parse_printf_uint(b"2000000x", 1_048_576, false),
-            Ok((1_048_576, 7))
-        );
+        assert_eq!(parse_printf_uint(b"123x", 1_048_576), Some((123, 3)));
+        assert_eq!(parse_printf_uint(b"2000000x", 1_048_576), None);
 
         let mut recorded = Vec::new();
         assert_eq!(
-            parse_printf_format_bytes(b"%2$*1$.*3$s", true, |arg, off| {
+            parse_printf_format_bytes(b"%2$*1$.*3$s", |arg, off| {
                 recorded.push((arg, off));
                 true
             }),
@@ -3335,19 +3141,16 @@ mod text_safe_tests {
         assert_eq!(recorded, vec![(1, 3), (3, 7), (2, 10)]);
 
         assert_eq!(
-            parse_printf_format_bytes(b"%0$s", true, |_, _| true),
+            parse_printf_format_bytes(b"%0$s", |_, _| true),
             Err(PrintfParseError::PositionalArg)
         );
         assert_eq!(
-            parse_printf_format_bytes(b"%1$s %s", true, |_, _| true),
+            parse_printf_format_bytes(b"%1$s %s", |_, _| true),
             Err(PrintfParseError::MixedOrInvalid)
         );
         assert_eq!(
-            parse_printf_format_bytes(b"%2000000s", true, |_, _| true),
-            Err(PrintfParseError::Overflow {
-                start: 1,
-                digit_len: 7,
-            })
+            parse_printf_format_bytes(b"%2000000s", |_, _| true),
+            Err(PrintfParseError::Overflow { start: 1 })
         );
     }
 
@@ -3514,21 +3317,13 @@ mod text_safe_tests {
 
     #[test]
     fn validate_fmt_slots_bytes_handles_types_reuse_and_errors() {
-        assert_eq!(format_spec_kind(b"d"), 0);
-        assert_eq!(format_spec_kind(b"lld"), 2);
-        assert_eq!(format_spec_kind(b"s"), 11);
-        assert_eq!(format_spec_kind(b"z"), -1);
-
         assert_eq!(
-            validate_fmt_slots_bytes(b"%2$*1$.*3$s", true, |_| true),
+            validate_fmt_slots_bytes(b"%2$*1$.*3$s", |_| true),
             Ok(vec![3, 10, 7])
         );
+        assert_eq!(validate_fmt_slots_bytes(b"%1$*1$d", |_| true), Ok(vec![6]));
         assert_eq!(
-            validate_fmt_slots_bytes(b"%1$*1$d", true, |_| true),
-            Ok(vec![6])
-        );
-        assert_eq!(
-            validate_fmt_slots_bytes(b"%1$*1$s", true, |_| true),
+            validate_fmt_slots_bytes(b"%1$*1$s", |_| true),
             Err(FmtValidateError::WidthReuseMismatch {
                 arg: 1,
                 old_kind: 0,
@@ -3536,7 +3331,7 @@ mod text_safe_tests {
             })
         );
         assert_eq!(
-            validate_fmt_slots_bytes(b"%1$d %1$s", true, |_| true),
+            validate_fmt_slots_bytes(b"%1$d %1$s", |_| true),
             Err(FmtValidateError::TypeMismatch {
                 arg: 1,
                 spec_kind: 11,
@@ -3544,11 +3339,11 @@ mod text_safe_tests {
             })
         );
         assert_eq!(
-            validate_fmt_slots_bytes(b"%2$s", true, |_| true),
+            validate_fmt_slots_bytes(b"%2$s", |_| true),
             Err(FmtValidateError::UnusedArg { arg: 1 })
         );
         assert_eq!(
-            validate_fmt_slots_bytes(b"%1$s", true, |_| false),
+            validate_fmt_slots_bytes(b"%1$s", |_| false),
             Err(FmtValidateError::MissingValue { arg: 1 })
         );
     }

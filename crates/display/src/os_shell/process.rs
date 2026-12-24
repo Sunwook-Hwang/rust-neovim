@@ -68,15 +68,7 @@ unsafe extern "C" fn forward(
     display::reovim_out_data_cb(fd, bytes, eof)
 }
 unsafe extern "C" fn write_done(stream: *mut c_void, _: *mut c_void, status: i32) {
-    // SAFETY: Caller passes a valid libuv `stream` pointer and gettext string literal is NUL-terminated.
-    unsafe {
-        let message = reovim_text_gettext(
-            c"E5677: Error writing input to shell-command: %s"
-                .as_ptr()
-                .cast(),
-        );
-        io::reovim_shell_write_cb(stream, status, message);
-    }
+    io::reovim_shell_write_cb(stream, status);
 }
 
 fn start_streams(proc: *mut c_void, r: &Request<'_>, buf: *mut Vec<u8>) -> bool {

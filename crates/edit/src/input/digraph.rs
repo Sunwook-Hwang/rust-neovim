@@ -95,33 +95,6 @@ pub(crate) fn evaluate_string(source: &CStr, join: bool, simple: bool) -> *mut u
     crate::value::expression::evaluator::lifecycle::eval_to_string(source, join, simple)
 }
 #[inline]
-fn format_keymap(out: &mut [u8], format: &CStr, name: &CStr) -> i32 {
-    let mut args = [
-        Value {
-            kind: 2,
-            lock: 0,
-            data: crate::value::Payload {
-                string: name.as_ptr().cast_mut().cast(),
-            },
-        },
-        Value {
-            kind: 0,
-            lock: 0,
-            data: crate::value::Payload { number: 0 },
-        },
-    ];
-    // SAFETY: `out` is a writable slice and `format`/`name` are NUL-terminated strings.
-    unsafe {
-        crate::format::output::vsnprintf_values(
-            out.as_mut_ptr(),
-            out.len(),
-            format.as_ptr().cast(),
-            args.as_mut_ptr(),
-            crate::format::output::UnusedArgs::Ignore,
-        )
-    }
-}
-#[inline]
 fn source_getter(command: &crate::command::ranges::Exarg) -> bool {
     // SAFETY: `command` is a valid `Exarg` reference on the main editor thread.
     unsafe {
@@ -1099,17 +1072,16 @@ pub unsafe fn reovim_get_keymap_str(
                 c"lang".as_ptr().cast_mut().cast()
             };
         }
-        let mut written = format_keymap(
-            core::slice::from_raw_parts_mut(output, length as usize),
+        let mut text = crate::message::format_message(
             CStr::from_ptr(format.cast()),
-            CStr::from_ptr(name.cast()),
+            &[crate::message::FormatArg::from_ptr(name)],
         );
         crate::input::free(evaluated.cast());
-        if written < 0 || written > length - 1 {
-            *output = 0;
-            written = 0;
+        if text.len() >= length as usize {
+            text.clear();
         }
-        written
+        let output = core::slice::from_raw_parts_mut(output, length as usize);
+        crate::message::copy_fixed_message(output, &text) as i32
     }
 }
 

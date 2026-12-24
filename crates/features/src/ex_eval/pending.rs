@@ -96,7 +96,7 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
 }
 fn report_pending(action: i32, pending: i32, value: *mut c_void) {
     use super::retired::exception_text;
-    use crate::message::{FormatArg, format_to_buf_safelen};
+    use crate::message::{FormatArg, format_to_buf};
     // SAFETY: `value` is valid for `pending` flags on the editor main thread.
     unsafe {
         assert!(!value.is_null() || pending & 4 == 0);
@@ -120,11 +120,8 @@ fn report_pending(action: i32, pending: i32, value: *mut c_void) {
             _ => {
                 if pending & 4 != 0 {
                     let mut head = [0u8; 64];
-                    let len = format_to_buf_safelen(
-                        &mut head,
-                        message,
-                        &[FormatArg::Str(exception_text(11))],
-                    );
+                    let len =
+                        format_to_buf(&mut head, message, &[FormatArg::Str(exception_text(11))]);
                     exception_message.extend_from_slice(&head[..len]);
                     exception_message.extend_from_slice(b": %s\0");
                     message = CStr::from_bytes_until_nul(&exception_message).unwrap_or(c"");

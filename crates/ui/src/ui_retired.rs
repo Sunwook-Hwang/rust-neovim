@@ -137,19 +137,19 @@ pub(super) unsafe fn reovim_ui_log_single(name: *const u8) {
         }
     }
 }
-pub(super) unsafe fn reovim_ui_callback_log(name: *const u8, ns: *const u8, msg: *const u8) {
-    unsafe {
-        let name_s = crate::logging::cstr_lossy(name);
-        let ns_s = crate::logging::cstr_lossy(ns);
-        let msg_s = crate::logging::cstr_lossy(msg);
-        crate::logging::log_line(
-            LOGLVL_ERR,
-            c"reovim_ui_callback_log",
-            line!(),
-            true,
-            format_args!("Error in \"{name_s}\" UI event handler (ns={ns_s}):\n{msg_s}"),
-        );
-    }
+pub(super) fn reovim_ui_callback_log(name: &core::ffi::CStr, ns: &[u8], text: &core::ffi::CStr) {
+    let (name, ns, text) = (
+        name.to_string_lossy(),
+        String::from_utf8_lossy(ns),
+        text.to_string_lossy(),
+    );
+    crate::logging::log_line(
+        LOGLVL_ERR,
+        c"reovim_ui_callback_log",
+        line!(),
+        true,
+        format_args!("Error in \"{name}\" UI event handler (ns={ns}):\n{text}"),
+    );
 }
 pub(super) unsafe fn reovim_ui_enqueue_refresh(
     callback: unsafe extern "C" fn(*mut *mut c_void),

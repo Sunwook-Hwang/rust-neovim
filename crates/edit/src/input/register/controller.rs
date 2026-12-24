@@ -1,5 +1,5 @@
 //! Register operations own allocation and dispatch, borrowing buffer and hook state.
-use super::{BlockDefinition, YankRegister, end_value, format, number_value, string_value};
+use super::{BlockDefinition, YankRegister};
 use crate::{
     decoration::ApiString,
     input::buffer::OperatorArguments,
@@ -70,34 +70,23 @@ pub(crate) fn autocommands() {
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
 #[inline]
 pub(crate) fn yank_message(lines: usize, motion: i32, name: i32) {
-    // SAFETY: Single-threaded editor runtime; `IObuff`, static format strings, and message output are live.
-    unsafe {
-        let mut suffix = [0u8; 100];
-        if name != 0 {
-            let mut args = [number_value(i64::from(name)), end_value()];
-            let tr = CStr::from_ptr(
-                (crate::input::prompt::prompt_hf::translate)(c" into \"%c".as_ptr().cast()).cast(),
-            );
-            format(&mut suffix, tr, &mut args);
-        }
-        let offset = if motion == 2 { 0 } else { 2 };
-        let fmt = super::retired::reovim_register_plural(
-            (crate::input::register::retired::YANK_FORMATS)[offset],
-            (crate::input::register::retired::YANK_FORMATS)[offset + 1],
-            lines,
-        );
-        let mut args = [
-            number_value(lines as i64),
-            string_value(suffix.as_ptr()),
-            end_value(),
-        ];
-        let io_buf = core::slice::from_raw_parts_mut(
-            crate::message::host::io_buffer(),
-            crate::input::IO_CAPACITY,
-        );
-        format(io_buf, CStr::from_ptr(fmt.cast()), &mut args);
-        crate::message::reovim_smsg(0);
-    }
+    use crate::message::{FormatArg, format_message, smsg_fmt};
+    let suffix = if name == 0 {
+        Vec::new()
+    } else {
+        format_message(c" into \"%c", &[FormatArg::Signed(i64::from(name))])
+    };
+    let offset = if motion == 2 { 0 } else { 2 };
+    let format = super::retired::reovim_register_plural(
+        super::retired::YANK_FORMATS[offset],
+        super::retired::YANK_FORMATS[offset + 1],
+        lines,
+    );
+    smsg_fmt(
+        0,
+        format,
+        &[FormatArg::Signed(lines as i64), FormatArg::Bytes(&suffix)],
+    );
 }
 pub(crate) use crate::message::reovim_msg_ext_set_kind as message_kind;
 #[inline]

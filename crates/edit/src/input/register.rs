@@ -352,41 +352,6 @@ pub(crate) mod host {
     }
     pub(crate) use crate::message::reovim_msg_outtrans_len as outtrans;
 }
-fn number_value(number: i64) -> crate::value::Value {
-    crate::value::Value {
-        kind: 1,
-        lock: 0,
-        data: crate::value::Payload { number },
-    }
-}
-fn string_value(text: *const u8) -> crate::value::Value {
-    crate::value::Value {
-        kind: 2,
-        lock: 0,
-        data: crate::value::Payload {
-            string: text.cast_mut(),
-        },
-    }
-}
-fn end_value() -> crate::value::Value {
-    crate::value::Value {
-        kind: 0,
-        lock: 0,
-        data: crate::value::Payload { number: 0 },
-    }
-}
-fn format(out: &mut [u8], fmt: &CStr, args: &mut [crate::value::Value]) {
-    // SAFETY: `out` is bounded by `out.len()`, `fmt` is NUL-terminated, and `args` is end-terminated.
-    unsafe {
-        crate::format::output::vsnprintf_values(
-            out.as_mut_ptr(),
-            out.len(),
-            fmt.as_ptr().cast(),
-            args.as_mut_ptr(),
-            crate::format::output::UnusedArgs::Ignore,
-        );
-    }
-}
 /// Parse leading ASCII decimal digits into `i32` (wrapping on overflow, matching C `atoi` for digits).
 fn parse_ascii_digits_i32(bytes: &[u8]) -> i32 {
     let mut acc: i32 = 0;

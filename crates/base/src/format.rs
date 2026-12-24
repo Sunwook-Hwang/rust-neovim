@@ -1,5 +1,4 @@
-//! Format specifier and field-width parsing, with host diagnostics kept in C.
-// C can borrow the single-byte classification table without an ABI call per specifier.
+//! Which type of argument a conversion of a format string takes.
 
 const fn format_types() -> [i8; 256] {
     let mut table = [-1; 256];
@@ -22,7 +21,7 @@ const fn format_types() -> [i8; 256] {
     }
     table
 }
-pub static REOVIM_FORMAT_TYPES: [i8; 256] = format_types();
+static REOVIM_FORMAT_TYPES: [i8; 256] = format_types();
 
 fn classify_format_spec(mut modifier: u8, mut spec: u8) -> i32 {
     match spec {
@@ -70,8 +69,8 @@ fn classify_format_spec(mut modifier: u8, mut spec: u8) -> i32 {
     }
 }
 
-#[inline]
-fn format_type_bytes(bytes: &[u8]) -> i32 {
+/// The argument type of a conversion that starts at its length modifier, -1 for none.
+pub fn format_type_bytes(bytes: &[u8]) -> i32 {
     let Some(&first) = bytes.first() else {
         return -1;
     };
@@ -85,90 +84,6 @@ fn format_type_bytes(bytes: &[u8]) -> i32 {
         (first, second)
     };
     classify_format_spec(modifier, spec)
-}
-
-#[inline]
-fn parse_format_uint(bytes: &[u8], max: u32, error: bool) -> (usize, u32, i32) {
-    let mut v = (bytes[0] as std::ffi::c_char as i32).wrapping_sub(48) as u32;
-    let mut consumed = 1usize;
-    while consumed < bytes.len() && bytes[consumed].is_ascii_digit() && v < max {
-        v = v
-            .wrapping_mul(10)
-            .wrapping_add(u32::from(bytes[consumed] - b'0'));
-        consumed += 1;
-    }
-    if v > max {
-        if error {
-            return (consumed, v, 0);
-        }
-        v = max;
-    }
-    (consumed, v, 1)
-}
-
-/// # Safety
-/// p points at a terminated format substring.
-pub unsafe extern "C" fn reovim_text_format_type(p: *const u8) -> i32 {
-    let mut prefix = [0u8; 3];
-    // SAFETY: `p` is NUL-terminated; reads stop at the first NUL or after 3 bytes (max `ll<spec>`).
-    let len = unsafe {
-        let b0 = *p;
-        if !matches!(b0, b'h' | b'l' | b'z') {
-            return i32::from(REOVIM_FORMAT_TYPES[b0 as usize]);
-        }
-        prefix[0] = b0;
-        let b1 = *p.add(1);
-        prefix[1] = b1;
-        if b0 == b'l' && b1 == b'l' {
-            prefix[2] = *p.add(2);
-            3
-        } else {
-            2
-        }
-    };
-    format_type_bytes(&prefix[..len])
-}
-/// Safe equivalent of [`reovim_text_infinity`].
-pub fn infinity_cstr(positive: bool, spec: u8, sign: i32, space: i32) -> &'static core::ffi::CStr {
-    let index = i32::from(positive) * (1 + sign + sign * space)
-        + if (65..=90).contains(&(spec as i32)) {
-            4
-        } else {
-            0
-        };
-    // The host passes boolean sign/space flags, making index 0..=7.
-    let table = [
-        c"-inf", c"inf", c"+inf", c" inf", c"-INF", c"INF", c"+INF", c" INF",
-    ];
-    table[index as usize]
-}
-
-pub extern "C" fn reovim_text_infinity(
-    positive: bool,
-    spec: std::ffi::c_char,
-    sign: i32,
-    space: i32,
-) -> *const std::ffi::c_char {
-    infinity_cstr(positive, spec as u8, sign, space).as_ptr()
-}
-/// # Safety
-/// pp addresses the first format-width digit and is writable; value is a disjoint
-/// writable output. Source is terminated and max is MAX_ALLOWED_STRING_WIDTH.
-pub unsafe extern "C" fn reovim_text_format_uint(
-    pp: *mut *const u8,
-    value: *mut u32,
-    max: u32,
-    error: bool,
-) -> i32 {
-    // SAFETY: `*pp` points to a NUL-terminated substring starting at a digit; `pp` and `value` are writable.
-    unsafe {
-        let p = *pp;
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let (consumed, parsed, ok) = parse_format_uint(bytes, max, error);
-        *pp = p.add(consumed);
-        *value = parsed;
-        ok
-    }
 }
 
 #[cfg(test)]
@@ -194,26 +109,5 @@ mod tests {
         assert_eq!(format_type_bytes(b""), -1);
         assert_eq!(REOVIM_FORMAT_TYPES[b'd' as usize], 0);
         assert_eq!(REOVIM_FORMAT_TYPES[b's' as usize], 11);
-    }
-
-    #[test]
-    fn test_format_infinity_strings() {
-        let s =
-            |pos, spec: u8, sign, space| infinity_cstr(pos, spec, sign, space).to_str().unwrap();
-        assert_eq!(s(false, b'f', 0, 0), "-inf");
-        assert_eq!(s(true, b'f', 0, 0), "inf");
-        assert_eq!(s(true, b'f', 1, 0), "+inf");
-        assert_eq!(s(true, b'f', 1, 1), " inf");
-        assert_eq!(s(false, b'F', 0, 0), "-INF");
-        assert_eq!(s(true, b'F', 0, 0), "INF");
-        assert_eq!(s(true, b'F', 1, 0), "+INF");
-        assert_eq!(s(true, b'F', 1, 1), " INF");
-    }
-
-    #[test]
-    fn test_format_uint_parsing_and_overflow() {
-        assert_eq!(parse_format_uint(b"12345x", 100_000, true), (5, 12345, 1));
-        assert_eq!(parse_format_uint(b"999999", 1000, true), (4, 9999, 0));
-        assert_eq!(parse_format_uint(b"999999", 1000, false), (4, 1000, 1));
     }
 }

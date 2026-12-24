@@ -196,18 +196,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_parse_isopt(a: U, b: V, c: B) -> N;
     pub fn reovim_upcall_l4e_t_shellescape(a: U, b: B, c: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_strcase_save(a: U, b: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_t_tv_nr(a: *mut crate::value::Value, b: *mut N) -> i64;
-    pub fn reovim_upcall_l4e_t_tv_str(a: *mut crate::value::Value, b: *mut N, c: *mut *mut u8)
-    -> U;
-    pub fn reovim_upcall_l4e_t_tv_ptr(a: *mut crate::value::Value, b: *mut N) -> CV;
-    pub fn reovim_upcall_l4e_t_tv_float(a: *mut crate::value::Value, b: *mut N) -> f64;
-    pub fn reovim_upcall_l4e_t_fmt_overflow(a: U);
-    pub fn reovim_upcall_l4e_t_parse_fmt_types(
-        a: *mut *mut U,
-        b: *mut N,
-        c: U,
-        d: *mut crate::value::Value,
-    ) -> N;
     pub fn reovim_upcall_l4e_t_f_charclass(a: V, b: V, c: *const u64, d: crate::unicode::Property);
     pub fn reovim_upcall_l4e_t_byteidx_common(a: V, b: V, c: B);
     pub fn reovim_upcall_l4e_t_strchar_common(a: V, b: V, c: B);
@@ -486,8 +474,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_buf_init_chartab(V, B) -> N;
         reovim_upcall_l4e_t_char2cells(N) -> N;
         reovim_upcall_l4e_t_chartab_init() -> B;
-        reovim_upcall_l4e_t_fmt_overflow(U);
-        reovim_upcall_l4e_t_parse_fmt_types(*mut *mut U, *mut N, U, *mut crate::value::Value) -> N;
         reovim_upcall_l4e_t_parse_isopt(U, V, B) -> N;
         reovim_upcall_l4e_t_ptr2cells(U) -> N;
         reovim_upcall_l4e_t_rem_backslash(U) -> B;
@@ -496,10 +482,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_transchar(N) -> *mut u8;
         reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
         reovim_upcall_l4e_t_transchar_byte_buf(CV, N) -> *mut u8;
-        reovim_upcall_l4e_t_tv_float(*mut crate::value::Value, *mut N) -> f64;
-        reovim_upcall_l4e_t_tv_nr(*mut crate::value::Value, *mut N) -> i64;
-        reovim_upcall_l4e_t_tv_ptr(*mut crate::value::Value, *mut N) -> CV;
-        reovim_upcall_l4e_t_tv_str(*mut crate::value::Value, *mut N, *mut *mut u8) -> U;
         reovim_upcall_l4e_t_vim_isprintc(N) -> B;
         reovim_upcall_l4e_t_vim_iswordp_buf(U, V) -> B;
         reovim_upcall_l4e_v_charconvert(U, U, U, U) -> N;
