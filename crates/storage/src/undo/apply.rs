@@ -94,6 +94,9 @@ pub fn undo_apply(undo: bool, event: bool) {
                 }
             }
             let mut empty = false;
+            // Line 1 outlives the deletion of all lines, with its `:global` mark.
+            let empties = old_size > 0 && old_size >= buf.as_ref().line_count();
+            let first_marked = empties && memline::is_marked(&mut buf, 1);
             // Lines are replaced in place when nothing can see the state between deleting the old
             // and adding the new ones. A cursor left behind the end can: it moves to the start of
             // the closed fold there, and finding that fold evaluates 'foldexpr'.
@@ -108,6 +111,7 @@ pub fn undo_apply(undo: bool, event: bool) {
                 let array = allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
                     .cast::<*mut u8>();
                 let array_slice = core::slice::from_raw_parts_mut(array, old_size as usize);
+                memline::store_first_edit(&mut buf);
                 for (i, (slot, &text)) in array_slice.iter_mut().zip(entry_lines.iter()).enumerate()
                 {
                     let line = top + 1 + i as i32;
@@ -116,7 +120,8 @@ pub fn undo_apply(undo: bool, event: bool) {
                     allocation::reovim_xfree(text.cast());
                 }
                 allocation::reovim_xfree((*entry).lines.cast());
-                if old_size >= buf.as_ref().line_count() {
+                memline::unmark_new_lines(&mut buf, top + 1, old_size);
+                if empties {
                     memline::count_emptied_buffer(&mut buf);
                 }
                 if cursor_behind {
@@ -164,6 +169,12 @@ pub fn undo_apply(undo: bool, event: bool) {
                 }
                 array
             };
+            if empties {
+                memline::unmark_new_lines(&mut buf, 1, 1);
+                if first_marked {
+                    memline::mark_line(&mut buf, 1);
+                }
+            }
             if old_size != new_size {
                 crate::upcalls::reovim_upcall_l5e_m_adjust(
                     top + 1,

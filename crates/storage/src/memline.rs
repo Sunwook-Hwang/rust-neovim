@@ -325,9 +325,9 @@ impl<'a> LockedDataBlock<'a> {
     }
 
     #[inline]
-    fn set_mark(&mut self, i: usize) {
-        let v = self.index(i) | MARK;
-        self.set_index(i, v);
+    fn set_mark(&mut self, i: usize, marked: bool) {
+        let start = self.index(i) & MASK;
+        self.set_index(i, if marked { start | MARK } else { start });
     }
 
     #[inline]
@@ -1730,6 +1730,18 @@ fn ml_replace_in_place_commit(
     n: i32,
     new_bytes: &[u8],
 ) -> bool {
+    let l = lines_mut(buf);
+    if l.chunks.is_none() && l.chunk_count != -1 {
+        // The byte offsets start with the first change of the text size that leaves the cache:
+        // an edit undone before that leaves none, which line2byte() shows.
+        let index = (n - l.low) as usize;
+        let same_size = handle
+            .lock_data()
+            .is_some_and(|db| db.line_span(index).1 == new_bytes.len() + 1);
+        if !same_size {
+            return false;
+        }
+    }
     let Some((dst, extra)) = datablock_replace_in_place(buf, handle, n, new_bytes, true) else {
         return false;
     };
@@ -1798,18 +1810,59 @@ fn ml_mark_live(buf: &mut LiveBufferMut<'_>, n: i32) {
     if lowest() == 0 || lowest() > n {
         set_lowest(n);
     }
-    if crate::large_file::set_marked(buf.as_ref(), n, true) {
-        lines_mut(buf).flags |= 4;
-        return;
-    }
-    let Some(mut handle) = ml_find_live(buf, n, 0x13) else {
-        return;
-    };
-    let index = (n - lines_mut(buf).low) as usize;
-    if let Some(mut db) = handle.lock_data() {
-        db.set_mark(index);
+    ml_set_mark_live(buf, n, true);
+}
+
+/// Sets or takes away the `:global` mark of line `n`.
+fn ml_set_mark_live(buf: &mut LiveBufferMut<'_>, n: i32, marked: bool) {
+    if !crate::large_file::set_marked(buf.as_ref(), n, marked) {
+        let Some(mut handle) = ml_find_live(buf, n, 0x13) else {
+            return;
+        };
+        let index = (n - lines_mut(buf).low) as usize;
+        if let Some(mut db) = handle.lock_data() {
+            db.set_mark(index, marked);
+        }
     }
     lines_mut(buf).flags |= 4;
+}
+
+/// Stores an edited line that is still in the cache, as a deletion does, when that is what makes
+/// the byte offsets. Once they exist, a replacement counts from the stored line.
+pub fn store_first_edit(buf: &mut LiveBufferMut<'_>) {
+    if lines_mut(buf).chunks.is_none() {
+        ml_flush_live(buf, false);
+    }
+}
+
+/// Whether a running `:global` has still to visit line `n`.
+pub fn is_marked(buf: &mut LiveBufferMut<'_>, n: i32) -> bool {
+    if lowest() == 0 {
+        return false;
+    }
+    if let Some(marked) = crate::large_file::is_marked(buf.as_ref(), n) {
+        return marked;
+    }
+    let Some(mut handle) = ml_find_live(buf, n, 0x13) else {
+        return false;
+    };
+    let index = (n - lines_mut(buf).low) as usize;
+    handle.lock_data().is_some_and(|db| db.is_marked(index))
+}
+
+/// Takes `count` lines from `first` on away from a running `:global`: they were replaced in place
+/// where nvim deletes them and adds new ones, which it does not visit.
+pub fn unmark_new_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32) {
+    if lowest() != 0 {
+        for n in first..first + count {
+            ml_set_mark_live(buf, n, false);
+        }
+    }
+}
+
+/// Marks line `n` of `buf` for a running `:global`.
+pub fn mark_line(buf: &mut LiveBufferMut<'_>, n: i32) {
+    ml_mark_live(buf, n);
 }
 
 /// Marks line `n` of the current buffer for `:global`.
