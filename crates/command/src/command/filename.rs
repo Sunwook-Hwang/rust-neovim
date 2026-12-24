@@ -947,9 +947,9 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                     } else {
                         0
                     };
-                p = super::ex_docmd_retired::reovim_filename_expand_one(
-                    (*e).arg,
+                p = crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(
                     id(33),
+                    CStr::from_ptr((*e).arg.cast()),
                     flags,
                     id(34),
                 );

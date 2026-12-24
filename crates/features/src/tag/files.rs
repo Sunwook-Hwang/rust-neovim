@@ -48,7 +48,7 @@ pub(super) fn adjust_slashes(path: *mut u8) {
         adjust_slashes_bytes(slice, crate::paths::native::separator_byte());
     }
 }
-use reovim_base::expand::{self, Expand};
+use reovim_base::expand;
 /// The path of a tag's file, allocated: `wild` expands its wildcards, and a relative name counts
 /// from the directory of the tags file when 'tagrelative' says so.
 pub(super) fn expand(filename: &CStr, tag_file: &CStr, wild: bool) -> *mut u8 {
@@ -61,12 +61,7 @@ pub(super) fn expand(filename: &CStr, tag_file: &CStr, wild: bool) -> *mut u8 {
             && crate::paths::reovim_path_wild(start, PATH_FLAGS, 0)
             && !filename.to_bytes().contains(&b'`')
         {
-            let mut xp = Expand {
-                context: expand::FILES,
-                ..Expand::initial()
-            };
-            let state = ptr::from_mut(&mut xp).cast();
-            expanded = crate::completion::reovim_ExpandOne(state, start, ptr::null_mut(), 65, 2);
+            expanded = crate::completion::expand_text(expand::FILES, filename, 65, 2);
         }
         let name = if expanded.is_null() {
             filename.to_bytes()

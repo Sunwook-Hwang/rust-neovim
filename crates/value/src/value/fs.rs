@@ -1255,53 +1255,6 @@ filesystem!(reovim_fs_readdir,(h,args:*mut Value,result:*mut Value)->(),{
         Err(_) => crate::fileio::retired::directory_error(path),
     }
 });
-#[repr(C, align(16))]
-struct ExpandStorage {
-    _head: [u8; 8],
-    xp_context: i32,
-    _mid1: [u8; 68],
-    xp_numfiles: i32,
-    _mid2: [u8; 20],
-    xp_files: *const *const u8,
-    _tail: [u8; 1024 - 104 - core::mem::size_of::<*const *const u8>()],
-}
-
-const _: () = {
-    assert!(core::mem::size_of::<ExpandStorage>() == 1024);
-    assert!(core::mem::offset_of!(ExpandStorage, xp_context) == 8);
-    assert!(core::mem::offset_of!(ExpandStorage, xp_numfiles) == 80);
-    assert!(core::mem::offset_of!(ExpandStorage, xp_files) == 104);
-};
-
-impl ExpandStorage {
-    const EXPAND_FILES: i32 = 2;
-
-    fn new_files() -> Self {
-        Self {
-            _head: [0u8; 8],
-            xp_context: Self::EXPAND_FILES,
-            _mid1: [0u8; 68],
-            xp_numfiles: -1,
-            _mid2: [0u8; 20],
-            xp_files: ptr::null(),
-            _tail: [0u8; 1024 - 104 - core::mem::size_of::<*const *const u8>()],
-        }
-    }
-
-    #[inline]
-    fn as_mut_ptr(&mut self) -> *mut c_void {
-        ptr::addr_of_mut!(*self).cast()
-    }
-
-    fn files(&self) -> &[*const u8] {
-        let count = self.xp_numfiles;
-        if count <= 0 || self.xp_files.is_null() {
-            return &[];
-        }
-        // SAFETY: `reovim_upcall_feat_cmp_expand_one` populated `count` valid `*const u8` entries at `xp_files`.
-        unsafe { core::slice::from_raw_parts(self.xp_files, count as usize) }
-    }
-}
 filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
     let mut options = 0x40 | 0x04;
     let mut error = false;
@@ -1326,22 +1279,20 @@ filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
         (*result).data.string = ptr::null_mut();
         return;
     }
-    let mut storage = ExpandStorage::new_files();
-    let expansion = storage.as_mut_ptr();
     if retired::fs_wild_ignorecase() {
         options += 0x100;
     }
-    let pattern = control::reovim_value_get_string(args).cast_mut();
+    let pattern = core::ffi::CStr::from_ptr(control::reovim_value_get_string(args).cast());
+    let files = reovim_base::expand::FILES;
     if (*result).kind == STRING {
-        (*result).data.string = crate::upcalls_features::reovim_upcall_feat_cmp_expand_one(expansion, pattern, ptr::null_mut(), options, 6);
+        (*result).data.string = crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(files, pattern, options, 6);
     } else {
-        crate::upcalls_features::reovim_upcall_feat_cmp_expand_one(expansion, pattern, ptr::null_mut(), options, 8);
-        let files = storage.files();
-        list_alloc_ret(result, files.len() as isize);
-        for &file in files {
-            list_append_string((*result).data.list, file, -1);
-        }
-        crate::upcalls_features::reovim_upcall_feat_cmp_expand_cleanup(expansion);
+        crate::upcalls_features::reovim_upcall_feat_cmp_expand_matches(files, pattern, options, &mut |matches| {
+            list_alloc_ret(result, matches.len() as isize);
+            for file in matches {
+                list_append_string((*result).data.list, file.as_ptr().cast(), -1);
+            }
+        });
     }
 });
 filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{

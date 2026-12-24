@@ -959,28 +959,6 @@ pub(super) fn reovim_filename_source_line() -> i32 {
     exestack_top().map_or(0, |entry| entry.line)
 }
 
-pub(super) extern "C-unwind" fn reovim_filename_expand_one(
-    arg: *mut u8,
-    context: i32,
-    flags: i32,
-    mode: i32,
-) -> *mut u8 {
-    let mut xp = Expand {
-        context,
-        ..Expand::initial()
-    };
-    // SAFETY: `xp` is a fresh completion state and `arg` is a valid C string on the editor thread.
-    unsafe {
-        ExpandOne(
-            ptr::from_mut(&mut xp).cast::<c_void>(),
-            arg,
-            ptr::null_mut(),
-            flags,
-            mode,
-        )
-    }
-}
-
 pub(super) fn reovim_normal_command_stack_check(_expected: i32) {}
 
 pub(super) extern "C-unwind" fn reovim_normal_command_multiline(text: *const u8, multiline: bool) {
@@ -1908,7 +1886,6 @@ use crate::command::ranges::{
     reovim_cmd_set_address, reovim_cmd_set_count,
 };
 use crate::command::redirection::reovim_cmd_dialog_message;
-use crate::completion::retired::ExpandOne;
 use crate::completion::user::reovim_ends_excmd;
 pub(super) use crate::event::multiqueue::entry_multiqueue_process_events as multiqueue_process_events;
 pub(super) use crate::event::rpc_channel::retired::rpc_send_call;

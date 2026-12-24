@@ -1095,7 +1095,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
                 (&raw mut add).cast(),
             );
         } else {
-            let dir = retired::help_expand_directory((*e).arg, id(17), id(18), id(19));
+            let dir = crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(
+                id(17),
+                CStr::from_ptr((*e).arg.cast()),
+                id(18),
+                id(19),
+            );
             if dir.is_null() || !crate::filesystem::os_isdir(dir) {
                 emit_help_error(HelpError::NotADirectory { path: arg_bytes });
             } else {

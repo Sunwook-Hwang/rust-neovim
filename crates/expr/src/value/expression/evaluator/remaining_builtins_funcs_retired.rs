@@ -7,10 +7,6 @@ use super::*;
 
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `expand_T` stack storage for `expand()`: `sizeof(expand_T)`, 8-byte aligned.
-pub(crate) const EXPAND_SIZE: usize = 392;
-pub(super) type ExpandStorage = [u64; EXPAND_SIZE / 8];
-
 // The completion cursor of `get_function_name()`.
 thread_local! {
     static REMAINING_NAME_INDEX: core::cell::Cell<i32> = const { core::cell::Cell::new(-1) };
@@ -25,11 +21,6 @@ pub(super) fn get_name_index() -> i32 {
 pub(super) fn set_name_index(value: i32) {
     REMAINING_NAME_INDEX.with(|cell| cell.set(value));
 }
-/// `offsetof(expand_T, xp_context / xp_numfiles / xp_files)`.
-pub static reovim_remaining_expand_fields: [usize; 3] = [8, 80, 104];
-/// `WILD_SILENT|WILD_USE_NL|WILD_LIST_NOTFOUND, WILD_KEEP_ALL, WILD_ICASE, 0, EXPAND_FILES,
-/// WILD_ALL, WILD_ALL_KEEP`.
-pub static reovim_remaining_expand_constants: [i32; 7] = [69, 32, 256, 0, 2, 6, 8];
 
 pub(crate) use super::reovim_remaining_function_name as get_function_name;
 
@@ -38,10 +29,9 @@ pub(crate) use super::reovim_remaining_function_name as get_function_name;
 /// # Safety
 /// As every builtin.
 pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
-    let mut context: ExpandStorage = [0; EXPAND_SIZE / 8];
     // SAFETY: Caller supplies valid 3-slot `args` and writable `ret` Value on the editor thread.
     let (args, ret) = unsafe { (&mut *args.cast::<[Value; 3]>(), &mut *ret) };
-    super::reovim_remaining_expand(args, ret, &mut context);
+    super::reovim_remaining_expand(args, ret);
 }
 
 /// `"tagfiles()"` function.

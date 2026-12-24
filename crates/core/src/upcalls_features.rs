@@ -16,7 +16,23 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_feat_cmp_find_ucmd(
         name: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch>;
+    /// What `pattern` expands to in a completion of its own: allocated text, or null.
+    pub safe fn reovim_upcall_feat_cmp_expand_text(
+        context: i32,
+        pattern: &core::ffi::CStr,
+        options: i32,
+        mode: i32,
+    ) -> *mut u8;
+    /// Calls `receive` once with everything `pattern` matches in a completion of its own.
+    pub safe fn reovim_upcall_feat_cmp_expand_matches(
+        context: i32,
+        pattern: &core::ffi::CStr,
+        options: i32,
+        receive: &mut ReceiveMatches<'_>,
+    );
 }
+/// Takes the matches of one completion, which are lent for the call.
+pub type ReceiveMatches<'r> = dyn FnMut(&mut dyn ExactSizeIterator<Item = &core::ffi::CStr>) + 'r;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     #[cfg(not(test))]
@@ -289,18 +305,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() -> bool;
     #[cfg(not(test))]
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_expand_init(xp: *mut c_void);
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_expand_one(
-        xp: *mut c_void,
-        str: *mut u8,
-        orig: *mut u8,
-        options: i32,
-        mode: i32,
-    ) -> *mut u8;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_expand_cleanup(xp: *mut c_void);
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_expand_generic(
         pat: *const u8,
@@ -669,6 +673,21 @@ pub use test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod test_stubs {
     use super::*;
+    pub fn reovim_upcall_feat_cmp_expand_text(
+        _: i32,
+        _: &core::ffi::CStr,
+        _: i32,
+        _: i32,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+    pub fn reovim_upcall_feat_cmp_expand_matches(
+        _: i32,
+        _: &core::ffi::CStr,
+        _: i32,
+        _: &mut ReceiveMatches<'_>,
+    ) {
+    }
     pub fn reovim_upcall_feat_cmp_find_ucmd(
         _: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch> {
@@ -850,9 +869,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_getexline(i32, *mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_feat_cmp_get_user_input(*const crate::value::Value, *mut crate::value::Value, bool, bool);
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(usize, *const u8);
-        reovim_upcall_feat_cmp_expand_init(*mut c_void);
-        reovim_upcall_feat_cmp_expand_one(*mut c_void, *mut u8, *mut u8, i32, i32) -> *mut u8;
-        reovim_upcall_feat_cmp_expand_cleanup(*mut c_void);
         reovim_upcall_feat_cmp_expand_generic(*const u8, *mut c_void, *mut c_void, *mut *mut *mut u8, *mut i32, crate::options::OptionGetter, bool);
         reovim_upcall_feat_cmp_add_win_cmd_modifiers(*mut u8, *const c_void, *mut bool) -> usize;
         reovim_upcall_feat_cmp_cmdcomplete_str_to_type(*const u8) -> i32;

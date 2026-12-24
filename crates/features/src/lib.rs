@@ -394,14 +394,29 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_get_cmdline_info, () -> *mut c_void, cob::reovim_get_cmdline_info());
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_compl_pattern, () -> *mut u8, cob::reovim_cmdline_compl_pattern());
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy, () -> bool, cob::reovim_cmdline_compl_is_fuzzy());
-    cmp_e_safe!(reovim_upcall_feat_cmp_expand_init, (xp: *mut c_void), cor::ExpandInit(xp));
-    cmp_e_safe!(reovim_upcall_feat_cmp_expand_one, (xp: *mut c_void, str: *mut u8, orig: *mut u8, options: i32, mode: i32) -> *mut u8, cor::ExpandOne(xp, str, orig, options, mode));
-    cmp_e_safe!(reovim_upcall_feat_cmp_expand_cleanup, (xp: *mut c_void), cor::ExpandCleanup(xp));
     cmp_e_safe!(reovim_upcall_feat_cmp_expand_generic, (pat: *const u8, xp: *mut c_void, regmatch: *mut c_void, matches: *mut *mut *mut u8, num_matches: *mut i32, func: OptionGetter, insensitive: bool), cor::ExpandGeneric(pat, xp, regmatch.cast(), matches, num_matches, func, insensitive));
     cmp_e_safe!(reovim_upcall_feat_cmp_add_win_cmd_modifiers, (buf: *mut u8, cmod: *const c_void, multi_mods: *mut bool) -> usize, couc::add_win_cmd_modifiers(buf, cmod, multi_mods));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_str_to_type, (s: *const u8) -> i32, couc::cmdcomplete_str_to_type(s));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_type_to_str, (expand: i32, compl_arg: *const u8) -> *mut u8, couc::cmdcomplete_type_to_str(expand, compl_arg));
     cmp_e_safe!(reovim_upcall_feat_cmp_do_ucmd, (eap: *mut c_void, preview: bool) -> i32, couc::do_ucmd(eap, preview));
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_expand_text")]
+    pub fn reovim_upcall_feat_cmp_expand_text(
+        context: i32,
+        pattern: &core::ffi::CStr,
+        options: i32,
+        mode: i32,
+    ) -> *mut u8 {
+        crate::completion::expand_text(context, pattern, options, mode)
+    }
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_expand_matches")]
+    pub fn reovim_upcall_feat_cmp_expand_matches(
+        context: i32,
+        pattern: &core::ffi::CStr,
+        options: i32,
+        receive: &mut reovim_state::upcalls_features::ReceiveMatches<'_>,
+    ) {
+        crate::completion::expand_matches(context, pattern, options, receive);
+    }
     #[unsafe(export_name = "reovim_upcall_feat_cmp_find_ucmd")]
     pub fn reovim_upcall_feat_cmp_find_ucmd(
         name: &[u8],

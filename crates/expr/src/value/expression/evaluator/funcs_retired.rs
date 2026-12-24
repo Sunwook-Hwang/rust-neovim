@@ -32,7 +32,7 @@ pub static reovim_funcs_native_constants: [i64; 18] = [
     search_builtins::search_builtins_funcs_retired::K_OPT_CPOPTIONS as i64,
     search_builtins::search_builtins_funcs_retired::K_OPT_VAL_TYPE_STRING as i64,
     job_environment::job_environment_funcs_retired::VV_SEND_SERVER as i64,
-    remaining_builtins::remaining_builtins_funcs_retired::EXPAND_SIZE as i64,
+    size_of::<reovim_base::expand::Expand>() as i64,
     capture::capture_funcs_retired::LIST_FLAGS as i64,
     channel_builtins::channel_builtins_funcs_retired::PROC_STATUS as i64,
     channel_builtins::channel_builtins_funcs_retired::PROC_STOPPED_TIME as i64,
@@ -51,9 +51,6 @@ pub mod native {
     use crate::allocation::Arena;
     pub(crate) use crate::completion::ex_getln_retired::c_text_locked as text_locked;
     pub(crate) use crate::completion::ex_getln_retired::c_text_locked_msg as text_locked_msg;
-    pub(crate) use crate::completion::retired::ExpandCleanup;
-    pub(crate) use crate::completion::retired::ExpandInit;
-    pub(crate) use crate::completion::retired::ExpandOne;
     use crate::decoration::{ApiDict, ApiError};
     pub(crate) use crate::event::channel::reovim_channel_close_native;
     pub(crate) use crate::event::channel::reovim_channel_find_native;

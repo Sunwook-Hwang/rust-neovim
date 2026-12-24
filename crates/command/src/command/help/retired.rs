@@ -20,7 +20,6 @@ use core::{
 };
 
 // C functions and globals still needed by `reovim_help_host` or direct retired helpers.
-use crate::completion::retired::ExpandOne;
 pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(crate) use crate::paths::retired::entry_add_pathsep as add_pathsep;
@@ -152,24 +151,6 @@ pub(crate) extern "C-unwind" fn reovim_help_native_set_option(
             },
         };
         crate::options::option_retired::c_set_option_direct(index, val, flags, sid);
-    }
-}
-
-/// `reovim_help_expand_directory`: expand `arg` with a fresh `expand_T` of `context`.
-pub(super) fn help_expand_directory(arg: *mut u8, context: i32, flags: i32, mode: i32) -> *mut u8 {
-    let mut xp = Expand {
-        context,
-        ..Expand::initial()
-    };
-    // SAFETY: `xp` is a fresh completion state and `arg` a NUL-terminated string of the editor main thread.
-    unsafe {
-        ExpandOne(
-            ptr::from_mut(&mut xp).cast(),
-            arg,
-            ptr::null_mut(),
-            flags,
-            mode,
-        )
     }
 }
 

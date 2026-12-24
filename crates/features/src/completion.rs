@@ -1750,6 +1750,51 @@ safe_export!(reovim_ExpandOne, (xp:*mut c_void,pattern:*mut u8,original:*mut u8,
     if !original_saved { crate::allocation::xfree(original.cast()); }
     result
 });
+/// What `pattern` expands to in a completion that nothing else takes part in: the allocated text
+/// that `mode` asks for, or null.
+pub(crate) fn expand_text(context: i32, pattern: &CStr, options: i32, mode: i32) -> *mut u8 {
+    let mut xp = Expand {
+        context,
+        ..Expand::initial()
+    };
+    let pattern = pattern.as_ptr().cast_mut().cast();
+    reovim_ExpandOne(
+        ptr::from_mut(&mut xp).cast(),
+        pattern,
+        ptr::null_mut(),
+        options,
+        mode,
+    )
+}
+/// Calls `receive` once with everything `pattern` matches in a completion of its own.
+pub(crate) fn expand_matches(
+    context: i32,
+    pattern: &CStr,
+    options: i32,
+    receive: &mut crate::upcalls_features::ReceiveMatches<'_>,
+) {
+    let mut xp = Expand {
+        context,
+        ..Expand::initial()
+    };
+    let state: *mut c_void = ptr::from_mut(&mut xp).cast();
+    let pattern = pattern.as_ptr().cast_mut().cast();
+    reovim_ExpandOne(state, pattern, ptr::null_mut(), options, 8);
+    let count = usize::try_from(xp.file_count).unwrap_or(0);
+    let files: &[*mut u8] = if count == 0 || xp.files.is_null() {
+        &[]
+    } else {
+        // SAFETY: a completion that found `count` matches keeps that many of them in `files`.
+        unsafe { core::slice::from_raw_parts(xp.files, count) }
+    };
+    // SAFETY: every match is an allocated string that lives until the cleanup below.
+    receive(
+        &mut files
+            .iter()
+            .map(|&file| unsafe { CStr::from_ptr(file.cast()) }),
+    );
+    reovim_ExpandCleanup(ptr::from_mut(&mut xp).cast());
+}
 safe_export!(reovim_set_cmd_context, (xp:*mut c_void,text:*mut u8,length:i32,column:i32,use_line:i32) -> (), {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     // Only text after the column has to be cut off: an empty `text` is a string constant.

@@ -115,15 +115,6 @@ pub mod metadata {
     pub use crate::upcalls_features::reovim_upcall_feat_cmp_commands_array as reovim_commands_array;
 }
 
-pub mod retired {
-
-    pub use crate::upcalls_features::{
-        reovim_upcall_feat_cmp_expand_cleanup as ExpandCleanup,
-        reovim_upcall_feat_cmp_expand_init as ExpandInit,
-        reovim_upcall_feat_cmp_expand_one as ExpandOne,
-    };
-}
-
 pub mod ex_getln_retired {
     pub use crate::upcalls_features::{
         reovim_upcall_feat_cmp_allbuf_locked as c_allbuf_locked,

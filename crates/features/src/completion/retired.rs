@@ -7,7 +7,6 @@
 //! passed. `tests/cmdline_retired_cmdexpand_verify.py` checks the table and the state
 //! against the original C definitions.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
-pub(crate) use super::boundary::reovim_ExpandInit as ExpandInit;
 use super::boundary::{
     reovim_get_mapclear_arg as get_mapclear_arg, reovim_get_messages_arg as get_messages_arg,
     reovim_get_retab_arg as get_retab_arg,

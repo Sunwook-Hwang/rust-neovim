@@ -276,38 +276,18 @@ fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
     ValueMut::from_value(result).set_owned_string(output);
 }
 
-fn write_expand_i32_field(
-    storage: &mut remaining_builtins_funcs_retired::ExpandStorage,
-    byte_offset: usize,
-    value: i32,
-) {
-    let word = byte_offset / 8;
-    let shift = byte_offset % 8;
-    let mut bytes = storage[word].to_ne_bytes();
-    bytes[shift..shift + 4].copy_from_slice(&value.to_ne_bytes());
-    storage[word] = u64::from_ne_bytes(bytes);
-}
-
-fn read_expand_i32_field(
-    storage: &remaining_builtins_funcs_retired::ExpandStorage,
-    byte_offset: usize,
-) -> i32 {
-    let word = byte_offset / 8;
-    let shift = byte_offset % 8;
-    let bytes = storage[word].to_ne_bytes();
-    let mut out = [0u8; 4];
-    out.copy_from_slice(&bytes[shift..shift + 4]);
-    i32::from_ne_bytes(out)
-}
-
-pub(crate) fn reovim_remaining_expand(
-    args: &mut [Value; 3],
-    result: &mut Value,
-    context_storage: &mut remaining_builtins_funcs_retired::ExpandStorage,
-) {
-    let flags = &remaining_builtins_funcs_retired::reovim_remaining_expand_constants;
-    let fields = &remaining_builtins_funcs_retired::reovim_remaining_expand_fields;
-    let mut options = flags[0];
+use crate::upcalls_features::{
+    reovim_upcall_feat_cmp_expand_matches as expand_matches,
+    reovim_upcall_feat_cmp_expand_text as expand_text,
+};
+pub(crate) fn reovim_remaining_expand(args: &mut [Value; 3], result: &mut Value) {
+    const WILD_LIST_NOTFOUND: i32 = 1;
+    const WILD_USE_NL: i32 = 4;
+    const WILD_KEEP_ALL: i32 = 32;
+    const WILD_SILENT: i32 = 64;
+    const WILD_ICASE: i32 = 256;
+    const WILD_ALL: i32 = 6;
+    let mut options = WILD_SILENT | WILD_USE_NL | WILD_LIST_NOTFOUND;
     let mut error = false;
     let _csl_guard = CompleteSlashGuard::enter();
     ValueMut::from_value(result).set_empty_string();
@@ -333,57 +313,26 @@ pub(crate) fn reovim_remaining_expand(
                 error = true;
             }
             if n != 0 {
-                options |= flags[1];
+                options |= WILD_KEEP_ALL;
             }
         }
         if !error {
-            // SAFETY: `context_storage` is valid `ExpandStorage` (`392` bytes) and `fields` holds valid `expand_T` offsets.
-            unsafe {
-                funcs_retired::native::ExpandInit(context_storage.as_mut_ptr().cast());
-                write_expand_i32_field(context_storage, fields[0], flags[4]);
-                if reovim_base::option_values::WILDIGNORECASE.get() {
-                    options = options.wrapping_add(flags[2]);
-                }
-                if !want_list {
-                    let expanded = funcs_retired::native::ExpandOne(
-                        context_storage.as_mut_ptr().cast(),
-                        text.as_ptr().cast_mut().cast(),
-                        ptr::null_mut(),
-                        options,
-                        flags[5],
-                    );
-                    ValueMut::from_value(result).set_owned_string(expanded);
-                } else {
-                    funcs_retired::native::ExpandOne(
-                        context_storage.as_mut_ptr().cast(),
-                        text.as_ptr().cast_mut().cast(),
-                        ptr::null_mut(),
-                        options,
-                        flags[6],
-                    );
-                    let count = read_expand_i32_field(context_storage, fields[1]);
-                    if let Some(mut list) = ValueMut::from_value(result).alloc_list(count as isize)
-                    {
-                        let files_ptr = *context_storage
-                            .as_ptr()
-                            .byte_add(fields[2])
-                            .cast::<*mut *mut u8>();
-                        let files = if count <= 0 || files_ptr.is_null() {
-                            &[]
-                        } else {
-                            core::slice::from_raw_parts(files_ptr, count as usize)
-                        };
-                        for &file in files {
-                            let bytes = if file.is_null() {
-                                &[][..]
-                            } else {
-                                CStr::from_ptr(file.cast()).to_bytes()
-                            };
-                            list.append_bytes(bytes);
+            if reovim_base::option_values::WILDIGNORECASE.get() {
+                options |= WILD_ICASE;
+            }
+            let context = reovim_base::expand::FILES;
+            if want_list {
+                expand_matches(context, text, options, &mut |matches| {
+                    let mut output = ValueMut::from_value(result);
+                    if let Some(mut list) = output.alloc_list(matches.len() as isize) {
+                        for name in matches {
+                            list.append_bytes(name.to_bytes());
                         }
                     }
-                    funcs_retired::native::ExpandCleanup(context_storage.as_mut_ptr().cast());
-                }
+                });
+            } else {
+                let expanded = expand_text(context, text, options, WILD_ALL);
+                ValueMut::from_value(result).set_owned_string(expanded);
             }
         }
     }
@@ -523,8 +472,7 @@ pub mod remaining_builtins_funcs_retired;
 mod tests {
     use super::{
         ParsedSearchFlags, format_builtin_completion_name, lookup_builtin_bucket_range,
-        parse_search_flags, read_expand_i32_field, should_prefix_global_user_func,
-        write_expand_i32_field,
+        parse_search_flags, should_prefix_global_user_func,
     };
 
     #[test]
@@ -572,12 +520,6 @@ mod tests {
             format_builtin_completion_name(b"pwd", true, &mut tiny),
             None
         );
-
-        let mut storage = [0u64; 49];
-        write_expand_i32_field(&mut storage, 8, 2);
-        write_expand_i32_field(&mut storage, 80, 42);
-        assert_eq!(read_expand_i32_field(&storage, 8), 2);
-        assert_eq!(read_expand_i32_field(&storage, 80), 42);
     }
 
     #[test]
