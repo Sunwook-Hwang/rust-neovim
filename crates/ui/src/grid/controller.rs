@@ -470,7 +470,8 @@ impl GridLineState {
     }
 
     fn mirror_planes(&mut self, first: i32, last: i32, width: i32) {
-        if width <= 0 || first < 0 || last <= first || self.linebuf_chars.is_empty() {
+        let last = last.min(width);
+        if first < 0 || last <= first || width as usize > self.linebuf_chars.len() {
             return;
         }
         let f = first as usize;
@@ -630,9 +631,12 @@ fn mirror_i32_in_place(
         vals[mirror - c] = scratch[c];
     }
 }
+/// The mirrored `(first, last, clear)` of a row `width` cells wide: cells past its edge have no
+/// mirrored place, so they are left out.
 #[inline]
 fn mirrored_bounds(first: i32, last: i32, clear: i32, width: i32) -> (i32, i32, i32) {
-    (width - clear, width - last, width - first)
+    let mirrored = |column: i32| width - column.min(width);
+    (mirrored(clear), mirrored(last), mirrored(first))
 }
 fn rotate_line_offsets_step(
     line_offsets: &mut [usize],
@@ -2361,6 +2365,7 @@ mod tests {
         assert_eq!(lb.attrs[1..4], [3, 2, 1]);
         assert_eq!(lb.vcols[1..4], [12, 11, 10]);
         assert_eq!(mirrored_bounds(0, 3, 4, 4), (0, 1, 4));
+        assert_eq!(mirrored_bounds(0, 2, 1, 1), (0, 0, 1));
     }
 
     #[test]

@@ -1535,7 +1535,9 @@ pub(crate) fn reovim_draw_virt_text(
             if do_eol && matches!(vt.position, 0 | 1) {
                 with_decor_state(|state| state.eol_col = column + 1);
             }
-            *end_column = (*end_column).max(column);
+            // An overlay can start past the edge, behind columns wider than the window: it draws
+            // nothing, and the row does not get longer.
+            *end_column = (*end_column).max(column.min(maximum));
         }
         if text.is_none_or(|(vt, _)| vt.flags & 8 == 0) {
             with_decor_state(|state| state.active_range_mut(i).draw_col = i32::MIN);
@@ -1581,7 +1583,8 @@ pub(crate) fn reovim_wlv_put_linebuf(
         let view_width = live_win.read(win::VIEW_WIDTH);
         let grid = live_win.field_ptr(win::GRIDVIEW).cast::<c_void>();
         let mut start = 0;
-        let mut end = end_column;
+        // What is behind the last cell of the window belongs to its neighbour.
+        let mut end = end_column.min(view_width);
         let mut clear_width = if clear_end { view_width } else { end };
         debug_assert!(flags & 1 == 0);
         if live_win.read(win::RIGHTLEFT) != 0 {
