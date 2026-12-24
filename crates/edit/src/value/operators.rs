@@ -1753,9 +1753,11 @@ fn line_count_info_bytes(
     let mut chars = 0i64;
     let mut is_word = false;
 
-    while i < limit && (i as usize) < bytes.len() {
-        let idx = i as usize;
-        let c = bytes[idx];
+    // The text ends at a NUL: `++bad=drop` keeps bytes after one in the last line of a file.
+    let text = |i: i64| bytes.get(i as usize).copied().filter(|c| *c != 0);
+    while i < limit
+        && let Some(c) = text(i)
+    {
         if is_word {
             if space(c) {
                 words += 1;
@@ -1766,7 +1768,7 @@ fn line_count_info_bytes(
         }
         chars += 1;
         let step = crate::value::normal_mode::retired::callbacks::grapheme_cluster_len(
-            &bytes[idx..],
+            &bytes[i as usize..],
             arabic,
         );
         i += i64::from(step);
@@ -1778,7 +1780,7 @@ fn line_count_info_bytes(
     *wc += words;
 
     // Add eol_size if the end of line was reached before hitting limit.
-    if i < limit && (i as usize) >= bytes.len() {
+    if i < limit && text(i).is_none() {
         i += i64::from(eol_size);
         chars += i64::from(eol_size);
     }
@@ -5367,6 +5369,13 @@ mod tests {
 
         let mut wc2 = 0;
         let mut cc2 = 0;
+        let (mut wc3, mut cc3) = (0, 0);
+        assert_eq!(
+            line_count_info_bytes(b"ab\0\xc8", &mut wc3, &mut cc3, 100, 1, false),
+            3
+        );
+        assert_eq!((wc3, cc3), (1, 3));
+
         let trunc = line_count_info_bytes(b"foo bar baz", &mut wc2, &mut cc2, 7, 1, false);
         assert_eq!(trunc, 7);
         assert_eq!(wc2, 2);
