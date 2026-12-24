@@ -155,17 +155,27 @@ pub unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
 /// Safe slice UTF-8 codepoint and UTF-16 code-unit counter.
 /// Returns `(codepoints, utf16_codeunits)`.
 pub fn utflen_slice(bytes: &[u8]) -> (usize, usize) {
+    utflen_prefix(bytes, bytes.len())
+}
+
+/// `mb_utflen(text, limit)`: the codepoints and UTF-16 code units that start in the first `limit`
+/// bytes of `text`. As in nvim the length of a character that `limit` cuts off comes from its lead
+/// byte and the bytes before `limit`, and its value from the whole text.
+pub fn utflen_prefix(text: &[u8], limit: usize) -> (usize, usize) {
+    let counted = &text[..limit.min(text.len())];
     let mut i = 0;
     let mut count = 0usize;
     let mut extra = 0usize;
-    while i < bytes.len() {
-        if bytes[i] < 128 {
-            let n = ascii_run_bytes(&bytes[i..]);
+    while i < counted.len() {
+        if counted[i] < 128 {
+            let n = ascii_run_bytes(&counted[i..]);
             i += n;
             count += n;
         } else {
-            let (n, code) = decode_bounded_slice(&bytes[i..])
-                .unwrap_or_else(|| (byte_length_slice(&bytes[i..]), i32::from(bytes[i])));
+            let (n, code) = decode_bounded_slice(&counted[i..]).unwrap_or_else(|| {
+                let n = byte_length_slice(&counted[i..]);
+                (n, decode_with_length_slice(&text[i..]).1)
+            });
             i += n;
             count += 1;
             extra += usize::from(code > 0xffff);
@@ -1134,6 +1144,14 @@ mod wrapper_tests {
 
         let emoji = "a\u{1f600}b".as_bytes();
         assert_eq!(utflen_slice(emoji), (3, 4));
+        // Cut off by the limit: one character, two units when the text goes on with the rest of it.
+        assert_eq!(
+            [1, 2, 4, 5].map(|n| utflen_prefix(emoji, n)),
+            [(1, 1), (2, 3), (2, 3), (2, 3)]
+        );
+        assert_eq!(utflen_prefix(b"x\xe2\x82y", 3), (2, 2));
+        assert_eq!(utflen_slice(b"x\xe2\x82y"), (4, 4));
+        assert_eq!(utflen_slice(b"\xf0\x9f"), (1, 1));
         assert_eq!(utf_index_slice(emoji, 2, false), Some(5));
         assert_eq!(utf_index_slice(emoji, 2, true), Some(5));
         assert_eq!(utf_index_slice(emoji, 3, true), Some(5));

@@ -16,6 +16,7 @@ use crate::{
     screen::field,
     script::api_object::{boolean, dictionary, integer, string as string_object},
     startup::globals_retired::{namespace_localscope, next_namespace_id},
+    text_unicode::{utf_index_slice, utflen_slice},
 };
 use core::{
     cell::RefCell,
@@ -2011,67 +2012,27 @@ pub enum OffsetEncoding {
     Utf32,
 }
 
-#[inline]
-fn utf8_char_step(lead: u8, enc: OffsetEncoding) -> (usize, usize) {
-    if lead < 0x80 {
-        return (1, 1);
-    }
-    let ch_len = if lead < 0xE0 {
-        2
-    } else if lead < 0xF0 {
-        3
-    } else if lead < 0xF8 {
-        4
-    } else {
-        1
-    };
-    let units = if matches!(enc, OffsetEncoding::Utf16) && ch_len == 4 {
-        2
-    } else {
-        1
-    };
-    (ch_len, units)
-}
-
+/// `vim.str_utfindex(line, enc)`: the length of `line` in units of `enc`.
 fn str_utfindex(line: &[u8], enc: OffsetEncoding) -> usize {
     match enc {
         OffsetEncoding::Utf8 => line.len(),
-        OffsetEncoding::Utf16 | OffsetEncoding::Utf32 => {
-            let mut i = 0usize;
-            let mut units = 0usize;
-            let len = line.len();
-            while i < len {
-                let (ch_len, step_units) = utf8_char_step(line[i], enc);
-                i = (i + ch_len).min(len);
-                units += step_units;
-            }
-            units
-        }
+        OffsetEncoding::Utf16 => utflen_slice(line).1,
+        OffsetEncoding::Utf32 => utflen_slice(line).0,
     }
 }
 
+/// `vim.str_byteindex(line, enc, target, false)`: past the end is the length of `line`.
 fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> usize {
-    if target < 0 {
+    let Ok(target) = usize::try_from(target) else {
         return line.len();
-    }
-    if target == 0 {
-        return 0;
-    }
-    let target = target as usize;
-    match enc {
-        OffsetEncoding::Utf8 => target.min(line.len()),
+    };
+    let offset = match enc {
+        OffsetEncoding::Utf8 => Some(target),
         OffsetEncoding::Utf16 | OffsetEncoding::Utf32 => {
-            let mut byte_idx = 0usize;
-            let mut units = 0usize;
-            let len = line.len();
-            while byte_idx < len && units < target {
-                let (ch_len, step_units) = utf8_char_step(line[byte_idx], enc);
-                byte_idx = (byte_idx + ch_len).min(len);
-                units += step_units;
-            }
-            byte_idx
+            utf_index_slice(line, target, enc == OffsetEncoding::Utf16)
         }
-    }
+    };
+    offset.unwrap_or(line.len()).min(line.len())
 }
 
 /// Live resolved position of a diagnostic location extmark.
