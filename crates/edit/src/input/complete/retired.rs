@@ -307,12 +307,6 @@ pub mod host_retired {
         super::super::compl_state(|s| [s.cfu_cb.get(), s.ofu_cb.get(), s.tsrfu_cb.get()])
     }
     #[inline(always)]
-    pub fn global_thesaurus() -> *mut *mut u8 {
-        crate::startup::globals_retired::p_tsrfu
-            .get()
-            .cast::<*mut u8>()
-    }
-    #[inline(always)]
     pub fn buffer_callbacks_offset() -> usize {
         10264
     }
@@ -433,19 +427,7 @@ pub mod host_retired {
     pub fn dictionary_offsets() -> [usize; 2] {
         [10880, 10896]
     }
-    #[inline(always)]
-    pub fn dictionary_globals() -> [*const *mut u8; 2] {
-        [
-            crate::startup::globals_retired::p_dict
-                .get()
-                .cast_const()
-                .cast::<*mut u8>(),
-            crate::startup::globals_retired::p_tsr
-                .get()
-                .cast_const()
-                .cast::<*mut u8>(),
-        ]
-    }
+
     #[inline(always)]
     pub fn ctrl_x_message() -> *const *const u8 {
         (&raw const ctrl_x_msgs[1]).cast()

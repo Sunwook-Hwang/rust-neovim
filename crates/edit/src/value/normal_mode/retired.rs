@@ -1748,10 +1748,6 @@ pub(crate) mod host_retired {
         (&raw const SHOWCMD_IGNORED).cast()
     }
     #[inline(always)]
-    pub(crate) fn scroll_options() -> *const *const c_char {
-        globals::p_sbo.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn change_events() -> *const crate::value::normal_events::NormalEvents {
         (&raw const NORMAL_EVENTS).cast()
     }

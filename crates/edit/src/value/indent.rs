@@ -16,26 +16,12 @@ mod host {
         crate::startup::globals_retired::State.get().cast()
     }
     #[inline(always)]
-    pub(super) fn lispwords() -> *const *mut u8 {
-        crate::startup::globals_retired::p_lispwords
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(super) fn script_context() -> *mut super::expression::evaluator::parser::ScriptContext {
         crate::startup::globals_retired::current_sctx.get().cast()
     }
     #[inline(always)]
     pub(super) fn textlock() -> *mut i32 {
         crate::startup::globals_retired::textlock.get().cast()
-    }
-    #[inline(always)]
-    pub(super) fn debug() -> *const *mut u8 {
-        crate::startup::globals_retired::p_debug
-            .get()
-            .cast_const()
-            .cast()
     }
     #[inline(always)]
     pub(super) fn cmd_flags() -> *const i32 {
@@ -764,13 +750,14 @@ fn lisp_match(line_bytes: &[u8]) -> i32 {
     // SAFETY: Main-thread editor runtime; `curbuf` and `'lispwords'` options are initialized.
     unsafe {
         let local = load::<*mut u8>(*host::current_buf(), retired::B_P_LW);
-        let word = if *local != 0 {
-            local
+        let local = core::ffi::CStr::from_ptr(local.cast()).to_bytes();
+        let global = reovim_base::option_values::LISPWORDS.read();
+        let words = if local.is_empty() {
+            global.to_bytes()
         } else {
-            *host::lispwords()
+            local
         };
-        let words_bytes = core::ffi::CStr::from_ptr(word.cast()).to_bytes();
-        i32::from(lisp_words_match(line_bytes, words_bytes))
+        i32::from(lisp_words_match(line_bytes, words))
     }
 }
 export!(reovim_lisp_match,(p:*mut u8) -> i32 => lisp_match(core::ffi::CStr::from_ptr(p.cast()).to_bytes()));
@@ -891,9 +878,7 @@ fn get_expr_indent() -> i32 {
         crate::cursor::reovim_check_cursor_col(*host::current_win());
         *host::state() = state;
         if reovim_base::editor_globals::did_throw() {
-            let has_t = core::ffi::CStr::from_ptr((*host::debug()).cast())
-                .to_bytes()
-                .contains(&b't');
+            let has_t = reovim_base::option_values::DEBUG.has_flag(b't');
             if !has_t || reovim_base::editor_globals::trylevel() == 0 {
                 retired::handle_did_throw();
                 reovim_base::editor_globals::set_did_throw(false);
@@ -1352,12 +1337,13 @@ fn get_lisp_indent(context: &mut crate::input::edit::text::CharacterSizeContext)
             let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
             let typ = crate::cursor::init_size(context, *host::current_win(), pos.line, line);
             let local = load::<*mut u8>(*host::current_buf(), retired::B_P_LW);
-            let lw_ptr = if *local != 0 {
-                local
+            let local = core::ffi::CStr::from_ptr(local.cast()).to_bytes();
+            let global = reovim_base::option_values::LISPWORDS.read();
+            let lw_bytes = if local.is_empty() {
+                global.to_bytes()
             } else {
-                *host::lispwords()
+                local
             };
-            let lw_bytes = core::ffi::CStr::from_ptr(lw_ptr.cast()).to_bytes();
             amount = compute_lisp_indent_after_open(
                 line_bytes,
                 pos.col,

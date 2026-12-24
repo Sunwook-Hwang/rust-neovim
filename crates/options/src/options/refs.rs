@@ -41,18 +41,10 @@ pub(crate) const SHOWBREAK_ERROR: *const u8 =
 pub(crate) const COMMA_ERROR: *const u8 = crate::options::retired::E_COMMA_REQUIRED.as_ptr().cast();
 /// `opt_cot_values`
 pub(crate) const COMPLETE_VALUES: &[&CStr] = crate::options::retired::OPT_COT_VALUES;
-/// `&p_isk`
-pub(crate) const KEYWORD_GLOBAL: *mut *mut u8 = crate::options::retired::p_isk.get().cast();
 /// `&p_sbr`
 pub(crate) const SHOWBREAK: *mut *mut u8 = crate::options::retired::p_sbr.get().cast();
-/// `&p_bkc`
-pub(crate) const BACKUPCOPY: *mut *mut u8 = crate::options::retired::p_bkc.get().cast();
-/// `&p_tc`
-pub(crate) const TAGCASE: *mut *mut u8 = crate::options::retired::p_tc.get().cast();
 /// `&p_ve`
 pub(crate) const VIRTUALEDIT: *mut *mut u8 = crate::options::retired::p_ve.get().cast();
-/// `&p_cia`
-pub(crate) const ITEMALIGN: *mut *mut u8 = crate::options::retired::p_cia.get().cast();
 /// `opt_bkc_values`
 pub(crate) const BACKUP_VALUES: &[&CStr] = crate::options::retired::OPT_BKC_VALUES;
 /// `opt_tc_values`
@@ -113,8 +105,6 @@ pub(crate) const BUFFER_STRINGS_AFTER_CINO: *const usize =
     crate::options::retired::BUFFER_STRINGS_AFTER_CINO.as_ptr();
 /// `&p_bg`
 pub(crate) const BACKGROUND: *mut *mut u8 = crate::options::retired::p_bg.get().cast();
-/// `&p_fenc`
-pub(crate) const FILE_ENCODING: *mut *mut u8 = crate::options::retired::p_fenc.get().cast();
 /// `opt_bt_values`
 pub(crate) const BUFFER_TYPE_VALUES: &[&CStr] = crate::options::retired::OPT_BT_VALUES;
 /// `&set_opt_callback_orig_option`
@@ -147,8 +137,6 @@ pub(crate) const NUMBER_RULES: *const NumberRule =
     crate::options::retired::OPTION_NUMBER_RULES.as_ptr();
 /// `&p_mouse`
 pub(crate) const MOUSE_OPTION: *mut *mut u8 = (crate::options::retired::p_mouse.get()).cast();
-/// `&p_flp`
-pub(crate) const FORMATLIST_GLOBAL: *mut *mut u8 = crate::options::retired::p_flp.get().cast();
 /// `&reovim_option_syntax_recursion`
 pub(crate) const SYNTAX_RECURSION: *mut i32 =
     crate::options::retired::reovim_option_syntax_recursion.get();
@@ -169,23 +157,14 @@ pub(crate) const SHORT_MESSAGE: *const *mut u8 =
     (crate::options::retired::p_shm.get().cast_const()).cast();
 /// `reovim_paste_globals`
 pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
-/// `&p_ffu`
-pub(crate) const FIND_FUNCTION_GLOBAL: *const *mut u8 =
-    (crate::options::retired::p_ffu.get().cast_const()).cast();
 /// `reovim_option_guard_indices`
 pub(crate) const OPTION_GUARD_INDICES: *const i32 =
     crate::options::retired::OPTION_GUARD_INDICES.as_ptr();
 /// `reovim_option_fold_fields`
 pub(crate) const OPTION_FOLD_FIELDS: *const OptionFoldField =
     crate::options::retired::OPTION_FOLD_FIELDS.as_ptr();
-/// `&p_ff`
-pub(crate) const FILEFORMAT_GLOBAL: *const *mut u8 =
-    crate::options::retired::p_ff.get().cast_const().cast();
 /// `&cmdmod.cmod_flags`
 pub(crate) const BUFFER_SWAP_FLAGS: *const i32 = crate::options::retired::cmdmod.get().cast();
-/// `&p_vts`
-pub(crate) const VARIABLE_TABSTOPS_GLOBAL: *const *mut u8 =
-    crate::options::retired::p_vts.get().cast_const().cast();
 /// `reovim_buffer_help_contexts`
 pub(crate) const BUFFER_HELP_CONTEXTS: *const usize =
     crate::options::retired::BUFFER_HELP_CONTEXTS.as_ptr();

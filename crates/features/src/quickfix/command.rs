@@ -288,7 +288,11 @@ pub(crate) fn reovim_qf_command_option(_args: *mut c_void) -> *const u8 {
     // SAFETY: `p_qftf` and `qftf_cb` are initialized main-thread statics.
     unsafe {
         if crate::options::reovim_option_set_callback_func(
-            *retired::p_qftf_ptr(),
+            reovim_base::option_values::QUICKFIXTEXTFUNC
+                .read()
+                .as_ptr()
+                .cast_mut()
+                .cast(),
             retired::qftf_cb_ptr().cast(),
         ) == 0
         {

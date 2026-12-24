@@ -5631,9 +5631,13 @@ fn set_context_by_cmdname(
     None
 }
 /// Whether 'findfunc' names a function in the current buffer.
-fn findfunc_is_set() -> bool {
-    // SAFETY: an option value is a NUL-terminated string.
-    unsafe { *crate::options::reovim_get_findfunc() != 0 }
+pub fn findfunc_is_set() -> bool {
+    reovim_base::option_values::FINDFUNC.first_byte() != 0
+        || crate::value::window::host::curbuf_live().is_some_and(|buffer| {
+            !buffer
+                .read_cstr_bytes(reovim_base::typed_refs::buf::FIND_FUNCTION)
+                .is_empty()
+        })
 }
 /// The command arguments that another part of the editor parses.
 #[derive(Clone, Copy)]

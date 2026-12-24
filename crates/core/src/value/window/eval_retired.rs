@@ -917,7 +917,6 @@ pub(crate) use crate::startup::globals_retired::lastbuf;
 use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::msg_grid_adj;
 pub(crate) use crate::startup::globals_retired::no_mapping;
-pub(crate) use crate::startup::globals_retired::p_ead;
 use crate::startup::globals_retired::p_langmap;
 pub(crate) use crate::startup::globals_retired::p_spk;
 use crate::startup::globals_retired::prevwin;

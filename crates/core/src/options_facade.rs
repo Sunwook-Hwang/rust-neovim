@@ -99,16 +99,8 @@ pub mod host {
     }
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;
     #[inline(always)]
-    pub fn window_border() -> *mut *mut u8 {
-        crate::startup::globals_retired::p_winborder.get().cast()
-    }
-    #[inline(always)]
     pub fn breakat_flags() -> *const u8 {
         reovim_base::editor_globals::breakat_table()
-    }
-    #[inline(always)]
-    pub fn popup_border() -> *mut *mut u8 {
-        crate::startup::globals_retired::p_pumborder.get().cast()
     }
     #[inline(always)]
     pub unsafe fn cmdline_arena_array(
@@ -166,7 +158,6 @@ pub use up::reovim_upcall_opt_reovim_find_option_end as reovim_find_option_end;
 pub use up::reovim_upcall_opt_reovim_get_all_vimoptions as reovim_get_all_vimoptions;
 pub use up::reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat;
 pub use up::reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force;
-pub use up::reovim_upcall_opt_reovim_get_findfunc as reovim_get_findfunc;
 pub use up::reovim_upcall_opt_reovim_get_option_default as reovim_get_option_default;
 pub use up::reovim_upcall_opt_reovim_get_option_value as reovim_get_option_value;
 pub use up::reovim_upcall_opt_reovim_get_option_value_for as reovim_get_option_value_for;
@@ -269,7 +260,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_set_option_value_give_err as c_set_option_value_give_err;
     pub use up::reovim_upcall_opt_or_c_was_set_insecurely as c_was_set_insecurely;
     pub use up::reovim_upcall_opt_reovim_get_fileformat as c_get_fileformat;
-    pub use up::reovim_upcall_opt_reovim_get_findfunc as c_get_findfunc;
     pub use up::reovim_upcall_opt_reovim_get_option_value as c_get_option_value;
     pub use up::reovim_upcall_opt_reovim_get_scrolloff_value as c_get_scrolloff_value;
     pub use up::reovim_upcall_opt_reovim_get_showbreak_value as c_get_showbreak_value;

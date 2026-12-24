@@ -108,8 +108,9 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
         let orig_ref = WindowRef::from_raw_unchecked(original);
         let left = orig_ref.read(win::LEFTCOL);
         let diff = orig_ref.read(win::DIFF) != 0;
-        let opts = CStr::from_ptr(*crate::value::normal_mode::host::scroll_options()).to_bytes();
-        let (sync_v, sync_h) = scrollbind_sync_flags(opts, diff, vertical, horizontal);
+        let scrollopt = reovim_base::option_values::SCROLLOPT.read();
+        let (sync_v, sync_h) =
+            scrollbind_sync_flags(scrollopt.to_bytes(), diff, vertical, horizontal);
 
         let mut win_ptr = *crate::value::window::host::first_win();
         while !win_ptr.is_null() {
@@ -175,10 +176,7 @@ pub fn reovim_do_check_scrollbind(check: bool) {
                 {
                     check_scrollbind(top - previous.top, left - previous.left);
                 }
-            } else if CStr::from_ptr(*crate::value::normal_mode::host::scroll_options())
-                .to_bytes()
-                .contains(&b'j')
-            {
+            } else if reovim_base::option_values::SCROLLOPT.has_flag(b'j') {
                 check_scrollbind(top - load::<i32>(win_ptr, bind_pos), 0);
             }
             *field::<i32>(*crate::value::normal_mode::host::current_win(), bind_pos) = top;

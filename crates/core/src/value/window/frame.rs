@@ -6434,7 +6434,8 @@ pub fn win_split_ins(
         if !equal
             && reovim_base::option_values::EQUALALWAYS.get()
             && size == 0
-            && **super::EQUAL_DIRECTION != if vertical { b'v' } else { b'h' }
+            && reovim_base::option_values::EADIRECTION.first_byte()
+                != if vertical { b'v' } else { b'h' }
             && let Some(p) = parent
         {
             let mut sibling = p.child();

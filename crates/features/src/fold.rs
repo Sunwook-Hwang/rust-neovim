@@ -53,13 +53,6 @@ pub mod host {
         crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
     }
     #[inline(always)]
-    pub(crate) fn foldclose() -> *const *const u8 {
-        crate::startup::globals_retired::p_fcl
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub fn foldlevel() -> usize {
         retired::W_P_FDL
     }
@@ -934,7 +927,7 @@ pub(crate) fn fold_deepest_window_internal(window: *mut c_void) -> i32 {
 pub unsafe fn reovim_fold_deepest_window(window: *mut c_void) -> i32 {
     fold_deepest_window_internal(window)
 }
-safe_query_export!(pub reovim_fold_check_close,()->(),{if **host::foldclose()!=0&& let Some(cw)=crate::value::window::host::curwin_live_mut(){let window=cw.as_ptr();check_update(window);let cursor_line=cw.read(reovim_state::typed_refs::win::CURSOR).line;let foldlevel=cw.read(reovim_state::typed_refs::win::FOLDLEVEL) as i32;let ga=&mut *cw.field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();if close_recursive_safe(FoldListMut::from_mut(ga).as_mut_slice(),cursor_line,foldlevel){retired::changed_window_setting(window);}}});
+safe_query_export!(pub reovim_fold_check_close,()->(),{if reovim_base::option_values::FOLDCLOSE.first_byte()!=0&& let Some(cw)=crate::value::window::host::curwin_live_mut(){let window=cw.as_ptr();check_update(window);let cursor_line=cw.read(reovim_state::typed_refs::win::CURSOR).line;let foldlevel=cw.read(reovim_state::typed_refs::win::FOLDLEVEL) as i32;let ga=&mut *cw.field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();if close_recursive_safe(FoldListMut::from_mut(ga).as_mut_slice(),cursor_line,foldlevel){retired::changed_window_setting(window);}}});
 
 use crate::value::mbyte::Position;
 #[repr(C)]

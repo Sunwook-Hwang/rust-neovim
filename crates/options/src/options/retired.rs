@@ -34,35 +34,21 @@ use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::p_bg;
-pub(crate) use crate::startup::globals_retired::p_bkc;
 pub(crate) use crate::startup::globals_retired::p_breakat;
 pub(crate) use crate::startup::globals_retired::p_bs;
-pub(crate) use crate::startup::globals_retired::p_cia;
 pub(crate) use crate::startup::globals_retired::p_cot;
 pub(crate) use crate::startup::globals_retired::p_fcs;
-pub(crate) use crate::startup::globals_retired::p_fenc;
-pub(crate) use crate::startup::globals_retired::p_ff;
-pub(crate) use crate::startup::globals_retired::p_ffu;
-pub(crate) use crate::startup::globals_retired::p_flp;
-use crate::startup::globals_retired::p_ft;
 use crate::startup::globals_retired::p_icm;
-pub(crate) use crate::startup::globals_retired::p_isk;
-use crate::startup::globals_retired::p_keymap;
 pub(crate) use crate::startup::globals_retired::p_km;
 pub(crate) use crate::startup::globals_retired::p_lcs;
 pub(crate) use crate::startup::globals_retired::p_mouse;
 pub(crate) use crate::startup::globals_retired::p_mousescroll;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
-use crate::startup::globals_retired::p_pumborder;
 pub(crate) use crate::startup::globals_retired::p_sbr;
 pub(crate) use crate::startup::globals_retired::p_shm;
-use crate::startup::globals_retired::p_syn;
-pub(crate) use crate::startup::globals_retired::p_tc;
 pub(crate) use crate::startup::globals_retired::p_ve;
-pub(crate) use crate::startup::globals_retired::p_vts;
 use crate::startup::globals_retired::p_wim;
-use crate::startup::globals_retired::p_winborder;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 use crate::startup::globals_retired::textlock;
@@ -504,9 +490,9 @@ pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
 /// `static const void *const reovim_option_completion_variables[]`: &p_syn, &p_ft, &p_keymap,
 /// &p_bdir, &p_dir, &p_path, &p_pp, &p_rtp, &p_cdpath, &p_vdir, &p_tags, &p_sps.
 static COMPLETION_VARIABLES: SyncWrap<[*const c_void; 12]> = SyncWrap([
-    p_syn.get().cast_const().cast(),
-    p_ft.get().cast_const().cast(),
-    p_keymap.get().cast_const().cast(),
+    reovim_base::option_values::SYNTAX.as_ptr().cast(),
+    reovim_base::option_values::FILETYPE.as_ptr().cast(),
+    reovim_base::option_values::KEYMAP.as_ptr().cast(),
     reovim_base::option_values::BACKUPDIR.as_ptr().cast(),
     reovim_base::option_values::DIRECTORY.as_ptr().cast(),
     reovim_base::option_values::PATH.as_ptr().cast(),
@@ -1511,14 +1497,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn io_buffer() -> *mut u8 {
         IObuff.get().cast()
-    }
-    #[inline(always)]
-    pub fn window_border() -> *mut *mut u8 {
-        p_winborder.get().cast()
-    }
-    #[inline(always)]
-    pub fn popup_border() -> *mut *mut u8 {
-        p_pumborder.get().cast()
     }
     #[inline(always)]
     pub(crate) fn sandbox_error() -> *const u8 {

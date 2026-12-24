@@ -893,11 +893,7 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
             chartab: reovim_chartab(),
             intervals,
             count,
-            ambiguous: **crate::startup::globals_retired::p_ambw
-                .get()
-                .cast_const()
-                .cast::<*const u8>()
-                == b'd',
+            ambiguous: reovim_base::option_values::AMBIWIDTH.first_byte() == b'd',
             emoji: reovim_base::option_values::EMOJI.get(),
         }
     }

@@ -1184,11 +1184,6 @@ pub(crate) mod host {
         pub(super) redraw_disabled: i32,
         pub(super) text_lock: i32,
         pub(super) input_mode: i32,
-        pub(super) global_dict_bytes: &'static [u8],
-        pub(super) global_tsr_bytes: &'static [u8],
-        pub(super) global_thesaurus_bytes: &'static [u8],
-        pub(super) global_tfu_nonempty: bool,
-        pub(super) global_tsrfu_nonempty: bool,
         pub(super) first_ignored_key: i32,
     }
 
@@ -1198,11 +1193,6 @@ pub(crate) mod host {
             // SAFETY: Single-threaded editor runtime; all host option/state globals are initialized
             // and this snapshot is not held across option mutations.
             unsafe {
-                let g_tfu = *crate::startup::globals_retired::p_tfu
-                    .get()
-                    .cast_const()
-                    .cast::<*const u8>();
-                let g_tsrfu = *global_thesaurus();
                 let pum_want = reovim_base::editor_globals::PUM_WANT.get();
                 Self {
                     ignore_case: reovim_base::option_values::IGNORECASE.get(),
@@ -1229,11 +1219,6 @@ pub(crate) mod host {
                     redraw_disabled: reovim_base::editor_globals::redrawing_disabled(),
                     text_lock: *text_lock(),
                     input_mode: *crate::input::state::state_hf::mode(),
-                    global_dict_bytes: cstr_bytes_opt(*dictionary_globals()[0]).unwrap_or(&[]),
-                    global_tsr_bytes: cstr_bytes_opt(*dictionary_globals()[1]).unwrap_or(&[]),
-                    global_thesaurus_bytes: cstr_bytes_opt(g_tsrfu).unwrap_or(&[]),
-                    global_tfu_nonempty: !g_tfu.is_null() && *g_tfu != 0,
-                    global_tsrfu_nonempty: !g_tsrfu.is_null() && *g_tsrfu != 0,
                     first_ignored_key: crate::input::buffer::buffer_hf::ignored_keys()[0],
                 }
             }
@@ -3860,8 +3845,8 @@ pub unsafe fn reovim_did_set_thesaurusfunc(args: *mut crate::options::OptionSet)
         let local_bytes = local_function_bytes(buffer, 2);
         host::set_callback_func_bytes(local_bytes, local_callback(buffer, 2))
     } else {
-        let global_bytes = host::ComplGlobals::read().global_thesaurus_bytes;
-        let res = host::set_callback_func_bytes(global_bytes, host::global_callbacks()[2]);
+        let global = reovim_base::option_values::THESAURUSFUNC.read();
+        let res = host::set_callback_func_bytes(global.to_bytes(), host::global_callbacks()[2]);
         if res == 1 && flags & 1 == 0 {
             host::clear_callback(local_callback(buffer, 2));
         }
@@ -3955,7 +3940,7 @@ fn get_complete_funcname_nonempty(kind: i32) -> bool {
     };
     let local = host::live_curbuf().read_cstr_bytes(host::buf_func_str(index));
     if index == 2 && local.is_empty() {
-        host::ComplGlobals::read().global_tsrfu_nonempty
+        reovim_base::option_values::THESAURUSFUNC.first_byte() != 0
     } else {
         !local.is_empty()
     }
@@ -5725,9 +5710,10 @@ fn cpt_only_builtin_word_sources() -> bool {
         return false;
     }
     let cpt = lb.read_cstr_bytes(host::buf_cpt());
-    let g = host::ComplGlobals::read();
-    let has_tagfunc = !lb.read_cstr_bytes(host::buf_tagfunc()).is_empty() || g.global_tfu_nonempty;
-    let has_thesaurusfunc = !local_function_bytes(cur, 2).is_empty() || g.global_tsrfu_nonempty;
+    let has_tagfunc = !lb.read_cstr_bytes(host::buf_tagfunc()).is_empty()
+        || reovim_base::option_values::TAGFUNC.first_byte() != 0;
+    let has_thesaurusfunc = !local_function_bytes(cur, 2).is_empty()
+        || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0;
     cpt_only_builtin_word_sources_bytes(cpt, has_tagfunc, has_thesaurusfunc)
 }
 
@@ -7244,16 +7230,17 @@ pub fn reovim_check_compl_option(dictionary: bool) -> bool {
         lb.read_cstr_bytes(host::buf_tsr()).is_empty()
     };
     let g = host::ComplGlobals::read();
-    let global_bytes = if dictionary {
-        g.global_dict_bytes
+    let global = if dictionary {
+        &reovim_base::option_values::DICTIONARY
     } else {
-        g.global_tsr_bytes
+        &reovim_base::option_values::THESAURUS
     };
-    let global_empty = global_bytes.is_empty();
+    let global_empty = global.first_byte() == 0;
     let fallback_empty = if dictionary {
         host::live_curwin().read(host::win_spell()) == 0
     } else {
-        local_function_bytes(cur, 2).is_empty() && !g.global_tsrfu_nonempty
+        local_function_bytes(cur, 2).is_empty()
+            && reovim_base::option_values::THESAURUSFUNC.first_byte() == 0
     };
     if local_empty && global_empty && fallback_empty {
         compl_state(|s| s.mode.set(0));
@@ -7281,8 +7268,10 @@ pub fn reovim_check_compl_option(dictionary: bool) -> bool {
 fn get_next_dict_tsr_completion(kind: i32, dictionary: Option<&[u8]>, flags: i32) {
     let thesaurus = kind == 266;
     let cur = curbuf();
-    let g = host::ComplGlobals::read();
-    if thesaurus && (!local_function_bytes(cur, 2).is_empty() || g.global_tsrfu_nonempty) {
+    if thesaurus
+        && (!local_function_bytes(cur, 2).is_empty()
+            || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0)
+    {
         expand_by_function(kind, compl_pattern(), ptr::null_mut());
         return;
     }
@@ -7292,14 +7281,14 @@ fn get_next_dict_tsr_completion(kind: i32, dictionary: Option<&[u8]>, flags: i32
     } else {
         lb.read_cstr_bytes(host::buf_dict())
     };
-    let global_bytes = if thesaurus {
-        g.global_tsr_bytes
+    let global = if thesaurus {
+        reovim_base::option_values::THESAURUS.read()
     } else {
-        g.global_dict_bytes
+        reovim_base::option_values::DICTIONARY.read()
     };
     let source = match dictionary {
         Some(d) => d,
-        None if local_bytes.is_empty() => global_bytes,
+        None if local_bytes.is_empty() => global.to_bytes(),
         None => local_bytes,
     };
     let eff_flags = if dictionary.is_none() { 0 } else { flags };
@@ -7634,7 +7623,7 @@ fn compl_get_info(start: i32, column: i32) -> (i32, bool) {
     let mode = compl_state(|s| s.mode.get());
     let thesaurus = mode == 266
         && (!local_function_bytes(curbuf(), 2).is_empty()
-            || host::ComplGlobals::read().global_tsrfu_nonempty);
+            || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0);
     if matches!(mode, 0 | 19) || (mode & 256 != 0 && !thesaurus) {
         let ok = host::with_current_line(|line| get_normal_compl_info(line, start, column) == 1);
         if !ok {
@@ -7979,10 +7968,10 @@ fn ins_compl_start() -> i32 {
     }
     let (rc, _invalid) = compl_get_info(start, column);
     if rc == 0 {
-        let g = host::ComplGlobals::read();
         if matches!(mode, 12 | 13)
             || (mode == 266
-                && (!local_function_bytes(curbuf(), 2).is_empty() || g.global_tsrfu_nonempty))
+                && (!local_function_bytes(curbuf(), 2).is_empty()
+                    || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0))
         {
             reovim_base::editor_globals::set_did_ai(did_indent);
         }

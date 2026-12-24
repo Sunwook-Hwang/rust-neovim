@@ -414,14 +414,6 @@ pub(super) fn prepare_path_window(action: PathPrepareAction) {
 }
 
 #[inline(always)]
-pub(crate) fn include_option() -> *const *mut u8 {
-    globals::p_inc.get().cast_const().cast()
-}
-#[inline(always)]
-pub(crate) fn define_option() -> *const *mut u8 {
-    globals::p_def.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn io_buffer() -> *mut u8 {
     globals::IObuff.get().cast()
 }

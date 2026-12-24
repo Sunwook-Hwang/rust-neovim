@@ -89,32 +89,6 @@ unsafe impl Sync for DependentOptionField {}
 // OptionCompletionState Sync impl moved to reovim_base::options_consts.
 
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::p_cfu;
-use crate::startup::globals_retired::p_cink;
-use crate::startup::globals_retired::p_cino;
-use crate::startup::globals_retired::p_cinsd;
-use crate::startup::globals_retired::p_cinw;
-use crate::startup::globals_retired::p_cms;
-use crate::startup::globals_retired::p_com;
-use crate::startup::globals_retired::p_cpt;
-use crate::startup::globals_retired::p_fex;
-use crate::startup::globals_retired::p_flp;
-use crate::startup::globals_retired::p_fo;
-use crate::startup::globals_retired::p_inde;
-use crate::startup::globals_retired::p_indk;
-use crate::startup::globals_retired::p_inex;
-use crate::startup::globals_retired::p_keymap;
-use crate::startup::globals_retired::p_lop;
-use crate::startup::globals_retired::p_mps;
-use crate::startup::globals_retired::p_nf;
-use crate::startup::globals_retired::p_ofu;
-use crate::startup::globals_retired::p_spc;
-use crate::startup::globals_retired::p_spf;
-use crate::startup::globals_retired::p_spl;
-use crate::startup::globals_retired::p_spo;
-use crate::startup::globals_retired::p_sua;
-use crate::startup::globals_retired::p_tfu;
-use crate::startup::globals_retired::p_vsts;
 #[cfg(feature = "exitfree")]
 #[cfg(feature = "exitfree")]
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_free_tagfunc_option as free_tagfunc_option;
@@ -222,7 +196,7 @@ pub extern "C" fn c_reovim_paste_strings(saved: i32) -> *mut *mut u8 {
     if saved != 0 {
         P_VSTS_NOPASTE.get()
     } else {
-        p_vsts.get().cast()
+        reovim_base::option_values::VARSOFTTABSTOP.as_ptr()
     }
 }
 
@@ -428,16 +402,44 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
             .cast(),
         0,
     ), // offsetof(buf_T,b_p_swf) kOptSwapfile
-    op(1, 0, 10256, 8, p_cpt.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cpt)
+    op(
+        1,
+        0,
+        10256,
+        8,
+        reovim_base::option_values::COMPLETE.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_cpt)
     op(2, 51, 8328, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptComplete]) kOptComplete
     op(5, 0, 0, 0, ptr::null(), 0),      // 0
-    op(1, 0, 10280, 8, p_cfu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cfu)
+    op(
+        1,
+        0,
+        10280,
+        8,
+        reovim_base::option_values::COMPLETEFUNC.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_cfu)
     op(2, 52, 8352, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCompletefunc]) kOptCompletefunc
     op(5, 0, 0, 0, ptr::null(), 1),      // 0 1
-    op(1, 0, 10304, 8, p_ofu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_ofu)
+    op(
+        1,
+        0,
+        10304,
+        8,
+        reovim_base::option_values::OMNIFUNC.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_ofu)
     op(2, 208, 9408, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptOmnifunc]) kOptOmnifunc
     op(5, 0, 0, 0, ptr::null(), 2),       // 0 2
-    op(1, 0, 10328, 8, p_tfu.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_tfu)
+    op(
+        1,
+        0,
+        10328,
+        8,
+        reovim_base::option_values::TAGFUNC.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_tfu)
     op(2, 307, 9864, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptTagfunc]) kOptTagfunc
     op(5, 0, 0, 0, ptr::null(), 3),       // 0 3
     op(
@@ -453,21 +455,77 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     ), // offsetof(buf_T,b_p_sts)
     op(2, 282, 9600, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSofttabstop]) kOptSofttabstop
     op(0, 0, 10656, 8, P_STS_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sts_nopaste)
-    op(1, 0, 10752, 8, p_vsts.get().cast_const().cast(), 0),        // offsetof(buf_T,b_p_vsts)
+    op(
+        1,
+        0,
+        10752,
+        8,
+        reovim_base::option_values::VARSOFTTABSTOP.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_vsts)
     op(2, 337, 10032, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptVarsofttabstop]) kOptVarsofttabstop
-    op(7, 0, 10760, 8, p_vsts.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_vsts_array)
+    op(
+        7,
+        0,
+        10760,
+        8,
+        reovim_base::option_values::VARSOFTTABSTOP.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_vsts_array)
     op(8, 0, 10768, 8, P_VSTS_NOPASTE.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_vsts_nopaste)
-    op(1, 0, 10224, 8, p_com.get().cast_const().cast(), 0),          // offsetof(buf_T,b_p_com)
+    op(
+        1,
+        0,
+        10224,
+        8,
+        reovim_base::option_values::COMMENTS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_com)
     op(2, 48, 8280, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptComments]) kOptComments
-    op(1, 0, 10232, 8, p_cms.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cms)
+    op(
+        1,
+        0,
+        10232,
+        8,
+        reovim_base::option_values::COMMENTSTRING.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_cms)
     op(2, 49, 8304, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCommentstring]) kOptCommentstring
-    op(1, 0, 10424, 8, p_fo.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_fo)
+    op(
+        1,
+        0,
+        10424,
+        8,
+        reovim_base::option_values::FORMATOPTIONS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_fo)
     op(2, 116, 8808, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptFormatoptions]) kOptFormatoptions
-    op(1, 0, 10432, 8, p_flp.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_flp)
+    op(
+        1,
+        0,
+        10432,
+        8,
+        reovim_base::option_values::FORMATLISTPAT.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_flp)
     op(2, 115, 8784, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptFormatlistpat]) kOptFormatlistpat
-    op(1, 0, 10592, 8, p_nf.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_nf)
+    op(
+        1,
+        0,
+        10592,
+        8,
+        reovim_base::option_values::NRFORMATS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_nf)
     op(2, 205, 9384, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptNrformats]) kOptNrformats
-    op(1, 0, 10568, 8, p_mps.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_mps)
+    op(
+        1,
+        0,
+        10568,
+        8,
+        reovim_base::option_values::MATCHPAIRS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_mps)
     op(2, 181, 9288, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptMatchpairs]) kOptMatchpairs
     op(
         0,
@@ -506,13 +564,41 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
         0,
     ), // offsetof(buf_T,b_p_cin)
     op(2, 38, 8160, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCindent]) kOptCindent
-    op(1, 0, 10200, 8, p_cink.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cink)
+    op(
+        1,
+        0,
+        10200,
+        8,
+        reovim_base::option_values::CINKEYS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_cink)
     op(2, 39, 8184, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinkeys]) kOptCinkeys
-    op(1, 0, 10192, 8, p_cino.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cino)
+    op(
+        1,
+        0,
+        10192,
+        8,
+        reovim_base::option_values::CINOPTIONS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_cino)
     op(2, 40, 8208, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinoptions]) kOptCinoptions
-    op(1, 0, 10216, 8, p_cinsd.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cinsd)
+    op(
+        1,
+        0,
+        10216,
+        8,
+        reovim_base::option_values::CINSCOPEDECLS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_cinsd)
     op(2, 41, 8232, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinscopedecls]) kOptCinscopedecls
-    op(1, 0, 10552, 8, p_lop.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_lop)
+    op(
+        1,
+        0,
+        10552,
+        8,
+        reovim_base::option_values::LISPOPTIONS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_lop)
     op(2, 172, 9192, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptLispoptions]) kOptLispoptions
     op(3, 0, 10416, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_ft)
     op(
@@ -527,7 +613,14 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
         0,
     ), // offsetof(buf_T,b_p_pi)
     op(2, 218, 9456, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptPreserveindent]) kOptPreserveindent
-    op(1, 0, 10208, 8, p_cinw.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_cinw)
+    op(
+        1,
+        0,
+        10208,
+        8,
+        reovim_base::option_values::CINWORDS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_cinw)
     op(2, 42, 8256, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptCinwords]) kOptCinwords
     op(
         0,
@@ -555,26 +648,89 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     ), // offsetof(buf_T,b_p_smc)
     op(2, 299, 9768, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSynmaxcol]) kOptSynmaxcol
     op(3, 0, 12424, 8, ptr::null(), 0),   // offsetof(buf_T,b_s.b_syn_isk)
-    op(1, 0, 12344, 8, p_spc.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spc)
+    op(
+        1,
+        0,
+        12344,
+        8,
+        reovim_base::option_values::SPELLCAPCHECK.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_s.b_p_spc)
     op(2, 284, 9624, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpellcapcheck]) kOptSpellcapcheck
     op(5, 0, 0, 0, ptr::null(), 4),       // 0 4
-    op(1, 0, 12360, 8, p_spf.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spf)
+    op(
+        1,
+        0,
+        12360,
+        8,
+        reovim_base::option_values::SPELLFILE.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_s.b_p_spf)
     op(2, 285, 9648, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpellfile]) kOptSpellfile
-    op(1, 0, 12368, 8, p_spl.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spl)
+    op(
+        1,
+        0,
+        12368,
+        8,
+        reovim_base::option_values::SPELLLANG.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_s.b_p_spl)
     op(2, 286, 9672, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpelllang]) kOptSpelllang
-    op(1, 0, 12376, 8, p_spo.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spo)
+    op(
+        1,
+        0,
+        12376,
+        8,
+        reovim_base::option_values::SPELLOPTIONS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_s.b_p_spo)
     op(2, 287, 9696, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpelloptions]) kOptSpelloptions
     op(0, 0, 12384, 4, SPO_FLAGS.as_ptr().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spo_flags)
-    op(1, 0, 10488, 8, p_inde.get().cast_const().cast(), 0),       // offsetof(buf_T,b_p_inde)
+    op(
+        1,
+        0,
+        10488,
+        8,
+        reovim_base::option_values::INDENTEXPR.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_inde)
     op(2, 148, 9024, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIndentexpr]) kOptIndentexpr
-    op(1, 0, 10504, 8, p_indk.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_indk)
+    op(
+        1,
+        0,
+        10504,
+        8,
+        reovim_base::option_values::INDENTKEYS.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_indk)
     op(2, 149, 9048, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIndentkeys]) kOptIndentkeys
     op(3, 0, 10512, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_fp)
-    op(1, 0, 10520, 8, p_fex.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_fex)
+    op(
+        1,
+        0,
+        10520,
+        8,
+        reovim_base::option_values::FORMATEXPR.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_fex)
     op(2, 114, 8760, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptFormatexpr]) kOptFormatexpr
-    op(1, 0, 10664, 8, p_sua.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_sua)
+    op(
+        1,
+        0,
+        10664,
+        8,
+        reovim_base::option_values::SUFFIXESADD.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_sua)
     op(2, 296, 9720, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSuffixesadd]) kOptSuffixesadd
-    op(1, 0, 10792, 8, p_keymap.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_keymap)
+    op(
+        1,
+        0,
+        10792,
+        8,
+        reovim_base::option_values::KEYMAP.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_keymap)
     op(2, 158, 9120, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptKeymap]) kOptKeymap
     op(9, 0, 7856, 2, ptr::null(), 1),    // offsetof(buf_T,b_kmap_state) KEYMAP_INIT
     op(
@@ -620,7 +776,14 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(4, 0, 10872, 4, ptr::null(), 0),   // offsetof(buf_T,b_tc_flags)
     op(3, 0, 10456, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_def)
     op(3, 0, 10464, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_inc)
-    op(1, 0, 10472, 8, p_inex.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_inex)
+    op(
+        1,
+        0,
+        10472,
+        8,
+        reovim_base::option_values::INCLUDEEXPR.as_ptr().cast(),
+        0,
+    ), // offsetof(buf_T,b_p_inex)
     op(2, 146, 9000, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIncludeexpr]) kOptIncludeexpr
     op(3, 0, 10240, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_cot)
     op(4, 0, 10248, 4, ptr::null(), 0),   // offsetof(buf_T,b_cot_flags)

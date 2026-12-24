@@ -1034,7 +1034,7 @@ pub(in crate::value::normal_mode) fn typed() -> bool {
     typebuf_typed() != 0
 }
 pub(in crate::value::normal_mode) fn selectmode_has(c: i32) -> bool {
-    option_has_byte(&globals::p_slm, c)
+    reovim_base::option_values::SELECTMODE.has_flag(c as u8)
 }
 pub(in crate::value::normal_mode) fn adjust_pos(pos: &mut Pos) {
     with_curbuf_mut(|b| crate::value::marks::adjust_mb_pos(b.raw(), pos));

@@ -88,7 +88,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_find_option_end, (*const u8, *mut i32
 check_upcall_opt!(reovim_upcall_opt_reovim_get_all_vimoptions, (*mut c_void) -> crate::script::api_object::ApiDict);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat, (*const c_void) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat_force, (*const c_void, *const c_void) -> i32);
-check_upcall_opt!(reovim_upcall_opt_reovim_get_findfunc, () -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_default, (i32, i32) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value, (i32, i32) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value_for, (i32, i32, i32, *mut c_void, *mut crate::script::api_object::ApiError) -> OptionValue);

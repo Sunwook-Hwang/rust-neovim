@@ -14,11 +14,6 @@ pub(crate) const STATE: *const i32 = crate::value::window::eval_retired::State
     .get()
     .cast_const()
     .cast();
-/// `&p_ead`
-pub(crate) const EQUAL_DIRECTION: *const *mut u8 = crate::value::window::eval_retired::p_ead
-    .get()
-    .cast_const()
-    .cast();
 /// `(void **)&aucmd_win_vec.items`
 pub(crate) const AUCMD_ITEMS: *mut *mut c_void = crate::value::window::eval_retired::aucmd_win_vec
     .get()

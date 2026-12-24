@@ -321,7 +321,7 @@ fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<FoundFile> {
     // SAFETY: The argument is writable NUL-terminated text of `len` bytes. The search state is
     // this function's own, and its parts are freed once.
     let name = unsafe {
-        if *super::ex_docmd_retired::get_findfunc() != 0 {
+        if reovim_features::completion::findfunc_is_set() {
             let count = if e.addr_count > 0 { e.line2 } else { 1 };
             reovim_findfunc_file(e.arg, len, count)
         } else {

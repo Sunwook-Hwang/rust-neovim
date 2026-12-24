@@ -1123,7 +1123,14 @@ pub(crate) extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
         let status = if optset.flags & id(36) != 0 {
             native::set_callback(buf.read(buf::FIND_FUNCTION), cb_slot)
         } else {
-            let status = native::set_callback(*native::find_option(), native::find_callback());
+            let status = native::set_callback(
+                reovim_base::option_values::FINDFUNC
+                    .read()
+                    .as_ptr()
+                    .cast_mut()
+                    .cast(),
+                native::find_callback(),
+            );
             if optset.flags & id(37) == 0 {
                 native::free_callback(cb_slot);
             }

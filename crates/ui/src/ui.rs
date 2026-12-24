@@ -1352,16 +1352,7 @@ pub fn reovim_vim_beep(value: u32) {
                 }
             }
         }
-        if core::ffi::CStr::from_ptr(
-            (*crate::startup::globals_retired::p_debug
-                .get()
-                .cast_const()
-                .cast::<*mut u8>())
-            .cast(),
-        )
-        .to_bytes()
-        .contains(&b'e')
-        {
+        if reovim_base::option_values::DEBUG.has_flag(b'e') {
             crate::message::reovim_msg_source(crate::message::host::warning_highlight());
             let text = c"Beep!".as_ptr().cast();
             crate::message::reovim_msg(text, crate::message::host::warning_highlight());

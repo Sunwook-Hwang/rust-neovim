@@ -95,13 +95,6 @@ std::thread_local! {
 pub(super) fn with_mouse_state<R>(f: impl FnOnce(&mut MouseRuntimeState) -> R) -> R {
     MOUSE_STATE.with(|s| f(&mut s.borrow_mut()))
 }
-#[inline(always)]
-pub(super) fn mouse_model() -> *const *mut u8 {
-    crate::startup::globals_retired::p_mousem
-        .get()
-        .cast_const()
-        .cast()
-}
 use super::plines::next;
 /// Convert a virtual column to a byte column in `w`'s line `n`.
 ///

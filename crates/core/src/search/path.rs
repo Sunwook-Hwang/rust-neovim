@@ -131,8 +131,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 }
             }
             let mut inc = curbuf_ptr_field(buf::INCLUDE);
+            let include_option = reovim_base::option_values::INCLUDE.read();
             if *inc == 0 {
-                inc = *retired::include_option();
+                inc = include_option.as_ptr().cast_mut().cast();
             }
             if *inc != 0 {
                 include.prog = reovim_vim_regcomp(inc, i32::from(super::magic_set()));
@@ -141,8 +142,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 }
             }
             let mut def = curbuf_ptr_field(buf::DEFINE);
+            let define_option = reovim_base::option_values::DEFINE.read();
             if *def == 0 {
-                def = *retired::define_option();
+                def = define_option.as_ptr().cast_mut().cast();
             }
             if kind == 2 && *def != 0 {
                 define.prog = reovim_vim_regcomp(def, i32::from(super::magic_set()));

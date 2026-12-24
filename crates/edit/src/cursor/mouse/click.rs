@@ -71,7 +71,7 @@ pub fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
     // SAFETY: Single-threaded editor runtime; mouse model, visual state, and menu upcalls are live.
     unsafe {
         let mut flags = 0;
-        if core::ffi::CStr::from_ptr((*mouse_model()).cast()) == c"popup_setpos" {
+        if reovim_base::option_values::MOUSEMODEL.read().to_bytes() == b"popup_setpos" {
             if reovim_base::editor_globals::visual_active() {
                 if area != 1 {
                     flags = 0x10;
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
         if reovim_base::editor_globals::mod_mask() & 4 != 0 && button != 0 {
             return false;
         }
-        let model = **mouse_model() == b'p';
+        let model = reovim_base::option_values::MOUSEMODEL.first_byte() == b'p';
         if reovim_base::editor_globals::mod_mask() & (2 | 4 | 8 | 16) != 0
             && (!is_click || reovim_base::editor_globals::mod_mask() & 0x60 != 0 || button == 1)
             && !(reovim_base::editor_globals::mod_mask() & (2 | 8) != 0 && model && button == 0)
@@ -503,7 +503,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 match (*defs.add(col as usize)).kind {
                     0 => {
                         if statuscol
-                            && **mouse_model() == b'p'
+                            && reovim_base::option_values::MOUSEMODEL.first_byte() == b'p'
                             && button == 2
                             && reovim_base::editor_globals::mod_mask() & 6 == 0
                         {

@@ -758,13 +758,8 @@ fn horizontal(target: Option<WindowRef>, cursor: i32, border: i32) {
     });
 }
 fn border_width() -> i32 {
-    // SAFETY: `popup_border` holds a valid NUL-terminated C string.
-    unsafe {
-        let value = crate::options::bytes(*crate::options::host::popup_border());
-        let none_val = b"none";
-        let shadow_val = b"shadow";
-        border_width_from_value(value, none_val, shadow_val)
-    }
+    let border = reovim_base::option_values::PUMBORDER.read();
+    border_width_from_value(border.to_bytes(), b"none", b"shadow")
 }
 fn window_attribute(kind: i32) -> i32 {
     let local = crate::value::window::host::curwin_live()
@@ -2711,7 +2706,11 @@ fn redraw() {
                 };
                 if !crate::api::win_config::parse_winborder(
                     Some(&mut config),
-                    *crate::options::host::popup_border(),
+                    reovim_base::option_values::PUMBORDER
+                        .read()
+                        .as_ptr()
+                        .cast_mut()
+                        .cast(),
                     &mut error,
                 ) {
                     if error.kind != -1 {
@@ -2720,7 +2719,7 @@ fn redraw() {
                     crate::api::helpers::clear_error_ref(&mut error);
                     return;
                 }
-                if crate::options::bytes(*crate::options::host::popup_border()) == b"shadow" {
+                if reovim_base::option_values::PUMBORDER.read().to_bytes() == b"shadow" {
                     config.shadow = true;
                     let blend = crate::highlight_group::reovim_syn_check_group(
                         c"PmenuShadow".as_ptr().cast(),

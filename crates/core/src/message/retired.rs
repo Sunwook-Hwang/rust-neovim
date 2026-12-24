@@ -114,7 +114,7 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, main_loop, msg_grid_adj,
-    on_print, p_debug, p_mopt, redir_fd, resize_events,
+    on_print, redir_fd, resize_events,
 };
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
@@ -435,10 +435,6 @@ pub mod host_fns {
         &super::MESSAGE_SOURCE_RECURSIVE
     }
     #[inline(always)]
-    pub(crate) fn debug_option() -> *const *const u8 {
-        super::p_debug.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn error_highlight() -> i32 {
         HLF_E
     }
@@ -468,10 +464,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn progress_target() -> &'static AtomicI32 {
         &super::PROGRESS_MSG_TARGET
-    }
-    #[inline(always)]
-    pub(crate) fn messages_option() -> *const *mut u8 {
-        super::p_mopt.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {

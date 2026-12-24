@@ -103,7 +103,6 @@ unsafe extern "C-unwind" {
         buffer: *const c_void,
         command: *const c_void,
     ) -> i32;
-    pub fn reovim_upcall_opt_reovim_get_findfunc() -> *mut u8;
     pub safe fn reovim_upcall_opt_reovim_get_option_default(index: i32, flags: i32) -> OptionValue;
     pub safe fn reovim_upcall_opt_reovim_get_option_value(index: i32, flags: i32) -> OptionValue;
     pub fn reovim_upcall_opt_reovim_get_option_value_for(

@@ -3292,7 +3292,7 @@ pub mod host {
 
     #[inline]
     pub(crate) fn equal_direction_byte() -> u8 {
-        read_global(read_global(super::EQUAL_DIRECTION).cast_const())
+        reovim_base::option_values::EADIRECTION.first_byte()
     }
 
     #[inline]

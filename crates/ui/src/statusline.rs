@@ -1164,7 +1164,7 @@ export!(reovim_draw_tabline, () -> (), {
             click_defs[column as usize..cols_end].fill(ClickDefinition { kind: 1, tab: 0, function: ptr::null_mut() });
         }
         crate::grid::controller::abi::reovim_grid_grid_line_fill(column, cols, u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]), fill_attr);
-        if reovim_base::option_values::SHOWCMD.get() && **s.showcmd_location() == b't' {
+        if reovim_base::option_values::SHOWCMD.get() && reovim_base::option_values::SHOWCMDLOC.first_byte() == b't' {
             let size = 10.min(cols - column - i32::from(count > 1) * 3);
             if size > 0 { let showcmd = reovim_base::editor_globals::showcmd_buf(); crate::grid::controller::abi::reovim_grid_grid_line_puts(cols - size - i32::from(count > 1) * 2, showcmd.as_ptr(), size, inactive); }
         }
@@ -2465,8 +2465,12 @@ fn stl_basic_value(
             b'S' => {
                 if reovim_base::option_values::SHOWCMD.get()
                     && (option_index == INVALID_OPTION
-                        || crate::options::lookup::reovim_find_option(*screen.showcmd_location())
-                            == option_index)
+                        || crate::options::lookup::reovim_find_option(
+                            reovim_base::option_values::SHOWCMDLOC
+                                .read()
+                                .as_ptr()
+                                .cast(),
+                        ) == option_index)
                 {
                     let showcmd = reovim_base::editor_globals::showcmd_buf();
                     temporary[..showcmd.len()].copy_from_slice(&showcmd);

@@ -429,24 +429,70 @@ pub static WRAPMARGIN: NumberOption = NumberOption::new();
 /// Global `'writedelay'` (`p_wd`).
 pub static WRITEDELAY: NumberOption = NumberOption::new();
 
+/// Global `'ambiwidth'` (`p_ambw`).
+pub static AMBIWIDTH: StringOption = StringOption::new();
+/// Global `'backupcopy'` (`p_bkc`).
+pub static BACKUPCOPY: StringOption = StringOption::new();
 /// Global `'backupdir'` (`p_bdir`).
 pub static BACKUPDIR: StringOption = StringOption::new();
 /// Global `'backupext'` (`p_bex`).
 pub static BACKUPEXT: StringOption = StringOption::new();
 /// Global `'backupskip'` (`p_bsk`).
 pub static BACKUPSKIP: StringOption = StringOption::new();
+/// Global `'belloff'` (`p_bo`).
+pub static BELLOFF: StringOption = StringOption::new();
+/// Global `'bufhidden'` (`p_bh`).
+pub static BUFHIDDEN: StringOption = StringOption::new();
+/// Global `'buftype'` (`p_bt`).
+pub static BUFTYPE: StringOption = StringOption::new();
+/// Global `'casemap'` (`p_cmp`).
+pub static CASEMAP: StringOption = StringOption::new();
 /// Global `'cdpath'` (`p_cdpath`).
 pub static CDPATH: StringOption = StringOption::new();
 /// Global `'cedit'` (`p_cedit`).
 pub static CEDIT: StringOption = StringOption::new();
 /// Global `'charconvert'` (`p_ccv`).
 pub static CHARCONVERT: StringOption = StringOption::new();
+/// Global `'cinkeys'` (`p_cink`).
+pub static CINKEYS: StringOption = StringOption::new();
+/// Global `'cinoptions'` (`p_cino`).
+pub static CINOPTIONS: StringOption = StringOption::new();
+/// Global `'cinscopedecls'` (`p_cinsd`).
+pub static CINSCOPEDECLS: StringOption = StringOption::new();
+/// Global `'cinwords'` (`p_cinw`).
+pub static CINWORDS: StringOption = StringOption::new();
+/// Global `'clipboard'` (`p_cb`).
+pub static CLIPBOARD: StringOption = StringOption::new();
+/// Global `'comments'` (`p_com`).
+pub static COMMENTS: StringOption = StringOption::new();
+/// Global `'commentstring'` (`p_cms`).
+pub static COMMENTSTRING: StringOption = StringOption::new();
+/// Global `'complete'` (`p_cpt`).
+pub static COMPLETE: StringOption = StringOption::new();
+/// Global `'completefunc'` (`p_cfu`).
+pub static COMPLETEFUNC: StringOption = StringOption::new();
+/// Global `'completeitemalign'` (`p_cia`).
+pub static COMPLETEITEMALIGN: StringOption = StringOption::new();
 /// Global `'cpoptions'` (`p_cpo`).
 pub static CPOPTIONS: StringOption = StringOption::new();
+/// Global `'debug'` (`p_debug`).
+pub static DEBUG: StringOption = StringOption::new();
+/// Global `'define'` (`p_def`).
+pub static DEFINE: StringOption = StringOption::new();
+/// Global `'dictionary'` (`p_dict`).
+pub static DICTIONARY: StringOption = StringOption::new();
+/// Global `'diffanchors'` (`p_dia`).
+pub static DIFFANCHORS: StringOption = StringOption::new();
 /// Global `'diffexpr'` (`p_dex`).
 pub static DIFFEXPR: StringOption = StringOption::new();
+/// Global `'diffopt'` (`p_dip`).
+pub static DIFFOPT: StringOption = StringOption::new();
 /// Global `'directory'` (`p_dir`).
 pub static DIRECTORY: StringOption = StringOption::new();
+/// Global `'display'` (`p_dy`).
+pub static DISPLAY: StringOption = StringOption::new();
+/// Global `'eadirection'` (`p_ead`).
+pub static EADIRECTION: StringOption = StringOption::new();
 /// Global `'encoding'` (`p_enc`).
 pub static ENCODING: StringOption = StringOption::new();
 /// Global `'equalprg'` (`p_ep`).
@@ -455,32 +501,92 @@ pub static EQUALPRG: StringOption = StringOption::new();
 pub static ERRORFILE: StringOption = StringOption::new();
 /// Global `'errorformat'` (`p_efm`).
 pub static ERRORFORMAT: StringOption = StringOption::new();
+/// Global `'fileencoding'` (`p_fenc`).
+pub static FILEENCODING: StringOption = StringOption::new();
 /// Global `'fileencodings'` (`p_fencs`).
 pub static FILEENCODINGS: StringOption = StringOption::new();
+/// Global `'fileformat'` (`p_ff`).
+pub static FILEFORMAT: StringOption = StringOption::new();
 /// Global `'fileformats'` (`p_ffs`).
 pub static FILEFORMATS: StringOption = StringOption::new();
+/// Global `'filetype'` (`p_ft`).
+pub static FILETYPE: StringOption = StringOption::new();
+/// Global `'findfunc'` (`p_ffu`).
+pub static FINDFUNC: StringOption = StringOption::new();
+/// Global `'foldclose'` (`p_fcl`).
+pub static FOLDCLOSE: StringOption = StringOption::new();
+/// Global `'foldopen'` (`p_fdo`).
+pub static FOLDOPEN: StringOption = StringOption::new();
+/// Global `'formatexpr'` (`p_fex`).
+pub static FORMATEXPR: StringOption = StringOption::new();
+/// Global `'formatlistpat'` (`p_flp`).
+pub static FORMATLISTPAT: StringOption = StringOption::new();
+/// Global `'formatoptions'` (`p_fo`).
+pub static FORMATOPTIONS: StringOption = StringOption::new();
 /// Global `'formatprg'` (`p_fp`).
 pub static FORMATPRG: StringOption = StringOption::new();
 /// Global `'grepformat'` (`p_gefm`).
 pub static GREPFORMAT: StringOption = StringOption::new();
 /// Global `'grepprg'` (`p_gp`).
 pub static GREPPRG: StringOption = StringOption::new();
+/// Global `'guifont'` (`p_guifont`).
+pub static GUIFONT: StringOption = StringOption::new();
+/// Global `'guifontwide'` (`p_guifontwide`).
+pub static GUIFONTWIDE: StringOption = StringOption::new();
 /// Global `'helpfile'` (`p_hf`).
 pub static HELPFILE: StringOption = StringOption::new();
 /// Global `'helplang'` (`p_hlg`).
 pub static HELPLANG: StringOption = StringOption::new();
+/// Global `'highlight'` (`p_hl`).
+pub static HIGHLIGHT: StringOption = StringOption::new();
 /// Global `'iconstring'` (`p_iconstring`).
 pub static ICONSTRING: StringOption = StringOption::new();
+/// Global `'include'` (`p_inc`).
+pub static INCLUDE: StringOption = StringOption::new();
+/// Global `'includeexpr'` (`p_inex`).
+pub static INCLUDEEXPR: StringOption = StringOption::new();
+/// Global `'indentexpr'` (`p_inde`).
+pub static INDENTEXPR: StringOption = StringOption::new();
+/// Global `'indentkeys'` (`p_indk`).
+pub static INDENTKEYS: StringOption = StringOption::new();
+/// Global `'isfname'` (`p_isf`).
+pub static ISFNAME: StringOption = StringOption::new();
+/// Global `'isident'` (`p_isi`).
+pub static ISIDENT: StringOption = StringOption::new();
+/// Global `'iskeyword'` (`p_isk`).
+pub static ISKEYWORD: StringOption = StringOption::new();
+/// Global `'isprint'` (`p_isp`).
+pub static ISPRINT: StringOption = StringOption::new();
+/// Global `'jumpoptions'` (`p_jop`).
+pub static JUMPOPTIONS: StringOption = StringOption::new();
+/// Global `'keymap'` (`p_keymap`).
+pub static KEYMAP: StringOption = StringOption::new();
 /// Global `'keywordprg'` (`p_kp`).
 pub static KEYWORDPRG: StringOption = StringOption::new();
+/// Global `'langmenu'` (`p_lm`).
+pub static LANGMENU: StringOption = StringOption::new();
+/// Global `'lispoptions'` (`p_lop`).
+pub static LISPOPTIONS: StringOption = StringOption::new();
+/// Global `'lispwords'` (`p_lispwords`).
+pub static LISPWORDS: StringOption = StringOption::new();
 /// Global `'makeef'` (`p_mef`).
 pub static MAKEEF: StringOption = StringOption::new();
 /// Global `'makeencoding'` (`p_menc`).
 pub static MAKEENCODING: StringOption = StringOption::new();
 /// Global `'makeprg'` (`p_mp`).
 pub static MAKEPRG: StringOption = StringOption::new();
+/// Global `'matchpairs'` (`p_mps`).
+pub static MATCHPAIRS: StringOption = StringOption::new();
+/// Global `'messagesopt'` (`p_mopt`).
+pub static MESSAGESOPT: StringOption = StringOption::new();
 /// Global `'mkspellmem'` (`p_msm`).
 pub static MKSPELLMEM: StringOption = StringOption::new();
+/// Global `'mousemodel'` (`p_mousem`).
+pub static MOUSEMODEL: StringOption = StringOption::new();
+/// Global `'nrformats'` (`p_nf`).
+pub static NRFORMATS: StringOption = StringOption::new();
+/// Global `'omnifunc'` (`p_ofu`).
+pub static OMNIFUNC: StringOption = StringOption::new();
 /// Global `'packpath'` (`p_pp`).
 pub static PACKPATH: StringOption = StringOption::new();
 /// Global `'patchexpr'` (`p_pex`).
@@ -489,14 +595,26 @@ pub static PATCHEXPR: StringOption = StringOption::new();
 pub static PATCHMODE: StringOption = StringOption::new();
 /// Global `'path'` (`p_path`).
 pub static PATH: StringOption = StringOption::new();
+/// Global `'pumborder'` (`p_pumborder`).
+pub static PUMBORDER: StringOption = StringOption::new();
+/// Global `'quickfixtextfunc'` (`p_qftf`).
+pub static QUICKFIXTEXTFUNC: StringOption = StringOption::new();
 /// Global `'quoteescape'` (`p_qe`).
 pub static QUOTEESCAPE: StringOption = StringOption::new();
+/// Global `'redrawdebug'` (`p_rdb`).
+pub static REDRAWDEBUG: StringOption = StringOption::new();
 /// Global `'rulerformat'` (`p_ruf`).
 pub static RULERFORMAT: StringOption = StringOption::new();
 /// Global `'runtimepath'` (`p_rtp`).
 pub static RUNTIMEPATH: StringOption = StringOption::new();
+/// Global `'scrollopt'` (`p_sbo`).
+pub static SCROLLOPT: StringOption = StringOption::new();
 /// Global `'selection'` (`p_sel`).
 pub static SELECTION: StringOption = StringOption::new();
+/// Global `'selectmode'` (`p_slm`).
+pub static SELECTMODE: StringOption = StringOption::new();
+/// Global `'sessionoptions'` (`p_ssop`).
+pub static SESSIONOPTIONS: StringOption = StringOption::new();
 /// Global `'shada'` (`p_shada`).
 pub static SHADA: StringOption = StringOption::new();
 /// Global `'shadafile'` (`p_shadafile`).
@@ -515,30 +633,68 @@ pub static SHELLREDIR: StringOption = StringOption::new();
 pub static SHELLXESCAPE: StringOption = StringOption::new();
 /// Global `'shellxquote'` (`p_sxq`).
 pub static SHELLXQUOTE: StringOption = StringOption::new();
+/// Global `'showcmdloc'` (`p_sloc`).
+pub static SHOWCMDLOC: StringOption = StringOption::new();
+/// Global `'spellcapcheck'` (`p_spc`).
+pub static SPELLCAPCHECK: StringOption = StringOption::new();
+/// Global `'spellfile'` (`p_spf`).
+pub static SPELLFILE: StringOption = StringOption::new();
+/// Global `'spelllang'` (`p_spl`).
+pub static SPELLLANG: StringOption = StringOption::new();
+/// Global `'spelloptions'` (`p_spo`).
+pub static SPELLOPTIONS: StringOption = StringOption::new();
 /// Global `'spellsuggest'` (`p_sps`).
 pub static SPELLSUGGEST: StringOption = StringOption::new();
 /// Global `'statusline'` (`p_stl`).
 pub static STATUSLINE: StringOption = StringOption::new();
 /// Global `'suffixes'` (`p_su`).
 pub static SUFFIXES: StringOption = StringOption::new();
+/// Global `'suffixesadd'` (`p_sua`).
+pub static SUFFIXESADD: StringOption = StringOption::new();
+/// Global `'syntax'` (`p_syn`).
+pub static SYNTAX: StringOption = StringOption::new();
+/// Global `'tabclose'` (`p_tcl`).
+pub static TABCLOSE: StringOption = StringOption::new();
 /// Global `'tabline'` (`p_tal`).
 pub static TABLINE: StringOption = StringOption::new();
+/// Global `'tagcase'` (`p_tc`).
+pub static TAGCASE: StringOption = StringOption::new();
+/// Global `'tagfunc'` (`p_tfu`).
+pub static TAGFUNC: StringOption = StringOption::new();
 /// Global `'tags'` (`p_tags`).
 pub static TAGS: StringOption = StringOption::new();
+/// Global `'termpastefilter'` (`p_tpf`).
+pub static TERMPASTEFILTER: StringOption = StringOption::new();
+/// Global `'thesaurus'` (`p_tsr`).
+pub static THESAURUS: StringOption = StringOption::new();
+/// Global `'thesaurusfunc'` (`p_tsrfu`).
+pub static THESAURUSFUNC: StringOption = StringOption::new();
 /// Global `'titleold'` (`p_titleold`).
 pub static TITLEOLD: StringOption = StringOption::new();
 /// Global `'titlestring'` (`p_titlestring`).
 pub static TITLESTRING: StringOption = StringOption::new();
 /// Global `'undodir'` (`p_udir`).
 pub static UNDODIR: StringOption = StringOption::new();
+/// Global `'varsofttabstop'` (`p_vsts`).
+pub static VARSOFTTABSTOP: StringOption = StringOption::new();
+/// Global `'vartabstop'` (`p_vts`).
+pub static VARTABSTOP: StringOption = StringOption::new();
 /// Global `'verbosefile'` (`p_vfile`).
 pub static VERBOSEFILE: StringOption = StringOption::new();
 /// Global `'viewdir'` (`p_vdir`).
 pub static VIEWDIR: StringOption = StringOption::new();
+/// Global `'viewoptions'` (`p_vop`).
+pub static VIEWOPTIONS: StringOption = StringOption::new();
 /// Global `'wildignore'` (`p_wig`).
 pub static WILDIGNORE: StringOption = StringOption::new();
+/// Global `'wildoptions'` (`p_wop`).
+pub static WILDOPTIONS: StringOption = StringOption::new();
+/// Global `'winaltkeys'` (`p_wak`).
+pub static WINALTKEYS: StringOption = StringOption::new();
 /// Global `'winbar'` (`p_wbr`).
 pub static WINBAR: StringOption = StringOption::new();
+/// Global `'winborder'` (`p_winborder`).
+pub static WINBORDER: StringOption = StringOption::new();
 #[cfg(test)]
 mod tests {
     use super::*;

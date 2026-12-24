@@ -543,12 +543,6 @@ fn borrowed_cstrn(bytes: &[u8]) -> String {
     }
 }
 
-fn window_border_bytes<'a>() -> &'a [u8] {
-    // SAFETY: `options::host::window_border()` points to the global `'winborder'` option slot.
-    let ptr = unsafe { *crate::options::host::window_border() };
-    cstr_bytes(ptr)
-}
-
 fn clear_float_config_fields(cfg: &mut Config) {
     let style = cfg.style;
     let cmdline_offset = cfg.cmdline_offset;
@@ -1175,10 +1169,10 @@ fn parse_config_inner(
             }
         }
     } else {
-        let border = window_border_bytes();
+        let border = reovim_base::option_values::WINBORDER.read();
         if !border.is_empty()
             && wp.is_none_or(|wref| !wref.is_floating())
-            && !apply_winborder_bytes(c, border, e)
+            && !apply_winborder_bytes(c, border.to_bytes(), e)
         {
             return false;
         }

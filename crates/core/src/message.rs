@@ -4371,10 +4371,8 @@ fn parse_messages_policy(mut rest: &[u8]) -> Option<MessagesPolicy> {
 }
 
 fn policy() -> i32 {
-    let opt_ptr = host::read_global(host::messages_option());
-    // SAFETY: `host::messages_option()` points to the live NUL-terminated `'messagesopt'` string.
-    let opt = unsafe { core::ffi::CStr::from_ptr(opt_ptr.cast()).to_bytes() };
-    let Some(parsed) = parse_messages_policy(opt) else {
+    let messagesopt = reovim_base::option_values::MESSAGESOPT.read();
+    let Some(parsed) = parse_messages_policy(messagesopt.to_bytes()) else {
         return 0;
     };
     host::message_flags().store(parsed.flags, core::sync::atomic::Ordering::Relaxed);
@@ -5880,20 +5878,7 @@ pub mod host {
 
     #[inline]
     pub(super) fn debug_option_contains(needle: u8) -> bool {
-        let mut ptr = read_global(debug_option());
-        if ptr.is_null() {
-            return false;
-        }
-        loop {
-            let b = read_global(ptr);
-            if b == 0 {
-                return false;
-            }
-            if b == needle {
-                return true;
-            }
-            ptr = ptr.wrapping_add(1);
-        }
+        reovim_base::option_values::DEBUG.has_flag(needle)
     }
 
     #[inline]

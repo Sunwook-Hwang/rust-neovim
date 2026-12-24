@@ -130,13 +130,6 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn showcmd_location(&self) -> *const *mut u8 {
-        crate::startup::globals_retired::p_sloc
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn columns(&self) -> *const i32 {
         crate::startup::globals_retired::Columns
             .get()
@@ -713,8 +706,8 @@ pub fn reovim_comp_col() {
     let columns = host::columns_val();
     // SAFETY: Screen showcmd and echo space globals are live on the main editor thread.
     let (sc_col, ru_col) = unsafe {
-        let showcmd_last =
-            reovim_base::option_values::SHOWCMD.get() && **Screen.showcmd_location() == b'l';
+        let showcmd_last = reovim_base::option_values::SHOWCMD.get()
+            && reovim_base::option_values::SHOWCMDLOC.first_byte() == b'l';
         let cols = compute_ruler_and_showcmd_cols(columns, ruler, ru_wid, showcmd_last, status);
         crate::value::expression::evaluator::vars::reovim_vars_set_number(
             ECHO_SPACE_INDEX,

@@ -136,10 +136,7 @@ fn enabled() -> bool {
 }
 
 fn showcmd_location() -> u8 {
-    crate::value::normal_mode::retired::callbacks::with_option_bytes(
-        &crate::startup::globals_retired::p_sloc,
-        |bytes| bytes.first().copied().unwrap_or(0),
-    )
+    reovim_base::option_values::SHOWCMDLOC.first_byte()
 }
 
 use crate::input::prompt::external_messages as external;
