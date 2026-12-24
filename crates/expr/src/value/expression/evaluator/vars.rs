@@ -408,7 +408,7 @@ variable!(reovim_vars_set_const,(name:*const u8,length:usize,input:*mut Value,co
             );
         }
         if is_const {
-            crate::value::typval_retired::entry_tv_item_lock(
+            crate::value::control::reovim_value_item_lock(
                 ptr::addr_of_mut!((*item).value),
                 100,
                 true,

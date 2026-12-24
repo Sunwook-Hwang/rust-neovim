@@ -53,7 +53,7 @@ pub mod metadata {
         result.kind = 2;
         // SAFETY: `args` follows the VimL evaluator argument contract on the main thread.
         unsafe {
-            let name = crate::value::typval_retired::entry_tv_get_string(
+            let name = crate::value::control::reovim_value_get_string(
                 core::ptr::from_ref(args).cast_mut(),
             );
             if *name == 0 {

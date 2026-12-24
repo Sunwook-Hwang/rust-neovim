@@ -9,6 +9,7 @@ use core::ffi::c_void;
 pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
 pub(super) use crate::message::emsg_cstr;
 pub(super) use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
+pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
 pub(super) use crate::value::expression::evaluator::parser::encoding::retired::{
     retired_encode_tv2echo as encode_tv2echo, retired_encode_tv2string as encode_tv2string,
 };
@@ -18,7 +19,6 @@ pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_str as get_vim_var_str, entry_get_vim_var_tv as get_vim_var_tv,
     entry_set_vim_var_string as set_vim_var_string,
 };
-pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 
 #[allow(non_snake_case)]
 #[inline]

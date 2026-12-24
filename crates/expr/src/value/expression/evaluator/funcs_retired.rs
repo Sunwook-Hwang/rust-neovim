@@ -163,6 +163,8 @@ pub mod native {
     use crate::value::abi_types::{BlockDefinition, OperatorArguments};
     pub(crate) use crate::value::context::ctx_size;
     pub(crate) use crate::value::context::kCtxAll;
+    pub(crate) use crate::value::control::reovim_value_get_string as tv_get_string;
+    pub(crate) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_gc_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_lvalue_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_position_host;
@@ -174,8 +176,6 @@ pub mod native {
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
     pub(crate) use crate::value::typval_retired::entry_tv_dict_get_string as tv_dict_get_string;
-    pub(crate) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
-    pub(crate) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
     use context_builtins::Context;
     use remaining_builtins::TagCursor;
     use search_builtins::Arguments;

@@ -22,6 +22,9 @@ pub(super) use crate::options::option_retired::c_skip_to_option_part as skip_to_
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_cmdline_var as find_cmdline_var;
 use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr as get_cursor_line_ptr;
+pub(super) use crate::value::control::reovim_value_bool_checked as tv_get_bool_chk;
+pub(super) use crate::value::control::reovim_value_get_string as tv_get_string;
+pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
 pub(super) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_tv2echo as encode_tv2echo;
 use crate::value::expression::evaluator::retired::hosts::xmalloc;
 pub(super) use crate::value::mbyte::retired::mb_islower;
@@ -30,9 +33,6 @@ pub(super) use crate::value::mbyte::retired::mb_tolower;
 pub(super) use crate::value::mbyte::retired::mb_toupper;
 pub(super) use crate::value::mbyte::retired::utf_char2cells;
 pub(super) use crate::value::mbyte::retired::utf_ptr2cells;
-pub(super) use crate::value::typval_retired::entry_tv_get_bool_chk as tv_get_bool_chk;
-pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
-pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 
 const BUF_B_CHARTAB: usize = 5592;
 const BUF_B_P_ISK: usize = 10448;

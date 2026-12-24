@@ -16,7 +16,7 @@ pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
     reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
 };
-pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
+pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
 pub(super) use crate::value::window::retired::check_lnums;
 use crate::{
     filesystem::fileinfo_link,

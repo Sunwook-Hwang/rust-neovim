@@ -431,7 +431,7 @@ pub(crate) fn emit_number_error(fmt: &CStr, n: i64) {
 pub(crate) fn get_string(v: &Value) -> &CStr {
     // SAFETY: `v` is a live `Value` reference; `tv_get_string` returns a live NUL-terminated string.
     unsafe {
-        let p = crate::value::typval_retired::entry_tv_get_string(ptr::from_ref(v));
+        let p = crate::value::control::reovim_value_get_string(ptr::from_ref(v));
         if p.is_null() {
             c""
         } else {
@@ -445,7 +445,7 @@ pub(crate) fn get_string(v: &Value) -> &CStr {
 pub(crate) fn get_string_checked(v: &Value) -> Option<&CStr> {
     // SAFETY: `v` is a live `Value` reference; non-null return is NUL-terminated.
     unsafe {
-        let p = crate::value::typval_retired::entry_tv_get_string_chk(ptr::from_ref(v));
+        let p = crate::value::control::reovim_value_string_checked(ptr::from_ref(v));
         (!p.is_null()).then(|| CStr::from_ptr(p.cast()))
     }
 }

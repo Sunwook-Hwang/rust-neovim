@@ -594,6 +594,7 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_clearmode as clearmode;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
+pub(super) use crate::value::control::reovim_value_dict_add_str as tv_dict_add_str;
 use crate::value::expression::callback_release;
 use crate::value::expression::evaluator::retired::set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_current_func_returned as current_func_returned;
@@ -608,7 +609,6 @@ pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_exception as v_exception;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_throwpoint as v_throwpoint;
 use crate::value::fs::retired::entry_modify_fname as modify_fname;
-pub(super) use crate::value::typval_retired::entry_tv_dict_add_str as tv_dict_add_str;
 #[inline]
 fn set_option_direct(opt_idx: i32, value: OptionValue, opt_flags: i32, set_sid: i32) {
     // SAFETY: Caller passes a valid option index and `OptionValue` on the editor main thread.
@@ -625,7 +625,7 @@ use crate::message::reovim_iemsg as iemsg;
 #[cfg(windows)]
 use crate::os_win_console_retired::os_swap_to_hidden_console;
 use crate::storage::memline::native::ml_recover;
-pub(crate) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
+pub(crate) use crate::value::control::reovim_value_get_string as tv_get_string;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_changed as check_changed;
 pub(crate) use crate::command::ex_cmds_retired::retired_do_bang as do_bang;

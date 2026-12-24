@@ -651,38 +651,14 @@ support!(reovim_value_keys,(args:*mut Value,result:*mut Value)->(),{
 support!(reovim_value_values,(args:*mut Value,result:*mut Value)->(),{
     crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_dict2list(args, result, 1)
 });
-support!(reovim_value_dict_items,(args:*mut Value,result:*mut Value)->(),{
-    crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_dict2list(args, result, 2)
-});
 support!(reovim_value_sort,(args:*mut Value,result:*mut Value)->(),{
     sort_uniq(args, result, true)
 });
 support!(reovim_value_uniq,(args:*mut Value,result:*mut Value)->(),{
     sort_uniq(args, result, false)
 });
-support!(reovim_value_compare_keep,(a:*const c_void,b:*const c_void)->i32,{
-    item_compare(a, b, true)
-});
-support!(reovim_value_compare_stable,(a:*const c_void,b:*const c_void)->i32,{
-    item_compare(a, b, false)
-});
-support!(reovim_value_compare_function_keep,(a:*const c_void,b:*const c_void)->i32,{
-    item_compare_function(a, b, true)
-});
-support!(reovim_value_compare_function_stable,(a:*const c_void,b:*const c_void)->i32,{
-    item_compare_function(a, b, false)
-});
 support!(reovim_value_dict_add_str,(dict:*mut Dict,key:*const u8,length:usize,text:*const u8)->i32,{
     reovim_tv_dict_add_str_len(dict, key, length, text, -1)
-});
-support!(reovim_value_dict_number,(dict:*const Dict,key:*const u8)->i64,{
-    reovim_tv_dict_get_number_def(dict, key, 0)
-});
-support!(reovim_value_dict_has_key,(dict:*const Dict,key:*const u8)->bool,{
-    !reovim_tv_dict_find(dict, key, -1).is_null()
-});
-support!(reovim_value_dict_item_alloc,(key:*const u8)->*mut DictItem,{
-    reovim_tv_dict_item_alloc_len(key, garray::string_len(key))
 });
 support!(reovim_value_dict_wrong_name,(dict:*mut Dict,value:*mut Value,name:*const u8)->i32,{
     i32::from(
@@ -716,9 +692,6 @@ support!(reovim_value_string_buffer,(value:*const Value,buffer:*mut u8)->*const 
     } else {
         result
     }
-});
-support!(reovim_value_list_item_alloc,()->*mut ListItem,{
-    crate::allocation::xmalloc(core::mem::size_of::<ListItem>()).cast()
 });
 
 pub mod clear;

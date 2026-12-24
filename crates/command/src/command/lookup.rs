@@ -304,7 +304,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
     // SAFETY: `arguments`, `result`, and `e` are live editor-thread pointers.
     unsafe {
         let eap = e.cast::<super::ranges::Exarg>();
-        let mut name = crate::value::typval_retired::entry_tv_get_string(arguments.cast())
+        let mut name = crate::value::control::reovim_value_get_string(arguments.cast())
             .cast::<u8>()
             .cast_mut();
         (*result).kind = 2;

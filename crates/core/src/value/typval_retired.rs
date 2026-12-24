@@ -172,9 +172,9 @@ pub unsafe extern "C" fn reovim_value_string(
     // SAFETY: Caller guarantees `tv` is valid and `buf`, if non-null, has at least `NUMBUFLEN` writable bytes.
     unsafe {
         match select_string_getter_mode(!buf.is_null(), check) {
-            StringGetterMode::Unchecked => entry_tv_get_string(tv),
-            StringGetterMode::Checked => entry_tv_get_string_chk(tv),
-            StringGetterMode::BufUnchecked => entry_tv_get_string_buf(tv, buf),
+            StringGetterMode::Unchecked => super::control::reovim_value_get_string(tv),
+            StringGetterMode::Checked => super::control::reovim_value_string_checked(tv),
+            StringGetterMode::BufUnchecked => super::control::reovim_value_string_buffer(tv, buf),
             StringGetterMode::BufChecked => entry_tv_get_string_buf_chk(tv, buf),
         }
     }
@@ -380,19 +380,6 @@ macro_rules! val_entry {
     };
 }
 
-macro_rules! ctrl_entry {
-    ($c:literal, $name:ident, $target:path, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the C entry-point contract of `$c`.
-            unsafe { $target($($arg),*) }
-        }
-    };
-}
-
 val_entry!("tv_list_item_remove", entry_tv_list_item_remove, reovim_tv_list_item_remove, (l: *mut List, item: *mut ListItem) -> *mut ListItem);
 val_entry!("tv_list_watch_add", entry_tv_list_watch_add, reovim_tv_list_watch_add, (l: *mut List, w: *mut Watch) -> ());
 val_entry!("tv_list_watch_remove", entry_tv_list_watch_remove, reovim_tv_list_watch_remove, (l: *mut List, target: *mut Watch) -> ());
@@ -443,7 +430,6 @@ val_entry!("tv_list_find_nr", entry_tv_list_find_nr, reovim_tv_list_find_nr, (l:
 val_entry!("tv_list_find_str", entry_tv_list_find_str, reovim_tv_list_find_str, (l: *mut List, n: i32) -> *const u8);
 val_entry!("tv_list_idx_of_item", entry_tv_list_idx_of_item, reovim_tv_list_idx_of_item, (l: *const List, target: *const ListItem) -> i32);
 val_entry!("tv_dict_item_alloc_len", entry_tv_dict_item_alloc_len, reovim_tv_dict_item_alloc_len, (key: *const u8, len: usize) -> *mut DictItem);
-ctrl_entry!("tv_dict_item_alloc", entry_tv_dict_item_alloc, super::control::reovim_value_dict_item_alloc, (key:*const u8) -> *mut DictItem);
 val_entry!("tv_dict_item_free", entry_tv_dict_item_free, reovim_tv_dict_item_free, (di: *mut DictItem) -> ());
 val_entry!("tv_dict_item_copy", entry_tv_dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut DictItem);
 val_entry!("tv_dict_item_remove", entry_tv_dict_item_remove, reovim_tv_dict_item_remove, (d: *mut Dict, item: *mut DictItem) -> ());
@@ -453,9 +439,7 @@ val_entry!("tv_dict_free_dict", entry_tv_dict_free_dict, reovim_tv_dict_free_dic
 val_entry!("tv_dict_free", entry_tv_dict_free, reovim_tv_dict_free, (d: *mut Dict) -> ());
 val_entry!("tv_dict_unref", entry_tv_dict_unref, reovim_tv_dict_unref, (d: *mut Dict) -> ());
 val_entry!("tv_dict_find", entry_tv_dict_find, reovim_tv_dict_find, (d: *const Dict, key: *const u8, len: isize) -> *mut DictItem);
-ctrl_entry!("tv_dict_has_key", entry_tv_dict_has_key, super::control::reovim_value_dict_has_key, (dict:*const Dict, key:*const u8) -> bool);
 val_entry!("tv_dict_get_tv", entry_tv_dict_get_tv, reovim_tv_dict_get_tv, (d: *mut Dict, key: *const u8, tv: *mut Value) -> i32);
-ctrl_entry!("tv_dict_get_number", entry_tv_dict_get_number, super::control::reovim_value_dict_number, (dict:*const Dict, key:*const u8) -> i64);
 val_entry!("tv_dict_get_number_def", entry_tv_dict_get_number_def, reovim_tv_dict_get_number_def, (d: *const Dict, key: *const u8, default: i32) -> i64);
 val_entry!("tv_dict_get_bool", entry_tv_dict_get_bool, reovim_tv_dict_get_bool, (d: *const Dict, key: *const u8, default: i32) -> i64);
 val_entry!("tv_dict_to_env", entry_tv_dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8);
@@ -474,7 +458,6 @@ pub unsafe extern "C" fn entry_tv_dict_get_string(
 val_entry!("tv_dict_get_string_buf", entry_tv_dict_get_string_buf, reovim_tv_dict_get_string_buf, (d: *const Dict, key: *const u8, buf: *mut u8) -> *const u8);
 val_entry!("tv_dict_get_string_buf_chk", entry_tv_dict_get_string_buf_chk, reovim_tv_dict_get_string_buf_chk, (d: *const Dict, key: *const u8, len: isize, buf: *mut u8, default: *const u8) -> *const u8);
 val_entry!("tv_dict_get_callback", entry_tv_dict_get_callback, reovim_tv_dict_get_callback, (d: *mut Dict, key: *const u8, len: isize, result: *mut Callback) -> bool);
-ctrl_entry!("tv_dict_wrong_func_name", entry_tv_dict_wrong_func_name, super::control::reovim_value_dict_wrong_name, (dict:*mut Dict, value:*mut Value, name:*const u8) -> i32);
 val_entry!("tv_dict_add", entry_tv_dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32);
 val_entry!("tv_dict_add_list", entry_tv_dict_add_list, reovim_tv_dict_add_list, (d: *mut Dict, key: *const u8, len: usize, list: *mut List) -> i32);
 val_entry!("tv_dict_add_tv", entry_tv_dict_add_tv, reovim_tv_dict_add_tv, (d: *mut Dict, key: *const u8, len: usize, tv: *const Value) -> i32);
@@ -482,7 +465,6 @@ val_entry!("tv_dict_add_dict", entry_tv_dict_add_dict, reovim_tv_dict_add_dict, 
 val_entry!("tv_dict_add_nr", entry_tv_dict_add_nr, reovim_tv_dict_add_nr, (d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32);
 val_entry!("tv_dict_add_float", entry_tv_dict_add_float, reovim_tv_dict_add_float, (d: *mut Dict, key: *const u8, len: usize, float: f64) -> i32);
 val_entry!("tv_dict_add_bool", entry_tv_dict_add_bool, reovim_tv_dict_add_bool, (d: *mut Dict, key: *const u8, len: usize, small: i32) -> i32);
-ctrl_entry!("tv_dict_add_str", entry_tv_dict_add_str, super::control::reovim_value_dict_add_str, (dict:*mut Dict, key:*const u8, length:usize, text:*const u8) -> i32);
 val_entry!("tv_dict_add_str_len", entry_tv_dict_add_str_len, reovim_tv_dict_add_str_len, (d: *mut Dict, key: *const u8, key_len: usize, s: *const u8, len: i32) -> i32);
 val_entry!("tv_dict_add_allocated_str", entry_tv_dict_add_allocated_str, reovim_tv_dict_add_allocated_str, (d: *mut Dict, key: *const u8, len: usize, string: *mut u8) -> i32);
 val_entry!("tv_dict_clear", entry_tv_dict_clear, reovim_tv_dict_clear, (d: *mut Dict) -> ());
@@ -539,18 +521,11 @@ pub unsafe extern "C" fn entry_tv_clear(value: *mut Value) {
 }
 val_entry!("tv_free", entry_tv_free, reovim_tv_free, (tv: *mut Value) -> ());
 val_entry!("tv_copy", entry_tv_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> ());
-ctrl_entry!("tv_item_lock", entry_tv_item_lock, super::control::reovim_value_item_lock, (value: *mut Value, deep: i32, lock: bool, check_refs: bool) -> ());
 val_entry!("tv_islocked", entry_tv_islocked, reovim_tv_islocked, (tv: *const Value) -> bool);
 val_entry!("tv_equal", entry_tv_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: bool) -> bool);
-ctrl_entry!("tv_get_number", entry_tv_get_number, super::control::reovim_value_number, (value:*const Value) -> i64);
 val_entry!("tv_get_number_chk", entry_tv_get_number_chk, reovim_tv_get_number_chk, (tv: *const Value, error: *mut bool) -> i64);
-ctrl_entry!("tv_get_bool", entry_tv_get_bool, super::control::reovim_value_bool, (value:*const Value) -> i64);
-ctrl_entry!("tv_get_bool_chk", entry_tv_get_bool_chk, super::control::reovim_value_bool_checked, (value:*const Value, error:*mut bool) -> i64);
 val_entry!("tv_get_float", entry_tv_get_float, reovim_tv_get_float, (tv: *const Value) -> f64);
 val_entry!("tv_get_string_buf_chk", entry_tv_get_string_buf_chk, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut u8) -> *const u8);
-ctrl_entry!("tv_get_string_chk", entry_tv_get_string_chk, super::control::reovim_value_string_checked, (value:*const Value) -> *const u8);
-ctrl_entry!("tv_get_string", entry_tv_get_string, super::control::reovim_value_get_string, (value:*const Value) -> *const u8);
-ctrl_entry!("tv_get_string_buf", entry_tv_get_string_buf, super::control::reovim_value_string_buffer, (value:*const Value, buffer:*mut u8) -> *const u8);
 val_entry!("tv2bool", entry_tv2bool, reovim_tv2bool, (tv: *const Value) -> bool);
 
 #[cfg(test)]

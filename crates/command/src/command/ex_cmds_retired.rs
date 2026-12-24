@@ -137,9 +137,9 @@ pub(super) use crate::storage::memline::native::makeswapname;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get_for_char as get_digraph_for_char;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_h_add as add_to_history;
+pub(super) use crate::value::control::reovim_value_get_string as tv_get_string;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
-pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
 
 pub(super) use crate::ffi::libc_ext::strtod;
 

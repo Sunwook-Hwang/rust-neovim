@@ -52,8 +52,8 @@ pub(super) use crate::message::{
 pub(super) use crate::ui::retired::ui_call_update_menu;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as get_real_state;
+pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
 pub(super) use crate::value::mbyte::retired::utfc_ptr2len;
-pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 pub(super) use reovim_expr::value::expression::evaluator::vars::retired::entry_del_menutrans_vars as del_menutrans_vars;
 
 /// `HLF_D` and `HLF_8` (highlight_defs.h).

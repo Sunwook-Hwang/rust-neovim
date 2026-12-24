@@ -458,7 +458,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_command_lock(eap: *const c_void
 
 pub(crate) use crate::options::option_retired::c_is_tty_option as reovim_evaluator_option_tty;
 pub(crate) use crate::options::option_retired::c_option_has_type as reovim_evaluator_option_type;
-pub(crate) use crate::value::typval_retired::entry_tv_item_lock as reovim_evaluator_item_lock;
+pub(crate) use crate::value::control::reovim_value_item_lock as reovim_evaluator_item_lock;
 
 pub(crate) fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
     // SAFETY: `opt_idx` is a valid option descriptor index with flags at byte offset 16.
