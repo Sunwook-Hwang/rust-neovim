@@ -225,7 +225,8 @@ impl<'a, S: Stack> Eval<'a, S> {
     /// Returns the number of values and the end position.
     pub fn push_capture(&mut self, i: &mut usize) -> Result<(usize, usize), MatchError> {
         self.reserve()?;
-        if self.depth >= MAX_NEST || !super::stack_ok() {
+        let nested = self.caps[*i].kind == Kind::Open;
+        if self.depth >= MAX_NEST || nested && !super::stack_ok() {
             return Err("subcapture nesting too deep".into());
         }
         self.depth += 1;
@@ -253,6 +254,12 @@ impl<'a, S: Stack> Eval<'a, S> {
             _ => {}
         }
         match self.cap_def(&e) {
+            Cap::Simple if e.kind == Kind::Full => {
+                *i += 1;
+                let end = e.pos + e.len;
+                self.sub(e.pos, end);
+                Ok((1, end))
+            }
             Cap::Simple => {
                 let slot = self.stack.top() + 1;
                 let (n, end) = self.push_nested(i)?;

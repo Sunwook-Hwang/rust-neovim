@@ -224,6 +224,21 @@ pub(crate) fn flatten_seq<'a>(p: &'a Node, out: &mut Vec<&'a Node>) {
     }
 }
 
+/// How many of the first `items` match given characters, and these.
+pub(crate) fn literal_run(items: &[&Node]) -> (usize, Vec<u8>) {
+    let mut literal = Vec::new();
+    let mut count = 0;
+    for item in items {
+        match item {
+            Node::Str(s) => literal.extend_from_slice(s),
+            Node::Set(s) if let Some(c) = s.single_char() => literal.push(c),
+            _ => break,
+        }
+        count += 1;
+    }
+    (count, literal)
+}
+
 /// Appends the alternatives of a chain of choices (in order) to `out`.
 pub(crate) fn flatten_choice<'a>(p: &'a Node, out: &mut Vec<&'a Node>) {
     let mut stack = vec![p];

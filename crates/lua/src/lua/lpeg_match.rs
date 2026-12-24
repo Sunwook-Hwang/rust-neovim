@@ -5,8 +5,10 @@ use reovim_lpeg::{MatchError, Stack, Type};
 use super::stack::LuaStack;
 
 const REGISTRY: i32 = -10000;
-/// The function that makes the first argument a pattern ready to match.
+/// Upvalues of `match`: the function that makes the first argument a pattern
+/// ready to match, and the metatable of patterns.
 const PREPARE: i32 = -10003;
+const METATABLE: i32 = -10004;
 
 impl Stack for LuaStack {
     fn top(self) -> i32 {
@@ -109,9 +111,8 @@ impl Stack for LuaStack {
         if self.type_at(index) != 7 || !self.get_metatable(index) {
             return false;
         }
-        self.get_field(REGISTRY, c"lpeg-pattern");
-        let is_pattern = self.raw_equal(-1, -2);
-        self.pop(2);
+        let is_pattern = self.raw_equal(-1, METATABLE);
+        self.pop(1);
         if is_pattern {
             self.get_fenv(index);
         }
@@ -123,7 +124,8 @@ impl Stack for LuaStack {
 /// stack, under the name `match`, by the match function that uses it.
 pub(super) fn install(lua: LuaStack) {
     lua.get_field(-1, c"match");
-    lua.push_cclosure(lpeg_match, 1);
+    lua.get_field(REGISTRY, c"lpeg-pattern");
+    lua.push_cclosure(lpeg_match, 2);
     lua.set_field(-2, c"match");
 }
 

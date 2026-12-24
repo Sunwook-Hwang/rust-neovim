@@ -36,10 +36,28 @@ struct Choice {
     pos: usize,
 }
 
+impl Choice {
+    /// The entry that ends the match.
+    const BOTTOM: Choice = Choice {
+        pc: GIVEUP,
+        caps: 0,
+        pos: 0,
+    };
+}
+
+impl Default for Choice {
+    fn default() -> Choice {
+        Choice::BOTTOM
+    }
+}
+
 /// Reusable match buffers.
 #[derive(Default)]
 pub(crate) struct Buffers {
+    /// The backtrack stack below its top entry.
     stack: Vec<Choice>,
+    /// The top entry of the backtrack stack, the only one that changes.
+    top: Choice,
     pub caps: Vec<Entry>,
     /// (capture-list index, number of match-time values up to its last) for
     /// each `Dyn` entry, in list order. The values are on the Lua stack.
@@ -47,19 +65,50 @@ pub(crate) struct Buffers {
 }
 
 impl Buffers {
-    fn truncate_captures(&mut self, len: usize, stack: impl Stack, frame: Frame) {
-        self.caps.truncate(len);
-        if self.dynmarks.last().is_none_or(|&(index, _)| index < len) {
-            return;
+    /// Puts `new` on the backtrack stack, unless that has `limit` entries.
+    fn push(&mut self, new: Choice, limit: usize) -> bool {
+        let room = self.stack.len() + 1 < limit;
+        if room {
+            self.stack.push(std::mem::replace(&mut self.top, new));
         }
-        while self.dynmarks.last().is_some_and(|&(index, _)| index >= len) {
-            self.dynmarks.pop();
-        }
-        stack.set_top(frame.dynamic_base() + self.dynamic_values());
+        room
     }
 
-    fn dynamic_values(&self) -> i32 {
-        self.dynmarks.last().map_or(0, |&(_, end)| end)
+    /// Takes the top entry off the backtrack stack.
+    fn pop(&mut self) -> Choice {
+        std::mem::replace(&mut self.top, self.stack.pop().unwrap_or(Choice::BOTTOM))
+    }
+
+    /// Takes entries off the backtrack stack up to a choice point and drops
+    /// the captures made since. `None` if there is no choice point.
+    fn backtrack(&mut self) -> Option<Choice> {
+        loop {
+            if self.top.pc == GIVEUP {
+                return None;
+            }
+            let entry = self.pop();
+            if entry.pos != CALL {
+                self.caps.truncate(entry.caps as usize);
+                return Some(entry);
+            }
+        }
+    }
+
+    /// Takes the values of match-time captures that the machine has dropped
+    /// off the Lua stack.
+    fn settle_dynamic_values(&mut self, stack: impl Stack, frame: Frame) {
+        // Only `run_time` makes `Dyn` entries, and it settles first: another
+        // entry at the index of a dropped one is of another kind.
+        let marks = self.dynmarks.len();
+        while let Some(&(index, _)) = self.dynmarks.last()
+            && self.caps.get(index).is_none_or(|e| e.kind != Kind::Dyn)
+        {
+            self.dynmarks.pop();
+        }
+        if self.dynmarks.len() < marks {
+            let end = self.dynmarks.last().map_or(0, |&(_, end)| end);
+            stack.set_top(frame.dynamic_base() + end);
+        }
     }
 
     /// Shrinks oversized buffers.
@@ -85,6 +134,25 @@ fn overflow(max: usize) -> MatchError {
     format!("backtrack stack overflow (current limit is {max})").into()
 }
 
+/// Why the machine stopped.
+enum Stop {
+    /// The pattern matches up to the position.
+    Match,
+    /// The pattern does not match.
+    NoMatch,
+    /// A match-time capture is complete.
+    RunTime,
+    /// The backtrack stack is full.
+    Overflow,
+}
+
+/// Where the machine is.
+struct State {
+    /// Index of the next instruction.
+    pc: usize,
+    pos: usize,
+}
+
 /// Runs `prog` from position `init`. Returns the end position of a
 /// successful match; the captures are left in `buf.caps`.
 pub(crate) fn run<S: Stack>(
@@ -93,49 +161,85 @@ pub(crate) fn run<S: Stack>(
     init: usize,
     buf: &mut Buffers,
 ) -> Result<Option<usize>, MatchError> {
-    let code = &prog.code[..];
-    let s = inp.bytes;
-    let len = s.len();
-    let limit = inp.max_stack.max(MIN_STACK);
     buf.stack.clear();
     buf.caps.clear();
     buf.dynmarks.clear();
-    buf.stack.push(Choice {
-        pc: GIVEUP,
-        caps: 0,
-        pos: init,
-    });
-    let mut pc = 0usize;
-    let mut pos = init;
-    loop {
+    buf.top = Choice::BOTTOM;
+    let mut state = State { pc: 0, pos: init };
+    let limit = inp.max_stack.max(MIN_STACK);
+    let end = loop {
+        match advance(prog, inp.bytes, limit, &mut state, buf) {
+            Stop::Match => break Some(state.pos),
+            Stop::NoMatch => break None,
+            Stop::Overflow => return Err(overflow(inp.max_stack)),
+            Stop::RunTime => {
+                if let Some(pos) = run_time(prog, inp, state.pos, buf)? {
+                    state.pos = pos;
+                } else if let Some(choice) = buf.backtrack() {
+                    state.pos = choice.pos;
+                    state.pc = choice.pc as usize;
+                } else {
+                    break None;
+                }
+            }
+        }
+    };
+    buf.settle_dynamic_values(inp.stack, inp.frame);
+    Ok(end)
+}
+
+/// Lets the machine run up to the next event that it cannot handle itself.
+///
+/// It needs nothing of Lua. Inlined into its caller, which does, the loop
+/// loses the registers for the program and the position, and every instruction
+/// loads them from the stack.
+#[inline(never)]
+fn advance(prog: &Program, s: &[u8], limit: usize, state: &mut State, buf: &mut Buffers) -> Stop {
+    let code = &prog.code[..];
+    let len = s.len();
+    let State { mut pc, mut pos } = *state;
+    let stop = loop {
         // Each arm either continues with the next instruction or falls
         // through to the failure code below.
-        match code[pc] {
+        let inst = &code[pc];
+        pc += 1;
+        match *inst {
             Inst::Any => {
                 if pos < len {
                     pos += 1;
-                    pc += 1;
                     continue;
                 }
             }
             Inst::AnyN(n) => {
                 if len - pos >= n as usize {
                     pos += n as usize;
-                    pc += 1;
                     continue;
                 }
             }
             Inst::Char(c) => {
                 if pos < len && s[pos] == c {
                     pos += 1;
-                    pc += 1;
                     continue;
                 }
             }
             Inst::Set(i) => {
                 if pos < len && prog.sets[i as usize].has(s[pos]) {
                     pos += 1;
-                    pc += 1;
+                    continue;
+                }
+            }
+            Inst::Word(n, ref word) => {
+                let next = &s[pos..];
+                let equal = if let Some(characters) = next.first_chunk::<8>() {
+                    // The first character is in the lowest byte. The shift
+                    // drops the ones after the `n`th.
+                    let differ = u64::from_le_bytes(*characters) ^ u64::from_le_bytes(*word);
+                    differ.wrapping_shl(0u32.wrapping_sub(8 * u32::from(n))) == 0
+                } else {
+                    next.starts_with(&word[..n as usize])
+                };
+                if equal {
+                    pos += n as usize;
                     continue;
                 }
             }
@@ -143,7 +247,6 @@ pub(crate) fn run<S: Stack>(
                 let lit = &prog.strs[i as usize];
                 if s[pos..].starts_with(lit) {
                     pos += lit.len();
-                    pc += 1;
                     continue;
                 }
             }
@@ -152,7 +255,6 @@ pub(crate) fn run<S: Stack>(
                     && (lo..=hi).contains(&value)
                 {
                     pos += width;
-                    pc += 1;
                     continue;
                 }
             }
@@ -161,56 +263,46 @@ pub(crate) fn run<S: Stack>(
                 while pos < len && set.has(s[pos]) {
                     pos += 1;
                 }
-                pc += 1;
                 continue;
             }
             Inst::TestAny(t) => {
-                pc = if pos < len { pc + 1 } else { t as usize };
+                if pos >= len {
+                    pc = t as usize;
+                }
                 continue;
             }
             Inst::TestChar(c, t) => {
-                pc = if pos < len && s[pos] == c {
-                    pc + 1
-                } else {
-                    t as usize
-                };
+                if pos >= len || s[pos] != c {
+                    pc = t as usize;
+                }
                 continue;
             }
             Inst::TestSet(i, t) => {
-                pc = if pos < len && prog.sets[i as usize].has(s[pos]) {
-                    pc + 1
-                } else {
-                    t as usize
-                };
+                if pos >= len || !prog.sets[i as usize].has(s[pos]) {
+                    pc = t as usize;
+                }
                 continue;
             }
             Inst::Behind(n) => {
                 if pos >= n as usize {
                     pos -= n as usize;
-                    pc += 1;
                     continue;
                 }
             }
             Inst::Ret => {
-                let f = buf.stack.pop().unwrap_or(Choice {
-                    pc: GIVEUP,
-                    caps: 0,
-                    pos: CALL,
-                });
-                pc = f.pc as usize;
+                pc = buf.pop().pc as usize;
                 continue;
             }
-            Inst::End => return Ok(Some(pos)),
+            Inst::End => break Stop::Match,
             Inst::Choice(t) => {
-                if buf.stack.len() >= limit {
-                    return Err(overflow(inp.max_stack));
-                }
-                buf.stack.push(Choice {
+                let new = Choice {
                     pc: t,
                     caps: buf.caps.len() as u32,
                     pos,
-                });
-                pc += 1;
+                };
+                if !buf.push(new, limit) {
+                    break Stop::Overflow;
+                }
                 continue;
             }
             Inst::Jmp(t) => {
@@ -218,40 +310,37 @@ pub(crate) fn run<S: Stack>(
                 continue;
             }
             Inst::Call(t) => {
-                if buf.stack.len() >= limit {
-                    return Err(overflow(inp.max_stack));
-                }
-                buf.stack.push(Choice {
-                    pc: pc as u32 + 1,
+                let new = Choice {
+                    pc: pc as u32,
                     caps: 0,
                     pos: CALL,
-                });
+                };
+                if !buf.push(new, limit) {
+                    break Stop::Overflow;
+                }
                 pc = t as usize;
                 continue;
             }
             Inst::Commit(t) => {
-                buf.stack.pop();
+                buf.pop();
                 pc = t as usize;
                 continue;
             }
             Inst::PartialCommit(t) => {
-                if let Some(f) = buf.stack.last_mut() {
-                    f.pos = pos;
-                    f.caps = buf.caps.len() as u32;
-                }
+                buf.top.pos = pos;
+                buf.top.caps = buf.caps.len() as u32;
                 pc = t as usize;
                 continue;
             }
             Inst::BackCommit(t) => {
-                if let Some(f) = buf.stack.pop() {
-                    pos = f.pos;
-                    buf.truncate_captures(f.caps as usize, inp.stack, inp.frame);
-                }
+                let f = buf.pop();
+                pos = f.pos;
+                buf.caps.truncate(f.caps as usize);
                 pc = t as usize;
                 continue;
             }
             Inst::FailTwice => {
-                buf.stack.pop();
+                buf.pop();
             }
             Inst::Fail => {}
             Inst::OpenCap(d) => {
@@ -262,7 +351,6 @@ pub(crate) fn run<S: Stack>(
                     idx: d,
                     n: 0,
                 });
-                pc += 1;
                 continue;
             }
             Inst::CloseCap => {
@@ -280,7 +368,6 @@ pub(crate) fn run<S: Stack>(
                         n: 0,
                     }),
                 }
-                pc += 1;
                 continue;
             }
             Inst::FullCap(d, l) => {
@@ -292,33 +379,21 @@ pub(crate) fn run<S: Stack>(
                     idx: d,
                     n: 0,
                 });
-                pc += 1;
                 continue;
             }
             Inst::CloseRunTime => {
-                if let Some(np) = run_time(prog, inp, pos, buf)? {
-                    pos = np;
-                    pc += 1;
-                    continue;
-                }
+                break Stop::RunTime;
             }
         }
-        // Failure: pop frames until a choice point.
-        loop {
-            let Some(f) = buf.stack.pop() else {
-                return Ok(None);
-            };
-            if f.pc == GIVEUP {
-                return Ok(None);
-            }
-            if f.pos != CALL {
-                pos = f.pos;
-                buf.truncate_captures(f.caps as usize, inp.stack, inp.frame);
-                pc = f.pc as usize;
-                break;
-            }
-        }
-    }
+        // Failure.
+        let Some(choice) = buf.backtrack() else {
+            break Stop::NoMatch;
+        };
+        pos = choice.pos;
+        pc = choice.pc as usize;
+    };
+    *state = State { pc, pos };
+    stop
 }
 
 /// Closes a match-time capture: evaluates its nested captures, calls its
@@ -354,6 +429,7 @@ fn run_time<S: Stack>(
         return Err("internal error: bad match-time capture".into());
     };
     let (stack, frame) = (inp.stack, inp.frame);
+    buf.settle_dynamic_values(stack, frame);
     let function = stack.top() + 1;
     if !stack.reserve(4) {
         return Err("stack overflow (too many runtime captures)".into());
@@ -400,7 +476,7 @@ fn run_time<S: Stack>(
     while buf.dynmarks.last().is_some_and(|&(index, _)| index >= open) {
         buf.dynmarks.pop();
     }
-    let start = buf.dynamic_values();
+    let start = buf.dynmarks.last().map_or(0, |&(_, end)| end);
     let first = frame.dynamic_base() + 1 + start;
     for k in 0..extra {
         stack.push_copy(function + 1 + k);

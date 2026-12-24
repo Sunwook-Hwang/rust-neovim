@@ -85,8 +85,9 @@ impl Programs {
 
 thread_local! {
     static PROGRAMS: RefCell<Programs> = RefCell::default();
-    /// Reusable match buffers.
-    static BUFFERS: RefCell<Vec<vm::Buffers>> = const { RefCell::new(Vec::new()) };
+    /// The buffers of the last match, for the next one. A match in a function
+    /// that a match calls has its own.
+    static BUFFERS: Cell<Option<Box<vm::Buffers>>> = const { Cell::new(None) };
 }
 
 pub(super) const METATABLE: &std::ffi::CStr = c"lpeg-pattern";
@@ -693,9 +694,7 @@ pub fn match_pattern<S: Stack>(stack: S) -> Result<Option<i32>, MatchError> {
     } else {
         len.saturating_sub(init.unsigned_abs().min(len as u64 + 1) as usize)
     };
-    let mut buffers = BUFFERS
-        .with(|pool| pool.borrow_mut().pop())
-        .unwrap_or_default();
+    let mut buffers = BUFFERS.take().unwrap_or_default();
     let input = MatchInput {
         stack,
         frame,
@@ -705,7 +704,7 @@ pub fn match_pattern<S: Stack>(stack: S) -> Result<Option<i32>, MatchError> {
     let _scope = StackScope::enter();
     let result = run(&compiled.program, &input, start, &mut buffers);
     buffers.reset();
-    BUFFERS.with(|pool| pool.borrow_mut().push(buffers));
+    BUFFERS.set(Some(buffers));
     result.map(Some)
 }
 

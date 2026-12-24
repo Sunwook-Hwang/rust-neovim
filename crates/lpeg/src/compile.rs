@@ -45,6 +45,8 @@ pub(crate) enum Inst {
     /// Consume a character of set `n`.
     Set(u32),
     UtfRange(u32, u32),
+    /// Consume the first `n` (1 to 8) of the given characters.
+    Word(u8, [u8; 8]),
     /// Consume literal `n`.
     Str(u32),
     /// Consume as many characters of set `n` as possible.
@@ -318,6 +320,19 @@ impl Gen<'_> {
         Ok(())
     }
 
+    /// The characters `s` one after the other.
+    fn gen_literal(&mut self, s: &[u8]) -> Result<(), LpErr> {
+        let mut word = [0; 8];
+        if let Some(start) = word.get_mut(..s.len()) {
+            start.copy_from_slice(s);
+            self.emit(Inst::Word(s.len() as u8, word))?;
+        } else {
+            self.strs.push(s.into());
+            self.emit(Inst::Str((self.strs.len() - 1) as u32))?;
+        }
+        Ok(())
+    }
+
     fn emit_node(&mut self, p: &Node, place: Place, depth: u32) -> Result<(), LpErr> {
         if too_deep_at(depth) {
             return Err(LpErr::Msg("pattern too complex".into()));
@@ -337,11 +352,7 @@ impl Gen<'_> {
             Node::UtfRange(lo, hi) => {
                 self.emit(Inst::UtfRange(*lo, *hi))?;
             }
-            Node::Str(s) => {
-                self.strs.push(s.clone());
-                let i = (self.strs.len() - 1) as u32;
-                self.emit(Inst::Str(i))?;
-            }
+            Node::Str(s) => self.gen_literal(s)?,
             Node::Seq(..) => self.gen_seq(p, place, depth)?,
             Node::Choice(..) => self.gen_choice(p, place, depth)?,
             Node::Rep(b) => self.gen_rep(b, place, depth)?,
@@ -436,8 +447,16 @@ impl Gen<'_> {
         let mut items = Vec::new();
         tree::flatten_seq(p, &mut items);
         let mut tested = place.tested;
-        for (k, it) in items.iter().enumerate() {
-            let rest = &items[k + 1..];
+        let mut rest = &items[..];
+        while let [it, after @ ..] = rest {
+            let (count, literal) = tree::literal_run(rest);
+            if count > 1 {
+                self.gen_literal(&literal)?;
+                tested = None;
+                rest = &rest[count..];
+                continue;
+            }
+            rest = after;
             if rest.is_empty() {
                 return self.emit_node(it, Place { tested, ..place }, depth + 1);
             }
