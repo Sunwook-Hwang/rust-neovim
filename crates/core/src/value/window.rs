@@ -3402,6 +3402,13 @@ pub mod host {
         read_global(command_win())
     }
 
+    /// The window an ext-cmdline UI draws the command line in: null without one. Not the window of
+    /// `q:`, which is [`command_win_ptr`].
+    #[inline]
+    pub fn cmdline_win_ptr() -> *mut c_void {
+        read_global(cmdline_win())
+    }
+
     #[inline]
     pub fn cmdwin_old_win_ptr() -> *mut c_void {
         read_global(cmdwin_old_win())

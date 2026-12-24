@@ -1519,7 +1519,7 @@ pub unsafe fn reovim_pum_display(
                 } else {
                     cmdline_row.max(current.read(win::ROW) + current.read(win::VIEW_HEIGHT))
                 };
-                let cmdline_win_ptr = crate::value::window::host::command_win_ptr();
+                let cmdline_win_ptr = crate::value::window::host::cmdline_win_ptr();
                 let target = if command {
                     cmdline_win_ptr
                 } else {
