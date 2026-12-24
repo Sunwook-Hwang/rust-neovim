@@ -5,6 +5,7 @@ use super::{
     properties, retired,
 };
 use crate::options::field;
+use crate::value::TypedPayload;
 use crate::value::window;
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, WindowRef, buf, win};
@@ -156,7 +157,7 @@ pub(crate) fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{Payload, Value};
+    use crate::value::{TypedPayload, Value};
 
     fn entry_at(line: i32) -> Entry {
         Entry {
@@ -175,11 +176,7 @@ mod tests {
             visual: 0,
             cleared: 0,
             kind: 0,
-            user: Value {
-                kind: 0,
-                lock: 0,
-                data: Payload { number: 0 },
-            },
+            user: Value::new(TypedPayload::Unknown),
             valid: 1,
         }
     }

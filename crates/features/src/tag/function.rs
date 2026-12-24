@@ -1,17 +1,13 @@
 //! Tagfunc arguments and returned dictionaries share canonical Rust value owners.
 use crate::{
     garray::GArray,
-    value::{self, Callback, Payload, Value, mbyte::Position},
+    value::{self, Callback, TypedPayload, Value, mbyte::Position},
 };
 use core::ptr;
 use std::ffi::CString;
 
 const fn empty_value() -> Value {
-    Value {
-        kind: 0,
-        lock: 0,
-        data: Payload { number: 0 },
-    }
+    Value::new(TypedPayload::Unknown)
 }
 const BUFFER_OPTION: usize = 10328;
 pub(super) const BUFFER_CALLBACK: usize = 10336;
@@ -111,8 +107,7 @@ pub(crate) fn reovim_tag_function(
         }
         let mut args = [empty_value(); 4];
         let mut flags_string = [0u8; 4];
-        args[0].kind = 2;
-        args[0].data.string = pat;
+        args[0].set_payload(TypedPayload::Text(pat));
         args[1].kind = 2;
         let dict = value::reovim_tv_dict_alloc_lock(2);
         if flags & 64 == 0
@@ -136,8 +131,7 @@ pub(crate) fn reovim_tag_function(
             );
         }
         (*dict).refs += 1;
-        args[2].kind = 5;
-        args[2].data.dict = dict;
+        args[2].set_payload(TypedPayload::Dict(dict));
         args[3].kind = 0;
         let mut n = 0;
         if reovim_base::editor_globals::g_tag_at_cursor() != 0 {
@@ -151,7 +145,7 @@ pub(crate) fn reovim_tag_function(
         if flags & 4 != 0 {
             flags_string[n] = b'r';
         }
-        args[1].data.string = flags_string.as_mut_ptr();
+        args[1].set_owned_string(flags_string.as_mut_ptr());
         let saved = *(*super::retired::curwin_ptr())
             .cast::<u8>()
             .add(WINDOW_CURSOR)
@@ -180,13 +174,13 @@ pub(crate) fn reovim_tag_function(
             value::clear_value(ret);
             return 2;
         }
-        if (*ret).kind != 4 || (*ret).data.list.is_null() {
+        if (*ret).kind != 4 || (*ret).list_ptr().is_null() {
             value::clear_value(ret);
             invalid();
             return 0;
         }
         let names_only = flags & 2 != 0;
-        let mut item = (*(*ret).data.list).first;
+        let mut item = (*(*ret).list_ptr()).first;
         let mut total = 0;
         let result = 1;
         while !item.is_null() {
@@ -195,15 +189,15 @@ pub(crate) fn reovim_tag_function(
                 invalid();
                 break;
             }
-            let d = (*tv).data.dict;
+            let d = (*tv).dict_ptr();
             let mut fields: [Option<&[u8]>; 4] = [None; 4];
             let mut extras: Vec<(&[u8], &[u8])> = Vec::new();
             value::each_dict(d, |_, di| {
                 let tv = ptr::addr_of_mut!((*di).value);
-                if (*tv).kind != 2 || (*tv).data.string.is_null() {
+                if (*tv).kind != 2 || (*tv).text_ptr().is_null() {
                     return true;
                 }
-                let val_bytes = core::ffi::CStr::from_ptr((*tv).data.string.cast()).to_bytes();
+                let val_bytes = core::ffi::CStr::from_ptr((*tv).text_ptr().cast()).to_bytes();
                 let key = value::dict_key(di);
                 let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
                 let kind = TagFieldKey::from_bytes(key_bytes);

@@ -4,6 +4,7 @@
 use super::state::reovim_state_no_longer_safe;
 use crate::options::OptionString;
 use crate::runtime_rs::uv::error::UvError;
+use crate::value::TypedPayload;
 pub use crate::value::abi_types::{
     InputBlock as Block, InputBuffer as Buffer, OperatorArguments, SavedRedo, SavedTypeahead,
     TypeBuffer,
@@ -2539,7 +2540,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         return;
     }
     if (*arguments).kind != 0 && (*arguments.add(1)).kind == 5 {
-        let dictionary = (*arguments.add(1)).data.dict;
+        let dictionary = (*arguments.add(1)).dict_ptr();
         if allow_number {
             allow_number =
                 crate::value::reovim_tv_dict_get_bool(dictionary, c"number".as_ptr().cast(), 1)
@@ -2578,7 +2579,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
             );
         }
         let number = if (*arguments).kind == 0
-            || ((*arguments).kind == 1 && (*arguments).data.number == -1)
+            || (*arguments).as_number() == Some(-1)
         {
             if !reovim_char_avail() {
                 host::flush_ui();
@@ -2618,8 +2619,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         let (bytes, length) = encode_getchar_result(number, reovim_base::editor_globals::mod_mask());
         let text = crate::input::allocate(length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(bytes.as_ptr(), text, length + 1);
-        (*result).kind = 2;
-        (*result).data.string = text;
+        (*result).set_payload(TypedPayload::Text(text));
         if crate::cursor::mouse::reovim_is_mouse_key(number) {
             let mut row = reovim_base::editor_globals::mouse_row();
             let mut column = reovim_base::editor_globals::mouse_col();
@@ -2657,12 +2657,12 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
     } else if !allow_number {
         (*result).kind = 2;
     } else {
-        (*result).data.number = number as i64;
+        (*result).set_number(number as i64);
     }
 });
 export!(reovim_f_getchar,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,true);});
 export!(reovim_f_getcharstr,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,false);});
-export!(reovim_f_getcharmod,(_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{(*result).data.number= reovim_base::editor_globals::mod_mask() as i64;});
+export!(reovim_f_getcharmod,(_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{(*result).set_number(reovim_base::editor_globals::mod_mask() as i64);});
 
 pub use reovim_ins_char_typebuf as ins_char_typebuf;
 pub use reovim_map_execute_lua as map_execute_lua;

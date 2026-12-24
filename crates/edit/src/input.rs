@@ -11,6 +11,7 @@ pub mod reader;
 pub mod state;
 pub mod tui;
 use crate::regex::{Match, Prog};
+use crate::value::TypedPayload;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use std::cell::{Cell, RefCell};
@@ -1018,7 +1019,7 @@ pub unsafe fn reovim_f_histadd(
     let mut buffer = [0u8; 65];
     // SAFETY: Caller supplies valid Vimscript `arguments` (2 values) and `result` pointers.
     let (parsed, result_ref) = unsafe {
-        (*result).data.number = 0;
+        (*result).set_number(0);
         let parsed = if check_secure() {
             None
         } else {
@@ -1044,7 +1045,7 @@ pub unsafe fn reovim_f_histadd(
     if let Some((kind, text)) = parsed
         && histadd_cstr(kind, text)
     {
-        result_ref.data.number = 1;
+        result_ref.set_number(1);
     }
 }
 
@@ -1093,10 +1094,10 @@ pub unsafe fn reovim_f_histdel(
         };
         (parsed, &mut *result)
     };
-    result_ref.data.number = match parsed {
+    result_ref.set_number(match parsed {
         None => 0,
         Some((name_bytes, target)) => i64::from(histdel_for_name(name_bytes, target)),
-    };
+    });
 }
 
 fn histget_alloc(name: &[u8], index_override: Option<i32>) -> *mut u8 {
@@ -1142,11 +1143,10 @@ pub unsafe fn reovim_f_histget(
         };
         (query, &mut *result)
     };
-    result_ref.data.string = match query {
+    result_ref.set_payload(TypedPayload::Text(match query {
         None => ptr::null_mut(),
         Some((name_bytes, index_override)) => histget_alloc(name_bytes, index_override),
-    };
-    result_ref.kind = 2;
+    }));
 }
 
 fn histnr_for_name(name: Option<&[u8]>) -> i64 {
@@ -1176,7 +1176,7 @@ pub unsafe fn reovim_f_histnr(
         };
         (name_bytes, &mut *result)
     };
-    result_ref.data.number = histnr_for_name(name_bytes);
+    result_ref.set_number(histnr_for_name(name_bytes));
 }
 
 #[derive(Debug, PartialEq, Eq)]

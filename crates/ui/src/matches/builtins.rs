@@ -349,10 +349,10 @@ pub(crate) fn f_matcharg(args: &[Value], ret: &mut Value) {
 }
 
 pub(crate) fn f_matchdelete(args: &mut [Value], ret: &mut Value) {
-    ret.data.number = match (optional_window(args, 1), args.first()) {
+    ret.set_number(match (optional_window(args, 1), args.first()) {
         (Some(mut window), Some(arg0)) => match_delete(&mut window, number(arg0), true) as i64,
         _ => -1,
-    };
+    });
 }
 
 /// Length of the run of spaces and tabs that starts `bytes`.

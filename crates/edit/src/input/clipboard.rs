@@ -143,21 +143,21 @@ pub(crate) fn reovim_clipboard_get(
         let mut show_error = true;
         let success = 'convert: {
             if result.kind != 4 {
-                if result.kind == 1 && result.data.number == 0 {
+                if result.as_number() == Some(0) {
                     show_error = false;
                 }
                 break 'convert false;
             }
-            let list = result.data.list;
+            let list = result.list_ptr();
             let list_len = if list.is_null() { 0 } else { (*list).len };
             let lines;
             if list_len == 2 && (*(*list).first).value.kind == 4 {
-                lines = (*(*list).first).value.data.list;
+                lines = (*(*list).first).value.list_ptr();
                 let kind = &(*(*list).last).value;
                 if kind.kind != 2 {
                     break 'convert false;
                 }
-                let text = kind.data.string;
+                let text = kind.text_ptr();
                 if text.is_null() || CStr::from_ptr(text.cast()).to_bytes().len() > 1 {
                     break 'convert false;
                 }
@@ -192,14 +192,14 @@ pub(crate) fn reovim_clipboard_get(
                 if (*item).value.kind != 2 {
                     break 'convert false;
                 }
-                let text = (*item).value.data.string;
+                let text = (*item).value.text_ptr();
                 let text = if text.is_null() {
                     c"".as_ptr().cast()
                 } else {
                     text
                 };
                 let len = CStr::from_ptr(text.cast()).to_bytes().len();
-                let data = if owned && !(*item).value.data.string.is_null() {
+                let data = if owned && !(*item).value.text_ptr().is_null() {
                     core::mem::replace(&mut (*item).value.data.string, ptr::null_mut())
                 } else {
                     crate::input::save_string(text, len)

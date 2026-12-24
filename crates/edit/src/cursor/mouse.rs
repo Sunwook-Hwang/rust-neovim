@@ -610,7 +610,7 @@ pub unsafe fn reovim_f_getmousepos(
         );
         let (mut id, mut wr, mut wc, mut n, mut col, mut add) = (0, 0, 0, 0, 0, 0);
         crate::value::reovim_tv_dict_alloc_ret(ret);
-        let d = (*ret).data.dict;
+        let d = (*ret).dict_ptr();
         for (key, value) in [
             (
                 c"screenrow",

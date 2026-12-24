@@ -1537,7 +1537,7 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
                     invalid_count_pos(c"pos");
                     return;
                 }
-                let list = (*val.as_ptr()).data.list;
+                let list = (*val.as_ptr()).list_ptr();
                 if list.is_null() || (*list).len != 3 {
                     invalid_count_pos(c"List format should be [lnum, col, off]");
                     return;

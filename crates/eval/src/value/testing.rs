@@ -1,5 +1,6 @@
 //! Vimscript assertions retain Native diagnostics and reentrant command state.
 use super::*;
+use crate::value::TypedPayload;
 use crate::value::arg_check::ArgType;
 mod retired;
 
@@ -196,48 +197,52 @@ macro_rules! builtin {
     };
 }
 builtin!(reovim_testing_assert_equal, (h, args, ret), {
-    (*ret).data.number = reovim_testing_equal(args, 0) as i64;
+    (*ret).set_number(reovim_testing_equal(args, 0) as i64);
 });
 builtin!(reovim_testing_assert_notequal, (h, args, ret), {
-    (*ret).data.number = reovim_testing_equal(args, 1) as i64;
+    (*ret).set_number(reovim_testing_equal(args, 1) as i64);
 });
 builtin!(reovim_testing_assert_match, (h, args, ret), {
-    (*ret).data.number = reovim_testing_match(args, 2) as i64;
+    (*ret).set_number(reovim_testing_match(args, 2) as i64);
 });
 builtin!(reovim_testing_assert_notmatch, (h, args, ret), {
-    (*ret).data.number = reovim_testing_match(args, 3) as i64;
+    (*ret).set_number(reovim_testing_match(args, 3) as i64);
 });
 builtin!(reovim_testing_assert_true, (h, args, ret), {
-    (*ret).data.number = if matches_expected_bool(ValueRef::from_value(&*args), true) {
-        0
-    } else {
-        fail(
-            args.add(1),
-            c"True".as_ptr().cast(),
-            ptr::null_mut(),
-            args,
-            5,
-        ) as i64
-    };
+    (*ret).set_number(
+        if matches_expected_bool(ValueRef::from_value(&*args), true) {
+            0
+        } else {
+            fail(
+                args.add(1),
+                c"True".as_ptr().cast(),
+                ptr::null_mut(),
+                args,
+                5,
+            ) as i64
+        },
+    );
 });
 builtin!(reovim_testing_assert_false, (h, args, ret), {
-    (*ret).data.number = if matches_expected_bool(ValueRef::from_value(&*args), false) {
-        0
-    } else {
-        fail(
-            args.add(1),
-            c"False".as_ptr().cast(),
-            ptr::null_mut(),
-            args,
-            5,
-        ) as i64
-    };
+    (*ret).set_number(
+        if matches_expected_bool(ValueRef::from_value(&*args), false) {
+            0
+        } else {
+            fail(
+                args.add(1),
+                c"False".as_ptr().cast(),
+                ptr::null_mut(),
+                args,
+                5,
+            ) as i64
+        },
+    );
 });
 builtin!(reovim_testing_assert_beeps, (h, args, ret), {
-    (*ret).data.number = reovim_testing_beeps(args, false) as i64;
+    (*ret).set_number(reovim_testing_beeps(args, false) as i64);
 });
 builtin!(reovim_testing_assert_nobeep, (h, args, ret), {
-    (*ret).data.number = reovim_testing_beeps(args, true) as i64;
+    (*ret).set_number(reovim_testing_beeps(args, true) as i64);
 });
 builtin!(reovim_testing_assert_inrange, (h, args, ret), {
     if !ArgType::FloatOrNumber.check(&*args, 0)
@@ -247,7 +252,7 @@ builtin!(reovim_testing_assert_inrange, (h, args, ret), {
     {
         return;
     }
-    (*ret).data.number = reovim_testing_inrange(args) as i64;
+    (*ret).set_number(reovim_testing_inrange(args) as i64);
 });
 builtin!(reovim_testing_assert_report, (h, args, ret), {
     let mut msg = Vec::with_capacity(100);
@@ -258,7 +263,7 @@ builtin!(reovim_testing_assert_report, (h, args, ret), {
         msg.extend_from_slice(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
     }
     retired::assert_error(&msg_garray(&mut msg));
-    (*ret).data.number = 1;
+    (*ret).set_number(1);
 });
 builtin!(reovim_testing_garbagecollect, (h, _args, _ret), {
     if retired::get_vim_var_nr(retired::VV_TESTING) == 0 {
@@ -407,7 +412,7 @@ pub(super) unsafe fn reovim_testing_fill(
         let mut omitted = 0i32;
         if (*message).kind != UNKNOWN
             && !((*message).kind == STRING
-                && ((*message).data.string.is_null() || *(*message).data.string == 0))
+                && ((*message).text_ptr().is_null() || *(*message).text_ptr() == 0))
         {
             let text = retired::encode_tv2echo(message, ptr::null_mut());
             if !text.is_null() {
@@ -425,14 +430,14 @@ pub(super) unsafe fn reovim_testing_fill(
             if kind != 1
                 && (*expected).kind == DICT
                 && (*actual).kind == DICT
-                && !(*expected).data.dict.is_null()
-                && !(*actual).data.dict.is_null()
+                && !(*expected).dict_ptr().is_null()
+                && !(*actual).dict_ptr().is_null()
             {
-                let left = (*expected).data.dict;
-                let right = (*actual).data.dict;
+                let left = (*expected).dict_ptr();
+                let right = (*actual).dict_ptr();
                 copied = true;
-                (*expected).data.dict = reovim_tv_dict_alloc();
-                (*actual).data.dict = reovim_tv_dict_alloc();
+                (*expected).set_payload(TypedPayload::Dict(reovim_tv_dict_alloc()));
+                (*actual).set_payload(TypedPayload::Dict(reovim_tv_dict_alloc()));
                 let mut todo = (*left).table.used as i32;
                 let mut item = (*left).table.array;
                 while todo > 0 {
@@ -447,10 +452,10 @@ pub(super) unsafe fn reovim_testing_fill(
                             || !reovim_tv_equal(value, ptr::addr_of_mut!((*other).value), false)
                         {
                             let length = core::ffi::CStr::from_ptr(key.cast()).to_bytes().len();
-                            reovim_tv_dict_add_tv((*expected).data.dict, key, length, value);
+                            reovim_tv_dict_add_tv((*expected).dict_ptr(), key, length, value);
                             if !other.is_null() {
                                 reovim_tv_dict_add_tv(
-                                    (*actual).data.dict,
+                                    (*actual).dict_ptr(),
                                     key,
                                     length,
                                     ptr::addr_of!((*other).value),
@@ -473,7 +478,7 @@ pub(super) unsafe fn reovim_testing_fill(
                             let value = key
                                 .sub(core::mem::offset_of!(DictItem, key))
                                 .cast::<Value>();
-                            reovim_tv_dict_add_tv((*actual).data.dict, key, length, value);
+                            reovim_tv_dict_add_tv((*actual).dict_ptr(), key, length, value);
                         }
                         todo -= 1;
                     }
@@ -668,7 +673,7 @@ builtin!(reovim_testing_assert_equalfile, (h, args, ret), {
         }
         format_equalfile_diff(&diff, &mut msg);
         retired::assert_error(&msg_garray(&mut msg));
-        (*ret).data.number = 1;
+        (*ret).set_number(1);
     }
 });
 builtin!(reovim_testing_assert_exception, (h, args, ret), {
@@ -680,7 +685,7 @@ builtin!(reovim_testing_assert_exception, (h, args, ret), {
         reovim_testing_prepare(&mut msg);
         msg.extend_from_slice(b"v:exception is not set");
         retired::assert_error(&msg_garray(&mut msg));
-        (*ret).data.number = 1;
+        (*ret).set_number(1);
     } else if !error.is_null() {
         let text = core::ffi::CStr::from_ptr(exception.cast()).to_bytes();
         let expected = core::ffi::CStr::from_ptr(error.cast()).to_bytes();
@@ -696,7 +701,7 @@ builtin!(reovim_testing_assert_exception, (h, args, ret), {
                 5,
             );
             retired::assert_error(&msg_garray(&mut msg));
-            (*ret).data.number = 1;
+            (*ret).set_number(1);
         }
     }
 });
@@ -736,7 +741,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                 msg.extend_from_slice(b"command did not fail: ");
                 reovim_testing_append(&mut msg, args, command);
                 retired::assert_error(&msg_garray(&mut msg));
-                (*result).data.number = 1;
+                (*result).set_number(1);
             } else if (*args.add(1)).kind != UNKNOWN {
                 let mut buffer = [0u8; 65];
                 let expected;
@@ -761,7 +766,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                             core::ffi::CStr::from_ptr(expected.cast()).to_bytes(),
                         );
                 } else if (*args.add(1)).kind == LIST {
-                    let list = (*args.add(1)).data.list;
+                    let list = (*args.add(1)).list_ptr();
                     if list.is_null() || (*list).len < 1 || (*list).len > 2 {
                         wrong = 2;
                         break 'check;
@@ -801,9 +806,9 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         wrong = 4;
                         break 'check;
                     }
-                    if (*args.add(3)).data.number >= 0
-                        && (*args.add(3)).data.number
-                            != reovim_base::editor_globals::emsg_assert_fails_lnum()
+                    if let Some(line) = (*args.add(3)).as_number()
+                        && line >= 0
+                        && line != reovim_base::editor_globals::emsg_assert_fails_lnum()
                     {
                         found = true;
                         index = 3;
@@ -813,7 +818,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                             wrong = 5;
                             break 'check;
                         }
-                        let pattern = (*args.add(4)).data.string;
+                        let pattern = (*args.add(4)).text_ptr();
                         if !pattern.is_null()
                             && expression::evaluator::reovim_pattern_match(pattern, context, false)
                                 == 0
@@ -824,19 +829,13 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                     }
                 }
                 if found {
-                    let mut actual_value = Value {
-                        kind: STRING,
-                        lock: 0,
-                        data: Payload {
-                            string: actual.cast_mut(),
-                        },
-                    };
+                    let mut actual_value = Value::new(TypedPayload::Text(actual.cast_mut()));
                     if index == 3 {
-                        actual_value.kind = NUMBER;
-                        actual_value.data.number =
-                            reovim_base::editor_globals::emsg_assert_fails_lnum();
+                        actual_value.set_payload(TypedPayload::Number(
+                            reovim_base::editor_globals::emsg_assert_fails_lnum(),
+                        ));
                     } else if index == 4 {
-                        actual_value.data.string = context;
+                        actual_value.set_owned_string(context);
                     }
                     let mut msg = Vec::with_capacity(100);
                     reovim_testing_prepare(&mut msg);
@@ -851,7 +850,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                     msg.extend_from_slice(b": ");
                     reovim_testing_append(&mut msg, args, command);
                     retired::assert_error(&msg_garray(&mut msg));
-                    (*result).data.number = 1;
+                    (*result).set_number(1);
                 }
             }
         }
@@ -878,7 +877,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
 #[cfg(test)]
 mod tests {
     use super::{
-        BOOL, DICT, NUMBER, Payload, STRING, Value, ValueRef, compare_files_for_assert,
+        BOOL, DICT, NUMBER, STRING, TypedPayload, Value, ValueRef, compare_files_for_assert,
         compare_readers, format_equalfile_diff, format_int_out_of_range, format_shortened_text,
         matches_expected_bool, push_escaped_char,
     };
@@ -887,40 +886,12 @@ mod tests {
 
     #[test]
     fn matches_expected_bool_handles_numbers_bools_and_other_kinds() {
-        let num_zero = Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
-        let num_nonzero = Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: 42 },
-        };
-        let bool_false = Value {
-            kind: BOOL,
-            lock: 0,
-            data: Payload { small: 0 },
-        };
-        let bool_true = Value {
-            kind: BOOL,
-            lock: 0,
-            data: Payload { small: 1 },
-        };
-        let null_dict = Value {
-            kind: DICT,
-            lock: 0,
-            data: Payload {
-                pointer: ptr::null_mut(),
-            },
-        };
-        let empty_str = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                pointer: ptr::null_mut(),
-            },
-        };
+        let num_zero = Value::new(TypedPayload::Number(0));
+        let num_nonzero = Value::new(TypedPayload::Number(42));
+        let bool_false = Value::new(TypedPayload::Bool(0));
+        let bool_true = Value::new(TypedPayload::Bool(1));
+        let null_dict = Value::new(TypedPayload::Dict(ptr::null_mut()));
+        let empty_str = Value::new(TypedPayload::Text(ptr::null_mut()));
 
         assert!(!matches_expected_bool(
             ValueRef::from_value(&num_zero),

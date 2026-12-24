@@ -15,6 +15,7 @@ pub(super) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_direct_remote_ui_connect as reovim_api_direct_remote_ui_connect,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect as reovim_api_direct_remote_ui_disconnect,
 };
+use crate::value::TypedPayload;
 pub(super) use crate::{
     command::{
         dispatch::NativeModifiers,
@@ -310,11 +311,7 @@ pub(super) const fn empty_exarg() -> Exarg {
 
 #[inline]
 pub(super) const fn empty_value() -> Value {
-    Value {
-        kind: 0,
-        lock: 0,
-        data: crate::value::Payload { number: 0 },
-    }
+    Value::new(TypedPayload::Unknown)
 }
 
 #[inline]

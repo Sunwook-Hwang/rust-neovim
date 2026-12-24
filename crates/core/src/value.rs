@@ -145,8 +145,13 @@ impl Value {
     /// An unlocked value that owns this payload.
     #[inline]
     pub const fn new(payload: TypedPayload) -> Self {
+        Self::with_lock(payload, 0)
+    }
+
+    /// A value that owns this payload, with a lock level.
+    #[inline]
+    pub const fn with_lock(payload: TypedPayload, lock: i32) -> Self {
         let (kind, data) = payload.sealed();
-        let lock = 0;
         Self { kind, lock, data }
     }
 
@@ -156,6 +161,12 @@ impl Value {
     #[inline]
     pub const fn set_payload(&mut self, payload: TypedPayload) {
         (self.kind, self.data) = payload.sealed();
+    }
+
+    /// Leaves an empty value of the same kind behind, for a payload that has a new owner or is gone.
+    #[inline]
+    pub const fn forget_payload(&mut self) {
+        self.data = Payload { number: 0 };
     }
 
     /// The payload that the kind of this value selects.

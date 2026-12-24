@@ -424,14 +424,14 @@ scroll!(reovim_textpos2screenpos,(w:*mut c_void,p:*mut Position,row:*mut i32,sta
     *end = sp.ecol;
 });
 scroll!(reovim_f_virtcol2col,(args:*mut crate::value::Value,ret:*mut crate::value::Value,_data:*mut c_void)->(),s,{
-    (*ret).data.number = -1;
+    (*ret).set_number(-1);
     for i in 0..3{if !crate::value::arg_check::ArgType::Number.check(&*args.add(i),i){return;}}
     let Some(win)=WindowRef::from_raw(crate::value::window::reovim_find_win_by_nr_or_id(args)) else {return;};
     let mut error=false;let n=crate::value::reovim_tv_get_number_chk(args.add(1),&mut error)as i32;if error||n<0||n>win_buf_lines(win){return;}
-    let col=crate::value::reovim_tv_get_number_chk(args.add(2),&mut error)as i32;if error||col<0{return;}(*ret).data.number=i64::from(virtual_column(win,n,col));
+    let col=crate::value::reovim_tv_get_number_chk(args.add(2),&mut error)as i32;if error||col<0{return;}(*ret).set_number(i64::from(virtual_column(win,n,col)));
 });
 scroll!(reovim_f_screenpos,(args:*mut crate::value::Value,ret:*mut crate::value::Value,_data:*mut c_void)->(),s,{
-    crate::value::reovim_tv_dict_alloc_ret(ret);let dict=(*ret).data.dict;
+    crate::value::reovim_tv_dict_alloc_ret(ret);let dict=(*ret).dict_ptr();
     let Some(win)=WindowRef::from_raw(crate::value::window::reovim_find_win_by_nr_or_id(args)) else {return;};
     let number=|index: usize| crate::value::ValueRef::from_value(&*args.add(index)).number_or_zero();
     let line=number(1);let mut p=Position{line:line as i32,col:(number(2) as i32).saturating_sub(1),extra:0};

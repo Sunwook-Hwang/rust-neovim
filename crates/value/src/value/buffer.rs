@@ -126,7 +126,7 @@ fn list_values(val: ValueRef<'_>) -> Vec<ValueRef<'_>> {
     }
     // SAFETY: `val.kind() == LIST` guarantees `data.list` is null or a live `List` with valid `ListItem` links on the main thread.
     unsafe {
-        let Some(list) = (*val.as_ptr()).data.list.as_ref() else {
+        let Some(list) = (*val.as_ptr()).list_ptr().as_ref() else {
             return Vec::new();
         };
         let mut out = Vec::with_capacity(list.len.max(0) as usize);
@@ -767,7 +767,7 @@ fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         let mut concatenated = false;
         if !live_buf.read(buf::PROMPT_APPEND) {
             let target = if lines_kind == LIST {
-                let list = (*lines).data.list;
+                let list = (*lines).list_ptr();
                 if !list.is_null() && (*list).len > 0 {
                     concatenated = true;
                     ptr::addr_of_mut!((*(*list).first).value)
@@ -795,8 +795,8 @@ fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         }
         let mut ok = false;
         if reovim_base::editor_globals::did_emsg() == before {
-            if concatenated && (*(*lines).data.list).len > 1 {
-                let list = (*lines).data.list;
+            if concatenated && (*(*lines).list_ptr()).len > 1 {
+                let list = (*lines).list_ptr();
                 let item = (*list).first;
                 ok =
                     ValueRef::from_raw(ptr::addr_of_mut!((*item).value)).is_some_and(|first_val| {

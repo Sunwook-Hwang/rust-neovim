@@ -2,6 +2,7 @@
 mod kind;
 pub mod retired;
 use crate::script::api_object::ApiString;
+use crate::value::TypedPayload;
 use core::{ffi::c_void, ptr};
 pub use kind::PendingKind;
 use reovim_base::message_kind::MessageKind;
@@ -1868,18 +1869,8 @@ fn console_bytes(bytes: &[u8]) {
             let mut cstr_buf = Vec::with_capacity(bytes.len() + 1);
             cstr_buf.extend_from_slice(bytes);
             cstr_buf.push(0);
-            let mut argument = crate::value::Value {
-                kind: 2,
-                lock: 0,
-                data: crate::value::Payload {
-                    string: cstr_buf.as_mut_ptr(),
-                },
-            };
-            let mut result = crate::value::Value {
-                kind: 0,
-                lock: 0,
-                data: crate::value::Payload { number: 0 },
-            };
+            let mut argument = crate::value::Value::new(TypedPayload::Text(cstr_buf.as_mut_ptr()));
+            let mut result = crate::value::Value::new(TypedPayload::Unknown);
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                 host::print_callback(),
                 1,

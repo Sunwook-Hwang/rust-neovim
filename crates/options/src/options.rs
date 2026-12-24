@@ -1,8 +1,9 @@
 //! Option parsing borrows native strings, tables and option storage.
-#[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
 use crate::ffi::libc_ext::{fprintf, fputs, snprintf};
 use crate::typed_refs::{BufferIter, BufferRef, LiveWindow, WindowIter, WindowRef, buf, win};
+#[cfg(unix)]
+use crate::value::TypedPayload;
 use crate::value::abi_types::PopupItem;
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -3346,8 +3347,7 @@ export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::va
         tv
     } else {
         let tv = crate::allocation::xcalloc(1,size_of::<crate::value::Value>()).cast::<crate::value::Value>();
-        (*tv).kind = 2;
-        (*tv).data.string = duplicate_option_text(bytes(value));
+        (*tv).set_payload(TypedPayload::Text(duplicate_option_text(bytes(value))));
         tv
     };
     let Some(parsed) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&*tv).filter(|parsed| !parsed.is_none()) else {

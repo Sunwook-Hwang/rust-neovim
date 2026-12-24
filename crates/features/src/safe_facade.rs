@@ -5,6 +5,7 @@
 //! callers across `reovim-features`, `reovim-expr`, and `reovim-command` can write 100% Safe Rust
 //! logic with 0-unsafe unit tests.
 
+use crate::value::TypedPayload;
 use crate::value::{
     self, BLOB, BOOL, DICT, Dict, DictItem, FLOAT, FUNC, LIST, List, ListItem, NUMBER, PARTIAL,
     SPECIAL, STRING, UNKNOWN, Value,
@@ -236,9 +237,8 @@ impl<'a> TypvalMut<'a> {
     /// Overwrites the slot with an unlocked `NUMBER` value (caller must clear any prior owned payload).
     #[inline]
     pub fn set_number(&mut self, n: i64) {
-        self.0.kind = NUMBER;
+        self.0.set_payload(TypedPayload::Number(n));
         self.0.lock = 0;
-        self.0.data.number = n;
     }
 
     /// Releases any heap payload owned by this `Value` and resets it to `UNKNOWN`.
@@ -502,7 +502,7 @@ impl<'a> Iterator for ListIter<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::Payload;
+    use crate::value::TypedPayload;
     use core::ptr;
 
     #[test]
@@ -528,11 +528,7 @@ mod tests {
 
     #[test]
     fn typval_ref_number_and_string() {
-        let num = Value {
-            kind: NUMBER,
-            lock: 1,
-            data: Payload { number: 42 },
-        };
+        let num = Value::with_lock(TypedPayload::Number(42), 1);
         let r = TypvalRef::from_ref(&num);
         assert_eq!(r.kind(), TypvalKind::Number);
         assert_eq!(r.lock(), 1);
@@ -543,35 +539,19 @@ mod tests {
         assert!(!r.is_dollar_string());
 
         let dollar = b"$\0";
-        let sv = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: dollar.as_ptr().cast_mut(),
-            },
-        };
+        let sv = Value::new(TypedPayload::Text(dollar.as_ptr().cast_mut()));
         let rs = TypvalRef::from_ref(&sv);
         assert_eq!(rs.as_nonnull_str_bytes(), Some(b"$".as_slice()));
         assert_eq!(rs.as_str_bytes(), Some(b"$".as_slice()));
         assert!(rs.is_dollar_string());
 
-        let null_str = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: ptr::null_mut(),
-            },
-        };
+        let null_str = Value::new(TypedPayload::Text(ptr::null_mut()));
         let rns = TypvalRef::from_ref(&null_str);
         assert_eq!(rns.as_nonnull_str_bytes(), None);
         assert_eq!(rns.as_str_bytes(), Some(b"".as_slice()));
         assert!(!rns.is_dollar_string());
 
-        let mut mutable = Value {
-            kind: UNKNOWN,
-            lock: 2,
-            data: Payload { number: 0 },
-        };
+        let mut mutable = Value::with_lock(TypedPayload::Unknown, 2);
         let mut tm = TypvalMut::from_mut(&mut mutable);
         tm.set_number(-7);
         assert_eq!(tm.as_ref().kind(), TypvalKind::Number);
@@ -585,20 +565,12 @@ mod tests {
         let mut item2 = ListItem {
             next: ptr::null_mut(),
             prev: ptr::null_mut(),
-            value: Value {
-                kind: NUMBER,
-                lock: 0,
-                data: Payload { number: 20 },
-            },
+            value: Value::new(TypedPayload::Number(20)),
         };
         let mut item1 = ListItem {
             next: &raw mut item2,
             prev: ptr::null_mut(),
-            value: Value {
-                kind: NUMBER,
-                lock: 0,
-                data: Payload { number: 10 },
-            },
+            value: Value::new(TypedPayload::Number(10)),
         };
         item2.prev = &raw mut item1;
         let list = List {

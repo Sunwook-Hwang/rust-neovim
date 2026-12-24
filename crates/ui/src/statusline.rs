@@ -4,6 +4,7 @@ fn grid_host() -> *const crate::grid::controller::GridCtl {
     &crate::grid::controller::GridCtl
 }
 use crate::screen::Screen;
+use crate::value::TypedPayload;
 use crate::value::window::host::{
     buffers_live_iter, curbuf_live, curwin_live, firstwin_live, is_window_aucmd,
 };
@@ -293,11 +294,7 @@ pub(crate) fn slice_cluster_cells(bytes: &[u8]) -> i32 {
     })
 }
 fn number_value(number: i64) -> crate::value::Value {
-    crate::value::Value {
-        kind: 1,
-        lock: 0,
-        data: crate::value::Payload { number },
-    }
+    crate::value::Value::new(TypedPayload::Number(number))
 }
 fn format_decimal_slice(value: i64, trailing_comma: bool, out: &mut [u8]) -> i32 {
     let mut digits = [0u8; 24];

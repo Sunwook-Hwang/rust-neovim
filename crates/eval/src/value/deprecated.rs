@@ -1,5 +1,6 @@
 //! Deprecated builtins retain Native process primitives and Rust value ownership.
 use super::*;
+use crate::value::TypedPayload;
 mod retired;
 macro_rules! builtin {
     ($name:ident,($args:ident,$ret:ident,$data:ident),$body:block) => {
@@ -12,8 +13,7 @@ macro_rules! builtin {
     };
 }
 builtin!(rpcstart, (args, ret, _data), {
-    (*ret).kind = NUMBER;
-    (*ret).data.number = 0;
+    (*ret).set_payload(TypedPayload::Number(0));
     if retired::check_secure() {
         return;
     }
@@ -24,7 +24,7 @@ builtin!(rpcstart, (args, ret, _data), {
     let mut list = ptr::null_mut();
     let mut count = 0;
     if (*args.add(1)).kind == LIST {
-        list = (*args.add(1)).data.list;
+        list = (*args.add(1)).list_ptr();
         if !list.is_null() {
             count = (*list).len;
             let mut item = (*list).first;
@@ -41,7 +41,7 @@ builtin!(rpcstart, (args, ret, _data), {
             }
         }
     }
-    let program = (*args).data.string;
+    let program = (*args).text_ptr();
     if program.is_null() || *program == 0 {
         (crate::value::typval_retired::reovim_value_message)(retired::spawn_failed());
         return;
@@ -67,6 +67,7 @@ builtin!(rpcstart, (args, ret, _data), {
         }
     }
     *argv.add(index) = ptr::null_mut();
+    let mut status = (*ret).as_number().unwrap_or(0);
     let channel = retired::channel_job_start(
         argv,
         ptr::null(),
@@ -82,15 +83,15 @@ builtin!(rpcstart, (args, ret, _data), {
         0,
         0,
         ptr::null_mut(),
-        ptr::addr_of_mut!((*ret).data.number),
+        &mut status,
     );
+    (*ret).set_number(status);
     if !channel.is_null() {
         retired::channel_create_event(channel, ptr::null());
     }
 });
 builtin!(rpcstop, (args, ret, data), {
-    (*ret).kind = NUMBER;
-    (*ret).data.number = 0;
+    (*ret).set_payload(TypedPayload::Number(0));
     if retired::check_secure() {
         return;
     }
@@ -98,7 +99,7 @@ builtin!(rpcstop, (args, ret, data), {
         (crate::value::typval_retired::reovim_value_message)(retired::invalid_argument());
         return;
     }
-    let id = (*args).data.number as u64;
+    let id = (*args).as_number().unwrap_or(0) as u64;
     if !retired::find_job(id, false).is_null() {
         retired::f_jobstop(
             args,
@@ -107,12 +108,12 @@ builtin!(rpcstop, (args, ret, data), {
         );
     } else {
         let mut error = ptr::null();
-        (*ret).data.number = i64::from(retired::channel_close(
+        (*ret).set_number(i64::from(retired::channel_close(
             id,
             retired::CHANNEL_PART_RPC,
             &mut error,
-        ));
-        if (*ret).data.number == 0 {
+        )));
+        if (*ret).as_number() == Some(0) {
             (crate::value::typval_retired::reovim_value_message)(error);
         }
     }
@@ -123,8 +124,7 @@ builtin!(termopen, (args, ret, data), {
     }
     let must_free = (*args.add(1)).kind == UNKNOWN;
     if must_free {
-        (*args.add(1)).kind = DICT;
-        (*args.add(1)).data.dict = reovim_tv_dict_alloc();
+        (*args.add(1)).set_payload(TypedPayload::Dict(reovim_tv_dict_alloc()));
     }
     if (*args.add(1)).kind != DICT {
         crate::message::semsg_fmt(
@@ -133,14 +133,14 @@ builtin!(termopen, (args, ret, data), {
         );
         return;
     }
-    reovim_tv_dict_add_bool((*args.add(1)).data.dict, c"term".as_ptr().cast(), 4, 1);
+    reovim_tv_dict_add_bool((*args.add(1)).dict_ptr(), c"term".as_ptr().cast(), 4, 1);
     retired::f_jobstart(
         args,
         ret,
         crate::value::expression::evaluator::funcs_retired::Data { null: data },
     );
     if must_free {
-        reovim_tv_dict_free((*args.add(1)).data.dict);
+        reovim_tv_dict_free((*args.add(1)).dict_ptr());
     }
 });
 builtin!(last_buffer_nr, (_args, ret, _data), {
@@ -150,5 +150,5 @@ builtin!(last_buffer_nr, (_args, ret, _data), {
         number = number.max(*buffer.byte_add(retired::B_FNUM).cast::<i32>());
         buffer = *buffer.byte_add(retired::B_NEXT).cast::<*mut c_void>();
     }
-    (*ret).data.number = number as i64;
+    (*ret).set_number(number as i64);
 });

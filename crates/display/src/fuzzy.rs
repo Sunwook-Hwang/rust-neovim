@@ -26,6 +26,7 @@
 pub mod retired;
 
 use crate::garray::GArray;
+use crate::value::TypedPayload;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -1023,38 +1024,26 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                 break;
             }
             let value = ptr::addr_of!((*item).value);
-            let mut returned = Value {
-                kind: 0,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
+            let mut returned = Value::new(TypedPayload::Unknown);
             let mut text = ptr::null_mut();
             let mut allocated = false;
             if (*value).kind == 2 {
-                text = (*value).data.string;
+                text = (*value).text_ptr();
             } else if (*value).kind == 5 && (!key.is_null() || !(*callback).is_none()) {
                 if !key.is_null() {
                     text = crate::value::typval_retired::entry_tv_dict_get_string(
-                        (*value).data.dict,
+                        (*value).dict_ptr(),
                         key,
                         false,
                     );
                 } else {
-                    let dictionary = (*value).data.dict;
+                    let dictionary = (*value).dict_ptr();
                     if let Some(dictionary) = dictionary.as_mut() {
                         dictionary.refs += 1;
                     }
                     let mut args = [
-                        Value {
-                            kind: 5,
-                            lock: 0,
-                            data: Payload { dict: dictionary },
-                        },
-                        Value {
-                            kind: 0,
-                            lock: 0,
-                            data: Payload { number: 0 },
-                        },
+                        Value::new(TypedPayload::Dict(dictionary)),
+                        Value::new(TypedPayload::Unknown),
                     ];
                     if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                         callback,
@@ -1063,10 +1052,10 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                         &mut returned,
                     ) && returned.kind == 2
                     {
-                        text = returned.data.string;
+                        text = returned.text_ptr();
                         allocated = true;
                     }
-                    reovim_tv_dict_unref((*value).data.dict);
+                    reovim_tv_dict_unref((*value).dict_ptr());
                 }
             }
             if !text.is_null() {
@@ -1112,7 +1101,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
             let length = pattern_bytes.len();
             items.sort_unstable_by(|a, b| item_order(a, b, length));
             let output = if positions {
-                (*reovim_tv_list_find(result, 0)).value.data.list
+                (*reovim_tv_list_find(result, 0)).value.list_ptr()
             } else {
                 result
             };
@@ -1120,12 +1109,12 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                 reovim_tv_list_append_tv(output, ptr::addr_of!((*entry.item).value));
             }
             if positions {
-                let output = (*reovim_tv_list_find(result, -2)).value.data.list;
+                let output = (*reovim_tv_list_find(result, -2)).value.list_ptr();
                 for entry in &mut items {
                     reovim_tv_list_append_list(output, entry.positions);
                     entry.positions = ptr::null_mut();
                 }
-                let output = (*reovim_tv_list_find(result, -1)).value.data.list;
+                let output = (*reovim_tv_list_find(result, -1)).value.list_ptr();
                 for entry in &items {
                     reovim_tv_list_append_number(output, entry.score as i64);
                 }
@@ -1149,7 +1138,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
     // SAFETY: Caller passes valid Vimscript `arguments` array and writable `result` value.
     unsafe {
         use crate::value::*;
-        if (*arguments).kind != 4 || (*arguments).data.list.is_null() {
+        if (*arguments).kind != 4 || (*arguments).list_ptr().is_null() {
             retired::reovim_fuzzy_native_error(
                 0,
                 if positions {
@@ -1161,7 +1150,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
             );
             return;
         }
-        if (*arguments.add(1)).kind != 2 || (*arguments.add(1)).data.string.is_null() {
+        if (*arguments.add(1)).kind != 2 || (*arguments.add(1)).text_ptr().is_null() {
             retired::reovim_fuzzy_native_error(
                 1,
                 crate::value::typval_retired::reovim_value_string(
@@ -1181,13 +1170,11 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
             if !crate::value::arg_check::ArgType::NonNullDict.check(&*arguments.add(2), 2) {
                 return;
             }
-            let dictionary = (*arguments.add(2)).data.dict;
+            let dictionary = (*arguments.add(2)).dict_ptr();
             let entry = reovim_tv_dict_find(dictionary, c"key".as_ptr().cast(), -1);
             if !entry.is_null() {
                 let value = ptr::addr_of!((*entry).value);
-                if (*value).kind != 2
-                    || (*value).data.string.is_null()
-                    || *(*value).data.string == 0
+                if (*value).kind != 2 || (*value).text_ptr().is_null() || *(*value).text_ptr() == 0
                 {
                     retired::reovim_fuzzy_native_error(
                         2,
@@ -1200,7 +1187,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
                     );
                     return;
                 }
-                key = (*value).data.string;
+                key = (*value).text_ptr();
             } else if !reovim_tv_dict_get_callback(
                 dictionary,
                 c"text_cb".as_ptr().cast(),
@@ -1229,8 +1216,8 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
             }
         }
         reovim_fuzzy_match_in_list(
-            (*arguments).data.list,
-            (*arguments.add(1)).data.string,
+            (*arguments).list_ptr(),
+            (*arguments.add(1)).text_ptr(),
             sequence,
             key,
             &mut callback,

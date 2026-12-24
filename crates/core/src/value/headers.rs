@@ -1,5 +1,6 @@
 //! Original typval inline accessors share the existing Native layouts.
 use super::*;
+use crate::value::TypedPayload;
 /// # Safety
 /// Inputs follow the original typval accessor contract: non-null pointers
 /// address live Native records, and mutation targets are exclusively owned.
@@ -15,8 +16,7 @@ pub unsafe extern "C" fn reovim_header_list_ref(list: *mut List) {
 /// address live Native records, and mutation targets are exclusively owned.
 pub unsafe extern "C" fn reovim_header_list_result(value: *mut Value, list: *mut List) {
     unsafe {
-        (*value).kind = LIST;
-        (*value).data.list = list;
+        (*value).set_payload(TypedPayload::List(list));
         reovim_header_list_ref(list);
     }
 }

@@ -25,7 +25,10 @@ use crate::{
         reovim_upcall_l6g_terminal_receive as reovim_terminal_receive,
         reovim_upcall_l6g_terminal_set_state as reovim_terminal_set_state,
     },
-    value::{self, Callback, Dict, List, Payload, Value, abi_types::CallbackReader as Reader},
+    value::{
+        self, Callback, Dict, List, Payload, TypedPayload, Value,
+        abi_types::CallbackReader as Reader,
+    },
 };
 use core::{
     ffi::{CStr, c_void},
@@ -494,11 +497,7 @@ fn arena() -> Arena {
     }
 }
 fn value() -> Value {
-    Value {
-        kind: 0,
-        lock: 0,
-        data: Payload { number: 0 },
-    }
+    Value::new(TypedPayload::Unknown)
 }
 fn string(p: Option<&CStr>) -> Object {
     let s = match p {
@@ -1173,13 +1172,7 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
     // SAFETY: `ch` is a live `Channel` and `slot` is either `None` (exit callback) or selects a valid `Reader`.
     unsafe {
         let mut argv = [value(); 4];
-        argv[0] = Value {
-            kind: 1,
-            lock: 0,
-            data: Payload {
-                number: (*ch.cast::<ChannelRepr>()).id as i64,
-            },
-        };
+        argv[0] = Value::new(TypedPayload::Number((*ch.cast::<ChannelRepr>()).id as i64));
         let has_reader = slot.is_some();
         let callback = match slot {
             Some(s) => {
@@ -1194,11 +1187,7 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
                 };
                 let list = buffer_list(bytes);
                 (*list).refs += 1;
-                argv[1] = Value {
-                    kind: 4,
-                    lock: 0,
-                    data: Payload { list },
-                };
+                argv[1] = Value::new(TypedPayload::List(list));
                 garray::reovim_ga_clear(&raw mut reader_ref.buffer);
                 argv[2].data = Payload {
                     string: reader_ref.kind.cast_mut(),
@@ -1207,13 +1196,7 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
             }
             None => {
                 let ch_ref = &mut *ch.cast::<ChannelRepr>();
-                argv[1] = Value {
-                    kind: 1,
-                    lock: 0,
-                    data: Payload {
-                        number: ch_ref.exit_status as i64,
-                    },
-                };
+                argv[1] = Value::new(TypedPayload::Number(ch_ref.exit_status as i64));
                 argv[2].data = Payload {
                     string: c"exit".as_ptr().cast_mut().cast(),
                 };
@@ -1230,7 +1213,7 @@ fn callback_call(ch: Channel, slot: Option<ReaderSlot>) {
         );
         crate::value::typval_retired::entry_tv_clear(&mut ret);
         if has_reader {
-            value::reovim_tv_list_unref(argv[1].data.list);
+            value::reovim_tv_list_unref(argv[1].list_ptr());
         }
     }
 }
@@ -1360,7 +1343,7 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
         let mut tv = value();
         reovim_api_object_to_vim_native(dictionary(info), &mut tv, ptr::null_mut());
         assert_eq!(tv.kind, 5);
-        value::reovim_tv_dict_add_dict(v, c"info".as_ptr().cast(), 4, tv.data.dict);
+        value::reovim_tv_dict_add_dict(v, c"info".as_ptr().cast(), 4, tv.dict_ptr());
         value::reovim_tv_dict_set_keys_readonly(v);
         crate::autocmd::retired::apply_autocmds(
             event,

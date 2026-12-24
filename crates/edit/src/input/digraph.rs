@@ -1,6 +1,7 @@
 //! Digraph lookup, editing and list construction share Rust kernels directly.
 use super::HistoryFunctionData;
 use crate::garray::GArray;
+use crate::value::TypedPayload;
 use crate::value::{List, Value};
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
@@ -592,7 +593,7 @@ pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
                     &retired::DIGRAPHDEFAULT,
                 );
                 if temporary.result != 0 && temporary.result != i32::from(temporary.second) {
-                    append_pair(&temporary, &mut *result.data.list);
+                    append_pair(&temporary, &mut *result.list_ptr());
                 }
             }
         }
@@ -701,8 +702,7 @@ pub unsafe fn reovim_f_digraph_get(
 ) {
     // SAFETY: Caller supplies valid Vimscript `arguments` and `result` pointers.
     let bytes = unsafe {
-        (*result).kind = 2;
-        (*result).data.string = ptr::null_mut();
+        (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
         let text = crate::input::value_string_checked(arguments);
         if text.is_null() {
             return;
@@ -716,7 +716,7 @@ pub unsafe fn reovim_f_digraph_get(
     };
     // SAFETY: `result` is a valid caller-owned `Value` pointer; `save_string` returns xmalloc-owned string.
     unsafe {
-        (*result).data.string = crate::input::save_string(buffer.as_ptr(), out_len);
+        (*result).set_owned_string(crate::input::save_string(buffer.as_ptr(), out_len));
     }
 }
 /// # Safety
@@ -744,8 +744,10 @@ pub unsafe fn reovim_f_digraph_set(
 ) {
     // SAFETY: Caller supplies at least 2 valid `Value` arguments and a valid `result` pointer.
     unsafe {
-        (*result).kind = 7;
-        (*result).data.small = i32::from(set(&*arguments, &*arguments.add(1)));
+        (*result).set_payload(TypedPayload::Bool(i32::from(set(
+            &*arguments,
+            &*arguments.add(1),
+        ))));
     }
 }
 /// # Safety
@@ -757,15 +759,14 @@ pub unsafe fn reovim_f_digraph_setlist(
 ) {
     // SAFETY: Caller supplies valid Vimscript `arguments` and `result` pointers.
     unsafe {
-        (*result).kind = 7;
-        (*result).data.small = 0;
+        (*result).set_payload(TypedPayload::Bool(0));
         if (*arguments).kind != 4 {
             error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
             return;
         }
-        let list = (*arguments).data.list;
+        let list = (*arguments).list_ptr();
         if list.is_null() {
-            (*result).data.small = 1;
+            (*result).set_payload(TypedPayload::Bool(1));
             return;
         }
         let mut item = (*list).first;
@@ -774,7 +775,7 @@ pub unsafe fn reovim_f_digraph_setlist(
                 error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
                 return;
             }
-            let pair = (*item).value.data.list;
+            let pair = (*item).value.list_ptr();
             if pair.is_null() || (*pair).len != 2 {
                 error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
                 return;
@@ -785,7 +786,7 @@ pub unsafe fn reovim_f_digraph_setlist(
             }
             item = (*item).next;
         }
-        (*result).data.small = 1;
+        (*result).set_payload(TypedPayload::Bool(1));
     }
 }
 

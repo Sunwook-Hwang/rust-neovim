@@ -1,5 +1,6 @@
 //! Foldtext control keeps evaluator reentry, API values and Native allocator ownership.
 use super::{retired, *};
+use crate::value::TypedPayload;
 use crate::{
     decoration::{ApiData, ApiError, ApiObject, NativeVec, VirtChunk},
     value::Value,
@@ -361,8 +362,7 @@ pub(super) fn get_text(
 pub(super) fn builtin(result: *mut Value) {
     // SAFETY: Caller guarantees `result` is writable and `curbuf` and fold v: variables are valid.
     unsafe {
-        (*result).kind = 2;
-        (*result).data.string = ptr::null_mut();
+        (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
         let first = retired::reovim_fold_native_text_number(retired::VV_FOLDSTART) as i32;
         let last = retired::reovim_fold_native_text_number(retired::VV_FOLDEND) as i32;
         let dashes = retired::reovim_fold_native_text_string(retired::VV_FOLDDASHES);
@@ -403,15 +403,14 @@ pub(super) fn builtin(result: *mut Value) {
             *r.add(prefix + text_length) = 0;
             let text_buf = core::slice::from_raw_parts_mut(r.add(prefix), text_length + 1);
             cleanup(text_buf);
-            (*result).data.string = r;
+            (*result).set_owned_string(r);
         }
     }
 }
 pub(super) fn builtin_result(args: *mut Value, result: *mut Value) {
     // SAFETY: Caller guarantees `args` and `result` are live Vimscript `typval_T` pointers on the main thread.
     unsafe {
-        (*result).kind = 2;
-        (*result).data.string = ptr::null_mut();
+        (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
         let Some(_entered_guard) = retired::FoldTextEnteredGuard::try_enter() else {
             return;
         };
@@ -456,7 +455,7 @@ pub(super) fn builtin_result(args: *mut Value, result: *mut Value) {
                 }
             }
             crate::upcalls_l4_display::reovim_upcall_l4d_decor_clear_virttext(&mut vt);
-            (*result).data.string = text;
+            (*result).set_owned_string(text);
         }
     }
 }

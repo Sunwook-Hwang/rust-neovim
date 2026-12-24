@@ -6,7 +6,7 @@ use crate::api::keyset::{KeyDict, KeySlot, KeyValue};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::value::decode;
 use crate::value::expression::evaluator::userfunc;
-use crate::value::{self, Payload, Value};
+use crate::value::{self, TypedPayload, Value};
 use core::{ffi::c_void, ptr};
 
 pub use crate::ffi::luajit::State;
@@ -1112,34 +1112,14 @@ impl ValueItem {
 /// Pure Safe Rust scalar Lua-to-`Value` conversion for `NIL`, `BOOLEAN`, and `NUMBER`.
 fn pop_scalar_value(lua: LuaStack, lua_type: i32) -> Option<Value> {
     match lua_type {
-        NIL => Some(Value {
-            kind: 8,
-            lock: 0,
-            data: Payload {
-                small: SPECIAL_NULL,
-            },
-        }),
-        BOOLEAN => Some(Value {
-            kind: 7,
-            lock: 0,
-            data: Payload {
-                small: i32::from(lua.to_bool(-1)),
-            },
-        }),
+        NIL => Some(Value::new(TypedPayload::Special(SPECIAL_NULL))),
+        BOOLEAN => Some(Value::new(TypedPayload::Bool(i32::from(lua.to_bool(-1))))),
         NUMBER => {
             let number = lua.to_number(-1);
             if let Some(int_val) = lua_number_to_i64(number) {
-                Some(Value {
-                    kind: 1,
-                    lock: 0,
-                    data: Payload { number: int_val },
-                })
+                Some(Value::new(TypedPayload::Number(int_val)))
             } else {
-                Some(Value {
-                    kind: 6,
-                    lock: 0,
-                    data: Payload { float: number },
-                })
+                Some(Value::new(TypedPayload::Float(number)))
             }
         }
         _ => None,
@@ -1192,11 +1172,7 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                             value::reovim_tv_list_append_owned_tv(pair, key);
                             let slot = value::reovim_tv_list_append_owned_tv(
                                 pair,
-                                Value {
-                                    kind: 0,
-                                    lock: 0,
-                                    data: Payload { number: 0 },
-                                },
+                                Value::new(TypedPayload::Unknown),
                             );
                             stack.push(current);
                             value::reovim_tv_list_append_list((*current.value).data.list, pair);
@@ -1222,21 +1198,13 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                     lua.raw_geti(-1, (*list).len + 1);
                     let slot = value::reovim_tv_list_append_owned_tv(
                         list,
-                        Value {
-                            kind: 0,
-                            lock: 0,
-                            data: Payload { number: 0 },
-                        },
+                        Value::new(TypedPayload::Unknown),
                     );
                     stack.push(current);
                     current = ValueItem::leaf(slot);
                 }
             }
-            *current.value = Value {
-                kind: 1,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
+            *current.value = Value::new(TypedPayload::Number(0));
             let lua_type = lua.type_at(-1);
             if let Some(scalar) = pop_scalar_value(lua, lua_type) {
                 *current.value = scalar;
@@ -1264,11 +1232,7 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                         value::reovim_tv_list_alloc(props.max_index as isize);
                                     (*list).lua_ref = reference;
                                     (*list).refs += 1;
-                                    *current.value = Value {
-                                        kind: 4,
-                                        lock: 0,
-                                        data: Payload { list },
-                                    };
+                                    *current.value = Value::new(TypedPayload::List(list));
                                     current.length = props.max_index;
                                     if props.max_index != 0 {
                                         current.container = true;
@@ -1281,11 +1245,7 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                         let dict = value::reovim_tv_dict_alloc();
                                         (*dict).refs += 1;
                                         (*dict).lua_ref = reference;
-                                        *current.value = Value {
-                                            kind: 5,
-                                            lock: 0,
-                                            data: Payload { dict },
-                                        };
+                                        *current.value = Value::new(TypedPayload::Dict(dict));
                                     } else {
                                         current.special = props.string_with_nul;
                                         if current.special {
@@ -1305,11 +1265,7 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                             let dict = value::reovim_tv_dict_alloc();
                                             (*dict).refs += 1;
                                             (*dict).lua_ref = reference;
-                                            *current.value = Value {
-                                                kind: 5,
-                                                lock: 0,
-                                                data: Payload { dict },
-                                            };
+                                            *current.value = Value::new(TypedPayload::Dict(dict));
                                         }
                                         current.container = true;
                                         current.index = lua.get_top();
@@ -1318,8 +1274,7 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                     }
                                 }
                                 FLOAT_OBJECT => {
-                                    (*current.value).kind = 6;
-                                    (*current.value).data.float = props.value;
+                                    (*current.value).set_payload(TypedPayload::Float(props.value));
                                 }
                                 NIL => {
                                     let msg = value_error_cstr(TABLE);
@@ -1338,13 +1293,11 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                         let reference = executor::retired::nlua_ref_global(lua.as_ptr(), -1);
                         let name = userfunc::reovim_user_register_luafunc(reference);
                         let copy = crate::allocation::reovim_xstrdup(name);
-                        (*current.value).kind = 3;
-                        (*current.value).data.string = copy;
+                        (*current.value).set_payload(TypedPayload::Func(copy));
                     }
                     USERDATA => {
                         if is_lua_nil_userdata(lua) {
-                            (*current.value).kind = 8;
-                            (*current.value).data.small = SPECIAL_NULL;
+                            (*current.value).set_payload(TypedPayload::Special(SPECIAL_NULL));
                         } else {
                             let msg = value_error_cstr(USERDATA);
                             (crate::value::typval_retired::reovim_value_message)(
@@ -1373,11 +1326,7 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
         drop(stack);
         if !success {
             crate::value::typval_retired::entry_tv_clear(output);
-            *output = Value {
-                kind: 1,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
+            *output = Value::new(TypedPayload::Number(0));
             lua.pop(lua.get_top() - initial + 1);
         }
         debug_assert_eq!(lua.get_top(), initial - 1);

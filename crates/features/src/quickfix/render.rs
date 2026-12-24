@@ -1,6 +1,6 @@
 //! Quickfix display bytes and callback ownership use an owned `Vec<u8>` scratch buffer.
 use super::{Entry, List, retired};
-use crate::value::{self, Callback, Payload, Value};
+use crate::value::{self, Callback, TypedPayload, Value};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -301,11 +301,7 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
                 value::reovim_tv_dict_add_nr(d, key.as_ptr().cast(), key.count_bytes(), n);
             }
             (*d).refs += 1;
-            let mut argument = Value {
-                kind: 5,
-                lock: 0,
-                data: Payload { dict: d },
-            };
+            let mut argument = Value::new(TypedPayload::Dict(d));
             let mut ret = retired::empty_value();
             *retired::textlock_ptr() += 1;
             if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
@@ -315,7 +311,7 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
                 &raw mut ret,
             ) {
                 if ret.kind == 4 {
-                    result = ret.data.list;
+                    result = ret.list_ptr();
                     if !result.is_null() {
                         (*result).refs += 1;
                     }

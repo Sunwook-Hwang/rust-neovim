@@ -3,7 +3,7 @@ use super::*;
 use crate::input::buffer::OperatorArguments;
 use crate::{
     input::{buffer as input_buffer, register},
-    value::{Payload, Value},
+    value::{Payload, TypedPayload, Value},
 };
 use core::ffi::CStr;
 use reovim_base::arena::WindowId;
@@ -34,16 +34,8 @@ fn click(function: &CStr, id: i32, button: i32) {
             0x400 => c"x2",
             _ => c"?",
         };
-        let number = |n| Value {
-            kind: 1,
-            lock: 2,
-            data: Payload { number: n },
-        };
-        let string = |p| Value {
-            kind: 2,
-            lock: 2,
-            data: Payload { string: p },
-        };
+        let number = |n| Value::with_lock(TypedPayload::Number(n), 2);
+        let string = |p| Value::with_lock(TypedPayload::Text(p), 2);
         let mut args = [
             number(i64::from(id)),
             number(match masks & 0x60 {
@@ -55,11 +47,7 @@ fn click(function: &CStr, id: i32, button: i32) {
             string(b.as_ptr().cast_mut().cast()),
             string(modifiers.as_mut_ptr()),
         ];
-        let mut ret = Value {
-            kind: 0,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let mut ret = Value::new(TypedPayload::Unknown);
         crate::value::expression::evaluator::reovim_call_vim_function(
             function.as_ptr().cast_mut().cast(),
             4,

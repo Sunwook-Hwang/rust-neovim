@@ -25,7 +25,7 @@ use crate::{
     storage::buffer,
     upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
     value::{
-        Callback, Payload, Value,
+        Callback, TypedPayload, Value,
         abi_types::{AutoCommandSave, EvalFuncData, ExCleanup, Exarg},
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
     },
@@ -400,11 +400,7 @@ pub(super) const fn empty_callback() -> Callback {
 
 #[inline]
 pub(super) const fn empty_value() -> Value {
-    Value {
-        kind: 0,
-        lock: 0,
-        data: Payload { number: 0 },
-    }
+    Value::new(TypedPayload::Unknown)
 }
 
 #[inline]

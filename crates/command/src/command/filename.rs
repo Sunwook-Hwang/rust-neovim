@@ -10,8 +10,8 @@ use crate::{
     os_shell::utfc_ptr2len,
     paths::{full_name_save, native::path_tail_slice},
     value::{
-        BOOL, Callback, List, Payload, STRING, Value, reovim_tv_list_copy, reovim_tv_list_find,
-        reovim_tv_list_find_str, reovim_tv_list_free,
+        BOOL, Callback, List, STRING, TypedPayload, Value, reovim_tv_list_copy,
+        reovim_tv_list_find, reovim_tv_list_find_str, reovim_tv_list_free,
     },
 };
 use core::{
@@ -1005,16 +1005,8 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete:
     unsafe {
         let saved = *native::context();
         let mut args = [
-            Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload { string: pattern },
-            },
-            Value {
-                kind: BOOL,
-                lock: 0,
-                data: Payload { small: complete },
-            },
+            Value::new(TypedPayload::Text(pattern)),
+            Value::new(TypedPayload::Bool(complete)),
             Value::unknown(),
         ];
         native::set_textlock(native::textlock() + 1);
@@ -1311,44 +1303,22 @@ mod tests {
         let mut item4 = ListItem {
             next: ptr::null_mut(),
             prev: ptr::null_mut(),
-            value: Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload {
-                    string: ptr::null_mut(),
-                },
-            },
+            value: Value::new(TypedPayload::Text(ptr::null_mut())),
         };
         let mut item3 = ListItem {
             next: &raw mut item4,
             prev: ptr::null_mut(),
-            value: Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload {
-                    string: s2.as_ptr().cast_mut(),
-                },
-            },
+            value: Value::new(TypedPayload::Text(s2.as_ptr().cast_mut())),
         };
         let mut item2 = ListItem {
             next: &raw mut item3,
             prev: ptr::null_mut(),
-            value: Value {
-                kind: NUMBER,
-                lock: 0,
-                data: Payload { number: 99 },
-            },
+            value: Value::new(TypedPayload::Number(99)),
         };
         let mut item1 = ListItem {
             next: &raw mut item2,
             prev: ptr::null_mut(),
-            value: Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload {
-                    string: s1.as_ptr().cast_mut(),
-                },
-            },
+            value: Value::new(TypedPayload::Text(s1.as_ptr().cast_mut())),
         };
         let list = List {
             first: &raw mut item1,

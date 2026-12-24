@@ -1,5 +1,6 @@
 //! Position comparisons and adjacent-entry selection traverse the Rust-owned chain.
 use super::{Entry, List, retired};
+use crate::value::TypedPayload;
 use crate::value::mbyte::Position;
 
 /// Safe read-only cursor over a live doubly-linked `Entry` (`qfline_T`) chain.
@@ -474,7 +475,7 @@ pub(super) fn nth_file_or_entry(list: &List, n: usize, files: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{Payload, UNKNOWN, Value};
+    use crate::value::{TypedPayload, UNKNOWN, Value};
     use core::ptr;
 
     fn make_entry(buffer: i32, line: i32, column: i32, valid: i8) -> Entry {
@@ -495,11 +496,7 @@ mod tests {
             valid,
             kind: 0,
             cleared: 0,
-            user: Value {
-                kind: UNKNOWN,
-                lock: 0,
-                data: Payload { number: 0 },
-            },
+            user: Value::new(TypedPayload::Unknown),
         }
     }
 

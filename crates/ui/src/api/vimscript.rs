@@ -4,6 +4,7 @@ use super::{
     converter, helpers,
     parsed_expression::{self, Content, Parsed},
 };
+use crate::value::TypedPayload;
 use crate::{
     allocation::Arena,
     decoration::{
@@ -249,11 +250,7 @@ fn format_eval_error(expr: &[u8], out: &mut [u8; EVAL_ERROR_BUF_LEN]) -> usize {
 }
 
 const fn empty_value() -> Value {
-    Value {
-        kind: 0,
-        lock: 0,
-        data: crate::value::Payload { number: 0 },
-    }
+    Value::new(TypedPayload::Unknown)
 }
 
 /// RAII owner that clears a Vimscript `Value` (`typval_T`) on drop when `must_free` is set.
@@ -385,7 +382,7 @@ fn call(
     // arguments, `out` and the value that holds the dictionary stay borrowed until the call returns.
     unsafe {
         if let Some(value) = selfdict {
-            execution.selfdict = value.data.dict;
+            execution.selfdict = value.dict_ptr();
         }
         evaluator::userfunc::reovim_user_call_func(
             name.data,

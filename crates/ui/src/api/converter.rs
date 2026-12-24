@@ -8,7 +8,7 @@ use crate::{
     allocation::{self, Arena},
     event_args::{self, ApiValue, ContentMut},
     value::{
-        self, Payload, Value,
+        self, TypedPayload, Value,
         expression::evaluator::{parser::encoding, userfunc},
     },
 };
@@ -401,51 +401,27 @@ mod tests {
 
     #[test]
     fn primitive_object_and_direct_leaf_classify_typvals_without_unsafe() {
-        let num = Value {
-            kind: 1,
-            lock: 0,
-            data: Payload { number: 42 },
-        };
+        let num = Value::new(TypedPayload::Number(42));
         assert!(direct_leaf(&num));
         assert_eq!(primitive_object(&num).map(|o| o.kind), Some(2));
 
-        let flt = Value {
-            kind: 6,
-            lock: 0,
-            data: Payload { float: 3.5 },
-        };
+        let flt = Value::new(TypedPayload::Float(3.5));
         assert!(direct_leaf(&flt));
         assert_eq!(primitive_object(&flt).map(|o| o.kind), Some(3));
 
-        let boolean = Value {
-            kind: 7,
-            lock: 0,
-            data: Payload { small: 1 },
-        };
+        let boolean = Value::new(TypedPayload::Bool(1));
         assert!(direct_leaf(&boolean));
         assert_eq!(primitive_object(&boolean).map(|o| o.kind), Some(1));
 
-        let nil_val = Value {
-            kind: 8,
-            lock: 0,
-            data: Payload { small: 0 },
-        };
+        let nil_val = Value::new(TypedPayload::Special(0));
         assert!(direct_leaf(&nil_val));
         assert_eq!(primitive_object(&nil_val).map(|o| o.kind), Some(0));
 
-        let string_val = Value {
-            kind: 2,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let string_val = Value::new(TypedPayload::Text(core::ptr::null_mut()));
         assert!(direct_leaf(&string_val));
         assert!(primitive_object(&string_val).is_none());
 
-        let list_val = Value {
-            kind: 4,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let list_val = Value::new(TypedPayload::List(core::ptr::null_mut()));
         assert!(!direct_leaf(&list_val));
         assert!(primitive_object(&list_val).is_none());
     }

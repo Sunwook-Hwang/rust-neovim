@@ -9,6 +9,7 @@ use super::{
     retired,
 };
 use crate::allocation::reovim_xstrdup as duplicate;
+use crate::value::TypedPayload;
 use crate::value::{self, Value};
 use core::{
     ffi::{CStr, c_void},
@@ -411,7 +412,7 @@ pub(crate) fn reovim_qf_get_entry(list: &List, n: i32, dir: i32, index: &mut i32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{Callback, Payload};
+    use crate::value::{Callback, TypedPayload};
 
     fn make_entry(buffer: i32, line: i32, valid: i8) -> Entry {
         Entry {
@@ -430,11 +431,7 @@ mod tests {
             visual: 0,
             cleared: 0,
             kind: 0,
-            user: Value {
-                kind: 0,
-                lock: 0,
-                data: Payload { number: 0 },
-            },
+            user: Value::new(TypedPayload::Unknown),
             valid,
         }
     }

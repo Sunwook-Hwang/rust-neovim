@@ -11,7 +11,7 @@ use crate::{
     allocation::reovim_xmalloc,
     ex_command::ExCommand,
     upcalls_l4_eval as l4e,
-    value::{Payload, Value, expr_types::EvalArg},
+    value::{TypedPayload, Value, expr_types::EvalArg},
 };
 use core::{ffi::c_void, ptr};
 
@@ -41,11 +41,7 @@ macro_rules! command {
     };
 }
 command!(reovim_ex_eval, e, {
-    let mut value = Value {
-        kind: 0,
-        lock: 0,
-        data: Payload { number: 0 },
-    };
+    let mut value = Value::new(TypedPayload::Unknown);
     let mut context = EvalArg::for_command(e.skip != 0);
     if l4e::reovim_upcall_l4e_x_eval0(
         ptr::null(),

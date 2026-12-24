@@ -840,14 +840,17 @@ fn f_indent(args: &mut Value, ret: &mut Value) {
     // SAFETY: `args` and `ret` are valid mutable `Value` refs; `curbuf` is live.
     unsafe {
         let n = retired::native_edit_lnum(args);
-        ret.data.number = if n >= 1
-            && n <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
-                .read(reovim_state::typed_refs::buf::LINES)
-        {
-            i64::from(retired::entry_get_indent_lnum(n))
-        } else {
-            -1
-        };
+        ret.set_number(
+            if n >= 1
+                && n
+                    <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                        .read(reovim_state::typed_refs::buf::LINES)
+            {
+                i64::from(retired::entry_get_indent_lnum(n))
+            } else {
+                -1
+            },
+        );
     }
 }
 export!(reovim_f_indent,(args:*mut Value,ret:*mut Value,_data:*mut c_void) -> () => f_indent(&mut *args, &mut *ret));
@@ -861,10 +864,10 @@ fn f_lispindent(args: &mut Value, ret: &mut Value) {
                 .read(reovim_state::typed_refs::buf::LINES)
         {
             set_cursor_line(n);
-            ret.data.number = i64::from(retired::entry_get_lisp_indent());
+            ret.set_number(i64::from(retired::entry_get_lisp_indent()));
             set_cursor(pos);
         } else {
-            ret.data.number = -1;
+            ret.set_number(-1);
         }
     }
 }

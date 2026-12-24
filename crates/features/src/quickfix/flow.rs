@@ -6,6 +6,7 @@ use super::{
     retired,
 };
 use crate::allocation::reovim_xstrdup as duplicate;
+use crate::value::TypedPayload;
 use crate::{
     filesystem::{os_isdir, os_path_exists},
     paths::native::join,
@@ -532,7 +533,7 @@ pub(super) fn reovim_qf_process_line(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::Payload;
+    use crate::value::TypedPayload;
 
     #[test]
     fn format_prefix_classifies_all_errorformat_codes() {
@@ -568,11 +569,7 @@ mod tests {
             visual: 0,
             cleared: 0,
             kind: 0,
-            user: Value {
-                kind: 0,
-                lock: 0,
-                data: Payload { number: 0 },
-            },
+            user: Value::new(TypedPayload::Unknown),
             valid: 1,
         };
         let fields = Fields {

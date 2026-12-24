@@ -1,5 +1,6 @@
 //! ShaDa entry ownership and bounded, timestamp-ordered history merging.
 use super::*;
+use crate::value::TypedPayload;
 use crate::{
     decoration::ApiDict,
     value::abi_types::HistoryEntry,
@@ -125,13 +126,7 @@ impl EntryData {
             }),
             6 => Self::Variable(Variable {
                 name: ptr::null_mut(),
-                value: Value {
-                    kind: 0,
-                    lock: 0,
-                    data: crate::value::Payload {
-                        pointer: ptr::null_mut(),
-                    },
-                },
+                value: Value::new(TypedPayload::Unknown),
             }),
             7 => Self::GlobalMark(Mark {
                 name: b'"',

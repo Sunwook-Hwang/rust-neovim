@@ -194,12 +194,12 @@ fn variable_allowed(v: &Value) -> bool {
         match v.kind {
             3 | 9 => false,
             5 => {
-                let d = v.data.dict;
+                let d = v.dict_ptr();
                 let id = get_copy_id();
                 set_ref_in_ht(&raw mut (*d).table, id, ptr::null_mut()) || (*d).copy_id != id
             }
             4 => {
-                let l = v.data.list;
+                let l = v.list_ptr();
                 let id = get_copy_id();
                 set_ref_in_list_items(l, id, ptr::null_mut()) || (*l).copy_id != id
             }

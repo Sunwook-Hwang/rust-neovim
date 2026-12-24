@@ -2,6 +2,7 @@
 use super::arguments::reovim_cmd_one_letter;
 pub use crate::ex_cmds_table::Definition;
 use crate::ex_cmds_table::Handler;
+use crate::value::TypedPayload;
 use crate::{
     allocation::reovim_xstrdup,
     completion::{
@@ -309,8 +310,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
         let mut name = crate::value::control::reovim_value_get_string(arguments.cast())
             .cast::<u8>()
             .cast_mut();
-        (*result).kind = 2;
-        (*result).data.string = ptr::null_mut();
+        (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
         while *name == b':' {
             name = name.add(1);
         }
@@ -335,7 +335,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
         } else {
             commands()[index as usize].name.as_ptr().cast()
         };
-        (*result).data.string = reovim_xstrdup(name);
+        (*result).set_owned_string(reovim_xstrdup(name));
     }
 }
 /// # Safety

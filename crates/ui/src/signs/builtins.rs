@@ -105,7 +105,7 @@ pub(crate) fn f_sign_define(args: &[Value], ret: &mut Value) {
         }
         return;
     }
-    ret.data.number = -1;
+    ret.set_number(-1);
     let mut name_buf = [0u8; 65];
     let Some(name) = get_cstr(arg0, &mut name_buf) else {
         return;
@@ -116,7 +116,7 @@ pub(crate) fn f_sign_define(args: &[Value], ret: &mut Value) {
     let dict = arg1
         .filter(|v| v.kind() == TypvalKind::Dict)
         .and_then(|tv| tv.as_raw().as_dict());
-    ret.data.number = i64::from(sign_define_from_dict(Some(name), dict));
+    ret.set_number(i64::from(sign_define_from_dict(Some(name), dict)));
 }
 
 pub(crate) fn f_sign_getdefined(args: &[Value], ret: &mut Value) {
@@ -186,7 +186,7 @@ pub(crate) fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn f_sign_jump(args: &mut [Value], ret: &mut Value) {
-    ret.data.number = -1;
+    ret.set_number(-1);
     let [arg0, arg1, arg2, ..] = args else {
         return;
     };
@@ -206,7 +206,7 @@ pub(crate) fn f_sign_jump(args: &mut [Value], ret: &mut Value) {
     let Some(buf) = resolve_buffer_arg(arg2) else {
         return;
     };
-    ret.data.number = i64::from(sign_jump(id, group, buf));
+    ret.set_number(i64::from(sign_jump(id, group, buf)));
 }
 
 pub(crate) fn sign_place_from_dict(
@@ -301,7 +301,7 @@ pub(crate) fn sign_place_from_dict(
 }
 
 pub(crate) fn f_sign_place(args: &mut [Value], ret: &mut Value) {
-    ret.data.number = -1;
+    ret.set_number(-1);
     if check_optional_nonnull_dict(args, 4).is_none() {
         return;
     }
@@ -321,13 +321,13 @@ pub(crate) fn f_sign_place(args: &mut [Value], ret: &mut Value) {
     } else {
         (prefix, None)
     };
-    ret.data.number = i64::from(sign_place_from_dict(
+    ret.set_number(i64::from(sign_place_from_dict(
         head.first(),
         head.get(1),
         head.get(2),
         tail,
         dict,
-    ));
+    )));
 }
 
 pub(crate) fn f_sign_placelist(args: &[Value], ret: &mut Value) {
@@ -347,16 +347,16 @@ pub(crate) fn f_sign_undefine(args: &[Value], ret: &mut Value) {
         }
         return;
     }
-    ret.data.number = -1;
+    ret.set_number(-1);
     if arg0.is_unknown() {
         free_signs();
-        ret.data.number = 0;
+        ret.set_number(0);
     } else {
         let mut name_buf = [0u8; 65];
         if let Some(name) = get_cstr(arg0, &mut name_buf)
             && sign_undefine_by_name(name) == 1
         {
-            ret.data.number = 0;
+            ret.set_number(0);
         }
     }
 }
@@ -391,7 +391,7 @@ pub(crate) fn sign_unplace_from_dict(group_tv: Option<&Value>, dict: Option<&Dic
 }
 
 pub(crate) fn f_sign_unplace(args: &[Value], ret: &mut Value) {
-    ret.data.number = -1;
+    ret.set_number(-1);
     if !check_str_arg(args, 0) || !optional_dict(args, 1) {
         return;
     }
@@ -400,7 +400,7 @@ pub(crate) fn f_sign_unplace(args: &[Value], ret: &mut Value) {
         .map(TypvalRef::from_ref)
         .filter(|v| !v.is_unknown())
         .and_then(|tv| tv.as_raw().as_dict());
-    ret.data.number = i64::from(sign_unplace_from_dict(args.first(), dict));
+    ret.set_number(i64::from(sign_unplace_from_dict(args.first(), dict)));
 }
 
 pub(crate) fn f_sign_unplacelist(args: &[Value], ret: &mut Value) {

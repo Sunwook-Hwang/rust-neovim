@@ -359,7 +359,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
                 let tv = &(*li).value;
                 if tv.kind == crate::value::LIST {
                     let mut p: *const u8 = ptr::null();
-                    let score = entry_get_spellword(tv.data.list.cast(), &mut p);
+                    let score = entry_get_spellword(tv.list_ptr().cast(), &mut p);
                     visit(ctx, p, score);
                 }
                 li = (*li).next;

@@ -27,7 +27,7 @@ use crate::{
     garray::ga_grow,
     options::{field, load},
     value::{
-        self, List, Payload, Value,
+        self, List, TypedPayload, Value,
         {abi_types::ScriptContext, expr_types::StackEntry},
     },
 };
@@ -227,11 +227,7 @@ fn reovim_stacktrace_push_item(
             file.map_or(ptr::null(), |s| s.as_ptr().cast()),
             -1,
         );
-        let tv = Value {
-            kind: 5,
-            lock: 1,
-            data: Payload { dict: d },
-        };
+        let tv = Value::with_lock(TypedPayload::Dict(d), 1);
         value::reovim_tv_list_append_tv(list, &tv);
     }
 }

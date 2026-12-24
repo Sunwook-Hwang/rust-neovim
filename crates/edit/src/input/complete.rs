@@ -1,6 +1,7 @@
 //! Insert completion predicates and match ownership borrow the native completion state.
 // Native callbacks can change the interrupt flag through raw host pointers.
 #![allow(clippy::while_immutable_condition)]
+use crate::value::TypedPayload;
 use crate::{
     cursor::{
         buf_line_count, buf_line_len, check_cursor, curbuf, cursor_pos, curwin, win_flags_and_not,
@@ -3937,7 +3938,7 @@ fn get_insert_callback(kind: i32) -> *mut Callback {
 fn value_list_ptr(v: ValueRef<'_>) -> Option<*mut List> {
     (v.kind() == 4).then(|| {
         // SAFETY: `v.kind() == 4` selects the `data.list` union variant of `Value`.
-        unsafe { (*v.as_ptr()).data.list }
+        unsafe { (*v.as_ptr()).list_ptr() }
     })
 }
 
@@ -3948,7 +3949,7 @@ fn value_as_dict(v: ValueRef<'_>) -> Option<(DictRef<'_>, *mut Dict)> {
     // SAFETY: `v.kind() == 5` selects the `data.dict` union variant of `Value`,
     // which is either null or a live `Dict` for the lifetime of `v`.
     unsafe {
-        let raw = (*v.as_ptr()).data.dict;
+        let raw = (*v.as_ptr()).dict_ptr();
         DictRef::from_raw(raw).map(|dref| (dref, raw))
     }
 }
@@ -6855,16 +6856,8 @@ fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
         base.data
     };
     let mut arguments = [
-        Value {
-            kind: 1,
-            lock: 0,
-            data: crate::value::Payload { number: 0 },
-        },
-        Value {
-            kind: 2,
-            lock: 0,
-            data: crate::value::Payload { string: base_ptr },
-        },
+        Value::new(TypedPayload::Number(0)),
+        Value::new(TypedPayload::Text(base_ptr)),
         Value::unknown(),
     ];
     let position = cursor_pos(curwin());
@@ -7532,18 +7525,8 @@ fn get_userdefined_compl_info(
         callback = get_insert_callback(cmode);
     }
     let mut arguments = [
-        Value {
-            kind: 1,
-            lock: 0,
-            data: crate::value::Payload { number: 1 },
-        },
-        Value {
-            kind: 2,
-            lock: 0,
-            data: crate::value::Payload {
-                string: c"".as_ptr().cast_mut().cast(),
-            },
-        },
+        Value::new(TypedPayload::Number(1)),
+        Value::new(TypedPayload::Text(c"".as_ptr().cast_mut().cast())),
         Value::unknown(),
     ];
     let position = cursor_pos(curwin());
@@ -9615,13 +9598,7 @@ mod arena_tests {
                 size: len,
             },
             display: [ptr::null_mut(); 4],
-            user_data: Value {
-                kind: 0,
-                lock: 0,
-                data: crate::value::Payload {
-                    pointer: ptr::null_mut(),
-                },
-            },
+            user_data: Value::new(TypedPayload::Unknown),
             filename: ptr::null_mut(),
             flags: 0,
             number: -1,

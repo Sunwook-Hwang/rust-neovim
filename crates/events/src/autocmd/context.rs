@@ -4,7 +4,7 @@ use crate::{
     event::multiqueue::{self, Event},
     hashtab,
     script::api_object::{ApiError, ApiObject},
-    value::{self, Dict, Payload, Value, abi_types::AutoCommandSave},
+    value::{self, Dict, TypedPayload, Value, abi_types::AutoCommandSave},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -440,11 +440,7 @@ fn deferred(argv: *mut *mut c_void) {
                 let items =
                     core::slice::from_raw_parts((*data).data.dict.items, (*data).data.dict.size);
                 for &item in items {
-                    let mut tv = Value {
-                        kind: 0,
-                        lock: 0,
-                        data: Payload { number: 0 },
-                    };
+                    let mut tv = Value::new(TypedPayload::Unknown);
                     super::retired::object_to_vim(item.value, &mut tv, &mut error);
                     if error.kind != 0 {
                         super::retired::api_clear_error(&mut error);

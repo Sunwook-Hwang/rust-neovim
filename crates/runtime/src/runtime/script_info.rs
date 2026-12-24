@@ -113,7 +113,7 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
             ..Match::default()
         };
         if args.kind == 5 {
-            let dict = args.data.dict;
+            let dict = args.dict_ptr();
             let sid = value::reovim_tv_dict_find(dict, c"sid".as_ptr().cast(), 3);
             let mut buffer = [0u8; 65];
             if sid.is_null() {

@@ -1,5 +1,6 @@
 //! Lua standard-library string, regular-expression and scoped-value control.
 use super::*;
+use crate::value::TypedPayload;
 use crate::value::{Dict, DictItem};
 use core::ffi::c_void;
 use reovim_base::arena::TabpageId;
@@ -556,20 +557,12 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
         }
         value::reovim_tv_dict_item_remove(dict, item);
     } else {
-        let mut input = Value {
-            kind: 0,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let mut input = Value::new(TypedPayload::Unknown);
         lua.push_value(4);
         if !reovim_lua_pop_value(lua, &mut input) {
             lua.raise_error("Couldn't convert lua value");
         }
-        let mut old = Value {
-            kind: 0,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let mut old = Value::new(TypedPayload::Unknown);
         if item.is_null() {
             item = value::reovim_tv_dict_item_alloc_len(key, len);
             value::reovim_tv_dict_add(dict, item);

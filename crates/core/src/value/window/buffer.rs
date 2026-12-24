@@ -1095,7 +1095,7 @@ fn buf_set_changedtick(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'
     unsafe {
         let value = b.field_ptr(buf::TICK_VALUE).cast::<Value>();
         let mut old = *value;
-        (*value).data.number = tick;
+        (*value).set_number(tick);
         let dictionary = b.read(buf::VARS).cast::<Dict>();
         let queue = ptr::addr_of_mut!((*dictionary).watchers);
         if (*queue).next != queue {

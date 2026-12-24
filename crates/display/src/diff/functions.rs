@@ -53,7 +53,7 @@ pub(super) fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args);
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args);
-        (*ret).data.number = i64::from(filler_lines(line));
+        (*ret).set_number(i64::from(filler_lines(line)));
     }
 }
 
@@ -136,6 +136,6 @@ pub(super) fn reovim_f_diff_hl_id(args: *const Value, ret: *mut Value, hl: &High
         *CACHE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = c;
-        (*ret).data.number = i64::from(c.id);
+        (*ret).set_number(i64::from(c.id));
     }
 }

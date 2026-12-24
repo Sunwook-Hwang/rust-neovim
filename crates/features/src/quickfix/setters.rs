@@ -1,6 +1,7 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
 use super::{Entry, List, Stack, control, flow, retired};
 use crate::safe_facade::{DictMut, DictRef, TypvalKind, TypvalRef};
+use crate::value::TypedPayload;
 use crate::value::{self, Callback, Dict, DictItem, List as Values, Value};
 use core::{mem::size_of, ptr};
 
@@ -452,7 +453,7 @@ pub(crate) fn reovim_qf_set_properties(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{Payload, UNKNOWN};
+    use crate::value::{TypedPayload, UNKNOWN};
 
     fn make_entry(buffer: i32, line: i32, column: i32) -> Entry {
         Entry {
@@ -472,11 +473,7 @@ mod tests {
             valid: 1,
             kind: 0,
             cleared: 0,
-            user: Value {
-                kind: UNKNOWN,
-                lock: 0,
-                data: Payload { number: 0 },
-            },
+            user: Value::new(TypedPayload::Unknown),
         }
     }
 

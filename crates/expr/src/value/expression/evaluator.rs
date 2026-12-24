@@ -2701,7 +2701,7 @@ evaluation!(prepare_vimvar, reovim_prepare_vimvar, (e, index: i32, saved: *mut V
         ptr::copy_nonoverlapping(ptr::addr_of!((*item).value), saved, 1);
         let value = &mut (*item).value;
         // `saved` owns the payload now, so the variable keeps only its kind.
-        *value = Value::from_scalar(ScalarSnapshot::NullContainer(value.kind), value.lock);
+        value.forget_payload();
         if value.kind == UNKNOWN {
             (crate::value::typval_retired::reovim_value_hash_add)(
                 ptr::addr_of_mut!((*eval_host::vim_dict()).table),

@@ -5,6 +5,7 @@ use crate::allocation::reovim_xstrdup as copy_text;
 use crate::options::{bytes, field, load};
 use crate::safe_facade::{DictMut, DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
 use crate::text::reovim_text_skipwhite as skipwhite;
+use crate::value::TypedPayload;
 use crate::value::window::host::{
     curbuf_live, curbuf_live_mut, curwin_live, curwin_live_mut, lastwin_live, windows_live_iter,
 };
@@ -2236,10 +2237,10 @@ safe_export!(reovim_call_user_expand_func, (callback:UserExpand,xp:&Expand) -> *
     pattern_buf.extend_from_slice(core::slice::from_raw_parts(xp.pattern.get(), length));
     pattern_buf.push(0);
     let mut arguments = [
-        crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:pattern_buf.as_mut_ptr()}},
-        crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:xp.line.get().cast_mut()}},
-        crate::value::Value{kind:1,lock:0,data:crate::value::Payload{number:xp.column.get() as i64}},
-        crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}},
+        crate::value::Value::new(TypedPayload::Text(pattern_buf.as_mut_ptr())),
+        crate::value::Value::new(TypedPayload::Text(xp.line.get().cast_mut())),
+        crate::value::Value::new(TypedPayload::Number(xp.column.get() as i64)),
+        crate::value::Value::new(TypedPayload::Unknown),
     ];
     *crate::options::host::current_context().cast_mut() = xp.script_context.get();
     let result = callback(name.cast(), 3, arguments.as_mut_ptr().cast());
@@ -2337,7 +2338,7 @@ safe_export!(reovim_ExpandUserList, (xp:&Expand,matches:*mut *mut *mut u8,count:
     1
 });
 safe_export!(reovim_ExpandUserLua, (xp:&Expand,count:*mut i32,matches:*mut *mut *mut u8) -> i32, {
-    let mut value = crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}};
+    let mut value = crate::value::Value::new(TypedPayload::Unknown);
     crate::options::host::call_user_lua(xp.as_raw(),&mut value);
     let Some(list_ptr) = TypvalRef::from_ref(&value).as_list_ptr() else {
         TypvalMut::from_mut(&mut value).clear();
@@ -3722,7 +3723,7 @@ safe_export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:
 });
 safe_export!(reovim_f_getcompletiontype, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
-    (*result).kind = 2; (*result).data.string = ptr::null_mut();
+    (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
     if !crate::value::arg_check::ArgType::String.check(&*arguments, 0) { return; }
     let value = TypvalRef::from_ref(&*arguments)
         .as_str_ptr()
@@ -3730,7 +3731,7 @@ safe_export!(reovim_f_getcompletiontype, (arguments:*mut crate::value::Value,res
     let xp = &Expand::initial();
     let length = bytes(value).len() as i32;
     reovim_set_cmd_context(xp,value.cast_mut(),length,length,0);
-    (*result).data.string = crate::completion::user_context::usercmd_retired::cmdcomplete_type_to_str(xp.context.get(),xp.argument.get());
+    (*result).set_owned_string(crate::completion::user_context::usercmd_retired::cmdcomplete_type_to_str(xp.context.get(),xp.argument.get()));
     reovim_ExpandCleanup(xp);
 });
 safe_export!(reovim_f_cmdcomplete_info, (_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
@@ -4996,7 +4997,7 @@ fn command_color_error(
     crate::message::smsg_fmt(HLF_E, format, args);
 }
 safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
-    use crate::value::{Value,Payload,Callback};
+    use crate::value::{Value,TypedPayload,Callback};
     let colored=command_field::<c_void>(line,17);
     let cache=field::<*mut u8>(colored,crate::options::CMDLINE_COLOR_CACHE_TEXT);
     let prompt=command_load::<u32>(line,15);
@@ -5005,8 +5006,8 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
     let colors=field::<PreviewVector>(colored,crate::options::CMDLINE_COLORED_VECTOR);
     (*colors).size=0;
     if text.is_null() || *text==0 { crate::allocation::xfree((*cache).cast());*cache=ptr::null_mut();return true; }
-    let mut arg=Value{kind:2,lock:0,data:Payload{string:text}};
-    let mut value=Value{kind:0,lock:0,data:Payload{number:0}};
+    let mut arg=Value::new(TypedPayload::Text(text));
+    let mut value=Value::new(TypedPayload::Unknown);
     let mut allocated=false;
     // From g:Nvim_color_cmdline: released below, unlike the callback of the prompt.
     let mut global=Callback::None;
@@ -5034,7 +5035,7 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
         let length=command_load::<i32>(line,2);
         if *text.add(length as usize)!=0 {
             allocated=true;
-            arg.data.string=crate::allocation::xmemdupz(text.cast(), length as usize);
+            arg.set_owned_string(crate::allocation::xmemdupz(text.cast(), length as usize));
         }
         *crate::completion::ex_getln_retired::c_reovim_cmdline_color_interrupted()=false;
         let mut tried=[0usize; 16];
@@ -5097,7 +5098,7 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
     crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut global);
     crate::allocation::xfree((*cache).cast());
     *field::<u32>(colored,crate::options::CMDLINE_COLOR_CACHE_PROMPT)=command_load(line,15);
-    *cache=if allocated { arg.data.string } else {
+    *cache=if allocated { arg.text_ptr() } else {
         let length=command_load::<i32>(line,2) as usize;
         crate::allocation::xmemdupz(command_load::<*mut u8>(line,0).cast(), length)
     };
@@ -5445,7 +5446,7 @@ safe_export!(reovim_f_getcmdprompt, (_arguments:*mut crate::value::Value,result:
     let line=reovim_get_ccline_ptr();
     (*result).kind=2;
     let prompt=if line.is_null() { ptr::null_mut() } else { command_load::<*mut u8>(line,7) };
-    (*result).data.string=if prompt.is_null() { ptr::null_mut() } else { copy_text(prompt) };
+    (*result).set_owned_string(if prompt.is_null() { ptr::null_mut() } else { copy_text(prompt) });
 });
 safe_export!(reovim_f_setcmdpos, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
@@ -5462,12 +5463,12 @@ safe_export!(reovim_getexline, (character:i32,_cookie:*mut c_void,indent:i32,_co
 safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result:*mut crate::value::Value,dialog:bool,secret:bool) -> (), {
 
     use crate::value::{Value,Payload,Callback};
-    (*result).kind=2;(*result).data.string=ptr::null_mut();
+    (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
     if *crate::options::host::preview_active() { return; }
     let prompt;
     let mut initial=c"".as_ptr().cast::<u8>();
     let mut cancel=ptr::null();
-    let mut cancel_value=Value{kind:0,lock:0,data:Payload{number:0}};
+    let mut cancel_value=Value::new(TypedPayload::Unknown);
     let mut completion=ptr::null();
     let mut callback=Callback::None;
     let mut prompt_buffer=[0u8;65];let mut initial_buffer=[0u8;65];
@@ -5498,7 +5499,7 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
             let arg2 = TypvalRef::from_ref(&*arguments.add(2));
             if !arg2.is_unknown() {
                 let Some(third) = arg2.to_cstr_ptr(&mut cancel_buffer) else { return; };
-                if dialog { cancel_value.kind=2;cancel_value.data.string=third.cast_mut();cancel=&cancel_value; }
+                if dialog { cancel_value.set_payload(TypedPayload::Text(third.cast_mut()));cancel=&cancel_value; }
                 else { completion=third; }
             }
         }
@@ -5518,9 +5519,9 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
     reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
     crate::options::host::cmdline_stuff_read_buffer(initial);
     let busy = reovim_base::editor_globals::ex_normal_busy();reovim_base::editor_globals::set_ex_normal_busy(0);
-    (*result).data.string=reovim_getcmdline_prompt(if secret { 0 } else { b'@' as i32 },tail,crate::options::retired::get_echo_hl_id(),kind,argument,callback,false,ptr::null_mut());
+    (*result).set_owned_string(reovim_getcmdline_prompt(if secret { 0 } else { b'@' as i32 },tail,crate::options::retired::get_echo_hl_id(),kind,argument,callback,false,ptr::null_mut()));
     reovim_base::editor_globals::set_ex_normal_busy(busy);
-    if (*result).data.string.is_null() && !cancel.is_null() { crate::value::reovim_tv_copy(cancel,result); }
+    if (*result).text_ptr().is_null() && !cancel.is_null() { crate::value::reovim_tv_copy(cancel,result); }
     crate::allocation::xfree(argument.cast());
     reovim_base::editor_globals::set_need_wait_return(false);
     reovim_base::editor_globals::set_msg_didout(false);

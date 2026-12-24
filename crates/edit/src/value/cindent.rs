@@ -4726,7 +4726,7 @@ fn f_cindent(argvars: &mut crate::value::Value, rettv: &mut crate::value::Value)
     } else {
         -1
     };
-    rettv.data.number = number;
+    rettv.set_number(number);
 }
 export!(reovim_f_cindent,(argvars:*mut c_void,rettv:*mut c_void,_fptr:*mut c_void) -> () => {
     f_cindent(&mut *argvars.cast::<crate::value::Value>(), &mut *rettv.cast::<crate::value::Value>())

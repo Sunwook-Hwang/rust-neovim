@@ -311,7 +311,7 @@ fn expr_core(e: &ExCommand<'_>, tv: *mut Value) -> i32 {
     // SAFETY: Caller guarantees `e` and `tv` are valid pointers.
     unsafe {
         let (s, win) = command::allocated_stack(e.cmdidx);
-        if !is_valid_expr_value((*tv).kind, !(*tv).data.string.is_null()) {
+        if !is_valid_expr_value((*tv).kind, !(*tv).text_ptr().is_null()) {
             intake_error(3);
             return 0;
         }

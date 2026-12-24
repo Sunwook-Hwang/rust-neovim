@@ -1,6 +1,7 @@
 //! Recursive value locks share Native depth state across reentrant diagnostics.
 use super::expr_types::Partial;
 use super::*;
+use crate::value::TypedPayload;
 /// Pure Safe Rust lock mutation preserving `VAR_FIXED` (2) immutability.
 fn change_lock(value: &mut i32, lock: bool) {
     if *value != 2 {
@@ -38,13 +39,13 @@ pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, che
         change_lock(&mut (*value).lock, lock);
         match (*value).kind {
             BLOB => {
-                let blob = (*value).data.blob;
+                let blob = (*value).blob_ptr();
                 if !blob.is_null() && can_mutate_container_lock((*blob).refs, check_refs) {
                     change_lock(&mut (*blob).lock, lock);
                 }
             }
             LIST => {
-                let list = (*value).data.list;
+                let list = (*value).list_ptr();
                 if !list.is_null() && can_mutate_container_lock((*list).refs, check_refs) {
                     change_lock(&mut (*list).lock, lock);
                     if should_recurse_lock(deep) {
@@ -62,7 +63,7 @@ pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, che
                 }
             }
             DICT => {
-                let dict = (*value).data.dict;
+                let dict = (*value).dict_ptr();
                 if !dict.is_null() && can_mutate_container_lock((*dict).refs, check_refs) {
                     change_lock(&mut (*dict).lock, lock);
                     if should_recurse_lock(deep) {
@@ -126,9 +127,9 @@ pub unsafe extern "C" fn parse_sort_args(args: *mut Value, info: *mut SortInfo) 
             return 1;
         }
         if (*arg).kind == FUNC {
-            (*info).function = (*arg).data.string;
+            (*info).function = (*arg).text_ptr();
         } else if (*arg).kind == PARTIAL {
-            (*info).partial = (*arg).data.pointer.cast();
+            (*info).partial = (*arg).partial_ptr();
         } else {
             let mut error = false;
             let number = reovim_tv_get_number_chk(arg, &mut error) as i32;
@@ -180,7 +181,7 @@ pub unsafe extern "C" fn parse_sort_args(args: *mut Value, info: *mut SortInfo) 
             if !crate::value::arg_check::ArgType::Dict.check(&*args.add(2), 2) {
                 return 0;
             }
-            (*info).selfdict = (*args.add(2)).data.dict;
+            (*info).selfdict = (*args.add(2)).dict_ptr();
         }
         1
     }
@@ -258,7 +259,7 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
                 first = if (*bv).kind != STRING || (*info).numeric {
                     c"'".as_ptr().cast()
                 } else {
-                    (*av).data.string.cast_const()
+                    (*av).text_ptr().cast_const()
                 };
             } else {
                 owned_a = crate::upcalls_l4_eval::reovim_upcall_l4e_x_encode_tv2string(
@@ -272,7 +273,7 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
                 second = if (*av).kind != STRING || (*info).numeric {
                     c"'".as_ptr().cast()
                 } else {
-                    (*bv).data.string.cast_const()
+                    (*bv).text_ptr().cast_const()
                 };
             } else {
                 owned_b = crate::upcalls_l4_eval::reovim_upcall_l4e_x_encode_tv2string(
@@ -332,18 +333,10 @@ pub unsafe extern "C" fn item_compare_function(
         } else {
             crate::upcalls_l4_eval::reovim_upcall_l4e_x_partial_name(partial).cast_const()
         };
-        let mut argv = [Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        }; 3];
+        let mut argv = [Value::new(TypedPayload::Unknown); 3];
         reovim_tv_copy(ptr::addr_of!((*(*a).item).value), &mut argv[0]);
         reovim_tv_copy(ptr::addr_of!((*(*b).item).value), &mut argv[1]);
-        let mut value = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let mut value = Value::new(TypedPayload::Unknown);
         let mut execution = expr_types::FuncExec::evaluated();
         execution.partial = partial;
         execution.selfdict = (*info).selfdict;
@@ -463,7 +456,7 @@ pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
             {
                 // Integer string representations are unique, and uniq only needs
                 // equality. Keep callbacks and non-default comparison modes intact.
-                i32::from((*previous).value.data.number != (*item).value.data.number)
+                i32::from((*previous).value.as_number() != (*item).value.as_number())
             } else {
                 item_compare(first, second, true)
             };
@@ -499,7 +492,7 @@ pub unsafe extern "C" fn sort_uniq(args: *mut Value, result: *mut Value, sort: b
         let old = *crate::value::typval_retired::ctrl_hf::sort_info();
         *crate::value::typval_retired::ctrl_hf::sort_info() = info;
         'operation: {
-            let list = (*args).data.list;
+            let list = (*args).list_ptr();
             let locked = if list.is_null() { 2 } else { (*list).lock };
             if (crate::value::typval_retired::reovim_value_lock)(
                 locked,
@@ -512,8 +505,7 @@ pub unsafe extern "C" fn sort_uniq(args: *mut Value, result: *mut Value, sort: b
             ) {
                 break 'operation;
             }
-            (*result).kind = LIST;
-            (*result).data.list = list;
+            (*result).set_payload(TypedPayload::List(list));
             if !list.is_null() {
                 (*list).refs += 1;
             }
@@ -553,10 +545,10 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
     unsafe {
         (*value).lock = 0;
         if (*value).kind == PARTIAL {
-            let partial = (*value).data.pointer.cast::<Partial>();
+            let partial = (*value).partial_ptr();
             if !partial.is_null() && (*partial).refs.get() > 1 {
                 (*partial).refs.update(|refs| refs - 1);
-                (*value).data.pointer = ptr::null_mut();
+                (*value).forget_payload();
                 return 1;
             }
         } else {
@@ -568,7 +560,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
             if function.cast_const() != crate::value::typval_retired::ctrl_hf::empty_string() {
                 crate::allocation::xfree(function.cast());
             }
-            (*value).data.string = ptr::null_mut();
+            (*value).forget_payload();
         }
         2
     }
@@ -578,7 +570,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
 pub unsafe extern "C" fn reovim_value_clear_func_end(value: *mut Value, copy_id: i32) {
     unsafe {
         if (*value).kind == PARTIAL {
-            let partial = (*value).data.pointer.cast::<Partial>();
+            let partial = (*value).partial_ptr();
             if partial.is_null() {
                 return;
             }
@@ -587,7 +579,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_end(value: *mut Value, copy_id:
             (*partial).argc = 0;
             assert!((*partial).refs.get() <= 1);
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref(partial.cast());
-            (*value).data.pointer = ptr::null_mut();
+            (*value).forget_payload();
             assert_eq!((*value).lock, 0);
         }
     }
@@ -598,8 +590,8 @@ pub unsafe extern "C" fn reovim_value_clear_list_end(value: *mut Value) {
     unsafe {
         if !value.is_null() {
             assert_eq!((*value).kind, LIST);
-            reovim_tv_list_unref((*value).data.list);
-            (*value).data.list = ptr::null_mut();
+            reovim_tv_list_unref((*value).list_ptr());
+            (*value).forget_payload();
         }
     }
 }

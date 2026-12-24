@@ -10,6 +10,7 @@ use crate::api::incoming::{
 use crate::ffi::luajit::{lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunction};
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, OwnedLuaState, SafeLuaFn};
+use crate::value::TypedPayload;
 use core::ffi::CStr;
 use core::sync::atomic::Ordering;
 use std::{ffi::CString, io::Write as _};
@@ -299,8 +300,7 @@ unsafe fn exec_values(
     unsafe {
         if retired::check_secure() {
             if !result.is_null() {
-                (*result).kind = 1;
-                (*result).data.number = 0;
+                (*result).set_payload(TypedPayload::Number(0));
             }
             return;
         }
@@ -1675,11 +1675,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     if count > 20 {
         lua.raise_error("Function called with too many arguments");
     }
-    const EMPTY_VALUE: Value = Value {
-        kind: 0,
-        lock: 0,
-        data: crate::value::Payload { small: 0 },
-    };
+    const EMPTY_VALUE: Value = Value::new(TypedPayload::Unknown);
     let mut args = [EMPTY_VALUE; 21];
     // Mutable stack scratch for short NUL-free string arguments: Vimscript builtins
     // (e.g. `f_mkdir`) may mutate `argv[i].vval.v_string` in-place, so we must never
@@ -1694,21 +1690,11 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         match lua.type_at(slot) {
             0 => {
                 // LUA_TNIL -> VAR_SPECIAL (v:null)
-                args[idx] = Value {
-                    kind: 8,
-                    lock: 0,
-                    data: crate::value::Payload { small: 0 },
-                };
+                args[idx] = Value::new(TypedPayload::Special(0));
             }
             1 => {
                 // LUA_TBOOLEAN -> VAR_BOOL
-                args[idx] = Value {
-                    kind: 7,
-                    lock: 0,
-                    data: crate::value::Payload {
-                        small: i32::from(lua.to_bool(slot)),
-                    },
-                };
+                args[idx] = Value::new(TypedPayload::Bool(i32::from(lua.to_bool(slot))));
             }
             3 => {
                 // LUA_TNUMBER -> VAR_NUMBER or VAR_FLOAT
@@ -1717,19 +1703,9 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                     || number < (i64::MIN as f64)
                     || (number as i64) as f64 != number
                 {
-                    args[idx] = Value {
-                        kind: 6,
-                        lock: 0,
-                        data: crate::value::Payload { float: number },
-                    };
+                    args[idx] = Value::new(TypedPayload::Float(number));
                 } else {
-                    args[idx] = Value {
-                        kind: 1,
-                        lock: 0,
-                        data: crate::value::Payload {
-                            number: number as i64,
-                        },
-                    };
+                    args[idx] = Value::new(TypedPayload::Number(number as i64));
                 }
             }
             4 => {
@@ -1751,11 +1727,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                         "reovim_lua_call must never alias Lua-owned string memory into a mutable Value"
                     );
                     str_pos += slen + 1;
-                    args[idx] = Value {
-                        kind: 2,
-                        lock: 0,
-                        data: crate::value::Payload { string: dst_ptr },
-                    };
+                    args[idx] = Value::new(TypedPayload::Text(dst_ptr));
                     borrowed_mask |= 1u32 << converted;
                 } else {
                     lua.push_value(slot);
@@ -1780,11 +1752,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         reovim_base::editor_globals::set_suppress_errthrow(false);
         reovim_base::editor_globals::set_did_throw(false);
         reovim_base::editor_globals::set_did_emsg(0);
-        let mut result = Value {
-            kind: 1,
-            lock: 0,
-            data: crate::value::Payload { number: 0 },
-        };
+        let mut result = Value::new(TypedPayload::Number(0));
         let saved = reovim_api_indirect_reovim_lua_context();
         let mut tried = TryStorage([0u8; 128]);
         reovim_api_indirect_reovim_lua_try_enter(tried.0.as_mut_ptr().cast());
@@ -1848,20 +1816,18 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
             saved,
         );
         if error.kind == super::ERROR_NONE {
-            match result.kind {
-                1 => lua.push_number(result.data.number as f64),
-                2 => {
-                    let s = crate::lua::OwnedCAlloc::from_xmalloc(result.data.string);
+            match result.payload() {
+                TypedPayload::Number(number) => lua.push_number(number as f64),
+                TypedPayload::Text(_) => {
+                    let s = crate::lua::OwnedCAlloc::from_xmalloc(result.text_ptr());
                     if s.is_null() {
                         lua.push_bytes(&[]);
                     } else {
                         lua.push_cstr(core::ffi::CStr::from_ptr(s.as_ptr().cast()));
                     }
                 }
-                6 => lua.push_number(result.data.float),
-                7 if matches!(result.data.small, 0 | 1) => {
-                    lua.push_bool(result.data.small == 1)
-                }
+                TypedPayload::Float(float) => lua.push_number(float),
+                TypedPayload::Bool(small @ (0 | 1)) => lua.push_bool(small == 1),
                 _ => {
                     encode::push_value(lua, &mut result, 0);
                     crate::value::typval_retired::entry_tv_clear(&mut result);
@@ -2423,34 +2389,20 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::abi_types::Exarg)->()
 runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let args = [
-        Value {
-            kind: 2,
-            lock: 2,
-            data: Payload {
-                string: c"lua_debug> ".as_ptr().cast_mut().cast(),
-            },
-        },
-        Value {
-            kind: 0,
-            lock: 0,
-            data: Payload { number: 0 },
-        },
+        Value::with_lock(TypedPayload::Text(c"lua_debug> ".as_ptr().cast_mut().cast()), 2),
+        Value::new(TypedPayload::Unknown),
     ];
     loop {
         lua.set_top(0);
-        let mut input = Value {
-            kind: 0,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let mut input = Value::new(TypedPayload::Unknown);
         retired::get_user_input(args.as_ptr(), &mut input, false, false);
         let input = &mut input as *mut Value;
         if retired::ui_has(retired::UI_CMDLINE) {
-            { let __buf = crate::startup::globals_retired::IObuff.get().cast::<u8>(); let __out = core::slice::from_raw_parts_mut(__buf, retired::IOSIZE); let __tb = core::ffi::CStr::from_ptr((*input).data.string.cast()).to_bytes(); retired::format_lua_debug_line_into(__out, __tb); retired::ui_ext_cmdline_block_append(0, __buf); }
+            { let __buf = crate::startup::globals_retired::IObuff.get().cast::<u8>(); let __out = core::slice::from_raw_parts_mut(__buf, retired::IOSIZE); let __tb = core::ffi::CStr::from_ptr((*input).text_ptr().cast()).to_bytes(); retired::format_lua_debug_line_into(__out, __tb); retired::ui_ext_cmdline_block_append(0, __buf); }
         } else {
             retired::msg_putchar(10);
         }
-        let text = (*input).data.string;
+        let text = (*input).text_ptr();
         if (*input).kind != 2
             || text.is_null()
             || *text == 0

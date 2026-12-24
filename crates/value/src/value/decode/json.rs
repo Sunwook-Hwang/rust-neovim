@@ -1,5 +1,6 @@
 //! JSON container assembly preserves Native ownership and restart semantics.
 use super::*;
+use crate::value::TypedPayload;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct JsonValue {
@@ -111,16 +112,8 @@ impl ContainerKind {
 
     fn into_value(self) -> Value {
         match self {
-            Self::List(list) => Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list },
-            },
-            Self::Dict(dict) => Value {
-                kind: DICT,
-                lock: 0,
-                data: Payload { dict },
-            },
+            Self::List(list) => Value::new(TypedPayload::List(list)),
+            Self::Dict(dict) => Value::new(TypedPayload::Dict(dict)),
             Self::SpecialMap { outer, .. } => outer,
         }
     }

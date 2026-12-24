@@ -1,5 +1,6 @@
 //! MessagePack token assembly uses Native traversal with Rust value ownership.
 use super::*;
+use crate::value::TypedPayload;
 
 pub use crate::mpack::{
     Node, NodeData, Parser, Token, TokenData, UnpackerReader as TokenBuffer, Value as Parts,
@@ -103,12 +104,7 @@ impl Drop for MpackStreamState {
                 ParseFrame::Array {
                     list: Some(list), ..
                 } => {
-                    Value {
-                        kind: LIST,
-                        lock: 0,
-                        data: Payload { list },
-                    }
-                    .clear();
+                    Value::new(TypedPayload::List(list)).clear();
                 }
                 ParseFrame::Map { mut entries, .. } => {
                     for val in &mut entries {
@@ -153,11 +149,7 @@ fn finish_completed_frames(frames: &mut Vec<ParseFrame>, root: &mut Value) {
         }
         let value = match frames.pop().unwrap() {
             ParseFrame::Array { list, .. } => match list {
-                Some(list) => Value {
-                    kind: LIST,
-                    lock: 0,
-                    data: Payload { list },
-                },
+                Some(list) => Value::new(TypedPayload::List(list)),
                 None => Value::unknown(),
             },
             ParseFrame::Map { mut entries, .. } => {
@@ -206,11 +198,7 @@ fn mpack_scalar_or_empty_value(kind: MpackTokenKind, tok: Token) -> Value {
         MpackTokenKind::Array => match List::alloc_new(0) {
             Some(list) => {
                 list.refs += 1;
-                Value {
-                    kind: LIST,
-                    lock: 0,
-                    data: Payload { list },
-                }
+                Value::new(TypedPayload::List(list))
             }
             None => Value::unknown(),
         },
@@ -452,11 +440,7 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
                 }
                 key_tv.clear();
             }
-            *result = Value {
-                kind: DICT,
-                lock: 0,
-                data: Payload { dict },
-            };
+            *result = Value::new(TypedPayload::Dict(dict));
         }
         return;
     }

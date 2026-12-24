@@ -177,7 +177,7 @@ pub(crate) fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action: i32) 
                 error(1);
                 return 0;
             }
-            list = (*di).value.data.list;
+            list = (*di).value.list_ptr();
         }
         let di = value::dict_find_known(d, c"curidx".as_ptr().cast(), 6, CURIDX_HASH);
         if !di.is_null() {

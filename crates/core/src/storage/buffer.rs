@@ -2,7 +2,7 @@
 use crate::{
     allocation::reovim_xfree,
     value::{
-        Dict, DictItem, Payload, Value, reovim_tv_dict_add,
+        Dict, DictItem, TypedPayload, Value, reovim_tv_dict_add,
         window::{
             reovim_buf_set_changedtick, reovim_buflist_findfmark, reovim_buflist_setfpos,
             reovim_do_buffer_ext, reovim_otherfile_buf,
@@ -68,11 +68,7 @@ fn no_write_error_code(running_terminal: bool, bang: bool) -> i32 {
 
 fn changedtick_entry(tick: i64) -> Changedtick {
     Changedtick {
-        value: Value {
-            kind: 1,
-            lock: 2,
-            data: Payload { number: tick },
-        },
+        value: Value::with_lock(TypedPayload::Number(tick), 2),
         flags: 1 | 4,
         key: *b"changedtick\0",
     }
