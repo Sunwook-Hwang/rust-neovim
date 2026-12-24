@@ -18,6 +18,7 @@ use core::{
     ffi::{CStr, c_char, c_void},
     mem::MaybeUninit,
 };
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{BufferRef, LiveWindow};
 
 pub(super) struct SavedOptions {
@@ -320,11 +321,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffsplit(e: *mut Exarg) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let old = *crate::value::window::host::current_win();
-        let mut reference = MaybeUninit::<buffer::Reference>::uninit();
-        buffer::reovim_buffer_reference(
-            reference.as_mut_ptr(),
-            *crate::value::window::host::current_buf(),
-        );
+        let old_buffer = BufferNumber::of_opt(crate::value::window::host::curbuf_live());
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(old);
         window::reovim_set_fraction(*crate::value::window::host::current_win());
         if !split_window() {
@@ -342,12 +339,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffsplit(e: *mut Exarg) {
         reovim_diff_win_options(*crate::value::window::host::current_win(), true);
         if window::control::reovim_win_valid(old) {
             reovim_diff_win_options(old, true);
-            if window::reovim_bufref_valid(reference.as_mut_ptr().cast()) {
+            if let Some(old_buffer) = old_buffer.get() {
                 let line = load::<i32>(old, crate::value::window::host::win_cursor());
-                let mapped = BufferRef::from_raw((*reference.as_ptr()).buffer.cast())
-                    .map_or(line, |buffer| {
-                        super::reovim_diff_get_corresponding_line(buffer, line)
-                    });
+                let mapped = super::reovim_diff_get_corresponding_line(old_buffer.raw(), line);
                 *field::<i32>(
                     *crate::value::window::host::current_win(),
                     crate::value::window::host::win_cursor(),

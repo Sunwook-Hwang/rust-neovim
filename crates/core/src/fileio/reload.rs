@@ -13,40 +13,13 @@ use crate::{
     },
     upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
     value::abi_types::Exarg,
-    value::{
-        abi_types::AutoCommandSave,
-        window::{self, BufferRef},
-    },
+    value::{abi_types::AutoCommandSave, window},
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-
-const fn empty_buffer_ref() -> BufferRef {
-    BufferRef {
-        buffer: ptr::null_mut(),
-        number: 0,
-        free_count: 0,
-    }
-}
-
-const fn empty_autocmd_save() -> AutoCommandSave {
-    AutoCommandSave {
-        window_index: 0,
-        window_handle: 0,
-        new_window: 0,
-        previous_window: 0,
-        buffer: crate::value::abi_types::BufferReference {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        },
-        directories: 0,
-        visual: false,
-        prompt: 0,
-    }
-}
+use reovim_base::buffer_store::BufferNumber;
 
 const fn empty_exarg() -> Exarg {
     Exarg {
@@ -100,7 +73,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         let current = crate::value::window::host::current_buf();
         let win = crate::value::window::host::current_win();
         let old_ro = live_buf.read(bf::READONLY);
-        let mut context = empty_autocmd_save();
+        let mut context = AutoCommandSave::default();
         context::reovim_autocmd_prepare(&mut context, buf);
         let mut ea = empty_exarg();
         if !options {
@@ -133,11 +106,10 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             flags |= 0x20; // READ_KEEP_UNDO
         }
         let empty = |b| buffer::reovim_buffer_empty(b);
-        let mut saved_ref = empty_buffer_ref();
-        let mut backup = ptr::null_mut();
+        let mut backup_id = BufferNumber::NONE;
         if !empty(*current) && saved != 0 {
-            backup = window::reovim_buflist_new(ptr::null_mut(), ptr::null_mut(), 1, 4); // BLN_DUMMY
-            buffer::reovim_buffer_reference((&raw mut saved_ref).cast(), backup);
+            let backup = window::reovim_buflist_new(ptr::null_mut(), ptr::null_mut(), 1, 4); // BLN_DUMMY
+            backup_id = BufferNumber::of_opt(LiveBuffer::from_raw(backup));
             if !backup.is_null() && buf == *current {
                 *current = backup;
                 if let Some(mut cur_w) = LiveWindowMut::from_raw(*win) {
@@ -163,8 +135,6 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 saved = 0;
             }
         }
-        let mut backup_valid =
-            || !backup.is_null() && window::reovim_bufref_valid(&raw mut saved_ref);
         if saved != 0 {
             if let Some(mut cur_b) = LiveBufferMut::from_raw(*current) {
                 let bf_flags = cur_b.read(bf::FLAGS);
@@ -189,15 +159,15 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                         (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
                     );
                 }
-                if backup_valid() && buf == *current {
+                if let Some(backup_live) = backup_id.get()
+                    && buf == *current
+                {
                     while !empty(*current) {
                         if memline::reovim_ml_delete_current(live_buf.read(bf::LINES), 0) == 0 {
                             break;
                         }
                     }
-                    if let Some(backup_live) = LiveBuffer::from_raw(backup) {
-                        super::read_support::move_lines(backup_live, live_buf);
-                    }
+                    super::read_support::move_lines(backup_live, live_buf);
                 }
             } else if buf == *current {
                 change::reovim_change_unchanged(buf, true, true);
@@ -215,8 +185,8 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             }
         }
         reovim_xfree(ea.cmd.cast());
-        if backup_valid() {
-            window::reovim_wipe_buffer(backup, false);
+        if let Some(backup) = backup_id.get() {
+            window::reovim_wipe_buffer(backup.as_ptr(), false);
         }
         crate::upcalls_l4_display::reovim_upcall_l4d_diff_invalidate(*current);
         if let Some(mut cur_w) = LiveWindowMut::from_raw(*win) {

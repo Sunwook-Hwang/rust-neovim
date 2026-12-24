@@ -5,17 +5,18 @@ use crate::{
     event::multiqueue::{self, Event},
     hashtab,
     script::api_object::{ApiError, ApiObject},
-    value::{
-        self, Dict, Payload, Value,
-        abi_types::{AutoCommandSave, BufferReference},
-    },
+    value::{self, Dict, Payload, Value, abi_types::AutoCommandSave},
 };
 use core::{
     ffi::{CStr, c_void},
-    mem::{MaybeUninit, size_of},
+    mem::size_of,
     ptr,
 };
-use reovim_base::{editor_globals, typed_refs::LiveTabpage};
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::{
+    editor_globals,
+    typed_refs::{LiveBuffer, LiveTabpage},
+};
 use std::{cell::RefCell, ffi::CString};
 #[repr(C)]
 pub struct WindowSlot {
@@ -38,8 +39,6 @@ pub struct Deferred {
     pub command: *mut c_void,
     pub data: *mut ApiObject,
 }
-/// Address token: the only former field, `set_reference`, is the direct `set_bufref` call
-/// now; the type stays because entry points still pass `&reovim_autocmd_context_host`.
 fn windows_slots() -> &'static [WindowSlot] {
     // SAFETY: `WINDOWS` points to the editor-owned `aucmd_win_vec`; when `size > 0`, `items` holds `size` valid `WindowSlot`s.
     unsafe {
@@ -213,10 +212,7 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
         }
         *current_buffer = buf;
         save.new_window = *field::<i32>(*current, WINDOW[0]);
-        crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(
-            (&raw mut save.buffer).cast(),
-            *current_buffer,
-        );
+        save.buffer = BufferNumber::of_opt(LiveBuffer::from_raw(buf));
         save.visual = reovim_base::editor_globals::visual_active();
         if !same {
             reovim_base::editor_globals::set_visual_active(false);
@@ -289,16 +285,16 @@ fn restore(save: &mut AutoCommandSave) {
             let saved = super::retired::win_find_by_handle(save.window_handle);
             if !saved.is_null() {
                 if *field::<i32>(*current, WINDOW[0]) == save.new_window
-                    && *buffer != save.buffer.buffer
-                    && super::retired::bufref_valid((&raw mut save.buffer).cast())
-                    && !(*field::<*mut c_void>(save.buffer.buffer, BUFFER[2])).is_null()
+                    && !save.buffer.names(LiveBuffer::from_raw(*buffer))
+                    && let Some(prepared) = save.buffer.get().filter(|b| b.is_loaded())
                 {
+                    let prepared = prepared.as_ptr();
                     let syntax = field::<*mut c_void>(*current, WINDOW[1]);
                     if *syntax == (*buffer).cast::<u8>().add(BUFFER[1]).cast() {
-                        *syntax = save.buffer.buffer.cast::<u8>().add(BUFFER[1]).cast();
+                        *syntax = prepared.cast::<u8>().add(BUFFER[1]).cast();
                     }
                     *field::<i32>(*buffer, engine::BUFFER[4]) -= 1;
-                    *buffer = save.buffer.buffer;
+                    *buffer = prepared;
                     *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]) = *buffer;
                     *field::<i32>(*buffer, engine::BUFFER[4]) += 1;
                 }
@@ -319,7 +315,6 @@ fn restore(save: &mut AutoCommandSave) {
     }
 }
 fn all(eap: *mut c_void) {
-    use reovim_base::typed_refs::LiveBuffer;
     // SAFETY: Main thread; `eap` is a valid `exarg_T` for `:doautoall`.
     unsafe {
         let mut arg = *field::<*mut u8>(eap, ARGUMENT);
@@ -335,16 +330,12 @@ fn all(eap: *mut c_void) {
         let mut result = 1;
         let mut did = false;
         let mut cur_buf = LiveBuffer::from_raw(*BUFFERS);
-        let mut save = MaybeUninit::<AutoCommandSave>::zeroed().assume_init();
-        let mut reference = MaybeUninit::<BufferReference>::uninit();
+        let mut save = AutoCommandSave::default();
         while let Some(live_buf) = cur_buf {
             let buf = live_buf.as_ptr();
             if live_buf.is_loaded() && buf != *super::CURRENT_BUFFER {
                 prepare(&mut save, buf);
-                crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(
-                    reference.as_mut_ptr().cast(),
-                    buf,
-                );
+                let id = BufferNumber::of(live_buf);
                 result = dispatch::reovim_autocmd_do(arg, false, &mut did);
                 if modelines && did {
                     super::retired::do_modelines(
@@ -356,7 +347,7 @@ fn all(eap: *mut c_void) {
                     );
                 }
                 restore(&mut save);
-                if result == 0 || !super::retired::bufref_valid(reference.as_mut_ptr().cast()) {
+                if result == 0 || !id.is_live() {
                     result = 0;
                     break;
                 }
@@ -458,7 +449,7 @@ fn deferred(argv: *mut *mut c_void) {
                 }
             }
             value::reovim_tv_dict_set_keys_readonly(event);
-            let mut save = MaybeUninit::<AutoCommandSave>::zeroed().assume_init();
+            let mut save = AutoCommandSave::default();
             prepare(&mut save, buf);
             engine::apply(
                 (*ev).event,
@@ -538,11 +529,6 @@ crate::foundations::layout!(
         group,
         command,
         data
-    },
-    BufferReference {
-        buffer,
-        number,
-        free_count
     }
 );
 

@@ -68,11 +68,6 @@ pub(crate) const PENDING_FREE_BUFFER: *mut *mut c_void =
 /// `NameBuff`
 pub(crate) const LIST_NAME_BUFFER: *mut u8 =
     crate::value::window::eval_retired::NameBuff.get().cast();
-/// `&au_new_curbuf`
-pub(crate) const AUTOCOMMAND_NEW_BUFFER: *mut c_void =
-    crate::value::window::eval_retired::au_new_curbuf
-        .get()
-        .cast();
 /// `HAVE_XATTR` (`true` when config.h defines it, else `false`)
 pub(crate) const HAS_FILE_XATTR: bool = crate::value::window::eval_retired::HAS_FILE_XATTR;
 /// `O_CREAT|O_WRONLY|O_EXCL|O_NOFOLLOW`

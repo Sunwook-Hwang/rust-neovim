@@ -3,22 +3,6 @@ use super::*;
 use core::ffi::CStr;
 pub(crate) const WIN_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 #[repr(C)]
-pub struct BufferRef {
-    pub buffer: *mut c_void,
-    pub number: i32,
-    pub free_count: i32,
-}
-
-impl Default for BufferRef {
-    fn default() -> Self {
-        Self {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        }
-    }
-}
-#[repr(C)]
 pub struct ApiError {
     kind: i32,
     message: *mut u8,
@@ -94,14 +78,6 @@ macro_rules! export {
                 )
             };
             $kernel(live_win, $a1, live_tab $(, $arg)*)
-        }
-    };
-    (bufref_opt $symbol:ident, $kernel:ident, () -> $ret:ty) => {
-        /// # Safety
-        /// `reference` is null or a valid `BufferRef*` on the editor main thread.
-        pub unsafe extern "C" fn $symbol(reference: *mut BufferRef) -> $ret {
-            // SAFETY: Caller guarantees `reference` is null or a valid `BufferRef*`.
-            $kernel(unsafe { reference.as_ref() })
         }
     };
     (cstr_opt $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -291,20 +267,6 @@ macro_rules! export {
                 )
             };
             $kernel(setting_cstr, live_win)
-        }
-    };
-    (live_win_mut_bufref $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// `window` is null or a live writable `win_T*` and `reference` is null or a valid `BufferRef*`.
-        pub unsafe extern "C" fn $symbol(window: *mut c_void, reference: *mut BufferRef, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller guarantees `window` is null or live and `reference` is null or valid.
-            let (live_win, buf_ref) = unsafe {
-                (
-                    reovim_base::typed_refs::LiveWindowMut::from_raw(window),
-                    reference.as_ref(),
-                )
-            };
-            $kernel(live_win, buf_ref, $($arg),*)
         }
     };
     (live_win_buf_api_err $symbol:ident, $kernel:ident) => {
@@ -635,6 +597,7 @@ macro_rules! export {
     };
 }
 use reovim_base::arena::FrameId;
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::frame_store::{Frame, set_topframe, topframe};
 use reovim_base::typed_refs::{
     FrameLayout, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef, WindowRef,
@@ -3132,9 +3095,7 @@ pub use frame::{
 pub use frame::reovim_buf_set_changedtick;
 pub use frame::{reovim_win_size_restore, reovim_win_size_save};
 
-pub use frame::{
-    reovim_buf_contents_changed, reovim_buf_open_scratch, reovim_bufref_valid, reovim_close_buffer,
-};
+pub use frame::{reovim_buf_contents_changed, reovim_buf_open_scratch, reovim_close_buffer};
 pub use frame::{reovim_win_close, reovim_win_goto, reovim_win_move_after};
 
 pub use frame::{reovim_buflist_findfmark, reovim_buflist_setfpos, reovim_otherfile_buf};
@@ -3298,12 +3259,6 @@ pub mod host {
     #[inline]
     pub(crate) fn split_keep_byte() -> u8 {
         reovim_base::option_values::SPLITKEEP.first_byte()
-    }
-
-    #[inline]
-    pub(crate) fn buffer_free_count_val() -> i32 {
-        // SAFETY: Main-thread L2 storage upcall returns the live `buf_free_count` scalar pointer.
-        unsafe { *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count() }
     }
 
     #[inline]
@@ -3717,7 +3672,7 @@ pub use frame::reovim_buflist_getfile;
 pub use frame::reovim_setfname;
 
 /// Retired `tests/window_layout.c`: the Rust mirrors keep the pinned native layouts
-/// (`bufref_T`, `Error`, `win_execute_T`, `switchwin_T`).
+/// (`Error`, `win_execute_T`, `switchwin_T`).
 #[cfg(test)]
 mod window_layout_tests {
     use super::*;
@@ -3725,15 +3680,6 @@ mod window_layout_tests {
 
     #[test]
     fn native_window_layouts() {
-        assert_eq!([size_of::<BufferRef>(), align_of::<BufferRef>()], [16, 8]);
-        assert_eq!(
-            [
-                offset_of!(BufferRef, buffer),
-                offset_of!(BufferRef, number),
-                offset_of!(BufferRef, free_count)
-            ],
-            [0, 8, 12]
-        );
         assert_eq!(
             [
                 size_of::<ApiError>(),

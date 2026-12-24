@@ -238,7 +238,7 @@ pub(crate) fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry) {
             winid = w.handle();
         }
         super::reovim_qf_increment_busy();
-        let mut save = retired::empty_autocmd_save();
+        let mut save = AutoCommandSave::default();
         if old.is_null() {
             crate::autocmd::context::aucmd_prepbuf(&raw mut save, b);
         }

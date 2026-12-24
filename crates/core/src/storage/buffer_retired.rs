@@ -1,5 +1,5 @@
 //! Retired `buffer.c` (REOVIM_RUST_CORE): its C entry points, its file-scope state
-//! (`top_file_num`, `buf_free_count`, `lasttitle`, `lasticon`), the `reovim_buffer_*`
+//! (`top_file_num`, `lasttitle`, `lasticon`), the `reovim_buffer_*`
 //! helpers `reovim_window_host` (eval/window.c) still names, the three `static` callbacks of
 //! `reovim_storage_buffer_host`, and that host table itself.
 //! Every entry point calls the Rust kernel with the host table the C wrapper passed:
@@ -55,8 +55,6 @@ fn no_write_error_text(kind: i32) -> Option<&'static core::ffi::CStr> {
 
 // File-scope state of the retired file.
 
-/// `static int buf_free_count = 0;` (number of times free_buffer() was called)
-static buf_free_count: AtomicI32 = AtomicI32::new(0);
 /// `static int top_file_num = 1;` (highest file number)
 static top_file_num: AtomicI32 = AtomicI32::new(1);
 /// `static char *lasttitle = NULL;`, `static char *lasticon = NULL;`
@@ -65,9 +63,6 @@ static lasticon: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 
 // Helpers named by `reovim_window_host`.
 
-pub extern "C" fn reovim_buffer_free_count() -> *mut i32 {
-    buf_free_count.as_ptr()
-}
 pub extern "C" fn reovim_buffer_next_number() -> *mut i32 {
     top_file_num.as_ptr()
 }
@@ -109,9 +104,6 @@ pub(super) fn storage_no_write_error(kind: i32) {
 pub(super) fn top_number_load() -> i32 {
     top_file_num.load(Ordering::Relaxed)
 }
-pub(super) fn free_count_load() -> i32 {
-    buf_free_count.load(Ordering::Relaxed)
-}
 
 // Entry points on `reovim_storage_buffer_host`.
 
@@ -125,7 +117,7 @@ pub use super::buffer::{
     reovim_buffer_current_no_write as no_write_message, reovim_buffer_dispatch as do_buffer,
     reovim_buffer_empty as buf_is_empty, reovim_buffer_find_line as buflist_findlnum,
     reovim_buffer_increment_tick as buf_inc_changedtick, reovim_buffer_otherfile as otherfile,
-    reovim_buffer_reference as set_bufref, reovim_buffer_reset_title as resettitle,
+    reovim_buffer_reset_title as resettitle,
 };
 
 macro_rules! buffer_type {
@@ -160,14 +152,14 @@ pub use frame::{
     reovim_buflist_findname as buflist_findname,
     reovim_buflist_findname_exp as buflist_findname_exp, reovim_buflist_findnr as buflist_findnr,
     reovim_buflist_findpat as buflist_findpat, reovim_buflist_getfile as buflist_getfile,
-    reovim_buflist_new as buflist_new, reovim_bufref_valid as bufref_valid,
-    reovim_close_buffer as close_buffer, reovim_col_print as col_print,
-    reovim_do_autochdir as do_autochdir, reovim_do_bufdel as do_bufdel,
-    reovim_do_modelines as do_modelines, reovim_fileinfo as fileinfo,
-    reovim_fname_expand as fname_expand, reovim_get_winopts as get_winopts,
-    reovim_goto_buffer as goto_buffer, reovim_maketitle as maketitle,
-    reovim_no_write_message_buf as no_write_message_buf, reovim_open_buffer as open_buffer,
-    reovim_setaltfname as setaltfname, reovim_setfname as setfname,
+    reovim_buflist_new as buflist_new, reovim_close_buffer as close_buffer,
+    reovim_col_print as col_print, reovim_do_autochdir as do_autochdir,
+    reovim_do_bufdel as do_bufdel, reovim_do_modelines as do_modelines,
+    reovim_fileinfo as fileinfo, reovim_fname_expand as fname_expand,
+    reovim_get_winopts as get_winopts, reovim_goto_buffer as goto_buffer,
+    reovim_maketitle as maketitle, reovim_no_write_message_buf as no_write_message_buf,
+    reovim_open_buffer as open_buffer, reovim_setaltfname as setaltfname,
+    reovim_setfname as setfname,
 };
 
 /// Ex command handler discovered by `build_codegen/ex_cmds.rs`.

@@ -2,8 +2,7 @@
 use super::ranges::{cur_buffer, cur_window, live_buffer, live_window};
 use super::{
     buffer_commands::{
-        BufferReference, reovim_cmd_changed_any, reovim_cmd_check_changed,
-        reovim_cmd_dialog_changed,
+        reovim_cmd_changed_any, reovim_cmd_check_changed, reovim_cmd_dialog_changed,
     },
     display::reovim_not_exiting,
     filename::reovim_findfunc_file,
@@ -27,12 +26,13 @@ use core::{
     mem,
     ptr::{self, NonNull},
 };
+use reovim_base::buffer_store::BufferNumber;
 use reovim_features::ex_command::ExCommand;
 use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_curbuf_locked as curbuf_locked,
     reovim_upcall_feat_cmp_text_locked as text_locked,
 };
-use reovim_state::typed_refs::{LiveTabpage, LiveWindow, LiveWindowMut, buf, win};
+use reovim_state::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, LiveWindowMut, buf, win};
 fn editing_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
         0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode.",
@@ -183,12 +183,9 @@ pub(crate) fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<LiveTab
                 super::ex_cmds_retired::no_write_message();
                 return;
             }
-            let mut reference = BufferReference::default();
-            super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
+            let held = BufferNumber::of_opt(LiveBuffer::from_raw(buffer));
             reovim_cmd_dialog_changed(buffer, false);
-            if super::ex_cmds_retired::bufref_valid((&raw mut reference).cast())
-                && super::ex_cmds_retired::bufIsChanged(buffer)
-            {
+            if held.is_live() && super::ex_cmds_retired::bufIsChanged(buffer) {
                 return;
             }
             hide = false;

@@ -1,6 +1,6 @@
 //! Full write/saveas, overwrite, readonly and write-all controllers.
 use super::{
-    buffer_commands::{BufferReference, reovim_cmd_check_filename, reovim_cmd_write_all},
+    buffer_commands::{reovim_cmd_check_filename, reovim_cmd_write_all},
     display::reovim_not_exiting,
     ex_cmds_retired::write_controller_native as native,
     lifecycle::reovim_cmd_before_quit_all,
@@ -12,6 +12,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::text::option_parts;
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, buf};
@@ -483,12 +484,11 @@ pub(crate) fn reovim_do_wqall(e: &mut ExCommand<'_>) {
             {
                 errors += 1;
             } else {
-                let mut reference = BufferReference::default();
-                super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
+                let held = BufferNumber::of_opt(LiveBuffer::from_raw(buffer));
                 if !make_parent_dir(e, fname) || reovim_cmd_write_all(buffer, e.forceit != 0) == 0 {
                     errors += 1;
                 }
-                if !super::ex_cmds_retired::bufref_valid((&raw mut reference).cast()) {
+                if !held.is_live() {
                     buffer = *super::ranges::first_buffer();
                 }
             }

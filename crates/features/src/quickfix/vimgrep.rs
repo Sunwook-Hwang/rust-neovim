@@ -7,7 +7,10 @@ use crate::{
     search::patterns::state,
     storage::memline,
     text,
-    value::{abi_types::Exarg, window},
+    value::{
+        abi_types::{AutoCommandSave, Exarg},
+        window,
+    },
 };
 use core::{
     ffi::{CStr, c_void},
@@ -642,7 +645,7 @@ fn files(
                     {
                         *target = Some(to_nul_vec(cstr_bytes(&now)));
                     }
-                    let mut saved = retired::empty_autocmd_save();
+                    let mut saved = AutoCommandSave::default();
                     context::reovim_autocmd_prepare(&raw mut saved, buf_mut.as_ptr());
                     dispatch::reovim_autocmd_apply(
                         EVENT_FILETYPE,

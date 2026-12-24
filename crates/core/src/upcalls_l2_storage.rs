@@ -16,12 +16,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_buffer_init_tick(b: *mut c_void);
     pub fn reovim_upcall_l2s_buffer_reset_title();
     pub fn reovim_upcall_l2s_buffer_empty(b: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2s_buffer_free_count() -> *mut i32;
     pub fn reovim_upcall_l2s_buffer_next_number() -> *mut i32;
     pub fn reovim_upcall_l2s_buffer_check_current();
     pub fn reovim_upcall_l2s_buffer_last_title_value(icon: bool) -> *mut *mut u8;
-    pub fn reovim_upcall_l2s_set_bufref(reference: *mut c_void, buffer: *mut c_void);
-    pub fn reovim_upcall_l2s_bufref_valid(reference: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_buflist_findnr(number: i32) -> *mut c_void;
     pub fn reovim_upcall_l2s_do_modelines(flags: i32);
     pub fn reovim_upcall_l2s_bt_prompt(buffer: *mut c_void) -> bool;

@@ -87,7 +87,6 @@ pub static NameBuff: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
 pub static Rows: SyncCell<Align8<4>> = SyncCell::new(Align8([24, 0, 0, 0]));
 #[unsafe(no_mangle)]
 pub static State: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
-pub static au_new_curbuf: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static au_pending_free_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static au_pending_free_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static aucmd_win_vec: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));

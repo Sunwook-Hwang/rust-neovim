@@ -13,12 +13,6 @@ use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveFMark, LiveWindow, buf, fmark, win};
 
 #[repr(C)]
-pub struct Reference {
-    pub buffer: *mut c_void,
-    pub number: i32,
-    pub free_count: i32,
-}
-#[repr(C)]
 pub struct Changedtick {
     pub value: Value,
     pub flags: u8,
@@ -104,20 +98,6 @@ pub unsafe extern "C" fn reovim_buffer_type(b: *mut c_void, kind: i32) -> bool {
     };
     // SAFETY: When non-null, caller guarantees `b` points to a live `buf_T`.
     unsafe { LiveBuffer::from_raw(b) }.is_some_and(|buf| buffer_type_live(buf, kind))
-}
-
-fn write_buffer_reference(reference: &mut Reference, buf: Option<LiveBuffer<'_>>, free_count: i32) {
-    reference.buffer = buf.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-    reference.number = buf.map_or(0, LiveBuffer::number);
-    reference.free_count = free_count;
-}
-
-/// # Safety
-/// Buffer reference is writable; the optional buffer and Native generation counter are live.
-pub unsafe extern "C" fn reovim_buffer_reference(r: *mut Reference, b: *mut c_void) {
-    // SAFETY: Caller passes writable `r` and null or live `buf_T` on the main thread.
-    let (reference, buf) = unsafe { (&mut *r, LiveBuffer::from_raw(b)) };
-    write_buffer_reference(reference, buf, super::buffer_retired::free_count_load());
 }
 
 /// Reads `buf->changedtick` in pure Safe Rust via [`LiveBuffer`].
@@ -301,11 +281,7 @@ pub unsafe fn bt_terminal(b: *mut c_void) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BufferTypeKind, Reference, changedtick_entry, matches_buftype_bytes, no_write_error_code,
-        write_buffer_reference,
-    };
-    use core::ptr;
+    use super::{BufferTypeKind, changedtick_entry, matches_buftype_bytes, no_write_error_code};
 
     #[test]
     fn buffer_type_classification_handles_all_kinds_and_short_slices() {
@@ -362,18 +338,5 @@ mod tests {
         assert_eq!(entry.value.lock, 2);
         assert_eq!(entry.flags, 5);
         assert_eq!(&entry.key, b"changedtick\0");
-    }
-
-    #[test]
-    fn write_buffer_reference_clears_when_buffer_is_none() {
-        let mut reference = Reference {
-            buffer: ptr::NonNull::<u8>::dangling().as_ptr().cast(),
-            number: 99,
-            free_count: 1,
-        };
-        write_buffer_reference(&mut reference, None, 7);
-        assert!(reference.buffer.is_null());
-        assert_eq!(reference.number, 0);
-        assert_eq!(reference.free_count, 7);
     }
 }

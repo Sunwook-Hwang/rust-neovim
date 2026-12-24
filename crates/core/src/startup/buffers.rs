@@ -14,17 +14,15 @@ use crate::{
 };
 use core::ffi::{CStr, c_int};
 use core::ptr;
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{LiveBuffer, buf};
 
 fn check_swap_exists_action() {
-    // SAFETY: Main-thread startup swap-exists check and exit handling.
-    unsafe {
-        if reovim_base::editor_globals::swap_exists_action() == 2 {
-            ui_call_error_exit(1);
-            super::getout(1);
-        }
-        handle_swap_exists(ptr::null_mut());
+    if reovim_base::editor_globals::swap_exists_action() == 2 {
+        ui_call_error_exit(1);
+        super::getout(1);
     }
+    handle_swap_exists(BufferNumber::NONE);
 }
 
 pub(super) fn handle_quickfix(edit_type: c_int, file: Option<&CStr>) {

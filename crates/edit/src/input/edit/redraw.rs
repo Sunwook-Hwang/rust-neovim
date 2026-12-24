@@ -3,23 +3,6 @@ use super::{buffer, cursor};
 use crate::value::expression::evaluator::AutoCommandSave;
 use core::{ffi::c_void, ptr};
 
-/// Pure Safe Rust zero-initialized `AutoCommandSave` constructor.
-const fn empty_autocmd_save() -> AutoCommandSave {
-    AutoCommandSave {
-        window_index: 0,
-        window_handle: 0,
-        new_window: 0,
-        previous_window: 0,
-        buffer: crate::value::abi_types::BufferReference {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        },
-        directories: 0,
-        visual: false,
-        prompt: 0,
-    }
-}
 /// Every former `RedrawHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&RedrawHost` pointers.
 /// `offsetof(buf_T,b_changed_invalid)`.
@@ -37,7 +20,7 @@ fn with_autocmd_save(buf: reovim_state::typed_refs::BufferRef, f: impl FnOnce())
             }
         }
     }
-    let mut saved = empty_autocmd_save();
+    let mut saved = AutoCommandSave::default();
     // SAFETY: `buf` is a live `BufferRef`; `saved` stays pinned on this stack frame.
     unsafe {
         crate::autocmd::context::reovim_autocmd_prepare((&raw mut saved).cast(), buf.as_ptr());
@@ -164,23 +147,3 @@ pub fn reovim_ins_redraw(ready: bool) {
 }
 
 pub(crate) use crate::cursor::viewport::reovim_update_curswant as cursor_want;
-
-#[cfg(test)]
-mod tests {
-    use super::empty_autocmd_save;
-
-    #[test]
-    fn empty_autocmd_save_is_zeroed() {
-        let s = empty_autocmd_save();
-        assert_eq!(s.window_index, 0);
-        assert_eq!(s.window_handle, 0);
-        assert_eq!(s.new_window, 0);
-        assert_eq!(s.previous_window, 0);
-        assert!(s.buffer.buffer.is_null());
-        assert_eq!(s.buffer.number, 0);
-        assert_eq!(s.buffer.free_count, 0);
-        assert_eq!(s.directories, 0);
-        assert!(!s.visual);
-        assert_eq!(s.prompt, 0);
-    }
-}

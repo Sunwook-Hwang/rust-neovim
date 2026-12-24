@@ -33,10 +33,6 @@ check_upcall_l2s!(
     unsafe extern "C-unwind" fn(*mut c_void) -> bool
 );
 check_upcall_l2s!(
-    reovim_upcall_l2s_buffer_free_count,
-    unsafe extern "C-unwind" fn() -> *mut i32
-);
-check_upcall_l2s!(
     reovim_upcall_l2s_buffer_next_number,
     unsafe extern "C-unwind" fn() -> *mut i32
 );
@@ -47,14 +43,6 @@ check_upcall_l2s!(
 check_upcall_l2s!(
     reovim_upcall_l2s_buffer_last_title_value,
     unsafe extern "C-unwind" fn(bool) -> *mut *mut u8
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_set_bufref,
-    unsafe extern "C-unwind" fn(*mut c_void, *mut c_void)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_bufref_valid,
-    unsafe extern "C-unwind" fn(*mut c_void) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_buflist_findnr,

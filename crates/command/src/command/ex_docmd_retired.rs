@@ -365,24 +365,6 @@ pub(super) const fn empty_native_modifiers() -> NativeModifiers {
     }
 }
 
-#[inline]
-pub(super) const fn empty_autocmd_save() -> crate::value::abi_types::AutoCommandSave {
-    crate::value::abi_types::AutoCommandSave {
-        window_index: 0,
-        window_handle: 0,
-        new_window: 0,
-        previous_window: 0,
-        buffer: crate::value::abi_types::BufferReference {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        },
-        directories: 0,
-        visual: false,
-        prompt: 0,
-    }
-}
-
 pub(super) static cmdmods: SyncModifiers<24> = SyncModifiers([
     modifier(c"aboveleft", 3, 0),
     modifier(c"belowright", 3, 0),

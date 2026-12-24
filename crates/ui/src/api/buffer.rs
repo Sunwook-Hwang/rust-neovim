@@ -3,7 +3,7 @@
 use super::helpers;
 use super::variables::Scope;
 use crate::autocmd::context::{aucmd_prepbuf, aucmd_restbuf};
-use crate::value::abi_types::{AutoCommandSave, BufferReference};
+use crate::value::abi_types::AutoCommandSave;
 /// Pure Safe Rust equivalent of `strchr(s, '\n')` bounded by `bytes.len()`:
 /// returns the index of the first `b'\n'` before any `0` byte, or `bytes.len()` if none.
 fn first_newline_before_nul(bytes: &[u8]) -> usize {
@@ -61,23 +61,6 @@ const fn empty_error() -> Error {
     Error {
         kind: -1,
         message: ptr::null_mut(),
-    }
-}
-
-const fn empty_autocmd_save() -> AutoCommandSave {
-    AutoCommandSave {
-        window_index: 0,
-        window_handle: 0,
-        new_window: 0,
-        previous_window: 0,
-        buffer: BufferReference {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        },
-        directories: 0,
-        visual: false,
-        prompt: 0,
     }
 }
 
@@ -1120,7 +1103,7 @@ fn set_name(id: i32, name: String, e: &mut Error) {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return;
     };
-    let mut scratch = empty_autocmd_save();
+    let mut scratch = AutoCommandSave::default();
     let is_current =
         crate::value::window::host::curbuf_live().is_some_and(|cb| cb.raw() == b.raw());
     let ret = with_try(e, |_e| {
@@ -1281,7 +1264,7 @@ struct BufCallFrame {
 impl BufCallFrame {
     fn new() -> Self {
         Self {
-            scratch: empty_autocmd_save(),
+            scratch: AutoCommandSave::default(),
             saved: helpers::TryState::default(),
         }
     }

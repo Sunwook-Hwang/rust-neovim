@@ -425,24 +425,6 @@ const fn empty_callback() -> Callback {
 }
 
 #[inline]
-const fn empty_autocmd_save() -> AutoCommandSave {
-    AutoCommandSave {
-        window_index: 0,
-        window_handle: 0,
-        new_window: 0,
-        previous_window: 0,
-        buffer: BufferReference {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        },
-        directories: 0,
-        visual: false,
-        prompt: 0,
-    }
-}
-
-#[inline]
 const fn empty_partial(name: *mut u8) -> Partial {
     Partial {
         refs: 0,
@@ -4361,7 +4343,7 @@ fn set_option_from_tv(name: &CStr, tv: &mut Value) {
         }
     }
 }
-pub use crate::value::abi_types::{AutoCommandSave, BufferReference};
+pub use crate::value::abi_types::AutoCommandSave;
 #[inline]
 fn strip_option_prefix(name: &CStr) -> Option<&CStr> {
     let opt_bytes = name.to_bytes_with_nul().strip_prefix(b"&")?;

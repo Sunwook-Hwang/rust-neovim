@@ -622,8 +622,6 @@ const _: () = {
     }
     let _: unsafe extern "C-unwind" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool =
         reovim_text::upcalls::reovim_upcall_ev_ac_apply_autocmds;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) =
-        reovim_text::upcalls::reovim_upcall_l2s_set_bufref;
 
     let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
         reovim_text::upcalls::reovim_upcall_l2s_ml_get_buf_len;

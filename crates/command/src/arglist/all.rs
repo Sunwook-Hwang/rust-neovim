@@ -4,16 +4,19 @@ use crate::{
     autocmd::context::reovim_autocmd_is_window,
     command::{buffer_commands::reovim_cmd_autowrite, file_edit::reovim_do_ecmd, ranges::Exarg},
     options::{field, load},
-    storage::buffer::{Reference, reovim_buffer_empty, reovim_buffer_reference},
+    storage::buffer::reovim_buffer_empty,
     value::window::{
         control::{reovim_win_enter, reovim_win_valid},
-        reovim_buf_hide, reovim_bufref_valid, reovim_goto_tabpage_tp, reovim_lastwin_nofloating,
-        reovim_tabpage_index, reovim_valid_tabpage, reovim_win_close, reovim_win_move_after,
-        reovim_win_split,
+        reovim_buf_hide, reovim_goto_tabpage_tp, reovim_lastwin_nofloating, reovim_tabpage_index,
+        reovim_valid_tabpage, reovim_win_close, reovim_win_move_after, reovim_win_split,
     },
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::{tabpage_store, typed_refs::LiveTabpage};
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::{
+    tabpage_store,
+    typed_refs::{LiveBuffer, LiveTabpage},
+};
 use reovim_features::ex_command::ExCommand;
 
 #[repr(C)]
@@ -195,16 +198,9 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
                             <= 1
                         && crate::value::window::eval_retired::reovim_window_buffer_changed(buf)
                     {
-                        let mut reference = Reference {
-                            buffer: ptr::null_mut(),
-                            number: 0,
-                            free_count: 0,
-                        };
-                        reovim_buffer_reference(&raw mut reference, buf);
+                        let id = BufferNumber::of_opt(LiveBuffer::from_raw(buf));
                         reovim_cmd_autowrite(buf, false);
-                        if !reovim_win_valid(win)
-                            || !reovim_bufref_valid((&raw mut reference).cast())
-                        {
+                        if !reovim_win_valid(win) || !id.is_live() {
                             win = starting_window();
                             continue;
                         }

@@ -33,7 +33,6 @@ upcall_export!(
     super::buffer::reovim_buffer_reset_title()
 );
 upcall_export!(reovim_upcall_l2s_buffer_empty, (b: *mut c_void) -> bool, super::buffer::buf_is_empty(b));
-upcall_export!(reovim_upcall_l2s_buffer_free_count, () -> *mut i32, super::buffer_retired::reovim_buffer_free_count());
 upcall_export!(reovim_upcall_l2s_buffer_next_number, () -> *mut i32, super::buffer_retired::reovim_buffer_next_number());
 upcall_export!(
     reovim_upcall_l2s_buffer_check_current,
@@ -41,8 +40,6 @@ upcall_export!(
     super::buffer_retired::reovim_buffer_check_current()
 );
 upcall_export!(reovim_upcall_l2s_buffer_last_title_value, (icon: bool) -> *mut *mut u8, super::buffer_retired::reovim_buffer_last_title_value(icon));
-upcall_export!(reovim_upcall_l2s_set_bufref, (reference: *mut c_void, buffer: *mut c_void), super::buffer_retired::set_bufref(reference.cast(), buffer));
-upcall_export!(reovim_upcall_l2s_bufref_valid, (reference: *mut c_void) -> bool, super::buffer_retired::bufref_valid(reference.cast()));
 upcall_export!(reovim_upcall_l2s_buflist_findnr, (number: i32) -> *mut c_void, super::buffer_retired::buflist_findnr(number));
 upcall_export!(reovim_upcall_l2s_do_modelines, (flags: i32), super::buffer_retired::do_modelines(flags));
 upcall_export!(reovim_upcall_l2s_bt_prompt, (buffer: *mut c_void) -> bool, super::buffer_retired::bt_prompt(buffer));

@@ -37,6 +37,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicI32, AtomicU32},
 };
+use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, WindowTag, win};
 
 #[inline]
@@ -155,8 +156,7 @@ struct QuickfixRuntimeState {
     ql_info: Cell<*mut Stack>,
     qf_delq: RefCell<Vec<*mut Stack>>,
     fmt_start_idx: Cell<Option<usize>>,
-    qf_last_bufname: RefCell<Option<Vec<u8>>>,
-    qf_last_bufref: Cell<buffer::Reference>,
+    qf_last_buffer: RefCell<Option<LastBuffer>>,
     qf_format_cache: RefCell<Option<(Vec<u8>, Vec<Format>)>>,
     buffer_error_seen: Cell<bool>,
     qftf_cb: Cell<Callback>,
@@ -178,12 +178,7 @@ impl QuickfixRuntimeState {
             ql_info: Cell::new(ptr::null_mut()),
             qf_delq: RefCell::new(Vec::new()),
             fmt_start_idx: Cell::new(None),
-            qf_last_bufname: RefCell::new(None),
-            qf_last_bufref: Cell::new(buffer::Reference {
-                buffer: ptr::null_mut(),
-                number: 0,
-                free_count: 0,
-            }),
+            qf_last_buffer: RefCell::new(None),
             qf_format_cache: RefCell::new(None),
             buffer_error_seen: Cell::new(false),
             qftf_cb: Cell::new(empty_callback()),
@@ -234,19 +229,41 @@ pub(super) fn set_fmt_start_idx(idx: Option<usize>) {
     QF_STATE.with(|s| s.fmt_start_idx.set(idx));
 }
 
-#[inline]
-pub(super) fn clear_last_bufname() {
-    QF_STATE.with(|s| *s.qf_last_bufname.borrow_mut() = None);
+/// The buffer made for the last file name: the entries of one file mostly follow each other.
+struct LastBuffer {
+    name: Vec<u8>,
+    buffer: BufferNumber,
+    wiped: u32,
 }
 
-#[inline]
-pub(super) fn with_last_bufname_mut<R>(f: impl FnOnce(&mut Option<Vec<u8>>) -> R) -> R {
-    QF_STATE.with(|s| f(&mut s.qf_last_bufname.borrow_mut()))
+pub(super) fn clear_last_buffer() {
+    QF_STATE.with(|s| *s.qf_last_buffer.borrow_mut() = None);
 }
 
-#[inline]
-pub(super) fn last_bufref_ptr() -> *mut buffer::Reference {
-    QF_STATE.with(|s| s.qf_last_bufref.as_ptr())
+pub(super) fn set_last_buffer(name: &[u8], buffer: BufferNumber) {
+    let last = LastBuffer {
+        name: name.to_vec(),
+        buffer,
+        wiped: buffer_store::wiped_count(),
+    };
+    QF_STATE.with(|s| *s.qf_last_buffer.borrow_mut() = Some(last));
+}
+
+/// The buffer `name` got when it was the last file name; `None` when one has to be made.
+///
+/// `Some(BufferNumber::NONE)` when an autocommand deleted it at once: like nvim, that answer stands
+/// until another buffer is wiped out.
+pub(super) fn last_buffer(name: &[u8]) -> Option<BufferNumber> {
+    QF_STATE.with(|s| {
+        let last = s.qf_last_buffer.borrow();
+        let last = last.as_ref().filter(|last| last.name == name)?;
+        let stands = if last.buffer == BufferNumber::NONE {
+            last.wiped == buffer_store::wiped_count()
+        } else {
+            last.buffer.is_live()
+        };
+        stands.then_some(last.buffer)
+    })
 }
 
 #[inline]
@@ -452,24 +469,6 @@ pub(super) const fn empty_ex_cleanup() -> ExCleanup {
 }
 
 #[inline]
-pub(super) const fn empty_autocmd_save() -> AutoCommandSave {
-    AutoCommandSave {
-        window_index: 0,
-        window_handle: 0,
-        new_window: 0,
-        previous_window: 0,
-        buffer: crate::value::abi_types::BufferReference {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        },
-        directories: 0,
-        visual: false,
-        prompt: 0,
-    }
-}
-
-#[inline]
 pub(super) const fn empty_match() -> Match {
     Match {
         prog: ptr::null_mut(),
@@ -615,12 +614,12 @@ mod runtime_state_tests {
         set_buffer_error_seen(false);
         assert!(!buffer_error_seen());
 
-        with_last_bufname_mut(|b| *b = Some(b"foo.rs".to_vec()));
-        assert!(with_last_bufname_mut(
-            |b| b.as_deref() == Some(&b"foo.rs"[..])
-        ));
-        clear_last_bufname();
-        assert!(with_last_bufname_mut(|b| b.is_none()));
+        set_last_buffer(b"foo.rs", BufferNumber::NONE);
+        assert_eq!(last_buffer(b"foo.rs"), Some(BufferNumber::NONE));
+        assert_eq!(last_buffer(b"bar.rs"), None);
+        buffer_store::unlist_handle(i32::MAX);
+        assert_eq!(last_buffer(b"foo.rs"), None);
+        clear_last_buffer();
 
         assert_eq!(command_recursive_depth(), 0);
         {

@@ -11,6 +11,8 @@ use crate::{
     value::{self, Value, window},
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::typed_refs::{LiveBuffer, buf};
 
 const BUFFER_ENTRY: usize = 10168;
 const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
@@ -228,23 +230,18 @@ fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
             name
         };
         let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
-        let cache_ref = retired::last_bufref_ptr();
-        let cache_hit = retired::with_last_bufname_mut(|last| last.as_deref() == Some(text_bytes))
-            && window::reovim_bufref_valid(cache_ref.cast());
-        let b = if cache_hit {
-            (*cache_ref).buffer
-        } else {
-            let b = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16);
-            retired::with_last_bufname_mut(|last| *last = Some(text_bytes.to_vec()));
-            buffer::reovim_buffer_reference(cache_ref.cast(), b);
-            b
-        };
+        let made = retired::last_buffer(text_bytes).unwrap_or_else(|| {
+            let made = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16);
+            let made = BufferNumber::of_opt(LiveBuffer::from_raw(made));
+            retired::set_last_buffer(text_bytes, made);
+            made
+        });
         crate::allocation::xfree(allocated.cast());
-        if b.is_null() {
+        let Some(mut b) = made.get_mut() else {
             return 0;
-        }
-        *b.add(BUFFER_ENTRY).cast::<i32>() = if (*list).kind == 0 { 1 } else { 2 };
-        *b.add(crate::value::window::BUF_NUMBER).cast::<i32>()
+        };
+        b.write(buf::HAS_QF_ENTRY, if (*list).kind == 0 { 1 } else { 2 });
+        b.read(buf::NUMBER)
     }
 }
 fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> bool {

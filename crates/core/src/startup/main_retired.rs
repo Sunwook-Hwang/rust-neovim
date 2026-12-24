@@ -143,9 +143,6 @@ use crate::options::option_retired::{
     c_set_option_value_give_err as set_option_value_give_err, c_set_options_bin as set_options_bin,
 };
 use crate::runtime_rs::uv::error::UvError;
-use crate::upcalls_l2_storage::{
-    reovim_upcall_l2s_bufref_valid as bufref_valid, reovim_upcall_l2s_set_bufref as set_bufref,
-};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_add as alist_add;
 #[cfg(all(feature = "nvim-main", not(test)))]
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
@@ -802,11 +799,10 @@ pub(crate) fn exit_buffer_has_swap(buf_ref: LiveBuffer<'_>) -> bool {
 }
 
 pub(crate) fn exit_buffer_event(buf_ref: LiveBuffer<'_>, unload: bool) -> bool {
-    // SAFETY: `buf_ref` is a live `buf_T*`; `bufref` holds the 16-byte `bufref_T` struct.
+    let id = reovim_base::buffer_store::BufferNumber::of(buf_ref);
+    let fname = buf_ref.read(buf::FNAME);
+    // SAFETY: The name of a live buffer; the autocommand code copies it before it runs anything.
     unsafe {
-        let mut bufref = [0u64; 2];
-        set_bufref(bufref.as_mut_ptr().cast(), buf_ref.as_ptr());
-        let fname = buf_ref.read(buf::FNAME);
         crate::autocmd::apply_autocmds(
             exit_buffer_event_id(unload),
             fname,
@@ -814,8 +810,8 @@ pub(crate) fn exit_buffer_event(buf_ref: LiveBuffer<'_>, unload: bool) -> bool {
             false,
             buf_ref.as_ptr(),
         );
-        bufref_valid(bufref.as_mut_ptr().cast())
     }
+    id.is_live()
 }
 
 pub(crate) fn exit_vimleave(pre: bool) {

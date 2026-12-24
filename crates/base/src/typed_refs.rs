@@ -834,6 +834,15 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
         })
     }
 
+    /// Gives up write access for a read-only [`LiveRef`] of the same lifetime.
+    #[inline(always)]
+    pub fn into_ref(self) -> LiveRef<'a, Tag> {
+        LiveRef {
+            raw: self.raw,
+            _life: PhantomData,
+        }
+    }
+
     /// Reborrows as a read-only [`LiveRef`].
     #[inline(always)]
     pub fn as_ref(&self) -> LiveRef<'_, Tag> {

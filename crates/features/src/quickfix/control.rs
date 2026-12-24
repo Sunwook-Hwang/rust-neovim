@@ -38,7 +38,7 @@ pub(crate) fn reovim_qf_initialize(
         let mut fields = Fields::new();
         let mut old = ptr::null_mut();
         let mut result = -1;
-        retired::clear_last_bufname();
+        retired::clear_last_buffer();
         if state.setup(encoding, file, value, buffer, first, last) {
             let list;
             let adding;

@@ -5,15 +5,14 @@ use crate::{
     options,
     storage::memfile::MemFile,
     value::abi_types::Exarg,
-    value::{
-        abi_types::{AutoCommandSave, BufferReference},
-        window,
-    },
+    value::{abi_types::AutoCommandSave, window},
 };
 use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::typed_refs::LiveBuffer;
 pub(super) const FLAGS: [i32; 6] = [128, 16, 5, 17, 4, 2];
 pub(super) const IDS: [i32; 2] = [61, 225];
 use crate::options::field;
@@ -114,17 +113,12 @@ pub(crate) fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
             return ptr::null_mut();
         }
         let mut failed = true;
-        let mut original = BufferReference {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        };
-        crate::storage::buffer_retired::set_bufref((&raw mut original).cast(), b);
+        let original = BufferNumber::of_opt(LiveBuffer::from_raw(b));
         options::reovim_buf_copy_options(b, FLAGS[2]);
         if crate::value::window::eval_retired::reovim_buffer_open_memline(b) == 1 {
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .field(reovim_state::typed_refs::buf::LOCKED) += 1;
-            let mut saved = retired::empty_autocmd_save();
+            let mut saved = AutoCommandSave::default();
             context::reovim_autocmd_prepare(&raw mut saved, b);
             window::reovim_setfname(
                 *crate::value::window::host::current_buf(),
@@ -137,11 +131,7 @@ pub(crate) fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
                 *crate::value::window::host::current_buf(),
             )
             .field(reovim_state::typed_refs::buf::FLAGS) &= !FLAGS[0];
-            let mut to_wipe = BufferReference {
-                buffer: ptr::null_mut(),
-                number: 0,
-                free_count: 0,
-            };
+            let mut to_wipe = BufferNumber::NONE;
             let read = crate::fileio::retired::c_readfile(
                 name,
                 ptr::null_mut(),
@@ -165,16 +155,14 @@ pub(crate) fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
             {
                 failed = false;
                 if *crate::value::window::host::current_buf() != b {
-                    crate::storage::buffer_retired::set_bufref((&raw mut to_wipe).cast(), b);
+                    to_wipe = original;
                     b = *crate::value::window::host::current_buf();
                 }
             }
             context::reovim_autocmd_restore(&raw mut saved);
-            if !to_wipe.buffer.is_null()
-                && window::reovim_bufref_valid((&mut to_wipe as *mut BufferReference).cast())
-            {
+            if let Some(to_wipe) = to_wipe.get() {
                 dispatch::reovim_autocmd_block();
-                wipe(to_wipe.buffer, ptr::null_mut());
+                wipe(to_wipe.as_ptr(), ptr::null_mut());
                 dispatch::reovim_autocmd_unblock();
             }
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
@@ -182,7 +170,7 @@ pub(crate) fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
         }
         crate::filesystem::operations::reovim_os_dirname(result, 4096usize);
         restore(start);
-        if !window::reovim_bufref_valid((&mut original as *mut BufferReference).cast()) {
+        if !original.is_live() {
             return ptr::null_mut();
         }
         if failed {

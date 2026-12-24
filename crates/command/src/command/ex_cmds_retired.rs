@@ -3,10 +3,7 @@
 //! `ex_cmds2.c`, along with their file-scope state, offset/id tables, and static C callbacks.
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 
-use crate::command::{
-    buffer_commands::BufferReference, dispatch::NativeModifiers, line_editing::reovim_do_ascii,
-    ranges::Exarg,
-};
+use crate::command::{dispatch::NativeModifiers, line_editing::reovim_do_ascii, ranges::Exarg};
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
 pub(crate) use crate::fileio::retired::c_readfile as readfile;
@@ -100,9 +97,7 @@ pub(super) use crate::storage::buffer_retired::buf_hide;
 pub(super) use crate::storage::buffer_retired::buf_valid;
 pub(super) use crate::storage::buffer_retired::buflist_altfpos;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
-pub(super) use crate::storage::buffer_retired::bufref_valid;
 pub(super) use crate::storage::buffer_retired::get_winopts;
-pub(super) use crate::storage::buffer_retired::set_bufref;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_buf_add as diff_buf_add;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_invalidate as diff_invalidate;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as terminal_check_size;
@@ -372,12 +367,6 @@ pub(crate) mod write_native {
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_write_ids).cast()
     }
-    #[inline(always)]
-    pub(crate) fn new_buffer() -> *mut BufferReference {
-        crate::startup::globals_retired::au_new_curbuf
-            .get()
-            .cast::<BufferReference>()
-    }
 }
 
 /// Former `WriteControllerHost` fields, read directly from the Native globals they named.
@@ -435,12 +424,6 @@ pub(crate) mod file_edit_native {
         crate::startup::globals_retired::cmdwin_old_curwin
             .get()
             .cast::<*mut c_void>()
-    }
-    #[inline]
-    pub(crate) fn new_autocmd_buffer() -> *mut BufferReference {
-        crate::startup::globals_retired::au_new_curbuf
-            .get()
-            .cast::<BufferReference>()
     }
 }
 

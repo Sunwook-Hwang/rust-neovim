@@ -3894,11 +3894,7 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
         }
         let mut result = false;
         if let Some(buf_ptr) = w.as_ref().buffer().map(LiveBuffer::as_ptr) {
-            let mut reference = BufferRef::default();
-            eval_retired::reovim_window_set_buffer_ref(
-                (&mut reference as *mut BufferRef).cast(),
-                *super::host::current_buf(),
-            );
+            let current = BufferNumber::of_opt(super::host::curbuf_live());
             w.write(win::LOCKED, true);
             result = close_buffer(
                 Some(w.as_ref()),
@@ -3910,7 +3906,7 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
             if win_valid_any_tab(w.as_ptr()) {
                 w.write(win::LOCKED, false);
             }
-            if !bufref_valid(&reference) {
+            if !current.is_live() {
                 *super::host::current_buf() =
                     super::host::firstbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
             }
@@ -3921,7 +3917,7 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
 export!(live_win_mut reovim_win_close_buffer,win_close_buffer,(action:i32,abort_if_last:bool)->bool);
 fn win_unclose_buffer(
     live_win: Option<LiveWindowMut<'_>>,
-    reference: Option<&BufferRef>,
+    closed: BufferNumber,
     decremented: bool,
 ) {
     use reovim_base::typed_refs::{BufferTag, LiveBuffer, buf, win};
@@ -3942,10 +3938,7 @@ fn win_unclose_buffer(
             }
             win_init_empty_live(&mut w);
         }
-        Some(b)
-            if decremented
-                && reference.is_some_and(|r| b.as_ptr() == r.buffer && bufref_valid(r)) =>
-        {
+        Some(b) if decremented && closed.names(Some(b)) => {
             if let Some(mut bm) = w.linked_mut::<BufferTag>(win::BUFFER) {
                 let count = bm.read(buf::WINDOWS);
                 bm.write(buf::WINDOWS, count + 1);
@@ -3954,7 +3947,6 @@ fn win_unclose_buffer(
         Some(_) => {}
     }
 }
-export!(live_win_mut_bufref reovim_win_unclose_buffer, win_unclose_buffer, (decremented: bool) -> ());
 fn trigger_winnewpre() {
     super::host::split_lock_inc(1);
     super::host::close_lock_inc(1);
@@ -5262,28 +5254,18 @@ fn may_trigger_win_scrolled_resized() {
         }
         snapshot_windows_scroll_size();
         RECURSIVE.store(true, Ordering::Relaxed);
-        let mut resize_ref = BufferRef::default();
-        let mut scroll_ref = BufferRef::default();
+        let mut resize_ref = BufferNumber::NONE;
+        let mut scroll_ref = BufferNumber::NONE;
         let resize_name = if resize {
             let live_resize = LiveWindow::from_raw(first_resize);
-            eval_retired::reovim_window_set_buffer_ref(
-                (&mut resize_ref as *mut BufferRef).cast(),
-                live_resize.map_or(ptr::null_mut(), |w| {
-                    w.read(reovim_base::typed_refs::win::BUFFER)
-                }),
-            );
+            resize_ref = BufferNumber::of_opt(live_resize.and_then(LiveWindow::buffer));
             WindowDecimal::new(i64::from(live_resize.map_or(0, LiveWindow::handle)))
         } else {
             WindowDecimal::new(0)
         };
         let scroll_name = if scroll {
             let live_scroll = LiveWindow::from_raw(first_scroll);
-            eval_retired::reovim_window_set_buffer_ref(
-                (&mut scroll_ref as *mut BufferRef).cast(),
-                live_scroll.map_or(ptr::null_mut(), |w| {
-                    w.read(reovim_base::typed_refs::win::BUFFER)
-                }),
-            );
+            scroll_ref = BufferNumber::of_opt(live_scroll.and_then(LiveWindow::buffer));
             WindowDecimal::new(i64::from(live_scroll.map_or(0, LiveWindow::handle)))
         } else {
             WindowDecimal::new(0)
@@ -5293,15 +5275,10 @@ fn may_trigger_win_scrolled_resized() {
             let event = super::host::get_event(save.as_mut_ptr().cast());
             if reovim_tv_dict_add_list(event, c"windows".as_ptr().cast(), 7, windows) != 0 {
                 reovim_tv_dict_set_keys_readonly(event);
-                let buffer = if bufref_valid(&resize_ref) {
-                    resize_ref.buffer
-                } else {
-                    *super::host::current_buf()
-                };
                 super::host::autocmd_named(
                     super::EVENT_WINRESIZED,
                     Some(resize_name.as_c_str()),
-                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                    resize_ref.get().or_else(super::host::curbuf_live),
                 );
             }
             super::host::restore_event(&mut *event, &mut save);
@@ -5312,15 +5289,10 @@ fn may_trigger_win_scrolled_resized() {
             reovim_tv_dict_extend(event, scroll_dict, c"move".as_ptr().cast());
             reovim_tv_dict_set_keys_readonly(event);
             reovim_tv_dict_unref(scroll_dict);
-            let buffer = if bufref_valid(&scroll_ref) {
-                scroll_ref.buffer
-            } else {
-                *super::host::current_buf()
-            };
             super::host::autocmd_named(
                 super::EVENT_WINSCROLLED,
                 Some(scroll_name.as_c_str()),
-                reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                scroll_ref.get().or_else(super::host::curbuf_live),
             );
             super::host::restore_event(&mut *event, &mut save);
         }
@@ -5399,7 +5371,7 @@ pub fn win_close_othertab(
     live_tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
     force: bool,
 ) -> bool {
-    use reovim_base::typed_refs::{LiveBuffer, LiveScreenGrid, LiveTabpage, buf, screen_grid, win};
+    use reovim_base::typed_refs::{LiveScreenGrid, LiveTabpage, buf, screen_grid, win};
 
     let Some(live_win) = live_win else {
         return false;
@@ -5410,11 +5382,7 @@ pub fn win_close_othertab(
     unsafe {
         debug_assert_ne!(tab, *super::host::current_tab());
         let mut decremented = false;
-        let mut reference = BufferRef {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        };
+        let mut reference = BufferNumber::NONE;
         if window_layout_locked(crate::value::window::COMMAND_SIZE) {
             return false;
         }
@@ -5469,10 +5437,7 @@ pub fn win_close_othertab(
                 }
             }
             let buffer = live_win.read(win::BUFFER);
-            eval_retired::reovim_window_set_buffer_ref(
-                (&mut reference as *mut BufferRef).cast(),
-                buffer,
-            );
+            reference = BufferNumber::of_opt(live_win.buffer());
             if !buffer.is_null() {
                 decremented = close_buffer(
                     LiveWindow::from_raw(window),
@@ -5524,19 +5489,14 @@ pub fn win_close_othertab(
             if live_win.is_floating() {
                 super::host::remove_grid(grid_ptr.cast());
             }
-            eval_retired::reovim_window_set_buffer_ref(
-                (&mut reference as *mut BufferRef).cast(),
-                live_win.read(win::BUFFER),
-            );
+            reference = BufferNumber::of_opt(live_win.buffer());
             let mut direction = 0;
             win_free_mem(
                 LiveWindow::from_raw(window),
                 Some(&mut direction),
                 LiveTabpage::from_raw(tab),
             );
-            if let Some(ref_buf) = LiveBuffer::from_raw(reference.buffer)
-                && bufref_valid(&reference)
-            {
+            if let Some(ref_buf) = reference.get() {
                 let terminal = ref_buf.read(buf::TERMINAL);
                 if !terminal.is_null() {
                     crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
@@ -5548,26 +5508,17 @@ pub fn win_close_othertab(
                     super::EVENT_TABCLOSED,
                 ) {
                     let name = WindowDecimal::new(i64::from(freed_index));
-                    let buffer = if !reference.buffer.is_null() && bufref_valid(&reference) {
-                        reference.buffer
-                    } else {
-                        *super::host::current_buf()
-                    };
                     super::host::autocmd_named(
                         super::EVENT_TABCLOSED,
                         Some(name.as_c_str()),
-                        reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                        reference.get().or_else(super::host::curbuf_live),
                     );
                 }
             }
             true
         };
         if !result && win_valid_any_tab(window) {
-            win_unclose_buffer(
-                LiveWindowMut::from_raw(window),
-                Some(&reference),
-                decremented,
-            );
+            win_unclose_buffer(LiveWindowMut::from_raw(window), reference, decremented);
         }
         result
     }
@@ -5711,11 +5662,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
         if !win_valid_any_tab(window) {
             return 1;
         }
-        let mut reference = BufferRef::default();
-        eval_retired::reovim_window_set_buffer_ref(
-            (&mut reference as *mut BufferRef).cast(),
-            live_win.read(win::BUFFER),
-        );
+        let mut reference = BufferNumber::of_opt(live_win.buffer());
         let decremented = win_close_buffer(
             LiveWindowMut::from_raw(window),
             if free_buffer { super::UNLOAD_BUFFER } else { 0 },
@@ -5756,11 +5703,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
             if super::host::firsttab_live().is_some_and(|t| t.next().is_some()) {
                 super::host::close_error(3);
             }
-            win_unclose_buffer(
-                LiveWindowMut::from_raw(window),
-                Some(&reference),
-                decremented,
-            );
+            win_unclose_buffer(LiveWindowMut::from_raw(window), reference, decremented);
             return 0;
         }
         if close_last_window_tabpage(
@@ -5794,10 +5737,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
                 }
             }
         }
-        eval_retired::reovim_window_set_buffer_ref(
-            (&mut reference as *mut BufferRef).cast(),
-            live_win.read(win::BUFFER),
-        );
+        reference = BufferNumber::of_opt(live_win.buffer());
         let had_ruler = reovim_base::option_values::RULER.get()
             && super::host::curwin_live().is_some_and(|cw| cw.raw() == win_ref)
             && live_win.read(win::STATUS_HEIGHT) == 0;
@@ -5871,9 +5811,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
         {
             reovim_base::editor_globals::set_redraw_cmdline(true);
         }
-        if let Some(ref_buf) = LiveBuffer::from_raw(reference.buffer)
-            && bufref_valid(&reference)
-        {
+        if let Some(ref_buf) = reference.get() {
             let terminal = ref_buf.read(buf::TERMINAL);
             if !terminal.is_null() {
                 crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
@@ -7367,13 +7305,13 @@ fn text_screenpos(
 
 pub mod direct {
     pub(crate) use super::super::reovim_win_count as win_count;
+    pub use super::handle_swap_exists;
     pub use super::reovim_buflist_findnr as buflist_findnr;
     pub use super::reovim_buflist_new as buflist_new;
     pub use super::reovim_buflist_setfpos as buflist_setfpos;
     pub use super::reovim_do_autochdir as do_autochdir;
     pub use super::reovim_do_modelines as do_modelines;
     pub use super::reovim_goto_tabpage as goto_tabpage;
-    pub use super::reovim_handle_swap_exists as handle_swap_exists;
     pub(crate) use super::reovim_make_tabpages as make_tabpages;
     pub(crate) use super::reovim_make_windows as make_windows;
     pub use super::reovim_may_trigger_win_scrolled_resized as may_trigger_win_scrolled_resized;

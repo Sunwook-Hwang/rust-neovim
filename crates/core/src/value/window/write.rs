@@ -676,11 +676,7 @@ fn buf_write_do_autocmds(
     let short_alias = name == live_buf.read(buf::SFNAME);
     let filename_full_alias = *filename == live_buf.read(buf::FULL_NAME);
     let filename_short_alias = *filename == live_buf.read(buf::SFNAME);
-    let reference = BufferRef {
-        buffer,
-        number: live_buf.number(),
-        free_count: super::host::buffer_free_count_val(),
-    };
+    let reference = BufferNumber::of(live_buf);
     // SAFETY: `live_buf` is a live `buf_T`, `short_name_cstr` is a valid C string, and editor globals are accessed on the main thread.
     unsafe {
         let name_cstr = short_name_cstr;
@@ -770,7 +766,7 @@ fn buf_write_do_autocmds(
             }
             (did_command, nofile_error)
         });
-        if !bufref_valid(&reference) {
+        if !reference.is_live() {
             buffer = ptr::null_mut();
         }
         if buffer.is_null()

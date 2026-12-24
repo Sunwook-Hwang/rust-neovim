@@ -17,6 +17,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr, slice,
 };
+use reovim_base::buffer_store::BufferNumber;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -1555,15 +1556,7 @@ fn open_window_inner(
                 .get()
                 .cast::<*mut c_void>() = win;
         }
-        let mut reference = window::BufferRef {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        };
-        crate::storage::buffer::reovim_buffer_reference(
-            ptr::addr_of_mut!(reference).cast(),
-            b.as_ptr(),
-        );
+        let id = BufferNumber::of(b);
         if !c.noautocmd {
             let mut switched = mem::MaybeUninit::<window::SwitchWin>::uninit();
             let result = window::reovim_switch_win_noblock(switched.as_mut_ptr(), win, tp, true);
@@ -1583,10 +1576,7 @@ fn open_window_inner(
             window::reovim_goto_tabpage_win(tp, win);
             tp = window::reovim_win_find_tabpage(win);
         }
-        if !tp.is_null()
-            && window::reovim_bufref_valid(&mut reference)
-            && b.as_ptr() != wref.read(win::BUFFER)
-        {
+        if !tp.is_null() && id.is_live() && b.as_ptr() != wref.read(win::BUFFER) {
             let curwin_now = crate::value::window::host::curwin_live()
                 .map_or(ptr::null_mut(), LiveWindow::as_ptr);
             let _autocmd_guard =

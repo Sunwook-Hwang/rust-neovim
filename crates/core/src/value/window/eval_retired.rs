@@ -277,7 +277,6 @@ pub(crate) extern "C" fn reovim_window_hide_grid(grid: i32) {
 pub use crate::autocmd::retired::has_event as reovim_window_has_event;
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_buf_is_changed as reovim_window_buffer_changed;
 pub(crate) use copy_loclist_stack as reovim_window_copy_loclist;
-pub use set_bufref as reovim_window_set_buffer_ref;
 pub(crate) fn reovim_window_path_compare(a: &core::ffi::CStr, b: &core::ffi::CStr) -> i32 {
     // SAFETY: `a` and `b` are valid NUL-terminated path C strings on the editor main thread.
     unsafe { pathcmp(a.as_ptr().cast(), b.as_ptr().cast(), -1) }
@@ -716,7 +715,6 @@ pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
     reovim_window_hide_grid as *const c_void,
     reovim_window_copy_loclist as *const c_void,
     reovim_window_buffer_changed as *const c_void,
-    reovim_window_set_buffer_ref as *const c_void,
     reovim_window_has_event as *const c_void,
     reovim_window_path_compare as *const c_void,
     reovim_window_dirchanged as *const c_void,
@@ -778,7 +776,7 @@ pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
     reovim_write_store_file_info as *const c_void,
 ]);
 #[repr(transparent)]
-pub struct SyncCallbacks(pub [*const c_void; 72]);
+pub struct SyncCallbacks(pub [*const c_void; 71]);
 // SAFETY: Function pointers in `SyncCallbacks` are immutable static code addresses.
 unsafe impl Sync for SyncCallbacks {}
 
@@ -874,7 +872,6 @@ pub(crate) use crate::startup::globals_retired::IObuff;
 pub(crate) use crate::startup::globals_retired::NameBuff;
 use crate::startup::globals_retired::Rows;
 pub(crate) use crate::startup::globals_retired::State;
-pub(crate) use crate::startup::globals_retired::au_new_curbuf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_buf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_win;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
@@ -997,7 +994,6 @@ pub unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
     // SAFETY: Caller passes a valid (or NULL) `Terminal*`.
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut().cast()) }
 }
-pub use crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref as set_bufref;
 pub unsafe extern "C" fn home_replace_save(a0: *mut c_void, a1: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid (or NULL) `buf_T*` and NUL-terminated path C string.
     unsafe { crate::environment::home::home_replace_save_c(a0.cast_const().cast(), a1) }

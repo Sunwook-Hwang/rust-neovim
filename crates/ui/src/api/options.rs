@@ -11,6 +11,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::buffer_store::BufferNumber;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -190,12 +191,7 @@ fn ft_buffer(
             fail(e, 0, b"Could not load internal buffer");
             return Some(b);
         }
-        let mut reference = buffer::Reference {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        };
-        buffer::reovim_buffer_reference(&mut reference, raw_b);
+        let id = BufferNumber::of(b.as_live());
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(
             ptr::from_mut(aco).cast(),
             raw_b,
@@ -227,7 +223,7 @@ fn ft_buffer(
         helpers::try_enter(&mut saved);
         let did = do_filetype_autocmd(raw_b, true);
         helpers::try_leave(&saved, e);
-        if !window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast()) {
+        if !id.is_live() {
             if e.kind == -1 {
                 fail(e, 0, b"Internal buffer was deleted");
             }
@@ -244,20 +240,15 @@ fn wipe(b: BufferRef) {
     // SAFETY: Closing windows and wiping the temporary dummy buffer runs on the main thread.
     unsafe {
         crate::value::window::eval_retired::reovim_window_block(true);
-        let mut reference = buffer::Reference {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        };
-        buffer::reovim_buffer_reference(&mut reference, raw_b);
+        let id = BufferNumber::of(b.as_live());
         window::reovim_close_windows(raw_b, false);
-        if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast())
+        if id.is_live()
             && raw_b != *crate::value::window::host::current_buf()
             && *b.field(buf_fields::WINDOWS) == 0
         {
             window::reovim_wipe_buffer(raw_b, false);
         }
-        if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast()) {
+        if id.is_live() {
             *b.field(buf_fields::FLAGS) &= !crate::value::window::DUMMY_BUFFER_FLAG;
         }
         crate::value::window::eval_retired::reovim_window_block(false);

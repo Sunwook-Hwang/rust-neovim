@@ -22,6 +22,7 @@ use crate::{
 };
 use core::ffi::{CStr, c_char};
 use core::ptr;
+use reovim_base::buffer_store::BufferNumber;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_name as alist_name;
 
@@ -152,7 +153,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
                     }
                     reovim_base::editor_globals::set_swap_exists_action(0);
                 } else {
-                    handle_swap_exists(ptr::null_mut());
+                    handle_swap_exists(BufferNumber::NONE);
                 }
             }
             if interrupted() {

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::allocation::reovim_xfree;
 use core::{ffi::CStr, ptr};
+use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 
@@ -162,21 +163,10 @@ pub(crate) fn reovim_write_disabled() -> bool {
     true
 }
 
-/// # Safety
-/// Name is owned by the Native allocator and consumed exactly once.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8) {
-    // SAFETY: Caller transfers ownership of `name` (or null) on the editor main thread.
-    unsafe {
-        let name_bytes = if name.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(name.cast()).to_bytes()
-        };
-        write_error(WriteError::BufferDeleted(name_bytes));
-        reovim_xfree(name.cast());
-        (*super::ex_cmds_retired::write_native::new_buffer()).buffer = ptr::null_mut();
-        (*super::ex_cmds_retired::write_native::new_buffer()).free_count = 0;
-    }
+/// Autocommands deleted the buffer `name` that was about to be entered.
+pub(crate) fn reovim_write_deleted(name: &CStr) {
+    write_error(WriteError::BufferDeleted(name.to_bytes()));
+    buffer_store::set_entering(BufferNumber::NONE);
 }
 
 /// Makes the directory of `name` when the command has "++p"; false when that fails.

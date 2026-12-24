@@ -2,6 +2,7 @@
 #![allow(clippy::too_many_arguments)]
 use super::variables::{Scope, Variables, report_missing_key};
 use core::cell::Cell;
+use reovim_base::buffer_store::BufferNumber;
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
 use super::{converter, helpers};
@@ -2011,11 +2012,7 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
                 bref.write(buf::MODELINE, 0);
             }
             crate::value::window::eval_retired::reovim_window_block(false);
-            let mut reference = window::BufferRef {
-                buffer: buf,
-                number: bref.read(buf::NUMBER),
-                free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
-            };
+            let id = BufferNumber::of(bref.as_ref());
             let autocmd = channel::retired::reovim_channel_autocmd;
             if autocmd(
                 vim_hf::new_buffer_events()[0],
@@ -2023,7 +2020,7 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
                 ptr::null(),
                 false,
                 buf,
-            ) && !window::reovim_bufref_valid(&mut reference)
+            ) && !id.is_live()
             {
                 break 'create;
             }
@@ -2035,7 +2032,7 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
                     false,
                     buf,
                 )
-                && !window::reovim_bufref_valid(&mut reference)
+                && !id.is_live()
             {
                 break 'create;
             }

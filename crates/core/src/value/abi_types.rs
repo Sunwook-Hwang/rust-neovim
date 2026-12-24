@@ -656,19 +656,13 @@ pub static eval_msgpack_type_lists: SyncCell<[*const crate::value::List; 8]> =
     SyncCell::new([core::ptr::null(); 8]);
 
 #[repr(C)]
-pub struct BufferReference {
-    pub buffer: *mut c_void,
-    pub number: i32,
-    pub free_count: i32,
-}
-
-#[repr(C)]
+#[derive(Default)]
 pub struct AutoCommandSave {
     pub window_index: i32,
     pub window_handle: i32,
     pub new_window: i32,
     pub previous_window: i32,
-    pub buffer: BufferReference,
+    pub buffer: reovim_base::buffer_store::BufferNumber,
     /// Id of the `globaldir` and `tp_localdir` stashed while the autocommand window runs
     /// (`reovim_events` keeps the strings). Callers pass this struct as raw,
     /// reusable `aco_save_T` scratch, so it holds plain data only.
