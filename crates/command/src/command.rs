@@ -1,5 +1,4 @@
 //! Ex range scanning keeps the parser's byte rules.
-use core::ffi::CStr;
 
 use reovim_base::ex_scan::{skip_colon_white, skip_ex_range};
 
@@ -7,7 +6,7 @@ use reovim_base::ex_scan::{skip_colon_white, skip_ex_range};
 pub unsafe extern "C" fn colon_white(p: *const u8, leading: bool) -> *mut u8 {
     // SAFETY: Caller guarantees `p` is NUL-terminated; `offset <= bytes.len()`.
     unsafe {
-        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        let bytes = arguments::leading(p, |b| matches!(b, b' ' | b'\t' | b':'));
         let offset = skip_colon_white(bytes, leading);
         p.add(offset).cast_mut()
     }
@@ -20,7 +19,17 @@ pub use self::colon_white as reovim_ex_colon_white;
 pub unsafe fn reovim_ex_range(p: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees `p` is NUL-terminated; `offset <= bytes.len()`.
     unsafe {
-        let (offset, _) = skip_ex_range(CStr::from_ptr(p.cast()).to_bytes());
+        // A range is short, but a search pattern in it can be long: look at more text until the end
+        // of the range, and the byte after the one that ends it, are in view.
+        let mut limit = 16;
+        let offset = loop {
+            let bytes = arguments::first_bytes(p, limit);
+            let (end, _) = skip_ex_range(bytes);
+            if bytes.len() < limit || end + 2 <= limit {
+                break end;
+            }
+            limit *= 4;
+        };
         p.add(offset).cast_mut()
     }
 }

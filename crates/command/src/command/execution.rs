@@ -20,7 +20,6 @@ use crate::{
         lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
         reovim_aborting,
     },
-    garray::string_len,
     text::reovim_text_skipwhite,
 };
 use core::{ffi::c_void, ptr};
@@ -82,9 +81,12 @@ impl CommandFrame {
 }
 
 /// # Safety
+/// `*line_end` is the NUL that ends `*cmdline`; it is left as the end of the returned command, or null
+/// when that is not known. The caller frees `*cmdline`, and also what the command replaced it with.
 /// Command bytes and Native globals remain live throughout synchronous callbacks; modifiers are copied as raw bytes to preserve inactive capture storage.
 pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
     cmdline: *mut *mut u8,
+    line_end: &mut *mut u8,
     flags: i32,
     stack: *mut ConditionalStack,
     getter: Option<Getter>,
@@ -109,12 +111,16 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         let mut saved_mods = super::ex_docmd_retired::empty_native_modifiers();
         ptr::copy_nonoverlapping(dispatch_native::modifiers(), &raw mut saved_mods, 1);
         let mut error: *const u8 = ptr::null();
+        // The end of the next command when the argument is cut off from it.
+        let mut rest_end: *mut u8 = ptr::null_mut();
         'command: {
             if **cmdline == b'#' && *(*cmdline).add(1) == b'!' {
                 break 'command;
             }
             e.cmd = *cmdline;
             e.cmdlinep = cmdline;
+            e.line_end = *line_end;
+            e.line_kept = *cmdline;
             e.ea_getline = raw_getter;
             e.cookie = cookie;
             e.cstack = stack.cast();
@@ -349,17 +355,21 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             }
             if e.argt & 0x4000 != 0 && e.usefilter == 0 {
                 e.do_ecmd_cmd = reovim_cmd_getargcmd(&mut e.arg);
+                if !e.do_ecmd_cmd.is_null() {
+                    e.line_end = ptr::null_mut();
+                }
             }
             if e.argt & 0x100 != 0 && e.usefilter == 0 {
-                reovim_separate_nextcmd(&mut e);
+                rest_end = reovim_separate_nextcmd(&mut e);
             } else if e.cmdidx == id(6) || (12..15).any(|i| e.cmdidx == id(i)) || e.usefilter != 0 {
                 let mut s = e.arg;
                 while *s != 0 {
                     if *s == b'\\' && *s.add(1) == b'\n' {
-                        ptr::copy(s.add(1), s, string_len(s.add(1)) + 1);
+                        super::filename::drop_byte(&mut e, s);
                     } else if *s == b'\n' {
                         e.nextcmd = s.add(1);
                         *s = 0;
+                        rest_end = core::mem::replace(&mut e.line_end, ptr::null_mut());
                         break;
                     }
                     s = s.add(1);
@@ -452,6 +462,14 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         if !e.nextcmd.is_null() && *e.nextcmd == 0 {
             e.nextcmd = ptr::null_mut();
         }
+        if rest_end.is_null() {
+            rest_end = e.line_end;
+        }
+        *line_end = if *cmdline == e.line_kept && (*cmdline..=rest_end).contains(&e.nextcmd) {
+            rest_end
+        } else {
+            ptr::null_mut()
+        };
         frame.leave();
         reovim_xfree(e.cmdline_tofree.cast());
         e.nextcmd

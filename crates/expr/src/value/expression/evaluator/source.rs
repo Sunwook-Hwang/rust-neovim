@@ -5,6 +5,7 @@
 //! the script reader joins `\` lines before the command runs, and nothing in the parser asks
 //! `EvalArg` for another line. So a cursor only ever borrows, and no parser function writes to
 //! the text.
+use super::userfunc::ExCommand;
 use core::ffi::CStr;
 use std::ffi::CString;
 
@@ -155,19 +156,41 @@ pub(super) enum NameError {
     Expansion,
 }
 
-/// Runs `parse` on the text at `*arg` and moves `*arg` to where it stopped.
+/// The text from `at` to the end of the line of `command`. A line of many commands has one end, and
+/// looking for it at every command would read the whole line each time. `None` when the end is not
+/// known or `at` is not in the line.
+pub(super) fn command_text(command: Option<&ExCommand>, at: *const u8) -> Option<&CStr> {
+    let command = command?;
+    let end = command.line_end.cast_const();
+    let line = command.command.cast_const()..=end;
+    if !line.contains(&at) {
+        return None;
+    }
+    let len = end.addr() - at.addr() + 1;
+    // SAFETY: `command..=line_end` is one NUL-terminated text, by the contract of `line_end`, and
+    // `at` is an address in it.
+    unsafe {
+        let text = core::slice::from_raw_parts(end.sub(len - 1), len);
+        Some(CStr::from_bytes_with_nul_unchecked(text))
+    }
+}
+
+/// Runs `parse` on the text at `*arg` and moves `*arg` to where it stopped. The text may belong to
+/// `command`.
 ///
 /// # Safety
 /// `*arg` points to a NUL-terminated string that nothing writes to or frees while `parse` runs.
 #[inline]
 pub(super) unsafe fn with_cursor<R>(
     arg: *mut *mut u8,
+    command: Option<&ExCommand>,
     parse: impl FnOnce(&mut Cursor<'_>) -> R,
 ) -> R {
     // SAFETY: the caller vouches for the string; the cursor stays inside it.
     unsafe {
         let start = *arg;
-        let mut cursor = Cursor::new(CStr::from_ptr(start.cast()));
+        let text = command_text(command, start).unwrap_or_else(|| CStr::from_ptr(start.cast()));
+        let mut cursor = Cursor::new(text);
         let result = parse(&mut cursor);
         *arg = start.add(cursor.pos());
         result

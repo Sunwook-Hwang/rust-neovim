@@ -84,6 +84,8 @@ const fn empty_exarg() -> Exarg {
         ea_getline: ptr::null(),
         cookie: ptr::null_mut(),
         cstack: ptr::null_mut(),
+        line_end: ptr::null_mut(),
+        line_kept: ptr::null_mut(),
     }
 }
 pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, options: bool) {

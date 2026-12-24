@@ -80,9 +80,17 @@ impl<'a> ExCommand<'a> {
         if text.is_null() {
             return &[];
         }
+        let (cmd, end) = (self.raw.cmd.cast_const(), self.raw.line_end.cast_const());
+        let known = (cmd..=end)
+            .contains(&text)
+            .then(|| end.addr() - text.addr());
         // SAFETY: Both constructors require `arg`, `cmd` and `nextcmd` to be NUL-terminated for
-        // `'a`, and every method that changes them stays at or before that NUL.
-        unsafe { CStr::from_ptr(text.cast()) }.to_bytes()
+        // `'a`, and every method that changes them stays at or before that NUL. `line_end` is the
+        // NUL of the text that starts at `cmd`.
+        unsafe {
+            let len = known.unwrap_or_else(|| CStr::from_ptr(text.cast()).count_bytes());
+            core::slice::from_raw_parts(text, len)
+        }
     }
 
     /// Runs `run`, which may move along the argument, and puts the argument back where it was.
@@ -119,6 +127,10 @@ impl<'a> ExCommand<'a> {
 
     /// Writes `byte` over byte `at` of `text`, one of this command's texts.
     fn put(&mut self, text: *mut u8, at: usize, byte: u8) {
+        if byte == 0 {
+            // The text ends here now.
+            self.raw.line_end = ptr::null_mut();
+        }
         assert!(at < self.text_at(text).len());
         // SAFETY: `at` is before the terminating NUL of the writable text.
         unsafe { text.add(at).write(byte) };

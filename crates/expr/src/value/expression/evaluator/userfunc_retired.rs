@@ -428,7 +428,7 @@ uf_entry!(internal "call_func", entry_call_func, reovim_user_call_func, (key:*co
 uf_entry!(internal "call_simple_luafunc", entry_call_simple_luafunc, reovim_user_call_simple_luafunc, (key:*const u8, length:usize, result:*mut Value) -> i32);
 uf_entry!(internal "call_simple_func", entry_call_simple_func, reovim_user_call_simple_func, (key:*const u8, length:usize, result:*mut Value) -> i32);
 uf_entry!(internal "printable_func_name", entry_printable_func_name, reovim_user_printable_func_name, (fp:*mut Function) -> *mut u8);
-uf_entry!(internal "trans_function_name", entry_trans_function_name, reovim_user_trans_function_name, (cursor:*mut *mut u8, skip:bool, flags:i32, dict:*mut FunctionDict, partial:*mut *mut Partial) -> *mut u8);
+uf_entry!(internal "trans_function_name", entry_trans_function_name, reovim_user_trans_function_name, (cursor:*mut *mut u8, skip:bool, flags:i32, dict:*mut FunctionDict, partial:*mut *mut Partial, command:Option<&ExCommand>) -> *mut u8);
 uf_entry!(internal "get_scriptlocal_funcname", entry_get_scriptlocal_funcname, reovim_user_get_scriptlocal_funcname, (key:*mut u8) -> *mut u8);
 uf_entry!(internal "save_function_name", entry_save_function_name, reovim_user_save_function_name, (cursor:*mut *mut u8, skip:bool, flags:i32, dict:*mut FunctionDict) -> *mut u8);
 uf_entry!("ex_function", entry_ex_function, reovim_user_ex_function, (command:*mut ExCommand) -> ());

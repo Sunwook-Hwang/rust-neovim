@@ -385,7 +385,11 @@ pub unsafe extern "C" fn reovim_replace_cmdline(
         if !e.do_ecmd_cmd.is_null() && e.do_ecmd_cmd != native::dollar_command() {
             e.do_ecmd_cmd = new.offset(e.do_ecmd_cmd.offset_from(old_cmdline));
         }
-        reovim_xfree(old_cmdline.cast());
+        // `do_cmdline` frees the line it runs from when the command is done.
+        if old_cmdline != e.line_kept {
+            reovim_xfree(old_cmdline.cast());
+        }
+        e.line_end = ptr::null_mut();
         *cmdline = new;
         resume
     }
@@ -436,7 +440,11 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
             let formatted = format_makeprg_command(program, arg_bytes);
             let new = reovim_xmemdupz(formatted.as_ptr().cast(), formatted.len()).cast::<u8>();
             super::ex_docmd_retired::msg_make(arg);
-            reovim_xfree((*cmdline).cast());
+            // `do_cmdline` frees the line it runs from when the command is done.
+            if *cmdline != (*e).line_kept {
+                reovim_xfree((*cmdline).cast());
+            }
+            (*e).line_end = ptr::null_mut();
             *cmdline = new;
             arg = new;
         }
@@ -783,9 +791,27 @@ fn is_nextcmd_separator(
         || byte == b'\n'
 }
 
+/// Takes the byte at `p` out of the command's line.
+///
 /// # Safety
+/// `p` is in the writable line of `e`, before its NUL.
+pub(super) unsafe fn drop_byte(e: &mut Exarg, p: *mut u8) {
+    // SAFETY: the bytes from `p` through the NUL are one writable allocation.
+    unsafe {
+        let len = if e.line_end.is_null() {
+            CStr::from_ptr(p.cast()).count_bytes()
+        } else {
+            e.line_end = e.line_end.sub(1);
+            e.line_end.offset_from(p) as usize + 1
+        };
+        ptr::copy(p.add(1), p, len);
+    }
+}
+
+/// # Safety
+/// Returns the NUL that ends the line, and with it the next command, or null when it is not known.
 /// Argument is writable; expression and character callbacks borrow live Native state synchronously.
-pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
+pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) -> *mut u8 {
     // SAFETY: `e` is a valid `Exarg*` with a writable NUL-terminated `arg` buffer.
     unsafe {
         let e_ref = &mut *e;
@@ -795,8 +821,7 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
                 if e_ref.argt & (id(19) | id(20)) as u32 != 0 {
                     p = p.add(1);
                 } else {
-                    let tail_len = CStr::from_ptr(p.add(1).cast()).count_bytes();
-                    ptr::copy(p.add(1), p, tail_len + 1);
+                    drop_byte(e_ref, p);
                 }
                 if *p == 0 {
                     break;
@@ -819,9 +844,8 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
                     || e_ref.argt & id(19) as u32 == 0)
                     && *p.sub(1) == b'\\'
                 {
-                    let tail_len = CStr::from_ptr(p.cast()).count_bytes();
-                    ptr::copy(p, p.sub(1), tail_len + 1);
                     p = p.sub(1);
+                    drop_byte(e_ref, p);
                 } else {
                     e_ref.nextcmd = reovim_cmd_check_nextcmd(p);
                     *p = 0;
@@ -830,9 +854,12 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
             }
             p = p.add(utfc_ptr2len(p) as usize);
         }
+        // The argument may end before the line now.
+        let line_end = core::mem::replace(&mut e_ref.line_end, ptr::null_mut());
         if e_ref.argt & id(21) as u32 == 0 {
             super::ex_docmd_retired::del_trailing_spaces(e_ref.arg);
         }
+        line_end
     }
 }
 

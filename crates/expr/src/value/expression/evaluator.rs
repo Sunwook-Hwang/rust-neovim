@@ -6,7 +6,7 @@ use crate::value::expression::safe_tv;
 use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
-use source::{Cursor, Name, NameError, with_cursor};
+use source::{Cursor, Name, NameError, command_text, with_cursor};
 use std::borrow::Cow;
 use std::ffi::CString;
 pub mod buffer_builtins;
@@ -719,7 +719,8 @@ fn eval0_simple(
 evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
     // SAFETY: `arg` is NUL-terminated, `ret` live, `command` and `context` NULL or live.
     unsafe {
-        let text = CStr::from_ptr(arg.cast());
+        let text = command_text(command.cast::<userfunc::ExCommand>().as_ref(), arg)
+            .unwrap_or_else(|| CStr::from_ptr(arg.cast()));
         let (complete, end) = eval0_text(e, text, &mut *ret, context.as_mut());
         if !command.is_null() {
             let next = eval_host::next_command(arg.add(end));
@@ -908,7 +909,7 @@ pub unsafe extern "C-unwind" fn reovim_eval1(
 ) -> i32 {
     // SAFETY: forwarded from the caller.
     unsafe {
-        with_cursor(arg, |cursor| {
+        with_cursor(arg, None, |cursor| {
             let context = context.as_mut();
             i32::from(eval1(&EvaluatorFrame::new(), cursor, &mut *ret, context))
         })
@@ -1388,7 +1389,7 @@ fn skip_expression(e: &EvaluatorFrame, cursor: &mut Cursor<'_>) -> bool {
 pub unsafe extern "C-unwind" fn reovim_skip_expr(arg: *mut *mut u8, _context: *mut EvalArg) -> i32 {
     // SAFETY: forwarded from the caller.
     unsafe {
-        with_cursor(arg, |cursor| {
+        with_cursor(arg, None, |cursor| {
             i32::from(skip_expression(&EvaluatorFrame::new(), cursor))
         })
     }
@@ -1490,7 +1491,7 @@ pub unsafe extern "C-unwind" fn reovim_eval1_emsg(
     unsafe {
         let command = command.cast::<userfunc::ExCommand>().as_ref();
         let evaluate = command.is_none_or(|command| command.skip == 0);
-        with_cursor(arg, |cursor| {
+        with_cursor(arg, command, |cursor| {
             let frame = EvaluatorFrame::new();
             i32::from(eval1_reporting(&frame, cursor, &mut *ret, evaluate))
         })
@@ -3093,10 +3094,7 @@ fn classify_var_target_prefix(bytes: &[u8]) -> VarTargetPrefix {
 }
 
 fn skip_var_one_bytes(bytes_with_nul: &[u8]) -> usize {
-    let bytes = bytes_with_nul
-        .split(|&b| b == 0)
-        .next()
-        .unwrap_or(bytes_with_nul);
+    let bytes = bytes_with_nul.strip_suffix(&[0]).unwrap_or(bytes_with_nul);
     match classify_var_target_prefix(bytes) {
         VarTargetPrefix::Register(advance) => advance,
         VarTargetPrefix::NameScan(offset) => {
@@ -3144,30 +3142,31 @@ fn skip_var_list_bytes(
     }
 }
 
-evaluation!(skip_var_list, reovim_skip_var_list, (_e, arg: *const u8, count: *mut i32, semicolon: *mut i32, silent: bool) -> *const u8, {
-    // SAFETY: `arg` is NUL-terminated and `count`/`semicolon` are valid writable out-pointers.
-    unsafe {
-        let bytes_with_nul = CStr::from_ptr(arg.cast()).to_bytes_with_nul();
-        match skip_var_list_bytes(bytes_with_nul, &mut *count, &mut *semicolon) {
-            Ok(offset) => arg.add(offset),
-            Err(SkipVarListError::DoubleSemicolon) => {
-                if !silent {
-                    (crate::value::typval_retired::reovim_value_message)(eval_host::double_semicolon());
-                }
-                ptr::null()
+/// The offset after the variable or `[list]` of variables at the start of `text`. An error is
+/// reported unless `silent`.
+fn skip_var_list_text(
+    text: &CStr,
+    count: &mut i32,
+    semicolon: &mut i32,
+    silent: bool,
+) -> Option<usize> {
+    let error = match skip_var_list_bytes(text.to_bytes_with_nul(), count, semicolon) {
+        Ok(offset) => return Some(offset),
+        Err(error) => error,
+    };
+    if !silent {
+        match error {
+            SkipVarListError::DoubleSemicolon => {
+                safe_tv::emit_error(c"E452: Double ; in list of variables");
             }
-            Err(SkipVarListError::InvArg(err_off)) => {
-                if !silent {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        eval_host::invarg(),
-                        arg.add(err_off),
-                    );
-                }
-                ptr::null()
+            SkipVarListError::InvArg(at) => {
+                safe_tv::emit_string_error(c"E475: Invalid argument: %s", &text[at..]);
             }
         }
     }
-});
+    None
+}
+
 evaluation!(get_copyID, reovim_get_copyID, (_e) -> i32, {
     static COPY_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     COPY_ID
@@ -3996,6 +3995,7 @@ pub(crate) fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
                 3,
                 ptr::null_mut(),
                 ptr::null_mut(),
+                None,
             );
             if free.is_null() {
                 eval_host::function_error(eval_host::unknown_func(), name);

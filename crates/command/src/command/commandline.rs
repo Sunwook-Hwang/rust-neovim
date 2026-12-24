@@ -192,7 +192,9 @@ pub unsafe fn reovim_do_cmdline(
         if flags & 8 == 0 && !equal(ex_getter) {
             reovim_base::editor_globals::set_key_typed(false);
         }
+        // `next` is the rest of the line `copy` holds; it ends at `line_end`, null when not known.
         let mut next = cmdline;
+        let mut line_end: *mut u8 = ptr::null_mut();
         loop {
             is_function = equal(normal_native::function_getter());
             if next.is_null()
@@ -205,6 +207,7 @@ pub unsafe fn reovim_do_cmdline(
             if stack.loop_level > 0 && current_line < lines.len {
                 reovim_xfree(copy.cast());
                 copy = ptr::null_mut();
+                line_end = ptr::null_mut();
                 if is_function {
                     if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
                         super::ex_docmd_retired::func_line_end(real_cookie);
@@ -305,11 +308,18 @@ pub unsafe fn reovim_do_cmdline(
             } else if copy.is_null() {
                 next = reovim_xstrdup(next);
             }
-            copy = next;
+            if copy.is_null() {
+                copy = next;
+            }
+            if line_end.is_null() {
+                line_end = next.add(string_len(next));
+            }
             let mut before = 0;
             let (command_getter, command_cookie) = if stack.loop_level > 0
-                || has_loop_cmd(core::ffi::CStr::from_ptr(next.cast()).to_bytes())
-            {
+                || has_loop_cmd(core::slice::from_raw_parts(
+                    next,
+                    line_end.offset_from(next) as usize,
+                )) {
                 loop_cookie.lines = &mut lines;
                 loop_cookie.current = current_line;
                 loop_cookie.getter = getter;
@@ -344,11 +354,24 @@ pub unsafe fn reovim_do_cmdline(
             {
                 reovim_verbose_command(
                     *super::ex_docmd_retired::reovim_commandline_source_line(),
-                    copy,
+                    next,
                 );
             }
             *commandline_native::recursive() += 1;
-            next = reovim_do_one_cmd(&mut copy, flags, &mut stack, command_getter, command_cookie);
+            let kept = next;
+            let mut line = next;
+            next = reovim_do_one_cmd(
+                &mut line,
+                &mut line_end,
+                flags,
+                &mut stack,
+                command_getter,
+                command_cookie,
+            );
+            if line != kept {
+                reovim_xfree(copy.cast());
+                copy = line;
+            }
             *commandline_native::recursive() -= 1;
             if command_cookie == (&mut loop_cookie as *mut Cookie).cast() {
                 current_line = loop_cookie.current;
@@ -356,12 +379,13 @@ pub unsafe fn reovim_do_cmdline(
             if next.is_null() {
                 reovim_xfree(copy.cast());
                 copy = ptr::null_mut();
+                line_end = ptr::null_mut();
                 if equal(ex_getter)
                     && let Some(new_last) = reovim_base::editor_globals::NEW_LAST_CMDLINE.take()
                 {
                     reovim_base::editor_globals::LAST_CMDLINE.replace(Some(new_last));
                 }
-            } else {
+            } else if line_end.is_null() {
                 ptr::copy(next, copy, string_len(next) + 1);
                 next = copy;
             }

@@ -884,7 +884,7 @@ variable!(reovim_vars_cmdarg,(command:*mut userfunc::ExCommand,oldarg:*mut u8)->
 });
 
 // `origin` is the List item that `input` is a copy of.
-variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,origin:Option<&ListItemRef<'_>>,copy:bool,constant:bool,endchars:*const u8,op:*const u8)->*mut u8,{
+variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,origin:Option<&ListItemRef<'_>>,copy:bool,constant:bool,endchars:*const u8,op:*const u8,command:Option<&userfunc::ExCommand>)->*mut u8,{
     match *arg {
         b'$' => {
             return parser::reovim_ex_let_env(arg, input, constant, endchars, op);
@@ -902,7 +902,8 @@ variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,origin:Option<&ListI
         );
         return ptr::null_mut();
     }
-    let mut cursor = Cursor::new(core::ffi::CStr::from_ptr(arg.cast()));
+    let mut cursor = Cursor::new(
+command_text(command, arg).unwrap_or_else(|| CStr::from_ptr(arg.cast())));
     let Ok(target) = lvalue::get_lval(&mut cursor, lvalue::Purpose::Assign(&*input), 0, 2) else {
         return ptr::null_mut();
     };
@@ -923,12 +924,12 @@ variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,origin:Option<&ListI
     target.assign(&mut *input, copy, constant, op);
     arg.add(cursor.pos())
 });
-variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8)->i32,{
-    reovim_vars_let_from(start, input, None, copy, semicolon, count, constant, op)
+variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8,command:Option<&userfunc::ExCommand>)->i32,{
+    reovim_vars_let_from(start, input, None, copy, semicolon, count, constant, op, command)
 });
-variable!(reovim_vars_let_from,(start:*mut u8,input:*mut Value,origin:Option<&ListItemRef<'_>>,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8)->i32,{
+variable!(reovim_vars_let_from,(start:*mut u8,input:*mut Value,origin:Option<&ListItemRef<'_>>,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8,command:Option<&userfunc::ExCommand>)->i32,{
     if *start != b'[' {
-        return i32::from(!reovim_vars_let_one(start, input, origin, copy != 0, constant != 0, op, op).is_null());
+        return i32::from(!reovim_vars_let_one(start, input, origin, copy != 0, constant != 0, op, op, command).is_null());
     }
     if (*input).kind != LIST {
         safe_tv::emit_error(c"E714: List required");
@@ -963,6 +964,7 @@ variable!(reovim_vars_let_from,(start:*mut u8,input:*mut Value,origin:Option<&Li
             constant != 0,
             c",;]".as_ptr().cast(),
             op,
+            command,
         );
         if arg.is_null() {
             return 0;
@@ -996,6 +998,7 @@ variable!(reovim_vars_let_from,(start:*mut u8,input:*mut Value,origin:Option<&Li
                 constant != 0,
                 c"]".as_ptr().cast(),
                 op,
+                command,
             );
             safe_tv::clear_val(&mut tail);
             if arg.is_null() {
@@ -1088,12 +1091,12 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
     let mut arg = (*command).arg;
     let mut count = 0;
     let mut semicolon = 0;
-    let end = reovim_skip_var_list(arg, &mut count, &mut semicolon, false);
-    if end.is_null() {
+    let text = command_text(command.as_ref(), arg).unwrap_or_else(|| CStr::from_ptr(arg.cast()));
+    let Some(end) = super::skip_var_list_text(text, &mut count, &mut semicolon, false) else {
         return;
-    }
-    let expr = whitespace(end.cast_mut());
-    let expr_bytes = core::ffi::CStr::from_ptr(expr.cast()).to_bytes();
+    };
+    let expr = whitespace(arg.add(end));
+    let expr_bytes = command_text(command.as_ref(), expr).unwrap_or_else(|| CStr::from_ptr(expr.cast())).to_bytes();
     let Some((assign_op, consumed)) = AssignOp::parse_ex_let(expr_bytes) else {
         let mut first = 1;
         if *arg == b'[' {
@@ -1126,6 +1129,7 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
                     count,
                     i32::from(constant),
                     c"=".as_ptr().cast(),
+                    command.as_ref(),
                 );
             }
             crate::value::typval_retired::entry_tv_clear(&mut value);
@@ -1155,6 +1159,7 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
             count,
             i32::from(constant),
             op.as_ptr(),
+                    command.as_ref(),
         );
     }
     if result != 0 {
@@ -1335,6 +1340,8 @@ variable!(reovim_vars_heredoc,(command:*mut userfunc::ExCommand,cmd:*mut u8,scri
         let inline = if let Some(nl_off) = cmd_bytes.iter().position(|&b| b == b'\n') {
             line_arg = cmd.add(nl_off + 1);
             *cmd.add(nl_off) = 0;
+            // The command ends here now.
+            (*command).line_end = ptr::null_mut();
             true
         } else if (*command).getline.is_none() {
             (crate::value::typval_retired::reovim_value_message)(
@@ -1911,7 +1918,8 @@ variable!(reovim_vars_ex_unlet,(command:*mut userfunc::ExCommand)->(),{
     let flags = if force { retired::GLV_QUIET } else { 0 };
     let arg = (*command).arg;
     let skip = (*command).skip != 0;
-    if let Some(end) = unletlock(CStr::from_ptr(arg.cast()), skip, flags, VarAction::Unlet { force }) {
+    let text = command_text(command.as_ref(), arg).unwrap_or_else(|| CStr::from_ptr(arg.cast()));
+    if let Some(end) = unletlock(text, skip, flags, VarAction::Unlet { force }) {
         (*command).next = super::eval_host::next_command(arg.add(end));
     }
 });
@@ -1929,7 +1937,8 @@ variable!(reovim_vars_ex_lock,(command:*mut userfunc::ExCommand)->(),{
     };
     let lock = retired::reovim_evaluator_command_lock(command.cast());
     let skip = (*command).skip != 0;
-    if let Some(end) = unletlock(CStr::from_ptr(arg.cast()), skip, 0, VarAction::Lock { lock, deep }) {
+    let text = command_text(command.as_ref(), arg).unwrap_or_else(|| CStr::from_ptr(arg.cast()));
+    if let Some(end) = unletlock(text, skip, 0, VarAction::Lock { lock, deep }) {
         (*command).next = super::eval_host::next_command(arg.add(end));
     }
 });

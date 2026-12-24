@@ -42,7 +42,15 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
             reovim_base::editor_globals::set_need_clr_eos(true);
             let previous = arg;
             let mut ret = userfunc::empty_value();
-            if reovim_eval1(&mut arg, &mut ret, &mut context) == 0 {
+            let parsed = super::source::with_cursor(&mut arg, Some(&*command), |cursor| {
+                super::eval1(
+                    &super::EvaluatorFrame::new(),
+                    cursor,
+                    &mut ret,
+                    Some(&mut context),
+                )
+            });
+            if !parsed {
                 if !safe_tv::is_aborting()
                     && reovim_base::editor_globals::did_emsg() == before
                     && hosts::called_emsg() == called

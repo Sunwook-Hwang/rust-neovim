@@ -147,16 +147,11 @@ pub(crate) fn reovim_iteration_eval(
     let cmd_ptr = command.map_or(ptr::null_mut(), |c| ptr::from_mut(c).cast());
     // SAFETY: `arg`, `error`, `cmd_ptr`, and `context` are valid on the editor main thread; `fi` is heap-pinned in `Box`.
     unsafe {
-        let expr = reovim_skip_var_list(
-            arg.as_ptr().cast(),
-            &raw mut fi.count,
-            &raw mut fi.semicolon,
-            false,
-        );
-        if expr.is_null() {
+        let Some(end) = super::skip_var_list_text(arg, &mut fi.count, &mut fi.semicolon, false)
+        else {
             return fi;
-        }
-        let expr = crate::text::reovim_text_skipwhite(expr);
+        };
+        let expr = crate::text::reovim_text_skipwhite(arg.as_ptr().add(end).cast());
         let tail = CStr::from_ptr(expr.cast()).to_bytes();
         if !has_in_keyword(tail) {
             super::retired::hosts::reovim_iteration_diagnostic(0);
@@ -229,6 +224,7 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
                 fi.count,
                 0,
                 ptr::null_mut(),
+                None,
             ) == 1;
         }
         if let Some(ref owned) = fi.string {
@@ -269,6 +265,7 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
                 fi.count,
                 0,
                 ptr::null_mut(),
+                None,
             ) == 1;
         }
         let Some((mut value, item)) = fi.walk.as_mut().and_then(ListWalk::step) else {
@@ -283,6 +280,7 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
             fi.count,
             0,
             ptr::null_mut(),
+            None,
         ) == 1
     }
 }

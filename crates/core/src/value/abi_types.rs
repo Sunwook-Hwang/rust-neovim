@@ -159,6 +159,11 @@ pub struct Exarg {
     pub ea_getline: *const c_void,
     pub cookie: *mut c_void,
     pub cstack: *mut c_void,
+    /// The first NUL after the start of the command, when it is known, so that nobody has to look
+    /// for it again. Whoever moves or cuts the text moves it too or sets it to null.
+    pub line_end: *mut u8,
+    /// The line that `do_cmdline` frees itself, so that a replacement of the line may not.
+    pub line_kept: *mut u8,
 }
 
 // --- L6 (`screen`) ---
@@ -675,6 +680,11 @@ pub struct ExCommand {
     pub getline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
     pub cookie: *mut c_void,
     pub stack: *mut c_void,
+    /// The first NUL after the start of the command, when it is known, so that nobody has to look
+    /// for it again. Whoever moves or cuts the text moves it too or sets it to null.
+    pub line_end: *mut u8,
+    /// The line that `do_cmdline` frees itself, so that a replacement of the line may not.
+    pub line_kept: *mut u8,
 }
 
 pub static G_CHARTAB: SyncCell<[u8; 256]> = SyncCell::new([0; 256]);

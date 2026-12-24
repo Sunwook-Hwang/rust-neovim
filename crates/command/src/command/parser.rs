@@ -236,7 +236,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                         break;
                     }
                     (*mods).verbose = if (*(*e).cmd).is_ascii_digit() {
-                        let bytes = core::ffi::CStr::from_ptr((*e).cmd.cast()).to_bytes();
+                        let bytes = super::arguments::leading((*e).cmd, |b| b.is_ascii_digit());
                         parse_ascii_decimal(bytes).wrapping_add(1)
                     } else {
                         2
@@ -246,6 +246,10 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                 }
                 _ => break,
             }
+        }
+        if plus {
+            // The command gets longer, or becomes text outside the line.
+            (*e).line_end = ptr::null_mut();
         }
         if !start.is_null() {
             if (*e).cmd > start {

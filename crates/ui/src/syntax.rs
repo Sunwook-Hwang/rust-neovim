@@ -4807,6 +4807,8 @@ fn zeroed_exarg() -> crate::value::abi_types::Exarg {
         ea_getline: ptr::null(),
         cookie: ptr::null_mut(),
         cstack: ptr::null_mut(),
+        line_end: ptr::null_mut(),
+        line_kept: ptr::null_mut(),
     }
 }
 

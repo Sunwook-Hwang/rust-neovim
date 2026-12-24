@@ -1,6 +1,6 @@
 //! Ex command prefixes, separators and ++ arguments retain Native byte contracts.
 use super::ranges::Exarg;
-use crate::{allocation::reovim_xstrdup, os_shell::utfc_ptr2len};
+use crate::{allocation::reovim_xstrdup, os_shell::utfc_ptr2len, text::reovim_text_skipwhite};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -64,6 +64,29 @@ pub(crate) fn parse_value_argopt(bytes: &[u8]) -> Option<(usize, ValueArgOpt)> {
 pub(crate) fn is_valid_fileformat(bytes: &[u8]) -> bool {
     matches!(bytes, b"dos" | b"unix" | b"mac")
 }
+/// The bytes from `p` on that `keep` accepts. It reads one byte further than that, never the rest of
+/// the line: the parser asks this at every command of a line.
+pub(crate) fn leading<'a>(p: *const u8, mut keep: impl FnMut(u8) -> bool) -> &'a [u8] {
+    // SAFETY: Callers pass text readable through NUL, and the walk stops at the NUL.
+    unsafe {
+        let mut len = 0;
+        while *p.add(len) != 0 && keep(*p.add(len)) {
+            len += 1;
+        }
+        core::slice::from_raw_parts(p, len)
+    }
+}
+
+/// The first `limit` bytes at `p`, fewer when the text ends before that.
+pub(crate) fn first_bytes<'a>(p: *const u8, limit: usize) -> &'a [u8] {
+    let mut left = limit;
+    leading(p, |_| {
+        let more = left > 0;
+        left = left.saturating_sub(1);
+        more
+    })
+}
+
 /// Finds the offset immediately after the first `|` or `\n` command separator.
 pub(crate) fn find_nextcmd_offset(bytes: &[u8]) -> Option<usize> {
     bytes
@@ -84,7 +107,7 @@ pub(crate) fn check_nextcmd_offset(bytes: &[u8]) -> Option<usize> {
 
 /// Matches `input` against an Ex command name prefix of at least `min` bytes,
 /// ensuring the match is not followed by an ASCII letter. On match, returns
-/// the offset in `input` after skipping trailing spaces/tabs.
+/// how many bytes matched. One byte of `input` more than `cmd` has is enough.
 pub(crate) fn checkforcmd_match(input: &[u8], cmd: &[u8], min: i32) -> Option<usize> {
     let matched = input
         .iter()
@@ -93,7 +116,7 @@ pub(crate) fn checkforcmd_match(input: &[u8], cmd: &[u8], min: i32) -> Option<us
         .count();
     let next = input.get(matched).copied().unwrap_or(0);
     if matched as i32 >= min && !next.is_ascii_alphabetic() {
-        Some(matched + skipwhite_offset(&input[matched..]))
+        Some(matched)
     } else {
         None
     }
@@ -141,28 +164,20 @@ pub(crate) fn parse_bad_opt(bytes: &[u8]) -> Option<i32> {
     }
 }
 
-/// # Safety
-/// Input is readable through NUL; output points within the same allocation or is null.
-pub unsafe fn reovim_cmd_find_nextcmd(p: *const u8) -> *mut u8 {
-    // SAFETY: Caller guarantees `p` is readable through NUL; `offset <= bytes.len()`.
-    unsafe {
-        let bytes = CStr::from_ptr(p.cast()).to_bytes();
-        match find_nextcmd_offset(bytes) {
-            Some(offset) => p.add(offset).cast_mut(),
-            None => ptr::null_mut(),
-        }
-    }
+/// The command after the first `|` or line break in the NUL-terminated text at `p`, or null.
+pub fn reovim_cmd_find_nextcmd(p: *const u8) -> *mut u8 {
+    after_separator(p.wrapping_add(leading(p, |b| !matches!(b, b'|' | b'\n')).len()))
 }
-/// # Safety
-/// Input is readable through NUL.
-pub unsafe fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
-    // SAFETY: Caller guarantees `p` is readable through NUL; `offset <= bytes.len()`.
-    unsafe {
-        let bytes = CStr::from_ptr(p.cast()).to_bytes();
-        match check_nextcmd_offset(bytes) {
-            Some(offset) => p.add(offset),
-            None => ptr::null_mut(),
-        }
+
+/// The command after `p` when only spaces and tabs come before a `|` or line break, or null.
+pub fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
+    after_separator(p.wrapping_add(leading(p, |b| matches!(b, b' ' | b'\t')).len()))
+}
+
+fn after_separator(p: *const u8) -> *mut u8 {
+    match first_bytes(p, 1) {
+        [b'|' | b'\n'] => p.wrapping_add(1).cast_mut(),
+        _ => ptr::null_mut(),
     }
 }
 /// # Safety
@@ -170,32 +185,22 @@ pub unsafe fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
 pub unsafe fn reovim_cmd_checkforcmd(pp: *mut *mut u8, cmd: *const u8, min: i32) -> bool {
     // SAFETY: Caller guarantees `pp`, `*pp`, and `cmd` are valid NUL-terminated pointers; `offset <= input.len()`.
     unsafe {
-        let input = CStr::from_ptr((*pp).cast()).to_bytes();
         let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
-        if let Some(offset) = checkforcmd_match(input, cmd_bytes, min) {
-            *pp = (*pp).add(offset);
+        let input = first_bytes(*pp, cmd_bytes.len() + 1);
+        if let Some(matched) = checkforcmd_match(input, cmd_bytes, min) {
+            *pp = reovim_text_skipwhite((*pp).add(matched));
             true
         } else {
             false
         }
     }
 }
-/// # Safety
-/// Command and output index are valid; host provides Native command IDs.
-pub(crate) fn reovim_cmd_one_letter(p: *const u8, index: *mut i32) -> i32 {
-    // SAFETY: Caller guarantees `p` is NUL-terminated and `index` is writable.
-    let (bytes, index_ref) = unsafe { (CStr::from_ptr(p.cast()).to_bytes(), &mut *index) };
-    match match_one_letter_cmd(bytes) {
-        Some(OneLetterCmd::Mark) => {
-            *index_ref = ids()[0];
-            1
-        }
-        Some(OneLetterCmd::Substitute) => {
-            *index_ref = ids()[1];
-            1
-        }
-        None => 0,
-    }
+/// The command index when the text at `p` starts with one of the one-letter commands.
+pub(crate) fn reovim_cmd_one_letter(p: *const u8) -> Option<i32> {
+    match_one_letter_cmd(first_bytes(p, 5)).map(|command| match command {
+        OneLetterCmd::Mark => ids()[0],
+        OneLetterCmd::Substitute => ids()[1],
+    })
 }
 pub extern "C" fn reovim_cmd_has_expr_args(id: i32) -> bool {
     super::ex_docmd_retired::reovim_ex_argument_ids[6..=10].contains(&id)
@@ -312,6 +317,9 @@ struct ParsedRegister {
     advance: usize,
 }
 
+/// `EX_REGSTR`: the command takes a register name.
+const EX_REGSTR: u32 = 0x200;
+
 fn parse_register_arg(
     cmdidx: i32,
     argt: u32,
@@ -319,7 +327,7 @@ fn parse_register_arg(
     valid_reg: impl Fn(i32, bool) -> bool,
 ) -> Option<ParsedRegister> {
     let &reg = bytes.first()?;
-    if argt & 0x200 == 0
+    if argt & EX_REGSTR == 0
         || (cmdidx < 0 && reg == b'=')
         || (argt & 0x400 != 0 && reg.is_ascii_digit())
     {
@@ -363,7 +371,8 @@ fn parse_argopt_with(
         let Some(matched) = checkforcmd_match(&bytes[start..], b"binary", 3) else {
             return (false, None);
         };
-        return (true, Some(start + matched));
+        let next = start + matched;
+        return (true, Some(next + skipwhite_offset(&bytes[next..])));
     }
     if bytes.starts_with(b"edit") && !bytes.get(4).is_some_and(u8::is_ascii_alphabetic) {
         eap.read_edit = 1;
@@ -430,7 +439,9 @@ pub(crate) fn reovim_cmd_get_flags(e: *mut c_void) {
     // SAFETY: Caller guarantees `e` is a valid `Exarg` pointer with a NUL-terminated `arg`.
     unsafe {
         let e = &mut *e.cast::<Exarg>();
-        let bytes = CStr::from_ptr(e.arg.cast()).to_bytes();
+        let bytes = leading(e.arg, |b| {
+            parse_cmd_flag(b).is_some() || matches!(b, b' ' | b'\t')
+        });
         let (flags, consumed) = parse_cmd_flags(bytes);
         e.flags |= flags;
         e.arg = e.arg.add(consumed);
@@ -457,6 +468,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(e: *mut c_void) {
     // SAFETY: Caller guarantees `e` is a valid `Exarg` with a NUL-terminated `arg` pointer.
     unsafe {
         let e = &mut *e.cast::<Exarg>();
+        if e.argt & EX_REGSTR == 0 {
+            return;
+        }
         let bytes = CStr::from_ptr(e.arg.cast()).to_bytes();
         let Some(parsed) = parse_register_arg(e.cmdidx, e.argt, bytes, |reg, allow| {
             super::ex_docmd_retired::valid_yank_reg(reg, allow)
@@ -535,10 +549,11 @@ pub unsafe fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArgCmdTarget, Exarg, OneLetterCmd, ParsedRegister, ValueArgOpt, check_nextcmd_offset,
-        checkforcmd_match, find_nextcmd_offset, ids, is_valid_fileformat, match_one_letter_cmd,
-        parse_argcmd_with, parse_argopt_with, parse_bad_opt, parse_cmd_flag, parse_cmd_flags,
-        parse_register_arg, parse_value_argopt, reovim_cmd_get_bad_opt, should_parse_bang,
+        ArgCmdTarget, Exarg, OneLetterCmd, ParsedRegister, ValueArgOpt, checkforcmd_match,
+        first_bytes, ids, is_valid_fileformat, leading, match_one_letter_cmd, parse_argcmd_with,
+        parse_argopt_with, parse_bad_opt, parse_cmd_flag, parse_cmd_flags, parse_register_arg,
+        parse_value_argopt, reovim_cmd_check_nextcmd, reovim_cmd_find_nextcmd,
+        reovim_cmd_get_bad_opt, should_parse_bang,
     };
     use core::ptr;
 
@@ -585,25 +600,48 @@ mod tests {
             ea_getline: ptr::null(),
             cookie: ptr::null_mut(),
             cstack: ptr::null_mut(),
+            line_end: ptr::null_mut(),
+            line_kept: ptr::null_mut(),
         }
     }
 
     #[test]
-    fn find_and_check_nextcmd_offsets() {
-        assert_eq!(find_nextcmd_offset(b"echo 1 | echo 2"), Some(8));
-        assert_eq!(find_nextcmd_offset(b"echo 1\necho 2"), Some(7));
-        assert_eq!(find_nextcmd_offset(b"echo 1"), None);
+    fn find_and_check_nextcmd() {
+        let offset = |text: &core::ffi::CStr, next: *mut u8| {
+            (!next.is_null()).then(|| next.addr() - text.as_ptr().addr())
+        };
+        let find =
+            |text: &core::ffi::CStr| offset(text, reovim_cmd_find_nextcmd(text.as_ptr().cast()));
+        assert_eq!(find(c"echo 1 | echo 2"), Some(8));
+        assert_eq!(find(c"echo 1\necho 2"), Some(7));
+        assert_eq!(find(c"echo 1"), None);
 
-        assert_eq!(check_nextcmd_offset(b" \t|next"), Some(3));
-        assert_eq!(check_nextcmd_offset(b"\nnext"), Some(1));
-        assert_eq!(check_nextcmd_offset(b"  foo|bar"), None);
-        assert_eq!(check_nextcmd_offset(b"   "), None);
+        let check = |text: &core::ffi::CStr| {
+            offset(
+                text,
+                reovim_cmd_check_nextcmd(text.as_ptr().cast_mut().cast()),
+            )
+        };
+        assert_eq!(check(c" \t|next"), Some(3));
+        assert_eq!(check(c"\nnext"), Some(1));
+        assert_eq!(check(c"  foo|bar"), None);
+        assert_eq!(check(c"   "), None);
     }
 
     #[test]
-    fn checkforcmd_matches_abbreviations_and_skips_whitespace() {
+    fn leading_and_first_bytes_stop_at_the_nul() {
+        let text = c"12ab".as_ptr().cast();
+        assert_eq!(leading(text, |b| b.is_ascii_digit()), b"12");
+        assert_eq!(leading(text, |_| true), b"12ab");
+        assert_eq!(first_bytes(text, 3), b"12a");
+        assert_eq!(first_bytes(text, 9), b"12ab");
+        assert_eq!(first_bytes(text, 0), b"");
+    }
+
+    #[test]
+    fn checkforcmd_matches_abbreviations() {
         assert_eq!(checkforcmd_match(b"sil! foo", b"silent", 3), Some(3));
-        assert_eq!(checkforcmd_match(b"silent \t foo", b"silent", 3), Some(9));
+        assert_eq!(checkforcmd_match(b"silent \t foo", b"silent", 3), Some(6));
         assert_eq!(checkforcmd_match(b"sil", b"silent", 3), Some(3));
         assert_eq!(checkforcmd_match(b"si foo", b"silent", 3), None);
         assert_eq!(checkforcmd_match(b"silentx foo", b"silent", 3), None);

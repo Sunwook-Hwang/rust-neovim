@@ -315,6 +315,8 @@ pub(super) const fn empty_exarg() -> Exarg {
         ea_getline: ptr::null(),
         cookie: ptr::null_mut(),
         cstack: ptr::null_mut(),
+        line_end: ptr::null_mut(),
+        line_kept: ptr::null_mut(),
     }
 }
 
@@ -1997,7 +1999,7 @@ pub use crate::command::settings::{
     reovim_set_no_hlsearch as set_no_hlsearch,
 };
 
-const _: () = assert!(core::mem::size_of::<Exarg>() == 192);
+const _: () = assert!(core::mem::size_of::<Exarg>() == 208);
 const _: () = assert!(core::mem::align_of::<Exarg>() == 8);
 
 pub extern "C-unwind" fn cmd_exists(name: *const u8) -> i32 {

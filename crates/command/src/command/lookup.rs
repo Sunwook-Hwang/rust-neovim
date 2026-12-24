@@ -122,13 +122,15 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
     unsafe {
         let eap = e.cast::<super::ranges::Exarg>();
         let mut p = (*eap).cmd;
-        if reovim_cmd_one_letter(p, &raw mut (*eap).cmdidx) != 0 {
+        if let Some(index) = reovim_cmd_one_letter(p) {
+            (*eap).cmdidx = index;
             p = p.add(1);
             if !full.is_null() {
                 *full = 1;
             }
         } else {
-            let cmd_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            let word = super::arguments::leading(p, |b| b.is_ascii_alphanumeric()).len();
+            let cmd_bytes = super::arguments::first_bytes(p, word + 1);
             let (scanned_len, lookup_len, extra_flags) = scan_ex_cmd_token(cmd_bytes);
             p = p.add(scanned_len);
             (*eap).flags |= extra_flags;
@@ -247,8 +249,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(cmd: *const u8, length: us
         if length == 3 && cmd_bytes.starts_with(b"def") {
             return self::count();
         }
-        let mut index = 0;
-        if reovim_cmd_one_letter(cmd, &mut index) == 0 {
+        let one_letter = reovim_cmd_one_letter(cmd);
+        let mut index = one_letter.unwrap_or(0);
+        if one_letter.is_none() {
             while index < self::count() {
                 let entry_name = core::ffi::CStr::from_ptr(
                     super::ex_docmd_retired::CMDNAMES.0[index as usize]

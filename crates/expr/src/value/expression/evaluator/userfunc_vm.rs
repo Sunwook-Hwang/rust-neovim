@@ -580,6 +580,8 @@ pub(crate) const fn empty_ex_command() -> ExCommand {
         getline: None,
         cookie: ptr::null_mut(),
         stack: ptr::null_mut(),
+        line_end: ptr::null_mut(),
+        line_kept: ptr::null_mut(),
     }
 }
 
