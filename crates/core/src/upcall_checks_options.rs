@@ -134,7 +134,7 @@ check_upcall_opt!(
 check_upcall_opt!(reovim_upcall_opt_reovim_set_option_value_handle_tty, (*const u8, i32, OptionValue, i32) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_set_options_bin, (i32, i32, i32));
 check_upcall_opt!(reovim_upcall_opt_reovim_set_tty_option, (*const u8, *mut u8) -> bool);
-check_upcall_opt!(reovim_upcall_opt_reovim_shortmess, (i32) -> bool);
+
 check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
 check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (&reovim_base::expand::Expand, i32) -> *mut u8);

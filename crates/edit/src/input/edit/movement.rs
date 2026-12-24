@@ -5,7 +5,6 @@ use super::{
 };
 use crate::cursor::plines::getvcol_nolist;
 use crate::cursor::{curbuf, curwin, with_line_walker};
-use crate::value::normal_mode::retired::callbacks::whichwrap_has;
 use core::ffi::c_void;
 use reovim_state::typed_refs::win;
 /// Every former `MovementHost` field is a constant or a direct reference now; the type stays as an
@@ -87,7 +86,7 @@ pub fn reovim_ins_left() {
             }
             s.revins.chars += 1;
         });
-    } else if whichwrap_has(i32::from(b'[')) && saved.line > 1 {
+    } else if reovim_base::option_values::WHICHWRAP.has_flag(b'[') && saved.line > 1 {
         arrow::start_arrow(InsertEnd::At(saved));
         update_cursor(|pos| pos.line -= 1);
         advance(MAX_COLUMN);
@@ -156,7 +155,7 @@ pub fn reovim_ins_right() {
                 s.revins.chars -= 1;
             }
         });
-    } else if whichwrap_has(i32::from(b']')) && cursor().line < line_count() {
+    } else if reovim_base::option_values::WHICHWRAP.has_flag(b']') && cursor().line < line_count() {
         // if 'whichwrap' set for cursor in insert mode, may move the cursor to the next line
         arrow::start_arrow(InsertEnd::Cursor);
         curswant_outdated();

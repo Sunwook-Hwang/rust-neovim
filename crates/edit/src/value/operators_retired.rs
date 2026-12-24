@@ -915,25 +915,6 @@ fn format_pos_info_message(
     msg
 }
 
-/// Unwind-safe RAII guard that temporarily clears `'shortmess'` during `g<C-G>` display.
-struct ShortmessGuard {
-    saved_p_shm: *mut u8,
-}
-
-impl ShortmessGuard {
-    fn clear() -> Self {
-        let saved_p_shm =
-            super::swap_global(&crate::startup::globals_retired::p_shm, s(c"").cast_mut());
-        Self { saved_p_shm }
-    }
-}
-
-impl Drop for ShortmessGuard {
-    fn drop(&mut self) {
-        super::write_global(&crate::startup::globals_retired::p_shm, self.saved_p_shm);
-    }
-}
-
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
     l_visual_active: bool,
     l_visual_mode: i32,
@@ -987,7 +968,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
             IOSIZE,
             msg_text.as_bytes(),
         );
-        let _shm_guard = ShortmessGuard::clear();
+        let _shm_guard = reovim_base::option_values::SHORTMESS.blank();
         if reovim_base::option_values::CMDHEIGHT.get() < 1 {
             msg_start();
             reovim_base::editor_globals::set_msg_scroll(1);

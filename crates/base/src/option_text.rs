@@ -324,6 +324,16 @@ mod tests {
     }
 
     #[test]
+    fn shortmess_a_stands_for_four_flags() {
+        use crate::option_values::{SHORTMESS, shortmess};
+        let _main = main_thread();
+        drop(SHORTMESS.replace(OptionText::copy_of(b"aF")));
+        let on = (0..=u8::MAX).filter(|&flag| shortmess(flag));
+        assert_eq!(on.collect::<Vec<_>>(), b"Falmrw");
+        drop(SHORTMESS.replace(OptionText::unset()));
+    }
+
+    #[test]
     fn string_option_has_the_layout_of_a_c_pointer() {
         assert_eq!(size_of::<StringOption>(), size_of::<*mut u8>());
         assert_eq!(align_of::<StringOption>(), align_of::<*mut u8>());

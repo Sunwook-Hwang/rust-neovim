@@ -803,15 +803,8 @@ pub fn reovim_ui_grid_cursor_goto(grid: i32, row: i32, col: i32) {
 fn mouse_has(mode: i32) -> bool {
     let is_help = crate::value::window::host::curbuf_live()
         .is_some_and(reovim_base::typed_refs::LiveBuffer::is_help);
-    // SAFETY: Main-thread `p_mouse` is a valid NUL-terminated option string.
-    let bytes = unsafe {
-        let p_mouse = *crate::startup::globals_retired::p_mouse
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        core::ffi::CStr::from_ptr(p_mouse.cast()).to_bytes()
-    };
-    u8::try_from(mode).is_ok_and(|m| mouse_option_matches(bytes, m, is_help))
+    let mouse = reovim_base::option_values::MOUSE.read();
+    u8::try_from(mode).is_ok_and(|m| mouse_option_matches(mouse.to_bytes(), m, is_help))
 }
 /// Reports whether `'mouse'` enables mouse support for `mode`.
 pub fn reovim_ui_mouse_has(mode: i32) -> bool {
@@ -820,25 +813,13 @@ pub fn reovim_ui_mouse_has(mode: i32) -> bool {
 /// Recomputes whether mouse support is active for the current editor mode.
 pub fn reovim_ui_check_mouse() {
     with_ui_state(|s| s.has_mouse = false);
-    // SAFETY: Main-thread `p_mouse`, `State` globals are initialized.
-    let (empty, state, visual_active) = unsafe {
-        (
-            **crate::startup::globals_retired::p_mouse
-                .get()
-                .cast_const()
-                .cast::<*mut u8>()
-                == 0,
-            *crate::startup::globals_retired::State
-                .get()
-                .cast_const()
-                .cast::<i32>(),
-            reovim_base::editor_globals::visual_active(),
-        )
-    };
-    if empty {
+    if reovim_base::option_values::MOUSE.first_byte() == 0 {
         return;
     }
-    let mode = mouse_mode_for_state(state, visual_active);
+    let mode = mouse_mode_for_state(
+        reovim_base::live_state::mode_state(),
+        reovim_base::editor_globals::visual_active(),
+    );
     if mouse_has(i32::from(mode)) {
         with_ui_state(|s| s.has_mouse = true);
     }

@@ -5,10 +5,7 @@ use super::{
     read_stream::{Input, Output},
     retired::{FileInputKind, FileInputMsg},
 };
-use crate::{
-    message::{reovim_msg_putchar, reovim_msg_trunc, reovim_set_keep_msg},
-    options::reovim_shortmess,
-};
+use crate::message::{reovim_msg_putchar, reovim_msg_trunc, reovim_set_keep_msg};
 use core::{ffi::CStr, ptr};
 
 fn format_read_error_tag(conv_error: i32, illegal: i32) -> Option<String> {
@@ -49,7 +46,7 @@ pub(super) fn report(
                 append(tag);
             }
             if current.is_some_and(|b| b.read(reovim_base::typed_refs::buf::READONLY) != 0) {
-                append(if reovim_shortmess(i32::from(b'r')) {
+                append(if reovim_base::option_values::shortmess(b'r') {
                     FileInputMsg::Ro
                 } else {
                     FileInputMsg::ReadOnly

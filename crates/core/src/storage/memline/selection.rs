@@ -114,15 +114,7 @@ pub fn select_swap(
                 let cur_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
                 if !differ
                     && cur_buf.read(buf::FLAGS) & RECOVERED_FLAG == 0
-                    && !CStr::from_ptr(
-                        (*crate::startup::globals_retired::p_shm
-                            .get()
-                            .cast_const()
-                            .cast::<*mut u8>())
-                        .cast(),
-                    )
-                    .to_bytes()
-                    .contains(&ATTENTION_FLAG)
+                    && !reovim_base::option_values::SHORTMESS.has_flag(ATTENTION_FLAG)
                 {
                     let mut choice = SwapExistsChoice::None;
                     if buf_mut

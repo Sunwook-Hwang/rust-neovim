@@ -264,8 +264,9 @@ export!(reovim_didset_string_options, () -> (), {
     }
 });
 option_cb!(reovim_did_set_backspace, (args:*mut OptionSet) -> *const u8, {
-    if (**BACKSPACE).is_ascii_digit() {
-        return if **BACKSPACE != b'2' { crate::options::host::invalid_argument() } else { ptr::null() };
+    let first = reovim_base::option_values::BACKSPACE.first_byte();
+    if first.is_ascii_digit() {
+        return if first != b'2' { crate::options::host::invalid_argument() } else { ptr::null() };
     }
     reovim_did_set_str_generic(args)
 });
@@ -597,8 +598,8 @@ pub extern "C" fn reovim_magic_isset() -> bool {
 }
 option_safe!(reovim_can_bs, (kind:i32) -> bool, {
     if kind == b's' as i32 && crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(*crate::value::window::host::current_buf(), 4) { return false; }
-    if **BACKSPACE == b'2' { return kind != b'p' as i32; }
-    kind != 0 && (0..=255).contains(&kind) && bytes(*BACKSPACE).contains(&(kind as u8))
+    if reovim_base::option_values::BACKSPACE.has_flag(b'2') { return kind != b'p' as i32; }
+    u8::try_from(kind).is_ok_and(|kind| reovim_base::option_values::BACKSPACE.has_flag(kind))
 });
 export!(reovim_get_fileformat, (buffer:*const c_void) -> i32, {
     let buffer = buffer.cast_mut();
@@ -3144,7 +3145,7 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
         reovim_do_spelllang_source(*crate::value::window::host::current_win());
     }
     crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
-    if variable == MOUSE_OPTION.cast() { crate::options::host::set_mouse(); }
+    if variable == reovim_base::option_values::MOUSE.as_ptr().cast() { crate::options::host::set_mouse(); }
     else if (variable == reovim_base::option_values::FORMATLISTPAT.as_ptr().cast() || variable == BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).field(buf::FORMATLIST).cast()) && WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::BRIOPT_LIST) != 0 { crate::options::host::all_redraw(40); }
     else if variable == reovim_base::option_values::WINBAR.as_ptr().cast() || variable == WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::WINBAR).cast() { crate::value::window::reovim_set_winbar(true); }
     let option_flags = load::<u32>(option,OPTION_FLAGS);
@@ -3613,7 +3614,7 @@ option_safe!(reovim_ui_refresh_options, () -> (), {
         let value = reovim_optval_as_object(reovim_optval_from_varp(index as i32,load(option,OPTION_VAR)));
         crate::upcalls_l6_ui::reovim_upcall_l6u_c_option_set(crate::script::api_object::ApiString{data:name,size:bytes(name).len()},value);
     }
-    if !(*MOUSE_OPTION).is_null() { crate::options::host::set_mouse(); }
+    if reovim_base::option_values::MOUSE.is_initialized() { crate::options::host::set_mouse(); }
 });
 export!(reovim_wc_use_keyname, (variable:*const c_void, character:*mut i64) -> i32, {
     if variable == reovim_base::option_values::WILDCHAR.as_ptr().cast() || variable == reovim_base::option_values::WILDCHARM.as_ptr().cast() {
@@ -3716,12 +3717,6 @@ fn for_each_escaped_comma_item(input: &[u8], mut f: impl FnMut(&[u8])) {
     }
 }
 
-fn has_shortmess_flag(value: &[u8], abbrevs: &[u8], ch: i32) -> bool {
-    reovim_base::text_unicode::find_char_offset(value, ch).is_some()
-        || (reovim_base::text_unicode::find_char_offset(value, i32::from(b'a')).is_some()
-            && reovim_base::text_unicode::find_char_offset(abbrevs, ch).is_some())
-}
-
 export!(reovim_ExpandSettingSubtract, (context:&Expand, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     let state = &*crate::options::retired::reovim_option_completion_state();
     if *state.index == -1 { return reovim_ExpandOldSetting(count,matches); }
@@ -3772,15 +3767,6 @@ export!(reovim_ExpandSettingSubtract, (context:&Expand, regex:*mut c_void, count
         return 1;
     }
     reovim_ExpandOldSetting(count,matches)
-});
-export!(reovim_shortmess, (character:i32) -> bool, {
-    let value = *SHORT_MESSAGE;
-    !value.is_null()
-        && has_shortmess_flag(
-            bytes(value),
-            bytes(crate::options::host::short_message_abbreviations()),
-            character,
-        )
 });
 
 #[repr(C)]
@@ -4575,11 +4561,11 @@ mod optval_tests {
         apply_number_option_op, copy_option_value_with, cstr_prefix_equal, diffopt_suboption_kind,
         display_width_with, every_cluster_single_cell_with, find_key_item_range,
         find_tty_option_end_offset, for_each_escaped_comma_item, format_set_error_into,
-        format_spelllang_runtime_glob, has_shortmess_flag, is_set_all_keyword,
-        is_wildchar_key_literal, optval_bytes_equal, parse_ctrl_or_single_key,
-        parse_encoded_hex_escape, parse_option_op, parse_option_prefix, parse_rulerformat_width,
-        parse_termcode_key, prepend_item_bytes, remove_comma_item_bytes, remove_dup_ascii_flags,
-        remove_dup_flags_vec, remove_key_item_bytes, resolve_boolean_option_value, string_flags,
+        format_spelllang_runtime_glob, is_set_all_keyword, is_wildchar_key_literal,
+        optval_bytes_equal, parse_ctrl_or_single_key, parse_encoded_hex_escape, parse_option_op,
+        parse_option_prefix, parse_rulerformat_width, parse_termcode_key, prepend_item_bytes,
+        remove_comma_item_bytes, remove_dup_ascii_flags, remove_dup_flags_vec,
+        remove_key_item_bytes, resolve_boolean_option_value, string_flags,
         stropt_concat_with_comma_bytes, stropt_handle_keymatch_bytes, stropt_remove_val_bytes,
         validate_matchpairs_with, validate_number_rule, validate_shada, values_option_index,
     };
@@ -4826,14 +4812,6 @@ mod optval_tests {
         let mut items = Vec::new();
         for_each_escaped_comma_item(b"a\\,b,c,", |item| items.push(item.to_vec()));
         assert_eq!(items, vec![b"a\\,b".to_vec(), b"c".to_vec()]);
-
-        assert!(has_shortmess_flag(
-            b"filnxtToOF",
-            b"filnxt",
-            i32::from(b'T')
-        ));
-        assert!(has_shortmess_flag(b"a", b"filnxt", i32::from(b'f')));
-        assert!(!has_shortmess_flag(b"f", b"filnxt", i32::from(b'T')));
 
         let mut err_buf = [0u8; 64];
         format_set_error_into(&mut err_buf, b"E518: Unknown option", b"foo");

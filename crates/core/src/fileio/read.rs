@@ -14,7 +14,6 @@ use crate::{
     autocmd::dispatch::reovim_autocmd_apply_exarg,
     filesystem::{Stat, file_is_writable, fileinfo, os_getperm, reovim_os_open},
     message::{emsg_cstr, reovim_msg_end},
-    options::reovim_shortmess,
     storage::{
         change::reovim_change_save_format, memfile::MemFile,
         memline::lifecycle::reovim_storage_check_swap,
@@ -207,7 +206,8 @@ impl Reader {
                 }
             }
             reovim_base::editor_globals::set_msg_scroll(i32::from(
-                !((reovim_shortmess(b'o'.into()) && retired::msg_listdo_overwrite() == 0
+                !((reovim_base::option_values::shortmess(b'o')
+                    && retired::msg_listdo_overwrite() == 0
                     || LiveBuffer::from_raw(*crate::value::window::host::current_buf())
                         .is_some_and(|lb| lb.read(buf::HELP)))
                     && reovim_base::option_values::VERBOSE.get() == 0),

@@ -3,7 +3,6 @@ use super::retired;
 use crate::{
     allocation::reovim_xfree,
     autocmd::context,
-    options::reovim_shortmess,
     storage::{
         buffer,
         change::{self},
@@ -150,7 +149,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 i32::MAX,
                 (&raw mut ea).cast(),
                 flags,
-                reovim_shortmess(b'F'.into()),
+                reovim_base::option_values::shortmess(b'F'),
             ) != 1
             {
                 if !crate::upcalls_features::reovim_upcall_feat_ex_aborting() {

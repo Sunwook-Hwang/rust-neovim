@@ -1779,19 +1779,13 @@ pub(crate) mod host {
     }
 
     #[inline]
-    fn shortmess(flag: i32) -> bool {
-        // SAFETY: Main-thread editor state is live for `'shortmess'` query.
-        unsafe { crate::options::reovim_shortmess(flag) }
-    }
-
-    #[inline]
     pub(crate) fn suppress_scan() -> bool {
-        shortmess(short_message_flags()[0])
+        reovim_base::option_values::shortmess(b'C')
     }
 
     #[inline]
     pub(crate) fn suppress_menu() -> bool {
-        shortmess(short_message_flags()[1])
+        reovim_base::option_values::shortmess(b'c')
     }
 
     #[inline]

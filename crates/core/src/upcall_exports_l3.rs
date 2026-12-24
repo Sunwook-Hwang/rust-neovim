@@ -340,7 +340,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_same_file_nonunix(
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_nav_wrap_warn(backwards: bool) {
     // SAFETY: uses global option host and navigation warning handler.
     unsafe {
-        if !crate::options::reovim_shortmess(b's'.into()) {
+        if !reovim_base::option_values::shortmess(b's') {
             crate::spell::retired::reovim_spell_navigation_warning(backwards);
         }
     }

@@ -433,6 +433,8 @@ pub static WRITEDELAY: NumberOption = NumberOption::new();
 pub static AMBIWIDTH: StringOption = StringOption::new();
 /// Global `'background'` (`p_bg`).
 pub static BACKGROUND: StringOption = StringOption::new();
+/// Global `'backspace'` (`p_bs`).
+pub static BACKSPACE: StringOption = StringOption::new();
 /// Global `'backupcopy'` (`p_bkc`).
 pub static BACKUPCOPY: StringOption = StringOption::new();
 /// Global `'backupdir'` (`p_bdir`).
@@ -593,6 +595,8 @@ pub static MATCHPAIRS: StringOption = StringOption::new();
 pub static MESSAGESOPT: StringOption = StringOption::new();
 /// Global `'mkspellmem'` (`p_msm`).
 pub static MKSPELLMEM: StringOption = StringOption::new();
+/// Global `'mouse'` (`p_mouse`).
+pub static MOUSE: StringOption = StringOption::new();
 /// Global `'mousemodel'` (`p_mousem`).
 pub static MOUSEMODEL: StringOption = StringOption::new();
 /// Global `'mousescroll'` (`p_mousescroll`).
@@ -653,6 +657,17 @@ pub static SHELLREDIR: StringOption = StringOption::new();
 pub static SHELLXESCAPE: StringOption = StringOption::new();
 /// Global `'shellxquote'` (`p_sxq`).
 pub static SHELLXQUOTE: StringOption = StringOption::new();
+/// Global `'shortmess'` (`p_shm`).
+pub static SHORTMESS: StringOption = StringOption::new();
+
+/// Whether `'shortmess'` shortens the messages of `flag`, itself or as one of the four that `a`
+/// stands for: C `shortmess()`.
+#[inline]
+pub fn shortmess(flag: u8) -> bool {
+    SHORTMESS.has_flag(flag)
+        || (matches!(flag, b'r' | b'm' | b'l' | b'w') && SHORTMESS.has_flag(b'a'))
+}
+
 /// Global `'showcmdloc'` (`p_sloc`).
 pub static SHOWCMDLOC: StringOption = StringOption::new();
 /// Global `'spellcapcheck'` (`p_spc`).
@@ -709,6 +724,8 @@ pub static VERBOSEFILE: StringOption = StringOption::new();
 pub static VIEWDIR: StringOption = StringOption::new();
 /// Global `'viewoptions'` (`p_vop`).
 pub static VIEWOPTIONS: StringOption = StringOption::new();
+/// Global `'whichwrap'` (`p_ww`).
+pub static WHICHWRAP: StringOption = StringOption::new();
 /// Global `'wildignore'` (`p_wig`).
 pub static WILDIGNORE: StringOption = StringOption::new();
 /// Global `'wildmode'` (`p_wim`).

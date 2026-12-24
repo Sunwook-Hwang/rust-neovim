@@ -6,12 +6,11 @@ use super::{
 };
 use crate::{
     decoration::MarkPos,
-    startup::globals_retired::p_shm,
     storage::memline::native::with_buf_line,
     value::{mbyte::Position, window::frame::direct::buflist_findnr},
 };
 use core::{cell::Cell, ops::RangeInclusive};
-use reovim_base::{SyncCell, globals_retired::Align8, typed_refs::LiveBuffer};
+use reovim_base::typed_refs::LiveBuffer;
 use reovim_display::decoration::highlight_text;
 use reovim_state::typed_refs::buf;
 use std::ffi::{CStr, CString};
@@ -32,12 +31,6 @@ pub(super) struct SubResult {
 pub(super) struct Target {
     pub(super) namespace: i32,
     pub(super) buffer: i32,
-}
-
-/// The value of a global string option.
-fn string_option(option: &SyncCell<Align8<8>>) -> CString {
-    // SAFETY: The variable of a string option holds a pointer to its NUL-terminated value.
-    unsafe { CStr::from_ptr(*option.get().cast_const().cast()).to_owned() }
 }
 
 /// Whether 'inccommand' asks for a preview.
@@ -165,7 +158,7 @@ pub(super) fn show(
     old_cursor: Position,
     target: Target,
 ) -> i32 {
-    let shortmess = string_option(&p_shm);
+    let shortmess = reovim_base::option_values::SHORTMESS.read().to_owned();
     set_string_option(OPT_SHORTMESS, c"F");
     // The cursor goes to the nearest replacement below. With all of them above it is there already.
     if let Some(result) = results

@@ -1262,7 +1262,7 @@ fn buf_write(
             live_buf.write(buf::OP_END, original_end);
         }
         reovim_base::editor_globals::set_msg_scroll(i32::from(
-            !(super::host::write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !reovim_base::editor_globals::exiting()),
+            !(reovim_base::option_values::shortmess(super::SHORTMESS_OVERWRITE_FLAG) && !reovim_base::editor_globals::exiting()),
         ));
         if !filtering {
             let msg_name = if cfg!(unix) { filename } else { short_name };
@@ -1940,9 +1940,9 @@ fn buf_write(
                     space = true;
                 }
                 eval_retired::reovim_write_message_counts(space, line, characters);
-                if !super::host::write_shortmessage(super::SHORTMESS_WRITE_FLAG) {
+                if !reovim_base::option_values::shortmess(super::SHORTMESS_WRITE_FLAG) {
                     let abbreviated =
-                        super::host::write_shortmessage(super::SHORTMESS_ABBREVIATION_FLAG);
+                        reovim_base::option_values::shortmess(super::SHORTMESS_ABBREVIATION_FLAG);
                     write_message_append(
                         io_buf,
                         if append {

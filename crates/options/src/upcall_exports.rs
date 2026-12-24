@@ -202,7 +202,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_set_options_bin(old: i32, new:
     crate::options::reovim_set_options_bin(old, new, flags)
 }
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_tty_option, (name: *const u8, value: *mut u8) -> bool, crate::options::reovim_set_tty_option);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_shortmess, (character: i32) -> bool, crate::options::reovim_shortmess);
+
 #[unsafe(export_name = "reovim_upcall_opt_reovim_ui_refresh_options")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_ui_refresh_options() {
     crate::options::reovim_ui_refresh_options()

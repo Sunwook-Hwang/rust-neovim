@@ -19,8 +19,7 @@ pub(crate) const SIGN_VALUES: &[&CStr] = crate::options::retired::OPT_SCL_VALUES
 /// `reovim_string_option_indices`
 pub(crate) const STRING_OPTION_INDICES: *const i32 =
     crate::options::retired::STRING_OPTION_INDICES.as_ptr();
-/// `&p_bs`
-pub(crate) const BACKSPACE: *mut *mut u8 = crate::options::retired::p_bs.get().cast();
+
 /// `&p_breakat`
 pub(crate) const BREAKAT: *mut *mut u8 = crate::options::retired::p_breakat.get().cast();
 /// `&p_cot`
@@ -129,8 +128,7 @@ pub(crate) const INSECURE_GLOBAL_FIELDS: *const LocalOptionField =
 /// `reovim_option_number_rules`
 pub(crate) const NUMBER_RULES: *const NumberRule =
     crate::options::retired::OPTION_NUMBER_RULES.as_ptr();
-/// `&p_mouse`
-pub(crate) const MOUSE_OPTION: *mut *mut u8 = (crate::options::retired::p_mouse.get()).cast();
+
 /// `&reovim_option_syntax_recursion`
 pub(crate) const SYNTAX_RECURSION: *mut i32 =
     crate::options::retired::reovim_option_syntax_recursion.get();
@@ -146,9 +144,7 @@ pub(crate) const WINDOW_COPY_FIELDS: *const OptionCopyField =
 /// `reovim_window_option_string_fields`
 pub(crate) const WINDOW_STRING_FIELDS: *const usize =
     crate::options::retired::WINDOW_OPTION_STRING_FIELDS.as_ptr();
-/// `&p_shm`
-pub(crate) const SHORT_MESSAGE: *const *mut u8 =
-    (crate::options::retired::p_shm.get().cast_const()).cast();
+
 /// `reovim_paste_globals`
 pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
 /// `reovim_option_guard_indices`

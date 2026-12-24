@@ -118,21 +118,6 @@ fn cmdmod_lockmarks() -> bool {
     crate::value::window::host::command_flags_val() & crate::value::window::LOCK_MARKS_FLAG != 0
 }
 
-#[inline]
-fn with_option_bytes<R, const N: usize>(
-    slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
-    f: impl FnOnce(&[u8]) -> R,
-) -> R {
-    let p = read_global::<*const core::ffi::c_char, N>(slot);
-    let bytes = if p.is_null() {
-        &[]
-    } else {
-        // SAFETY: Non-null `p` from option slot points to a valid NUL-terminated C string.
-        unsafe { core::ffi::CStr::from_ptr(p).to_bytes() }
-    };
-    f(bytes)
-}
-
 /// Named 'cpoptions' flags (C `CPO_*`).
 pub(crate) mod cpo {
     pub(crate) const EMPTYREGION: u8 = b'E';
