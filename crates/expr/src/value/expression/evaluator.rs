@@ -5237,17 +5237,17 @@ fn get_matches_in_str(
     }
 }
 pub(crate) fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
-    ValueMut::from_value(ret).set_number(-1);
+    // An error leaves an empty list, not -1.
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(mut output) = ret_val.alloc_list(-1) else {
+        return;
+    };
     if !check_list_arg(args, 0)
         || !safe_tv::check_string_arg(args, 1)
         || (args.get(2).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_dict_arg(args, 2))
     {
         return;
     }
-    let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut output) = ret_val.alloc_list(-1) else {
-        return;
-    };
     let Some(list) = as_list_ref(&args[0]) else {
         return;
     };
@@ -5271,7 +5271,11 @@ pub(crate) fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
     }
 }
 pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
-    ValueMut::from_value(ret).set_number(-1);
+    // An error leaves an empty list, not -1.
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(mut output) = ret_val.alloc_list(-1) else {
+        return;
+    };
     if !check_string_or_number_arg(args, 0)
         || !safe_tv::check_string_arg(args, 1)
         || !check_string_or_number_arg(args, 2)
@@ -5280,15 +5284,8 @@ pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
     {
         return;
     }
-    let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut output) = ret_val.alloc_list(-1) else {
-        return;
-    };
     let mut patbuf = [0u8; 65];
     let pattern = safe_tv::get_string_buf(&args[1], &mut patbuf).unwrap_or(c"");
-    let Ok(sub) = submatches(args.get(4)) else {
-        return;
-    };
     let before = reovim_base::editor_globals::did_emsg();
     let Some(live_buf) = buffer_builtins::reovim_tv_get_buf(&args[0], 0) else {
         if reovim_base::editor_globals::did_emsg() == before {
@@ -5325,6 +5322,9 @@ pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
         return;
     }
     end = end.min(live_buf.read(reovim_state::typed_refs::buf::LINES));
+    let Ok(sub) = submatches(args.get(4)) else {
+        return;
+    };
     let buffer = live_buf.as_ptr();
     let Some(mut reg) = CompiledRegex::compile(pattern, userfunc::host_ignorecase()) else {
         return;
