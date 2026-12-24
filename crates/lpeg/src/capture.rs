@@ -68,6 +68,8 @@ pub(crate) struct Eval<'a, S> {
     pub depth: u32,
     /// Top of the stack when the evaluation started.
     pub base: i32,
+    /// Whether an accumulator capture has replaced a value.
+    pub accumulated: bool,
 }
 
 /// Where the match function keeps its values on the Lua stack: the call's
@@ -96,6 +98,8 @@ impl Frame {
 pub(crate) const ENV_PROGRAM: i32 = 1;
 pub(crate) const ENV_EQUAL: i32 = 2;
 pub(crate) const ENV_INDEX: i32 = 3;
+/// The first key of the values that the program's captures use.
+pub(crate) const ENV_CONSTANTS: i32 = 4;
 
 /// One entry of a string capture's index.
 #[derive(Clone, Copy)]
@@ -122,7 +126,12 @@ impl<'a, S: Stack> Eval<'a, S> {
 
     /// Calls the function at `function` with the values above it.
     pub fn call(&self, function: i32) -> Result<i32, MatchError> {
-        if self.stack.call(self.stack.top() - function) {
+        self.call_with(function, self.stack.top() - function)
+    }
+
+    /// Calls the function at `function` with the `arguments` values above it.
+    fn call_with(&self, function: i32, arguments: i32) -> Result<i32, MatchError> {
+        if self.stack.call(arguments) {
             Ok(self.stack.top() - function + 1)
         } else {
             Err(MatchError::Raised)
@@ -225,9 +234,15 @@ impl<'a, S: Stack> Eval<'a, S> {
     /// Returns the number of values and the end position.
     pub fn push_capture(&mut self, i: &mut usize) -> Result<(usize, usize), MatchError> {
         self.reserve()?;
-        let nested = self.caps[*i].kind == Kind::Open;
-        if self.depth >= MAX_NEST || nested && !super::stack_ok() {
+        let e = self.caps[*i];
+        if self.depth >= MAX_NEST || e.kind == Kind::Open && !super::stack_ok() {
             return Err("subcapture nesting too deep".into());
+        }
+        if e.kind == Kind::Full && matches!(self.cap_def(&e), Cap::Simple) {
+            *i += 1;
+            let end = e.pos + e.len;
+            self.sub(e.pos, end);
+            return Ok((1, end));
         }
         self.depth += 1;
         let r = self.push_capture_inner(i);
@@ -254,12 +269,6 @@ impl<'a, S: Stack> Eval<'a, S> {
             _ => {}
         }
         match self.cap_def(&e) {
-            Cap::Simple if e.kind == Kind::Full => {
-                *i += 1;
-                let end = e.pos + e.len;
-                self.sub(e.pos, end);
-                Ok((1, end))
-            }
             Cap::Simple => {
                 let slot = self.stack.top() + 1;
                 let (n, end) = self.push_nested(i)?;
@@ -314,6 +323,7 @@ impl<'a, S: Stack> Eval<'a, S> {
                 self.call(previous + 1)?;
                 self.stack.set_top(previous + 1);
                 self.stack.replace(previous);
+                self.accumulated = true;
                 Ok((0, end))
             }
             Cap::Num(k) => {
@@ -354,8 +364,8 @@ impl<'a, S: Stack> Eval<'a, S> {
             Cap::Func(function) => {
                 let first = self.stack.top() + 1;
                 self.push_constant(function);
-                let (_, end) = self.push_nested_or_match(i)?;
-                Ok((self.call(first)? as usize, end))
+                let (n, end) = self.push_nested_or_match(i)?;
+                Ok((self.call_with(first, n as i32)? as usize, end))
             }
         }
     }
@@ -454,9 +464,11 @@ impl<'a, S: Stack> Eval<'a, S> {
                 && let Cap::Group(Some(key)) = self.cap_def(&capture)
             {
                 self.push_constant(key);
-                self.push_nested_or_match(i)?;
+                let (n, _) = self.push_nested_or_match(i)?;
                 self.table_slot(table)?;
-                self.stack.set_top(table + 2);
+                if n > 1 {
+                    self.stack.set_top(table + 2);
+                }
                 self.stack.raw_set(table);
             } else {
                 let count = self.push_capture(i)?.0 as i32;
@@ -475,6 +487,9 @@ impl<'a, S: Stack> Eval<'a, S> {
 
     /// An accumulator capture may have replaced the table.
     fn table_slot(&self, table: i32) -> Result<(), MatchError> {
+        if !self.accumulated {
+            return Ok(());
+        }
         match self.stack.type_at(table) {
             Type::Table => Ok(()),
             kind => Err(format!("attempt to index a {} value", kind.name()).into()),

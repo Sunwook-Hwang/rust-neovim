@@ -18,6 +18,8 @@ pub(super) enum Constant {
         table: Table,
         key: LightUserData,
     },
+    /// In a program: where the pattern's environment has the value.
+    Slot(i32),
 }
 
 impl Constant {
@@ -46,7 +48,19 @@ impl Constant {
             Self::Immediate(value) => Ok(value.clone()),
             Self::Bytes(text) => Ok(Value::String(lua.create_string(text)?)),
             Self::Object { table, key } => table.raw_get(*key),
+            Self::Slot(_) => Ok(Value::Nil),
         }
+    }
+
+    /// Puts the value into `environment` at `*slot`, unless it is as quick to
+    /// make, and moves `*slot` on.
+    pub fn settle(&mut self, lua: &Lua, environment: &Table, slot: &mut i32) -> mlua::Result<()> {
+        if matches!(self, Self::Bytes(_) | Self::Object { .. }) {
+            environment.raw_set(*slot, self.get(lua)?)?;
+            *self = Self::Slot(*slot);
+            *slot += 1;
+        }
+        Ok(())
     }
 
     /// Pushes the value; objects come from the pattern's environment.
@@ -58,6 +72,7 @@ impl Constant {
             Self::Immediate(_) => stack.push_nil(),
             Self::Bytes(text) => stack.push_bytes(text),
             Self::Object { key, .. } => stack.raw_get_address(environment, key.0 as usize),
+            Self::Slot(slot) => stack.raw_geti(environment, *slot),
         }
     }
 

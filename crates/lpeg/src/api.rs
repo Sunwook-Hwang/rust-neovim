@@ -14,10 +14,10 @@ use std::rc::Rc;
 use mlua::{AnyUserData, Lua, MultiValue, Table, UserData, Value};
 use mlua_sys as ffi;
 
-use super::capture::{ENV_EQUAL, ENV_INDEX, ENV_PROGRAM, Eval, Frame};
+use super::capture::{ENV_CONSTANTS, ENV_EQUAL, ENV_INDEX, ENV_PROGRAM, Eval, Frame};
 use super::compile::{self, Program};
 use super::constant::Constant;
-use super::stack::{MatchError, Stack, Type};
+use super::stack::{MatchError, Stack};
 use super::tree::{self, Cap, CharSet, Grammar, GrammarErr, MAX_BEHIND, MAX_RULES, Node, P, Rule};
 use super::vm::{self, MatchInput};
 use super::{LpErr, StackScope, State, rule_name};
@@ -69,9 +69,10 @@ struct Programs {
 
 impl Programs {
     fn add(&mut self, compiled: Compiled) -> usize {
-        let slot = self.free.pop().unwrap_or(self.slots.len());
-        if slot == self.slots.len() {
-            self.slots.push(None);
+        // The first slot stays empty.
+        let slot = self.free.pop().unwrap_or(self.slots.len().max(1));
+        if slot >= self.slots.len() {
+            self.slots.resize_with(slot + 1, || None);
         }
         self.slots[slot] = Some(Rc::new(compiled));
         slot
@@ -644,17 +645,22 @@ pub(crate) fn prepare(lua: &Lua, st: &State, value: &Value) -> Result<Value, LpE
         return Err(type_error(lua, st, Some(value), 1, "lpeg-pattern"));
     };
     let storage = storage.borrow::<Pattern>()?;
+    let mut program = compile::compile(lua, &storage.tree)?;
+    let Some(environment) = pattern_environment(lua, &pattern)? else {
+        return Err(type_error(lua, st, Some(value), 1, "lpeg-pattern"));
+    };
+    let mut constant = ENV_CONSTANTS;
+    for capture in &mut program.caps {
+        capture.settle_constants(lua, &environment, &mut constant)?;
+    }
     let compiled = Compiled {
-        program: compile::compile(lua, &storage.tree)?,
+        program,
         max_stack: st.max_stack.clone(),
     };
     let slot = PROGRAMS.with(|programs| programs.borrow_mut().add(compiled));
     if let Some(old) = storage.program.replace(Some(slot)) {
         PROGRAMS.with(|programs| programs.borrow_mut().remove(old));
     }
-    let Some(environment) = pattern_environment(lua, &pattern)? else {
-        return Err(type_error(lua, st, Some(value), 1, "lpeg-pattern"));
-    };
     environment.raw_set(ENV_EQUAL, &st.equality)?;
     environment.raw_set(ENV_INDEX, &st.index)?;
     environment.raw_set(ENV_PROGRAM, slot)?;
@@ -674,14 +680,14 @@ pub fn match_pattern<S: Stack>(stack: S) -> Result<Option<i32>, MatchError> {
         return Ok(None);
     }
     stack.raw_geti(frame.environment(), ENV_PROGRAM);
-    if stack.type_at(arguments + 2) != Type::Number {
+    // Without a number this is 0, which is no program.
+    let slot = stack.number_at(arguments + 2) as usize;
+    if slot == 0 {
         stack.set_top(arguments);
         return Ok(None);
     }
-    let slot = stack.number_at(arguments + 2) as usize;
     let init = stack.check_match_arguments(arguments);
-    let Some(compiled) =
-        PROGRAMS.with(|programs| programs.borrow().slots.get(slot).cloned().flatten())
+    let Some(compiled) = PROGRAMS.with(|programs| programs.borrow().slots.get(slot)?.clone())
     else {
         stack.set_top(arguments);
         return Ok(None);
@@ -701,7 +707,6 @@ pub fn match_pattern<S: Stack>(stack: S) -> Result<Option<i32>, MatchError> {
         bytes: subject,
         max_stack: compiled.max_stack.get(),
     };
-    let _scope = StackScope::enter();
     let result = run(&compiled.program, &input, start, &mut buffers);
     buffers.reset();
     BUFFERS.set(Some(buffers));
@@ -719,6 +724,11 @@ fn run<S: Stack>(
         stack.push_nil();
         return Ok(1);
     };
+    if buffers.caps.is_empty() {
+        stack.push_number((end + 1) as f64);
+        return Ok(1);
+    }
+    let _scope = StackScope::enter();
     let base = stack.top();
     Eval {
         stack,
@@ -728,6 +738,7 @@ fn run<S: Stack>(
         prog: program,
         depth: 0,
         base,
+        accumulated: false,
     }
     .eval_range(0, buffers.caps.len())?;
     if stack.top() == base {

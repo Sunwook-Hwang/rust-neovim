@@ -54,8 +54,9 @@ impl Default for Choice {
 /// Reusable match buffers.
 #[derive(Default)]
 pub(crate) struct Buffers {
-    /// The backtrack stack below its top entry.
+    /// The backtrack stack below its top entry is the first `depth` of these.
     stack: Vec<Choice>,
+    depth: usize,
     /// The top entry of the backtrack stack, the only one that changes.
     top: Choice,
     pub caps: Vec<Entry>,
@@ -67,16 +68,30 @@ pub(crate) struct Buffers {
 impl Buffers {
     /// Puts `new` on the backtrack stack, unless that has `limit` entries.
     fn push(&mut self, new: Choice, limit: usize) -> bool {
-        let room = self.stack.len() + 1 < limit;
+        if self.depth == self.stack.len() && !self.grow(limit) {
+            return false;
+        }
+        self.stack[self.depth] = std::mem::replace(&mut self.top, new);
+        self.depth += 1;
+        true
+    }
+
+    /// Makes room on the backtrack stack for up to `limit` entries.
+    #[cold]
+    fn grow(&mut self, limit: usize) -> bool {
+        let most = limit - 1;
+        let room = self.stack.len() < most;
         if room {
-            self.stack.push(std::mem::replace(&mut self.top, new));
+            let more = (self.stack.len() * 2).clamp(64, most);
+            self.stack.resize(more, Choice::BOTTOM);
         }
         room
     }
 
     /// Takes the top entry off the backtrack stack.
     fn pop(&mut self) -> Choice {
-        std::mem::replace(&mut self.top, self.stack.pop().unwrap_or(Choice::BOTTOM))
+        self.depth -= 1;
+        std::mem::replace(&mut self.top, self.stack[self.depth])
     }
 
     /// Takes entries off the backtrack stack up to a choice point and drops
@@ -161,12 +176,13 @@ pub(crate) fn run<S: Stack>(
     init: usize,
     buf: &mut Buffers,
 ) -> Result<Option<usize>, MatchError> {
-    buf.stack.clear();
     buf.caps.clear();
     buf.dynmarks.clear();
     buf.top = Choice::BOTTOM;
     let mut state = State { pc: 0, pos: init };
     let limit = inp.max_stack.max(MIN_STACK);
+    buf.depth = 0;
+    buf.stack.truncate(limit - 1);
     let end = loop {
         match advance(prog, inp.bytes, limit, &mut state, buf) {
             Stop::Match => break Some(state.pos),
@@ -228,13 +244,11 @@ fn advance(prog: &Program, s: &[u8], limit: usize, state: &mut State, buf: &mut 
                     continue;
                 }
             }
-            Inst::Word(n, ref word) => {
+            Inst::Word(n, shift, ref word) => {
                 let next = &s[pos..];
                 let equal = if let Some(characters) = next.first_chunk::<8>() {
-                    // The first character is in the lowest byte. The shift
-                    // drops the ones after the `n`th.
                     let differ = u64::from_le_bytes(*characters) ^ u64::from_le_bytes(*word);
-                    differ.wrapping_shl(0u32.wrapping_sub(8 * u32::from(n))) == 0
+                    differ.wrapping_shl(shift.into()) == 0
                 } else {
                     next.starts_with(&word[..n as usize])
                 };
@@ -430,6 +444,7 @@ fn run_time<S: Stack>(
     };
     let (stack, frame) = (inp.stack, inp.frame);
     buf.settle_dynamic_values(stack, frame);
+    let _scope = super::StackScope::enter();
     let function = stack.top() + 1;
     if !stack.reserve(4) {
         return Err("stack overflow (too many runtime captures)".into());
@@ -442,6 +457,7 @@ fn run_time<S: Stack>(
         prog,
         depth: 0,
         base: function + 2,
+        accumulated: false,
     };
     eval.push_constant(f);
     stack.push_copy(SUBJECT);

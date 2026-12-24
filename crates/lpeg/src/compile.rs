@@ -45,8 +45,9 @@ pub(crate) enum Inst {
     /// Consume a character of set `n`.
     Set(u32),
     UtfRange(u32, u32),
-    /// Consume the first `n` (1 to 8) of the given characters.
-    Word(u8, [u8; 8]),
+    /// Consume the first `n` (1 to 8) of the given characters, the ones that
+    /// a shift of a little-endian word by `64 - 8 * n` bits leaves.
+    Word(u8, u8, [u8; 8]),
     /// Consume literal `n`.
     Str(u32),
     /// Consume as many characters of set `n` as possible.
@@ -325,7 +326,7 @@ impl Gen<'_> {
         let mut word = [0; 8];
         if let Some(start) = word.get_mut(..s.len()) {
             start.copy_from_slice(s);
-            self.emit(Inst::Word(s.len() as u8, word))?;
+            self.emit(Inst::Word(s.len() as u8, 64 - 8 * s.len() as u8, word))?;
         } else {
             self.strs.push(s.into());
             self.emit(Inst::Str((self.strs.len() - 1) as u32))?;

@@ -157,6 +157,42 @@ pub(crate) enum Cap {
     RunTime(Constant),
 }
 
+impl Cap {
+    /// [`Constant::settle`] for all values of the capture.
+    pub fn settle_constants(
+        &mut self,
+        lua: &Lua,
+        environment: &Table,
+        slot: &mut i32,
+    ) -> mlua::Result<()> {
+        match self {
+            Cap::Const(values) => {
+                let mut settled = values.to_vec();
+                for value in &mut settled {
+                    value.settle(lua, environment, slot)?;
+                }
+                *values = settled.into();
+                Ok(())
+            }
+            Cap::Back(value)
+            | Cap::Group(Some(value))
+            | Cap::Fold(value)
+            | Cap::Accumulator(value)
+            | Cap::Query(value)
+            | Cap::Func(value)
+            | Cap::RunTime(value) => value.settle(lua, environment, slot),
+            Cap::Simple
+            | Cap::Position
+            | Cap::Arg(_)
+            | Cap::Group(None)
+            | Cap::Table
+            | Cap::Subst
+            | Cap::Num(_)
+            | Cap::Str(_) => Ok(()),
+        }
+    }
+}
+
 /// A pattern tree node.
 pub(crate) enum Node {
     /// Always succeeds without consuming input.
