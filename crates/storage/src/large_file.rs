@@ -12,6 +12,7 @@
 //!   (`LineSpan::File` vs bounded `OwnedPage` contiguous arenas) in a `SumTree`: finding a line or a
 //!   byte and changing a line cost O(log spans) plus a scan inside one span, wherever they happen.
 
+mod blocks;
 mod marks;
 mod pages;
 mod recent;
@@ -31,6 +32,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::sum_tree::{Item, Path as SpanPath, SumTree};
+use blocks::{BlockLayout, Edit, FileLines, Loader};
 use marks::MarkedLines;
 use pages::{PageId, Pages};
 use recent::{RecentSpans, SpanText};
@@ -838,6 +840,7 @@ pub struct LargeFileStore {
     /// The slot of `cache` used last.
     last_slot: usize,
     swap: SwapImage,
+    layout: BlockLayout,
 }
 
 /// A span of a page that becomes one of `pages`.
@@ -879,6 +882,7 @@ impl LargeFileStore {
             recent: RecentSpans::default(),
             last_slot: 0,
             swap: SwapImage::new(),
+            layout: BlockLayout::default(),
         }
     }
 
@@ -1028,6 +1032,42 @@ impl LargeFileStore {
         let slot = &mut self.cache[at];
         let (start, len) = slot.lines[index];
         (slot.data[start as usize..].as_mut_ptr(), len as usize)
+    }
+
+    /// A copy of the text of a line.
+    fn line_text(&mut self, lnum: i32) -> Vec<u8> {
+        let Some((text, off)) = self.text_at(lnum) else {
+            return Vec::new();
+        };
+        let orig_line = match text {
+            SpanText::Page(page) => {
+                let line = self.pages.get(page).line_slice(off);
+                return line[..line.len() - 1].to_vec();
+            }
+            SpanText::File(orig_start) => orig_start + off as u32,
+        };
+        let Some((at, index)) = self.load(orig_line) else {
+            return Vec::new();
+        };
+        let slot = &self.cache[at];
+        let (start, len) = slot.lines[index];
+        slot.data[start as usize..][..len as usize - 1].to_vec()
+    }
+
+    /// Runs `ask` with the block layout, which reads the file through the store.
+    fn with_layout<R>(&mut self, ask: impl FnOnce(&mut BlockLayout, &mut Self) -> R) -> R {
+        let mut layout = std::mem::take(&mut self.layout);
+        let answer = ask(&mut layout, self);
+        self.layout = layout;
+        answer
+    }
+
+    /// Tells the block layout about an edit whose effect on the blocks nobody asks for.
+    #[inline]
+    fn log_edit(&mut self, edit: Edit) {
+        if self.layout.wait(edit) {
+            self.with_layout(BlockLayout::apply_waiting);
+        }
     }
 
     /// The length of a line in the file, if it can be told without reading.
@@ -2187,49 +2227,96 @@ where
     })
 }
 
-/// Replaces 1-based line `lnum` in `buf`'s `LargeFileStore`.
-pub fn replace_line(buf: LiveBuffer<'_>, lnum: i32, bytes_with_nul: &[u8]) -> bool {
-    if !has_active() {
-        return false;
+impl FileLines for LargeFileStore {
+    fn load(&mut self, loader: &mut Loader) {
+        let start = self.checkpoints.first().copied().unwrap_or(0);
+        let end = self.checkpoints.last().copied().unwrap_or(start);
+        let mut chunk = vec![0; SCAN_CHUNK_BYTES];
+        let (mut at, mut line_start) = (start, start);
+        let mut cr_before = false;
+        while at < end {
+            let want = (end - at).min(SCAN_CHUNK_BYTES as u64) as usize;
+            let got = read_at_exact_or_eof(&self.file, &mut chunk[..want], at).unwrap_or(0);
+            if got == 0 {
+                self.read_failed = true;
+                return;
+            }
+            for nl in memchr::memchr_iter(b'\n', &chunk[..got]) {
+                let cr = match nl {
+                    0 => cr_before,
+                    _ => chunk[nl - 1] == b'\r',
+                };
+                let next = at + nl as u64 + 1;
+                loader.add((next - line_start) as u32 - u32::from(self.is_dos && cr));
+                line_start = next;
+            }
+            cr_before = chunk[got - 1] == b'\r';
+            at += got as u64;
+        }
     }
-    let fnum = buf.number();
-    STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf.as_ptr() as usize, fnum) else {
-            return false;
+
+    fn sizes(&mut self, first: u32, count: u32) -> Vec<u32> {
+        let mut size = |line| {
+            let (at, index) = LargeFileStore::load(self, line)?;
+            Some(self.cache[at].lines[index].1)
+        };
+        (first..first + count)
+            .map(|line| size(line).unwrap_or(1))
+            .collect()
+    }
+}
+
+/// Replaces 1-based line `lnum` in `buf`'s `LargeFileStore`. Returns the old text if nvim would
+/// have to move the line to another place in its memline; only looked at with `watched`.
+pub(crate) fn replace_line(
+    buf: LiveBuffer<'_>,
+    lnum: i32,
+    bytes_with_nul: &[u8],
+    watched: bool,
+) -> Option<Vec<u8>> {
+    with_store(buf, |s| {
+        let (line, size) = (lnum as u32, bytes_with_nul.len() as u32);
+        let edit = Edit::Replace { line, size };
+        let old = if watched {
+            let moved = s.with_layout(|layout, file| layout.apply(edit, file));
+            moved.then(|| s.line_text(lnum))
+        } else {
+            s.log_edit(edit);
+            None
         };
         s.replace_line(lnum, bytes_with_nul);
-        true
-    })
+        old
+    })?
 }
 
 /// Inserts a line after `after_lnum` (`0` = before line 1) in `buf`'s `LargeFileStore`.
 pub fn insert_line(buf: LiveBuffer<'_>, after_lnum: i32, bytes_with_nul: &[u8]) -> bool {
-    if !has_active() {
-        return false;
-    }
-    let fnum = buf.number();
-    STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf.as_ptr() as usize, fnum) else {
-            return false;
-        };
+    with_store(buf, |s| {
+        let (after, size) = (after_lnum as u32, bytes_with_nul.len() as u32);
+        s.log_edit(Edit::Insert { after, size });
         s.insert_line(after_lnum, bytes_with_nul);
-        true
     })
+    .is_some()
 }
 
 /// Deletes 1-based inclusive range `start..=end` from `buf`'s `LargeFileStore`.
 pub fn delete_range(buf: LiveBuffer<'_>, start: i32, end: i32) -> bool {
+    with_store(buf, |s| {
+        let (first, count) = (start as u32, (end - start + 1) as u32);
+        s.log_edit(Edit::Delete { first, count });
+        s.delete_range(start, end);
+    })
+    .is_some()
+}
+
+/// Runs `edit` with the store of `buf`, if it has one.
+#[inline]
+fn with_store<R>(buf: LiveBuffer<'_>, edit: impl FnOnce(&mut LargeFileStore) -> R) -> Option<R> {
     if !has_active() {
-        return false;
+        return None;
     }
     let fnum = buf.number();
-    STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf.as_ptr() as usize, fnum) else {
-            return false;
-        };
-        s.delete_range(start, end);
-        true
-    })
+    STORES.with_borrow_mut(|reg| reg.get_mut(buf.as_ptr() as usize, fnum).map(edit))
 }
 
 /// Marks/queries/clears `:global` line marks on a `LargeFileStore` buffer.

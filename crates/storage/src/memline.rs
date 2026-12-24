@@ -1433,7 +1433,10 @@ fn flush_large_file_cached_bytes(buf: &mut LiveBufferMut<'_>) {
         let l = lines_mut(buf);
         (l.number, l.cached_bytes().to_vec())
     };
-    let _ = crate::large_file::replace_line(buf.as_ref(), number, &bytes);
+    let watched = buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0;
+    if let Some(old) = crate::large_file::replace_line(buf.as_ref(), number, &bytes, watched) {
+        ml_deleted_len_live(buf, &old);
+    }
     let l = lines_mut(buf);
     l.flags |= 4 | 8;
     l.drop_chunks();
