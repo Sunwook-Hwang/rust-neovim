@@ -4421,7 +4421,7 @@ pub(super) fn do_buffer_ext(
                         return 0;
                     }
                 } else {
-                    super::host::buffer_job_killed_error(target_buf.read_cstr_bytes(buf::FNAME));
+                    super::host::buffer_job_killed_error(target_buf.read_cstr(buf::FNAME));
                     return 0;
                 }
             }

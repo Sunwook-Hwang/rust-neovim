@@ -316,7 +316,7 @@ impl ReloadError {
 
 pub(super) fn reload_error(kind: ReloadError, name: Option<&CStr>) {
     let prefix = kind.prefix();
-    let name_bytes = name.map_or(b"(null)".as_slice(), CStr::to_bytes);
+    let name_bytes = name.map_or(b"[NULL]".as_slice(), CStr::to_bytes);
     let mut msg = Vec::with_capacity(prefix.len() + name_bytes.len() + 2);
     msg.extend_from_slice(prefix);
     msg.extend_from_slice(name_bytes);
@@ -327,15 +327,8 @@ pub(super) fn reload_error(kind: ReloadError, name: Option<&CStr>) {
 }
 
 fn directory_error_cstr(path: Option<&CStr>) {
-    const PREFIX: &[u8] = b"E484: Can't open file ";
-    let path_bytes = path.map_or(b"[NULL]".as_slice(), CStr::to_bytes);
-    let mut msg = Vec::with_capacity(PREFIX.len() + path_bytes.len() + 1);
-    msg.extend_from_slice(PREFIX);
-    msg.extend_from_slice(path_bytes);
-    msg.push(0);
-    if let Ok(cstr) = CStr::from_bytes_with_nul(&msg) {
-        crate::message::msg_cstr(cstr, 0);
-    }
+    let name = path.map_or(b"[NULL]".as_slice(), CStr::to_bytes);
+    crate::message::smsg_bytes(0, &[b"E484: Can't open file ", name].concat());
 }
 
 pub unsafe extern "C-unwind" fn directory_error(path: *const u8) {

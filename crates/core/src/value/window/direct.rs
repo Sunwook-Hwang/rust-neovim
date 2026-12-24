@@ -570,9 +570,10 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) fn buffer_job_killed_error(fname: &[u8]) {
+    pub(crate) fn buffer_job_killed_error(fname: Option<&CStr>) {
+        let name = fname.map_or(b"[NULL]".as_slice(), CStr::to_bytes);
         emit_fmt_msg(
-            [b"E89: ", fname, b" will be killed (add ! to override)"].concat(),
+            [b"E89: ", name, b" will be killed (add ! to override)"].concat(),
             true,
         );
     }
