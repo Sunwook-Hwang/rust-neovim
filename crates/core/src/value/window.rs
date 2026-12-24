@@ -2059,21 +2059,6 @@ pub(super) fn frame2win_live(
         fr = fr.child()?;
     }
 }
-/// Pure Safe Rust recursive search for `target` inside a live frame subtree.
-fn frame_has_win_live(fr: FrameId, target: WindowRef) -> bool {
-    if fr.is_leaf() {
-        return fr.win().map(reovim_base::typed_refs::LiveWindow::raw) == Some(target);
-    }
-    let mut child = fr.child();
-    while let Some(c) = child {
-        if frame_has_win_live(c, target) {
-            return true;
-        }
-        child = c.next();
-    }
-    false
-}
-
 /// Pure Safe Rust check whether `wp` sits at the bottom of its frame hierarchy.
 pub(super) fn is_bottom_win_live(wp: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
     let Some(mut fr) = wp.frame() else {
@@ -2428,45 +2413,131 @@ pub(super) fn frame_check_dimension_live(fr: FrameId, value: i32, height: bool) 
     }
     true
 }
-pub(super) fn frame_minimum_live<const HEIGHT: bool>(fr: FrameId, next: Option<WindowRef>) -> i32 {
-    if let Some(wp) = fr.win() {
-        let min = if HEIGHT {
-            host::min_height_val()
-        } else {
-            host::min_width_val()
-        };
-        let wanted = if HEIGHT {
-            host::wanted_height_val()
-        } else {
-            host::wanted_width_val()
-        };
-        let extra = if HEIGHT {
-            wp.bar_height() + wp.hsep() + wp.status_height()
-        } else {
-            wp.vsep()
-        };
-        let is_next = Some(wp.raw()) == next;
-        let mut value = (if is_next { wanted } else { min }) as i32 + extra;
-        if !is_next && Some(wp) == host::curwin_live() && next.is_none() && min == 0 {
-            value += 1;
-        }
-        return value;
-    }
-    let maximum = fr.layout()
-        == if HEIGHT {
-            FrameLayout::Row
-        } else {
-            FrameLayout::Col
-        };
-    let mut value = 0;
-    let mut child = fr.child();
-    while let Some(cur) = child {
-        let n = frame_minimum_live::<HEIGHT>(cur, next);
-        value = if maximum { value.max(n) } else { value + n };
-        child = cur.next();
+/// The smallest size of the frame of window `wp` on one axis, with the wanted size for `next`.
+fn leaf_minimum<const HEIGHT: bool>(wp: LiveWindow<'_>, next: Option<WindowRef>) -> i32 {
+    let min = if HEIGHT {
+        host::min_height_val()
+    } else {
+        host::min_width_val()
+    };
+    let wanted = if HEIGHT {
+        host::wanted_height_val()
+    } else {
+        host::wanted_width_val()
+    };
+    let extra = if HEIGHT {
+        wp.bar_height() + wp.hsep() + wp.status_height()
+    } else {
+        wp.vsep()
+    };
+    let is_next = Some(wp.raw()) == next;
+    let mut value = (if is_next { wanted } else { min }) as i32 + extra;
+    if !is_next && Some(wp) == host::curwin_live() && next.is_none() && min == 0 {
+        value += 1;
     }
     value
 }
+/// The smallest size of a frame on one axis, from those of its children: they lie next to each
+/// other or share the axis.
+fn minimum_of_children<const HEIGHT: bool>(
+    layout: FrameLayout,
+    children: impl Iterator<Item = i32>,
+) -> i32 {
+    let shared = if HEIGHT {
+        FrameLayout::Row
+    } else {
+        FrameLayout::Col
+    };
+    if layout == shared {
+        children.fold(0, i32::max)
+    } else {
+        children.sum()
+    }
+}
+pub(super) fn frame_minimum_live<const HEIGHT: bool>(fr: FrameId, next: Option<WindowRef>) -> i32 {
+    if let Some(wp) = fr.win() {
+        return leaf_minimum::<HEIGHT>(wp, next);
+    }
+    let children = fr.children();
+    minimum_of_children::<HEIGHT>(
+        fr.layout(),
+        children.map(|child| frame_minimum_live::<HEIGHT>(child, next)),
+    )
+}
+
+/// What `win_equal` needs to know of one axis of a frame.
+#[derive(Clone, Copy)]
+struct AxisNeeds {
+    /// The smallest size when no window is the next one.
+    minimum: i32,
+    /// The smallest size with the wanted size for the next window.
+    needed: i32,
+    /// 'winfixheight' or 'winfixwidth' holds for the whole frame.
+    fixed: bool,
+}
+
+/// The needs of a frame and of the frames in it, found in one walk from the windows up. A frame
+/// is resized after its needs were used, so they hold for the whole of `win_equal`.
+struct FramePlan {
+    height: AxisNeeds,
+    width: AxisNeeds,
+    has_next: bool,
+    /// The height of the 'winbar' of the first window.
+    bar_height: i32,
+    /// One for each child frame, in their order.
+    children: Vec<FramePlan>,
+}
+
+impl FramePlan {
+    fn new(fr: FrameId, next: Option<WindowRef>) -> Self {
+        fn leaf<const HEIGHT: bool>(wp: LiveWindow<'_>, next: Option<WindowRef>) -> AxisNeeds {
+            AxisNeeds {
+                minimum: leaf_minimum::<HEIGHT>(wp, WindowRef::from_raw(usize::MAX as *mut c_void)),
+                needed: leaf_minimum::<HEIGHT>(wp, next),
+                fixed: if HEIGHT {
+                    wp.fixheight()
+                } else {
+                    wp.fixwidth()
+                },
+            }
+        }
+        fn joined<const HEIGHT: bool>(layout: FrameLayout, children: &[FramePlan]) -> AxisNeeds {
+            let needs = || children.iter().map(FramePlan::axis::<HEIGHT>);
+            let any_is_enough = (layout == FrameLayout::Row) == HEIGHT;
+            AxisNeeds {
+                minimum: minimum_of_children::<HEIGHT>(layout, needs().map(|need| need.minimum)),
+                needed: minimum_of_children::<HEIGHT>(layout, needs().map(|need| need.needed)),
+                fixed: if any_is_enough {
+                    needs().any(|need| need.fixed)
+                } else {
+                    needs().all(|need| need.fixed)
+                },
+            }
+        }
+        if let Some(wp) = fr.win() {
+            return Self {
+                height: leaf::<true>(wp, next),
+                width: leaf::<false>(wp, next),
+                has_next: Some(wp.raw()) == next,
+                bar_height: wp.bar_height(),
+                children: Vec::new(),
+            };
+        }
+        let children: Vec<_> = fr.children().map(|child| Self::new(child, next)).collect();
+        Self {
+            height: joined::<true>(fr.layout(), &children),
+            width: joined::<false>(fr.layout(), &children),
+            has_next: children.iter().any(|child| child.has_next),
+            bar_height: children.first().map_or(0, |child| child.bar_height),
+            children,
+        }
+    }
+
+    fn axis<const HEIGHT: bool>(&self) -> AxisNeeds {
+        if HEIGHT { self.height } else { self.width }
+    }
+}
+
 /// Safe kernel updating a window's height and notifying its inner size layout.
 pub(super) fn win_new_height_live(win: &mut LiveWindowMut<'_>, height: i32) {
     let height = height.max(0);

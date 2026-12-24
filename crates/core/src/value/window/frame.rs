@@ -917,26 +917,6 @@ fn compute_max_wincount(
     count + height / (min_height as i32 + 1)
 }
 
-/// Pure Safe Rust maximum window count calculation over a live frame tree.
-fn get_maximum_wincount_live(
-    fr: FrameId,
-    height: i32,
-    min_h: i64,
-    global_winbar: bool,
-    bar_height_of: impl Fn(FrameId) -> i32,
-) -> i32 {
-    if fr.layout() != FrameLayout::Col {
-        return height / (min_h as i32 + 1 + bar_height_of(fr));
-    }
-    let mut child = fr.child();
-    let child_iter = core::iter::from_fn(|| {
-        let current = child?;
-        child = current.next();
-        Some(bar_height_of(current))
-    });
-    compute_max_wincount(height, min_h, global_winbar, child_iter)
-}
-
 /// Pure Safe Rust lookup of the first window in `tab` (using `firstwin` when `tab == curtab`).
 #[inline]
 fn first_win_of_tab<'a>(tab: reovim_base::typed_refs::LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
@@ -3595,24 +3575,24 @@ pub(super) fn check_split_disallowed_live(window: Option<LiveWindow<'_>>) -> i32
     i32::from(allowed)
 }
 
-fn equal_axis_count_live<const HEIGHT: bool>(frame: FrameId, minimum: i32) -> i32 {
-    if HEIGHT {
-        get_maximum_wincount_live(
-            frame,
-            minimum,
-            super::host::min_height_val(),
-            global_winbar_height() != 0,
-            |node| frame2win_live(node).map_or(0, |w| w.bar_height()),
-        )
-    } else {
-        minimum / (super::host::min_width_val() as i32 + 1)
+/// How many windows fit in `size` on one axis of `frame`.
+fn equal_axis_count<const HEIGHT: bool>(frame: FrameId, plan: &super::FramePlan, size: i32) -> i32 {
+    if !HEIGHT {
+        return size / (super::host::min_width_val() as i32 + 1);
     }
+    let minimum = super::host::min_height_val();
+    if frame.layout() != FrameLayout::Col {
+        return size / (minimum as i32 + 1 + plan.bar_height);
+    }
+    let bars = plan.children.iter().map(|child| child.bar_height);
+    compute_max_wincount(size, minimum, global_winbar_height() != 0, bars)
 }
 #[allow(clippy::too_many_arguments)]
 fn equal_frame_axis<const HEIGHT: bool>(
     next_window: Option<LiveWindow<'_>>,
     current: bool,
     live_frame: FrameId,
+    plan: &super::FramePlan,
     direction: i32,
     mut col: i32,
     mut row: i32,
@@ -3637,12 +3617,8 @@ fn equal_frame_axis<const HEIGHT: bool>(
     let mut total_windows = 0;
     let mut next_size = 0;
     let mut room = 0;
-    let mut contains_next = false;
-    let no_window = WindowRef::from_raw(usize::MAX as *mut c_void);
-    let next_win_ref = next_window.map(LiveWindow::raw);
     if equal {
-        let ro_frame = live_frame;
-        let minimum = frame_minimum_live::<HEIGHT>(ro_frame, no_window);
+        let needs = plan.axis::<HEIGHT>();
         extra_separator = if HEIGHT {
             let cmdline_row = reovim_base::editor_globals::cmdline_row();
             i32::from(
@@ -3652,27 +3628,26 @@ fn equal_frame_axis<const HEIGHT: bool>(
         } else {
             i32::from(col + width == super::host::columns_val())
         };
-        total_windows = equal_axis_count_live::<HEIGHT>(ro_frame, minimum + extra_separator);
-        contains_next = next_win_ref.is_some_and(|w| frame_has_win_live(ro_frame, w));
-        let needed = frame_minimum_live::<HEIGHT>(ro_frame, next_win_ref);
-        room = size - needed;
+        total_windows =
+            equal_axis_count::<HEIGHT>(live_frame, plan, needs.minimum + extra_separator);
+        room = size - needs.needed;
         if room < 0 {
             next_size = wanted as i32 + room;
             room = 0;
         } else {
             next_size = -1;
-            for c in live_frame.children() {
+            for (c, child) in live_frame.children().zip(&plan.children) {
                 let has_next = c.next().is_some();
-                if fixed_frame_live::<HEIGHT>(c) {
-                    let minimum = frame_minimum_live::<HEIGHT>(c, no_window);
+                let AxisNeeds { minimum, fixed, .. } = child.axis::<HEIGHT>();
+                if fixed {
                     let mut retained = c.size(HEIGHT);
-                    if next_win_ref.is_some_and(|w| frame_has_win_live(c, w)) {
+                    if child.has_next {
                         room += wanted as i32 - minimum_option as i32;
                         next_size = 0;
                         retained = retained.max(wanted as i32);
                     } else {
                         let separator = if !has_next { extra_separator } else { 0 };
-                        total_windows -= equal_axis_count_live::<HEIGHT>(c, minimum + separator);
+                        total_windows -= equal_axis_count::<HEIGHT>(c, child, minimum + separator);
                     }
                     room -= retained - minimum;
                     if room < 0 {
@@ -3683,7 +3658,7 @@ fn equal_frame_axis<const HEIGHT: bool>(
                 }
             }
             if next_size == -1 {
-                if !contains_next {
+                if !plan.has_next {
                     next_size = 0;
                 } else if total_windows > 1
                     && i64::from((room + total_windows - 2) / (total_windows - 1)) > wanted
@@ -3699,12 +3674,12 @@ fn equal_frame_axis<const HEIGHT: bool>(
                 }
             }
         }
-        if contains_next {
+        if plan.has_next {
             total_windows -= 1;
         }
     }
     let has_parent = live_frame.parent().is_some();
-    for c in live_frame.children() {
+    for (c, child) in live_frame.children().zip(&plan.children) {
         let has_following = c.next().is_some();
         let mut window_count = 1;
         let new_size;
@@ -3712,15 +3687,16 @@ fn equal_frame_axis<const HEIGHT: bool>(
             new_size = if HEIGHT { height } else { width };
         } else if !equal {
             new_size = c.size(HEIGHT);
-        } else if fixed_frame_live::<HEIGHT>(c) {
+        } else if child.axis::<HEIGHT>().fixed {
             new_size = c.new_size(HEIGHT);
             window_count = 0;
         } else {
-            let minimum = frame_minimum_live::<HEIGHT>(c, no_window);
+            let AxisNeeds {
+                minimum, needed, ..
+            } = child.axis::<HEIGHT>();
             let separator = if !has_following { extra_separator } else { 0 };
-            window_count = equal_axis_count_live::<HEIGHT>(c, minimum + separator);
-            let needed = frame_minimum_live::<HEIGHT>(c, next_win_ref);
-            let has_next = contains_next && next_win_ref.is_some_and(|w| frame_has_win_live(c, w));
+            window_count = equal_axis_count::<HEIGHT>(c, child, minimum + separator);
+            let has_next = child.has_next;
             if has_next {
                 window_count -= 1;
             }
@@ -3741,16 +3717,12 @@ fn equal_frame_axis<const HEIGHT: bool>(
             }
             new_size = assigned + minimum;
         }
-        if !current
-            || equal
-            || has_parent
-            || new_size != c.size(HEIGHT)
-            || next_win_ref.is_some_and(|w| frame_has_win_live(c, w))
-        {
+        if !current || equal || has_parent || new_size != c.size(HEIGHT) || child.has_next {
             win_equal_rec(
                 next_window,
                 current,
                 c,
+                child,
                 direction,
                 col,
                 row,
@@ -3789,6 +3761,7 @@ fn win_equal_rec(
     next: Option<LiveWindow<'_>>,
     current: bool,
     live_frame: FrameId,
+    plan: &super::FramePlan,
     direction: i32,
     col: i32,
     row: i32,
@@ -3825,10 +3798,10 @@ fn win_equal_rec(
             }
         }
         FrameLayout::Row => equal_frame_axis::<false>(
-            next, current, live_frame, direction, col, row, width, height,
+            next, current, live_frame, plan, direction, col, row, width, height,
         ),
         FrameLayout::Col => equal_frame_axis::<true>(
-            next, current, live_frame, direction, col, row, width, height,
+            next, current, live_frame, plan, direction, col, row, width, height,
         ),
     }
 }
@@ -3842,6 +3815,7 @@ fn win_equal(next: Option<LiveWindow<'_>>, current: bool, mut direction: i32) {
             target,
             current,
             top,
+            &super::FramePlan::new(top, target.map(LiveWindow::raw)),
             direction,
             0,
             tabline_height(),
