@@ -12,8 +12,10 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::text::option_parts;
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, buf};
+use std::borrow::Cow;
 fn write_ctrl_error(kind: i32, text: *const u8, number: i64) {
     // SAFETY: Static format strings are NUL-terminated; `text` is valid when required by `kind`.
     unsafe {
@@ -168,20 +170,13 @@ pub(crate) unsafe fn check_overwrite(
                 }
             }
             if other && reovim_base::editor_globals::emsg_silent() == 0 {
-                let mut dir_buf = if reovim_base::option_values::DIRECTORY.first_byte() == 0 {
-                    vec![b'.', 0]
-                } else {
-                    let mut dir = vec![0u8; native::PATH_SIZE];
-                    let directory = reovim_base::option_values::DIRECTORY.read();
-                    let mut source = directory.as_ptr().cast_mut().cast::<u8>();
-                    crate::options::copy_option_part(
-                        &mut source,
-                        dir.as_mut_ptr(),
-                        native::PATH_SIZE,
-                        c",".as_ptr().cast_mut().cast(),
-                    );
-                    dir
-                };
+                let directory = reovim_base::option_values::DIRECTORY.read();
+                let mut dir_buf = option_parts(directory.to_bytes())
+                    .at_most(native::PATH_SIZE - 1)
+                    .next()
+                    .map_or_else(|| vec![b'.'], Cow::into_owned);
+                drop(directory);
+                dir_buf.push(0);
                 let swap = super::ex_cmds_retired::makeswapname(
                     name,
                     full,

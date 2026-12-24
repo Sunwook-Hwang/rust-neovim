@@ -1,6 +1,7 @@
 //! Borrowed byte-string kernels for Neovim's command parsing and text utilities.
 //! Inputs retain the pinned C contracts; no UTF-8 scalar validation is imposed.
 pub mod case_compare;
+use std::borrow::Cow;
 use std::ptr;
 
 use crate::ffi::libc_ext::{memchr, qsort, strchr, strcmp, strnlen, tolower};
@@ -1164,6 +1165,80 @@ pub fn skip_to_option_part_offset(input: &[u8]) -> usize {
     pos
 }
 
+/// The parts of a list option ('path', 'directory', 'spellsuggest', ...), as `copy_option_part`
+/// of the original reads them: a `\` before a separator is dropped, a leading `.` never ends a
+/// part (the "." of 'suffixes'), and a comma and spaces after a part are skipped.
+#[derive(Clone, Debug)]
+pub struct OptionParts<'a> {
+    rest: &'a [u8],
+    separators: &'a [u8],
+    max_len: usize,
+}
+
+/// The comma-separated parts of `list`.
+pub fn option_parts(list: &[u8]) -> OptionParts<'_> {
+    OptionParts {
+        rest: list,
+        separators: b",",
+        max_len: usize::MAX,
+    }
+}
+
+impl<'a> OptionParts<'a> {
+    /// Parts end at any of `separators` instead of at a comma only.
+    pub fn separated_by(self, separators: &'a [u8]) -> Self {
+        Self { separators, ..self }
+    }
+
+    /// A longer part is cut to its first `max_len` bytes.
+    pub fn at_most(self, max_len: usize) -> Self {
+        Self { max_len, ..self }
+    }
+
+    /// The text of the parts not read yet; empty after the last one.
+    pub fn rest(&self) -> &'a [u8] {
+        self.rest
+    }
+}
+
+impl<'a> Iterator for OptionParts<'a> {
+    type Item = Cow<'a, [u8]>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (list, separators) = (self.rest, self.separators);
+        let first = *list.first()?;
+        let mut end = usize::from(first == b'.');
+        let mut unescaped: Option<Vec<u8>> = None;
+        while let Some(&byte) = list.get(end)
+            && !separators.contains(&byte)
+        {
+            if byte == b'\\' && list.get(end + 1).is_some_and(|b| separators.contains(b)) {
+                unescaped.get_or_insert_with(|| list[..end].to_vec());
+                end += 1;
+            }
+            if let Some(text) = &mut unescaped {
+                text.push(list[end]);
+            }
+            end += 1;
+        }
+        let part = match unescaped {
+            Some(mut text) => {
+                text.truncate(self.max_len);
+                Cow::Owned(text)
+            }
+            None => Cow::Borrowed(&list[..end.min(self.max_len)]),
+        };
+        // A separator other than a comma is skipped here, one comma just below.
+        let after = &list[end..];
+        let after = match after.first() {
+            Some(&b) if b != b',' => &after[1..],
+            _ => after,
+        };
+        self.rest = &after[skip_to_option_part_offset(after)..];
+        Some(part)
+    }
+}
+
 /// # Safety
 /// `val` and `list` must be valid NUL-terminated C strings.
 pub unsafe fn valid_name_cstr(val: *const u8, list: *const u8) -> bool {
@@ -1601,5 +1676,49 @@ mod striequal_tests {
             Some((0, 20, 0, u64::MAX, false))
         );
         assert_eq!(str2nr_compute(b"12x", 0, true, true), None);
+    }
+
+    #[test]
+    fn option_parts_read_a_list_as_copy_option_part_does() {
+        let cases: [(&[u8], &[u8]); 14] = [
+            (b"", b","),
+            (b"a", b","),
+            (b"a,b", b","),
+            (b"a,  b,", b","),
+            (b",,a", b","),
+            (b".,/tmp//,~/x", b","),
+            (b".bak,~,.o,.h", b","),
+            (b"foo\\,bar,b\\az\\", b","),
+            (b"a b,c d", b" ,"),
+            (b"a\\ b  c ,d", b" ,"),
+            (b"a.b,.c.d", b".,"),
+            (b"..a", b"."),
+            (b"x;y;;z", b";"),
+            (b"  lead, tail ", b","),
+        ];
+        for (list, separators) in cases {
+            for capacity in [1, 2, 3, 5, 64] {
+                let mut parts = option_parts(list)
+                    .separated_by(separators)
+                    .at_most(capacity - 1);
+                let mut rest = list;
+                while !rest.is_empty() {
+                    let mut out = vec![0xff; capacity];
+                    let (len, used) = copy_option_part_bytes(rest, separators, &mut out);
+                    rest = &rest[used..];
+                    rest = &rest[skip_to_option_part_offset(rest)..];
+                    assert_eq!(parts.next().as_deref(), Some(&out[..len]), "{list:?}");
+                    assert_eq!(parts.rest(), rest, "{list:?}");
+                }
+                assert_eq!(parts.next(), None, "{list:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn option_parts_borrow_unless_a_separator_is_escaped() {
+        let parts: Vec<_> = option_parts(b"/usr/lib,a\\,b").collect();
+        assert!(matches!(parts[0], Cow::Borrowed(b"/usr/lib")));
+        assert_eq!(parts[1], Cow::<[u8]>::Owned(b"a,b".to_vec()));
     }
 }

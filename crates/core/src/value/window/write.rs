@@ -529,29 +529,23 @@ fn check_mtime(
 }
 fn buf_get_backup_name(
     filename_cstr: Option<&CStr>,
-    directories: Option<&mut *mut u8>,
+    directories: &mut reovim_base::text::OptionParts<'_>,
     no_dot: bool,
     extension_cstr: Option<&CStr>,
 ) -> *mut u8 {
-    let Some(directories) = directories else {
-        return ptr::null_mut();
-    };
+    let directory = directories.next().unwrap_or_default().into_owned();
+ let doubled_separator = matches!(directory[..], [.., a, b] if a == b)
+  && crate::paths::native::is_after_pathsep_slice(&directory, directory.len());
+ let directory = std::ffi::CString::new(directory).unwrap_or_default();
     let filename = filename_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     let extension = extension_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    // SAFETY: `filename`/`extension` are null or NUL-terminated and `directories` points into a NUL-terminated `'backupdir'` option string.
+    // SAFETY: `filename`/`extension` are null or NUL-terminated.
     unsafe {
-        let length = crate::options::reovim_copy_option_part(
-            directories as *mut *mut u8,
-            super::IO_BUFFER,
-            1024,
-            c",".as_ptr().cast_mut().cast(),
-        );
-        let end = super::IO_BUFFER.add(length);
-        let io_cstr = CStr::from_ptr(super::IO_BUFFER.cast());
-        if **directories == 0 && !crate::runtime_rs::uv::fs::stat(io_cstr).is_ok_and(|s| s.is_dir())
+        if directories.rest().is_empty()
+   && !crate::runtime_rs::uv::fs::stat(&directory).is_ok_and(|s| s.is_dir())
         {
             let mut failed = ptr::null_mut();
-            let result = super::host::mkdir_backup(io_cstr, &mut failed);
+            let result = super::host::mkdir_backup(&directory, &mut failed);
             if result != 0 {
                 let failed_dir = if failed.is_null() {
                     &[]
@@ -569,21 +563,17 @@ fn buf_get_backup_name(
             }
         }
         let mut backup = ptr::null_mut();
-        if length > 1
-            && crate::paths::native::is_after_pathsep_slice(
-                core::slice::from_raw_parts(super::IO_BUFFER, length),
-                length,
-            )
-            && *end.sub(1) == *end.sub(2)
-        {
-            let name = super::host::percent_swap_name(super::IO_BUFFER, end, filename);
+  let start = directory.as_ptr().cast_mut().cast::<u8>();
+  if doubled_separator {
+   let end = start.add(directory.as_bytes().len());
+   let name = super::host::percent_swap_name(start, end, filename);
             if !name.is_null() {
                 backup = eval_retired::modname(name, extension, no_dot);
                 crate::allocation::xfree(name.cast());
             }
         }
         if backup.is_null() {
-            let root = super::host::file_in_directory(filename, super::IO_BUFFER);
+            let root = super::host::file_in_directory(filename, start);
             if !root.is_null() {
                 backup = eval_retired::modname(root, extension, no_dot);
                 crate::allocation::xfree(root.cast());
@@ -991,13 +981,13 @@ fn buf_write_make_backup(
             &backupext
         };
         let extension: *mut u8 = extension.as_ptr().cast_mut().cast();
-        let backupdir = reovim_base::option_values::BACKUPDIR.read();        let mut directories = backupdir.as_ptr().cast_mut().cast::<u8>();
+        let backupdir = reovim_base::option_values::BACKUPDIR.read();        let mut directories = reovim_base::text::option_parts(backupdir.to_bytes()).at_most(1023);
         if *copy {
             let mut allocation_error = false;
-            while *directories != 0 {
+            while !directories.rest().is_empty() {
                 *backup = buf_get_backup_name(
                     Some(filename_cstr),
-                    Some(&mut directories),
+                    &mut directories,
                     false,
                     (!extension.is_null()).then(|| CStr::from_ptr(extension.cast())),
                 );
@@ -1093,10 +1083,10 @@ fn buf_write_make_backup(
                 error.set_numbered("E504", super::host::write_readonly_message(true));
                 return 0;
             }
-            while *directories != 0 {
+            while !directories.rest().is_empty() {
                 *backup = buf_get_backup_name(
                     Some(filename_cstr),
-                    Some(&mut directories),
+                    &mut directories,
                     false,
                     (!extension.is_null()).then(|| CStr::from_ptr(extension.cast())),
                 );

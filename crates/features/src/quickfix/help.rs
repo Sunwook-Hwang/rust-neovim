@@ -7,12 +7,15 @@ use super::{
 use crate::{
     autocmd::dispatch,
     garray::string_len,
-    options::{self, OptionData, OptionString, OptionValue},
+    options::{self, OptionData, OptionString, OptionValue, PATH_CAPACITY},
+    paths::native::is_after_pathsep_slice,
     regex::{self, Match},
     value::abi_types::Exarg,
 };
 use core::{ffi::c_char, ptr};
+use reovim_base::text::option_parts;
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, WindowRef, buf, win};
+use std::ffi::CString;
 const IDS: [i32; 2] = [178, 241];
 const FLAGS: [i32; 2] = [34, 3];
 const CPO_OPTION: i32 = crate::options::ids::K_OPT_CPOPTIONS;
@@ -43,15 +46,18 @@ pub(crate) fn help_file_matches_lang(name: &[u8], lang: Option<&[u8]>) -> bool {
         || (lang[..2].eq_ignore_ascii_case(b"en") && tail.eq_ignore_ascii_case(b"txt"))
 }
 
-/// Pure Safe Rust bounded append of `doc/*.\(txt\|??x\)\0` onto a NUL-terminated directory buffer.
-pub(crate) fn append_help_glob(dir: &mut [u8]) -> bool {
-    let len = dir.iter().position(|&b| b == 0).unwrap_or(dir.len());
-    if len + HELP_GLOB_SUFFIX.len() + 1 > dir.len() {
-        return false;
+/// The wildcard for the help files below the 'runtimepath' entry `dir`, or `None` when it is
+/// longer than a path can be.
+fn help_glob(dir: &[u8]) -> Option<CString> {
+    let mut glob = dir.to_vec();
+    if !dir.is_empty() && !is_after_pathsep_slice(dir, dir.len()) {
+        glob.push(std::path::MAIN_SEPARATOR as u8);
     }
-    dir[len..len + HELP_GLOB_SUFFIX.len()].copy_from_slice(HELP_GLOB_SUFFIX);
-    dir[len + HELP_GLOB_SUFFIX.len()] = 0;
-    true
+    glob.extend_from_slice(HELP_GLOB_SUFFIX);
+    if glob.len() >= PATH_CAPACITY {
+        return None;
+    }
+    CString::new(glob).ok()
 }
 fn location(new: &mut bool) -> *mut Stack {
     // SAFETY: `curwin` and window location-list slots are live on the editor main thread.
@@ -120,17 +126,15 @@ fn file(list: *mut List, name: *mut u8, m: &mut Match) {
         crate::ffi::libc_ext::fclose(fd);
     }
 }
-fn directory(list: *mut List, dir: *mut u8, m: &mut Match, lang: Option<&[u8]>) {
-    // SAFETY: `dir` points to `NameBuff` (4096 bytes), `list` and `m` are live main-thread pointers.
+fn directory(list: *mut List, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
+    let Some(glob) = help_glob(dir) else {
+        return;
+    };
+    // SAFETY: `list` and `m` are live main-thread pointers; `glob` outlives the expansion.
     unsafe {
-        crate::paths::retired::entry_add_pathsep(dir);
-        let dir_buf = core::slice::from_raw_parts_mut(dir, 4096);
-        if !append_help_glob(dir_buf) {
-            return;
-        }
         let mut count = 0;
         let mut names = ptr::null_mut();
-        let mut pattern = dir;
+        let mut pattern = glob.as_ptr().cast_mut().cast();
         if crate::paths::retired::entry_gen_expand_wildcards(
             1,
             &mut pattern,
@@ -155,24 +159,12 @@ fn directory(list: *mut List, dir: *mut u8, m: &mut Match, lang: Option<&[u8]>) 
     }
 }
 fn runtime(list: *mut List, m: &mut Match, lang: Option<&[u8]>) {
-    // SAFETY: `p_rtp` and `NameBuff` are live on the editor main thread; `list` is valid.
-    unsafe {
-        let runtimepath = reovim_base::option_values::RUNTIMEPATH.read();
-        let mut p = runtimepath.as_ptr().cast_mut().cast::<u8>();
-        while *p != 0 && !reovim_base::editor_globals::got_int() {
-            options::reovim_copy_option_part(
-                &mut p,
-                crate::startup::globals_retired::NameBuff.get().cast::<u8>(),
-                4096,
-                c",".as_ptr().cast_mut().cast(),
-            );
-            directory(
-                list,
-                crate::startup::globals_retired::NameBuff.get().cast::<u8>(),
-                m,
-                lang,
-            );
+    let runtimepath = reovim_base::option_values::RUNTIMEPATH.read();
+    for path in option_parts(runtimepath.to_bytes()).at_most(4095) {
+        if reovim_base::editor_globals::got_int() {
+            break;
         }
+        directory(list, &path, m, lang);
     }
 }
 /// # Safety
@@ -282,7 +274,7 @@ pub(crate) fn reovim_qf_help(e: *mut Exarg) {
 
 #[cfg(test)]
 mod tests {
-    use super::{append_help_glob, help_file_matches_lang, trim_trailing_signed_ws};
+    use super::{PATH_CAPACITY, help_file_matches_lang, help_glob, trim_trailing_signed_ws};
 
     #[test]
     fn trim_trailing_signed_ws_strips_ascii_ws_and_control() {
@@ -309,14 +301,17 @@ mod tests {
     }
 
     #[test]
-    fn append_help_glob_appends_within_capacity_and_rejects_overflow() {
-        let mut buf = [0u8; 64];
-        buf[..5].copy_from_slice(b"/rtp/");
-        assert!(append_help_glob(&mut buf));
-        assert!(buf.starts_with(b"/rtp/doc/*.\\(txt\\|??x\\)\0"));
-
-        let mut small = [0u8; 10];
-        small[..5].copy_from_slice(b"/rtp/");
-        assert!(!append_help_glob(&mut small));
+    fn help_glob_adds_one_separator_and_rejects_a_path_too_long() {
+        let glob = help_glob(b"/rtp/").expect("fits");
+        assert_eq!(glob.as_bytes(), b"/rtp/doc/*.\\(txt\\|??x\\)");
+        let glob = help_glob(b"").expect("fits");
+        assert_eq!(glob.as_bytes(), b"doc/*.\\(txt\\|??x\\)");
+        assert!(
+            help_glob(b"/rtp")
+                .expect("fits")
+                .as_bytes()
+                .ends_with(b"rtp/doc/*.\\(txt\\|??x\\)")
+        );
+        assert!(help_glob(&[b'a'; PATH_CAPACITY - 5]).is_none());
     }
 }

@@ -2501,26 +2501,23 @@ safe_export!(reovim_expand_files_and_dirs, (xp:*mut c_void,pattern:*mut u8,match
     result
 });
 safe_export!(reovim_globpath, (path:*mut u8,file:*mut u8,array:*mut crate::garray::GArray,options:i32,directories:bool) -> (), {
-    let mut path=path;
     let mut storage = [0usize; 64];
     let xp = storage.as_mut_ptr().cast::<c_void>();
     xp.cast::<Expand>().write(Expand::initial());
     *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = if directories { expand::DIRECTORIES } else { expand::FILES };
     let capacity = crate::options::PATH_CAPACITY;
-    let mut buffer_vec = vec![0u8; capacity];
-    let buffer = buffer_vec.as_mut_ptr();
-    let file_length = bytes(file).len();
-    while *path != 0 {
-        let mut length = crate::options::reovim_copy_option_part(&mut path,buffer,capacity,c",".as_ptr().cast_mut().cast());
-        let separator = usize::from(length != 0 && *buffer.add(length-1) != b'/');
-        if length + separator + file_length < capacity {
-            if separator != 0 { *buffer.add(length) = b'/'; length += 1; }
-            ptr::copy_nonoverlapping(file,buffer.add(length),file_length+1);
+    let file = bytes(file);
+        for directory in reovim_base::text::option_parts(bytes(path)).at_most(capacity - 1) {
+            let mut pattern = directory.into_owned();
+            if pattern.last().is_some_and(|&byte| byte != b'/') { pattern.push(b'/'); }
+            pattern.extend_from_slice(file);
+            if pattern.len() < capacity {
+                pattern.push(0);
             let mut matches = ptr::null_mut();
             let mut count = 0;
-            reovim_ExpandFromContext(xp,buffer,&mut matches,&mut count,0x40 | options);
+            reovim_ExpandFromContext(xp,pattern.as_mut_ptr(),&mut matches,&mut count,0x40 | options);
             if count > 0 {
-                reovim_ExpandEscape(xp,buffer,count,matches,0x40 | options);
+                reovim_ExpandEscape(xp,pattern.as_mut_ptr(),count,matches,0x40 | options);
                 crate::garray::reovim_ga_grow(array,count);
                 ptr::copy_nonoverlapping(matches,(*array).data.cast::<*mut u8>().add((*array).len as usize),count as usize);
                 (*array).len += count;

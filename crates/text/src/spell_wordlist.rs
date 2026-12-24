@@ -19,7 +19,7 @@ use core::{ffi::CStr, ffi::c_void, ptr};
 use reovim_base::allocation;
 use reovim_base::libc_ext::{fclose, fputc, fseek, ftell, fwrite};
 use reovim_base::paths::{is_pathsep, path_tail_with_sep_cstr as path_tail_with_sep};
-use reovim_base::text::copy_option_part_cstr as copy_option_part;
+use reovim_base::text::option_parts;
 use reovim_base::typed_refs::{SynBlockTag, synblock, win};
 
 const SPELL_ADD_BAD: i32 = 1;
@@ -170,24 +170,16 @@ pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
                 reovim_spell_wordlist_message(M_NOTSET, ptr::null(), ptr::null(), 0, 0);
                 return;
             }
-            let mut spf = get_spellfile();
-            let mut i = 1;
-            while *spf != 0 {
-                copy_option_part(
-                    &mut spf,
-                    fnamebuf.as_mut_ptr(),
-                    MAXPATHL,
-                    c",".as_ptr().cast_mut().cast(),
-                );
-                if i == idx {
-                    break;
-                }
-                if *spf == 0 {
-                    reovim_spell_wordlist_message(M_NO_ENTRY, ptr::null(), ptr::null(), 0, idx);
-                    return;
-                }
-                i += 1;
-            }
+            let spellfile = CStr::from_ptr(get_spellfile().cast()).to_bytes();
+            let entry = usize::try_from(idx - 1)
+                .ok()
+                .and_then(|nr| option_parts(spellfile).at_most(MAXPATHL - 1).nth(nr));
+            let Some(entry) = entry else {
+                reovim_spell_wordlist_message(M_NO_ENTRY, ptr::null(), ptr::null(), 0, idx);
+                return;
+            };
+            fnamebuf[..entry.len()].copy_from_slice(&entry);
+            fnamebuf[entry.len()] = 0;
             // Check that the user isn't editing the .add file somewhere.
             buffer = reovim_spell_wordlist_find_buffer(fnamebuf.as_mut_ptr());
             if !buffer.is_null() && reovim_spell_wordlist_changed(buffer) {

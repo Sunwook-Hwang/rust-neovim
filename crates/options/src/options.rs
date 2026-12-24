@@ -4343,23 +4343,24 @@ export!(reovim_put_set, (stream:*mut c_void,command:*mut u8,index:i32,variable:*
             if !text.is_null() {
                 if flags & 1 != 0 {
                     let size = bytes(text).len()+1;
-                    let buffer = crate::options::retired::xmalloc(size);
-                    crate::environment::reovim_home_replace(false, text, buffer, size, false);
+                    let mut buffer = vec![0u8; size];
+                    crate::environment::reovim_home_replace(false, text, buffer.as_mut_ptr(), size, false);
                     if size >= PATH_CAPACITY && flags & OPTION_COMMA != 0 && bytes(text).contains(&b',') {
-                        let part = crate::options::retired::xmalloc(size);
-                        let mut valid = crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream) != 0;
-                        let mut next = buffer;
-                        while valid && *next != 0 {
-                            if crate::options::host::option_write_header(stream,2,command,name,ptr::null()) < 0 { valid = false; break; }
-                            reovim_copy_option_part(&mut next,part,size,c",".as_ptr().cast_mut().cast());
-                            valid = crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream,part,2) != 0 && crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream) != 0;
+                        if crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream) == 0 { return 0; }
+                        let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(size);
+                        for part in reovim_base::text::option_parts(&buffer[..end]) {
+                            let mut part = part.into_owned();
+                            part.push(0);
+                            if crate::options::host::option_write_header(stream,2,command,name,ptr::null()) < 0
+                                || crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream,part.as_mut_ptr(),2) == 0
+                                || crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream) == 0
+                            {
+                                return 0;
+                            }
                         }
-                        crate::allocation::xfree(buffer.cast());
-                        crate::allocation::xfree(part.cast());
-                        return i32::from(valid);
+                        return 1;
                     }
-                    let valid = crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream,buffer,2) != 0;
-                    crate::allocation::xfree(buffer.cast());
+                    let valid = crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream,buffer.as_mut_ptr(),2) != 0;
                     if !valid { return 0; }
                 } else if crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream,text,2) == 0 { return 0; }
             }

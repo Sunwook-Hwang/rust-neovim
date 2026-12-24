@@ -5,7 +5,10 @@ use super::{
 };
 use crate::allocation;
 use core::ffi::CStr;
-use reovim_base::typed_refs::{LiveBufferMut, buf};
+use reovim_base::{
+    text::OptionParts,
+    typed_refs::{LiveBufferMut, buf},
+};
 
 /// `BF_DUMMY`, `BF_RECOVERED`, `B0_SAME_DIR`
 const DUMMY_FLAG: i32 = 128;
@@ -42,19 +45,15 @@ fn decrement_swap_extension(name: &mut [u8]) -> bool {
 
 pub fn select_swap(
     buf_mut: &mut LiveBufferMut<'_>,
-    parts: &mut *mut u8,
+    parts: &mut OptionParts<'_>,
     old: Option<&CStr>,
     found_directory: &mut bool,
 ) -> *mut u8 {
     let buffer_name = buf_mut.read(buf::FNAME);
-    // SAFETY: `buf_mut` is a live `buf_T`, `*parts` is a valid `'directory'` option cursor.
+    // SAFETY: `buf_mut` is a live `buf_T`.
     unsafe {
-        let parts_bytes = core::ffi::CStr::from_ptr((*parts).cast()).to_bytes();
-        let mut directory_buf = vec![0u8; parts_bytes.len() + 1];
-        let (_len, mut consumed) =
-            reovim_base::text::copy_option_part_bytes(parts_bytes, b",", &mut directory_buf);
-        consumed += reovim_base::text::skip_to_option_part_offset(&parts_bytes[consumed..]);
-        *parts = (*parts).add(consumed);
+        let mut directory_buf = parts.next().unwrap_or_default().into_owned();
+        directory_buf.push(0);
         let directory = directory_buf.as_mut_ptr();
         let mut name = discovery::reovim_storage_make_swap(buffer_name, directory);
         loop {
@@ -226,7 +225,7 @@ pub fn select_swap(
         }
         if native::os_isdir(directory) {
             *found_directory = true;
-        } else if !*found_directory && **parts == 0 {
+        } else if !*found_directory && parts.rest().is_empty() {
             native::make_directory(CStr::from_ptr(directory.cast()));
         }
         name

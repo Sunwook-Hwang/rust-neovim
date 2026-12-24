@@ -20,13 +20,14 @@ use crate::upcalls::{
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
 use reovim_base::allocation;
-use reovim_base::text::copy_option_part_cstr as copy_option_part;
+use reovim_base::text::option_parts;
 use reovim_base::{
     garray::{self, GArray},
     hlf::HLF_COUNT,
     libc_ext::fclose,
     text, utf8,
 };
+use std::ffi::CString;
 
 #[allow(non_upper_case_globals)]
 pub static sps_limit: AtomicI32 = AtomicI32::new(9999);
@@ -464,25 +465,20 @@ pub(crate) fn find_suggest(
         }
 
         // Make a copy of 'spellsuggest', because the expression may change it.
-        let mut sps_copy = reovim_base::option_values::SPELLSUGGEST
+        let sps_copy = reovim_base::option_values::SPELLSUGGEST
             .read()
-            .to_bytes_with_nul()
+            .to_bytes()
             .to_vec();
         // Loop over the items in 'spellsuggest'.
-        let mut p = sps_copy.as_mut_ptr();
-        while *p != 0 {
-            copy_option_part(
-                &mut p,
-                buf.as_mut_ptr(),
-                MAXPATHL,
-                c",".as_ptr().cast_mut().cast(),
-            );
-            let item = bytes(buf.as_ptr());
+        for part in option_parts(&sps_copy).at_most(MAXPATHL - 1) {
+            let mut buf = part.into_owned();
+            buf.push(0);
+            let item = &buf[..buf.len() - 1];
             if item.starts_with(b"expr:") {
                 if !EXPR_BUSY.swap(true, Ordering::Relaxed) {
                     reovim_spell_sugdrive_expr_each(
                         su_ref.badword.as_mut_ptr(),
-                        buf.as_mut_ptr().add(5),
+                        buf[5..].as_mut_ptr(),
                         visit,
                         (su_ref as *mut SugInfo).cast(),
                     );
@@ -491,7 +487,7 @@ pub(crate) fn find_suggest(
                 }
             } else if item.starts_with(b"file:") {
                 // Use list of suggestions in a file.
-                suggest_file(su_ref, CStr::from_ptr(buf.as_ptr().add(5).cast()));
+                suggest_file(su_ref, &CString::new(&item[5..]).unwrap_or_default());
             } else if item.starts_with(b"timeout:") {
                 spell_suggest_timeout.store(atoi(&item[8..]), Ordering::Relaxed);
             } else if !did_intern {

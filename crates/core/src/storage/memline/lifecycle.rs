@@ -2,6 +2,7 @@
 use super::*;
 use crate::allocation::reovim_xstrdup;
 use core::ffi::CStr;
+use reovim_base::text::option_parts;
 use reovim_base::typed_refs::{
     FieldOffset, LiveBuffer, LiveBufferMut, LiveMemfile, MemfileTag, buf,
     memfile as memfile_fields, win,
@@ -391,13 +392,10 @@ fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
             return;
         }
         let directory = reovim_base::option_values::DIRECTORY.read();
-        let mut directory = directory.as_ptr().cast_mut().cast::<u8>();
+        let mut directories = option_parts(directory.to_bytes());
         let mut found = false;
-        while *directory != 0 {
-            let name = super::native::find_swap_name(buf_mut, &mut directory, None, &mut found);
-            if directory.is_null() {
-                break;
-            }
+        while !directories.rest().is_empty() {
+            let name = super::native::find_swap_name(buf_mut, &mut directories, None, &mut found);
             if name.is_null() {
                 continue;
             }
@@ -448,16 +446,13 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(b: *mut c_void) {
         }
         let mut success = false;
         let directory = reovim_base::option_values::DIRECTORY.read();
-        let mut directory = directory.as_ptr().cast_mut().cast::<u8>();
+        let mut directories = option_parts(directory.to_bytes());
         let mut found = false;
-        while *directory != 0 {
+        while !directories.rest().is_empty() {
             let old_cstr =
                 (!(*m).name.is_null()).then(|| core::ffi::CStr::from_ptr((*m).name.cast()));
             let name =
-                super::native::find_swap_name(&mut buf_mut, &mut directory, old_cstr, &mut found);
-            if directory.is_null() {
-                break;
-            }
+                super::native::find_swap_name(&mut buf_mut, &mut directories, old_cstr, &mut found);
             if name.is_null() {
                 continue;
             }
