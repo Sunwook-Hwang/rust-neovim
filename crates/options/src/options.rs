@@ -929,14 +929,15 @@ export!(reovim_optval_from_varp, (index:i32,variable:*mut c_void) -> OptionValue
 });
 export!(reovim_set_option_varp, (index:i32,variable:*mut c_void,value:OptionValue,free_old:bool) -> (), {
     debug_assert_eq!(load::<i32>(lifecycle::reovim_get_option(index),OPTION_TYPE),value.kind);
-    let old = free_old.then(|| reovim_optval_from_varp(index,variable));
     match value.kind {
         0=>*variable.cast::<i32>()=value.data.boolean,
         1=>*variable.cast::<i64>()=value.data.number,
-        2=>*variable.cast::<*mut u8>()=value.data.string.data,
+        2=>{
+            let old=variable.cast::<*mut u8>().replace(value.data.string.data);
+            if free_old { free_option(old); }
+        }
         _=>std::process::abort(),
     }
-    if let Some(old) = old { reovim_optval_free(old); }
 });
 export!(reovim_optval_to_cstr, (value:OptionValue) -> *mut u8, {
     match value.kind {
@@ -3130,7 +3131,8 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
             reovim_set_option_varp(index,local,reovim_optval_copy(unset),true);
         } else {
             let global = option_variable(index,1);
-            reovim_set_option_varp(index,global,reovim_optval_copy(new),true);
+            // An option without a local value has one variable, which holds the new value already.
+            if global != variable { reovim_set_option_varp(index,global,reovim_optval_copy(new),true); }
         }
     }
     if direct { return result; }
