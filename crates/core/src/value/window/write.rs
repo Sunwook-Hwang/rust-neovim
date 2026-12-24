@@ -416,7 +416,6 @@ fn emit_err(error: &WriteError) {
 fn get_fileinfo_os(
     filename: Option<&CStr>,
     previous_info: &mut crate::filesystem::Stat,
-    overwriting: bool,
     permissions: &mut i32,
     device: &mut bool,
     new_file: &mut bool,
@@ -434,6 +433,9 @@ fn get_fileinfo_os(
         };
         match crate::runtime_rs::uv::fs::stat(fname) {
             Ok(stat) => {
+                // Whatever is there, a device or a FIFO too: a failed open compares it with the
+                // link itself to tell a linked file from one that may not be written.
+                *previous_info = stat;
                 let ftype = stat.mode & TYPE_MASK;
                 if ftype == S_IFBLK {
                     error.set_numbered("E503", super::host::write_error_message(0));
@@ -451,17 +453,12 @@ fn get_fileinfo_os(
                         error.set_numbered("E502", super::host::write_error_message(1));
                         return 0;
                     }
-                    if overwriting {
-                        *previous_info = stat;
-                    }
                 }
             }
             Err(err) => {
                 *permissions = err.0;
                 *new_file = true;
-                if overwriting {
-                    *previous_info = crate::filesystem::Stat::default();
-                }
+                *previous_info = crate::filesystem::Stat::default();
             }
         }
         1
@@ -490,7 +487,7 @@ fn get_fileinfo_os(
                 } else if super::host::is_directory(fname_ptr) {
                     error_kind = Some(1);
                 }
-                if error_kind.is_none() && overwriting {
+                if error_kind.is_none() {
                     super::host::file_info(fname_ptr, previous_info);
                 }
             }
@@ -586,7 +583,6 @@ fn get_fileinfo(
     if get_fileinfo_os(
         filename,
         previous_info,
-        overwriting,
         permissions,
         device,
         new_file,
@@ -1285,8 +1281,6 @@ fn buf_write(
             ptr::null_mut::<u8>(),
             ptr::null_mut::<c_void>(),
         );
-        // OS failures leave Stat partially untouched. Initialize storage, and snapshot any
-        // existing destination before backup/ownership reads, including writes to a different file.
         let mut old_info = crate::filesystem::Stat::default();
         let mut backup_copy = false;
         let mut destination = ptr::null_mut();
@@ -1310,12 +1304,6 @@ fn buf_write(
                 break 'operation false;
             }
             if !new_file {
-                if !overwriting
-                    && !device
-                    && let Some(fname) = fname_cstr
-                {
-                    old_info = crate::runtime_rs::uv::fs::stat(fname).unwrap_or_default();
-                }
                 acl = super::host::write_get_acl(filename);
             }
             let mut do_backup = reovim_base::option_values::WRITEBACKUP.get()
