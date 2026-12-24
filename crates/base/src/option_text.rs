@@ -6,11 +6,13 @@
 //! `OptionSet` autocommand) reads freed memory. Here a reader holds an [`OptionTextRef`]: text
 //! that leaves a slot while any reader is alive is parked and freed when the last reader is gone.
 //!
-//! Option values belong to the main thread, like the rest of the editor state: only code that runs
-//! there sets or reads them, and worker threads get copies. So the reader count needs no atomic
-//! read-modify-write, and a look at one flag ([`StringOption::has_flag`],
-//! [`StringOption::first_byte`]) does not count as a reader at all: nothing can set the option
-//! before it returns.
+//! A counted read ([`StringOption::read`]) is valid on every thread: a reader counts itself before
+//! it takes the address of the text, a writer takes the text out of the slot before it looks at the
+//! count, and both are sequentially consistent, so one of the two sees the other. The editor sets
+//! and reads options on the main thread only, but the test harness runs its tests on several.
+//! A look at the text that ends before anything can set the option ([`StringOption::has_flag`],
+//! [`StringOption::is`], [`StringOption::first_byte`]) is not counted: that holds on the thread
+//! that sets the option, the main thread.
 
 use core::ffi::CStr;
 use core::ops::Deref;
@@ -20,8 +22,7 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::allocation::{xfree, xmemdupz};
 
-/// Number of live [`OptionTextRef`]s, over all options. Changed by the main thread only, so by a
-/// load and a store.
+/// Number of live [`OptionTextRef`]s, over all options and threads.
 static READERS: AtomicUsize = AtomicUsize::new(0);
 /// Heap texts that left their slot while a reader was alive.
 static PARKED: Mutex<Vec<AtomicPtr<u8>>> = Mutex::new(Vec::new());
@@ -38,7 +39,7 @@ fn free_parked() {
     let mut parked = PARKED.lock().unwrap_or_else(PoisonError::into_inner);
     // A reader that starts later cannot find a parked text: each one had left its slot before it
     // was parked.
-    if READERS.load(Ordering::Relaxed) == 0 {
+    if READERS.load(Ordering::SeqCst) == 0 {
         ANY_PARKED.store(false, Ordering::Relaxed);
         for text in parked.drain(..) {
             // SAFETY: only `OptionText::drop` parks, and it gives up the one owner of the text.
@@ -78,13 +79,10 @@ impl OptionText {
     fn into_raw(mut self) -> *mut u8 {
         core::mem::replace(self.0.get_mut(), ptr::null_mut())
     }
-}
 
-impl Deref for OptionText {
-    type Target = CStr;
-
-    fn deref(&self) -> &CStr {
-        let text = self.0.load(Ordering::Relaxed);
+    #[inline]
+    fn text(&self, order: Ordering) -> &CStr {
+        let text = self.0.load(order);
         if text.is_null() {
             return c"";
         }
@@ -92,6 +90,14 @@ impl Deref for OptionText {
         // `StringOption` takes it out through a shared borrow; its `read` covers that case, and
         // `has_flag` and `first_byte` are done with the text before anything can take it out.
         unsafe { CStr::from_ptr(text.cast()) }
+    }
+}
+
+impl Deref for OptionText {
+    type Target = CStr;
+
+    fn deref(&self) -> &CStr {
+        self.text(Ordering::Relaxed)
     }
 }
 
@@ -129,9 +135,8 @@ impl Deref for OptionTextRef {
 impl Drop for OptionTextRef {
     #[inline]
     fn drop(&mut self) {
-        let left = READERS.load(Ordering::Relaxed) - 1;
-        READERS.store(left, Ordering::Relaxed);
-        if left == 0 && ANY_PARKED.load(Ordering::Relaxed) {
+        let last = READERS.fetch_sub(1, Ordering::SeqCst) == 1;
+        if last && ANY_PARKED.load(Ordering::Relaxed) {
             free_parked();
         }
     }
@@ -161,9 +166,9 @@ impl StringOption {
     /// The current value.
     #[inline]
     pub fn read(&self) -> OptionTextRef {
-        READERS.store(READERS.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
+        READERS.fetch_add(1, Ordering::SeqCst);
         // Counted first, so the text loaded here outlives the reference this returns.
-        OptionTextRef(NonNull::from(&*self.0))
+        OptionTextRef(NonNull::from(self.0.text(Ordering::SeqCst)))
     }
 
     /// Whether the value contains the flag character `flag`.
@@ -193,7 +198,7 @@ impl StringOption {
     /// Store `text` and return the value it replaces.
     pub fn replace(&self, text: OptionText) -> OptionText {
         OptionText(AtomicPtr::new(
-            self.0.0.swap(text.into_raw(), Ordering::Relaxed),
+            self.0.0.swap(text.into_raw(), Ordering::SeqCst),
         ))
     }
 
@@ -289,6 +294,26 @@ mod tests {
         OPTION.set(b"xyz");
         assert_eq!(OPTION.first_byte(), b'x');
         assert!(OPTION.has_flag(b'z'));
+    }
+
+    #[test]
+    fn readers_on_several_threads_are_all_counted() {
+        let _main = main_thread();
+        static OPTION: StringOption = StringOption::new();
+        OPTION.set(b"aaaa");
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    for _ in 0..20_000 {
+                        let text = OPTION.read();
+                        assert!(matches!(text.to_bytes(), b"aaaa" | b"bbbb"));
+                    }
+                });
+            }
+            for round in 0..5_000 {
+                OPTION.set(if round % 2 == 0 { b"bbbb" } else { b"aaaa" });
+            }
+        });
     }
 
     #[test]
