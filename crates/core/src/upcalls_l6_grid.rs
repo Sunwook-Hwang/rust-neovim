@@ -8,9 +8,20 @@ use crate::script::api_object::ApiString;
 use crate::value::Dict;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveWindow;
 type V = *mut c_void;
 type G = *mut ScreenGrid;
 type W = *mut GridView;
+// Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim_ui`.
+#[cfg(not(test))]
+unsafe extern "Rust" {
+    /// Starts to draw screen line `row` of `win`.
+    pub safe fn reovim_upcall_l6g_window_line_start(win: LiveWindow<'_>, row: i32);
+    /// The character and the attribute that column `col` of the line in work shows now.
+    pub safe fn reovim_upcall_l6g_grid_line_cell(col: i32) -> (u32, i32);
+    /// Puts `text` at column `col` of the line in work and returns its width.
+    pub safe fn reovim_upcall_l6g_grid_line_text(col: i32, text: &[u8], attr: i32) -> i32;
+}
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_grid_free(p0: G);
@@ -20,12 +31,11 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_grid_del_lines(p0: G, p1: i32, p2: i32, p3: i32, p4: i32, p5: i32);
     pub fn reovim_upcall_l6g_grid_ins_lines(p0: G, p1: i32, p2: i32, p3: i32, p4: i32, p5: i32);
     pub fn reovim_upcall_l6g_grid_line_start(p0: W, p1: i32);
-    pub fn reovim_upcall_l6g_grid_line_flush();
+    pub safe fn reovim_upcall_l6g_grid_line_flush();
     pub fn reovim_upcall_l6g_grid_line_flush_if_valid_row();
     pub fn reovim_upcall_l6g_grid_line_fill(p0: i32, p1: i32, p2: u32, p3: i32) -> i32;
-    pub fn reovim_upcall_l6g_grid_line_put_schar(p0: i32, p1: u32, p2: i32);
+    pub safe fn reovim_upcall_l6g_grid_line_put_schar(p0: i32, p1: u32, p2: i32);
     pub fn reovim_upcall_l6g_grid_line_puts(p0: i32, p1: *const u8, p2: i32, p3: i32) -> i32;
-    pub fn reovim_upcall_l6g_grid_line_getchar(p0: i32, p1: *mut i32) -> u32;
     pub fn reovim_upcall_l6g_grid_line_mirror(p0: i32);
     pub fn reovim_upcall_l6g_grid_line_cursor_goto(p0: i32);
     pub fn reovim_upcall_l6g_grid_getchar(p0: G, p1: i32, p2: i32, p3: *mut i32) -> u32;
@@ -128,6 +138,13 @@ pub use tui_test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod tui_test_stubs {
     use super::*;
+    pub fn reovim_upcall_l6g_window_line_start(_: LiveWindow<'_>, _: i32) {}
+    pub fn reovim_upcall_l6g_grid_line_cell(_: i32) -> (u32, i32) {
+        (0, 0)
+    }
+    pub fn reovim_upcall_l6g_grid_line_text(_: i32, _: &[u8], _: i32) -> i32 {
+        0
+    }
     pub extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
         core::ptr::null()
     }
@@ -169,7 +186,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_grid_line_fill(i32, i32, u32, i32) -> i32;
         reovim_upcall_l6g_grid_line_flush();
         reovim_upcall_l6g_grid_line_flush_if_valid_row();
-        reovim_upcall_l6g_grid_line_getchar(i32, *mut i32) -> u32;
         reovim_upcall_l6g_grid_line_mirror(i32);
         reovim_upcall_l6g_grid_line_put_schar(i32, u32, i32);
         reovim_upcall_l6g_grid_line_puts(i32, *const u8, i32, i32) -> i32;

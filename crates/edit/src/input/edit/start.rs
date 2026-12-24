@@ -154,9 +154,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
                 reovim_base::editor_globals::WHERE_PASTE_STARTED.get().line == 0,
             );
             reovim_base::editor_globals::set_restart_edit(0);
-            crate::input::edit::ui::validate_virtual(
-                *crate::input::buffer::buffer_hf::current_window(),
-            );
+            crate::cursor::viewport::validate_vcol(crate::cursor::curwin());
             crate::input::edit::redraw::cursor_want();
             if (reovim_base::editor_globals::ins_at_eol()
                 && cursor().line == super::with_edit_state(|st| st.o_lnum))
@@ -164,10 +162,10 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
                     .cast::<u8>()
                     .add(crate::input::edit::movement::WANT_OFFSET)
                     .cast::<i32>()
-                    > *(*crate::input::buffer::buffer_hf::current_window())
-                        .cast::<u8>()
-                        .add(crate::input::edit::ui::VIRTUAL_COLUMN)
-                        .cast::<i32>()
+                    > crate::cursor::win_read(
+                        crate::cursor::curwin(),
+                        reovim_state::typed_refs::win::VIRTUAL_COLUMN,
+                    )
             {
                 let p = super::arrow::current_line().add(cursor().col as usize);
                 if *p != 0 {

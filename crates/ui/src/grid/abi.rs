@@ -9,7 +9,6 @@ pub use super::grid_line_cursor_goto as reovim_grid_grid_line_cursor_goto;
 pub use super::grid_line_fill as reovim_grid_grid_line_fill;
 pub use super::grid_line_flush as reovim_grid_grid_line_flush;
 pub use super::grid_line_flush_if_valid_row as reovim_grid_grid_line_flush_if_valid_row;
-pub use super::grid_line_getchar as reovim_grid_grid_line_getchar;
 pub use super::grid_line_mirror as reovim_grid_grid_line_mirror;
 pub use super::grid_line_put_schar as reovim_grid_grid_line_put_schar;
 pub use super::grid_put_linebuf as reovim_grid_grid_put_linebuf;

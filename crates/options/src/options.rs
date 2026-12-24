@@ -1306,19 +1306,21 @@ option_cb!(reovim_did_set_fileformat, (args:*mut OptionSet) -> *const u8, {
     if reovim_get_fileformat(buffer)==2 || *old==b'm'{crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer,40);}
     ptr::null()
 });
-option_cb!(reovim_did_set_guicursor, (_args:*mut OptionSet) -> *const u8, {
-    let error=crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);
-    if !error.is_null(){return error;}
+pub extern "C" fn reovim_did_set_guicursor(_args: *mut OptionSet) -> *const u8 {
+    let error = crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);
+    if !error.is_null() {
+        return error;
+    }
     if reovim_base::editor_globals::visual_active()
         && let Some(cur_win) = crate::value::window::host::curwin_live()
     {
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(
-            cur_win.as_ptr(),
+            cur_win,
             cur_win.read(win::CURSOR).line,
         );
     }
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_spellfile, (args:*mut OptionSet) -> *const u8, {
     if !crate::upcalls_l3::reovim_upcall_l3_spell_valid_file(option_text(args)){crate::options::host::invalid_argument()}else{crate::upcalls_l3::reovim_upcall_l3_spell_option()}
 });

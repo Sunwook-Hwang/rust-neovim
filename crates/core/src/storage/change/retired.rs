@@ -138,8 +138,10 @@ pub(crate) mod l2_upcall_exports {
         buf: *mut c_void,
         lnum: i32,
     ) {
-        // SAFETY: L2 upcall forwarding live `win_T*` and line number to `reovim_window_redraw_line`.
-        unsafe { crate::value::window::eval_retired::reovim_window_redraw_line(buf, lnum) }
+        // SAFETY: The caller passes a live window or null.
+        if let Some(win) = unsafe { reovim_base::typed_refs::LiveWindow::from_raw(buf) } {
+            crate::value::window::eval_retired::reovim_window_redraw_line(win, lnum);
+        }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_msg_clr_eos")]

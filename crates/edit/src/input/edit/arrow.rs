@@ -6,18 +6,22 @@ use crate::input::buffer as input_buffer;
 /// `offsetof(buf_T,b_ml.ml_line_count)`.
 pub(crate) const LINE_COUNT_OFFSET: usize = 8;
 pub(crate) use crate::fold::reovim_fold_open_cursor as open_fold;
-pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as redraw_line;
 
 pub(crate) fn current_line() -> *mut u8 {
     crate::storage::memline::reovim_ml_get(cursor().line)
+}
+/// Marks a line of the current window as to be drawn again.
+pub(crate) fn redraw_line(line: i32) {
+    if let Some(win) = reovim_base::live_state::current_window() {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(win, line);
+    }
 }
 /// Draws the line again that was left with a bad word when typing went on in another line.
 pub fn reovim_check_spell_redraw() {
     let line = reovim_base::editor_globals::spell_redraw_lnum();
     if line != 0 {
         reovim_base::editor_globals::set_spell_redraw_lnum(0);
-        // SAFETY: the current window is live; the line number is only marked for redraw.
-        unsafe { redraw_line(window_cursor::current().as_ptr(), line) };
+        redraw_line(line);
     }
 }
 /// Ends the insertion before a cursor key moves away from the text typed so far.

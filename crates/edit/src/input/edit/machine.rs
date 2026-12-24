@@ -172,11 +172,10 @@ unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
                 crate::input::edit::controller::expression_indent();
             }
         }
-        if *(*crate::input::buffer::buffer_hf::current_window())
-            .cast::<u8>()
-            .add(crate::input::edit::ui::RIGHTLEFT)
-            .cast::<i32>()
-            != 0
+        if crate::cursor::win_read(
+            crate::cursor::curwin(),
+            reovim_state::typed_refs::win::RIGHTLEFT,
+        ) != 0
         {
             let pairs = [
                 (
@@ -284,10 +283,10 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                 == (*s).old_top_fill
             && (*s).count <= 1
         {
-            (*s).minimum_column = *(*crate::input::buffer::buffer_hf::current_window())
-                .cast::<u8>()
-                .add(crate::input::edit::ui::COLUMN)
-                .cast::<i32>();
+            (*s).minimum_column = crate::cursor::win_read(
+                crate::cursor::curwin(),
+                reovim_state::typed_refs::win::WCOL,
+            );
             validate_column(*crate::input::buffer::buffer_hf::current_window());
             let column = super::ui::reovim_get_nolist_virtcol();
             let tab = crate::regex::reovim_tabstop_at(
@@ -300,17 +299,12 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                     .cast::<*mut i32>(),
                 false,
             );
-            if *(*crate::input::buffer::buffer_hf::current_window())
-                .cast::<u8>()
-                .add(crate::input::edit::ui::COLUMN)
-                .cast::<i32>()
+            if crate::cursor::win_read(crate::cursor::curwin(), reovim_state::typed_refs::win::WCOL)
                 < (*s).minimum_column - tab
-                && i64::from(
-                    *(*crate::input::buffer::buffer_hf::current_window())
-                        .cast::<u8>()
-                        .add(crate::input::edit::ui::ROW)
-                        .cast::<i32>(),
-                ) == i64::from(
+                && i64::from(crate::cursor::win_read(
+                    crate::cursor::curwin(),
+                    reovim_state::typed_refs::win::WROW,
+                )) == i64::from(
                     *(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
                         .add(HEIGHT_OFFSET)
@@ -363,13 +357,11 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
             }
         }
         if (*s).count <= 1 {
-            crate::input::edit::ui::update_top(*crate::input::buffer::buffer_hf::current_window());
+            crate::cursor::viewport::scroll::update_top(crate::cursor::curwin());
         }
         (*s).did_backspace = false;
         if (*s).count <= 1 {
-            crate::input::edit::ui::validate_cursor(
-                *crate::input::buffer::buffer_hf::current_window(),
-            );
+            crate::cursor::viewport::validate_cursor_win(crate::cursor::curwin());
         }
         super::redraw::reovim_ins_redraw(true);
         if *(*crate::input::buffer::buffer_hf::current_window())

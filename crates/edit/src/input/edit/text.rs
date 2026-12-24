@@ -214,7 +214,7 @@ pub use crate::decoration::CharacterSizeContext;
 text!(reovim_ins_copychar,(line_number:i32)->i32,_h,{
  use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
  if line_number<1||line_number>BufferRef::from_raw_unchecked(super::buffer().cast()).read(buf::LINES){crate::input::edit::movement::beep(COPY_BEEP);return 0;}
- crate::input::edit::ui::validate_virtual(*crate::input::buffer::buffer_hf::current_window());let target= WindowRef::from_raw_unchecked(*crate::input::buffer::buffer_hf::current_window()).read(win::VIRTUAL_COLUMN);
+ crate::cursor::viewport::validate_vcol(crate::cursor::curwin());let target= WindowRef::from_raw_unchecked(*crate::input::buffer::buffer_hf::current_window()).read(win::VIRTUAL_COLUMN);
  let line=crate::storage::memline::reovim_ml_get(line_number);
  let mut ci=crate::render::char_info(line);
  // Character-size state is local and is unused when no column traversal occurs.

@@ -5,6 +5,7 @@
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_screen`.
 
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveWindow;
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -15,7 +16,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6s_redraw_buf_later(buffer: *mut c_void, kind: i32);
     pub safe fn reovim_upcall_l6s_redraw_curbuf_later(kind: i32);
     pub fn reovim_upcall_l6s_redraw_win_range_later(window: *mut c_void, start: i32, end: i32);
-    pub fn reovim_upcall_l6s_redraw_winline(window: *mut c_void, line: i32);
+    pub safe fn reovim_upcall_l6s_redraw_winline(window: LiveWindow<'_>, line: i32);
     pub fn reovim_upcall_l6s_redraw_buf_line_later(buffer: *mut c_void, line: i32, force: bool);
     pub fn reovim_upcall_l6s_redraw_buf_range_later(buffer: *mut c_void, start: i32, end: i32);
     pub fn reovim_upcall_l6s_redraw_buf_status_later(buffer: *mut c_void);
@@ -72,7 +73,7 @@ mod link_test_stubs {
         reovim_upcall_l6s_redraw_later(*mut c_void, i32);
         reovim_upcall_l6s_redraw_statuslines();
         reovim_upcall_l6s_redraw_win_range_later(*mut c_void, i32, i32);
-        reovim_upcall_l6s_redraw_winline(*mut c_void, i32);
+        reovim_upcall_l6s_redraw_winline(LiveWindow<'_>, i32);
         reovim_upcall_l6s_redrawing() -> bool;
         reovim_upcall_l6s_screen_invalidate_highlights();
         reovim_upcall_l6s_screen_message_highlight() -> i32;

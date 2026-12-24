@@ -1051,22 +1051,15 @@ pub unsafe extern "C" fn screengrid_line_start(g: *mut Grid, row: i32, col: i32)
     let debug_invalid = reovim_base::editor_globals::full_screen() && (debug & RDB_INVALID) != 0;
     screengrid_line_start_grid(grid, row, col, debug_invalid);
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_line_getchar(mut col: i32, attr: *mut i32) -> u32 {
+/// The character and the attribute that column `col` of the grid line in work shows now.
+pub fn grid_line_cell(col: i32) -> (u32, i32) {
     let (maxcol, coloff, grid, row) = with_grid_line(|s| (s.maxcol, s.coloff, s.grid, s.row));
-    if col < maxcol {
-        col += coloff;
-        // SAFETY: Caller guarantees an active `grid_line_start` grid and valid `attr` if non-null.
-        let (planes, attr_out) = unsafe { (borrow_grid_planes_ref(&*grid), attr.as_mut()) };
-        if let Some((ch, a)) = planes.and_then(|p| p.read_cell(row, col)) {
-            if let Some(slot) = attr_out {
-                *slot = a;
-            }
-            return ch;
-        }
-    }
-    ascii(b' ')
+    // SAFETY: The grid of the line in work was set by `screengrid_line_start` and outlives the line.
+    let planes = unsafe { grid.as_ref().and_then(|grid| borrow_grid_planes_ref(grid)) };
+    planes
+        .filter(|_| col < maxcol)
+        .and_then(|planes| planes.read_cell(row, col + coloff))
+        .unwrap_or((ascii(b' '), 0))
 }
 /// Writes a single screen character and attribute into the active grid line buffer.
 pub fn grid_line_put_schar(col: i32, sc: u32, attr: i32) {

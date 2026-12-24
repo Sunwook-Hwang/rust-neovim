@@ -1,6 +1,12 @@
 //! Mapping selection borrows typeahead storage; expression callbacks may replace mappings.
 use super::{buffer, mapping, state};
+use crate::cursor::{
+    curbuf, curwin, ptr2cells_slice, win_read, win_write, with_buf_line, with_buf_line_cstr,
+    with_line_walker,
+};
+use crate::value::mbyte::Position;
 use core::{ffi::CStr, ptr};
+use reovim_state::typed_refs::{WindowRef, win};
 
 pub(crate) const BEEP_FLAGS: u32 = 64;
 #[inline]
@@ -413,9 +419,6 @@ pub extern "C" fn reovim_beep_flush() {
     }
 }
 
-pub(crate) const VIEW_WIDTH: usize = 504;
-pub(crate) const CURSOR_LINE_ROW: usize = 592;
-pub(crate) const WRAP: usize = 1108;
 pub(crate) const SHOW_COLUMNS: i32 = 10;
 #[allow(unused)]
 pub(crate) mod rh_hf {
@@ -439,102 +442,96 @@ pub(crate) fn command_active() -> bool {
 }
 pub(crate) use crate::completion::reovim_putcmdline as put_command;
 pub(crate) use crate::completion::reovim_unputcmdline as unput_command;
-pub(crate) use crate::cursor::viewport::reovim_win_col_off as column_offset;
 
-use crate::input::edit::motion::window;
-fn column() -> *mut i32 {
-    // SAFETY: Single-threaded editor runtime; `curwin` is live and `COLUMN` is `w_wcol`.
-    unsafe { window().add(crate::input::edit::ui::COLUMN).cast() }
-}
-fn row() -> *mut i32 {
-    // SAFETY: Single-threaded editor runtime; `curwin` is live and `ROW` is `w_wrow`.
-    unsafe { window().add(crate::input::edit::ui::ROW).cast() }
+/// Where the cursor of the current window is shown (`w_wcol`, `w_wrow`).
+#[derive(Clone, Copy)]
+struct ScreenPosition {
+    column: i32,
+    row: i32,
 }
 
-// Keep viewport/CharsizeArg primitives with their window owner, but own the
-// temporary escape-position traversal and cursor restoration in Rust.
-fn escape_position() -> (i32, i32) {
-    // SAFETY: Single-threaded editor runtime; `curwin`, cursor, and line storage are live.
-    unsafe {
-        crate::input::edit::ui::validate_cursor(*crate::input::buffer::buffer_hf::current_window());
-        let old_column = *column();
-        let old_row = *row();
-        let cursor = (*crate::input::buffer::buffer_hf::current_window() as *mut u8)
-            .add(crate::input::buffer::WINDOW_CURSOR)
-            .cast::<crate::value::mbyte::Position>();
-        if (*cursor).col != 0 {
-            let mut correction = 0;
-            if *column() > 0 {
-                let line = super::edit::arrow::current_line();
-                let mut tail = line.add((*cursor).col as usize);
-                while matches!(*tail, b' ' | b'\t') {
-                    tail = tail.add(1);
-                }
-                if reovim_base::editor_globals::did_ai() && *tail == 0 {
-                    *column() = 0;
-                    let end = line.add((*cursor).col as usize);
-                    let mut context = crate::input::empty_character_size_context();
-                    let raw = ptr::addr_of_mut!(context).cast();
-                    let typ = crate::cursor::init_size(
-                        raw,
-                        *crate::input::buffer::buffer_hf::current_window(),
-                        (*cursor).line,
-                        line,
-                    );
-                    let mut info = crate::render::char_info(line);
-                    let mut virtual_column = 0;
-                    while info.ptr < end {
-                        if !matches!(info.chr.value, 32 | 9) {
-                            *column() = virtual_column;
-                        }
-                        virtual_column += crate::cursor::char_size(
-                            typ,
-                            virtual_column,
-                            info.ptr,
-                            info.chr.value,
-                            raw,
-                        )
-                        .width;
-                        let next = info.ptr.add(info.chr.len as usize);
-                        info = if *next < 128 {
-                            crate::render::char_info(next)
-                        } else {
-                            crate::render::reovim_utfc_next_direct(
-                                info,
-                                crate::grapheme::utf8proc_grapheme_break_stateful,
-                                crate::value::mbyte::arabic_shaping(),
-                            )
-                        };
-                    }
-                    let width = *window().add(VIEW_WIDTH).cast::<i32>();
-                    *row() = *window().add(CURSOR_LINE_ROW).cast::<i32>() + *column() / width;
-                    *column() %= width;
-                    *column() += column_offset(*crate::input::buffer::buffer_hf::current_window());
-                } else {
-                    *column() -= 1;
-                    correction = (*cursor).col - 1;
-                }
-            } else if *window().add(WRAP).cast::<i32>() != 0 && *row() != 0 {
-                *row() -= 1;
-                *column() = *window().add(VIEW_WIDTH).cast::<i32>() - 1;
-                correction = (*cursor).col - 1;
-            }
-            if correction > 0 && *column() > 0 {
-                let line = super::edit::arrow::current_line();
-                correction -=
-                    crate::value::mbyte::reovim_utf_head_off(line, line.add(correction as usize));
-                if crate::value::mbyte::ptr2cells_direct(line.add(correction as usize)) > 1 {
-                    *column() -= 1;
-                }
-            }
+fn screen_position() -> ScreenPosition {
+    let window = curwin();
+    ScreenPosition {
+        column: win_read(window, win::WCOL),
+        row: win_read(window, win::WROW),
+    }
+}
+
+/// Runs `show` with the cursor shown at `at`, and puts the old position back.
+fn with_screen_position(at: ScreenPosition, show: impl FnOnce()) {
+    let set = |to: ScreenPosition| {
+        win_write(curwin(), win::WCOL, to.column);
+        win_write(curwin(), win::WROW, to.row);
+    };
+    let old = screen_position();
+    set(at);
+    show();
+    set(old);
+}
+
+/// Where the cursor goes when the <Esc> that was typed ends Insert mode: one character to the
+/// left, or to the last character that is not blank when autoindent put the blanks there.
+fn escape_position() -> ScreenPosition {
+    let window = curwin();
+    crate::cursor::viewport::validate_cursor_win(window);
+    let mut at = screen_position();
+    let pos = reovim_base::window_cursor::cursor();
+    let view_width = win_read(window, win::VIEW_WIDTH);
+    let mut correction = 0;
+    if pos.col != 0 && at.column > 0 {
+        let blank_to_end = with_buf_line(curbuf(), pos.line, |line| {
+            line.get(pos.col as usize..)
+                .unwrap_or_default()
+                .iter()
+                .all(|byte| matches!(byte, b' ' | b'\t'))
+        });
+        if reovim_base::editor_globals::did_ai() && blank_to_end {
+            let column = column_after_text(window, pos);
+            at.row = win_read(window, win::CLINE_ROW) + column / view_width;
+            at.column = column % view_width + crate::cursor::viewport::col_off(window);
+        } else {
+            at.column -= 1;
+            correction = pos.col - 1;
         }
+    } else if pos.col != 0 && win_read(window, win::WRAP) != 0 && at.row != 0 {
+        at.row -= 1;
+        at.column = view_width - 1;
+        correction = pos.col - 1;
+    }
+    if correction > 0 && at.column > 0 {
+        let wide = with_buf_line_cstr(curbuf(), pos.line, |line| {
+            let start = correction as usize;
+            let head = start - crate::value::mbyte::utf_head_off_slice(line, start);
+            ptr2cells_slice(&line[head..]) > 1
+        });
+        if wide {
+            at.column -= 1;
+        }
+    }
+    with_screen_position(at, || {
         crate::input::buffer::host::set_cursor();
         crate::input::buffer::host::flush_ui();
-        let result = (*column(), *row());
-        *column() = old_column;
-        *row() = old_row;
-        result
-    }
+    });
+    at
+}
+
+/// The virtual column of the last character before `pos` that is not blank, 0 when there is none.
+fn column_after_text(window: WindowRef, pos: Position) -> i32 {
+    let mut context = crate::input::empty_character_size_context();
+    with_line_walker(curbuf(), pos.line, |line| {
+        let fast = line.init_size(&mut context, window, pos.line);
+        let (mut at, mut column, mut found) = (0, 0, 0);
+        while at < pos.col as usize {
+            let (character, next) = line.char_at(at);
+            if !matches!(character, 32 | 9) {
+                found = column;
+            }
+            column += line.width_at(&mut context, fast, at, column);
+            at = next;
+        }
+        found
+    })
 }
 
 /// Peek or consume the next key from the typeahead/mapping pipeline.
@@ -650,8 +647,7 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         }
                     }
                     character = 0;
-                    let mut new_column = *column();
-                    let mut new_row = *row();
+                    let mut shown_at = screen_position();
                     if advance
                         && (*t).length == 1
                         && *(*t).bytes.add((*t).offset as usize) == 27
@@ -672,7 +668,7 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                                 hide_mode(true);
                                 mode_deleted = true;
                             }
-                            (new_column, new_row) = escape_position();
+                            shown_at = escape_position();
                         }
                     }
                     if character < 0 {
@@ -737,21 +733,17 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                                 crate::input::buffer::host::set_cursor();
                                 partial = true;
                             }
-                            let old_column = *column();
-                            let old_row = *row();
-                            *column() = new_column;
-                            *row() = new_row;
-                            push_show();
-                            if (*t).length > SHOW_COLUMNS {
-                                show_index = (*t).length - SHOW_COLUMNS;
-                            }
-                            while show_index < (*t).length {
-                                let byte = *(*t).bytes.add(((*t).offset + show_index) as usize);
-                                show_index += 1;
-                                buffer::reovim_add_byte_to_showcmd(byte);
-                            }
-                            *column() = old_column;
-                            *row() = old_row;
+                            with_screen_position(shown_at, || {
+                                push_show();
+                                if (*t).length > SHOW_COLUMNS {
+                                    show_index = (*t).length - SHOW_COLUMNS;
+                                }
+                                while show_index < (*t).length {
+                                    let byte = *(*t).bytes.add(((*t).offset + show_index) as usize);
+                                    show_index += 1;
+                                    buffer::reovim_add_byte_to_showcmd(byte);
+                                }
+                            });
                         }
                         if *crate::input::state::state_hf::mode() & 8 != 0
                             && command_active()

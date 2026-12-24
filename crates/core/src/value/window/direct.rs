@@ -1035,8 +1035,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn window_redraw_line_live(win: reovim_base::typed_refs::LiveWindow<'_>, lnum: i32) {
-        // SAFETY: `win` is a live `win_T` on the editor main thread.
-        unsafe { super::eval_retired::reovim_window_redraw_line(win.as_ptr(), lnum) };
+        super::eval_retired::reovim_window_redraw_line(win, lnum);
     }
     #[inline]
     pub(crate) fn validate_botline_win_live(win: reovim_base::typed_refs::LiveWindow<'_>) {

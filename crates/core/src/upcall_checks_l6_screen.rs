@@ -29,7 +29,10 @@ check_upcall_l6s!(
     reovim_upcall_l6s_redraw_win_range_later,
     (*mut c_void, i32, i32)
 );
-check_upcall_l6s!(reovim_upcall_l6s_redraw_winline, (*mut c_void, i32));
+check_upcall_l6s!(
+    reovim_upcall_l6s_redraw_winline,
+    (reovim_base::typed_refs::LiveWindow<'_>, i32)
+);
 check_upcall_l6s!(
     reovim_upcall_l6s_redraw_buf_line_later,
     (*mut c_void, i32, bool)

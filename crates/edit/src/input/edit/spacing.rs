@@ -123,10 +123,10 @@ pub fn reovim_ins_tab() -> bool {
             // Virtual Replace mode edits a copy of the line, and moves this copy of the cursor in it.
             let mut target = cursor();
             let mut change_column = -1;
-            let saved_list = *(*crate::input::buffer::buffer_hf::current_window())
-                .cast::<u8>()
-                .add(crate::input::edit::ui::LIST)
-                .cast::<i32>();
+            let saved_list = crate::cursor::win_read(
+                crate::cursor::curwin(),
+                reovim_state::typed_refs::win::LIST,
+            );
             let mut p;
             if *crate::input::state::state_hf::mode() & 0x200 != 0 {
                 let line = super::arrow::current_line();
@@ -137,10 +137,11 @@ pub fn reovim_ins_tab() -> bool {
                 p = super::lifecycle::cursor_text();
             }
             if !reovim_base::option_values::CPOPTIONS.has_flag(b'L') {
-                *(*crate::input::buffer::buffer_hf::current_window())
-                    .cast::<u8>()
-                    .add(crate::input::edit::ui::LIST)
-                    .cast::<i32>() = 0;
+                crate::cursor::win_write(
+                    crate::cursor::curwin(),
+                    reovim_state::typed_refs::win::LIST,
+                    0,
+                );
             }
             let mut first = cursor();
             while first.col > 0 && matches!(*p.sub(1), b' ' | b'\t') {
@@ -258,10 +259,11 @@ pub fn reovim_ins_tab() -> bool {
             if *crate::input::state::state_hf::mode() & 0x200 != 0 {
                 crate::allocation::reovim_xfree(saved_line.cast());
             }
-            *(*crate::input::buffer::buffer_hf::current_window())
-                .cast::<u8>()
-                .add(crate::input::edit::ui::LIST)
-                .cast::<i32>() = saved_list;
+            crate::cursor::win_write(
+                crate::cursor::curwin(),
+                reovim_state::typed_refs::win::LIST,
+                saved_list,
+            );
         }
         false
     }

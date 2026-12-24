@@ -9,20 +9,36 @@ use crate::terminal as term;
 use crate::value::Dict;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
+use reovim_state::typed_refs::LiveWindow;
 macro_rules! upcall_export {
-    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+    // `$body` is safe code, but the result is a pointer or the address of an object.
+    (raw $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
     };
+    // Any caller may call it with any values: the types are plain scalars, and `$body` is safe code.
+    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        #[allow(clippy::too_many_arguments)]
+        pub extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+        const _: () = {
+            $(reovim_command::assert_scalar::<$ty>();)*
+            reovim_command::assert_scalar::<$ret>();
+        };
+    };
     (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
         #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
+        pub extern "C-unwind" fn $name($($arg: $ty),*) {
             $body
         }
+        const _: () = {
+            $(reovim_command::assert_scalar::<$ty>();)*
+        };
     };
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
@@ -61,14 +77,13 @@ upcall_export!(
 upcall_export!(safe reovim_upcall_l6g_grid_line_fill, (start_col: i32, end_col: i32, sc: u32, attr: i32) -> i32, abi::reovim_grid_grid_line_fill(start_col, end_col, sc, attr));
 upcall_export!(safe reovim_upcall_l6g_grid_line_put_schar, (col: i32, schar: u32, attr: i32), abi::reovim_grid_grid_line_put_schar(col, schar, attr));
 upcall_export!(reovim_upcall_l6g_grid_line_puts, (col: i32, text: *const u8, textlen: i32, attr: i32) -> i32, abi::reovim_grid_grid_line_puts(col, text, textlen, attr));
-upcall_export!(reovim_upcall_l6g_grid_line_getchar, (col: i32, attr: *mut i32) -> u32, abi::reovim_grid_grid_line_getchar(col, attr));
 upcall_export!(safe reovim_upcall_l6g_grid_line_mirror, (width: i32), abi::reovim_grid_grid_line_mirror(width));
 upcall_export!(safe reovim_upcall_l6g_grid_line_cursor_goto, (col: i32), abi::reovim_grid_grid_line_cursor_goto(col));
 upcall_export!(reovim_upcall_l6g_grid_getchar, (grid: *mut ScreenGrid, row: i32, col: i32, attrp: *mut i32) -> u32, abi::reovim_grid_grid_getchar(grid, row, col, attrp));
 upcall_export!(reovim_upcall_l6g_grid_adjust, (v: *mut GridView, row: *mut i32, col: *mut i32) -> *mut ScreenGrid, super::controller::grid_adjust(v, row, col));
 upcall_export!(reovim_upcall_l6g_grid_assign_handle, (grid: *mut ScreenGrid), abi::reovim_grid_grid_assign_handle(grid));
 upcall_export!(reovim_upcall_l6g_win_grid_alloc, (wp: *mut c_void), abi::reovim_grid_win_grid_alloc(wp));
-upcall_export!(safe reovim_upcall_l6g_get_win_by_grid_handle, (handle: i32) -> *mut c_void, super::controller::get_win_by_grid_handle(handle));
+upcall_export!(raw reovim_upcall_l6g_get_win_by_grid_handle, (handle: i32) -> *mut c_void, super::controller::get_win_by_grid_handle(handle));
 upcall_export!(safe reovim_upcall_l6g_schar_from_char, (c: i32) -> u32, abi::reovim_grid_schar_from_char(c));
 upcall_export!(reovim_upcall_l6g_schar_from_str, (s: *const u8) -> u32, abi::reovim_grid_schar_from_str(s));
 upcall_export!(reovim_upcall_l6g_schar_from_buf, (buf: *const u8, len: usize) -> u32, abi::reovim_grid_schar_from_buf(buf, len));
@@ -78,8 +93,8 @@ upcall_export!(safe reovim_upcall_l6g_schar_get_first_codepoint, (sc: u32) -> i3
 upcall_export!(reovim_upcall_l6g_ui_comp_remove_grid, (grid: *mut ScreenGrid), comp::reovim_ui_comp_remove_grid(grid));
 upcall_export!(reovim_upcall_l6g_ui_comp_put_grid, (grid: *mut ScreenGrid, row: i32, col: i32, height: i32, width: i32, valid: bool, on_top: bool) -> bool, comp::reovim_ui_comp_put_grid(grid, row, col, height, width, valid, on_top));
 upcall_export!(safe reovim_upcall_l6g_ui_comp_layers_adjust, (index: usize, raise: bool), comp::reovim_ui_comp_layers_adjust(index, raise));
-upcall_export!(safe reovim_upcall_l6g_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut ScreenGrid, comp::reovim_ui_comp_mouse_focus(row, col));
-upcall_export!(safe reovim_upcall_l6g_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut ScreenGrid, comp::reovim_ui_comp_get_grid_at_coord(row, col));
+upcall_export!(raw reovim_upcall_l6g_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut ScreenGrid, comp::reovim_ui_comp_mouse_focus(row, col));
+upcall_export!(raw reovim_upcall_l6g_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut ScreenGrid, comp::reovim_ui_comp_get_grid_at_coord(row, col));
 upcall_export!(reovim_upcall_l6g_stl_string_width, (text: *const u8) -> i32, stl::string_width(text));
 upcall_export!(reovim_upcall_l6g_stl_connected, (win: *mut c_void) -> bool, stl::reovim_stl_connected(win));
 upcall_export!(reovim_upcall_l6g_stl_fillchar_status, (group: *mut i32, win: *mut c_void) -> u32, stl::reovim_fillchar_status(group, win));
@@ -132,3 +147,16 @@ upcall_export!(
     (),
     term::retired::c_terminal_check_refresh()
 );
+
+#[unsafe(export_name = "reovim_upcall_l6g_window_line_start")]
+pub fn reovim_upcall_l6g_window_line_start(win: LiveWindow<'_>, row: i32) {
+    crate::screen::start_window_grid_line(win, row);
+}
+#[unsafe(export_name = "reovim_upcall_l6g_grid_line_cell")]
+pub fn reovim_upcall_l6g_grid_line_cell(col: i32) -> (u32, i32) {
+    super::controller::grid_line_cell(col)
+}
+#[unsafe(export_name = "reovim_upcall_l6g_grid_line_text")]
+pub fn reovim_upcall_l6g_grid_line_text(col: i32, text: &[u8], attr: i32) -> i32 {
+    super::controller::grid_line_puts_slice(col, text, true, attr)
+}

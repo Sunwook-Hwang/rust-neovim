@@ -921,7 +921,7 @@ fn window_bg_attr(win: LiveWindow<'_>) -> i32 {
     // SAFETY: `win` is a live `win_T` and highlight globals are initialized on the main editor thread.
     unsafe { crate::highlight::core::abi::reovim_hlcore_win_bg_attr(win.as_ptr()) }
 }
-fn start_window_grid_line(win: LiveWindow<'_>, row: i32) {
+pub(crate) fn start_window_grid_line(win: LiveWindow<'_>, row: i32) {
     // SAFETY: `win.field_ptr(WIN_GRIDVIEW)` points to the window's live `GridView`.
     unsafe {
         crate::grid::controller::abi::reovim_grid_grid_line_start(win.field_ptr(WIN_GRIDVIEW), row);
@@ -3539,16 +3539,12 @@ pub(crate) fn reovim_win_update_bottom(
                 win.write(win::BOTLINE, state.line);
             } else if reovim_base::editor_globals::DY_FLAGS.intersects(DISPLAY_LASTLINE) {
                 start_window_grid_line(win.as_ref(), view_height - 1);
-                let width = if crate::grid::controller::abi::reovim_grid_grid_line_getchar(
-                    (view_width - 3).max(0),
-                    ptr::null_mut(),
-                ) as i32
-                    == 0
-                {
-                    4
-                } else {
-                    3
-                };
+                let width =
+                    if crate::grid::controller::grid_line_cell((view_width - 3).max(0)).0 == 0 {
+                        4
+                    } else {
+                        3
+                    };
                 crate::grid::controller::grid_line_fill(
                     (view_width - width).max(0),
                     view_width,

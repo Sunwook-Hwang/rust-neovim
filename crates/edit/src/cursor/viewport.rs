@@ -171,7 +171,10 @@ pub(super) fn redraw_column(win: WindowRef) {
             && win.read(win::CONCEAL) > 0
             && crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(w)
         {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(w, (*position(win)).line);
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(
+                win.as_live(),
+                (*position(win)).line,
+            );
         }
         if *flags(win) & crate::cursor::VALID_VIRTCOL != 0 {
             return;

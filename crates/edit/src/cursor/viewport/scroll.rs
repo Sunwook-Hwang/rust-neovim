@@ -1715,7 +1715,7 @@ fn cursor_bot(win: WindowRef, min_scroll: i32, set_topbot: bool) {
     }
 }
 scroll!(reovim_scroll_cursor_bot,(w:*mut c_void,min_scroll:i32,set_topbot:bool)->(),s,{cursor_bot(WindowRef::from_raw_unchecked(w),min_scroll,set_topbot)});
-fn update_top(win: WindowRef) {
+pub(crate) fn update_top(win: WindowRef) {
     if reovim_base::editor_globals::skip_update_topline() {
         return;
     }
@@ -1939,7 +1939,7 @@ scroll!(reovim_update_topline,(w:*mut c_void)->(),s,{update_top(WindowRef::from_
 pub(crate) fn update_topline_win(win: WindowRef) {
     update_top(win);
 }
-pub(super) fn columns_win(win: WindowRef, may_scroll: bool) {
+pub(crate) fn columns_win(win: WindowRef, may_scroll: bool) {
     let w = win.as_ptr();
     update_top(win);
     if win_flags_get(win) & 16 == 0 {

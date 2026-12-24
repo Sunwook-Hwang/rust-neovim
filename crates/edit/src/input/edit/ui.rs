@@ -1,161 +1,143 @@
-//! Insert-mode temporary characters and dollar markers retain grid-owner primitives.
-use super::cursor;
-use core::{ffi::c_void, ptr};
-use reovim_base::window_cursor::{set_cursor_col, update_cursor};
-/// Every former `InsertUiHost` field is a constant or a direct reference now; the type stays as an
-/// address token because exports and other hosts still pass `&InsertUiHost` pointers.
-/// `schar_from_ascii(' ')`.
-pub(crate) const SPACE: u32 = 32;
-/// `HLF_8`.
-pub(crate) const HIGHLIGHT_INDEX: i32 = 1;
-/// `offsetof(buf_T,b_ml.ml_mfp)`.
-pub(crate) const BUFFER_FILE: usize = 16;
-/// `offsetof(win_T,w_buffer)`.
-pub(crate) const WINDOW_BUFFER: usize = 8;
-/// `offsetof(win_T,w_p_list)`.
-pub(crate) const LIST: usize = 948;
-/// `offsetof(win_T,w_p_rl)`.
-pub(crate) const RIGHTLEFT: usize = 1008;
-/// `offsetof(win_T,w_virtcol)`.
-pub(crate) const VIRTUAL_COLUMN: usize = 596;
-/// `offsetof(win_T,w_view_width)`.
-pub(crate) const WIDTH: usize = 504;
-/// `offsetof(win_T,w_wcol)`.
-pub(crate) const COLUMN: usize = 604;
-/// `offsetof(win_T,w_wrow)`.
-pub(crate) const ROW: usize = 600;
-/// `offsetof(win_T,w_grid)`.
-pub(crate) const GRID: usize = 10304;
-/// `offsetof(win_T,w_grid_alloc.chars)`.
-pub(crate) const ALLOCATED_CHARACTERS: usize = 10328;
-#[inline]
-pub(crate) fn grid_start(window: reovim_state::typed_refs::WindowRef, row: i32) {
-    // SAFETY: `window` is a valid `WindowRef` and `win::GRIDVIEW` is its `w_grid` GridView.
-    unsafe {
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
-            window.field(reovim_state::typed_refs::win::GRIDVIEW).cast(),
-            row,
-        )
-    }
-}
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush as grid_flush;
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_getchar as grid_character;
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_put_schar as grid_put;
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts as grid_text;
+//! The characters insert mode shows for a moment (`^`, `?`, `"`) and the `$` of a change.
+use super::{PutCharState, arrow::redraw_line, with_edit_state};
+use crate::cursor::{curwin, plines, viewport, with_buf_line_cstr};
+use crate::message::host as message;
+use crate::upcalls_l6_grid::{
+    reovim_upcall_l6g_grid_line_cell as cell_at, reovim_upcall_l6g_grid_line_flush as flush_line,
+    reovim_upcall_l6g_grid_line_put_schar as put_cell,
+    reovim_upcall_l6g_grid_line_text as put_text,
+    reovim_upcall_l6g_window_line_start as start_line,
+};
+use crate::value::mbyte::utf_head_off_slice;
+use reovim_base::live_state::{current_window, current_window_mut};
+use reovim_base::option_values::CPOPTIONS;
+use reovim_base::unicode::char2bytes_slice;
+use reovim_base::window_cursor::{cursor, set_cursor_col, update_cursor};
+use reovim_state::typed_refs::{buf, win};
 
-use crate::input::edit::motion::window;
-macro_rules! ui {
-    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
-        pub fn $name($($arg:$typ),*)->$ret{
-            // SAFETY: Single-threaded editor runtime; current window, saved insert display state, and grid services are live.
-            unsafe{$body}
-        }
+/// `HLF_8`: special keys and unprintable characters.
+const HIGHLIGHT_SPECIAL: i32 = 1;
+const SPACE: u32 = b' ' as u32;
+
+/// Shows `character` at the cursor until [`reovim_edit_unputchar`] takes it away again.
+pub fn reovim_edit_putchar(character: i32, highlight: bool) {
+    let Some(shown) = current_window() else {
+        return;
     };
-}
-ui!(reovim_edit_putchar, (character: i32, highlight: bool) -> (), _h, {
-    use reovim_state::typed_refs::{FieldOffset, WindowRef, WindowTag, win};
-    const WIN_ALLOC_CHARS: FieldOffset<WindowTag, *mut u32> =
-        FieldOffset::new(ALLOCATED_CHARACTERS);
-    let win_ref = WindowRef::from_raw_unchecked(window().cast());
-    if win_ref.read(WIN_ALLOC_CHARS).is_null()
-        && (*crate::startup::globals_retired::default_grid
-            .get()
-            .cast_const()
-            .cast::<crate::value::abi_types::ScreenGrid>())
-        .chars
-        .is_null()
-    {
+    if shown.read(win::GRID_CHARS).is_null() && !message::default_grid_has_chars() {
         return;
     }
-    update_top(window().cast());
-    validate_cursor(window().cast());
+    viewport::scroll::update_top(curwin());
+    viewport::validate_cursor_win(curwin());
     let attr = if highlight {
-        *(*crate::startup::globals_retired::hl_attr_active
-            .get()
-            .cast_const()
-            .cast::<*const i32>())
-        .add(HIGHLIGHT_INDEX as usize)
+        message::default_hl_at(HIGHLIGHT_SPECIAL)
     } else {
         0
     };
-    let row = win_ref.read(win::WROW);
-    super::with_edit_state(|s| s.put_char = super::PutCharState::None);
-    grid_start(win_ref, row);
-    let col;
-    let mut next_state = super::PutCharState::None;
-    if win_ref.read(win::RIGHTLEFT) != 0 {
-        col = win_ref.read(win::VIEW_WIDTH) - 1 - win_ref.read(win::WCOL);
-        if grid_character(col, ptr::null_mut()) == 0 {
-            grid_put(col - 1, SPACE, attr);
-            win_ref.write(win::WCOL, win_ref.read(win::WCOL) - 1);
-            next_state = super::PutCharState::RightLeftDoubleWidth;
-        }
+    let row = shown.read(win::WROW);
+    let mut col = shown.read(win::WCOL);
+    start_line(shown, row);
+    // The other half of a double-wide character is an empty cell.
+    let state = if shown.read(win::RIGHTLEFT) != 0 {
+        col = shown.read(win::VIEW_WIDTH) - 1 - col;
+        (cell_at(col).0 == 0).then(|| {
+            put_cell(col - 1, SPACE, attr);
+            move_window_column(-1);
+            PutCharState::RightLeftDoubleWidth
+        })
     } else {
-        col = win_ref.read(win::WCOL);
-        if grid_character(col + 1, ptr::null_mut()) == 0 {
-            next_state = super::PutCharState::DoubleWidth;
-        }
-    }
-    if matches!(next_state, super::PutCharState::None) {
-        let mut saved_attr = 0;
-        let schar = grid_character(col, &raw mut saved_attr);
-        next_state = super::PutCharState::SavedCell {
+        (cell_at(col + 1).0 == 0).then_some(PutCharState::DoubleWidth)
+    };
+    let state = state.unwrap_or_else(|| {
+        let (schar, attr) = cell_at(col);
+        PutCharState::SavedCell {
             row,
             col,
             schar,
-            attr: saved_attr,
-        };
+            attr,
+        }
+    });
+    with_edit_state(|s| s.put_char = state);
+    let mut bytes = [0u8; 6];
+    let len = char2bytes_slice(character, &mut bytes);
+    put_text(col, &bytes[..len], attr);
+    flush_line();
+}
+
+fn move_window_column(by: i32) {
+    if let Some(mut window) = current_window_mut() {
+        let col = window.read(win::WCOL);
+        window.write(win::WCOL, col + by);
     }
-    super::with_edit_state(|s| s.put_char = next_state);
-    let mut bytes = [0u8; 7];
-    let len = crate::unicode::reovim_utf_char2bytes(character, bytes.as_mut_ptr());
-    grid_text(col, bytes.as_ptr(), len, attr);
-    grid_flush();
-});
-ui!(reovim_edit_unputchar, () -> (), _h, {
-    use reovim_state::typed_refs::{WindowRef, win};
-    match super::with_edit_state(|s| s.put_char) {
-        super::PutCharState::None => {}
-        super::PutCharState::RightLeftDoubleWidth => {
-            let win_ref = WindowRef::from_raw_unchecked(window().cast());
-            win_ref.write(win::WCOL, win_ref.read(win::WCOL) + 1);
-            crate::input::edit::arrow::redraw_line(window().cast(), cursor().line);
+}
+
+/// Takes the character of [`reovim_edit_putchar`] off the screen.
+pub fn reovim_edit_unputchar() {
+    match with_edit_state(|s| s.put_char) {
+        PutCharState::None => {}
+        PutCharState::RightLeftDoubleWidth => {
+            move_window_column(1);
+            redraw_line(cursor().line);
         }
-        super::PutCharState::DoubleWidth => {
-            crate::input::edit::arrow::redraw_line(window().cast(), cursor().line);
-        }
-        super::PutCharState::SavedCell {
+        PutCharState::DoubleWidth => redraw_line(cursor().line),
+        PutCharState::SavedCell {
             row,
             col,
             schar,
             attr,
         } => {
-            grid_start(WindowRef::from_raw_unchecked(window().cast()), row);
-            grid_put(col, schar, attr);
-            grid_flush();
+            if let Some(shown) = current_window() {
+                start_line(shown, row);
+                put_cell(col, schar, attr);
+                flush_line();
+            }
         }
     }
-});
-ui!(reovim_display_dollar,(column:i32)->(),h,{
- use reovim_state::typed_refs::{WindowRef, win};
- let column=column.max(0);
-  if !crate::input::edit::text::redrawing(){return;}let saved=cursor().col;set_cursor_col(column);
-  let line=super::arrow::current_line();update_cursor(|pos| pos.col -= crate::value::mbyte::reovim_utf_head_off(line,line.add(column as usize)));
-  columns(window().cast(),0);let win_ref=WindowRef::from_raw_unchecked(window().cast());if win_ref.read(win::WCOL)<win_ref.read(win::VIEW_WIDTH){reovim_edit_putchar(36,false);reovim_base::editor_globals::set_dollar_vcol(win_ref.read(win::VIRTUAL_COLUMN));}set_cursor_col(saved);
-});
-ui!(reovim_undisplay_dollar,()->(),_h,{
- if reovim_base::editor_globals::dollar_vcol()<0{return;}reovim_base::editor_globals::set_dollar_vcol(-1);crate::input::edit::arrow::redraw_line(window().cast(),cursor().line);
-});
-ui!(reovim_get_nolist_virtcol,()->i32,_h,{
- use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
- let win_ref = WindowRef::from_raw_unchecked(window().cast());
- let Some(buf_ref) = BufferRef::from_raw(win_ref.read(win::BUFFER)) else { return 0; };
- if buf_ref.read(buf::MEMFILE).is_null() || cursor().line > buf_ref.read(buf::LINES) { return 0; }
- if win_ref.read(win::LIST) != 0 && !reovim_base::option_values::CPOPTIONS.has_flag(b'L') { return update_cursor(crate::cursor::plines::getvcol_nolist); }
- validate_virtual(window().cast()); win_ref.read(win::VIRTUAL_COLUMN)
-});
+}
 
-pub(crate) use crate::cursor::viewport::reovim_validate_cursor as validate_cursor;
-pub(crate) use crate::cursor::viewport::reovim_validate_virtcol as validate_virtual;
-pub(crate) use crate::cursor::viewport::scroll::reovim_curs_columns as columns;
-pub(crate) use crate::cursor::viewport::scroll::reovim_update_topline as update_top;
+/// Marks the end of the text to change with a `$`, when `column` is on the screen ('cpoptions' has `$`).
+pub fn reovim_display_dollar(column: i32) {
+    if !super::text::redrawing() {
+        return;
+    }
+    let column = column.max(0);
+    let saved = cursor();
+    let head = with_buf_line_cstr(crate::cursor::curbuf(), saved.line, |line| {
+        utf_head_off_slice(line, column as usize)
+    });
+    set_cursor_col(column - head as i32);
+    viewport::scroll::columns_win(curwin(), false);
+    if let Some(shown) = current_window()
+        && shown.read(win::WCOL) < shown.read(win::VIEW_WIDTH)
+    {
+        reovim_edit_putchar(i32::from(b'$'), false);
+        reovim_base::editor_globals::set_dollar_vcol(shown.read(win::VIRTUAL_COLUMN));
+    }
+    set_cursor_col(saved.col);
+}
+
+/// Takes the `$` of [`reovim_display_dollar`] off the screen.
+pub fn reovim_undisplay_dollar() {
+    if reovim_base::editor_globals::dollar_vcol() >= 0 {
+        reovim_base::editor_globals::set_dollar_vcol(-1);
+        redraw_line(cursor().line);
+    }
+}
+
+/// The virtual column of the cursor, with 'list' off unless 'cpoptions' has `L`.
+pub fn reovim_get_nolist_virtcol() -> i32 {
+    let Some(shown) = current_window() else {
+        return 0;
+    };
+    let has_line = shown.buffer().is_some_and(|buffer| {
+        !buffer.read(buf::MEMFILE).is_null() && cursor().line <= buffer.line_count()
+    });
+    if !has_line {
+        return 0;
+    }
+    if shown.read(win::LIST) != 0 && !CPOPTIONS.has_flag(b'L') {
+        return update_cursor(plines::getvcol_nolist);
+    }
+    viewport::validate_vcol(curwin());
+    shown.read(win::VIRTUAL_COLUMN)
+}

@@ -170,8 +170,6 @@ entry!("grid_line_start",entry_grid_line_start,(view:*mut View,row:i32)->(),
     abi::reovim_grid_grid_line_start(view,row));
 entry!("screengrid_line_start",entry_screengrid_line_start,(grid:*mut Grid,row:i32,col:i32)->(),
     abi::reovim_grid_screengrid_line_start(grid,row,col));
-entry!("grid_line_getchar",entry_grid_line_getchar,(col:i32,attr:*mut i32)->u32,
-    abi::reovim_grid_grid_line_getchar(col,attr));
 entry!(safe "grid_line_put_schar",entry_grid_line_put_schar,(col:i32,schar:u32,attr:i32)->(),
     abi::reovim_grid_grid_line_put_schar(col,schar,attr));
 entry!("grid_line_puts",entry_grid_line_puts,(col:i32,text:*const u8,textlen:i32,attr:i32)->i32,

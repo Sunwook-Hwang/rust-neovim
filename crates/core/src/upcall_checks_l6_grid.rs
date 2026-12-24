@@ -6,10 +6,17 @@ use crate::upcalls_l6_grid as decls;
 use crate::value::Dict;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveWindow;
 type V = *mut c_void;
 type G = *mut ScreenGrid;
 type W = *mut GridView;
 macro_rules! check_upcall_l6g {
+    ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
+        const _: () = {
+            let _: fn($($arg),*) -> $ret = decls::$name;
+            let _: fn($($arg),*) -> $ret = defs::$name;
+        };
+    };
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
             let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
@@ -41,7 +48,6 @@ check_upcall_l6g!(reovim_upcall_l6g_grid_line_flush_if_valid_row, ());
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_fill, (i32, i32, u32, i32) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_put_schar, (i32, u32, i32));
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_puts, (i32, *const u8, i32, i32) -> i32);
-check_upcall_l6g!(reovim_upcall_l6g_grid_line_getchar, (i32, *mut i32) -> u32);
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_mirror, (i32));
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_cursor_goto, (i32));
 check_upcall_l6g!(reovim_upcall_l6g_grid_getchar, (G, i32, i32, *mut i32) -> u32);
@@ -95,3 +101,9 @@ check_upcall_l6g!(reovim_upcall_l6g_terminal_notify_theme, (V, bool));
 check_upcall_l6g!(reovim_upcall_l6g_terminal_buf, (V) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_terminal_open, (*mut V, V));
 check_upcall_l6g!(reovim_upcall_l6g_terminal_check_refresh, ());
+check_upcall_l6g!(
+    reovim_upcall_l6g_window_line_start,
+    rust(LiveWindow<'_>, i32) -> ()
+);
+check_upcall_l6g!(reovim_upcall_l6g_grid_line_cell, rust (i32) -> (u32, i32));
+check_upcall_l6g!(reovim_upcall_l6g_grid_line_text, rust (i32, &[u8], i32) -> i32);

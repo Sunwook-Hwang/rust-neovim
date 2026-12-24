@@ -56,7 +56,13 @@ upcall_export!(
 );
 upcall_export!(safe reovim_upcall_l6s_redraw_curbuf_later, (kind: i32), super::reovim_redraw_curbuf_later(kind));
 upcall_export!(reovim_upcall_l6s_redraw_win_range_later, (window: *mut c_void, start: i32, end: i32), super::reovim_redraw_win_range_later(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), start, end));
-upcall_export!(reovim_upcall_l6s_redraw_winline, (window: *mut c_void, line: i32), super::reovim_redraw_winline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window), line));
+#[unsafe(export_name = "reovim_upcall_l6s_redraw_winline")]
+pub extern "C-unwind" fn reovim_upcall_l6s_redraw_winline(
+    window: reovim_state::typed_refs::LiveWindow<'_>,
+    line: i32,
+) {
+    super::reovim_redraw_winline(window.raw(), line);
+}
 upcall_export!(reovim_upcall_l6s_redraw_buf_line_later, (buffer: *mut c_void, line: i32, force: bool), super::redraw_buf_line_later(buffer, line, force));
 upcall_export!(reovim_upcall_l6s_redraw_buf_range_later, (buffer: *mut c_void, start: i32, end: i32), super::reovim_redraw_buf_range_later(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer), start, end));
 upcall_export!(reovim_upcall_l6s_redraw_buf_status_later, (buffer: *mut c_void), super::reovim_redraw_buf_status_later(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)));

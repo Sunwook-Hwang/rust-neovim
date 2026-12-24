@@ -5836,7 +5836,7 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn default_hl_at(idx: i32) -> i32 {
+    pub fn default_hl_at(idx: i32) -> i32 {
         read_global(read_global(default_hl()).wrapping_add(idx as usize))
     }
 
@@ -5854,7 +5854,7 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn default_grid_has_chars() -> bool {
+    pub fn default_grid_has_chars() -> bool {
         grid_ref(default_grid()).is_some_and(|g| !g.chars.is_null())
     }
 

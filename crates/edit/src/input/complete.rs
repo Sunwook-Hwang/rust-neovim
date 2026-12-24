@@ -1798,12 +1798,6 @@ pub(crate) mod host {
     pub(crate) use crate::value::textformat::retired::entry_auto_format as auto_format;
 
     #[inline]
-    pub(super) fn redraw_line(win: WindowRef, line: i32) {
-        // SAFETY: `win` is a live `WindowRef` and `line` is a 1-based line number in its buffer.
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(win.as_ptr(), line) }
-    }
-
-    #[inline]
     pub(super) fn changed_line(win: WindowRef) {
         win_flags_and_not(
             win,
@@ -7765,7 +7759,7 @@ pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: boo
     {
         word = Some(shown.text_bytes().to_vec());
         result = true;
-        host::redraw_line(curwin(), cursor_pos(curwin()).line);
+        crate::input::edit::arrow::redraw_line(cursor_pos(curwin()).line);
     }
     if word.is_none()
         && character != 5
