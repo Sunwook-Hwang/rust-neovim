@@ -564,13 +564,14 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
             crate::cursor::reovim_pchar_cursor(save_char as u8);
         }
 
+        // Before the topline: its line heights are the ones with 'linebreak'.
+        curwin_live_mut().write(win::LINEBREAK, has_lbr);
+
         if !format_only && haveto_redraw {
             crate::cursor::viewport::scroll::update_topline_win(crate::cursor::curwin());
             retired::redraw_curbuf_later(retired::UPD_VALID);
         }
     }
-
-    curwin_live_mut().write(win::LINEBREAK, has_lbr);
 }
 export!(safe reovim_internal_format,internal_format,(textwidth:i32,second_indent:i32,flags:i32,format_only:bool,c:i32) -> ());
 
