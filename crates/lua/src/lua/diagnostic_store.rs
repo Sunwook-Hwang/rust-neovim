@@ -2957,7 +2957,16 @@ extern "C-unwind" fn diag_get(lua: LuaStack) -> i32 {
     1
 }
 
-/// `vim.rvim.diag_count(bufnr_or_nil, opts_or_nil, is_enabled_fn_or_nil) -> { [sev] = count }`
+/// How a diagnostic names its severity: a number, or a reference to another Lua value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Severity {
+    Number(i32),
+    Reference(i32),
+}
+
+/// `vim.rvim.diag_count(bufnr_or_nil, opts_or_nil, is_enabled_fn_or_nil, counts) -> true`
+///
+/// Adds the diagnostics of each severity to the table `counts`.
 extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
     let filter_buf = if lua.type_at(1) == LUA_TNUMBER {
         Some(lua.to_integer(1) as i32)
@@ -3014,8 +3023,9 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
         active_pairs = candidate_pairs;
     }
 
-    let mut counts: BTreeMap<i32, i64> = BTreeMap::new();
-    let mut ref_counts: Vec<i32> = Vec::new();
+    // In the order of the diagnostics: nvim fills its table in it, which decides the order of
+    // `pairs()` over the counts, so of the default 'statusline'.
+    let mut counts: Vec<(Severity, isize)> = Vec::new();
     let res: Result<(), Declined> = STORE.with(|cell| {
         let store = cell.borrow();
         for (b, ns) in active_pairs {
@@ -3034,10 +3044,14 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
                 {
                     continue;
                 }
-                if d.severity_ref != LUA_NOREF {
-                    ref_counts.push(d.severity_ref);
+                let severity = if d.severity_ref != LUA_NOREF {
+                    Severity::Reference(d.severity_ref)
                 } else {
-                    *counts.entry(d.severity).or_insert(0) += 1;
+                    Severity::Number(d.severity)
+                };
+                match counts.iter_mut().find(|(seen, _)| *seen == severity) {
+                    Some((_, count)) => *count += 1,
+                    None => counts.push((severity, 1)),
                 }
             }
         }
@@ -3048,37 +3062,23 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
         return 0;
     }
 
-    // Allocate array part for standard severities 1..=4 so `pairs(counts)`
-    // iterates in E->W->I->H order (matching upstream `vim.diagnostic.status()`).
-    let mut max_arr: i32 = 0;
-    let mut extra_hash: i32 = ref_counts.len() as i32;
-    for &sev in counts.keys() {
-        if (1..=4).contains(&sev) {
-            if sev > max_arr {
-                max_arr = sev;
-            }
-        } else {
-            extra_hash += 1;
+    for (severity, count) in counts {
+        match severity {
+            Severity::Number(number) => lua.push_integer(number as isize),
+            Severity::Reference(reference) => lua.raw_geti(LUA_REGISTRYINDEX, reference),
         }
-    }
-    lua.create_table(max_arr, extra_hash);
-    for (sev, cnt) in counts {
-        lua.push_integer(cnt as isize);
-        lua.raw_seti(-2, sev);
-    }
-    for sref in ref_counts {
-        lua.raw_geti(LUA_REGISTRYINDEX, sref);
         lua.push_value(-1);
-        lua.raw_get(-3);
-        let prev = if lua.type_at(-1) == LUA_TNUMBER {
+        lua.raw_get(4);
+        let before = if lua.type_at(-1) == LUA_TNUMBER {
             lua.to_integer(-1)
         } else {
             0
         };
         lua.set_top(-2);
-        lua.push_integer(prev + 1);
-        lua.raw_set(-3);
+        lua.push_integer(before + count);
+        lua.raw_set(4);
     }
+    lua.push_bool(true);
     1
 }
 
