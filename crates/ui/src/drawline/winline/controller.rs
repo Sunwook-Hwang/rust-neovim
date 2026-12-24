@@ -332,6 +332,10 @@ pub(crate) fn reovim_win_line(
         let mut virtual_index = -1;
         let mut virtual_flags = 0;
         let mut previous_column = -1;
+        // The attribute of the last character of the text, in its own column. The one of the cell that was
+        // drawn last can be of filler or of text shown for a special character, and what is put back
+        // behind that is from before the decorations of the character.
+        let mut text_attribute = (*line).character_attribute;
         let mut saved_second = 0;
         let mut saved_third = 0;
         let mut third_count = 0;
@@ -468,7 +472,7 @@ pub(crate) fn reovim_win_line(
                 let mut col = start_col;
                 let mut off = (*line).offset;
                 let mut vcol = (*line).virtual_column;
-                let char_attr = (*line).character_attribute;
+                let char_attr = text_attribute;
                 let fast_limit = width - 1;
                 crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
                     while col < fast_limit {
@@ -756,6 +760,7 @@ pub(crate) fn reovim_win_line(
                         saved_second = check.saved_attribute;
                         decoration_saved = check.saved_decoration;
                     }
+                    text_attribute = (*line).character_attribute;
                     let mut special = special::State {
                         position,
                         code,
