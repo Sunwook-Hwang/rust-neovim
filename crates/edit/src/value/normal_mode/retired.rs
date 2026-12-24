@@ -165,11 +165,11 @@ use crate::storage::buffer_retired::{bt_prompt, bt_quickfix, buflist_getfile, fi
 pub(super) use crate::value::expression::evaluator::retired::prompt_invoke_callback;
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
-use crate::command::ex_cmds_retired::retired_do_ascii as do_ascii;
 use crate::command::ex_docmd_retired::do_cmdline;
 pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
 pub(super) use crate::command::ex_docmd_retired::do_exmode;
 use crate::command::help::retired::ex_help;
+use crate::command::line_editing::reovim_do_ascii;
 use crate::completion::ex_getln_retired::c_getcmdline as getcmdline;
 use crate::completion::ex_getln_retired::c_getexline;
 use crate::cursor::mouse::click::reovim_nv_mouse as nv_mouse;

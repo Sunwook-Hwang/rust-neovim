@@ -209,21 +209,3 @@ impl<'a> ExCommand<'a> {
         self.raw.cmdidx = cmdidx;
     }
 }
-
-/// Exports the command-table entry `$name`, which runs the handler `$target`. A preview callback
-/// takes more arguments and returns a value.
-#[macro_export]
-macro_rules! ex_cmd {
-    ($name:ident, $target:path $(, ($($arg:ident: $ty:ty),*) -> $ret:ty)?) => {
-        /// # Safety
-        /// `eap` is the `exarg_T` of the command being executed: nothing else accesses it during
-        /// the call, and its `arg`, `cmd` and `nextcmd` are null or writable NUL-terminated text.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name(
-            eap: &mut $crate::ex_command::Exarg $($(, $arg: $ty)*)?
-        ) $(-> $ret)? {
-            // SAFETY: The caller contract is the one of `ExCommand::new`.
-            $target(&mut unsafe { $crate::ex_command::ExCommand::new(eap) } $($(, $arg)*)?)
-        }
-    };
-}

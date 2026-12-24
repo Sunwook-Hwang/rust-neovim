@@ -221,7 +221,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             let ni = reovim_cmd_is_ni(e.cmdidx);
             e.forceit = reovim_cmd_parse_bang((&e as *const Exarg).cast(), &mut tail) as i32;
             if e.cmdidx >= 0 {
-                e.argt = (*super::lookup::commands().add(e.cmdidx as usize)).flags;
+                e.argt = super::lookup::commands()[e.cmdidx as usize].flags;
             }
             if e.skip == 0 {
                 if reovim_base::editor_globals::sandbox() != 0 && e.argt & 0x40000 == 0 {
@@ -452,7 +452,10 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         reovim_do_errthrow(
             stack.cast(),
             if e.cmdidx != super::lookup::count() && e.cmdidx >= 0 {
-                (*super::lookup::commands().add(e.cmdidx as usize)).name
+                super::lookup::commands()[e.cmdidx as usize]
+                    .name
+                    .as_ptr()
+                    .cast()
             } else {
                 ptr::null()
             },

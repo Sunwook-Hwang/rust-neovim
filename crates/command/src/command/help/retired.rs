@@ -165,10 +165,10 @@ pub(crate) use super::{reovim_ex_helpclose as ex_helpclose, reovim_ex_helptags a
 use crate::command::services::run_command;
 
 /// `void ex_exusage(exarg_T *eap)`
-pub extern "C-unwind" fn ex_exusage(_eap: *mut Exarg) {
+pub(crate) fn ex_exusage() {
     run_command(c"help ex-cmd-index");
 }
 /// `void ex_viusage(exarg_T *eap)`
-pub extern "C-unwind" fn ex_viusage(_eap: *mut Exarg) {
+pub(crate) fn ex_viusage() {
     run_command(c"help normal-index");
 }

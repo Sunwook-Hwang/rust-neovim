@@ -82,6 +82,7 @@ pub mod normal;
 pub mod ui;
 
 pub mod dispatch;
+mod handlers;
 
 pub mod global;
 

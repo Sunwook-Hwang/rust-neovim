@@ -129,7 +129,7 @@ e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
 e!(reovim_upcall_l4e_filter_command, (a: *mut u8, b: *mut u8, c: *mut u8, d: B) -> *mut u8, csu::reovim_filter_command(a, b, c, d));
 e!(reovim_upcall_l4e_eval_filename, (a: *mut u8, b: U, c: *mut usize, d: *mut N, e: *mut U, f: *mut N, g: B) -> *mut u8, cfn::reovim_eval_filename(a, b, c, d, e, f, g));
 e_safe!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclist(a));
-e!(reovim_upcall_l4e_ex_cd, (a: *mut Exarg), crate::command::ex_docmd_retired::ex_cd(&mut *a));
+e!(reovim_upcall_l4e_ex_cd, (a: *mut Exarg), crate::command::directories::reovim_ex_cd(&mut ExCommand::new(&mut *a)));
 e!(reovim_upcall_l4e_help_language, (a: *mut u8) -> *mut u8, ch::reovim_help_language(a));
 e!(reovim_upcall_l4e_cmd_can_abandon, (a: V, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
 e!(reovim_upcall_l4e_do_ecmd, (a: N, b: *mut u8, c: *mut u8, d: *mut Exarg, e: N, f: N, g: V) -> N, cfe::reovim_do_ecmd(a, b, c, d, e, f, g));
@@ -172,35 +172,6 @@ e!(reovim_upcall_l4e_cmd_body_enter_finally, (a: V) -> V, Box::into_raw(Box::new
 e_safe!(reovim_upcall_l4e_cmd_body_leave_try, (a: V, b: V, c: B) -> B, body_leave_try(a, b, c));
 e!(reovim_upcall_l4e_cmd_body_pending_free, (a: V), drop(Box::from_raw(a.cast::<cm::commandline::PendingTry>())));
 e!(reovim_upcall_l4e_cmd_body_end, (a: V), Box::from_raw(a.cast::<cm::commandline::CompiledBody>()).end());
-
-/// C-name exports for the Ex command table entries defined here: the generated table in
-/// reovim-state names them as `extern` functions.
-macro_rules! table_callback_safe {
-    ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
-        #[unsafe(export_name = stringify!($n))]
-        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
-            $target($($a),*)
-        }
-    };
-}
-
-macro_rules! table_callback {
-    ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
-        #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
-            // SAFETY: Same contract as the table slot; the arguments pass through unchanged.
-            unsafe { $target($($a),*) }
-        }
-    };
-}
-
-table_callback_safe!(ex_exusage, (eap: *mut Exarg), cm::help::retired::ex_exusage);
-table_callback!(ex_help, (eap: *mut Exarg), cm::help::retired::ex_help);
-table_callback_safe!(ex_helpclose, (eap: *mut Exarg), cm::help::retired::ex_helpclose);
-table_callback_safe!(ex_helptags, (eap: *mut Exarg), cm::help::retired::ex_helptags);
-table_callback_safe!(ex_syncbind, (eap: *mut Exarg), cm::ex_docmd_retired::ex_syncbind);
-table_callback_safe!(ex_tabs, (eap: *mut Exarg), cm::ex_docmd_retired::ex_tabs);
-table_callback_safe!(ex_viusage, (eap: *mut Exarg), cm::help::retired::ex_viusage);
 
 #[cfg(test)]
 mod getter_identity_tests {

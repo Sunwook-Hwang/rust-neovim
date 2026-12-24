@@ -182,20 +182,6 @@ unsafe extern "C-unwind" {
 }
 
 /// # Safety
-/// Forwards `:menu` Ex command dispatch to `reovim-ui`.
-pub unsafe extern "C" fn ex_menu(eap: *const c_void) {
-    // SAFETY: `eap` is a live Ex command argument passed by `ex_docmd`.
-    unsafe { reovim_upcall_l6u_menu_ex_menu(eap) }
-}
-
-/// # Safety
-/// Forwards `:emenu` Ex command dispatch to `reovim-ui`.
-pub unsafe extern "C" fn ex_emenu(eap: *const c_void) {
-    // SAFETY: `eap` is a live Ex command argument passed by `ex_docmd`.
-    unsafe { reovim_upcall_l6u_menu_ex_emenu(eap) }
-}
-
-/// # Safety
 /// Forwards `menu_info()` builtin dispatch to `reovim-ui`.
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;

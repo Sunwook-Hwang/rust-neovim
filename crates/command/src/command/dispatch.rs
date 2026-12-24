@@ -16,6 +16,7 @@ use crate::{
     regex::Match,
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_features::ex_command::ExCommand;
 #[repr(C)]
 pub struct NativeModifiers {
     pub flags: i32,
@@ -137,7 +138,7 @@ pub unsafe extern "C-unwind" fn reovim_range_without_command(e: *mut Exarg) -> *
             error = reovim_cmd_invalid_range(e);
             if error.is_null() {
                 reovim_cmd_correct_range(e);
-                super::ex_docmd_retired::ex_print(&mut *e);
+                super::operations::reovim_ex_print(&mut ExCommand::new(&mut *e));
             }
         } else if (*e).addr_count != 0 {
             (*e).line2 = (*e).line2.min(lines());
@@ -213,19 +214,17 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd_body(
             *result = super::ex_docmd_retired::do_ucmd(e.cast(), preview);
         } else {
             (*e).errmsg = ptr::null_mut();
-            let definition = super::lookup::commands().add((*e).cmdidx as usize);
-            if preview {
-                let callback: unsafe extern "C-unwind" fn(*mut Exarg, i32, i32) -> i32 =
-                    mem::transmute((*definition).preview);
-                *result = callback(
-                    e,
+            let definition = &super::lookup::commands()[(*e).cmdidx as usize];
+            let mut command = ExCommand::new(&mut *e);
+            if !preview {
+                super::handlers::run(definition.handler, &mut command);
+            } else if let Some(callback) = definition.preview {
+                *result = super::handlers::preview(
+                    callback,
+                    &mut command,
                     super::ex_docmd_retired::cmdpreview_get_ns(),
                     native::preview_buffer(),
                 );
-            } else {
-                let callback: unsafe extern "C-unwind" fn(*mut Exarg) =
-                    mem::transmute((*definition).function);
-                callback(e);
             }
             if !(*e).errmsg.is_null() {
                 *error = (*e).errmsg;

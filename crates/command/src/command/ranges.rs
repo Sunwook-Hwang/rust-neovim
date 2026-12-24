@@ -355,7 +355,7 @@ fn set_address(ex: &mut Exarg, arg: Option<&[u8]>) {
         return;
     }
     ex.addr_type = if ex.cmdidx != super::lookup::count() {
-        super::ex_docmd_retired::CMDNAMES.0[ex.cmdidx as usize].address
+        super::ex_docmd_retired::CMDNAMES[ex.cmdidx as usize].address
     } else {
         AddrDomain::Lines.as_raw()
     };

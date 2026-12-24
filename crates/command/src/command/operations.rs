@@ -598,8 +598,7 @@ pub(crate) fn reovim_ex_equal(e: &mut ExCommand<'_>) {
         let arg = e.arg();
         match plan_equal_action(arg) {
             EqualAction::RunLua => {
-                // SAFETY: `e` is the live command record.
-                unsafe { super::ex_docmd_retired::ex_lua(e.as_mut_ptr().cast()) };
+                super::handlers::run(crate::ex_cmds_table::Handler::Lua, e);
                 return;
             }
             EqualAction::PrintLine { nextcmd_offset } => {

@@ -144,8 +144,6 @@ pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_strin
 pub(super) use crate::ffi::libc_ext::strtod;
 
 pub(super) use crate::arglist::retired::do_argfile;
-pub(super) use crate::arglist::retired::ex_all;
-pub(super) use crate::arglist::retired::ex_rewind;
 pub(super) use crate::arglist::retired::set_arglist;
 use crate::autocmd::retired::apply_autocmds_retval;
 pub(super) use crate::autocmd::retired::do_doautocmd;
@@ -450,16 +448,6 @@ pub(crate) mod file_edit_native {
 // Exported C entry points from `ex_cmds.c` (37 functions).
 // ============================================================================
 
-/// # Safety
-/// Called from Neovim C command dispatch on the editor thread.
-#[unsafe(export_name = "do_ascii")]
-pub unsafe extern "C-unwind" fn retired_do_ascii(_eap: *mut Exarg) {
-    reovim_do_ascii();
-}
-
-crate::ex_cmd!(ex_align, super::printing::reovim_ex_align);
-crate::ex_cmd!(ex_sort, super::sorting::reovim_ex_sort);
-crate::ex_cmd!(ex_uniq, super::sorting::reovim_ex_uniq);
 pub use crate::command::buffer_commands::reovim_cmd_check_filename as retired_check_fname;
 pub(crate) use crate::command::buffer_commands::{
     reovim_cmd_autowrite as retired_autowrite, reovim_cmd_check_changed as retired_check_changed,
@@ -482,37 +470,6 @@ pub(crate) use crate::command::write_commands::reovim_write_getfile as retired_g
 pub use crate::command::write_commands::reovim_write_secure as retired_check_secure;
 pub(crate) use crate::command::write_controller::reovim_do_write as retired_do_write;
 
-crate::ex_cmd!(ex_file, super::write_commands::reovim_ex_file);
-crate::ex_cmd!(ex_update, super::write_commands::reovim_ex_update);
-crate::ex_cmd!(ex_write, super::write_commands::reovim_ex_write);
-crate::ex_cmd!(ex_wnext, super::write_commands::reovim_ex_wnext);
-crate::ex_cmd!(do_wqall, super::write_controller::reovim_do_wqall);
-crate::ex_cmd!(ex_append, super::line_editing::reovim_ex_append);
-crate::ex_cmd!(ex_change, super::printing::reovim_ex_change);
-crate::ex_cmd!(ex_z, super::printing::reovim_ex_z);
-crate::ex_cmd!(ex_global, super::global::reovim_ex_global);
-crate::ex_cmd!(ex_substitute, super::global::reovim_ex_substitute_entry);
-crate::ex_cmd!(
-    ex_substitute_preview,
-    super::global::reovim_ex_substitute_preview_entry,
-    (namespace: i32, buffer: i32) -> i32
-);
-
-crate::ex_cmd!(ex_oldfiles, super::global::reovim_ex_oldfiles);
 // ============================================================================
 // Exported C entry points from `ex_cmds2.c` (22 functions).
 // ============================================================================
-
-crate::ex_cmd!(ex_ruby, super::buffer_commands::reovim_ex_ruby);
-crate::ex_cmd!(ex_rubyfile, super::buffer_commands::reovim_ex_rubyfile);
-crate::ex_cmd!(ex_rubydo, super::buffer_commands::reovim_ex_rubydo);
-crate::ex_cmd!(ex_python3, super::buffer_commands::reovim_ex_python3);
-crate::ex_cmd!(ex_py3file, super::buffer_commands::reovim_ex_py3file);
-crate::ex_cmd!(ex_pydo3, super::buffer_commands::reovim_ex_pydo3);
-crate::ex_cmd!(ex_perl, super::buffer_commands::reovim_ex_perl);
-crate::ex_cmd!(ex_perlfile, super::buffer_commands::reovim_ex_perlfile);
-crate::ex_cmd!(ex_perldo, super::buffer_commands::reovim_ex_perldo);
-crate::ex_cmd!(ex_listdo, super::buffer_commands::reovim_ex_listdo);
-crate::ex_cmd!(ex_compiler, super::buffer_commands::reovim_ex_compiler);
-crate::ex_cmd!(ex_checktime, super::buffer_commands::reovim_ex_checktime);
-crate::ex_cmd!(ex_drop, super::buffer_commands::reovim_ex_drop);

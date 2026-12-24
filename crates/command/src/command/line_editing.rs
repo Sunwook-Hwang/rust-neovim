@@ -490,7 +490,7 @@ pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
 
 /// # Safety
 /// Cursor data is readable through its cluster; Native display/format callbacks preserve message buffer ownership.
-pub(crate) fn reovim_do_ascii() {
+pub fn reovim_do_ascii() {
     // SAFETY: Main-thread `IObuff` and cursor line pointer are initialized.
     unsafe {
         let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();

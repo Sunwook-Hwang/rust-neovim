@@ -410,9 +410,9 @@ pub use suggest_drive::{
 /// # Safety
 /// Matches C `ex_mkspell` ABI contract.
 #[unsafe(export_name = "ex_mkspell")]
-pub unsafe extern "C-unwind" fn entry_ex_mkspell(eap: *mut c_void) {
+pub unsafe extern "C-unwind" fn entry_ex_mkspell(eap: *mut crate::value::abi_types::Exarg) {
     // SAFETY: the caller passes a live `exarg_T`.
-    if let Some(command) = unsafe { LiveExarg::from_raw(eap) } {
+    if let Some(command) = unsafe { LiveExarg::from_raw(eap.cast()) } {
         commands::ex_mkspell(command);
     }
 }
@@ -420,9 +420,9 @@ pub unsafe extern "C-unwind" fn entry_ex_mkspell(eap: *mut c_void) {
 /// # Safety
 /// Matches C `ex_spell` ABI contract.
 #[unsafe(export_name = "ex_spell")]
-pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut c_void) {
+pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut crate::value::abi_types::Exarg) {
     // SAFETY: the caller passes a live `exarg_T`.
-    if let Some(command) = unsafe { LiveExarg::from_raw(eap) } {
+    if let Some(command) = unsafe { LiveExarg::from_raw(eap.cast()) } {
         commands::ex_spell(command);
     }
 }

@@ -101,17 +101,10 @@ const fn empty_api_array() -> ApiArray {
 #[derive(Clone, Copy)]
 pub struct EvalFuncData(usize);
 
-pub use crate::ex_cmds_table::SyncCmdDefs;
-
 #[repr(transparent)]
 pub(super) struct SyncModifiers<const N: usize>(pub(super) [Modifier; N]);
 // SAFETY: `Modifier` entries point only to immutable `'static` C command-modifier strings.
 unsafe impl<const N: usize> Sync for SyncModifiers<N> {}
-
-#[repr(transparent)]
-pub(super) struct SyncPtrs<const N: usize>(pub(super) [*const c_void; N]);
-// SAFETY: `SyncPtrs` stores immutable function pointers for static Ex command lookup tables.
-unsafe impl<const N: usize> Sync for SyncPtrs<N> {}
 
 #[repr(transparent)]
 struct SyncStrings<const N: usize>([*mut u8; N]);
@@ -1338,25 +1331,6 @@ const fn build_skip_flags() -> [u8; CMD_SIZE as usize] {
 }
 static reovim_parser_skip_flags: [u8; CMD_SIZE as usize] = build_skip_flags();
 
-pub(super) use crate::command::ex_cmds_retired::ex_substitute;
-pub(crate) use crate::command::ex_cmds_retired::ex_substitute_preview;
-
-use crate::upcalls_l5_input::{
-    reovim_upcall_l5i_map_ex_abbreviate as ex_abbreviate,
-    reovim_upcall_l5i_map_ex_abclear as ex_abclear, reovim_upcall_l5i_map_ex_map as ex_map,
-    reovim_upcall_l5i_map_ex_mapclear as ex_mapclear, reovim_upcall_l5i_map_ex_unmap as ex_unmap,
-};
-
-pub(super) static reovim_ex_lookup_functions: SyncPtrs<7> = SyncPtrs([
-    ex_map as *const c_void,
-    ex_unmap as *const c_void,
-    ex_mapclear as *const c_void,
-    ex_abbreviate as *const c_void,
-    ex_abclear as *const c_void,
-    ex_ni as *const c_void,
-    ex_script_ni as *const c_void,
-]);
-
 /// The values of `++ff=`, `++enc=` and `++bad=`, and the names of the `++opt` arguments.
 pub(super) const ARGOPT_GETTERS: [crate::options::OptionGetter; 4] = [
     get_fileformat_name,
@@ -1903,7 +1877,6 @@ pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::undo::retired::entry_u_savedel as u_savedel;
 pub(super) use crate::storage::undo::retired::entry_u_undo_and_forget as u_undo_and_forget;
 pub(super) use crate::storage::undo::retired::entry_undo_time as undo_time;
-pub(super) use crate::upcalls::ex_lua;
 use crate::upcalls::nlua_exec;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5c_update_curswant as update_curswant;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5e_m_checkpcmark as checkpcmark;
@@ -2022,113 +1995,6 @@ pub extern "C-unwind" fn restore_current_state(sst: *mut c_void) {
 // ---------------------------------------------------------------------------
 // Exported `ex_*` command handlers (referenced by `cmdnames[]` or C callers)
 // ---------------------------------------------------------------------------
-
-crate::ex_cmd!(ex_ni, super::settings::reovim_ex_ni);
-crate::ex_cmd!(ex_script_ni, super::settings::reovim_ex_script_ni);
-crate::ex_cmd!(ex_splitview, crate::command::editing::reovim_ex_splitview);
-crate::ex_cmd!(ex_cd, crate::command::directories::reovim_ex_cd);
-crate::ex_cmd!(ex_may_print, super::operations::reovim_ex_may_print);
-crate::ex_cmd!(ex_autocmd, crate::command::features::reovim_ex_autocmd);
-crate::ex_cmd!(ex_doautocmd, crate::command::features::reovim_ex_doautocmd);
-crate::ex_cmd!(ex_bunload, super::navigation::reovim_ex_bunload);
-crate::ex_cmd!(ex_buffer, super::navigation::reovim_ex_do_buffer);
-crate::ex_cmd!(ex_bmodified, super::navigation::reovim_ex_bmodified);
-crate::ex_cmd!(ex_bnext, super::navigation::reovim_ex_bnext);
-crate::ex_cmd!(ex_bprevious, super::navigation::reovim_ex_bprevious);
-crate::ex_cmd!(ex_brewind, super::navigation::reovim_ex_brewind);
-crate::ex_cmd!(ex_blast, super::navigation::reovim_ex_blast);
-crate::ex_cmd!(ex_colorscheme, super::settings::reovim_ex_colorscheme);
-crate::ex_cmd!(ex_highlight, super::settings::reovim_ex_highlight);
-crate::ex_cmd!(ex_quit, crate::command::editing::reovim_ex_quit);
-crate::ex_cmd!(ex_cquit, crate::command::ui::reovim_ex_cquit);
-crate::ex_cmd!(ex_quitall, crate::command::editing::reovim_ex_quitall);
-crate::ex_cmd!(ex_restart, crate::command::restart::reovim_ex_restart);
-crate::ex_cmd!(ex_close, super::navigation::reovim_ex_close);
-crate::ex_cmd!(ex_pclose, super::navigation::reovim_ex_pclose);
-crate::ex_cmd!(ex_tabclose, super::navigation::reovim_ex_tabclose);
-crate::ex_cmd!(ex_tabonly, super::navigation::reovim_ex_tabonly);
-crate::ex_cmd!(ex_only, super::navigation::reovim_ex_only);
-crate::ex_cmd!(ex_hide, super::navigation::reovim_ex_hide);
-crate::ex_cmd!(ex_stop, super::lifecycle::reovim_ex_stop);
-crate::ex_cmd!(ex_exit, crate::command::editing::reovim_ex_exit);
-crate::ex_cmd!(ex_print, super::operations::reovim_ex_print);
-crate::ex_cmd!(ex_goto, super::services::reovim_ex_goto);
-crate::ex_cmd!(ex_preserve, super::services::reovim_ex_preserve);
-crate::ex_cmd!(ex_recover, super::files::reovim_ex_recover);
-crate::ex_cmd!(ex_wrongmodifier, super::settings::reovim_ex_wrongmodifier);
-crate::ex_cmd!(ex_tabnext, super::navigation::reovim_ex_tabnext);
-crate::ex_cmd!(ex_tabmove, super::navigation::reovim_ex_tabmove);
-crate::ex_cmd!(ex_detach, crate::command::ui::reovim_ex_detach);
-crate::ex_cmd!(ex_connect, crate::command::ui::reovim_ex_connect);
-crate::ex_cmd!(ex_mode, super::display::reovim_ex_mode);
-crate::ex_cmd!(ex_resize, super::navigation::reovim_ex_resize);
-crate::ex_cmd!(ex_find, crate::command::editing::reovim_ex_find);
-crate::ex_cmd!(ex_edit, super::files::reovim_ex_edit);
-crate::ex_cmd!(ex_nogui, crate::command::ui::reovim_ex_nogui);
-crate::ex_cmd!(ex_popup, super::services::reovim_ex_popup);
-crate::ex_cmd!(ex_swapname, super::files::reovim_ex_swapname);
-crate::ex_cmd!(ex_read, super::files::reovim_ex_read);
-crate::ex_cmd!(ex_pwd, crate::command::directories::reovim_ex_pwd);
-crate::ex_cmd!(ex_equal, super::operations::reovim_ex_equal);
-crate::ex_cmd!(ex_sleep, super::lifecycle::reovim_ex_sleep);
-crate::ex_cmd!(ex_winsize, super::navigation::reovim_ex_winsize);
-crate::ex_cmd!(ex_wincmd, crate::command::normal::reovim_ex_wincmd);
-crate::ex_cmd!(ex_operators, super::operations::reovim_ex_operators);
-crate::ex_cmd!(ex_put, super::operations::reovim_ex_put);
-crate::ex_cmd!(ex_iput, super::operations::reovim_ex_iput);
-crate::ex_cmd!(ex_copymove, super::operations::reovim_ex_copymove);
-crate::ex_cmd!(ex_submagic, super::operations::reovim_ex_submagic);
-crate::ex_cmd!(
-    ex_submagic_preview,
-    super::operations::reovim_ex_submagic_preview,
-    (namespace: i32, buffer: i32) -> i32
-);
-crate::ex_cmd!(ex_join, super::operations::reovim_ex_join);
-crate::ex_cmd!(ex_at, crate::command::normal::reovim_ex_at);
-crate::ex_cmd!(ex_bang, super::services::reovim_ex_bang);
-crate::ex_cmd!(ex_undo, super::operations::reovim_ex_undo);
-crate::ex_cmd!(ex_wundo, super::operations::reovim_ex_wundo);
-crate::ex_cmd!(ex_rundo, super::operations::reovim_ex_rundo);
-crate::ex_cmd!(ex_redo, super::services::reovim_ex_redo);
-crate::ex_cmd!(ex_later, super::operations::reovim_ex_later);
-crate::ex_cmd!(ex_redir, crate::command::redirection::reovim_ex_redir);
-crate::ex_cmd!(ex_redraw, super::display::reovim_ex_redraw);
-crate::ex_cmd!(ex_redrawstatus, super::display::reovim_ex_redrawstatus);
-crate::ex_cmd!(ex_redrawtabline, super::display::reovim_ex_redrawtabline);
-crate::ex_cmd!(ex_mark, super::operations::reovim_ex_mark);
-crate::ex_cmd!(ex_normal, crate::command::normal::reovim_ex_normal);
-crate::ex_cmd!(ex_startinsert, super::display::reovim_ex_startinsert);
-crate::ex_cmd!(ex_stopinsert, super::display::reovim_ex_stopinsert);
-crate::ex_cmd!(ex_checkpath, crate::command::features::reovim_ex_checkpath);
-crate::ex_cmd!(ex_psearch, crate::command::features::reovim_ex_psearch);
-crate::ex_cmd!(ex_findpat, crate::command::features::reovim_ex_findpat);
-crate::ex_cmd!(ex_ptag, crate::command::features::reovim_ex_ptag);
-crate::ex_cmd!(ex_pedit, crate::command::editing::reovim_ex_preview_edit);
-crate::ex_cmd!(ex_pbuffer, super::navigation::reovim_ex_pbuffer);
-crate::ex_cmd!(ex_stag, crate::command::features::reovim_ex_stag);
-crate::ex_cmd!(ex_tag, crate::command::features::reovim_ex_tag);
-crate::ex_cmd!(ex_shada, super::files::reovim_ex_shada);
-crate::ex_cmd!(ex_filetype, super::settings::reovim_ex_filetype);
-crate::ex_cmd!(ex_setfiletype, super::settings::reovim_ex_setfiletype);
-crate::ex_cmd!(ex_digraphs, crate::command::features::reovim_ex_digraphs);
-crate::ex_cmd!(ex_nohlsearch, super::settings::reovim_ex_nohlsearch);
-crate::ex_cmd!(ex_fold, crate::command::features::reovim_ex_fold);
-crate::ex_cmd!(ex_foldopen, crate::command::features::reovim_ex_foldopen);
-crate::ex_cmd!(ex_folddo, crate::command::features::reovim_ex_folddo);
-crate::ex_cmd!(ex_checkhealth, crate::command::ui::reovim_ex_checkhealth);
-crate::ex_cmd!(
-    ex_terminal,
-    crate::command::shell_controller::reovim_ex_terminal
-);
-crate::ex_cmd!(ex_lsp, crate::command::ui::reovim_ex_lsp);
-crate::ex_cmd!(ex_fclose, super::services::reovim_ex_fclose);
-
-pub extern "C-unwind" fn ex_tabs(_eap: *mut Exarg) {
-    reovim_ex_tabs()
-}
-pub extern "C-unwind" fn ex_syncbind(_eap: *mut Exarg) {
-    reovim_ex_syncbind()
-}
 
 #[cfg(test)]
 mod tests {

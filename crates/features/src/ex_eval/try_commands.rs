@@ -14,7 +14,7 @@ use super::{
 use crate::ex_command::ExCommand;
 use core::{ffi::c_void, ptr};
 
-pub(super) fn reovim_ex_catch(e: &mut ExCommand<'_>) {
+pub fn reovim_ex_catch(e: &mut ExCommand<'_>) {
     // SAFETY: Caller obeys `ex_catch` Native Ex argument, state, and regex contracts.
     unsafe {
         let s = stack(e);
@@ -122,7 +122,7 @@ pub(super) fn reovim_ex_catch(e: &mut ExCommand<'_>) {
         }
     }
 }
-pub(super) fn reovim_ex_finally(e: &mut ExCommand<'_>) {
+pub fn reovim_ex_finally(e: &mut ExCommand<'_>) {
     // SAFETY: Caller obeys `ex_finally` command and exception state contracts.
     unsafe {
         let s = stack(e);
@@ -192,7 +192,7 @@ pub(super) fn reovim_ex_finally(e: &mut ExCommand<'_>) {
         }
     }
 }
-pub(super) fn reovim_ex_endtry(e: &mut ExCommand<'_>) {
+pub fn reovim_ex_endtry(e: &mut ExCommand<'_>) {
     // SAFETY: Caller obeys `ex_endtry` Native Ex argument and pending value contracts.
     unsafe {
         let s = stack(e);

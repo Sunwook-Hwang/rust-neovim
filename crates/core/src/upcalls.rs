@@ -105,30 +105,6 @@ pub use self::{
     reovim_lua_run_script as nlua_run_script,
 };
 
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[inline(always)]
-pub unsafe extern "C-unwind" fn ex_lua(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_ex_lua(command) }
-}
-
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[inline(always)]
-pub unsafe extern "C-unwind" fn ex_luado(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_ex_luado(command) }
-}
-
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[inline(always)]
-pub unsafe extern "C-unwind" fn ex_luafile(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
-    unsafe { reovim_lua_ex_luafile(command) }
-}
-
 #[cfg(test)]
 pub use test_stubs::*;
 

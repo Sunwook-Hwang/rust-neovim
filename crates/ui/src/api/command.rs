@@ -73,8 +73,7 @@ const fn cstr_api_string(s: &'static CStr) -> String {
 }
 
 fn builtin_commands() -> &'static [lookup::Definition] {
-    // SAFETY: `lookup::commands()` points to the static `CMDNAMES` table of `CMD_SIZE` entries.
-    unsafe { slice::from_raw_parts(lookup::commands(), usercmd_retired::CMD_SIZE as usize) }
+    lookup::commands()
 }
 
 /// # Safety
@@ -851,7 +850,7 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
             let name = usize::try_from(ea.cmdidx)
                 .ok()
                 .and_then(|idx| builtin_commands().get(idx))
-                .map_or(ptr::null(), |def| def.name);
+                .map_or(ptr::null(), |def| def.name.as_ptr().cast());
             helpers::borrowed(name)
         };
         out.present |= CMD_BITS[0];
@@ -1380,7 +1379,7 @@ fn execute(
                     usize::try_from(ea.cmdidx)
                         .ok()
                         .and_then(|idx| builtin_commands().get(idx))
-                        .map_or(ptr::null(), |def| def.name)
+                        .map_or(ptr::null(), |def| def.name.as_ptr().cast())
                 };
                 if full.is_null() || !bytes(full).starts_with(cmd_bytes) {
                     fail(

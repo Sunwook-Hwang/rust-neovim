@@ -534,7 +534,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
             }
             (*e).forceit = i32::from(reovim_cmd_parse_bang(e.cast(), &mut p));
             if (*e).cmdidx >= 0 {
-                (*e).argt = (*super::lookup::commands().add((*e).cmdidx as usize)).flags;
+                (*e).argt = super::lookup::commands()[(*e).cmdidx as usize].flags;
             }
             (*e).arg = if (*e).cmdidx == id(23) {
                 p

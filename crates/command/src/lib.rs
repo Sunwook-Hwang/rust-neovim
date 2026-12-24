@@ -2,7 +2,6 @@
 #![allow(clippy::missing_safety_doc, dead_code, unused_imports)]
 
 pub(crate) use reovim_expr::value;
-pub(crate) use reovim_features::ex_cmd;
 pub(crate) use reovim_features::fold;
 pub(crate) use reovim_features::{profile, profile_retired};
 pub(crate) use reovim_state::*;

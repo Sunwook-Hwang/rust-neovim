@@ -1,6 +1,7 @@
 //! Built-in and user-command lookup retains Native table ordering and abbreviations.
 use super::arguments::reovim_cmd_one_letter;
 pub use crate::ex_cmds_table::Definition;
+use crate::ex_cmds_table::Handler;
 use crate::{
     allocation::reovim_xstrdup,
     completion::{
@@ -19,8 +20,8 @@ pub struct Modifier {
 }
 
 #[inline(always)]
-pub fn commands() -> *const Definition {
-    super::ex_docmd_retired::CMDNAMES.0.as_ptr()
+pub fn commands() -> &'static [Definition] {
+    &super::ex_docmd_retired::CMDNAMES
 }
 #[inline(always)]
 pub(crate) fn count() -> i32 {
@@ -45,10 +46,6 @@ pub(crate) fn modifiers() -> &'static [Modifier] {
 #[inline(always)]
 pub(crate) fn ids() -> &'static [i32] {
     &super::ex_docmd_retired::reovim_ex_lookup_ids
-}
-#[inline(always)]
-pub(crate) fn functions() -> &'static [*const c_void] {
-    &super::ex_docmd_retired::reovim_ex_lookup_functions.0
 }
 #[inline(always)]
 pub(crate) fn user_index() -> usize {
@@ -160,10 +157,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 (*eap).cmdidx = self::count();
             }
             while (*eap).cmdidx < self::count() {
-                let entry = &super::ex_docmd_retired::CMDNAMES.0[(*eap).cmdidx as usize];
-                let entry_name = core::ffi::CStr::from_ptr(entry.name.cast()).to_bytes();
+                let entry = &super::ex_docmd_retired::CMDNAMES[(*eap).cmdidx as usize];
+                let entry_name = entry.name.to_bytes();
                 if matches_c_prefix(entry_name, cmd_bytes, length as usize) {
-                    if !full.is_null() && *entry.name.add(length as usize) == 0 {
+                    if !full.is_null() && entry_name.len() == length as usize {
                         *full = 1;
                     }
                     break;
@@ -253,12 +250,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(cmd: *const u8, length: us
         let mut index = one_letter.unwrap_or(0);
         if one_letter.is_none() {
             while index < self::count() {
-                let entry_name = core::ffi::CStr::from_ptr(
-                    super::ex_docmd_retired::CMDNAMES.0[index as usize]
-                        .name
-                        .cast(),
-                )
-                .to_bytes();
+                let entry_name = commands()[index as usize].name.to_bytes();
                 if matches_c_prefix(entry_name, cmd_bytes, length) {
                     break;
                 }
@@ -269,27 +261,27 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(cmd: *const u8, length: us
     }
 }
 pub extern "C-unwind" fn reovim_cmd_get_argt(index: i32) -> u32 {
-    super::ex_docmd_retired::CMDNAMES.0[index as usize].flags
+    super::ex_docmd_retired::CMDNAMES[index as usize].flags
 }
 pub extern "C-unwind" fn reovim_cmd_is_loclist(index: i32) -> bool {
     if index < 0 || index >= self::count() {
         false
     } else {
-        // SAFETY: Bounds-checked `index` indexes static `CMDNAMES` whose `name` is NUL-terminated.
-        unsafe { *super::ex_docmd_retired::CMDNAMES.0[index as usize].name == b'l' }
+        commands()[index as usize].name.to_bytes().starts_with(b"l")
     }
 }
 pub extern "C-unwind" fn reovim_cmd_is_map(index: i32) -> bool {
-    if index < 0 {
-        return false;
-    }
-    let function = super::ex_docmd_retired::CMDNAMES.0[index as usize].function;
-    self::functions()[..5].contains(&function)
+    use Handler::{Abbreviate, Abclear, Map, Mapclear, Unmap};
+    let handler = handler(index);
+    matches!(handler, Some(Map | Unmap | Mapclear | Abbreviate | Abclear))
 }
 pub extern "C-unwind" fn reovim_cmd_is_ni(index: i32) -> bool {
-    index >= 0
-        && self::functions()[5..7]
-            .contains(&super::ex_docmd_retired::CMDNAMES.0[index as usize].function)
+    matches!(handler(index), Some(Handler::Ni | Handler::ScriptNi))
+}
+/// The handler of built-in command `index`; `None` for a user command.
+fn handler(index: i32) -> Option<Handler> {
+    let index = usize::try_from(index).ok()?;
+    commands().get(index).map(|command| command.handler)
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
@@ -339,7 +331,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
                 index,
             )
         } else {
-            super::ex_docmd_retired::CMDNAMES.0[index as usize].name
+            commands()[index as usize].name.as_ptr().cast()
         };
         (*result).data.string = reovim_xstrdup(name);
     }
@@ -350,7 +342,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_name(_context: *mut c_void, index
     if index >= self::count() {
         reovim_expand_user_command_name(index)
     } else {
-        super::ex_docmd_retired::CMDNAMES.0[index as usize].name
+        commands()[index as usize].name.as_ptr().cast_mut().cast()
     }
 }
 

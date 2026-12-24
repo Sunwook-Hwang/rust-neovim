@@ -615,18 +615,12 @@ fn pure_rust_ex_cmds_parser_matches_baseline_generated_header_when_present() {
             if let Some(v) = line.strip_prefix(".cmd_name = ") {
                 name = v.trim_end_matches(',').trim_matches('"').to_owned();
             } else if let Some(v) = line.strip_prefix(".cmd_func = ") {
-                let f = v
+                func = v
                     .trim_end_matches(',')
                     .trim_start_matches("(ex_func_T)&")
                     .trim_start_matches('&')
-                    .trim();
-                func = match f {
-                    "ex_spellrepall" => "reovim_spell_repall_direct",
-                    "ex_spellinfo" => "reovim_spell_info_direct",
-                    "ex_spelldump" => "reovim_spell_ex_dump_direct",
-                    other => other,
-                }
-                .to_owned();
+                    .trim()
+                    .to_owned();
             } else if let Some(v) = line.strip_prefix(".cmd_preview_func = ") {
                 let p = v.trim_end_matches(',').trim();
                 if p != "NULL" {

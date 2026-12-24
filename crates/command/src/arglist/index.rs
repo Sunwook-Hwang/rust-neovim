@@ -158,6 +158,6 @@ pub(super) fn reovim_arglist_dedupe(h: &Host) {
         }
     }
 }
-pub(super) fn reovim_ex_argdedupe(_e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_ex_argdedupe(_e: &mut ExCommand<'_>) {
     reovim_arglist_dedupe(super::retired::state_host());
 }

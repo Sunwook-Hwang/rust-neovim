@@ -1,8 +1,8 @@
 //! Window-local and shared argument lists. Neovim owns all entry and filename storage.
-mod all;
-mod commands;
+pub(crate) mod all;
+pub(crate) mod commands;
 mod edit;
-mod index;
+pub(crate) mod index;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod platform;
 mod query;
@@ -693,23 +693,12 @@ pub mod retired {
     pub extern "C-unwind" fn set_arglist(str_: *mut u8) {
         edit::reovim_arglist_replace(str_, state_host());
     }
-    pub(crate) use index::reovim_arglist_check_index_default as check_arg_idx;
-    pub(crate) use index::reovim_arglist_editing_index_default as editing_arg_idx;
-    crate::ex_cmd!(ex_argdedupe, index::reovim_ex_argdedupe);
     pub(crate) use all::reovim_arglist_ex_all as open_all;
     pub(crate) use commands::{
         reovim_arglist_argfile as do_argfile, reovim_arglist_rewind as rewind,
     };
-    crate::ex_cmd!(ex_previous, commands::reovim_arglist_previous);
-    crate::ex_cmd!(ex_rewind, commands::reovim_arglist_rewind);
-    crate::ex_cmd!(ex_last, commands::reovim_arglist_last);
-    crate::ex_cmd!(ex_argument, commands::reovim_arglist_argument);
-    crate::ex_cmd!(ex_next, commands::reovim_arglist_next);
-    crate::ex_cmd!(ex_args, commands::reovim_arglist_args);
-    crate::ex_cmd!(ex_argedit, commands::reovim_arglist_argedit);
-    crate::ex_cmd!(ex_argadd, commands::reovim_arglist_argadd);
-    crate::ex_cmd!(ex_argdelete, commands::reovim_arglist_argdelete);
-    crate::ex_cmd!(ex_all, all::reovim_arglist_ex_all);
+    pub(crate) use index::reovim_arglist_check_index_default as check_arg_idx;
+    pub(crate) use index::reovim_arglist_editing_index_default as editing_arg_idx;
     pub use query::reovim_arglist_all_default as arg_all;
     #[unsafe(export_name = "f_argc")]
     pub extern "C" fn f_argc(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {

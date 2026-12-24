@@ -133,7 +133,7 @@ fn main() {
     api_metadata(&out_dir, api_model.as_ref());
     lua_modules(&out_dir);
     options_table(&out_dir, &resolver);
-    ex_cmds_defs(&out_dir, &resolver);
+    ex_cmds_defs(&out_dir);
     api_keysets(&out_dir, api_model.as_ref());
     api_dispatch_wrappers(&out_dir, api_model.as_ref(), &resolver);
     lua_api_bindings(&out_dir, api_model.as_ref(), &resolver);
@@ -270,26 +270,20 @@ fn lua_modules(out_dir: &Path) {
 // 1. Ex command definitions (`ex_cmds.lua` -> `ex_cmds_defs.rs`)
 // ---------------------------------------------------------------------------
 
-fn ex_cmds_defs(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
+fn ex_cmds_defs(out_dir: &Path) {
     let ex_cmds_lua = spec_dir().join("ex_cmds.lua");
     if ex_cmds_lua.is_file() {
         println!("cargo:rerun-if-changed={}", ex_cmds_lua.display());
         let src = fs::read_to_string(&ex_cmds_lua)
             .unwrap_or_else(|e| panic!("read {}: {e}", ex_cmds_lua.display()));
         let table = build_codegen::ex_cmds::parse_ex_cmds_lua(&src);
-        let code = build_codegen::ex_cmds::render_ex_cmds_rs_with_resolver(&table, resolver);
+        let code = build_codegen::ex_cmds::render_ex_cmds_rs(&table);
         fs::write(out_dir.join("ex_cmds_defs.rs"), code).expect("write ex_cmds_defs.rs");
         return;
     }
 
     let Some(text) = read_env_file("REOVIM_EX_CMDS_DEFS") else {
-        let stub = "\
-pub const COMMAND_COUNT: i32 = 0;\n\
-pub static CMDNAMES: SyncCmdDefs<0> = SyncCmdDefs([]);\n\
-pub static CMDIDXS1: [u16; 26] = [0; 26];\n\
-pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
-        fs::write(out_dir.join("ex_cmds_defs.rs"), stub).expect("write ex_cmds_defs.rs");
-        return;
+        panic!("no spec/ex_cmds.lua and no REOVIM_EX_CMDS_DEFS");
     };
 
     // Fallback: parse `ex_cmds_defs.generated.h` when `spec/` is absent.
@@ -323,18 +317,12 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
             if let Some(v) = line.strip_prefix(".cmd_name = ") {
                 name = v.trim_end_matches(',').trim_matches('"').to_owned();
             } else if let Some(v) = line.strip_prefix(".cmd_func = ") {
-                let f = v
+                func = v
                     .trim_end_matches(',')
                     .trim_start_matches("(ex_func_T)&")
                     .trim_start_matches('&')
-                    .trim();
-                let mapped = match f {
-                    "ex_spellrepall" => "reovim_spell_repall_direct",
-                    "ex_spellinfo" => "reovim_spell_info_direct",
-                    "ex_spelldump" => "reovim_spell_ex_dump_direct",
-                    other => other,
-                };
-                func = mapped.to_owned();
+                    .trim()
+                    .to_owned();
             } else if let Some(v) = line.strip_prefix(".cmd_preview_func = ") {
                 let p = v.trim_end_matches(',').trim();
                 if p != "NULL" {
@@ -403,7 +391,7 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
         cmdidxs1,
         cmdidxs2,
     };
-    let code = build_codegen::ex_cmds::render_ex_cmds_rs_with_resolver(&table, resolver);
+    let code = build_codegen::ex_cmds::render_ex_cmds_rs(&table);
     fs::write(out_dir.join("ex_cmds_defs.rs"), code).expect("write ex_cmds_defs.rs");
 }
 

@@ -258,7 +258,7 @@ pub(crate) fn reovim_arglist_argfile(e: &mut ExCommand<'_>, arg: i32) {
     }
 }
 
-pub(super) fn reovim_arglist_previous(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_previous(e: &mut ExCommand<'_>) {
     let cur_idx = cur_arg_idx();
     let len = current_list_len();
     let target = previous_target(cur_idx, e.line2, len);
@@ -269,18 +269,18 @@ pub(crate) fn reovim_arglist_rewind(e: &mut ExCommand<'_>) {
     reovim_arglist_argfile(e, 0);
 }
 
-pub(super) fn reovim_arglist_last(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_last(e: &mut ExCommand<'_>) {
     let last = current_list_len() - 1;
     reovim_arglist_argfile(e, last);
 }
 
-pub(super) fn reovim_arglist_argument(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_argument(e: &mut ExCommand<'_>) {
     let cur_idx = cur_arg_idx();
     let target = argument_target(e.addr_count, e.line2, cur_idx);
     reovim_arglist_argfile(e, target);
 }
 
-pub(super) fn reovim_arglist_next(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_next(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
     let cur_idx = cur_arg_idx();
     let cur_buf =
@@ -305,7 +305,7 @@ pub(super) fn reovim_arglist_next(e: &mut ExCommand<'_>) {
     reovim_arglist_argfile(e, target);
 }
 
-pub(super) fn reovim_arglist_args(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_args(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
     let cmdidx = e.cmdidx;
     let has_arg = !e.arg().is_empty();
@@ -356,7 +356,7 @@ fn after(ex: &ExCommand<'_>) -> i32 {
     }
 }
 
-pub(super) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
     let cur_idx = cur_arg_idx();
     let (mlflags, has_full_name) = crate::value::window::host::curbuf_live()
@@ -377,7 +377,7 @@ pub(super) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
     }
 }
 
-pub(super) fn reovim_arglist_argadd(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_argadd(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
     reovim_arglist_edit(e.arg, ArglistAction::Add, after(e), false, h);
     update_title();
@@ -387,7 +387,7 @@ fn update_title() {
     crate::value::window::frame::maketitle();
 }
 
-pub(super) fn reovim_arglist_argdelete(e: &mut ExCommand<'_>) {
+pub(crate) fn reovim_arglist_argdelete(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
     if super::reovim_arglist_check_locked(h) == 0 {
         return;

@@ -34,7 +34,7 @@ fn should_skip_cond(
 }
 macro_rules! command {
     ($name:ident,$e:ident,$body:block) => {
-        pub(super) fn $name($e: &mut ExCommand<'_>) {
+        pub fn $name($e: &mut ExCommand<'_>) {
             // SAFETY: Command fields, Native state, and kernel services follow the Ex command contract.
             unsafe { $body }
         }

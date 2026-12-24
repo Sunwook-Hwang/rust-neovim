@@ -540,20 +540,6 @@ pub mod clean {
 
 // Exported C entry points of the retired `ex_eval.c`.
 
-crate::ex_cmd!(ex_eval, reovim_ex_eval);
-crate::ex_cmd!(ex_if, reovim_ex_if);
-crate::ex_cmd!(ex_endif, reovim_ex_endif);
-crate::ex_cmd!(ex_else, reovim_ex_else);
-crate::ex_cmd!(ex_while, reovim_ex_while);
-crate::ex_cmd!(ex_continue, reovim_ex_continue);
-crate::ex_cmd!(ex_break, reovim_ex_break);
-crate::ex_cmd!(ex_endwhile, reovim_ex_endwhile);
-crate::ex_cmd!(ex_throw, reovim_ex_throw);
-crate::ex_cmd!(ex_try, reovim_ex_try);
-crate::ex_cmd!(ex_catch, reovim_ex_catch);
-crate::ex_cmd!(ex_finally, reovim_ex_finally);
-crate::ex_cmd!(ex_endtry, reovim_ex_endtry);
-
 /// `void ex_endfunction(exarg_T *eap)`
 #[unsafe(export_name = "ex_endfunction")]
 pub extern "C-unwind" fn c_ex_endfunction(eap: *mut c_void) {

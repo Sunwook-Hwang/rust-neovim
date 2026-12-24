@@ -105,9 +105,9 @@ fn preview_height() -> i32 {
 }
 
 fn name(e: &Exarg) -> &'static [u8] {
-    let name = super::ex_docmd_retired::CMDNAMES.0[e.cmdidx as usize].name;
-    // SAFETY: The generated command table stores static NUL-terminated names.
-    unsafe { CStr::from_ptr(name.cast()) }.to_bytes()
+    super::ex_docmd_retired::CMDNAMES[e.cmdidx as usize]
+        .name
+        .to_bytes()
 }
 
 fn tag_command(ex: &Exarg, cmd_name: &[u8]) {

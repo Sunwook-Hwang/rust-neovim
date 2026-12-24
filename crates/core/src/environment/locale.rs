@@ -234,11 +234,11 @@ fn prefix_eq_ignore_ascii(left: &[u8], right: &[u8]) -> bool {
 }
 
 /// # Safety
-/// `eap` points to a valid `exarg_T` whose first field is `char *arg`.
-pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
+/// `eap` points to a valid `exarg_T`.
+pub unsafe extern "C-unwind" fn ex_language(eap: *mut crate::value::abi_types::Exarg) {
     // SAFETY: Caller guarantees `eap` points to a valid `exarg_T` with NUL-terminated `arg`.
     unsafe {
-        let arg = *eap;
+        let arg = (*eap).arg;
         let end = reovim_text_skiptowhite(arg);
         let len = end.offset_from(arg) as usize;
         let arg_prefix = core::slice::from_raw_parts(arg, len);

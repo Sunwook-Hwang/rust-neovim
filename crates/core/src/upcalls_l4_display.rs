@@ -119,30 +119,6 @@ unsafe extern "C-unwind" {
 }
 
 // DirectSymbolIndex-resolved C-ABI wrappers for Ex commands and Vimscript builtins in `reovim-display`.
-pub unsafe extern "C" fn ex_diffupdate(eap: *mut c_void) {
-    // SAFETY: `eap` is a live Ex command argument passed by `ex_docmd`.
-    unsafe { reovim_upcall_l4d_ex_diffupdate(eap) }
-}
-pub unsafe extern "C" fn ex_diffpatch(eap: *mut c_void) {
-    // SAFETY: `eap` is a live Ex command argument passed by `ex_docmd`.
-    unsafe { reovim_upcall_l4d_ex_diffpatch(eap) }
-}
-pub unsafe extern "C" fn ex_diffsplit(eap: *mut c_void) {
-    // SAFETY: `eap` is a live Ex command argument passed by `ex_docmd`.
-    unsafe { reovim_upcall_l4d_ex_diffsplit(eap) }
-}
-pub unsafe extern "C" fn ex_diffthis(eap: *mut c_void) {
-    // SAFETY: `eap` is a live Ex command argument passed by `ex_docmd`.
-    unsafe { reovim_upcall_l4d_ex_diffthis(eap) }
-}
-pub unsafe extern "C" fn ex_diffoff(eap: *mut c_void) {
-    // SAFETY: `eap` is a live Ex command argument passed by `ex_docmd`.
-    unsafe { reovim_upcall_l4d_ex_diffoff(eap) }
-}
-pub unsafe extern "C" fn ex_diffgetput(eap: *mut c_void) {
-    // SAFETY: `eap` is a live Ex command argument passed by `ex_docmd`.
-    unsafe { reovim_upcall_l4d_ex_diffgetput(eap) }
-}
 pub unsafe extern "C" fn f_diff_filler(a: *mut Value, r: *mut Value, _d: Data) {
     // SAFETY: `a` and `r` follow the Vimscript builtin contract.
     unsafe { reovim_upcall_l4d_f_diff_filler(a, r) }

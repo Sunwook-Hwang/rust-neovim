@@ -152,7 +152,7 @@ check_upcall!(
     unsafe extern "C-unwind" fn() -> bool
 );
 check_upcall!(
-    ex_lua,
+    reovim_lua_ex_lua,
     lua_retired::ex_lua,
     unsafe extern "C-unwind" fn(*mut ExCommand)
 );

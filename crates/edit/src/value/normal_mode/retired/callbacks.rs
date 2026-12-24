@@ -1118,8 +1118,7 @@ pub(in crate::value::normal_mode) fn finish_startup_timing() {
     }
 }
 pub(in crate::value::normal_mode) fn ascii_info() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { do_ascii(ptr::null_mut()) }
+    reovim_do_ascii();
 }
 pub(in crate::value::normal_mode) fn undo_timeline(step: i32) {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
