@@ -350,12 +350,14 @@ pub(crate) fn next_part(list: &mut &[u8], out: &mut [u8]) -> usize {
     len
 }
 
-/// `name` ends with its NUL.
-fn has_spl_extension(name: &[u8]) -> bool {
-    // SAFETY: both arguments are NUL-terminated.
+fn has_spl_extension(name: &CStr) -> bool {
+    let name = name.to_bytes_with_nul();
+    let extension = CStr::from_bytes_with_nul(&name[name.len().saturating_sub(5)..]);
     name.len() > 5
-        && name.last() == Some(&0)
-        && unsafe { fnamecmp(name[name.len() - 5..].as_ptr(), c".spl".as_ptr().cast()) } == 0
+        && extension.is_ok_and(|extension| {
+            // SAFETY: both arguments are NUL-terminated.
+            unsafe { fnamecmp(extension.as_ptr().cast(), c".spl".as_ptr().cast()) == 0 }
+        })
 }
 
 /// The languages `parse` found so far, and what it knows about the regions.
@@ -422,7 +424,8 @@ impl Collector {
         asked: bool,
         warned: bool,
     ) -> Result<(), Interrupted> {
-        let is_file = has_spl_extension(&self.name.text[..=len]);
+        let is_file =
+            CStr::from_bytes_with_nul(&self.name.text[..=len]).is_ok_and(has_spl_extension);
         let region = self.name.split_region(len, is_file);
         match (region, self.use_region) {
             (None, _) => self.dont_use_region = true,

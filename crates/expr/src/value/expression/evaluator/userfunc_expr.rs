@@ -12,6 +12,7 @@ use core::cell::Cell;
 use core::ffi::{CStr, c_void};
 use reovim_base::globals_retired::regex_program_embeds_state;
 use reovim_features::safe_facade::TypvalMut;
+use std::ffi::CString;
 
 pub(super) const MAX_LOCALS: usize = 16;
 const MAX_CALL_ARGS: usize = 8;
@@ -148,7 +149,7 @@ pub(super) enum Expr {
     Raw(Box<[u8]>),
     Int(i64),
     /// NUL-terminated string literal.
-    Str(Box<[u8]>),
+    Str(CString),
     /// Slot and the NUL-terminated name as written (for E121).
     Local(u8, Box<[u8]>),
     Arg(u8),
@@ -172,13 +173,13 @@ pub(super) enum Expr {
         depth: i32,
     },
     /// `subject =~ 'pat'`, `!~` (`kind` 7/8, case mode as in `Cmp`), or `match(subject,
-    /// 'pat')` (`kind` 0, `def` is `match`), with the pattern NUL-terminated.
+    /// 'pat')` (`kind` 0, `def` is `match`).
     Regex {
         kind: i32,
         ic: u8,
         def: Option<&'static Builtin>,
         subject: Box<Expr>,
-        pat: Box<[u8]>,
+        pat: CString,
         prog: CachedRegex,
     },
 }
@@ -390,8 +391,7 @@ impl<'a> Parser<'a, '_> {
                 _ => out.push(c),
             }
         }
-        out.push(0);
-        Some(Expr::Str(out.into_boxed_slice()))
+        Some(Expr::Str(CString::new(out).ok()?))
     }
 
     fn primary(&mut self) -> Option<Expr> {
@@ -604,9 +604,8 @@ impl<'a> EvalCtx<'a> {
     }
 }
 
-fn set_str_value(out: &mut Value, nul_terminated: &[u8]) {
-    let bytes = nul_terminated.strip_suffix(&[0]).unwrap_or(nul_terminated);
-    safe_tv::set_string_bytes(out, bytes);
+fn set_str_value(out: &mut Value, text: &CStr) {
+    safe_tv::set_string_bytes(out, text.to_bytes());
     out.lock = 0;
 }
 
@@ -904,7 +903,7 @@ fn cmp_ic(ic: u8) -> bool {
 /// `pattern_match`/`find_some_match` with the program kept in `prog`: byte offset of
 /// the first match in `text`.
 #[inline(never)]
-fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i64> {
+fn regex_find(pat: &CStr, prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i64> {
     let text_ptr = text.as_ptr().cast::<u8>();
     // SAFETY: 'cpoptions' is emptied around compile and exec, then restored; updated `program` is stored back.
     unsafe {
@@ -915,7 +914,7 @@ fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
             if !program.is_null() {
                 crate::regex::boundaries::reovim_regex_free_program(program.cast());
             }
-            program = crate::regex::reovim_vim_regcomp(pat.as_ptr(), 3).cast();
+            program = crate::regex::reovim_vim_regcomp(pat.as_ptr().cast(), 3).cast();
             prog.options.set(options);
             prog.embeds_state.set(regex_program_embeds_state());
         }
