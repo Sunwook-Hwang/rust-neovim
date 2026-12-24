@@ -10,14 +10,13 @@ pub(super) use crate::api::incoming::{
     reovim_api_indirect_reovim_lua_find_scope, reovim_api_indirect_reovim_std_try_enter,
     reovim_api_indirect_reovim_std_try_leave,
 };
-pub(super) use crate::maps::pmap_get_int;
 pub(super) use core::ffi::VaList;
 
 pub(super) use super::super::base64::entry_luaopen_base64 as luaopen_base64;
 pub(super) use super::super::spell::entry_luaopen_spell as luaopen_spell;
 pub(super) use super::super::xdiff::entry_nlua_xdl_diff as nlua_xdl_diff;
 pub(super) use crate::ex_eval::retired::c_aborting as aborting;
-pub(super) use crate::startup::globals_retired::{buffer_handles, cmdmod, window_handles};
+pub(super) use crate::startup::globals_retired::cmdmod;
 
 // External C / LuaJIT / vendored library functions.
 pub(super) use crate::ffi::luajit::lua_pushvfstring;

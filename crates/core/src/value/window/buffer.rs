@@ -157,7 +157,7 @@ fn buflist_findnr(number: i32) -> *mut c_void {
         0
     };
     let lookup = resolve_buf_lookup_number(number, alt_fnum);
-    eval_retired::reovim_buffer_lookup(lookup)
+    reovim_base::buffer_store::by_handle(lookup).map_or(ptr::null_mut(), |buf| buf.as_ptr())
 }
 fn buflist_findnr_live_mut<'a>(number: i32) -> Option<reovim_base::typed_refs::LiveBufferMut<'a>> {
     // SAFETY: `buflist_findnr` returns null or a live writable `buf_T*` from the editor buffer table.
@@ -2212,7 +2212,7 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
     };
     // SAFETY: Caller transfers ownership of a live `buf_T` being torn down on the main thread.
     unsafe {
-        eval_retired::reovim_buffer_unregister(live_buf.read(buf::NUMBER));
+        reovim_base::buffer_store::unlist_handle(live_buf.read(buf::NUMBER));
         let epoch = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count();
         *epoch = (*epoch).wrapping_add(1);
         free_buffer_stuff_live(&mut live_buf, 1);
@@ -3286,7 +3286,7 @@ fn buflist_new_live<'a>(
             let number = *next;
             live_buf.write(buf::NUMBER, number);
             *next = number.wrapping_add(1);
-            crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_register(live_buf.as_ptr(), number);
+            reovim_base::buffer_store::list_handle(number, live_buf.as_ref().raw());
             if *next < 0 {
                 super::host::buffer_number_overflow();
                 *next = 1;

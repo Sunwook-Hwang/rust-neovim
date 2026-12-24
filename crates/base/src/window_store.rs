@@ -12,6 +12,8 @@ use core::ffi::c_void;
 use std::cell::{RefCell, UnsafeCell};
 
 use crate::arena::{SlotArena, WindowId, WindowTag, report_stale};
+use crate::handle_index::HandleIndex;
+use crate::typed_refs::{self, WindowRef};
 
 /// Bytes of `win_T` in nvim's layout.
 const C_SIZE: usize = 10_992;
@@ -49,6 +51,24 @@ impl MatchIds {
 
 std::thread_local! {
     static STORE: RefCell<SlotArena<WindowTag, Window>> = const { RefCell::new(SlotArena::new()) };
+}
+
+static BY_HANDLE: HandleIndex<typed_refs::WindowTag> = HandleIndex::new();
+
+/// The window with this window ID, unless it was closed or never existed.
+// Kept out of line so handle 0 (the current window) stays inlined in callers.
+#[inline(never)]
+pub fn by_handle(handle: i32) -> Option<WindowRef> {
+    BY_HANDLE.get(handle)
+}
+
+pub fn list_handle(handle: i32, window: WindowRef) {
+    BY_HANDLE.list(handle, window);
+}
+
+/// To be called when the window is closed. A running autocommand can keep its memory for longer.
+pub fn unlist_handle(handle: i32) {
+    BY_HANDLE.unlist(handle);
 }
 
 impl WindowId {

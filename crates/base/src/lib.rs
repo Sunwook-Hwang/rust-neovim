@@ -39,8 +39,10 @@ pub mod frame_store;
 pub mod garray;
 pub mod garray_retired;
 
+pub mod buffer_store;
 pub mod globals_retired;
 pub mod grapheme;
+mod handle_index;
 pub mod hash;
 pub mod hashtab;
 pub mod hashtab_retired;

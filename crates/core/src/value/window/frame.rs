@@ -4324,7 +4324,7 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
             .fetch_add(1, core::sync::atomic::Ordering::Relaxed)
             .wrapping_add(1);
         w.write(win::HANDLE, next_id);
-        retired::reovim_window_register_window(w.as_ptr());
+        reovim_base::window_store::list_handle(next_id, w.raw());
         w.write(win::GRID_MOUSE, true);
         if let Some(live_grid) =
             reovim_base::typed_refs::LiveScreenGridMut::from_raw(w.field_ptr(win::GRID))
@@ -4461,7 +4461,7 @@ fn win_free(
     );
     // SAFETY: Caller transfers ownership of `live_win` being torn down on the editor main thread.
     unsafe {
-        retired::reovim_window_unregister_window(window);
+        reovim_base::window_store::unlist_handle(live_win.read(win::HANDLE));
         super::host::clear_folds(window);
         eval_retired::reovim_window_unlink_alist(live_win.read(win::ALIST));
         crate::value::window::eval_retired::reovim_window_block(true);

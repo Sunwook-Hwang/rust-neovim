@@ -91,7 +91,6 @@ pub static au_new_curbuf: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static au_pending_free_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static au_pending_free_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static aucmd_win_vec: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
-pub static buffer_handles: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static capture_ga: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static caught_stack: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static ch_before_blocking_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -147,7 +146,6 @@ pub static msg_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
 pub static msg_grid_adj: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static msg_list: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static namedfm: SyncCell<Align8<1728>> = SyncCell::new(Align8([0; 1728]));
-pub static namespace_ids: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0; 40]));
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
@@ -200,7 +198,6 @@ pub static textlock: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static typebuf: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static wim_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static window_handles: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static windowsVersion: Align8<22> = Align8([0; 22]);
 
 #[cfg(windows)]

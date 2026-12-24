@@ -8,8 +8,6 @@ const _: () = {
 #[cfg(feature = "exitfree")]
 use crate::allocation::reovim_arena_free_reuse_blks;
 #[cfg(feature = "exitfree")]
-use crate::maps::Map;
-#[cfg(feature = "exitfree")]
 use core::{ffi::c_void, ptr};
 
 #[cfg(feature = "exitfree")]
@@ -251,19 +249,6 @@ pub(crate) fn reovim_free_all_mem() {
         eval_clear();
         reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
         ctx_free_all();
-        for map in [
-            crate::startup::globals_retired::buffer_handles
-                .get()
-                .cast::<Map>(),
-            crate::startup::globals_retired::window_handles
-                .get()
-                .cast::<Map>(),
-        ] {
-            (allocation.free)((*map).set.keys.cast());
-            (allocation.free)((*map).set.hash.hash.cast());
-            (allocation.free)((*map).values.cast());
-            map.write_bytes(0, 1);
-        }
         grid_free_all_mem();
         stl_clear_click_defs(
             (*crate::startup::globals_retired::tab_page_click_defs

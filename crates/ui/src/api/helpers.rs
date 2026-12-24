@@ -14,7 +14,6 @@ use crate::{
     },
     event::unpacker,
     event_args::ApiValue,
-    maps::{self, Map},
     value::{
         self, Dict as VimDict, DictItem, Value,
         expression::evaluator::{self, parser::ScriptContext},
@@ -25,6 +24,7 @@ use core::{
     ffi::{CStr, VaList, c_void},
     mem, ptr,
 };
+use reovim_base::{buffer_store, window_store};
 use reovim_state::typed_refs::{
     BufferRef, LiveBuffer, LiveRef, LiveTabpage, LiveWindow, WindowRef,
 };
@@ -114,18 +114,6 @@ pub mod helpers_hf {
     #[inline(always)]
     pub(crate) fn max_column() -> i64 {
         i32::MAX as i64
-    }
-    #[inline(always)]
-    pub(crate) fn buffer_handles() -> *mut Map {
-        crate::startup::globals_retired::buffer_handles
-            .get()
-            .cast::<Map>()
-    }
-    #[inline(always)]
-    pub(crate) fn window_handles() -> *mut Map {
-        crate::startup::globals_retired::window_handles
-            .get()
-            .cast::<Map>()
     }
     #[inline(always)]
     pub(crate) fn exception() -> *mut *mut c_void {
@@ -1510,9 +1498,8 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
         reovim_base::editor_globals::set_did_emsg(s.emsg);
     }
 }
-pub unsafe fn find_buffer(handle: i32) -> *mut c_void {
-    // SAFETY: Global buffer handle map is live on the main thread.
-    unsafe { maps::pmap_get_int(helpers_hf::buffer_handles(), handle) }
+pub fn find_buffer(handle: i32) -> *mut c_void {
+    buffer_store::by_handle(handle).map_or(ptr::null_mut(), |buf| buf.as_ptr())
 }
 
 fn handle(id: i32, kind: HandleKind, err: &mut Error) -> *mut c_void {
@@ -1526,15 +1513,12 @@ fn handle(id: i32, kind: HandleKind, err: &mut Error) -> *mut c_void {
                 .map_or(ptr::null_mut(), LiveTabpage::as_ptr),
         };
     }
-    let handles = match kind {
-        HandleKind::Buffer => Some(helpers_hf::buffer_handles()),
-        HandleKind::Window => Some(helpers_hf::window_handles()),
-        HandleKind::Tabpage => None,
-    };
-    let p = match handles {
-        // SAFETY: Global handle map is live on the main thread.
-        Some(handles) => unsafe { maps::pmap_get_int(handles, id) },
-        None => {
+    let p = match kind {
+        HandleKind::Buffer => find_buffer(id),
+        HandleKind::Window => {
+            window_store::by_handle(id).map_or(ptr::null_mut(), |win| win.as_ptr())
+        }
+        HandleKind::Tabpage => {
             reovim_base::tabpage_store::by_handle(id).map_or(ptr::null_mut(), |tab| tab.as_ptr())
         }
     };

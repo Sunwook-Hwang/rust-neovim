@@ -426,10 +426,7 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
     let live_buf = if handle == 0 {
         crate::value::window::host::curbuf_live()
     } else {
-        reovim_base::typed_refs::LiveBuffer::from_raw(retired::pmap_get_int(
-            retired::buffer_handles.get().cast(),
-            handle,
-        ))
+        reovim_base::buffer_store::by_handle(handle).map(|buf| buf.as_live())
     };
     let Some(live_buf) = live_buf else {
         lua.raise_error("invalid buffer");
@@ -619,10 +616,9 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
 stdlib!(reovim_lua_std_fold,(state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let handle = lua.check_integer(1) as i32;
-    let window = retired::pmap_get_int(retired::window_handles.get().cast(), handle);
-    if window.is_null() {
+    let Some(window) = reovim_base::window_store::by_handle(handle) else {
         lua.raise_error("invalid window");
-    }
+    };
     let top = (lua.check_integer(2) as i32).wrapping_add(1);
     if top < 1 {
         lua.raise_error("invalid top");
@@ -631,7 +627,7 @@ stdlib!(reovim_lua_std_fold,(state:*mut State)->i32,{
     if top > bottom {
         lua.raise_error("invalid bot");
     }
-    crate::fold::retired::entry_foldUpdate(window, top, bottom);
+    crate::fold::retired::entry_foldUpdate(window.as_ptr(), top, bottom);
     0
 });
 
@@ -655,16 +651,12 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
             let enabled = lua.to_bool(-1);
             match bytes {
                 b"buf" => {
-                    buffer = retired::pmap_get_int(
-                        retired::buffer_handles.get().cast(),
-                        lua.check_integer(-1) as i32,
-                    )
+                    buffer = reovim_base::buffer_store::by_handle(lua.check_integer(-1) as i32)
+                        .map_or(ptr::null_mut(), |found| found.as_ptr())
                 }
                 b"win" => {
-                    window = retired::pmap_get_int(
-                        retired::window_handles.get().cast(),
-                        lua.check_integer(-1) as i32,
-                    )
+                    window = reovim_base::window_store::by_handle(lua.check_integer(-1) as i32)
+                        .map_or(ptr::null_mut(), |found| found.as_ptr())
                 }
                 b"log_level" => log_level = lua.check_integer(-1) as i32,
                 _ => {

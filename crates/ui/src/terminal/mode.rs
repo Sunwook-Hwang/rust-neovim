@@ -123,10 +123,8 @@ unsafe extern "C" fn reovim_terminal_set_terminal_winopts(s: &mut Mode) {
 unsafe extern "C" fn reovim_terminal_unset_terminal_winopts(s: &mut Mode) {
     unsafe {
         let h = retired::mode_host();
-        let win = crate::maps::pmap_get_int(
-            crate::startup::globals_retired::window_handles.get().cast(),
-            s.win_handle,
-        );
+        let win = reovim_base::window_store::by_handle(s.win_handle)
+            .map_or(ptr::null_mut(), |win| win.as_ptr());
         let mut opts: Terminal = ptr::null_mut();
         if !win.is_null() {
             let b: Terminal = read(win, h.win_buf);

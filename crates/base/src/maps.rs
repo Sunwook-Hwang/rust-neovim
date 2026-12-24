@@ -1,9 +1,6 @@
 //! Native map layouts with probing, ownership and rehashing performed in Rust.
 use crate::decoration::ApiString;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 const TOMBSTONE: u32 = u32::MAX;
 #[repr(C)]
 pub struct MapHash {
@@ -971,41 +968,6 @@ pub unsafe fn reovim_set_put(
 pub unsafe fn reovim_set_has(set: *mut Set, key: *const u8, size: usize, kind: u32) -> bool {
     // SAFETY: Caller upholds `reovim_mh_get`'s table and key readability contract.
     unsafe { reovim_mh_get(set, key, size, kind) != TOMBSTONE }
-}
-/// Pointer lookup under an `int` key, as `pmap_get(int)` does through `reovim_map_get`.
-///
-/// # Safety
-/// `map` is a live `PMap(int)`.
-// Kept out of line so handle 0 (the current buffer, window or tab page) stays inlined in callers.
-#[inline(never)]
-pub unsafe fn pmap_get_int(map: *mut Map, key: i32) -> *mut c_void {
-    // SAFETY: `map` is a live `PMap(int)` with valid `hash`, `keys`, and `values` arrays.
-    unsafe {
-        let map_ref = &*map;
-        let set_ref = &map_ref.set;
-        if set_ref.hash.buckets == 0 {
-            return ptr::null_mut();
-        }
-        let buckets = core::slice::from_raw_parts(set_ref.hash.hash, set_ref.hash.buckets as usize);
-        let keys = if set_ref.hash.keys == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(set_ref.keys, set_ref.hash.keys as usize * 4)
-        };
-        let values = if set_ref.hash.keys == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(
-                map_ref.values.cast::<*mut c_void>(),
-                set_ref.hash.keys as usize,
-            )
-        };
-        match probe_get_u32(buckets, keys, key as u32) {
-            Ok(Some(index)) => values[index as usize],
-            Ok(None) => ptr::null_mut(),
-            Err(TableFull) => abort(),
-        }
-    }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.

@@ -9,12 +9,7 @@
 )]
 
 use crate::options::OptionSet;
-use core::{
-    ffi::c_void,
-    ptr,
-    sync::atomic::{AtomicBool, AtomicI32, AtomicI64},
-};
-use reovim_base::typed_refs::{WindowRef, win};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64};
 
 /// Opaque by-value ABI shell matching C `WinConfig` (verified via cc probe: size 480, align 8).
 #[repr(C)]
@@ -28,8 +23,6 @@ const LOWEST_WIN_ID: i32 = 1000;
 /// `FR_LEAF`, `FR_ROW` (`buffer_defs.h`).
 const FR_LEAF: i32 = 0;
 const FR_ROW: i32 = 1;
-/// `LOGLVL_DBG` (`log.h`).
-use crate::startup::globals_retired::window_handles;
 
 #[inline]
 fn frame_layout_label(layout: i32) -> &'static str {
@@ -80,36 +73,6 @@ pub fn reovim_window_last_win_id() -> &'static AtomicI32 {
 }
 pub fn reovim_window_initial_snapshot() -> &'static AtomicBool {
     &did_initial_scroll_size_snapshot
-}
-pub unsafe extern "C" fn reovim_window_register_window(p: *mut c_void) {
-    let Some(win_ref) = WindowRef::from_raw(p) else {
-        return;
-    };
-    // SAFETY: Caller passes a live `win_T*` whose `handle` is stored in `window_handles`.
-    unsafe {
-        let handle = win_ref.read(win::HANDLE);
-        let slot = crate::foundations::map_retired::int_key::v_ptr::map_put_ref(
-            window_handles.get().cast(),
-            handle,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        *slot = win_ref.as_ptr();
-    }
-}
-pub unsafe extern "C" fn reovim_window_unregister_window(p: *mut c_void) {
-    let Some(win_ref) = WindowRef::from_raw(p) else {
-        return;
-    };
-    // SAFETY: Caller passes a live `win_T*` registered in `window_handles`.
-    unsafe {
-        let handle = win_ref.read(win::HANDLE);
-        crate::foundations::map_retired::int_key::v_ptr::map_del(
-            window_handles.get().cast(),
-            handle,
-            ptr::null_mut(),
-        );
-    }
 }
 /// # Safety
 /// Option callback ABI symbol exported for the options table.

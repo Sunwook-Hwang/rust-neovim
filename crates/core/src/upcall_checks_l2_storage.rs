@@ -41,10 +41,6 @@ check_upcall_l2s!(
     unsafe extern "C-unwind" fn() -> *mut i32
 );
 check_upcall_l2s!(
-    reovim_upcall_l2s_buffer_register,
-    unsafe extern "C-unwind" fn(*mut c_void, i32)
-);
-check_upcall_l2s!(
     reovim_upcall_l2s_buffer_check_current,
     unsafe extern "C-unwind" fn()
 );

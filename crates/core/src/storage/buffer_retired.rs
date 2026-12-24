@@ -16,7 +16,6 @@ use core::{
     ptr,
     sync::atomic::{AtomicI32, AtomicPtr, Ordering},
 };
-use reovim_base::typed_refs::BufferRef as TypedBufferRef;
 
 use crate::decoration::ApiString;
 use crate::upcalls_l6_ui::{
@@ -66,30 +65,6 @@ static lasticon: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 
 // Helpers named by `reovim_window_host`.
 
-/// `pmap_put(int)(&buffer_handles, number, buffer)`.
-///
-/// # Safety
-/// `buffer` is a live `buf_T`.
-pub unsafe extern "C" fn reovim_buffer_register(buffer: *mut c_void, number: i32) {
-    let raw = TypedBufferRef::from_raw(buffer).map_or(ptr::null_mut(), TypedBufferRef::as_ptr);
-    // SAFETY: `buffer_handles` is the main-thread global int->ptr map; `slot` points to a valid `*mut c_void` entry.
-    unsafe {
-        let empty: *mut c_void = ptr::null_mut();
-        let slot = crate::maps::reovim_map_put_ref(
-            crate::startup::globals_retired::buffer_handles
-                .get()
-                .cast::<crate::maps::Map>(),
-            (&raw const number).cast(),
-            size_of::<i32>(),
-            0, // REOVIM_KIND_int
-            size_of::<*mut c_void>(),
-            (&raw const empty).cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        *slot.cast::<*mut c_void>() = raw;
-    }
-}
 pub extern "C" fn reovim_buffer_free_count() -> *mut i32 {
     buf_free_count.as_ptr()
 }

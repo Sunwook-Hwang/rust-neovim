@@ -217,7 +217,7 @@ fn float_anchor_cstr(anchor_idx: i32) -> &'static core::ffi::CStr {
     }
 }
 
-// The 74 static callbacks of eval/window.c, in source order.
+// The 72 static callbacks of eval/window.c, in source order.
 
 pub use crate::autocmd::retired::is_aucmd_win as reovim_window_aucmd;
 pub extern "C" fn reovim_window_block(block: bool) {
@@ -451,10 +451,6 @@ pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
 pub(crate) extern "C" fn reovim_window_view_quickfix() {
     qf_view_result(true)
 }
-pub(crate) fn reovim_buffer_lookup(number: i32) -> *mut c_void {
-    // SAFETY: `buffer_handles` is the main-thread global buffer handle map.
-    unsafe { crate::maps::pmap_get_int(buffer_handles.get().cast(), number) }
-}
 pub use home_replace_save as reovim_buffer_replace_home;
 pub(crate) fn reovim_buffer_history_push(live_buf: &mut LiveBufferMut<'_>) {
     // kv_pushp(buf->b_wininfo); the new slot is left for the caller.
@@ -622,16 +618,6 @@ pub unsafe extern "C" fn reovim_buffer_apply_event(
     // SAFETY: Caller passes a valid (or NULL) `name` C string and `buf_T*`.
     unsafe { apply_autocmds(event, name, name, false, buffer) }
 }
-pub(crate) extern "C" fn reovim_buffer_unregister(number: i32) {
-    // SAFETY: `buffer_handles` is the main-thread global buffer handle map.
-    unsafe {
-        crate::foundations::map_retired::int_key::v_ptr::map_del(
-            buffer_handles.get().cast(),
-            number,
-            ptr::null_mut(),
-        );
-    }
-}
 pub(crate) use aubuflocal_remove as reovim_buffer_remove_local_autocommands;
 pub(crate) fn reovim_buffer_fix_filename_case(name: &mut [u8]) {
     if CASE_INSENSITIVE_FILENAME && name.last() == Some(&0) {
@@ -751,7 +737,6 @@ pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
     reovim_window_send_external_position as *const c_void,
     reovim_window_langmap_key as *const c_void,
     reovim_window_view_quickfix as *const c_void,
-    reovim_buffer_lookup as *const c_void,
     reovim_buffer_replace_home as *const c_void,
     reovim_buffer_history_push as *const c_void,
     reovim_buffer_history_view as *const c_void,
@@ -770,7 +755,6 @@ pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
     reovim_buffer_time_differs as *const c_void,
     reovim_buffer_file_pattern as *const c_void,
     reovim_buffer_apply_event as *const c_void,
-    reovim_buffer_unregister as *const c_void,
     reovim_buffer_remove_local_autocommands as *const c_void,
     reovim_buffer_fix_filename_case as *const c_void,
     reovim_buffer_may_end_visual as *const c_void,
@@ -794,7 +778,7 @@ pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
     reovim_write_store_file_info as *const c_void,
 ]);
 #[repr(transparent)]
-pub struct SyncCallbacks(pub [*const c_void; 74]);
+pub struct SyncCallbacks(pub [*const c_void; 72]);
 // SAFETY: Function pointers in `SyncCallbacks` are immutable static code addresses.
 unsafe impl Sync for SyncCallbacks {}
 
@@ -894,7 +878,6 @@ pub(crate) use crate::startup::globals_retired::au_new_curbuf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_buf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_win;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
-use crate::startup::globals_retired::buffer_handles;
 use crate::startup::globals_retired::cmdline_win;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::cmdwin_buf;

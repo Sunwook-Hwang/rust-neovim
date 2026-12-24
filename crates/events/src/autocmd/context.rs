@@ -4,7 +4,6 @@ use crate::value::window::host;
 use crate::{
     event::multiqueue::{self, Event},
     hashtab,
-    maps::{self, Map},
     script::api_object::{ApiError, ApiObject},
     value::{
         self, Dict, Payload, Value,
@@ -198,18 +197,9 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
             if append {
                 super::retired::win_append(*LAST_WINDOW, temporary, ptr::null_mut());
                 let key = *field::<i32>(temporary, WINDOW[0]);
-                let initial = ptr::null_mut::<c_void>();
-                *maps::reovim_map_put_ref(
-                    HANDLES,
-                    ptr::addr_of!(key).cast(),
-                    4,
-                    0,
-                    size_of::<*mut c_void>(),
-                    ptr::addr_of!(initial).cast(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                )
-                .cast::<*mut c_void>() = temporary;
+                if let Some(window) = reovim_base::typed_refs::WindowRef::from_raw(temporary) {
+                    reovim_base::window_store::list_handle(key, window);
+                }
                 super::retired::reovim_autocmd_configure_window(temporary);
             }
             let acd = reovim_base::option_values::AUTOCHDIR.get();
@@ -253,17 +243,7 @@ fn restore(save: &mut AutoCommandSave) {
             }
             *field::<i32>(*buffer, engine::BUFFER[4]) -= 1;
             super::retired::win_remove(*current, ptr::null_mut());
-            let mut key = *field::<i32>(*current, WINDOW[0]);
-            let mut old = ptr::null_mut::<c_void>();
-            maps::reovim_map_del(
-                HANDLES,
-                ptr::addr_of_mut!(key).cast(),
-                4,
-                0,
-                size_of::<*mut c_void>(),
-                ptr::addr_of_mut!(old).cast(),
-                ptr::null_mut(),
-            );
+            reovim_base::window_store::unlist_handle(*field::<i32>(*current, WINDOW[0]));
             let grid = (*current).cast::<u8>().add(WINDOW[3]).cast::<c_void>();
             if !(*field::<*mut c_void>(grid, WINDOW[4])).is_null() {
                 super::retired::ui_comp_remove_grid(grid.cast());
@@ -595,8 +575,6 @@ pub(crate) const LAST_WINDOW: *const *mut c_void = crate::startup::globals_retir
     .get()
     .cast_const()
     .cast();
-/// `&window_handles`
-pub(crate) const HANDLES: *mut Map = crate::startup::globals_retired::window_handles.get().cast();
 /// `{offsetof(buf_T, b_prompt_insert), offsetof(buf_T, b_s), offsetof(buf_T, b_ml.ml_mfp), offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, handle)}`
 pub(crate) const BUFFER: [usize; 5] = [
     reovim_base::typed_refs::buf::PROMPT_INSERT.offset(),

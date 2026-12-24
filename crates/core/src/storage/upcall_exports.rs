@@ -35,7 +35,6 @@ upcall_export!(
 upcall_export!(reovim_upcall_l2s_buffer_empty, (b: *mut c_void) -> bool, super::buffer::buf_is_empty(b));
 upcall_export!(reovim_upcall_l2s_buffer_free_count, () -> *mut i32, super::buffer_retired::reovim_buffer_free_count());
 upcall_export!(reovim_upcall_l2s_buffer_next_number, () -> *mut i32, super::buffer_retired::reovim_buffer_next_number());
-upcall_export!(reovim_upcall_l2s_buffer_register, (buffer: *mut c_void, number: i32), super::buffer_retired::reovim_buffer_register(buffer, number));
 upcall_export!(
     reovim_upcall_l2s_buffer_check_current,
     (),
