@@ -1512,12 +1512,6 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
 /// Redraws all invalidated regions, windows, statuslines, and mode displays.
 pub fn reovim_update_screen() -> i32 {
     let h = &Screen;
-    if !is_redrawing_now()
-        || reovim_base::editor_globals::updating_screen()
-        || reovim_cmdline_number_prompt(crate::message::host::command_mode())
-    {
-        return 0;
-    }
     // SAFETY: Grids, windows, buffers, highlights, and compositor globals are live on the main thread.
     unsafe {
         if SCREEN_FLAGS.with(|f| f.may_intro.get()) && !retired::may_show_intro() {
@@ -1531,6 +1525,13 @@ pub fn reovim_update_screen() -> i32 {
         }
         if reovim_base::editor_globals::need_diff_redraw() {
             reovim_display::diff::reovim_diff_redraw(true);
+        }
+        // Only after the postponed diff update: folds of every window wait for it, drawn or not.
+        if !is_redrawing_now()
+            || reovim_base::editor_globals::updating_screen()
+            || reovim_cmdline_number_prompt(crate::message::host::command_mode())
+        {
+            return 0;
         }
         let mut kind = reovim_base::editor_globals::must_redraw();
         reovim_base::editor_globals::set_must_redraw(0);
