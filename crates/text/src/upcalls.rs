@@ -7,6 +7,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l2_undo_msg_ext_set_kind(
         kind: reovim_base::message_kind::MessageKind,
     );
+    pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> i32;
     pub safe fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32;
     pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool;
@@ -98,7 +99,6 @@ unsafe extern "C-unwind" {
         force: bool,
         buf: *mut c_void,
     ) -> bool;
-    pub fn reovim_upcall_l4e_do_cmdline_cmd(cmd: *const u8) -> i32;
     pub fn reovim_upcall_l6s_redraw_later(w: *mut c_void, kind: i32);
     pub fn reovim_upcall_l3_syn_can_spell(w: *mut c_void, lnum: i32, col: i32) -> bool;
     pub fn reovim_upcall_l6u_syn_present(w: *mut c_void) -> bool;

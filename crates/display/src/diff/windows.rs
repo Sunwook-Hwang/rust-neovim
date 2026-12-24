@@ -64,12 +64,9 @@ fn diff_split_flags(diff_flags: i32) -> i32 {
 }
 
 fn horizontal_scroll(enable: bool) {
-    // SAFETY: `p_sbo` holds a live NUL-terminated global string option; cmdline dispatch is valid here.
-    unsafe {
-        let sbo = reovim_base::option_values::SCROLLOPT.read();
-        if let Some(command) = horizontal_scroll_command(sbo.to_bytes(), enable) {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(command.as_ptr().cast());
-        }
+    let sbo = reovim_base::option_values::SCROLLOPT.read();
+    if let Some(command) = horizontal_scroll_command(sbo.to_bytes(), enable) {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(command);
     }
 }
 

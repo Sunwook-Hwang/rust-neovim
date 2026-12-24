@@ -13,6 +13,13 @@ macro_rules! c {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_command::upcall_exports::$n;
     };
 }
+/// A downcall both sides declare as a safe Rust function.
+macro_rules! r {
+    ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: fn($($t),*) $(-> $r)? = reovim_command::upcall_exports::$n;
+    };
+}
 
 c!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (*mut u8, *mut *mut u8, *mut N) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_get_arglist_name, (&reovim_base::expand::Expand, N) -> *mut u8);
@@ -48,7 +55,9 @@ c!(reovim_upcall_l4e_set_pressedreturn, (B));
 c!(reovim_upcall_l4e_get_address, (*mut Exarg, *mut *mut u8, N, B, B, N, N, *mut U) -> N);
 c!(reovim_upcall_l4e_append_redir, (*mut u8, usize, U, U));
 c!(reovim_upcall_l4e_ex_file, (*mut Exarg));
-c!(reovim_upcall_l4e_do_cmdline_cmd, (U) -> N);
+r!(reovim_upcall_l4e_do_cmdline_cmd, (&core::ffi::CStr) -> N);
+// `reovim-text` lies below the crate of `upcalls_l4_eval` and declares it itself.
+const _: fn(&core::ffi::CStr) -> N = reovim_text::upcalls::reovim_upcall_l4e_do_cmdline_cmd;
 c!(reovim_upcall_l4e_do_exedit, (*mut Exarg, V));
 c!(reovim_upcall_l4e_ex_errmsg, (U, U) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_find_nextcmd, (U) -> *mut u8);

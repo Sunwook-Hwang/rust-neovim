@@ -57,8 +57,7 @@ use crate::upcalls_l6_api::{
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_string as ctx_read_shada;
 
 fn ctx_command(cmd: &core::ffi::CStr) -> i32 {
-    // SAFETY: `cmd` is a valid NUL-terminated Vim Ex command string.
-    unsafe { do_cmdline_cmd(cmd.as_ptr().cast()) }
+    do_cmdline_cmd(cmd)
 }
 
 fn ctx_get_shada() -> OptionValue {

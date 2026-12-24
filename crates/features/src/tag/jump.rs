@@ -315,7 +315,9 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                     (*cursor).line = 1;
                     (*cursor).col = 0;
                     (*cursor).extra = 0;
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(pattern);
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
+                        core::ffi::CStr::from_ptr(pattern.cast()),
+                    );
                     ret = 1;
                     if reovim_base::editor_globals::secure() == 2 {
                         crate::message::reovim_wait_return(1);

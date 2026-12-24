@@ -230,10 +230,13 @@ fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> Dict {
 pub(crate) fn command(cmd: String, e: &mut Error) {
     let mut s = helpers::TryState::default();
     begin(&mut s);
-    // SAFETY: Main-thread command execution with valid `ApiString` `cmd`.
-    unsafe {
-        crate::command::services::reovim_do_cmdline_cmd(cmd.data);
-    }
+    let text = if cmd.data.is_null() {
+        c""
+    } else {
+        // SAFETY: the text of a String is NUL-terminated and outlives the command.
+        unsafe { core::ffi::CStr::from_ptr(cmd.data.cast()) }
+    };
+    crate::command::services::run_command(text);
     end(&s, e);
 }
 

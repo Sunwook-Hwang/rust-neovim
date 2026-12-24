@@ -1226,7 +1226,9 @@ pub(crate) fn sign_jump(id: i32, group: Option<&CStr>, buffer: BufferRef) -> i32
             let name_bytes = live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::FNAME);
             let mut cmd = vec![0u8; name_bytes.len() + 24];
             let _ = format_sign_jump_edit_cmd_into(&mut cmd, i64::from(line), name_bytes);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd.as_mut_ptr());
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
+                core::ffi::CStr::from_bytes_until_nul(&cmd).unwrap_or_default(),
+            );
         }
         (host_fold_open())();
     }

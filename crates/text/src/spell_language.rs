@@ -184,11 +184,6 @@ fn lock_current_buffer(change: i32) {
     }
 }
 
-fn run_command(command: &CStr) {
-    // SAFETY: `command` is NUL-terminated.
-    unsafe { do_cmdline_cmd(command.as_ptr().cast()) };
-}
-
 fn pattern(buffer: &[u8]) -> &CStr {
     CStr::from_bytes_until_nul(buffer).unwrap_or_default()
 }
@@ -249,7 +244,7 @@ fn report_missing(lang: &[u8]) {
                 b"')|set spell",
             ],
         );
-        run_command(pattern(&command));
+        do_cmdline_cmd(pattern(&command));
     } else {
         let encoding = characters::encoding_bytes();
         smsg_fmt(
