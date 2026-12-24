@@ -77,7 +77,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_or_c_free_all_options() {
         crate::options::option_retired::c_free_all_options()
     }
 }
-upcall_opt_host!(reovim_upcall_opt_or_c_get_flp_value, (buffer: *mut c_void) -> *mut u8, crate::options::reovim_get_flp_value);
 #[unsafe(export_name = "reovim_upcall_opt_or_c_get_option")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_get_option(index: i32) -> *mut c_void {
     crate::options::option_retired::c_get_option(index)
@@ -161,7 +160,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_option_value(
 }
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_option_value_for, (index: i32, flags: i32, scope: i32, from: *mut c_void, error: *mut crate::script::api_object::ApiError) -> OptionValue, crate::options::reovim_get_option_value_for);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_scrolloff_value, (window: *mut c_void) -> i64, crate::options::reovim_get_scrolloff_value);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_showbreak_value, (window: *mut c_void) -> *mut u8, crate::options::reovim_get_showbreak_value);
+
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_tty_option, (name: *const u8) -> OptionValue, crate::options::reovim_get_tty_option);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_vimoption, (name: OptionString, flags: i32, buffer: *mut c_void, window: *mut c_void, arena: *mut c_void, error: *mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, crate::options::reovim_get_vimoption);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_get_winbuf_options")]

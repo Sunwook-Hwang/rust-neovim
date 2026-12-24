@@ -86,10 +86,10 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
             vp::reovim_validate_virtcol(w);
             let mut col = *virt;
             if col > first {
-                let showbreak = crate::options::reovim_get_showbreak_value(w);
-                if *showbreak != 0 {
-                    col -= crate::value::normal_mode::retired::vim_strsize(showbreak);
-                }
+                let live = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live();
+                col -= reovim_base::option_values::with_showbreak(live, |text| {
+                    crate::value::normal_mode::retired::vim_strsize(text.as_ptr().cast())
+                });
             }
             let code = crate::utf8::reovim_utf_ptr2char(
                 crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),

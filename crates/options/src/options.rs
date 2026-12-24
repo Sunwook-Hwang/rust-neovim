@@ -281,10 +281,11 @@ pub extern "C" fn reovim_did_set_backupext_or_patchmode(_args: *mut OptionSet) -
         ptr::null()
     }
 }
-option_cb!(reovim_did_set_breakat, (_args:*mut OptionSet) -> *const u8, {
-    reovim_base::editor_globals::set_breakat(if (*BREAKAT).is_null() { &[] } else { bytes(*BREAKAT) });
+/// 'breakat' was set: keep the table of its characters.
+pub extern "C" fn reovim_did_set_breakat(_args: *mut OptionSet) -> *const u8 {
+    reovim_base::editor_globals::set_breakat(reovim_base::option_values::BREAKAT.read().to_bytes());
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_breakindentopt, (args:*mut OptionSet) -> *const u8, {
     let window = (*args).window;
     let variable = (*args).variable.cast::<*mut u8>();
@@ -313,9 +314,10 @@ option_cb!(reovim_did_set_commentstring, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_completeopt, (args:*mut OptionSet) -> *const u8, {
     let buffer = BufferRef::from_raw_unchecked((*args).buffer);
     let local = (*args).flags & 2 != 0;
-    let value = if local { buffer.read(buf::COMPLETE) } else { *COMPLETE_OPTIONS };
+    let global = reovim_base::option_values::COMPLETEOPT.read();
+    let value = if local { buffer.as_live().read_cstr_bytes(buf::COMPLETE) } else { global.to_bytes() };
     if !local && (*args).flags & 1 == 0 { buffer.write(buf::COMPLETE_FLAGS, 0); }
-    let Some(parsed) = string_flags(bytes(value), COMPLETE_VALUES, true) else { return crate::options::host::invalid_argument(); };
+    let Some(parsed) = string_flags(value, COMPLETE_VALUES, true) else { return crate::options::host::invalid_argument(); };
     if local { buffer.write(buf::COMPLETE_FLAGS, parsed); } else { COT_FLAGS.set(parsed); }
     ptr::null()
 });
@@ -642,13 +644,7 @@ export!(reovim_get_scrolloff_value, (window:*mut c_void) -> i64, {
     let local = WindowRef::from_raw_unchecked(window).read(win::SCROLLOFF);
     if local < 0 { reovim_base::option_values::SCROLLOFF.get() } else { local }
 });
-export!(reovim_get_showbreak_value, (window:*mut c_void) -> *mut u8, {
-    let value = WindowRef::from_raw_unchecked(window).read(win::SHOWBREAK);
-    if value.is_null() || *value == 0 { return *SHOWBREAK; }
-    // Short-circuit at the first mismatch or NUL; never scan a long prefix.
-    if *value == b'N' && *value.add(1) == b'O' && *value.add(2) == b'N'
-        && *value.add(3) == b'E' && *value.add(4) == 0 { crate::options::host::empty() } else { value }
-});
+
 /// 'completeitemalign' was set: keep its parsed form for the popup menu.
 pub extern "C" fn reovim_did_set_completeitemalign(_args: *mut OptionSet) -> *const u8 {
     let Some(flags) = parse::parse_completeitemalign(
@@ -1341,13 +1337,14 @@ option_cb!(reovim_did_set_spelllang, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_virtualedit, (args:*mut OptionSet) -> *const u8, {
     let window=(*args).window;
     let local=(*args).flags&2!=0;
-    let value=if local {WindowRef::from_raw_unchecked(window).read(win::VIRTUALEDIT)} else {*VIRTUALEDIT};
+    let global=reovim_base::option_values::VIRTUALEDIT.read();
+    let value=if local {WindowRef::from_raw_unchecked(window).as_live().read_cstr_bytes(win::VIRTUALEDIT)} else {global.to_bytes()};
     let store=|flags:u32| if local {WindowRef::from_raw_unchecked(window).write(win::VIRTUAL_FLAGS,flags)} else {VE_FLAGS.set(flags)};
-    if local && *value==0{store(0);}
+    if local && value.is_empty(){store(0);}
     else {
-        let Some(parsed)=string_flags(bytes(value),VIRTUAL_VALUES,true) else {return crate::options::host::invalid_argument();};
+        let Some(parsed)=string_flags(value,VIRTUAL_VALUES,true) else {return crate::options::host::invalid_argument();};
         store(parsed);
-        if bytes(value)!=bytes((*args).old.string.data){
+        if value!=bytes((*args).old.string.data){
             crate::value::window::host::validate_virtual_column(window);
             crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(window,WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_COLUMN));
         }
@@ -4320,10 +4317,6 @@ pub extern "C" fn reovim_option_is_global_only(index: i32) -> bool {
 pub extern "C" fn reovim_option_is_window_local(index: i32) -> bool {
     option_single_scope(index, 1)
 }
-export!(reovim_get_flp_value, (buffer:*mut c_void) -> *mut u8, {
-    let value = BufferRef::from_raw_unchecked(buffer).read(buf::FORMATLIST);
-    if value.is_null() || *value == 0 { *reovim_base::option_values::FORMATLISTPAT.as_ptr() } else { value }
-});
 
 #[repr(C)]
 pub struct OptionFoldField {

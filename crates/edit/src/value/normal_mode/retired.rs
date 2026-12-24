@@ -1735,10 +1735,7 @@ pub(crate) mod host_retired {
     pub(crate) fn commands() -> *const crate::value::normal_mode::command_index::NormalCommand {
         (&raw const NV_CMDS).cast()
     }
-    #[inline(always)]
-    pub(crate) fn showbreak() -> *mut *mut u8 {
-        globals::p_sbr.get().cast()
-    }
+
     #[inline(always)]
     pub(crate) fn empty_option() -> *mut u8 {
         globals::empty_string_option.get().cast()

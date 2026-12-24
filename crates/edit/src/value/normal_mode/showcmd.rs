@@ -86,41 +86,6 @@ fn with_showcmd_state<R>(f: impl FnOnce(&mut ShowcmdState) -> R) -> R {
     SHOWCMD_STATE.with(|cell| f(&mut cell.borrow_mut()))
 }
 
-/// Unwind-safe RAII guard that temporarily clears global `'showbreak'` and window-local
-/// `w_p_sbr` while measuring Visual-block virtual columns, restoring both on drop.
-struct ShowbreakGuard {
-    saved_global: *mut u8,
-    saved_local: *mut u8,
-}
-
-fn swap_showbreak(global: *mut u8, local: *mut u8) -> (*mut u8, *mut u8) {
-    let prev_local = crate::value::normal_mode::retired::callbacks::with_curwin_mut(|w| {
-        let prev = w.read(reovim_state::typed_refs::win::SHOWBREAK);
-        w.write(reovim_state::typed_refs::win::SHOWBREAK, local);
-        prev
-    });
-    // SAFETY: Single-threaded editor runtime; `host::showbreak()` is a live `*mut *mut u8`.
-    let prev_global = unsafe { crate::value::normal_mode::host::showbreak().replace(global) };
-    (prev_global, prev_local)
-}
-
-impl ShowbreakGuard {
-    fn clear_for_block_measure() -> Self {
-        let empty = crate::value::normal_mode::host::empty_option();
-        let (saved_global, saved_local) = swap_showbreak(empty, empty);
-        Self {
-            saved_global,
-            saved_local,
-        }
-    }
-}
-
-impl Drop for ShowbreakGuard {
-    fn drop(&mut self) {
-        let _ = swap_showbreak(self.saved_global, self.saved_local);
-    }
-}
-
 fn with_showcmd_buf_mut<R>(f: impl FnOnce(&mut [u8]) -> R) -> R {
     reovim_base::editor_globals::update_showcmd_buf(|buf| f(buf))
 }
@@ -275,7 +240,7 @@ fn selection_size() {
     let (_, bottom) = crate::value::normal_mode::retired::callbacks::fold_range(bottom_line);
     let lines = bottom - top + 1;
     let spec = if reovim_base::editor_globals::visual_mode() == CTRL_V {
-        let _guard = ShowbreakGuard::clear_for_block_measure();
+        let _guard = crate::value::operators::retired::ShowbreakGuard::enter();
         let (mut left, mut right) = (0, 0);
         let (mut cur_copy, mut anchor_copy) = (cur, anchor);
         crate::value::normal_mode::retired::callbacks::vcols(

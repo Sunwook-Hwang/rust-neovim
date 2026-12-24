@@ -59,20 +59,22 @@ pub(super) unsafe fn kernel_special(
                 middle = tab_cell(win_ref, 3);
                 last = tab_cell(win_ref, 4);
             }
-            let showbreak = crate::options::reovim_get_showbreak_value(w);
-            if *showbreak != 0
+            let live_win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live();
+            if reovim_base::option_values::has_showbreak(live_win)
                 && line.virtual_column == line.showbreak_column
                 && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::WRAP)
                     != 0
             {
-                virtual_column -= crate::text_unicode::reovim_text_clusters(
-                    showbreak,
-                    0,
-                    false,
-                    crate::grapheme::utf8proc_grapheme_break_stateful,
-                    crate::value::mbyte::arabic_shaping(),
-                );
+                virtual_column -= reovim_base::option_values::with_showbreak(live_win, |text| {
+                    crate::text_unicode::reovim_text_clusters(
+                        text.as_ptr().cast(),
+                        0,
+                        false,
+                        crate::grapheme::utf8proc_grapheme_break_stateful,
+                        crate::value::mbyte::arabic_shaping(),
+                    )
+                });
             }
             let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::BUFFER);

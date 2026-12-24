@@ -6,7 +6,10 @@
 //! The generated table (`core/build_codegen/options.rs`) derives its pointer from
 //! `as_ptr()`; that is the only place that needs the address of an option by index.
 
+use core::ffi::CStr;
 use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+
+use crate::typed_refs::{LiveWindow, win};
 
 pub use crate::option_text::{
     LetterOption, OptionText, OptionTextRef, OverriddenOption, StringOption,
@@ -447,6 +450,8 @@ pub static BACKUPEXT: StringOption = StringOption::new();
 pub static BACKUPSKIP: StringOption = StringOption::new();
 /// Global `'belloff'` (`p_bo`).
 pub static BELLOFF: StringOption = StringOption::new();
+/// Global `'breakat'` (`p_breakat`).
+pub static BREAKAT: StringOption = StringOption::new();
 /// Global `'bufhidden'` (`p_bh`).
 pub static BUFHIDDEN: StringOption = StringOption::new();
 /// Global `'buftype'` (`p_bt`).
@@ -479,6 +484,8 @@ pub static COMPLETE: StringOption = StringOption::new();
 pub static COMPLETEFUNC: StringOption = StringOption::new();
 /// Global `'completeitemalign'` (`p_cia`).
 pub static COMPLETEITEMALIGN: StringOption = StringOption::new();
+/// Global `'completeopt'` (`p_cot`).
+pub static COMPLETEOPT: StringOption = StringOption::new();
 /// Global `'cpoptions'` (`p_cpo`).
 pub static CPOPTIONS: StringOption = StringOption::new();
 /// Global `'debug'` (`p_debug`).
@@ -669,6 +676,32 @@ pub fn shortmess(flag: u8) -> bool {
     SHORTMESS.has(flag) || (matches!(flag, b'r' | b'm' | b'l' | b'w') && SHORTMESS.has(b'a'))
 }
 
+/// Global `'showbreak'` (`p_sbr`).
+pub static SHOWBREAK: StringOption = StringOption::new();
+
+/// Whether wrapped lines of `window` start with a text: C `*get_showbreak_value(wp) != NUL`.
+#[inline]
+pub fn has_showbreak(window: LiveWindow<'_>) -> bool {
+    match window.first_byte(win::SHOWBREAK) {
+        0 => SHOWBREAK.first_byte() != 0,
+        b'N' => window.read_cstr(win::SHOWBREAK) != Some(c"NONE"),
+        _ => true,
+    }
+}
+
+/// Call `read` with the text in front of the wrapped lines of `window`, which is the global
+/// value unless the window has its own: C `get_showbreak_value()`.
+#[inline]
+pub fn with_showbreak<R>(window: LiveWindow<'_>, read: impl FnOnce(&CStr) -> R) -> R {
+    if window.first_byte(win::SHOWBREAK) == 0 {
+        return read(&SHOWBREAK.read());
+    }
+    match window.read_cstr(win::SHOWBREAK).unwrap_or_default() {
+        local if local == c"NONE" => read(c""),
+        local => read(local),
+    }
+}
+
 /// Global `'showcmdloc'` (`p_sloc`).
 pub static SHOWCMDLOC: StringOption = StringOption::new();
 /// Global `'spellcapcheck'` (`p_spc`).
@@ -725,6 +758,8 @@ pub static VERBOSEFILE: StringOption = StringOption::new();
 pub static VIEWDIR: StringOption = StringOption::new();
 /// Global `'viewoptions'` (`p_vop`).
 pub static VIEWOPTIONS: StringOption = StringOption::new();
+/// Global `'virtualedit'` (`p_ve`).
+pub static VIRTUALEDIT: StringOption = StringOption::new();
 /// Global `'whichwrap'` (`p_ww`).
 pub static WHICHWRAP: LetterOption = LetterOption::new();
 /// Global `'wildignore'` (`p_wig`).

@@ -21,7 +21,6 @@ pub(super) use crate::input::edit::retired::{
 pub(crate) use crate::input::edit::ui::reovim_get_nolist_virtcol as get_nolist_virtcol;
 pub(super) use crate::input::os::retired::line_breakcheck;
 use crate::message::{emsg, emsg_cstr};
-use crate::options::copy_option_part;
 pub(super) use crate::regex::{
     entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
     entry_vim_regfree as vim_regfree,
@@ -29,9 +28,6 @@ pub(super) use crate::regex::{
 use crate::startup::globals_retired::Align8;
 pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};
 use crate::storage::change::retired::{changed_lines, get_leader_len};
-pub(crate) use crate::storage::memline::native::{
-    ml_get as ml_get_unwind, ml_get_buf as ml_get_buf_unwind,
-};
 use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len};
 use crate::storage::undo::retired::{
     entry_u_clearline as u_clearline, entry_u_savecommon as u_savecommon,
@@ -65,8 +61,6 @@ pub(super) fn eval_to_number(expr: &core::ffi::CStr, simple: bool) -> i64 {
 }
 
 use crate::message::retired::msg::msg_progress;
-pub(crate) use crate::options::option_retired::c_get_flp_value as get_flp_value;
-pub(crate) use crate::options::option_retired::c_get_showbreak_value as get_showbreak_value;
 use crate::options::option_retired::c_set_option_direct as set_option_direct;
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 use crate::search::patterns::retired::entry_findmatch as findmatch;
@@ -164,7 +158,6 @@ fn schedule_curbuf_redraw(kind: CurbufRedrawKind) {
 pub(super) use crate::storage::memline::native::{
     ml_get_buf as native_edit_line, ml_get_buf_len as native_edit_len,
 };
-pub(super) use get_flp_value as native_edit_flp;
 pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
     let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(b) else {
         return 0;
@@ -172,7 +165,6 @@ pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
     // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
     unsafe { buf_ref.as_live() }.changedtick()
 }
-pub(super) use get_showbreak_value as native_edit_showbreak;
 pub(super) extern "C" fn native_edit_format() -> bool {
     has_format_option(FO_Q_COMS)
 }
@@ -181,15 +173,6 @@ pub(super) unsafe extern "C" fn native_edit_leader(s: *mut u8) -> i32 {
     unsafe { get_leader_len(s, ptr::null_mut(), false, true) }
 }
 pub(super) use tv_get_lnum as native_edit_lnum;
-pub(super) unsafe extern "C" fn native_edit_option_part(
-    s: *mut *mut u8,
-    buf: *mut u8,
-    n: usize,
-    sep: *const u8,
-) -> usize {
-    // SAFETY: Caller supplies valid option cursor, output buffer of `n` bytes, and separator C string.
-    unsafe { copy_option_part(s, buf, n, sep.cast_mut()) }
-}
 pub(super) extern "C" fn native_edit_insecure() -> bool {
     // SAFETY: Single-threaded editor runtime; `curwin` is live.
     unsafe { was_set_insecurely(curwin(), OPT_INDENTEXPR, OPT_LOCAL) != 0 }
@@ -303,56 +286,9 @@ pub(super) use options::emsg_text_too_long as native_text_too_long;
 
 // reovim_indent_option_host callbacks
 pub(crate) use crate::regex::reovim_tabstop_at as native_option_tabstop_at;
-pub(crate) unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *mut i32) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated line `p` and optional `'vartabstop'` array `vts`.
-    unsafe { super::reovim_indent_size_ts(p, ts, vts) }
-}
-use ml_get_buf_unwind as native_option_buf_line;
-use ml_get_unwind as native_option_line;
 pub(crate) extern "C-unwind" fn native_option_too_long() {
     emsg_cstr(reovim_base::errors::E_RESULTING_TEXT_TOO_LONG);
 }
-
-/// A callback address; immutable and process-lifetime.
-#[repr(transparent)]
-pub struct Callback(*const ());
-// SAFETY: function addresses are immutable.
-unsafe impl Sync for Callback {}
-/// The ported static callbacks, in this order, for `tests/text_retired_indent_verify.py`.
-pub static reovim_indent_native_callbacks: [Callback; 32] = [
-    Callback(native_message as *const ()),
-    Callback(native_message_arg as *const ()),
-    Callback(native_tabstop as *const ()),
-    Callback(native_edit_line as *const ()),
-    Callback(native_edit_len as *const ()),
-    Callback(native_edit_flp as *const ()),
-    Callback(native_edit_tick as *const ()),
-    Callback(native_edit_showbreak as *const ()),
-    Callback(native_edit_format as *const ()),
-    Callback(native_edit_leader as *const ()),
-    Callback(native_edit_lnum as *const ()),
-    Callback(native_edit_option_part as *const ()),
-    Callback(native_edit_insecure as *const ()),
-    Callback(native_edit_set_lnum as *const ()),
-    Callback(native_edit_findmatch as *const ()),
-    Callback(native_edit_shift as *const ()),
-    Callback(native_edit_splice as *const ()),
-    Callback(native_edit_modifiable as *const ()),
-    Callback(native_edit_undo_lines as *const ()),
-    Callback(native_edit_progress as *const ()),
-    Callback(native_edit_changed_lines as *const ()),
-    Callback(native_edit_redraw_inverted as *const ()),
-    Callback(native_edit_interrupted as *const ()),
-    Callback(native_edit_redraw_invalid as *const ()),
-    Callback(native_edit_vartabs as *const ()),
-    Callback(native_edit_undo_clear as *const ()),
-    Callback(native_text_too_long as *const ()),
-    Callback(native_option_tabstop_at as *const ()),
-    Callback(native_option_size as *const ()),
-    Callback(native_option_line as *const ()),
-    Callback(native_option_buf_line as *const ()),
-    Callback(native_option_too_long as *const ()),
-];
 
 // C entry points of the retired file.
 macro_rules! entry {
