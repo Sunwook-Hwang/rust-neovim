@@ -275,10 +275,7 @@ std::thread_local! {
             },
             number: 0,
             timestamp: 0,
-            view: View {
-                top_offset: MAXCOL,
-                skipcol: 0,
-            },
+            view: View::NONE,
             additional: ptr::null_mut(),
         })
     };
@@ -441,10 +438,7 @@ fn msg_filtered(s: Option<&CStr>) -> bool {
 
 #[inline]
 fn default_view() -> View {
-    View {
-        top_offset: MAXCOL,
-        skipcol: 0,
-    }
+    View::NONE
 }
 
 #[path = "marks_retired.rs"]

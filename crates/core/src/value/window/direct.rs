@@ -1715,10 +1715,7 @@ pub mod host_fns {
             },
             number: 0,
             timestamp: 0,
-            view: crate::value::abi_types::MarkView {
-                top_offset: 0,
-                skipcol: 0,
-            },
+            view: crate::value::abi_types::MarkView::NONE,
             additional: ptr::null_mut(),
         }
     }

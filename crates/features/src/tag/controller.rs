@@ -257,10 +257,7 @@ pub(crate) fn reovim_tag_control(
             },
             number: 0,
             timestamp: 0,
-            view: View {
-                top_offset: super::stack::MAX_LINE,
-                skipcol: 0,
-            },
+            view: View::NONE,
             additional: ptr::null_mut(),
         };
         let saved = &raw mut saved;

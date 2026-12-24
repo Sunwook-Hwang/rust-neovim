@@ -80,10 +80,7 @@ impl TagRuntimeState {
                     },
                     number: 0,
                     timestamp: 0,
-                    view: View {
-                        top_offset: i32::MAX,
-                        skipcol: 0,
-                    },
+                    view: View::NONE,
                     additional: ptr::null_mut(),
                 },
                 current: 0,

@@ -103,6 +103,15 @@ pub struct MarkView {
     pub skipcol: i32,
 }
 
+impl MarkView {
+    /// The view of a mark that was set without a window. Its offset is larger than any line number,
+    /// so that the mark never moves a window. An offset of 0 would put the mark at the top.
+    pub const NONE: Self = Self {
+        top_offset: i32::MAX,
+        skipcol: 0,
+    };
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Mark {

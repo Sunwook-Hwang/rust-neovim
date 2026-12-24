@@ -22,10 +22,7 @@ std::thread_local! {
             },
             number: 0,
             timestamp: 0,
-            view: View {
-                top_offset: 0x7fff_ffff,
-                skipcol: 0,
-            },
+            view: View::NONE,
             additional: ptr::null_mut(),
         })
     };

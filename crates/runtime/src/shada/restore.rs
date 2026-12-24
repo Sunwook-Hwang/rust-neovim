@@ -59,10 +59,7 @@ fn position([line, col, extra]: [i32; 3]) -> Position {
     Position { line, col, extra }
 }
 fn empty_view() -> View {
-    View {
-        top_offset: i32::MAX,
-        skipcol: 0,
-    }
+    View::NONE
 }
 fn search(mut e: Entry, force: bool) {
     // SAFETY: Main-thread search pattern restore; transfers ownership of `pattern` and `extra` when applied.

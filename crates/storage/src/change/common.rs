@@ -102,10 +102,7 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
             }
         }
         if reovim_base::live_state::command_modifiers() & KEEP_JUMPS == 0 {
-            let mut view = View {
-                top_offset: i32::MAX,
-                skipcol: 0,
-            };
+            let mut view = View::NONE;
             let current = super::curwin();
             if current.read(win::BUFFER) == buffer
                 && line >= current.read(win::TOPLINE)
@@ -282,10 +279,7 @@ mod tests {
             },
             number: 1,
             timestamp: 0,
-            view: View {
-                top_offset: i32::MAX,
-                skipcol: 0,
-            },
+            view: View::NONE,
             additional: ptr::null_mut(),
         };
         let mut changes = [dummy_mark(0); JUMP_CAPACITY as usize];

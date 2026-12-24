@@ -109,10 +109,7 @@ impl<'a> TagStack<'a> {
         e.current = current.max(0);
         e.mark.position = position;
         e.mark.number = file;
-        e.mark.view = View {
-            top_offset: MAX_LINE,
-            skipcol: 0,
-        };
+        e.mark.view = View::NONE;
         e.user = user;
     }
 }
