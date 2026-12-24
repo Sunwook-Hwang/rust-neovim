@@ -5,6 +5,8 @@ use crate::{
     value::{self, Dict},
 };
 use core::ffi::CStr;
+use reovim_base::paths;
+use std::ffi::CString;
 
 /// Typed resolution chosen via `SwapExists` (`v:swapchoice`) or the `E325` attention dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,62 +54,68 @@ impl SwapExistsChoice {
         }
     }
 }
-/// # Safety
-/// Names are terminated and output has Native path-capacity bytes.
-pub unsafe extern "C" fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `name` and writable `out` of `PATH_CAPACITY` bytes.
-    unsafe {
-        if name.is_null() {
-            return 0;
-        }
-        let cap = lifecycle::PATH_CAPACITY;
-        let mut tmp_buf = vec![0u8; cap];
-        let tmp = tmp_buf.as_mut_ptr();
-        crate::text::reovim_text_strlcpy(tmp, name, cap);
-        let mut result = 0;
-        'resolve: {
-            for depth in 1..=100 {
-                if depth == 100 {
-                    native::symlink_error(CStr::from_ptr(name.cast()));
-                    break 'resolve;
-                }
-                let out_slice = core::slice::from_raw_parts_mut(out, cap - 1);
-                let (size, stop) = native::read_link(CStr::from_ptr(tmp.cast()), out_slice);
-                if size <= 0 {
-                    if !stop || depth == 1 {
-                        break 'resolve;
-                    }
-                    result = crate::paths::retired::entry_vim_full_name(tmp, out, cap, true);
-                    break 'resolve;
-                }
-                *out.add(size as usize) = 0;
-                if native::path_is_absolute(out) {
-                    ptr::copy_nonoverlapping(out, tmp, string_len(out) + 1);
-                } else {
-                    let tail = crate::paths::retired::entry_path_tail(tmp);
-                    // Preserve Native's tail-length check and relative-path interpretation.
-                    if string_len(tail) + string_len(out) >= cap {
-                        break 'resolve;
-                    }
-                    ptr::copy_nonoverlapping(out, tail, string_len(out) + 1);
-                }
-            }
-        }
-        result
+/// The full name of the file the symbolic link `name` leads to; `None` when it is no link or does
+/// not lead anywhere, which is an error message when the links never end.
+pub(crate) fn resolve_symlink(name: &CStr) -> Option<CString> {
+    const CAPACITY: usize = lifecycle::PATH_CAPACITY;
+    if !cfg!(unix) {
+        return None;
     }
+    let bytes = name.to_bytes();
+    let mut path = CString::new(&bytes[..bytes.len().min(CAPACITY - 1)]).ok()?;
+    let mut out = vec![0u8; CAPACITY];
+    for depth in 1..100 {
+        let (size, stop) = native::read_link(&path, &mut out[..CAPACITY - 1]);
+        if size <= 0 {
+            if !stop
+                || depth == 1
+                || reovim_storage::paths::resolve::full_name_into(
+                    &path,
+                    &mut out,
+                    true,
+                    paths::HOST_PATH_FLAGS,
+                ) == 0
+            {
+                return None;
+            }
+            return Some(CStr::from_bytes_until_nul(&out).ok()?.to_owned());
+        }
+        let target = &out[..size as usize];
+        let next = if paths::is_absolute_bytes(target, paths::HOST_PATH_FLAGS) {
+            target.to_vec()
+        } else {
+            // A relative link is relative to the directory the link is in.
+            let link = path.to_bytes();
+            let tail = crate::paths::native::path_tail_slice(link).len();
+            if tail + target.len() >= CAPACITY {
+                return None;
+            }
+            [&link[..link.len() - tail], target].concat()
+        };
+        path = CString::new(next).ok()?;
+    }
+    native::symlink_error(name);
+    None
+}
+/// [`resolve_symlink`] of a nullable name, NUL-terminated for the swap name builders.
+///
+/// # Safety
+/// `name` is null or NUL-terminated.
+unsafe fn symlink_target(name: *const u8) -> Option<Vec<u8>> {
+    if name.is_null() {
+        return None;
+    }
+    // SAFETY: Not null, so NUL-terminated by the caller's contract.
+    let name = unsafe { CStr::from_ptr(name.cast()) };
+    resolve_symlink(name).map(CString::into_bytes_with_nul)
 }
 /// # Safety
 /// Names and directory obey makeswapname's mutable path contracts.
 pub(crate) unsafe fn reovim_storage_make_swap(name: *mut u8, directory: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes valid NUL-terminated `name` and `directory` buffers per `makeswapname`.
     unsafe {
-        let mut temp_buf = vec![0u8; lifecycle::PATH_CAPACITY];
-        let temp = temp_buf.as_mut_ptr();
-        let resolved = if cfg!(unix) && reovim_storage_resolve_symlink(name, temp) == 1 {
-            temp
-        } else {
-            name
-        };
+        let mut target = symlink_target(name);
+        let resolved = target.as_mut().map_or(name, |target| target.as_mut_ptr());
         let len = string_len(directory) as i32;
         let end = directory.offset(len as isize);
         if native::after_separator(directory, end) && len > 1 && *end.sub(1) == *end.sub(2) {
@@ -256,16 +264,10 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
 ) -> i32 {
     // SAFETY: Caller passes valid optional `filename`, `list`, and `output` pointers on the main thread.
     unsafe {
-        let mut temp_buf = vec![0u8; lifecycle::PATH_CAPACITY];
-        let temp = temp_buf.as_mut_ptr();
-        let name = if !filename.is_null()
-            && cfg!(unix)
-            && reovim_storage_resolve_symlink(filename, temp) == 1
-        {
-            temp
-        } else {
-            filename
-        };
+        let mut target = symlink_target(filename);
+        let name = target
+            .as_mut()
+            .map_or(filename, |target| target.as_mut_ptr());
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         if listing {
             native::recovery_start();

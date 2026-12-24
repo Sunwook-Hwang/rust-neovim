@@ -147,7 +147,7 @@ fn read_entry_lines(b: &mut BufferInfo, count: i32, name: &CStr) -> Vec<*mut u8>
     while lines.len() < count as usize {
         let len = b.read_i32(NumberWidth::U32);
         if len < 0 {
-            retired::reovim_undo_native_corruption(c"line length", name);
+            super::file::reovim_undo_corruption(c"line length", name);
             break;
         }
         let line = b.read_string(len as usize);
@@ -166,7 +166,7 @@ fn unserialize_entry(b: &mut BufferInfo, error: &mut bool, name: &CStr) -> *mut 
     let lines = if count < 0 {
         // nvim asks for a first line all the same, and only its length can be reported.
         if b.read_i32(NumberWidth::U32) < 0 {
-            retired::reovim_undo_native_corruption(c"line length", name);
+            super::file::reovim_undo_corruption(c"line length", name);
         }
         Vec::new()
     } else {
@@ -257,7 +257,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
         (*e).alternate_previous.sequence = b.read_i32(NumberWidth::U32);
         (*e).sequence = b.read_i32(NumberWidth::U32);
         if (*e).sequence <= 0 {
-            retired::reovim_undo_native_corruption(c"uh_seq", name);
+            super::file::reovim_undo_corruption(c"uh_seq", name);
             allocation::reovim_xfree(e.cast());
             return ptr::null_mut();
         }
@@ -275,7 +275,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
         match read_header_extra_fields(b) {
             Some(save_number) => (*e).save_number = save_number,
             None => {
-                retired::reovim_undo_native_corruption(c"truncated", name);
+                super::file::reovim_undo_corruption(c"truncated", name);
                 reovim_undo_free_header_data(e);
                 return ptr::null_mut();
             }
@@ -298,7 +298,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
             marker = b.read_i32(NumberWidth::U16);
         }
         if marker != ENTRY_END_MAGIC {
-            retired::reovim_undo_native_corruption(c"entry end", name);
+            super::file::reovim_undo_corruption(c"entry end", name);
             reovim_undo_free_header_data(e);
             return ptr::null_mut();
         }
@@ -320,7 +320,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
             marker = b.read_i32(NumberWidth::U16);
         }
         if marker != ENTRY_END_MAGIC {
-            retired::reovim_undo_native_corruption(c"entry end", name);
+            super::file::reovim_undo_corruption(c"entry end", name);
             reovim_undo_free_header_data(e);
             return ptr::null_mut();
         }

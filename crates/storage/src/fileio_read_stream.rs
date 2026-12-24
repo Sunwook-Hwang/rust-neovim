@@ -1003,7 +1003,7 @@ impl<'a> Stream<'a> {
                         && !self.input.fifo()
                         && !self.input.stdin()
                         && !self.input.buffer()
-                        && has_undofile(b_ffname);
+                        && has_undofile(CStr::from_ptr(b_ffname.cast()));
                     if self.state.read_undo {
                         reovim_sha256_start(&mut self.state.hash);
                     }

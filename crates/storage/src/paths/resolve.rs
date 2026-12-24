@@ -104,7 +104,7 @@ fn path_to_absolute(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i32
 }
 
 /// Safe slice-based path resolution matching `reovim_path_full_name`.
-pub(super) fn full_name_into(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i32 {
+pub fn full_name_into(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i32 {
     let Some(first) = buf.first_mut() else {
         return 0;
     };

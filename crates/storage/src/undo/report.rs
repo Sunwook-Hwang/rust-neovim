@@ -52,36 +52,16 @@ fn format_time_slice(dst: &mut [u8], stamp: i64) {
     if dst.is_empty() {
         return;
     }
-    // SAFETY: `time(null)` is thread-safe; `reovim_undo_native_calendar` writes a NUL-terminated string within `dst.len()`.
-    unsafe {
-        let now = reovim_base::libc_ext::time(ptr::null_mut());
-        match classify_time_delta(now, stamp) {
-            TimeFormat::SecondsAgo(delta) => {
-                retired::format_seconds(dst, delta);
-            }
-            TimeFormat::TimeOfDay => {
-                if retired::reovim_undo_native_calendar(
-                    dst.as_mut_ptr(),
-                    dst.len(),
-                    stamp,
-                    c"%H:%M:%S".as_ptr().cast(),
-                ) == 0
-                {
-                    dst[0] = 0;
-                }
-            }
-            TimeFormat::FullDateTime => {
-                if retired::reovim_undo_native_calendar(
-                    dst.as_mut_ptr(),
-                    dst.len(),
-                    stamp,
-                    c"%Y/%m/%d %H:%M:%S".as_ptr().cast(),
-                ) == 0
-                {
-                    dst[0] = 0;
-                }
-            }
+    let format = match classify_time_delta(retired::os_time().cast_signed(), stamp) {
+        TimeFormat::SecondsAgo(delta) => {
+            retired::format_seconds(dst, delta);
+            return;
         }
+        TimeFormat::TimeOfDay => c"%H:%M:%S",
+        TimeFormat::FullDateTime => c"%Y/%m/%d %H:%M:%S",
+    };
+    if retired::calendar(dst, stamp, format) == 0 {
+        dst[0] = 0;
     }
 }
 
@@ -141,7 +121,7 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
             retired::check_pos(current(), &mut visual);
             reovim_base::editor_globals::VISUAL.set(visual);
         }
-        retired::reovim_undo_native_summary(
+        retired::summary(
             kind,
             i64::from(oldcount).abs(),
             did_undo,
@@ -150,7 +130,7 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
             } else {
                 (*header).sequence
             },
-            text.as_ptr(),
+            CStr::from_bytes_until_nul(&text).unwrap_or_default(),
         );
     }
 }

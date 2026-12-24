@@ -15,6 +15,40 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l2_undo_native_make_directory(directory: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_l2_undo_os_getperm(path: &core::ffi::CStr) -> i32;
+    pub safe fn reovim_upcall_l2_undo_os_setperm(path: &core::ffi::CStr, perm: i32) -> bool;
+    pub safe fn reovim_upcall_l2_undo_native_calendar(
+        out: &mut [u8],
+        stamp: i64,
+        format: &core::ffi::CStr,
+    ) -> usize;
+    pub safe fn reovim_upcall_l2_undo_native_summary(
+        kind: i32,
+        count: i64,
+        undo: bool,
+        sequence: i32,
+        stamp: &core::ffi::CStr,
+    );
+    pub safe fn reovim_upcall_l2_undo_native_resolve(
+        name: &core::ffi::CStr,
+    ) -> Option<std::ffi::CString>;
+    pub safe fn reovim_upcall_l2_undo_native_file_group(
+        original: &core::ffi::CStr,
+        filename: &core::ffi::CStr,
+        fd: i32,
+        perm: i32,
+    );
+    pub safe fn reovim_upcall_l2_undo_native_file_acl(
+        original: &core::ffi::CStr,
+        filename: &core::ffi::CStr,
+    );
+    pub safe fn reovim_upcall_l2_undo_native_owner_matches(
+        original: &core::ffi::CStr,
+        filename: &core::ffi::CStr,
+    ) -> bool;
+    pub safe fn reovim_upcall_l2_undo_native_file_message(
+        message: crate::undo::file::UndoFileMessage<'_>,
+    );
 }
 
 #[allow(clashing_extern_declarations, dead_code)]
@@ -218,12 +252,9 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l5i_st_virtual_active(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l5e_m_setpcmark();
-    pub fn reovim_upcall_l2_undo_concat_fnames(f1: *const u8, f2: *const u8, sep: bool) -> *mut u8;
     pub fn reovim_upcall_ev_ac_block_autocmds();
     pub fn reovim_upcall_ev_ac_unblock_autocmds();
     pub safe fn reovim_upcall_feat_fold_open_cursor();
-    pub fn reovim_upcall_l2_undo_os_getperm(name: *const u8) -> i32;
-    pub fn reovim_upcall_l2_undo_os_setperm(name: *const u8, perm: i32) -> i32;
     pub fn reovim_upcall_l2_undo_messaging() -> bool;
     pub fn reovim_upcall_l2_undo_msg_start();
     pub fn reovim_upcall_l2_undo_msg_end() -> bool;
@@ -233,39 +264,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_verbose_enter();
     pub fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::codec::Extmark, undo: bool);
-    pub fn reovim_upcall_l2_undo_native_calendar(
-        out: *mut u8,
-        capacity: usize,
-        stamp: i64,
-        format: *const u8,
-    ) -> usize;
-    pub fn reovim_upcall_l2_undo_native_summary(
-        kind: i32,
-        count: i64,
-        undo: bool,
-        sequence: i32,
-        stamp: *const u8,
-    );
     pub safe fn reovim_upcall_l2_undo_native_list_message(header: bool);
-    pub fn reovim_upcall_l2_undo_native_resolve(name: *const u8, out: *mut u8) -> i32;
-    pub fn reovim_upcall_l2_undo_native_file_group(
-        original: *const u8,
-        filename: *const u8,
-        fd: i32,
-        perm: i32,
-    );
-    pub fn reovim_upcall_l2_undo_native_file_acl(original: *const u8, filename: *const u8);
-    pub fn reovim_upcall_l2_undo_native_owner_matches(
-        original: *const u8,
-        filename: *const u8,
-    ) -> bool;
-    pub fn reovim_upcall_l2_undo_native_file_message(
-        kind: i32,
-        name: *const u8,
-        tag: *const u8,
-        count: i64,
-        heads: i64,
-    );
     // `storage/change` (107 KB) — reuse Track C + L2 change upcalls
     pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
     pub fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;

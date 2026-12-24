@@ -53,14 +53,18 @@ pub mod metadata {
         result.kind = 2;
         // SAFETY: `args` follows the VimL evaluator argument contract on the main thread.
         unsafe {
-            let name =
-                retired::reovim_undo_native_metadata_string(core::ptr::from_ref(args).cast_mut());
+            let name = crate::value::typval_retired::entry_tv_get_string(
+                core::ptr::from_ref(args).cast_mut(),
+            );
             if *name == 0 {
                 result.data.string = ptr::null_mut();
             } else {
                 let full = retired::FullName_save(name, true);
                 if !full.is_null() {
-                    result.data.string = file_name(full, false);
+                    result.data.string = file_name(core::ffi::CStr::from_ptr(full.cast()), false)
+                        .map_or(ptr::null_mut(), |file| {
+                            allocation::reovim_xstrdup(file.as_ptr().cast())
+                        });
                 }
                 allocation::reovim_xfree(full.cast());
             }

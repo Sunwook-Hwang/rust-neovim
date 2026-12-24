@@ -134,31 +134,55 @@ fn resolve_header_links(
     Ok((resolved_links, root_indices))
 }
 
-fn message(kind: i32, name: *const u8, verbose: bool) {
-    // SAFETY: Caller passes a valid message kind and NUL-terminated (or null for kind 0) `name`.
+/// What reading or writing an undo file tells the user, with the undo file's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndoFileMessage<'a> {
+    CannotWriteInUndodir,
+    CannotReadExisting(&'a CStr),
+    NotAnUndoFile(&'a CStr),
+    SkippingEmptyWrite,
+    CannotOpenForWrite(&'a CStr),
+    WritingFile(&'a CStr),
+    WriteError(&'a CStr),
+    OwnerDiffers(&'a CStr),
+    ReadingFile(&'a CStr),
+    CannotOpenForRead(&'a CStr),
+    ReadNotUndoFile(&'a CStr),
+    IncompatibleFile(&'a CStr),
+    ContentsChanged,
+    FinishedReading(&'a CStr),
+    /// `tag` names the damaged part.
+    Corrupted {
+        tag: &'a CStr,
+        name: &'a CStr,
+    },
+}
+use UndoFileMessage as Message;
+
+fn message(message: Message<'_>, verbose: bool) {
+    if !verbose {
+        return retired::file_message(message);
+    }
+    // SAFETY: Entering and leaving verbose output is paired, on the main editor thread.
     unsafe {
-        if verbose {
-            retired::verbose_enter();
-        }
-        retired::reovim_undo_native_file_message(kind, name, ptr::null(), 0, 0);
-        if verbose {
-            retired::verbose_leave();
-        }
+        retired::verbose_enter();
+        retired::file_message(message);
+        retired::verbose_leave();
     }
 }
 
 /// Reports `E825: Corrupted undo file`, with `tag` naming the damaged part.
 pub fn reovim_undo_corruption(tag: &CStr, name: &CStr) {
-    // SAFETY: Both strings are NUL-terminated and outlive the message call.
-    unsafe {
-        retired::reovim_undo_native_file_message(
-            14,
-            name.as_ptr().cast(),
-            tag.as_ptr().cast(),
-            0,
-            0,
-        );
-    }
+    retired::file_message(Message::Corrupted { tag, name });
+}
+
+/// The text at `text`, `None` when null.
+///
+/// # Safety
+/// `text` is null or NUL-terminated, and stays unchanged while the result is used.
+unsafe fn cstr_opt<'a>(text: *const u8) -> Option<&'a CStr> {
+    // SAFETY: The caller's contract.
+    (!text.is_null()).then(|| unsafe { CStr::from_ptr(text.cast()) })
 }
 
 /// # Safety
@@ -170,32 +194,27 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
         let Some(buf) = LiveBuffer::from_raw(b) else {
             return;
         };
-        let filename = if name.is_null() {
-            metadata::file_name(buf.read(buf::FULL_NAME).cast_const(), false)
-        } else {
-            name.cast_mut()
+        let original = cstr_opt(buf.read(buf::FULL_NAME).cast_const());
+        let given = cstr_opt(name);
+        let chosen = match given {
+            Some(_) => None,
+            None => original.and_then(|original| metadata::file_name(original, false)),
         };
-        if filename.is_null() {
+        let Some(filename) = given.or(chosen.as_deref()) else {
             if reovim_base::live_state::verbose() > 0 {
-                message(0, filename, true);
+                message(Message::CannotWriteInUndodir, true);
             }
             return;
-        }
+        };
         // A labeled scope keeps the original single cleanup boundary and ordering.
         'write: {
-            let original = buf.read(buf::FULL_NAME);
-            let raw_perm = if original.is_null() {
-                0o600
-            } else {
-                retired::os_getperm(original)
-            };
-            let perm = sanitize_undo_perm(raw_perm);
-            if crate::upcalls::reovim_upcall_l3_os_path_exists(CStr::from_ptr(filename.cast())) {
+            let perm = sanitize_undo_perm(original.map_or(0o600, retired::os_getperm));
+            if retired::os_path_exists(filename) {
                 if name.is_null() || !force {
-                    let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
+                    let fd = retired::os_open(filename.as_ptr().cast(), retired::READ_FLAGS, 0);
                     if fd < 0 {
                         if !name.is_null() || reovim_base::live_state::verbose() > 0 {
-                            message(1, filename, name.is_null());
+                            message(Message::CannotReadExisting(filename), name.is_null());
                         }
                         break 'write;
                     }
@@ -210,39 +229,36 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     retired::close(fd);
                     if len < 9 || magic != io::MAGIC {
                         if !name.is_null() || reovim_base::live_state::verbose() > 0 {
-                            message(2, filename, name.is_null());
+                            message(Message::NotAnUndoFile(filename), name.is_null());
                         }
                         break 'write;
                     }
                 }
-                retired::os_remove(CStr::from_ptr(filename.cast()));
+                retired::os_remove(filename);
             }
             if buf.read(buf::U_NUMHEAD) == 0 && buf.read(buf::U_LINE_PTR).is_null() {
                 if reovim_base::live_state::verbose() > 0 {
-                    message(3, filename, false);
+                    message(Message::SkippingEmptyWrite, false);
                 }
                 break 'write;
             }
-            let fd = retired::os_open(filename, retired::WRITE_FLAGS, perm);
+            let fd = retired::os_open(filename.as_ptr().cast(), retired::WRITE_FLAGS, perm);
             if fd < 0 {
-                message(4, filename, false);
+                message(Message::CannotOpenForWrite(filename), false);
                 break 'write;
             }
             retired::os_setperm(filename, perm);
             if reovim_base::live_state::verbose() > 0 {
-                message(5, filename, true);
+                message(Message::WritingFile(filename), true);
             }
-            retired::reovim_undo_native_file_group(
-                buf.read(buf::FULL_NAME).cast_const(),
-                filename,
-                fd,
-                perm,
-            );
+            if let Some(original) = original {
+                retired::file_group(original, filename, fd, perm);
+            }
             let fp = retired::fdopen(fd, c"w".as_ptr().cast());
             if fp.is_null() {
-                message(4, filename, false);
+                message(Message::CannotOpenForWrite(filename), false);
                 retired::close(fd);
-                retired::os_remove(CStr::from_ptr(filename.cast()));
+                retired::os_remove(filename);
                 break 'write;
             }
             undo_sync(true);
@@ -291,15 +307,11 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
             }
             retired::fclose(fp);
             if !write_ok {
-                message(6, filename, false);
+                message(Message::WriteError(filename), false);
             }
-            let original = buf.read(buf::FULL_NAME);
-            if !original.is_null() {
-                retired::reovim_undo_native_file_acl(original, filename);
+            if let Some(original) = original {
+                retired::file_acl(original, filename);
             }
-        }
-        if filename.cast_const() != name {
-            allocation::reovim_xfree(filename.cast());
         }
     }
 }
@@ -310,54 +322,55 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
     // SAFETY: Caller guarantees `hash` points to 32 readable bytes and `name`/`original` are
     // null or NUL-terminated.
     unsafe {
-        let filename = if name.is_null() {
-            metadata::file_name(
+        let given = cstr_opt(name);
+        let chosen = match given {
+            Some(_) => None,
+            None => cstr_opt(
                 current_live_mut()
                     .as_ref()
                     .read(buf::FULL_NAME)
                     .cast_const(),
-                true,
             )
-        } else {
-            name
+            .and_then(|full| metadata::file_name(full, true)),
         };
-        if filename.is_null() {
+        let Some(filename) = given.or(chosen.as_deref()) else {
             return;
-        }
-        if name.is_null() && !retired::reovim_undo_native_owner_matches(original, filename) {
+        };
+        if given.is_none()
+            && cstr_opt(original).is_some_and(|text| !retired::owner_matches(text, filename))
+        {
             if reovim_base::live_state::verbose() > 0 {
-                message(7, filename, true);
+                message(Message::OwnerDiffers(filename), true);
             }
-            // Preserve the Native early return, including its allocated-name ownership.
             return;
         }
         if reovim_base::live_state::verbose() > 0 {
-            message(8, filename, true);
+            message(Message::ReadingFile(filename), true);
         }
-        let fp = retired::os_fopen(filename, c"r".as_ptr().cast());
+        let fp = retired::os_fopen(filename.as_ptr().cast(), c"r".as_ptr().cast());
         let mut table: Vec<*mut Header> = Vec::new();
         let mut line = ptr::null_mut();
         let mut accepted = false;
         'read: {
             if fp.is_null() {
                 if !name.is_null() || reovim_base::live_state::verbose() > 0 {
-                    message(9, filename, false);
+                    message(Message::CannotOpenForRead(filename), false);
                 }
                 break 'read;
             }
             let mut info = io::BufferInfo::new(current(), fp);
             let mut magic = [0u8; 9];
             if !info.read_exact_or_zero(&mut magic) || magic != io::MAGIC {
-                message(10, filename, false);
+                message(Message::ReadNotUndoFile(filename), false);
                 break 'read;
             }
             if info.read_i32(io::NumberWidth::U16) != i32::from(io::VERSION) {
-                message(11, filename, false);
+                message(Message::IncompatibleFile(filename), false);
                 break 'read;
             }
             let mut digest = [0u8; 32];
             if !info.read_exact_or_zero(&mut digest) {
-                reovim_undo_corruption(c"hash", CStr::from_ptr(filename.cast()));
+                reovim_undo_corruption(c"hash", filename);
                 break 'read;
             }
             let count = info.read_i32(io::NumberWidth::U32);
@@ -365,7 +378,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 || count != current_live_mut().as_ref().line_count()
             {
                 if reovim_base::live_state::verbose() > 0 || !name.is_null() {
-                    message(12, filename, name.is_null());
+                    message(Message::ContentsChanged, name.is_null());
                 }
                 break 'read;
             }
@@ -379,7 +392,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             let line_number = info.read_i32(io::NumberWidth::U32);
             let column = info.read_i32(io::NumberWidth::U32);
             if line_number < 0 || column < 0 {
-                reovim_undo_corruption(c"line lnum/col", CStr::from_ptr(filename.cast()));
+                reovim_undo_corruption(c"line lnum/col", filename);
                 break 'read;
             }
             let mut sequence = [0i32; 6];
@@ -395,10 +408,10 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             let mut marker = info.read_i32(io::NumberWidth::U16);
             while marker == io::HEADER_MAGIC {
                 if (table.len() as i32) >= heads {
-                    reovim_undo_corruption(c"num_head too small", CStr::from_ptr(filename.cast()));
+                    reovim_undo_corruption(c"num_head too small", filename);
                     break 'read;
                 }
-                let header = codec::unserialize_header(&mut info, CStr::from_ptr(filename.cast()));
+                let header = codec::unserialize_header(&mut info, filename);
                 if header.is_null() {
                     break 'read;
                 }
@@ -406,11 +419,11 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 marker = info.read_i32(io::NumberWidth::U16);
             }
             if (table.len() as i32) != heads {
-                reovim_undo_corruption(c"num_head", CStr::from_ptr(filename.cast()));
+                reovim_undo_corruption(c"num_head", filename);
                 break 'read;
             }
             if marker != io::END_MAGIC as i32 {
-                reovim_undo_corruption(c"end marker", CStr::from_ptr(filename.cast()));
+                reovim_undo_corruption(c"end marker", filename);
                 break 'read;
             }
             let seq_entries: Vec<Option<HeaderSeqEntry>> = table
@@ -431,7 +444,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 match resolve_header_links(&seq_entries, [old, new, cur]) {
                     Ok(res) => res,
                     Err(tag) => {
-                        reovim_undo_corruption(tag, CStr::from_ptr(filename.cast()));
+                        reovim_undo_corruption(tag, filename);
                         break 'read;
                     }
                 };
@@ -467,7 +480,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             buf.write(buf::U_SAVE_NR_CUR, saved);
             buf.write(buf::UNDO_SYNCED, true);
             if !name.is_null() {
-                message(13, filename, false);
+                message(Message::FinishedReading(filename), false);
             }
             accepted = true;
         }
@@ -481,9 +494,6 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
         }
         if !fp.is_null() {
             retired::fclose(fp);
-        }
-        if filename != name {
-            allocation::reovim_xfree(filename.cast());
         }
     }
 }

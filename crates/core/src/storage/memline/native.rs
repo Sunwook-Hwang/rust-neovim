@@ -1049,10 +1049,6 @@ entry! {
     "dec" fn dec(lp: *mut Position) -> i32 = reovim_ml_decrement(lp);
     "decl" fn decl(lp: *mut Position) -> i32 = reovim_ml_decrement_skip(lp);
 }
-/// # Safety
-/// Retains the C `resolve_symlink` contract (HAVE_READLINK only): `buf` has MAXPATHL bytes.
-#[cfg(unix)]
-pub use super::discovery::reovim_storage_resolve_symlink as resolve_symlink;
 
 /// Borrows line `lnum` of `buf` as a byte slice for the duration of `f`.
 ///
