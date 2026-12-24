@@ -549,7 +549,7 @@ unsafe fn foreign_kind(kind: *const u8) -> Option<PendingKind> {
     }
     // SAFETY: `kind` is not null, so it is a NUL-terminated string.
     let text = unsafe { core::ffi::CStr::from_ptr(kind.cast()) };
-    Some(PendingKind::Caller(text.into()))
+    Some(PendingKind::caller(text))
 }
 
 msg_wrap!(safe clear_sb_text, reovim_clear_sb_text, (all: bool) -> ());

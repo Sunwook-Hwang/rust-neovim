@@ -1644,10 +1644,8 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             crate::message::reovim_hl_msg_free(message);
             return id;
         }
-        let mut kind: Option<crate::message::PendingKind> =
-            (!opts.kind.data.is_null()).then(|| {
-                crate::message::PendingKind::Caller(CStr::from_ptr(opts.kind.data.cast()).into())
-            });
+        let mut kind: Option<crate::message::PendingKind> = (!opts.kind.data.is_null())
+            .then(|| crate::message::PendingKind::caller(CStr::from_ptr(opts.kind.data.cast())));
         if opts.verbose {
             crate::message::reovim_verbose_enter();
         } else if kind.is_none() {

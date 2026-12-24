@@ -13,6 +13,23 @@ pub enum PendingKind {
     Editor(MessageKind),
     Caller(Rc<CStr>),
 }
+thread_local! {
+    static LAST_CALLER: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
+}
+impl PendingKind {
+    /// The kind `text` of a caller. A plugin sends the same kind again and again: an equal text
+    /// is shared with the last call, not copied.
+    pub fn caller(text: &CStr) -> Self {
+        LAST_CALLER.with(|last| {
+            let shared = last
+                .take()
+                .filter(|kind| **kind == *text)
+                .unwrap_or_else(|| text.into());
+            last.set(Some(Rc::clone(&shared)));
+            Self::Caller(shared)
+        })
+    }
+}
 impl core::ops::Deref for PendingKind {
     type Target = CStr;
     #[inline]
@@ -103,6 +120,22 @@ mod tests {
 
     thread_local! {
         static TEXT: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
+    }
+
+    #[test]
+    fn an_equal_caller_kind_is_shared_and_another_one_is_not() {
+        let text = |kind: &PendingKind| match kind {
+            PendingKind::Caller(text) => text.clone(),
+            PendingKind::Editor(_) => unreachable!("a caller's kind"),
+        };
+        let first = PendingKind::caller(c"mine");
+        let again = PendingKind::caller(c"mine");
+        assert!(Rc::ptr_eq(&text(&first), &text(&again)));
+        let other = PendingKind::caller(c"other");
+        assert_eq!(&*other, c"other");
+        assert_eq!(&*first, c"mine");
+        assert_eq!(&*PendingKind::caller(c"mine"), c"mine");
+        assert_eq!(&*PendingKind::caller(c""), c"");
     }
 
     #[test]
