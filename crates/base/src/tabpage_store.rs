@@ -191,6 +191,11 @@ pub fn count() -> usize {
     STORE.with_borrow(|store| store.order.tabs.len())
 }
 
+/// Tab page in `slot`, counted from 0.
+pub fn nth(slot: usize) -> Option<TabpageId> {
+    STORE.with_borrow(|store| store.order.tabs.get(slot).copied())
+}
+
 /// Leftmost tab page.
 pub fn first() -> Option<TabpageId> {
     STORE.with_borrow(|store| store.order.tabs.first().copied())

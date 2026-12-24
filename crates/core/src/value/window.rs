@@ -1861,16 +1861,7 @@ pub fn find_tabpage(n: i32) -> Option<TabpageId> {
     if n == 0 {
         return reovim_base::live_state::current_tab();
     }
-    let mut cur = reovim_base::tabpage_store::first();
-    let mut i = 1;
-    while let Some(tp) = cur {
-        if i == n {
-            return Some(tp);
-        }
-        i += 1;
-        cur = tp.next();
-    }
-    None
+    reovim_base::tabpage_store::nth(usize::try_from(n).ok()?.checked_sub(1)?)
 }
 /// Number of the tab page, counted from 1. For `None` and for a tab page that is not listed it is one
 /// more than the number of tab pages.

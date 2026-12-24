@@ -8,6 +8,7 @@
 //! internal error (`E685`); a read then gives an empty leaf and a write does nothing.
 
 use std::cell::RefCell;
+use std::mem::ManuallyDrop;
 
 use crate::arena::{FrameId, FrameTag, SlotArena, report_stale};
 use crate::typed_refs::{FrameLayout, WindowRef};
@@ -56,8 +57,12 @@ impl FrameStore {
 }
 
 std::thread_local! {
-    static STORE: RefCell<FrameStore> = const {
-        RefCell::new(FrameStore { arena: SlotArena::new(), top: None })
+    /// Never dropped: the process ends with its layout in place, as nvim's does.
+    static STORE: RefCell<ManuallyDrop<FrameStore>> = const {
+        RefCell::new(ManuallyDrop::new(FrameStore {
+            arena: SlotArena::new(),
+            top: None,
+        }))
     };
 }
 
