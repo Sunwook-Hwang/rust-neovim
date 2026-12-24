@@ -2407,28 +2407,6 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
     1
 }
 
-/// # Safety
-/// Buffer tree/cache ownership and append flags obey Native; input text survives block allocation/flush.
-pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
-    b: *mut c_void,
-    n: i32,
-    text: *mut u8,
-    mut len: i32,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` and `text` is readable for `len` or C-string bytes.
-    let (mut buf, slice) = unsafe {
-        let Some(buf) = LiveBufferMut::from_raw(b) else {
-            return 0;
-        };
-        if len == 0 {
-            len = (string_len(text) as i32).wrapping_add(1);
-        }
-        (buf, core::slice::from_raw_parts(text, len.max(1) as usize))
-    };
-    ml_append_live(&mut buf, n, slice, flags)
-}
-
 fn record_large_file_deleted_line(buf: &mut LiveBufferMut<'_>, lnum: i32) {
     if lnum >= 1 && lnum <= lines_mut(buf).count {
         let bytes = ml_get_line_bytes(buf, lnum).to_vec();
