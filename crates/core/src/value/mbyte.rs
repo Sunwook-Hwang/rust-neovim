@@ -664,11 +664,17 @@ fn unicode_to_latin9_codepoint(c: i32) -> i32 {
 
 /// Pure Safe Rust conversion of Latin-1 (`latin9 = false`) or Latin-9 (`latin9 = true`) bytes to UTF-8.
 fn convert_single_byte_to_utf8(input: &[u8], latin9: bool) -> Vec<u8> {
-    let prefix = input.iter().take_while(|&&b| b < 0x80).count();
-    let mut out = Vec::with_capacity(input.len() + (input.len() - prefix));
-    out.extend_from_slice(&input[..prefix]);
+    let mut out = Vec::with_capacity(input.len());
     let mut enc = [0u8; 4];
-    for &b in &input[prefix..] {
+    let mut rest = input;
+    while let Some(&b) = rest.first() {
+        if b.is_ascii() {
+            let (run, behind) = rest.split_at(reovim_base::text_unicode::ascii_run_bytes(rest));
+            out.extend_from_slice(run);
+            rest = behind;
+            continue;
+        }
+        rest = &rest[1..];
         let cp = if latin9 {
             latin9_byte_to_unicode(b)
         } else {
@@ -807,6 +813,12 @@ fn convert_utf8_to_single_byte(
     let mut i = 0;
     while i < input.len() {
         let rest = &input[i..];
+        if rest[0].is_ascii() {
+            let run = reovim_base::text_unicode::ascii_run_bytes(rest);
+            out.extend_from_slice(&rest[..run]);
+            i += run;
+            continue;
+        }
         let mut len = utf8::byte_length_slice(rest);
         if len == 1 {
             let expected = retired::utf8len_tab_zero[usize::from(rest[0])] as usize;

@@ -101,11 +101,31 @@ pub fn utf8_char_byte_len(c: i32) -> usize {
     }
 }
 
-/// Pure Safe Rust UTF-8 case conversion builder (`strcase_save` / `tolower()` / `toupper()`).
-fn strcase_bytes(source: &[u8], map_char: impl Fn(i32) -> i32) -> Vec<u8> {
+/// `strcase_save()`, for tolower() and toupper().
+fn strcase_bytes(source: &[u8], upper: bool) -> Vec<u8> {
+    /// 'casemap' has "keepascii": ASCII letters do not depend on the locale.
+    const CMP_KEEP_ASCII: u32 = 2;
+    let map_char = if upper {
+        retired::mb_toupper
+    } else {
+        retired::mb_tolower
+    };
+    let keep_ascii = reovim_base::editor_globals::CMP_FLAGS.get() & CMP_KEEP_ASCII != 0;
     let mut out = Vec::with_capacity(source.len());
     let mut rest = source;
     while !rest.is_empty() {
+        if keep_ascii && rest[0].is_ascii() {
+            let (run, behind) = rest.split_at(crate::text_unicode::ascii_run_bytes(rest));
+            let start = out.len();
+            out.extend_from_slice(run);
+            if upper {
+                out[start..].make_ascii_uppercase();
+            } else {
+                out[start..].make_ascii_lowercase();
+            }
+            rest = behind;
+            continue;
+        }
         let (step, c) = crate::utf8::decode_with_length_slice(rest);
         let mapped = map_char(c);
         let mut buf = [0u8; 7];
@@ -120,12 +140,7 @@ fn strcase_bytes(source: &[u8], map_char: impl Fn(i32) -> i32) -> Vec<u8> {
 pub unsafe extern "C" fn reovim_strcase_save(source: *const u8, upper: bool) -> *mut u8 {
     // SAFETY: `source` is a valid NUL-terminated string.
     let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
-    let map = if upper {
-        retired::mb_toupper
-    } else {
-        retired::mb_tolower
-    };
-    alloc_nul_terminated(&strcase_bytes(bytes, |c| map(c)))
+    alloc_nul_terminated(&strcase_bytes(bytes, upper))
 }
 
 const FMT_TYPE_NAMES: [&core::ffi::CStr; 14] = [
@@ -526,13 +541,7 @@ pub fn stridx_bytes(haystack: &[u8], needle: &[u8], start: Option<i64>) -> i64 {
     if needle.is_empty() {
         return offset as i64;
     }
-    let slice = &haystack[offset..];
-    let found = if needle.len() == 1 {
-        slice.iter().position(|&b| b == needle[0])
-    } else {
-        slice.windows(needle.len()).position(|w| w == needle)
-    };
-    found.map_or(-1, |pos| (offset + pos) as i64)
+    memchr::memmem::find(&haystack[offset..], needle).map_or(-1, |pos| (offset + pos) as i64)
 }
 
 pub fn reovim_f_stridx(args: &mut [Value], ret: &mut Value) {
@@ -906,6 +915,19 @@ pub fn reovim_f_strpart(args: &mut [Value], ret: &mut Value) {
     });
     safe_tv::set_string_bytes(ret, slice);
 }
+/// The last place of `needle`, which is not empty, in `haystack`. Its first byte finds the places to
+/// compare, many bytes at a time; where that byte is frequent the search in linear time takes over.
+fn rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let mut starts = (haystack.len() + 1).checked_sub(needle.len())?;
+    for _ in 0..32 {
+        starts = memchr::memrchr(needle[0], &haystack[..starts])?;
+        if haystack[starts..].starts_with(needle) {
+            return Some(starts);
+        }
+    }
+    memchr::memmem::rfind(&haystack[..starts + needle.len() - 1], needle)
+}
+
 /// Pure Safe Rust `strridx(haystack, needle[, end])` on byte slices.
 pub fn strridx_bytes(haystack: &[u8], needle: &[u8], end: Option<i64>) -> i64 {
     let limit = match end {
@@ -922,14 +944,7 @@ pub fn strridx_bytes(haystack: &[u8], needle: &[u8], end: Option<i64>) -> i64 {
     let max_start = usize::try_from(limit)
         .unwrap_or(usize::MAX)
         .min(haystack.len() - needle.len());
-    let found = if needle.len() == 1 {
-        haystack[..=max_start].iter().rposition(|&b| b == needle[0])
-    } else {
-        haystack[..max_start + needle.len()]
-            .windows(needle.len())
-            .rposition(|w| w == needle)
-    };
-    found.map_or(-1, |pos| pos as i64)
+    rfind_bytes(&haystack[..max_start + needle.len()], needle).map_or(-1, |pos| pos as i64)
 }
 
 pub fn reovim_f_strridx(args: &mut [Value], ret: &mut Value) {
@@ -2727,12 +2742,12 @@ pub fn reovim_f_strtrans(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_f_tolower(args: &mut [Value], ret: &mut Value) {
     let bytes = super::safe_tv::get_string(&args[0]).to_bytes();
-    super::safe_tv::set_string_bytes(ret, &strcase_bytes(bytes, |c| retired::mb_tolower(c)));
+    super::safe_tv::set_string_bytes(ret, &strcase_bytes(bytes, false));
 }
 
 pub fn reovim_f_toupper(args: &mut [Value], ret: &mut Value) {
     let bytes = super::safe_tv::get_string(&args[0]).to_bytes();
-    super::safe_tv::set_string_bytes(ret, &strcase_bytes(bytes, |c| retired::mb_toupper(c)));
+    super::safe_tv::set_string_bytes(ret, &strcase_bytes(bytes, true));
 }
 
 /// # Safety
@@ -3210,14 +3225,8 @@ mod text_safe_tests {
             strpart_bytes(b"abcdef", 0, true, Some(2), false, |r| r.len().min(1)),
             b""
         );
-        assert_eq!(
-            strcase_bytes(b"aBc", |c| if (c as u8).is_ascii_lowercase() {
-                c - 32
-            } else {
-                c
-            }),
-            b"ABC"
-        );
+        assert_eq!(strcase_bytes(b"aBc", true), b"ABC");
+        assert_eq!(strcase_bytes(b"aBc", false), b"abc");
     }
 
     #[test]

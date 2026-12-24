@@ -1151,20 +1151,10 @@ fn count_dict(dict_val: &Value, needle: &Value, ic: bool) -> i64 {
 }
 /// Pure Safe Rust non-overlapping byte-slice substring counter.
 pub fn count_nonoverlapping_bytes(haystack: &[u8], needle: &[u8]) -> i64 {
-    if needle.is_empty() || needle.len() > haystack.len() {
+    if needle.is_empty() {
         return 0;
     }
-    if needle.len() == 1 {
-        let target = needle[0];
-        return haystack.iter().filter(|&&b| b == target).count() as i64;
-    }
-    let mut count = 0i64;
-    let mut rest = haystack;
-    while let Some(pos) = rest.windows(needle.len()).position(|w| w == needle) {
-        count += 1;
-        rest = &rest[pos + needle.len()..];
-    }
-    count
+    memchr::memmem::find_iter(haystack, needle).count() as i64
 }
 
 #[inline]
