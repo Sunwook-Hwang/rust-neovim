@@ -3824,6 +3824,12 @@ export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_
         if index == -1 || from.is_null() {
             return None;
         }
+        // A command can leave the buffer of a closed window current. Coming back from the switch
+        // makes the buffer of the current window current again (#257).
+        let current_window = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
+        if current_window.read(win::BUFFER) != *crate::value::window::host::current_buf() {
+            return None;
+        }
         let option = lifecycle::reovim_get_option(index);
         let (buffer, window) = match scope {
             1 => {
