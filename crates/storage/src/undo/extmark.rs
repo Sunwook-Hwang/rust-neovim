@@ -1,6 +1,9 @@
 //! What an undo header remembers about the extmarks: the text changes that moved them, and the marks
 //! that a deletion took from their place.
 
+use crate::large_file::{self, Replacements};
+use reovim_base::typed_refs::LiveBuffer;
+
 /// Text from a start position on was replaced. The rows and columns are extents.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +17,57 @@ pub struct Splice {
     pub start_byte: isize,
     pub old_byte: isize,
     pub new_byte: isize,
+}
+
+/// Whole lines were replaced while nobody listened to the changes. Their old size is not known for
+/// sure: nvim counts a line twice that had to leave its memline block (see `large_file::blocks`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineSplice {
+    pub start_row: i32,
+    pub old_row: i32,
+    pub new_row: i32,
+    pub uncounted: Replacements,
+    pub start_byte: isize,
+    /// Without what `uncounted` adds.
+    pub old_byte: isize,
+    pub new_byte: isize,
+}
+
+impl UndoObject {
+    /// `uncounted` may add to the old size of this splice of whole lines.
+    pub fn leave_open(&mut self, uncounted: Replacements) {
+        if let Self::Splice(splice) = *self
+            && !uncounted.is_empty()
+        {
+            *self = Self::LineSplice(LineSplice {
+                start_row: splice.start_row,
+                old_row: splice.old_row,
+                new_row: splice.new_row,
+                start_byte: splice.start_byte,
+                old_byte: splice.old_byte,
+                new_byte: splice.new_byte,
+                uncounted,
+            });
+        }
+    }
+}
+
+impl LineSplice {
+    /// The splice, with the bytes that turned out to be uncounted.
+    pub fn counted(self, more_bytes: usize) -> Splice {
+        Splice {
+            start_row: self.start_row,
+            start_col: 0,
+            old_row: self.old_row,
+            old_col: 0,
+            new_row: self.new_row,
+            new_col: 0,
+            start_byte: self.start_byte,
+            old_byte: self.old_byte + more_bytes as isize,
+            new_byte: self.new_byte,
+        }
+    }
 }
 
 /// A region was moved.
@@ -47,6 +101,18 @@ pub enum UndoObject {
     Splice(Splice),
     Move(Move),
     SavePos(SavePos),
+    LineSplice(LineSplice),
+}
+
+/// Finds out the old sizes that were left open. Needed before a listener or an undo file gets them,
+/// and before the buffer loses the store that knows them.
+pub(super) fn count_old_sizes(buf: LiveBuffer<'_>, objects: &mut [UndoObject]) {
+    for object in objects {
+        if let UndoObject::LineSplice(splice) = *object {
+            let more_bytes = large_file::old_sizes(buf, splice.uncounted);
+            *object = UndoObject::Splice(splice.counted(more_bytes));
+        }
+    }
 }
 
 /// The size of a [`Splice`] or a [`Move`] in an undo file.
@@ -105,6 +171,7 @@ impl UndoObject {
                 let bytes = [m.start_byte, m.extent_byte, m.new_byte];
                 Some((1, record_to_bytes(ints, bytes)))
             }
+            Self::LineSplice(s) => Self::Splice(s.counted(0)).to_file(),
             Self::SavePos(_) => None,
         }
     }
@@ -197,5 +264,6 @@ mod tests {
             invalidated: true,
         });
         assert_eq!(position.to_file(), None);
+        assert_eq!(size_of::<UndoObject>(), 56);
     }
 }

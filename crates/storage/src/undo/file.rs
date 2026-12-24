@@ -45,6 +45,43 @@ struct HeaderSeqEntry {
     links: [i32; 4],
 }
 
+/// Shows every header of the undo tree of `buf` to `visit`, until that returns false.
+fn visit_headers(buf: LiveBuffer<'_>, mut visit: impl FnMut(&mut Header) -> bool) -> bool {
+    let mark = retired::next_lastmark();
+    let mut at = buf.read(buf::U_OLDHEAD).cast::<Header>();
+    // SAFETY: the headers of a live buffer are linked by valid or null pointers, and nobody else
+    // holds one of them on the main thread.
+    unsafe {
+        while let Some(header) = at.as_mut() {
+            if header.walk != mark {
+                header.walk = mark;
+                if !visit(header) {
+                    return false;
+                }
+            }
+            let unseen = |link: *mut Header| link.as_ref().is_some_and(|to| to.walk != mark);
+            at = if unseen(header.previous.pointer) {
+                header.previous.pointer
+            } else if unseen(header.alternate.pointer) {
+                header.alternate.pointer
+            } else if header.alternate_previous.pointer.is_null() {
+                header.next.pointer
+            } else {
+                header.alternate_previous.pointer
+            };
+        }
+    }
+    true
+}
+
+/// Finds out every old size that the undo tree of `buf` has left open.
+pub(super) fn count_all_old_sizes(buf: LiveBuffer<'_>) {
+    visit_headers(buf, |header| {
+        extmark::count_old_sizes(buf, &mut header.extmarks);
+        true
+    });
+}
+
 /// Whether the headers are the tree nvim writes: each one is reached exactly once from the oldest,
 /// over `previous` (the change after it) and `alternate` (another change from the same text), its
 /// `next` and `alternate_previous` name the header it was reached from, and nothing follows `new`.
@@ -269,33 +306,12 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 if !codec::serialize_buffer(&mut info, buf, hash_arr) {
                     break 'encode;
                 }
-                let mark = retired::next_lastmark();
-                let mut header = buf.read(buf::U_OLDHEAD).cast::<Header>();
-                while !header.is_null() {
-                    if (*header).walk != mark {
-                        (*header).walk = mark;
-                        if !codec::serialize_header(&mut info, &*header) {
-                            break 'encode;
-                        }
-                    }
-                    header = if !(*header).previous.pointer.is_null()
-                        && (*(*header).previous.pointer).walk != mark
-                    {
-                        (*header).previous.pointer
-                    } else if !(*header).alternate.pointer.is_null()
-                        && (*(*header).alternate.pointer).walk != mark
-                    {
-                        (*header).alternate.pointer
-                    } else if !(*header).next.pointer.is_null()
-                        && (*header).alternate_previous.pointer.is_null()
-                        && (*(*header).next.pointer).walk != mark
-                    {
-                        (*header).next.pointer
-                    } else if !(*header).alternate_previous.pointer.is_null() {
-                        (*header).alternate_previous.pointer
-                    } else {
-                        (*header).next.pointer
-                    };
+                let written = visit_headers(buf, |header| {
+                    extmark::count_old_sizes(buf, &mut header.extmarks);
+                    codec::serialize_header(&mut info, header)
+                });
+                if !written {
+                    break 'encode;
                 }
                 write_ok = info.write_number(io::END_MAGIC, 2);
                 if should_fsync(buf.read(buf::FSYNC), reovim_base::live_state::fsync())

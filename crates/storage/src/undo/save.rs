@@ -60,6 +60,10 @@ pub(crate) fn save_common(
     new_bottom: i32,
     reload: bool,
 ) -> i32 {
+    if reload {
+        // The undo history stays, the lines go.
+        file::count_all_old_sizes(buf.as_ref());
+    }
     // SAFETY: `buf` is a live `buf_T*` and `top`/`bottom`/`new_bottom` obey the Native undo save contract.
     unsafe {
         if !reload {

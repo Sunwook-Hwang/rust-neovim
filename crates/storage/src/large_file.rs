@@ -33,6 +33,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::sum_tree::{Item, Path as SpanPath, SumTree};
 use blocks::{BlockLayout, Edit, FileLines, Loader};
+pub use blocks::{DeletedText, Replacements};
 use marks::MarkedLines;
 use pages::{PageId, Pages};
 use recent::{RecentSpans, SpanText};
@@ -2268,19 +2269,27 @@ impl FileLines for LargeFileStore {
 
 /// Replaces 1-based line `lnum` in `buf`'s `LargeFileStore`. Returns the old text if nvim would
 /// have to move the line to another place in its memline; only looked at with `watched`.
+/// Otherwise `counted` says which counts of deleted text begin to leave replacements open with this
+/// one, or is `None` if deleted text is not counted now.
 pub(crate) fn replace_line(
-    buf: LiveBuffer<'_>,
+    store: StoreKey,
     lnum: i32,
     bytes_with_nul: &[u8],
     watched: bool,
+    counted: Option<[bool; 2]>,
 ) -> Option<Vec<u8>> {
-    with_store(buf, |s| {
+    with_store(store, |s| {
         let (line, size) = (lnum as u32, bytes_with_nul.len() as u32);
-        let edit = Edit::Replace { line, size };
+        let edit = Edit::Replace {
+            line,
+            size,
+            counted: counted.is_some(),
+        };
         let old = if watched {
             let moved = s.with_layout(|layout, file| layout.apply(edit, file));
             moved.then(|| s.line_text(lnum))
         } else {
+            s.layout.leave_open(counted.unwrap_or_default());
             s.log_edit(edit);
             None
         };
@@ -2291,7 +2300,7 @@ pub(crate) fn replace_line(
 
 /// Inserts a line after `after_lnum` (`0` = before line 1) in `buf`'s `LargeFileStore`.
 pub fn insert_line(buf: LiveBuffer<'_>, after_lnum: i32, bytes_with_nul: &[u8]) -> bool {
-    with_store(buf, |s| {
+    with_store(StoreKey::of(buf), |s| {
         let (after, size) = (after_lnum as u32, bytes_with_nul.len() as u32);
         s.log_edit(Edit::Insert { after, size });
         s.insert_line(after_lnum, bytes_with_nul);
@@ -2301,7 +2310,7 @@ pub fn insert_line(buf: LiveBuffer<'_>, after_lnum: i32, bytes_with_nul: &[u8]) 
 
 /// Deletes 1-based inclusive range `start..=end` from `buf`'s `LargeFileStore`.
 pub fn delete_range(buf: LiveBuffer<'_>, start: i32, end: i32) -> bool {
-    with_store(buf, |s| {
+    with_store(StoreKey::of(buf), |s| {
         let (first, count) = (start as u32, (end - start + 1) as u32);
         s.log_edit(Edit::Delete { first, count });
         s.delete_range(start, end);
@@ -2309,14 +2318,46 @@ pub fn delete_range(buf: LiveBuffer<'_>, start: i32, end: i32) -> bool {
     .is_some()
 }
 
-/// Runs `edit` with the store of `buf`, if it has one.
+/// The replacements that the count of deleted `text` has left open: nobody knows yet whether nvim
+/// would have counted the old line once more. Only for a count that has left some open.
+pub fn uncounted(buf: LiveBuffer<'_>, text: DeletedText) -> Replacements {
+    with_store(StoreKey::of(buf), |s| s.layout.uncounted(text)).unwrap_or_default()
+}
+
+/// What nvim would have counted once more for these replacements. May read the whole file.
+pub fn old_sizes(buf: LiveBuffer<'_>, of: Replacements) -> usize {
+    if of.is_empty() {
+        return 0;
+    }
+    with_store(StoreKey::of(buf), |s| {
+        s.with_layout(|layout, file| layout.old_sizes(of, file))
+    })
+    .unwrap_or(0)
+}
+
+/// Names the store of a buffer without holding on to the buffer.
+#[derive(Clone, Copy)]
+pub(crate) struct StoreKey {
+    address: usize,
+    fnum: i32,
+}
+
+impl StoreKey {
+    pub(crate) fn of(buf: LiveBuffer<'_>) -> Self {
+        Self {
+            address: buf.as_ptr() as usize,
+            fnum: buf.number(),
+        }
+    }
+}
+
+/// Runs `edit` with the store, if there is one.
 #[inline]
-fn with_store<R>(buf: LiveBuffer<'_>, edit: impl FnOnce(&mut LargeFileStore) -> R) -> Option<R> {
+fn with_store<R>(store: StoreKey, edit: impl FnOnce(&mut LargeFileStore) -> R) -> Option<R> {
     if !has_active() {
         return None;
     }
-    let fnum = buf.number();
-    STORES.with_borrow_mut(|reg| reg.get_mut(buf.as_ptr() as usize, fnum).map(edit))
+    STORES.with_borrow_mut(|reg| reg.get_mut(store.address, store.fnum).map(edit))
 }
 
 /// Marks/queries/clears `:global` line marks on a `LargeFileStore` buffer.

@@ -1340,14 +1340,20 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     out
 }
 fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
+    use crate::storage::{
+        large_file::{self, DeletedText},
+        memline,
+    };
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::empty_dict();
     };
     let flush_count = b.read(buf_fields::FLUSH_COUNT);
     let current_lnum = b.read(ML_NUMBER);
     let line_dirty = b.read(ML_FLAGS) & 2i32 != 0;
-    let dirty_bytes = b.read(buf_fields::DELETED_BYTES);
-    let dirty_bytes2 = b.read(buf_fields::DELETED_BYTES2);
+    let [dirty_bytes, dirty_bytes2] = [DeletedText::Lines, DeletedText::Extmarks].map(|text| {
+        let (bytes, uncounted) = memline::deleted_bytes(b, text);
+        bytes + large_file::old_sizes(b, uncounted)
+    });
     let virt_blocks = b.read(buf_fields::MARKTREE_META_ROOT)[0];
     let old = b.read(buf_fields::U_CURHEAD);
     let u = if old.is_null() {
@@ -1365,7 +1371,8 @@ fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
     ];
     if !u.is_null() {
         // SAFETY: `u` is a live undo header on the main thread.
-        let extmark_size = unsafe { (&(*u.cast::<crate::storage::undo::Header>()).extmarks).len() };
+        let header = unsafe { &*u.cast::<crate::storage::undo::Header>() };
+        let extmark_size = header.extmarks.len();
         pairs.push(helpers::pair(
             c"uhp_extmark_size",
             helpers::integer(extmark_size as i64),

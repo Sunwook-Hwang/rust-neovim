@@ -202,7 +202,10 @@ pub fn undo_apply(undo: bool, event: bool) {
         for p in [op_start, op_end] {
             (*p).line = (*p).line.min(line_count);
         }
-        let extmarks = core::mem::take(&mut (*header).extmarks);
+        let mut extmarks = core::mem::take(&mut (*header).extmarks);
+        if buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
+            extmark::count_old_sizes(buf.as_ref(), &mut extmarks);
+        }
         if undo {
             for extmark in extmarks.iter().rev() {
                 retired::extmark_apply_undo(*extmark, undo);

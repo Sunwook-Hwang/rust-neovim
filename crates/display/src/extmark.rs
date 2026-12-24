@@ -10,7 +10,10 @@ use crate::{
     marktree::{
         self, END, INVALID, Iter, Key, PAIRED, Pair, Pos, RIGHT, Tree, iterator::*, mutation::*,
     },
-    storage::{memline, undo},
+    storage::{
+        large_file::{DeletedText, Replacements},
+        memline, undo,
+    },
 };
 /// `offsetof(buf_T, b_extmark_ns)`
 pub const NAMESPACE: usize = 12600;
@@ -784,24 +787,27 @@ fn resolve_undo_move(m: Move, undoing: bool) -> (i32, i32, isize, i32, i32, isiz
 pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
     // SAFETY: Caller supplies a tagged `UndoObject` from the current buffer's undo header.
     unsafe {
+        let apply_splice = |s: Splice| {
+            let (old_row, old_col, old_byte, new_row, new_col, new_byte) =
+                resolve_undo_splice(s, undoing);
+            extmark_splice_impl(
+                *current_buf(),
+                s.start_row,
+                s.start_col,
+                s.start_byte,
+                old_row,
+                old_col,
+                old_byte,
+                new_row,
+                new_col,
+                new_byte,
+                2,
+            );
+        };
         match info {
-            UndoObject::Splice(s) => {
-                let (old_row, old_col, old_byte, new_row, new_col, new_byte) =
-                    resolve_undo_splice(s, undoing);
-                extmark_splice_impl(
-                    *current_buf(),
-                    s.start_row,
-                    s.start_col,
-                    s.start_byte,
-                    old_row,
-                    old_col,
-                    old_byte,
-                    new_row,
-                    new_col,
-                    new_byte,
-                    2,
-                );
-            }
+            UndoObject::Splice(s) => apply_splice(s),
+            // Nobody listens, or its size would have been counted.
+            UndoObject::LineSplice(s) => apply_splice(s.counted(0)),
             UndoObject::SavePos(p) => {
                 if undoing && p.old_row >= 0 {
                     extmark_setraw(*current_buf(), p.mark, p.old_row, p.old_col, p.invalidated);
@@ -870,10 +876,10 @@ pub unsafe extern "C" fn extmark_adjust(
         let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         let start = memline::reovim_ml_find_offset(b, line1, ptr::null_mut(), true) as isize;
         let rows = compute_adjust_rows(line1, line2, amount, after);
-        let old_byte = if rows.uses_deleted_bytes {
-            buf.read(buf_fields::DELETED_BYTES2) as isize
+        let (old_byte, uncounted) = if rows.uses_deleted_bytes {
+            memline::deleted_bytes(buf, DeletedText::Extmarks)
         } else {
-            0
+            (0, Replacements::default())
         };
         let new_byte = if rows.new_row > 0 {
             memline::reovim_ml_find_offset(b, line1 + rows.new_row, ptr::null_mut(), true) as isize
@@ -888,12 +894,18 @@ pub unsafe extern "C" fn extmark_adjust(
             start,
             rows.old_row,
             0,
-            old_byte,
+            old_byte as isize,
             rows.new_row,
             0,
             new_byte,
             op,
         );
+        if op == 1
+            && !uncounted.is_empty()
+            && let Some(splice) = undo_objects(buf).and_then(|objects| objects.last_mut())
+        {
+            splice.leave_open(uncounted);
+        }
     }
 }
 /// # Safety
@@ -1117,20 +1129,20 @@ pub unsafe extern "C" fn extmark_move_region(
             extent_col,
             extent_byte,
         );
-        if op == 1 {
-            if let Some(objects) = undo_objects(buf.as_ref()) {
-                objects.push(UndoObject::Move(Move {
-                    start_row: row,
-                    start_col: col,
-                    extent_row,
-                    extent_col,
-                    new_row,
-                    new_col,
-                    start_byte: byte,
-                    extent_byte,
-                    new_byte,
-                }));
-            }
+        if op == 1
+            && let Some(objects) = undo_objects(buf.as_ref())
+        {
+            objects.push(UndoObject::Move(Move {
+                start_row: row,
+                start_col: col,
+                extent_row,
+                extent_col,
+                new_row,
+                new_col,
+                start_byte: byte,
+                extent_byte,
+                new_byte,
+            }));
         }
     }
 }

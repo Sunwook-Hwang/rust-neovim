@@ -1,5 +1,6 @@
 //! Cached lines and block-tree traversal compose the Rust memfile controller directly.
 use crate::chunk_index::{CHUNK_HALF, CHUNK_MAX, ChunkIndex, Extent, Located};
+use crate::large_file::{self, DeletedText, Replacements, StoreKey};
 use crate::memfile::{self, Block, MemFile};
 use crate::upcalls::{
     reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l3_utf_head_off,
@@ -11,7 +12,8 @@ use reovim_base::{
     garray::string_len,
     text_unicode::utflen_slice,
     typed_refs::{
-        BufferRef, BufferTag, FieldOffset, LiveBufferMut, LiveMemfileMut, MemfileTag, buf,
+        BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveMemfileMut, MemfileTag,
+        buf,
     },
 };
 
@@ -1144,6 +1146,28 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_length(b: *mut c_void, n: i32) -> 
     ml_get_length_live(&mut buf, n)
 }
 
+/// Set in a count of deleted bytes that has left replaced lines open: whether nvim would have
+/// counted them once more is only known to the large-file store, which is slow to ask.
+const LEFT_OPEN: usize = 1 << (usize::BITS - 1);
+/// In the order of [`DeletedText`].
+const DELETED_COUNTS: [FieldOffset<BufferTag, usize>; 2] = [BUF_DELETED_BYTES, buf::DELETED_BYTES2];
+
+/// The bytes of deleted lines since this count was set to 0, and the replaced lines that may add
+/// some. Nothing is left open while somebody listens.
+pub fn deleted_bytes(buf: LiveBuffer<'_>, text: DeletedText) -> (usize, Replacements) {
+    let count = buf.read(DELETED_COUNTS[text as usize]);
+    if count & LEFT_OPEN == 0 {
+        return (count, Replacements::default());
+    }
+    let bytes = count & !LEFT_OPEN;
+    let uncounted = large_file::uncounted(buf, text);
+    if buf.read(buf::UPDATE_CALLBACKS_SIZE) == 0 {
+        return (bytes, uncounted);
+    }
+    let more_bytes = large_file::old_sizes(buf, uncounted);
+    (bytes + more_bytes, Replacements::default())
+}
+
 fn ml_deleted_len_live(buf: &mut LiveBufferMut<'_>, text: &[u8]) {
     if reovim_base::editor_globals::inhibit_delete_count() != 0 {
         return;
@@ -1210,8 +1234,9 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(b: *mut c_void, text: *mut u8, le
     ml_deleted_len_live(&mut buf, bytes);
 }
 
-fn ml_flush_deleted_live(buf: &mut LiveBufferMut<'_>) -> (usize, usize, usize) {
-    let bytes = buf.read(BUF_DELETED_BYTES);
+/// The deleted bytes, codepoints and UTF-16 units since the last call.
+pub fn ml_flush_deleted_live(buf: &mut LiveBufferMut<'_>) -> (usize, usize, usize) {
+    let (bytes, _) = deleted_bytes(buf.as_ref(), DeletedText::Lines);
     let points = buf.read(buf::DELETED_CODEPOINTS);
     let units = buf.read(buf::DELETED_CODEUNITS);
     buf.write(BUF_DELETED_BYTES, 0);
@@ -1455,12 +1480,19 @@ fn flush_large_file_cached_bytes(buf: &mut LiveBufferMut<'_>) {
     let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
     buf.write(buf::FLUSH_COUNT, flush_count);
     bump_edit_generation();
-    let (number, bytes) = {
-        let l = lines_mut(buf);
-        (l.number, l.cached_bytes().to_vec())
-    };
     let watched = buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0;
-    if let Some(old) = crate::large_file::replace_line(buf.as_ref(), number, &bytes, watched) {
+    let counted = (!watched && reovim_base::editor_globals::inhibit_delete_count() == 0)
+        .then(|| DELETED_COUNTS.map(|count| buf.read(count) & LEFT_OPEN == 0));
+    if counted.is_some() {
+        for count in DELETED_COUNTS {
+            let bytes = buf.read(count);
+            buf.write(count, bytes | LEFT_OPEN);
+        }
+    }
+    let store = StoreKey::of(buf.as_ref());
+    let l = lines_mut(buf);
+    let old = large_file::replace_line(store, l.number, l.cached_bytes(), watched, counted);
+    if let Some(old) = old {
         ml_deleted_len_live(buf, &old);
     }
     let l = lines_mut(buf);
@@ -2421,9 +2453,15 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
 }
 
 fn record_large_file_deleted_line(buf: &mut LiveBufferMut<'_>, lnum: i32) {
-    if lnum >= 1 && lnum <= lines_mut(buf).count {
-        let bytes = ml_get_line_bytes(buf, lnum).to_vec();
-        ml_deleted_len_live(buf, &bytes);
+    if reovim_base::editor_globals::inhibit_delete_count() == 0
+        && lnum >= 1
+        && lnum <= lines_mut(buf).count
+    {
+        let need_utf_sizes = buf.read(buf::UPDATE_NEED_CODEPOINTS);
+        let text = ml_get_line_bytes(buf, lnum);
+        let len = text.len();
+        let utf_sizes = need_utf_sizes.then(|| utflen_slice(text));
+        ml_add_deleted(buf, len, utf_sizes);
     }
 }
 

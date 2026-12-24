@@ -12,8 +12,10 @@ use crate::sum_tree::{Item, Path, SumTree};
 const PAGE_BYTES: u32 = 4096;
 /// What the index of a block takes for one line.
 const INDEX_BYTES: u32 = 4;
-/// Edits that wait until somebody asks for the blocks, at most (12 MB). Then the whole file is read.
-const WAITING_MAX: usize = 1 << 20;
+/// Edits that wait until somebody asks for the blocks are kept in chunks of this many ...
+const WAITING_CHUNK: usize = 1 << 10;
+/// ... and at most this many chunks wait (12 MB). Then the whole file is read.
+const WAITING_CHUNKS_MAX: usize = 1 << 10;
 
 /// Sizes of lines include the NUL behind the text.
 enum LineSizes {
@@ -157,9 +159,20 @@ pub(super) trait FileLines {
 /// The lines are numbered from 1, as in the buffer.
 #[derive(Clone, Copy)]
 pub(super) enum Edit {
-    Replace { line: u32, size: u32 },
-    Insert { after: u32, size: u32 },
-    Delete { first: u32, count: u32 },
+    /// `counted` unless nvim would not count deleted text at that moment.
+    Replace {
+        line: u32,
+        size: u32,
+        counted: bool,
+    },
+    Insert {
+        after: u32,
+        size: u32,
+    },
+    Delete {
+        first: u32,
+        count: u32,
+    },
 }
 
 struct Blocks(SumTree<DataBlock>);
@@ -236,46 +249,112 @@ impl Blocks {
         Some(())
     }
 
-    /// `ml_flush_line`. True if the line had to leave its place in the block.
-    fn replace(&mut self, line: u32, size: u32, file: &mut impl FileLines) -> Option<bool> {
+    /// `ml_flush_line`. The old size of the line if it had to leave its place in the block.
+    fn replace(&mut self, line: u32, size: u32, file: &mut impl FileLines) -> Option<u32> {
         let (path, index) = self.find(line, file)?;
         let block = self.0.get(&path)?;
         let LineSizes::Known(sizes) = &block.sizes else {
             return None;
         };
-        if block.free + sizes.get(index)? >= size {
+        let old = *sizes.get(index)?;
+        if block.free + old >= size {
             self.0
                 .update(&path, |block| block.edit(|sizes| sizes[index] = size))?;
-            return Some(false);
+            return None;
         }
         self.insert(line, size, file)?;
         self.delete(line, 1, file)?;
-        Some(true)
+        Some(old)
     }
 
-    fn apply(&mut self, edit: Edit, file: &mut impl FileLines) -> bool {
-        let moved = match edit {
-            Edit::Replace { line, size } => self.replace(line, size, file),
-            Edit::Insert { after, size } => self.insert(after, size, file).map(|()| false),
-            Edit::Delete { first, count } => self.delete(first, count, file).map(|()| false),
+    /// Returns the old size of a replaced line that had to leave its place.
+    fn apply(&mut self, edit: Edit, file: &mut impl FileLines) -> Option<u32> {
+        match edit {
+            Edit::Replace { line, size, .. } => return self.replace(line, size, file),
+            Edit::Insert { after, size } => self.insert(after, size, file),
+            Edit::Delete { first, count } => self.delete(first, count, file),
         };
-        moved.unwrap_or(false)
+        None
     }
+}
+
+/// Counted replacements that were made while nobody listened: `count` of them from number `first`
+/// on. Whether nvim would have moved one of the lines, and counted its old size once more, is only
+/// found out when somebody asks ([`BlockLayout::old_sizes`]).
+#[repr(C, packed(4))] // An `UndoObject` stays as small as nvim's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Replacements {
+    first: u64,
+    count: u32,
+}
+
+impl Replacements {
+    pub fn is_empty(self) -> bool {
+        self.count == 0
+    }
+}
+
+/// nvim counts deleted text twice, and each count starts again at its own times.
+#[derive(Clone, Copy)]
+pub enum DeletedText {
+    /// `deleted_bytes`, for `on_lines`
+    Lines,
+    /// `deleted_bytes2`, for `on_bytes`
+    Extmarks,
 }
 
 /// The blocks, which are only made when somebody listens. Until then the edits wait.
 #[derive(Default)]
 pub(super) struct BlockLayout {
     blocks: Option<Blocks>,
+    /// Chunks of [`WAITING_CHUNK`] edits, and the edits behind them.
+    waiting_chunks: Vec<Vec<Edit>>,
     waiting: Vec<Edit>,
+    /// How many counted replacements had to wait so far, and how many of them were applied.
+    replaced: u64,
+    applied: u64,
+    /// The numbers of the replacements that moved a line, ascending, and the old sizes.
+    moved: Vec<(u64, u32)>,
+    /// The first replacement that each [`DeletedText`] count has left open.
+    counted_from: [u64; 2],
 }
 
 impl BlockLayout {
     /// Leaves the edit for later. True if too many wait now, see [`Self::apply_waiting`].
     #[inline]
     pub(super) fn wait(&mut self, edit: Edit) -> bool {
+        match edit {
+            Edit::Replace { counted, .. } => self.replaced += u64::from(counted),
+            // Many lines are often deleted one by one.
+            Edit::Delete { first, count } => {
+                if let Some(Edit::Delete {
+                    first: last_first,
+                    count: last_count,
+                }) = self.waiting.last_mut()
+                    && *last_first == first
+                {
+                    *last_count += count;
+                    return false;
+                }
+            }
+            Edit::Insert { .. } => {}
+        }
+        if self.waiting.len() == self.waiting.capacity() {
+            return self.wait_in_new_chunk(edit);
+        }
         self.waiting.push(edit);
-        self.waiting.len() >= WAITING_MAX
+        false
+    }
+
+    #[cold]
+    fn wait_in_new_chunk(&mut self, edit: Edit) -> bool {
+        let mut chunk = Vec::with_capacity(WAITING_CHUNK);
+        chunk.push(edit);
+        let full = std::mem::replace(&mut self.waiting, chunk);
+        if !full.is_empty() {
+            self.waiting_chunks.push(full);
+        }
+        self.waiting_chunks.len() >= WAITING_CHUNKS_MAX
     }
 
     pub(super) fn apply_waiting(&mut self, file: &mut impl FileLines) {
@@ -288,15 +367,54 @@ impl BlockLayout {
             file.load(&mut loader);
             loader.finish()
         });
-        for edit in self.waiting.drain(..) {
-            blocks.apply(edit, file);
+        let chunks = std::mem::take(&mut self.waiting_chunks);
+        let last = std::mem::take(&mut self.waiting);
+        for edit in chunks.into_iter().flatten().chain(last) {
+            let old = blocks.apply(edit, file);
+            if let Edit::Replace { counted: true, .. } = edit {
+                self.moved.extend(old.map(|old| (self.applied, old)));
+                self.applied += 1;
+            }
         }
         blocks
     }
 
     /// Applies the edit now. True if it replaces a line by one that does not fit the block.
     pub(super) fn apply(&mut self, edit: Edit, file: &mut impl FileLines) -> bool {
-        self.catch_up(file).apply(edit, file)
+        self.catch_up(file).apply(edit, file).is_some()
+    }
+
+    /// The replacements that `text` has left open, if it has left any.
+    pub(super) fn uncounted(&self, text: DeletedText) -> Replacements {
+        let first = self.counted_from[text as usize];
+        Replacements {
+            first,
+            count: (self.replaced - first).try_into().unwrap_or(u32::MAX),
+        }
+    }
+
+    /// The next replacement is the first that these counts leave open, see [`DeletedText`].
+    #[inline]
+    pub(super) fn leave_open(&mut self, texts: [bool; 2]) {
+        for (from, opens) in self.counted_from.iter_mut().zip(texts) {
+            if opens {
+                *from = self.replaced;
+            }
+        }
+    }
+
+    /// The old sizes of the replaced lines that had to leave their block, summed up.
+    pub(super) fn old_sizes(&mut self, of: Replacements, file: &mut impl FileLines) -> usize {
+        let end = of.first + u64::from(of.count);
+        if self.applied < end {
+            self.catch_up(file);
+        }
+        let from = self.moved.partition_point(|&(number, _)| number < of.first);
+        self.moved[from..]
+            .iter()
+            .take_while(|&&(number, _)| number < end)
+            .map(|&(_, old)| old as usize)
+            .sum()
     }
 }
 
@@ -376,10 +494,21 @@ mod tests {
         let mut file = Sizes(random_sizes(&mut seed, 3_000));
         let (mut late, mut early) = (BlockLayout::default(), BlockLayout::default());
         let mut lines = 3_001;
+        let mut replacements = Vec::new();
+        let mut last_line = 1;
         for (round, size) in random_sizes(&mut seed, 4_000).into_iter().enumerate() {
-            let line = 1 + (round as u32 * 7_919) % lines;
-            let edit = match round % 4 {
-                0 | 1 => Edit::Replace { line, size },
+            // Now and then the line behind a deleted one follows.
+            let line = match round % 16 {
+                4 => last_line.min(lines),
+                _ => 1 + (round as u32 * 7_919) % lines,
+            };
+            last_line = line;
+            let edit = match if round % 16 == 4 { 3 } else { round % 4 } {
+                0 | 1 => Edit::Replace {
+                    line,
+                    size,
+                    counted: true,
+                },
                 2 => Edit::Insert {
                     after: line - 1,
                     size,
@@ -394,8 +523,21 @@ mod tests {
                 Edit::Insert { .. } => lines += 1,
                 Edit::Delete { count, .. } => lines -= count,
             }
+            late.leave_open([true; 2]);
             assert!(!late.wait(edit));
-            early.apply(edit, &mut file);
+            let old = early.catch_up(&mut file).apply(edit, &mut file);
+            match edit {
+                Edit::Replace { .. } => {
+                    replacements.push((late.uncounted(DeletedText::Extmarks), old));
+                }
+                _ => assert!(late.uncounted(DeletedText::Extmarks).is_empty()),
+            }
+        }
+        // Every replacement that had to wait knows the old size it should have counted.
+        assert!(replacements.iter().any(|(_, old)| old.is_some()));
+        for (replacement, old) in replacements {
+            let found = late.old_sizes(replacement, &mut file);
+            assert_eq!(found, old.unwrap_or(0) as usize);
         }
         let late = all(late.catch_up(&mut file), &mut file);
         assert_eq!(late, all(early.catch_up(&mut file), &mut file));
@@ -410,7 +552,15 @@ mod tests {
         // Room for 4096 - header bytes; three lines of 1000 leave less than 1100.
         let mut file = Sizes(vec![1000; 3]);
         let mut layout = BlockLayout::default();
-        let mut replace = |line, size| layout.apply(Edit::Replace { line, size }, &mut file);
+        let mut replace = |line, size| {
+            let counted = true;
+            let edit = Edit::Replace {
+                line,
+                size,
+                counted,
+            };
+            layout.apply(edit, &mut file)
+        };
         assert!(!replace(2, 1500));
         assert!(!replace(2, 900));
         assert!(replace(2, 2500));
