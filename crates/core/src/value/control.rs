@@ -251,12 +251,39 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             } else {
                 -1
             };
+        } else if (*info).numeric {
+            // A Number counts as itself and a String as zero; only other kinds are worth a text.
+            let rank = |value: *mut Value| match (*value).payload() {
+                TypedPayload::Number(number) => number as f64,
+                TypedPayload::Text(_) => 0.0,
+                _ => {
+                    let text = crate::upcalls_l4_eval::reovim_upcall_l4e_x_encode_tv2string(
+                        value,
+                        ptr::null_mut(),
+                    );
+                    let rank = if text.is_null() {
+                        0.0
+                    } else {
+                        strtod(text, &mut ptr::null_mut())
+                    };
+                    crate::allocation::xfree(text.cast());
+                    rank
+                }
+            };
+            let (first, second) = (rank(av), rank(bv));
+            result = if first == second {
+                0
+            } else if first > second {
+                1
+            } else {
+                -1
+            };
         } else {
             let mut owned_a = ptr::null_mut();
             let mut owned_b = ptr::null_mut();
             let mut first;
             if (*av).kind == STRING {
-                first = if (*bv).kind != STRING || (*info).numeric {
+                first = if (*bv).kind != STRING {
                     c"'".as_ptr().cast()
                 } else {
                     (*av).text_ptr().cast_const()
@@ -270,7 +297,7 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             }
             let mut second;
             if (*bv).kind == STRING {
-                second = if (*av).kind != STRING || (*info).numeric {
+                second = if (*av).kind != STRING {
                     c"'".as_ptr().cast()
                 } else {
                     (*bv).text_ptr().cast_const()
@@ -288,27 +315,14 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             if second.is_null() {
                 second = c"".as_ptr().cast();
             }
-            if !(*info).numeric {
-                result = if (*info).locale {
-                    strcoll(first, second)
-                } else if (*info).ignorecase != 0 {
-                    // C uses STRICMP here, not the UTF-8 aware mb_strcmp_ic.
-                    crate::text::case_compare::strcasecmp(first, second)
-                } else {
-                    (crate::value::host::compare_string())(false, first, second)
-                };
+            result = if (*info).locale {
+                strcoll(first, second)
+            } else if (*info).ignorecase != 0 {
+                // C uses STRICMP here, not the UTF-8 aware mb_strcmp_ic.
+                crate::text::case_compare::strcasecmp(first, second)
             } else {
-                let mut end = ptr::null_mut();
-                let first = strtod(first, &mut end);
-                let second = strtod(second, &mut end);
-                result = if first == second {
-                    0
-                } else if first > second {
-                    1
-                } else {
-                    -1
-                };
-            }
+                (crate::value::host::compare_string())(false, first, second)
+            };
             crate::allocation::xfree(owned_a.cast());
             crate::allocation::xfree(owned_b.cast());
         }
