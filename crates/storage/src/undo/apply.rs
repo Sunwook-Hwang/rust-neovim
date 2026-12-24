@@ -1,5 +1,8 @@
 //! Undo entry reversal splices saved lines through Rust text storage.
 use super::{retired, *};
+use reovim_base::window_cursor::{
+    cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
+};
 
 #[inline]
 fn compute_header_flags(changed: bool, buf_empty_flag: bool, old_flags: i32) -> i32 {
@@ -28,7 +31,7 @@ pub fn undo_apply(undo: bool, event: bool) {
     // SAFETY: Current buffer, window, and `U_CURHEAD` undo tree are live on the main editor thread.
     unsafe {
         let mut new_line = i32::MAX;
-        let mut new_cursor = *cursor();
+        let mut new_cursor = cursor();
         let mut new_list: *mut Entry = ptr::null_mut();
         let header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
         retired::block_autocmds();
@@ -188,7 +191,7 @@ pub fn undo_apply(undo: bool, event: bool) {
         if (*header).flags & 4 != 0 {
             retired::update_unload(buf.as_ptr(), true);
         }
-        *cursor() = new_cursor;
+        set_cursor(new_cursor);
         retired::check_cursor_lnum(curwin);
         (*header).entry = new_list;
         (*header).flags = new_flags;
@@ -219,25 +222,25 @@ pub fn undo_apply(undo: bool, event: bool) {
             *buf.field_ptr(buf::VISUAL).cast::<Visual>() = (*header).visual;
             (*header).visual = visual;
         }
-        if (*header).cursor.line == (*cursor()).line - 1 && (*cursor()).line > 1 {
-            (*cursor()).line -= 1;
+        if (*header).cursor.line == cursor().line - 1 && cursor().line > 1 {
+            set_cursor_line(cursor().line - 1);
         }
-        if (*cursor()).line <= buf.as_ref().line_count() {
-            if (*header).cursor.line == (*cursor()).line {
-                (*cursor()).col = (*header).cursor.col;
+        if cursor().line <= buf.as_ref().line_count() {
+            if (*header).cursor.line == cursor().line {
+                set_cursor_col((*header).cursor.col);
                 if crate::upcalls::reovim_upcall_l5i_st_virtual_active(curwin)
                     && (*header).cursor_column >= 0
                 {
                     crate::upcalls::reovim_upcall_l5c_coladvance(curwin, (*header).cursor_column);
                 } else {
-                    (*cursor()).extra = 0;
+                    update_cursor(|pos| pos.extra = 0);
                 }
             } else {
                 retired::beginline(6);
             }
         } else {
-            (*cursor()).col = 0;
-            (*cursor()).extra = 0;
+            set_cursor_col(0);
+            update_cursor(|pos| pos.extra = 0);
         }
         crate::upcalls::reovim_upcall_l5c_check_cursor(curwin);
         buf.write(buf::U_SEQ_CUR, (*header).sequence);
