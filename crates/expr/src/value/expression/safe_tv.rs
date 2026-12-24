@@ -272,8 +272,7 @@ pub(crate) fn is_empty(v: &Value) -> bool {
             STRING => TypvalRef::from_ref(v)
                 .as_nonnull_str_bytes()
                 .is_none_or(<[u8]>::is_empty),
-            // SAFETY: `v.kind == FUNC` guarantees `v.data.string` is the active union member.
-            FUNC => unsafe { v.data.string.is_null() || *v.data.string == 0 },
+            FUNC => v.as_text().is_none_or(CStr::is_empty),
             PARTIAL => false,
             LIST => list_ref(v).is_none_or(|l| l.len == 0),
             DICT => dict_ref(v).is_none_or(|d| d.table.used == 0),
@@ -622,7 +621,7 @@ pub(crate) fn blob_bytes(v: &Value) -> &[u8] {
     }
     // SAFETY: `v.kind == BLOB` and `!v.data.blob.is_null()`; `array.data` is valid for `len` bytes.
     unsafe {
-        let b = v.data.blob;
+        let b = v.blob_ptr();
         let len = blob_len(b);
         if len <= 0 {
             &[]
@@ -639,7 +638,7 @@ pub(crate) fn with_blob_mut<R>(v: &Value, f: impl FnOnce(&mut Blob) -> R) -> Opt
         return None;
     }
     // SAFETY: `v.kind == BLOB` and `!v.data.blob.is_null()` on the single-threaded editor runtime.
-    Some(f(unsafe { &mut *v.data.blob }))
+    Some(f(unsafe { &mut *v.blob_ptr() }))
 }
 
 /// Returns a mutable byte slice over a borrowed `Blob`'s active storage.
@@ -750,7 +749,7 @@ impl<'a> ListIter<'a> {
             });
         }
         // SAFETY: `v.kind == LIST` and non-empty; `list_find` caches valid index.
-        let item = unsafe { list_find(v.data.list, idx).cast_const() };
+        let item = unsafe { list_find(v.list_ptr(), idx).cast_const() };
         if item.is_null() {
             None
         } else {

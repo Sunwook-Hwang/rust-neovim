@@ -178,8 +178,8 @@ pub(crate) fn reovim_iteration_eval(
         TypvalKind::Blob => {
             // SAFETY: both are live values of this function, one the Blob, one empty.
             unsafe {
-                if !tv_val.data.blob.is_null() {
-                    crate::value::reovim_tv_blob_copy(tv_val.data.blob, fi.blob.as_mut());
+                if !tv_val.blob_ptr().is_null() {
+                    crate::value::reovim_tv_blob_copy(tv_val.blob_ptr(), fi.blob.as_mut());
                 }
             }
             safe_tv::clear_val(&mut tv_val);

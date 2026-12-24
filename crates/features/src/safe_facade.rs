@@ -103,25 +103,14 @@ impl<'a> TypvalRef<'a> {
     /// Extracts the `i64` payload when `kind == NUMBER`.
     #[inline]
     pub const fn as_number(&self) -> Option<i64> {
-        if self.0.kind == NUMBER {
-            // SAFETY: `kind == NUMBER` guarantees the `number` union field is active.
-            Some(unsafe { self.0.data.number })
-        } else {
-            None
-        }
+        self.0.as_number()
     }
 
     /// Returns the non-null string pointer when `kind == STRING` and `data.string` is non-null.
     #[inline]
     pub fn as_str_ptr(&self) -> Option<*const u8> {
-        if self.0.kind == STRING {
-            // SAFETY: `kind == STRING` guarantees the `string` union field is active.
-            let p = unsafe { self.0.data.string };
-            if !p.is_null() {
-                return Some(p.cast_const());
-            }
-        }
-        None
+        let text = self.0.text_ptr();
+        (self.0.kind == STRING && !text.is_null()).then(|| text.cast_const())
     }
 
     /// Returns the function name of a `FUNC` value (`None` if not `FUNC` or its name is NULL).
@@ -131,18 +120,14 @@ impl<'a> TypvalRef<'a> {
         self.string_member(FUNC)
     }
 
-    /// The `string` union member of a `STRING` or `FUNC` value of tag `kind` (`None` for
+    /// The text of a `STRING` or `FUNC` value of tag `kind` (`None` for
     /// another tag or a NULL pointer).
     #[inline]
     fn string_member(&self, kind: i32) -> Option<&'a CStr> {
-        if self.0.kind != kind {
-            return None;
-        }
-        // SAFETY: `STRING` and `FUNC` keep `string` as the active union member: NULL or a
-        // NUL-terminated string owned by the value, which outlives `'a`.
-        unsafe {
-            let p = self.0.data.string;
-            (!p.is_null()).then(|| CStr::from_ptr(p.cast()))
+        if self.0.kind == kind {
+            self.0.as_text()
+        } else {
+            None
         }
     }
 
@@ -170,40 +155,22 @@ impl<'a> TypvalRef<'a> {
     /// Returns the non-null `*mut List` when `kind == LIST`.
     #[inline]
     pub fn as_list_ptr(&self) -> Option<*mut List> {
-        if self.0.kind == LIST {
-            // SAFETY: `kind == LIST` guarantees the `list` union field is active.
-            let l = unsafe { self.0.data.list };
-            if !l.is_null() {
-                return Some(l);
-            }
-        }
-        None
+        let list = self.0.list_ptr();
+        (!list.is_null()).then_some(list)
     }
 
     /// Returns the non-null `*mut Dict` when `kind == DICT`.
     #[inline]
     pub fn as_dict_ptr(&self) -> Option<*mut Dict> {
-        if self.0.kind == DICT {
-            // SAFETY: `kind == DICT` guarantees the `dict` union field is active.
-            let d = unsafe { self.0.data.dict };
-            if !d.is_null() {
-                return Some(d);
-            }
-        }
-        None
+        let dict = self.0.dict_ptr();
+        (!dict.is_null()).then_some(dict)
     }
 
     /// Returns the non-null `*mut c_void` (`partial_T*`) when `kind == PARTIAL`.
     #[inline]
     pub fn as_partial_ptr(&self) -> Option<*mut core::ffi::c_void> {
-        if self.0.kind == PARTIAL {
-            // SAFETY: `kind == PARTIAL` guarantees the `pointer` union field is active.
-            let p = unsafe { self.0.data.pointer };
-            if !p.is_null() {
-                return Some(p);
-            }
-        }
-        None
+        let partial = self.0.partial_ptr();
+        (!partial.is_null()).then(|| partial.cast())
     }
 
     /// Coerces the value to a number using `tv_get_number_chk(tv, &error)`, returning `None` on error.

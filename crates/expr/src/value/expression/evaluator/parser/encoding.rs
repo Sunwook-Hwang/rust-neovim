@@ -369,9 +369,9 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         };
                         return self.dict(value_ptr, &mut *dict);
                     }
-                    let partial = value.data.pointer.cast::<Partial>();
+                    let partial = value.partial_ptr();
                     let name = if value.kind == FUNC {
-                        value.data.string
+                        value.text_ptr()
                     } else if partial.is_null() {
                         ptr::null_mut()
                     } else {
@@ -405,7 +405,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                             data: ConversionPayload {
                                 partial: ConversionPartial {
                                     stage: 0,
-                                    partial: value.data.pointer.cast(),
+                                    partial: partial.cast(),
                                 },
                             },
                         });

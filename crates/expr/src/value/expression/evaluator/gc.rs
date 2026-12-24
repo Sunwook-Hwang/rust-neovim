@@ -233,7 +233,7 @@ pub(crate) fn reovim_gc_item(
                 list,
             ),
             TypvalKind::Func => {
-                userfunc::reovim_user_set_ref_in_func(tv.data.string, ptr::null_mut(), id)
+                userfunc::reovim_user_set_ref_in_func(tv.text_ptr(), ptr::null_mut(), id)
             }
             TypvalKind::Partial => set_ref_in_item_partial(
                 tv_ref

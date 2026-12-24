@@ -700,7 +700,7 @@ pub(crate) fn eval_addblob(a: &mut Value, b: &Value) {
 pub(crate) fn eval_addlist(a: &mut Value, b: &mut Value) -> i32 {
     let mut temp = empty_value();
     // SAFETY: both operands are `LIST` values whose `data.list` is null or a live `list_T`.
-    let concatenated = unsafe { list_concat(a.data.list, b.data.list, &mut temp) } != 0;
+    let concatenated = unsafe { list_concat(a.list_ptr(), b.list_ptr(), &mut temp) } != 0;
     clear_val(a);
     if !concatenated {
         clear_val(b);

@@ -1806,7 +1806,7 @@ fn eval_expr_callable(
             }
             partial_name(e, partial).cast_const()
         } else if expr.kind == FUNC {
-            expr.data.string.cast_const()
+            expr.text_ptr().cast_const()
         } else {
             safe_tv::get_string_buf(expr, &mut buf).map_or(ptr::null(), |s| s.as_ptr().cast())
         };
@@ -2062,7 +2062,7 @@ evaluation!(typval_compare, reovim_typval_compare, (e, a: *mut Value, b: *mut Va
             n = op == Some(CompareOp::IsNot);
         } else if let Some(container) = ContainerKind::from_pair(a_ref.kind, b_ref.kind) {
             if identity {
-                n = a_ref.kind == b_ref.kind && a_ref.data.pointer == b_ref.data.pointer;
+                n = a_ref.kind == b_ref.kind && a_ref.identity() == b_ref.identity();
                 if op == Some(CompareOp::IsNot) {
                     n = !n;
                 }
@@ -2072,9 +2072,9 @@ evaluation!(typval_compare, reovim_typval_compare, (e, a: *mut Value, b: *mut Va
                 return 0;
             } else {
                 n = match container {
-                    ContainerKind::Blob => blob_equal(a_ref.data.blob, b_ref.data.blob),
-                    ContainerKind::List => list_equal(a_ref.data.list, b_ref.data.list, ic),
-                    ContainerKind::Dict => dict_equal(a_ref.data.dict, b_ref.data.dict, ic),
+                    ContainerKind::Blob => blob_equal(a_ref.blob_ptr(), b_ref.blob_ptr()),
+                    ContainerKind::List => list_equal(a_ref.list_ptr(), b_ref.list_ptr(), ic),
+                    ContainerKind::Dict => dict_equal(a_ref.dict_ptr(), b_ref.dict_ptr(), ic),
                 };
                 if op == Some(CompareOp::Ne) {
                     n = !n;
@@ -2094,7 +2094,7 @@ evaluation!(typval_compare, reovim_typval_compare, (e, a: *mut Value, b: *mut Va
             if (a_ref.kind == PARTIAL && a_partial.is_none())
                 || (b_ref.kind == PARTIAL && b_partial.is_none())
             {
-                n = a_ref.data.pointer == b_ref.data.pointer;
+                n = a_ref.identity() == b_ref.identity();
             } else if identity {
                 n = if a_ref.kind == FUNC && b_ref.kind == FUNC {
                     safe_tv::values_equal(a_ref, b_ref, ic)
@@ -3145,11 +3145,7 @@ evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e, r
 });
 /// The callback that a Funcref or a function name in a String stands for.
 fn callback_of_name(arg: &Value) -> Option<Callback> {
-    // SAFETY: a Funcref or String holds a null pointer or a NUL-terminated name.
-    let name = unsafe {
-        let name = arg.data.string;
-        (!name.is_null()).then(|| CStr::from_ptr(name.cast()))
-    }?;
+    let name = arg.as_text()?;
     match name.to_bytes().first() {
         Some(first) if arg.kind == STRING && first.is_ascii_digit() => return None,
         None => return Some(Callback::None),
@@ -3169,10 +3165,10 @@ pub(crate) fn callback_of_value(arg: &Value) -> Option<Callback> {
     // SAFETY: the kind tells the active member; the partial and the Lua table of a live value are live.
     let found = unsafe {
         match arg.kind {
-            PARTIAL => PartialRef::retain(arg.data.pointer.cast()).map(Callback::Partial),
+            PARTIAL => PartialRef::retain(arg.partial_ptr()).map(Callback::Partial),
             FUNC | STRING => callback_of_name(arg),
             SPECIAL => Some(Callback::None),
-            NUMBER if arg.data.number == 0 => Some(Callback::None),
+            NUMBER if arg.as_number() == Some(0) => Some(Callback::None),
             _ if vars::retired::reovim_evaluator_lua_table(arg) => {
                 let name = vars::retired::reovim_evaluator_lua_register_table(arg);
                 (!name.is_null())
@@ -3825,9 +3821,9 @@ pub(crate) fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
     // SAFETY: `args[0]` union/C lookup and translated name ownership are released before return.
     unsafe {
         let mut name = match args[0].kind {
-            FUNC => args[0].data.string,
+            FUNC => args[0].text_ptr(),
             PARTIAL => {
-                partial = args[0].data.pointer.cast::<Partial>();
+                partial = args[0].partial_ptr();
                 partial_name(&frame, partial)
             }
             _ => {
@@ -4712,9 +4708,9 @@ pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
             // SAFETY: `args[0]` is `FUNC` or `PARTIAL`; partial and dict/func refs stay valid through `ret` assignment.
             let (handled, is_dict) = unsafe {
                 let partial = if args[0].kind == PARTIAL {
-                    args[0].data.pointer.cast::<Partial>()
+                    args[0].partial_ptr()
                 } else {
-                    temporary.name = args[0].data.string;
+                    temporary.name = args[0].text_ptr();
                     &mut temporary
                 };
                 if partial.is_null() {
@@ -4877,9 +4873,9 @@ fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, func
         let mut string = false;
         let mut buf = [0u8; 65];
         let mut name = match args[0].kind {
-            FUNC => args[0].data.string,
-            PARTIAL if !args[0].data.pointer.is_null() => {
-                arg_partial = args[0].data.pointer.cast::<Partial>();
+            FUNC => args[0].text_ptr(),
+            PARTIAL if !args[0].partial_ptr().is_null() => {
+                arg_partial = args[0].partial_ptr();
                 partial_name(e, arg_partial)
             }
             _ => {
@@ -4994,7 +4990,7 @@ fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, func
                         }
                     }
                     if let Some(d_idx) = plan.dict_index {
-                        (*partial).dict = args[d_idx].data.dict;
+                        (*partial).dict = args[d_idx].dict_ptr();
                         (*(*partial).dict).refs += 1;
                     } else if !arg_partial.is_null() {
                         (*partial).dict = (*arg_partial).dict;

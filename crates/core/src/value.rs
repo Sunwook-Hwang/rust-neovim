@@ -50,6 +50,30 @@ pub enum ScalarSnapshot {
     NullContainer(i32),
 }
 
+/// The payload of a [`Value`] by its kind. A null pointer is an empty text or container.
+#[derive(Debug, Clone, Copy)]
+pub enum TypedPayload {
+    Unknown,
+    Number(i64),
+    Float(f64),
+    Bool(i32),
+    Special(i32),
+    Text(*mut u8),
+    Func(*mut u8),
+    List(*mut List),
+    Dict(*mut Dict),
+    Blob(*mut Blob),
+    Partial(*mut expr_types::Partial),
+}
+
+const fn null_container(null: bool, kind: i32) -> Option<ScalarSnapshot> {
+    if null {
+        Some(ScalarSnapshot::NullContainer(kind))
+    } else {
+        None
+    }
+}
+
 impl Value {
     /// Returns an initialized `VAR_UNKNOWN` value with zero lock and zero payload.
     #[inline]
@@ -95,32 +119,121 @@ impl Value {
         }
     }
 
-    /// Reads a scalar or null-container payload safely according to `self.kind`.
-    pub fn scalar_snapshot(&self) -> Option<ScalarSnapshot> {
-        // SAFETY: `self.kind` discriminates the active union member of `self.data`.
+    /// The payload that the kind of this value selects.
+    #[inline]
+    pub const fn payload(&self) -> TypedPayload {
+        // SAFETY: the kind tells which member of the union is set.
         unsafe {
             match self.kind {
-                UNKNOWN => Some(ScalarSnapshot::Unknown),
-                NUMBER => Some(ScalarSnapshot::Number(self.data.number)),
-                FLOAT => Some(ScalarSnapshot::Float(self.data.float)),
-                BOOL => Some(ScalarSnapshot::Bool(self.data.small)),
-                SPECIAL => Some(ScalarSnapshot::Special(self.data.small)),
-                STRING | LIST | DICT | BLOB if self.data.pointer.is_null() => {
-                    Some(ScalarSnapshot::NullContainer(self.kind))
-                }
-                _ => None,
+                NUMBER => TypedPayload::Number(self.data.number),
+                FLOAT => TypedPayload::Float(self.data.float),
+                BOOL => TypedPayload::Bool(self.data.small),
+                SPECIAL => TypedPayload::Special(self.data.small),
+                STRING => TypedPayload::Text(self.data.string),
+                FUNC => TypedPayload::Func(self.data.string),
+                LIST => TypedPayload::List(self.data.list),
+                DICT => TypedPayload::Dict(self.data.dict),
+                BLOB => TypedPayload::Blob(self.data.blob),
+                PARTIAL => TypedPayload::Partial(self.data.pointer.cast()),
+                _ => TypedPayload::Unknown,
             }
         }
     }
 
+    /// Reads a scalar or null-container payload safely according to `self.kind`.
+    #[inline]
+    pub fn scalar_snapshot(&self) -> Option<ScalarSnapshot> {
+        match self.payload() {
+            TypedPayload::Number(number) => Some(ScalarSnapshot::Number(number)),
+            TypedPayload::Float(float) => Some(ScalarSnapshot::Float(float)),
+            TypedPayload::Bool(small) => Some(ScalarSnapshot::Bool(small)),
+            TypedPayload::Special(small) => Some(ScalarSnapshot::Special(small)),
+            TypedPayload::Text(text) => null_container(text.is_null(), STRING),
+            TypedPayload::List(list) => null_container(list.is_null(), LIST),
+            TypedPayload::Dict(dict) => null_container(dict.is_null(), DICT),
+            TypedPayload::Blob(blob) => null_container(blob.is_null(), BLOB),
+            TypedPayload::Unknown => Some(ScalarSnapshot::Unknown),
+            TypedPayload::Func(_) | TypedPayload::Partial(_) => None,
+        }
+    }
+
     /// What `%p` and `id()` show: the address of the text or container, or a scalar as a word.
+    #[inline]
     pub fn identity(&self) -> usize {
-        // SAFETY: `self.kind` tells which payload is set; all but the 32-bit `small` fill the union.
-        unsafe {
-            match self.kind {
-                BOOL | SPECIAL => self.data.small as usize,
-                _ => self.data.pointer.addr(),
-            }
+        match self.payload() {
+            TypedPayload::Unknown => 0,
+            TypedPayload::Number(number) => number as usize,
+            TypedPayload::Float(float) => float.to_bits() as usize,
+            TypedPayload::Bool(small) | TypedPayload::Special(small) => small as usize,
+            TypedPayload::Text(text) | TypedPayload::Func(text) => text.addr(),
+            TypedPayload::List(list) => list.addr(),
+            TypedPayload::Dict(dict) => dict.addr(),
+            TypedPayload::Blob(blob) => blob.addr(),
+            TypedPayload::Partial(partial) => partial.addr(),
+        }
+    }
+
+    /// The text of a String or the name of a Funcref; `None` for a null one and for other kinds.
+    #[inline]
+    pub fn as_text(&self) -> Option<&core::ffi::CStr> {
+        let (TypedPayload::Text(text) | TypedPayload::Func(text)) = self.payload() else {
+            return None;
+        };
+        // SAFETY: a String or Funcref holds null or a NUL-terminated text it owns.
+        (!text.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(text.cast()) })
+    }
+
+    /// The address of the text of a String or Funcref; null for other kinds.
+    #[inline]
+    pub const fn text_ptr(&self) -> *mut u8 {
+        match self.payload() {
+            TypedPayload::Text(text) | TypedPayload::Func(text) => text,
+            _ => ptr::null_mut(),
+        }
+    }
+
+    /// The address of the List; null for other kinds.
+    #[inline]
+    pub const fn list_ptr(&self) -> *mut List {
+        match self.payload() {
+            TypedPayload::List(list) => list,
+            _ => ptr::null_mut(),
+        }
+    }
+
+    /// The address of the Dictionary; null for other kinds.
+    #[inline]
+    pub const fn dict_ptr(&self) -> *mut Dict {
+        match self.payload() {
+            TypedPayload::Dict(dict) => dict,
+            _ => ptr::null_mut(),
+        }
+    }
+
+    /// The address of the Blob; null for other kinds.
+    #[inline]
+    pub const fn blob_ptr(&self) -> *mut Blob {
+        match self.payload() {
+            TypedPayload::Blob(blob) => blob,
+            _ => ptr::null_mut(),
+        }
+    }
+
+    /// The address of the Partial; null for other kinds.
+    #[inline]
+    pub const fn partial_ptr(&self) -> *mut expr_types::Partial {
+        match self.payload() {
+            TypedPayload::Partial(partial) => partial,
+            _ => ptr::null_mut(),
+        }
+    }
+
+    /// The number of a Number.
+    #[inline]
+    pub const fn as_number(&self) -> Option<i64> {
+        match self.payload() {
+            TypedPayload::Number(number) => Some(number),
+            _ => None,
         }
     }
 
@@ -137,21 +250,15 @@ impl Value {
     /// (`None` for other kinds and for a NULL list such as `v:_null_list`).
     #[inline]
     pub fn as_list(&self) -> Option<&List> {
-        if self.kind != LIST {
-            return None;
-        }
-        // SAFETY: `self.kind == LIST` guarantees `self.data.list` is the active union member.
-        unsafe { self.data.list.as_ref() }
+        // SAFETY: a List that is not null lives as long as the value that refers to it.
+        unsafe { self.list_ptr().as_ref() }
     }
 
     /// Returns a borrowed [`Dict`] if this value is a non-null Vimscript `Dict`.
     #[inline]
     pub fn as_dict(&self) -> Option<&Dict> {
-        if self.kind != DICT {
-            return None;
-        }
-        // SAFETY: `self.kind == DICT` guarantees `self.data.dict` is the active union member.
-        unsafe { self.data.dict.as_ref() }
+        // SAFETY: a Dict that is not null lives as long as the value that refers to it.
+        unsafe { self.dict_ptr().as_ref() }
     }
 
     /// Sets this `Value` to a Vimscript `Number` (leaving `lock` unchanged).

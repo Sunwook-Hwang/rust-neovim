@@ -1098,7 +1098,7 @@ fn eval_index_inner(
         NUMBER | STRING => slice_string_or_number_inclusive(ret, range, n1, n2),
         BLOB => {
             // SAFETY: a `BLOB` value holds a live blob or NULL.
-            unsafe { blob_slice_index(ret.data.blob, range, n1, n2, exclusive, ret) };
+            unsafe { blob_slice_index(ret.blob_ptr(), range, n1, n2, exclusive, ret) };
         }
         LIST => {
             let list = TypvalRef::from_ref(ret).as_list_ptr();
@@ -1332,7 +1332,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                     result = 0;
                 }
             }
-            BLOB => blob_copy((*source).data.blob, target),
+            BLOB => blob_copy((*source).blob_ptr(), target),
             DICT => {
                 let dict = TypvalRef::from_ref(&*source).as_dict_ptr();
                 (*target).kind = DICT;
@@ -3074,11 +3074,11 @@ pub(super) fn conv_error_entries(
                     };
                     if v.kind == 1
                         || item.is_null()
-                        || ((*item).value.kind != LIST && list_len((*item).value.data.list) <= 0)
+                        || ((*item).value.kind != LIST && list_len((*item).value.list_ptr()) <= 0)
                     {
                         append_conv_path_segment(&mut out, ConvPathSegment::ListIndex(idx));
                     } else {
-                        let first = first((*item).value.data.list);
+                        let first = first((*item).value.list_ptr());
                         debug_assert!(!first.is_null());
                         let mut tv = (*first).value;
                         let key =
