@@ -93,9 +93,16 @@ pub fn undo_apply(undo: bool, event: bool) {
                 }
             }
             let mut empty = false;
+            // Lines are replaced in place when nothing can see the state between deleting the old
+            // and adding the new ones. A cursor left behind the end can: it moves to the start of
+            // the closed fold there, and finding that fold evaluates 'foldexpr'.
+            let lines_between = (buf.as_ref().line_count() - old_size).max(1);
+            let cursor_behind = (*cursor()).line > lines_between;
             let new_array = if old_size > 0
                 && old_size == new_size
                 && !crate::large_file::is_active(buf.as_ref())
+                && !(cursor_behind
+                    && crate::upcalls::reovim_upcall_feat_fold_has_any_folding(curwin) != 0)
             {
                 let array = allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
                     .cast::<*mut u8>();
@@ -111,11 +118,9 @@ pub fn undo_apply(undo: bool, event: bool) {
                 if old_size >= buf.as_ref().line_count() {
                     memline::count_emptied_buffer(&mut buf);
                 }
-                let post_delete_count = (buf.as_ref().line_count() - old_size).max(1);
-                if (*cursor()).line > post_delete_count {
-                    (*cursor()).line = post_delete_count;
+                if cursor_behind {
+                    (*cursor()).line = lines_between;
                 }
-                retired::check_cursor_lnum(curwin);
                 array
             } else {
                 let array = if old_size > 0 {
