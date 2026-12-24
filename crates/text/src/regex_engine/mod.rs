@@ -32,7 +32,7 @@ use core::{
 };
 use reovim_base::{
     allocation, garray, grapheme,
-    libc_ext::{malloc, strnlen},
+    libc_ext::{malloc, strchr, strnlen},
     text_unicode, unicode, utf8,
 };
 use std::{borrow::Cow, ffi::CString, rc::Rc};
@@ -3137,6 +3137,9 @@ fn cstrchr_known_len(s: *const u8, len: usize, c: i32) -> *mut u8 {
 
 kernel!(cstrchr,(s:*const u8,c:i32)->*mut u8, {
     let ic = (*rex()).ic;
+    if !ic && is_single_byte_ascii_codepoint(c) {
+        return strchr(s, c);
+    }
     let arabic = arabic_enabled();
     terminated::settle(s, |text| {
         find_char_known_len_slice(text, ic, c, arabic).map(|idx| (idx, idx))
@@ -5518,10 +5521,11 @@ fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool) -> boo
         }
         (*(*m).prog).in_use = true;
         let _rex_guard = RexGuard::enter();
-        (*rex()).startp = ptr::null_mut();
-        (*rex()).endp = ptr::null_mut();
-        (*rex()).startpos = ptr::null_mut();
-        (*rex()).endpos = ptr::null_mut();
+        let r = rex();
+        (*r).startp = ptr::null_mut();
+        (*r).endp = ptr::null_mut();
+        (*r).startpos = ptr::null_mut();
+        (*r).endpos = ptr::null_mut();
         let mut result = reovim_regex_exec_string(m, line, col, nl);
         (*(*m).prog).in_use = false;
         if (*(*m).prog).engine_number == 0 && result == -1 {
