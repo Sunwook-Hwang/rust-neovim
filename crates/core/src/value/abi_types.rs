@@ -205,7 +205,7 @@ impl OperatorArguments {
 
 // --- L4 (`value::expression::evaluator::parser`, `command::ranges`) ---
 
-pub use reovim_base::expand::ScriptContext;
+pub use reovim_base::options_consts::OptionContext as ScriptContext;
 
 #[repr(C)]
 pub struct Exarg {

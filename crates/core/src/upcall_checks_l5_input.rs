@@ -186,5 +186,5 @@ mod b6 {
     c!(reovim_upcall_l5i_tui_input_timeout, (V));
     c!(reovim_upcall_l5i_tui_bg_query_timeout, (V));
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
-    c!(reovim_upcall_l5i_h_get_history_arg, (V, N) -> *mut u8);
+    c!(reovim_upcall_l5i_h_get_history_arg, (&reovim_base::expand::Expand, N) -> *mut u8);
 }

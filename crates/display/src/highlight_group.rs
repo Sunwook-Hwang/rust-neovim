@@ -572,13 +572,9 @@ fn classify_highlight_completion_entry(
     }
 }
 
-/// # Safety
-/// Host points to native completion state and the native highlight group array.
-pub unsafe extern "C" fn reovim_get_highlight_name_ext(
-    _expand: *mut c_void,
-    index: i32,
-    skip_cleared: bool,
-) -> *const u8 {
+/// Name of the highlight group at `index`, then the keywords that complete after the groups; null
+/// after the last one.
+pub fn reovim_get_highlight_name_ext(index: i32, skip_cleared: bool) -> *const u8 {
     let count = host::groups_len();
     let group_cleared = index >= 0 && index < count && host::get_group(index).cleared;
     match classify_highlight_completion_entry(

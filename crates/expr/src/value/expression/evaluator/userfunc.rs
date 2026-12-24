@@ -4353,7 +4353,7 @@ pub struct CompletionCursor {
     changed: i32,
     item: *mut HashItem,
 }
-function!(get_user_func_name,reovim_user_get_user_func_name,(context:*mut core::ffi::c_void,index:i32)->*mut u8,{
+function!(get_user_func_name,reovim_user_get_user_func_name,(context:&reovim_base::expand::Expand,index:i32)->*mut u8,{
     // SAFETY: `context` is valid per the cmdline completion ABI; `io_buffer()` has `IOSIZE` writable bytes.
     unsafe {
         let mut cursor = fn_host::completion_get();
@@ -4386,8 +4386,7 @@ function!(get_user_func_name,reovim_user_get_user_func_name,(context:*mut core::
         if fp.name_len + 4 >= crate::value::expression::evaluator::userfunc::retired::IOSIZE {
             return name(fp);
         }
-        let include_parens = *context.cast::<u8>().add(8).cast::<i32>()
-            != crate::value::expression::evaluator::userfunc::retired::EXPAND_USER_FUNC;
+        let include_parens = context.context.get() != reovim_base::expand::USER_FUNC;
         let out = core::slice::from_raw_parts_mut(
             fn_host::io_buffer(),
             crate::value::expression::evaluator::userfunc::retired::IOSIZE,

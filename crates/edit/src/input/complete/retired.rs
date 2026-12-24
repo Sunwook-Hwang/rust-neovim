@@ -22,10 +22,6 @@ use core::{
 };
 use reovim_state::typed_refs::BufferRef;
 
-pub(super) const EXPAND_SIZE: usize = 392;
-#[repr(C, align(8))]
-pub(super) struct Expand(pub(super) [u8; EXPAND_SIZE]);
-const _: () = assert!(size_of::<Expand>() == EXPAND_SIZE);
 const _: () = assert!(size_of::<Source>() == 32);
 const _: () = assert!(offset_of!(Source, start_column) == 4);
 
@@ -445,10 +441,6 @@ pub mod host_retired {
         160
     }
     pub(crate) use crate::upcalls_features::reovim_upcall_feat_tag_find_tags as find_tags;
-    #[inline(always)]
-    pub fn command_expansion() -> *mut c_void {
-        super::super::compl_state(|s| s.expand.get().cast())
-    }
     #[inline(always)]
     pub fn expansion_modes() -> [i32; 4] {
         [2, 63, -2, 0]

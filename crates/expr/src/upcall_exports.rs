@@ -53,13 +53,13 @@ e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eur::entry_func_tbl_g
 e!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eur::entry_get_current_funccal());
 e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eur::entry_do_return(cmd, reanimate, is_cmd, value));
 e!(reovim_upcall_l4e_x_get_return_cmd, (value: V) -> *mut u8, eur::entry_get_return_cmd(value));
-e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: V, idx: N) -> *mut u8, eur::entry_get_user_func_name(ctx, idx));
+e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eur::entry_get_user_func_name(ctx, idx));
 e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evr::entry_set_vim_var_char(c));
-e!(reovim_upcall_l4e_x_get_user_var_name, (expand: V, idx: N) -> *mut u8, evr::entry_get_user_var_name(expand, idx));
+e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evr::entry_get_user_var_name(expand, idx));
 e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand), edr::entry_ex_breakadd(eap));
 e!(reovim_upcall_l4e_x_dbg_check_skipped, (eap: *mut ExCommand) -> B, edr::entry_dbg_check_skipped(eap));
-e!(reovim_upcall_l4e_x_get_expr_name, (xp: V, idx: N) -> *mut u8, ee::funcs_retired::get_expr_name(xp, idx));
-e!(reovim_upcall_l4e_x_get_function_name, (xp: V, idx: N) -> *mut u8, ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx));
+e!(reovim_upcall_l4e_x_get_expr_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, ee::funcs_retired::get_expr_name(xp, idx));
+e!(reovim_upcall_l4e_x_get_function_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx));
 e!(reovim_upcall_l4e_x_modify_fname, (a: *mut u8, b: B, c: *mut usize, d: *mut *mut u8, e: *mut *mut u8, f: *mut usize) -> N, crate::value::fs::retired::entry_modify_fname(a, b, c, d, e, f));
 
 /// C-name exports for the builtin-function table entries defined here: the generated table in

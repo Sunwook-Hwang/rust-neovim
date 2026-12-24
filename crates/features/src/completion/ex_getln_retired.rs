@@ -123,7 +123,7 @@ pub(super) fn cmdpreview_ns() -> i32 {
 static SEARCH_INCSTATE_FIELDS: [usize; 10] = [0, 12, 108, 56, 112, 109, 84, 96, 28, 24];
 static SEARCH_VIEW_FIELDS: [usize; 14] =
     [148, 0, 384, 4, 388, 8, 364, 12, 372, 16, 608, 20, 612, 24];
-static COMMAND_STATE_FIELDS: [usize; 29] = [
+pub(super) static COMMAND_STATE_FIELDS: [usize; 29] = [
     196, 200, 16, 28, 217, 216, 224, 632, 64, 20, 218, 616, 624, 52, 56, 60, 40, 48, 32, 24, 180,
     184, 637, 219, 636, 33, 188, 192, 208,
 ];
@@ -256,11 +256,6 @@ pub fn c_reovim_search_incstate_fields() -> *const usize {
 /// Returns the static `win_T`/`viewstate_T` field offset table.
 pub fn c_reovim_search_view_fields() -> *const usize {
     SEARCH_VIEW_FIELDS.as_ptr()
-}
-
-/// Returns the static `CommandLineState` field offset table.
-pub fn c_reovim_command_state_fields() -> *const usize {
-    COMMAND_STATE_FIELDS.as_ptr()
 }
 
 /// Returns the static `CpUndoInfo` field offset/size table.

@@ -69,13 +69,13 @@ unsafe extern "C-unwind" {
         atches: *mut *mut *mut u8,
     ) -> i32;
     pub fn reovim_upcall_opt_reovim_ExpandSettingSubtract(
-        context: *mut c_void,
+        context: &reovim_base::expand::Expand,
         regex: *mut c_void,
         count: *mut i32,
         atches: *mut *mut *mut u8,
     ) -> i32;
     pub fn reovim_upcall_opt_reovim_ExpandStringSetting(
-        context: *mut c_void,
+        context: &reovim_base::expand::Expand,
         regex: *mut c_void,
         count: *mut i32,
         atches: *mut *mut *mut u8,
@@ -196,7 +196,10 @@ unsafe extern "C-unwind" {
         index: i32,
         flags: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_ret_get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8;
+    pub fn reovim_upcall_opt_ret_get_fileformat_name(
+        context: &reovim_base::expand::Expand,
+        index: i32,
+    ) -> *mut u8;
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
 }

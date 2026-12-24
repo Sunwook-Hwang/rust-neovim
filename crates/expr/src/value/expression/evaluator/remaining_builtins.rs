@@ -112,7 +112,10 @@ fn format_builtin_completion_name(key: &[u8], zero_args: bool, dst: &mut [u8]) -
     Some(total)
 }
 
-pub(crate) unsafe fn reovim_remaining_function_name(context: *mut c_void, index: i32) -> *mut u8 {
+pub(crate) unsafe fn reovim_remaining_function_name(
+    context: &reovim_base::expand::Expand,
+    index: i32,
+) -> *mut u8 {
     if index == 0 {
         remaining_builtins_funcs_retired::set_name_index(-1);
     }
@@ -122,7 +125,7 @@ pub(crate) unsafe fn reovim_remaining_function_name(context: *mut c_void, index:
             let name = userfunc::reovim_user_get_user_func_name(context, index);
             if !name.is_null() {
                 let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-                let pattern = *context.cast::<*const u8>();
+                let pattern = context.pattern.get();
                 let pattern_bytes = if pattern.is_null() {
                     &[][..]
                 } else {

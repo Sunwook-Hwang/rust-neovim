@@ -11,6 +11,7 @@ use core::ptr;
 use reovim_base::editor_globals::{
     BKC_FLAGS, CIA_FLAGS, COT_FLAGS, SPO_FLAGS, SSOP_FLAGS, TC_FLAGS, VE_FLAGS,
 };
+use reovim_base::expand::Expand;
 
 // Module declarations stay at file depth 0 so the build-time symbol resolver
 // (`build_codegen/symbol_resolver.rs`) reaches these submodules.
@@ -2200,14 +2201,14 @@ option_cb!(reovim_did_set_buftype, (args:*mut OptionSet) -> *const u8, {
 
 // OptionGetter moved to reovim_base::options_consts.
 #[repr(C)]
-pub struct OptionExpand {
+pub struct OptionExpand<'a> {
     pub variable: *mut u8,
     pub index: i32,
     pub value: *mut u8,
     pub append: bool,
     pub include_original: bool,
     pub regex: *mut c_void,
-    pub context: *mut c_void,
+    pub context: &'a Expand,
     pub set_argument: *mut u8,
 }
 
@@ -2237,7 +2238,7 @@ export!(reovim_expand_set_opt_string, (args:*mut OptionExpand, values:*const &'s
     *matches_count = length as i32;
     1
 });
-option_cb!(extern "C-unwind" reovim_expand_set_opt_callback, (context:*mut c_void, index:i32) -> *mut u8, {
+option_cb!(extern "C-unwind" reovim_expand_set_opt_callback, (context:&reovim_base::expand::Expand, index:i32) -> *mut u8, {
     if index == 0 {
         if (*COMPLETION_ORIGINAL).is_null() { c"".as_ptr().cast_mut().cast() } else { *COMPLETION_ORIGINAL }
     } else { (*COMPLETION_GETTER).unwrap()(context,index-1) }
@@ -2304,7 +2305,7 @@ fn diffopt_suboption_kind(prefix: &[u8]) -> DiffoptSuboption {
 
 option_cb!(reovim_expand_set_diffopt, (args:*mut c_void, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     let args = args.cast::<OptionExpand>();
-    let pattern = load::<*const u8>((*args).context,crate::options::EXPAND_PATTERN);
+    let pattern = (*args).context.pattern.get();
     let start = (*args).set_argument.cast_const();
     let prefix = if pattern > start {
         core::slice::from_raw_parts(start, pattern.offset_from(start) as usize)
@@ -2322,10 +2323,10 @@ option_cb!(reovim_expand_set_diffopt, (args:*mut c_void, matches_count:*mut i32,
         DiffoptSuboption::Generic => strings::reovim_expand_set_str_generic(args.cast(), matches_count, matches),
     }
 });
-option_cb!(extern "C-unwind" reovim_get_eventignore_name, (context:*mut c_void, index:i32) -> *mut u8, {
-    let subtract = *load::<*const u8>(context,crate::options::EXPAND_PATTERN) == b'-';
+option_cb!(extern "C-unwind" reovim_get_eventignore_name, (context:&reovim_base::expand::Expand, index:i32) -> *mut u8, {
+    let subtract = *context.pattern.get() == b'-';
     if !subtract && index == 0 { return c"all".as_ptr().cast_mut().cast(); }
-    let name = crate::autocmd::groups::reovim_autocmd_event_no_group(context,index-1+i32::from(subtract),*EXPAND_EIW,ptr::null());
+    let name = crate::autocmd::groups::reovim_autocmd_event_no_group(context.as_raw(),index-1+i32::from(subtract),*EXPAND_EIW,ptr::null());
     if name.is_null() { return ptr::null_mut(); }
     parse::format_event_name_into(core::slice::from_raw_parts_mut(crate::options::host::io_buffer(),IO_CAPACITY),subtract,bytes(name));
     crate::options::host::io_buffer()
@@ -3680,13 +3681,13 @@ export!(reovim_ExpandOldSetting, (count:*mut i32, matches:*mut *mut *mut u8) -> 
     *count = 1;
     1
 });
-export!(reovim_ExpandStringSetting, (context:*mut c_void, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
+export!(reovim_ExpandStringSetting, (context:&Expand, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     let state = &*crate::options::retired::reovim_option_completion_state();
     if *state.index == -1 { return 0; }
     let option = lifecycle::reovim_get_option(*state.index);
     let callback = load::<Option<unsafe extern "C" fn(*mut OptionExpand,*mut i32,*mut *mut *mut u8)->i32>>(option,OPTION_EXPAND_CALLBACK);
     let Some(callback) = callback else { return 0; };
-    let set_argument = load::<*mut u8>(context,EXPAND_LINE).offset(*state.start_column as isize);
+    let set_argument = context.line.get().offset(*state.start_column as isize).cast_mut();
     let mut args = OptionExpand{variable:option_variable(*state.index,*state.flags).cast(),index:*state.index,value:ptr::null_mut(),append:*state.append,include_original:!*state.append && *set_argument == 0,regex,context,set_argument};
     reovim_option_value2string(option,*state.flags);
     let value = reovim_escape_option_str_cmdline(crate::options::host::name_buffer());
@@ -3726,7 +3727,7 @@ fn has_shortmess_flag(value: &[u8], abbrevs: &[u8], ch: i32) -> bool {
             && reovim_base::text_unicode::find_char_offset(abbrevs, ch).is_some())
 }
 
-export!(reovim_ExpandSettingSubtract, (context:*mut c_void, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
+export!(reovim_ExpandSettingSubtract, (context:&Expand, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     let state = &*crate::options::retired::reovim_option_completion_state();
     if *state.index == -1 { return reovim_ExpandOldSetting(count,matches); }
     let variable = option_variable(*state.index,*state.flags);
@@ -3758,7 +3759,7 @@ export!(reovim_ExpandSettingSubtract, (context:*mut c_void, regex:*mut c_void, c
         return 1;
     }
     if flags & OPTION_FLAG_LIST != 0 {
-        if *load::<*const u8>(context,crate::options::EXPAND_PATTERN) != 0 { return 0; }
+        if *context.pattern.get() != 0 { return 0; }
         let value_bytes = bytes(value);
         if value_bytes.is_empty() { return 0; }
         let output_ptr = crate::allocation::xmalloc((value_bytes.len() + 1) * size_of::<*mut u8>()).cast::<*mut u8>();

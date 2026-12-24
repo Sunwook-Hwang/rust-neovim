@@ -176,7 +176,7 @@ pub(crate) fn find_user_command<'a>(name: &[u8]) -> Option<(UserCommandMatch, &'
 }
 /// Offset in `argument` where the command that `:command` defines starts, once its attributes and
 /// name are complete.
-pub(crate) fn set_context_in_user_cmd(xp: &mut Expand, argument: &CStr) -> Option<usize> {
+pub(crate) fn set_context_in_user_cmd(xp: &Expand, argument: &CStr) -> Option<usize> {
     match parse_user_cmd_context(argument.to_bytes()) {
         UserCmdContextOutcome::SetContext {
             context,

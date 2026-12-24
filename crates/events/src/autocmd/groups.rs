@@ -485,11 +485,11 @@ pub(super) fn reovim_autocmd_exists(text: *const u8, _h: *const c_void) -> bool 
     })
 }
 
-pub fn reovim_autocmd_expand_group(_xp: *mut c_void, index: i32, _h: *const c_void) -> *mut u8 {
+pub fn reovim_autocmd_expand_group(index: i32) -> *mut u8 {
     name(index + 1)
 }
 
-pub fn reovim_autocmd_expand_event(_xp: *mut c_void, index: i32, _h: *const c_void) -> *mut u8 {
+pub fn reovim_autocmd_expand_event(index: i32) -> *mut u8 {
     let n = name(index + 1);
     if !n.is_null() {
         return if !include_groups() || n == deleted() {

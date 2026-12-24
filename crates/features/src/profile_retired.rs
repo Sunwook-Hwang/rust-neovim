@@ -306,7 +306,7 @@ entry_safe!("profile_cmp", profile_cmp, (tm1: u64, tm2: u64) -> i32, owner::reov
 entry_safe!("profile_reset", profile_reset, () -> (), owner::reovim_profile_reset());
 entry!("ex_profile", ex_profile, (eap: *mut c_void) -> (),
     reovim_profile_command(eap.cast(), pause_time_ptr()));
-entry!("get_profile_name", get_profile_name, (_xp: *mut c_void, idx: i32) -> *mut u8,
+entry!("get_profile_name", get_profile_name, (_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
     owner::reovim_profile_completion_name(idx, with_profile_state(|s| s.pexpand_what), (&raw const pexpand_cmds).cast()));
 entry!("set_context_in_profile_cmd", set_context_in_profile_cmd, (xp: *mut c_void, arg: *const u8) -> (),
     owner::reovim_profile_completion_context(xp, arg, pexpand_what_ptr(),

@@ -50,7 +50,6 @@ pub(crate) const DO_NOT_FREE_CNT: i32 = 1073741823;
 pub(crate) const LUA_NOREF: i32 = -2;
 pub(super) const EVENT_FUNCUNDEFINED: i32 = 68;
 pub(crate) const CMD_DEFER: i32 = 113;
-pub(crate) const EXPAND_USER_FUNC: i32 = 19;
 pub(super) const DOCMD_FUNC_FLAGS: i32 = 7;
 const UI_CMDLINE: i32 = 0;
 const VV_TESTING: i32 = 76;
@@ -434,7 +433,7 @@ uf_entry!(internal "save_function_name", entry_save_function_name, reovim_user_s
 uf_entry!("ex_function", entry_ex_function, reovim_user_ex_function, (command:*mut ExCommand) -> ());
 ev_entry!(internal "eval_fname_script", entry_eval_fname_script, super::super::parser::reovim_eval_fname_script, (name: *const u8) -> i32);
 uf_entry!(internal "translated_function_exists", entry_translated_function_exists, reovim_user_translated_function_exists, (key:*const u8) -> bool);
-uf_entry!(internal "get_user_func_name", entry_get_user_func_name, reovim_user_get_user_func_name, (context:*mut core::ffi::c_void, index:i32) -> *mut u8);
+uf_entry!(internal "get_user_func_name", entry_get_user_func_name, reovim_user_get_user_func_name, (context:&reovim_base::expand::Expand, index:i32) -> *mut u8);
 uf_entry!("ex_delfunction", entry_ex_delfunction, reovim_user_ex_delfunction, (command:*mut ExCommand) -> ());
 uf_entry!(internal "func_unref", entry_func_unref, reovim_user_func_unref, (key:*mut u8) -> ());
 uf_entry!(internal "func_ptr_unref", entry_func_ptr_unref, reovim_user_func_ptr_unref, (fp:*mut Function) -> ());

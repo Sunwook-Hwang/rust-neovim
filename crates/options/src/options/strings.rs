@@ -53,12 +53,15 @@ option_cb!(reovim_expand_set_eventignore,(args:*mut c_void,count:*mut i32,matche
 option_cb!(reovim_expand_set_str_generic,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();let values=(*super::lifecycle::reovim_get_option(super::values_option_index((*args).index)).cast::<super::option_retired::VimOption>()).values();reovim_expand_set_opt_string(args,values.as_ptr(),values.len(),count,matches)});
 /// `get_fileformat_name`: the `index`th 'fileformat' value for command-line completion,
 /// NULL past the end.
-pub extern "C" fn reovim_get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
+pub extern "C" fn reovim_get_fileformat_name(
+    context: &reovim_base::expand::Expand,
+    index: i32,
+) -> *mut u8 {
     let _ = context;
     usize::try_from(index)
         .ok()
         .and_then(|index| super::option_retired::table::OPT_FF_VALUES.get(index))
         .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
 }
-option_cb!(extern "C-unwind" reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});
-option_cb!(extern "C-unwind" reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::LIST_CHAR_TABLE.add(index as usize)).name.data}});
+option_cb!(extern "C-unwind" reovim_get_fillchars_name,(context:&reovim_base::expand::Expand,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});
+option_cb!(extern "C-unwind" reovim_get_listchars_name,(context:&reovim_base::expand::Expand,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::LIST_CHAR_TABLE.add(index as usize)).name.data}});

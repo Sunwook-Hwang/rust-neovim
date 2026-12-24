@@ -318,18 +318,19 @@ mod context_tests {
                     input.resize(seed.len() + tail, b'x');
                     input.push(0);
                     let (context, offset, selector) = expected(&input, mode);
-                    let mut state = Expand::empty();
+                    let state = Expand::empty();
                     let argument = CStr::from_bytes_with_nul(&input).unwrap();
                     if mode == 0 {
-                        reovim_set_context_in_filetype_cmd(&mut state, argument);
+                        reovim_set_context_in_filetype_cmd(&state, argument);
                     } else {
-                        reovim_set_context_in_breakadd_cmd(&mut state, argument, CMD_BREAKADD);
+                        reovim_set_context_in_breakadd_cmd(&state, argument, CMD_BREAKADD);
                     }
                     assert_eq!(
-                        state.context, context,
+                        state.context.get(),
+                        context,
                         "mode {mode} seed {seed_index} tail {tail}"
                     );
-                    assert_eq!(state.pattern, input.as_ptr().wrapping_add(offset));
+                    assert_eq!(state.pattern.get(), input.as_ptr().wrapping_add(offset));
                     let actual = super::completion_selector(mode as i32);
                     assert_eq!(actual, selector);
                     checks += 1;

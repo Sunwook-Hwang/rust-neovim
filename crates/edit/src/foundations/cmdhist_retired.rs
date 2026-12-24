@@ -211,8 +211,8 @@ entry!("set_histentry", entry_set_histentry, (kind: i32, entry: *mut HistoryEntr
 entry!("get_hisidx", entry_get_hisidx, (kind: i32) -> *mut i32, safe reovim_history_index_pointer(kind));
 entry!("get_hisnum", entry_get_hisnum, (kind: i32) -> *mut i32, safe reovim_history_number_pointer(kind));
 entry!("hist_char2type", entry_hist_char2type, (c: i32) -> i32, safe reovim_hist_char2type(c));
-entry!("get_history_arg", entry_get_history_arg, (xp: *mut c_void, idx: i32) -> *mut u8,
-    reovim_get_history_arg(xp, idx));
+entry!("get_history_arg", entry_get_history_arg, (xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
+    safe reovim_get_history_arg(xp, idx));
 entry!("init_history", entry_init_history, () -> (), safe reovim_init_history());
 entry!("add_to_history", entry_add_to_history,
     (kind: i32, text: *const u8, length: usize, in_map: bool, sep: i32) -> (),

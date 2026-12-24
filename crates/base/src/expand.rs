@@ -1,7 +1,8 @@
 //! State of one command-line completion (`expand_T`) and the kinds of thing it can complete.
-use crate::Position;
+use crate::{Position, options_consts::OptionContext};
 use core::{
-    ffi::{CStr, c_int},
+    cell::Cell,
+    ffi::{CStr, c_int, c_void},
     mem::{offset_of, size_of},
     ptr,
 };
@@ -60,16 +61,6 @@ pub const PATTERN_IN_BUF: i32 = 60;
 pub const PREFIX_NO: i32 = 1;
 pub const PREFIX_INV: i32 = 2;
 
-/// Where a script-local completion function was defined (`sctx_T`).
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ScriptContext {
-    pub id: i32,
-    pub sequence: i32,
-    pub line: i32,
-    pub channel: u64,
-}
-
 /// The user command that a name typed on the command line stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UserCommandMatch {
@@ -85,28 +76,34 @@ pub struct UserCommandMatch {
     pub exact: bool,
 }
 
-/// `expand_T`. The pattern and the line point into the text being completed, which outlives the
-/// completion; the match list and the original text are owned and released by `ExpandCleanup`.
+/// `expand_T`: the state of one completion. The pattern and the line point into the text being
+/// completed, which outlives the completion; the match list and the original text are owned and
+/// released by `ExpandCleanup`.
+///
+/// Every field is a `Cell` because a completion is shared while it runs: the command line keeps a
+/// reference to it, and a user's completion function reads it again through `getcmdcompltype()` or
+/// `getcmdcomplpat()`.
 #[repr(C)]
 pub struct Expand {
-    pub pattern: *const u8,
-    pub context: i32,
-    pub pattern_length: usize,
-    pub prefix: i32,
-    pub argument: *mut u8,
-    pub lua_ref: c_int,
-    pub script_context: ScriptContext,
-    pub backslash: i32,
-    pub shell: bool,
-    pub file_count: i32,
-    pub column: i32,
-    pub selected: i32,
-    pub original: *mut u8,
-    pub files: *mut *mut u8,
-    pub line: *const u8,
-    pub buffer: [u8; 256],
-    pub search_direction: i32,
-    pub pre_incsearch_position: Position,
+    pub pattern: Cell<*const u8>,
+    pub context: Cell<i32>,
+    pub pattern_length: Cell<usize>,
+    pub prefix: Cell<i32>,
+    pub argument: Cell<*mut u8>,
+    pub lua_ref: Cell<c_int>,
+    /// Where a script-local completion function was defined.
+    pub script_context: Cell<OptionContext>,
+    pub backslash: Cell<i32>,
+    pub shell: Cell<bool>,
+    pub file_count: Cell<i32>,
+    pub column: Cell<i32>,
+    pub selected: Cell<i32>,
+    pub original: Cell<*mut u8>,
+    pub files: Cell<*mut *mut u8>,
+    pub line: Cell<*const u8>,
+    pub buffer: Cell<[u8; 256]>,
+    pub search_direction: Cell<i32>,
+    pub pre_incsearch_position: Cell<Position>,
 }
 
 const _: () = {
@@ -131,53 +128,110 @@ impl Expand {
     /// The all-zero state.
     pub const fn empty() -> Self {
         Self {
-            pattern: ptr::null(),
-            context: NOTHING,
-            pattern_length: 0,
-            prefix: 0,
-            argument: ptr::null_mut(),
-            lua_ref: 0,
-            script_context: ScriptContext {
+            pattern: Cell::new(ptr::null()),
+            context: Cell::new(NOTHING),
+            pattern_length: Cell::new(0),
+            prefix: Cell::new(0),
+            argument: Cell::new(ptr::null_mut()),
+            lua_ref: Cell::new(0),
+            script_context: Cell::new(OptionContext {
                 id: 0,
                 sequence: 0,
                 line: 0,
                 channel: 0,
-            },
-            backslash: 0,
-            shell: false,
-            file_count: 0,
-            column: 0,
-            selected: 0,
-            original: ptr::null_mut(),
-            files: ptr::null_mut(),
-            line: ptr::null(),
-            buffer: [0; 256],
-            search_direction: 0,
-            pre_incsearch_position: Position {
+            }),
+            backslash: Cell::new(0),
+            shell: Cell::new(false),
+            file_count: Cell::new(0),
+            column: Cell::new(0),
+            selected: Cell::new(0),
+            original: Cell::new(ptr::null_mut()),
+            files: Cell::new(ptr::null_mut()),
+            line: Cell::new(ptr::null()),
+            buffer: Cell::new([0; 256]),
+            search_direction: Cell::new(0),
+            pre_incsearch_position: Cell::new(Position {
                 line: 0,
                 col: 0,
                 extra: 0,
-            },
+            }),
         }
     }
 
     /// The state before a command line is looked at: nothing to complete and no match list yet.
     pub const fn initial() -> Self {
         Self {
-            file_count: -1,
+            file_count: Cell::new(-1),
             ..Self::empty()
         }
     }
 
+    /// The initial state for a completion of `context`.
+    pub const fn of(context: i32) -> Self {
+        Self {
+            context: Cell::new(context),
+            ..Self::initial()
+        }
+    }
+
+    /// The address of this completion, for the callers that still take an untyped `expand_T`.
+    pub const fn as_raw(&self) -> *mut c_void {
+        ptr::from_ref(self).cast_mut().cast()
+    }
+
+    /// Puts every field back to its initial value. The matches and the original text are not
+    /// released: that is `ExpandCleanup`.
+    pub fn reset(&self) {
+        let Self {
+            pattern,
+            context,
+            pattern_length,
+            prefix,
+            argument,
+            lua_ref,
+            script_context,
+            backslash,
+            shell,
+            file_count,
+            column,
+            selected,
+            original,
+            files,
+            line,
+            buffer,
+            search_direction,
+            pre_incsearch_position,
+        } = Self::initial();
+        self.pattern.swap(&pattern);
+        self.context.swap(&context);
+        self.pattern_length.swap(&pattern_length);
+        self.prefix.swap(&prefix);
+        self.argument.swap(&argument);
+        self.lua_ref.swap(&lua_ref);
+        self.script_context.swap(&script_context);
+        self.backslash.swap(&backslash);
+        self.shell.swap(&shell);
+        self.file_count.swap(&file_count);
+        self.column.swap(&column);
+        self.selected.swap(&selected);
+        self.original.swap(&original);
+        self.files.swap(&files);
+        self.line.swap(&line);
+        self.buffer.swap(&buffer);
+        self.search_direction.swap(&search_direction);
+        self.pre_incsearch_position.swap(&pre_incsearch_position);
+    }
+
     /// Completes `context` with the text of `argument` from byte `offset` on as the pattern.
-    pub fn complete(&mut self, context: i32, argument: &CStr, offset: usize) {
-        self.context = context;
+    pub fn complete(&self, context: i32, argument: &CStr, offset: usize) {
+        self.context.set(context);
         self.set_pattern(argument, offset);
     }
 
     /// Makes the text of `argument` from byte `offset` on the pattern to complete.
-    pub fn set_pattern(&mut self, argument: &CStr, offset: usize) {
-        self.pattern = argument.to_bytes_with_nul()[offset..].as_ptr();
+    pub fn set_pattern(&self, argument: &CStr, offset: usize) {
+        self.pattern
+            .set(argument.to_bytes_with_nul()[offset..].as_ptr());
     }
 }
 
@@ -187,13 +241,32 @@ mod tests {
 
     #[test]
     fn complete_points_the_pattern_into_the_argument() {
-        let mut xp = Expand::empty();
+        let xp = Expand::empty();
         let argument = c"messages en_US";
         xp.complete(LOCALES, argument, 9);
-        assert_eq!(xp.context, LOCALES);
-        assert_eq!(xp.pattern, argument.to_bytes()[9..].as_ptr());
+        assert_eq!(xp.context.get(), LOCALES);
+        assert_eq!(xp.pattern.get(), argument.to_bytes()[9..].as_ptr());
         // The end of the argument is a valid, empty pattern.
         xp.set_pattern(argument, argument.count_bytes());
-        assert_eq!(xp.pattern, argument.to_bytes_with_nul()[14..].as_ptr());
+        assert_eq!(
+            xp.pattern.get(),
+            argument.to_bytes_with_nul()[14..].as_ptr()
+        );
+    }
+
+    #[test]
+    fn a_shared_state_is_changed_and_reset_through_any_reference() {
+        let xp = Expand::of(FILES);
+        let published = &xp;
+        xp.complete(HELP, c"help me", 5);
+        xp.selected.set(3);
+        assert_eq!(
+            (published.context.get(), published.selected.get()),
+            (HELP, 3)
+        );
+        published.reset();
+        assert_eq!((xp.context.get(), xp.selected.get()), (NOTHING, 0));
+        assert_eq!(xp.file_count.get(), -1);
+        assert!(xp.pattern.get().is_null());
     }
 }

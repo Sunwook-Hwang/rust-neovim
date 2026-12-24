@@ -365,8 +365,8 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_paste_str, (text: *const u8, literally: bool), co::reovim_cmdline_paste_str(text, literally));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_pum_display, (changed: bool), co::reovim_cmdline_pum_display(changed));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_pum_active, () -> bool, co::reovim_cmdline_pum_active());
-    cmp_e_safe!(reovim_upcall_feat_cmp_set_cmd_context, (xp: *mut c_void, text: *mut u8, length: i32, column: i32, use_line: i32), co::reovim_set_cmd_context(xp, text, length, column, use_line));
-    cmp_e_safe!(reovim_upcall_feat_cmp_expand_cmdline, (xp: *mut c_void, text: *const u8, column: i32, count: *mut i32, matches: *mut *mut *mut u8) -> i32, co::reovim_expand_cmdline(xp, text, column, count, matches));
+    cmp_e_safe!(reovim_upcall_feat_cmp_set_cmd_context, (xp: &reovim_base::expand::Expand, text: *mut u8, length: i32, column: i32, use_line: i32), co::reovim_set_cmd_context(xp, text, length, column, use_line));
+    cmp_e_safe!(reovim_upcall_feat_cmp_expand_cmdline, (xp: &reovim_base::expand::Expand, text: *const u8, column: i32, count: *mut i32, matches: *mut *mut *mut u8) -> i32, co::reovim_expand_cmdline(xp, text, column, count, matches));
     cmp_e_safe!(reovim_upcall_feat_cmp_addstar, (filename: *mut u8, length: usize, current: i32) -> *mut u8, co::reovim_addstar(filename, length, current));
     cmp_e_safe!(reovim_upcall_feat_cmp_get_list_range, (text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32, co::reovim_get_list_range(text, first, last));
     cmp_e_safe!(reovim_upcall_feat_cmp_putcmdline, (character: i8, shift: bool), co::reovim_putcmdline(character, shift));
@@ -394,7 +394,7 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_get_cmdline_info, () -> *mut c_void, cob::reovim_get_cmdline_info());
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_compl_pattern, () -> *mut u8, cob::reovim_cmdline_compl_pattern());
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy, () -> bool, cob::reovim_cmdline_compl_is_fuzzy());
-    cmp_e_safe!(reovim_upcall_feat_cmp_expand_generic, (pat: *const u8, xp: *mut c_void, regmatch: *mut c_void, matches: *mut *mut *mut u8, num_matches: *mut i32, func: OptionGetter, insensitive: bool), cor::ExpandGeneric(pat, xp, regmatch.cast(), matches, num_matches, func, insensitive));
+    cmp_e_safe!(reovim_upcall_feat_cmp_expand_generic, (pat: *const u8, xp: &reovim_base::expand::Expand, regmatch: *mut c_void, matches: *mut *mut *mut u8, num_matches: *mut i32, func: OptionGetter, insensitive: bool), cor::ExpandGeneric(pat, xp, regmatch.cast(), matches, num_matches, func, insensitive));
     cmp_e_safe!(reovim_upcall_feat_cmp_add_win_cmd_modifiers, (buf: *mut u8, cmod: *const c_void, multi_mods: *mut bool) -> usize, couc::add_win_cmd_modifiers(buf, cmod, multi_mods));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_str_to_type, (s: *const u8) -> i32, couc::cmdcomplete_str_to_type(s));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_type_to_str, (expand: i32, compl_arg: *const u8) -> *mut u8, couc::cmdcomplete_type_to_str(expand, compl_arg));

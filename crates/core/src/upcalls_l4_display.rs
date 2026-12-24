@@ -52,7 +52,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_hg_init(both: B, reset: B);
     pub fn reovim_upcall_l4d_hg_free_all();
     pub fn reovim_upcall_l4d_hg_set_context_cmd(xp: *mut u8, arg: *const u8);
-    pub fn reovim_upcall_l4d_hg_get_name(xp: V, idx: N) -> *mut u8;
+    pub fn reovim_upcall_l4d_hg_get_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8;
     pub fn reovim_upcall_l4d_hl_combine_attr(low: N, high: N) -> N;
     pub fn reovim_upcall_l4d_hl_init();
     pub fn reovim_upcall_l4d_hl_clear_tables(reinit: B);
@@ -176,7 +176,7 @@ mod link_test_stubs {
         reovim_upcall_l4d_hg_init(B, B);
         reovim_upcall_l4d_hg_free_all();
         reovim_upcall_l4d_hg_set_context_cmd(*mut u8, *const u8);
-        reovim_upcall_l4d_hg_get_name(V, N) -> *mut u8;
+        reovim_upcall_l4d_hg_get_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l2_hl_invalidate_blends();
         reovim_upcall_l2_ns_hl_def(N, N, crate::highlight::HlAttrs, N, V);
         reovim_upcall_l2_dump_hl_inspect_stats();

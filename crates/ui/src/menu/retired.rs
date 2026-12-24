@@ -278,11 +278,11 @@ pub unsafe extern "C" fn set_context_in_menu_cmd(
     }
 }
 /// `char *get_menu_name(expand_T *xp, int idx)`
-pub fn get_menu_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub fn get_menu_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_menu_completion(idx, true)
 }
 /// `char *get_menu_names(expand_T *xp, int idx)`
-pub fn get_menu_names(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub fn get_menu_names(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_menu_completion(idx, false)
 }
 /// `int get_menu_mode_flag(void)`

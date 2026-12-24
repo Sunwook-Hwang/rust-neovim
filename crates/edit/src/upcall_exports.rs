@@ -48,7 +48,7 @@ e!(
 );
 e!(
     reovim_upcall_l5i_h_get_history_arg,
-    (a: V, b: N) -> *mut u8,
+    (a: &reovim_base::expand::Expand, b: N) -> *mut u8,
     crate::foundations::cmdhist_retired::entry_get_history_arg(a, b)
 );
 e!(

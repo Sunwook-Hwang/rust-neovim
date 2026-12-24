@@ -16,6 +16,7 @@ use core::{
     hash::{BuildHasher, Hash, Hasher},
     ptr::{self, NonNull},
 };
+use reovim_base::expand::Expand;
 use reovim_state::typed_refs::{
     BufferIter, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut,
     LiveWindow, TypedRef, WindowIter, WindowRef, WindowTag, buf, win,
@@ -112,7 +113,7 @@ pub(super) struct CompleteRuntimeState {
     pub(super) leader: StateCell<ApiString>,
     pub(super) orig_text: StateCell<ApiString>,
     pub(super) adjusted_leader: StateCell<ApiString>,
-    expand: StateCell<retired::Expand>,
+    expand: Expand,
     pub(super) cfu_cb: StateCell<Callback>,
     pub(super) ofu_cb: StateCell<Callback>,
     pub(super) tsrfu_cb: StateCell<Callback>,
@@ -186,7 +187,7 @@ impl CompleteRuntimeState {
             leader: StateCell::new(retired::EMPTY_STRING),
             orig_text: StateCell::new(retired::EMPTY_STRING),
             adjusted_leader: StateCell::new(retired::EMPTY_STRING),
-            expand: StateCell::new(retired::Expand([0; retired::EXPAND_SIZE])),
+            expand: Expand::empty(),
             cfu_cb: StateCell::new(retired::EMPTY_CALLBACK),
             ofu_cb: StateCell::new(retired::EMPTY_CALLBACK),
             tsrfu_cb: StateCell::new(retired::EMPTY_CALLBACK),
@@ -2358,28 +2359,26 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn cmdline_complete_expand(pat: ApiString, column: i32) -> (i32, i32) {
-        let xp = command_expansion();
         let pat_ptr = if pat.data.is_null() {
             c"".as_ptr().cast_mut().cast()
         } else {
             pat.data
         };
-        // SAFETY: `xp` is the thread-local `Expand` struct and `pat_ptr` holds `pat.size` bytes.
-        unsafe {
+        // SAFETY: `pat_ptr` holds `pat.size` bytes, and the pattern the context finds is in them.
+        compl_state(|state| unsafe {
+            let xp = &state.expand;
             crate::completion::reovim_set_cmd_context(xp, pat_ptr, pat.size as i32, column, 0);
-            let ctx0 = crate::cursor::load::<i32>(xp, crate::options::EXPAND_CONTEXT);
-            if ctx0 == expansion_modes()[1] {
-                crate::upcalls::reovim_lua_expand_pat(xp);
+            if xp.context.get() == expansion_modes()[1] {
+                crate::upcalls::reovim_lua_expand_pat(xp.as_raw());
             }
-            let context = crate::cursor::load::<i32>(xp, crate::options::EXPAND_CONTEXT);
+            let context = xp.context.get();
             let col = if context == expansion_modes()[2] || context == expansion_modes()[3] {
                 column
             } else {
-                crate::cursor::load::<*mut u8>(xp, crate::options::EXPAND_PATTERN)
-                    .offset_from(pat.data) as i32
+                xp.pattern.get().offset_from(pat.data) as i32
             };
             (context, col)
-        }
+        })
     }
 
     #[inline]
@@ -2393,16 +2392,16 @@ pub(crate) mod host {
         } else {
             pat.data
         };
-        // SAFETY: `command_expansion()` is initialized and `ptr` is valid for `pat.size` bytes.
-        unsafe {
+        // SAFETY: `ptr` is valid for `pat.size` bytes, which the pattern of the state points into.
+        compl_state(|state| unsafe {
             crate::completion::reovim_expand_cmdline(
-                command_expansion(),
+                &state.expand,
                 ptr,
                 pat.size as i32,
                 count,
                 matches,
             )
-        }
+        })
     }
 
     #[inline]

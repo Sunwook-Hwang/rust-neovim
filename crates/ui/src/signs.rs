@@ -630,7 +630,7 @@ fn highlight_name(id: i32) -> Vec<u8> {
     // SAFETY: The group table is live on the main thread; the name is copied before
     // anything can change the table.
     unsafe {
-        let name = highlight_group::reovim_get_highlight_name_ext(ptr::null_mut(), id - 1, false);
+        let name = highlight_group::reovim_get_highlight_name_ext(id - 1, false);
         if name.is_null() {
             b"NONE".to_vec()
         } else {

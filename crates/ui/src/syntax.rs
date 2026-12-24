@@ -45,10 +45,6 @@ fn id_list_opt_ptr_eq(a: Option<&IdList>, b: Option<&IdList>) -> bool {
 }
 /// `offsetof(buf_T, b_mod_xlines)`.
 pub const BUF_MOD_XLINES: usize = 284;
-/// `offsetof(expand_T, xp_buf)`.
-pub(crate) const XP_BUF: usize = 120;
-/// `sizeof(((expand_T *)0)->xp_buf)`.
-pub(crate) const XP_BUF_LEN: usize = 256;
 
 mod keyword_table;
 use keyword_table::KeywordTable;
@@ -170,14 +166,6 @@ pub(crate) mod syn_hf {
     #[inline(always)]
     pub(crate) fn set_try_next_column(value: bool) {
         REOVIM_SYNTAX_TRY_NEXT_COLUMN.with(|c| c.set(value));
-    }
-    #[inline(always)]
-    pub(crate) const fn xp_buf() -> usize {
-        XP_BUF
-    }
-    #[inline(always)]
-    pub(crate) const fn xp_buf_len() -> usize {
-        XP_BUF_LEN
     }
 
     #[inline(always)]
@@ -3819,10 +3807,10 @@ fn syntime_arg_name(index: i32) -> Option<&'static core::ffi::CStr> {
         _ => None,
     }
 }
-fn get_syntime_arg(_xp: *mut c_void, index: i32) -> *mut u8 {
+fn get_syntime_arg(_xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     syntime_arg_name(index).map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
 }
-export!(safe_entry "get_syntime_arg", entry_get_syntime_arg, reovim_get_syntime_arg, get_syntime_arg,(_xp:*mut c_void,index:i32)->*mut u8);
+export!(safe_entry "get_syntime_arg", entry_get_syntime_arg, reovim_get_syntime_arg, get_syntime_arg,(_xp:&reovim_base::expand::Expand,index:i32)->*mut u8);
 fn syn_get_sub_char() -> i32 {
     with_rt(|rt| rt.current_sub_char)
 }
@@ -5122,7 +5110,7 @@ unsafe fn set_context_in_syntax_cmd(xp: *mut c_void, arg: *const u8) {
     }
 }
 export!(entry "set_context_in_syntax_cmd", entry_set_context_in_syntax_cmd, reovim_set_context_in_syntax_cmd, set_context_in_syntax_cmd,(xp:*mut c_void,arg:*const u8)->());
-unsafe fn get_syntax_name(xp: *mut c_void, index: i32) -> *mut u8 {
+fn get_syntax_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     match syn_hf::expand_what() {
         0 => {
             if index < 0 || index >= reovim_syntax_subcommand_count() as i32 {
@@ -5173,13 +5161,10 @@ unsafe fn get_syntax_name(xp: *mut c_void, index: i32) -> *mut u8 {
                     .map(|c| c.name.as_bytes().to_vec())
             });
             if let Some(name) = source {
-                // SAFETY: `xp` points to a live `expand_T` whose `xp_buf` holds `xp_buf_len()` bytes.
-                unsafe {
-                    let output = field::<u8>(xp, syn_hf::xp_buf());
-                    let out_slice = core::slice::from_raw_parts_mut(output, syn_hf::xp_buf_len());
-                    format_cluster_completion_name(&name, out_slice);
-                    output
-                }
+                let mut text = xp.buffer.get();
+                format_cluster_completion_name(&name, &mut text);
+                xp.buffer.set(text);
+                xp.buffer.as_ptr().cast()
             } else {
                 ptr::null_mut()
             }
@@ -5187,7 +5172,7 @@ unsafe fn get_syntax_name(xp: *mut c_void, index: i32) -> *mut u8 {
         _ => ptr::null_mut(),
     }
 }
-export!(entry "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:*mut c_void,index:i32)->*mut u8);
+export!(safe_entry "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:&reovim_base::expand::Expand,index:i32)->*mut u8);
 fn parse_syn_offset_int(bytes: &[u8]) -> (i32, usize) {
     let mut idx = 0;
     while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {

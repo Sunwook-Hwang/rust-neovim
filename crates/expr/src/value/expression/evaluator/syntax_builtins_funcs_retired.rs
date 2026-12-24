@@ -5,10 +5,9 @@ pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `get_highlight_name_ext(NULL, id, false)`.
+/// Name of the highlight group at `id`, cleared or not.
 pub(super) fn syntax_builtin_name(id: i32) -> *const u8 {
-    // SAFETY: `get_highlight_name_ext` looks up highlight group `id` on the editor main thread.
-    unsafe { get_highlight_name_ext(ptr::null_mut(), id, false) }
+    get_highlight_name_ext(id, false)
 }
 
 funcs_retired::builtin_wrappers!(@typed;

@@ -4152,7 +4152,7 @@ thread_local! {
     static VARIABLE_INDEX: core::cell::Cell<i32> = const { core::cell::Cell::new(-1) };
 }
 
-evaluation!(get_expr_name, reovim_get_expr_name, (e, expand: *mut c_void, index: i32) -> *mut u8, {
+evaluation!(get_expr_name, reovim_get_expr_name, (e, expand: &reovim_base::expand::Expand, index: i32) -> *mut u8, {
     if index == 0 {
         VARIABLE_INDEX.set(-1);
     }

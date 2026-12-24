@@ -119,13 +119,19 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_unblock_autocmds();
     pub safe fn reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
     pub fn reovim_upcall_ev_ac_has_autocmd(event: i32, sfname: *mut u8, buf: *mut c_void) -> bool;
-    pub fn reovim_upcall_ev_ac_expand_get_augroup_name(xp: *mut c_void, idx: i32) -> *mut u8;
+    pub fn reovim_upcall_ev_ac_expand_get_augroup_name(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
     pub fn reovim_upcall_ev_ac_set_context_in_autocmd(
         xp: *mut c_void,
         arg: *mut u8,
         doautocmd: bool,
     ) -> *mut u8;
-    pub fn reovim_upcall_ev_ac_expand_get_event_name(xp: *mut c_void, idx: i32) -> *mut u8;
+    pub fn reovim_upcall_ev_ac_expand_get_event_name(
+        xp: &reovim_base::expand::Expand,
+        idx: i32,
+    ) -> *mut u8;
     pub fn reovim_upcall_ev_ac_get_event_name_no_group(
         xp: *mut c_void,
         idx: i32,
@@ -304,9 +310,9 @@ mod test_stubs {
         reovim_upcall_ev_ac_block_autocmds();
         reovim_upcall_ev_ac_unblock_autocmds();
         reovim_upcall_ev_ac_has_autocmd(i32, *mut u8, *mut c_void) -> bool;
-        reovim_upcall_ev_ac_expand_get_augroup_name(*mut c_void, i32) -> *mut u8;
+        reovim_upcall_ev_ac_expand_get_augroup_name(&reovim_base::expand::Expand, i32) -> *mut u8;
         reovim_upcall_ev_ac_set_context_in_autocmd(*mut c_void, *mut u8, bool) -> *mut u8;
-        reovim_upcall_ev_ac_expand_get_event_name(*mut c_void, i32) -> *mut u8;
+        reovim_upcall_ev_ac_expand_get_event_name(&reovim_base::expand::Expand, i32) -> *mut u8;
         reovim_upcall_ev_ac_get_event_name_no_group(*mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_ev_ac_autocmd_supported(*const u8) -> bool;
         reovim_upcall_ev_ac_au_exists(*const u8) -> bool;

@@ -121,8 +121,8 @@ upcall_opt_host!(reovim_upcall_opt_or_c_set_option_value_give_err, (index: i32, 
 upcall_opt_host!(reovim_upcall_opt_or_c_was_set_insecurely, (window: *mut c_void, index: i32, flags: i32) -> i32, crate::options::reovim_was_set_insecurely);
 upcall_opt_host!(reovim_upcall_opt_option_variable, (index: i32, flags: i32) -> *mut c_void, crate::options::option_variable);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_ExpandOldSetting, (count: *mut i32, atches: *mut *mut *mut u8) -> i32, crate::options::reovim_ExpandOldSetting);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_ExpandSettingSubtract, (context: *mut c_void, regex: *mut c_void, count: *mut i32, atches: *mut *mut *mut u8) -> i32, crate::options::reovim_ExpandSettingSubtract);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_ExpandStringSetting, (context: *mut c_void, regex: *mut c_void, count: *mut i32, atches: *mut *mut *mut u8) -> i32, crate::options::reovim_ExpandStringSetting);
+upcall_opt_host!(drop_host reovim_upcall_opt_reovim_ExpandSettingSubtract, (context: &reovim_base::expand::Expand, regex: *mut c_void, count: *mut i32, atches: *mut *mut *mut u8) -> i32, crate::options::reovim_ExpandSettingSubtract);
+upcall_opt_host!(drop_host reovim_upcall_opt_reovim_ExpandStringSetting, (context: &reovim_base::expand::Expand, regex: *mut c_void, count: *mut i32, atches: *mut *mut *mut u8) -> i32, crate::options::reovim_ExpandStringSetting);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_buf_copy_options, (buffer: *mut c_void, flags: i32), crate::options::reovim_buf_copy_options);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_can_bs")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool {
@@ -210,7 +210,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_ui_refresh_options() {
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_was_set_insecurely, (window: *mut c_void, index: i32, flags: i32) -> i32, crate::options::reovim_was_set_insecurely);
 #[unsafe(export_name = "reovim_upcall_opt_ret_get_fileformat_name")]
 pub unsafe extern "C-unwind" fn reovim_upcall_opt_ret_get_fileformat_name(
-    context: *mut c_void,
+    context: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {
     crate::options::retired::get_fileformat_name(context, index)

@@ -22,10 +22,7 @@ use crate::{
     },
     utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len, reovim_utf_ptr2len_len},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 use reovim_base::SyncCell;
 use reovim_base::typed_refs::{buf, win};
 
@@ -1000,7 +997,7 @@ pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fp
     }
 }
 
-pub extern "C-unwind" fn get_encoding_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub extern "C-unwind" fn get_encoding_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_encoding_name(idx)
 }
 

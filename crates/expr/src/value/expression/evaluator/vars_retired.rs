@@ -475,11 +475,6 @@ pub(super) unsafe extern "C" fn reovim_vars_store_script(id: i32, script: *mut S
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_vars_completion_pattern(xp: *const c_void) -> *const u8 {
-    // SAFETY: Caller supplies a valid `expand_T*` whose first field is `xp_pattern`.
-    unsafe { *xp.cast::<*const u8>() }
-}
-
 pub mod var_host_fns {
     use super::*;
 
@@ -817,7 +812,7 @@ pub extern "C" fn entry_get_vim_var_nr(index: i32) -> i64 {
     super::reovim_vars_get_number(index)
 }
 var_entry!("get_vim_var_str", entry_get_vim_var_str, reovim_vars_get_string, (index:i32) -> *mut u8);
-var_entry!(internal "get_user_var_name", entry_get_user_var_name, reovim_vars_complete, (expand:*const c_void, index:i32) -> *mut u8);
+var_entry!(internal "get_user_var_name", entry_get_user_var_name, reovim_vars_complete, (expand:&reovim_base::expand::Expand, index:i32) -> *mut u8);
 var_entry!(internal "set_vim_var_type", entry_set_vim_var_type, reovim_vars_set_type, (index:i32, kind:i32) -> ());
 var_entry!(internal "set_vim_var_nr", entry_set_vim_var_nr, reovim_vars_set_number, (index:i32, value:i64) -> ());
 var_entry!(internal "set_vim_var_char", entry_set_vim_var_char, reovim_vars_set_char, (character:i32) -> ());

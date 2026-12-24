@@ -119,7 +119,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_execute_cmd(a: V, b: V, c: B) -> N;
     pub fn reovim_upcall_l4e_expand_argopt(
         a: *mut u8,
-        b: V,
+        b: &reovim_base::expand::Expand,
         c: V,
         d: *mut *mut *mut u8,
         e: *mut N,
@@ -356,8 +356,10 @@ unsafe extern "C-unwind" {
         b: *mut *mut u8,
         c: *mut N,
     ) -> *mut u8;
-    pub fn reovim_upcall_l4e_cmd_get_arglist_name(a: V, b: N) -> *mut u8;
-    pub fn reovim_upcall_l4e_cmd_get_command_name(a: V, b: N) -> *mut u8;
+    pub fn reovim_upcall_l4e_cmd_get_arglist_name(a: &reovim_base::expand::Expand, b: N)
+    -> *mut u8;
+    pub fn reovim_upcall_l4e_cmd_get_command_name(a: &reovim_base::expand::Expand, b: N)
+    -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_handle_did_throw();
     pub fn reovim_upcall_l4e_cmd_checkforcmd(a: *mut *mut u8, b: U, c: N) -> B;
     pub safe fn reovim_upcall_l4e_cmd_set_ref_in_findfunc(a: N) -> B;
@@ -428,13 +430,22 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
     pub fn reovim_upcall_l4e_x_do_return(cmd: V, reanimate: B, is_cmd: B, value: V) -> B;
     pub fn reovim_upcall_l4e_x_get_return_cmd(value: V) -> *mut u8;
-    pub fn reovim_upcall_l4e_x_get_user_func_name(ctx: V, idx: N) -> *mut u8;
+    pub fn reovim_upcall_l4e_x_get_user_func_name(
+        ctx: &reovim_base::expand::Expand,
+        idx: N,
+    ) -> *mut u8;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
-    pub fn reovim_upcall_l4e_x_get_user_var_name(expand: V, idx: N) -> *mut u8;
+    pub fn reovim_upcall_l4e_x_get_user_var_name(
+        expand: &reovim_base::expand::Expand,
+        idx: N,
+    ) -> *mut u8;
     pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut ExCommand);
     pub fn reovim_upcall_l4e_x_dbg_check_skipped(eap: *mut ExCommand) -> B;
-    pub fn reovim_upcall_l4e_x_get_expr_name(xp: V, idx: N) -> *mut u8;
-    pub fn reovim_upcall_l4e_x_get_function_name(xp: V, idx: N) -> *mut u8;
+    pub fn reovim_upcall_l4e_x_get_expr_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8;
+    pub fn reovim_upcall_l4e_x_get_function_name(
+        xp: &reovim_base::expand::Expand,
+        idx: N,
+    ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
     pub safe fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
@@ -550,13 +561,13 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
         reovim_upcall_l4e_x_do_return(V, B, B, V) -> B;
         reovim_upcall_l4e_x_get_return_cmd(V) -> *mut u8;
-        reovim_upcall_l4e_x_get_user_func_name(V, N) -> *mut u8;
+        reovim_upcall_l4e_x_get_user_func_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_x_set_vim_var_char(N);
-        reovim_upcall_l4e_x_get_user_var_name(V, N) -> *mut u8;
+        reovim_upcall_l4e_x_get_user_var_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_x_ex_breakadd(*mut ExCommand);
         reovim_upcall_l4e_x_dbg_check_skipped(*mut ExCommand) -> B;
-        reovim_upcall_l4e_x_get_expr_name(V, N) -> *mut u8;
-        reovim_upcall_l4e_x_get_function_name(V, N) -> *mut u8;
+        reovim_upcall_l4e_x_get_expr_name(&reovim_base::expand::Expand, N) -> *mut u8;
+        reovim_upcall_l4e_x_get_function_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);
         reovim_upcall_l4e_check_arg_idx(V);
@@ -577,8 +588,8 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_exists(U) -> N;
         reovim_upcall_l4e_cmd_find_cmdline_var(U, *mut usize) -> isize;
         reovim_upcall_l4e_cmd_find_nextcmd(U) -> *mut u8;
-        reovim_upcall_l4e_cmd_get_arglist_name(V, N) -> *mut u8;
-        reovim_upcall_l4e_cmd_get_command_name(V, N) -> *mut u8;
+        reovim_upcall_l4e_cmd_get_arglist_name(&reovim_base::expand::Expand, N) -> *mut u8;
+        reovim_upcall_l4e_cmd_get_command_name(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l4e_cmd_skip_vimgrep_pat(*mut u8, *mut *mut u8, *mut N) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
         reovim_upcall_l4e_do_cmdline(*mut u8, Option<unsafe extern "C-unwind" fn(N, V, N, B) -> *mut u8>, V, N) -> N;
@@ -587,7 +598,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
         reovim_upcall_l4e_excmd_get_cmdidx(U, usize) -> N;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
-        reovim_upcall_l4e_expand_argopt(*mut u8, V, V, *mut *mut *mut u8, *mut N) -> N;
+        reovim_upcall_l4e_expand_argopt(*mut u8, &reovim_base::expand::Expand, V, *mut *mut *mut u8, *mut N) -> N;
         reovim_upcall_l4e_expand_filename(*mut Exarg, *mut *mut u8, *mut U) -> N;
         reovim_upcall_l4e_expand_findfunc(*mut u8, *mut *mut *mut u8, *mut N) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;

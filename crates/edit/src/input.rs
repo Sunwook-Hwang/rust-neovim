@@ -13,7 +13,7 @@ pub mod tui;
 use crate::regex::{Match, Prog};
 use core::ffi::{CStr, c_void};
 use core::ptr;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -88,7 +88,6 @@ pub(crate) fn empty_character_size_context() -> crate::decoration::CharacterSize
     }
 }
 
-pub(crate) const EXPANSION_BUFFER: usize = 120;
 pub(crate) const EX_ARGUMENT: usize = 0;
 pub(crate) const IO_CAPACITY: usize = 1025;
 pub use crate::foundations::cmdhist_retired::input_hf;
@@ -302,16 +301,14 @@ pub fn reovim_hist_char2type(character: i32) -> i32 {
 
 /// # Safety
 /// `expansion` must point to a valid `expand_T` when `index < 6`.
-pub unsafe fn reovim_get_history_arg(expansion: *mut c_void, index: i32) -> *mut u8 {
+pub fn reovim_get_history_arg(expansion: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     let short = b":=@>?/";
     if (0..6).contains(&index) {
-        // SAFETY: Caller guarantees `expansion` is a valid `expand_T` with `EXPANSION_BUFFER`.
-        unsafe {
-            let buffer = expansion.cast::<u8>().add(EXPANSION_BUFFER);
-            *buffer = short[index as usize];
-            *buffer.add(1) = 0;
-            buffer
-        }
+        let buffer: &Cell<[u8]> = &expansion.buffer;
+        let bytes = buffer.as_slice_of_cells();
+        bytes[0].set(short[index as usize]);
+        bytes[1].set(0);
+        expansion.buffer.as_ptr().cast()
     } else if (6..11).contains(&index) {
         HistoryKind::from_i32(index - 6)
             .and_then(HistoryKind::name)

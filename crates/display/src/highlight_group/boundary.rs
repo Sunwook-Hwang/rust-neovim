@@ -11,14 +11,11 @@ pub unsafe extern "C" fn reovim_group_free_highlight() {
         crate::allocation::reovim_arena_mem_free(memory);
     }
 }
-/// # Safety
-/// Expand and host obey the existing completion contract.
-pub unsafe extern "C" fn reovim_group_get_highlight_name(
-    expand: *mut c_void,
+pub extern "C" fn reovim_group_get_highlight_name(
+    _expand: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {
-    // SAFETY: Caller supplies a valid completion expand pointer and index.
-    unsafe { reovim_get_highlight_name_ext(expand, index, true).cast_mut() }
+    reovim_get_highlight_name_ext(index, true).cast_mut()
 }
 /// # Safety
 /// Name is Native NUL-terminated text and the group host is live.

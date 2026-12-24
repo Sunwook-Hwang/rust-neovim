@@ -1705,7 +1705,7 @@ variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,
     list
 });
 
-variable!(reovim_vars_complete,(expand:*const c_void,index:i32)->*mut u8,{
+variable!(reovim_vars_complete,(expand:&reovim_base::expand::Expand,index:i32)->*mut u8,{
     let state = &mut *retired::var_runtime_host::completion();
     if index == 0 {
         state.done = [0; 5];
@@ -1735,7 +1735,7 @@ variable!(reovim_vars_complete,(expand:*const c_void,index:i32)->*mut u8,{
             let prefix = VarScope::completion_prefix(scope);
             if scope == 0
                 && !core::ffi::CStr::from_ptr(
-                    retired::reovim_vars_completion_pattern(expand).cast(),
+                    expand.pattern.get().cast(),
                 )
                 .to_bytes()
                 .starts_with(b"g:")

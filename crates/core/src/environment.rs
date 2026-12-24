@@ -24,7 +24,7 @@ pub(crate) use users::reovim_os_get_username;
 
 use crate::allocation::{xfree, xmemdupz};
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_char},
     ptr,
 };
 
@@ -106,12 +106,13 @@ unsafe fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 
     buf
 }
 
-pub unsafe extern "C-unwind" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
-    // SAFETY: `xp` points to a valid `expand_T` whose scratch buffer is at offset 120 (256 bytes).
-    unsafe {
-        let buf = xp.cast::<u8>().add(120);
-        reovim_get_env_name(buf, 256, index)
-    }
+pub unsafe extern "C-unwind" fn get_env_name(
+    xp: &reovim_base::expand::Expand,
+    index: i32,
+) -> *mut u8 {
+    let buffer = &xp.buffer;
+    // SAFETY: the name is written to the scratch buffer of the completion, which holds that much.
+    unsafe { reovim_get_env_name(buffer.as_ptr().cast(), size_of_val(buffer), index) }
 }
 
 pub unsafe extern "C" fn reovim_vim_env_iter(

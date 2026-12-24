@@ -650,7 +650,7 @@ fn sign_expand_static_entry(state: i32, index: i32) -> Option<&'static CStr> {
         .and_then(|i| table.get(i).copied())
 }
 
-pub fn get_sign_name(_expand: *mut c_void, index: i32) -> *mut u8 {
+pub fn get_sign_name(_expand: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     match sign_expand_state() {
         state @ 0..=4 => sign_expand_static_entry(state, index)
             .map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast()),

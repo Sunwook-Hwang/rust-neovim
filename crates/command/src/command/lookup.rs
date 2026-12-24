@@ -338,7 +338,10 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_get_name(_context: *mut c_void, index: i32) -> *mut u8 {
+pub unsafe extern "C-unwind" fn reovim_cmd_get_name(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+) -> *mut u8 {
     if index >= self::count() {
         reovim_expand_user_command_name(index)
     } else {

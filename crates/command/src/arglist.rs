@@ -678,7 +678,7 @@ pub mod retired {
         // SAFETY: `aep` is a valid `Entry` pointer on the editor main thread.
         entry_name(unsafe { &*aep })
     }
-    pub fn get_arglist_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    pub fn get_arglist_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
         with_current_list(|list| list.get(idx).map_or(ptr::null_mut(), entry_name))
             .unwrap_or(ptr::null_mut())
     }

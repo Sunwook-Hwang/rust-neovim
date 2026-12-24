@@ -120,7 +120,7 @@ e!(reovim_upcall_l4e_cleanup_help_tags, (a: N, b: *mut *mut u8), chr::cleanup_he
 e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
 e!(reovim_upcall_l4e_excmd_get_cmdidx, (a: U, b: usize) -> N, edr::excmd_get_cmdidx(a, b));
 e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(a.cast(), b, c));
-e!(reovim_upcall_l4e_expand_argopt, (a: *mut u8, b: V, c: V, d: *mut *mut *mut u8, e: *mut N) -> N, edr::expand_argopt(a, b, c, d, e));
+e!(reovim_upcall_l4e_expand_argopt, (a: *mut u8, b: &reovim_base::expand::Expand, c: V, d: *mut *mut *mut u8, e: *mut N) -> N, edr::expand_argopt(a, b, c, d, e));
 e!(reovim_upcall_l4e_expand_findfunc, (a: *mut u8, b: *mut *mut *mut u8, c: *mut N) -> N, edr::expand_findfunc(a, b, c));
 e!(reovim_upcall_l4e_find_help_tags, (a: U, b: *mut N, c: *mut *mut *mut u8, d: B) -> N, chr::find_help_tags(a, b, c, d));
 e!(reovim_upcall_l4e_skip_cmd_arg, (a: *mut u8, b: B) -> *mut u8, edr::skip_cmd_arg(a, b));
@@ -151,8 +151,8 @@ e!(reovim_upcall_l4e_autowrite, (a: V, b: B) -> N, ecr::retired_autowrite(a, b))
 e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, edr::setting_native::evaluate(a, b, c));
 
 e!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, cm::ex_cmds_retired::retired_skip_vimgrep_pat(a, b, c));
-e!(reovim_upcall_l4e_cmd_get_arglist_name, (a: V, b: N) -> *mut u8, crate::arglist::retired::get_arglist_name(a, b));
-e!(reovim_upcall_l4e_cmd_get_command_name, (a: V, b: N) -> *mut u8, cm::ex_docmd_retired::get_command_name(a, b));
+e!(reovim_upcall_l4e_cmd_get_arglist_name, (a: &reovim_base::expand::Expand, b: N) -> *mut u8, crate::arglist::retired::get_arglist_name(a, b));
+e!(reovim_upcall_l4e_cmd_get_command_name, (a: &reovim_base::expand::Expand, b: N) -> *mut u8, cm::ex_docmd_retired::get_command_name(a, b));
 e_safe!(
     reovim_upcall_l4e_cmd_handle_did_throw,
     (),

@@ -224,7 +224,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_cmp_cmdline_pum_active() -> bool;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_set_cmd_context(
-        xp: *mut c_void,
+        xp: &reovim_base::expand::Expand,
         text: *mut u8,
         length: i32,
         column: i32,
@@ -232,7 +232,7 @@ unsafe extern "C-unwind" {
     );
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_expand_cmdline(
-        xp: *mut c_void,
+        xp: &reovim_base::expand::Expand,
         text: *const u8,
         column: i32,
         count: *mut i32,
@@ -312,7 +312,7 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_expand_generic(
         pat: *const u8,
-        xp: *mut c_void,
+        xp: &reovim_base::expand::Expand,
         regmatch: *mut c_void,
         matches: *mut *mut *mut u8,
         num_matches: *mut i32,
@@ -792,8 +792,8 @@ mod test_stubs {
         reovim_upcall_feat_cmp_vim_strsave_fnameescape(*const u8, i32) -> *mut u8;
         reovim_upcall_feat_cmp_tilde_replace(*const u8, i32, *mut *mut u8);
         reovim_upcall_feat_cmp_cmdline_paste_str(*const u8, bool);
-        reovim_upcall_feat_cmp_set_cmd_context(*mut c_void, *mut u8, i32, i32, i32);
-        reovim_upcall_feat_cmp_expand_cmdline(*mut c_void, *const u8, i32, *mut i32, *mut *mut *mut u8) -> i32;
+        reovim_upcall_feat_cmp_set_cmd_context(&reovim_base::expand::Expand, *mut u8, i32, i32, i32);
+        reovim_upcall_feat_cmp_expand_cmdline(&reovim_base::expand::Expand, *const u8, i32, *mut i32, *mut *mut *mut u8) -> i32;
         reovim_upcall_feat_cmp_addstar(*mut u8, usize, i32) -> *mut u8;
         reovim_upcall_feat_cmp_get_list_range(*mut *mut u8, *mut i32, *mut i32) -> i32;
         reovim_upcall_feat_cmp_script_get(*mut c_void, *mut usize) -> *mut u8;
@@ -801,7 +801,7 @@ mod test_stubs {
         reovim_upcall_feat_cmp_getexline(i32, *mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_feat_cmp_get_user_input(*const crate::value::Value, *mut crate::value::Value, bool, bool);
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(usize, *const u8);
-        reovim_upcall_feat_cmp_expand_generic(*const u8, *mut c_void, *mut c_void, *mut *mut *mut u8, *mut i32, crate::options::OptionGetter, bool);
+        reovim_upcall_feat_cmp_expand_generic(*const u8, &reovim_base::expand::Expand, *mut c_void, *mut *mut *mut u8, *mut i32, crate::options::OptionGetter, bool);
         reovim_upcall_feat_cmp_add_win_cmd_modifiers(*mut u8, *const c_void, *mut bool) -> usize;
         reovim_upcall_feat_cmp_cmdcomplete_str_to_type(*const u8) -> i32;
         reovim_upcall_feat_cmp_cmdcomplete_type_to_str(i32, *const u8) -> *mut u8;

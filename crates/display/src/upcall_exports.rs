@@ -100,7 +100,7 @@ e!(
     crate::highlight_group::boundary::reovim_group_free_highlight()
 );
 e!(reovim_upcall_l4d_hg_set_context_cmd, (xp: *mut u8, arg: *const u8), crate::highlight_group::retired::set_context_in_highlight_cmd(xp, arg));
-e!(reovim_upcall_l4d_hg_get_name, (xp: V, idx: N) -> *mut u8, crate::highlight_group::retired::get_highlight_name(xp, idx));
+e!(reovim_upcall_l4d_hg_get_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, crate::highlight_group::retired::get_highlight_name(xp, idx));
 
 // Moved L2 highlight::core upcall exports.
 e!(

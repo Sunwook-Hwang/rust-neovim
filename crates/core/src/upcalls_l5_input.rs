@@ -190,7 +190,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_tui_input_timeout(a: V);
     pub fn reovim_upcall_l5i_tui_bg_query_timeout(a: V);
     pub fn reovim_upcall_l5i_st_get_was_safe_state() -> B;
-    pub fn reovim_upcall_l5i_h_get_history_arg(a: V, b: N) -> *mut u8;
+    pub fn reovim_upcall_l5i_h_get_history_arg(a: &reovim_base::expand::Expand, b: N) -> *mut u8;
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -262,7 +262,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_edit_has_event(N) -> B;
         reovim_upcall_l5i_h_add(N, U, usize, B, N);
         reovim_upcall_l5i_h_char2type(N) -> N;
-        reovim_upcall_l5i_h_get_history_arg(V, N) -> *mut u8;
+        reovim_upcall_l5i_h_get_history_arg(&reovim_base::expand::Expand, N) -> *mut u8;
         reovim_upcall_l5i_h_idx_ptr(N) -> *mut N;
         reovim_upcall_l5i_h_init();
         reovim_upcall_l5i_h_len() -> N;

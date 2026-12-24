@@ -68,8 +68,8 @@ macro_rules! retired_shim {
     };
 }
 
-retired_shim!(last_set_msg(a0: OptionContext) => crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(core::mem::transmute::<OptionContext, crate::value::abi_types::ScriptContext>(a0)));
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap as reovim_spell_compile_cap_direct;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;

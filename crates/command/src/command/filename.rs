@@ -19,7 +19,7 @@ use core::{
     mem, ptr, slice,
 };
 use reovim_base::editor_globals::SharedCStr;
-use reovim_base::options_consts::{EXPAND_LINE, EXPAND_PATTERN, EXPAND_PATTERN_LENGTH, OptionSet};
+use reovim_base::{expand::Expand, options_consts::OptionSet};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use reovim_state::typed_refs::{FieldOffset, LiveBuffer, buf};
 pub(super) fn filename_error_cstr(kind: i32) -> &'static CStr {
@@ -194,17 +194,15 @@ pub unsafe extern "C" fn reovim_cmdline_variable(src: *const u8, used: *mut usiz
 /// Completion and option buffers follow Native expand_T contracts; returned matches transfer allocator ownership.
 pub unsafe extern "C-unwind" fn reovim_expand_argopt(
     pat: *mut u8,
-    xp: *mut c_void,
+    xp: &Expand,
     regex: *mut c_void,
     matches: *mut *mut *mut u8,
     count: *mut i32,
 ) -> i32 {
-    // SAFETY: `xp` is a live `expand_T` with valid `pattern >= line` pointers into the command line.
+    let (pattern, line) = (xp.pattern.get(), xp.line.get());
+    let pat_len = xp.pattern_length.get();
+    // SAFETY: the pattern and the line of `xp` point into the same NUL-terminated command line.
     unsafe {
-        let xp_bytes = xp.cast::<u8>();
-        let pattern = xp_bytes.add(EXPAND_PATTERN).cast::<*mut u8>().read();
-        let line = xp_bytes.add(EXPAND_LINE).cast::<*mut u8>().read();
-        let pat_len = xp_bytes.add(EXPAND_PATTERN_LENGTH).cast::<usize>().read();
         let before_pattern = (pattern > line)
             .then(|| slice::from_raw_parts(line, pattern.offset_from(line) as usize));
         let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();

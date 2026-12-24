@@ -1,9 +1,6 @@
 //! Account lookup, enumeration and cached username completion.
 use crate::allocation::xstrdup;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 use std::{ffi::CString, io::Write, sync::Mutex};
 
 #[cfg(unix)]
@@ -115,7 +112,7 @@ fn collect_usernames() -> Vec<CString> {
                 total: *mut u32,
                 resume: *mut u32,
             ) -> u32;
-            fn NetApiBufferFree(data: *mut c_void) -> u32;
+            fn NetApiBufferFree(data: *mut core::ffi::c_void) -> u32;
         }
         // SAFETY: `NetUserEnum` allocates `info` with `count` UTF-16 entries freed by `NetApiBufferFree`.
         unsafe {
@@ -292,7 +289,7 @@ pub fn entry_free_users() {
     reovim_free_users();
 }
 
-pub extern "C-unwind" fn entry_get_users(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub extern "C-unwind" fn entry_get_users(_xp: &crate::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_users(idx)
 }
 
