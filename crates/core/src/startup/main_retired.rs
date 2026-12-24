@@ -743,6 +743,7 @@ pub(super) fn early_init(params: Option<&StartupParams>) {
 pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
     reovim_base::main_stack::begin();
     crate::upcalls_features::reovim_upcall_core_install_completion_names();
+    crate::upcalls_features::reovim_upcall_core_install_commands();
     // SAFETY: OS entry point passes valid `argc`/`argv` with `argv[0]` readable when non-null.
     unsafe {
         if !argv.is_null() && !(*argv).is_null() {

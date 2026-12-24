@@ -28,6 +28,7 @@ pub use reovim_ui::{
 };
 
 mod completion_names;
+mod outer_commands;
 mod upcall_checks;
 mod upcall_checks_all;
 

@@ -2,61 +2,93 @@
 use super::*;
 use crate::ex_cmds_table::{Handler, Preview};
 use reovim_features::ex_command::{ExCommand, Exarg};
+use std::sync::OnceLock;
+
+/// A command function that takes the C record of the running command.
+pub type RawHandler = unsafe extern "C-unwind" fn(*mut Exarg);
+
+/// The commands whose functions live in the crates built on this one. This crate cannot name those
+/// functions: a reference to one would keep every binary without its crate, such as the unit tests of
+/// `reovim-ui`, from starting.
+pub struct OuterHandlers {
+    pub abbreviate: RawHandler,
+    pub abclear: RawHandler,
+    pub changes: RawHandler,
+    pub clearjumps: RawHandler,
+    pub delmarks: RawHandler,
+    pub display: RawHandler,
+    pub doautoall: RawHandler,
+    pub emenu: RawHandler,
+    pub finish: RawHandler,
+    pub history: RawHandler,
+    pub intro: RawHandler,
+    pub jumps: RawHandler,
+    pub loadkeymap: RawHandler,
+    pub loadview: RawHandler,
+    pub lua: RawHandler,
+    pub luado: RawHandler,
+    pub luafile: RawHandler,
+    pub map: RawHandler,
+    pub mapclear: RawHandler,
+    pub marks: RawHandler,
+    pub r#match: RawHandler,
+    pub menu: RawHandler,
+    pub menutranslate: RawHandler,
+    pub mkrc: RawHandler,
+    pub options: RawHandler,
+    pub ownsyntax: RawHandler,
+    pub packadd: RawHandler,
+    pub packloadall: RawHandler,
+    pub retab: RawHandler,
+    pub runtime: RawHandler,
+    pub scriptencoding: RawHandler,
+    pub scriptnames: RawHandler,
+    pub sign: RawHandler,
+    pub source: RawHandler,
+    pub syntax: RawHandler,
+    pub syntime: RawHandler,
+    pub trust: RawHandler,
+    pub unmap: RawHandler,
+    pub version: RawHandler,
+}
+
+static OUTER: OnceLock<&'static OuterHandlers> = OnceLock::new();
+
+/// Lets the dispatch run the commands of the crates built on this one. The editor, which knows
+/// every crate, calls it before it starts.
+pub fn set_outer_handlers(handlers: &'static OuterHandlers) {
+    OUTER.get_or_init(|| handlers);
+}
+
+fn outer() -> &'static OuterHandlers {
+    OUTER.get().expect("main() sets the outer handlers")
+}
 
 unsafe extern "C-unwind" {
-    fn ex_abbreviate(command: *mut Exarg);
-    fn ex_abclear(command: *mut Exarg);
     fn ex_breakadd(command: *mut Exarg);
     fn ex_breakdel(command: *mut Exarg);
     fn ex_breaklist(command: *mut Exarg);
     fn ex_call(command: *mut Exarg);
-    fn ex_changes(command: *mut Exarg);
-    fn ex_clearjumps(command: *mut Exarg);
     fn ex_comclear(command: *mut Exarg);
     fn ex_command(command: *mut Exarg);
     fn ex_debug(command: *mut Exarg);
     fn ex_debuggreedy(command: *mut Exarg);
     fn ex_delcommand(command: *mut Exarg);
     fn ex_delfunction(command: *mut Exarg);
-    fn ex_delmarks(command: *mut Exarg);
-    fn ex_display(command: *mut Exarg);
-    fn ex_doautoall(command: *mut Exarg);
     fn ex_echo(command: *mut Exarg);
     fn ex_echohl(command: *mut Exarg);
     fn ex_endfunction(command: *mut Exarg);
     fn ex_execute(command: *mut Exarg);
     fn ex_function(command: *mut Exarg);
-    fn ex_history(command: *mut Exarg);
-    fn ex_intro(command: *mut Exarg);
-    fn ex_jumps(command: *mut Exarg);
     fn ex_let(command: *mut Exarg);
-    fn ex_loadkeymap(command: *mut Exarg);
-    fn ex_loadview(command: *mut Exarg);
     fn ex_lockvar(command: *mut Exarg);
-    fn ex_map(command: *mut Exarg);
-    fn ex_mapclear(command: *mut Exarg);
-    fn ex_marks(command: *mut Exarg);
-    fn ex_match(command: *mut Exarg);
-    fn ex_menutranslate(command: *mut Exarg);
     fn ex_messages(command: *mut Exarg);
-    fn ex_mkrc(command: *mut Exarg);
-    fn ex_ownsyntax(command: *mut Exarg);
     fn ex_profile(command: *mut Exarg);
-    fn ex_retab(command: *mut Exarg);
     fn ex_return(command: *mut Exarg);
     fn ex_set(command: *mut Exarg);
-    fn ex_sign(command: *mut Exarg);
-    fn ex_syntax(command: *mut Exarg);
-    fn ex_syntime(command: *mut Exarg);
-    fn ex_trust(command: *mut Exarg);
     fn ex_undojoin(command: *mut Exarg);
     fn ex_undolist(command: *mut Exarg);
     fn ex_unlet(command: *mut Exarg);
-    fn ex_unmap(command: *mut Exarg);
-    fn ex_version(command: *mut Exarg);
-    fn reovim_lua_ex_lua(command: *mut Exarg);
-    fn reovim_lua_ex_luado(command: *mut Exarg);
-    fn reovim_lua_ex_luafile(command: *mut Exarg);
     fn reovim_spell_ex_dump_direct(command: *mut Exarg);
     fn reovim_spell_info_direct(command: *mut Exarg);
     fn reovim_spell_repall_direct(command: *mut Exarg);
@@ -82,21 +114,11 @@ unsafe extern "C-unwind" {
     fn reovim_upcall_l4d_ex_diffsplit(command: *mut Exarg);
     fn reovim_upcall_l4d_ex_diffthis(command: *mut Exarg);
     fn reovim_upcall_l4d_ex_diffupdate(command: *mut Exarg);
-    fn reovim_upcall_l6u_menu_ex_emenu(command: *mut Exarg);
-    fn reovim_upcall_l6u_menu_ex_menu(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_finish(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_options(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_packadd(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_packloadall(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_runtime(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_scriptencoding(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_scriptnames(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_source(command: *mut Exarg);
 }
 
 /// Runs `command`, whose table entry names `handler`.
 pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
-    let raw: unsafe extern "C-unwind" fn(*mut Exarg) = match handler {
+    let raw: RawHandler = match handler {
         Handler::DoAscii => return line_editing::reovim_do_ascii(),
         Handler::DoTags => return reovim_features::tag::display::reovim_tag_show_stack(),
         Handler::DoWqall => return write_controller::reovim_do_wqall(command),
@@ -254,8 +276,8 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Z => return printing::reovim_ex_z(command),
         // Handlers of other crates that still take the C record.
         Handler::BuflistList => reovim_state::storage::buffer_retired::buflist_list,
-        Handler::Abbreviate => ex_abbreviate,
-        Handler::Abclear => ex_abclear,
+        Handler::Abbreviate => outer().abbreviate,
+        Handler::Abclear => outer().abclear,
         Handler::Breakadd => ex_breakadd,
         Handler::Breakdel => ex_breakdel,
         Handler::Breaklist => ex_breaklist,
@@ -268,8 +290,8 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Cclose => reovim_upcall_feat_qf_ex_cclose,
         Handler::Cexpr => reovim_upcall_feat_qf_ex_cexpr,
         Handler::Cfile => reovim_upcall_feat_qf_ex_cfile,
-        Handler::Changes => ex_changes,
-        Handler::Clearjumps => ex_clearjumps,
+        Handler::Changes => outer().changes,
+        Handler::Clearjumps => outer().clearjumps,
         Handler::Cnext => reovim_upcall_feat_qf_ex_cnext,
         Handler::Comclear => ex_comclear,
         Handler::Command => ex_command,
@@ -279,69 +301,69 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Debuggreedy => ex_debuggreedy,
         Handler::Delcommand => ex_delcommand,
         Handler::Delfunction => ex_delfunction,
-        Handler::Delmarks => ex_delmarks,
+        Handler::Delmarks => outer().delmarks,
         Handler::Diffgetput => reovim_upcall_l4d_ex_diffgetput,
         Handler::Diffoff => reovim_upcall_l4d_ex_diffoff,
         Handler::Diffpatch => reovim_upcall_l4d_ex_diffpatch,
         Handler::Diffsplit => reovim_upcall_l4d_ex_diffsplit,
         Handler::Diffthis => reovim_upcall_l4d_ex_diffthis,
         Handler::Diffupdate => reovim_upcall_l4d_ex_diffupdate,
-        Handler::Display => ex_display,
-        Handler::Doautoall => ex_doautoall,
+        Handler::Display => outer().display,
+        Handler::Doautoall => outer().doautoall,
         Handler::Echo => ex_echo,
         Handler::Echohl => ex_echohl,
-        Handler::Emenu => reovim_upcall_l6u_menu_ex_emenu,
+        Handler::Emenu => outer().emenu,
         Handler::Endfunction => ex_endfunction,
         Handler::Execute => ex_execute,
-        Handler::Finish => reovim_upcall_rt_ex_finish,
+        Handler::Finish => outer().finish,
         Handler::Function => ex_function,
         Handler::Help => help::retired::ex_help,
         Handler::Helpclose => help::retired::ex_helpclose,
         Handler::Helptags => help::retired::ex_helptags,
         Handler::Helpgrep => reovim_upcall_feat_qf_ex_helpgrep,
-        Handler::History => ex_history,
-        Handler::Intro => ex_intro,
-        Handler::Jumps => ex_jumps,
+        Handler::History => outer().history,
+        Handler::Intro => outer().intro,
+        Handler::Jumps => outer().jumps,
         Handler::Language => reovim_state::environment::locale::ex_language,
         Handler::Let => ex_let,
-        Handler::Loadkeymap => ex_loadkeymap,
-        Handler::Loadview => ex_loadview,
+        Handler::Loadkeymap => outer().loadkeymap,
+        Handler::Loadview => outer().loadview,
         Handler::Lockvar => ex_lockvar,
-        Handler::Lua => reovim_lua_ex_lua,
-        Handler::Luado => reovim_lua_ex_luado,
-        Handler::Luafile => reovim_lua_ex_luafile,
+        Handler::Lua => outer().lua,
+        Handler::Luado => outer().luado,
+        Handler::Luafile => outer().luafile,
         Handler::Make => reovim_upcall_feat_qf_ex_make,
-        Handler::Map => ex_map,
-        Handler::Mapclear => ex_mapclear,
-        Handler::Marks => ex_marks,
-        Handler::Match => ex_match,
-        Handler::Menu => reovim_upcall_l6u_menu_ex_menu,
-        Handler::Menutranslate => ex_menutranslate,
+        Handler::Map => outer().map,
+        Handler::Mapclear => outer().mapclear,
+        Handler::Marks => outer().marks,
+        Handler::Match => outer().r#match,
+        Handler::Menu => outer().menu,
+        Handler::Menutranslate => outer().menutranslate,
         Handler::Messages => ex_messages,
-        Handler::Mkrc => ex_mkrc,
+        Handler::Mkrc => outer().mkrc,
         Handler::Mkspell => reovim_state::spell::retired::entry_ex_mkspell,
-        Handler::Options => reovim_upcall_rt_ex_options,
-        Handler::Ownsyntax => ex_ownsyntax,
-        Handler::Packadd => reovim_upcall_rt_ex_packadd,
-        Handler::Packloadall => reovim_upcall_rt_ex_packloadall,
+        Handler::Options => outer().options,
+        Handler::Ownsyntax => outer().ownsyntax,
+        Handler::Packadd => outer().packadd,
+        Handler::Packloadall => outer().packloadall,
         Handler::Profile => ex_profile,
-        Handler::Retab => ex_retab,
+        Handler::Retab => outer().retab,
         Handler::Return => ex_return,
-        Handler::Runtime => reovim_upcall_rt_ex_runtime,
-        Handler::Scriptencoding => reovim_upcall_rt_ex_scriptencoding,
-        Handler::Scriptnames => reovim_upcall_rt_ex_scriptnames,
+        Handler::Runtime => outer().runtime,
+        Handler::Scriptencoding => outer().scriptencoding,
+        Handler::Scriptnames => outer().scriptnames,
         Handler::Set => ex_set,
-        Handler::Sign => ex_sign,
-        Handler::Source => reovim_upcall_rt_ex_source,
+        Handler::Sign => outer().sign,
+        Handler::Source => outer().source,
         Handler::Spell => reovim_state::spell::retired::entry_ex_spell,
-        Handler::Syntax => ex_syntax,
-        Handler::Syntime => ex_syntime,
-        Handler::Trust => ex_trust,
+        Handler::Syntax => outer().syntax,
+        Handler::Syntime => outer().syntime,
+        Handler::Trust => outer().trust,
         Handler::Undojoin => ex_undojoin,
         Handler::Undolist => ex_undolist,
         Handler::Unlet => ex_unlet,
-        Handler::Unmap => ex_unmap,
-        Handler::Version => ex_version,
+        Handler::Unmap => outer().unmap,
+        Handler::Version => outer().version,
         Handler::Vimgrep => reovim_upcall_feat_qf_ex_vimgrep,
         Handler::QfAge => reovim_upcall_feat_qf_qf_age,
         Handler::QfHistory => reovim_upcall_feat_qf_qf_history,

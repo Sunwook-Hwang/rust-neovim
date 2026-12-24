@@ -15,6 +15,8 @@ use core::ffi::c_void;
 unsafe extern "Rust" {
     /// Hands command-line completion the names that live in the crates above it.
     pub safe fn reovim_upcall_core_install_completion_names();
+    /// Hands the Ex command dispatch the commands of the crates above it.
+    pub safe fn reovim_upcall_core_install_commands();
     pub safe fn reovim_upcall_feat_cmp_find_ucmd(
         name: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch>;
