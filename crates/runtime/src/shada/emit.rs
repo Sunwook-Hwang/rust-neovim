@@ -105,8 +105,31 @@ fn mark_entry(kind: i32, name: u8, fname: *mut u8, m: EditorMark) -> Entry {
     }
 }
 
-fn compare_file_marks_desc(a: &FileMarks, b: &FileMarks) -> core::cmp::Ordering {
-    b.timestamp.cmp(&a.timestamp)
+/// The last use of a file and its place in the file table.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileAge {
+    timestamp: u64,
+    index: usize,
+}
+extern "C" fn compare_file_ages(a: &FileAge, b: &FileAge) -> i32 {
+    b.timestamp.cmp(&a.timestamp) as i32
+}
+/// Sorts the most recently used file first. This is the C library's `qsort`: how it orders files
+/// last used in the same second decides which of them `'` in 'shada' keeps, and their order in
+/// `:oldfiles`.
+fn sort_file_ages(ages: &mut [FileAge]) {
+    type Compare<T> = unsafe extern "C" fn(T, T) -> i32;
+    // SAFETY: `qsort` hands `compare_file_ages` pointers to elements of `ages`, and a reference has
+    // the ABI of a pointer.
+    unsafe {
+        reovim_base::libc_ext::qsort(
+            ages.as_mut_ptr().cast(),
+            ages.len(),
+            size_of::<FileAge>(),
+            core::mem::transmute::<Compare<&FileAge>, Compare<*const c_void>>(compare_file_ages),
+        );
+    }
 }
 
 fn compute_read_when_writing_flags(o: &Options) -> u32 {
@@ -278,7 +301,7 @@ fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: &mut [
 }
 fn capture_file(w: &mut WriterState, buf: LiveBuffer<'_>) {
     let fname = buf.read(buf::FULL_NAME);
-    let f = file_marks(&mut w.files, buf.read_cstr_bytes(buf::FULL_NAME));
+    let f = w.files.entry(buf.read_cstr_bytes(buf::FULL_NAME));
     f.count = buf.read(buf::CHANGE_COUNT) as usize;
     let changes_ptr = buf.field_ptr(buf::CHANGE_MARKS).cast::<EditorMark>();
     // SAFETY: `buf` is a live buffer on the main thread with `f.count` initialized change marks.
@@ -422,9 +445,18 @@ fn write_records(
                 return 2;
             }
         }
-        let mut order: Vec<&mut FileMarks> = w.files.values_mut().collect();
-        order.sort_by(|a, b| compare_file_marks_desc(a, b));
-        for f in order.into_iter().take(o.files) {
+        let files = &mut w.files.files;
+        let mut ages: Vec<FileAge> = files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| FileAge {
+                timestamp: file.timestamp,
+                index,
+            })
+            .collect();
+        sort_file_ages(&mut ages);
+        for age in ages.iter().take(o.files) {
+            let f = &mut files[age.index];
             if !pack_entries(out, &mut f.marks, o.limit)
                 || !pack_entries(out, &mut f.changes[..f.count], o.limit)
             {
@@ -557,25 +589,14 @@ mod tests {
     }
 
     #[test]
-    fn compare_file_marks_desc_orders_newer_timestamps_first() {
-        let make_file_marks = |ts: u64| FileMarks {
-            timestamp: ts,
-            ..FileMarks::default()
-        };
-        let older = make_file_marks(10);
-        let newer = make_file_marks(20);
-        let same = make_file_marks(20);
-        assert_eq!(
-            compare_file_marks_desc(&newer, &older),
-            core::cmp::Ordering::Less
-        );
-        assert_eq!(
-            compare_file_marks_desc(&older, &newer),
-            core::cmp::Ordering::Greater
-        );
-        assert_eq!(
-            compare_file_marks_desc(&newer, &same),
-            core::cmp::Ordering::Equal
-        );
+    fn sort_file_ages_puts_the_last_used_file_first() {
+        let age = |timestamp, index| FileAge { timestamp, index };
+        let mut ages = [age(10, 0), age(30, 1), age(20, 2)];
+        sort_file_ages(&mut ages);
+        assert_eq!(ages, [age(30, 1), age(20, 2), age(10, 0)]);
+        // Up to six files of the same age keep their order in every C library.
+        let mut same = [0, 1, 2, 3, 4, 5].map(|index| age(7, index));
+        sort_file_ages(&mut same);
+        assert_eq!(same.map(|age| age.index), [0, 1, 2, 3, 4, 5]);
     }
 }

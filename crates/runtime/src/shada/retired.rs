@@ -177,7 +177,6 @@ pub(super) fn snapshots() -> &'static SnapshotsLayout {
         next: crate::value::window::BUFFER_NEXT,
         listed: crate::value::window::BUF_LISTED,
         initialized: crate::value::window::BUFFER_OPTIONS_INITIALIZED,
-        cursor: crate::value::window::BUFFER_LAST_CURSOR,
         additional: crate::value::window::BUFFER_ADDITIONAL,
         timestamp: offset_of!(FileMarks, timestamp),
         jumplist: crate::value::window::WIN_JUMPLIST,

@@ -10,7 +10,7 @@ use crate::{
     value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
 };
 use core::mem::offset_of;
-use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
+use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveWindow, buf, win};
 use reovim_edit::value::marks::direct::mark_jumplist_iter;
 use reovim_expr::value::expression::evaluator::{
     parser::direct::var_flavour, vars::get_globvar_ht,
@@ -22,7 +22,6 @@ pub(super) struct Layout {
     pub(super) next: usize,
     pub(super) listed: usize,
     pub(super) initialized: usize,
-    pub(super) cursor: usize,
     pub(super) additional: usize,
     pub(super) timestamp: usize,
     pub(super) jumplist: usize,
@@ -165,7 +164,10 @@ pub(super) fn reovim_shada_ignore_buf(buf: Option<LiveBuffer<'_>>, set: &HashSet
         || set.contains(&(buf.as_ptr() as usize))
 }
 pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer>) {
-    let h = retired::snapshots();
+    const LAST_CURSOR: FieldOffset<BufferTag, [i32; 3]> =
+        FieldOffset::new(crate::value::window::BUFFER_LAST_CURSOR);
+    const ADDITIONAL: FieldOffset<BufferTag, Native> =
+        FieldOffset::new(crate::value::window::BUFFER_ADDITIONAL);
     let limit = reovim_get_shada_parameter(i32::from(b'%'));
     let stamp = now_timestamp();
     let mut items = Vec::new();
@@ -174,17 +176,10 @@ pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer
             if limit >= 0 && items.len() >= limit as usize {
                 break;
             }
-            // SAFETY: `LiveBuffer` guarantees `LAST_CURSOR` and `ADDITIONAL` fields are readable.
-            let (pos, extra) = unsafe {
-                (
-                    read(buf.as_ptr(), h.cursor),
-                    read(buf.as_ptr(), h.additional),
-                )
-            };
             items.push(Buffer {
-                pos,
+                pos: buf.read(LAST_CURSOR),
                 filename: buf.read(buf::FULL_NAME),
-                extra,
+                extra: buf.read(ADDITIONAL),
             });
         }
     }

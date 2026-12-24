@@ -24,6 +24,26 @@ impl Default for FileMarks {
         }
     }
 }
+/// The marks of each file, in the order the files were first seen: files last used in the same
+/// second are written in it, and `:oldfiles` shows them in it.
+#[derive(Default)]
+pub(super) struct FileMarkTable {
+    index: HashMap<Box<[u8]>, usize>,
+    pub files: Vec<FileMarks>,
+}
+impl FileMarkTable {
+    pub(super) fn entry(&mut self, name: &[u8]) -> &mut FileMarks {
+        let at = match self.index.get(name) {
+            Some(&at) => at,
+            None => {
+                self.index.insert(name.into(), self.files.len());
+                self.files.push(FileMarks::default());
+                self.files.len() - 1
+            }
+        };
+        &mut self.files[at]
+    }
+}
 pub(super) struct WriterState {
     pub histories: [Merger; 5],
     pub globals: [Entry; 26],
@@ -35,7 +55,7 @@ pub(super) struct WriterState {
     pub substitute: Entry,
     pub replacement: Entry,
     pub variables: HashSet<Box<[u8]>>,
-    pub files: HashMap<Box<[u8]>, FileMarks>,
+    pub files: FileMarkTable,
 }
 impl WriterState {
     pub(super) fn new() -> Self {
@@ -50,7 +70,7 @@ impl WriterState {
             substitute: Entry::empty(),
             replacement: Entry::empty(),
             variables: HashSet::new(),
-            files: HashMap::new(),
+            files: FileMarkTable::default(),
         }
     }
 }
@@ -80,15 +100,6 @@ pub(super) fn local_index(name: u8) -> Option<usize> {
         _ => None,
     }
 }
-pub(super) fn file_marks<'a>(
-    files: &'a mut HashMap<Box<[u8]>, FileMarks>,
-    name: &[u8],
-) -> &'a mut FileMarks {
-    if !files.contains_key(name) {
-        files.insert(name.into(), FileMarks::default());
-    }
-    files.get_mut(name).unwrap()
-}
 fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
     // SAFETY: Caller supplies a valid local-mark `entry` on the main thread.
     unsafe {
@@ -99,7 +110,7 @@ fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
         if reovim_shada_removable(fname_cstr, part) {
             return;
         }
-        let file = file_marks(&mut w.files, fname_cstr.to_bytes());
+        let file = w.files.entry(fname_cstr.to_bytes());
         file.timestamp = file.timestamp.max(entry.timestamp);
         if matches!(entry.data, EntryData::Change(_)) {
             merge_jump(&mut file.changes, &mut file.count, entry, false);
