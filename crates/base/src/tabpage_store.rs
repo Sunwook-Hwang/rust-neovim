@@ -15,6 +15,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::CString;
+use std::mem::ManuallyDrop;
 
 use crate::arena::{FrameId, SlotArena, TabpageId, TabpageTag, report_stale};
 use crate::diff_store::TabDiff;
@@ -161,14 +162,17 @@ std::thread_local! {
     /// never a freed one, so that a question about the current tab page needs no look into the arena.
     static CURRENT: Cell<Option<TabpageId>> = const { Cell::new(None) };
 
-    static STORE: RefCell<TabStore> = const {
-        RefCell::new(TabStore {
+    /// Never dropped: the process ends with its tab pages in place, as nvim's does. A `t:` variable
+    /// can hold a lambda or a Lua function, and freeing one needs an interpreter that has already
+    /// ended when the thread's values are dropped.
+    static STORE: RefCell<ManuallyDrop<TabStore>> = const {
+        RefCell::new(ManuallyDrop::new(TabStore {
             arena: SlotArena::new(),
             order: TabOrder::new(),
             last_used: None,
             last_handle: 0,
             handles: BTreeMap::new(),
-        })
+        }))
     };
 }
 
