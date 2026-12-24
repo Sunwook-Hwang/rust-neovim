@@ -597,6 +597,12 @@ impl<'a> PatternText<'a> {
     }
 }
 
+/// Whether a search back for the start of a comment (or of a raw string) can end on `line`. Asked
+/// once a line: 'cindent' looks back to line 1 for every line and most lines cannot match.
+fn may_open_comment(line: &[u8], raw: bool) -> bool {
+    line.contains(if raw { &b'"' } else { &b'*' })
+}
+
 /// Compiles `pattern`, or for an empty one the remembered pattern that `which` names, into
 /// `matched`, and remembers it as `save` says. Returns the pattern that was compiled, `None` after
 /// reporting why there is no program.
@@ -3738,7 +3744,14 @@ fn findmatchlimit_pos(
                             pos.col = line_buf.bytes().len() as i32;
                             quotes = -1;
                             line_breakcheck();
-                            if comment_dir != 0 || lisp {
+                            if comment_dir != 0
+                                && !lisp
+                                && pos.col > 1
+                                && !may_open_comment(line_buf.bytes(), raw)
+                            {
+                                // Only the test of column 0 is left to do on this line.
+                                pos.col = 1;
+                            } else if comment_dir != 0 || lisp {
                                 comment_col = check_linecomment(line_buf.cstr().as_ptr().cast());
                             }
                             if lisp && comment_col != i32::MAX {
@@ -4585,7 +4598,9 @@ mod tests {
 
     #[test]
     fn find_linecomment_offset_handles_c_and_lisp_rules() {
-        use super::find_linecomment_offset;
+        use super::{find_linecomment_offset, may_open_comment};
+        assert!(may_open_comment(b"x /* c", false) && !may_open_comment(b"x = \"a\" / 2", false));
+        assert!(may_open_comment(b"R\"(a", true) && !may_open_comment(b"/* c */", true));
         assert_eq!(
             find_linecomment_offset(b"int x = 1; // comment", false, |_| false),
             11
