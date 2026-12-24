@@ -1779,7 +1779,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         let Some(mut buf) = LiveBufferMut::from_raw(b) else {
             return 0;
         };
-        if lines_mut(&mut buf).file.is_null() && reovim_upcall_l2_ml_open_buffer() == 0 {
+        if !ensure_open(&mut buf) {
             return 0;
         }
         let in_place = copy
@@ -2081,20 +2081,22 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
 /// such line.
 pub fn replace_current_line(n: i32, text: &[u8]) -> bool {
     replace_same_len_in_place(n, text)
-        || current_opened_mut()
+        || current_live_mut()
             .is_some_and(|mut buf| ml_replace_bytes_live(&mut buf, n, text, false) != 0)
 }
 
-/// The current buffer once its memline is open.
-fn current_opened_mut<'a>() -> Option<LiveBufferMut<'a>> {
-    let mut buf = current_live_mut()?;
+/// Whether `buf` has lines to replace. A buffer without them, at startup or after it was unloaded, is
+/// opened when it is the current one; the line cache and block stack of a closed one are freed memory.
+fn ensure_open(buf: &mut LiveBufferMut<'_>) -> bool {
     // SAFETY: Opening only needs a live current buffer, which it leaves in place.
-    let opened =
-        !lines_mut(&mut buf).file.is_null() || unsafe { reovim_upcall_l2_ml_open_buffer() } != 0;
-    opened.then_some(buf)
+    !lines_mut(buf).file.is_null()
+        || (unsafe { reovim_upcall_l2_ml_open_buffer() } != 0 && !lines_mut(buf).file.is_null())
 }
 
 fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noalloc: bool) -> i32 {
+    if !ensure_open(buf) {
+        return 0;
+    }
     ml_begin_replace(buf, n);
     if !noalloc
         && !is_large_file(buf)
