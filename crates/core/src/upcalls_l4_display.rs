@@ -84,7 +84,7 @@ unsafe extern "C-unwind" {
         amount_after: N,
         undo: N,
     );
-    pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::extmark::UndoObject, undo: B);
+    pub fn reovim_upcall_l4d_em_apply_undo(undo_info: reovim_storage::undo::UndoObject, undo: B);
     pub fn reovim_upcall_l4d_decor_free_all_mem();
     pub fn reovim_upcall_l4d_decor_next_virt_text_chunk(
         text: crate::decoration::NativeVec<crate::decoration::VirtChunk>,
@@ -188,7 +188,7 @@ mod link_test_stubs {
         reovim_upcall_l4d_em_splice(V, N, N, N, N, isize, N, N, isize, N);
         reovim_upcall_l4d_em_splice_cols(V, N, N, N, N, N);
         reovim_upcall_l4d_em_adjust(V, N, N, N, N, N);
-        reovim_upcall_l4d_em_apply_undo(crate::extmark::UndoObject, B);
+        reovim_upcall_l4d_em_apply_undo(reovim_storage::undo::UndoObject, B);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
         reovim_upcall_l3_decor_spell_col(V, N, *mut N, N) -> N;
         reovim_upcall_l3_decor_state_push() -> V;

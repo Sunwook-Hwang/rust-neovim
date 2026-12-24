@@ -1,5 +1,5 @@
 //! Undo entry reversal splices saved lines through Rust text storage.
-use super::{codec::Extmark, retired, *};
+use super::{retired, *};
 
 #[inline]
 fn compute_header_flags(changed: bool, buf_empty_flag: bool, old_flags: i32) -> i32 {
@@ -202,21 +202,17 @@ pub fn undo_apply(undo: bool, event: bool) {
         for p in [op_start, op_end] {
             (*p).line = (*p).line.min(line_count);
         }
-        let extmarks = &*ptr::addr_of!((*header).extmarks).cast::<Vector<Extmark>>();
-        let extmark_slice = if extmarks.size == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(extmarks.items, extmarks.size)
-        };
+        let extmarks = core::mem::take(&mut (*header).extmarks);
         if undo {
-            for extmark in extmark_slice.iter().rev() {
+            for extmark in extmarks.iter().rev() {
                 retired::extmark_apply_undo(*extmark, undo);
             }
         } else {
-            for extmark in extmark_slice {
+            for extmark in &extmarks {
                 retired::extmark_apply_undo(*extmark, undo);
             }
         }
+        (*header).extmarks = extmarks;
         if (*header).flags & 4 != 0 {
             retired::update_unload(buf.as_ptr(), true);
         }

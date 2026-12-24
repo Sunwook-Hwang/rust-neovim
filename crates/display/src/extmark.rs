@@ -12,11 +12,13 @@ use crate::{
     },
     storage::{memline, undo},
 };
+/// `offsetof(buf_T, b_extmark_ns)`
+pub const NAMESPACE: usize = 12600;
 use core::{ffi::c_void, mem, ops::RangeInclusive, ptr};
-pub use reovim_state::extmark::{Move, NAMESPACE, SavePos, Splice, UndoData, UndoObject};
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf as buf_fields,
 };
+pub use reovim_storage::undo::extmark::{Move, SavePos, Splice, UndoObject};
 /// `sizeof(((buf_T *)0)->b_signcols.count) / sizeof(int)`
 const SIGN_COUNT_LEN: usize = 9;
 #[inline(always)]
@@ -84,16 +86,11 @@ fn push<T>(v: &mut NativeVec<T>, value: T) {
         v.size += 1;
     }
 }
-fn undo_vector(buf: LiveBuffer<'_>) -> *mut NativeVec<UndoObject> {
-    // SAFETY: `LiveBuffer` guarantees `buf` is a live `buf_T` for undo header lookup.
-    unsafe {
-        let header = undo::reovim_undo_force_header(buf.as_ptr());
-        if header.is_null() {
-            ptr::null_mut()
-        } else {
-            ptr::addr_of_mut!((*header).extmarks).cast()
-        }
-    }
+/// Where changes of the marks are noted for the undo of the current change, if there is one.
+fn undo_objects(buf: LiveBuffer<'_>) -> Option<&mut Vec<UndoObject>> {
+    // SAFETY: `LiveBuffer` guarantees `buf` is a live `buf_T` that owns the undo header.
+    let header = unsafe { undo::reovim_undo_force_header(buf.as_ptr()).as_mut() };
+    header.map(|header| &mut header.extmarks)
 }
 /// Moves marks with `splice` while the signs on the changed rows leave the sign-width histogram
 /// (`before`) and come back at their new rows (`after`).
@@ -661,14 +658,14 @@ fn should_invalidate_on_splice_delete(
 }
 
 /// # Safety
-/// Live buffer/range; optional undo vector is required when only_copy is true.
+/// Live buffer/range. The marks that lose their place are added to `kept`.
 pub unsafe extern "C" fn extmark_splice_delete(
     b: *mut c_void,
     lrow: i32,
     lcol: i32,
     urow: i32,
     ucol: i32,
-    uv: *mut NativeVec<UndoObject>,
+    mut kept: Option<&mut Vec<UndoObject>>,
     only_copy: bool,
     op: i32,
 ) {
@@ -733,21 +730,16 @@ pub unsafe extern "C" fn extmark_splice_delete(
                     );
                 }
             }
-            if copy && (only_copy || (!uv.is_null() && op == 1 && mark.flags & NO_UNDO == 0)) {
-                push(
-                    &mut *uv,
-                    UndoObject {
-                        kind: 3,
-                        data: UndoData {
-                            savepos: SavePos {
-                                mark: marktree::lookup_key(mark),
-                                old_row: mark.pos.row,
-                                old_col: mark.pos.col,
-                                invalidated,
-                            },
-                        },
-                    },
-                );
+            if copy
+                && (only_copy || (op == 1 && mark.flags & NO_UNDO == 0))
+                && let Some(kept) = &mut kept
+            {
+                kept.push(UndoObject::SavePos(SavePos {
+                    mark: marktree::lookup_key(mark),
+                    old_row: mark.pos.row,
+                    old_col: mark.pos.col,
+                    invalidated,
+                }));
             }
             marktree_itr_next(tree(buf), &mut itr);
         }
@@ -792,9 +784,8 @@ fn resolve_undo_move(m: Move, undoing: bool) -> (i32, i32, isize, i32, i32, isiz
 pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
     // SAFETY: Caller supplies a tagged `UndoObject` from the current buffer's undo header.
     unsafe {
-        match info.kind {
-            0 => {
-                let s = info.data.splice;
+        match info {
+            UndoObject::Splice(s) => {
                 let (old_row, old_col, old_byte, new_row, new_col, new_byte) =
                     resolve_undo_splice(s, undoing);
                 extmark_splice_impl(
@@ -811,14 +802,12 @@ pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
                     2,
                 );
             }
-            3 => {
-                let p = info.data.savepos;
+            UndoObject::SavePos(p) => {
                 if undoing && p.old_row >= 0 {
                     extmark_setraw(*current_buf(), p.mark, p.old_row, p.old_col, p.invalidated);
                 }
             }
-            1 => {
-                let m = info.data.movement;
+            UndoObject::Move(m) => {
                 let (start_row, start_col, start_byte, new_row, new_col, new_byte) =
                     resolve_undo_move(m, undoing);
                 extmark_move_region(
@@ -835,7 +824,6 @@ pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
                     2,
                 );
             }
-            _ => {}
         }
     }
 }
@@ -1004,8 +992,8 @@ pub unsafe extern "C" fn extmark_splice_impl(
             if old_row > 0 || old_col > 0 {
                 let end_row = row + old_row;
                 let end_col = if old_row != 0 { 0 } else { col } + old_col;
-                let uv = undo_vector(buf.as_ref());
-                extmark_splice_delete(b, row, col, end_row, end_col, uv, false, op);
+                let kept = undo_objects(buf.as_ref());
+                extmark_splice_delete(b, row, col, end_row, end_col, kept, false, op);
             }
             let splice = || {
                 marktree_splice(&mut *t, row, col, old_row, old_col, new_row, new_col);
@@ -1029,48 +1017,29 @@ pub unsafe extern "C" fn extmark_splice_impl(
         if op != 1 {
             return;
         }
-        let uv = undo_vector(buf.as_ref());
-        if uv.is_null() {
+        let Some(objects) = undo_objects(buf.as_ref()) else {
             return;
-        }
-        let mut merged = false;
+        };
         if old_row == 0
             && new_row == 0
-            && let Some(item) = decoration::native_vec_slice_mut(&mut *uv).last_mut()
-            && item.kind == 0
+            && let Some(UndoObject::Splice(last)) = objects.last_mut()
+            && try_merge_single_line_splice(
+                last, row, col, byte, old_col, old_byte, new_col, new_byte,
+            )
         {
-            merged = try_merge_single_line_splice(
-                &mut item.data.splice,
-                row,
-                col,
-                byte,
-                old_col,
-                old_byte,
-                new_col,
-                new_byte,
-            );
+            return;
         }
-        if !merged {
-            push(
-                &mut *uv,
-                UndoObject {
-                    kind: 0,
-                    data: UndoData {
-                        splice: Splice {
-                            start_row: row,
-                            start_col: col,
-                            old_row,
-                            old_col,
-                            new_row,
-                            new_col,
-                            start_byte: byte,
-                            old_byte,
-                            new_byte,
-                        },
-                    },
-                },
-            );
-        }
+        objects.push(UndoObject::Splice(Splice {
+            start_row: row,
+            start_col: col,
+            old_row,
+            old_col,
+            new_row,
+            new_col,
+            start_byte: byte,
+            old_byte,
+            new_byte,
+        }));
     }
 }
 /// # Safety
@@ -1149,29 +1118,19 @@ pub unsafe extern "C" fn extmark_move_region(
             extent_byte,
         );
         if op == 1 {
-            let uv = undo_vector(buf.as_ref());
-            if uv.is_null() {
-                return;
+            if let Some(objects) = undo_objects(buf.as_ref()) {
+                objects.push(UndoObject::Move(Move {
+                    start_row: row,
+                    start_col: col,
+                    extent_row,
+                    extent_col,
+                    new_row,
+                    new_col,
+                    start_byte: byte,
+                    extent_byte,
+                    new_byte,
+                }));
             }
-            push(
-                &mut *uv,
-                UndoObject {
-                    kind: 1,
-                    data: UndoData {
-                        movement: Move {
-                            start_row: row,
-                            start_col: col,
-                            extent_row,
-                            extent_col,
-                            new_row,
-                            new_col,
-                            start_byte: byte,
-                            extent_byte,
-                            new_byte,
-                        },
-                    },
-                },
-            );
         }
     }
 }
@@ -1188,13 +1147,6 @@ mod layout_tests {
         assert_eq!(offset_of!(Move, start_row), 0);
         assert!(size_of::<Move>() >= 6 * size_of::<i32>() + 3 * size_of::<isize>());
         assert_eq!(offset_of!(SavePos, mark), 0);
-        assert!(size_of::<UndoData>() >= size_of::<Splice>());
-        assert!(size_of::<UndoData>() >= size_of::<Move>());
-        assert!(size_of::<UndoData>() >= size_of::<SavePos>());
-        assert_eq!(offset_of!(UndoObject, kind), 0);
-        assert!(offset_of!(UndoObject, data) >= size_of::<i32>());
-        assert_eq!(align_of::<UndoObject>(), align_of::<UndoData>());
-        assert_eq!(size_of::<NativeVec<UndoObject>>(), 3 * size_of::<usize>());
         assert_eq!(size_of::<NativeVec<Pair>>(), 3 * size_of::<usize>());
     }
 

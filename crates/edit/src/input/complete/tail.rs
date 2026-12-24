@@ -149,21 +149,12 @@ export_c!(safe reovim_free_insexpand_stuff,()->(),h,{crate::input::free((*host::
 export_c!(safe reovim_save_orig_extmarks,()->(),h,{
     let row=(*completion_cursor()).line-1;
     let col=compl_state(|s| s.column.get());
-    let mut raw = crate::storage::updates::Vector::<crate::storage::undo::codec::Extmark> {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    };
-    host::splice_extmarks(reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buffer()),row,col,col+compl_state(|s| s.length.get()),&mut raw);
-    if raw.size > 0 && !raw.items.is_null() {
-        let marks = core::slice::from_raw_parts(raw.items, raw.size);
-        compl_state(|s| s.append_orig_extmarks(marks));
-    }
-    crate::allocation::xfree(raw.items.cast());
+    let marks = host::extmarks_in(reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buffer()),row,col,col+compl_state(|s| s.length.get()));
+    compl_state(|s| s.append_orig_extmarks(marks));
 });
 export_c!(safe reovim_restore_orig_extmarks,()->(),h,{
     let marks = compl_state(CompleteRuntimeState::snapshot_orig_extmarks);
-    for info in marks.iter().rev() {
+    for info in marks.into_iter().rev() {
         host::apply_extmark(info);
     }
 });

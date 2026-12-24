@@ -1,57 +1,20 @@
 //! Persistent undo records share scalar encoding and Native allocation ownership.
 use super::{io::*, retired, *};
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Extmark {
-    pub kind: i32,
-    pub data: [u64; 6],
+/// Writes a splice or a move; an undo file has no record for saved mark positions.
+pub fn serialize_extmark(stream: &mut BufferInfo, extmark: UndoObject) -> bool {
+    let Some((kind, record)) = extmark.to_file() else {
+        return true;
+    };
+    stream.write_i64(i64::from(ENTRY_MAGIC), 2);
+    stream.write_i64(i64::from(kind), 4);
+    stream.write_bytes(&record)
 }
 
-/// Converts an `Extmark`'s 6x `u64` payload into its 48-byte native-endian representation.
-#[inline]
-pub fn extmark_data_to_bytes(data: &[u64; 6]) -> [u8; 48] {
-    let mut out = [0u8; 48];
-    for (chunk, &word) in out.as_chunks_mut::<8>().0.iter_mut().zip(data.iter()) {
-        *chunk = word.to_ne_bytes();
-    }
-    out
-}
-
-/// Reconstructs an `Extmark`'s 6x `u64` payload from 48 native-endian bytes.
-#[inline]
-pub fn extmark_data_from_bytes(bytes: &[u8; 48]) -> [u64; 6] {
-    let mut data = [0u64; 6];
-    for (word, chunk) in data.iter_mut().zip(bytes.as_chunks::<8>().0) {
-        *word = u64::from_ne_bytes(*chunk);
-    }
-    data
-}
-
-/// Serializes a splice/move extmark record (kinds 0 and 1); unknown kinds are ignored.
-pub fn serialize_extmark(stream: &mut BufferInfo, extmark: &Extmark) -> bool {
-    if extmark.kind == 0 || extmark.kind == 1 {
-        stream.write_i64(i64::from(ENTRY_MAGIC), 2);
-        stream.write_i64(i64::from(extmark.kind), 4);
-        let payload = extmark_data_to_bytes(&extmark.data);
-        return stream.write_bytes(&payload);
-    }
-    true
-}
-
-/// Deserializes a splice/move extmark record by value, returning `None` on invalid kind or EOF.
-pub fn decode_extmark(stream: &mut BufferInfo) -> Option<Extmark> {
+/// Reads a splice or a move, returning `None` on an invalid kind or at the end of the file.
+pub fn decode_extmark(stream: &mut BufferInfo) -> Option<UndoObject> {
     let kind = stream.read_i32(NumberWidth::U32);
-    if kind == 0 || kind == 1 {
-        let mut payload = [0u8; 48];
-        if stream.read_exact_or_zero(&mut payload) {
-            return Some(Extmark {
-                kind,
-                data: extmark_data_from_bytes(&payload),
-            });
-        }
-    }
-    None
+    UndoObject::from_file(kind, |record| stream.read_exact_or_zero(record))
 }
 
 /// Reads the TLV extra-fields section of an undo header, returning `Some(save_number)` or `None`
@@ -227,13 +190,7 @@ pub(crate) fn serialize_header(b: &mut BufferInfo, e: &Header) -> bool {
             entry = (*entry).next;
         }
         b.write_i64(i64::from(ENTRY_END_MAGIC), 2);
-        let v = &*ptr::addr_of!(e.extmarks).cast::<Vector<Extmark>>();
-        let extmarks = if v.size == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(v.items, v.size)
-        };
-        for extmark in extmarks {
+        for &extmark in &e.extmarks {
             if !serialize_extmark(b, extmark) {
                 return false;
             }
@@ -251,6 +208,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
     // `name` is a NUL-terminated `CStr`.
     unsafe {
         let e = allocation::reovim_xcalloc(1, size_of::<Header>()).cast::<Header>();
+        (&raw mut (*e).extmarks).write(Vec::new());
         (*e).next.sequence = b.read_i32(NumberWidth::U32);
         (*e).previous.sequence = b.read_i32(NumberWidth::U32);
         (*e).alternate.sequence = b.read_i32(NumberWidth::U32);
@@ -302,21 +260,14 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
             reovim_undo_free_header_data(e);
             return ptr::null_mut();
         }
-        let v = &mut *ptr::addr_of_mut!((*e).extmarks).cast::<Vector<Extmark>>();
         marker = b.read_i32(NumberWidth::U16);
+        let extmarks = &mut (*e).extmarks;
         while marker == ENTRY_MAGIC {
             let Some(extmark) = decode_extmark(b) else {
                 reovim_undo_free_header_data(e);
                 return ptr::null_mut();
             };
-            if v.size == v.capacity {
-                v.capacity = if v.capacity == 0 { 8 } else { v.capacity * 2 };
-                v.items =
-                    allocation::reovim_xrealloc(v.items.cast(), v.capacity * size_of::<Extmark>())
-                        .cast();
-            }
-            ptr::write(v.items.add(v.size), extmark);
-            v.size += 1;
+            extmarks.push(extmark);
             marker = b.read_i32(NumberWidth::U16);
         }
         if marker != ENTRY_END_MAGIC {
@@ -325,17 +276,5 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
             return ptr::null_mut();
         }
         e
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extmark_data_roundtrip() {
-        let data = [0, 1, 0x0123_4567_89ab_cdef, u64::MAX, 0xdead_beef, 42];
-        let bytes = extmark_data_to_bytes(&data);
-        assert_eq!(extmark_data_from_bytes(&bytes), data);
     }
 }

@@ -10,7 +10,7 @@ pub(crate) use reovim_eval::ex_session;
 pub(crate) use reovim_features::fold;
 pub(crate) use reovim_features::{profile, profile_retired};
 pub(crate) use reovim_state::{
-    autocmd, completion, decoration, decoration_provider, environment, event, extmark, ffi, fileio,
+    autocmd, completion, decoration, decoration_provider, environment, event, ffi, fileio,
     filesystem, format, highlight, linematch, logging, marktree, message, mpack, options, os_proc,
     os_shell, os_time, paths, regex, runtime, runtime_rs, script, search, spell, startup, storage,
     text, upcalls, upcalls_features, upcalls_l4_display, upcalls_l6_api, upcalls_l6_grid,

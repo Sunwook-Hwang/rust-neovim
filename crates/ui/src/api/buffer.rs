@@ -1365,7 +1365,7 @@ fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
     ];
     if !u.is_null() {
         // SAFETY: `u` is a live undo header on the main thread.
-        let extmark_size = unsafe { read::<usize>(u, 1120usize) };
+        let extmark_size = unsafe { (&(*u.cast::<crate::storage::undo::Header>()).extmarks).len() };
         pairs.push(helpers::pair(
             c"uhp_extmark_size",
             helpers::integer(extmark_size as i64),

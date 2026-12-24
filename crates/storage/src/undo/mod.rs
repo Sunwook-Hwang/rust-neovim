@@ -5,7 +5,7 @@ use core::{
     ptr,
 };
 use reovim_base::{
-    Mark, Position, Vector,
+    Mark, Position,
     allocation::{self},
     garray::string_len,
     typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, WindowIter, buf, win},
@@ -63,7 +63,7 @@ pub struct Header {
     pub cursor_column: i32,
     pub flags: i32,
     pub marks: [Mark; 26],
-    pub extmarks: Vector<c_void>,
+    pub extmarks: Vec<UndoObject>,
     pub visual: Visual,
     pub time: i64,
     pub save_number: i32,
@@ -281,11 +281,11 @@ pub(crate) fn reovim_undo_free_entry(entry: *mut Entry, n: i32) {
     }
 }
 
-fn free_header_storage(header: *mut Header, free_extmarks: bool) {
+pub(crate) fn reovim_undo_free_header_data(header: *mut Header) {
     if header.is_null() {
         return;
     }
-    // SAFETY: Caller transfers exclusive ownership of `header`, its entry chain, and optional extmarks.
+    // SAFETY: Caller transfers exclusive ownership of `header`, its entry chain, and its extmark list.
     unsafe {
         let mut entry = (*header).entry;
         while !entry.is_null() {
@@ -293,20 +293,9 @@ fn free_header_storage(header: *mut Header, free_extmarks: bool) {
             reovim_undo_free_entry(entry, (*entry).size);
             entry = next;
         }
-        if free_extmarks {
-            allocation::reovim_xfree((*header).extmarks.items.cast());
-            (*header).extmarks = Vector {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            };
-        }
+        drop(core::mem::take(&mut (*header).extmarks));
         allocation::reovim_xfree(header.cast());
     }
-}
-
-pub(crate) fn reovim_undo_free_header_data(header: *mut Header) {
-    free_header_storage(header, false);
 }
 
 pub(crate) fn reovim_undo_free_entries(
@@ -328,7 +317,7 @@ pub(crate) fn reovim_undo_free_entries(
     {
         *reference = ptr::null_mut();
     }
-    free_header_storage(header, true);
+    reovim_undo_free_header_data(header);
     let numhead = buf.as_ref().read(buf::U_NUMHEAD);
     buf.write(buf::U_NUMHEAD, numhead - 1);
 }
@@ -831,6 +820,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_force_header(b: *mut c_void) -> *mut
 
 pub mod apply;
 pub mod codec;
+pub mod extmark;
+pub use extmark::UndoObject;
 pub mod io;
 pub mod replay;
 pub mod report;

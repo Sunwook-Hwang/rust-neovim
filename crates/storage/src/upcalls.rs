@@ -264,7 +264,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_sugcmd_msg_puts(text: *const u8);
     pub fn reovim_upcall_l3_verbose_enter();
     pub fn reovim_upcall_l3_verbose_leave();
-    pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::codec::Extmark, undo: bool);
+    pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::UndoObject, undo: bool);
     pub safe fn reovim_upcall_l2_undo_native_list_message(header: bool);
     // `storage/change` (107 KB) — reuse Track C + L2 change upcalls
     pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;

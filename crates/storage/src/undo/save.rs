@@ -80,14 +80,7 @@ pub(crate) fn save_common(
             buf.write(buf::NEW_CHANGE, true);
             let header = if undo_level(buf.as_ref()) >= 0 {
                 let p = allocation::reovim_xmalloc(size_of::<Header>()).cast::<Header>();
-                ptr::write(
-                    &raw mut (*p).extmarks,
-                    Vector {
-                        size: 0,
-                        capacity: 0,
-                        items: ptr::null_mut(),
-                    },
-                );
+                ptr::write(&raw mut (*p).extmarks, Vec::new());
                 p
             } else {
                 ptr::null_mut()

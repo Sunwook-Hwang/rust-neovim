@@ -125,7 +125,7 @@ c!(reovim_upcall_l4d_em_splice_cols, (V, N, N, N, N, N));
 c!(reovim_upcall_l4d_em_adjust, (V, N, N, N, N, N));
 c!(
     reovim_upcall_l4d_em_apply_undo,
-    (crate::extmark::UndoObject, B)
+    (reovim_storage::undo::UndoObject, B)
 );
 
 // Moved L2/L3 decoration upcalls.

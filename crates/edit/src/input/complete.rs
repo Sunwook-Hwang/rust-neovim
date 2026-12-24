@@ -99,7 +99,7 @@ pub(super) struct CompleteRuntimeState {
     pub(super) sources: RefCell<Vec<Source>>,
     pub(super) popup_items: RefCell<Vec<PopupItem>>,
     pub(super) popup_active: Cell<bool>,
-    pub(super) orig_extmarks: RefCell<Vec<crate::storage::undo::codec::Extmark>>,
+    pub(super) orig_extmarks: RefCell<Vec<crate::storage::undo::UndoObject>>,
     pub(super) cached_cpt_callbacks: RefCell<Vec<Callback>>,
     pub(super) curr_win: Cell<*mut c_void>,
     pub(super) curr_buf: Cell<*mut c_void>,
@@ -215,11 +215,11 @@ impl CompleteRuntimeState {
         self.orig_extmarks.borrow_mut().clear();
     }
 
-    fn append_orig_extmarks(&self, marks: &[crate::storage::undo::codec::Extmark]) {
-        self.orig_extmarks.borrow_mut().extend_from_slice(marks);
+    fn append_orig_extmarks(&self, marks: Vec<crate::storage::undo::UndoObject>) {
+        self.orig_extmarks.borrow_mut().extend(marks);
     }
 
-    fn snapshot_orig_extmarks(&self) -> Vec<crate::storage::undo::codec::Extmark> {
+    fn snapshot_orig_extmarks(&self) -> Vec<crate::storage::undo::UndoObject> {
         self.orig_extmarks.borrow().clone()
     }
 
@@ -1535,25 +1535,20 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(crate) fn apply_extmark(info: &crate::storage::undo::codec::Extmark) {
-        // SAFETY: `info` is a valid `Extmark` undo entry on the main editor thread.
-        unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo(
-                ptr::read(ptr::from_ref(info).cast()),
-                true,
-            )
-        }
+    pub(crate) fn apply_extmark(info: crate::storage::undo::UndoObject) {
+        // SAFETY: the marks belong to the current buffer, on the main editor thread.
+        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo(info, true) }
     }
 
     #[inline]
-    pub(crate) fn splice_extmarks(
+    pub(crate) fn extmarks_in(
         buffer: BufferRef,
         row: i32,
         start: i32,
         end: i32,
-        marks: &mut crate::storage::updates::Vector<crate::storage::undo::codec::Extmark>,
-    ) {
-        // SAFETY: `BufferRef` guarantees `buffer` is live and `marks` is a writable `Vector`.
+    ) -> Vec<crate::storage::undo::UndoObject> {
+        let mut marks = Vec::new();
+        // SAFETY: `BufferRef` guarantees `buffer` is live.
         unsafe {
             reovim_display::extmark::native::extmark_splice_delete(
                 buffer.as_ptr(),
@@ -1561,11 +1556,12 @@ pub(crate) mod host {
                 start,
                 row,
                 end,
-                ptr::from_mut(marks).cast(),
+                Some(&mut marks),
                 true,
                 extmark_undo(),
             )
         }
+        marks
     }
 
     #[inline]
