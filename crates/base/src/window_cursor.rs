@@ -17,6 +17,19 @@ impl LiveWindow<'_> {
     pub fn curswant(self) -> i32 {
         self.read(win::CURSWANT)
     }
+
+    /// 'virtualedit' of this window as `kOptVeFlag*` bits: the global value when the local one is
+    /// not set, without the bits that stand for "none" and "NONE".
+    pub fn virtual_edit_flags(self) -> u32 {
+        const NONE: u32 = 48;
+        let local = self.read(win::VIRTUAL_FLAGS);
+        let flags = if local != 0 {
+            local
+        } else {
+            crate::editor_globals::VE_FLAGS.get()
+        };
+        flags & !NONE
+    }
 }
 
 impl LiveWindowMut<'_> {

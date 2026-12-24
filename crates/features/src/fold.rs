@@ -1207,6 +1207,22 @@ safe_query_export!(pub(crate) reovim_fold_cache_entry,(window:*mut c_void,line:i
     cached_line_safe(entries, line)
 });
 export!(fold_has_window_internal,reovim_fold_has_window,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,{has_fold(window,line,first.as_mut(),last.as_mut(),cache,info.as_mut())});
+/// First and last line of the closed fold in `window` that holds `line`, if there is one.
+pub fn closed_fold(
+    window: reovim_state::typed_refs::LiveWindow<'_>,
+    line: i32,
+) -> Option<(i32, i32)> {
+    let (mut first, mut last) = (line, line);
+    has_fold(
+        window.as_ptr(),
+        line,
+        Some(&mut first),
+        Some(&mut last),
+        true,
+        None,
+    )
+    .then_some((first, last))
+}
 export!(fold_has_internal,reovim_fold_has,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32)->bool,{has_fold(window,line,first.as_mut(),last.as_mut(),true,None)});
 /// # Safety
 /// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for `crates/ui` caller.

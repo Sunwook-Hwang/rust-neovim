@@ -111,8 +111,7 @@ fn terminal_paste(count: i32, lines: &[ApiString]) {
 
 #[inline]
 fn virtual_flags() -> u32 {
-    // SAFETY: Single-threaded editor runtime; `curwin` is a live `win_T`.
-    unsafe { crate::options::lifecycle::reovim_get_ve_flags(curwin_live().as_ptr()) }
+    curwin_live().virtual_edit_flags()
 }
 
 #[inline]
@@ -1323,22 +1322,8 @@ fn do_put_inner(
             }
         } else if motion == 1 {
             let mut number = cursor().line;
-            if direction == -1 {
-                crate::input::edit::motion::fold_window(
-                    curwin_ref(),
-                    number,
-                    Some(&mut number),
-                    None,
-                    true,
-                );
-            } else {
-                crate::input::edit::motion::fold_window(
-                    curwin_ref(),
-                    number,
-                    None,
-                    Some(&mut number),
-                    true,
-                );
+            if let Some((first, last)) = crate::fold::closed_fold(curwin_live(), number) {
+                number = if direction == -1 { first } else { last };
             }
             if direction == 1 {
                 number += 1;

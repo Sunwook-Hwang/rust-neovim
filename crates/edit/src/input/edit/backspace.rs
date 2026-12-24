@@ -77,7 +77,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
             crate::input::edit::movement::beep(crate::input::edit::controller::BACKSPACE_BEEP);
             return false;
         }
-        if super::arrow::reovim_stop_arrow() == 0 {
+        if !super::arrow::reovim_stop_arrow() {
             return false;
         }
         let in_indent = crate::value::indent::reovim_inindent(0);

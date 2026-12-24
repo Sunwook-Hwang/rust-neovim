@@ -261,7 +261,7 @@ entry!("decor_init_draw_col",decor_init_draw_col,(win_col:i32,hidden:bool,item:*
 entry!("decor_recheck_draw_col",decor_recheck_draw_col,(win_col:i32,hidden:bool,state:*mut DecorState),decoration::recheck_draw_col_in(&mut *state,win_col,hidden));
 entry!("decor_redraw_col_impl",decor_redraw_col_impl,(wp:*mut c_void,col:i32,win_col:i32,hidden:bool,state:*mut DecorState,max_col_last:i32)->i32,decoration::redraw_col(&decoration::Decorations,LiveWindow::from_raw(wp).expect("non-null window"),col,win_col,hidden,&mut *state,max_col_last));
 entry!("decor_conceal_line",decor_conceal_line,(wp:*mut c_void,row:i32,check_cursor:bool)->bool,decoration::reovim_decor_conceal_line(wp,row,check_cursor));
-entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::reovim_win_lines_concealed(wp));
+entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::lines_concealed(LiveWindow::from_raw(wp).expect("live window")));
 entry!("sign_item_cmp",sign_item_cmp,(p1:*const c_void,p2:*const c_void)->i32,decoration::reovim_sign_item_cmp(p1,p2));
 entry!("decor_redraw_signs",decor_redraw_signs,(wp:*mut c_void,buf:*mut c_void,row:i32,sattrs:*mut SignTextAttrs,line_id:*mut i32,cul_id:*mut i32,num_id:*mut i32),decoration::reovim_decor_redraw_signs(wp,buf,row,sattrs,line_id,cul_id,num_id));
 entry!("decor_find_sign",decor_find_sign,(decor:InlineDecoration)->*mut SignHighlight,decoration::reovim_decor_find_sign(decor));

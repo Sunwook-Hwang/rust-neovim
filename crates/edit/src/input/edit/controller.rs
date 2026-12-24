@@ -76,7 +76,7 @@ pub fn reovim_insert_do_complete(state: &InsertState) {
 }
 /// Apply cindent/indentexpr after a key in Insert mode.
 pub fn reovim_insert_do_cindent(state: &InsertState) {
-    if indent_key(state.character, 32, state.line_white) && super::arrow::reovim_stop_arrow() == 1 {
+    if indent_key(state.character, 32, state.line_white) && super::arrow::reovim_stop_arrow() {
         expression_indent();
     }
 }
@@ -210,7 +210,7 @@ pub fn reovim_ins_insert(replace_state: i32) {
 pub fn reovim_ins_del() {
     // SAFETY: Single-threaded editor runtime; deletion/join services and insert state are live.
     unsafe {
-        if super::arrow::reovim_stop_arrow() == 0 {
+        if !super::arrow::reovim_stop_arrow() {
             return;
         }
         if crate::input::edit::lifecycle::cursor_character() == 0 {

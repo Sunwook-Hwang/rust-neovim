@@ -2542,7 +2542,9 @@ const CONCEAL_FILTER: [u32; 5] = [0, 0, 0, 0, u32::MAX];
 const SIGN_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
 const SIGN_TEXT_FILTER: [u32; 5] = [0, 0, 0, u32::MAX, 0];
 const LINES_FILTER: [u32; 5] = [0, u32::MAX, 0, 0, 0];
-fn conceal_line(h: &Decorations, window: LiveWindow<'_>, row: i32, check_cursor: bool) -> bool {
+/// Whether an extmark or a provider conceals line `row` (from 0) of `window`. Without
+/// `check_cursor` the cursor line of the current window counts as shown when 'concealcursor' says so.
+pub fn conceal_line(h: &Decorations, window: LiveWindow<'_>, row: i32, check_cursor: bool) -> bool {
     let win_ptr = window.as_ptr();
     // SAFETY: `window` is a live `win_T` and its buffer/marktree remain valid during conceal inspection.
     unsafe {

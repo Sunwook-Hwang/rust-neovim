@@ -48,8 +48,6 @@ const BUF_OP_START_ORIG: FieldOffset<BufferTag, Position> = FieldOffset::new(771
 const BUF_P_FP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10512);
 /// `offsetof(buf_T, b_p_nf)` (`char *`).
 const BUF_P_NF: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10592);
-/// `kOptVeFlagNone | kOptVeFlagNoneU` masked off by `get_ve_flags`.
-const VE_VIRTUAL_MASK: u32 = 48;
 
 #[inline]
 fn curwin_live<'a>() -> LiveWindow<'a> {
@@ -234,17 +232,6 @@ fn del_bytes(count: i32, fixpos: bool, use_delcombine: bool) {
 #[inline]
 fn smsg_bytes_safe(attr: i32, bytes: &[u8]) {
     crate::message::smsg_bytes(attr, bytes);
-}
-
-#[inline]
-fn curwin_ve_flags() -> u32 {
-    let local = curwin_live().read(win::VIRTUAL_FLAGS);
-    let flags = if local != 0 {
-        local
-    } else {
-        reovim_base::editor_globals::VE_FLAGS.get()
-    };
-    flags & !VE_VIRTUAL_MASK
 }
 
 #[inline]
@@ -1602,7 +1589,7 @@ export!(reovim_swapchar,(op_type:i32,pos:*mut Position) -> bool => swapchar(op_t
 /// there move it left.
 fn adjust_cursor_eol() {
     // bit 0: "onemore", bit 1: "all" among others, bit 2: exactly "all"
-    let ve = retired::encode_ve_state(curwin_ve_flags());
+    let ve = retired::encode_ve_state(reovim_base::window_cursor::current().virtual_edit_flags());
     let cur = cursor();
     let state: i32 = read_global(&crate::startup::globals_retired::State);
 

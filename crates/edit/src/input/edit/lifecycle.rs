@@ -265,7 +265,7 @@ pub fn reovim_ins_eol(character: i32) -> bool {
         if super::arrow::reovim_echeck_abbr(character + 256) {
             return true;
         }
-        if super::arrow::reovim_stop_arrow() == 0 {
+        if !super::arrow::reovim_stop_arrow() {
             return false;
         }
         super::ui::reovim_undisplay_dollar();

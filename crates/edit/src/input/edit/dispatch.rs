@@ -161,7 +161,7 @@ fn normal(s: &mut InsertState) {
         if !reovim_base::option_values::PASTE.get() {
             let text = super::text::reovim_do_insert_char_pre((*s).character);
             if !text.is_null() {
-                if *text != 0 && super::arrow::reovim_stop_arrow() != 0 {
+                if *text != 0 && super::arrow::reovim_stop_arrow() {
                     let mut p = text;
                     while *p != 0 {
                         (*s).character = crate::utf8::reovim_utf_ptr2char(p);
@@ -291,9 +291,8 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                     super::controller::reovim_insert_do_complete(&*s);
                 } else if !super::arrow::reovim_echeck_abbr(271) {
                     super::lifecycle::reovim_ins_ctrl_o();
-                    if super::motion::virtual_flags(
-                        *crate::input::buffer::buffer_hf::current_window(),
-                    ) & crate::input::edit::motion::ONEMORE
+                    if reovim_base::window_cursor::current().virtual_edit_flags()
+                        & crate::input::edit::motion::ONEMORE
                         != 0
                     {
                         reovim_base::editor_globals::set_ins_at_eol(false);

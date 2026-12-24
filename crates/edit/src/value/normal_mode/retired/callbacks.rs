@@ -598,7 +598,7 @@ pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
     );
 }
 pub(crate) fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
-    crate::input::edit::motion::reovim_cursor_up(n, upd_topline) != 0
+    crate::input::edit::motion::reovim_cursor_up(n, upd_topline)
 }
 pub(in crate::value::normal_mode) fn beginline_white_fix() {
     crate::input::edit::motion::reovim_beginline(BL_WHITE_FIX);
@@ -640,7 +640,7 @@ pub(in crate::value::normal_mode) fn buf_prompt() -> bool {
 }
 pub(in crate::value::normal_mode) use crate::input::edit::retired::entry_prompt_curpos_editable as curpos_editable;
 pub(crate) fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
-    crate::input::edit::motion::reovim_cursor_down(n, upd_topline) != 0
+    crate::input::edit::motion::reovim_cursor_down(n, upd_topline)
 }
 pub(in crate::value::normal_mode) fn get_cmdline(firstc: i32, count: i32) -> *mut c_char {
     reovim_features::completion::ex_getln_retired::c_getcmdline(firstc, count, 0, true).cast()
@@ -816,10 +816,10 @@ pub(in crate::value::normal_mode) fn ve_onemore() -> bool {
     (curwin_ve_flags() & VE_FLAG_ONEMORE) != 0
 }
 pub(in crate::value::normal_mode) fn one_left() -> bool {
-    crate::input::edit::motion::reovim_oneleft() != 0
+    crate::input::edit::motion::reovim_oneleft()
 }
 pub(in crate::value::normal_mode) fn one_right() -> bool {
-    crate::input::edit::motion::reovim_oneright() != 0
+    crate::input::edit::motion::reovim_oneright()
 }
 pub(crate) fn whichwrap_has(c: i32) -> bool {
     option_has_byte(&globals::p_ww, c)

@@ -5,7 +5,9 @@ use super::super::{
     with_buf_line_cstr, with_cursor_mut,
 };
 use super::*;
+use crate::cursor::live_win;
 pub(crate) use crate::value::abi_types::W_BOTFILL;
+use reovim_display::decoration_lifecycle::lines_concealed;
 #[inline]
 fn invalid_line_error_ptr() -> *const u8 {
     reovim_base::errors::E_INVALID_LINE_NUMBER_NR
@@ -157,8 +159,8 @@ fn top_offset(win: WindowRef) -> bool {
     // SAFETY: `win` is a live `WindowRef`; scrolloff and decor state are live on the editor thread.
     let (so, needs_scan) = unsafe {
         let so = crate::options::reovim_get_scrolloff_value(w);
-        let needs_scan = i64::from(cur_line) < i64::from(top) + so
-            || reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w);
+        let needs_scan =
+            i64::from(cur_line) < i64::from(top) + so || lines_concealed(live_win(win));
         (so, needs_scan)
     };
     if needs_scan {
@@ -469,7 +471,7 @@ fn correct(win: WindowRef) {
         let cln = cursor_pos(win).line;
         if i64::from(cln) >= i64::from(win_read(win, win::TOPLINE)) + above_wanted
             && i64::from(cln) < i64::from(win_read(win, win::BOTLINE)) - below_wanted
-            && !reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w)
+            && !lines_concealed(live_win(win))
         {
             return;
         }
@@ -733,10 +735,7 @@ fn up(win: WindowRef, count: i32, byfold: bool) -> bool {
     let length = win_buf_lines(win);
     // SAFETY: `win` is a live `WindowRef`; buffer, fold, and decor state are live on the editor thread.
     unsafe {
-        if sms
-            || (byfold && reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w))
-            || plines::reovim_win_may_fill(w)
-        {
+        if sms || (byfold && lines_concealed(live_win(win))) || plines::reovim_win_may_fill(w) {
             let width1 = win_read(win, win::VIEW_WIDTH) - col_off(win);
             let width2 = width1 + col_off2(win);
             let previous = win_read(win, win::SKIPCOL);
@@ -1031,13 +1030,13 @@ fn scroll_redraw(forward: bool, count: i32) {
         {
             if forward {
                 if cursor_pos(cur).line > line
-                    || crate::input::edit::motion::reovim_cursor_down(1, false) == 0
+                    || !crate::input::edit::motion::reovim_cursor_down(1, false)
                 {
                     break;
                 }
             } else if cursor_pos(cur).line < line
                 || top == 1
-                || crate::input::edit::motion::reovim_cursor_up(1, false) == 0
+                || !crate::input::edit::motion::reovim_cursor_up(1, false)
             {
                 break;
             }
@@ -1427,8 +1426,7 @@ fn page(
             let mut curscount = count;
             let topline = win_read(cur, win::TOPLINE);
             if dir == 1
-                && (topline + view_height + count > length
-                    || reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w))
+                && (topline + view_height + count > length || lines_concealed(live_win(cur)))
             {
                 let mut n = correct_topline(cur, topline, None, false, None);
                 if n - count < view_height && topline < length {
@@ -1453,10 +1451,14 @@ fn page(
                     curscount,
                     true,
                 );
-            } else if dir == 1 {
-                crate::input::edit::motion::reovim_cursor_down_inner(w, curscount, true);
             } else {
-                crate::input::edit::motion::reovim_cursor_up_inner(w, curscount, true);
+                let window = reovim_base::window_cursor::current();
+                let from = window.cursor().line;
+                reovim_base::window_cursor::set_cursor_line(if dir == 1 {
+                    crate::input::edit::motion::line_below(window, from, curscount, true)
+                } else {
+                    crate::input::edit::motion::line_above(window, from, curscount, true)
+                });
             }
         } else {
             let window = crate::value::window::host::window_option_val();
@@ -1792,7 +1794,7 @@ fn update_top(win: WindowRef) {
             if check_top {
                 let half = (view_height / 2 - 1).max(2);
                 let mut n = 0i64;
-                if reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w) {
+                if lines_concealed(live_win(win)) {
                     let mut line = cur_line;
                     while i64::from(line) < i64::from(old_top) + *so {
                         if line >= line_count {
@@ -1847,7 +1849,7 @@ fn update_top(win: WindowRef) {
                 let cur_line = cursor_pos(win).line;
                 if cur_line < botline_val {
                     if i64::from(cur_line) >= i64::from(botline_val) - *so
-                        || reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w)
+                        || lines_concealed(live_win(win))
                     {
                         let mut n = win_read(win, win::EMPTY_ROWS);
                         let mut lo = LineOffset {
@@ -1879,7 +1881,7 @@ fn update_top(win: WindowRef) {
                 }
                 if check_bot {
                     let mut n = 0i64;
-                    if reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w) {
+                    if lines_concealed(live_win(win)) {
                         let mut line = cur_line;
                         while i64::from(line) >= i64::from(botline_val) - *so {
                             if line <= 0 {

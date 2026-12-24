@@ -2,6 +2,7 @@
 use super::*;
 use crate::cursor::{mouse::control::Command, plines, viewport as vp};
 use crate::input::{buffer::OperatorArguments, edit::motion};
+use reovim_base::window_cursor::{current, set_cursor_line};
 
 // Column just after the last displayed row, allowing for different margins on continuations.
 fn row_end(length: i32, first: i32, continuation: i32) -> i32 {
@@ -52,7 +53,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
                         success = false;
                         break;
                     } else {
-                        motion::reovim_cursor_up_inner(w, 1, skip);
+                        set_cursor_line(motion::line_above(current(), cursor().line, 1, skip));
                         length = plines::reovim_linetabsize(w, cursor().line);
                         *want += row_end(length, first, cont) - first;
                     }
@@ -62,7 +63,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
                     success = false;
                     break;
                 } else {
-                    motion::reovim_cursor_down_inner(w, 1, skip);
+                    set_cursor_line(motion::line_below(current(), cursor().line, 1, skip));
                     *want %= cont;
                     if *want >= first {
                         *want -= cont;
@@ -283,7 +284,7 @@ pub fn reovim_nv_scroll(cap: &mut Command) {
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::BOTLINE)
         };
-        let concealed = || reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w);
+        let concealed = || reovim_display::decoration_lifecycle::lines_concealed(current());
         let hidden =
             |row| crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, row, true);
         let fold = |n, a, b| crate::fold::reovim_fold_has(w, n, a, b);

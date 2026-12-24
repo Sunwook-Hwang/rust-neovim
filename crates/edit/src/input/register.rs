@@ -1076,7 +1076,7 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
                 if host::save_cursor()==0 {return 0;}
                 host::delete_characters(host::character_count(CStr::from_ptr((*(*register).lines).data.cast())),1);
                 let position= *(*reg_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();
-                if super::edit::motion::reovim_oneright()==0 {direction=1;}
+                if !super::edit::motion::reovim_oneright() {direction=1;}
                 *(*reg_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>()=position;
             }
             super::buffer::reovim_AppendCharToRedobuff(18);

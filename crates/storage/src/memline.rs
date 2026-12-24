@@ -963,11 +963,14 @@ fn read_cache_hit(l: &Lines, n: i32) -> bool {
 }
 
 fn ml_get_with_length_live(buf: &mut LiveBufferMut<'_>, n: i32) -> (*mut u8, i32) {
-    let text = ml_get_impl_live(buf, n, false);
-    let l = lines_mut(buf);
-    if !read_cache_hit(l, n) {
-        return (text, ml_get_length_live(buf, n));
+    if !read_cache_hit(lines_mut(buf), n) {
+        let text = ml_get_impl_slow(buf, n, false);
+        if !read_cache_hit(lines_mut(buf), n) {
+            return (text, ml_get_length_live(buf, n));
+        }
     }
+    let l = lines_mut(buf);
+    let text = l.text;
     let len = if l.cached_bytes().first() == Some(&0) {
         0
     } else {
@@ -978,9 +981,9 @@ fn ml_get_with_length_live(buf: &mut LiveBufferMut<'_>, n: i32) -> (*mut u8, i32
 }
 
 /// `reovim_ml_get_impl(b, n, false)` followed by `reovim_ml_get_length(b, n)`.
-/// When the second lookup would be a read-cache hit (the usual case) its result
-/// is read from the cache directly instead of walking the lookup again; every
-/// other case runs the original two calls, so results and side effects match.
+/// Text and length come from the cached line after one check of the cache when it holds the
+/// line (the usual case); every other case runs the original two calls, so results and side
+/// effects match.
 ///
 /// # Safety
 /// Same contract as `reovim_ml_get_impl` / `reovim_ml_get_length`.

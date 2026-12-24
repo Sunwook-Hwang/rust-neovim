@@ -5,7 +5,6 @@ use crate::typed_refs::{BufferRef, WindowRef, buf, win};
 /// `sizeof(vimoption_T)`
 pub(crate) const STRIDE: usize = size_of::<super::option_retired::VimOption>();
 /// `kOptVeFlagNone|kOptVeFlagNoneU`
-pub(crate) const VIRTUAL_MASK: u32 = 48;
 /// `NO_SCREEN`
 pub(crate) const NO_SCREEN: i32 = 2;
 /// `kOptTitle`
@@ -45,7 +44,7 @@ option_cb!(reovim_get_option_varp_scope_from,(index:i32,flags:i32,buffer:*mut c_
 option_cb!(reovim_get_varp,(option:*mut c_void)->*mut c_void,{reovim_get_varp_from(option,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win())});
 option_cb!(reovim_get_varp_scope,(option:*mut c_void,flags:i32)->*mut c_void,{reovim_get_varp_scope_from(option,flags,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win())});
 option_cb!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,{let value=BufferRef::from_raw_unchecked(buffer).read(buf::BACKUP_FLAGS);if value!=0 {value} else {reovim_base::editor_globals::BKC_FLAGS.get()}});
-option_cb!(reovim_get_ve_flags,(window:*mut c_void)->u32,{let value=WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_FLAGS);(if value!=0 {value} else {reovim_base::editor_globals::VE_FLAGS.get()}) & !VIRTUAL_MASK});
+option_cb!(reovim_get_ve_flags,(window:*mut c_void)->u32,{WindowRef::from_raw_unchecked(window).as_live().virtual_edit_flags()});
 option_cb!(reovim_get_sidescrolloff_value,(window:*mut c_void)->i64,{let value=WindowRef::from_raw_unchecked(window).read(win::SIDE_SCROLL);if value<0 {reovim_base::option_values::SIDESCROLLOFF.get()} else {value}});
 option_cb!(reovim_check_redraw,(flags:u32)->(),{reovim_check_redraw_for(*crate::value::window::host::current_buf(),*crate::value::window::host::current_win(),flags)});
 pub extern "C" fn reovim_redraw_titles() {

@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{decoration::ApiString, host_tables, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
+use reovim_base::typed_refs::LiveWindowMut;
 
 /// `offsetof(buf_T, b_last_insert)`.
 const B_LAST_INSERT: usize = 1504;
@@ -112,16 +113,16 @@ entry!("backspace_until_column",entry_backspace_until_column,(col:i32)->(),safe 
 entry!("get_literal",entry_get_literal,(no_simplify:bool)->i32,safe super::reovim_get_literal(no_simplify));
 entry!("insertchar",entry_insertchar,(c:i32,flags:i32,second_indent:i32)->(),safe text::reovim_insertchar(c,flags,second_indent));
 entry!("start_arrow",entry_start_arrow,(end_insert_pos:*mut Position)->(),arrow::start_arrow(super::InsertEnd::from_live_pointer(end_insert_pos)));
-entry!("stop_arrow",entry_stop_arrow,()->i32,safe arrow::reovim_stop_arrow());
+entry!("stop_arrow",entry_stop_arrow,()->i32,safe i32::from(arrow::reovim_stop_arrow()));
 entry!("set_last_insert",entry_set_last_insert,(c:i32)->(),safe super::reovim_set_last_insert(c));
 entry!("free_last_insert",entry_free_last_insert,()->(),safe super::reovim_free_last_insert());
 entry!("beginline",entry_beginline,(flags:i32)->(),safe motion::reovim_beginline(flags));
-entry!("oneright",entry_oneright,()->i32,safe motion::reovim_oneright());
-entry!("oneleft",entry_oneleft,()->i32,safe motion::reovim_oneleft());
-entry!("cursor_up_inner",entry_cursor_up_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::reovim_cursor_up_inner(wp,n,skip_conceal));
-entry!("cursor_up",entry_cursor_up,(n:i32,upd_topline:bool)->i32,safe motion::reovim_cursor_up(n,upd_topline));
-entry!("cursor_down_inner",entry_cursor_down_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::reovim_cursor_down_inner(wp,n,skip_conceal));
-entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,safe motion::reovim_cursor_down(n,upd_topline));
+entry!("oneright",entry_oneright,()->i32,safe i32::from(motion::reovim_oneright()));
+entry!("oneleft",entry_oneleft,()->i32,safe i32::from(motion::reovim_oneleft()));
+entry!("cursor_up_inner",entry_cursor_up_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::move_up(LiveWindowMut::from_raw(wp).expect("live window"),n,skip_conceal));
+entry!("cursor_up",entry_cursor_up,(n:i32,upd_topline:bool)->i32,safe i32::from(motion::reovim_cursor_up(n,upd_topline)));
+entry!("cursor_down_inner",entry_cursor_down_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::move_down(LiveWindowMut::from_raw(wp).expect("live window"),n,skip_conceal));
+entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,safe i32::from(motion::reovim_cursor_down(n,upd_topline)));
 entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,safe text::reovim_stuff_inserted(c,count,no_esc));
 entry!("get_last_insert",entry_get_last_insert,()->ApiString,safe super::reovim_get_last_insert());
 entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,safe super::reovim_get_last_insert_save());

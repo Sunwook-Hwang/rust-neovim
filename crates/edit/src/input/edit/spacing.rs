@@ -70,7 +70,7 @@ pub fn reovim_ins_tab() -> bool {
         {
             return true;
         }
-        if super::arrow::reovim_stop_arrow() == 0 {
+        if !super::arrow::reovim_stop_arrow() {
             return true;
         }
         reovim_base::editor_globals::set_did_ai(false);

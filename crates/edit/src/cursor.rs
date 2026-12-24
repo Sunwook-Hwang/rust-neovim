@@ -366,7 +366,7 @@ fn decode_cstr_char_info(bytes: &[u8], ptr: *mut u8) -> crate::render::StrCharIn
 }
 
 /// Pure Safe Rust grapheme cluster byte length at `col` within a NUL-terminated line slice.
-fn cluster_len_in_cstr(line_cstr: &[u8], col: usize, arabic_shaping: bool) -> usize {
+pub(crate) fn cluster_len_in_cstr(line_cstr: &[u8], col: usize, arabic_shaping: bool) -> usize {
     let tail = line_cstr.get(col..).unwrap_or(&[]);
     let Some(&b0) = tail.first() else {
         return 0;
@@ -702,8 +702,7 @@ fn mark_mb_adjustpos(b: BufferRef, pos: &mut Position) {
 
 #[inline]
 fn win_ve_flags(w: WindowRef) -> u32 {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe { crate::cursor::retired::get_ve_flags(w.as_ptr()) }
+    live_win(w).virtual_edit_flags()
 }
 
 #[inline]

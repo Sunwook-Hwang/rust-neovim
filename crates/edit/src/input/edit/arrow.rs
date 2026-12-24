@@ -11,25 +11,15 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as red
 pub(crate) fn current_line() -> *mut u8 {
     crate::storage::memline::reovim_ml_get(cursor().line)
 }
-macro_rules! controller {
-    (safe $name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
-        pub fn $name($($arg:$typ),*)->$ret{
-            // SAFETY: Single-threaded editor runtime; insert/undo globals and current buffer/window are live.
-            unsafe{$body}
-        }
-    };
-    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
-        /// # Safety
-        /// Insert/undo globals and current buffer/window services obey the Native controller contract.
-        pub unsafe fn $name($($arg:$typ),*)->$ret{
-            // SAFETY: Caller upholds the enclosing unsafe fn and Native insert controller contract.
-            unsafe{$body}
-        }
-    };
+/// Draws the line again that was left with a bad word when typing went on in another line.
+pub fn reovim_check_spell_redraw() {
+    let line = reovim_base::editor_globals::spell_redraw_lnum();
+    if line != 0 {
+        reovim_base::editor_globals::set_spell_redraw_lnum(0);
+        // SAFETY: the current window is live; the line number is only marked for redraw.
+        unsafe { redraw_line(window_cursor::current().as_ptr(), line) };
+    }
 }
-controller!(safe reovim_check_spell_redraw,()->(),_h,{
- if reovim_base::editor_globals::spell_redraw_lnum()!=0{let line=reovim_base::editor_globals::spell_redraw_lnum();reovim_base::editor_globals::set_spell_redraw_lnum(0);redraw_line(*crate::input::buffer::buffer_hf::current_window(),line);}
-});
 /// Ends the insertion before a cursor key moves away from the text typed so far.
 fn start_arrow_common(end: InsertEnd, end_change: bool) {
     if !reovim_base::editor_globals::arrow_used() && end_change {
@@ -50,31 +40,29 @@ pub(crate) fn start_arrow_with_change(end: InsertEnd, end_change: bool) {
         input_buffer::reovim_AppendCharToRedobuff(85); // U
     }
 }
-controller!(safe reovim_stop_arrow, () -> i32, h, {
-    if reovim_base::editor_globals::arrow_used() {
-        reovim_base::editor_globals::INSSTART.set(cursor());
+/// Starts a new insert when a cursor key ended the last one. False when undo cannot be saved.
+pub fn reovim_stop_arrow() -> bool {
+    use reovim_base::editor_globals as globals;
+    if globals::arrow_used() {
+        let start = cursor();
+        globals::INSSTART.set(start);
         let need_undo = super::with_edit_state(|s| s.ins_need_undo);
-        if reovim_base::editor_globals::INSSTART.get().col
-            > reovim_base::editor_globals::INSSTART_ORIG.get().col
-            && !need_undo
-        {
+        if start.col > globals::INSSTART_ORIG.get().col && !need_undo {
             super::with_edit_state(|s| s.update_insstart_orig = false);
         }
-        let width = crate::input::edit::retired::reovim_insert_line_width(current_line());
+        let width = crate::cursor::plines::line_text_cells(crate::cursor::curwin(), start.line);
         super::with_edit_state(|s| s.insstart_textlen = width);
         if crate::storage::undo::reovim_undo_save_cursor() == 1 {
-            reovim_base::editor_globals::set_arrow_used(false);
+            globals::set_arrow_used(false);
             super::with_edit_state(|s| s.ins_need_undo = false);
         }
-        reovim_base::editor_globals::set_ai_col(0);
-        if *crate::input::state::state_hf::mode() & 0x200 != 0 {
-            reovim_base::editor_globals::set_orig_line_count(
-                *buffer().add(LINE_COUNT_OFFSET).cast::<i32>(),
-            );
-            reovim_base::editor_globals::set_vr_lines_changed(1);
+        globals::set_ai_col(0);
+        if reovim_base::live_state::mode_state() & 0x200 != 0 {
+            globals::set_orig_line_count(crate::cursor::buf_line_count(crate::cursor::curbuf()));
+            globals::set_vr_lines_changed(1);
         }
         input_buffer::reovim_ResetRedobuff();
-        input_buffer::reovim_AppendToRedobuff(c"1i".as_ptr().cast());
+        input_buffer::append_to_redobuff(b"1i");
         super::with_edit_state(|s| s.new_insert_skip = 2);
     } else if super::with_edit_state(|s| s.ins_need_undo)
         && crate::storage::undo::reovim_undo_save_cursor() == 1
@@ -82,9 +70,20 @@ controller!(safe reovim_stop_arrow, () -> i32, h, {
         super::with_edit_state(|s| s.ins_need_undo = false);
     }
     open_fold();
-    i32::from(!(reovim_base::editor_globals::arrow_used() || super::with_edit_state(|s| s.ins_need_undo)))
-});
-controller!(safe reovim_echeck_abbr,(character:i32)->bool,h,{
- if reovim_base::option_values::PASTE.get()||reovim_base::editor_globals::no_abbr()||reovim_base::editor_globals::arrow_used(){return false;}
-let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),position.col,if position.line==reovim_base::editor_globals::INSSTART.get().line{reovim_base::editor_globals::INSSTART.get().col}else{0})
-});
+    !(globals::arrow_used() || super::with_edit_state(|s| s.ins_need_undo))
+}
+
+/// Replaces an abbreviation before the cursor, when `character` ends one.
+pub fn reovim_echeck_abbr(character: i32) -> bool {
+    use reovim_base::editor_globals as globals;
+    if reovim_base::option_values::PASTE.get() || globals::no_abbr() || globals::arrow_used() {
+        return false;
+    }
+    let pos = cursor();
+    let start = globals::INSSTART.get();
+    // What was in the line before the insert started is not part of an abbreviation.
+    let minimum = if pos.line == start.line { start.col } else { 0 };
+    // SAFETY: the pointer is the NUL-terminated cursor line, and `pos.col` is inside it. The line
+    // is not read after the right side of the abbreviation is evaluated.
+    unsafe { super::super::mapping::reovim_check_abbr(character, current_line(), pos.col, minimum) }
+}

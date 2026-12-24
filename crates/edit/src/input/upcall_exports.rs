@@ -9,6 +9,7 @@ use crate::input::state as ist;
 use crate::value::normal_mode as nm;
 use crate::value::normal_mode::retired as nmr;
 use core::ffi::{c_char, c_void};
+use reovim_base::typed_refs::LiveWindowMut;
 type B = bool;
 type N = i32;
 type V = *mut c_void;
@@ -257,8 +258,8 @@ e!(safe
     ier::entry_replace_push_nul()
 );
 e!(reovim_upcall_l5i_edit_buf_prompt_text, (a: CV) -> *mut u8, ier::entry_buf_prompt_text(a));
-e!(reovim_upcall_l5i_edit_cursor_down_inner, (a: V, b: N, c: B), ie::motion::reovim_cursor_down_inner(a, b, c));
-e!(reovim_upcall_l5i_edit_cursor_up_inner, (a: V, b: N, c: B), ie::motion::reovim_cursor_up_inner(a, b, c));
+e!(reovim_upcall_l5i_edit_cursor_down_inner, (a: V, b: N, c: B), ie::motion::move_down(LiveWindowMut::from_raw(a).expect("live window"), b, c));
+e!(reovim_upcall_l5i_edit_cursor_up_inner, (a: V, b: N, c: B), ie::motion::move_up(LiveWindowMut::from_raw(a).expect("live window"), b, c));
 e!(reovim_upcall_l5i_buf_open_scriptin, (a: *mut u8) -> B, ib::open_scriptin(a));
 e!(
     safe reovim_upcall_l5i_buf_close_all_scripts,

@@ -1935,7 +1935,7 @@ const K_CMDWIN: usize = 15;
 // The production `oneleft` and `oneright` callbacks are C relays to these Rust
 // owners. `h`, `l` and `<Space>` run them once per counted step, so they call them directly.
 fn oneright() -> bool {
-    crate::input::edit::motion::reovim_oneright() != 0
+    crate::input::edit::motion::reovim_oneright()
 }
 
 /// Cursor left commands.
@@ -1956,7 +1956,7 @@ pub fn reovim_nv_left(cap: &mut Command) {
     let mut n = cap.count_one;
     let keys = keys_table();
     while n > 0 {
-        if crate::input::edit::motion::reovim_oneleft() == 0 {
+        if !crate::input::edit::motion::reovim_oneleft() {
             // <BS> and <Del> wrap to previous line if 'whichwrap' has 'b'.
             //                 'h' wraps to previous line if 'whichwrap' has 'h'.
             //         CURS_LEFT wraps to previous line if 'whichwrap' has '<'.

@@ -2,6 +2,7 @@
 use crate::allocation;
 use crate::decoration::{self, ApiObject, DecorRange, DecorState, VirtText};
 use core::{ffi::c_void, ptr};
+use reovim_base::typed_refs::{LiveWindow, win};
 /// # Safety
 /// Text payload is transferred into Native-owned allocated decoration storage.
 pub unsafe extern "C" fn reovim_decor_put_vt(
@@ -91,15 +92,11 @@ pub unsafe extern "C" fn reovim_hl_group_name(id: i32, name: bool) -> ApiObject 
         }
     }
 }
-/// # Safety
-/// Window and folding service reference live Native window storage.
-pub unsafe extern "C" fn reovim_win_lines_concealed(window: *mut c_void) -> bool {
-    unsafe {
-        crate::upcalls_features::reovim_upcall_feat_fold_has_any_folding(window) != 0
-            || *window
-                .cast::<u8>()
-                .add(crate::decoration::Decorations.win_conceallevel())
-                .cast::<i64>()
-                >= 2
-    }
+/// Whether lines of `window` can be hidden: it has folds, or 'conceallevel' is 2 or more.
+pub fn lines_concealed(window: LiveWindow<'_>) -> bool {
+    // SAFETY: `window` is a live window.
+    let folds = unsafe {
+        crate::upcalls_features::reovim_upcall_feat_fold_has_any_folding(window.as_ptr())
+    };
+    folds != 0 || window.read(win::CONCEAL) >= 2
 }

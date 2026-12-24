@@ -616,6 +616,10 @@ fn tabsize_eol(win: WindowRef, n: i32) -> i32 {
 pub(crate) fn linetabsize(win: WindowRef, n: i32) -> i32 {
     tabsize(win, n, line(win, n), 0)
 }
+/// Cells of the text of line `n` by itself, without inline virtual text.
+pub(crate) fn line_text_cells(win: WindowRef, n: i32) -> i32 {
+    tabsize(win, 0, line(win, n), 0)
+}
 pub(crate) fn linetabsize_eol(win: WindowRef, n: i32) -> i32 {
     tabsize_eol(win, n)
 }

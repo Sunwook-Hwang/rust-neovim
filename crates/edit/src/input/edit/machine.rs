@@ -100,7 +100,7 @@ unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
                         && ((*s).character == 13
                             || (*s).character == KEYPAD_ENTER
                             || (*s).character == 10)))
-                    && super::arrow::reovim_stop_arrow() == 1
+                    && super::arrow::reovim_stop_arrow()
                 {
                     complete::reovim_ins_compl_delete(false);
                     if complete::tail::reovim_ins_compl_preinsert_longest()
@@ -160,14 +160,14 @@ unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
         {
             (*s).line_white = crate::value::indent::reovim_inindent(0);
             if crate::input::edit::controller::indent_key((*s).character, 33, (*s).line_white)
-                && super::arrow::reovim_stop_arrow() == 1
+                && super::arrow::reovim_stop_arrow()
             {
                 crate::input::edit::controller::expression_indent();
                 return 1;
             }
             if super::with_edit_state(|st| st.can_cindent)
                 && crate::input::edit::controller::indent_key((*s).character, 42, (*s).line_white)
-                && super::arrow::reovim_stop_arrow() == 1
+                && super::arrow::reovim_stop_arrow()
             {
                 crate::input::edit::controller::expression_indent();
             }
@@ -340,15 +340,12 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                         .cast::<u8>()
                         .add(crate::input::edit::movement::TOP_FILL_OFFSET)
                         .cast::<i32>() -= 1;
-                } else if super::motion::fold(
-                    *crate::input::buffer::buffer_hf::current_window(),
-                    *(*crate::input::buffer::buffer_hf::current_window())
-                        .cast::<u8>()
-                        .add(crate::input::edit::movement::TOP_LINE_OFFSET)
-                        .cast::<i32>(),
-                    core::ptr::null_mut(),
-                    core::ptr::addr_of_mut!((*s).old_top_line),
+                } else if let Some((_, last)) = crate::fold::closed_fold(
+                    reovim_base::window_cursor::current(),
+                    reovim_base::window_cursor::current()
+                        .read(reovim_state::typed_refs::win::TOPLINE),
                 ) {
+                    (*s).old_top_line = last;
                     set_top(
                         *crate::input::buffer::buffer_hf::current_window(),
                         (*s).old_top_line + 1,

@@ -2264,7 +2264,7 @@ pub(crate) fn reovim_win_update_modified_range(
                 *modified_bottom = cursor_line + 1;
             }
         }
-        if *modified_top != 0 && crate::decoration_lifecycle::reovim_win_lines_concealed(win_ptr) {
+        if *modified_top != 0 && crate::decoration_lifecycle::lines_concealed(win.as_ref()) {
             let init_top = win.read(win::TOPLINE);
             let valid_len = usize::try_from(win.read(win::LINES_VALID)).unwrap_or(0);
             let has_foldcolumn = reovim_compute_foldcolumn(win.raw(), 0) > 0;
@@ -2568,7 +2568,7 @@ pub(crate) fn reovim_win_update_scroll_cache(
                     || (concealed_top == first_line.line
                         && win.read(win::TOPFILL) > win.read(win::OLD_TOPFILL)))
             {
-                let distance = if crate::decoration_lifecycle::reovim_win_lines_concealed(win_ptr) {
+                let distance = if crate::decoration_lifecycle::lines_concealed(win.as_ref()) {
                     let mut count = 0;
                     let mut line = win.read(win::TOPLINE);
                     while line < first_line.line {

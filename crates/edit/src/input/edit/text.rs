@@ -48,12 +48,12 @@ let mut character=character;let allow=allow_modifiers!=0||reovim_base::editor_gl
   let name=crate::keycodes::reovim_get_special_key_name(character,reovim_base::editor_globals::mod_mask());let length=CStr::from_ptr(name.cast()).to_bytes().len() as i32;
   character= *name.add((length-1)as usize)as i32;
   if length>2{
-   if super::arrow::reovim_stop_arrow()==0{return;}*name.add((length-1)as usize)=0;
+   if !super::arrow::reovim_stop_arrow(){return;}*name.add((length-1)as usize)=0;
    crate::storage::change::reovim_change_insert_string(name,(length-1)as usize);
    buffer::reovim_AppendToRedobuffLit(name,-1);literal=false;
   }
  }
- if super::arrow::reovim_stop_arrow()==1{reovim_insertchar(character,if literal{4}else{0},-1);}
+ if super::arrow::reovim_stop_arrow(){reovim_insertchar(character,if literal{4}else{0},-1);}
 });
 text!(reovim_stuff_inserted,(character:i32,count:i32,no_escape:i32)->i32,_h,{
 let mut insert=super::reovim_get_last_insert();
@@ -250,7 +250,7 @@ let mut character=typed;
  }character
 });
 text!(reovim_ins_shift,(character:i32,last:i32)->(),_h,{
-if super::arrow::reovim_stop_arrow()==0{return;}buffer::reovim_AppendCharToRedobuff(character);
+if !super::arrow::reovim_stop_arrow(){return;}buffer::reovim_AppendCharToRedobuff(character);
  let typ=if character==4&&matches!(last,48|94)&&cursor().col>0{
   update_cursor(|pos| pos.col -= 1);crate::input::edit::lifecycle::delete_character(false);if *crate::input::state::state_hf::mode()&0x100!=0{super::reovim_replace_pop_ins();}
   if last==94{reovim_base::editor_globals::set_old_indent(crate::value::indent::reovim_indent_size_ts(super::arrow::current_line(),*super::buffer().add(crate::value::indent::retired::B_P_TS).cast::<i64>(),*super::buffer().add(crate::value::indent::retired::B_P_VTS_ARRAY).cast::<*mut i32>()));}1

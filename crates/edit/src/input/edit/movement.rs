@@ -78,7 +78,7 @@ pub fn reovim_ins_left() {
     let end_change = takes_undo_sync();
     open_fold_at_cursor();
     let saved = cursor();
-    if super::motion::reovim_oneleft() == 1 {
+    if super::motion::reovim_oneleft() {
         leave_text(InsertEnd::At(saved), end_change, LEFT_KEY);
         let col = cursor().col;
         super::with_edit_state(|s| {
@@ -199,7 +199,7 @@ fn vertical(start_column: bool, up: bool) {
     } else {
         super::motion::reovim_cursor_down(1, true)
     };
-    if moved != 1 {
+    if !moved {
         beep(BEEP_FLAGS);
         return;
     }

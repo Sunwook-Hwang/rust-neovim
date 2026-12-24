@@ -76,8 +76,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
             && !super::with_edit_state(|s| s.revins.on)
         {
             if cursor().extra > 0
-                || super::motion::virtual_flags(*crate::input::buffer::buffer_hf::current_window())
-                    == VIRTUAL_ALL
+                || reovim_base::window_cursor::current().virtual_edit_flags() == VIRTUAL_ALL
             {
                 super::motion::reovim_oneleft();
                 if reovim_base::editor_globals::restart_edit() != 0 {

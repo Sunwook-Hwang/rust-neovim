@@ -1022,7 +1022,7 @@ pub(crate) fn current_word(
                 }
                 // If end is just past a new-line, we don't want to include
                 // the NL, therefore put_cursor on last char of the line.
-                if crate::input::edit::motion::reovim_oneleft() == FAIL {
+                if !crate::input::edit::motion::reovim_oneleft() {
                     inclusive = false;
                 }
             } else if end_word(1, bigword, true, true) == FAIL {
@@ -1042,7 +1042,7 @@ pub(crate) fn current_word(
         let pos = cursor(); // save cursor position
 
         set_cursor(start_pos);
-        if crate::input::edit::motion::reovim_oneleft() == OK {
+        if crate::input::edit::motion::reovim_oneleft() {
             back_in_line();
             if cls() == 0 && cursor().col > 0 {
                 if reovim_base::editor_globals::visual_active() {
