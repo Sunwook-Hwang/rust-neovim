@@ -5668,7 +5668,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
                 .count()
                 == 1
         {
-            super::host::command(c"diffoff!".as_ptr().cast());
+            super::host::command(c"diffoff!");
         }
         if let Some(mut cw) = super::host::curwin_live_mut() {
             cw.write(win::POS_CHANGED, true);
@@ -6866,7 +6866,7 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
                         b"new\0".as_slice()
                     };
                     buffer[prefix.len()..prefix.len() + suffix.len()].copy_from_slice(suffix);
-                    super::host::command(buffer.as_ptr());
+                    super::host::command(CStr::from_bytes_until_nul(&buffer).unwrap_or_default());
                 } else {
                     win_split(
                         count,
@@ -6905,11 +6905,11 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
                     b"only"
                 };
                 let _ = format_cmd_with_count_into(text, &mut buffer, i64::from(count));
-                super::host::command(buffer.as_ptr());
+                super::host::command(CStr::from_bytes_until_nul(&buffer).unwrap_or_default());
             }
             122 => {
                 super::host::reset_visual_and_resel();
-                super::host::command(c"pclose".as_ptr().cast());
+                super::host::command(c"pclose");
             }
             125 | 93 => {
                 reovim_base::editor_globals::set_g_do_tagpreview(if command == 125 {

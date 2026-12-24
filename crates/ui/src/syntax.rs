@@ -4803,7 +4803,7 @@ fn syn_cmd_onoff(args: &mut crate::value::abi_types::Exarg, name: &core::ffi::CS
             command[..3].copy_from_slice(b"so ");
             let tmpl = c"$VIMRUNTIME/syntax/%s.vim".to_bytes();
             let _ = format_single_str_template_into(&mut command[3..], tmpl, name.to_bytes());
-            syn_hf::command(command.as_mut_ptr());
+            syn_hf::command(core::ffi::CStr::from_bytes_until_nul(&command).unwrap_or_default());
         }
     }
 }

@@ -1796,7 +1796,6 @@ use crate::command::parser::reovim_parse_modifiers;
 use crate::command::redirection::reovim_cmd_mkdir;
 use crate::command::redirection::reovim_cmd_open_output;
 use crate::command::reovim_ex_range;
-use crate::command::services::reovim_do_cmdline_cmd;
 use crate::command::services::reovim_ex_errmsg;
 use crate::command::settings::reovim_filetype_maybe_enable;
 use crate::command::settings::reovim_filetype_plugin_enable;
@@ -1916,7 +1915,7 @@ pub use crate::command::redirection::{
     reovim_cmd_dialog_message as dialog_msg, reovim_cmd_mkdir as vim_mkdir_emsg,
     reovim_cmd_open_output as open_exfile,
 };
-pub use crate::command::services::reovim_do_cmdline_cmd as do_cmdline_cmd;
+pub use crate::command::services::do_cmdline_cmd;
 pub use crate::command::settings::{
     reovim_filetype_maybe_enable as filetype_maybe_enable,
     reovim_filetype_plugin_enable as filetype_plugin_enable,

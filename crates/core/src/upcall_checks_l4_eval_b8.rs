@@ -48,7 +48,10 @@ c!(reovim_upcall_l4e_set_pressedreturn, (B));
 c!(reovim_upcall_l4e_get_address, (*mut Exarg, *mut *mut u8, N, B, B, N, N, *mut U) -> N);
 c!(reovim_upcall_l4e_append_redir, (*mut u8, usize, U, U));
 c!(reovim_upcall_l4e_ex_file, (*mut Exarg));
-c!(reovim_upcall_l4e_do_cmdline_cmd, (U) -> N);
+const _: fn(&core::ffi::CStr) -> N = crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd;
+const _: fn(&core::ffi::CStr) -> N = reovim_text::upcalls::reovim_upcall_l4e_do_cmdline_cmd;
+const _: fn(&core::ffi::CStr) -> N =
+    reovim_command::upcall_exports::reovim_upcall_l4e_do_cmdline_cmd;
 c!(reovim_upcall_l4e_do_exedit, (*mut Exarg, V));
 c!(reovim_upcall_l4e_ex_errmsg, (U, U) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_find_nextcmd, (U) -> *mut u8);

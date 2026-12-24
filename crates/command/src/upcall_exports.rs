@@ -104,7 +104,10 @@ e_safe!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));
 e!(reovim_upcall_l4e_get_address, (a: *mut Exarg, b: *mut *mut u8, c: N, d: B, e: B, f: N, g: N, h: *mut U) -> N, cp::reovim_get_address(a, b, c, d, e, f, g, h));
 e!(reovim_upcall_l4e_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::append_redir(a, b, c, d));
 e!(reovim_upcall_l4e_ex_file, (a: *mut Exarg), cwr::reovim_ex_file(&mut ExCommand::new(&mut *a)));
-e!(reovim_upcall_l4e_do_cmdline_cmd, (a: U) -> N, csv::reovim_do_cmdline_cmd(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N {
+    csv::run_command(command)
+}
 e!(reovim_upcall_l4e_do_exedit, (a: *mut Exarg, b: V), ce::reovim_do_exedit(a, b));
 e!(reovim_upcall_l4e_ex_errmsg, (a: U, b: U) -> *mut u8, csv::reovim_ex_errmsg(a, b));
 e!(reovim_upcall_l4e_cmd_find_nextcmd, (a: U) -> *mut u8, ca::reovim_cmd_find_nextcmd(a));

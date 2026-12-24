@@ -371,7 +371,8 @@ fn buffer(e: &mut ExCommand<'_>, start: i32, direction: i32, use_line2: bool) {
     unsafe { super::ex_docmd_retired::goto_buffer(e.as_mut_ptr().cast(), start, direction, count) };
     if !e.do_ecmd_cmd.is_null() {
         // SAFETY: A non-null `+cmd` is NUL-terminated text of this command line.
-        unsafe { super::ex_docmd_retired::do_cmdline_cmd(e.do_ecmd_cmd) };
+        let command = unsafe { core::ffi::CStr::from_ptr(e.do_ecmd_cmd.cast()) };
+        super::ex_docmd_retired::do_cmdline_cmd(command);
     }
 }
 pub(crate) fn reovim_ex_blast(e: &mut ExCommand<'_>) {

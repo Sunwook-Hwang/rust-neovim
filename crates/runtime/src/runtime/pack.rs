@@ -88,9 +88,9 @@ fn reovim_load_pack_plugin(opt: bool, fname: &CStr) -> i32 {
                 false,
             ) > 0
         {
-            do_cmdline_cmd(c"augroup filetypedetect".as_ptr().cast());
+            do_cmdline_cmd(c"augroup filetypedetect");
             source_files(dir, b"/ftdetect/*");
-            do_cmdline_cmd(c"augroup END".as_ptr().cast());
+            do_cmdline_cmd(c"augroup END");
         }
         xfree(absolute.cast());
         1

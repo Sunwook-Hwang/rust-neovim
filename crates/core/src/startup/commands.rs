@@ -25,7 +25,7 @@ pub(super) fn execute_env(env: &CStr) -> c_int {
         (*context).id = -4;
         (*context).sequence = 0;
         (*context).line = 0;
-        do_cmdline_cmd(cmd);
+        do_cmdline_cmd(CStr::from_ptr(cmd.cast()));
         estack_pop();
         *context = saved;
         xfree(cmd.cast());
@@ -46,7 +46,7 @@ pub(super) fn exe_pre_commands(params: &StartupParams) {
         estack_push(6, c"pre-vimrc command line".as_ptr().cast_mut().cast(), 0);
         (*context).id = -2;
         for i in 0..count as usize {
-            do_cmdline_cmd((*cmds.add(i)).cast());
+            do_cmdline_cmd(CStr::from_ptr((*cmds.add(i)).cast()));
         }
         estack_pop();
         (*context).id = 0;
@@ -71,7 +71,7 @@ pub(super) fn exe_commands(params: &StartupParams) {
         (*context).id = -3;
         (*context).sequence = 0;
         for i in 0..count as usize {
-            do_cmdline_cmd((*cmds.add(i)).cast());
+            do_cmdline_cmd(CStr::from_ptr((*cmds.add(i)).cast()));
             if *to_free.add(i) != 0 {
                 xfree((*cmds.add(i)).cast());
             }

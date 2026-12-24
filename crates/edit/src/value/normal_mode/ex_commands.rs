@@ -53,26 +53,23 @@ pub fn reovim_nv_colon(cap: &mut Command) {
 pub(super) use reovim_nv_colon as nv_colon;
 
 pub fn reovim_nv_zet_upper(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime.
-    unsafe {
-        if checkclearopq(&mut cap.operator) {
+    if checkclearopq(&mut cap.operator) {
+        return;
+    }
+    let command = match u8::try_from(cap.next) {
+        Ok(b'Z') => c"x",
+        Ok(b'Q') => c"q!",
+        Ok(b'R') => match cap.count {
+            1..=8 => c"restart!",
+            9 => c"restart! +qall!",
+            _ => c"restart",
+        },
+        _ => {
+            clearopbeep(&mut cap.operator);
             return;
         }
-        let command = match u8::try_from(cap.next) {
-            Ok(b'Z') => c"x",
-            Ok(b'Q') => c"q!",
-            Ok(b'R') => match cap.count {
-                1..=8 => c"restart!",
-                9 => c"restart! +qall!",
-                _ => c"restart",
-            },
-            _ => {
-                clearopbeep(&mut cap.operator);
-                return;
-            }
-        };
-        crate::value::normal_mode::retired::do_cmdline_cmd(command.as_ptr().cast());
-    }
+    };
+    crate::value::normal_mode::retired::do_cmdline_cmd(command);
 }
 
 pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {

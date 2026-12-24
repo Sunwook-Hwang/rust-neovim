@@ -112,28 +112,15 @@ pub fn reovim_do_cmdline_end() {
         self::end();
     }
 }
-/// # Safety
-/// Command is borrowed and the Native command-line service owns any returned parser state.
-pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(command: *const u8) -> i32 {
-    // SAFETY: `command` is null or a NUL-terminated Ex command string; `do_cmdline` does not mutate it.
-    unsafe {
-        super::commandline::do_cmdline(
-            command.cast_mut(),
-            None,
-            ptr::null_mut(),
-            self::command_flags(),
-        )
-    }
-}
-/// Runs the Ex commands in `text`.
-pub(crate) fn run_command(text: &CStr) {
-    run_command_with(text, self::command_flags());
+/// Runs the Ex commands in `text`; the result is 0 if there was an error.
+pub fn run_command(text: &CStr) -> i32 {
+    run_command_with(text, self::command_flags())
 }
 /// Runs the Ex commands in `text` with the `DOCMD_` flags `flags`.
-pub(crate) fn run_command_with(text: &CStr, flags: i32) {
+pub(crate) fn run_command_with(text: &CStr, flags: i32) -> i32 {
     let line = text.as_ptr().cast_mut().cast();
     // SAFETY: `text` is NUL-terminated and not written to; there is no getter to read more lines.
-    unsafe { super::commandline::do_cmdline(line, None, ptr::null_mut(), flags) };
+    unsafe { super::commandline::do_cmdline(line, None, ptr::null_mut(), flags) }
 }
 /// # Safety
 /// Message/argument are terminated; the returned error buffer is shared Native storage.
@@ -167,7 +154,7 @@ pub(crate) fn reovim_ex_preserve(_e: &mut ExCommand<'_>) {
     unsafe { super::ex_docmd_retired::ml_preserve(super::ranges::cur_buffer(), true, true) };
 }
 
-pub use reovim_do_cmdline_cmd as do_cmdline_cmd;
+pub use run_command as do_cmdline_cmd;
 
 /// Shows `prompt`, or without one the prompt for a number, and returns the key or number typed.
 pub(super) fn prompt_for_input(prompt: Option<&CStr>, highlight: i32, one_key: bool) -> i32 {

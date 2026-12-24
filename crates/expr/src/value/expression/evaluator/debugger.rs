@@ -263,7 +263,8 @@ pub(crate) fn reovim_debug_command(command: &ExCommand) {
     let saved = reovim_base::editor_globals::debug_break_level();
     reovim_base::editor_globals::set_debug_break_level(9999);
     // SAFETY: `command` is a live `ExCommand` with a valid NUL-terminated `arg` pointer.
-    unsafe { retired::do_cmdline_cmd(command.arg.cast()) };
+    let text = unsafe { CStr::from_ptr(command.arg.cast()) };
+    retired::do_cmdline_cmd(text);
     reovim_base::editor_globals::set_debug_break_level(saved);
 }
 

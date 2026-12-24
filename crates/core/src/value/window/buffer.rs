@@ -938,14 +938,7 @@ fn trigger_undo_ftplugin_live(
     retired::reovim_window_close_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     b.write(buf::LOCKED, b.read(buf::LOCKED) + 1);
     w.write(win::LOCKED, true);
-    // SAFETY: Executes `b:undo_ftplugin` Ex command on the editor main thread while buffer/window are locked.
-    unsafe {
-        super::host::command(
-            c"if exists('b:undo_ftplugin') | exe b:undo_ftplugin | endif"
-                .as_ptr()
-                .cast(),
-        );
-    }
+    super::host::command(c"if exists('b:undo_ftplugin') | exe b:undo_ftplugin | endif");
     b.write(buf::LOCKED, b.read(buf::LOCKED) - 1);
     w.write(win::LOCKED, was_locked);
     retired::reovim_window_split_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
