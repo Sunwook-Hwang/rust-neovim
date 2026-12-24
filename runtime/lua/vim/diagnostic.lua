@@ -1029,99 +1029,51 @@ local function is_enabled_pair(b, ns_id)
   return M.is_enabled({ bufnr = b, ns_id = ns_id })
 end
 
---- The parts of a query in the order nvim looks at the diagnostics: buffer 1, namespace 1, buffer 2, ...
---- (namespaces as in `opts` where false). Nil if the native store answers the query in this order.
---- @param resolved integer?
---- @param opts vim.diagnostic.GetOpts?
---- @return (integer|false)[]?
-local function diag_parts(resolved, opts)
-  local by_namespace = opts == nil or opts.namespace == nil
-  if resolved ~= nil then
-    local bt = by_namespace and diag_ns_keys[resolved]
-    local first_ns = bt and next(bt)
-    if not first_ns or next(bt, first_ns) == nil then
-      return nil
-    end
-    local parts = {}
-    for namespace in pairs(bt) do
-      parts[#parts + 1] = resolved
-      parts[#parts + 1] = namespace
-    end
-    return parts
-  end
-  local bufs = diag_buffers()
-  if #bufs == 0 or (#bufs == 1 and not by_namespace) then
-    return nil
-  end
-  local parts = {}
-  for _, bufnr in ipairs(bufs) do
-    if by_namespace then
-      for namespace in pairs(diag_ns_keys[bufnr]) do
-        parts[#parts + 1] = bufnr
-        parts[#parts + 1] = namespace
-      end
-    else
-      parts[#parts + 1] = bufnr
-      parts[#parts + 1] = false
-    end
-  end
-  return parts
-end
-
---- The options of one part after the other: `opts`, or a copy whose namespace is set for each part.
-local function part_options(parts, opts)
-  if not parts[2] then
-    return opts
-  end
-  local copy = {}
-  for k, v in pairs(opts or {}) do
-    copy[k] = v
-  end
-  return copy
-end
-
 --- Returns nil if the native store declines the query.
 local function diag_get_ordered(resolved, opts, clamp, deep_copy)
-  local parts = diag_parts(resolved, opts)
-  if not parts then
-    return rvim_diag.diag_get(resolved, opts, clamp, deep_copy, is_enabled_pair)
-  end
-  local part_opts = part_options(parts, opts)
-  local out = {}
-  local n = 0
-  for i = 1, #parts, 2 do
-    if parts[i + 1] then
-      part_opts.namespace = parts[i + 1]
-    end
-    local part = rvim_diag.diag_get(parts[i], part_opts, clamp, deep_copy, is_enabled_pair)
-    if not part then
-      return nil
-    end
-    for k = 1, #part do
-      n = n + 1
-      out[n] = part[k]
+  if resolved == nil then
+    local bufs = diag_buffers()
+    if #bufs > 1 or (#bufs == 1 and (opts == nil or opts.namespace == nil)) then
+      local out = {}
+      for _, bufnr in ipairs(bufs) do
+        local part = diag_get_ordered(bufnr, opts, clamp, deep_copy)
+        if not part then
+          return nil
+        end
+        vim.list_extend(out, part)
+      end
+      return out
     end
   end
-  return out
-end
-
---- Returns nil if the native store declines the query.
-local function diag_count_ordered(resolved, opts)
-  local count = {} --- @type table<integer,integer>
-  local parts = diag_parts(resolved, opts)
-  if not parts then
-    return rvim_diag.diag_count(resolved, opts, is_enabled_pair, count) and count or nil
-  end
-  local part_opts = part_options(parts, opts)
-  for i = 1, #parts, 2 do
-    if parts[i + 1] then
-      part_opts.namespace = parts[i + 1]
+  if resolved ~= nil and (opts == nil or opts.namespace == nil) then
+    local bt = diag_ns_keys[resolved]
+    if bt then
+      local first_ns = next(bt)
+      if first_ns ~= nil and next(bt, first_ns) ~= nil then
+        local out = {}
+        local n = 0
+        local ns_opts = {}
+        if opts then
+          for k, v in pairs(opts) do
+            ns_opts[k] = v
+          end
+        end
+        for ns in pairs(bt) do
+          ns_opts.namespace = ns
+          local part = rvim_diag.diag_get(resolved, ns_opts, clamp, deep_copy, is_enabled_pair)
+          if not part then
+            return nil
+          end
+          for i = 1, #part do
+            n = n + 1
+            out[n] = part[i]
+          end
+        end
+        return out
+      end
     end
-    if not rvim_diag.diag_count(parts[i], part_opts, is_enabled_pair, count) then
-      return nil
-    end
   end
-  return count
+  return rvim_diag.diag_get(resolved, opts, clamp, deep_copy, is_enabled_pair)
 end
 
 --- @param bufnr integer?
@@ -2262,9 +2214,10 @@ function M.count(bufnr, opts)
   vim.validate('opts', opts, 'table', true)
 
   if is_native_query(bufnr) then
-    local count = diag_count_ordered(bufnr and vim._resolve_bufnr(bufnr), opts)
-    if count then
-      return count
+    local resolved = bufnr and vim._resolve_bufnr(bufnr)
+    local result = rvim_diag.diag_count(resolved, opts, is_enabled_pair)
+    if result then
+      return result
     end
   end
 
