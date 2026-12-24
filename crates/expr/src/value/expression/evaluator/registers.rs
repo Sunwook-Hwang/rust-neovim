@@ -130,7 +130,8 @@ pub(crate) fn parse_yank_type(bytes: &[u8]) -> Option<(i32, Option<i32>, usize)>
                         .saturating_add(i64::from(bytes[end] - b'0'));
                     end += 1;
                 }
-                let width = (val.min(i64::from(i32::MAX)) as i32).wrapping_sub(1);
+                // `getdigits_int`: 0 for a number that is no int.
+                let width = i32::try_from(val).unwrap_or(0) - 1;
                 Some((MBLOCK, Some(width), end))
             } else {
                 Some((MBLOCK, None, 1))

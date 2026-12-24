@@ -5557,7 +5557,7 @@ fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kin
                         break;
                     };
                     if let Some((caps, encoded_bytes)) = res {
-                        nth = nth.wrapping_sub(1);
+                        nth = nth.saturating_sub(1);
                         if nth <= 0 {
                             matched_hit = Some(MatchHit::ListItem {
                                 item,
@@ -5575,7 +5575,7 @@ fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kin
         } else {
             let mut matched_hit = None;
             while let Some(caps) = reg.exec_captures_at(text_cstr, start_offset, column) {
-                nth = nth.wrapping_sub(1);
+                nth = nth.saturating_sub(1);
                 if nth <= 0 {
                     matched_hit = Some(MatchHit::Str {
                         caps,

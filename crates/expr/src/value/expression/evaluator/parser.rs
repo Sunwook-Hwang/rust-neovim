@@ -1543,7 +1543,7 @@ pub fn charidx_to_byteidx_bytes(
 ) -> i32 {
     let mut offset = 0usize;
     while offset < line.len() {
-        character = character.wrapping_sub(1);
+        character = character.saturating_sub(1);
         if character <= 0 {
             break;
         }

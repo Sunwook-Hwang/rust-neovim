@@ -3776,7 +3776,7 @@ safe_export!(reovim_f_setcmdline, (arguments:*mut crate::value::Value,result:*mu
     let mut position = -1;
     if !arg1.is_unknown() {
         let Some(num) = arg1.get_number_checked() else { return; };
-        position = (num as i32).wrapping_sub(1);
+        position = (num as i32).saturating_sub(1);
         if position < 0 { crate::options::retired::error_message(crate::options::retired::translate(crate::options::host::positive_error())); return; }
     }
     let value = TypvalRef::from_ref(&*arguments)
