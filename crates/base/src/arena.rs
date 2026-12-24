@@ -290,32 +290,42 @@ impl<Tag, T> SlotArena<Tag, T> {
         self.insert_with_id(|_| value)
     }
 
-    /// Inserts a value constructed from its assigned [`SlotId`].
+    /// Inserts a value constructed from its assigned [`SlotId`]. A large value is built in its slot
+    /// instead of being moved there.
     ///
-    /// If `f` panics before returning, the reserved slot index is not leaked onto
-    /// a corrupted occupied state.
+    /// If `f` panics before returning, the reserved slot stays free.
     pub fn insert_with_id(&mut self, f: impl FnOnce(SlotId<Tag>) -> T) -> SlotId<Tag> {
-        let reused = self.free_list.last().copied();
-        let (index, generation) = match reused {
-            Some(index) => (index, self.slot(index).map_or(1, |slot| slot.generation)),
-            None => (
-                u32::try_from(self.slot_count).expect("SlotArena exceeded u32::MAX slots"),
-                1,
-            ),
-        };
-        let id = SlotId::from_parts(index, generation);
-        // The slot stays free until `f` has returned, so a panicking constructor leaks nothing.
-        let value = Some(f(id));
-        if reused.is_some() {
-            self.free_list.pop();
-            if let Some(slot) = self.slot_mut(index) {
-                slot.value = value;
-            }
-        } else {
-            self.push_slot(Slot { generation, value });
-        }
+        let index = self.free_list.last().copied().unwrap_or_else(|| {
+            let index = u32::try_from(self.slot_count).expect("SlotArena exceeded u32::MAX slots");
+            self.push_slot(Slot {
+                generation: 1,
+                value: None,
+            });
+            self.free_list.push(index);
+            index
+        });
+        let slot = self.slot_mut(index).expect("a free index names a slot");
+        let id = SlotId::from_parts(index, slot.generation);
+        slot.value = Some(f(id));
+        self.free_list.pop();
         self.len += 1;
         id
+    }
+
+    /// Drops the value at `id` in its slot. `false` if `id` is out of bounds, vacant, or stale.
+    pub fn discard(&mut self, id: SlotId<Tag>) -> bool {
+        let index = id.index();
+        let Some(slot) = self.slot_mut(index) else {
+            return false;
+        };
+        if slot.generation != id.generation() || slot.value.is_none() {
+            return false;
+        }
+        slot.value = None;
+        slot.generation = next_generation(slot.generation);
+        self.free_list.push(index);
+        self.len -= 1;
+        true
     }
 
     /// Removes the value at `id`, bumping its slot generation and returning the owned `T`.
@@ -447,6 +457,20 @@ pub(crate) mod tests {
     /// Takes the internal errors this test has provoked so far.
     pub(crate) fn reported() -> Vec<String> {
         ERRORS.take()
+    }
+
+    #[test]
+    fn discard_drops_the_value_and_makes_its_id_stale() {
+        let owned = std::rc::Rc::new(());
+        let mut arena: SlotArena<BufferTag, std::rc::Rc<()>> = SlotArena::new();
+        let id = arena.insert(owned.clone());
+        assert!(arena.discard(id));
+        assert_eq!(std::rc::Rc::strong_count(&owned), 1);
+        assert!(!arena.discard(id));
+        assert_eq!((arena.len(), arena.remove(id)), (0, None));
+        let reused = arena.insert(owned);
+        assert_ne!(reused, id);
+        assert_eq!(arena.len(), 1);
     }
 
     #[test]

@@ -77,7 +77,7 @@ impl WindowId {
     /// Makes a window whose C layout fields are all zero.
     pub fn alloc() -> Self {
         STORE.with_borrow_mut(|windows| {
-            windows.insert(Window {
+            windows.insert_with_id(|_| Window {
                 c_fields: UnsafeCell::new([0; C_SIZE / 8]),
                 match_ids: MatchIds::NEW,
                 clicks: WindowClicks::default(),
@@ -88,9 +88,8 @@ impl WindowId {
     /// Drops the window and everything it still owns.
     #[track_caller]
     pub fn free(self) {
-        // The window is dropped after the store is released.
-        let freed = STORE.with_borrow_mut(|windows| windows.remove(self));
-        if freed.is_none() {
+        // What a window owns is plain data: dropping it does not come back to the store.
+        if !STORE.with_borrow_mut(|windows| windows.discard(self)) {
             report_stale("window freed", self);
         }
     }
