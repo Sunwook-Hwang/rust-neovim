@@ -2168,9 +2168,11 @@ fn stl_output_item_buf(
 
 /// Outcome of one `%{expr}` / `%{%expr%}` item.
 enum StlExpressionStep {
-    /// Output `value` as an item; the format advanced `consumed` bytes past the `{`
-    /// (an unclosed block that ran out of input or output room included).
+    /// Output `value` as an item; the format advanced `consumed` bytes past the `{`.
     Item { consumed: usize },
+    /// The block has no end: `shown` bytes of it were output as they are, and the item behind them
+    /// is empty.
+    Unclosed { consumed: usize, shown: usize },
     /// `%{%expr%}` produced text containing `%`: re-parse it in place of the block.
     /// `value.text` holds the evaluated text; the block spans `consumed` bytes past the `{`.
     Reevaluate { consumed: usize },
@@ -2196,7 +2198,11 @@ fn stl_expression(
     let copy_end = out_pos + scan.copy_len;
     out_buf[out_pos..copy_end].copy_from_slice(&tail[scan.body_start..body_end]);
     if !scan.closed {
-        return StlExpressionStep::Item { consumed: body_end };
+        // A missing '}', or no room for the expression: its text stays in the output.
+        return StlExpressionStep::Unclosed {
+            consumed: body_end,
+            shown: scan.copy_len,
+        };
     }
     let consumed = body_end + 1;
     if scan.reevaluate && copy_end > 0 {
@@ -2833,6 +2839,10 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
                 &mut value, evaluation_depth, sandbox, &mut actual_cur_dirty);
             match step {
                 StlExpressionStep::Item { consumed } => input = input.add(consumed),
+                StlExpressionStep::Unclosed { consumed, shown } => {
+                    input = input.add(consumed);
+                    out_pos += shown;
+                }
                 StlExpressionStep::Reevaluate { consumed } => {
                     let parsed = input.offset_from(used_format) as usize - 1;
                     let built = build_stl_reeval_format(
