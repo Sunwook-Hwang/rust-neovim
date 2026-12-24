@@ -3,6 +3,9 @@ use super::textobject_retired as retired;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::window_cursor::{
+    cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
+};
 use reovim_state::typed_refs::{FieldOffset, LiveBuffer, WindowRef};
 
 macro_rules! export {
@@ -45,21 +48,6 @@ fn curbuf_live<'a>() -> LiveBuffer<'a> {
 #[inline]
 fn lines() -> i32 {
     crate::cursor::buf_line_count(crate::cursor::curbuf())
-}
-
-#[inline]
-fn cursor_pos() -> Position {
-    crate::cursor::cursor_pos(crate::cursor::curwin())
-}
-
-#[inline]
-fn with_cursor_mut<R>(f: impl FnOnce(&mut Position) -> R) -> R {
-    crate::cursor::with_cursor_mut(crate::cursor::curwin(), f)
-}
-
-#[inline]
-fn set_cursor_pos(pos: Position) {
-    with_cursor_mut(|cur| *cur = pos);
 }
 
 #[inline]
@@ -134,7 +122,7 @@ fn set_visual_pos(pos: Position) {
 #[inline]
 fn swap_cursor_and_visual() {
     let old_vis = visual_pos();
-    let old_cur = with_cursor_mut(|cur| core::mem::replace(cur, old_vis));
+    let old_cur = update_cursor(|cur| core::mem::replace(cur, old_vis));
     set_visual_pos(old_cur);
 }
 
@@ -229,7 +217,7 @@ fn byte_at_pos(pos: Position) -> u8 {
 }
 
 fn byte_at_cursor() -> u8 {
-    byte_at_pos(cursor_pos())
+    byte_at_pos(cursor())
 }
 
 fn ml_inc(pos: &mut Position) -> i32 {
@@ -323,7 +311,7 @@ fn same(a: Position, b: Position) -> bool {
 fn findsent(dir: i32, mut count: i32) -> i32 {
     let mut c: i32;
     let mut noskip = false; // do not skip blanks
-    let mut pos = cursor_pos();
+    let mut pos = cursor();
     let step_pos = if dir == FORWARD { ml_incl } else { ml_decl };
 
     loop {
@@ -456,7 +444,7 @@ fn findsent(dir: i32, mut count: i32) -> i32 {
     }
 
     crate::value::marks::reovim_setpcmark();
-    set_cursor_pos(pos);
+    set_cursor(pos);
     OK
 }
 export!(safe reovim_findsent,findsent,(dir:i32,count:i32) -> i32);
@@ -468,7 +456,7 @@ export!(safe reovim_findsent,findsent,(dir:i32,count:i32) -> i32);
 fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, both: bool) -> bool {
     let mut fold_first: i32 = 0; // first line of a closed fold
     let mut fold_last: i32 = 0; // last line of a closed fold
-    let mut curr = cursor_pos().line;
+    let mut curr = cursor().line;
 
     loop {
         let remaining = count;
@@ -524,7 +512,7 @@ fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, both: bool) ->
         // include line with '}'
         curr += 1;
     }
-    with_cursor_mut(|cur| cur.line = curr);
+    set_cursor_line(curr);
     if curr == lines() && what != i32::from(b'}') && dir == FORWARD {
         let last_col = crate::cursor::with_buf_line(crate::cursor::curbuf(), curr, |line| {
             if line.is_empty() {
@@ -538,13 +526,13 @@ fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, both: bool) ->
             }
         });
         if let Some(col) = last_col {
-            with_cursor_mut(|cur| cur.col = col);
+            set_cursor_col(col);
             *pincl = true;
         } else {
-            with_cursor_mut(|cur| cur.col = 0);
+            set_cursor_col(0);
         }
     } else {
-        with_cursor_mut(|cur| cur.col = 0);
+        set_cursor_col(0);
     }
     true
 }
@@ -624,7 +612,7 @@ fn cls() -> i32 {
 /// Go forward "count" words ("w" and "W").  With "eol" the last word stops
 /// at the end of the line (for operators).
 fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
-    with_cursor_mut(|cur| cur.extra = 0);
+    update_cursor(|cur| cur.extra = 0);
     CLS_BIGWORD.with(|c| c.set(bigword));
     loop {
         count -= 1;
@@ -633,21 +621,21 @@ fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
         }
         // When inside a range of folded lines, move to the last char of the
         // last line.
-        let mut fold_last = cursor_pos().line;
+        let mut fold_last = cursor().line;
         if has_folding(
             crate::cursor::curwin(),
             fold_last,
             None,
             Some(&mut fold_last),
         ) {
-            with_cursor_mut(|cur| cur.line = fold_last);
+            set_cursor_line(fold_last);
             let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), retired::MAXCOL);
         }
         let sclass = cls(); // starting class
 
         // We always move at least one character, unless on the last
         // char in the buffer.
-        let last_line = cursor_pos().line == lines();
+        let last_line = cursor().line == lines();
         let mut i = inc_cursor();
         if i == -1 || (i >= 1 && last_line) {
             // started at last char in file
@@ -671,7 +659,7 @@ fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
         // go to next non-white
         while cls() == 0 {
             // We'll stop if we land on a blank line
-            let cur = cursor_pos();
+            let cur = cursor();
             if cur.col == 0 && line_empty(cur.line) {
                 break;
             }
@@ -689,7 +677,7 @@ export!(safe reovim_fwd_word,fwd_word,(count:i32,bigword:bool,eol:bool) -> i32);
 /// Go backward "count" words ("b" and "B").  With "stop" stop at the next
 /// change of class.
 fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
-    with_cursor_mut(|cur| cur.extra = 0);
+    update_cursor(|cur| cur.extra = 0);
     CLS_BIGWORD.with(|c| c.set(bigword));
     loop {
         count -= 1;
@@ -698,14 +686,14 @@ fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
         }
         // When inside a range of folded lines, move to the first char of the
         // first line.
-        let mut fold_first = cursor_pos().line;
+        let mut fold_first = cursor().line;
         if has_folding(
             crate::cursor::curwin(),
             fold_first,
             Some(&mut fold_first),
             None,
         ) {
-            with_cursor_mut(|cur| {
+            update_cursor(|cur| {
                 cur.line = fold_first;
                 cur.col = 0;
             });
@@ -721,7 +709,7 @@ fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
                 // Skip white space before the word.
                 // Stop on an empty line.
                 while cls() == 0 {
-                    let cur = cursor_pos();
+                    let cur = cursor();
                     if cur.col == 0 && line_empty(cur.line) {
                         break 'finished;
                     }
@@ -750,7 +738,7 @@ export!(safe reovim_bck_word,bck_word,(count:i32,bigword:bool,stop:bool) -> i32)
 /// Go to the end of the word ("e" and "E").  With "stop" stop at the next
 /// change of class; with "empty" also stop on an empty line.
 fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
-    with_cursor_mut(|cur| cur.extra = 0);
+    update_cursor(|cur| cur.extra = 0);
     CLS_BIGWORD.with(|c| c.set(bigword));
 
     // If adjusted cursor position previously, unadjust it.
@@ -769,14 +757,14 @@ fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
         }
         // When inside a range of folded lines, move to the last char of the
         // last line.
-        let mut fold_last = cursor_pos().line;
+        let mut fold_last = cursor().line;
         if has_folding(
             crate::cursor::curwin(),
             fold_last,
             None,
             Some(&mut fold_last),
         ) {
-            with_cursor_mut(|cur| cur.line = fold_last);
+            set_cursor_line(fold_last);
             let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), retired::MAXCOL);
         }
         let sclass = cls(); // starting class
@@ -796,7 +784,7 @@ fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
                 // We'll just have to move to the end of the next word after
                 // the previous word.  Skip white space, stop on an empty line.
                 while cls() == 0 {
-                    let cur = cursor_pos();
+                    let cur = cursor();
                     if empty && cur.col == 0 && line_empty(cur.line) {
                         break 'finished;
                     }
@@ -823,7 +811,7 @@ export!(safe reovim_end_word,end_word,(count:i32,bigword:bool,stop:bool,empty:bo
 /// Move back to the end of the word ("ge" and "gE").  With "eol" stop at
 /// the end of the line.
 fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
-    with_cursor_mut(|cur| cur.extra = 0);
+    update_cursor(|cur| cur.extra = 0);
     CLS_BIGWORD.with(|c| c.set(bigword));
     loop {
         count -= 1;
@@ -852,7 +840,7 @@ fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
 
         // Move backward to end of the previous word
         while cls() == 0 {
-            let cur = cursor_pos();
+            let cur = cursor();
             if cur.col == 0 && line_empty(cur.line) {
                 break;
             }
@@ -887,7 +875,7 @@ fn skip_chars(cclass: i32, dir: i32) -> bool {
 fn back_in_line() {
     let sclass = cls(); // starting class
     loop {
-        if cursor_pos().col == 0 {
+        if cursor().col == 0 {
             // stop at start of line
             break;
         }
@@ -920,10 +908,10 @@ fn findsent_forward(mut count: i32, mut at_start_sent: bool) {
         }
         findsent(FORWARD, 1);
         if at_start_sent {
-            with_cursor_mut(find_first_blank);
+            update_cursor(find_first_blank);
         }
         if count == 0 || at_start_sent {
-            with_cursor_mut(|cur| {
+            update_cursor(|cur| {
                 ml_decl(cur);
             });
         }
@@ -957,17 +945,17 @@ pub(crate) fn current_word(
     // Correct cursor when 'selection' is exclusive
     if reovim_base::editor_globals::visual_active()
         && selection_first_byte() == b'e'
-        && lt(visual_pos(), cursor_pos())
+        && lt(visual_pos(), cursor())
     {
         dec_cursor();
     }
 
     // When Visual mode is not active, or when the VIsual area is only one
     // character, select the word and/or white space under the cursor.
-    if !reovim_base::editor_globals::visual_active() || same(cursor_pos(), visual_pos()) {
+    if !reovim_base::editor_globals::visual_active() || same(cursor(), visual_pos()) {
         // Go to start of current word or white space.
         back_in_line();
-        start_pos = cursor_pos();
+        start_pos = cursor();
 
         // If the start is on white space, and white space should be included
         // ("	word"), or start is not on white space, and white space should
@@ -983,8 +971,8 @@ pub(crate) fn current_word(
             // If we end up in the first column of the next line (single char
             // word) back up to end of the line.
             fwd_word(1, bigword, true);
-            if cursor_pos().col == 0 {
-                with_cursor_mut(ml_decl);
+            if cursor().col == 0 {
+                update_cursor(ml_decl);
             } else {
                 crate::input::edit::motion::reovim_oneleft();
             }
@@ -1008,9 +996,9 @@ pub(crate) fn current_word(
     // When count is still > 0, extend with more objects.
     while count > 0 {
         inclusive = true;
-        if reovim_base::editor_globals::visual_active() && lt(cursor_pos(), visual_pos()) {
+        if reovim_base::editor_globals::visual_active() && lt(cursor(), visual_pos()) {
             // In Visual mode, with cursor at start: move cursor back.
-            if with_cursor_mut(ml_decl) == -1 {
+            if update_cursor(ml_decl) == -1 {
                 return FAIL;
             }
             if include != (cls() != 0) {
@@ -1021,11 +1009,11 @@ pub(crate) fn current_word(
                 if bckend_word(1, bigword, true) == FAIL {
                     return FAIL;
                 }
-                with_cursor_mut(ml_incl);
+                update_cursor(ml_incl);
             }
         } else {
             // Move cursor forward one word and/or white area.
-            if with_cursor_mut(ml_incl) == -1 {
+            if update_cursor(ml_incl) == -1 {
                 return FAIL;
             }
             if include != (cls() == 0) {
@@ -1044,31 +1032,31 @@ pub(crate) fn current_word(
         count -= 1;
     }
 
-    if include_white && (cls() != 0 || (cursor_pos().col == 0 && !inclusive)) {
+    if include_white && (cls() != 0 || (cursor().col == 0 && !inclusive)) {
         // If we don't include white space at the end, move the start
         // to include some white space there. This makes "daw" work
         // better on the last word in a sentence (and "2daw" on last-but-one
         // word).  Also when "2daw" deletes "word." at the end of the line
         // (cursor is at start of next line).
         // But don't delete white space at start of line (indent).
-        let pos = cursor_pos(); // save cursor position
+        let pos = cursor(); // save cursor position
 
-        set_cursor_pos(start_pos);
+        set_cursor(start_pos);
         if crate::input::edit::motion::reovim_oneleft() == OK {
             back_in_line();
-            if cls() == 0 && cursor_pos().col > 0 {
+            if cls() == 0 && cursor().col > 0 {
                 if reovim_base::editor_globals::visual_active() {
-                    set_visual_pos(cursor_pos());
+                    set_visual_pos(cursor());
                 } else {
-                    oap.start = cursor_pos();
+                    oap.start = cursor();
                 }
             }
         }
-        set_cursor_pos(pos); // put cursor back at end
+        set_cursor(pos); // put cursor back at end
     }
 
     if reovim_base::editor_globals::visual_active() {
-        if selection_first_byte() == b'e' && inclusive && !lt(cursor_pos(), visual_pos()) {
+        if selection_first_byte() == b'e' && inclusive && !lt(cursor(), visual_pos()) {
             inc_cursor();
         }
         if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
@@ -1093,7 +1081,7 @@ pub(crate) fn current_sent(
     let mut c: i32;
     let mut at_start_sent: bool;
 
-    let mut start_pos = cursor_pos();
+    let mut start_pos = cursor();
     let mut pos = start_pos;
     findsent(FORWARD, 1); // Find start of next sentence.
 
@@ -1109,7 +1097,7 @@ pub(crate) fn current_sent(
                 // - at the start of a sentence
                 at_start_sent = true;
                 ml_decl(&mut pos);
-                while lt(pos, cursor_pos()) {
+                while lt(pos, cursor()) {
                     c = gchar_at_pos(pos);
                     if !white(c) {
                         at_start_sent = false;
@@ -1119,7 +1107,7 @@ pub(crate) fn current_sent(
                 }
                 if !at_start_sent {
                     findsent(BACKWARD, 1);
-                    if same(cursor_pos(), start_pos) {
+                    if same(cursor(), start_pos) {
                         at_start_sent = true; // exactly at start of sentence
                     } else {
                         // inside a sentence, go to its end (start of next)
@@ -1137,7 +1125,7 @@ pub(crate) fn current_sent(
                         break;
                     }
                     if at_start_sent {
-                        with_cursor_mut(find_first_blank);
+                        update_cursor(find_first_blank);
                     }
                     c = gchar_cursor();
                     if !at_start_sent || (!include && !white(c)) {
@@ -1153,10 +1141,10 @@ pub(crate) fn current_sent(
                 // - in a sentence
                 ml_incl(&mut pos);
                 at_start_sent = true;
-                if !same(pos, cursor_pos()) {
+                if !same(pos, cursor()) {
                     // not just before a sentence
                     at_start_sent = false;
-                    while lt(pos, cursor_pos()) {
+                    while lt(pos, cursor()) {
                         c = gchar_at_pos(pos);
                         if !white(c) {
                             at_start_sent = true;
@@ -1169,7 +1157,7 @@ pub(crate) fn current_sent(
                         findsent(BACKWARD, 1);
                     } else {
                         // in/before white before a sentence
-                        set_cursor_pos(start_pos);
+                        set_cursor(start_pos);
                     }
                 }
 
@@ -1179,7 +1167,7 @@ pub(crate) fn current_sent(
                 }
                 findsent_forward(count, at_start_sent);
                 if selection_first_byte() == b'e' {
-                    with_cursor_mut(|cur| cur.col += 1);
+                    update_cursor(|cur| cur.col += 1);
                 }
             }
             return OK;
@@ -1195,13 +1183,13 @@ pub(crate) fn current_sent(
             ml_incl(&mut pos);
         }
         let start_blank;
-        if same(pos, cursor_pos()) {
+        if same(pos, cursor()) {
             start_blank = true;
             find_first_blank(&mut start_pos); // go back to first blank
         } else {
             start_blank = false;
             findsent(BACKWARD, 1);
-            start_pos = cursor_pos();
+            start_pos = cursor();
         }
         let ncount = if include {
             count.wrapping_mul(2)
@@ -1213,7 +1201,7 @@ pub(crate) fn current_sent(
         if ncount > 0 {
             findsent_forward(ncount, true);
         } else {
-            with_cursor_mut(ml_decl);
+            update_cursor(ml_decl);
         }
 
         if include {
@@ -1221,10 +1209,10 @@ pub(crate) fn current_sent(
             // blanks at the end of the sentence, go back to the first blank.
             // If there are no trailing blanks, try to include leading blanks.
             if start_blank {
-                with_cursor_mut(find_first_blank);
+                update_cursor(find_first_blank);
                 c = gchar_cursor();
                 if white(c) {
-                    with_cursor_mut(ml_decl);
+                    update_cursor(ml_decl);
                 }
             } else {
                 c = gchar_cursor();
@@ -1236,12 +1224,12 @@ pub(crate) fn current_sent(
 
         if reovim_base::editor_globals::visual_active() {
             // Avoid getting stuck with "is" on a single space before a sentence.
-            if same(start_pos, cursor_pos()) {
+            if same(start_pos, cursor()) {
                 extend = true;
                 continue;
             }
             if selection_first_byte() == b'e' {
-                with_cursor_mut(|cur| cur.col += 1);
+                update_cursor(|cur| cur.col += 1);
             }
             set_visual_pos(start_pos);
             reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
@@ -1249,7 +1237,7 @@ pub(crate) fn current_sent(
             redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
         } else {
             // include a newline after the sentence, if there is one
-            oap.inclusive = with_cursor_mut(ml_incl) == -1;
+            oap.inclusive = update_cursor(ml_incl) == -1;
             oap.start = start_pos;
             oap.motion = MT_CHAR_WISE;
         }
@@ -1275,12 +1263,12 @@ pub(crate) fn current_block(
     let mut end_pos: Option<Position> = None;
     let mut sol = false; // '{' at start of line
 
-    let old_pos = cursor_pos();
+    let old_pos = cursor();
     let mut old_end = old_pos; // remember where we started
     let mut old_start = old_end;
 
     // If we start on '(', '{', ')', '}', etc., use the whole block inclusive.
-    if !reovim_base::editor_globals::visual_active() || same(visual_pos(), cursor_pos()) {
+    if !reovim_base::editor_globals::visual_active() || same(visual_pos(), cursor()) {
         crate::value::marks::reovim_setpcmark();
         if what == i32::from(b'{') {
             // ignore indent
@@ -1292,11 +1280,11 @@ pub(crate) fn current_block(
         }
         if gchar_cursor() == what {
             // cursor on '(' or '{', move cursor just after it
-            with_cursor_mut(|cur| cur.col += 1);
+            update_cursor(|cur| cur.col += 1);
         }
-    } else if lt(visual_pos(), cursor_pos()) {
+    } else if lt(visual_pos(), cursor()) {
         old_start = visual_pos();
-        set_cursor_pos(visual_pos()); // cursor at low end of Visual
+        set_cursor(visual_pos()); // cursor at low end of Visual
     } else {
         old_end = visual_pos();
     }
@@ -1324,7 +1312,7 @@ pub(crate) fn current_block(
             let Some(found) = pos else {
                 break;
             };
-            set_cursor_pos(found);
+            set_cursor(found);
             start_pos = found; // the findmatch for end_pos will overwrite *pos
         }
     } else {
@@ -1338,7 +1326,7 @@ pub(crate) fn current_block(
             let Some(found) = pos else {
                 break;
             };
-            set_cursor_pos(found);
+            set_cursor(found);
             start_pos = found; // the findmatch for end_pos will overwrite *pos
         }
     }
@@ -1350,10 +1338,10 @@ pub(crate) fn current_block(
         end_pos = findmatch_pos(other, None);
     }
     let Some(mut end_pos) = end_pos else {
-        set_cursor_pos(old_pos);
+        set_cursor(old_pos);
         return FAIL;
     };
-    set_cursor_pos(end_pos);
+    set_cursor(end_pos);
 
     // Try to exclude the '(', '{', ')', '}', etc. when "include" is false.
     // If the ending is right after an indent, the starting delimiter is
@@ -1363,17 +1351,17 @@ pub(crate) fn current_block(
     #[allow(clippy::while_immutable_condition)]
     while !include {
         ml_incl(&mut start_pos);
-        sol = cursor_pos().col == 0;
-        with_cursor_mut(ml_decl);
+        sol = cursor().col == 0;
+        update_cursor(ml_decl);
         while crate::value::indent::reovim_inindent(1) {
             sol = true;
-            if with_cursor_mut(ml_decl) != 0 {
+            if update_cursor(ml_decl) != 0 {
                 break;
             }
         }
 
         if same(start_pos, end_pos) && reovim_base::editor_globals::visual_active() {
-            set_cursor_pos(old_pos);
+            set_cursor(old_pos);
             return FAIL;
         }
 
@@ -1381,24 +1369,24 @@ pub(crate) fn current_block(
         // started with, extend it to the next block, and then exclude again.
         // Don't try to expand the area if the area is empty.
         if !lt(start_pos, old_start)
-            && !lt(old_end, cursor_pos())
-            && !same(start_pos, cursor_pos())
+            && !lt(old_end, cursor())
+            && !same(start_pos, cursor())
             && reovim_base::editor_globals::visual_active()
         {
-            set_cursor_pos(old_start);
-            with_cursor_mut(ml_decl);
+            set_cursor(old_start);
+            update_cursor(ml_decl);
             let Some(next_start) = findmatch_pos(what, None) else {
-                set_cursor_pos(old_pos);
+                set_cursor(old_pos);
                 return FAIL;
             };
             start_pos = next_start;
-            set_cursor_pos(next_start);
+            set_cursor(next_start);
             let Some(next_end) = findmatch_pos(other, None) else {
-                set_cursor_pos(old_pos);
+                set_cursor(old_pos);
                 return FAIL;
             };
             end_pos = next_end;
-            set_cursor_pos(next_end);
+            set_cursor(next_end);
         } else {
             break;
         }
@@ -1406,10 +1394,10 @@ pub(crate) fn current_block(
 
     if reovim_base::editor_globals::visual_active() {
         if selection_first_byte() == b'e' {
-            with_cursor_mut(ml_inc);
+            update_cursor(ml_inc);
         }
         if sol && gchar_cursor() != 0 {
-            with_cursor_mut(ml_inc); // include the line break
+            update_cursor(ml_inc); // include the line break
         }
         set_visual_pos(start_pos);
         reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
@@ -1420,14 +1408,14 @@ pub(crate) fn current_block(
         oap.motion = MT_CHAR_WISE;
         oap.inclusive = false;
         if sol {
-            with_cursor_mut(ml_incl);
-        } else if !lt(cursor_pos(), start_pos) {
+            update_cursor(ml_incl);
+        } else if !lt(cursor(), start_pos) {
             // Include the character under the cursor.
             oap.inclusive = true;
         } else {
             // End is before the start (no text in between <>, [], etc.): don't
             // operate on any text.
-            set_cursor_pos(start_pos);
+            set_cursor(start_pos);
         }
     }
 
@@ -1438,7 +1426,7 @@ export!(reovim_current_block,(oap:*mut c_void,count:i32,include:bool,what:i32,ot
 /// Whether the cursor is on a "<aaa>" tag (or "</aaa>" with "end_tag").
 /// Ignores "<aaa/>".
 fn in_html_tag(end_tag: bool) -> bool {
-    let cur = cursor_pos();
+    let cur = cursor();
     let arabic = crate::value::mbyte::arabic_shaping();
     let tag_start_col = crate::cursor::with_buf_line(crate::cursor::curbuf(), cur.line, |line| {
         // We search forward until the cursor, because searching backwards is
@@ -1508,7 +1496,7 @@ pub(crate) fn current_tagblock(
     let save_p_ws = reovim_base::option_values::WRAPSCAN.replace(false);
     let mut is_inclusive = true;
 
-    let old_pos = cursor_pos();
+    let old_pos = cursor();
     let mut old_end = old_pos; // remember where we started
     let mut old_start = old_end;
     if !reovim_base::editor_globals::visual_active() || selection_first_byte() == b'e' {
@@ -1516,7 +1504,7 @@ pub(crate) fn current_tagblock(
     }
 
     // If we start on "<aaa>" select that block.
-    if !reovim_base::editor_globals::visual_active() || same(visual_pos(), cursor_pos()) {
+    if !reovim_base::editor_globals::visual_active() || same(visual_pos(), cursor()) {
         crate::value::marks::reovim_setpcmark();
 
         // ignore indent
@@ -1541,11 +1529,11 @@ pub(crate) fn current_tagblock(
                 }
             }
             dec_cursor();
-            old_end = cursor_pos();
+            old_end = cursor();
         }
-    } else if lt(visual_pos(), cursor_pos()) {
+    } else if lt(visual_pos(), cursor()) {
         old_start = visual_pos();
-        set_cursor_pos(visual_pos()); // cursor at low end of Visual
+        set_cursor(visual_pos()); // cursor at low end of Visual
     } else {
         old_end = visual_pos();
     }
@@ -1563,16 +1551,16 @@ pub(crate) fn current_tagblock(
                     BACKWARD,
                 ) <= 0
                 {
-                    set_cursor_pos(old_pos);
+                    set_cursor(old_pos);
                     break 'theend FAIL;
                 }
                 n += 1;
             }
-            let mut start_pos = cursor_pos();
+            let mut start_pos = cursor();
 
             // Search for matching "</aaa>".  First isolate the "aaa".
             inc_cursor();
-            let cur = cursor_pos();
+            let cur = cursor();
             let name = crate::cursor::with_buf_line(crate::cursor::curbuf(), cur.line, |line| {
                 let start = (cur.col.max(0) as usize).min(line.len());
                 let mut end = start;
@@ -1589,7 +1577,7 @@ pub(crate) fn current_tagblock(
                 nul_trimmed.to_vec()
             });
             if name.is_empty() {
-                set_cursor_pos(old_pos);
+                set_cursor(old_pos);
                 break 'theend FAIL;
             }
             let len = name.len();
@@ -1608,12 +1596,12 @@ pub(crate) fn current_tagblock(
             drop(spat);
             drop(epat);
 
-            if r < 1 || lt(cursor_pos(), old_end) {
+            if r < 1 || lt(cursor(), old_end) {
                 // Can't find other end or it's before the previous end.  Could be a
                 // HTML tag that doesn't have a matching end.  Search backwards for
                 // another starting tag.
                 count = 1;
-                set_cursor_pos(start_pos);
+                set_cursor(start_pos);
                 continue;
             }
 
@@ -1629,34 +1617,31 @@ pub(crate) fn current_tagblock(
                 // Exclude the '<' of the end tag.
                 // If the closing tag is on new line, do not decrement cursor, but make
                 // operation exclusive, so that the linefeed will be selected
-                if c == b'<'
-                    && !reovim_base::editor_globals::visual_active()
-                    && cursor_pos().col == 0
-                {
+                if c == b'<' && !reovim_base::editor_globals::visual_active() && cursor().col == 0 {
                     // do not decrement cursor
                     is_inclusive = false;
                 } else if c == b'<' {
                     dec_cursor();
                 }
             }
-            let end_pos = cursor_pos();
+            let end_pos = cursor();
 
             if !do_include {
                 // Exclude the start tag,
                 // but skip over '>' if it appears in quotes
                 let mut in_quotes = false;
-                set_cursor_pos(start_pos);
+                set_cursor(start_pos);
                 while inc_cursor() >= 0 {
                     let ch = byte_at_cursor();
                     if ch == b'>' && !in_quotes {
                         inc_cursor();
-                        start_pos = cursor_pos();
+                        start_pos = cursor();
                         break;
                     } else if ch == b'"' || ch == b'\'' {
                         in_quotes = !in_quotes;
                     }
                 }
-                set_cursor_pos(end_pos);
+                set_cursor(end_pos);
 
                 // If we are in Visual mode and now have the same text as before set
                 // "do_include" and try again.
@@ -1665,7 +1650,7 @@ pub(crate) fn current_tagblock(
                     && same(end_pos, old_end)
                 {
                     do_include = true;
-                    set_cursor_pos(old_start);
+                    set_cursor(old_start);
                     count = count_arg;
                     continue;
                 }
@@ -1675,7 +1660,7 @@ pub(crate) fn current_tagblock(
                 // If the end is before the start there is no text between tags, select
                 // the char under the cursor.
                 if lt(end_pos, start_pos) {
-                    set_cursor_pos(start_pos);
+                    set_cursor(start_pos);
                 } else if selection_first_byte() == b'e' {
                     inc_cursor();
                 }
@@ -1689,7 +1674,7 @@ pub(crate) fn current_tagblock(
                 if lt(end_pos, start_pos) {
                     // End is before the start: there is no text between tags; operate
                     // on an empty region.
-                    set_cursor_pos(start_pos);
+                    set_cursor(start_pos);
                     oap.inclusive = false;
                 } else {
                     oap.inclusive = is_inclusive;
@@ -1722,7 +1707,7 @@ pub(crate) fn current_par(
         return FAIL;
     }
 
-    let mut start_lnum = cursor_pos().line;
+    let mut start_lnum = cursor().line;
 
     // When visual area is more than one line: extend it.
     let mut extend =
@@ -1779,7 +1764,7 @@ pub(crate) fn current_par(
                     prev_start_is_white = i32::from(start_is_white);
                 }
             }
-            with_cursor_mut(|cur| {
+            update_cursor(|cur| {
                 cur.line = start_lnum;
                 cur.col = 0;
             });
@@ -1872,7 +1857,7 @@ pub(crate) fn current_par(
             // Problem: when doing "Vipipip" crossing two paragraphs is not handled
             // right.  Check for a second line of white space.
             if reovim_base::editor_globals::visual_mode() == i32::from(b'V')
-                && start_lnum == cursor_pos().line
+                && start_lnum == cursor().line
             {
                 extend = true;
                 continue;
@@ -1891,7 +1876,7 @@ pub(crate) fn current_par(
             oap.start.col = 0;
             oap.motion = MT_LINE_WISE;
         }
-        with_cursor_mut(|cur| {
+        update_cursor(|cur| {
             cur.line = end_lnum;
             cur.col = 0;
         });
@@ -1976,7 +1961,7 @@ pub(crate) fn current_quote(
     quotechar: i32,
 ) -> bool {
     let mut col_end: i32 = 0;
-    let mut col_start = cursor_pos().col;
+    let mut col_start = cursor().col;
     let mut inclusive = false;
     let mut vis_empty = true; // Visual selection <= 1 char
     let mut vis_bef_curs = false; // Visual starts before cursor
@@ -1991,12 +1976,12 @@ pub(crate) fn current_quote(
     // The cursor then is moved forward after adjusting the area.
     if reovim_base::editor_globals::visual_active() {
         // this only works within one line
-        if visual_pos().line != cursor_pos().line {
+        if visual_pos().line != cursor().line {
             return false;
         }
 
-        vis_bef_curs = lt(visual_pos(), cursor_pos());
-        vis_empty = same(visual_pos(), cursor_pos());
+        vis_bef_curs = lt(visual_pos(), cursor());
+        vis_empty = same(visual_pos(), cursor());
         if selection_first_byte() == b'e' {
             if vis_bef_curs {
                 dec_cursor();
@@ -2007,7 +1992,7 @@ pub(crate) fn current_quote(
                 set_visual_pos(vis);
                 did_exclusive_adj = true;
             }
-            vis_empty = same(visual_pos(), cursor_pos());
+            vis_empty = same(visual_pos(), cursor());
             if !vis_bef_curs && !vis_empty {
                 // VIsual needs to be start of Visual selection.
                 swap_cursor_and_visual();
@@ -2021,7 +2006,7 @@ pub(crate) fn current_quote(
         .read_cstr_bytes(FieldOffset::new(retired::B_P_QE))
         .to_vec();
     let line_bytes =
-        crate::cursor::with_buf_line(crate::cursor::curbuf(), cursor_pos().line, |s| s.to_vec());
+        crate::cursor::with_buf_line(crate::cursor::curbuf(), cursor().line, |s| s.to_vec());
     let at = |idx: i32| -> i32 {
         usize::try_from(idx)
             .ok()
@@ -2052,16 +2037,16 @@ pub(crate) fn current_quote(
             if vis_bef_curs {
                 inside_quotes = visual_pos().col > 0
                     && at(visual_pos().col - 1) == quotechar
-                    && at(cursor_pos().col) != 0
-                    && at(cursor_pos().col + 1) == quotechar;
+                    && at(cursor().col) != 0
+                    && at(cursor().col + 1) == quotechar;
                 i = visual_pos().col;
-                col_end = cursor_pos().col;
+                col_end = cursor().col;
             } else {
-                inside_quotes = cursor_pos().col > 0
-                    && at(cursor_pos().col - 1) == quotechar
+                inside_quotes = cursor().col > 0
+                    && at(cursor().col - 1) == quotechar
                     && at(visual_pos().col) != 0
                     && at(visual_pos().col + 1) == quotechar;
-                i = cursor_pos().col;
+                i = cursor().col;
                 col_end = visual_pos().col;
             }
 
@@ -2095,7 +2080,7 @@ pub(crate) fn current_quote(
                 if col_end < 0 {
                     // We were on a starting quote perhaps?
                     col_end = col_start;
-                    col_start = cursor_pos().col;
+                    col_start = cursor().col;
                 }
             } else {
                 col_end = prev_quote(col_start, &[]);
@@ -2106,7 +2091,7 @@ pub(crate) fn current_quote(
                 if at(col_start) != quotechar {
                     // We were on an ending quote perhaps?
                     col_start = col_end;
-                    col_end = cursor_pos().col;
+                    col_end = cursor().col;
                 }
             }
         } else if at(col_start) == quotechar || !vis_empty {
@@ -2192,7 +2177,7 @@ pub(crate) fn current_quote(
     if !include && count < 2 && (vis_empty || !inside_quotes) {
         col_start += 1;
     }
-    with_cursor_mut(|cur| cur.col = col_start);
+    set_cursor_col(col_start);
     if reovim_base::editor_globals::visual_active() {
         // Set the start of the Visual area when the Visual area was empty, we
         // were just inside quotes or the Visual area didn't start at a quote
@@ -2204,17 +2189,17 @@ pub(crate) fn current_quote(
                     || (at(visual_pos().col) != quotechar
                         && (visual_pos().col == 0 || at(visual_pos().col - 1) != quotechar))))
         {
-            set_visual_pos(cursor_pos());
+            set_visual_pos(cursor());
             redraw_curbuf_later(retired::UPD_INVERTED);
         }
     } else {
-        oap.start = cursor_pos();
+        oap.start = cursor();
         oap.motion = MT_CHAR_WISE;
     }
 
     // Set end position.
-    with_cursor_mut(|cur| cur.col = col_end);
-    if (include || count > 1 || (!vis_empty && inside_quotes)) && with_cursor_mut(ml_inc) == 2 {
+    set_cursor_col(col_end);
+    if (include || count > 1 || (!vis_empty && inside_quotes)) && update_cursor(ml_inc) == 2 {
         // After vi" another i" must include the ".
         inclusive = true;
     }
@@ -2234,9 +2219,9 @@ pub(crate) fn current_quote(
                     && (at(visual_pos().col) == 0 || at(visual_pos().col + 1) != quotechar))
             {
                 dec_cursor();
-                set_visual_pos(cursor_pos());
+                set_visual_pos(cursor());
             }
-            with_cursor_mut(|cur| cur.col = col_start);
+            set_cursor_col(col_start);
         }
         if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
             reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));

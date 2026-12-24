@@ -2321,12 +2321,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn start_arrow(pos: &mut crate::value::mbyte::Position) {
-        // SAFETY: `pos` is a valid mutable `Position` on the main editor thread.
-        unsafe { crate::input::edit::arrow::reovim_start_arrow(pos) }
-    }
-
-    #[inline]
     pub(super) fn addstar(bytes: &[u8], mode: i32) -> ApiString {
         let ptr = if bytes.is_empty() {
             c"".as_ptr().cast_mut().cast()
@@ -5672,8 +5666,6 @@ fn ins_compl_fuzzy_sort() {
     }
 }
 
-use crate::value::cindent::cursor as completion_cursor;
-
 fn leader_text() -> ApiString {
     let leader = host::leader_api();
     if leader.data.is_null() {
@@ -7325,10 +7317,10 @@ fn ins_compl_show_filename() {
 }
 
 fn spell_back_to_badword() {
-    let mut previous = cursor_pos(curwin());
+    let previous = cursor_pos(curwin());
     compl_state(|s| s.spell_bad_len.set(host::spell_previous(curwin())));
     if cursor_pos(curwin()).col != previous.col {
-        host::start_arrow(&mut previous);
+        crate::input::edit::arrow::start_arrow(crate::input::edit::InsertEnd::At(previous));
     }
 }
 

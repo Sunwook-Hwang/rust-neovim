@@ -111,7 +111,7 @@ entry!("truncate_spaces",entry_truncate_spaces,(line:*mut u8,len:usize)->(),supe
 entry!("backspace_until_column",entry_backspace_until_column,(col:i32)->(),safe lifecycle::reovim_backspace_until_column(col));
 entry!("get_literal",entry_get_literal,(no_simplify:bool)->i32,safe super::reovim_get_literal(no_simplify));
 entry!("insertchar",entry_insertchar,(c:i32,flags:i32,second_indent:i32)->(),safe text::reovim_insertchar(c,flags,second_indent));
-entry!("start_arrow",entry_start_arrow,(end_insert_pos:*mut Position)->(),arrow::reovim_start_arrow(end_insert_pos));
+entry!("start_arrow",entry_start_arrow,(end_insert_pos:*mut Position)->(),arrow::start_arrow(super::InsertEnd::from_live_pointer(end_insert_pos)));
 entry!("stop_arrow",entry_stop_arrow,()->i32,safe arrow::reovim_stop_arrow());
 entry!("set_last_insert",entry_set_last_insert,(c:i32)->(),safe super::reovim_set_last_insert(c));
 entry!("free_last_insert",entry_free_last_insert,()->(),safe super::reovim_free_last_insert());

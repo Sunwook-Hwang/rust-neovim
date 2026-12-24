@@ -9,6 +9,9 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
+use reovim_base::window_cursor::{
+    cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
+};
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf,
     win,
@@ -65,21 +68,6 @@ fn curbuf_live<'a>() -> LiveBuffer<'a> {
 #[inline]
 fn curbuf_live_mut<'a>() -> LiveBufferMut<'a> {
     crate::value::window::host::curbuf_live_mut().expect("live curbuf")
-}
-
-#[inline]
-fn cursor_pos() -> Position {
-    crate::cursor::cursor_pos(crate::cursor::curwin())
-}
-
-#[inline]
-fn with_cursor_mut<R>(f: impl FnOnce(&mut Position) -> R) -> R {
-    crate::cursor::with_cursor_mut(crate::cursor::curwin(), f)
-}
-
-#[inline]
-fn set_cursor_pos(pos: Position) {
-    with_cursor_mut(|cur| *cur = pos);
 }
 
 #[inline]
@@ -217,7 +205,7 @@ fn u_save(top: i32, bot: i32) -> bool {
 
 #[inline]
 fn u_save_cursor() -> bool {
-    let line = cursor_pos().line;
+    let line = cursor().line;
     u_save(if line > 0 { line - 1 } else { 0 }, line + 1)
 }
 
@@ -842,19 +830,19 @@ fn op_shift(oap: &mut OperatorArguments, curs_top: bool, amount: i32) {
     }
 
     let block_col = if motion_type == MT_BLOCK_WISE {
-        cursor_pos().col
+        cursor().col
     } else {
         0
     };
 
     for _ in 0..line_count {
-        let cur_line = cursor_pos().line;
+        let cur_line = cursor().line;
         let first_char = crate::cursor::with_buf_line(crate::cursor::curbuf(), cur_line, |s| {
             s.first().copied().unwrap_or(0)
         });
         if first_char == 0 {
             // empty line
-            with_cursor_mut(|cur| cur.col = 0);
+            set_cursor_col(0);
         } else if motion_type == MT_BLOCK_WISE {
             shift_block(oap, amount);
         } else if first_char != b'#' || !crate::value::indent_options::preprocs_left() {
@@ -863,21 +851,21 @@ fn op_shift(oap: &mut OperatorArguments, curs_top: bool, amount: i32) {
             let round = reovim_base::option_values::SHIFTROUND.get();
             shift_line(op_type == OP_LSHIFT, round, amount, 0);
         }
-        with_cursor_mut(|cur| cur.line += 1);
+        update_cursor(|cur| cur.line += 1);
     }
 
     if motion_type == MT_BLOCK_WISE {
-        with_cursor_mut(|cur| {
+        update_cursor(|cur| {
             cur.line = start.line;
             cur.col = block_col;
         });
     } else if curs_top {
         // put cursor on first line, for ">>"
-        with_cursor_mut(|cur| cur.line = start.line);
+        set_cursor_line(start.line);
         crate::input::edit::motion::reovim_beginline(0x02 | 0x04); // shift_line() may have set cursor.col
     } else {
         // put cursor on last line, for ":>"
-        with_cursor_mut(|cur| cur.line -= 1);
+        update_cursor(|cur| cur.line -= 1);
     }
 
     // The cursor line is not in a closed fold
@@ -1152,7 +1140,7 @@ const TAB: u8 = b'\t';
 /// Shift one line of the current block one shiftwidth right or left.
 /// Leaves cursor on first character in block.
 fn shift_block(oap: &mut OperatorArguments, amount: i32) {
-    let cur_pos = cursor_pos();
+    let cur_pos = cursor();
     let oldcol = cur_pos.col;
     let cur_line = cur_pos.line;
     let left = oap.operation == OP_LSHIFT;
@@ -1311,7 +1299,7 @@ fn shift_block(oap: &mut OperatorArguments, amount: i32) {
     };
     ops_hf::splice_cols(cur_line - 1, startcol, oldlen, newlen);
     write_global(&crate::startup::globals_retired::State, oldstate);
-    with_cursor_mut(|cur| cur.col = oldcol);
+    set_cursor_col(oldcol);
     reovim_base::option_values::REVINS.set(old_p_ri);
 }
 export!(reovim_shift_block,(oap:*mut c_void,amount:i32) -> () => shift_block(&mut *oap.cast(),amount));
@@ -1595,12 +1583,12 @@ pub(crate) fn swapchar(op_type: i32, pos: &Position) -> bool {
     }
     if nc != c {
         if c >= 0x80 || nc >= 0x80 {
-            let sp = cursor_pos();
-            set_cursor_pos(*pos);
+            let sp = cursor();
+            set_cursor(*pos);
             // don't use del_char(), it also removes composing chars
             del_bytes(len, false, false);
             ins_char(nc);
-            set_cursor_pos(sp);
+            set_cursor(sp);
         } else {
             pbyte(*pos, nc);
         }
@@ -1615,7 +1603,7 @@ export!(reovim_swapchar,(op_type:i32,pos:*mut Position) -> bool => swapchar(op_t
 fn adjust_cursor_eol() {
     // bit 0: "onemore", bit 1: "all" among others, bit 2: exactly "all"
     let ve = retired::encode_ve_state(curwin_ve_flags());
-    let cur = cursor_pos();
+    let cur = cursor();
     let state: i32 = read_global(&crate::startup::globals_retired::State);
 
     let adj_cursor = cur.col > 0
@@ -1633,7 +1621,7 @@ fn adjust_cursor_eol() {
     if (ve & 4) != 0 {
         // In virtual edit mode keep the cursor past the end of the line.
         let w = crate::cursor::curwin();
-        with_cursor_mut(|cur| {
+        update_cursor(|cur| {
             let mut scol = 0i32;
             let mut ecol = 0i32;
             crate::cursor::plines::vcol(w, cur, Some(&mut scol), None, Some(&mut ecol));
@@ -1972,7 +1960,7 @@ const OP_COLON: i32 = 10;
 
 /// Handle the ":" and filter operators: stuff the command line start.
 fn op_colon(oap: &mut OperatorArguments) {
-    let cur_line = cursor_pos().line;
+    let cur_line = cursor().line;
     let start = oap.start;
     let end = oap.end;
     let op_type = oap.operation;
@@ -2083,7 +2071,7 @@ fn get_op_vcol(oap: &mut OperatorArguments, redo_visual_vcol: i32, initial: bool
         oap.end_column = 0;
         let start_line = oap.start.line;
         let end_line = oap.end.line;
-        with_cursor_mut(|cur| {
+        update_cursor(|cur| {
             cur.col = i32::MAX;
             cur.line = start_line;
             while cur.line <= end_line {
@@ -2101,13 +2089,13 @@ fn get_op_vcol(oap: &mut OperatorArguments, redo_visual_vcol: i32, initial: bool
     //
     // (Actually, this does convert column positions into character
     // positions)
-    with_cursor_mut(|cur| cur.line = oap.end.line);
+    set_cursor_line(oap.end.line);
     let _ = crate::cursor::reovim_coladvance(w, oap.end_column);
-    oap.end = cursor_pos();
+    oap.end = cursor();
 
-    set_cursor_pos(oap.start);
+    set_cursor(oap.start);
     let _ = crate::cursor::reovim_coladvance(w, oap.start_column);
-    oap.start = cursor_pos();
+    oap.start = cursor();
 }
 export!(reovim_get_op_vcol,(oap:*mut c_void,redo_visual_vcol:i32,initial:bool) -> () => get_op_vcol(&mut *oap.cast(),redo_visual_vcol,initial));
 
@@ -2300,7 +2288,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
         return 0;
     }
 
-    let cur = cursor_pos();
+    let cur = cursor();
     if l > cur.col
         && crate::cursor::buf_line_len(crate::cursor::curbuf(), cur.line) != 0
         && !reovim_base::editor_globals::virtual_op().is_on()
@@ -2313,7 +2301,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
     if motion_type == MT_BLOCK_WISE {
         // Add spaces before getting the current length.
         if reovim_base::editor_globals::virtual_op().is_on()
-            && (cursor_pos().extra > 0 || crate::cursor::reovim_gchar_cursor() == 0)
+            && (cursor().extra > 0 || crate::cursor::reovim_gchar_cursor() == 0)
         {
             let _ = crate::cursor::reovim_coladvance_force(crate::cursor::reovim_getviscol());
         }
@@ -2321,7 +2309,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
         pre_indent = crate::cursor::with_buf_line(crate::cursor::curbuf(), ostart.line, |s| {
             leading_ascii_blanks(s) as i32
         });
-        bd.textcol = cursor_pos().col;
+        bd.textcol = cursor().col;
     }
 
     if motion_type == MT_LINE_WISE {
@@ -2427,7 +2415,7 @@ fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) {
     reovim_base::editor_globals::add_disable_fold_update(1);
 
     if !reovim_base::editor_globals::visual_active() {
-        let mut pos = cursor_pos();
+        let mut pos = cursor();
         if !u_save_cursor() {
             reovim_base::editor_globals::add_disable_fold_update(-1);
             return;
@@ -2458,7 +2446,7 @@ fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) {
                 pos.col = bd.textcol;
                 length = bd.textlen;
             } else if motion_type == MT_LINE_WISE {
-                with_cursor_mut(|cur| cur.col = 0);
+                set_cursor_col(0);
                 pos.col = 0;
                 length = crate::cursor::buf_line_len(crate::cursor::curbuf(), pos.line);
             } else {
@@ -2776,7 +2764,7 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
         )
     };
     let visual: bool = reovim_base::editor_globals::visual_active();
-    let save_cursor = cursor_pos();
+    let save_cursor = cursor();
     let virt_active = crate::input::state::reovim_virtual_active(crate::cursor::curwin());
     let save_coladd = if virt_active {
         let saved = pos.extra;
@@ -2785,7 +2773,7 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
     } else {
         0
     };
-    set_cursor_pos(*pos);
+    set_cursor(*pos);
 
     let arabic = crate::value::mbyte::arabic_shaping();
     let (scan, linelen) = crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
@@ -2842,13 +2830,13 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                         } else {
                             firstdigit += prenum1;
                         }
-                        with_cursor_mut(|cur| cur.col = col);
-                        let sp = cursor_pos();
+                        set_cursor_col(col);
+                        let sp = cursor();
                         did_change = true;
                         let _ = crate::storage::change::retired::del_char(false);
                         ins_char(firstdigit);
-                        let ep = cursor_pos();
-                        with_cursor_mut(|cur| cur.col = col);
+                        let ep = cursor();
+                        set_cursor_col(col);
                         (sp, ep)
                     } else {
                         let maxlen = if visual
@@ -2907,8 +2895,8 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                             length += 1;
                         }
 
-                        with_cursor_mut(|cur| cur.col = col);
-                        let sp = cursor_pos();
+                        set_cursor_col(col);
+                        let sp = cursor();
                         did_change = true;
                         let mut todel = length;
                         let mut c = crate::cursor::reovim_gchar_cursor();
@@ -2950,8 +2938,8 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                         let buf1len = buf1.len();
                         buf1.push(0);
                         ops_hf::ins_str(buf1.as_mut_ptr(), buf1len);
-                        let ep = cursor_pos();
-                        with_cursor_mut(|cur| {
+                        let ep = cursor();
+                        update_cursor(|cur| {
                             if cur.col != 0 {
                                 cur.col -= 1;
                             }
@@ -2974,11 +2962,11 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
     }
 
     if visual {
-        set_cursor_pos(save_cursor);
+        set_cursor(save_cursor);
     } else if did_change {
         curwin_live_mut().write(win::SET_CURSWANT, 1);
     } else if virt_active {
-        with_cursor_mut(|cur| cur.extra = save_coladd);
+        update_cursor(|cur| cur.extra = save_coladd);
     }
 
     did_change
@@ -3081,12 +3069,12 @@ fn do_join(
     let mut prev_was_comment = false;
 
     if save_undo {
-        let line = cursor_pos().line;
+        let line = cursor().line;
         if !u_save(line - 1, line + count as i32) {
             return 0;
         }
     }
-    let cur_line = cursor_pos().line;
+    let cur_line = cursor().line;
     let curbuf_ref = crate::cursor::curbuf();
     let mut spaces = vec![0i32; count];
     let mut join_builder = JoinLineBuilder::with_count(count);
@@ -3207,10 +3195,10 @@ fn do_join(
         // Delete following lines. To do this we move the cursor there
         // briefly, and then move it back. After del_lines() the cursor may
         // have moved up (last line deleted), so the current lnum is kept in t.
-        let t = cursor_pos().line;
-        with_cursor_mut(|cur| cur.line += 1);
+        let t = cursor().line;
+        update_cursor(|cur| cur.line += 1);
         crate::storage::change::retired::del_lines(count as i32 - 1, false);
-        with_cursor_mut(|cur| cur.line = t);
+        set_cursor_line(t);
     }
 
     reovim_base::editor_globals::set_curbuf_splice_pending(
@@ -3221,7 +3209,7 @@ fn do_join(
     // Set the cursor column:
     // Vi compatible: use the column of the first join
     // vim:             use the column of the last join
-    with_cursor_mut(|cur| {
+    update_cursor(|cur| {
         cur.col = if cpo_has(cpo::JOINCOL) {
             first_line_len
         } else {
@@ -3231,7 +3219,7 @@ fn do_join(
     });
     crate::cursor::check_cursor_col(crate::cursor::curwin());
     // Note: check_cursor_col may set col/extra; clear extra again just like original lines 3415.
-    with_cursor_mut(|cur| cur.extra = 0);
+    update_cursor(|cur| cur.extra = 0);
     curwin_live_mut().write(win::SET_CURSWANT, 1);
 
     1
@@ -3283,7 +3271,7 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
             } else {
                 1
             };
-            let cur = cursor_pos();
+            let cur = cursor();
 
             if l_visual_active {
                 let v: Position = reovim_base::editor_globals::VISUAL.get();
@@ -3488,9 +3476,9 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
         let o_start_vcol = oap.start_column;
         let o_end_vcol = oap.end_column;
         bd.is_max = i32::from(curwin_live().read(win::CURSWANT) == i32::MAX);
-        while cursor_pos().line <= oap.end.line {
-            with_cursor_mut(|cur| cur.col = 0); // make sure cursor position is valid
-            let cur_line = cursor_pos().line;
+        while cursor().line <= oap.end.line {
+            set_cursor_col(0); // make sure cursor position is valid
+            let cur_line = cursor().line;
             block_prep(oap, &mut bd, cur_line, true);
             let virt = reovim_base::editor_globals::virtual_op().is_on();
             if !(bd.textlen == 0 && (!virt || bd.is_max != 0)) {
@@ -3558,7 +3546,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                 reovim_base::editor_globals::set_curbuf_splice_pending(
                     reovim_base::editor_globals::curbuf_splice_pending() + 1,
                 );
-                let baselnum = cursor_pos().line;
+                let baselnum = cursor().line;
                 if let Some(mut after_buf) = built.split_tail {
                     // SAFETY: `curbuf` is live; `after_buf` is a valid NUL-terminated split tail.
                     unsafe {
@@ -3570,7 +3558,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                         );
                         ops_hf::appended_lines_mark(baselnum + 1, 1);
                     }
-                    with_cursor_mut(|cur| cur.line += 1);
+                    update_cursor(|cur| cur.line += 1);
                     oap.end.line += 1;
                 }
                 reovim_base::editor_globals::set_curbuf_splice_pending(
@@ -3587,13 +3575,13 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                     i64::from(newrows + newcols),
                 );
             }
-            with_cursor_mut(|cur| cur.line += 1);
+            update_cursor(|cur| cur.line += 1);
         }
     } else {
         // Characterwise or linewise motion replace.
         if oap.motion == MT_LINE_WISE {
             oap.start.col = 0;
-            with_cursor_mut(|cur| cur.col = 0);
+            set_cursor_col(0);
             let end_len = crate::cursor::buf_line_len(crate::cursor::curbuf(), oap.end.line);
             oap.end.col = if end_len != 0 { end_len - 1 } else { 0 };
         } else if !oap.inclusive {
@@ -3601,16 +3589,16 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
         }
 
         let new_byte_len = crate::value::mbyte::retired::utf_char2len(c);
-        while pos_le(cursor_pos(), oap.end) {
+        while pos_le(cursor(), oap.end) {
             let mut done = false;
             let n = crate::cursor::reovim_gchar_cursor();
             if n != 0 {
-                let old_byte_len = cluster_len_at_pos(cursor_pos());
+                let old_byte_len = cluster_len_at_pos(cursor());
 
                 if new_byte_len > 1 || old_byte_len > 1 {
                     // This is slow, but it handles replacing characters
                     // with composing characters properly.
-                    if cursor_pos().line == oap.end.line {
+                    if cursor().line == oap.end.line {
                         oap.end.col += new_byte_len - old_byte_len;
                     }
                     replace_character(c);
@@ -3618,7 +3606,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                 } else {
                     if n == i32::from(TAB) {
                         let mut end_vcol = 0;
-                        let cur_line = cursor_pos().line;
+                        let cur_line = cursor().line;
 
                         if cur_line == oap.end.line {
                             // oap->end has to be recalculated when
@@ -3628,7 +3616,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                         let _ = crate::cursor::reovim_coladvance_force(
                             crate::cursor::reovim_getviscol(),
                         );
-                        if cursor_pos().line == oap.end.line {
+                        if cursor().line == oap.end.line {
                             let _ = crate::cursor::reovim_getvpos(
                                 crate::cursor::curwin(),
                                 &mut oap.end,
@@ -3638,18 +3626,18 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                     }
                     // with "coladd" set may move to just after a TAB
                     if crate::cursor::reovim_gchar_cursor() != 0 {
-                        pbyte(cursor_pos(), c);
+                        pbyte(cursor(), c);
                         done = true;
                     }
                 }
             }
             if !done
                 && reovim_base::editor_globals::virtual_op().is_on()
-                && cursor_pos().line == oap.end.line
+                && cursor().line == oap.end.line
             {
                 let mut virtcols = oap.end.extra;
 
-                if cursor_pos().line == oap.start.line
+                if cursor().line == oap.start.line
                     && oap.start.col == oap.end.col
                     && oap.start.extra != 0
                 {
@@ -3662,12 +3650,12 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                 let _ = crate::cursor::reovim_coladvance_force(
                     crate::cursor::reovim_getviscol2(oap.end.col, oap.end.extra) + 1,
                 );
-                with_cursor_mut(|cur| cur.col -= virtcols + 1);
+                update_cursor(|cur| cur.col -= virtcols + 1);
                 while virtcols >= 0 {
                     if new_byte_len > 1 {
                         replace_character(c);
                     } else {
-                        pbyte(cursor_pos(), c);
+                        pbyte(cursor(), c);
                     }
                     if crate::cursor::reovim_inc_cursor() == -1 {
                         break;
@@ -3683,7 +3671,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
         }
     }
 
-    set_cursor_pos(oap.start);
+    set_cursor(oap.start);
     crate::cursor::check_cursor(crate::cursor::curwin());
     ops_hf::changed_lines_col(oap.start.line, oap.start.col, oap.end.line + 1);
     set_curbuf_op_marks(oap.start, oap.end);
@@ -3706,12 +3694,12 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
     };
 
     // vis block is still marked. Get rid of it now.
-    with_cursor_mut(|cur| cur.line = oap.start.line);
+    set_cursor_line(oap.start.line);
     redraw_curbuf_later(20);
     ops_hf::update_screen();
 
     if motion_type == MT_BLOCK_WISE {
-        if cursor_pos().extra > 0 {
+        if cursor().extra > 0 {
             if !u_save_cursor() {
                 return;
             }
@@ -3725,16 +3713,15 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
             let _ = crate::cursor::reovim_coladvance_force(vcol);
             curwin_live_mut().write(win::VIRTUAL_FLAGS, old_ve_flags);
             if oap.operation == OP_APPEND {
-                with_cursor_mut(|cur| cur.col -= 1);
+                update_cursor(|cur| cur.col -= 1);
             }
         }
         // Get the info about the block before entering the text
         block_prep(oap, &mut bd, oap.start.line, true);
         // Get indent information
-        ind_pre_col =
-            crate::cursor::with_buf_line(crate::cursor::curbuf(), cursor_pos().line, |s| {
-                leading_ascii_blanks(s) as i32
-            });
+        ind_pre_col = crate::cursor::with_buf_line(crate::cursor::curbuf(), cursor().line, |s| {
+            leading_ascii_blanks(s) as i32
+        });
         ind_pre_vcol = crate::value::indent::retired::entry_get_indent();
         pre_textlen =
             crate::cursor::buf_line_len(crate::cursor::curbuf(), oap.start.line) - bd.textcol;
@@ -3744,10 +3731,10 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
     }
 
     if oap.operation == OP_APPEND {
-        if motion_type == MT_BLOCK_WISE && cursor_pos().extra == 0 {
+        if motion_type == MT_BLOCK_WISE && cursor().extra == 0 {
             // Move the cursor to the character right of the block.
             curwin_live_mut().write(win::SET_CURSWANT, 1);
-            let cur_pos = cursor_pos();
+            let cur_pos = cursor();
             let next_col =
                 crate::cursor::with_buf_line(crate::cursor::curbuf(), cur_pos.line, |s| {
                     let mut col = cur_pos.col;
@@ -3762,7 +3749,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
                     }
                     col
                 });
-            with_cursor_mut(|cur| cur.col = next_col);
+            set_cursor_col(next_col);
             if bd.is_short != 0 && bd.is_max == 0 {
                 // First line was too short, make it longer and adjust the
                 // values in "bd".
@@ -3775,11 +3762,11 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
                 bd.textlen += bd.endspaces;
             }
         } else {
-            set_cursor_pos(oap.end);
+            set_cursor(oap.end);
             crate::cursor::check_cursor_col(crate::cursor::curwin());
 
             // Works just like an 'i'nsert on the next character.
-            if crate::cursor::buf_line_len(crate::cursor::curbuf(), cursor_pos().line) != 0
+            if crate::cursor::buf_line_len(crate::cursor::curbuf(), cursor().line) != 0
                 && oap.start_column != oap.end_column
             {
                 let _ = crate::cursor::reovim_inc_cursor();
@@ -3788,7 +3775,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
     }
 
     let t1 = oap.start;
-    let start_insert = cursor_pos();
+    let start_insert = cursor();
     let _ = crate::input::edit::machine::reovim_edit(0, false, count1);
 
     // When a tab was inserted, and the characters in front of the tab
@@ -3802,7 +3789,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
     // If user has moved off this line, we don't know what to do, so do
     // nothing.
     // Also don't repeat the insert when Insert mode ended with CTRL-C.
-    if cursor_pos().line != oap.start.line || reovim_base::editor_globals::got_int() {
+    if cursor().line != oap.start.line || reovim_base::editor_globals::got_int() {
         return;
     }
 
@@ -3814,7 +3801,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
         // if indent kicked in, the firstline might have changed
         // but only do that, if the indent actually increased
         let ind_post_col =
-            crate::cursor::with_buf_line(crate::cursor::curbuf(), cursor_pos().line, |s| {
+            crate::cursor::with_buf_line(crate::cursor::curbuf(), cursor().line, |s| {
                 leading_ascii_blanks(s) as i32
             });
         if curbuf_live().read(buf::OP_START).col > ind_pre_col && ind_post_col > ind_pre_col {
@@ -3918,7 +3905,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
                 block_insert(oap, &ins_text, oap.operation == OP_INSERT, &mut bd);
             }
 
-            with_cursor_mut(|cur| cur.col = oap.start.col);
+            set_cursor_col(oap.start.col);
             crate::cursor::check_cursor(crate::cursor::curwin());
         }
     }
@@ -4022,7 +4009,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     return 0;
                 }
 
-                for lnum in cursor_pos().line..=oap.end.line {
+                for lnum in cursor().line..=oap.end.line {
                     block_prep(oap, &mut bd, lnum, true);
                     if bd.textlen == 0 {
                         // nothing to delete
@@ -4030,8 +4017,8 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     }
 
                     // Adjust cursor position for tab replaced by spaces and 'lbr'.
-                    if lnum == cursor_pos().line {
-                        with_cursor_mut(|cur| {
+                    if lnum == cursor().line {
+                        update_cursor(|cur| {
                             cur.col = bd.textcol + bd.startspaces;
                             cur.extra = 0;
                         });
@@ -4057,7 +4044,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                 }
 
                 crate::cursor::check_cursor_col(crate::cursor::curwin());
-                let cpos = cursor_pos();
+                let cpos = cursor();
                 ops_hf::changed_lines_col(cpos.line, cpos.col, oap.end.line + 1);
                 oap.line_count = 0; // no lines deleted
             } else if oap.motion == MT_LINE_WISE {
@@ -4066,10 +4053,10 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     // cursor to the next line.  Save the current line number, if the
                     // last line is deleted it may be changed.
                     if oap.line_count > 1 {
-                        let lnum = cursor_pos().line;
-                        with_cursor_mut(|cur| cur.line += 1);
+                        let lnum = cursor().line;
+                        update_cursor(|cur| cur.line += 1);
                         crate::storage::change::retired::del_lines(oap.line_count - 1, true);
-                        with_cursor_mut(|cur| cur.line = lnum);
+                        set_cursor_line(lnum);
                     }
                     if !u_save_cursor() {
                         return 0;
@@ -4079,7 +4066,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     if curbuf_live().read(buf::AUTOINDENT) != 0 {
                         crate::input::edit::motion::reovim_beginline(0x01);
                         reovim_base::editor_globals::set_did_ai(true);
-                        reovim_base::editor_globals::set_ai_col(cursor_pos().col);
+                        reovim_base::editor_globals::set_ai_col(cursor().col);
                     } else {
                         crate::input::edit::motion::reovim_beginline(0);
                     }
@@ -4113,14 +4100,14 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                         let _ = crate::cursor::reovim_coladvance_force(
                             crate::cursor::reovim_getviscol2(oap.start.col, oap.start.extra),
                         );
-                        oap.start = cursor_pos();
+                        oap.start = cursor();
                         if oap.line_count == 1 {
                             let _ =
                                 crate::cursor::reovim_coladvance(crate::cursor::curwin(), endcol);
-                            let cpos = cursor_pos();
+                            let cpos = cursor();
                             oap.end.col = cpos.col;
                             oap.end.extra = cpos.extra;
-                            set_cursor_pos(oap.start);
+                            set_cursor(oap.start);
                         }
                     }
 
@@ -4133,12 +4120,12 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                         if !u_save(oap.end.line - 1, oap.end.line + 1) {
                             return 0;
                         }
-                        set_cursor_pos(oap.end);
+                        set_cursor(oap.end);
                         let _ = crate::cursor::reovim_coladvance_force(
                             crate::cursor::reovim_getviscol2(oap.end.col, oap.end.extra),
                         );
-                        oap.end = cursor_pos();
-                        set_cursor_pos(oap.start);
+                        oap.end = cursor();
+                        set_cursor(oap.start);
                     }
                     mb_adjust_opend(oap);
                 }
@@ -4155,7 +4142,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     // if 'cpoptions' contains '$', display '$' at end of change
                     if cpo_has(cpo::DOLLAR)
                         && oap.operation == OP_CHANGE
-                        && oap.end.line == cursor_pos().line
+                        && oap.end.line == cursor().line
                         && !oap.visual
                     {
                         crate::input::edit::ui::reovim_display_dollar(
@@ -4183,7 +4170,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
 
                         // When deleted a char in the line, reset coladd.
                         if crate::cursor::reovim_gchar_cursor() != 0 {
-                            with_cursor_mut(|cur| cur.extra = 0);
+                            update_cursor(|cur| cur.extra = 0);
                         }
                     }
 
@@ -4192,14 +4179,14 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     // delete characters between lines
 
                     // save deleted and changed lines for undo
-                    if !u_save(cursor_pos().line - 1, cursor_pos().line + oap.line_count) {
+                    if !u_save(cursor().line - 1, cursor().line + oap.line_count) {
                         return 0;
                     }
 
                     reovim_base::editor_globals::set_curbuf_splice_pending(
                         reovim_base::editor_globals::curbuf_splice_pending() + 1,
                     );
-                    let startpos = cursor_pos(); // start position for delete
+                    let startpos = cursor(); // start position for delete
                     let deleted_bytes = get_region_bytecount(
                         crate::cursor::curbuf(),
                         startpos.line,
@@ -4209,16 +4196,16 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     ) + i64::from(inclusive);
                     crate::storage::change::retired::truncate_line(1); // delete from cursor to end of line
 
-                    let curpos = cursor_pos(); // remember curwin->w_cursor
-                    with_cursor_mut(|cur| cur.line += 1);
+                    let curpos = cursor(); // remember curwin->w_cursor
+                    update_cursor(|cur| cur.line += 1);
 
                     crate::storage::change::retired::del_lines(oap.line_count - 2, false);
 
                     // delete from start of line until op_end
                     let n = oap.end.col + 1 - i32::from(!inclusive);
-                    with_cursor_mut(|cur| cur.col = 0);
+                    set_cursor_col(0);
                     del_bytes(n, !virt, use_delcombine);
-                    set_cursor_pos(curpos); // restore curwin->w_cursor
+                    set_cursor(curpos); // restore curwin->w_cursor
                     do_join(2, false, false, false, false);
                     reovim_base::editor_globals::set_curbuf_splice_pending(
                         reovim_base::editor_globals::curbuf_splice_pending() - 1,
@@ -4332,26 +4319,26 @@ fn apply_pending_motion_force(oap: &mut OperatorArguments) {
 
 fn adjust_pending_fold_and_bounds(oap: &mut OperatorArguments) {
     let visual_active = reovim_base::editor_globals::visual_active();
-    if pos_lt(oap.start, cursor_pos()) {
+    if pos_lt(oap.start, cursor()) {
         // Include folded lines completely.
         if !visual_active {
             if let Some((first, _)) = crate::fold::finish::closed_fold(oap.start.line) {
                 oap.start.line = first;
                 oap.start.col = 0;
             }
-            let cur = cursor_pos();
+            let cur = cursor();
             if (cur.col > 0 || oap.inclusive || oap.motion == MT_LINE_WISE)
                 && let Some((_, last)) = crate::fold::finish::closed_fold(cur.line)
             {
                 let end_len = crate::cursor::buf_line_len(crate::cursor::curbuf(), last);
-                with_cursor_mut(|c| {
+                update_cursor(|c| {
                     c.line = last;
                     c.col = end_len;
                 });
             }
         }
-        oap.end = cursor_pos();
-        set_cursor_pos(oap.start);
+        oap.end = cursor();
+        set_cursor(oap.start);
 
         // w_virtcol may have been updated; if the cursor goes back to its
         // previous position w_virtcol becomes invalid and isn't updated
@@ -4360,8 +4347,8 @@ fn adjust_pending_fold_and_bounds(oap: &mut OperatorArguments) {
     } else {
         // Include folded lines completely.
         if !visual_active && oap.motion == MT_LINE_WISE {
-            if let Some((first, _)) = crate::fold::finish::closed_fold(cursor_pos().line) {
-                with_cursor_mut(|c| {
+            if let Some((first, _)) = crate::fold::finish::closed_fold(cursor().line) {
+                update_cursor(|c| {
                     c.line = first;
                     c.col = 0;
                 });
@@ -4372,7 +4359,7 @@ fn adjust_pending_fold_and_bounds(oap: &mut OperatorArguments) {
             }
         }
         oap.end = oap.start;
-        oap.start = cursor_pos();
+        oap.start = cursor();
     }
 
     // Just in case lines were deleted that make the position invalid.
@@ -4587,7 +4574,7 @@ fn adjust_exclusive_linewise_end(oap: &mut OperatorArguments, cap_retval: i32) {
 #[allow(clippy::cognitive_complexity)]
 fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
     let lbr_saved = curwin_live().read(win::LINEBREAK) != 0;
-    let old_cursor = cursor_pos();
+    let old_cursor = cursor();
     let finish_op = reovim_base::editor_globals::finish_op();
     let visual_active: bool = reovim_base::editor_globals::visual_active();
 
@@ -4636,9 +4623,9 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                 // Redo of an operation on a Visual area. Use the same size from
                 // redo_VIsual.rv_line_count and redo_VIsual.rv_vcol.
                 let rv = redo_visual_get();
-                oap.start = cursor_pos();
+                oap.start = cursor();
                 let line_count = curbuf_live().line_count();
-                with_cursor_mut(|c| {
+                update_cursor(|c| {
                     c.line += rv.rv_line_count - 1;
                     c.line = c.line.min(line_count);
                 });
@@ -4677,15 +4664,15 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     && oap.operation != OP_DELETE
                 {
                     let vis: Position = reovim_base::editor_globals::VISUAL.get();
-                    let cur = cursor_pos();
+                    let cur = cursor();
                     if pos_lt(vis, cur) {
                         let mut v = vis;
                         v.col = 0;
                         reovim_base::editor_globals::VISUAL.set(v);
                         let clen = crate::cursor::buf_line_len(crate::cursor::curbuf(), cur.line);
-                        with_cursor_mut(|c| c.col = clen);
+                        set_cursor_col(clen);
                     } else {
-                        with_cursor_mut(|c| c.col = 0);
+                        set_cursor_col(0);
                         let vlen = crate::cursor::buf_line_len(crate::cursor::curbuf(), vis.line);
                         let mut v = vis;
                         v.col = vlen;
@@ -4773,7 +4760,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
 
                 OP_JOIN_NS | OP_JOIN => {
                     oap.line_count = oap.line_count.max(2);
-                    if cursor_pos().line + oap.line_count - 1 > curbuf_live().line_count() {
+                    if cursor().line + oap.line_count - 1 > curbuf_live().line_count() {
                         crate::input::reader::reovim_beep_flush();
                     } else {
                         do_join(
@@ -4865,7 +4852,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     // If 'equalprg' is empty, do the indenting internally.
                     if oap.operation == OP_INDENT && with_equalprg_bytes(<[u8]>::is_empty) {
                         // the callback picks lisp, 'indentexpr' or C indenting
-                        ops_hf::op_reindent_internal(core::ptr::from_mut(oap).cast::<c_void>());
+                        ops_hf::op_reindent_internal(oap);
                     } else {
                         op_colon(oap);
                     }
@@ -5013,7 +5000,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), old_col);
                 }
             } else {
-                set_cursor_pos(old_cursor);
+                set_cursor(old_cursor);
             }
             crate::value::normal_mode::reovim_clearop(oap);
             reovim_base::editor_globals::set_motion_force(0);

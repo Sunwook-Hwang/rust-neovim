@@ -11,6 +11,7 @@ use crate::{
     },
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::window_cursor::{cursor, set_cursor, set_cursor_line, update_cursor};
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     WindowRef, buf, win,
@@ -51,25 +52,6 @@ fn curwin_ref() -> WindowRef {
 #[inline]
 fn curbuf_ref() -> BufferRef {
     curbuf_live().raw()
-}
-
-#[inline]
-fn cursor_pos() -> Position {
-    curwin_live().read(win::CURSOR)
-}
-
-#[inline]
-fn set_cursor_pos(pos: Position) {
-    curwin_live_mut().write(win::CURSOR, pos);
-}
-
-#[inline]
-fn with_cursor_mut<R>(f: impl FnOnce(&mut Position) -> R) -> R {
-    let mut live = curwin_live_mut();
-    let mut pos = live.read(win::CURSOR);
-    let out = f(&mut pos);
-    live.write(win::CURSOR, pos);
-    out
 }
 
 #[inline]
@@ -211,7 +193,7 @@ fn save(a: i32, b: i32) -> bool {
 
 #[inline]
 fn save_cursor() -> bool {
-    let line = cursor_pos().line;
+    let line = cursor().line;
     save(if line > 0 { line - 1 } else { 0 }, line + 1)
 }
 
@@ -264,7 +246,7 @@ fn changed_lines(first: i32, col: i32, last: i32, extra: i32) {
 }
 
 #[inline]
-fn changed_bytes(line: i32, col: i32) {
+pub(crate) fn changed_bytes(line: i32, col: i32) {
     // SAFETY: Single-threaded editor runtime; `curbuf` change tracking is live.
     unsafe { change::views::reovim_change_bytes(line, col) }
 }
@@ -718,7 +700,7 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
         if flags & 8 != 0 {
             stuff_ascii_readbuff(b"j0");
         } else {
-            let pos = cursor_pos();
+            let pos = cursor();
             let (past, at_end) = crate::cursor::with_buf_line(curbuf_ref(), pos.line, |bytes| {
                 let col = (pos.col.max(0) as usize).min(bytes.len());
                 let tail = &bytes[col..];
@@ -735,7 +717,7 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
         stuff_ascii_readbuff(b"g'[");
     }
     if command == 97 {
-        let line = cursor_pos().line;
+        let line = cursor().line;
         save(line, line + 1);
     }
 }
@@ -756,8 +738,8 @@ fn put_blockwise(
     mut added: i32,
 ) -> i32 {
     let win = curwin_ref();
-    let first_line = cursor_pos().line;
-    let mut col = cursor_pos().col;
+    let first_line = cursor().line;
+    let mut col = cursor().col;
     let mut increment = 0;
     let mut text_col = 0;
     let mut total = 0usize;
@@ -766,28 +748,28 @@ fn put_blockwise(
 
     if direction == 1 && ch != 0 {
         if ve == 4 {
-            with_cursor_mut(|pos| {
+            update_cursor(|pos| {
                 crate::cursor::plines::vcol(win, pos, Some(&mut col), None, Some(&mut end_col));
             });
         } else {
-            with_cursor_mut(|pos| {
+            update_cursor(|pos| {
                 crate::cursor::plines::vcol(win, pos, None, None, Some(&mut col));
             });
         }
-        let pos = cursor_pos();
+        let pos = cursor();
         let step = crate::cursor::with_buf_line(curbuf_ref(), pos.line, |line_bytes| {
             let c = (pos.col.max(0) as usize).min(line_bytes.len());
             cluster_len(&line_bytes[c..]) as i32
         });
-        with_cursor_mut(|c| c.col += step);
+        update_cursor(|c| c.col += step);
         col += 1;
     } else {
-        with_cursor_mut(|pos| {
+        update_cursor(|pos| {
             crate::cursor::plines::vcol(win, pos, Some(&mut col), None, Some(&mut end_col));
         });
     }
 
-    with_cursor_mut(|c| {
+    update_cursor(|c| {
         col += c.extra;
         if ve == 4 && (c.extra > 0 || end_col == c.col) {
             if direction == 1 && ch == 0 {
@@ -812,14 +794,14 @@ fn put_blockwise(
     for (index, bytes) in entries.iter().enumerate() {
         let mut appended = 0;
         let total_lines = line_count();
-        if cursor_pos().line > total_lines {
+        if cursor().line > total_lines {
             if append_one(total_lines, c"") == 0 {
                 break;
             }
             added += 1;
             appended = 1;
         }
-        let cur_line = cursor_pos().line;
+        let cur_line = cursor().line;
         let scan = scan_block_columns(
             win,
             &mut context,
@@ -882,7 +864,7 @@ fn put_blockwise(
         total = inserted;
         replace(cur_line, built);
         splice_columns(cur_line - 1, text_col, deleted, total as i32 + appended);
-        with_cursor_mut(|c| {
+        update_cursor(|c| {
             c.line += 1;
             if index == 0 {
                 c.col += before;
@@ -896,7 +878,7 @@ fn put_blockwise(
         op_start().line + entries.len() as i32 - added,
         added,
     );
-    let mut end_pos = cursor_pos();
+    let mut end_pos = cursor();
     set_op_start(Position {
         line: first_line,
         ..end_pos
@@ -908,9 +890,9 @@ fn put_blockwise(
     if flags & 2 != 0 {
         let mut new_cur = end_pos;
         new_cur.col = (new_cur.col + 1).min(line_len(new_cur.line));
-        set_cursor_pos(new_cur);
+        set_cursor(new_cur);
     } else {
-        with_cursor_mut(|c| c.line = first_line);
+        set_cursor_line(first_line);
     }
     added
 }
@@ -980,9 +962,9 @@ fn put_charwise_single(
             head_offset =
                 utf_head_off_slice(built.as_slice(), col.max(0) as usize + total - 1) as i32;
             replace(number, built);
-            if number == cursor_pos().line {
+            if number == cursor().line {
                 crate::cursor::win_flags_and_not(win, VIEWPORT_CLEAR_MASK);
-                with_cursor_mut(|c| c.col += total as i32 - 1);
+                update_cursor(|c| c.col += total as i32 - 1);
             }
             changed_bytes(number, col);
             splice_columns(number - 1, col, 0, total as i32);
@@ -995,13 +977,13 @@ fn put_charwise_single(
         }
     }
 
-    let mut end_pos = cursor_pos();
+    let mut end_pos = cursor();
     end_pos.col -= head_offset;
     set_op_end(end_pos);
     if total != 0 && (reovim_base::editor_globals::restart_edit() != 0 || flags & 2 != 0) {
-        with_cursor_mut(|c| c.col += 1);
+        update_cursor(|c| c.col += 1);
     } else {
-        with_cursor_mut(|c| c.col -= head_offset);
+        update_cursor(|c| c.col -= head_offset);
     }
 }
 
@@ -1057,7 +1039,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
             append_one(number, &tail_line);
             new_line += 1;
             replace(number, head_line);
-            with_cursor_mut(|c| c.line = number);
+            set_cursor_line(number);
             index = 1;
         }
         if flags & 1 == 0 && index < size {
@@ -1089,8 +1071,8 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
             number += 1;
             added += 1;
             if flags & 1 != 0 {
-                let old_pos = cursor_pos();
-                with_cursor_mut(|c| c.line = number);
+                let old_pos = cursor();
+                set_cursor_line(number);
                 let is_last = repeat == count && index == size - 1;
                 if is_last {
                     length_diff = line_len(number);
@@ -1107,7 +1089,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
                     &mut indent_diff,
                 );
                 indent::reovim_set_indent(computed, 8);
-                set_cursor_pos(old_pos);
+                set_cursor(old_pos);
                 if is_last {
                     length_diff -= line_len(number);
                 }
@@ -1158,7 +1140,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
         mode,
     );
     if motion == 0 {
-        changed_lines(cursor_pos().line, col, cursor_pos().line + 1, added);
+        changed_lines(cursor().line, col, cursor().line + 1, added);
     } else {
         let start_line = op_start().line;
         changed_lines(start_line, 0, start_line, added);
@@ -1182,7 +1164,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
     });
 
     if flags & 4 != 0 {
-        with_cursor_mut(|c| c.line = number);
+        set_cursor_line(number);
         edit::motion::reovim_beginline(5);
     } else if flags & 2 != 0 {
         if motion == 1 {
@@ -1192,7 +1174,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
             } else {
                 number + 1
             };
-            with_cursor_mut(|c| {
+            update_cursor(|c| {
                 c.line = target_line;
                 c.col = 0;
             });
@@ -1200,9 +1182,9 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
             let target = Position {
                 line: new_line,
                 col,
-                ..cursor_pos()
+                ..cursor()
             };
-            set_cursor_pos(target);
+            set_cursor(target);
             let mut end_pos = target;
             if col > 1 {
                 end_pos.col = col - 1;
@@ -1210,7 +1192,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
             set_op_end(end_pos);
         }
     } else if motion == 1 {
-        with_cursor_mut(|c| {
+        update_cursor(|c| {
             c.col = 0;
             if direction == 1 {
                 c.line += 1;
@@ -1218,7 +1200,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
         });
         edit::motion::reovim_beginline(5);
     } else {
-        set_cursor_pos(new_cursor);
+        set_cursor(new_cursor);
     }
     added
 }
@@ -1236,7 +1218,7 @@ fn do_put_inner(
     if crate::input::complete::tail::reovim_ins_compl_preinsert_effect() {
         crate::input::complete::reovim_ins_compl_delete(false);
     }
-    let cur = cursor_pos();
+    let cur = cursor();
     set_op_start(cur);
     set_op_end(cur);
     if name == 46 && reg.is_none() {
@@ -1262,7 +1244,7 @@ fn do_put_inner(
         None
     };
 
-    let cur_line = cursor_pos().line;
+    let cur_line = cursor().line;
     if !is_terminal() && !save(cur_line, cur_line + 1) {
         return;
     }
@@ -1293,7 +1275,7 @@ fn do_put_inner(
                 if !save_cursor() {
                     break 'body;
                 }
-                let pos = cursor_pos();
+                let pos = cursor();
                 let (split_idx, tail_buf, head_buf) =
                     crate::cursor::with_buf_line(curbuf_ref(), pos.line, |cur_slice| {
                         let orig_col = (pos.col.max(0) as usize).min(cur_slice.len());
@@ -1316,10 +1298,10 @@ fn do_put_inner(
                 update_changes(pos.line, 1, 1);
             }
             if flags & 32 != 0 {
-                set_cursor_pos(curbuf_live().read(BUF_VISUAL_END));
+                set_cursor(curbuf_live().read(BUF_VISUAL_END));
                 direction = 1;
             }
-            let cur = cursor_pos();
+            let cur = cursor();
             set_op_start(cur);
             set_op_end(cur);
         }
@@ -1331,13 +1313,13 @@ fn do_put_inner(
             break 'body;
         }
         if motion == 2 {
-            let cur = cursor_pos();
+            let cur = cursor();
             let bottom = (cur.line + entries.len() as i32 + 1).min(line_count() + 1);
             if !save(cur.line - 1, bottom) {
                 break 'body;
             }
         } else if motion == 1 {
-            let mut number = cursor_pos().line;
+            let mut number = cursor().line;
             if direction == -1 {
                 crate::input::edit::motion::fold_window(
                     curwin_ref(),
@@ -1367,8 +1349,8 @@ fn do_put_inner(
                 break 'body;
             }
             let target_line = if direction == 1 { number - 1 } else { number };
-            with_cursor_mut(|c| c.line = target_line);
-            set_op_start(cursor_pos());
+            set_cursor_line(target_line);
+            set_op_start(cursor());
         } else if !save_cursor() {
             break 'body;
         }
@@ -1379,14 +1361,14 @@ fn do_put_inner(
                 let should_advance = if direction == 1 {
                     tabstop_padding_at(virtual_col) != 1
                 } else {
-                    cursor_pos().extra > 0
+                    cursor().extra > 0
                 };
                 if should_advance {
                     crate::cursor::retired::entry_coladvance_force(virtual_col);
                 } else {
-                    with_cursor_mut(|c| c.extra = 0);
+                    update_cursor(|c| c.extra = 0);
                 }
-            } else if cursor_pos().extra > 0 || character() == 0 {
+            } else if cursor().extra > 0 || character() == 0 {
                 crate::cursor::retired::entry_coladvance_force(
                     crate::cursor::retired::entry_getviscol() + i32::from(direction == 1),
                 );
@@ -1396,12 +1378,12 @@ fn do_put_inner(
         if motion == 2 {
             added = put_blockwise(entries, width, direction, count, flags, ve, added);
         } else {
-            let mut number = cursor_pos().line;
-            let mut col = cursor_pos().col;
+            let mut number = cursor().line;
+            let mut col = cursor().col;
             let yank_length = entries[0].size as i32;
             if motion == 0 {
                 if direction == 1 && character() != 0 {
-                    let pos = cursor_pos();
+                    let pos = cursor();
                     let bytes =
                         crate::cursor::with_buf_line(curbuf_ref(), pos.line, |line_bytes| {
                             let c = (pos.col.max(0) as usize).min(line_bytes.len());
@@ -1409,17 +1391,17 @@ fn do_put_inner(
                         });
                     col += bytes;
                     if yank_length != 0 {
-                        with_cursor_mut(|c| c.col += bytes);
+                        update_cursor(|c| c.col += bytes);
                         let mut e = op_end();
                         e.col += bytes;
                         set_op_end(e);
                     }
                 }
-                set_op_start(cursor_pos());
+                set_op_start(cursor());
             } else if direction == -1 {
                 number -= 1;
             }
-            let new_cursor = cursor_pos();
+            let new_cursor = cursor();
             if motion == 0 && entries.len() == 1 {
                 put_charwise_single(entries, number, col, count, flags);
             } else {
@@ -1442,11 +1424,11 @@ fn do_put_inner(
 
         msgmore(added);
         curwin_live_mut().write(win::SET_CURSWANT, 1);
-        let cur_pos = cursor_pos();
+        let cur_pos = cursor();
         let len = line_len(cur_pos.line);
         if cur_pos.col > len {
             let (clamped_col, extra) = clamp_put_cursor_col(cur_pos.col, len, ve);
-            with_cursor_mut(|c| {
+            update_cursor(|c| {
                 if ve == 4 {
                     c.extra = extra;
                 }

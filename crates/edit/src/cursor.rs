@@ -560,7 +560,7 @@ fn buf_line_ptr(b: BufferRef, line: i32) -> *mut u8 {
 }
 
 /// Safe grapheme-cluster cursor over a borrowed NUL-terminated memline buffer.
-struct LineWalker<'a> {
+pub(crate) struct LineWalker<'a> {
     bytes_with_nul: &'a [u8],
     base: *mut u8,
     ci: crate::render::StrCharInfo,
@@ -577,31 +577,82 @@ impl LineWalker<'_> {
         self.bytes_with_nul
     }
 
+    /// The text of the line without the NUL.
     #[inline]
-    fn offset(&self) -> usize {
+    pub(crate) fn text(&self) -> &[u8] {
+        &self.bytes_with_nul[..self.bytes_with_nul.len() - 1]
+    }
+
+    /// Prepares `ctx` for the characters of this line. The result goes into `char_size`.
+    #[inline]
+    pub(crate) fn init_size(
+        &self,
+        ctx: &mut CharacterSizeContext,
+        win: WindowRef,
+        line: i32,
+    ) -> bool {
+        plines::init(ctx, win, line, self.base)
+    }
+
+    #[inline]
+    fn decode(&self, at: usize) -> crate::render::StrCharInfo {
+        decode_cstr_char_info(&self.bytes_with_nul[at..], self.base.wrapping_add(at))
+    }
+
+    /// The character at byte `at` and the offset of the character after it.
+    #[inline]
+    pub(crate) fn char_at(&self, at: usize) -> (i32, usize) {
+        let ci = self.decode(at);
+        let next = plines::next(ci);
+        (ci.chr.value, next.ptr as usize - self.base as usize)
+    }
+
+    /// Cells the character at byte `at` takes when it starts at column `col`.
+    #[inline]
+    pub(crate) fn width_at(
+        &self,
+        ctx: &mut CharacterSizeContext,
+        fast: bool,
+        at: usize,
+        col: i32,
+    ) -> i32 {
+        plines::size_decoded(ctx, fast, self.decode(at), col).width
+    }
+
+    #[inline]
+    pub(crate) fn offset(&self) -> usize {
         (self.ci.ptr as usize)
             .saturating_sub(self.base as usize)
             .min(self.bytes_with_nul.len().saturating_sub(1))
     }
 
     #[inline]
-    fn is_nul(&self) -> bool {
+    pub(crate) fn is_nul(&self) -> bool {
         self.bytes_with_nul[self.offset()] == 0
     }
 
     #[inline]
-    fn char_size(&self, ctx: &mut CharacterSizeContext, fast: bool, col: i32) -> CharSize {
+    pub(crate) fn char_size(
+        &self,
+        ctx: &mut CharacterSizeContext,
+        fast: bool,
+        col: i32,
+    ) -> CharSize {
         plines::size_decoded(ctx, fast, self.ci, col)
     }
 
     #[inline]
-    fn advance(&mut self) {
+    pub(crate) fn advance(&mut self) {
         self.ci = plines::next(self.ci);
     }
 }
 
 #[inline]
-fn with_line_walker<R>(b: BufferRef, line: i32, f: impl FnOnce(LineWalker<'_>) -> R) -> R {
+pub(crate) fn with_line_walker<R>(
+    b: BufferRef,
+    line: i32,
+    f: impl FnOnce(LineWalker<'_>) -> R,
+) -> R {
     with_buf_line_cstr_raw(b, line, |bytes_with_nul, base| {
         let ci = decode_cstr_char_info(bytes_with_nul, base);
         f(LineWalker {
@@ -613,10 +664,26 @@ fn with_line_walker<R>(b: BufferRef, line: i32, f: impl FnOnce(LineWalker<'_>) -
 }
 
 #[inline]
-fn replace_curbuf_line(line: i32, newline: XmallocLineBuf) {
+pub(crate) fn replace_curbuf_line(line: i32, newline: XmallocLineBuf) {
     // SAFETY: Transfers ownership of `xmalloc`-allocated NUL-terminated `newline` to `ml_replace`.
     unsafe {
         crate::storage::memline::native::ml_replace(line, newline.into_xmalloc_cstr(), false);
+    }
+}
+
+/// Inserts `text` before the cursor and moves the cursor behind it.
+pub(crate) fn insert_text(text: &[u8]) {
+    // SAFETY: `text` is readable for its length and the insertion only reads it.
+    unsafe {
+        crate::storage::change::retired::ins_str(text.as_ptr().cast_mut(), text.len());
+    }
+}
+
+/// Inserts `text` the way typed characters go in: Replace mode overwrites with them.
+pub(crate) fn insert_bytes(text: &[u8]) {
+    // SAFETY: `text` is readable for its length and the insertion only reads it.
+    unsafe {
+        crate::storage::change::retired::ins_bytes_len(text.as_ptr().cast_mut(), text.len());
     }
 }
 

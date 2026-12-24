@@ -1,6 +1,7 @@
 //! Insert controller state dispatches completion and indent decisions directly in Rust.
 use crate::input::{complete, state::VimState};
 use core::ffi::c_void;
+use reovim_base::window_cursor::{cursor, set_cursor_col, update_cursor};
 /// Every former `ControllerHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&ControllerHost` pointers.
 #[repr(C)]
@@ -118,7 +119,7 @@ pub fn reovim_ins_apply_autocmds(event: i32) -> i32 {
             super::buffer().cast(),
         );
         if event != LEAVE_EVENT && tick != *super::buffer().add(CHANGED_TICK_OFFSET).cast::<i64>() {
-            let line = (*super::cursor()).line;
+            let line = cursor().line;
             crate::storage::undo::reovim_undo_save_current(line, line + 1);
         }
         i32::from(result)
@@ -157,13 +158,13 @@ pub fn reovim_ins_ctrl_() {
                 if old == 0 {
                     break;
                 }
-                (*super::cursor()).col += 1;
+                update_cursor(|pos| pos.col += 1);
             }
         }
         reovim_base::option_values::REVINS.set(!reovim_base::option_values::REVINS.get());
         let revins_on = *crate::input::state::state_hf::mode() == 16
             && reovim_base::option_values::REVINS.get();
-        let col = (*super::cursor()).col;
+        let col = cursor().col;
         super::with_edit_state(|s| {
             s.revins.on = revins_on;
             if revins_on {
@@ -213,11 +214,11 @@ pub fn reovim_ins_del() {
             return;
         }
         if crate::input::edit::lifecycle::cursor_character() == 0 {
-            let column = (*super::cursor()).col;
+            let column = cursor().col;
             if !backspace_allowed(108) || join(2, false, true, false, false) == 0 {
                 crate::input::edit::movement::beep(BACKSPACE_BEEP);
             } else {
-                (*super::cursor()).col = column;
+                set_cursor_col(column);
                 if *crate::input::state::state_hf::mode() & 0x200 != 0
                     && reovim_base::editor_globals::orig_line_count()
                         > *super::buffer()
@@ -264,7 +265,7 @@ pub fn reovim_ins_ctrl_g() {
                         s.ins_need_undo = true;
                         s.update_insstart_orig = false;
                     });
-                    reovim_base::editor_globals::INSSTART.set(*super::cursor());
+                    reovim_base::editor_globals::INSSTART.set(cursor());
                 }
                 85 => super::with_edit_state(|s| s.undo_sync.arm_skip()),
                 27 => {}

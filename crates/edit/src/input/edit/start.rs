@@ -2,6 +2,7 @@
 use super::{controller::InsertState, cursor};
 use crate::input::{buffer, complete};
 use core::ffi::c_void;
+use reovim_base::window_cursor::{set_cursor, update_cursor};
 /// `EVENT_INSERTLEAVE`.
 pub(crate) const LEAVE_EVENT: i32 = 74;
 /// `EVENT_INSERTENTER`.
@@ -32,7 +33,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         super::with_edit_state(|st| st.update_insstart_orig = true);
         complete::reovim_ins_compl_clear();
         if !matches!((*s).command_character, 114 | 118) {
-            let saved = *cursor();
+            let saved = cursor();
             let name = if (*s).command_character == 82 {
                 c"r"
             } else if (*s).command_character == 86 {
@@ -54,7 +55,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             if reovim_base::editor_globals::need_highlight_changed() {
                 highlight();
             }
-            let current = *cursor();
+            let current = cursor();
             if (current.line != saved.line
                 || current.col != saved.col
                 || current.extra != saved.extra)
@@ -67,11 +68,9 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
                         .cast::<i32>()
             {
                 let saved_mode = *mode;
-                *cursor() = saved;
+                set_cursor(saved);
                 *mode = 16;
-                crate::input::edit::lifecycle::check_column(
-                    *crate::input::buffer::buffer_hf::current_window(),
-                );
+                crate::input::edit::lifecycle::check_column(crate::cursor::curwin());
                 *mode = saved_mode;
             }
         }
@@ -79,7 +78,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             reovim_base::editor_globals::INSSTART
                 .set(reovim_base::editor_globals::WHERE_PASTE_STARTED.get());
         } else {
-            reovim_base::editor_globals::INSSTART.set(*cursor());
+            reovim_base::editor_globals::INSSTART.set(cursor());
             if (*s).start_line != 0 {
                 reovim_base::editor_globals::INSSTART.update(|p| p.col = 0);
             }
@@ -160,7 +159,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             );
             crate::input::edit::redraw::cursor_want();
             if (reovim_base::editor_globals::ins_at_eol()
-                && (*cursor()).line == super::with_edit_state(|st| st.o_lnum))
+                && cursor().line == super::with_edit_state(|st| st.o_lnum))
                 || *(*crate::input::buffer::buffer_hf::current_window())
                     .cast::<u8>()
                     .add(crate::input::edit::movement::WANT_OFFSET)
@@ -170,17 +169,17 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
                         .add(crate::input::edit::ui::VIRTUAL_COLUMN)
                         .cast::<i32>()
             {
-                let p = super::arrow::current_line().add((*cursor()).col as usize);
+                let p = super::arrow::current_line().add(cursor().col as usize);
                 if *p != 0 {
                     if *p.add(1) == 0 {
-                        (*cursor()).col += 1;
+                        update_cursor(|pos| pos.col += 1);
                     } else {
                         (*s).index = crate::grapheme::reovim_utfc_ptr2len(
                             p,
                             crate::value::mbyte::retired::utf_composinglike,
                         );
                         if *p.add((*s).index as usize) == 0 {
-                            (*cursor()).col += (*s).index;
+                            update_cursor(|pos| pos.col += (*s).index);
                         }
                     }
                 }
@@ -211,11 +210,8 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         }
         crate::input::edit::controller::cursor_shape();
         crate::input::digraph::reovim_do_digraph(-1);
-        let inserted = buffer::reovim_get_inserted();
-        super::with_edit_state(|st| st.new_insert_skip = inserted.size as i32);
-        if !inserted.data.is_null() {
-            crate::allocation::reovim_xfree(inserted.data.cast());
-        }
+        let skip = buffer::inserted_text().map_or(0, |text| text.len() as i32);
+        super::with_edit_state(|st| st.new_insert_skip = skip);
         reovim_base::editor_globals::set_old_indent(0);
         loop {
             crate::input::state::reovim_state_enter(&mut (*s).state);
@@ -225,7 +221,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             }
         }
         if reovim_base::editor_globals::ins_at_eol() {
-            let line = (*cursor()).line;
+            let line = cursor().line;
             super::with_edit_state(|st| st.o_lnum = line);
         }
         crate::input::edit::redraw::clear_popup();

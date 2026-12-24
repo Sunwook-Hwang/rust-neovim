@@ -56,12 +56,12 @@ unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
             reovim_base::editor_globals::set_did_cursorhold(true);
         }
         if complete::tail::reovim_ins_compl_active()
-            && (*cursor()).col >= complete::tail::reovim_ins_compl_col()
+            && cursor().col >= complete::tail::reovim_ins_compl_col()
             && complete::tail::reovim_ins_compl_has_shown_match()
             && super::super::complete::reovim_pum_wanted()
         {
             if ((*s).character == BACKSPACE || (*s).character == 8)
-                && (*cursor()).col > complete::tail::reovim_ins_compl_col()
+                && cursor().col > complete::tail::reovim_ins_compl_col()
             {
                 (*s).character = complete::reovim_ins_compl_bs();
                 if (*s).character == 0 {
@@ -319,7 +319,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                 ) - crate::options::reovim_get_scrolloff_value(
                     *crate::input::buffer::buffer_hf::current_window(),
                 )
-                && ((*super::cursor()).line
+                && (cursor().line
                     != *(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
                         .add(crate::input::edit::movement::TOP_LINE_OFFSET)
@@ -410,7 +410,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
             (*s).just_started = false;
             if complete::reovim_ins_compl_has_autocomplete()
                 && !buffer::reovim_char_avail()
-                && (*super::cursor()).col > 0
+                && cursor().col > 0
             {
                 (*s).character = crate::cursor::reovim_char_before_cursor();
                 if crate::unicode::reovim_isprint(

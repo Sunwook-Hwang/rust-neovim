@@ -863,7 +863,7 @@ pub fn reovim_ins_mouse(c: i32) {
     unsafe {
         let old = *crate::value::window::host::current_win();
         crate::input::edit::ui::reovim_undisplay_dollar();
-        let mut pos = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+        let pos = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
         ));
         if reovim_do_mouse(None, c, -1, 1, false) {
@@ -884,11 +884,11 @@ pub fn reovim_ins_mouse(c: i32) {
                     .field(reovim_state::typed_refs::buf::PROMPT_INSERT) = 65;
                 }
             }
-            crate::input::edit::arrow::reovim_start_arrow(
+            crate::input::edit::arrow::start_arrow(
                 if *crate::value::window::host::current_win() == old {
-                    &mut pos
+                    crate::input::edit::InsertEnd::At(pos)
                 } else {
-                    ptr::null_mut()
+                    crate::input::edit::InsertEnd::OtherBuffer
                 },
             );
             if *crate::value::window::host::current_win() != new

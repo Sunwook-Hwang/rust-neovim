@@ -2,6 +2,9 @@
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
 use core::ptr;
+use reovim_base::window_cursor::{
+    cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
+};
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf,
     win,
@@ -73,21 +76,6 @@ fn curbuf_live_mut<'a>() -> LiveBufferMut<'a> {
     crate::value::window::host::curbuf_live_mut().expect("live curbuf")
 }
 
-#[inline]
-fn cursor_pos() -> Position {
-    crate::cursor::cursor_pos(crate::cursor::curwin())
-}
-
-#[inline]
-fn with_cursor_mut<R>(f: impl FnOnce(&mut Position) -> R) -> R {
-    crate::cursor::with_cursor_mut(crate::cursor::curwin(), f)
-}
-
-#[inline]
-fn set_cursor_pos(pos: Position) {
-    with_cursor_mut(|cur| *cur = pos);
-}
-
 fn white(c: i32) -> bool {
     c == 32 || c == 9
 }
@@ -99,7 +87,7 @@ fn whitechar(c: i32) -> bool {
     if !white(c) {
         return false;
     }
-    let pos = cursor_pos();
+    let pos = cursor();
     let next_char = crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
         let next_idx = pos.col.max(0) as usize + 1;
         let tail = line.get(next_idx..).unwrap_or(&[]);
@@ -227,23 +215,23 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
             if flags & INSCHAR_FORMAT == 0 && leader_len == 0 && !has(b't') {
                 break;
             }
-            startcol = cursor_pos().col;
+            startcol = cursor().col;
             if startcol == 0 {
                 break;
             }
 
             // find column of textwidth border
             let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), textwidth);
-            let wantcol = cursor_pos().col;
+            let wantcol = cursor().col;
 
-            with_cursor_mut(|cur| cur.col = startcol);
+            set_cursor_col(startcol);
             foundcol = 0;
             let mut skip_pos = 0;
 
             // Find position to break at.
             // Stop at first entered white when 'formatoptions' has 'v'
             loop {
-                let cur = cursor_pos();
+                let cur = cursor();
                 if !((!fo_ins_blank && !has(b'v'))
                     || flags & INSCHAR_FORMAT != 0
                     || cur.line != reovim_base::editor_globals::INSSTART.get().line
@@ -258,11 +246,11 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                 }
                 if whitechar(cc) {
                     // remember position of blank just before text
-                    let end_col = cursor_pos().col;
+                    let end_col = cursor().col;
 
                     // find start of sequence of blanks
                     let mut wcc = 0; // counter for whitespace chars
-                    while cursor_pos().col > 0 && whitechar(cc) {
+                    while cursor().col > 0 && whitechar(cc) {
                         crate::cursor::reovim_dec_cursor();
                         cc = crate::cursor::reovim_gchar_cursor();
 
@@ -272,7 +260,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                             wcc += 1;
                         }
                     }
-                    if cursor_pos().col == 0 && whitechar(cc) {
+                    if cursor().col == 0 && whitechar(cc) {
                         break; // only spaces in front of text
                     }
 
@@ -283,32 +271,32 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                     }
 
                     // Don't break until after the comment leader
-                    if cursor_pos().col < leader_len {
+                    if cursor().col < leader_len {
                         break;
                     }
 
                     if has(b'1') {
                         // do not break after one-letter words
-                        if cursor_pos().col == 0 {
+                        if cursor().col == 0 {
                             break; // one-letter word at begin
                         }
                         // do not break "#a b" when 'tw' is 2
-                        if cursor_pos().col <= leader_len {
+                        if cursor().col <= leader_len {
                             break;
                         }
-                        col = cursor_pos().col;
+                        col = cursor().col;
                         crate::cursor::reovim_dec_cursor();
                         cc = crate::cursor::reovim_gchar_cursor();
 
                         if whitechar(cc) {
                             continue; // one-letter, continue
                         }
-                        with_cursor_mut(|cur| cur.col = col);
+                        set_cursor_col(col);
                     }
 
                     crate::cursor::reovim_inc_cursor();
 
-                    let cur_col = cursor_pos().col;
+                    let cur_col = cursor().col;
                     end_foundcol = end_col + 1;
                     foundcol = cur_col;
                     if cur_col <= wantcol {
@@ -319,18 +307,18 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                     let mut allow_break: bool;
 
                     // Break after or before a multi-byte character.
-                    if cursor_pos().col != startcol {
+                    if cursor().col != startcol {
                         // Don't break until after the comment leader
-                        if cursor_pos().col < leader_len {
+                        if cursor().col < leader_len {
                             break;
                         }
-                        col = cursor_pos().col;
+                        col = cursor().col;
                         crate::cursor::reovim_inc_cursor();
                         ncc = crate::cursor::reovim_gchar_cursor();
                         allow_break = retired::utf_allow_break(cc, ncc);
 
                         // If we have already checked this position, skip!
-                        let cur_col = cursor_pos().col;
+                        let cur_col = cursor().col;
                         if cur_col != skip_pos && allow_break {
                             foundcol = cur_col;
                             end_foundcol = foundcol;
@@ -338,15 +326,15 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                                 break;
                             }
                         }
-                        with_cursor_mut(|cur| cur.col = col);
+                        set_cursor_col(col);
                     }
 
-                    if cursor_pos().col == 0 {
+                    if cursor().col == 0 {
                         break;
                     }
 
                     ncc = cc;
-                    col = cursor_pos().col;
+                    col = cursor().col;
 
                     crate::cursor::reovim_dec_cursor();
                     cc = crate::cursor::reovim_gchar_cursor();
@@ -355,11 +343,11 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                         continue; // break with space
                     }
                     // Don't break until after the comment leader.
-                    if cursor_pos().col < leader_len {
+                    if cursor().col < leader_len {
                         break;
                     }
 
-                    with_cursor_mut(|cur| cur.col = col);
+                    set_cursor_col(col);
                     skip_pos = col;
 
                     allow_break = retired::utf_allow_break(cc, ncc);
@@ -397,15 +385,15 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
 
                             if allow_break {
                                 // Break only when we are not at end of line.
-                                foundcol = if ncc == 0 { 0 } else { cursor_pos().col };
+                                foundcol = if ncc == 0 { 0 } else { cursor().col };
                                 end_foundcol = foundcol;
                                 break;
                             }
-                            with_cursor_mut(|cur| cur.col = col);
+                            set_cursor_col(col);
                         }
                     }
                 }
-                if cursor_pos().col == 0 {
+                if cursor().col == 0 {
                     break;
                 }
                 crate::cursor::reovim_dec_cursor();
@@ -413,7 +401,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
 
             if foundcol == 0 {
                 // no spaces, cannot break line
-                with_cursor_mut(|cur| cur.col = startcol);
+                set_cursor_col(startcol);
                 break;
             }
 
@@ -432,21 +420,21 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
 
             // adjust startcol for spaces that will be deleted and
             // characters that will remain on top line
-            with_cursor_mut(|cur| cur.col = foundcol);
+            set_cursor_col(foundcol);
             loop {
                 cc = crate::cursor::reovim_gchar_cursor();
-                if !(whitechar(cc) && (!fo_white_par || cursor_pos().col < startcol)) {
+                if !(whitechar(cc) && (!fo_white_par || cursor().col < startcol)) {
                     break;
                 }
                 crate::cursor::reovim_inc_cursor();
             }
-            startcol -= cursor_pos().col;
+            startcol -= cursor().col;
             startcol = startcol.max(0);
 
             let mut saved_text = if is_vreplace {
                 // In MODE_VREPLACE state, we will backspace over the text to be
                 // wrapped, so save a copy now to put on the next line.
-                let cur_pos = cursor_pos();
+                let cur_pos = cursor();
                 let mut bytes =
                     crate::cursor::with_buf_line(crate::cursor::curbuf(), cur_pos.line, |line| {
                         let start = (cur_pos.col.max(0) as usize).min(line.len());
@@ -454,7 +442,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                         line[start..start + take].to_vec()
                     });
                 bytes.push(0);
-                with_cursor_mut(|cur| cur.col = orig_col);
+                set_cursor_col(orig_col);
 
                 // Backspace over characters that will move to the next line
                 if !fo_white_par {
@@ -464,7 +452,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
             } else {
                 // put cursor after pos. to break line
                 if !fo_white_par {
-                    with_cursor_mut(|cur| cur.col = foundcol);
+                    set_cursor_col(foundcol);
                 }
                 Vec::new()
             };
@@ -510,7 +498,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                     // recognize comments if needed...
                     if second_indent < 0 && has(b'n') {
                         second_indent =
-                            crate::value::indent::reovim_get_number_indent(cursor_pos().line - 1);
+                            crate::value::indent::reovim_get_number_indent(cursor().line - 1);
                     }
                     if second_indent >= 0 {
                         if (*retired::State()) & VREPLACE_FLAG != 0 {
@@ -546,7 +534,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                 // Check if cursor is not past the NUL off the line, cindent
                 // may have added or removed indent.
                 let len = crate::cursor::reovim_get_cursor_line_len();
-                with_cursor_mut(|cur| cur.col = (cur.col + startcol).min(len));
+                update_cursor(|cur| cur.col = (cur.col + startcol).min(len));
             }
 
             haveto_redraw = true;
@@ -798,7 +786,7 @@ fn auto_format(trailblank: bool, prev_line: bool) {
         return;
     }
 
-    let pos = cursor_pos();
+    let pos = cursor();
     let curbuf = crate::cursor::curbuf();
     let old_empty = crate::cursor::buf_line_len(curbuf, pos.line) == 0;
 
@@ -814,15 +802,15 @@ fn auto_format(trailblank: bool, prev_line: bool) {
     if !old_empty && !trailblank && wasatend {
         crate::cursor::reovim_dec_cursor();
         let mut cc = crate::cursor::reovim_gchar_cursor();
-        if !whitechar(cc) && cursor_pos().col > 0 && has(b'1') {
+        if !whitechar(cc) && cursor().col > 0 && has(b'1') {
             crate::cursor::reovim_dec_cursor();
         }
         cc = crate::cursor::reovim_gchar_cursor();
         if whitechar(cc) {
-            set_cursor_pos(pos);
+            set_cursor(pos);
             return;
         }
-        set_cursor_pos(pos);
+        set_cursor(pos);
     }
 
     // SAFETY: Single-threaded editor runtime; `State`, cursor line, and undo state are live.
@@ -844,7 +832,7 @@ fn auto_format(trailblank: bool, prev_line: bool) {
                 line.get(pos.col as usize - 1).copied().unwrap_or(0)
             });
             if whitechar(i32::from(prev_byte as i8)) {
-                set_cursor_pos(pos);
+                set_cursor(pos);
                 return;
             }
         }
@@ -866,8 +854,8 @@ fn auto_format(trailblank: bool, prev_line: bool) {
         // May start formatting in a previous line, so that after "x" a word is
         // moved to the previous line if it fits there now.  Only when this is not
         // the start of a paragraph.
-        if prev_line && !paragraph_start(cursor_pos().line) {
-            with_cursor_mut(|cur| cur.line -= 1);
+        if prev_line && !paragraph_start(cursor().line) {
+            update_cursor(|cur| cur.line -= 1);
             if retired::u_save_cursor() == FAIL {
                 return;
             }
@@ -880,14 +868,14 @@ fn auto_format(trailblank: bool, prev_line: bool) {
 
     format_lines(-1, false);
 
-    set_cursor_pos(reovim_base::editor_globals::SAVED_CURSOR.get());
+    set_cursor(reovim_base::editor_globals::SAVED_CURSOR.get());
     reovim_base::editor_globals::SAVED_CURSOR.update(|p| p.line = 0);
 
     let lines = curbuf_live().line_count();
     let curwin = crate::cursor::curwin();
-    if cursor_pos().line > lines {
+    if cursor().line > lines {
         // "cannot happen"
-        with_cursor_mut(|cur| cur.line = lines);
+        set_cursor_line(lines);
         let _ = crate::cursor::reovim_coladvance(curwin, MAXCOL);
     } else {
         crate::cursor::check_cursor_col(curwin);
@@ -899,8 +887,8 @@ fn auto_format(trailblank: bool, prev_line: bool) {
     // formatted.
     if !wasatend && has(b'w') {
         let len = crate::cursor::reovim_get_cursor_line_len();
-        let line_num = cursor_pos().line;
-        if cursor_pos().col == len {
+        let line_num = cursor().line;
+        if cursor().col == len {
             let newline = append_trailing_space_line(curbuf, line_num);
             // SAFETY: Transfers ownership of `xmalloc`-allocated NUL-terminated `newline` to `ml_replace`.
             unsafe {
@@ -1016,14 +1004,14 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
 
     // Place the cursor where the "gq" or "gw" command was given, so that "u"
     // can put it back there.
-    set_cursor_pos(oap.cursor_start);
+    set_cursor(oap.cursor_start);
 
     // SAFETY: Single-threaded editor runtime; `curbuf`, `cmdmod`, and redraw queue are live.
     unsafe {
         if retired::u_save(oap.start.line - 1, oap.end.line + 1) == FAIL {
             return;
         }
-        set_cursor_pos(oap.start);
+        set_cursor(oap.start);
 
         if oap.visual {
             // When there is no change: need to remove the Visual selection
@@ -1047,8 +1035,8 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
     // Leave the cursor at the first non-blank of the last formatted line.
     // If the cursor was moved one line back (e.g. with "Q}") go to the next
     // line, so "." will do the next lines.
-    if oap.end_adjusted && cursor_pos().line < curbuf_live().line_count() {
-        with_cursor_mut(|cur| cur.line += 1);
+    if oap.end_adjusted && cursor().line < curbuf_live().line_count() {
+        update_cursor(|cur| cur.line += 1);
     }
     crate::input::edit::motion::reovim_beginline(retired::BL_WHITE_FIX);
     old_line_count = curbuf_live().line_count() - old_line_count;
@@ -1059,11 +1047,11 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
     unsafe {
         if (*retired::cmdmod()) & CMOD_LOCKMARKS == 0 {
             // put '] mark on the end of the formatted area
-            curbuf_live_mut().write(buf::OP_END, cursor_pos());
+            curbuf_live_mut().write(buf::OP_END, cursor());
         }
 
         if keep_cursor {
-            set_cursor_pos(reovim_base::editor_globals::SAVED_CURSOR.get());
+            set_cursor(reovim_base::editor_globals::SAVED_CURSOR.get());
             reovim_base::editor_globals::SAVED_CURSOR.update(|p| p.line = 0);
 
             // formatting may have made the cursor position invalid
@@ -1166,7 +1154,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
     let mut second_indent: i32 = -1; // indent for second line (comment aware)
     let mut first_par_line = true;
     let mut need_set_indent = true; // set indent of next paragraph
-    let first_line = cursor_pos().line;
+    let first_line = cursor().line;
     let mut force_format = false;
 
     // length of a line to force formatting: 3 * 'tw'
@@ -1180,7 +1168,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
     let do_trail_white = has(b'w');
 
     // Get info about the previous and current line.
-    let cur_line = cursor_pos().line;
+    let cur_line = cursor().line;
     if cur_line > 1 {
         let prev_info = fmt_check_par(cur_line - 1, do_comments);
         is_not_par = prev_info.is_non_par;
@@ -1200,7 +1188,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
         is_end_par = !ends_in_white(cur_line - 1);
     }
 
-    with_cursor_mut(|cur| cur.line -= 1);
+    update_cursor(|cur| cur.line -= 1);
     let mut count = i64::from(line_count);
 
     // SAFETY: Single-threaded editor runtime; `State`, `got_int`, `p_smd`, undo, and buffer state are live.
@@ -1210,7 +1198,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
             let lines = || curbuf_live().line_count();
             // Advance to next paragraph.
             if advance {
-                with_cursor_mut(|cur| cur.line += 1);
+                update_cursor(|cur| cur.line += 1);
                 prev_is_end_par = is_end_par;
                 is_not_par = next_is_not_par;
                 leader_len = next_leader_len;
@@ -1218,7 +1206,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
             }
 
             // The last line to be formatted.
-            let line_now = cursor_pos().line;
+            let line_now = cursor().line;
             if count == 1 || line_now == lines() {
                 next_is_not_par = true;
                 next_leader_len = 0;
@@ -1323,7 +1311,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                     // put cursor on last non-space
                     (*retired::State()) = MODE_NORMAL; // don't go past end-of-line
                     let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), MAXCOL);
-                    while cursor_pos().col != 0 && space(crate::cursor::reovim_gchar_cursor()) {
+                    while cursor().col != 0 && space(crate::cursor::reovim_gchar_cursor()) {
                         crate::cursor::reovim_dec_cursor();
                     }
 
@@ -1369,7 +1357,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                 // first delete the leader from the second line.
                 if !is_end_par {
                     advance = false;
-                    with_cursor_mut(|cur| {
+                    update_cursor(|cur| {
                         cur.line += 1;
                         cur.col = 0;
                     });
@@ -1379,7 +1367,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                     if next_leader_len > 0 {
                         let _ = retired::del_bytes(next_leader_len, false, false);
                         crate::value::marks::reovim_mark_col_adjust(
-                            cursor_pos().line,
+                            cursor().line,
                             0,
                             0,
                             -next_leader_len,
@@ -1392,7 +1380,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                         if indent > 0 {
                             let _ = retired::del_bytes(indent, false, false);
                             crate::value::marks::reovim_mark_col_adjust(
-                                cursor_pos().line,
+                                cursor().line,
                                 0,
                                 0,
                                 -indent,
@@ -1400,7 +1388,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                             );
                         }
                     }
-                    with_cursor_mut(|cur| cur.line -= 1);
+                    update_cursor(|cur| cur.line -= 1);
                     if crate::value::operators::reovim_do_join(2, true, false, false, false) == FAIL
                     {
                         crate::input::reader::reovim_beep_flush();

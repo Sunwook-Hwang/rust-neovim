@@ -611,11 +611,10 @@ export!(safe reovim_get_recorded,()->*mut u8,h,{
     }
     output
 });
-export!(safe reovim_get_inserted,()->OptionString,h,{
-    let mut length = 0;
-    let data = host::BufferSlot::Redo.with(|b| contents(b, 0, Some(&mut length), None));
-    OptionString { data, size: length }
-});
+/// The text of the insertion that is going on, from the redo buffer.
+pub(crate) fn inserted_text() -> Option<Vec<u8>> {
+    host::BufferSlot::Redo.with(|buffer| contents_vec(buffer, 0, None))
+}
 fn append_bytes(buffer: &mut Buffer, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
@@ -870,7 +869,13 @@ export!(reovim_restoreRedobuff,(saved:*mut SavedRedo)->(),h,{
     });
     (*saved).old = EMPTY_BUFFER;
 });
-export!(reovim_AppendToRedobuff,(text:*const u8)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_bytes_to(host::BufferSlot::Redo, CStr::from_ptr(text.cast()).to_bytes()); }});
+/// Adds `text` to the redo buffer, unless a redo is blocked.
+pub(crate) fn append_to_redobuff(text: &[u8]) {
+    if !retired::with_getchar_state(|s| s.block_redo) {
+        append_bytes_to(host::BufferSlot::Redo, text);
+    }
+}
+export!(reovim_AppendToRedobuff,(text:*const u8)->(),h,{append_to_redobuff(CStr::from_ptr(text.cast()).to_bytes())});
 export!(safe reovim_AppendCharToRedobuff,(character:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_char_to(host::BufferSlot::Redo, character); }});
 export!(safe reovim_AppendNumberToRedobuff,(number:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_number_to(host::BufferSlot::Redo, number); }});
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -169,8 +169,7 @@ pub fn reovim_ins_mousescroll(dir: i32) {
             *crate::value::window::host::current_win(),
         ));
         if now.line != original.line || now.col != original.col || now.extra != original.extra {
-            let mut original = original;
-            crate::input::edit::arrow::reovim_start_arrow(&mut original);
+            crate::input::edit::arrow::start_arrow(crate::input::edit::InsertEnd::At(original));
             crate::input::edit::reovim_set_can_cindent(true);
         }
     }

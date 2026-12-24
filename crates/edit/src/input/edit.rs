@@ -21,6 +21,46 @@ pub(crate) mod edit_hf {
     }
 }
 
+/// Where the inserted text ends when a cursor key or <Esc> ends the insertion.
+#[derive(Clone, Copy)]
+pub(crate) enum InsertEnd {
+    /// The cursor went to another buffer already: its text and marks stay as they are.
+    OtherBuffer,
+    /// Where the cursor is. Ending the insertion can format text and delete an unused indent, so
+    /// this is asked again after each step instead of being kept as a copy.
+    Cursor,
+    /// The insertion ended here and the cursor moved on.
+    At(Position),
+}
+
+impl InsertEnd {
+    pub(crate) fn position(self) -> Option<Position> {
+        match self {
+            Self::OtherBuffer => None,
+            Self::Cursor => Some(reovim_base::window_cursor::cursor()),
+            Self::At(pos) => Some(pos),
+        }
+    }
+
+    /// The argument of the C function `start_arrow`: NULL, the cursor of the current window or a
+    /// position of the caller.
+    ///
+    /// # Safety
+    /// `end` is null or points to a position.
+    pub(crate) unsafe fn from_live_pointer(end: *const Position) -> Self {
+        let live =
+            reovim_base::window_cursor::current().field_ptr(reovim_state::typed_refs::win::CURSOR);
+        if end.is_null() {
+            Self::OtherBuffer
+        } else if core::ptr::eq(end, live) {
+            Self::Cursor
+        } else {
+            // SAFETY: not null, so it points to a position.
+            Self::At(unsafe { *end })
+        }
+    }
+}
+
 /// Safe Rust representation of the temporary character placed by `edit_putchar`
 /// (`pc_status`, `pc_schar`, `pc_attr`, `pc_row`, `pc_col`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,7 +287,9 @@ macro_rules! export {
         }
     };
 }
-use crate::value::cindent::cursor;
+use reovim_base::window_cursor::{
+    self, cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
+};
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
 #[allow(unused_imports)]
 pub(crate) use crate::value::mbyte::retired::pack_unicode_property;
@@ -486,7 +528,7 @@ pub fn reovim_ins_need_undo_get() -> bool {
 }
 export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut()).read(reovim_state::typed_refs::buf::PROMPT_TEXT);if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
 export!(safe reovim_prompt_text,()->*mut u8,h,{reovim_buf_prompt_text(buffer().cast())});
-export!(safe reovim_prompt_curpos_editable,()->bool,h,{let p=&*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast()).field(reovim_state::typed_refs::buf::PROMPT_MARK).cast::<Position>();let c=&*cursor();c.line>p.line||(c.line==p.line&&c.col>=p.col)});
+export!(safe reovim_prompt_curpos_editable,()->bool,h,{let p=&*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast()).field(reovim_state::typed_refs::buf::PROMPT_MARK).cast::<Position>();let c=&cursor();c.line>p.line||(c.line==p.line&&c.col>=p.col)});
 export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if *crate::input::state::state_hf::mode()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
 export!(safe reovim_redo_literal,(character:i32)->(),h,{if (48..=57).contains(&character){let text=[b'0',b'0'+(character/10) as u8,b'0'+(character%10) as u8,0];super::buffer::reovim_AppendToRedobuff(text.as_ptr());}else{super::buffer::reovim_AppendCharToRedobuff(character);}});
 export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{

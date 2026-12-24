@@ -1,6 +1,7 @@
 //! Insert key dispatch composes Rust controllers; viewport and command services keep their owners.
 use super::controller::InsertState;
 use crate::input::{buffer, complete};
+use reovim_base::window_cursor::cursor;
 /// Every former `DispatchHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&DispatchHost` pointers.
 /// `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
@@ -132,7 +133,7 @@ fn autocomplete(s: &mut InsertState, after_delete: bool) {
         let s: *mut InsertState = core::ptr::from_mut(s);
         if complete::reovim_ins_compl_has_autocomplete() && !buffer::reovim_char_avail() {
             if after_delete {
-                if (*super::cursor()).col <= 0 {
+                if cursor().col <= 0 {
                     return;
                 }
                 (*s).character = crate::cursor::reovim_char_before_cursor();
@@ -194,7 +195,7 @@ fn normal(s: &mut InsertState) {
             }
             if super::with_edit_state(|st| st.insstart_blank_vcol)
                 == crate::input::edit::movement::MAX_COLUMN
-                && (*super::cursor()).line == reovim_base::editor_globals::INSSTART.get().line
+                && cursor().line == reovim_base::editor_globals::INSSTART.get().line
             {
                 let vcol = super::ui::reovim_get_nolist_virtcol();
                 super::with_edit_state(|st| st.insstart_blank_vcol = vcol);

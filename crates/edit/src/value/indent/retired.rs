@@ -378,13 +378,6 @@ macro_rules! entry {
         #[unsafe(export_name = $c)] pub $($uns)* extern $abi fn $name($($arg:$ty),*)->$ret{$body}
     };
 }
-/// C entry points that kept a `CharsizeArg` on their stack for the Rust kernel.
-macro_rules! scratch {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$kernel:path,($($pass:expr),*))=>{
- entry!($c,$name,($($arg:$ty),*)->$ret,{
-  let mut context=crate::input::empty_character_size_context();
-  $kernel($($pass,)*(&raw mut context).cast())
- });
-}}
 type Buffer = *mut c_void;
 type Window = *mut c_void;
 type Getter = unsafe extern "C" fn() -> i32;
@@ -421,16 +414,23 @@ entry!("briopt_check",entry_briopt_check,(briopt:*mut u8,w:Window)->bool,super::
 entry!("get_breakindent_win",entry_get_breakindent_win,(w:Window,line:*mut u8)->i32,
     super::reovim_get_breakindent_win(w,line));
 entry!(safe "inindent",entry_inindent,(extra:i32)->bool,super::inindent(extra));
-scratch!("op_reindent",entry_op_reindent,(op:*mut c_void,how:Getter)->(),super::reovim_op_reindent,(op,how));
+entry!("op_reindent",entry_op_reindent,(op:*mut c_void,how:Getter)->(),{
+    let op = &*op.cast::<crate::value::abi_types::OperatorArguments>();
+    if core::ptr::fn_addr_eq(how, entry_get_lisp_indent as Getter) {
+        super::op_reindent(op, super::Reindent::<fn() -> i32>::Lisp);
+    } else {
+        super::op_reindent(op, super::Reindent::With(|| how()));
+    }
+});
 entry!(safe "preprocs_left",entry_preprocs_left,()->bool,options::preprocs_left());
 entry!(safe "may_do_si",entry_may_do_si,()->bool,options::may_do_si());
 entry!(safe "ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(c));
-scratch!("change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
-    super::reovim_change_indent,(kind,amount,round,changed));
+entry!(safe "change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
+    super::change_indent(kind,amount,round,changed));
 entry!("copy_indent",entry_copy_indent,(size:i32,src:*mut u8)->bool,super::reovim_copy_indent(size,src));
 entry!(command "ex_retab",entry_ex_retab,(eap:*mut crate::value::abi_types::Exarg)->(),super::ex_retab(&mut *eap));
 entry!(safe "get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
-scratch!("get_lisp_indent",entry_get_lisp_indent,()->i32,super::reovim_get_lisp_indent,());
+entry!(safe "get_lisp_indent",entry_get_lisp_indent,()->i32,super::get_lisp_indent());
 entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::reovim_fixthisline(get));
 entry!(safe "use_indentexpr_for_lisp",entry_use_indentexpr_for_lisp,()->bool,
     options::use_indentexpr_for_lisp());

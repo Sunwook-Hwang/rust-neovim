@@ -84,7 +84,7 @@ e!(safe reovim_upcall_l5e_i_get_indent_lnum, (a: N) -> N, io::get_indent_lnum(a)
 e!(reovim_upcall_l5e_i_get_indent_buf, (a: V, b: N) -> N, ir::entry_get_indent_buf(a, b));
 e!(reovim_upcall_l5e_i_get_sw_value, (a: V) -> N, ir::entry_get_sw_value(a));
 e!(reovim_upcall_l5e_i_get_sw_value_col, (a: V, b: N, c: B) -> N, ir::entry_get_sw_value_col(a, b, c));
-e!(reovim_upcall_l5e_i_get_lisp_indent, () -> N, ir::entry_get_lisp_indent());
+e!(safe reovim_upcall_l5e_i_get_lisp_indent, () -> N, ir::entry_get_lisp_indent());
 e!(reovim_upcall_l5e_i_fixthisline, (a: unsafe extern "C" fn() -> N), ir::entry_fixthisline(a));
 e!(safe reovim_upcall_l5e_i_may_do_si, () -> B, ir::entry_may_do_si());
 e!(safe reovim_upcall_l5e_i_use_indentexpr_for_lisp, () -> B, ir::entry_use_indentexpr_for_lisp());

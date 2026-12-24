@@ -2,6 +2,7 @@
 use super::cursor;
 use crate::input::{buffer, register};
 use core::ptr;
+use reovim_base::window_cursor::set_cursor;
 /// `kOptBoFlagRegister`.
 pub(crate) const BEEP_FLAGS: u32 = 32768;
 pub(crate) use crate::value::normal_mode::reovim_end_visual_mode as end_visual;
@@ -30,10 +31,10 @@ pub fn reovim_ins_reg() {
         reovim_base::editor_globals::adjust_allow_keys(-1);
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
         if name == 61 {
-            let saved = *cursor();
+            let saved = cursor();
             reovim_base::editor_globals::set_u_sync_once(2);
             name = register::reovim_get_expr_register();
-            *cursor() = saved;
+            set_cursor(saved);
             crate::input::edit::text::check_cursor(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::input::buffer::buffer_hf::current_window(),

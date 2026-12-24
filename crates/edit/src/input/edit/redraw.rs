@@ -43,7 +43,7 @@ pub fn reovim_ins_redraw(ready: bool) {
         if crate::input::buffer::reovim_char_avail() {
             return;
         }
-        let position = *cursor();
+        let position = cursor();
         let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
         if ready
             && crate::input::edit::text::has_event(EVENTS[0])
@@ -67,7 +67,7 @@ pub fn reovim_ins_redraw(ready: bool) {
                 .get()
                 .cast::<*mut core::ffi::c_void>() =
                 *crate::input::buffer::buffer_hf::current_window();
-            reovim_base::editor_globals::LAST_CURSORMOVED.set(*cursor());
+            reovim_base::editor_globals::LAST_CURSORMOVED.set(cursor());
         }
         for index in 0..2 {
             if ready
@@ -101,7 +101,7 @@ pub fn reovim_ins_redraw(ready: bool) {
                         .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                         .cast::<i64>()
                 {
-                    let line = (*cursor()).line;
+                    let line = cursor().line;
                     crate::storage::undo::reovim_undo_save_current(line, line + 1);
                 }
             }

@@ -1193,17 +1193,22 @@ export!(reovim_linetabsize,(w:*mut c_void,n:i32)->i32,{let win=WindowRef::from_r
 export!(reovim_linetabsize_eol,(w:*mut c_void,n:i32)->i32,{tabsize_eol(WindowRef::from_raw_unchecked(w),n)});
 export!(reovim_getvcol,(w:*mut c_void,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),{vcol(WindowRef::from_raw_unchecked(w),&mut *pos,start.as_mut(),cursor.as_mut(),end.as_mut())});
 export!(reovim_getvvcol,(w:*mut c_void,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),{vvcol(WindowRef::from_raw_unchecked(w),&mut *pos,start.as_mut(),cursor.as_mut(),end.as_mut())});
-export!(reovim_getvcol_nolist,(pos:*mut Position)->i32,{
-    let win=super::curwin();
-    let save=super::win_read(win,win::LIST);
-    super::win_write(win,win::LIST,0);
-    let mut column=0;
-    let cur=super::curwin();
-    if (*pos).extra!=0 {vvcol(cur,&mut *pos,None,Some(&mut column),None);}
-    else {vcol(cur,&mut *pos,None,Some(&mut column),None);}
-    super::win_write(super::curwin(),win::LIST,save);
+/// Virtual column of `pos` in the current window with 'list' off. A position past the end of its
+/// line moves back to the end.
+pub(crate) fn getvcol_nolist(pos: &mut Position) -> i32 {
+    let win = super::curwin();
+    let save = super::win_read(win, win::LIST);
+    super::win_write(win, win::LIST, 0);
+    let mut column = 0;
+    if pos.extra != 0 {
+        vvcol(win, pos, None, Some(&mut column), None);
+    } else {
+        vcol(win, pos, None, Some(&mut column), None);
+    }
+    super::win_write(win, win::LIST, save);
     column
-});
+}
+export!(reovim_getvcol_nolist,(pos:*mut Position)->i32,{getvcol_nolist(&mut *pos)});
 export!(reovim_getvcols,(w:*mut c_void,p1:*mut Position,p2:*mut Position,left:*mut i32,right:*mut i32)->(),{
     let win=WindowRef::from_raw_unchecked(w);
     let before=compare_position(*p1,*p2)==Ordering::Less;

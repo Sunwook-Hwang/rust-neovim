@@ -821,7 +821,7 @@ pub(in crate::value::normal_mode) fn one_left() -> bool {
 pub(in crate::value::normal_mode) fn one_right() -> bool {
     crate::input::edit::motion::reovim_oneright() != 0
 }
-pub(in crate::value::normal_mode) fn whichwrap_has(c: i32) -> bool {
+pub(crate) fn whichwrap_has(c: i32) -> bool {
     option_has_byte(&globals::p_ww, c)
 }
 pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {

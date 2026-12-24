@@ -1,6 +1,7 @@
 //! Insert completion owns redo text and restores cursor state after formatting services.
-use super::{Position, buffer, cursor};
-use core::ptr;
+use super::{Position, buffer, cursor, set_cursor, set_cursor_col, update_cursor};
+use crate::cursor::{curbuf, with_buf_line};
+use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
 
 /// Every former `LifecycleHost` field is a constant or a direct reference now; the type stays
 /// as an address token because exports and other hosts still pass `&LifecycleHost` pointers.
@@ -9,16 +10,17 @@ pub(crate) const SELECTION_KEYS: [i32; 12] = [
 ];
 /// `offsetof(buf_T,b_p_fo)`.
 pub(crate) const FORMAT_OPTION_OFFSET: usize = 10424;
-pub(crate) const MARKS: [usize; 3] = [7704, 7716, 7728];
+/// `offsetof(buf_T,b_op_start_orig)`.
+const OP_START_ORIG: FieldOffset<BufferTag, Position> = FieldOffset::new(7716);
 pub(crate) use crate::value::normal_mode::reovim_start_selection as selection;
 pub(crate) use crate::value::textformat::retired::entry_auto_format as auto_format;
 pub(crate) use crate::value::textformat::retired::entry_check_auto_format as check_auto_format;
 // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
 pub(crate) use crate::cursor::viewport::scroll::advance;
+/// The character under the cursor, 0 at the end of the line.
 #[inline]
 pub(crate) fn cursor_character() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `cursor_text()` points into the live current line.
-    unsafe { crate::utf8::reovim_utf_ptr2char(cursor_text()) }
+    character_at(&cursor())
 }
 pub(crate) use crate::storage::memline::reovim_ml_position_char as character_at;
 #[inline]
@@ -27,10 +29,16 @@ pub(crate) fn increment() -> i32 {
         crate::storage::memline::reovim_ml_increment(pos)
     })
 }
-pub(crate) use crate::cursor::reovim_check_cursor_col as check_column;
+pub(crate) use crate::cursor::check_cursor_col as check_column;
 pub(crate) use crate::cursor::reovim_check_visual_pos as check_visual;
-pub(crate) use crate::storage::change::reovim_change_delete_bytes as delete_bytes;
-pub(crate) use crate::storage::change::reovim_change_delete_character as delete_character;
+pub(crate) fn delete_bytes(count: i32, fix_cursor: bool, state_delete: bool) -> i32 {
+    // SAFETY: the current buffer and the cursor are live; the service checks the range.
+    unsafe { crate::storage::change::reovim_change_delete_bytes(count, fix_cursor, state_delete) }
+}
+pub(crate) fn delete_character(fix_cursor: bool) -> i32 {
+    // SAFETY: the current buffer and the cursor are live; the service checks the column.
+    unsafe { crate::storage::change::reovim_change_delete_character(fix_cursor) }
+}
 #[inline]
 pub(crate) fn format_option(character: i32) -> bool {
     if reovim_base::option_values::PASTE.get() {
@@ -48,153 +56,158 @@ pub(crate) fn format_option(character: i32) -> bool {
 
 pub(super) use crate::input::state::reovim_virtual_active as virtual_active;
 pub(super) fn adjust_cursor() {
-    // SAFETY: Single-threaded editor runtime; `curbuf` and `curwin->w_cursor` are live.
-    unsafe {
-        crate::value::marks::reovim_mark_mb_adjustpos(buffer().cast(), cursor());
-    }
+    update_cursor(|pos| crate::value::marks::adjust_mb_pos(curbuf(), pos));
 }
 pub(super) fn cursor_text() -> *mut u8 {
     // SAFETY: Single-threaded editor runtime; `curwin->w_cursor.col` is within the current line.
-    unsafe { super::arrow::current_line().add((*cursor()).col as usize) }
+    unsafe { super::arrow::current_line().add(cursor().col as usize) }
 }
+/// Bytes from the cursor to the end of its line.
 pub(super) fn text_length() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor.lnum` is valid for `ml_length`.
-    unsafe { crate::storage::memline::reovim_ml_length((*cursor()).line) - (*cursor()).col }
+    let pos = cursor();
+    crate::cursor::buf_line_len(curbuf(), pos.line) - pos.col
 }
 fn white(character: i32) -> bool {
     matches!(character, 32 | 9)
 }
 
-/// # Safety
-/// Native insert state, marks and services must obey the insert-mode ownership contract.
-pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_move: i32) {
-    unsafe {
-        super::super::buffer::reovim_stop_redo_ins();
-        super::replace_stack_clear();
-        let inserted = super::super::buffer::reovim_get_inserted();
-        let (new_skip, did_restart) =
-            super::with_edit_state(|s| (s.new_insert_skip, s.did_restart_edit));
-        let added = if inserted.data.is_null() {
-            0
-        } else {
-            (inserted.size as i32).wrapping_sub(new_skip)
-        };
-        if did_restart == 0 || added > 0 {
-            let skip = if added < 0 {
-                0
-            } else {
-                new_skip.max(0) as usize
-            };
-            if inserted.data.is_null() {
-                super::with_edit_state(|s| s.last_insert.clear());
-            } else {
-                let bytes = core::slice::from_raw_parts(inserted.data, inserted.size);
-                super::with_edit_state(|s| s.last_insert.set_bytes(bytes, skip));
-                crate::allocation::reovim_xfree(inserted.data.cast());
-            }
-        } else {
-            crate::allocation::reovim_xfree(inserted.data.cast());
+/// Keeps the text that was inserted for CTRL-A and the `.` register.
+fn save_last_insert() {
+    let inserted = super::super::buffer::inserted_text();
+    let (new_skip, did_restart) =
+        super::with_edit_state(|s| (s.new_insert_skip, s.did_restart_edit));
+    let length = inserted.as_ref().map_or(0, |text| text.len() as i32);
+    let added = if inserted.is_some() {
+        length.wrapping_sub(new_skip)
+    } else {
+        0
+    };
+    if did_restart != 0 && added <= 0 {
+        return;
+    }
+    let skip = if added < 0 {
+        0
+    } else {
+        new_skip.max(0) as usize
+    };
+    super::with_edit_state(|s| match &inserted {
+        Some(text) => s.last_insert.set_bytes(text, skip),
+        None => s.last_insert.clear(),
+    });
+}
+
+/// With the `a` flag in 'formatoptions': formats the paragraph with the cursor on the character
+/// that was typed last, because a blank at the end of a line means that the paragraph goes on.
+fn format_paragraph_at_end() {
+    let saved = cursor();
+    let mut character = i32::from(b'x');
+    if saved.col > 0 && cursor_character() == 0 {
+        super::edit_hf::decrement();
+        character = cursor_character();
+        if !white(character) {
+            set_cursor(saved);
         }
-        if !reovim_base::editor_globals::arrow_used() && !end.is_null() {
-            if !super::with_edit_state(|s| s.ins_need_undo) && format_option(97) {
-                let saved = *cursor();
-                let mut character = 120;
-                if (*cursor()).col > 0 && cursor_character() == 0 {
-                    crate::input::edit::edit_hf::decrement();
-                    character = cursor_character();
-                    if !white(character) {
-                        *cursor() = saved;
-                    }
-                }
-                auto_format(true, false);
-                if white(character) {
-                    if cursor_character() != 0 {
-                        increment();
-                    }
-                    if cursor_character() == 0
-                        && (*cursor()).line == saved.line
-                        && (*cursor()).col == saved.col
-                    {
-                        (*cursor()).extra = saved.extra;
-                    }
-                }
-            }
-            check_auto_format(true);
-            // Re-read the current window/buffer after each formatting or deletion service.
-            if no_move == 0
-                && reovim_base::editor_globals::did_ai()
-                && (escape != 0
-                    || (!reovim_base::option_values::CPOPTIONS.has_flag(b'I')
-                        && (*cursor()).line != (*end).line))
-                && (*end).line
-                    <= *buffer()
-                        .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
-                        .cast::<i32>()
-            {
-                let mut saved = *cursor();
-                let previous_column = (*end).col;
-                *cursor() = *end;
-                check_column(*crate::input::buffer::buffer_hf::current_window());
-                let character = loop {
-                    if cursor_character() == 0 && (*cursor()).col > 0 {
-                        (*cursor()).col -= 1;
-                    }
-                    let character = cursor_character();
-                    if !white(character) || delete_character(true) == 0 {
-                        break character;
-                    }
-                };
-                if (*cursor()).line != saved.line {
-                    *cursor() = saved;
-                } else if (*cursor()).col < previous_column {
-                    saved = *cursor();
-                    saved.col += 1;
-                    if character != 0 && character_at(&saved) == 0 {
-                        (*cursor()).col += 1;
-                    }
-                }
-                if reovim_base::editor_globals::visual_active() {
-                    check_visual();
-                }
-            }
+    }
+    auto_format(true, false);
+    if white(character) {
+        if cursor_character() != 0 {
+            increment();
         }
-        reovim_base::editor_globals::set_did_ai(false);
-        reovim_base::editor_globals::set_did_si(false);
-        reovim_base::editor_globals::set_can_si(false);
-        reovim_base::editor_globals::set_can_si_back(false);
-        if !end.is_null() {
-            *buffer().add(MARKS[0]).cast::<Position>() =
-                reovim_base::editor_globals::INSSTART.get();
-            *buffer().add(MARKS[1]).cast::<Position>() =
-                reovim_base::editor_globals::INSSTART_ORIG.get();
-            *buffer().add(MARKS[2]).cast::<Position>() = *end;
+        // "extra" may have been reset when moving forward and back.
+        let pos = cursor();
+        if cursor_character() == 0 && (pos.line, pos.col) == (saved.line, saved.col) {
+            update_cursor(|pos| pos.extra = saved.extra);
         }
+    }
+}
+
+/// Deletes the indent of a line where nothing was typed behind it. `end` is the end of the insert.
+fn delete_unused_indent(end: Position) {
+    let mut saved = cursor();
+    set_cursor(end);
+    check_column(crate::cursor::curwin());
+    let character = loop {
+        if cursor().col > 0 && cursor_character() == 0 {
+            update_cursor(|pos| pos.col -= 1);
+        }
+        let character = cursor_character();
+        if !white(character) || delete_character(true) == 0 {
+            break character;
+        }
+    };
+    if cursor().line != saved.line {
+        set_cursor(saved);
+    } else if cursor().col < end.col {
+        // The last character that is left was not deleted: the cursor goes behind it.
+        saved = cursor();
+        saved.col += 1;
+        if character != 0 && character_at(&saved) == 0 {
+            update_cursor(|pos| pos.col += 1);
+        }
+    }
+    if reovim_base::editor_globals::visual_active() {
+        check_visual();
+    }
+}
+
+/// Ends the insertion: saves its text, formats, removes an unused indent and sets the marks.
+/// `escape` is set for <Esc>, `no_move` when CTRL-O keeps the cursor where it is.
+pub(crate) fn stop_insert(end: super::InsertEnd, escape: bool, no_move: bool) {
+    use reovim_base::editor_globals as globals;
+    super::super::buffer::reovim_stop_redo_ins();
+    super::replace_stack_clear();
+    save_last_insert();
+    if !globals::arrow_used() && !matches!(end, super::InsertEnd::OtherBuffer) {
+        if !super::with_edit_state(|s| s.ins_need_undo) && format_option(i32::from(b'a')) {
+            format_paragraph_at_end();
+        }
+        check_auto_format(true);
+        if !no_move
+            && globals::did_ai()
+            && let Some(last) = end.position()
+            && (escape
+                || (!reovim_base::option_values::CPOPTIONS.has_flag(b'I')
+                    && cursor().line != last.line))
+            && last.line <= crate::cursor::buf_line_count(curbuf())
+        {
+            delete_unused_indent(last);
+        }
+    }
+    globals::set_did_ai(false);
+    globals::set_did_si(false);
+    globals::set_can_si(false);
+    globals::set_can_si_back(false);
+    if let Some(last) = end.position() {
+        let mut buffer =
+            reovim_base::live_state::current_buffer_mut().expect("the editor has a current buffer");
+        buffer.write(buf::OP_START, globals::INSSTART.get());
+        buffer.write(OP_START_ORIG, globals::INSSTART_ORIG.get());
+        buffer.write(buf::OP_END, last);
     }
 }
 
 /// Delete characters after `limit` (or one character when `limit < 0`).
 pub fn reovim_del_char_after_col(limit: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; cursor services and current line storage are live.
-    unsafe {
-        if limit >= 0 {
-            let end_column = (*cursor()).col + 1;
-            adjust_cursor();
-            while (*cursor()).col < limit {
-                let length = crate::utf8::reovim_utf_ptr2len(cursor_text());
-                if length == 0 {
-                    break;
-                }
-                (*cursor()).col += length;
-            }
-            if *cursor_text() == 0 || (*cursor()).col == end_column {
-                return false;
-            }
-            delete_bytes(end_column - (*cursor()).col, false, true);
-        } else {
-            delete_character(false);
-        }
-        true
+    if limit < 0 {
+        delete_character(false);
+        return true;
     }
+    let end_column = cursor().col + 1;
+    adjust_cursor();
+    let pos = cursor();
+    let (col, at_end) = with_buf_line(curbuf(), pos.line, |text| {
+        let mut col = pos.col;
+        while col < limit && (col as usize) < text.len() {
+            col += crate::utf8::byte_length_slice(&text[col as usize..]) as i32;
+        }
+        (col, col as usize >= text.len())
+    });
+    set_cursor_col(col);
+    if at_end || col == end_column {
+        return false;
+    }
+    delete_bytes(end_column - col, false, true);
+    true
 }
 
 /// Start Select mode from Insert mode when `'keymodel'` includes `startsel`.
@@ -262,7 +275,7 @@ pub fn reovim_ins_eol(character: i32) -> bool {
         }
         if virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::input::buffer::buffer_hf::current_window(),
-        )) && (*cursor()).extra > 0
+        )) && cursor().extra > 0
         {
             advance(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -272,14 +285,15 @@ pub fn reovim_ins_eol(character: i32) -> bool {
             );
         }
         if super::with_edit_state(|s| s.revins.on) {
-            (*cursor()).col += text_length();
+            let rest = text_length();
+            update_cursor(|pos| pos.col += rest);
         }
         super::super::buffer::reovim_AppendToRedobuff(c"\n".as_ptr().cast());
         let result = crate::storage::change::open::reovim_change_open_line(
             1,
             if format_option(114) { 2 } else { 0 },
             reovim_base::editor_globals::old_indent(),
-            ptr::null_mut(),
+            core::ptr::null_mut(),
         );
         reovim_base::editor_globals::set_old_indent(0);
         super::with_edit_state(|s| s.can_cindent = true);
@@ -299,13 +313,10 @@ pub fn reovim_replace_do_bs(limit: i32) {
             let mut original_cells = 0;
             let mut start_column = 0;
             if mode & 0x200 != 0 {
-                virtual_column(
-                    *crate::input::buffer::buffer_hf::current_window(),
-                    cursor(),
-                    ptr::null_mut(),
-                    &mut start_column,
-                    ptr::null_mut(),
-                );
+                let win = crate::cursor::curwin();
+                update_cursor(|pos| {
+                    crate::cursor::plines::vcol(win, pos, None, Some(&mut start_column), None);
+                });
                 original_cells = cell_width(
                     *crate::input::buffer::buffer_hf::current_window(),
                     cursor_text(),
@@ -335,14 +346,14 @@ pub fn reovim_replace_do_bs(limit: i32) {
                     );
                 }
                 column -= start_column;
-                (*cursor()).col += inserted_length;
+                update_cursor(|pos| pos.col += inserted_length);
                 while column > original_cells && cursor_character() == 32 {
                     delete_character(false);
                     original_cells += 1;
                 }
-                (*cursor()).col -= inserted_length;
+                update_cursor(|pos| pos.col -= inserted_length);
             }
-            crate::storage::change::views::reovim_change_bytes((*cursor()).line, (*cursor()).col);
+            crate::storage::change::views::reovim_change_bytes(cursor().line, cursor().col);
         } else if character == 0 {
             reovim_del_char_after_col(limit);
         }
@@ -352,8 +363,8 @@ pub fn reovim_replace_do_bs(limit: i32) {
 pub fn reovim_backspace_until_column(column: i32) {
     // SAFETY: Single-threaded editor runtime; cursor and replace state are live.
     unsafe {
-        while (*cursor()).col > column {
-            (*cursor()).col -= 1;
+        while cursor().col > column {
+            update_cursor(|pos| pos.col -= 1);
             if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                 reovim_replace_do_bs(column);
             } else if !reovim_del_char_after_col(column) {

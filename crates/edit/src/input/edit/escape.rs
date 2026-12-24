@@ -1,5 +1,6 @@
 //! Insert exit repeats redo and restores mode/cursor in Native callback order.
 use super::cursor;
+use reovim_base::window_cursor::update_cursor;
 /// Every former `EscapeHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&EscapeHost` pointers.
 /// `kOptVeFlagAll`.
@@ -19,7 +20,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
     // SAFETY: Single-threaded editor runtime; insert globals and services are live.
     unsafe {
         super::arrow::reovim_check_spell_redraw();
-        let column = (*cursor()).col;
+        let column = cursor().col;
         if super::with_edit_state(|s| core::mem::replace(&mut s.escape_disabled, false)) {
             reovim_base::editor_globals::adjust_redrawing_disabled(-1);
         }
@@ -46,13 +47,13 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
                 super::with_edit_state(|s| s.escape_disabled = true);
                 return false;
             }
-            super::lifecycle::reovim_stop_insert(cursor(), 1, i32::from(no_move));
+            super::lifecycle::stop_insert(super::InsertEnd::Cursor, true, no_move);
             super::ui::reovim_undisplay_dollar();
         }
         if !matches!(command, 114 | 118) {
             super::controller::reovim_ins_apply_autocmds(LEAVE_PRE_EVENT);
         }
-        if reovim_base::editor_globals::restart_edit() == 0 && column == (*cursor()).col {
+        if reovim_base::editor_globals::restart_edit() == 0 && column == cursor().col {
             *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(crate::input::edit::movement::SET_WANT_OFFSET)
@@ -68,22 +69,22 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
             crate::input::edit::retired::reovim_insert_exit_mark();
         }
         if !no_move
-            && ((*cursor()).col != 0 || (*cursor()).extra > 0)
+            && (cursor().col != 0 || cursor().extra > 0)
             && (reovim_base::editor_globals::restart_edit() == 0
                 || (crate::input::edit::lifecycle::cursor_character() == 0
                     && !reovim_base::editor_globals::visual_active()))
             && !super::with_edit_state(|s| s.revins.on)
         {
-            if (*cursor()).extra > 0
+            if cursor().extra > 0
                 || super::motion::virtual_flags(*crate::input::buffer::buffer_hf::current_window())
                     == VIRTUAL_ALL
             {
                 super::motion::reovim_oneleft();
                 if reovim_base::editor_globals::restart_edit() != 0 {
-                    (*cursor()).extra += 1;
+                    update_cursor(|pos| pos.extra += 1);
                 }
             } else {
-                (*cursor()).col -= 1;
+                update_cursor(|pos| pos.col -= 1);
                 *(*crate::input::buffer::buffer_hf::current_window())
                     .cast::<u8>()
                     .add(WINDOW_VALID)

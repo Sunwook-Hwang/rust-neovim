@@ -27,6 +27,7 @@ use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ops::ControlFlow;
 use core::ptr;
+use reovim_base::window_cursor::{cursor, set_cursor, set_cursor_col, set_cursor_line};
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf, win,
 };
@@ -36,12 +37,6 @@ const BUF_P_CINK: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_
 const BUF_P_CINW: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_CINW);
 const BUF_P_CINSD: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_CINSD);
 const BUF_P_INDK: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_INDK);
-
-pub(crate) fn cursor() -> *mut Position {
-    crate::value::window::host::curwin_live()
-        .expect("live curwin")
-        .field_ptr(win::CURSOR)
-}
 
 /// Unwind-safe RAII guard that saves `curwin->w_cursor` and restores it on drop.
 struct CursorRestoreGuard {
@@ -77,26 +72,6 @@ fn live_buf_mut<'a>(buf: BufferRef) -> LiveBufferMut<'a> {
 }
 
 #[inline]
-fn cursor_pos() -> Position {
-    crate::cursor::cursor_pos(crate::cursor::curwin())
-}
-
-#[inline]
-fn set_cursor_pos(pos: Position) {
-    crate::cursor::with_cursor_mut(crate::cursor::curwin(), |cur| *cur = pos);
-}
-
-#[inline]
-fn set_cursor_line(line: i32) {
-    crate::cursor::with_cursor_mut(crate::cursor::curwin(), |cur| cur.line = line);
-}
-
-#[inline]
-fn set_cursor_col(col: i32) {
-    crate::cursor::with_cursor_mut(crate::cursor::curwin(), |cur| cur.col = col);
-}
-
-#[inline]
 fn pos_vcol(mut pos: Position) -> i32 {
     let mut col = 0;
     crate::cursor::plines::vcol(
@@ -118,7 +93,7 @@ fn line_bytes(lnum: i32) -> Vec<u8> {
 }
 
 fn cursor_line_bytes() -> Vec<u8> {
-    line_bytes(cursor_pos().line)
+    line_bytes(cursor().line)
 }
 
 fn find_match_limit_raw(initc: i32, flags: i32, maxline: i64) -> Option<(Position, *mut Position)> {
@@ -349,7 +324,7 @@ fn find_backward_outside_string_raw(
     initc: u8,
     max_lines: i32,
 ) -> Option<(Position, *mut Position)> {
-    let cur_line = cursor_pos().line;
+    let cur_line = cursor().line;
     let mut limit = i64::from(max_lines);
     loop {
         let (pos, raw_ptr) = find_match_limit_raw(i32::from(initc), retired::FM_BACKWARD, limit)?;
@@ -614,7 +589,7 @@ fn is_line_comment_start(bytes: &[u8]) -> bool {
 
 /// Check previous lines for a "//" line comment, skipping over blank lines.
 fn find_line_comment() -> Option<Position> {
-    let mut pos = cursor_pos();
+    let mut pos = cursor();
     while pos.line > 1 {
         pos.line -= 1;
         let line = line_bytes(pos.line);
@@ -723,9 +698,9 @@ fn cin_islabel_line(first_line: &[u8]) -> bool {
     }
 
     let _cursor_guard = CursorRestoreGuard::new();
-    while cursor_pos().line > 1 {
-        let prev_line = cursor_pos().line - 1;
-        set_cursor_pos(Position {
+    while cursor().line > 1 {
+        let prev_line = cursor().line - 1;
+        set_cursor(Position {
             line: prev_line,
             col: 0,
             extra: 0,
@@ -733,7 +708,7 @@ fn cin_islabel_line(first_line: &[u8]) -> bool {
 
         // If we're in a comment or raw string now, skip to the start of it.
         if let Some(trypos) = ind_find_start_cors(None) {
-            set_cursor_pos(trypos);
+            set_cursor(trypos);
         }
 
         let line_buf = cursor_line_bytes();
@@ -1157,7 +1132,7 @@ fn cin_first_id_amount() -> i32 {
         return 0;
     };
     pos_vcol(Position {
-        line: cursor_pos().line,
+        line: cursor().line,
         col: col as i32,
         extra: 0,
     })
@@ -1455,7 +1430,7 @@ fn cin_iswhileofdo(p: &[u8], lnum: i32) -> bool {
     }
 
     let _cursor_guard = CursorRestoreGuard::new();
-    set_cursor_pos(Position {
+    set_cursor(Position {
         line: lnum,
         col: 0,
         extra: 0,
@@ -1716,7 +1691,7 @@ fn scan_cpp_baseclass_bytes<'a, L: Into<std::borrow::Cow<'a, [u8]>>>(
 /// Return true if the current line is a C++ base class declaration or
 /// constructor initialization; the position of the first item is cached.
 fn cin_is_cpp_baseclass(cached: &mut BaseclassCache) -> bool {
-    let cursor_lnum = cursor_pos().line;
+    let cursor_lnum = cursor().line;
     let cursor_line = cursor_line_bytes();
     let hash_comment = curbuf_hash_comment();
     scan_cpp_baseclass_bytes(
@@ -1748,7 +1723,7 @@ fn get_baseclass_amount(col: i32) -> i32 {
         }
     } else {
         set_cursor_col(col);
-        amount = pos_vcol(cursor_pos());
+        amount = pos_vcol(cursor());
     }
     if amount < base {
         amount = base;
@@ -1859,13 +1834,13 @@ fn find_start_brace() -> Option<Position> {
     let _cursor_guard = CursorRestoreGuard::new();
     loop {
         let pos_val = find_match_limit(i32::from(b'{'), FM_BLOCKSTOP, 0)?;
-        set_cursor_pos(pos_val);
+        set_cursor(pos_val);
         // ignore the { if it's in a // or /* */ comment
         if cin_skip2pos(&pos_val) == pos_val.col {
             let Some(p) = ind_find_start_cors(None) else {
                 return Some(pos_val);
             };
-            set_cursor_pos(p);
+            set_cursor(p);
         }
     }
 }
@@ -1878,7 +1853,7 @@ fn find_match_paren(ind_maxparen: i32) -> Option<Position> {
 
 fn find_match_char(c: u8, ind_maxparen: i32) -> Option<Position> {
     let _cursor_guard = CursorRestoreGuard::new();
-    let cursor_save_line = cursor_pos().line;
+    let cursor_save_line = cursor().line;
     let mut ind_maxp_wk = ind_maxparen;
     loop {
         let pos_val = find_match_limit(i32::from(c), 0, i64::from(ind_maxp_wk))?;
@@ -1886,7 +1861,7 @@ fn find_match_char(c: u8, ind_maxparen: i32) -> Option<Position> {
         if cin_skip2pos(&pos_val) > pos_val.col {
             ind_maxp_wk = ind_maxparen - (cursor_save_line - pos_val.line);
             if ind_maxp_wk > 0 {
-                set_cursor_pos(Position {
+                set_cursor(Position {
                     line: pos_val.line,
                     col: 0,
                     extra: pos_val.extra,
@@ -1895,11 +1870,11 @@ fn find_match_char(c: u8, ind_maxparen: i32) -> Option<Position> {
             }
             return None;
         }
-        set_cursor_pos(pos_val);
+        set_cursor(pos_val);
         if let Some(trypos_wk) = ind_find_start_cors(None) {
             ind_maxp_wk = ind_maxparen - (cursor_save_line - trypos_wk.line);
             if ind_maxp_wk > 0 {
-                set_cursor_pos(trypos_wk);
+                set_cursor(trypos_wk);
                 continue;
             }
             return None;
@@ -1928,7 +1903,7 @@ fn find_match_paren_after_brace(ind_maxparen: i32) -> Option<Position> {
 /// matching paren above the cursor line doesn't find a match because of
 /// looking a few lines further.
 fn corr_ind_maxparen(startpos: &Position) -> i32 {
-    let n = startpos.line - cursor_pos().line;
+    let n = startpos.line - cursor().line;
     let maxparen = curbuf_live().read(buf::IND_MAXPAREN);
     if n > 0 && n < maxparen / 2 {
         return maxparen - n;
@@ -2469,7 +2444,7 @@ fn indent_inside_parens(
     // a previous non-empty line that matches the same paren.
     if t0 == b')' && cfg.paren_prev != 0 {
         // Line up with the start of the matching paren line.
-        amount = crate::value::indent_options::get_indent_lnum(cursor_pos().line - 1); // XXX
+        amount = crate::value::indent_options::get_indent_lnum(cursor().line - 1); // XXX
     } else {
         amount = -1;
         let mut lnum = cur_curpos.line - 1;
@@ -2524,7 +2499,7 @@ fn indent_inside_parens(
             let _save = CursorRestoreGuard::new();
             let mut outermost = our_paren_pos;
             loop {
-                set_cursor_pos(outermost);
+                set_cursor(outermost);
                 match find_match_paren(cfg.maxparen) {
                     Some(p) if p.line == outermost.line => outermost = p,
                     _ => break,
@@ -2539,7 +2514,7 @@ fn indent_inside_parens(
         let look_col = look_off + skipwhite_offset(&paren_line[look_off..]);
         let look_is_lparen = paren_line.get(look_col) == Some(&b'(');
         if look_is_lparen {
-            let save_lnum = cursor_pos().line;
+            let save_lnum = cursor().line;
 
             // Ignore a '(' in front of the line that has a match before
             // our matching '('.
@@ -2645,10 +2620,10 @@ fn indent_inside_parens(
             if col == MAXCOL {
                 amount += cfg.unclosed;
             } else {
-                set_cursor_pos(Position {
+                set_cursor(Position {
                     line: our_paren_pos.line,
                     col,
-                    extra: cursor_pos().extra,
+                    extra: cursor().extra,
                 });
                 if find_match_paren_after_brace(cfg.maxparen).is_some() {
                     amount += cfg.unclosed2;
@@ -2839,10 +2814,10 @@ fn indent_inside_braces(
     // If we're looking at an open brace, indent
     // the usual amount relative to the conditional
     // that opens the block.
-    set_cursor_pos(cur_curpos);
+    set_cursor(cur_curpos);
     'main: loop {
-        let cur_l = cursor_pos().line - 1;
-        set_cursor_pos(Position {
+        let cur_l = cursor().line - 1;
+        set_cursor(Position {
             line: cur_l,
             col: 0,
             extra: cur_curpos.extra,
@@ -2873,7 +2848,7 @@ fn indent_inside_braces(
 
                 // If we're in a comment or raw string now, skip to the start of it.
                 if let Some(p) = ind_find_start_cors(None) {
-                    set_cursor_pos(Position {
+                    set_cursor(Position {
                         line: p.line + 1,
                         col: 0,
                         extra: cur_curpos.extra,
@@ -2884,7 +2859,7 @@ fn indent_inside_braces(
                 let mut l = cursor_line_bytes();
 
                 // Skip preprocessor directives and blank lines.
-                let mut lnum_mut = cursor_pos().line;
+                let mut lnum_mut = cursor().line;
                 if cin_ispreproc_cont(&mut l, &mut lnum_mut, &mut amount) {
                     set_cursor_line(lnum_mut);
                     continue 'main;
@@ -2899,7 +2874,7 @@ fn indent_inside_braces(
 
                 // If we are at top level and the line looks like a
                 // function declaration, we are done (it's a variable declaration).
-                if start_brace != BRACE_IN_COL0 || !cin_isfuncdecl(Some(&l), cursor_pos().line, 0) {
+                if start_brace != BRACE_IN_COL0 || !cin_isfuncdecl(Some(&l), cursor().line, 0) {
                     // if the line is terminated with another ','
                     // it is a continued variable initialization.
                     // don't add extra indent.
@@ -2936,7 +2911,7 @@ fn indent_inside_braces(
                     }
 
                     if let Some(p) = trypos {
-                        set_cursor_pos(Position {
+                        set_cursor(Position {
                             line: p.line + 1,
                             col: 0,
                             extra: cur_curpos.extra,
@@ -2976,7 +2951,7 @@ fn indent_inside_braces(
 
                     // If we're in a comment or raw string now, skip to the start of it.
                     if let Some(p) = ind_find_start_cors(None) {
-                        set_cursor_pos(Position {
+                        set_cursor(Position {
                             line: p.line + 1,
                             col: 0,
                             extra: cur_curpos.extra,
@@ -2987,7 +2962,7 @@ fn indent_inside_braces(
                     let mut l = cursor_line_bytes();
 
                     // Skip preprocessor directives and blank lines.
-                    let mut lnum_mut = cursor_pos().line;
+                    let mut lnum_mut = cursor().line;
                     if cin_ispreproc_cont(&mut l, &mut lnum_mut, &mut amount) {
                         set_cursor_line(lnum_mut);
                         continue 'main;
@@ -3014,7 +2989,7 @@ fn indent_inside_braces(
         // If we're in a comment or raw string now, skip to the start of it.
         // XXX
         if let Some(p) = ind_find_start_cors(Some(&mut raw_string_start)) {
-            set_cursor_pos(Position {
+            set_cursor(Position {
                 line: p.line + 1,
                 col: 0,
                 extra: cur_curpos.extra,
@@ -3062,7 +3037,7 @@ fn indent_inside_braces(
                 continue 'main;
             }
 
-            let n = get_indent_nolabel(cursor_pos().line); // XXX
+            let n = get_indent_nolabel(cursor().line); // XXX
 
             //   case xx: if (cond)     <- line up with this if
             //            y = y + 1;
@@ -3129,7 +3104,7 @@ fn indent_inside_braces(
             if find_last_paren(&l, b'{', b'}')
                 && let Some(p) = find_start_brace()
             {
-                set_cursor_pos(Position {
+                set_cursor(Position {
                     line: p.line + 1,
                     col: 0,
                     extra: cur_curpos.extra,
@@ -3149,7 +3124,7 @@ fn indent_inside_braces(
         // Ignore #defines, #if, etc.
         // Ignore comment and empty lines.
         l = cursor_line_bytes();
-        let mut lnum_mut = cursor_pos().line;
+        let mut lnum_mut = cursor().line;
         if cin_ispreproc_cont(&mut l, &mut lnum_mut, &mut amount) {
             set_cursor_line(lnum_mut);
             continue 'main;
@@ -3216,7 +3191,7 @@ fn indent_inside_braces(
             break 'main;
         }
         if lookfor == LOOKFOR_COMMA {
-            if trypos_brace.is_some_and(|b| b.line >= cursor_pos().line) {
+            if trypos_brace.is_some_and(|b| b.line >= cursor().line) {
                 break 'main;
             }
             if terminated == b',' {
@@ -3225,7 +3200,7 @@ fn indent_inside_braces(
                 break 'main;
             }
             amount = crate::value::indent_options::get_indent();
-            if cursor_pos().line - 1 == ourscope {
+            if cursor().line - 1 == ourscope {
                 // line above is start of the scope, thus current
                 // line is the one that starts a (possibly broken)
                 // line ending in a comma.
@@ -3267,10 +3242,10 @@ fn indent_inside_braces(
                 // Check if we are on a case label now. This is handled above.
                 //     case xx:  if ( asdf &&
                 //              asdf)
-                set_cursor_pos(p);
+                set_cursor(p);
                 let try_l = cursor_line_bytes();
                 if cin_iscase(&try_l, false) || cin_isscopedecl(&try_l) {
-                    set_cursor_pos(Position {
+                    set_cursor(Position {
                         line: p.line + 1,
                         col: 0,
                         extra: p.extra,
@@ -3284,13 +3259,13 @@ fn indent_inside_braces(
             //       bla",
             //      here;
             if terminated == b',' {
-                while cursor_pos().line > 1 {
-                    let prev_lnum = cursor_pos().line - 1;
+                while cursor().line > 1 {
+                    let prev_lnum = cursor().line - 1;
                     let prev = line_bytes(prev_lnum);
                     if !ends_in_backslash(&prev) {
                         break;
                     }
-                    set_cursor_pos(Position {
+                    set_cursor(Position {
                         line: prev_lnum,
                         col: 0,
                         extra: cur_curpos.extra,
@@ -3307,7 +3282,7 @@ fn indent_inside_braces(
                     0,
                 )
             } else {
-                skip_label(cursor_pos().line)
+                skip_label(cursor().line)
             };
             let cur_text = &cur_line[cur_off..];
             // If this is just above the line we are indenting, and it
@@ -3473,7 +3448,7 @@ fn indent_inside_braces(
                             }
                             lookfor = LOOKFOR_COMMA;
                             if let Some(p) = find_match_char(b'[', cfg.maxparen) {
-                                if p.line == cursor_pos().line - 1 {
+                                if p.line == cursor().line - 1 {
                                     // Current line is first inside [], line up with it.
                                     break 'main;
                                 }
@@ -3486,12 +3461,12 @@ fn indent_inside_braces(
                     } else {
                         if lookfor == LOOKFOR_INITIAL && ends_in_backslash(&l) {
                             // XXX
-                            cont_amount = cin_get_equal_amount(cursor_pos().line);
+                            cont_amount = cin_get_equal_amount(cursor().line);
                         }
                         if lookfor != LOOKFOR_TERM
                             && lookfor != LOOKFOR_JS_KEY
                             && lookfor != LOOKFOR_COMMA
-                            && raw_string_start != cursor_pos().line
+                            && raw_string_start != cursor().line
                         {
                             lookfor = LOOKFOR_UNTERM;
                         }
@@ -3580,10 +3555,10 @@ fn indent_inside_braces(
                         // This is handled above.
                         //     case xx:  if ( asdf &&
                         //              asdf)
-                        set_cursor_pos(p);
+                        set_cursor(p);
                         l = cursor_line_bytes();
                         if cin_iscase(&l, false) || cin_isscopedecl(&l) {
-                            set_cursor_pos(Position {
+                            set_cursor(Position {
                                 line: p.line + 1,
                                 col: 0,
                                 extra: p.extra,
@@ -3604,7 +3579,7 @@ fn indent_inside_braces(
 
                     // Get indent and pointer to text for current
                     // line, ignoring any jump label.
-                    let (lbl_amt, lbl_line, lbl_off) = skip_label(cursor_pos().line);
+                    let (lbl_amt, lbl_line, lbl_off) = skip_label(cursor().line);
                     amount = lbl_amt;
 
                     if t0 == b'{' {
@@ -3639,7 +3614,7 @@ fn indent_inside_braces(
                     if find_last_paren(&end_line, b'{', b'}') {
                         // XXX
                         if let Some(p) = find_start_brace() {
-                            set_cursor_pos(p);
+                            set_cursor(p);
                             // if not "else {" check for terminated
                             // again, but skip block for "} else {"
                             let cur_brace_line = cursor_line_bytes();
@@ -3647,7 +3622,7 @@ fn indent_inside_braces(
                             if s.first() == Some(&b'}') || !cin_iselse(s) {
                                 continue;
                             }
-                            set_cursor_pos(Position {
+                            set_cursor(Position {
                                 line: p.line + 1,
                                 col: 0,
                                 extra: p.extra,
@@ -3693,10 +3668,10 @@ fn indent_at_top_level(
 
     // search backwards until we find something we recognize
     let mut amount = 0;
-    set_cursor_pos(cur_curpos);
-    while cursor_pos().line > 1 {
-        let cur_l = cursor_pos().line - 1;
-        set_cursor_pos(Position {
+    set_cursor(cur_curpos);
+    while cursor().line > 1 {
+        let cur_l = cursor().line - 1;
+        set_cursor(Position {
             line: cur_l,
             col: 0,
             extra: cur_curpos.extra,
@@ -3707,7 +3682,7 @@ fn indent_at_top_level(
         // If we're in a comment or raw string now, skip to the start of it.
         // XXX
         if let Some(p) = ind_find_start_cors(None) {
-            set_cursor_pos(Position {
+            set_cursor(Position {
                 line: p.line + 1,
                 col: 0,
                 extra: cur_curpos.extra,
@@ -3724,7 +3699,7 @@ fn indent_at_top_level(
         }
 
         // Skip preprocessor directives and blank lines.
-        let mut lnum_mut = cursor_pos().line;
+        let mut lnum_mut = cursor().line;
         if cin_ispreproc_cont(&mut l, &mut lnum_mut, &mut amount) {
             set_cursor_line(lnum_mut);
             continue;
@@ -3751,7 +3726,7 @@ fn indent_at_top_level(
             if find_last_paren(&l, b'(', b')')
                 && let Some(p) = find_match_paren(cfg.maxparen)
             {
-                set_cursor_pos(p);
+                set_cursor(p);
             }
 
             // For a line ending in ',' that is a continuation line go
@@ -3759,12 +3734,12 @@ fn indent_at_top_level(
             // char *foo = "bla\
             //       bla",
             //      here;
-            while ended_in_comma && cursor_pos().line > 1 {
-                let prev_lnum = cursor_pos().line - 1;
+            while ended_in_comma && cursor().line > 1 {
+                let prev_lnum = cursor().line - 1;
                 if !ends_in_backslash(&line_bytes(prev_lnum)) {
                     break;
                 }
-                set_cursor_pos(Position {
+                set_cursor(Position {
                     line: prev_lnum,
                     col: 0,
                     extra: cur_curpos.extra,
@@ -3817,11 +3792,11 @@ fn indent_at_top_level(
         // line ending in '}', e.g. before an #endif. Don't increase indent then.
         let look = skipwhite_bytes(&l);
         if look.first() == Some(&b';') && cin_nocode(&look[1..]) {
-            let curpos_save = cursor_pos();
+            let curpos_save = cursor();
             let mut look_buf = l.clone();
 
-            while cursor_pos().line > 1 {
-                let mut prev_lnum = cursor_pos().line - 1;
+            while cursor().line > 1 {
+                let mut prev_lnum = cursor().line - 1;
                 set_cursor_line(prev_lnum);
                 look_buf = line_bytes(prev_lnum);
                 if !(cin_nocode(&look_buf)
@@ -3832,16 +3807,16 @@ fn indent_at_top_level(
                 }
                 set_cursor_line(prev_lnum);
             }
-            if cursor_pos().line > 0 && cin_ends_in(&look_buf, b"}") {
+            if cursor().line > 0 && cin_ends_in(&look_buf, b"}") {
                 break;
             }
 
-            set_cursor_pos(curpos_save);
+            set_cursor(curpos_save);
         }
 
         // If the PREVIOUS line is a function declaration, the current
         // line (and the ones that follow) needs to be indented as parameters.
-        if cin_isfuncdecl(Some(&l), cursor_pos().line, 0) {
+        if cin_isfuncdecl(Some(&l), cursor().line, 0) {
             amount = cfg.param;
             break;
         }
@@ -3852,7 +3827,7 @@ fn indent_at_top_level(
         //     bar;
         // indent_to_0 here;
         if cin_ends_in(&l, b";") {
-            let prev = line_bytes(cursor_pos().line - 1);
+            let prev = line_bytes(cursor().line - 1);
             if cin_ends_in(&prev, b",") || ends_in_backslash(&prev) {
                 break;
             }
@@ -3867,7 +3842,7 @@ fn indent_at_top_level(
         find_last_paren(&l, b'(', b')');
 
         if let Some(p) = find_match_paren(cfg.maxparen) {
-            set_cursor_pos(p);
+            set_cursor(p);
         }
         amount = crate::value::indent_options::get_indent(); // XXX
         break;
@@ -3897,7 +3872,7 @@ fn indent_at_top_level(
 
 /// Return the indent C code would get for the cursor line.
 fn get_c_indent() -> i32 {
-    let cur_curpos = cursor_pos();
+    let cur_curpos = cursor();
     // if we are at line 1 zero indent is fine, right?
     if cur_curpos.line == 1 {
         return 0;
@@ -3965,10 +3940,10 @@ fn get_c_indent() -> i32 {
     // previous line, lineup with that one.
     if is_line_comment_start(theline) {
         let mut trypos = find_line_comment(); // XXX
-        if trypos.is_none() && cursor_pos().line > 1 {
+        if trypos.is_none() && cursor().line > 1 {
             // There may be a statement before the comment, search from the end
             // of the line for a comment start.
-            let prev_lnum = cursor_pos().line - 1;
+            let prev_lnum = cursor().line - 1;
             let col = line_comment_col(prev_lnum);
             if col != MAXCOL {
                 trypos = Some(Position {
@@ -4063,12 +4038,12 @@ fn find_match(lookfor: i32, ourscope: i32) -> bool {
 
     set_cursor_col(0);
 
-    while cursor_pos().line > ourscope + 1 {
-        let cur_l = cursor_pos().line - 1;
-        set_cursor_pos(Position {
+    while cursor().line > ourscope + 1 {
+        let cur_l = cursor().line - 1;
+        set_cursor(Position {
             line: cur_l,
             col: 0,
-            extra: cursor_pos().extra,
+            extra: cursor().extra,
         });
 
         let line = cursor_line_bytes();
@@ -4122,7 +4097,7 @@ fn find_match(lookfor: i32, ourscope: i32) -> bool {
             }
         }
 
-        if cin_iswhileofdo(look, cursor_pos().line) {
+        if cin_iswhileofdo(look, cursor().line) {
             whilelevel += 1;
             continue;
         }
@@ -4429,7 +4404,7 @@ fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
             return false;
         }
 
-        let cur_col = cursor_pos().col;
+        let cur_col = cursor().col;
         let mut cur_line: Option<Vec<u8>> = None;
         for item in &parsed.items {
             let mut try_match = item_matches_stage(item.when, stage);
@@ -4711,13 +4686,12 @@ mod cinkeys_tests {
 
 /// Do C or expression indenting on the current line.
 fn do_c_expr_indent() {
-    let callback = if !curbuf_live().read_cstr_bytes(buf::INDENTEXPR).is_empty() {
-        retired::get_expr_indent
+    use crate::value::indent::fixthisline;
+    if curbuf_live().read_cstr_bytes(buf::INDENTEXPR).is_empty() {
+        fixthisline(|| retired::get_c_indent_c());
     } else {
-        retired::get_c_indent_c
-    };
-    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and callback are live.
-    unsafe { retired::fixthisline(callback) }
+        fixthisline(|| retired::get_expr_indent());
+    }
 }
 export!(safe reovim_do_c_expr_indent,do_c_expr_indent,() -> ());
 

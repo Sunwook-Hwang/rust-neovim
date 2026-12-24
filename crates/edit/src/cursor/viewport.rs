@@ -630,7 +630,11 @@ pub fn reovim_changed_window_setting_all() {
         changed(win.raw());
     }
 }
-viewport!(reovim_changed_cline_bef_curs,(w:*mut c_void)->(),h,{*flags(WindowRef::from_raw_unchecked(w))&=!(1|2|4|16|8|128);});
+/// The cursor line changed in front of the cursor: the cursor column and row are not valid.
+pub(crate) fn changed_cline_bef_curs(win: WindowRef) {
+    super::win_flags_and_not(win, super::VALID_CURSOR_POSITION_MASK);
+}
+viewport!(reovim_changed_cline_bef_curs,(w:*mut c_void)->(),h,{changed_cline_bef_curs(WindowRef::from_raw_unchecked(w))});
 pub fn reovim_changed_line_abv_curs() {
     super::win_flags_and_not(
         super::curwin(),

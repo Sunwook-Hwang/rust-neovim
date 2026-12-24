@@ -626,34 +626,34 @@ pub(crate) fn reovim_ops_save_visual_for_gv() {
     }
 }
 
-fn select_reindent_getter(
-    lisp: bool,
-    use_expr_for_lisp: bool,
-    has_indentexpr: bool,
-) -> unsafe extern "C" fn() -> i32 {
-    if lisp {
-        if use_expr_for_lisp {
-            get_expr_indent
-        } else {
-            get_lisp_indent
-        }
-    } else if has_indentexpr {
-        get_expr_indent
-    } else {
-        get_c_indent
+/// What finds the indent of a line for `=` when 'equalprg' is empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IndentSource {
+    Lisp,
+    Expr,
+    C,
+}
+
+fn select_indent_source(lisp: bool, use_expr_for_lisp: bool, has_indentexpr: bool) -> IndentSource {
+    match (lisp, use_expr_for_lisp, has_indentexpr) {
+        (true, false, _) => IndentSource::Lisp,
+        (true, true, _) | (false, _, true) => IndentSource::Expr,
+        (false, _, false) => IndentSource::C,
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_op_reindent_internal(oap: *mut c_void) {
+pub(crate) fn reovim_ops_op_reindent_internal(op: &crate::value::abi_types::OperatorArguments) {
+    use crate::value::indent::{Reindent, op_reindent};
     let buf = super::curbuf_live();
-    let getter = select_reindent_getter(
+    let source = select_indent_source(
         buf.read(buf::LISP) != 0,
         use_indentexpr_for_lisp(),
         !buf.read_cstr_bytes(buf::INDENTEXPR).is_empty(),
     );
-    // SAFETY: Caller passes a valid `oparg_T*` and `getter` matches the C indent callback ABI.
-    unsafe {
-        op_reindent(oap, getter);
+    match source {
+        IndentSource::Lisp => op_reindent(op, Reindent::<fn() -> i32>::Lisp),
+        IndentSource::Expr => op_reindent(op, Reindent::With(|| get_expr_indent())),
+        IndentSource::C => op_reindent(op, Reindent::With(|| get_c_indent())),
     }
 }
 
@@ -1531,12 +1531,12 @@ pub(super) fn encode_ve_state(f: u32) -> u32 {
 #[cfg(test)]
 mod operators_retired_safe_tests {
     use super::{
-        K_COMMAND, K_LUA, K_OPT_VE_FLAG_ALL, K_OPT_VE_FLAG_ONEMORE, PosInfoCounts, PosInfoMode,
-        STR2NR_BIN, STR2NR_HEX, STR2NR_OCT, decode_cstr_char_info, empty_opfunc_callback,
-        encode_ve_state, format_col_pair, format_pos_info_message, format_shift_message_into,
-        get_c_indent, get_expr_indent, get_lisp_indent, opfunc_cb_ptr, opfunc_motion_label,
-        pos_info_dict_entries, reovim_ops_alpha_upper, reovim_ops_is_command_key,
-        reovim_ops_is_lua_key, select_reindent_getter, str2nr_flags, utf_ptr2_str_char_info,
+        IndentSource, K_COMMAND, K_LUA, K_OPT_VE_FLAG_ALL, K_OPT_VE_FLAG_ONEMORE, PosInfoCounts,
+        PosInfoMode, STR2NR_BIN, STR2NR_HEX, STR2NR_OCT, decode_cstr_char_info,
+        empty_opfunc_callback, encode_ve_state, format_col_pair, format_pos_info_message,
+        format_shift_message_into, opfunc_cb_ptr, opfunc_motion_label, pos_info_dict_entries,
+        reovim_ops_alpha_upper, reovim_ops_is_command_key, reovim_ops_is_lua_key,
+        select_indent_source, str2nr_flags, utf_ptr2_str_char_info,
     };
 
     #[test]
@@ -1619,23 +1619,11 @@ mod operators_retired_safe_tests {
     }
 
     #[test]
-    fn select_reindent_getter_dispatches_lisp_expr_and_c_modes() {
-        assert!(core::ptr::fn_addr_eq(
-            select_reindent_getter(true, true, false),
-            get_expr_indent as unsafe extern "C" fn() -> i32
-        ));
-        assert!(core::ptr::fn_addr_eq(
-            select_reindent_getter(true, false, true),
-            get_lisp_indent as unsafe extern "C" fn() -> i32
-        ));
-        assert!(core::ptr::fn_addr_eq(
-            select_reindent_getter(false, false, true),
-            get_expr_indent as unsafe extern "C" fn() -> i32
-        ));
-        assert!(core::ptr::fn_addr_eq(
-            select_reindent_getter(false, true, false),
-            get_c_indent as unsafe extern "C" fn() -> i32
-        ));
+    fn select_indent_source_prefers_lisp_then_expr_then_c() {
+        assert_eq!(select_indent_source(true, true, false), IndentSource::Expr);
+        assert_eq!(select_indent_source(true, false, true), IndentSource::Lisp);
+        assert_eq!(select_indent_source(false, false, true), IndentSource::Expr);
+        assert_eq!(select_indent_source(false, true, false), IndentSource::C);
     }
 
     #[test]

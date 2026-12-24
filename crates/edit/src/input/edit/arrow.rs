@@ -9,8 +9,7 @@ pub(crate) use crate::fold::reovim_fold_open_cursor as open_fold;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as redraw_line;
 
 pub(crate) fn current_line() -> *mut u8 {
-    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor.lnum` is valid for `ml_get`.
-    unsafe { crate::storage::memline::reovim_ml_get((*cursor()).line) }
+    crate::storage::memline::reovim_ml_get(cursor().line)
 }
 macro_rules! controller {
     (safe $name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
@@ -31,17 +30,29 @@ macro_rules! controller {
 controller!(safe reovim_check_spell_redraw,()->(),_h,{
  if reovim_base::editor_globals::spell_redraw_lnum()!=0{let line=reovim_base::editor_globals::spell_redraw_lnum();reovim_base::editor_globals::set_spell_redraw_lnum(0);redraw_line(*crate::input::buffer::buffer_hf::current_window(),line);}
 });
-controller!(reovim_start_arrow_common,(end:*mut Position,end_change:bool)->(),h,{
- if !reovim_base::editor_globals::arrow_used()&&end_change{input_buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast());super::lifecycle::reovim_stop_insert(end,0,0);reovim_base::editor_globals::set_arrow_used(true);}
- reovim_check_spell_redraw();
-});
-controller!(reovim_start_arrow,(end:*mut Position)->(),h,{reovim_start_arrow_common(end,true);});
-controller!(reovim_start_arrow_with_change,(end:*mut Position,end_change:bool)->(),h,{
- reovim_start_arrow_common(end,end_change);if !end_change{input_buffer::reovim_AppendCharToRedobuff(7);input_buffer::reovim_AppendCharToRedobuff(85);}
-});
+/// Ends the insertion before a cursor key moves away from the text typed so far.
+fn start_arrow_common(end: InsertEnd, end_change: bool) {
+    if !reovim_base::editor_globals::arrow_used() && end_change {
+        input_buffer::append_to_redobuff(b"\x1b");
+        super::lifecycle::stop_insert(end, false, false);
+        reovim_base::editor_globals::set_arrow_used(true);
+    }
+    reovim_check_spell_redraw();
+}
+pub(crate) fn start_arrow(end: InsertEnd) {
+    start_arrow_common(end, true);
+}
+/// Like `start_arrow`, but without `end_change` the insertion goes on and the redo text says so.
+pub(crate) fn start_arrow_with_change(end: InsertEnd, end_change: bool) {
+    start_arrow_common(end, end_change);
+    if !end_change {
+        input_buffer::reovim_AppendCharToRedobuff(7); // CTRL-G
+        input_buffer::reovim_AppendCharToRedobuff(85); // U
+    }
+}
 controller!(safe reovim_stop_arrow, () -> i32, h, {
     if reovim_base::editor_globals::arrow_used() {
-        reovim_base::editor_globals::INSSTART.set(*cursor());
+        reovim_base::editor_globals::INSSTART.set(cursor());
         let need_undo = super::with_edit_state(|s| s.ins_need_undo);
         if reovim_base::editor_globals::INSSTART.get().col
             > reovim_base::editor_globals::INSSTART_ORIG.get().col
@@ -75,5 +86,5 @@ controller!(safe reovim_stop_arrow, () -> i32, h, {
 });
 controller!(safe reovim_echeck_abbr,(character:i32)->bool,h,{
  if reovim_base::option_values::PASTE.get()||reovim_base::editor_globals::no_abbr()||reovim_base::editor_globals::arrow_used(){return false;}
-let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),(*position).col,if (*position).line==reovim_base::editor_globals::INSSTART.get().line{reovim_base::editor_globals::INSSTART.get().col}else{0})
+let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),position.col,if position.line==reovim_base::editor_globals::INSSTART.get().line{reovim_base::editor_globals::INSSTART.get().col}else{0})
 });
