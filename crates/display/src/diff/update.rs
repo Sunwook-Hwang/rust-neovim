@@ -18,6 +18,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::diff_blocks::join_section;
 use reovim_base::diff_store::{Block, Buffers, TabDiff};
 use reovim_base::typed_refs::LiveBuffer;
 
@@ -61,20 +62,6 @@ fn section(row: &[i32; MAX_ANCHORS], index: usize, count: usize) -> (i32, i32) {
     let start = if index == 0 { 1 } else { row[index - 1] };
     let end = if index == count { -1 } else { row[index] - 1 };
     (start, end)
-}
-
-/// Moves the blocks of the section behind `anchor` to their lines in the buffers and puts them
-/// behind the `previous` ones.
-fn join_section(blocks: &mut Vec<Block>, previous: Vec<Block>, lines: &Lines, anchor: usize) {
-    for block in blocks.iter_mut() {
-        for (line, row) in block.line.iter_mut().zip(lines) {
-            if row[anchor] > 0 {
-                *line += row[anchor] - 1;
-            }
-        }
-    }
-    let section = core::mem::replace(blocks, previous);
-    blocks.extend(section);
 }
 
 fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
@@ -200,28 +187,5 @@ pub(super) fn reovim_ex_diffupdate(force: bool) {
                 cur_buf,
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn section_blocks_move_to_their_lines_behind_the_earlier_sections() {
-        let block = |line| Block {
-            line: [line; SLOTS],
-            ..Block::default()
-        };
-        let mut lines = [[0; MAX_ANCHORS]; SLOTS];
-        lines[0][1] = 11;
-        lines[1][1] = 21;
-        let mut blocks = vec![block(2)];
-        join_section(&mut blocks, vec![block(5)], &lines, 1);
-        let first_lines: Vec<_> = blocks
-            .iter()
-            .map(|b| [b.line[0], b.line[1], b.line[2]])
-            .collect();
-        assert_eq!(first_lines, [[5, 5, 5], [12, 22, 2]]);
     }
 }

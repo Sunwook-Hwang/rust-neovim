@@ -10,6 +10,7 @@ use crate::{
     storage::{buffer, change::views, memline, undo},
 };
 use core::ptr;
+use reovim_base::diff_blocks::next_block;
 
 struct Region {
     first: i32,
@@ -144,28 +145,6 @@ impl Region {
     }
 }
 
-/// The first block from `idx` on that `:diffget` or `:diffput` for lines up to `end` looks at.
-/// Without a range, `start` picks the last of the blocks that touch each other there.
-fn next_block(
-    blocks: &[Block],
-    mut idx: usize,
-    slot: usize,
-    start: Option<i32>,
-    end: i32,
-) -> Option<(usize, BlockSpan)> {
-    let mut span = BlockSpan::from_block(blocks.get(idx)?);
-    if let Some(start) = start {
-        while let Some(next) = blocks.get(idx + 1)
-            && next.line[slot] == span.end(slot)
-            && next.line[slot] == start + 1
-        {
-            idx += 1;
-            span = BlockSpan::from_block(next);
-        }
-    }
-    (span.line[slot] <= end).then_some((idx, span))
-}
-
 /// Copies the changed lines `start..=end` of buffer `current` from buffer `from` to buffer `to`.
 /// The diff is busy meanwhile: a changed line adjusts the blocks but does not compute them again.
 pub(super) fn reovim_diffgetput(
@@ -233,29 +212,5 @@ pub(super) fn reovim_diffgetput(
         if current == to {
             offset += added;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn block(line: i32, count: i32) -> Block {
-        Block {
-            line: [line; super::super::SLOTS],
-            count: [count; super::super::SLOTS],
-            ..Block::default()
-        }
-    }
-
-    #[test]
-    fn one_line_takes_the_last_of_the_blocks_that_touch_there() {
-        let blocks = [block(5, 2), block(7, 1), block(20, 1)];
-        let found = |next, start, end| next_block(&blocks, next, 0, start, end).map(|f| f.0);
-        assert_eq!(found(0, Some(6), 6), None);
-        assert_eq!(found(0, Some(6), 7), Some(1));
-        assert_eq!(found(0, None, 6), Some(0));
-        assert_eq!(found(1, None, 6), None);
-        assert_eq!(found(3, None, 99), None);
     }
 }

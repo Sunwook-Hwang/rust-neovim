@@ -15,6 +15,9 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::diff_external::{
+    build_diff_command_buf, is_external_diff_header, normalize_write_end,
+};
 use reovim_base::typed_refs::LiveBuffer;
 
 #[repr(C)]
@@ -69,50 +72,6 @@ pub(super) struct Files {
 }
 
 use crate::ffi::libc_ext::fwrite;
-
-fn normalize_write_end(start: i32, end: i32) -> (i32, bool) {
-    if end < start {
-        (start, true)
-    } else {
-        (end, false)
-    }
-}
-
-fn build_diff_command_buf(
-    orig: &[u8],
-    new: &[u8],
-    out_len: usize,
-    redir_len: usize,
-    flags: i32,
-    ascii_diff: bool,
-) -> Vec<u8> {
-    let capacity = orig.len() + new.len() + out_len + redir_len + 27;
-    let mut cmd = Vec::with_capacity(capacity);
-    cmd.extend_from_slice(b"diff ");
-    if ascii_diff {
-        cmd.extend_from_slice(b"-a ");
-    }
-    for (mask, arg) in [
-        (8, b"-b "),
-        (16, b"-w "),
-        (32, b"-Z "),
-        (2, b"-B "),
-        (4, b"-i "),
-    ] {
-        if flags & mask != 0 {
-            cmd.extend_from_slice(arg);
-        }
-    }
-    cmd.extend_from_slice(orig);
-    cmd.push(b' ');
-    cmd.extend_from_slice(new);
-    cmd.resize(capacity, 0);
-    cmd
-}
-
-fn is_external_diff_header(line: &[u8]) -> bool {
-    line.starts_with(b"1c1") || line.starts_with(b"@@ -1 +1 @@")
-}
 
 pub(super) fn reovim_diff_write(
     buf: *mut c_void,
@@ -273,52 +232,5 @@ pub(super) fn reovim_check_external_diff(io: &mut Io, h: &Files) -> bool {
             }
             return ok;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn normalize_write_end_marks_empty_when_end_before_start() {
-        assert_eq!(normalize_write_end(5, 10), (10, false));
-        assert_eq!(normalize_write_end(5, 5), (5, false));
-        assert_eq!(normalize_write_end(5, 4), (5, true));
-        assert_eq!(normalize_write_end(1, 0), (1, true));
-    }
-
-    #[test]
-    fn build_diff_command_buf_formats_plain_and_ascii_flags() {
-        let buf = build_diff_command_buf(b"/tmp/a", b"/tmp/b", 6, 4, 0, false);
-        assert_eq!(buf.len(), 6 + 6 + 6 + 4 + 27);
-        assert!(buf.starts_with(b"diff /tmp/a /tmp/b\0"));
-
-        let buf_ascii = build_diff_command_buf(b"a", b"b", 3, 2, 8 | 4 | 2, true);
-        assert!(buf_ascii.starts_with(b"diff -a -b -B -i a b\0"));
-    }
-
-    #[test]
-    fn build_diff_command_buf_preserves_flag_order() {
-        let all_flags = 2 | 4 | 8 | 16 | 32;
-        let buf = build_diff_command_buf(b"orig", b"new", 3, 3, all_flags, false);
-        assert!(buf.starts_with(b"diff -b -w -Z -B -i orig new\0"));
-    }
-
-    #[test]
-    fn is_external_diff_header_accepts_ed_and_unified_headers() {
-        assert!(is_external_diff_header(b"1c1\n"));
-        assert!(is_external_diff_header(b"@@ -1 +1 @@\n"));
-        assert!(!is_external_diff_header(b"--- a/file\n"));
-        assert!(!is_external_diff_header(b"2c2\n"));
-        assert!(!is_external_diff_header(b""));
-    }
-
-    #[test]
-    fn build_diff_command_buf_zero_pads_tail_for_redirect() {
-        let buf = build_diff_command_buf(b"x", b"y", 5, 3, 0, false);
-        let prefix = b"diff x y";
-        assert_eq!(&buf[..prefix.len()], prefix);
-        assert!(buf[prefix.len()..].iter().all(|&b| b == 0));
     }
 }

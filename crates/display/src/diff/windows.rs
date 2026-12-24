@@ -19,6 +19,10 @@ use core::{
     mem::MaybeUninit,
 };
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::diff_options::{
+    FOLLOW_WRAP, diff_split_flags, format_diff_foldcolumn, horizontal_scroll_command,
+    restored_fold_enabled, should_restore_wrap,
+};
 use reovim_base::typed_refs::{BufferRef, LiveWindow};
 
 pub(super) struct SavedOptions {
@@ -33,34 +37,6 @@ pub(super) struct SavedOptions {
     pub(super) lock: usize,
     pub(super) diff_option: i32,
     pub(super) split_command: i32,
-}
-
-const FOLLOW_WRAP: i32 = 0x800;
-
-fn horizontal_scroll_command(sbo: &[u8], enable: bool) -> Option<&'static CStr> {
-    if sbo.contains(&b'h') == enable {
-        return None;
-    }
-    Some(if enable {
-        c"set sbo+=hor"
-    } else {
-        c"set sbo-=hor"
-    })
-}
-
-fn should_restore_wrap(diff_flags: i32, current_wrap: i32, saved_wrap: i32) -> bool {
-    diff_flags & FOLLOW_WRAP == 0 && current_wrap == 0 && saved_wrap != 0
-}
-
-fn restored_fold_enabled(current_enabled: i32, is_manual: bool, saved_enabled: i32) -> Option<i32> {
-    if current_enabled == 0 {
-        return None;
-    }
-    Some(if is_manual { 0 } else { saved_enabled })
-}
-
-fn diff_split_flags(diff_flags: i32) -> i32 {
-    if diff_flags & 0x080 != 0 { 2 } else { 0 }
 }
 
 fn horizontal_scroll(enable: bool) {
@@ -195,19 +171,6 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
         }
         reovim_upcall_l6s_redraw_later(win, 40);
     }
-}
-
-/// Matches Neovim's `vim_snprintf(buf, 2, "%d", diff_foldcolumn)`:
-/// emits the leading byte of the decimal representation of `value` followed by NUL.
-fn format_diff_foldcolumn(value: i32) -> [u8; 2] {
-    if value < 0 {
-        return [b'-', 0];
-    }
-    let mut n = value as u32;
-    while n >= 10 {
-        n /= 10;
-    }
-    [b'0' + n as u8, 0]
 }
 
 pub(super) fn reovim_ex_diffthis() {
@@ -375,56 +338,3 @@ pub(super) fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) -> bool
 }
 
 pub(crate) use reovim_diff_win_options as diff_win_options;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn format_diff_foldcolumn_emits_leading_byte_like_snprintf_len_2() {
-        assert_eq!(format_diff_foldcolumn(0), *b"0\0");
-        assert_eq!(format_diff_foldcolumn(2), *b"2\0");
-        assert_eq!(format_diff_foldcolumn(9), *b"9\0");
-        assert_eq!(format_diff_foldcolumn(12), *b"1\0");
-        assert_eq!(format_diff_foldcolumn(456), *b"4\0");
-        assert_eq!(format_diff_foldcolumn(-1), *b"-\0");
-        assert_eq!(format_diff_foldcolumn(i32::MIN), *b"-\0");
-    }
-
-    #[test]
-    fn horizontal_scroll_command_toggles_only_when_state_differs() {
-        assert_eq!(
-            horizontal_scroll_command(b"ver,jump", true),
-            Some(c"set sbo+=hor")
-        );
-        assert_eq!(horizontal_scroll_command(b"ver,hor", true), None);
-        assert_eq!(
-            horizontal_scroll_command(b"ver,hor", false),
-            Some(c"set sbo-=hor")
-        );
-        assert_eq!(horizontal_scroll_command(b"ver,jump", false), None);
-    }
-
-    #[test]
-    fn should_restore_wrap_checks_follow_wrap_and_saved_flag() {
-        assert!(should_restore_wrap(0, 0, 1));
-        assert!(!should_restore_wrap(FOLLOW_WRAP, 0, 1));
-        assert!(!should_restore_wrap(0, 1, 1));
-        assert!(!should_restore_wrap(0, 0, 0));
-    }
-
-    #[test]
-    fn restored_fold_enabled_clears_when_manual_and_preserves_otherwise() {
-        assert_eq!(restored_fold_enabled(0, false, 1), None);
-        assert_eq!(restored_fold_enabled(1, true, 1), Some(0));
-        assert_eq!(restored_fold_enabled(1, false, 1), Some(1));
-        assert_eq!(restored_fold_enabled(1, false, 0), Some(0));
-    }
-
-    #[test]
-    fn diff_split_flags_maps_vertical_bit() {
-        assert_eq!(diff_split_flags(0), 0);
-        assert_eq!(diff_split_flags(0x080), 2);
-        assert_eq!(diff_split_flags(0x0ff), 2);
-    }
-}

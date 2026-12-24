@@ -1,79 +1,14 @@
 //! Find the byte ranges of changes on an editor line.
 use super::{
-    BlockSpan, Buffers, SLOTS, active_slots,
-    compare::{line_text, reovim_diff_equal_char},
-    current_diff, reovim_diff_check_sanity, update_current_diff,
+    BlockSpan, Buffers, SLOTS, active_slots, compare::line_text, current_diff,
+    reovim_diff_check_sanity, update_current_diff,
 };
 use crate::value::mbyte::utf_head_off_slice;
 use core::ops::Range;
 use reovim_base::diff_store::{Change, DiffLine};
+use reovim_base::diff_text::compare_ends;
 use reovim_base::typed_refs::LiveWindow;
 use std::rc::Rc;
-
-/// Byte at `index` of the NUL-less line `text`, reading the implicit terminator as 0.
-fn at(text: &[u8], index: i32) -> u8 {
-    text.get(index as usize).copied().unwrap_or(0)
-}
-fn tail(text: &[u8], index: i32) -> &[u8] {
-    text.get(index as usize..).unwrap_or(&[])
-}
-fn head(text: &[u8], offset: i32) -> i32 {
-    let idx = offset as usize;
-    if offset <= 0 || idx >= text.len() || text[idx] < 128 {
-        return offset;
-    }
-    offset - utf_head_off_slice(text, idx) as i32
-}
-fn skip_white(text: &[u8], index: i32) -> i32 {
-    index + tail(text, index).iter().take_while(|&&c| space(c)).count() as i32
-}
-fn space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t')
-}
-fn skip_spaces(a: u8, b: u8, flags: i32) -> bool {
-    (flags & 8 != 0 && space(a) && space(b)) || (flags & 16 != 0 && (space(a) || space(b)))
-}
-
-/// Narrow `first..=last` to the bytes of line `a` that differ from line `b` (both without NUL).
-fn compare_ends(a: &[u8], b: &[u8], flags: i32, first: &mut i32, last: &mut i32) {
-    let (mut i, mut j) = (0, 0);
-    while at(a, i) != 0 {
-        if skip_spaces(at(a, i), at(b, j), flags) {
-            i = skip_white(a, i);
-            j = skip_white(b, j);
-        } else if let Some(n) = reovim_diff_equal_char(tail(a, i), tail(b, j), flags) {
-            i += n;
-            j += n;
-        } else {
-            break;
-        }
-    }
-    i = head(a, i);
-    j = head(b, j);
-    *first = (*first).min(i);
-    if at(a, i) == 0 && at(b, j) == 0 {
-        return;
-    }
-    let (mut end_a, mut end_b) = (a.len() as i32, b.len() as i32);
-    while end_a >= *first && end_b >= j {
-        if skip_spaces(at(a, end_a), at(b, end_b), flags) {
-            while end_a >= *first && space(at(a, end_a)) {
-                end_a -= 1;
-            }
-            while end_b >= j && space(at(b, end_b)) {
-                end_b -= 1;
-            }
-        } else if let Some(n) =
-            reovim_diff_equal_char(tail(a, head(a, end_a)), tail(b, head(b, end_b)), flags)
-        {
-            end_a -= n;
-            end_b -= n;
-        } else {
-            break;
-        }
-    }
-    *last = (*last).max(end_a);
-}
 
 /// Narrow `first..=last` to the bytes of `line` that differ from any other buffer. Returns
 /// `true` when no other buffer has the line.
@@ -102,7 +37,15 @@ fn diff_find_change_simple(
         added = false;
         // SAFETY: as above; `text` is a copy.
         let peer = unsafe { line_text(peer, block.line[i] + offset) };
-        compare_ends(&text, peer, flags, first, last);
+        compare_ends(
+            &text,
+            peer,
+            flags,
+            crate::value::mbyte::arabic_shaping(),
+            utf_head_off_slice,
+            first,
+            last,
+        );
     }
     added
 }
@@ -215,34 +158,5 @@ mod inline_safe_tests {
         ];
         assert_eq!(select_inline_changes(&changes, 0, 2), (1..3, 3));
         assert_eq!(select_inline_changes(&changes, 0, 5), (0..0, 4));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ends(a: &[u8], b: &[u8], flags: i32) -> (i32, i32) {
-        let (mut first, mut last) = (i32::MAX, -1);
-        compare_ends(a, b, flags, &mut first, &mut last);
-        (first, last)
-    }
-
-    #[test]
-    fn compare_ends_narrows_to_changed_bytes() {
-        assert_eq!(ends(b"abcdef", b"abXdef", 0), (2, 2));
-        assert_eq!(ends(b"abc", b"abc", 0), (3, -1));
-        assert_eq!(ends(b"abc", b"abcd", 0), (3, 2));
-    }
-
-    #[test]
-    fn compare_ends_skips_whitespace_when_flagged() {
-        assert_eq!(ends(b"a b", b"ab", 16), (3, -1));
-        assert_eq!(ends(b"a b", b"ab", 0), (1, 1));
-    }
-
-    #[test]
-    fn compare_ends_keeps_multibyte_heads() {
-        assert_eq!(ends("x한y".as_bytes(), "x흔y".as_bytes(), 0), (1, 3));
     }
 }

@@ -307,6 +307,10 @@ pub unsafe fn cluster_len_with(p: *const u8, breaks: Break, arabic: bool) -> i32
 pub fn reovim_prop_is_emojilike(class: i32) -> bool {
     matches!(class, 11 | 19)
 }
+/// Packs the properties of a character: display width and flags in the low bits, bit 3 for emoji.
+pub fn pack_unicode_property(raw: u32) -> u32 {
+    (raw & 7) | (u32::from(reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
+}
 pub fn reovim_utf_eat_space(character: i32) -> bool {
     matches!(character,0x2000..=0x206f|0x2e00..=0x2e7f|0x3000..=0x303f|0xff01..=0xff0f|0xff1a..=0xff20|0xff3b..=0xff40|0xff5b..=0xff65)
 }
