@@ -3229,7 +3229,9 @@ unsafe fn get_function_body(
                         if !next.is_null() {
                             command.next = next;
                             if !(*to_free).is_null() {
-                                crate::allocation::xfree((*command.command_line).cast());
+                                if *command.command_line != command.line_kept {
+                                    crate::allocation::xfree((*command.command_line).cast());
+                                }
                                 *command.command_line = *to_free;
                                 *to_free = ptr::null_mut();
                             }
