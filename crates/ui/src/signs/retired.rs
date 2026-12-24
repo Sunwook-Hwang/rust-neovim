@@ -13,31 +13,23 @@ use core::ffi::c_void;
 
 pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
 
-pub(super) struct Texts<const N: usize>(pub(super) [*const u8; N]);
-// SAFETY: immutable tables of pointers to process-lifetime C strings.
-unsafe impl<const N: usize> Sync for Texts<N> {}
-
 /// `reovim_sign_error_texts` (the `N_()` markers are no-ops).
-pub(super) static ERROR_TEXTS: Texts<14> = Texts([
-    c"E239: Invalid sign text: %s".as_ptr().cast(),
-    c"E155: Unknown sign: %s".as_ptr().cast(),
-    reovim_base::errors::E_DICTREQ.as_ptr().cast(),
-    c"E885: Not possible to change sign %s".as_ptr().cast(),
-    reovim_base::errors::E_INVARG.as_ptr().cast(),
-    reovim_base::errors::E_LISTREQ.as_ptr().cast(),
-    c"E934: Cannot jump to a buffer that does not have a name"
-        .as_ptr()
-        .cast(),
-    c"E159: Missing sign number".as_ptr().cast(),
-    reovim_base::errors::E_ARGREQ.as_ptr().cast(),
-    reovim_base::errors::E_INVARG2.as_ptr().cast(),
-    reovim_base::errors::E_TRAILING_ARG.as_ptr().cast(),
-    reovim_base::errors::E_INVALID_BUFFER_NAME_STR
-        .as_ptr()
-        .cast(),
-    c"E160: Unknown sign command: %s".as_ptr().cast(),
-    c"E156: Missing sign name".as_ptr().cast(),
-]);
+pub(super) static ERROR_TEXTS: [&core::ffi::CStr; 14] = [
+    c"E239: Invalid sign text: %s",
+    c"E155: Unknown sign: %s",
+    reovim_base::errors::E_DICTREQ,
+    c"E885: Not possible to change sign %s",
+    reovim_base::errors::E_INVARG,
+    reovim_base::errors::E_LISTREQ,
+    c"E934: Cannot jump to a buffer that does not have a name",
+    c"E159: Missing sign number",
+    reovim_base::errors::E_ARGREQ,
+    reovim_base::errors::E_INVARG2,
+    reovim_base::errors::E_TRAILING_ARG,
+    reovim_base::errors::E_INVALID_BUFFER_NAME_STR,
+    c"E160: Unknown sign command: %s",
+    c"E156: Missing sign name",
+];
 
 // C entry points of the retired `sign.c`, calling the Rust controllers directly.
 macro_rules! entry {

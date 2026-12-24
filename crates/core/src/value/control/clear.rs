@@ -205,11 +205,7 @@ fn one(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) -> bool {
                 }
             }
             UNKNOWN => {
-                crate::message::retired::msg::internal_error(
-                    c"_typval_encode_nothing_convert_one_value()"
-                        .as_ptr()
-                        .cast(),
-                );
+                crate::message::internal_error(c"_typval_encode_nothing_convert_one_value()");
                 return false;
             }
             _ => unreachable!(),

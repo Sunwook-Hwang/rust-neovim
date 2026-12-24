@@ -268,13 +268,10 @@ fn read_output(name: &CStr) -> Result<Vec<u8>, ReadError> {
     let result = with_path_from_bytes(name.to_bytes(), read_output_from_path)
         .unwrap_or(Err(ReadError::NoFile));
     if result == Err(ReadError::Read) {
-        // SAFETY: `name` is a valid C string and `e_cant_read_file_str` is a static format string.
-        unsafe {
-            crate::message::semsg_fmt(
-                reovim_text_gettext(reovim_base::errors::E_CANT_READ_FILE_STR.as_ptr().cast()),
-                &[crate::message::FormatArg::Str(name.as_ptr().cast())],
-            );
-        }
+        crate::message::semsg_fmt(
+            reovim_base::errors::E_CANT_READ_FILE_STR,
+            &[crate::message::FormatArg::Str(name)],
+        );
     }
     result
 }

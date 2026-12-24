@@ -1061,8 +1061,8 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
             // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
             unsafe {
                 crate::message::semsg_fmt(
-                    s(c"E5009: Invalid $VIMRUNTIME: %s"),
-                    &[crate::message::FormatArg::Str(message)],
+                    c"E5009: Invalid $VIMRUNTIME: %s",
+                    &[crate::message::FormatArg::from_ptr(message)],
                 );
             }
         }

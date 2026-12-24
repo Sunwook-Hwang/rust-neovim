@@ -2054,10 +2054,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn internal_error(where_: &CStr) {
-        // SAFETY: `where_` is a static NUL-terminated function label.
-        unsafe {
-            crate::message::reovim_internal_error(where_.as_ptr().cast());
-        }
+        crate::message::internal_error(where_);
     }
 
     #[inline]

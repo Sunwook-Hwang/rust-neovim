@@ -459,8 +459,8 @@ pub(super) fn scan_api_info() {
         let written = crate::filesystem::descriptors::os_write(1, data.data, data.size, false);
         if written < 0 {
             crate::message::semsg_fmt(
-                c"E5420: Failed to write to file: %s".as_ptr().cast(),
-                &[crate::message::FormatArg::Str(
+                c"E5420: Failed to write to file: %s",
+                &[crate::message::FormatArg::from_ptr(
                     UvError(written as c_int).message_ptr().cast(),
                 )],
             );

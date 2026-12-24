@@ -144,7 +144,7 @@ command!(reovim_ex_else, e, {
             && first != b'"'
             && crate::completion::user::reovim_ends_excmd(i32::from(first as i8)) != 0
         {
-            retired::reovim_ex_command_expression_error(e.arg);
+            retired::reovim_ex_command_expression_error(core::ffi::CStr::from_ptr(e.arg.cast()));
         } else {
             result = l4e::reovim_upcall_l4e_x_eval_to_bool(
                 ptr::null(),

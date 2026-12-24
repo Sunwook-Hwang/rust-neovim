@@ -3120,18 +3120,16 @@ pub(super) fn conv_error_entries(
             }
         }
         out.push(0);
-        let fmt = crate::value::typval_retired::reovim_value_translate(message.as_ptr().cast());
-        let arg1 = crate::value::typval_retired::reovim_value_translate(object.as_ptr().cast());
-        let arg2 = if entries.is_empty() {
-            crate::value::typval_retired::reovim_value_translate(c"itself".as_ptr().cast())
+        let detail = if entries.is_empty() {
+            c"itself"
         } else {
-            out.as_ptr()
+            core::ffi::CStr::from_bytes_until_nul(&out).unwrap_or(c"")
         };
         crate::message::semsg_fmt(
-            fmt,
+            message,
             &[
-                crate::message::FormatArg::Str(arg1),
-                crate::message::FormatArg::Str(arg2),
+                crate::message::FormatArg::Str(object),
+                crate::message::FormatArg::Str(detail),
             ],
         );
         0

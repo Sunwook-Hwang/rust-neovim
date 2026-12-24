@@ -146,9 +146,8 @@ pub(super) unsafe fn reovim_testing_inrange(args: *mut Value) -> i32 {
             outside = actual < lower || actual > upper;
             if outside {
                 crate::message::format_to_buf(
-                    expected.as_mut_ptr(),
-                    expected.len(),
-                    c"range %g - %g,".as_ptr().cast(),
+                    &mut expected,
+                    c"range %g - %g,",
                     &[
                         crate::message::FormatArg::Float(lower),
                         crate::message::FormatArg::Float(upper),

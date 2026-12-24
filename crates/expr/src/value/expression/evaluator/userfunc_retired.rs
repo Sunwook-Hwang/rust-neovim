@@ -130,35 +130,30 @@ pub(super) fn print_message(code: i32, text: Option<&core::ffi::CStr>, number: i
     // SAFETY: Formats a verbose user-function trace message with valid NUL-terminated strings on the main thread.
     unsafe {
         let name = reovim_userfunc_source_name();
-        let text_ptr = text.map_or(ptr::null(), |s| s.as_ptr().cast());
         use crate::message::{FormatArg, smsg_fmt};
         match code {
             0 => {
-                smsg_fmt(0, c"calling %s".as_ptr().cast(), &[FormatArg::Str(name)]);
+                smsg_fmt(0, c"calling %s", &[FormatArg::from_ptr(name)]);
             }
             1 => {
-                smsg_fmt(0, c"%s aborted".as_ptr().cast(), &[FormatArg::Str(name)]);
+                smsg_fmt(0, c"%s aborted", &[FormatArg::from_ptr(name)]);
             }
             2 => {
                 smsg_fmt(
                     0,
-                    c"%s returning #%lld".as_ptr().cast(),
-                    &[FormatArg::Str(name), FormatArg::Signed(number)],
+                    c"%s returning #%lld",
+                    &[FormatArg::from_ptr(name), FormatArg::Signed(number)],
                 );
             }
             3 => {
                 smsg_fmt(
                     0,
-                    c"%s returning %s".as_ptr().cast(),
-                    &[FormatArg::Str(name), FormatArg::Str(text_ptr)],
+                    c"%s returning %s",
+                    &[FormatArg::from_ptr(name), text.into()],
                 );
             }
             4 => {
-                smsg_fmt(
-                    0,
-                    c"continuing in %s".as_ptr().cast(),
-                    &[FormatArg::Str(name)],
-                );
+                smsg_fmt(0, c"continuing in %s", &[FormatArg::from_ptr(name)]);
             }
             _ => {}
         }

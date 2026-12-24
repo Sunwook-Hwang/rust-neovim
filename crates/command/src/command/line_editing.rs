@@ -171,7 +171,7 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
             };
             crate::message::smsg_fmt(
                 0,
-                fmt.as_ptr().cast(),
+                fmt,
                 &[crate::message::FormatArg::Unsigned(i64::from(count) as u64)],
             );
         }

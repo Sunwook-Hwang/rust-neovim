@@ -51,12 +51,11 @@ pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
                     true,
                 );
                 message::format_to_buf(
-                    IOBUFF,
-                    retired::IOBUFF_SIZE,
-                    c"%3d: %s".as_ptr().cast(),
+                    core::slice::from_raw_parts_mut(IOBUFF, retired::IOBUFF_SIZE),
+                    c"%3d: %s",
                     &[
                         message::FormatArg::Signed(id as i64),
-                        message::FormatArg::Str(NAMEBUFF),
+                        message::FormatArg::from_ptr(NAMEBUFF),
                     ],
                 );
                 if !message::reovim_message_filtered(IOBUFF) {

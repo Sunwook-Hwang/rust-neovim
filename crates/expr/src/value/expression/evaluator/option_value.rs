@@ -109,18 +109,13 @@ impl<'n> OptionRef<'n> {
         if is_all_zero_ascii(text.to_bytes()) {
             return Ok(());
         }
-        // SAFETY: the format takes two NUL-terminated strings.
-        unsafe {
-            crate::message::semsg_fmt(
-                crate::value::typval_retired::reovim_value_translate(
-                    c"E521: Number required: &%s = '%s'".as_ptr().cast(),
-                ),
-                &[
-                    crate::message::FormatArg::Str(self.name.as_ptr().cast()),
-                    crate::message::FormatArg::Str(text.as_ptr().cast()),
-                ],
-            );
-        }
+        crate::message::semsg_fmt(
+            c"E521: Number required: &%s = '%s'",
+            &[
+                crate::message::FormatArg::Str(self.name),
+                crate::message::FormatArg::Str(text),
+            ],
+        );
         Err(())
     }
 

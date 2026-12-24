@@ -398,7 +398,7 @@ fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
                     xfree(encoded.data.cast());
                     report_semsg(
                         (retired::io().message)(Message::FailedVariable as i32),
-                        &[MsgArg::Str(name_cstr)],
+                        &[FormatArg::Str(name_cstr)],
                     );
                     return false;
                 }

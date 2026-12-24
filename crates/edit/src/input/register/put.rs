@@ -130,7 +130,10 @@ fn empty_register(name: i32) {
                 ),
             )
         };
-        crate::message::typed_error(c"E353: Nothing in register %s".as_ptr().cast(), text, false)
+        crate::message::semsg_fmt(
+            c"E353: Nothing in register %s",
+            &[crate::message::FormatArg::from_ptr(text)],
+        );
     }
 }
 

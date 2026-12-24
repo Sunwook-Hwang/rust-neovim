@@ -1004,8 +1004,8 @@ fn serialize_response(
         let handled = unsafe {
             if same(handler.function, reovim_upcall_l6a_handle_nvim_paste()) {
                 crate::message::semsg_fmt(
-                    c"paste: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(err.message)],
+                    c"paste: %s",
+                    &[crate::message::FormatArg::from_ptr(err.message)],
                 );
                 reovim_api_api_clear_error_native(&raw mut *err);
                 true

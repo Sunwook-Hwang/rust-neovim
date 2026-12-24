@@ -223,10 +223,6 @@ pub mod reg_hf {
             .cast_const()
             .cast()
     }
-    #[inline(always)]
-    pub(crate) fn missing_buffer_format() -> *const u8 {
-        reovim_base::errors::E_NOBUFNR.as_ptr().cast()
-    }
 }
 pub(crate) mod host {
     use super::*;
@@ -289,14 +285,10 @@ pub(crate) mod host {
     pub(crate) use crate::value::window::reovim_buflist_findpat as buffer_pattern;
     #[inline]
     pub(crate) fn missing_buffer(number: i32) {
-        // SAFETY: Single-threaded editor runtime; error format string and message output are live.
-        unsafe {
-            crate::message::typed_error_value(
-                reg_hf::missing_buffer_format(),
-                number_value(i64::from(number)),
-                false,
-            )
-        }
+        crate::message::semsg_fmt(
+            reovim_base::errors::E_NOBUFNR,
+            &[crate::message::FormatArg::Signed(i64::from(number))],
+        );
     }
     #[inline]
     pub(crate) fn execution_error(kind: i32) {

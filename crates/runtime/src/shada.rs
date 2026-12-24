@@ -264,41 +264,21 @@ fn msg(id: Message) -> &'static CStr {
     (retired::io().message)(id as i32)
 }
 
-enum MsgArg<'a> {
-    Str(&'a CStr),
-    Unsigned(u64),
-}
-
 fn uv_err_cstr(err: i32) -> &'static CStr {
     // SAFETY: `UvError::message_ptr` returns a static NUL-terminated error message.
     unsafe { CStr::from_ptr(UvError(err).message_ptr().cast()) }
 }
 
-fn pack_msg_args(args: &[MsgArg<'_>]) -> ([FormatArg; 5], usize) {
-    let mut raw = [const { FormatArg::Unsigned(0) }; 5];
-    let n = args.len().min(raw.len());
-    for (dst, src) in raw[..n].iter_mut().zip(args[..n].iter()) {
-        *dst = match src {
-            MsgArg::Str(c) => FormatArg::Str(c.as_ptr().cast()),
-            MsgArg::Unsigned(v) => FormatArg::Unsigned(*v),
-        };
-    }
-    (raw, n)
+fn report_semsg(fmt: &CStr, args: &[FormatArg<'_>]) {
+    semsg_fmt(fmt, args);
 }
 
-fn report_semsg(fmt: &CStr, args: &[MsgArg<'_>]) {
-    let (raw, n) = pack_msg_args(args);
-    // SAFETY: `fmt` and every `MsgArg::Str` are valid NUL-terminated C strings for the duration of this call.
-    unsafe { semsg_fmt(fmt.as_ptr().cast(), &raw[..n]) };
-}
-
-fn report_verbose(fmt: &CStr, args: &[MsgArg<'_>]) {
-    let (raw, n) = pack_msg_args(args);
+fn report_verbose(fmt: &CStr, args: &[FormatArg<'_>]) {
     // SAFETY: Main-thread read of `p_verbose` and formatting of NUL-terminated `fmt`/`args`.
     unsafe {
         if reovim_base::option_values::VERBOSE.get() > 1 {
             verbose_enter();
-            smsg_fmt(0, fmt.as_ptr().cast(), &raw[..n]);
+            smsg_fmt(0, fmt, args);
             verbose_leave();
         }
     }
@@ -575,17 +555,17 @@ fn reovim_shada_sd_reader_skip(fp: &mut File, n: usize) -> Status {
     if count < 0 {
         report_semsg(
             msg(Message::SkipError),
-            &[MsgArg::Str(uv_err_cstr(count as i32))],
+            &[FormatArg::Str(uv_err_cstr(count as i32))],
         );
         return Status::ReadError;
     }
     if count as usize != n {
         if file_is_eof(fp) {
-            report_semsg(msg(Message::SkipEof), &[MsgArg::Unsigned(n as u64)]);
+            report_semsg(msg(Message::SkipEof), &[FormatArg::Unsigned(n as u64)]);
         } else {
             report_semsg(
                 msg(Message::SkipError),
-                &[MsgArg::Str(msg(Message::TooFew))],
+                &[FormatArg::Str(msg(Message::TooFew))],
             );
         }
         return Status::NotShaDa;
@@ -598,7 +578,10 @@ fn reovim_shada_close_file(fp: &mut File) {
     let error =
         unsafe { crate::filesystem::buffered::entry_file_close((&raw mut *fp).cast(), fsync) };
     if error != 0 {
-        report_semsg(msg(Message::CloseError), &[MsgArg::Str(uv_err_cstr(error))]);
+        report_semsg(
+            msg(Message::CloseError),
+            &[FormatArg::Str(uv_err_cstr(error))],
+        );
     }
 }
 fn reovim_shada_read_file(name: Option<&CStr>, flags: i32) -> i32 {
@@ -611,17 +594,20 @@ fn reovim_shada_read_file(name: Option<&CStr>, flags: i32) -> i32 {
     report_verbose(
         msg(Message::ReadFile),
         &[
-            MsgArg::Str(path.as_cstr()),
-            MsgArg::Str(suffix(flags & 1 != 0, Message::Info)),
-            MsgArg::Str(suffix(flags & 2 != 0, Message::Marks)),
-            MsgArg::Str(suffix(flags & 8 != 0, Message::Oldfiles)),
-            MsgArg::Str(suffix(err != 0, Message::Failed)),
+            FormatArg::Str(path.as_cstr()),
+            FormatArg::Str(suffix(flags & 1 != 0, Message::Info)),
+            FormatArg::Str(suffix(flags & 2 != 0, Message::Marks)),
+            FormatArg::Str(suffix(flags & 8 != 0, Message::Oldfiles)),
+            FormatArg::Str(suffix(err != 0, Message::Failed)),
         ],
     );
     if err != 0 && (err != retired::io().missing || flags & 16 != 0) {
         report_semsg(
             msg(Message::OpenError),
-            &[MsgArg::Str(path.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
+            &[
+                FormatArg::Str(path.as_cstr()),
+                FormatArg::Str(uv_err_cstr(err)),
+            ],
         );
     }
     drop(path);
@@ -667,11 +653,11 @@ fn reovim_shada_fread_len(fp: &mut File, buf: &mut [u8]) -> Status {
     if count < 0 {
         report_semsg(
             msg(Message::ReadError),
-            &[MsgArg::Str(uv_err_cstr(count as i32))],
+            &[FormatArg::Str(uv_err_cstr(count as i32))],
         );
         Status::ReadError
     } else if count as usize != n {
-        report_semsg(msg(Message::EarlyEof), &[MsgArg::Unsigned(n as u64)]);
+        report_semsg(msg(Message::EarlyEof), &[FormatArg::Unsigned(n as u64)]);
         Status::NotShaDa
     } else {
         Status::Success
@@ -684,7 +670,7 @@ fn reovim_shada_msgpack_read_uint64(fp: &mut File, allow_eof: bool) -> Result<u6
     if count < 0 {
         report_semsg(
             msg(Message::IntegerError),
-            &[MsgArg::Str(uv_err_cstr(count as i32))],
+            &[FormatArg::Str(uv_err_cstr(count as i32))],
         );
         return Err(Status::ReadError);
     }
@@ -692,7 +678,7 @@ fn reovim_shada_msgpack_read_uint64(fp: &mut File, allow_eof: bool) -> Result<u6
         if allow_eof && file_is_eof(fp) {
             return Err(Status::Finished);
         }
-        report_semsg(msg(Message::MissingInteger), &[MsgArg::Unsigned(pos)]);
+        report_semsg(msg(Message::MissingInteger), &[FormatArg::Unsigned(pos)]);
         return Err(Status::NotShaDa);
     }
     match decode_msgpack_uint_lead(lead[0]) {
@@ -706,7 +692,7 @@ fn reovim_shada_msgpack_read_uint64(fp: &mut File, allow_eof: bool) -> Result<u6
             Ok(decode_msgpack_be_uint(&bytes[..n]))
         }
         MsgpackUintLead::Invalid => {
-            report_semsg(msg(Message::InvalidInteger), &[MsgArg::Unsigned(pos)]);
+            report_semsg(msg(Message::InvalidInteger), &[FormatArg::Unsigned(pos)]);
             Err(Status::NotShaDa)
         }
     }
@@ -846,21 +832,7 @@ mod tests {
     }
 
     #[test]
-    fn pack_msg_args_and_static_cstr_messages_are_safe() {
-        let (_, n0) = pack_msg_args(&[]);
-        assert_eq!(n0, 0);
-
-        let args = [
-            MsgArg::Str(c"main.shada"),
-            MsgArg::Unsigned(42),
-            MsgArg::Str(c"info"),
-            MsgArg::Unsigned(7),
-            MsgArg::Str(c"tail"),
-            MsgArg::Unsigned(99),
-        ];
-        let (_, n) = pack_msg_args(&args);
-        assert_eq!(n, 5);
-
+    fn static_messages_are_not_empty() {
         assert!(!msg(Message::ReadFile).to_bytes().is_empty());
         assert!(!retired::write_message(0).to_bytes().is_empty());
         assert!(!retired::parser_message(0).to_bytes().is_empty());

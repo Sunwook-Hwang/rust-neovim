@@ -135,14 +135,20 @@ pub unsafe extern "C" fn reovim_value_message(s: *const u8) {
 pub unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
     // SAFETY: Caller guarantees `fmt` is a valid NUL-terminated printf format string expecting one signed integer.
     unsafe {
-        crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(n)]);
+        crate::message::semsg_fmt(
+            core::ffi::CStr::from_ptr(fmt.cast()),
+            &[crate::message::FormatArg::Signed(n)],
+        );
     }
 }
 
 pub unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8) {
     // SAFETY: Caller guarantees `fmt` and `s` are valid NUL-terminated strings.
     unsafe {
-        crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(s)]);
+        crate::message::semsg_fmt(
+            core::ffi::CStr::from_ptr(fmt.cast()),
+            &[crate::message::FormatArg::from_ptr(s)],
+        );
     }
 }
 
@@ -184,9 +190,8 @@ pub unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
     // SAFETY: Caller guarantees `buf` has at least `NUMBUFLEN` writable bytes.
     unsafe {
         crate::message::format_to_buf(
-            buf,
-            NUMBUFLEN,
-            c"%g".as_ptr().cast(),
+            core::slice::from_raw_parts_mut(buf, NUMBUFLEN),
+            c"%g",
             &[crate::message::FormatArg::Float(n)],
         );
     }
@@ -215,13 +220,10 @@ unsafe extern "C" fn reovim_value_convert(
 }
 
 extern "C" fn reovim_value_invalid_blob(n: i32) {
-    // SAFETY: Static NUL-terminated format string with one signed integer argument.
-    unsafe {
-        crate::message::semsg_fmt(
-            c"E1239: Invalid value for blob: 0x%llX".as_ptr().cast(),
-            &[crate::message::FormatArg::Signed(i64::from(n))],
-        );
-    }
+    crate::message::semsg_fmt(
+        c"E1239: Invalid value for blob: 0x%llX",
+        &[crate::message::FormatArg::Signed(i64::from(n))],
+    );
 }
 
 pub unsafe extern "C" fn reovim_value_hash_add(table: *mut HashTable, key: *const u8) -> i32 {

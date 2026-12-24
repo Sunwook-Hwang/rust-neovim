@@ -247,8 +247,8 @@ pub(super) fn ex_loadview(character: u8) {
         ) == 0
         {
             let _ = crate::message::semsg_fmt(
-                c"E484: Can't open file %s".as_ptr().cast(),
-                &[crate::message::FormatArg::Str(name.as_ptr().cast())],
+                c"E484: Can't open file %s",
+                &[crate::message::FormatArg::Str(&name)],
             );
         }
     }

@@ -248,8 +248,8 @@ pub(crate) fn reovim_qf_display_list(e: *mut Exarg) {
             || *arg != 0
         {
             crate::message::semsg_fmt(
-                c"E488: Trailing characters: %s".as_ptr().cast(),
-                &[crate::message::FormatArg::Str(arg)],
+                c"E488: Trailing characters: %s",
+                &[crate::message::FormatArg::from_ptr(arg)],
             );
             return;
         }

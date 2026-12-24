@@ -128,10 +128,8 @@ builtin!(termopen, (args, ret, data), {
     }
     if (*args.add(1)).kind != DICT {
         crate::message::semsg_fmt(
-            retired::invalid_argument2(),
-            &[crate::message::FormatArg::Str(
-                c"expected dictionary".as_ptr().cast(),
-            )],
+            reovim_base::errors::E_INVARG2,
+            &[crate::message::FormatArg::Str(c"expected dictionary")],
         );
         return;
     }

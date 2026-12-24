@@ -134,8 +134,8 @@ unsafe extern "C-unwind" fn fs_name_error(name: *const u8) {
             crate::message::emsg_cstr(c"E446: No file name under cursor");
         } else {
             crate::message::semsg_fmt(
-                c"E447: Can't find file \"%s\" in path".as_ptr().cast(),
-                &[crate::message::FormatArg::Str(name)],
+                c"E447: Can't find file \"%s\" in path",
+                &[crate::message::FormatArg::from_ptr(name)],
             );
         }
     }
@@ -163,7 +163,10 @@ unsafe extern "C" fn fs_suffixes() -> *mut u8 {
 unsafe extern "C-unwind" fn fs_find_error(message: *const u8, name: *const u8) {
     // SAFETY: Caller passes valid NUL-terminated format `message` and `name` on the main thread.
     unsafe {
-        crate::message::semsg_fmt(message, &[crate::message::FormatArg::Str(name)]);
+        crate::message::semsg_fmt(
+            core::ffi::CStr::from_ptr(message.cast()),
+            &[crate::message::FormatArg::from_ptr(name)],
+        );
     }
 }
 

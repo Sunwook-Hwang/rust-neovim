@@ -233,8 +233,8 @@ pub(crate) fn reovim_qf_help(e: *mut Exarg) {
             jump::reovim_qf_jump(s, 0, 0, 0);
         } else {
             crate::message::semsg_fmt(
-                c"E480: No match: %s".as_ptr().cast(),
-                &[crate::message::FormatArg::Str((*e).arg)],
+                c"E480: No match: %s",
+                &[crate::message::FormatArg::from_ptr((*e).arg)],
             );
         }
         super::reovim_qf_decrement_busy();

@@ -1682,7 +1682,7 @@ fn verbose_open() -> i32 {
         let stream = unsafe {
             let stream = retired::os_fopen(path, c"a".as_ptr().cast());
             if stream.is_null() {
-                typed_error(reovim_base::errors::E_NOTOPEN.as_ptr().cast(), path, false);
+                semsg_fmt(reovim_base::errors::E_NOTOPEN, &[FormatArg::from_ptr(path)]);
             }
             stream
         };
@@ -5336,55 +5336,6 @@ export!(reovim_siemsg,()->(), {error_cstr(core::ffi::CStr::from_ptr(host::error_
 export!(safe reovim_msg_schedule_semsg,()->(), {schedule_error(false)});
 export!(safe reovim_msg_schedule_semsg_multiline,()->(), {schedule_error(true)});
 
-pub unsafe fn typed_error(format: *const u8, text: *const u8, internal: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        typed_error_value(
-            format,
-            crate::value::Value {
-                kind: 2,
-                lock: 0,
-                data: crate::value::Payload {
-                    string: text.cast_mut(),
-                },
-            },
-            internal,
-        )
-    }
-}
-pub unsafe fn typed_error_value(format: *const u8, value: crate::value::Value, internal: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if error_not_now() {
-            return;
-        }
-        let mut args = [
-            value,
-            crate::value::Value {
-                kind: 0,
-                lock: 0,
-                data: crate::value::Payload { number: 0 },
-            },
-        ];
-        crate::format::output::vsnprintf_values(
-            host::error_buffer(),
-            host::io_capacity(),
-            format,
-            args.as_mut_ptr(),
-            crate::format::output::UnusedArgs::Ignore,
-        );
-        error_cstr(
-            core::ffi::CStr::from_ptr(host::error_buffer().cast()),
-            Some(c"emsg"),
-            host::error_highlight(),
-            false,
-        );
-        if internal {
-            abort_formatted();
-        }
-    }
-}
-
 fn format_more_lines_message(
     n: i32,
     interrupted: bool,
@@ -5575,7 +5526,19 @@ fn emsg_invreg(name: i32) {
 }
 
 export!(safe reovim_emsg_invreg,(name:i32)->(), {emsg_invreg(name)});
-export!(reovim_internal_error,(where_:*const u8)->(), {typed_error(reovim_base::errors::E_INTERN2.as_ptr().cast(),where_,true)});
+export!(reovim_internal_error,(where_:*const u8)->(), {internal_error_arg(FormatArg::from_ptr(where_))});
+
+/// Reports `E685: Internal error` for the named function.
+pub fn internal_error(where_: &core::ffi::CStr) {
+    internal_error_arg(FormatArg::Str(where_));
+}
+
+fn internal_error_arg(where_: FormatArg<'_>) {
+    if !error_not_now() {
+        semsg_fmt(reovim_base::errors::E_INTERN2, &[where_]);
+        abort_formatted();
+    }
+}
 export!(safe reovim_msgmore,(n:i32)->(), {more_lines(n)});
 export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len+1);let id_cstr=core::ffi::CStr::from_ptr(id.cast());let status_cstr=core::ffi::CStr::from_ptr(status.cast());msg_progress_buf(buf,id_cstr,status_cstr,highlight,history,trunc).as_ptr().cast_mut().cast()});
 export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {
@@ -5938,68 +5901,85 @@ pub fn copy_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
     copied
 }
 
-pub enum FormatArg {
-    Str(*const u8),
+/// One argument of a C message format.
+#[derive(Clone, Copy)]
+pub enum FormatArg<'a> {
+    Str(&'a core::ffi::CStr),
+    /// A string C would pass as `NULL`: it prints as `[NULL]`.
+    Null,
     Signed(i64),
     Unsigned(u64),
     Float(f64),
 }
 
-pub unsafe fn format_values(
-    dst: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    args: &[FormatArg],
-) -> i32 {
-    debug_assert!(args.len() < 8);
-    let mut values = [crate::value::Value {
+impl<'a> FormatArg<'a> {
+    /// The argument for text that arrives as a C pointer.
+    ///
+    /// # Safety
+    /// `text` is null or points to a NUL-terminated string that stays unchanged for `'a`.
+    pub unsafe fn from_ptr(text: *const u8) -> Self {
+        // SAFETY: not null, so the caller guarantees a NUL-terminated string.
+        (!text.is_null())
+            .then(|| unsafe { core::ffi::CStr::from_ptr(text.cast()) })
+            .into()
+    }
+}
+
+impl<'a> From<Option<&'a core::ffi::CStr>> for FormatArg<'a> {
+    fn from(text: Option<&'a core::ffi::CStr>) -> Self {
+        text.map_or(Self::Null, Self::Str)
+    }
+}
+
+/// Formats into `dst`, NUL-terminated and cut where it is full. Returns the untruncated length.
+pub fn format_values(dst: &mut [u8], format: &core::ffi::CStr, args: &[FormatArg<'_>]) -> i32 {
+    use crate::value::{Payload, Value};
+    let mut values = [Value {
         kind: 0,
         lock: 0,
-        data: crate::value::Payload { number: 0 },
+        data: Payload { number: 0 },
     }; 8];
+    // The entry after the last argument ends the list.
+    assert!(args.len() < values.len());
     for (slot, arg) in values.iter_mut().zip(args) {
-        *slot = match *arg {
-            FormatArg::Str(text) => crate::value::Value {
-                kind: 2,
-                lock: 0,
-                data: crate::value::Payload {
-                    string: if text.is_null() {
-                        c"[NULL]".as_ptr().cast_mut().cast()
-                    } else {
-                        text.cast_mut()
-                    },
+        let (kind, data) = match *arg {
+            FormatArg::Str(text) => (
+                2,
+                Payload {
+                    string: text.as_ptr().cast_mut().cast(),
                 },
-            },
-            FormatArg::Signed(number) => crate::value::Value {
-                kind: 1,
-                lock: 0,
-                data: crate::value::Payload { number },
-            },
-            FormatArg::Unsigned(number) => crate::value::Value {
-                kind: 1,
-                lock: 0,
-                data: crate::value::Payload {
+            ),
+            FormatArg::Null => (
+                2,
+                Payload {
+                    string: c"[NULL]".as_ptr().cast_mut().cast(),
+                },
+            ),
+            FormatArg::Signed(number) => (1, Payload { number }),
+            FormatArg::Unsigned(number) => (
+                1,
+                Payload {
                     number: number as i64,
                 },
-            },
-            FormatArg::Float(number) => crate::value::Value {
-                kind: 6,
-                lock: 0,
-                data: crate::value::Payload { float: number },
-            },
+            ),
+            FormatArg::Float(float) => (6, Payload { float }),
+        };
+        *slot = Value {
+            kind,
+            lock: 0,
+            data,
         };
     }
-    // SAFETY: `format` is a NUL-terminated format string, as every caller passes.
-    let format_bytes = unsafe { core::ffi::CStr::from_ptr(format.cast()) }.to_bytes();
-    for index in null_string_star_precisions(format_bytes, args) {
-        values[index].data = crate::value::Payload { number: 6 };
+    for index in null_string_star_precisions(format.to_bytes(), args) {
+        values[index].data = Payload { number: 6 };
     }
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    // SAFETY: `dst` is writable for its length, `format` and every string value are borrowed C
+    // strings, and the values end with a kind 0 entry.
     unsafe {
         crate::format::output::vsnprintf_values(
-            dst,
-            capacity,
-            format,
+            dst.as_mut_ptr(),
+            dst.len(),
+            format.as_ptr().cast(),
             values.as_mut_ptr(),
             crate::format::output::UnusedArgs::Ignore,
         )
@@ -6012,7 +5992,10 @@ pub unsafe fn format_values(
 /// (`strings.c`: `str_arg_l = 6`). `format_values` substitutes the text up front, so the
 /// precision argument has to be widened to keep it from truncating the substitute.
 /// Positional (`%1$s`) formats are left alone; no internal message with a NULL string uses them.
-fn null_string_star_precisions(format: &[u8], args: &[FormatArg]) -> impl Iterator<Item = usize> {
+fn null_string_star_precisions(
+    format: &[u8],
+    args: &[FormatArg<'_>],
+) -> impl Iterator<Item = usize> {
     let mut found = [usize::MAX; 8];
     let mut count = 0;
     let mut arg = 0;
@@ -6057,8 +6040,7 @@ fn null_string_star_precisions(format: &[u8], args: &[FormatArg]) -> impl Iterat
             continue;
         }
         if matches!(spec, b's' | b'S')
-            && let (Some(precision), Some(FormatArg::Str(text))) = (precision_arg, args.get(arg))
-            && text.is_null()
+            && let (Some(precision), Some(FormatArg::Null)) = (precision_arg, args.get(arg))
             && count < found.len()
         {
             found[count] = precision;
@@ -6092,27 +6074,21 @@ pub fn append_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
 
 pub use self::format_values as format_to_buf;
 
-pub unsafe fn format_to_buf_safelen(
-    dst: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    args: &[FormatArg],
+/// Like [`format_to_buf`], returning the length of the text that fitted.
+pub fn format_to_buf_safelen(
+    dst: &mut [u8],
+    format: &core::ffi::CStr,
+    args: &[FormatArg<'_>],
 ) -> usize {
-    if capacity == 0 {
+    if dst.is_empty() {
         return 0;
     }
-    // SAFETY: Caller guarantees `dst` is writable for `capacity` bytes and `format` is a valid C string.
-    let (printed, dst_slice) = unsafe {
-        (
-            format_values(dst, capacity, format, args),
-            core::slice::from_raw_parts_mut(dst, capacity),
-        )
-    };
+    let printed = format_values(dst, format, args);
     if printed < 0 {
-        dst_slice[0] = 0;
+        dst[0] = 0;
         0
     } else {
-        (printed as usize).min(capacity - 1)
+        (printed as usize).min(dst.len() - 1)
     }
 }
 
@@ -6187,40 +6163,32 @@ impl HostScratchBuffer {
     }
 }
 
-unsafe fn with_formatted_host_cstr<R>(
+fn with_formatted_host_cstr<R>(
     target: HostScratchBuffer,
-    format: *const u8,
-    args: &[FormatArg],
+    format: &core::ffi::CStr,
+    args: &[FormatArg<'_>],
     f: impl FnOnce(&core::ffi::CStr) -> R,
 ) -> R {
     let (buf, capacity) = target.as_raw();
-    // SAFETY: `buf` is a main-thread static scratch buffer of `capacity` bytes; `format_values` NUL-terminates it.
-    let cstr = unsafe {
-        format_values(buf, capacity, format, args);
-        core::ffi::CStr::from_ptr(buf.cast())
-    };
-    f(cstr)
+    // SAFETY: `buf` is a main-thread static scratch buffer of `capacity` bytes.
+    let buf = unsafe { core::slice::from_raw_parts_mut(buf, capacity) };
+    format_values(buf, format, args);
+    f(core::ffi::CStr::from_bytes_until_nul(buf).unwrap_or(c""))
 }
 
-pub unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
+pub fn semsg_fmt(format: &core::ffi::CStr, args: &[FormatArg<'_>]) -> bool {
     if error_not_now() {
         return true;
     }
-    // SAFETY: Caller passes valid `format` and `args`; `HostScratchBuffer::Error` has `io_capacity` bytes.
-    unsafe {
-        with_formatted_host_cstr(HostScratchBuffer::Error, format, args, |text| {
-            error_cstr(text, Some(c"emsg"), host::error_highlight(), false)
-        })
-    }
+    with_formatted_host_cstr(HostScratchBuffer::Error, format, args, |text| {
+        error_cstr(text, Some(c"emsg"), host::error_highlight(), false)
+    })
 }
 
-pub unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) -> i32 {
-    // SAFETY: Caller passes valid `format` and `args`; `HostScratchBuffer::Io` has `io_capacity` bytes.
-    unsafe {
-        with_formatted_host_cstr(HostScratchBuffer::Io, format, args, |text| {
-            i32::from(message_cstr(text, highlight, false, false))
-        })
-    }
+pub fn smsg_fmt(highlight: i32, format: &core::ffi::CStr, args: &[FormatArg<'_>]) -> i32 {
+    with_formatted_host_cstr(HostScratchBuffer::Io, format, args, |text| {
+        i32::from(message_cstr(text, highlight, false, false))
+    })
 }
 
 pub unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
@@ -6237,17 +6205,17 @@ pub unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
     error_cstr(text_cstr, kind_cstr, host::error_highlight(), true)
 }
 
-pub unsafe fn semsg_multiline_fmt(kind: *const u8, format: *const u8, args: &[FormatArg]) -> bool {
+pub fn semsg_multiline_fmt(
+    kind: &core::ffi::CStr,
+    format: &core::ffi::CStr,
+    args: &[FormatArg<'_>],
+) -> bool {
     if error_not_now() {
         return true;
     }
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let kind_cstr = (!kind.is_null()).then(|| core::ffi::CStr::from_ptr(kind.cast()));
-        with_formatted_host_cstr(HostScratchBuffer::Multiline, format, args, |text| {
-            error_cstr(text, kind_cstr, host::error_highlight(), true)
-        })
-    }
+    with_formatted_host_cstr(HostScratchBuffer::Multiline, format, args, |text| {
+        error_cstr(text, Some(kind), host::error_highlight(), true)
+    })
 }
 
 #[allow(dead_code)]

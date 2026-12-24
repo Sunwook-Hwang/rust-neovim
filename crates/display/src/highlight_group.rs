@@ -160,28 +160,21 @@ fn group_error(kind: i32) {
     if !(0..4).contains(&kind) {
         std::process::abort();
     }
-    // SAFETY: `kind` is bounds-checked to `0..4`, matching `host::error_texts()`.
-    unsafe {
-        if kind == 1 {
-            crate::message::reovim_msg_source(crate::message::host::warning_highlight());
-        }
-        let text = *host::error_texts().add(kind as usize);
-        crate::message::reovim_emsg(text);
+    if kind == 1 {
+        // SAFETY: main-thread message state; the highlight id is a plain number.
+        unsafe { crate::message::reovim_msg_source(crate::message::host::warning_highlight()) };
     }
+    crate::message::emsg_cstr(retired::reovim_highlight_error_texts[kind as usize]);
 }
 fn command_error(kind: i32, text: Option<&core::ffi::CStr>) {
     if !(0..14).contains(&kind) {
         std::process::abort();
     }
-    // SAFETY: `kind` is bounds-checked to `0..14`, matching `host::command_error_texts()`.
-    unsafe {
-        let format = *host::command_error_texts().add(kind as usize);
-        if matches!(kind, 3 | 5 | 10 | 11) {
-            crate::message::reovim_emsg(format);
-        } else {
-            let ptr = text.map_or(ptr::null(), |s| s.as_ptr().cast());
-            crate::message::typed_error(format, ptr, false);
-        }
+    let format = retired::reovim_highlight_command_error_texts[kind as usize];
+    if matches!(kind, 3 | 5 | 10 | 11) {
+        crate::message::emsg_cstr(format);
+    } else {
+        crate::message::semsg_fmt(format, &[text.into()]);
     }
 }
 /// Number of highlight groups.

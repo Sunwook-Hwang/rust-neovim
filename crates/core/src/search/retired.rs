@@ -351,10 +351,9 @@ pub(super) fn emit_path_ui(event: PathUiEvent<'_>) {
                 reovim_base::editor_globals::set_msg_hist_off(true);
                 let mut buf = [0u8; IOSIZE];
                 crate::message::format_to_buf(
-                    buf.as_mut_ptr(),
-                    buf.len(),
-                    c"Scanning included file: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text.as_ptr().cast())],
+                    &mut buf,
+                    c"Scanning included file: %s",
+                    &[crate::message::FormatArg::Str(text)],
                 );
                 crate::message::reovim_msg_trunc(buf.as_mut_ptr(), true, HLF_R);
             }
@@ -362,8 +361,8 @@ pub(super) fn emit_path_ui(event: PathUiEvent<'_>) {
                 crate::message::reovim_verbose_enter();
                 crate::message::smsg_fmt(
                     0,
-                    c"Searching included file %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text.as_ptr().cast())],
+                    c"Searching included file %s",
+                    &[crate::message::FormatArg::Str(text)],
                 );
                 crate::message::reovim_verbose_leave();
             }

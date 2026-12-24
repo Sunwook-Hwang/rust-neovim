@@ -99,11 +99,11 @@ unsafe fn report(state: *mut State, message: *const u8) {
             retired::fprintf(retired::stderr, retired::s(c"\n"));
         } else {
             crate::message::semsg_multiline_fmt(
-                retired::s(c"lua_error"),
-                message,
+                c"lua_error",
+                core::ffi::CStr::from_ptr(message.cast()),
                 &[
                     crate::message::FormatArg::Signed(length as i64),
-                    crate::message::FormatArg::Str(text),
+                    crate::message::FormatArg::from_ptr(text),
                 ],
             );
         }
@@ -1144,7 +1144,7 @@ runtime!(reovim_lua_require,(h,state:*mut State)->i32,{
     retired::time_push(&mut relative, &mut start);
     let status = lua.pcall(1, 1, 0);
     if status == 0 {
-        { let __buf = crate::startup::globals_retired::IObuff.get().cast::<u8>(); crate::message::format_to_buf(__buf, retired::IOSIZE, retired::s(c"require('%s')"), &[crate::message::FormatArg::Str(name)]); retired::time_msg(__buf, &start); }
+        { let __buf = crate::startup::globals_retired::IObuff.get().cast::<u8>(); crate::message::format_to_buf(core::slice::from_raw_parts_mut(__buf, retired::IOSIZE),c"require('%s')", &[crate::message::FormatArg::from_ptr(name)]); retired::time_msg(__buf, &start); }
     }
     retired::time_pop(relative);
     if status == 0 { 1 } else { lua.rethrow_error() }
@@ -2221,7 +2221,7 @@ runtime!(reovim_lua_luv_error_event,(_h,args:*mut *mut c_void)->(),{
         _ => None,
     };
     if let Some(format) = format {
-        crate::message::semsg_multiline_fmt(retired::s(c"lua_error"), format.as_ptr().cast(), &[crate::message::FormatArg::Str(text)]);
+        crate::message::semsg_multiline_fmt(c"lua_error",format, &[crate::message::FormatArg::from_ptr(text)]);
     }
     if !text.is_null() {
         drop(std::ffi::CString::from_raw(text.cast()));

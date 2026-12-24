@@ -373,17 +373,16 @@ fn emit_emsg(message: &CStr) {
     emsg_cstr(message);
 }
 
-fn emit_semsg_str(format: &CStr, arg: *const u8) {
+fn emit_semsg_str(format: &CStr, arg: crate::message::FormatArg<'_>) {
     use crate::message::{FormatArg, semsg_fmt};
-    // SAFETY: `format` is a static NUL-terminated format string and `arg` is a NUL-terminated
-    // string on the editor main thread.
-    unsafe {
-        semsg_fmt(s(format), &[FormatArg::Str(arg)]);
-    }
+    semsg_fmt(format, &[arg]);
 }
 
 /// `static void reovim_attribute_error(int kind, const char *text)`
-pub(in crate::completion) fn reovim_usercmd_native_attribute_error(kind: i32, text: *const u8) {
+pub(in crate::completion) fn reovim_usercmd_native_attribute_error(
+    kind: i32,
+    text: crate::message::FormatArg<'_>,
+) {
     match kind {
         0 => emit_semsg_str(c"E180: Invalid address type value: %s", text),
         1 => emit_semsg_str(c"E180: Invalid complete value: %s", text),
@@ -411,7 +410,10 @@ pub(in crate::completion) fn reovim_usercmd_native_registry_sourcing() -> i32 {
 }
 
 /// `static void reovim_registry_error(int kind, const char *name)`
-pub(in crate::completion) fn reovim_usercmd_native_registry_error(kind: i32, name: *const u8) {
+pub(in crate::completion) fn reovim_usercmd_native_registry_error(
+    kind: i32,
+    name: crate::message::FormatArg<'_>,
+) {
     let format = if kind == 0 {
         c"E174: Command already exists: add ! to replace it: %s"
     } else if kind == 2 {

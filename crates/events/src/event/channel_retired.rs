@@ -84,32 +84,28 @@ pub(super) enum ChannelError<'a> {
 
 pub(super) fn channel_error(err: ChannelError<'_>) {
     use crate::message::{FormatArg, semsg_fmt};
-    let cstr_ptr =
-        |s: Option<&CStr>| -> *const u8 { s.map_or(c"".as_ptr().cast(), |c| c.as_ptr().cast()) };
     // SAFETY: Format globals are static C strings and any `CStr` pointer is NUL-terminated.
     unsafe {
         match err {
             ChannelError::PtyDetach => {
                 semsg_fmt(
-                    reovim_base::errors::E_INVARG2.as_ptr().cast(),
-                    &[FormatArg::Str(
-                        c"terminal/pty job cannot be detached".as_ptr().cast(),
-                    )],
+                    reovim_base::errors::E_INVARG2,
+                    &[FormatArg::Str(c"terminal/pty job cannot be detached")],
                 );
             }
             ChannelError::JobSpawn { name, errno } => {
                 semsg_fmt(
-                    reovim_base::errors::E_JOBSPAWN.as_ptr().cast(),
+                    reovim_base::errors::E_JOBSPAWN,
                     &[
-                        FormatArg::Str(UvError(errno).message_ptr()),
-                        FormatArg::Str(cstr_ptr(name)),
+                        FormatArg::from_ptr(UvError(errno).message_ptr()),
+                        FormatArg::Str(name.unwrap_or(c"")),
                     ],
                 );
             }
             ChannelError::DuplicateStreamKey { name, id } => {
                 semsg_fmt(
-                    reovim_base::errors::E_STREAMKEY.as_ptr().cast(),
-                    &[FormatArg::Str(cstr_ptr(name)), FormatArg::Unsigned(id)],
+                    reovim_base::errors::E_STREAMKEY,
+                    &[FormatArg::Str(name.unwrap_or(c"")), FormatArg::Unsigned(id)],
                 );
             }
         }

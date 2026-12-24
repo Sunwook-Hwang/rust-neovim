@@ -24,10 +24,7 @@ pub(super) fn builtin_server_error(result: i32) {
         } else {
             UvError(result).message_ptr()
         };
-        crate::message::semsg_fmt(
-            c"Failed to start server: %s".as_ptr().cast(),
-            &[FormatArg::Str(text)],
-        );
+        crate::message::semsg_fmt(c"Failed to start server: %s", &[FormatArg::from_ptr(text)]);
     }
 }
 /// `uv_random(NULL, NULL, bytes, size, 0, NULL)`.

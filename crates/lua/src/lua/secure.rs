@@ -3,8 +3,8 @@ use super::*;
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::ffi::CStr;
 
-const INVALID_ARG: *const u8 = c"E475: Invalid argument: %s".as_ptr().cast();
-const TRUST_ERROR: *const u8 = c"E5570: Cannot update trust file: %s".as_ptr().cast();
+const INVALID_ARG: &core::ffi::CStr = c"E475: Invalid argument: %s";
+const TRUST_ERROR: &core::ffi::CStr = c"E5570: Cannot update trust file: %s";
 
 /// Classified `:trust` action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,12 +94,15 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const
                 if let Some(parsed) = TrustAction::parse_name(action_cstr.to_bytes()) {
                     crate::message::smsg_fmt(
                         0,
-                        parsed.success_message_fmt().as_ptr().cast(),
-                        &[crate::message::FormatArg::Str(message)],
+                        parsed.success_message_fmt(),
+                        &[crate::message::FormatArg::from_ptr(message)],
                     );
                 }
             } else {
-                crate::message::semsg_fmt(TRUST_ERROR, &[crate::message::FormatArg::Str(message)]);
+                crate::message::semsg_fmt(
+                    TRUST_ERROR,
+                    &[crate::message::FormatArg::from_ptr(message)],
+                );
             }
         }
         lua.set_top(top);
@@ -129,7 +132,9 @@ pub unsafe extern "C-unwind" fn entry_ex_trust(command: *mut crate::value::abi_t
             first.push(0);
             crate::message::semsg_fmt(
                 INVALID_ARG,
-                &[crate::message::FormatArg::Str(first.as_ptr())],
+                &[crate::message::FormatArg::Str(
+                    core::ffi::CStr::from_bytes_until_nul(&first).unwrap_or(c""),
+                )],
             );
         }
     }

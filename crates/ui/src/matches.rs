@@ -1141,39 +1141,24 @@ pub(crate) enum MatchErrorArg<'a> {
 }
 
 pub(crate) fn report_match_error(err: MatchError, arg: MatchErrorArg<'_>) {
-    let format = retired::reovim_match_error_texts.0[err.index()];
-    // SAFETY: every `reovim_match_error_texts` entry is a static NUL-terminated format and
-    // the text arguments are valid `&CStr`s.
-    unsafe {
-        match arg {
-            MatchErrorArg::Plain if err == MatchError::MatchAddPosListArg => {
-                crate::message::typed_error(format, c"matchaddpos()".as_ptr().cast(), false);
-            }
-            MatchErrorArg::Plain => {
-                debug_assert!(err.is_plain_emsg());
-                crate::message::reovim_emsg(format);
-            }
-            MatchErrorArg::Text(text) => {
-                crate::message::typed_error(format, text.as_ptr().cast(), false);
-            }
-            MatchErrorArg::Number(value) => {
-                let number = if err.truncates_to_i32() {
-                    value as i32 as i64
-                } else {
-                    value
-                };
-                crate::message::typed_error_value(
-                    format,
-                    crate::value::Value {
-                        kind: 1,
-                        lock: 0,
-                        data: crate::value::Payload { number },
-                    },
-                    false,
-                );
-            }
+    use crate::message::FormatArg;
+    let format = retired::reovim_match_error_texts[err.index()];
+    let arg = match arg {
+        MatchErrorArg::Plain if err == MatchError::MatchAddPosListArg => {
+            FormatArg::Str(c"matchaddpos()")
         }
-    }
+        MatchErrorArg::Plain => {
+            debug_assert!(err.is_plain_emsg());
+            crate::message::emsg_cstr(format);
+            return;
+        }
+        MatchErrorArg::Text(text) => FormatArg::Str(text),
+        MatchErrorArg::Number(value) if err.truncates_to_i32() => {
+            FormatArg::Signed(i64::from(value as i32))
+        }
+        MatchErrorArg::Number(value) => FormatArg::Signed(value),
+    };
+    crate::message::semsg_fmt(format, &[arg]);
 }
 
 #[cfg(test)]

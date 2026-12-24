@@ -238,7 +238,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
         if !ordering.is_eq() {
             retired::reovim_usercmd_native_registry_error(
                 if parsed.buffer_only { 2 } else { 1 },
-                arg,
+                crate::message::FormatArg::from_ptr(arg),
             );
             return;
         }
@@ -318,7 +318,10 @@ pub(crate) extern "C-unwind" fn reovim_uc_add_command(
                 && ((*command).context.id != (*context).id
                     || (*command).context.sequence == (*context).sequence)
             {
-                retired::reovim_usercmd_native_registry_error(0, name);
+                retired::reovim_usercmd_native_registry_error(
+                    0,
+                    crate::message::FormatArg::from_ptr(name),
+                );
                 reovim_base::allocation::ops::free(converted.cast());
                 reovim_base::allocation::ops::free(completion_argument.cast());
                 let mut lua = lua_reference;

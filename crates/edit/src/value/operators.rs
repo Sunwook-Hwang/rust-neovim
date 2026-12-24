@@ -779,8 +779,7 @@ fn get_op_type(char1: i32, char2: i32) -> i32 {
     if let Some(op) = resolve_op_type(table, char1, char2) {
         op
     } else {
-        // SAFETY: Static NUL-terminated diagnostic string for `internal_error`.
-        unsafe { ops_hf::internal_error(c"get_op_type()".as_ptr().cast()) };
+        crate::message::internal_error(c"get_op_type()");
         table.len() as i32 - 1
     }
 }

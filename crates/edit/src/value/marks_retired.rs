@@ -114,8 +114,8 @@ pub(super) fn emit_mark_ui_error(err: MarkUiError<'_>) {
             }
             MarkUiError::NoMarksMatching(arg) => {
                 crate::message::semsg_fmt(
-                    c"E283: No marks matching \"%s\"".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(arg.as_ptr().cast())],
+                    c"E283: No marks matching \"%s\"",
+                    &[crate::message::FormatArg::Str(arg)],
                 );
             }
             MarkUiError::InvalidArgument => {
@@ -126,8 +126,8 @@ pub(super) fn emit_mark_ui_error(err: MarkUiError<'_>) {
             }
             MarkUiError::InvalidArgumentDetail(arg) => {
                 crate::message::semsg_fmt(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(arg.as_ptr().cast())],
+                    c"E475: Invalid argument: %s",
+                    &[crate::message::FormatArg::Str(arg)],
                 );
             }
         }

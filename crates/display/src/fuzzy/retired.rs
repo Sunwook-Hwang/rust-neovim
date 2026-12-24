@@ -21,21 +21,15 @@ pub(crate) unsafe extern "C" fn reovim_fuzzy_native_error(
     use crate::message::{FormatArg, semsg_fmt};
     unsafe {
         match kind {
-            0 => semsg_fmt(
-                reovim_base::errors::E_LISTARG.as_ptr().cast(),
-                &[FormatArg::Str(name)],
-            ),
-            1 => semsg_fmt(
-                reovim_base::errors::E_INVARG2.as_ptr().cast(),
-                &[FormatArg::Str(name)],
-            ),
+            0 => semsg_fmt(reovim_base::errors::E_LISTARG, &[FormatArg::from_ptr(name)]),
+            1 => semsg_fmt(reovim_base::errors::E_INVARG2, &[FormatArg::from_ptr(name)]),
             2 => semsg_fmt(
-                reovim_base::errors::E_INVARGNVAL.as_ptr().cast(),
-                &[FormatArg::Str(name), FormatArg::Str(value)],
+                reovim_base::errors::E_INVARGNVAL,
+                &[FormatArg::from_ptr(name), FormatArg::from_ptr(value)],
             ),
             _ => semsg_fmt(
-                reovim_base::errors::E_INVARGVAL.as_ptr().cast(),
-                &[FormatArg::Str(name)],
+                reovim_base::errors::E_INVARGVAL,
+                &[FormatArg::from_ptr(name)],
             ),
         };
     }

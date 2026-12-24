@@ -599,12 +599,12 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) 
         reovim_base::editor_globals::adjust_no_wait_return(1);
         super::ex_docmd_retired::verbose_enter_scroll();
         if line == 0 {
-            smsg_fmt(0, c"Executing: %s".as_ptr().cast(), &[FormatArg::Str(cmd)]);
+            smsg_fmt(0, c"Executing: %s", &[FormatArg::from_ptr(cmd)]);
         } else {
             smsg_fmt(
                 0,
-                c"line %llu: %s".as_ptr().cast(),
-                &[FormatArg::Unsigned(line as u64), FormatArg::Str(cmd)],
+                c"line %llu: %s",
+                &[FormatArg::Unsigned(line as u64), FormatArg::from_ptr(cmd)],
             );
         }
         if reovim_base::editor_globals::msg_silent() == 0 {

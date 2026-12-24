@@ -109,17 +109,15 @@ pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
                 let dormant = c"(on)".as_ptr().cast();
                 smsg_fmt(
                     0,
-                    c"filetype detection:%s  plugin:%s  indent:%s"
-                        .as_ptr()
-                        .cast(),
+                    c"filetype detection:%s  plugin:%s  indent:%s",
                     &[
-                        FormatArg::Str(if *sn::detect() == 1 { on } else { off }),
-                        FormatArg::Str(if *sn::plugin() == 1 {
+                        FormatArg::from_ptr(if *sn::detect() == 1 { on } else { off }),
+                        FormatArg::from_ptr(if *sn::plugin() == 1 {
                             if *sn::detect() == 1 { on } else { dormant }
                         } else {
                             off
                         }),
-                        FormatArg::Str(if *sn::indent() == 1 {
+                        FormatArg::from_ptr(if *sn::indent() == 1 {
                             if *sn::detect() == 1 { on } else { dormant }
                         } else {
                             off
@@ -170,8 +168,8 @@ pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
             }
             FiletypeAction::Invalid { offset } => {
                 semsg_fmt(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[FormatArg::Str(arg_ptr.add(offset))],
+                    c"E475: Invalid argument: %s",
+                    &[FormatArg::from_ptr(arg_ptr.add(offset))],
                 );
             }
         }

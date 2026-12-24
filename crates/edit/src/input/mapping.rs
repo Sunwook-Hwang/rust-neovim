@@ -445,14 +445,10 @@ pub(crate) mod host {
     }
     #[inline]
     pub(crate) fn exists_error(code: i32, abbreviation: bool, text: &CStr) {
-        // SAFETY: `text` is NUL-terminated and error format table is static on the main thread.
-        unsafe {
-            crate::message::typed_error(
-                api_exists_errors()[(code - 5) as usize * 2 + usize::from(abbreviation)],
-                text.as_ptr().cast(),
-                false,
-            )
-        }
+        crate::message::semsg_fmt(
+            api_exists_errors()[(code - 5) as usize * 2 + usize::from(abbreviation)],
+            &[crate::message::FormatArg::Str(text)],
+        );
     }
     #[inline]
     pub(crate) fn dictionary_string(
@@ -1986,7 +1982,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
         dictionary=(*arguments.add(2)).data.dict;mode
     };
     let mode=reovim_get_map_mode_string(mode_text,abbreviation!=0);
-    if mode==0 {crate::message::typed_error(host::illegal_mode_format(), mode_text, false);return;}
+    if mode==0 {crate::message::semsg_fmt(host::illegal_mode_format(), &[crate::message::FormatArg::from_ptr(mode_text)]);return;}
     let lhs=host::dictionary_string(dictionary.as_ref(),c"lhs",false);
     let raw=host::dictionary_string(dictionary.as_ref(),c"lhsraw",false);
     let alternate=host::dictionary_string(dictionary.as_ref(),c"lhsrawalt",false);
@@ -2274,7 +2270,7 @@ export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,l
         let map_type=if unmap {MAPTYPE_UNMAP} else if noremap {MAPTYPE_NOREMAP} else {MAPTYPE_MAP};
         match reovim_buf_do_map(map_type,&mut args,mode_bits,abbreviation,target) {
             0=>{},1=>host::api_error(error,false,host::invalid_argument(),ptr::null()),2=>host::api_error(error,false,host::no_mapping()[0],ptr::null()),
-            code @ (5|6)=>{let index=(code-5) as usize*2+usize::from(abbreviation);host::api_error(error,false,host::api_exists_errors()[index],lhs.data);},
+            code @ (5|6)=>{let index=(code-5) as usize*2+usize::from(abbreviation);host::api_error(error,false,host::api_exists_errors()[index].as_ptr().cast(),lhs.data);},
             _=>{debug_assert!(false,"Unrecognized buf_do_map return code");},
         }
     }

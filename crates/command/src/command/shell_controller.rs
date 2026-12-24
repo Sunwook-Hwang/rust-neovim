@@ -21,33 +21,24 @@ use core::{
     ptr,
 };
 use reovim_features::ex_command::ExCommand;
-fn shell_error(kind: i32, text: *const u8) {
-    // SAFETY: Static format strings are NUL-terminated; `text` is valid when required by `kind`.
-    unsafe {
-        match kind {
-            0 => {
-                crate::message::emsg_cstr(c"E483: Can't get temp file name");
-            }
-            1 => {
-                crate::message::semsg_fmt(
-                    c"E482: Can't create file %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text)],
-                );
-            }
-            2 => {
-                crate::message::semsg_fmt(
-                    c"E485: Can't read file %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text)],
-                );
-            }
-            3 => {
-                crate::message::emsg_cstr(
-                    c"E135: *Filter* Autocommands must not change current buffer",
-                );
-            }
-            _ => {
-                crate::message::emsg_cstr(c"E91: 'shell' option is empty");
-            }
+fn shell_error(kind: i32, text: crate::message::FormatArg<'_>) {
+    match kind {
+        0 => {
+            crate::message::emsg_cstr(c"E483: Can't get temp file name");
+        }
+        1 => {
+            crate::message::semsg_fmt(c"E482: Can't create file %s", &[text]);
+        }
+        2 => {
+            crate::message::semsg_fmt(c"E485: Can't read file %s", &[text]);
+        }
+        3 => {
+            crate::message::emsg_cstr(
+                c"E135: *Filter* Autocommands must not change current buffer",
+            );
+        }
+        _ => {
+            crate::message::emsg_cstr(c"E91: 'shell' option is empty");
         }
     }
 }
@@ -301,14 +292,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 if input {
                     itmp = super::ex_cmds_retired::vim_tempname();
                     if itmp.is_null() {
-                        shell_error(0, ptr::null());
+                        shell_error(0, crate::message::FormatArg::Null);
                         break 'filter;
                     }
                 }
                 if output {
                     otmp = super::ex_cmds_retired::vim_tempname();
                     if otmp.is_null() {
-                        shell_error(0, ptr::null());
+                        shell_error(0, crate::message::FormatArg::Null);
                         break 'filter;
                     }
                 }
@@ -333,7 +324,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 }
                 reovim_base::editor_globals::adjust_no_wait_return(-1);
                 if !crate::ex_eval::aborting() {
-                    shell_error(1, itmp);
+                    shell_error(1, crate::message::FormatArg::from_ptr(itmp));
                 }
                 break 'filter;
             }
@@ -378,7 +369,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     {
                         if !crate::ex_eval::aborting() {
                             crate::message::msg_putchar(10);
-                            shell_error(2, otmp);
+                            shell_error(2, crate::message::FormatArg::from_ptr(otmp));
                         }
                         restore_cursor = true;
                         break 'filter;
@@ -480,7 +471,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
         *modifier = saved_modifiers;
         if super::ranges::cur_buffer() != original {
             reovim_base::editor_globals::adjust_no_wait_return(-1);
-            shell_error(3, ptr::null());
+            shell_error(3, crate::message::FormatArg::Null);
         } else if *modifier & id(2) != 0 {
             let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 super::ranges::cur_buffer(),
@@ -541,7 +532,7 @@ pub(crate) fn reovim_ex_terminal(e: &mut ExCommand<'_>) {
     assert!(len < command.len());
     if e.arg().is_empty() {
         let Some(argv) = shell_argv() else {
-            shell_error(4, ptr::null());
+            shell_error(4, crate::message::FormatArg::Null);
             return;
         };
         bounded_write_slice(

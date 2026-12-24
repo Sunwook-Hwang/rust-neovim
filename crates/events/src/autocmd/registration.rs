@@ -329,7 +329,7 @@ fn register_bytes(
             if pat.is_null() {
                 if local && (number == 0 || super::retired::buflist_findnr(number).is_null()) {
                     crate::message::semsg_fmt(
-                        c"E680: <buffer=%d>: invalid buffer number ".as_ptr().cast(),
+                        c"E680: <buffer=%d>: invalid buffer number ",
                         &[crate::message::FormatArg::Signed(i64::from(number))],
                     );
                     return 0;
@@ -612,10 +612,9 @@ export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
                 if reovim_base::option_values::VERBOSE.get() >= 6 {
                     super::retired::verbose_enter();
                     crate::message::smsg_fmt(
-                        0,
-                        c"auto-removing autocommand: %s <buffer=%d>".as_ptr().cast(),
+                        0,c"auto-removing autocommand: %s <buffer=%d>",
                         &[
-                            crate::message::FormatArg::Str(
+                            crate::message::FormatArg::from_ptr(
                                 super::retired::EVENT_NAMES[e as usize].name,
                             ),
                             crate::message::FormatArg::Signed(i64::from(buf_num)),

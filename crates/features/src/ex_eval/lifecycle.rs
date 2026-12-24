@@ -9,8 +9,6 @@ use core::{
 
 const VV_SLOT_EXCEPTION: i32 = 0;
 const VV_SLOT_THROWPOINT: i32 = 1;
-const TEXT_LINE_FORMAT: i32 = 3;
-const TEXT_PLAIN_FORMAT: i32 = 4;
 const TEXT_VIM_PREFIX_ERROR: i32 = 5;
 const TEXT_OUT_OF_MEMORY: i32 = 6;
 const VERBOSE_REPORT_THRESHOLD: i64 = 13;
@@ -47,7 +45,7 @@ impl ExceptionKind {
     }
 }
 
-/// Diagnostic message selector passed to `life::text()`.
+/// Diagnostic message selector passed to `exception_text`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 enum ReportKind {
@@ -153,7 +151,11 @@ fn report(ex: &Exception, kind: ReportKind, preserve_io: bool) {
         {
             reovim_base::editor_globals::set_msg_scroll(1);
         }
-        (life::emit())((life::text())(kind as i32), ex.value);
+        crate::message::smsg_fmt(
+            0,
+            super::retired::exception_text(kind as i32),
+            &[crate::message::FormatArg::from_ptr(ex.value)],
+        );
         (life::puts())(c"\n".as_ptr().cast());
         if reovim_base::editor_globals::debug_break_level() > 0
             || reovim_base::option_values::VERBOSEFILE.first_byte() == 0
@@ -201,7 +203,7 @@ pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *co
         if kind == ExceptionKind::User as i32
             && is_reserved_vim_exception(CStr::from_ptr(value.cast()).to_bytes())
         {
-            (life::error())((life::text())(TEXT_VIM_PREFIX_ERROR));
+            crate::message::emsg_cstr(super::retired::exception_text(TEXT_VIM_PREFIX_ERROR));
             *exc::current() = ptr::null_mut();
             return 0;
         }
@@ -209,7 +211,7 @@ pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *co
         let exc_value = reovim_get_exception_string(value, kind, command, &mut owned);
         if exc_value.is_null() && owned {
             reovim_base::editor_globals::set_suppress_errthrow(true);
-            (life::error())((life::text())(TEXT_OUT_OF_MEMORY));
+            crate::message::emsg_cstr(super::retired::exception_text(TEXT_OUT_OF_MEMORY));
             *exc::current() = ptr::null_mut();
             return 0;
         }
@@ -287,19 +289,9 @@ pub extern "C-unwind" fn reovim_discard_current_exception() {
 fn throwpoint(throw_name: Option<&CStr>, throw_line: i32) {
     match throw_name.filter(|name| !name.to_bytes().is_empty()) {
         Some(name) => {
-            let format_kind = if throw_line != 0 {
-                TEXT_LINE_FORMAT
-            } else {
-                TEXT_PLAIN_FORMAT
-            };
-            let n = (life::format_point())(
-                life::io(),
-                life::io_size(),
-                (life::text())(format_kind),
-                name.as_ptr().cast(),
-                i64::from(throw_line),
-            );
-            (life::set_string())(VV_SLOT_THROWPOINT, life::io(), n as isize);
+            let mut text = [0u8; super::retired::IOSIZE];
+            let n = super::retired::format_throwpoint(&mut text, name, i64::from(throw_line));
+            (life::set_string())(VV_SLOT_THROWPOINT, text.as_ptr(), n as isize);
         }
         None => {
             (life::set_string())(VV_SLOT_THROWPOINT, ptr::null(), -1);

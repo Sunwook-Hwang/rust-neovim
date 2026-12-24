@@ -288,10 +288,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
             6 => {
                 let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
                 crate::message::semsg_fmt(
-                    s(c"%s: %s"),
+                    c"%s: %s",
                     &[
-                        crate::message::FormatArg::Str(s(c"Seek error in spellfile")),
-                        crate::message::FormatArg::Str(
+                        crate::message::FormatArg::Str(c"Seek error in spellfile"),
+                        crate::message::FormatArg::from_ptr(
                             crate::ffi::libc_ext::strerror(err).cast::<u8>(),
                         ),
                     ],
@@ -299,8 +299,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
             }
             7 => {
                 crate::message::semsg_fmt(
-                    s(c"E484: Can't open file %s"),
-                    &[crate::message::FormatArg::Str(fname)],
+                    c"E484: Can't open file %s",
+                    &[crate::message::FormatArg::from_ptr(fname)],
                 );
             }
             _ => {}

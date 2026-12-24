@@ -13,13 +13,13 @@ pub(crate) unsafe extern "C" fn reovim_json_sized_error(
     length: i32,
     text: *const u8,
 ) {
-    // SAFETY: `format` is a NUL-terminated format string and `text` is readable for `length` bytes.
+    // SAFETY: `format` and `text` are NUL-terminated strings.
     unsafe {
         crate::message::semsg_fmt(
-            format,
+            core::ffi::CStr::from_ptr(format.cast()),
             &[
                 crate::message::FormatArg::Signed(i64::from(length)),
-                crate::message::FormatArg::Str(text),
+                crate::message::FormatArg::from_ptr(text),
             ],
         );
     }
@@ -36,9 +36,11 @@ pub(crate) unsafe extern "C" fn reovim_json_conversion_error(
     } else {
         c"E685: internal error: while converting number \"%.*s\" to integer vim_str2nr consumed %i bytes in place of %zu"
     };
+    // SAFETY: `text` is a NUL-terminated string.
+    let text = unsafe { crate::message::FormatArg::from_ptr(text) };
     let args = [
         crate::message::FormatArg::Signed(i64::from(length)),
-        crate::message::FormatArg::Str(text),
+        text,
         if floating {
             crate::message::FormatArg::Unsigned(consumed as u64)
         } else {
@@ -46,10 +48,7 @@ pub(crate) unsafe extern "C" fn reovim_json_conversion_error(
         },
         crate::message::FormatArg::Unsigned(expected as u64),
     ];
-    // SAFETY: Format literals are NUL-terminated and `text` is readable for `length` bytes.
-    unsafe {
-        crate::message::semsg_fmt(fmt.as_ptr().cast(), &args);
-    }
+    crate::message::semsg_fmt(fmt, &args);
 }
 
 /// The two ported static callbacks, in this order, for the verify test.

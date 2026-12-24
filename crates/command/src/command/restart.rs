@@ -7,7 +7,7 @@ use crate::{
     allocation::{reovim_xcalloc, reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
     garray::string_len,
-    message::{FormatArg, emsg, emsg_cstr, semsg_fmt},
+    message::{FormatArg, emsg_cstr, semsg_fmt},
     upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush,
     value::expression::evaluator::direct::set_vim_var_string,
 };
@@ -16,35 +16,29 @@ use core::{
     ptr,
 };
 use reovim_features::ex_command::ExCommand;
-fn restart_error(kind: i32, text: *const u8) {
-    // SAFETY: Error strings are static NUL-terminated; `text` is valid when required by `kind`.
-    unsafe {
-        match kind {
-            0 => {
-                semsg_fmt(
-                    c"E5201: Restart failed: +cmd did not quit server: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[FormatArg::Str(text)],
-                );
-            }
-            1 => {
-                emsg_cstr(c"cannot create a channel job");
-            }
-            2 => {
-                emsg_cstr(c"restart failed: could not get listen address from new server");
-            }
-            3 => {
-                emsg_cstr(c"killing new nvim server failed");
-            }
-            4 => {
-                semsg_fmt(
-                    c"couldn't resume listening on %s".as_ptr().cast(),
-                    &[FormatArg::Str(text)],
-                );
-            }
-            _ => {
-                emsg(text);
+fn restart_error(kind: i32, text: FormatArg<'_>) {
+    match kind {
+        0 => {
+            semsg_fmt(
+                c"E5201: Restart failed: +cmd did not quit server: %s",
+                &[text],
+            );
+        }
+        1 => {
+            emsg_cstr(c"cannot create a channel job");
+        }
+        2 => {
+            emsg_cstr(c"restart failed: could not get listen address from new server");
+        }
+        3 => {
+            emsg_cstr(c"killing new nvim server failed");
+        }
+        4 => {
+            semsg_fmt(c"couldn't resume listening on %s", &[text]);
+        }
+        _ => {
+            if let FormatArg::Str(text) = text {
+                emsg_cstr(text);
             }
         }
     }
@@ -105,7 +99,7 @@ fn restart_session(e: &ExCommand<'_>) {
         ];
         super::ex_docmd_retired::reovim_command_restart_session(array(&mut args), &mut err);
         if err.kind != -1 {
-            restart_error(5, err.message);
+            restart_error(5, FormatArg::from_ptr(err.message));
         }
         api_clear_error((&raw mut err).cast());
     }
@@ -128,7 +122,7 @@ fn restart_commands(e: &ExCommand<'_>) -> Option<(*const u8, *mut u8, *mut u8)> 
             return Some((c"restart!".as_ptr().cast(), e.do_ecmd_cmd, e.arg));
         }
         if e.argc <= 1 {
-            restart_error(0, e.do_ecmd_cmd);
+            restart_error(0, FormatArg::from_ptr(e.do_ecmd_cmd));
             return None;
         }
         let quit = *e.args.add(1);
@@ -268,7 +262,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             &raw mut status,
         );
         if channel.is_null() {
-            restart_error(1, ptr::null());
+            restart_error(1, FormatArg::from_ptr(ptr::null()));
         } else {
             let mut arena = ptr::null_mut();
             'handoff: {
@@ -338,7 +332,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                     break 'handoff;
                 }
                 if result.kind != id(0) || result.data.string.size == 0 {
-                    restart_error(2, ptr::null());
+                    restart_error(2, FormatArg::from_ptr(ptr::null()));
                     break 'handoff;
                 }
                 let address =
@@ -403,16 +397,16 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                     &mut err,
                 );
                 if err.kind != -1 {
-                    restart_error(5, err.message);
+                    restart_error(5, FormatArg::from_ptr(err.message));
                     api_clear_error((&mut err as *mut ApiError).cast());
                 } else if !reovim_base::editor_globals::exiting() {
-                    restart_error(0, quit);
+                    restart_error(0, FormatArg::from_ptr(quit));
                 }
                 reovim_xfree(quit_copy.cast());
             }
             set_vim_var_string(id(6), ptr::null(), -1);
             if err.kind != -1 {
-                restart_error(5, err.message);
+                restart_error(5, FormatArg::from_ptr(err.message));
                 api_clear_error((&mut err as *mut ApiError).cast());
             }
             super::ex_docmd_retired::arena_mem_free(arena);
@@ -432,11 +426,11 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             let process = channel.cast::<u8>().add(CHANNEL_PROCESS_OFFSET).cast();
             super::ex_docmd_retired::proc_stop(process);
             if super::ex_docmd_retired::proc_wait(process, -1, ptr::null_mut()) < 0 {
-                restart_error(3, ptr::null());
+                restart_error(3, FormatArg::from_ptr(ptr::null()));
             }
         }
         if stopped && super::ex_docmd_retired::server_start(listen) != 0 {
-            restart_error(4, listen);
+            restart_error(4, FormatArg::from_ptr(listen));
         }
         if cfg!(windows) {
             reovim_xfree(listen_alloc.cast());

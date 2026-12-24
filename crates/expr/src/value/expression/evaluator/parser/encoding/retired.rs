@@ -50,10 +50,10 @@ pub(crate) unsafe extern "C" fn reovim_codec_json_error(kind: i32, length: i32, 
     // SAFETY: `fmt` is a static NUL-terminated format string and `text` is valid for `length` bytes.
     unsafe {
         crate::message::semsg_fmt(
-            fmt.as_ptr().cast(),
+            fmt,
             &[
                 crate::message::FormatArg::Signed(i64::from(length)),
-                crate::message::FormatArg::Str(text),
+                crate::message::FormatArg::from_ptr(text),
             ],
         );
     }
@@ -85,31 +85,19 @@ pub(crate) unsafe extern "C" fn reovim_codec_path(
     // SAFETY: `IObuff` provides `IOSIZE` writable bytes on the main thread and `key` is NUL-terminated when used.
     unsafe {
         let buffer = IObuff.get().cast::<u8>();
+        let out = core::slice::from_raw_parts_mut(buffer, IOSIZE);
         match kind {
-            0 => format_to_buf(
-                buffer,
-                IOSIZE,
-                c"key %s".as_ptr().cast(),
-                &[FormatArg::Str(key)],
-            ),
-            1 => format_to_buf(
-                buffer,
-                IOSIZE,
-                c"index %i".as_ptr().cast(),
-                &[FormatArg::Signed(i64::from(index))],
-            ),
+            0 => format_to_buf(out, c"key %s", &[FormatArg::from_ptr(key)]),
+            1 => format_to_buf(out, c"index %i", &[FormatArg::Signed(i64::from(index))]),
             2 => format_to_buf(
-                buffer,
-                IOSIZE,
-                c"key %s at index %i from special map".as_ptr().cast(),
-                &[FormatArg::Str(key), FormatArg::Signed(i64::from(index))],
+                out,
+                c"key %s at index %i from special map",
+                &[
+                    FormatArg::from_ptr(key),
+                    FormatArg::Signed(i64::from(index)),
+                ],
             ),
-            _ => format_to_buf(
-                buffer,
-                IOSIZE,
-                c"argument %i".as_ptr().cast(),
-                &[FormatArg::Signed(i64::from(index))],
-            ),
+            _ => format_to_buf(out, c"argument %i", &[FormatArg::Signed(i64::from(index))]),
         };
         buffer
     }

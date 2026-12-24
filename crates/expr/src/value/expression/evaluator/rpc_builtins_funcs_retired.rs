@@ -19,41 +19,29 @@ pub(crate) fn rpc_invalid(text: &CStr) {
 }
 /// `semsg_multiline("emsg", e_api_error, text)`.
 pub(super) fn rpc_api_error(text: &CStr) {
-    funcs_retired::semsg_multiline(
-        c"emsg",
-        c"E5555: API call: %s",
-        &[FormatArg::Str(text.as_ptr().cast())],
-    );
+    crate::message::semsg_multiline_fmt(c"emsg", c"E5555: API call: %s", &[FormatArg::Str(text)]);
 }
 /// Reports the error of an `rpcrequest()` of `method` on `channel` (client `name`).
-pub unsafe extern "C" fn reovim_rpc_error(
-    method: *const u8,
+pub(super) fn reovim_rpc_error(
+    method: &CStr,
     channel: u64,
-    name: *const u8,
-    text: *const u8,
+    name: Option<&CStr>,
+    text: FormatArg<'_>,
 ) {
-    if name.is_null() {
-        funcs_retired::semsg_multiline(
+    let method = FormatArg::Str(method);
+    let channel = FormatArg::Unsigned(channel);
+    match name {
+        None => crate::message::semsg_multiline_fmt(
             c"rpc_error",
             c"Invoking '%s' on channel %llu:\n%s",
-            &[
-                FormatArg::Str(method),
-                FormatArg::Unsigned(channel),
-                FormatArg::Str(text),
-            ],
-        );
-    } else {
-        funcs_retired::semsg_multiline(
+            &[method, channel, text],
+        ),
+        Some(name) => crate::message::semsg_multiline_fmt(
             c"rpc_error",
             c"Invoking '%s' on channel %llu (%s):\n%s",
-            &[
-                FormatArg::Str(method),
-                FormatArg::Unsigned(channel),
-                FormatArg::Str(name),
-                FormatArg::Str(text),
-            ],
-        );
-    }
+            &[method, channel, FormatArg::Str(name), text],
+        ),
+    };
 }
 /// The peers `vim._core.server` lists.
 pub(super) fn server_peers(args: ApiArray, arena: &mut Arena, err: &mut ApiError) -> ApiObject {

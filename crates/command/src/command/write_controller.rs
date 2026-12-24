@@ -17,53 +17,37 @@ use reovim_base::text::option_parts;
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, buf};
 use std::borrow::Cow;
-fn write_ctrl_error(kind: i32, text: *const u8, number: i64) {
-    // SAFETY: Static format strings are NUL-terminated; `text` is valid when required by `kind`.
-    unsafe {
-        match kind {
-            0 => {
-                crate::message::emsg_cstr(c"E45: 'readonly' option is set (add ! to override)");
-            }
-            1 => {
-                crate::message::semsg_fmt(
-                    c"E505: \"%s\" is read-only (add ! to override)"
-                        .as_ptr()
-                        .cast(),
-                    &[crate::message::FormatArg::Str(text)],
-                );
-            }
-            2 => {
-                crate::message::semsg_fmt(
-                    c"E17: \"%s\" is a directory".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text)],
-                );
-            }
-            3 => {
-                crate::message::emsg_cstr(c"E13: File exists (add ! to override)");
-            }
-            4 => {
-                crate::message::semsg_fmt(
-                    c"E768: Swap file exists: %s (:silent! overrides)"
-                        .as_ptr()
-                        .cast(),
-                    &[crate::message::FormatArg::Str(text)],
-                );
-            }
-            5 => {
-                crate::message::emsg_cstr(c"E471: Argument required");
-            }
-            6 => {
-                crate::message::emsg_cstr(c"E139: File is loaded in another buffer");
-            }
-            7 => {
-                crate::message::emsg_cstr(c"E140: Use ! to write partial buffer");
-            }
-            _ => {
-                crate::message::semsg_fmt(
-                    c"E141: No file name for buffer %lld".as_ptr().cast(),
-                    &[crate::message::FormatArg::Unsigned(number as u64)],
-                );
-            }
+fn write_ctrl_error(kind: i32, text: crate::message::FormatArg<'_>, number: i64) {
+    match kind {
+        0 => {
+            crate::message::emsg_cstr(c"E45: 'readonly' option is set (add ! to override)");
+        }
+        1 => {
+            crate::message::semsg_fmt(c"E505: \"%s\" is read-only (add ! to override)", &[text]);
+        }
+        2 => {
+            crate::message::semsg_fmt(c"E17: \"%s\" is a directory", &[text]);
+        }
+        3 => {
+            crate::message::emsg_cstr(c"E13: File exists (add ! to override)");
+        }
+        4 => {
+            crate::message::semsg_fmt(c"E768: Swap file exists: %s (:silent! overrides)", &[text]);
+        }
+        5 => {
+            crate::message::emsg_cstr(c"E471: Argument required");
+        }
+        6 => {
+            crate::message::emsg_cstr(c"E139: File is loaded in another buffer");
+        }
+        7 => {
+            crate::message::emsg_cstr(c"E140: Use ! to write partial buffer");
+        }
+        _ => {
+            crate::message::semsg_fmt(
+                c"E141: No file name for buffer %lld",
+                &[crate::message::FormatArg::Unsigned(number as u64)],
+            );
         }
     }
 }
@@ -113,8 +97,10 @@ fn check_readonly(force: bool, buffer: LiveBuffer<'_>) -> Option<bool> {
         return prompt(if readonly { 2 } else { 3 }, name).then_some(true);
     }
     if readonly {
-        write_ctrl_error(0, ptr::null(), 0);
+        write_ctrl_error(0, crate::message::FormatArg::Null, 0);
     } else {
+        // SAFETY: a buffer name is null or a NUL-terminated string the buffer owns.
+        let name = unsafe { crate::message::FormatArg::from_ptr(name) };
         write_ctrl_error(1, name, 0);
     }
     None
@@ -150,7 +136,7 @@ pub(crate) unsafe fn check_overwrite(
         {
             if !force && !append {
                 if cfg!(unix) && crate::filesystem::os_isdir(CStr::from_ptr(full.cast())) {
-                    write_ctrl_error(2, full, 0);
+                    write_ctrl_error(2, crate::message::FormatArg::from_ptr(full), 0);
                     return None;
                 }
                 if confirmed() {
@@ -159,7 +145,7 @@ pub(crate) unsafe fn check_overwrite(
                     }
                     force = true;
                 } else {
-                    write_ctrl_error(3, ptr::null(), 0);
+                    write_ctrl_error(3, crate::message::FormatArg::Null, 0);
                     return None;
                 }
             }
@@ -186,7 +172,7 @@ pub(crate) unsafe fn check_overwrite(
                         }
                         force = true;
                     } else {
-                        write_ctrl_error(4, swap, 0);
+                        write_ctrl_error(4, crate::message::FormatArg::from_ptr(swap), 0);
                         reovim_xfree(swap.cast());
                         return None;
                     }
@@ -243,7 +229,7 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
         'write: {
             let other = if *full == 0 {
                 if e.cmdidx == id(6) {
-                    write_ctrl_error(5, ptr::null(), 0);
+                    write_ctrl_error(5, crate::message::FormatArg::Null, 0);
                     break 'write;
                 }
                 false
@@ -271,7 +257,7 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                         .read(reovim_state::typed_refs::buf::MEMFILE)
                         .is_null()
                 {
-                    write_ctrl_error(6, ptr::null(), 0);
+                    write_ctrl_error(6, crate::message::FormatArg::Null, 0);
                     break 'write;
                 }
             }
@@ -303,7 +289,7 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                         }
                         e.set_forceit(1);
                     } else {
-                        write_ctrl_error(7, ptr::null(), 0);
+                        write_ctrl_error(7, crate::message::FormatArg::Null, 0);
                         break 'write;
                     }
                 }
@@ -471,7 +457,7 @@ pub(crate) fn reovim_do_wqall(e: &mut ExCommand<'_>) {
             if full_name.is_null() {
                 write_ctrl_error(
                     8,
-                    ptr::null(),
+                    crate::message::FormatArg::Null,
                     i64::from(buf_ref.read(reovim_state::typed_refs::buf::NUMBER)),
                 );
                 errors += 1;

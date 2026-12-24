@@ -225,9 +225,12 @@ fn error(id: Error, pos: u64, detail: Option<&CStr>) {
     let fmt = retired::parser_message(id as i32);
     if error_has_detail(id) {
         let detail_cstr = detail.unwrap_or(c"");
-        report_semsg(fmt, &[MsgArg::Unsigned(pos), MsgArg::Str(detail_cstr)]);
+        report_semsg(
+            fmt,
+            &[FormatArg::Unsigned(pos), FormatArg::Str(detail_cstr)],
+        );
     } else {
-        report_semsg(fmt, &[MsgArg::Unsigned(pos)]);
+        report_semsg(fmt, &[FormatArg::Unsigned(pos)]);
     }
 }
 fn reovim_shada_check_status(pos: u64, status: i32, remaining: usize) -> Status {

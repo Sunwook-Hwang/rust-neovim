@@ -83,9 +83,9 @@ pub fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
                 }
                 semsg_fmt(
                     if n == 1 {
-                        c"E173: %llu more file to edit".as_ptr().cast()
+                        c"E173: %llu more file to edit"
                     } else {
-                        c"E173: %llu more files to edit".as_ptr().cast()
+                        c"E173: %llu more files to edit"
                     },
                     &[FormatArg::Unsigned(n as u64)],
                 );

@@ -61,11 +61,11 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
         } else {
             Error::Write
         };
-        report_semsg(message(err), &[MsgArg::Str(temp), MsgArg::Str(file)]);
+        report_semsg(message(err), &[FormatArg::Str(temp), FormatArg::Str(file)]);
         return false;
     }
     let Some(info) = retired::file_info(file) else {
-        report_semsg(message(Error::NotWritable), &[MsgArg::Str(file)]);
+        report_semsg(message(Error::NotWritable), &[FormatArg::Str(file)]);
         return false;
     };
     #[cfg(unix)]
@@ -73,7 +73,7 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
         // SAFETY: `getuid`/`getgid` are POSIX queries with no pointer preconditions.
         let (uid, gid) = unsafe { (u64::from(getuid()), u64::from(getgid())) };
         if !info.is_writable_by_unix(uid, gid) {
-            report_semsg(message(Error::NotWritable), &[MsgArg::Str(file)]);
+            report_semsg(message(Error::NotWritable), &[FormatArg::Str(file)]);
             return false;
         }
         if uid == 0 && (info.uid != 0 || info.gid != gid) {
@@ -81,7 +81,7 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
             if err != 0 {
                 report_semsg(
                     message(Error::Chown),
-                    &[MsgArg::Str(temp), MsgArg::Str(uv_err_cstr(err))],
+                    &[FormatArg::Str(temp), FormatArg::Str(uv_err_cstr(err))],
                 );
                 return false;
             }
@@ -91,7 +91,7 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
     {
         let _ = writer;
         if info.directory {
-            report_semsg(message(Error::NotWritable), &[MsgArg::Str(file)]);
+            report_semsg(message(Error::NotWritable), &[FormatArg::Str(file)]);
             return false;
         }
     }
@@ -107,7 +107,7 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
     if !renamed {
         report_semsg(
             message(Error::Rename),
-            &[MsgArg::Str(temp), MsgArg::Str(file)],
+            &[FormatArg::Str(temp), FormatArg::Str(file)],
         );
         return false;
     }
@@ -124,8 +124,8 @@ fn create_direct(file: &OwnedCPath) -> Option<ShadaFile> {
         report_semsg(
             message(Error::MakeDir),
             &[
-                MsgArg::Str(&error.failed),
-                MsgArg::Str(uv_err_cstr(error.status)),
+                FormatArg::Str(&error.failed),
+                FormatArg::Str(uv_err_cstr(error.status)),
             ],
         );
         return None;
@@ -135,7 +135,10 @@ fn create_direct(file: &OwnedCPath) -> Option<ShadaFile> {
         Err(err) => {
             report_semsg(
                 message(Error::Open),
-                &[MsgArg::Str(file.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
+                &[
+                    FormatArg::Str(file.as_cstr()),
+                    FormatArg::Str(uv_err_cstr(err)),
+                ],
             );
             None
         }
@@ -158,13 +161,13 @@ fn create_temp(temp: &mut [u8], file: &CStr) -> Option<ShadaFile> {
                 if err != retired::UV_EEXIST && err != retired::UV_ELOOP {
                     report_semsg(
                         message(Error::TempOpen),
-                        &[MsgArg::Str(temp_cstr), MsgArg::Str(uv_err_cstr(err))],
+                        &[FormatArg::Str(temp_cstr), FormatArg::Str(uv_err_cstr(err))],
                     );
                     return None;
                 }
                 let suffix = &mut temp[len - 1];
                 if *suffix == b'z' {
-                    report_semsg(message(Error::Exhausted), &[MsgArg::Str(file)]);
+                    report_semsg(message(Error::Exhausted), &[FormatArg::Str(file)]);
                     return None;
                 }
                 *suffix += 1;
@@ -191,7 +194,10 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
             Err(err) if err != retired::io().missing => {
                 report_semsg(
                     message(Error::Read),
-                    &[MsgArg::Str(file.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
+                    &[
+                        FormatArg::Str(file.as_cstr()),
+                        FormatArg::Str(uv_err_cstr(err)),
+                    ],
                 );
             }
             Err(_) => {}
@@ -204,7 +210,7 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
     let Some(mut writer) = writer else {
         return 0;
     };
-    report_verbose(message(Error::Writing), &[MsgArg::Str(file.as_cstr())]);
+    report_verbose(message(Error::Writing), &[FormatArg::Str(file.as_cstr())]);
     let reader_ref = if temp.is_some() {
         reader.as_mut().map(ShadaFile::as_mut)
     } else {
@@ -218,7 +224,7 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
         if !publish(writer.as_ref(), temp_cstr, file.as_cstr(), status) {
             report_semsg(
                 message(Error::Retained),
-                &[MsgArg::Str(temp_cstr), MsgArg::Str(file.as_cstr())],
+                &[FormatArg::Str(temp_cstr), FormatArg::Str(file.as_cstr())],
             );
         }
     }

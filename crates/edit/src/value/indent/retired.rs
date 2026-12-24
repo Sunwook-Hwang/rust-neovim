@@ -137,7 +137,10 @@ pub(crate) unsafe extern "C" fn native_message(msg: *const u8) {
 pub(crate) unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u8) {
     // SAFETY: Caller passes valid NUL-terminated format and argument strings on the main thread.
     unsafe {
-        crate::message::semsg_fmt(msg, &[crate::message::FormatArg::Str(arg)]);
+        crate::message::semsg_fmt(
+            core::ffi::CStr::from_ptr(msg.cast()),
+            &[crate::message::FormatArg::from_ptr(arg)],
+        );
     }
 }
 pub(crate) extern "C" fn native_tabstop() -> i32 {

@@ -1233,41 +1233,25 @@ pub(crate) fn sign_jump(id: i32, group: Option<&CStr>, buffer: BufferRef) -> i32
     line
 }
 
-fn message_number(number: i64) -> value::Value {
-    value::Value {
-        kind: 1,
-        lock: 0,
-        data: value::Payload { number },
-    }
-}
-
 pub(crate) fn report_plain_error(err: SignError) {
     debug_assert!(err.is_plain_emsg());
     report_sign_error(err, c"");
 }
 
 pub(crate) fn report_sign_error(err: SignError, text: &CStr) {
-    let format = retired::ERROR_TEXTS.0[err.index()];
-    // SAFETY: every `ERROR_TEXTS` entry is a static NUL-terminated format and `text` is a
-    // valid `&CStr`.
-    unsafe {
-        if err.is_plain_emsg() {
-            crate::message::reovim_emsg(format);
-        } else {
-            crate::message::typed_error(format, text.as_ptr().cast(), false);
-        }
+    let format = retired::ERROR_TEXTS[err.index()];
+    if err.is_plain_emsg() {
+        crate::message::emsg_cstr(format);
+    } else {
+        crate::message::semsg_fmt(format, &[crate::message::FormatArg::Str(text)]);
     }
 }
 
 pub(crate) fn report_invalid_id(id: i32) {
-    // SAFETY: the format is a static NUL-terminated string taking one number.
-    unsafe {
-        crate::message::typed_error_value(
-            c"E157: Invalid sign ID: %d".as_ptr().cast(),
-            message_number(id as i64),
-            false,
-        );
-    }
+    crate::message::semsg_fmt(
+        c"E157: Invalid sign ID: %d",
+        &[crate::message::FormatArg::Signed(i64::from(id))],
+    );
 }
 
 fn format_prefixed_text_into(out: &mut [u8], prefix: &[u8], text: &[u8], suffix: &[u8]) -> usize {

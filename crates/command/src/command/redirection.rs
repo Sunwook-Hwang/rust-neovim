@@ -83,13 +83,7 @@ fn file() -> *mut *mut c_void {
 /// user knows why, when that fails. The stream is the caller's.
 pub fn reovim_cmd_open_output(name: &CStr, force: bool, mode: &CStr) -> *mut c_void {
     let failed = |format: &CStr| {
-        // SAFETY: `format` takes the one string `name`.
-        unsafe {
-            semsg_fmt(
-                format.as_ptr().cast(),
-                &[FormatArg::Str(name.as_ptr().cast())],
-            )
-        };
+        semsg_fmt(format, &[FormatArg::Str(name)]);
         ptr::null_mut()
     };
     if cfg!(unix) && os_isdir(name) {
@@ -162,19 +156,13 @@ pub(crate) fn reovim_ex_redir(e: &mut ExCommand<'_>) {
                     }
                 } else {
                     reovim_base::editor_globals::set_redir_reg(0);
-                    semsg_fmt(
-                        c"E475: Invalid argument: %s".as_ptr().cast(),
-                        &[FormatArg::Str(e.arg)],
-                    );
+                    semsg_fmt(c"E475: Invalid argument: %s", &[FormatArg::from_ptr(e.arg)]);
                 }
             }
             RedirTarget::RegisterInvalid => {
                 reovim_cmd_close_redirection();
                 reovim_base::editor_globals::set_redir_reg(0);
-                semsg_fmt(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[FormatArg::Str(e.arg)],
-                );
+                semsg_fmt(c"E475: Invalid argument: %s", &[FormatArg::from_ptr(e.arg)]);
             }
             RedirTarget::Variable {
                 append,
@@ -186,10 +174,7 @@ pub(crate) fn reovim_ex_redir(e: &mut ExCommand<'_>) {
                 }
             }
             RedirTarget::Invalid => {
-                semsg_fmt(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[FormatArg::Str(e.arg)],
-                );
+                semsg_fmt(c"E475: Invalid argument: %s", &[FormatArg::from_ptr(e.arg)]);
             }
         }
         if !(*file()).is_null()
@@ -207,10 +192,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(name: *const u8, mode: i32) -> 
         let result = super::ex_docmd_retired::os_mkdir(CStr::from_ptr(name.cast()), mode);
         if result != 0 {
             semsg_fmt(
-                c"E739: Cannot create directory %s: %s".as_ptr().cast(),
+                c"E739: Cannot create directory %s: %s",
                 &[
-                    FormatArg::Str(name),
-                    FormatArg::Str(UvError(result).message_ptr()),
+                    FormatArg::from_ptr(name),
+                    FormatArg::from_ptr(UvError(result).message_ptr()),
                 ],
             );
             0

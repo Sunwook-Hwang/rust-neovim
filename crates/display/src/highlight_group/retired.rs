@@ -67,11 +67,6 @@ const ESTACK_SIZE: usize = 32;
 const ESTACK_LNUM: usize = 0;
 const ESTACK_NAME: usize = 8;
 
-#[repr(transparent)]
-pub struct SyncConstPtr(*const u8);
-// SAFETY: points to immutable static C string literals or process-lifetime error buffers.
-unsafe impl Sync for SyncConstPtr {}
-
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
@@ -3064,36 +3059,28 @@ static color_numbers_8: [i32; 28] = [
     0, 4, 2, 6, 1, 5, 3, 3, 7, 7, 7, 7, 8, 8, 12, 12, 10, 10, 14, 14, 9, 9, 13, 13, 11, 11, 15, -1,
 ];
 
-static reovim_highlight_error_texts: [SyncConstPtr; 4] = [
-    SyncConstPtr(s(c"E669: Unprintable character in group name")),
-    SyncConstPtr(
-        reovim_base::errors::E_HIGHLIGHT_GROUP_NAME_INVALID_CHAR
-            .as_ptr()
-            .cast(),
-    ),
-    SyncConstPtr(s(c"E849: Too many highlight and syntax groups")),
-    SyncConstPtr(
-        reovim_base::errors::E_HIGHLIGHT_GROUP_NAME_TOO_LONG
-            .as_ptr()
-            .cast(),
-    ),
+pub(super) static reovim_highlight_error_texts: [&core::ffi::CStr; 4] = [
+    c"E669: Unprintable character in group name",
+    reovim_base::errors::E_HIGHLIGHT_GROUP_NAME_INVALID_CHAR,
+    c"E849: Too many highlight and syntax groups",
+    reovim_base::errors::E_HIGHLIGHT_GROUP_NAME_TOO_LONG,
 ];
 
-static reovim_highlight_command_error_texts: [SyncConstPtr; 14] = [
-    SyncConstPtr(s(c"E411: Highlight group not found: %s")),
-    SyncConstPtr(s(c"E412: Not enough arguments: \":highlight link %s\"")),
-    SyncConstPtr(s(c"E413: Too many arguments: \":highlight link %s\"")),
-    SyncConstPtr(s(c"E414: Group has settings, highlight link ignored")),
-    SyncConstPtr(s(c"E415: Unexpected equal sign: %s")),
-    SyncConstPtr(s(c"E423: Illegal argument")),
-    SyncConstPtr(s(c"E416: Missing equal sign: %s")),
-    SyncConstPtr(reovim_base::errors::E_INVARG2.as_ptr().cast()),
-    SyncConstPtr(s(c"E417: Missing argument: %s")),
-    SyncConstPtr(s(c"E418: Illegal value: %s")),
-    SyncConstPtr(s(c"E419: FG color unknown")),
-    SyncConstPtr(s(c"E420: BG color unknown")),
-    SyncConstPtr(s(c"E421: Color name or number not recognized: %s")),
-    SyncConstPtr(s(c"E423: Illegal argument: %s")),
+pub(super) static reovim_highlight_command_error_texts: [&core::ffi::CStr; 14] = [
+    c"E411: Highlight group not found: %s",
+    c"E412: Not enough arguments: \":highlight link %s\"",
+    c"E413: Too many arguments: \":highlight link %s\"",
+    c"E414: Group has settings, highlight link ignored",
+    c"E415: Unexpected equal sign: %s",
+    c"E423: Illegal argument",
+    c"E416: Missing equal sign: %s",
+    reovim_base::errors::E_INVARG2,
+    c"E417: Missing argument: %s",
+    c"E418: Illegal value: %s",
+    c"E419: FG color unknown",
+    c"E420: BG color unknown",
+    c"E421: Color name or number not recognized: %s",
+    c"E423: Illegal argument: %s",
 ];
 
 // Internal helpers previously owned by `highlight_group.c`.
@@ -3435,14 +3422,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn name_arena() -> *mut crate::allocation::Arena {
         highlight_arena_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn error_texts() -> *const *const u8 {
-        reovim_highlight_error_texts.as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn command_error_texts() -> *const *const u8 {
-        reovim_highlight_command_error_texts.as_ptr().cast()
     }
 }
 

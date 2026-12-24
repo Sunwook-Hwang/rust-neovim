@@ -70,7 +70,7 @@ pub(super) extern "C-unwind" fn tv_list_unref(l: *mut c_void) {
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped;
 
 /// `IOSIZE`
-const IOSIZE: usize = 1025;
+pub(super) const IOSIZE: usize = 1025;
 /// `ESTACK_NONE`
 const ESTACK_NONE: i32 = 0;
 /// `VV_EXCEPTION`, `VV_THROWPOINT`, `VV_STACKTRACE`
@@ -95,17 +95,6 @@ static CAUSE_ABORT: AtomicBool = AtomicBool::new(false);
 
 /// `CMD_else`, `CMD_elseif`, `CMD_while`, `CMD_endwhile`.
 pub(super) static reovim_ex_command_ids: [i32; 4] = [140, 141, 525, 147];
-
-#[cfg(all(
-    target_pointer_width = "64",
-    not(any(target_vendor = "apple", windows))
-))]
-const LINE_FORMAT: *const u8 = c"%s, line %ld".as_ptr().cast();
-#[cfg(not(all(
-    target_pointer_width = "64",
-    not(any(target_vendor = "apple", windows))
-)))]
-const LINE_FORMAT: *const u8 = c"%s, line %lld".as_ptr().cast();
 
 // Static callbacks ported 1:1 from `ex_eval.c`.
 
@@ -177,45 +166,25 @@ extern "C-unwind" fn reovim_exception_set_list(list: *mut c_void) {
     }
 }
 
-extern "C" fn reovim_exception_format_point(
-    dest: *mut u8,
-    size: usize,
-    format: *const u8,
-    name: *const u8,
-    line: i64,
-) -> usize {
-    // SAFETY: `dest` has `size` writable bytes and `format`/`name` are NUL-terminated C strings.
-    unsafe {
-        if line != 0 {
-            crate::message::format_to_buf_safelen(
-                dest,
-                size,
-                format,
-                &[
-                    crate::message::FormatArg::Str(name),
-                    crate::message::FormatArg::Signed(line),
-                ],
-            )
-        } else {
-            crate::message::format_to_buf_safelen(
-                dest,
-                size,
-                format,
-                &[crate::message::FormatArg::Str(name)],
-            )
-        }
+/// `v:throwpoint` text: the source name, with its line when there is one.
+pub(super) fn format_throwpoint(dest: &mut [u8], name: &core::ffi::CStr, line: i64) -> usize {
+    let name = crate::message::FormatArg::Str(name);
+    if line != 0 {
+        crate::message::format_to_buf_safelen(
+            dest,
+            c"%s, line %lld",
+            &[name, crate::message::FormatArg::Signed(line)],
+        )
+    } else {
+        crate::message::format_to_buf_safelen(dest, c"%s", &[name])
     }
 }
 
-extern "C" fn reovim_exception_text(kind: i32) -> *const u8 {
-    if kind == 3 {
-        return LINE_FORMAT;
-    }
+pub(super) fn exception_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
         0 => c"Exception thrown: %s",
         1 => c"Exception finished: %s",
         2 => c"Exception discarded: %s",
-        4 => c"%s",
         5 => c"E608: Cannot :throw exceptions with 'Vim' prefix",
         6 => c"E41: Out of memory!",
         7 => c"Exception caught: %s",
@@ -226,15 +195,6 @@ extern "C" fn reovim_exception_text(kind: i32) -> *const u8 {
         12 => c"Error and interrupt",
         13 => c"Error",
         _ => c"Interrupt",
-    }
-    .as_ptr()
-    .cast()
-}
-
-extern "C-unwind" fn reovim_exception_emit(format: *const u8, value: *const u8) {
-    // SAFETY: `format` and `value` are NUL-terminated C strings on the editor main thread.
-    unsafe {
-        let _ = crate::message::smsg_fmt(0, format, &[crate::message::FormatArg::Str(value)]);
     }
 }
 
@@ -271,23 +231,6 @@ extern "C" fn reovim_pending_errors_throw() -> bool {
     true
 }
 
-extern "C" fn reovim_pending_format(
-    dest: *mut u8,
-    size: usize,
-    format: *const u8,
-    value: *const u8,
-) {
-    // SAFETY: `dest` has `size` writable bytes and `format`/`value` are NUL-terminated C strings.
-    unsafe {
-        let _ = crate::message::format_to_buf(
-            dest,
-            size,
-            format,
-            &[crate::message::FormatArg::Str(value)],
-        );
-    }
-}
-
 pub(super) fn reovim_ex_command_debug(e: &mut ExCommand<'_>) -> bool {
     // SAFETY: `e` is the live command record.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(e.as_mut_ptr().cast()) }
@@ -321,13 +264,10 @@ pub(super) fn reovim_ex_command_text(kind: i32) -> &'static core::ffi::CStr {
 }
 
 fn emit_semsg(format: &core::ffi::CStr, args: &[crate::message::FormatArg]) {
-    // SAFETY: `format` is a static NUL-terminated format string and `args` are valid on the editor main thread.
-    unsafe {
-        let _ = crate::message::semsg_fmt(format.as_ptr().cast(), args);
-    }
+    let _ = crate::message::semsg_fmt(format, args);
 }
 
-pub(super) fn reovim_ex_command_expression_error(arg: *const u8) {
+pub(super) fn reovim_ex_command_expression_error(arg: &core::ffi::CStr) {
     emit_semsg(
         c"E15: Invalid expression: \"%s\"",
         &[crate::message::FormatArg::Str(arg)],
@@ -366,7 +306,7 @@ pub(super) fn reovim_ex_try_matches(program: *mut *mut c_void, value: *mut u8) -
 
 pub(super) use vim_regfree as reovim_ex_try_free;
 
-pub(super) fn reovim_ex_try_diagnostic(kind: i32, arg: *mut u8) {
+pub(super) fn reovim_ex_try_diagnostic(kind: i32, arg: &core::ffi::CStr) {
     let fmt = if kind == 0 {
         c"E488: Trailing characters: %s"
     } else {
@@ -468,19 +408,6 @@ pub mod life {
         reovim_exception_set_list
     }
     #[inline(always)]
-    pub(crate) fn format_point() -> extern "C" fn(*mut u8, usize, *const u8, *const u8, i64) -> usize
-    {
-        reovim_exception_format_point
-    }
-    #[inline(always)]
-    pub(crate) fn text() -> extern "C" fn(i32) -> *const u8 {
-        reovim_exception_text
-    }
-    #[inline(always)]
-    pub(crate) fn emit() -> extern "C-unwind" fn(*const u8, *const u8) {
-        reovim_exception_emit
-    }
-    #[inline(always)]
     pub(crate) fn puts() -> unsafe extern "C-unwind" fn(*const u8) {
         reovim_exception_puts
     }
@@ -523,10 +450,6 @@ pub mod pend {
     #[inline(always)]
     pub(crate) fn return_command() -> unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8 {
         reovim_pending_return_command
-    }
-    #[inline(always)]
-    pub(crate) fn format() -> extern "C" fn(*mut u8, usize, *const u8, *const u8) {
-        reovim_pending_format
     }
 }
 

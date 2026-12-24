@@ -49,15 +49,14 @@ pub(super) fn fs_scope_error(scope: &core::ffi::CStr) {
 pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&core::ffi::CStr>) {
     // SAFETY: `format` and `name` (if present) are valid NUL-terminated `CStr`s on the main thread.
     unsafe {
-        let fmt = crate::os_shell::reovim_text_gettext(format.as_ptr().cast());
         let err = UvError(error).message_ptr();
         match name {
-            None => crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(err)]),
+            None => crate::message::semsg_fmt(format, &[crate::message::FormatArg::from_ptr(err)]),
             Some(name) => crate::message::semsg_fmt(
-                fmt,
+                format,
                 &[
-                    crate::message::FormatArg::Str(name.as_ptr().cast()),
-                    crate::message::FormatArg::Str(err),
+                    crate::message::FormatArg::Str(name),
+                    crate::message::FormatArg::from_ptr(err),
                 ],
             ),
         };

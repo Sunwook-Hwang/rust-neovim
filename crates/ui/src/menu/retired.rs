@@ -133,13 +133,7 @@ impl MenuTreeError<'_> {
         let named = |format: &CStr, text: &[u8]| {
             let text = text.split(|&b| b == 0).next().unwrap_or_default();
             let text = std::ffi::CString::new(text).unwrap_or_default();
-            // SAFETY: `format` has one `%s`, matched by the NUL-terminated `text`.
-            unsafe {
-                crate::message::semsg_fmt(
-                    s(format),
-                    &[crate::message::FormatArg::Str(text.as_ptr().cast())],
-                )
-            };
+            crate::message::semsg_fmt(format, &[crate::message::FormatArg::Str(&text)]);
         };
         match self {
             Self::NotSubmenu => fixed(c"E327: Part of menu-item path is not sub-menu"),
@@ -163,13 +157,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
     unsafe {
         if kind == 0 {
             crate::message::semsg_fmt(
-                s(c"E335: Menu not defined for %s mode"),
-                &[crate::message::FormatArg::Str(argument)],
+                c"E335: Menu not defined for %s mode",
+                &[crate::message::FormatArg::from_ptr(argument)],
             );
         } else {
             crate::message::semsg_fmt(
-                reovim_base::errors::E_INVARG2.as_ptr().cast(),
-                &[crate::message::FormatArg::Str(argument)],
+                reovim_base::errors::E_INVARG2,
+                &[crate::message::FormatArg::from_ptr(argument)],
             );
         }
     }
@@ -197,14 +191,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_registry_error(
             }
             5 => {
                 crate::message::semsg_fmt(
-                    reovim_base::errors::E_INVARG2.as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(argument)],
+                    reovim_base::errors::E_INVARG2,
+                    &[crate::message::FormatArg::from_ptr(argument)],
                 );
             }
             6 => {
                 crate::message::semsg_fmt(
-                    reovim_base::errors::E_TRAILING_ARG.as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(argument)],
+                    reovim_base::errors::E_TRAILING_ARG,
+                    &[crate::message::FormatArg::from_ptr(argument)],
                 );
             }
             _ => {}

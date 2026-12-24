@@ -99,7 +99,6 @@ use crate::input::register::retired::entry_op_yank as op_yank;
 use crate::input::register::retired::entry_op_yank_reg as op_yank_reg;
 use crate::input::register::retired::entry_shift_delete_registers as shift_delete_registers;
 use crate::input::register::retired::entry_valid_yank_reg as valid_yank_reg;
-pub(crate) use crate::message::retired::msg::internal_error;
 use crate::message::retired::msg::msg;
 use crate::message::retired::msg::msg_keep;
 use crate::message::retired::msg::msg_start;
@@ -1290,7 +1289,6 @@ pub(crate) mod ops_hf {
     pub(crate) use super::foldOpenCursor as fold_open_cursor;
     pub(crate) use super::get_cursor_line_ptr as cursor_line;
     pub(crate) use super::get_indent as indent;
-    pub(crate) use super::internal_error;
     pub(crate) use super::ml_get_len as line_len;
     pub(crate) use super::preprocs_left;
     pub(crate) use super::reovim_ops_shift_message as shift_message;

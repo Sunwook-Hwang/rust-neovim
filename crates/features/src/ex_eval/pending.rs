@@ -95,39 +95,48 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
     }
 }
 fn report_pending(action: i32, pending: i32, value: *mut c_void) {
+    use super::retired::exception_text;
+    use crate::message::{FormatArg, format_to_buf_safelen};
     // SAFETY: `value` is valid for `pending` flags on the editor main thread.
     unsafe {
         assert!(!value.is_null() || pending & 4 == 0);
-        let mut message = (life::text())(match action {
+        let message = exception_text(match action {
             0 => 8,
             1 => 9,
             _ => 10,
         });
-        let mut owned_message: Option<Vec<u8>> = None;
+        let mut exception_message = Vec::new();
+        let mut message = message;
+        let mut returned: *mut u8 = ptr::null_mut();
         let text = match pending {
             0 => return,
-            16 => c":continue".as_ptr().cast(),
-            8 => c":break".as_ptr().cast(),
-            32 => c":finish".as_ptr().cast(),
-            24 => (pend::return_command())(value).cast_const(),
+            16 => FormatArg::Str(c":continue"),
+            8 => FormatArg::Str(c":break"),
+            32 => FormatArg::Str(c":finish"),
+            24 => {
+                returned = (pend::return_command())(value);
+                FormatArg::from_ptr(returned)
+            }
             _ => {
                 if pending & 4 != 0 {
-                    (pend::format())(life::io(), life::io_size(), message, (life::text())(11));
-                    let io_bytes = CStr::from_ptr(life::io().cast()).to_bytes();
-                    let mut buf = Vec::with_capacity(io_bytes.len() + 5);
-                    buf.extend_from_slice(io_bytes);
-                    buf.extend_from_slice(b": %s\0");
-                    message = buf.as_ptr();
-                    owned_message = Some(buf);
-                    (*value.cast::<Exception>()).value.cast_const()
+                    let mut head = [0u8; 64];
+                    let len = format_to_buf_safelen(
+                        &mut head,
+                        message,
+                        &[FormatArg::Str(exception_text(11))],
+                    );
+                    exception_message.extend_from_slice(&head[..len]);
+                    exception_message.extend_from_slice(b": %s\0");
+                    message = CStr::from_bytes_until_nul(&exception_message).unwrap_or(c"");
+                    FormatArg::from_ptr((*value.cast::<Exception>()).value)
                 } else {
-                    (life::text())(if pending & 3 == 3 {
+                    FormatArg::Str(exception_text(if pending & 3 == 3 {
                         12
                     } else if pending & 1 != 0 {
                         13
                     } else {
                         14
-                    })
+                    }))
                 }
             }
         };
@@ -137,7 +146,7 @@ fn report_pending(action: i32, pending: i32, value: *mut c_void) {
         }
         reovim_base::editor_globals::adjust_no_wait_return(1);
         reovim_base::editor_globals::set_msg_scroll(1);
-        (life::emit())(message, text);
+        crate::message::smsg_fmt(0, message, &[text]);
         (life::puts())(c"\n".as_ptr().cast());
         reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
         reovim_base::editor_globals::adjust_no_wait_return(-1);
@@ -145,9 +154,8 @@ fn report_pending(action: i32, pending: i32, value: *mut c_void) {
             reovim_base::editor_globals::set_msg_silent(saved);
         }
         if pending == 24 {
-            reovim_base::allocation::ops::free(text.cast_mut().cast());
+            reovim_base::allocation::ops::free(returned.cast());
         }
-        drop(owned_message);
     }
 }
 fn report_action(action: i32, pending: i32, value: *mut c_void) {

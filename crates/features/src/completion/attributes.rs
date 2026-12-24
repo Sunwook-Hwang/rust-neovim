@@ -1,6 +1,7 @@
 //! Native user-command attribute parsing, including original failure side effects.
 use super::user_context::usercmd_retired as retired;
 use super::*;
+use crate::message::FormatArg;
 #[repr(C)]
 pub struct AddressName {
     pub kind: i32,
@@ -51,7 +52,7 @@ pub(crate) fn parse_nargs_flags(value: &[u8], masks: &[u32; 13]) -> Option<u32> 
     }
 }
 
-fn fail(error: i32, text: *const u8) -> i32 {
+fn fail(error: i32, text: FormatArg<'_>) -> i32 {
     retired::reovim_usercmd_native_attribute_error(error, text);
     0
 }
@@ -80,7 +81,7 @@ pub(crate) extern "C" fn reovim_parse_addr_type_arg(
             end = end.add(1);
         }
         *end = 0;
-        fail(0, value)
+        fail(0, FormatArg::from_ptr(value))
     }
 }
 pub(crate) extern "C" fn reovim_parse_compl_arg(
@@ -120,15 +121,15 @@ pub(crate) extern "C" fn reovim_parse_compl_arg(
             }
         }
         if !found {
-            return fail(1, value);
+            return fail(1, FormatArg::from_ptr(value));
         }
         let custom =
             *completion == retired::EXPAND_USER_DEFINED || *completion == retired::EXPAND_USER_LIST;
         if !custom && extra.is_some() {
-            return fail(2, ptr::null());
+            return fail(2, FormatArg::Null);
         }
         if custom && extra.is_none() {
-            return fail(3, ptr::null());
+            return fail(3, FormatArg::Null);
         }
         if let Some(extra_bytes) = extra {
             *argument = reovim_base::allocation::reovim_xmemdupz(
@@ -154,7 +155,7 @@ pub(super) fn reovim_uc_scan_attr(
     // SAFETY: Caller passes writable `attr` covering `length + 1` bytes and valid output pointers.
     unsafe {
         if length == 0 {
-            return fail(4, ptr::null());
+            return fail(4, FormatArg::Null);
         }
         let attr_slice = core::slice::from_raw_parts(attr, length);
         if let Some(index) = classify_simple_attr(attr_slice) {
@@ -174,10 +175,10 @@ pub(super) fn reovim_uc_scan_attr(
         };
         if ascii_prefix_eq_ignore_case(name_slice, b"nargs") {
             let Some(val) = val_opt else {
-                return fail(5, ptr::null());
+                return fail(5, FormatArg::Null);
             };
             let Some(mask) = parse_nargs_flags(val, &retired::ATTRIBUTE_MASKS) else {
-                return fail(5, ptr::null());
+                return fail(5, FormatArg::Null);
             };
             *flags |= mask;
         } else if ascii_prefix_eq_ignore_case(name_slice, b"range") {
@@ -186,7 +187,7 @@ pub(super) fn reovim_uc_scan_attr(
                 *flags |= retired::ATTRIBUTE_MASKS[8];
             } else if !value.is_null() {
                 if *default >= 0 {
-                    return fail(6, ptr::null());
+                    return fail(6, FormatArg::Null);
                 }
                 let mut end = value;
                 let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
@@ -198,7 +199,7 @@ pub(super) fn reovim_uc_scan_attr(
                 *default = val;
                 *flags |= retired::ATTRIBUTE_MASKS[9];
                 if end != value.add(value_length) || value_length == 0 {
-                    return fail(7, ptr::null());
+                    return fail(7, FormatArg::Null);
                 }
             }
             if *address == retired::ATTRIBUTE_CONTEXTS[0] {
@@ -213,7 +214,7 @@ pub(super) fn reovim_uc_scan_attr(
             }
             if !value.is_null() {
                 if *default >= 0 {
-                    return fail(6, ptr::null());
+                    return fail(6, FormatArg::Null);
                 }
                 let mut end = value;
                 let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
@@ -224,13 +225,13 @@ pub(super) fn reovim_uc_scan_attr(
                 end = end.add(consumed);
                 *default = val;
                 if end != value.add(value_length) {
-                    return fail(7, ptr::null());
+                    return fail(7, FormatArg::Null);
                 }
             }
             *default = (*default).max(0);
         } else if ascii_prefix_eq_ignore_case(name_slice, b"complete") {
             if value.is_null() {
-                return fail(8, c"-complete".as_ptr().cast());
+                return fail(8, FormatArg::from_ptr(c"-complete".as_ptr().cast()));
             }
             if reovim_parse_compl_arg(value, value_length as i32, completion, flags, argument) == 0
             {
@@ -239,7 +240,7 @@ pub(super) fn reovim_uc_scan_attr(
         } else if ascii_prefix_eq_ignore_case(name_slice, b"addr") {
             *flags |= retired::ATTRIBUTE_MASKS[7];
             if value.is_null() {
-                return fail(8, c"-addr".as_ptr().cast());
+                return fail(8, FormatArg::from_ptr(c"-addr".as_ptr().cast()));
             }
             if reovim_parse_addr_type_arg(value, value_length as i32, address) == 0 {
                 return 0;
@@ -250,7 +251,7 @@ pub(super) fn reovim_uc_scan_attr(
         } else {
             let saved = *attr.add(length);
             *attr.add(length) = 0;
-            retired::reovim_usercmd_native_attribute_error(9, attr);
+            retired::reovim_usercmd_native_attribute_error(9, FormatArg::from_ptr(attr));
             *attr.add(length) = saved;
             return 0;
         }

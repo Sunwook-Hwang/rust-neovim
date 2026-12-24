@@ -63,12 +63,9 @@ pub(crate) fn entry_os_libcall(
 }
 
 fn report_error(error: &CStr) -> bool {
-    // SAFETY: error is NUL-terminated and remains valid during message formatting.
-    unsafe {
-        crate::message::semsg_fmt(
-            c"dlerror = \"%s\"".as_ptr().cast(),
-            &[crate::message::FormatArg::Str(error.as_ptr().cast())],
-        );
-    }
+    crate::message::semsg_fmt(
+        c"dlerror = \"%s\"",
+        &[crate::message::FormatArg::Str(error)],
+    );
     false
 }

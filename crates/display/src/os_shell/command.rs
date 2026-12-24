@@ -173,8 +173,8 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
             message::reovim_verbose_enter();
             message::smsg_fmt(
                 0,
-                reovim_text_gettext(c"Executing command: \"%s\"".as_ptr().cast()),
-                &[message::FormatArg::Str(if cmd.is_null() {
+                c"Executing command: \"%s\"",
+                &[message::FormatArg::from_ptr(if cmd.is_null() {
                     shell.as_ptr().cast_mut().cast()
                 } else {
                     cmd
@@ -209,19 +209,15 @@ fn read_temp(path: &CStr, ret_len: Option<&mut usize>) -> *mut u8 {
             Some(Ok(data)) => data,
             Some(Err(ReadTempError::Read)) => {
                 message::semsg_fmt(
-                    reovim_text_gettext(reovim_base::errors::E_CANT_READ_FILE_STR.as_ptr().cast()),
-                    &[message::FormatArg::Str(path.as_ptr().cast())],
+                    reovim_base::errors::E_CANT_READ_FILE_STR,
+                    &[message::FormatArg::Str(path)],
                 );
                 return ptr::null_mut();
             }
             Some(Err(ReadTempError::Open)) | None => {
                 message::semsg_fmt(
-                    reovim_text_gettext(
-                        reovim_base::errors::E_CANNOT_READ_FROM_STR_2
-                            .as_ptr()
-                            .cast(),
-                    ),
-                    &[message::FormatArg::Str(path.as_ptr().cast())],
+                    reovim_base::errors::E_CANNOT_READ_FROM_STR_2,
+                    &[message::FormatArg::Str(path)],
                 );
                 return ptr::null_mut();
             }

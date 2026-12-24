@@ -299,13 +299,7 @@ pub(crate) mod syn_hf {
     }
     /// Reports `kind` with `arg` (the rest of the command line from the offending token).
     pub(crate) fn error(kind: SynError, arg: &core::ffi::CStr) {
-        // SAFETY: the format is a static one-`%s` string and `arg` is NUL-terminated.
-        unsafe {
-            crate::message::semsg_fmt(
-                kind.format().as_ptr().cast(),
-                &[crate::message::FormatArg::Str(arg.as_ptr().cast())],
-            );
-        }
+        crate::message::semsg_fmt(kind.format(), &[crate::message::FormatArg::Str(arg)]);
     }
     pub(crate) fn puts(text: &core::ffi::CStr) {
         crate::message::msg_puts_hl_bytes(text.to_bytes(), 0, false);

@@ -269,10 +269,10 @@ pub unsafe extern "C-unwind" fn ex_language(eap: *mut crate::value::abi_types::E
             }
             crate::message::smsg_fmt(
                 0,
-                c"Current %slanguage: \"%s\"".as_ptr().cast(),
+                c"Current %slanguage: \"%s\"",
                 &[
-                    crate::message::FormatArg::Str(label.as_ptr().cast()),
-                    crate::message::FormatArg::Str(current),
+                    crate::message::FormatArg::Str(label),
+                    crate::message::FormatArg::from_ptr(current),
                 ],
             );
             return;
@@ -282,8 +282,8 @@ pub unsafe extern "C-unwind" fn ex_language(eap: *mut crate::value::abi_types::E
             numeric_c();
             if locale.is_null() {
                 crate::message::semsg_fmt(
-                    c"E197: Cannot set language to \"%s\"".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(name)],
+                    c"E197: Cannot set language to \"%s\"",
+                    &[crate::message::FormatArg::from_ptr(name)],
                 );
                 return;
             }

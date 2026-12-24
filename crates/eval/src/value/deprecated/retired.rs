@@ -27,9 +27,6 @@ pub(super) const B_FNUM: usize = 0;
 pub(super) const fn invalid_argument() -> *const u8 {
     reovim_base::errors::E_INVARG.as_ptr().cast()
 }
-pub(super) const fn invalid_argument2() -> *const u8 {
-    reovim_base::errors::E_INVARG2.as_ptr().cast()
-}
 pub(super) const fn spawn_failed() -> *const u8 {
     reovim_base::errors::E_API_SPAWN_FAILED.as_ptr().cast()
 }

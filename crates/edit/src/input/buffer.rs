@@ -252,7 +252,7 @@ pub(crate) mod host {
         );
     }
 
-    pub(crate) use crate::message::reovim_internal_error as internal_error;
+    pub(crate) use crate::message::internal_error;
     #[inline]
     pub(crate) fn error(text: &CStr) -> bool {
         crate::message::emsg_cstr(text)
@@ -1211,7 +1211,7 @@ fn free_typebuf_planes(buffer: &mut TypeBuffer, report_initial: bool) {
     unsafe {
         if buffer.bytes == buffer_hf::initial_bytes() {
             if report_initial {
-                host::internal_error(c"Free typebuf 1".as_ptr().cast());
+                host::internal_error(c"Free typebuf 1");
             }
         } else {
             crate::input::free(buffer.bytes.cast());
@@ -1221,7 +1221,7 @@ fn free_typebuf_planes(buffer: &mut TypeBuffer, report_initial: bool) {
         }
         if buffer.noremap == buffer_hf::initial_noremap() {
             if report_initial {
-                host::internal_error(c"Free typebuf 2".as_ptr().cast());
+                host::internal_error(c"Free typebuf 2");
             }
         } else {
             crate::input::free(buffer.noremap.cast());

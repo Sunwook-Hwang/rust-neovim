@@ -7,17 +7,9 @@ use super::*;
 pub(super) use crate::message::reovim_internal_error as internal_error;
 pub(super) use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group as syn_check_group;
 
-use crate::text::strings_retired::reovim_text_gettext;
-
 // `static` C callbacks of the retired file, ported one to one.
 fn report_stack_error(fmt: &core::ffi::CStr, size: i32) {
-    // SAFETY: `fmt` is a static NUL-terminated format string with one `%i` argument.
-    unsafe {
-        crate::message::semsg_fmt(
-            reovim_text_gettext(fmt.as_ptr().cast()).cast_const(),
-            &[crate::message::FormatArg::Signed(i64::from(size))],
-        );
-    }
+    crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(i64::from(size))]);
 }
 
 pub(super) fn reovim_lua_container_stack_error(size: i32) {

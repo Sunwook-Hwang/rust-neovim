@@ -161,8 +161,7 @@ pub(crate) fn message(text: &CStr, highlight: i32) -> bool {
 }
 #[inline]
 pub(crate) fn argument_error(format: &CStr, text: &CStr) {
-    // SAFETY: `format` and `text` are NUL-terminated strings on the main editor thread.
-    unsafe { crate::message::typed_error(format.as_ptr().cast(), text.as_ptr().cast(), false) }
+    crate::message::semsg_fmt(format, &[crate::message::FormatArg::Str(text)]);
 }
 pub(crate) use crate::message::reovim_message_filtered as filtered;
 pub(crate) use crate::message::reovim_msg_outtrans as output_translated;

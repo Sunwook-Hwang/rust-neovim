@@ -206,8 +206,8 @@ fn flag(value: &mut bool, command: &mut *mut u8, pattern: &CStr) -> bool {
         if match_flag_prefix(bytes, pat) {
             if *value {
                 crate::message::semsg_fmt(
-                    c"E983: Duplicate argument: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(pattern.as_ptr().cast())],
+                    c"E983: Duplicate argument: %s",
+                    &[crate::message::FormatArg::Str(pattern)],
                 );
                 return true;
             }

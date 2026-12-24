@@ -26,62 +26,25 @@ pub(super) const W_P_WRAP: usize = 1108;
 pub(super) const W_SKIPCOL: usize = 388;
 pub(super) const W_LEFTCOL: usize = 384;
 
-/// A NUL-terminated `$a PRId64 $b` for the target C library.
-#[cfg(all(
-    target_pointer_width = "64",
-    not(any(target_vendor = "apple", windows))
-))]
-macro_rules! prid64 {
-    ($a:literal,$b:literal) => {
-        concat!($a, "%ld", $b, "\0")
-    };
-}
-#[cfg(not(all(
-    target_pointer_width = "64",
-    not(any(target_vendor = "apple", windows))
-)))]
-macro_rules! prid64 {
-    ($a:literal,$b:literal) => {
-        concat!($a, "%lld", $b, "\0")
-    };
-}
 /// The error-text table: untranslated `N_()` literals and C error globals, in C order.
-#[repr(transparent)]
-pub struct Texts(pub(super) [*const u8; 16]);
-// SAFETY: immutable pointers to static strings.
-unsafe impl Sync for Texts {}
-pub static reovim_match_error_texts: Texts = Texts([
-    prid64!(
-        "E799: Invalid ID: ",
-        " (must be greater than or equal to 1)"
-    )
-    .as_ptr(),
-    prid64!("E801: ID already taken: ", "").as_ptr(),
-    reovim_base::errors::E_INVARG2.as_ptr().cast(),
-    c"E5030: Empty list at position %d".as_ptr().cast(),
-    c"E5031: List or number required at position %d"
-        .as_ptr()
-        .cast(),
-    prid64!(
-        "E802: Invalid ID: ",
-        " (must be greater than or equal to 1)"
-    )
-    .as_ptr(),
-    prid64!("E803: ID not found: ", "").as_ptr(),
-    reovim_base::errors::E_DICTREQ.as_ptr().cast(),
-    reovim_base::errors::E_INVALWINDOW.as_ptr().cast(),
-    reovim_base::errors::E_LISTREQ.as_ptr().cast(),
-    c"E474: List item %d is either not a dictionary or an empty one"
-        .as_ptr()
-        .cast(),
-    c"E474: List item %d is missing one of the required keys"
-        .as_ptr()
-        .cast(),
-    reovim_base::errors::E_LISTARG.as_ptr().cast(),
-    c"E798: ID is reserved for \":match\": %d".as_ptr().cast(),
-    c"E798: ID is reserved for \"match\": %d".as_ptr().cast(),
-    reovim_base::errors::E_INVCMD.as_ptr().cast(),
-]);
+pub static reovim_match_error_texts: [&core::ffi::CStr; 16] = [
+    c"E799: Invalid ID: %lld (must be greater than or equal to 1)",
+    c"E801: ID already taken: %lld",
+    reovim_base::errors::E_INVARG2,
+    c"E5030: Empty list at position %d",
+    c"E5031: List or number required at position %d",
+    c"E802: Invalid ID: %lld (must be greater than or equal to 1)",
+    c"E803: ID not found: %lld",
+    reovim_base::errors::E_DICTREQ,
+    reovim_base::errors::E_INVALWINDOW,
+    reovim_base::errors::E_LISTREQ,
+    c"E474: List item %d is either not a dictionary or an empty one",
+    c"E474: List item %d is missing one of the required keys",
+    reovim_base::errors::E_LISTARG,
+    c"E798: ID is reserved for \":match\": %d",
+    c"E798: ID is reserved for \"match\": %d",
+    reovim_base::errors::E_INVCMD,
+];
 
 /// The static C callback `reovim_match_folding`, ported.
 pub(super) unsafe extern "C" fn reovim_match_folding(win: *mut c_void, line: i32) -> bool {

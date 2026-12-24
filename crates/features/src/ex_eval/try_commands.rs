@@ -70,7 +70,7 @@ pub fn reovim_ex_catch(e: &mut ExCommand<'_>) {
                         after = after.add(1);
                     }
                     if crate::completion::user::reovim_ends_excmd(i32::from(*after as i8)) == 0 {
-                        retired::reovim_ex_try_diagnostic(0, end);
+                        retired::reovim_ex_try_diagnostic(0, core::ffi::CStr::from_ptr(end.cast()));
                         return;
                     }
                 }
@@ -89,7 +89,10 @@ pub fn reovim_ex_catch(e: &mut ExCommand<'_>) {
                     }
                     drop(blank_cpo);
                     if program.is_null() {
-                        retired::reovim_ex_try_diagnostic(1, pattern);
+                        retired::reovim_ex_try_diagnostic(
+                            1,
+                            core::ffi::CStr::from_ptr(pattern.cast()),
+                        );
                     } else {
                         let interrupted = reovim_base::editor_globals::got_int();
                         reovim_base::editor_globals::set_got_int(false);

@@ -212,7 +212,10 @@ unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
 pub(crate) unsafe extern "C" fn reovim_expression_argument_error(fmt: *const u8, n: i32) {
     // SAFETY: Caller passes a valid NUL-terminated format string with one integer specifier.
     unsafe {
-        crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(i64::from(n))]);
+        crate::message::semsg_fmt(
+            core::ffi::CStr::from_ptr(fmt.cast()),
+            &[crate::message::FormatArg::Signed(i64::from(n))],
+        );
     }
 }
 pub(crate) unsafe extern "C" fn reovim_expression_prefix_error(
@@ -223,10 +226,10 @@ pub(crate) unsafe extern "C" fn reovim_expression_prefix_error(
     // SAFETY: Caller passes valid NUL-terminated `fmt` and `s` strings on the editor main thread.
     unsafe {
         crate::message::semsg_fmt(
-            fmt,
+            core::ffi::CStr::from_ptr(fmt.cast()),
             &[
                 crate::message::FormatArg::Signed(i64::from(n)),
-                crate::message::FormatArg::Str(s),
+                crate::message::FormatArg::from_ptr(s),
             ],
         );
     }
@@ -492,25 +495,17 @@ pub(crate) unsafe extern "C" fn reovim_system_lines(buffer: *mut c_void) -> i32 
     }
 }
 pub(crate) fn reovim_system_missing_buffer(number: i64) {
-    // SAFETY: Main-thread error diagnostic with static NUL-terminated format string.
-    unsafe {
-        crate::message::semsg_fmt(
-            reovim_base::errors::E_NOBUFNR.as_ptr().cast(),
-            &[crate::message::FormatArg::Signed(number)],
-        );
-    }
+    crate::message::semsg_fmt(
+        reovim_base::errors::E_NOBUFNR,
+        &[crate::message::FormatArg::Signed(number)],
+    );
 }
 pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const u8) {
     // SAFETY: Caller supplies null or NUL-terminated `text` on the editor main thread.
     unsafe {
         use crate::message::{FormatArg, semsg_fmt};
         match code {
-            0 => {
-                _ = semsg_fmt(
-                    reovim_base::errors::E_INVARG2.as_ptr().cast(),
-                    &[FormatArg::Str(text)],
-                )
-            }
+            0 => _ = semsg_fmt(reovim_base::errors::E_INVARG2, &[FormatArg::from_ptr(text)]),
             1 => _ = emsg_cstr(reovim_base::errors::E_INVARG),
             3 => _ = emsg_cstr(reovim_base::errors::E_INVCHANJOB),
             4 => _ = emsg_cstr(reovim_base::errors::E_INVCHAN),
@@ -523,10 +518,10 @@ pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const
                 };
                 format_single_s(&mut buf, b"'%s' is not executable", cmd_bytes);
                 semsg_fmt(
-                    reovim_base::errors::E_INVARGNVAL.as_ptr().cast(),
+                    reovim_base::errors::E_INVARGNVAL,
                     &[
-                        FormatArg::Str(c"cmd".as_ptr().cast()),
-                        FormatArg::Str(buf.as_ptr()),
+                        FormatArg::Str(c"cmd"),
+                        FormatArg::Str(core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"")),
                     ],
                 );
             }
@@ -539,8 +534,8 @@ pub(crate) unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
         verbose_enter_scroll();
         crate::message::smsg_fmt(
             0,
-            c"Executing command: \"%s\"".as_ptr().cast(),
-            &[crate::message::FormatArg::Str(text)],
+            c"Executing command: \"%s\"",
+            &[crate::message::FormatArg::from_ptr(text)],
         );
         msg_puts(c"\n\n".as_ptr().cast());
         verbose_leave_scroll();
@@ -575,36 +570,30 @@ pub(crate) unsafe extern "C" fn reovim_provider_diagnostic(
         match code {
             0 => {
                 _ = semsg_fmt(
-                    reovim_base::errors::E_FAST_API_DISABLED.as_ptr().cast(),
-                    &[FormatArg::Str(c"Vimscript function".as_ptr().cast())],
+                    reovim_base::errors::E_FAST_API_DISABLED,
+                    &[FormatArg::Str(c"Vimscript function")],
                 )
             }
             1 => {
                 _ = semsg_fmt(
-                    c"provider: %s: missing required variable g:loaded_%s_provider"
-                        .as_ptr()
-                        .cast(),
-                    &[FormatArg::Str(name), FormatArg::Str(name)],
+                    c"provider: %s: missing required variable g:loaded_%s_provider",
+                    &[FormatArg::from_ptr(name), FormatArg::from_ptr(name)],
                 )
             }
             2 => {
                 _ = semsg_fmt(
-                    c"provider: %s: g:loaded_%s_provider=2 but %s is not defined"
-                        .as_ptr()
-                        .cast(),
+                    c"provider: %s: g:loaded_%s_provider=2 but %s is not defined",
                     &[
-                        FormatArg::Str(name),
-                        FormatArg::Str(name),
-                        FormatArg::Str(function),
+                        FormatArg::from_ptr(name),
+                        FormatArg::from_ptr(name),
+                        FormatArg::from_ptr(function),
                     ],
                 )
             }
             3 => {
                 _ = semsg_fmt(
-                    c"E319: No \"%s\" provider found. Run \":checkhealth vim.provider\""
-                        .as_ptr()
-                        .cast(),
-                    &[FormatArg::Str(name)],
+                    c"E319: No \"%s\" provider found. Run \":checkhealth vim.provider\"",
+                    &[FormatArg::from_ptr(name)],
                 )
             }
             _ => {}

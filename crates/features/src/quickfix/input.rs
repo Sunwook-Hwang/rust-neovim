@@ -353,7 +353,7 @@ impl State {
     pub(super) fn setup(
         &mut self,
         enc: *mut u8,
-        path: *const u8,
+        path: Option<&core::ffi::CStr>,
         v: *mut Value,
         b: *mut c_void,
         first: i32,
@@ -375,16 +375,16 @@ impl State {
                     true,
                 );
             }
-            if !path.is_null() {
-                let is_stdin = core::ffi::CStr::from_ptr(path.cast()).to_bytes() == b"-";
+            if let Some(path) = path {
+                let is_stdin = path.to_bytes() == b"-";
                 let file = if is_stdin {
                     retired::fdopen(retired::os_open_stdin_fd(), c"r".as_ptr().cast())
                 } else {
-                    crate::filesystem::reovim_os_fopen(path, c"r".as_ptr().cast())
+                    crate::filesystem::reovim_os_fopen(path.as_ptr().cast(), c"r".as_ptr().cast())
                 };
                 let Some(file) = NonNull::new(file) else {
                     crate::message::semsg_fmt(
-                        c"E40: Can't open errorfile %s".as_ptr().cast(),
+                        c"E40: Can't open errorfile %s",
                         &[crate::message::FormatArg::Str(path)],
                     );
                     return false;

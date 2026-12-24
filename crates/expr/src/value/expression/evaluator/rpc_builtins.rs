@@ -223,10 +223,10 @@ pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
                 funcs_retired::native::get_client_info(channel_ptr, c"name".as_ptr().cast())
             };
             rpc_builtins_funcs_retired::reovim_rpc_error(
-                method.as_ptr().cast(),
+                method,
                 channel,
-                name,
-                error.message,
+                (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
+                crate::message::FormatArg::from_ptr(error.message),
             );
         } else {
             funcs_retired::native::reovim_api_object_to_vim_native(object, result, &mut error);

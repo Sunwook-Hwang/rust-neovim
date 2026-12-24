@@ -245,65 +245,46 @@ pub(super) fn emit_message(kind: DebugMsg<'_>) {
             DebugMsg::ActiveFrame { level, text } => {
                 smsg_fmt(
                     0,
-                    c"->%d %s".as_ptr().cast(),
-                    &[
-                        FormatArg::Signed(i64::from(level)),
-                        FormatArg::Str(text.as_ptr().cast()),
-                    ],
+                    c"->%d %s",
+                    &[FormatArg::Signed(i64::from(level)), FormatArg::Str(text)],
                 );
             }
             DebugMsg::InactiveFrame { level, text } => {
                 smsg_fmt(
                     0,
-                    c"  %d %s".as_ptr().cast(),
-                    &[
-                        FormatArg::Signed(i64::from(level)),
-                        FormatArg::Str(text.as_ptr().cast()),
-                    ],
+                    c"  %d %s",
+                    &[FormatArg::Signed(i64::from(level)), FormatArg::Str(text)],
                 );
             }
             DebugMsg::SourceLine { line, cmd } => {
                 smsg_fmt(
                     0,
-                    c"line %lld: %s".as_ptr().cast(),
-                    &[
-                        FormatArg::Signed(i64::from(line)),
-                        FormatArg::Str(cmd.as_ptr().cast()),
-                    ],
+                    c"line %lld: %s",
+                    &[FormatArg::Signed(i64::from(line)), FormatArg::Str(cmd)],
                 );
             }
             DebugMsg::SourceCmd { cmd } => {
-                smsg_fmt(
-                    0,
-                    c"cmd: %s".as_ptr().cast(),
-                    &[FormatArg::Str(cmd.as_ptr().cast())],
-                );
+                smsg_fmt(0, c"cmd: %s", &[FormatArg::Str(cmd)]);
             }
             DebugMsg::BreakpointHit { line, prefix, name } => {
                 smsg_fmt(
                     0,
-                    c"Breakpoint in \"%s%s\" line %lld".as_ptr().cast(),
+                    c"Breakpoint in \"%s%s\" line %lld",
                     &[
-                        FormatArg::Str(prefix.as_ptr().cast()),
-                        FormatArg::Str(name.as_ptr().cast()),
+                        FormatArg::Str(prefix),
+                        FormatArg::Str(name),
                         FormatArg::Signed(i64::from(line)),
                     ],
                 );
             }
             DebugMsg::InvalidArg(arg) => {
-                semsg_fmt(
-                    reovim_base::errors::E_INVARG2.as_ptr().cast(),
-                    &[FormatArg::Str(arg.as_ptr().cast())],
-                );
+                semsg_fmt(reovim_base::errors::E_INVARG2, &[FormatArg::Str(arg)]);
             }
             DebugMsg::NoName => {
                 emsg_cstr(reovim_base::errors::E_NONAME);
             }
             DebugMsg::NotFound(arg) => {
-                semsg_fmt(
-                    c"E161: Breakpoint not found: %s".as_ptr().cast(),
-                    &[FormatArg::Str(arg.as_ptr().cast())],
-                );
+                semsg_fmt(c"E161: Breakpoint not found: %s", &[FormatArg::Str(arg)]);
             }
             DebugMsg::NoBreakpoints => {
                 msg(c"No breakpoints defined".as_ptr().cast(), 0);
@@ -317,18 +298,10 @@ pub(super) fn emit_message(kind: DebugMsg<'_>) {
                 );
             }
             DebugMsg::OldVal(val) => {
-                smsg_fmt(
-                    0,
-                    c"Oldval = \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(val.as_ptr().cast())],
-                );
+                smsg_fmt(0, c"Oldval = \"%s\"", &[FormatArg::Str(val)]);
             }
             DebugMsg::NewVal(val) => {
-                smsg_fmt(
-                    0,
-                    c"Newval = \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(val.as_ptr().cast())],
-                );
+                smsg_fmt(0, c"Newval = \"%s\"", &[FormatArg::Str(val)]);
             }
             DebugMsg::Plain(text) => {
                 msg(text.as_ptr().cast(), 0);
@@ -401,11 +374,8 @@ pub(super) fn emit_list_entry(number: i32, kind: BreakKind, name: &CStr, line: i
         if kind == BreakKind::Expr {
             smsg_fmt(
                 0,
-                c"%3d  expr %s".as_ptr().cast(),
-                &[
-                    FormatArg::Signed(i64::from(number)),
-                    FormatArg::Str(name.as_ptr().cast()),
-                ],
+                c"%3d  expr %s",
+                &[FormatArg::Signed(i64::from(number)), FormatArg::Str(name)],
             );
             return;
         }
@@ -423,11 +393,11 @@ pub(super) fn emit_list_entry(number: i32, kind: BreakKind, name: &CStr, line: i
         };
         smsg_fmt(
             0,
-            c"%3d  %s %s  line %lld".as_ptr().cast(),
+            c"%3d  %s %s  line %lld",
             &[
                 FormatArg::Signed(i64::from(number)),
-                FormatArg::Str(kind.label_cstr().as_ptr().cast()),
-                FormatArg::Str(display_ptr),
+                FormatArg::Str(kind.label_cstr()),
+                FormatArg::from_ptr(display_ptr),
                 FormatArg::Signed(i64::from(line)),
             ],
         );

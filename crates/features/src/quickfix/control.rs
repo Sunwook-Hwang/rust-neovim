@@ -39,7 +39,14 @@ pub(crate) fn reovim_qf_initialize(
         let mut old = ptr::null_mut();
         let mut result = -1;
         retired::clear_last_buffer();
-        if state.setup(encoding, file, value, buffer, first, last) {
+        if state.setup(
+            encoding,
+            (!file.is_null()).then(|| core::ffi::CStr::from_ptr(file.cast())),
+            value,
+            buffer,
+            first,
+            last,
+        ) {
             let list;
             let adding;
             if new || index == (*stack).count {

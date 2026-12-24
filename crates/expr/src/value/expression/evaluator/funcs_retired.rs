@@ -429,27 +429,6 @@ macro_rules! builtin_wrappers {
 
 pub(crate) use builtin_wrappers;
 
-/// `semsg_multiline(kind, format, ...)`, formatting through the Rust message formatter.
-pub(crate) fn semsg_multiline(
-    kind: &CStr,
-    format: &CStr,
-    args: &[crate::message::FormatArg],
-) -> bool {
-    // SAFETY: `kind` and `format` are valid NUL-terminated C strings; `format_to_buf` writes within `multiline_capacity()`.
-    unsafe {
-        if crate::message::reovim_emsg_not_now() != 0 {
-            return true;
-        }
-        crate::message::format_to_buf(
-            crate::message::host::multiline_buffer(),
-            crate::message::host::multiline_capacity(),
-            format.as_ptr().cast(),
-            args,
-        );
-        crate::message::reovim_semsg_multiline(kind.as_ptr().cast())
-    }
-}
-
 pub(crate) use super::reovim_get_list_line as get_list_line;
 
 // Exported entry points (funcs.c's non-static functions).

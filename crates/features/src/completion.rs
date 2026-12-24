@@ -1662,14 +1662,14 @@ safe_export!(reovim_get_next_or_prev_match, (mode:i32,xp:&Expand) -> *mut u8, {
         else { *xp.files.get().add(index as usize) };
     copy_text(text)
 });
-safe_export!(reovim_ExpandOne_start, (mode:i32,xp:&Expand,pattern:*mut u8,options:i32) -> *mut u8, {
-    let status = reovim_ExpandFromContext(xp,pattern,xp.files.as_ptr(),xp.file_count.as_ptr(),options);
+safe_export!(reovim_ExpandOne_start, (mode:i32,xp:&Expand,pattern:&core::ffi::CStr,options:i32) -> *mut u8, {
+    let status = reovim_ExpandFromContext(xp,pattern.as_ptr().cast_mut().cast(),xp.files.as_ptr(),xp.file_count.as_ptr(),options);
     if status == 0 { return ptr::null_mut(); }
     let count = xp.file_count.get();
     if count == 0 {
-        if options & 0x40 == 0 { crate::message::semsg_fmt(c"E480: No match: %s".as_ptr().cast(), &[crate::message::FormatArg::Str(pattern)]); }
+        if options & 0x40 == 0 { crate::message::semsg_fmt(c"E480: No match: %s", &[crate::message::FormatArg::Str(pattern)]); }
     } else {
-        reovim_ExpandEscape(xp,pattern,count,xp.files.get(),options);
+        reovim_ExpandEscape(xp,pattern.as_ptr().cast_mut().cast(),count,xp.files.get(),options);
         if !matches!(mode,6..=8) {
             let mut non_suffix = if xp.file_count.get() != 0 { xp.file_count.get() } else { 1 };
             let current = xp.context.get();
@@ -1714,7 +1714,7 @@ safe_export!(reovim_ExpandOne, (xp:&Expand,pattern:*mut u8,original:*mut u8,opti
         crate::allocation::xfree((*slot).cast());
         *slot = original;
         original_saved = true;
-        result = reovim_ExpandOne_start(mode,xp,pattern,options);
+        result = reovim_ExpandOne_start(mode,xp,core::ffi::CStr::from_ptr(pattern.cast()),options);
     }
     if mode == 7 && xp.file_count.get() > 0 {
         result = reovim_find_longest_match(xp,options);
@@ -3673,12 +3673,12 @@ safe_export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:
         xp.line.set(pattern);
         let current = crate::completion::user_context::usercmd_retired::cmdcomplete_str_to_type(kind);
         xp.context.set(current);
-        if current == expand::NOTHING { crate::message::semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[crate::message::FormatArg::Str(kind)]); return; }
+        if current == expand::NOTHING { crate::message::semsg_fmt(c"E475: Invalid argument: %s", &[crate::message::FormatArg::from_ptr(kind)]); return; }
         if current == expand::USER_DEFINED {
-            if !kind_bytes.starts_with(b"custom,") { crate::message::semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[crate::message::FormatArg::Str(kind)]); return; }
+            if !kind_bytes.starts_with(b"custom,") { crate::message::semsg_fmt(c"E475: Invalid argument: %s", &[crate::message::FormatArg::from_ptr(kind)]); return; }
             xp.argument.set(kind.add(7).cast_mut());
         } else if current == expand::USER_LIST {
-            if !kind_bytes.starts_with(b"customlist,") { crate::message::semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[crate::message::FormatArg::Str(kind)]); return; }
+            if !kind_bytes.starts_with(b"customlist,") { crate::message::semsg_fmt(c"E475: Invalid argument: %s", &[crate::message::FormatArg::from_ptr(kind)]); return; }
             xp.argument.set(kind.add(11).cast_mut());
         } else if current == expand::MENUS || current == crate::options::COMPLETION_SIGN_TYPE || current == *crate::options::host::completion_special_contexts().add(5) || current == expand::SHELLCMDLINE {
             if current == expand::MENUS { crate::upcalls_l6_ui::reovim_upcall_l6u_menu_set_context(xp.as_raw(),c"menu".as_ptr().cast(),xp.pattern.get().cast_mut(),false); }
@@ -4942,7 +4942,7 @@ fn command_color_error(
     end: i64,
     previous: i64,
     length: i32,
-    message: *const u8,
+    message: crate::message::FormatArg<'_>,
 ) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
@@ -4951,10 +4951,7 @@ fn command_color_error(
         use crate::message::FormatArg::{Signed, Str};
         const HLF_E: i32 = 6;
         let (format, args): (&core::ffi::CStr, &[crate::message::FormatArg]) = match kind {
-            0 => (
-                c"%s",
-                &[Str(c"E5400: Callback should return list".as_ptr().cast())],
-            ),
+            0 => (c"%s", &[Str(c"E5400: Callback should return list")]),
             1 => (
                 c"E5401: List item %i is not a List",
                 &[Signed(index.into())],
@@ -4989,17 +4986,14 @@ fn command_color_error(
                 c"E5406: Chunk %i end %lld splits multibyte character",
                 &[Signed(index.into()), Signed(end)],
             ),
-            7 => (
-                c"E5407: Callback has thrown an exception: %s",
-                &[Str(message)],
-            ),
+            7 => (c"E5407: Callback has thrown an exception: %s", &[message]),
             8 => (
                 c"E5408: Unable to get g:Nvim_color_cmdline callback: %s",
-                &[Str(message)],
+                &[message],
             ),
-            _ => (c"E685: Internal error: %s", &[Str(message)]),
+            _ => (c"E685: Internal error: %s", &[message]),
         };
-        crate::message::smsg_fmt(HLF_E, format.as_ptr().cast(), args);
+        crate::message::smsg_fmt(HLF_E, format, args);
     }
 }
 safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
@@ -5061,16 +5055,16 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
         crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);
         if error.kind!= -1 || !ok { failed=true;break 'work; }
         let value_ref = TypvalRef::from_ref(&value);
-        if value_ref.kind() != TypvalKind::List { command_color_error(0,0,0,0,0,0,ptr::null());failed=true;break 'work; }
+        if value_ref.kind() != TypvalKind::List { command_color_error(0,0,0,0,0,0, crate::message::FormatArg::Null);failed=true;break 'work; }
         let Some(list_ptr) = value_ref.as_list_ptr() else { break 'work; };
         let Some(list_ref) = ListRef::from_ptr(list_ptr) else { break 'work; };
         let mut previous=0i64;
         for (idx, item) in list_ref.iter().enumerate() {
             let index = idx as i32;
-            if item.kind() != TypvalKind::List { command_color_error(1,index,0,0,0,0,ptr::null());failed=true;break 'work; }
+            if item.kind() != TypvalKind::List { command_color_error(1,index,0,0,0,0, crate::message::FormatArg::Null);failed=true;break 'work; }
             let chunk_ref = item.as_list_ptr().and_then(|p| ListRef::from_ptr(p));
             let count = chunk_ref.map_or(0, |c| c.len());
-            if count!=3 { command_color_error(2,index,0,0,0,count,ptr::null());failed=true;break 'work; }
+            if count!=3 { command_color_error(2,index,0,0,0,count, crate::message::FormatArg::Null);failed=true;break 'work; }
             let mut chunk_iter = chunk_ref.expect("count == 3 implies non-null chunk").iter();
             let (Some(first_tv), Some(second_tv), Some(third_tv)) = (chunk_iter.next(), chunk_iter.next(), chunk_iter.next()) else {
                 failed = true;
@@ -5078,13 +5072,13 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
             };
             let Some(start) = first_tv.get_number_checked() else { failed=true;break 'work; };
             let length=command_load::<i32>(line,2);
-            if !(previous<=start && start<length as i64) { command_color_error(3,index,start,0,previous,length,ptr::null());failed=true;break 'work; }
+            if !(previous<=start && start<length as i64) { command_color_error(3,index,start,0,previous,length, crate::message::FormatArg::Null);failed=true;break 'work; }
             let text=command_load::<*mut u8>(line,0);
-            if *crate::options::host::cmdline_color_utf8_lengths().add(*text.add(start as usize) as usize)==0 { command_color_error(5,index,start,0,0,0,ptr::null());failed=true;break 'work; }
+            if *crate::options::host::cmdline_color_utf8_lengths().add(*text.add(start as usize) as usize)==0 { command_color_error(5,index,start,0,0,0, crate::message::FormatArg::Null);failed=true;break 'work; }
             if start!=previous { command_color_push(&mut *colors,previous as i32,start as i32,0); }
             let Some(end) = second_tv.get_number_checked() else { failed=true;break 'work; };
-            if !(start<end && end<=length as i64) { command_color_error(4,index,start,end,0,length,ptr::null());failed=true;break 'work; }
-            if end<length as i64 && *crate::options::host::cmdline_color_utf8_lengths().add(*text.add(end as usize) as usize)==0 { command_color_error(6,index,0,end,0,0,ptr::null());failed=true;break 'work; }
+            if !(start<end && end<=length as i64) { command_color_error(4,index,start,end,0,length, crate::message::FormatArg::Null);failed=true;break 'work; }
+            if end<length as i64 && *crate::options::host::cmdline_color_utf8_lengths().add(*text.add(end as usize) as usize)==0 { command_color_error(6,index,0,end,0,0, crate::message::FormatArg::Null);failed=true;break 'work; }
             previous=end;
             let mut number=[0u8;65];
             let Some(group) = third_tv.to_cstr_ptr(&mut number) else { failed=true;break 'work; };
@@ -5096,7 +5090,7 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
         *errors=0;break 'work;
     }
     if failed {
-        if error.kind!= -1 { command_color_error(error_kind,0,0,0,0,0,error.message);crate::options::host::command_clear_error(&mut error); }
+        if error.kind!= -1 { command_color_error(error_kind,0,0,0,0,0, crate::message::FormatArg::from_ptr(error.message));crate::options::host::command_clear_error(&mut error); }
         *errors+=1;(*colors).size=0;
         reovim_redrawcmdline();
     }

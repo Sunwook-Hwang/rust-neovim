@@ -412,17 +412,13 @@ pub(crate) fn event_name_bytes(idx: usize) -> &'static [u8] {
 }
 
 pub(super) fn reovim_autocmd_group_message(kind: i32, name: Option<&CStr>) {
-    use crate::message::{FormatArg, semsg_fmt};
+    use crate::message::semsg_fmt;
     // The formatter prints a null `%s` as `[NULL]`, as nvim does for an unknown group id.
-    let name_ptr: *const u8 = name.map_or(ptr::null(), |s| s.as_ptr().cast());
     // SAFETY: Format literals are static C strings and `name_ptr` is null or NUL-terminated.
     unsafe {
         match kind {
             0 => {
-                semsg_fmt(
-                    c"E367: No such group: \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(name_ptr)],
-                );
+                semsg_fmt(c"E367: No such group: \"%s\"", &[name.into()]);
             }
             1 => {
                 emsg_cstr(c"E936: Cannot delete the current group");
@@ -435,29 +431,19 @@ pub(super) fn reovim_autocmd_group_message(kind: i32, name: Option<&CStr>) {
                 true,
             ),
             3 => {
-                semsg_fmt(
-                    c"E215: Illegal character after *: %s".as_ptr().cast(),
-                    &[FormatArg::Str(name_ptr)],
-                );
+                semsg_fmt(c"E215: Illegal character after *: %s", &[name.into()]);
             }
             4 => {
-                semsg_fmt(
-                    c"E216: No such event: %s".as_ptr().cast(),
-                    &[FormatArg::Str(name_ptr)],
-                );
+                semsg_fmt(c"E216: No such event: %s", &[name.into()]);
             }
             5 => {
-                semsg_fmt(
-                    c"E216: No such group or event: %s".as_ptr().cast(),
-                    &[FormatArg::Str(name_ptr)],
-                );
+                semsg_fmt(c"E216: No such group or event: %s", &[name.into()]);
             }
             _ => {}
         }
     }
 }
 pub(super) fn reovim_autocmd_execution_verbose(kind: i32, text: Option<&CStr>) {
-    let text_ptr: *const u8 = text.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
     // SAFETY: Format literals are static C strings and `text_ptr` is a valid NUL-terminated C string.
     unsafe {
         match kind {
@@ -465,8 +451,8 @@ pub(super) fn reovim_autocmd_execution_verbose(kind: i32, text: Option<&CStr>) {
             1 => {
                 crate::message::smsg_fmt(
                     0,
-                    c"Executing %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text_ptr)],
+                    c"Executing %s",
+                    &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
                 );
             }
             2 => verbose_leave(),
@@ -474,8 +460,8 @@ pub(super) fn reovim_autocmd_execution_verbose(kind: i32, text: Option<&CStr>) {
             4 => {
                 crate::message::smsg_fmt(
                     0,
-                    c"autocommand %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text_ptr)],
+                    c"autocommand %s",
+                    &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
                 );
                 msg_puts(c"\n".as_ptr().cast());
             }
@@ -567,18 +553,14 @@ pub(super) fn reovim_autocmd_response() -> *mut u8 {
 }
 
 pub(super) fn reovim_autocmd_dispatch_message(kind: i32, text: Option<&CStr>) {
-    let text_ptr: *const u8 = text.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
-    // SAFETY: Format strings are static literals; `text_ptr` is a valid NUL-terminated C string.
-    unsafe {
-        if kind == 0 {
-            emsg_cstr(c"E217: Can't execute autocommands for ALL events");
-        } else {
-            crate::message::smsg_fmt(
-                0,
-                c"No matching autocommands: %s".as_ptr().cast(),
-                &[crate::message::FormatArg::Str(text_ptr)],
-            );
-        }
+    if kind == 0 {
+        emsg_cstr(c"E217: Can't execute autocommands for ALL events");
+    } else {
+        crate::message::smsg_fmt(
+            0,
+            c"No matching autocommands: %s",
+            &[crate::message::FormatArg::Str(text.unwrap_or(c""))],
+        );
     }
 }
 

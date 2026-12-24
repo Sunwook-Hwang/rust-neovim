@@ -51,13 +51,13 @@ std::thread_local! {
 const fn s(text: &core::ffi::CStr) -> *const u8 {
     text.as_ptr().cast()
 }
-const E_GLOBAL_ABBREVIATION_EXISTS: *const u8 =
-    s(c"E224: Global abbreviation already exists for %s");
-const E_GLOBAL_MAPPING_EXISTS: *const u8 = s(c"E225: Global mapping already exists for %s");
-const E_ABBREVIATION_EXISTS: *const u8 = s(c"E226: Abbreviation already exists for %s");
-const E_MAPPING_EXISTS: *const u8 = s(c"E227: Mapping already exists for %s");
+const E_GLOBAL_ABBREVIATION_EXISTS: &core::ffi::CStr =
+    c"E224: Global abbreviation already exists for %s";
+const E_GLOBAL_MAPPING_EXISTS: &core::ffi::CStr = c"E225: Global mapping already exists for %s";
+const E_ABBREVIATION_EXISTS: &core::ffi::CStr = c"E226: Abbreviation already exists for %s";
+const E_MAPPING_EXISTS: &core::ffi::CStr = c"E227: Mapping already exists for %s";
 const E_MAPSET_ENTRIES_MISSING: *const u8 = s(c"E460: Entries missing in mapset() dict argument");
-const E_ILLEGAL_MAP_MODE: *const u8 = s(c"E1276: Illegal map mode string: '%s'");
+const E_ILLEGAL_MAP_MODE: &core::ffi::CStr = c"E1276: Illegal map mode string: '%s'";
 
 /// `sizeof(estack_T)` and `offsetof(estack_T, es_lnum)` for `SOURCING_LNUM`.
 const ESTACK_SIZE: usize = 32;
@@ -112,7 +112,7 @@ pub(crate) mod host_retired {
         E_MAPSET_ENTRIES_MISSING
     }
     #[inline(always)]
-    pub(crate) fn api_exists_errors() -> [*const u8; 4] {
+    pub(crate) fn api_exists_errors() -> [&'static core::ffi::CStr; 4] {
         [
             E_MAPPING_EXISTS,
             E_ABBREVIATION_EXISTS,
@@ -140,7 +140,7 @@ pub(crate) mod host_retired {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn illegal_mode_format() -> *const u8 {
+    pub(crate) fn illegal_mode_format() -> &'static core::ffi::CStr {
         E_ILLEGAL_MAP_MODE
     }
 }

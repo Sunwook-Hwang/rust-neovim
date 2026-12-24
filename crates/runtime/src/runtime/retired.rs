@@ -167,31 +167,23 @@ pub(super) fn next_current_sid_seq() -> i32 {
 }
 
 pub(super) fn source_command_error(kind: i32, filename: Option<&CStr>) {
-    // SAFETY: Caller invokes on the main thread; `filename` is valid when `kind == 2`.
-    unsafe {
-        match kind {
-            0 => {
-                emsg_cstr(c"E481: No range allowed");
-            }
-            1 => {
-                emsg_cstr(c"E471: Argument required");
-            }
-            2 => {
-                semsg_fmt(
-                    c"E484: Can't open file %s".as_ptr().cast(),
-                    &[FormatArg::Str(
-                        filename.map_or(ptr::null(), |s| s.as_ptr().cast()),
-                    )],
-                );
-            }
-            3 => {
-                emsg_cstr(c"E167: :scriptencoding used outside of a sourced file");
-            }
-            4 => {
-                emsg_cstr(c"E168: :finish used outside of a sourced file");
-            }
-            _ => {}
+    match kind {
+        0 => {
+            emsg_cstr(c"E481: No range allowed");
         }
+        1 => {
+            emsg_cstr(c"E471: Argument required");
+        }
+        2 => {
+            semsg_fmt(c"E484: Can't open file %s", &[filename.into()]);
+        }
+        3 => {
+            emsg_cstr(c"E167: :scriptencoding used outside of a sourced file");
+        }
+        4 => {
+            emsg_cstr(c"E168: :finish used outside of a sourced file");
+        }
+        _ => {}
     }
 }
 
@@ -203,21 +195,15 @@ pub(super) fn expand_script_name(name: &CStr) {
 }
 
 pub(super) fn script_id_error(value: Option<&CStr>) {
-    // SAFETY: Main-thread error reporting with an optional `CStr` value.
-    unsafe {
-        match value {
-            None => {
-                let _ = emsg_cstr(c"E474: Invalid argument");
-            }
-            Some(value) => {
-                semsg_fmt(
-                    c"E475: Invalid value for argument %s: %s".as_ptr().cast(),
-                    &[
-                        FormatArg::Str(c"sid".as_ptr().cast()),
-                        FormatArg::Str(value.as_ptr().cast()),
-                    ],
-                );
-            }
+    match value {
+        None => {
+            let _ = emsg_cstr(c"E474: Invalid argument");
+        }
+        Some(value) => {
+            semsg_fmt(
+                c"E475: Invalid value for argument %s: %s",
+                &[FormatArg::Str(c"sid"), FormatArg::Str(value)],
+            );
         }
     }
 }
@@ -245,17 +231,13 @@ pub(super) fn runtime_path_message(
     second: Option<&CStr>,
     third: Option<&CStr>,
 ) {
-    let raw = |s: Option<&CStr>| s.map_or(ptr::null(), |c| c.as_ptr().cast());
     // SAFETY: All `CStr` arguments are NUL-terminated and message formatting runs on the main thread.
     unsafe {
         if kind == 3 {
             let label = first.unwrap_or(c"runtime path");
             semsg_fmt(
-                c"E919: Directory not found in '%s': \"%s\"".as_ptr().cast(),
-                &[
-                    FormatArg::Str(label.as_ptr().cast()),
-                    FormatArg::Str(raw(second)),
-                ],
+                c"E919: Directory not found in '%s': \"%s\"",
+                &[FormatArg::Str(label), second.into()],
             );
             return;
         }
@@ -265,50 +247,32 @@ pub(super) fn runtime_path_message(
                 if second.is_some_and(|s| !s.is_empty()) {
                     smsg_fmt(
                         0,
-                        c"Searching for \"%s\" under \"%s\" in \"%s\""
-                            .as_ptr()
-                            .cast(),
-                        &[
-                            FormatArg::Str(raw(first)),
-                            FormatArg::Str(raw(second)),
-                            FormatArg::Str(raw(third)),
-                        ],
+                        c"Searching for \"%s\" under \"%s\" in \"%s\"",
+                        &[first.into(), second.into(), third.into()],
                     );
                 } else {
                     smsg_fmt(
                         0,
-                        c"Searching for \"%s\" in \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Str(raw(first)), FormatArg::Str(raw(third))],
+                        c"Searching for \"%s\" in \"%s\"",
+                        &[first.into(), third.into()],
                     );
                 }
             }
             1 => {
-                smsg_fmt(
-                    0,
-                    c"Searching for \"%s\" in runtime path".as_ptr().cast(),
-                    &[FormatArg::Str(raw(first))],
-                );
+                smsg_fmt(0, c"Searching for \"%s\" in runtime path", &[first.into()]);
             }
             2 => {
-                smsg_fmt(
-                    0,
-                    c"Searching for \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(raw(first))],
-                );
+                smsg_fmt(0, c"Searching for \"%s\"", &[first.into()]);
             }
             4 => {
                 smsg_fmt(
                     0,
-                    c"not found in '%s': \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(raw(first)), FormatArg::Str(raw(second))],
+                    c"not found in '%s': \"%s\"",
+                    &[first.into(), second.into()],
                 );
             }
             5 => {
-                smsg_fmt(
-                    0,
-                    c"not found in runtime path: \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(raw(second))],
-                );
+                smsg_fmt(0, c"not found in runtime path: \"%s\"", &[second.into()]);
             }
             _ => {}
         }
@@ -394,60 +358,39 @@ fn sourcing_top() -> (*const u8, i64) {
 }
 
 pub(super) fn source_message(kind: i32, name: Option<&CStr>) {
-    let raw_name = name.map_or(ptr::null(), |s| s.as_ptr().cast());
-    // SAFETY: `raw_name` is null or a valid NUL-terminated `CStr`, and `sourcing_top()` returns a valid pointer on the main thread.
+    // SAFETY: `sourcing_top()` returns a valid pointer on the main thread.
     unsafe {
         let (sname, slnum) = sourcing_top();
         match kind {
             0 => {
-                smsg_fmt(
-                    0,
-                    c"Cannot source a directory: \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(raw_name)],
-                );
+                smsg_fmt(0, c"Cannot source a directory: \"%s\"", &[name.into()]);
             }
             1 => {
                 if sname.is_null() {
-                    smsg_fmt(
-                        0,
-                        c"could not source \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Str(raw_name)],
-                    );
+                    smsg_fmt(0, c"could not source \"%s\"", &[name.into()]);
                 } else {
                     smsg_fmt(
                         0,
-                        c"line %llu: could not source \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Unsigned(slnum as u64), FormatArg::Str(raw_name)],
+                        c"line %llu: could not source \"%s\"",
+                        &[FormatArg::Unsigned(slnum as u64), name.into()],
                     );
                 }
             }
             2 => {
                 if sname.is_null() {
-                    smsg_fmt(
-                        0,
-                        c"sourcing \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Str(raw_name)],
-                    );
+                    smsg_fmt(0, c"sourcing \"%s\"", &[name.into()]);
                 } else {
                     smsg_fmt(
                         0,
-                        c"line %llu: sourcing \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Unsigned(slnum as u64), FormatArg::Str(raw_name)],
+                        c"line %llu: sourcing \"%s\"",
+                        &[FormatArg::Unsigned(slnum as u64), name.into()],
                     );
                 }
             }
             3 => {
-                smsg_fmt(
-                    0,
-                    c"finished sourcing %s".as_ptr().cast(),
-                    &[FormatArg::Str(raw_name)],
-                );
+                smsg_fmt(0, c"finished sourcing %s", &[name.into()]);
                 if !sname.is_null() {
-                    smsg_fmt(
-                        0,
-                        c"continuing in %s".as_ptr().cast(),
-                        &[FormatArg::Str(sname)],
-                    );
+                    smsg_fmt(0, c"continuing in %s", &[FormatArg::from_ptr(sname)]);
                 }
             }
             4 => {
