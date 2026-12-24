@@ -10,14 +10,12 @@ use crate::{
     marktree::{
         self, END, INVALID, Iter, Key, PAIRED, Pair, Pos, RIGHT, Tree, iterator::*, mutation::*,
     },
-    storage::{
-        large_file::{DeletedText, Replacements},
-        memline, undo,
-    },
+    storage::{large_file::Replacements, memline, undo},
 };
 /// `offsetof(buf_T, b_extmark_ns)`
 pub const NAMESPACE: usize = 12600;
 use core::{ffi::c_void, mem, ops::RangeInclusive, ptr};
+use reovim_base::deleted_text::DeletedText;
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf as buf_fields,
 };
@@ -991,10 +989,12 @@ pub unsafe extern "C" fn extmark_splice_impl(
     new_byte: isize,
     op: i32,
 ) {
-    // SAFETY: b is a live buffer per the caller contract; DELETED_BYTES2 is a usize field at that offset in its native struct.
+    // SAFETY: b is a live buffer per the caller contract.
     unsafe {
         let mut buf = LiveBufferMut::from_raw(b).expect("non-null buffer");
-        buf.write(buf_fields::DELETED_BYTES2, 0);
+        buf.update(buf_fields::DELETED, |deleted| {
+            deleted.restart(DeletedText::Extmarks)
+        });
         crate::storage::updates::reovim_update_splice(
             b, row, col, byte, old_row, old_col, old_byte, new_row, new_col, new_byte,
         );
@@ -1095,10 +1095,12 @@ pub unsafe extern "C" fn extmark_move_region(
     new_byte: isize,
     op: i32,
 ) {
-    // SAFETY: b is a live buffer per the caller contract; DELETED_BYTES2 is a usize field at that offset in its native struct.
+    // SAFETY: b is a live buffer per the caller contract.
     unsafe {
         let mut buf = LiveBufferMut::from_raw(b).expect("non-null buffer");
-        buf.write(buf_fields::DELETED_BYTES2, 0);
+        buf.update(buf_fields::DELETED, |deleted| {
+            deleted.restart(DeletedText::Extmarks)
+        });
         crate::storage::updates::reovim_update_splice(
             b,
             row,

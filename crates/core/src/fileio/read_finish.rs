@@ -21,6 +21,7 @@ use crate::{
     upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::deleted_text::DeletedText;
 impl Reader {
     pub(super) fn finish(&self, mut s: Output) -> i32 {
         use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, buf, win};
@@ -117,14 +118,10 @@ impl Reader {
                 if let Some(mut cur) =
                     LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
                 {
-                    for f in [
-                        buf::DELETED_BYTES,
-                        buf::DELETED_BYTES2,
-                        buf::DELETED_CODEPOINTS,
-                        buf::DELETED_CODEUNITS,
-                    ] {
-                        cur.write(f, 0);
-                    }
+                    cur.update(buf::DELETED, |deleted| {
+                        deleted.restart(DeletedText::Lines);
+                        deleted.restart(DeletedText::Extmarks);
+                    });
                 }
                 let lines = if s.bytes == 0 {
                     0

@@ -9,6 +9,7 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
+use reovim_base::deleted_text::DeletedText;
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
@@ -3204,7 +3205,9 @@ fn do_join(
     reovim_base::editor_globals::set_curbuf_splice_pending(
         reovim_base::editor_globals::curbuf_splice_pending() - 1,
     );
-    curbuf_live_mut().write(buf::DELETED_BYTES2, 0);
+    curbuf_live_mut().update(buf::DELETED, |deleted| {
+        deleted.restart(DeletedText::Extmarks)
+    });
 
     // Set the cursor column:
     // Vi compatible: use the column of the first join

@@ -13,7 +13,10 @@ use crate::{
 };
 use core::{cell::RefCell, ffi::c_void, mem, ptr};
 pub use reovim_base::Vector;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf, win};
+use reovim_base::{
+    deleted_text::DeletedCounts,
+    typed_refs::{LiveBuffer, LiveBufferMut, buf, win},
+};
 use std::collections::HashMap;
 
 const NATIVE_LISTENER_CHANNEL: u64 = (1u64 << 63) + 1;
@@ -401,7 +404,7 @@ fn register_live(buf: &mut LiveBufferMut<'_>, channel: u64, cb: Callbacks, send:
     if channel == NATIVE_LISTENER_CHANNEL {
         mutate_updates(buf, true, |entry| entry.callbacks.push(cb));
         if cb.utf_sizes {
-            buf.write(buf::UPDATE_NEED_CODEPOINTS, true);
+            buf.update(buf::DELETED, DeletedCounts::want_utf_sizes);
         }
         return true;
     }

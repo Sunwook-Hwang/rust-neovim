@@ -868,6 +868,19 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
         unsafe { self.raw.write(offset, value) }
     }
 
+    /// Changes a copy of the `Copy` field described by `offset` with `change`, then stores it.
+    #[inline(always)]
+    pub fn update<T: Copy, R>(
+        &mut self,
+        offset: FieldOffset<Tag, T>,
+        change: impl FnOnce(&mut T) -> R,
+    ) -> R {
+        let mut value = self.read(offset);
+        let result = change(&mut value);
+        self.write(offset, value);
+        result
+    }
+
     /// Consumes `self` and follows an intrusive pointer field to a live mutable [`LiveRefMut`].
     #[inline(always)]
     pub fn into_linked_mut<OtherTag>(
@@ -1391,6 +1404,7 @@ impl WindowRef {
 /// Typed `buf_T` field offsets derived from the single-source-of-truth constants.
 pub mod buf {
     use super::{BufferTag, FieldOffset};
+    use crate::deleted_text::DeletedCounts;
     use crate::options_consts as oc;
     use crate::window_consts as window;
     use core::ffi::c_void;
@@ -1700,15 +1714,8 @@ pub mod buf {
         FieldOffset::new(12504 + core::mem::size_of::<*const c_void>());
     /// `offsetof(buf_T, b_prev_line_count)` (`int`)
     pub const PREV_LINE_COUNT: FieldOffset<BufferTag, i32> = FieldOffset::new(12648);
-    /// `offsetof(buf_T, update_need_codepoints)` (`bool`)
-    pub const UPDATE_NEED_CODEPOINTS: FieldOffset<BufferTag, bool> = FieldOffset::new(12704);
-    /// `offsetof(buf_T, deleted_bytes2)` (`size_t`)
-    pub const DELETED_BYTES: FieldOffset<BufferTag, usize> = FieldOffset::new(12712);
-    pub const DELETED_BYTES2: FieldOffset<BufferTag, usize> = FieldOffset::new(12720);
-    /// `offsetof(buf_T, deleted_codepoints)` (`size_t`)
-    pub const DELETED_CODEPOINTS: FieldOffset<BufferTag, usize> = FieldOffset::new(12728);
-    /// `offsetof(buf_T, deleted_codeunits)` (`size_t`)
-    pub const DELETED_CODEUNITS: FieldOffset<BufferTag, usize> = FieldOffset::new(12736);
+    /// `offsetof(buf_T, update_need_codepoints)`, up to and with `deleted_codeunits`
+    pub const DELETED: FieldOffset<BufferTag, DeletedCounts> = FieldOffset::new(12704);
     /// `offsetof(buf_T, b_p_bomb)` (`int`)
     pub const BOMB: FieldOffset<BufferTag, i32> = FieldOffset::new(10140);
     /// `offsetof(buf_T, b_p_def)` (`char *`)
@@ -2907,7 +2914,6 @@ mod tests {
         assert_aligned(buf::AU_DID_FILETYPE);
         assert_aligned(buf::AUTOREAD);
         assert_aligned(buf::BAD_CHAR);
-        assert_aligned(buf::DELETED_BYTES);
         assert_aligned(buf::U_OLDHEAD);
         assert_aligned(buf::U_NEWHEAD);
         assert_aligned(buf::U_CURHEAD);
@@ -2946,10 +2952,7 @@ mod tests {
         assert_aligned(buf::SIGNCOLS_LAST_MAX);
         assert_aligned(buf::MAPPED_CTRL_C);
         assert_aligned(buf::PREV_LINE_COUNT);
-        assert_aligned(buf::UPDATE_NEED_CODEPOINTS);
-        assert_aligned(buf::DELETED_BYTES2);
-        assert_aligned(buf::DELETED_CODEPOINTS);
-        assert_aligned(buf::DELETED_CODEUNITS);
+        assert_aligned(buf::DELETED);
         assert_aligned(buf::BOMB);
         assert_aligned(buf::DEFINE);
         assert_aligned(buf::INCLUDE);

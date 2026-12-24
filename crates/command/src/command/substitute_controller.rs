@@ -21,7 +21,9 @@ use crate::{
     regex::expand_tildes,
 };
 use core::cell::Cell;
-use reovim_base::{editor_globals, literal_replace::LiteralReplace, option_values};
+use reovim_base::{
+    deleted_text::DeletedText, editor_globals, literal_replace::LiteralReplace, option_values,
+};
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{buf, win};
 use std::ffi::CString;
@@ -357,7 +359,9 @@ pub(super) fn reovim_do_sub(e: &mut ExCommand<'_>, time: u64, target: Option<Tar
         found = matches.preview;
     }
     if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
-        buffer.write(buf::DELETED_BYTES2, 0);
+        buffer.update(buf::DELETED, |deleted| {
+            deleted.restart(DeletedText::Extmarks)
+        });
     }
     if let Some((first, end)) = changes.lines {
         after_change(LineChange::Replaced(first, end, lines() - old_count), true);

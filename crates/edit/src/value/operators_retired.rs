@@ -210,7 +210,6 @@ const BUF_P_NF: usize = 10592;
 const BUF_P_SW: usize = 10624;
 const BUF_P_TS: usize = 10696;
 const BUF_P_VTS_ARRAY: usize = 10784;
-const BUF_DELETED_BYTES2: usize = 12720;
 
 const OP_TYPE: usize = 0;
 const OP_REGNAME: usize = 4;

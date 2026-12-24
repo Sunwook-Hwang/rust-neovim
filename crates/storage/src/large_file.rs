@@ -19,7 +19,7 @@ mod recent;
 mod swap_image;
 
 use core::ffi::c_void;
-use reovim_base::typed_refs::LiveBuffer;
+use reovim_base::{deleted_text::DeletedText, typed_refs::LiveBuffer};
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::{Seek, Write};
@@ -32,8 +32,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::sum_tree::{Item, Path as SpanPath, SumTree};
+pub use blocks::Replacements;
 use blocks::{BlockLayout, Edit, FileLines, Loader};
-pub use blocks::{DeletedText, Replacements};
 use marks::MarkedLines;
 use pages::{PageId, Pages};
 use recent::{RecentSpans, SpanText};

@@ -1309,10 +1309,8 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     out
 }
 fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
-    use crate::storage::{
-        large_file::{self, DeletedText},
-        memline,
-    };
+    use crate::storage::{large_file, memline};
+    use reovim_base::deleted_text::DeletedText;
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::empty_dict();
     };

@@ -7,6 +7,7 @@
 
 use crate::memline::DATA_HEADER_BYTES;
 use crate::sum_tree::{Item, Path, SumTree};
+use reovim_base::deleted_text::DeletedText;
 
 /// The block size of a memfile (`MEMFILE_PAGE_SIZE`).
 const PAGE_BYTES: u32 = 4096;
@@ -292,15 +293,6 @@ impl Replacements {
     pub fn is_empty(self) -> bool {
         self.count == 0
     }
-}
-
-/// nvim counts deleted text twice, and each count starts again at its own times.
-#[derive(Clone, Copy)]
-pub enum DeletedText {
-    /// `deleted_bytes`, for `on_lines`
-    Lines,
-    /// `deleted_bytes2`, for `on_bytes`
-    Extmarks,
 }
 
 /// The blocks, which are only made when somebody listens. Until then the edits wait.
