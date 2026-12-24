@@ -43,10 +43,6 @@ pub(crate) fn called_emsg() -> i32 {
     reovim_base::editor_globals::called_emsg()
 }
 #[inline]
-pub(crate) fn first_tabpage() -> *mut c_void {
-    reovim_base::tabpage_store::first().map_or(ptr::null_mut(), |t| t.as_ptr())
-}
-#[inline]
 pub(crate) fn curbuf() -> *mut c_void {
     crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr())
 }

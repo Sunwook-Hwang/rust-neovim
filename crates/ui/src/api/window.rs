@@ -520,17 +520,6 @@ fn is_valid(id: i32) -> bool {
 struct CloseTarget<'a> {
     win: LiveWindow<'a>,
     tab: Option<TabpageId>,
-    in_curtab: bool,
-}
-
-impl CloseTarget<'_> {
-    fn other_tab_ptr(&self) -> *mut c_void {
-        if self.in_curtab {
-            ptr::null_mut()
-        } else {
-            self.tab.map_or(ptr::null_mut(), TabpageId::as_ptr)
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -586,13 +575,7 @@ fn prepare_window_close<'a>(id: i32, e: &mut Error) -> Option<CloseTarget<'a>> {
         return None;
     }
     let tab = window::win_find_tabpage(win.raw());
-    let curtab = reovim_base::live_state::current_tab();
-    let in_curtab = tab.is_some() && curtab == tab;
-    Some(CloseTarget {
-        win,
-        tab,
-        in_curtab,
-    })
+    Some(CloseTarget { win, tab })
 }
 
 fn hide(id: i32, e: &mut Error) {
@@ -607,13 +590,10 @@ fn hide(id: i32, e: &mut Error) {
                     crate::command::ex_docmd_retired::reovim_editing_error_text(3),
                 );
             }
-        } else if target.in_curtab {
-            // SAFETY: `target.win` is a live window in the current tabpage on the main thread.
-            unsafe { window::reovim_win_close(target.win.as_ptr(), false, false) };
+        } else if let Some(tab) = target.tab.and_then(TabpageId::unless_current) {
+            window::frame::win_close_othertab(Some(target.win), 0, Some(tab), false);
         } else {
-            let t_ptr = target.other_tab_ptr();
-            // SAFETY: `target.win` is a live window in inactive tabpage `t_ptr` on the main thread.
-            unsafe { window::reovim_win_close_othertab(target.win.as_ptr(), 0, t_ptr, false) };
+            window::frame::win_close(Some(target.win), false, false);
         }
     });
 }
@@ -621,11 +601,8 @@ fn close(id: i32, force: bool, e: &mut Error) {
     let Some(target) = prepare_window_close(id, e) else {
         return;
     };
-    let t_arg = target.other_tab_ptr();
-    with_try(e, || {
-        // SAFETY: `target.win` and `t_arg` are valid on the main thread inside a try block.
-        unsafe { editing::reovim_ex_window_close(i32::from(force), target.win.as_ptr(), t_arg) };
-    });
+    let other_tab = target.tab.and_then(TabpageId::unless_current);
+    with_try(e, || editing::close_window(force, target.win, other_tab));
 }
 
 /// State of one `nvim_win_call`. `try_enter` publishes the address of

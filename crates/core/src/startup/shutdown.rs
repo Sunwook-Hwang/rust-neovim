@@ -55,7 +55,6 @@ use crate::{
     },
     tag::resources::reovim_tag_free_all as free_tag_stuff,
     upcalls_l4_display::reovim_upcall_l4d_decor_free_all_mem as decor_free_all_mem,
-    upcalls_l4_display::reovim_upcall_l4d_diff_clear as diff_clear,
     upcalls_l4_display::reovim_upcall_l4d_hg_free_all as reovim_group_free_highlight,
     upcalls_l4_display::reovim_upcall_l4d_hl_clear_tables as clear_hl_tables,
     upcalls_l4_eval::{
@@ -170,7 +169,7 @@ pub(crate) fn reovim_free_all_mem() {
         free_signs();
         set_expr_line(ptr::null_mut());
         if let Some(tab) = reovim_base::tabpage_store::current() {
-            diff_clear(tab.as_ptr());
+            tab.update_diff(|diff| diff.blocks.clear());
         }
         clear_sb_text(true);
         let allocation = &reovim_allocation_host;

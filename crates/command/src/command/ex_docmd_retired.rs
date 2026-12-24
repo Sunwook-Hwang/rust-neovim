@@ -622,7 +622,6 @@ pub(super) use crate::paths::file_search::do_autocmd_dirchanged;
 pub(super) use crate::storage::buffer_retired::setaltfname;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_do_tag as do_tag;
 pub(super) use crate::value::window::retired::do_window;
-pub(super) use crate::value::window::retired::win_close_othertab;
 
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_do_join as do_join;
 
@@ -1772,7 +1771,6 @@ use crate::command::display::reovim_not_exiting;
 use crate::command::display::reovim_update_topline_cursor;
 use crate::command::editing::reovim_do_exedit;
 use crate::command::editing::reovim_do_exmode;
-use crate::command::editing::reovim_ex_window_close;
 use crate::command::filename::reovim_cmdline_variable;
 use crate::command::filename::reovim_eval_filename;
 use crate::command::filename::reovim_expand_argopt;
@@ -1901,10 +1899,7 @@ pub use crate::command::dispatch::{
     reovim_undo_cmdmod as undo_cmdmod,
 };
 pub use crate::command::display::reovim_update_topline_cursor as update_topline_cursor;
-pub use crate::command::editing::{
-    reovim_do_exedit as do_exedit, reovim_do_exmode as do_exmode,
-    reovim_ex_window_close as ex_win_close,
-};
+pub use crate::command::editing::{reovim_do_exedit as do_exedit, reovim_do_exmode as do_exmode};
 pub use crate::command::filename::{
     reovim_cmdline_variable as find_cmdline_var, reovim_eval_filename as eval_vars,
     reovim_expand_argopt as expand_argopt, reovim_expand_filename as expand_filename,

@@ -14,7 +14,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_diff_buf_add(buf: V);
     pub fn reovim_upcall_l4d_diff_invalidate(buf: V);
     pub fn reovim_upcall_l4d_diff_win_options(wp: V, addbuf: B);
-    pub fn reovim_upcall_l4d_diff_clear(tp: V);
     pub fn reovim_upcall_l4d_diff_internal() -> N;
     pub fn reovim_upcall_l4d_diff_update_line(lnum: N);
     pub fn reovim_upcall_l4d_diff_infold(wp: V, lnum: N) -> B;
@@ -148,7 +147,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_diff_buf_add(V);
         reovim_upcall_l4d_diff_invalidate(V);
         reovim_upcall_l4d_diff_win_options(V, B);
-        reovim_upcall_l4d_diff_clear(V);
         reovim_upcall_l4d_diff_internal() -> N;
         reovim_upcall_l4d_diff_update_line(N);
         reovim_upcall_l4d_diff_infold(V, N) -> B;

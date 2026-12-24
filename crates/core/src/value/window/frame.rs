@@ -1031,13 +1031,6 @@ fn alt_tabpage_selected() -> Option<TabpageId> {
     ))
 }
 
-fn alt_tabpage() -> *mut c_void {
-    alt_tabpage_selected().map_or(ptr::null_mut(), |tp| tp.as_ptr())
-}
-pub fn reovim_alt_tabpage() -> *mut c_void {
-    alt_tabpage()
-}
-
 /// Pure Safe Rust selection of the alternate sibling frame when closing `frame`.
 fn win_altframe_live(
     frame: FrameId,
@@ -5332,7 +5325,6 @@ pub fn win_close_othertab(
         result
     }
 }
-export!(live_win_tab reovim_win_close_othertab, win_close_othertab, (free_buffer: i32, force: bool) -> bool);
 
 pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: bool) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveScreenGrid, buf, screen_grid, win};

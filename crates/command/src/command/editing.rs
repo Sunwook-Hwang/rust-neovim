@@ -144,26 +144,9 @@ fn quit_is_blocked() -> bool {
     }
     report_text_lock()
 }
-/// [`close_window`] for callers that hold raw pointers.
-///
-/// # Safety
-/// `win` is null or a live window, and `tab` is null or the live tab page that holds it.
-pub unsafe extern "C-unwind" fn reovim_ex_window_close(
-    force: i32,
-    win: *mut c_void,
-    tab: *mut c_void,
-) {
-    // SAFETY: The caller passes null or a live window.
-    let win = unsafe { LiveWindow::from_raw(win) };
-    let tab = TabpageId::from_ptr(tab);
-    if let Some(win) = win {
-        close_window(force != 0, win, tab);
-    }
-}
-
 /// Closes `win`, in tab page `tab` when that is not the current one. A changed buffer that would
 /// be lost is asked about or keeps the window open.
-pub(crate) fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
+pub fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
     // SAFETY: `win` is live.
     if unsafe { super::ex_docmd_retired::is_aucmd_win(win.as_ptr()) } {
         crate::message::emsg_cstr(c"E813: Cannot close autocmd window");

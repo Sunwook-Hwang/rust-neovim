@@ -44,7 +44,6 @@ e!(reovim_upcall_l2_diff_xdiff_out, (sa: N, ca: N, sb: N, cb: N, priv_: V) -> N,
 e!(reovim_upcall_l4d_diff_buf_add, (buf: V), crate::diff::retired::diff_buf_add(buf));
 e!(reovim_upcall_l4d_diff_invalidate, (buf: V), crate::diff::retired::diff_invalidate(buf));
 e!(reovim_upcall_l4d_diff_win_options, (wp: V, addbuf: B), crate::diff::windows::diff_win_options(wp, addbuf));
-e!(reovim_upcall_l4d_diff_clear, (tp: V), crate::diff::retired::diff_clear(tp));
 e!(reovim_upcall_l4d_diff_internal, () -> N, crate::diff::retired::diff_internal());
 e!(reovim_upcall_l4d_diff_update_line, (lnum: N), crate::diff::retired::diff_update_line(lnum));
 e!(reovim_upcall_l4d_diff_infold, (wp: V, lnum: N) -> B, crate::diff::retired::diff_infold(wp, lnum));

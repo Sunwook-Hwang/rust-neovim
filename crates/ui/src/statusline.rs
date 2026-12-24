@@ -936,11 +936,11 @@ export!(reovim_ui_ext_tabline_update, () -> (), {
     use crate::decoration::{ApiData, ApiObject};
     let handle = |kind, handle: i64| ApiObject { kind, data: ApiData { integer: handle } };
     with_scratch_arena(|arena| {
-        let cur_tab_ptr = reovim_base::live_state::current_tab().map_or(ptr::null_mut(), |t| t.as_ptr());
+        let cur_tab = reovim_base::live_state::current_tab();
         let cur_win = curwin_live();
         let tabs: Vec<ApiObject> = TabpageId::all()
             .map(|tab| {
-                let win = if tab.as_ptr() == cur_tab_ptr { cur_win } else { tab.current_win() };
+                let win = if Some(tab) == cur_tab { cur_win } else { tab.current_win() };
                 if let Some(w) = win && let Some(b) = w.buffer() {
                     reovim_get_trans_bufname(b.as_ptr());
                 }
@@ -1046,12 +1046,12 @@ export!(reovim_draw_tabline, () -> (), {
         let tab_width = (if total_tabs > 0 { (cols - 1 + total_tabs / 2) / total_tabs } else { 0 }).max(6);
         let mut attr = inactive;
         let mut count = 0;
-        let cur_tab_ptr = reovim_base::live_state::current_tab().map_or(ptr::null_mut(), |t| t.as_ptr());
+        let cur_tab = reovim_base::live_state::current_tab();
         let topframe = reovim_base::frame_store::topframe();
         for tab in TabpageId::all() {
             if column >= cols - 4 { break; }
             let start = column;
-            let (current_window_live, mut win_opt) = if tab.as_ptr() == cur_tab_ptr {
+            let (current_window_live, mut win_opt) = if Some(tab) == cur_tab {
                 (curwin_live(), firstwin_live())
             } else {
                 (tab.current_win(), tab.first_win())

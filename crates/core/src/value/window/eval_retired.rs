@@ -264,10 +264,10 @@ pub(crate) fn reovim_window_viewport_margins(live_win: LiveWindow<'_>) {
     }
 }
 pub(crate) use redrawWinline as reovim_window_redraw_line;
-pub(crate) fn reovim_window_diff_clear(live_tab: Option<TabpageId>) {
-    let tab = live_tab.map_or(ptr::null_mut(), TabpageId::as_ptr);
-    // SAFETY: `tab` is null or a live `tabpage_T*` on the editor main thread.
-    unsafe { diff_clear(tab) }
+pub(crate) fn reovim_window_diff_clear(tab: Option<TabpageId>) {
+    if let Some(tab) = tab {
+        tab.update_diff(|diff| diff.blocks.clear());
+    }
 }
 pub(crate) extern "C" fn reovim_window_hide_grid(grid: i32) {
     ui_call_win_hide(i64::from(grid))
@@ -989,7 +989,6 @@ pub use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_ml_recover as ml_recover, reovim_upcall_l2s_undo_fmt_time as undo_fmt_time,
 };
 pub use crate::upcalls_l3::reovim_upcall_l3_parse_spelllang as parse_spelllang;
-pub use crate::upcalls_l4_display::reovim_upcall_l4d_diff_clear as diff_clear;
 pub use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_alist_unlink as alist_unlink, reovim_upcall_l4e_autowrite as autowrite,
     reovim_upcall_l4e_check_arg_idx as check_arg_idx,

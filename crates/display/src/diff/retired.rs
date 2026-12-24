@@ -349,12 +349,6 @@ pub unsafe extern "C-unwind" fn ex_diffoff(eap: *mut Exarg) {
     unsafe { windows::reovim_ex_diffoff((*eap).forceit != 0) }
 }
 
-pub(crate) fn diff_clear(tp: *mut c_void) {
-    if let Some(tab) = TabpageId::from_ptr(tp) {
-        tab.update_diff(|diff| diff.blocks.clear());
-    }
-}
-
 pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_void) {
     super::reovim_diff_set_topline(fromwin, towin)
 }

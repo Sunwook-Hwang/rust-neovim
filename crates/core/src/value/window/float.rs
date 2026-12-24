@@ -539,7 +539,7 @@ pub fn win_float_find_altwin(
             reovim_base::live_state::current_tab(),
         ),
         Some(tp) => {
-            debug_assert!(reovim_base::live_state::current_tab().is_none_or(|cur| cur.as_ptr() != tp.as_ptr()));
+            debug_assert!(reovim_base::live_state::current_tab().is_none_or(|cur| cur != tp));
             let first = tp.first_win();
             let previous = tp.prev_win();
             let alt = previous

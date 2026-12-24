@@ -620,7 +620,7 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
         };
         saved.set_closed_pre(true);
         while let Some(w) = host::curwin_live().filter(|w| w.is_floating()) {
-            super::ex_docmd_retired::ex_win_close(force, w.as_ptr(), ptr::null_mut());
+            super::editing::close_window(force != 0, w, None);
         }
         if host::firstwin_live() != host::lastwin_live() {
             super::ex_docmd_retired::close_others(1, force);
@@ -628,7 +628,7 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
         if host::firstwin_live() == host::lastwin_live()
             && let Some(w) = host::curwin_live()
         {
-            super::ex_docmd_retired::ex_win_close(force, w.as_ptr(), ptr::null_mut());
+            super::editing::close_window(force != 0, w, None);
         }
         if reovim_base::live_state::current_tab() == Some(saved) {
             saved.set_closed_pre(false);

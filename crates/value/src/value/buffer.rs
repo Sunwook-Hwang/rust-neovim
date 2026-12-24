@@ -505,10 +505,10 @@ fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 }
 
 fn all_windows_mut(mut visit: impl FnMut(&mut reovim_base::typed_refs::LiveWindowMut<'_>)) {
-    let cur_tab_ptr = reovim_base::live_state::current_tab().map(|t| t.as_ptr());
+    let cur_tab = reovim_base::live_state::current_tab();
     let mut tab = reovim_base::tabpage_store::first();
     while let Some(live_tab) = tab {
-        if Some(live_tab.as_ptr()) == cur_tab_ptr {
+        if tab == cur_tab {
             let mut win = crate::value::window::host::firstwin_live_mut();
             while let Some(mut live_win) = win {
                 visit(&mut live_win);

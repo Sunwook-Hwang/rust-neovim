@@ -62,7 +62,6 @@ const _: unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32 =
 c!(reovim_upcall_l4d_diff_buf_add, (V));
 c!(reovim_upcall_l4d_diff_invalidate, (V));
 c!(reovim_upcall_l4d_diff_win_options, (V, B));
-c!(reovim_upcall_l4d_diff_clear, (V));
 c!(reovim_upcall_l4d_diff_internal, () -> N);
 c!(reovim_upcall_l4d_diff_update_line, (N));
 c!(reovim_upcall_l4d_diff_infold, (V, N) -> B);

@@ -59,15 +59,6 @@ macro_rules! export {
             $kernel(unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(window) }, $($arg),*)
         }
     };
-    (live_win_tab $symbol:ident, $kernel:ident, ($a1:ident: $t1:ty $(, $arg:ident: $ty:ty)*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        pub unsafe extern "C" fn $symbol(window: *mut c_void, $a1: $t1, tab: *mut c_void $(, $arg: $ty)*) -> $ret {
-            // SAFETY: Caller guarantees `window` is null or a live window on the editor main thread.
-            let live_win = unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) };
-            $kernel(live_win, $a1, TabpageId::from_ptr(tab) $(, $arg)*)
-        }
-    };
     (cstr_opt $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// `name` is null or a valid NUL-terminated C string on the editor main thread.
@@ -3337,9 +3328,7 @@ pub(crate) use frame::reovim_win_free_all;
 
 pub use frame::reovim_buf_ensure_loaded;
 
-pub use frame::{
-    reovim_can_close_in_cmdwin, reovim_win_close_othertab, reovim_win_set_buf, win_new_tabpage,
-};
+pub use frame::{reovim_can_close_in_cmdwin, reovim_win_set_buf, win_new_tabpage};
 
 pub use frame::{
     reovim_check_split_disallowed_err, reovim_clear_float_config, reovim_merge_win_config,
