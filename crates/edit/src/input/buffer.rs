@@ -1925,6 +1925,9 @@ export!(safe reovim_vpeekc_any,()->i32,h,{
     if character == 0 && host::typebuf().with(|tb| tb.length) > 0 { 27 } else { character }
 });
 export!(safe reovim_char_avail,()->bool,h,{
+    if reovim_base::editor_globals::char_avail_disabled() {
+        return false;
+    }
     host::no_mapping().add(1);
     let character = peek();
     host::no_mapping().add(-1);

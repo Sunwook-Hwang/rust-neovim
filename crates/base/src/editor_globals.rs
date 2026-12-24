@@ -807,7 +807,6 @@ static SUPPRESS_ERRTHROW: AtomicBool = AtomicBool::new(false);
 static WILD_MENU_SHOWING: AtomicI32 = AtomicI32::new(0);
 static REDRAW_NOT_ALLOWED: AtomicBool = AtomicBool::new(false);
 static VISUAL_ACTIVE: AtomicBool = AtomicBool::new(false);
-static STARTING: AtomicI32 = AtomicI32::new(2);
 static SPELL_REDRAW_LNUM: AtomicI32 = AtomicI32::new(0);
 static UI_EVENT_NS_ID: AtomicU32 = AtomicU32::new(0);
 static REPEAT_LUAREF: AtomicI32 = AtomicI32::new(-2);
@@ -4059,13 +4058,19 @@ pub fn set_visual_active(value: bool) {
 /// Startup phase (C `starting`): NO_SCREEN (2) before the screen is up, NO_BUFFERS (1) before buffers load, 0 once running.
 #[inline]
 pub fn starting() -> i32 {
-    STARTING.load(Ordering::Relaxed)
+    crate::globals_retired::starting.load(Ordering::Relaxed)
+}
+
+/// Whether typed-ahead input is to be ignored (C `test_disable_char_avail`). Only a test script sets it, through LuaJIT's FFI.
+#[inline]
+pub fn char_avail_disabled() -> bool {
+    crate::globals_retired::test_disable_char_avail.load(Ordering::Relaxed)
 }
 
 /// Set the startup phase.
 #[inline]
 pub fn set_starting(value: i32) {
-    STARTING.store(value, Ordering::Relaxed);
+    crate::globals_retired::starting.store(value, Ordering::Relaxed);
 }
 
 /// Line whose spelling highlight must be redrawn when leaving the insert position (C `spell_redraw_lnum`; 0 = none).

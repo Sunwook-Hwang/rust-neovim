@@ -6764,7 +6764,7 @@ pub fn reovim_ins_compl_check_keys(frequency: i32, in_function: bool) {
     }
     let mut character = super::buffer::reovim_vpeekc_any();
     let g = host::ComplGlobals::read();
-    if character != 0 {
+    if character != 0 && !reovim_base::editor_globals::char_avail_disabled() {
         if reovim_vim_is_ctrl_x_key(character) && !matches!(character, 24 | 18) {
             character = super::buffer::reovim_safe_vgetc();
             compl_state(|s| s.shown_direction.set(ins_compl_key2dir(character)));

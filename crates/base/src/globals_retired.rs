@@ -185,8 +185,16 @@ pub static scriptout: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static search_match_endcol: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 #[unsafe(no_mangle)]
 pub static search_match_lines: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
+/// Startup phase, a C `int` that test scripts read and set through LuaJIT's FFI; the editor uses
+/// `editor_globals::starting()`.
+#[unsafe(no_mangle)]
+pub static starting: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(2);
 pub static sys_menu: Align8<8> = Align8([0; 8]);
 pub static tab_page_click_defs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
+/// A C `bool` that test scripts set through LuaJIT's FFI: typed-ahead input counts as absent.
+#[unsafe(no_mangle)]
+pub static test_disable_char_avail: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 #[unsafe(no_mangle)]
 pub static textlock: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
