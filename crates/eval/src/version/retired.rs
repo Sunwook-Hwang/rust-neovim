@@ -168,9 +168,9 @@ pub extern "C" fn has_vim_patch(n: c_int, major_minor_version: c_int) -> bool {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_version(eap: *mut c_void) {
+pub unsafe extern "C-unwind" fn ex_version(eap: *mut crate::value::abi_types::Exarg) {
     // SAFETY: Caller guarantees `eap` points to a valid `exarg_T` on the main thread.
-    let live_ex = unsafe { LiveExarg::from_raw(eap) };
+    let live_ex = unsafe { LiveExarg::from_raw(eap.cast()) };
     let empty_args = live_ex.is_some_and(|ex| ex.read_cstr_bytes(exarg::ARGUMENT).is_empty());
     display::reovim_ex_version(empty_args, K_UI_MESSAGES);
 }
@@ -267,7 +267,7 @@ pub extern "C-unwind" fn intro_message(colon: bool) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_intro(_eap: *mut c_void) {
+pub unsafe extern "C-unwind" fn ex_intro(_eap: *mut crate::value::abi_types::Exarg) {
     crate::upcalls_l6_screen::reovim_upcall_l6s_clear();
     intro_message(true);
     crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc();

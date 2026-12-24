@@ -756,7 +756,7 @@ macro_rules! var_entry {
         /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller upholds the C entry-point contract of retired `eval/vars.c`.
             unsafe { super::$target($($arg),* ) }
         }
@@ -765,7 +765,7 @@ macro_rules! var_entry {
         /// # Safety
         /// Internal Rust entry point of the retired `eval/vars.c`.
         #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller upholds the internal Rust entry-point contract of retired `eval/vars.c`.
             unsafe { super::$target($($arg),* ) }
         }
@@ -798,9 +798,9 @@ var_entry!(internal "eval_spell_expr", entry_eval_spell_expr, reovim_vars_spell_
 var_entry!(internal "get_spellword", entry_get_spellword, reovim_vars_spellword, (list:*mut List, word:*mut *const u8) -> i32);
 eval_entry!(internal "prepare_vimvar", entry_prepare_vimvar, super::super::reovim_prepare_vimvar, (index: i32, saved: *mut Value) -> ());
 eval_entry!(internal "restore_vimvar", entry_restore_vimvar, super::super::reovim_restore_vimvar, (index: i32, saved: *const Value) -> ());
-var_entry!("ex_let", entry_ex_let, reovim_vars_ex_let, (command:*mut userfunc::ExCommand) -> ());
-var_entry!("ex_unlet", entry_ex_unlet, reovim_vars_ex_unlet, (command:*mut userfunc::ExCommand) -> ());
-var_entry!("ex_lockvar", entry_ex_lockvar, reovim_vars_ex_lock, (command:*mut userfunc::ExCommand) -> ());
+var_entry!("ex_let", entry_ex_let, reovim_vars_ex_let, (command:*mut crate::value::abi_types::Exarg) -> ());
+var_entry!("ex_unlet", entry_ex_unlet, reovim_vars_ex_unlet, (command:*mut crate::value::abi_types::Exarg) -> ());
+var_entry!("ex_lockvar", entry_ex_lockvar, reovim_vars_ex_lock, (command:*mut crate::value::abi_types::Exarg) -> ());
 var_entry!(internal "del_menutrans_vars", entry_del_menutrans_vars, reovim_vars_delete_menutrans, () -> ());
 pub extern "C" fn entry_get_vimvar_dict() -> *mut Dict {
     super::reovim_vars_get_vim_dict()

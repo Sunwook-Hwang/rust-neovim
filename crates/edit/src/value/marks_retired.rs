@@ -151,7 +151,7 @@ macro_rules! c_entry {
         /// Retains the C entry point of the retired `mark.c`; same contract as the C function.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
-        pub $($uns)* extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub $($uns)* extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
     };
@@ -183,11 +183,11 @@ c_entry!("mark_check", entry_mark_check, (fm: *mut Mark, errormsg: *mut *const u
 c_entry!("mark_check_line_bounds", entry_mark_check_line_bounds, (buf: *mut c_void, fm: *mut Mark, errormsg: *mut *const u8) -> bool, super::reovim_mark_check_line_bounds(buf, fm, errormsg));
 c_entry!("clrallmarks", entry_clrallmarks, (buf: *mut c_void, timestamp: u64) -> (), super::reovim_clrallmarks(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), timestamp));
 c_entry!("fm_getname", entry_fm_getname, (fmark: *mut Mark, lead_len: i32) -> *mut u8, super::reovim_fm_getname(&*fmark, lead_len));
-c_entry!("ex_marks", entry_ex_marks, (eap: *mut c_void) -> (), super::reovim_ex_marks(LiveExarg::from_raw(eap)));
-c_entry!("ex_delmarks", entry_ex_delmarks, (eap: *mut c_void) -> (), super::reovim_ex_delmarks(LiveExarg::from_raw(eap)));
-c_entry!("ex_jumps", entry_ex_jumps, (_eap: *mut c_void) -> (), safe super::reovim_ex_jumps());
-c_entry!("ex_clearjumps", entry_ex_clearjumps, (_eap: *mut c_void) -> (), safe super::reovim_ex_clearjumps());
-c_entry!("ex_changes", entry_ex_changes, (_eap: *mut c_void) -> (), safe super::reovim_ex_changes());
+c_entry!("ex_marks", entry_ex_marks, (eap: *mut crate::value::abi_types::Exarg) -> (), super::reovim_ex_marks(LiveExarg::from_raw(eap.cast())));
+c_entry!("ex_delmarks", entry_ex_delmarks, (eap: *mut crate::value::abi_types::Exarg) -> (), super::reovim_ex_delmarks(LiveExarg::from_raw(eap.cast())));
+c_entry!("ex_jumps", entry_ex_jumps, (_eap: *mut crate::value::abi_types::Exarg) -> (), safe super::reovim_ex_jumps());
+c_entry!("ex_clearjumps", entry_ex_clearjumps, (_eap: *mut crate::value::abi_types::Exarg) -> (), safe super::reovim_ex_clearjumps());
+c_entry!("ex_changes", entry_ex_changes, (_eap: *mut crate::value::abi_types::Exarg) -> (), safe super::reovim_ex_changes());
 c_entry!("mark_adjust", entry_mark_adjust, (line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32) -> (), safe super::reovim_mark_adjust(line1, line2, amount, amount_after, op));
 c_entry!("mark_adjust_nofold", entry_mark_adjust_nofold, (line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32) -> (), safe super::reovim_mark_adjust_nofold(line1, line2, amount, amount_after, op));
 c_entry!("mark_adjust_buf", entry_mark_adjust_buf, (buf: *mut c_void, line1: i32, line2: i32, amount: i32, amount_after: i32, adjust_folds: bool, mode: i32, op: i32) -> (), super::reovim_mark_adjust_buf(buf, line1, line2, amount, amount_after, adjust_folds, mode, op));

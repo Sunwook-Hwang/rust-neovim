@@ -115,7 +115,7 @@ fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
     }
 }
 
-pub unsafe extern "C" fn reovim_ex_diffpatch(e: *mut Exarg) {
+pub unsafe extern "C-unwind" fn reovim_ex_diffpatch(e: *mut Exarg) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let old = *crate::value::window::host::current_win();

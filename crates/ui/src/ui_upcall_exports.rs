@@ -332,22 +332,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get(
 }
 
 /// # Safety
-/// Executes `:menu` command dispatch in `reovim-ui`.
-#[unsafe(export_name = "reovim_upcall_l6u_menu_ex_menu")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_ex_menu(eap: *const c_void) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { crate::menu::retired::ex_menu(eap) }
-}
-
-/// # Safety
-/// Executes `:emenu` command dispatch in `reovim-ui`.
-#[unsafe(export_name = "reovim_upcall_l6u_menu_ex_emenu")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_ex_emenu(eap: *const c_void) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { crate::menu::retired::ex_emenu(eap) }
-}
-
-/// # Safety
 /// Executes `menu_info()` builtin dispatch in `reovim-ui`.
 #[unsafe(export_name = "reovim_upcall_l6u_menu_f_menu_info")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_f_menu_info(

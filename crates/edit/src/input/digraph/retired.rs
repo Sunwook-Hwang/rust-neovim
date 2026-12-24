@@ -152,7 +152,7 @@ pub(super) fn reovim_digraph_translate(text: &core::ffi::CStr) -> &core::ffi::CS
 macro_rules! entry {
     (safe $($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
         #[unsafe(no_mangle)]
-        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             super::$kernel($($arg),*)
         }
     )*};
@@ -160,7 +160,7 @@ macro_rules! entry {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller upholds the C entry-point contract of the retired `digraph.c`.
             unsafe { $body }
         }
@@ -184,6 +184,7 @@ entry! {
     body
     putdigraph(str: *mut u8) -> () => super::reovim_putdigraph(core::ffi::CStr::from_ptr(str.cast()).to_bytes());
     digraph_getlist_common(list_all: bool, rettv: *mut Value) -> () => super::reovim_digraph_getlist_common(list_all, &mut *rettv);
+    ex_loadkeymap(eap: *mut crate::value::abi_types::Exarg) -> () => super::reovim_ex_loadkeymap(eap.cast());
     keymap_ga_clear(kmap_ga: *mut GArray) -> () => super::reovim_keymap_ga_clear(&mut *kmap_ga);
 }
 entry! {
@@ -195,7 +196,6 @@ entry! {
         fptr: HistoryFunctionData) -> ();
     f_digraph_setlist => reovim_f_digraph_setlist(argvars: *mut Value, rettv: *mut Value,
         fptr: HistoryFunctionData) -> ();
-    ex_loadkeymap => reovim_ex_loadkeymap(eap: *mut c_void) -> ();
     get_keymap_str => reovim_get_keymap_str(wp: *mut c_void, fmt: *mut u8, buf: *mut u8,
         len: i32) -> i32;
 }

@@ -96,37 +96,21 @@ unsafe extern "C-unwind" {
 
     // --- F2: quickfix ---
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_cbelow(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_cbottom(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_cbuffer(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_cc(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_cclose(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_cexpr(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_cfile(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_cnext(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_copen(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_cwindow(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_helpgrep(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_make(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_ex_vimgrep(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_qf_age(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_qf_history(eap: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_qf_list(eap: *mut c_void);
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_qf_current_entry(wp: *mut c_void) -> i32;
     #[cfg(not(test))]
@@ -691,22 +675,6 @@ mod test_stubs {
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_do_tags(_: *mut c_void) {}
 
     // --- F2: quickfix ---
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbelow(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbottom(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cbuffer(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cc(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cclose(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cexpr(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cfile(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cnext(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_copen(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_cwindow(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_helpgrep(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_make(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_ex_vimgrep(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_qf_age(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_qf_history(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_qf_list(_: *mut c_void) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(_: *mut c_void) -> i32 {
         0
     }

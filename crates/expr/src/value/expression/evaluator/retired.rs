@@ -147,10 +147,10 @@ entry!(internal "char_from_string",char_from_string,(s:*const c_void, idx:i64)->
 entry!(internal "string_slice",string_slice,(s:*const c_void, first:i64, last:i64, exclusive:bool)->*mut c_void,crate::value::expression::reovim_string_slice(s.cast(), first, last, exclusive).cast());
 entry!(internal "set_selfdict",set_selfdict,(ret:*mut c_void, dict:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_set_selfdict(ret.cast(), dict.cast()));
 entry!(internal "var_item_copy",var_item_copy,(conversion:*const c_void, source:*const c_void, target:*mut c_void, deep:bool, copy_id:i32)->i32,crate::value::expression::evaluator::parser::reovim_var_item_copy(conversion.cast(), source.cast(), target.cast(), deep, copy_id));
-entry!("ex_echo",ex_echo,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_echo(&mut *command.cast()));
-entry!("ex_echohl",ex_echohl,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_highlight(&*command.cast()));
+entry!("ex_echo",ex_echo,(command:*mut crate::value::abi_types::Exarg)->(),crate::value::expression::evaluator::message::reovim_message_echo(&mut *command.cast()));
+entry!("ex_echohl",ex_echohl,(command:*mut crate::value::abi_types::Exarg)->(),crate::value::expression::evaluator::message::reovim_message_highlight(&*command.cast()));
 entry!(safe internal "get_echo_hl_id",get_echo_hl_id,()->i32,crate::value::expression::evaluator::message::get_echo_hl_id());
-entry!("ex_execute",ex_execute,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_execute(&mut *command.cast()));
+entry!("ex_execute",ex_execute,(command:*mut crate::value::abi_types::Exarg)->(),crate::value::expression::evaluator::message::reovim_message_execute(&mut *command.cast()));
 entry!(internal "var_flavour",var_flavour,(source:*const c_void)->i32,crate::value::expression::evaluator::parser::reovim_var_flavour(source.cast()));
 entry!(internal "var_set_global",var_set_global,(name:*const c_void, value:Value)->(),crate::value::expression::evaluator::parser::reovim_var_set_global(name.cast(), value));
 entry!(safe internal "last_set_msg",last_set_msg,(context:ScriptContext)->(),crate::value::expression::evaluator::message::last_set_msg(context));

@@ -601,11 +601,15 @@ const NO_HOST: *const c_void = ptr::null();
 /// host the C body passed.
 macro_rules! entry_fn {
     ($c:ident ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+        entry_fn!(extern "C" $c($($arg: $ty),*) -> $ret, $body);
+    };
+    // For the Ex commands: their dispatcher holds functions that may unwind.
+    (extern $abi:literal $c:ident ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Retains the C entry point contract of the retired `autocmd.c`.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $c($($arg: $ty),*) -> $ret {
+        pub unsafe extern $abi fn $c($($arg: $ty),*) -> $ret {
             $body
         }
     };
@@ -734,8 +738,8 @@ entry_fn!(
     })
 );
 entry_fn!(
-    ex_doautoall(eap: *mut c_void) -> (),
-    context::reovim_autocmd_all_buffers(eap)
+    extern "C-unwind" ex_doautoall(eap: *mut crate::value::abi_types::Exarg) -> (),
+    context::reovim_autocmd_all_buffers(eap.cast())
 );
 entry_fn!(
     aucmd_defer(

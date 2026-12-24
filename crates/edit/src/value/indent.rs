@@ -1783,7 +1783,6 @@ fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
         retired::native_edit_undo_clear(*host::current_buf());
     }
 }
-export!(reovim_ex_retab,(ex:*mut c_void,_context:*mut c_void) -> () => ex_retab(&mut *ex.cast::<crate::value::abi_types::Exarg>()));
 
 pub mod retired;
 

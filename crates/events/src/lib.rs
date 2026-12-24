@@ -83,7 +83,6 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_do_autocmd_event, ar::do_autocmd_event, (event: i32, pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32) -> i32);
     ac_export!(reovim_upcall_ev_ac_autocmd_register, ar::autocmd_register, (id: i64, event: i32, pat: *const u8, patlen: i32, group: i32, once: bool, nested: bool, desc: *const u8, handler_cmd: *const u8, handler_fn: *mut Callback) -> i32);
     ac_export!(reovim_upcall_ev_ac_do_doautocmd, ar::do_doautocmd, (arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32);
-    ac_export!(reovim_upcall_ev_ac_ex_doautoall, ar::ex_doautoall, (eap: *mut c_void));
     ac_export!(reovim_upcall_ev_ac_aucmd_prepbuf, ar::aucmd_prepbuf, (aco: *mut AutoCommandSave, buf: *mut c_void));
     ac_export!(reovim_upcall_ev_ac_aucmd_restbuf, ar::aucmd_restbuf, (aco: *mut AutoCommandSave));
     ac_export!(reovim_upcall_ev_ac_aucmd_defer, ar::aucmd_defer, (event: i32, fname: *mut u8, fname_io: *mut u8, group: i32, buf: *mut c_void, eap: *mut c_void, data: *mut ApiObject));

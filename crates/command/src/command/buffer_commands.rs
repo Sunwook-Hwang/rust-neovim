@@ -953,7 +953,7 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                 if qf_size == 0 || e.line1 as usize > qf_size {
                     has_target = false;
                 } else {
-                    super::ex_cmds_retired::ex_cc(e.as_mut_ptr().cast());
+                    super::ex_cmds_retired::ex_cc(e.as_mut_ptr());
                     has_target = !current().is_null();
                     i = e.line1 - 1;
                     if e.addr_count <= 0 {
@@ -1029,7 +1029,7 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                     }
                     let index =
                         crate::command::ex_docmd_retired::qf_get_cur_idx(e.as_mut_ptr().cast());
-                    super::ex_cmds_retired::ex_cnext(e.as_mut_ptr().cast());
+                    super::ex_cmds_retired::ex_cnext(e.as_mut_ptr());
                     if crate::command::ex_docmd_retired::qf_get_cur_idx(e.as_mut_ptr().cast())
                         == index
                     {

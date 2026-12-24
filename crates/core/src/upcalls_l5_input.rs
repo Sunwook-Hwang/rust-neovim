@@ -126,11 +126,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_prompt_for_input(a: *mut u8, b: N, c: B, d: *mut B) -> N;
     pub fn reovim_upcall_l5i_prompt_ask_yesno(a: U) -> N;
     pub fn reovim_upcall_l5i_prompt_get_keystroke(a: V) -> N;
-    pub fn reovim_upcall_l5i_map_ex_abbreviate(a: V);
-    pub fn reovim_upcall_l5i_map_ex_abclear(a: V);
-    pub fn reovim_upcall_l5i_map_ex_map(a: V);
-    pub fn reovim_upcall_l5i_map_ex_mapclear(a: V);
-    pub fn reovim_upcall_l5i_map_ex_unmap(a: V);
     pub fn reovim_upcall_l5i_map_set_context(
         a: V,
         b: *mut u8,
@@ -270,11 +265,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_map_add(*mut u8, *mut u8, N, B);
         reovim_upcall_l5i_map_check_abbr(N, *mut u8, N, N) -> B;
         reovim_upcall_l5i_map_clear_mode(V, N, B, B);
-        reovim_upcall_l5i_map_ex_abbreviate(V);
-        reovim_upcall_l5i_map_ex_abclear(V);
-        reovim_upcall_l5i_map_ex_map(V);
-        reovim_upcall_l5i_map_ex_mapclear(V);
-        reovim_upcall_l5i_map_ex_unmap(V);
         reovim_upcall_l5i_map_expand(*mut u8, V, *mut N, *mut *mut *mut u8) -> N;
         reovim_upcall_l5i_map_langmap_adjust_mb(N) -> N;
         reovim_upcall_l5i_map_makemap(V, V) -> N;

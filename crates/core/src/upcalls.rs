@@ -90,19 +90,13 @@ unsafe extern "C-unwind" {
         arena: *mut Arena,
         error: *mut ApiError,
     ) -> ApiObject;
-    pub fn reovim_lua_ex_lua(command: *mut crate::value::abi_types::ExCommand);
-    pub fn reovim_lua_ex_luado(command: *mut crate::value::abi_types::ExCommand);
-    pub fn reovim_lua_ex_luafile(command: *mut crate::value::abi_types::ExCommand);
-    #[link_name = "ex_trust"]
-    pub fn reovim_lua_ex_trust(command: *mut crate::value::abi_types::ExCommand);
 }
 
 pub use self::{
     reovim_lua_call_ref as nlua_call_ref, reovim_lua_copy_ref as api_new_luaref,
-    reovim_lua_ex_trust as ex_trust, reovim_lua_exec_file as nlua_exec_file,
-    reovim_lua_exec_ga as nlua_exec_ga, reovim_lua_init as nlua_init,
-    reovim_lua_init_defaults as nlua_init_defaults, reovim_lua_pcall as nlua_pcall,
-    reovim_lua_run_script as nlua_run_script,
+    reovim_lua_exec_file as nlua_exec_file, reovim_lua_exec_ga as nlua_exec_ga,
+    reovim_lua_init as nlua_init, reovim_lua_init_defaults as nlua_init_defaults,
+    reovim_lua_pcall as nlua_pcall, reovim_lua_run_script as nlua_run_script,
 };
 
 #[cfg(test)]
@@ -154,9 +148,5 @@ mod test_stubs {
         reovim_lua_ref_count() -> i32;
         reovim_lua_ref_is_function(ref_: i32) -> bool;
         reovim_lua_exec(text: ApiString, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
-        reovim_lua_ex_lua(command: *mut ExCommand);
-        reovim_lua_ex_luado(command: *mut ExCommand);
-        reovim_lua_ex_luafile(command: *mut ExCommand);
-        reovim_lua_ex_trust(command: *mut ExCommand);
     }
 }

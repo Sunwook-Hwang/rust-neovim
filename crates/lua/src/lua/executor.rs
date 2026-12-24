@@ -1351,7 +1351,8 @@ runtime!(reovim_lua_exec_ga,(h,array:*mut crate::garray::GArray,name:*const u8)-
         false,
         ptr::null_mut());
 });
-runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::expression::evaluator::userfunc::ExCommand)->(),{
+runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<crate::value::expression::evaluator::userfunc::ExCommand>();
     entry_trace::record_cstr("ex_lua", (*command).arg);
     if *(*command).arg == 0 {
         if (*command).address_count > 0 {
@@ -1390,7 +1391,8 @@ runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::expression::evaluator::
         ptr::null_mut(),
     );
 });
-runtime!(reovim_lua_ex_luafile,(h,command:*mut crate::value::expression::evaluator::userfunc::ExCommand)->(),{
+runtime!(reovim_lua_ex_luafile,(h,command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<crate::value::expression::evaluator::userfunc::ExCommand>();
     reovim_lua_exec_file((*command).arg);
 });
 runtime!(reovim_lua_user_expand,(h,expansion:*mut c_void,result:*mut Value)->(),{
@@ -2322,7 +2324,8 @@ runtime!(reovim_lua_funcref_str,(h,reference:i32,arena:*mut Arena)->*mut u8,{
     crate::format::output::arena_push_fmt(arena, format_args!("<Lua {reference}>")).data
 });
 
-runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::expression::evaluator::userfunc::ExCommand)->(),{
+runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<crate::value::expression::evaluator::userfunc::ExCommand>();
     if retired::u_save(
         (*command).firstline.wrapping_sub(1),
         (*command).lastline.wrapping_add(1),

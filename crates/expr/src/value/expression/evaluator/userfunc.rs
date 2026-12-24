@@ -2682,7 +2682,8 @@ fn user_func_error(error: i32, key: &CStr, found_var: bool) {
 }
 
 pub use crate::value::abi_types::ExCommand;
-function!(ex_return,reovim_user_ex_return,(command:*mut ExCommand)->(),{
+function!(ex_return,reovim_user_ex_return,(command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<ExCommand>();
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     return_command(unsafe { &mut *command });
 });
@@ -2725,7 +2726,8 @@ fn return_command(command: &mut ExCommand) {
         command.next = next_pointer(next_command(command_argument(command)));
     }
 }
-function!(ex_delfunction,reovim_user_ex_delfunction,(command:*mut ExCommand)->(),{
+function!(ex_delfunction,reovim_user_ex_delfunction,(command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<ExCommand>();
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
         let mut cursor=(*command).arg;
@@ -2833,7 +2835,8 @@ unsafe fn ex_call_inner(
         failed
     }
 }
-function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
+function!(ex_call,reovim_user_ex_call,(command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<ExCommand>();
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
         let cmd = &mut *command;
@@ -3995,7 +3998,8 @@ fn autoload_tail_candidate<'a, 'b>(
     (tail_start > 0).then(|| (suffix, &source_bytes[tail_start..]))
 }
 
-function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
+function!(ex_function,reovim_user_ex_function,(command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<ExCommand>();
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
         let cmd = &mut *command;

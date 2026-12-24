@@ -542,6 +542,6 @@ pub mod clean {
 
 /// `void ex_endfunction(exarg_T *eap)`
 #[unsafe(export_name = "ex_endfunction")]
-pub extern "C-unwind" fn c_ex_endfunction(eap: *mut c_void) {
-    reovim_ex_endfunction(eap);
+pub extern "C-unwind" fn c_ex_endfunction(eap: *mut crate::value::abi_types::Exarg) {
+    reovim_ex_endfunction(eap.cast());
 }

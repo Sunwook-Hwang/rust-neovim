@@ -379,7 +379,7 @@ macro_rules! export {
  /// # Safety
  /// Retains Neovim's C syntax.c entry point contract.
  #[unsafe(export_name = $c_name)]
- pub unsafe extern "C" fn $entry($($n:$ty),*)->$ret {
+ pub unsafe extern "C-unwind" fn $entry($($n:$ty),*)->$ret {
   // SAFETY: Caller satisfies Neovim's C `syntax.c` entry point contract.
   unsafe { $body }
  }
@@ -4852,7 +4852,7 @@ fn ex_syntax(args: &mut crate::value::abi_types::Exarg) {
         }
     });
 }
-export!(entry_body "ex_syntax", entry_ex_syntax, reovim_ex_syntax, (args:*mut c_void)->(), ex_syntax(&mut *args.cast::<crate::value::abi_types::Exarg>()));
+export!(entry_body "ex_syntax", entry_ex_syntax, reovim_ex_syntax, (args:*mut crate::value::abi_types::Exarg)->(), ex_syntax(&mut *args));
 fn ex_ownsyntax(args: &mut crate::value::abi_types::Exarg) {
     // SAFETY: `curwin()`, `curbuf()`, and `window_block()` are live on the main editor thread.
     unsafe {
@@ -4904,7 +4904,7 @@ fn ex_ownsyntax(args: &mut crate::value::abi_types::Exarg) {
         }
     }
 }
-export!(entry_body "ex_ownsyntax", entry_ex_ownsyntax, reovim_ex_ownsyntax, (args:*mut c_void)->(), ex_ownsyntax(&mut *args.cast::<crate::value::abi_types::Exarg>()));
+export!(entry_body "ex_ownsyntax", entry_ex_ownsyntax, reovim_ex_ownsyntax, (args:*mut crate::value::abi_types::Exarg)->(), ex_ownsyntax(&mut *args));
 fn ex_syntime(args: &mut crate::value::abi_types::Exarg) {
     with_command_line(args, |_, line| match line.text() {
         b"on" => syn_hf::set_syn_time_on(true),
@@ -4914,7 +4914,7 @@ fn ex_syntime(args: &mut crate::value::abi_types::Exarg) {
         _ => syn_hf::error(syn_hf::SynError::InvalidArgument, line.line),
     });
 }
-export!(entry_body "ex_syntime", entry_ex_syntime, reovim_ex_syntime, (args:*mut c_void)->(), ex_syntime(&mut *args.cast::<crate::value::abi_types::Exarg>()));
+export!(entry_body "ex_syntime", entry_ex_syntime, reovim_ex_syntime, (args:*mut crate::value::abi_types::Exarg)->(), ex_syntime(&mut *args));
 fn cmp_syntime_desc(a: u64, b: u64) -> core::cmp::Ordering {
     if a == b {
         core::cmp::Ordering::Equal

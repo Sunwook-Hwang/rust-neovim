@@ -174,8 +174,6 @@ unsafe extern "C-unwind" {
         noremap: *mut i32,
         unmenu: *mut bool,
     ) -> i32;
-    pub fn reovim_upcall_l6u_menu_ex_menu(eap: *const c_void);
-    pub fn reovim_upcall_l6u_menu_ex_emenu(eap: *const c_void);
     pub fn reovim_upcall_l6u_menu_f_menu_info(
         argvars: *mut crate::value::Value,
         rettv: *mut crate::value::Value,
@@ -313,8 +311,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_menu_set_context(V, U, *mut u8, B) -> *mut u8;
         reovim_upcall_l6u_menu_get_cmd_modes(U, B, *mut N, *mut B) -> N;
         reovim_upcall_l6u_menu_get(*mut u8, N, *mut crate::value::List) -> B;
-        reovim_upcall_l6u_menu_ex_menu(CV);
-        reovim_upcall_l6u_menu_ex_emenu(CV);
         reovim_upcall_l6u_menu_f_menu_info(*mut crate::value::Value, *mut crate::value::Value);
         ex_menutranslate(V);
         ex_match(V);

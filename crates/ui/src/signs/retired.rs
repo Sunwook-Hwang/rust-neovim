@@ -45,7 +45,7 @@ macro_rules! entry {
         /// # Safety
         /// Retains the C entry point of the retired `sign.c`; Native editor state is live.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)? {
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)$(->$ret)? {
             // SAFETY: C caller satisfies the `sign.c` entry-point contract on the main editor thread.
             unsafe { $body }
         }
@@ -54,7 +54,7 @@ macro_rules! entry {
         /// # Safety
         /// Retains the C entry point of the retired `sign.c`; Native editor state is live.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)? {
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)$(->$ret)? {
             $body
         }
     };

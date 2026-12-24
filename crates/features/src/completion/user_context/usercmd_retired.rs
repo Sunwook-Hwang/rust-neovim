@@ -526,20 +526,21 @@ pub extern "C-unwind" fn get_user_cmd_complete(
 
 /// `void ex_command(exarg_T *eap)`
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_command(eap: *mut c_void) {
+pub extern "C-unwind" fn ex_command(eap: *mut crate::value::abi_types::Exarg) {
+    let eap = eap.cast();
     reovim_ex_command(load(eap, EA_ARG), load::<i32>(eap, EA_FORCEIT) != 0)
 }
 
 /// `void ex_comclear(exarg_T *eap)`
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_comclear(_eap: *mut c_void) {
+pub extern "C-unwind" fn ex_comclear(_eap: *mut crate::value::abi_types::Exarg) {
     reovim_ex_comclear()
 }
 
 /// `void ex_delcommand(exarg_T *eap)`
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn ex_delcommand(eap: *mut c_void) {
-    reovim_ex_delcommand(load(eap, EA_ARG))
+pub extern "C-unwind" fn ex_delcommand(eap: *mut crate::value::abi_types::Exarg) {
+    reovim_ex_delcommand(load(eap.cast(), EA_ARG))
 }
 
 /// `size_t add_win_cmd_modifiers(char *buf, const cmdmod_T *cmod, bool *multi_mods)`

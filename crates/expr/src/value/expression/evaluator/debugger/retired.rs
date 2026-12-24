@@ -486,36 +486,36 @@ macro_rules! entry {
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Retains the C entry point of the retired `debugger.c`; same contract as the C function.
-        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{
+        #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
             // SAFETY: Caller upholds the C entry-point contract of retired `debugger.c`.
             unsafe{$body}
         }
     };
     (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         #[unsafe(export_name = $c)]
-        pub extern "C" fn $name($($arg:$ty),*)->$ret{
+        pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
             $body
         }
     };
     (internal $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Internal Rust entry point of the retired `debugger.c`.
-        pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
             // SAFETY: Caller upholds the internal Rust entry-point contract of retired `debugger.c`.
             unsafe{$body}
         }
     };
 }
 entry!("do_debug",entry_do_debug,(cmd:*mut u8)->(),reovim_debug_loop(core::ffi::CStr::from_ptr(cmd.cast())));
-entry!("ex_debug",entry_ex_debug,(eap:*mut ExCommand)->(),reovim_debug_command(&*eap));
+entry!("ex_debug",entry_ex_debug,(eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_command(&*eap.cast()));
 entry!(internal "dbg_check_breakpoint",entry_dbg_check_breakpoint,(eap:*mut ExCommand)->(),
     reovim_debug_check_breakpoint(&*eap));
 entry!(internal "dbg_check_skipped",entry_dbg_check_skipped,(eap:*mut ExCommand)->bool,
     reovim_debug_check_skipped(&mut *eap));
-entry!("ex_breakadd",entry_ex_breakadd,(eap:*mut ExCommand)->(),reovim_debug_add(&*eap));
-entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut ExCommand)->(),reovim_debug_greedy(&*eap));
-entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut ExCommand)->(),reovim_debug_delete(&*eap));
-entry!(safe "ex_breaklist",entry_ex_breaklist,(_eap:*mut ExCommand)->(),reovim_debug_list());
+entry!("ex_breakadd",entry_ex_breakadd,(eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_add(&*eap.cast()));
+entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_greedy(&*eap.cast()));
+entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_delete(&*eap.cast()));
+entry!(safe "ex_breaklist",entry_ex_breaklist,(_eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_list());
 entry!("dbg_find_breakpoint",entry_dbg_find_breakpoint,(file:bool,fname:*mut u8,after:i32)->i32,
     reovim_debug_find_breakpoint(file,core::ffi::CStr::from_ptr(fname.cast()),after));
 entry!(internal "has_profiling",entry_has_profiling,(file:bool,fname:*mut u8,fp:*mut bool)->bool,

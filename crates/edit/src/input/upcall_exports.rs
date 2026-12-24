@@ -206,11 +206,6 @@ e!(reovim_upcall_l5i_dig_keymap_ga_clear, (a: V), id::reovim_keymap_ga_clear(&mu
 e!(reovim_upcall_l5i_prompt_for_input, (a: *mut u8, b: N, c: B, d: *mut B) -> N, ipr::prompt_for_input(a, b, c, d));
 e!(reovim_upcall_l5i_prompt_ask_yesno, (a: U) -> N, ipr::ask_yesno(a));
 e!(reovim_upcall_l5i_prompt_get_keystroke, (a: V) -> N, ip::reovim_get_keystroke(a));
-e!(reovim_upcall_l5i_map_ex_abbreviate, (a: V), imr::ex_abbreviate(a));
-e!(reovim_upcall_l5i_map_ex_abclear, (a: V), imr::ex_abclear(a));
-e!(reovim_upcall_l5i_map_ex_map, (a: V), imr::ex_map(a));
-e!(reovim_upcall_l5i_map_ex_mapclear, (a: V), imr::ex_mapclear(a));
-e!(reovim_upcall_l5i_map_ex_unmap, (a: V), imr::ex_unmap(a));
 e!(reovim_upcall_l5i_map_set_context, (a: V, b: *mut u8, c: *mut u8, d: B, e: B, f: B, g: N) -> *mut u8, imr::set_context_in_map_cmd(a, b, c, d, e, f, g));
 e!(reovim_upcall_l5i_map_makemap, (a: V, b: V) -> N, imr::makemap(a, b));
 e!(reovim_upcall_l5i_map_put_escstr, (a: V, b: U, c: N) -> N, imr::put_escstr(a, b, c));

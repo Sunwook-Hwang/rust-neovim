@@ -109,7 +109,7 @@ macro_rules! entry {
     (@emit [$($uns:tt)*] $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Retains the C entry point of the retired `register.c`; same contract as the C function.
-        #[unsafe(export_name = $c)] pub $($uns)* extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+        #[unsafe(export_name = $c)] pub $($uns)* extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
     };
 }
 type Register = *mut YankRegister;
@@ -165,7 +165,7 @@ entry!("do_autocmd_textyankpost",entry_do_autocmd_textyankpost,(oap:*mut Operato
 entry!("op_yank",entry_op_yank,(oap:*mut c_void,message:bool)->bool,super::reovim_op_yank(oap,message));
 entry!("do_put",entry_do_put,(regname:i32,reg:Register,dir:i32,count:i32,flags:i32)->(),
     put::reovim_do_put(regname,reg,dir,count,flags));
-entry!("ex_display",entry_ex_display,(eap:*mut c_void)->(),controller::reovim_ex_display(eap));
+entry!("ex_display",entry_ex_display,(eap:*mut crate::value::abi_types::Exarg)->(),controller::reovim_ex_display(eap.cast()));
 entry!("get_reg_type",entry_get_reg_type,(regname:i32,reg_width:*mut i32)->i32,
     super::reovim_get_reg_type(regname,reg_width));
 entry!(safe "get_reg_contents",entry_get_reg_contents,(regname:i32,flags:i32)->*mut c_void,

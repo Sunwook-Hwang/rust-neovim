@@ -61,10 +61,10 @@ pub(super) static reovim_write_commands: [i32; 3] = [286, 283, 285];
 /// # Safety
 /// `eap` is a live Ex command argument with a NUL-terminated `arg`.
 #[unsafe(export_name = "ex_loadview")]
-pub unsafe extern "C-unwind" fn c_ex_loadview(eap: *mut c_void) {
+pub unsafe extern "C-unwind" fn c_ex_loadview(eap: *mut crate::value::abi_types::Exarg) {
     // SAFETY: Caller provides a valid `exarg_T` whose `arg` field is NUL-terminated.
     unsafe {
-        let arg = (*eap.cast::<crate::value::abi_types::Exarg>()).arg;
+        let arg = (*eap).arg;
         ex_loadview(*arg);
     }
 }
@@ -74,7 +74,7 @@ pub unsafe extern "C-unwind" fn c_ex_loadview(eap: *mut c_void) {
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_mkrc")]
-pub unsafe extern "C-unwind" fn c_ex_mkrc(eap: *mut c_void) {
+pub unsafe extern "C-unwind" fn c_ex_mkrc(eap: *mut crate::value::abi_types::Exarg) {
     // SAFETY: Caller provides a live `exarg_T` obeying `ex_mkrc`'s contract.
-    unsafe { ex_mkrc(eap) }
+    unsafe { ex_mkrc(eap.cast()) }
 }

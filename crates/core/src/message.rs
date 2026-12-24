@@ -4557,7 +4557,8 @@ fn show_history(only_recent: bool, address_count: i32, lastline: i32) {
 export!(reovim_format_progress_message,(message:Highlighted,data:*mut MessageData)->Highlighted, {progress_format(message,data)});
 export!(reovim_msg_multihl,(id:crate::script::api_object::ApiObject,chunks:Highlighted,kind:*const u8,history:bool,err:bool,data:*mut MessageData,clear:*mut bool)->crate::script::api_object::ApiObject, {multihl(id,chunks,kind,history,err,data,clear)});
 export!(safe reovim_messagesopt_changed,()->i32, {policy()});
-export!(reovim_ex_messages,(command:*mut crate::value::abi_types::ExCommand)->(), {
+export!(reovim_ex_messages,(command:*mut crate::value::abi_types::Exarg)->(), {
+    let command = command.cast::<crate::value::abi_types::ExCommand>();
     let cmd = &*command;
     let arg = if cmd.arg.is_null() {
         c""

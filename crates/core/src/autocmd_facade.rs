@@ -208,7 +208,6 @@ pub mod retired {
         reovim_upcall_ev_ac_event_name2nr as event_name2nr,
         reovim_upcall_ev_ac_event_name2nr_str as event_name2nr_str,
         reovim_upcall_ev_ac_event_nr2name as event_nr2name,
-        reovim_upcall_ev_ac_ex_doautoall as ex_doautoall,
         reovim_upcall_ev_ac_expand_get_augroup_name as expand_get_augroup_name,
         reovim_upcall_ev_ac_expand_get_event_name as expand_get_event_name,
         reovim_upcall_ev_ac_free_all_autocmds as free_all_autocmds,

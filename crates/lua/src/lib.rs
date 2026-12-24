@@ -23,9 +23,8 @@ pub mod lua;
 #[doc(hidden)]
 pub mod upcall_targets {
     pub use crate::lua::converter::executor::retired::{
-        api_free_luaref, ex_lua, nlua_exec, nlua_funcref_str, nlua_is_deferred_safe, nlua_set_sctx,
+        api_free_luaref, nlua_exec, nlua_funcref_str, nlua_is_deferred_safe, nlua_set_sctx,
     };
-    pub use crate::lua::converter::secure::entry_ex_trust as reovim_lua_ex_trust;
 }
 
 pub(crate) use reovim_features::ex_eval;

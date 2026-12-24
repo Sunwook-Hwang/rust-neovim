@@ -245,7 +245,8 @@ pub static reovim_menu_native_constants: [usize; 12] = [
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn ex_menu(eap: *const c_void) {
+pub unsafe extern "C-unwind" fn ex_menu(eap: *mut crate::value::abi_types::Exarg) {
+    let eap: *const c_void = eap.cast();
     unsafe {
         reovim_ex_menu(
             field(eap, EA_CMD),
@@ -323,7 +324,8 @@ pub unsafe extern "C" fn execute_menu(eap: *const c_void, menu: *mut Menu, mode_
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn ex_emenu(eap: *const c_void) {
+pub unsafe extern "C-unwind" fn ex_emenu(eap: *mut crate::value::abi_types::Exarg) {
+    let eap: *const c_void = eap.cast();
     let mut saved = SaveState([0u8; SAVE_STATE_SIZE]);
     // SAFETY: `saved` is stack-owned with `save_state_T` layout; caller upholds C contract.
     unsafe { reovim_ex_emenu(eap, (&raw mut saved).cast()) }
@@ -333,7 +335,8 @@ pub unsafe extern "C" fn ex_emenu(eap: *const c_void) {
 /// # Safety
 /// `eap` is a live Ex command argument.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ex_menutranslate(eap: *const c_void) {
+pub unsafe extern "C-unwind" fn ex_menutranslate(eap: *mut crate::value::abi_types::Exarg) {
+    let eap: *const c_void = eap.cast();
     // SAFETY: `eap` is a live Ex command argument.
     unsafe { ex_menutranslate_impl(field(eap, EA_ARG), reovim_menu_native_translation_error) }
 }

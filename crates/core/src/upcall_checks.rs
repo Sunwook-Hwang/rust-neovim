@@ -152,11 +152,6 @@ check_upcall!(
     unsafe extern "C-unwind" fn() -> bool
 );
 check_upcall!(
-    reovim_lua_ex_lua,
-    lua_retired::ex_lua,
-    unsafe extern "C-unwind" fn(*mut ExCommand)
-);
-check_upcall!(
     nlua_set_sctx,
     lua_retired::nlua_set_sctx,
     unsafe extern "C-unwind" fn(*mut ScriptContext)
@@ -217,26 +212,6 @@ check_upcall!(
         *mut Arena,
         *mut ApiError,
     ) -> ApiObject
-);
-check_upcall!(
-    reovim_lua_ex_lua,
-    executor::reovim_lua_ex_lua,
-    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
-);
-check_upcall!(
-    reovim_lua_ex_luado,
-    executor::reovim_lua_ex_luado,
-    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
-);
-check_upcall!(
-    reovim_lua_ex_luafile,
-    executor::reovim_lua_ex_luafile,
-    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
-);
-check_upcall!(
-    reovim_lua_ex_trust,
-    reovim_lua::upcall_targets::reovim_lua_ex_trust,
-    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
 );
 
 // L0 `reovim-base` -> higher layers (allocator out-of-memory path).

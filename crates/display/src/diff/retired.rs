@@ -320,7 +320,7 @@ pub unsafe extern "C" fn diff_invalidate(buf: *mut c_void) {
     }
 }
 
-pub unsafe extern "C" fn ex_diffupdate(eap: *mut Exarg) {
+pub unsafe extern "C-unwind" fn ex_diffupdate(eap: *mut Exarg) {
     // SAFETY: Caller passes null or a valid `Exarg` pointer on the main thread.
     unsafe {
         let force = !eap.is_null() && (*eap).forceit != 0;
@@ -340,11 +340,11 @@ pub use super::{
     windows::{reovim_diff_win_options as diff_win_options, reovim_ex_diffsplit as ex_diffsplit},
 };
 
-pub unsafe extern "C" fn ex_diffthis(_eap: *mut Exarg) {
+pub unsafe extern "C-unwind" fn ex_diffthis(_eap: *mut Exarg) {
     windows::reovim_ex_diffthis()
 }
 
-pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
+pub unsafe extern "C-unwind" fn ex_diffoff(eap: *mut Exarg) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main thread.
     unsafe { windows::reovim_ex_diffoff((*eap).forceit != 0) }
 }

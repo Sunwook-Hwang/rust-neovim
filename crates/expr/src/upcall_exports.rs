@@ -53,7 +53,7 @@ e!(reovim_upcall_l4e_x_get_return_cmd, (value: V) -> *mut u8, eur::entry_get_ret
 e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eur::entry_get_user_func_name(ctx, idx));
 e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evr::entry_set_vim_var_char(c));
 e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evr::entry_get_user_var_name(expand, idx));
-e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand), edr::entry_ex_breakadd(eap));
+e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand), edr::entry_ex_breakadd(eap.cast()));
 e!(reovim_upcall_l4e_x_dbg_check_skipped, (eap: *mut ExCommand) -> B, edr::entry_dbg_check_skipped(eap));
 e!(reovim_upcall_l4e_x_get_expr_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, ee::funcs_retired::get_expr_name(xp, idx));
 e!(reovim_upcall_l4e_x_get_function_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx));

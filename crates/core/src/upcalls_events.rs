@@ -68,7 +68,6 @@ unsafe extern "C-unwind" {
         do_msg: bool,
         did_something: *mut bool,
     ) -> i32;
-    pub fn reovim_upcall_ev_ac_ex_doautoall(eap: *mut c_void);
     pub fn reovim_upcall_ev_ac_aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void);
     pub fn reovim_upcall_ev_ac_aucmd_restbuf(aco: *mut AutoCommandSave);
     pub fn reovim_upcall_ev_ac_aucmd_defer(
@@ -297,7 +296,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_do_autocmd_event(i32, *const u8, bool, i32, *const u8, bool, i32) -> i32;
         reovim_upcall_ev_ac_autocmd_register(i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32;
         reovim_upcall_ev_ac_do_doautocmd(*mut u8, bool, *mut bool) -> i32;
-        reovim_upcall_ev_ac_ex_doautoall(*mut c_void);
         reovim_upcall_ev_ac_aucmd_prepbuf(*mut AutoCommandSave, *mut c_void);
         reovim_upcall_ev_ac_aucmd_restbuf(*mut AutoCommandSave);
         reovim_upcall_ev_ac_aucmd_defer(i32, *mut u8, *mut u8, i32, *mut c_void, *mut c_void, *mut ApiObject);

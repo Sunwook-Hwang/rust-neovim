@@ -364,7 +364,7 @@ macro_rules! uf_entry {
         /// Retains the C entry point of the retired `eval/userfunc.c`; same contract as the C function.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller satisfies the retired `eval/userfunc.c` C ABI contract.
             unsafe { super::$target($( $arg),*) }
         }
@@ -378,7 +378,7 @@ macro_rules! uf_entry {
         /// # Safety
         /// Internal Rust entry point of the retired `eval/userfunc.c`.
         #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller satisfies the retired `eval/userfunc.c` contract.
             unsafe { super::$target($( $arg),*) }
         }
@@ -430,20 +430,20 @@ uf_entry!(internal "printable_func_name", entry_printable_func_name, reovim_user
 uf_entry!(internal "trans_function_name", entry_trans_function_name, reovim_user_trans_function_name, (cursor:*mut *mut u8, skip:bool, flags:i32, dict:*mut FunctionDict, partial:*mut *mut Partial, command:Option<&ExCommand>) -> *mut u8);
 uf_entry!(internal "get_scriptlocal_funcname", entry_get_scriptlocal_funcname, reovim_user_get_scriptlocal_funcname, (key:*mut u8) -> *mut u8);
 uf_entry!(internal "save_function_name", entry_save_function_name, reovim_user_save_function_name, (cursor:*mut *mut u8, skip:bool, flags:i32, dict:*mut FunctionDict) -> *mut u8);
-uf_entry!("ex_function", entry_ex_function, reovim_user_ex_function, (command:*mut ExCommand) -> ());
+uf_entry!("ex_function", entry_ex_function, reovim_user_ex_function, (command:*mut crate::value::abi_types::Exarg) -> ());
 ev_entry!(internal "eval_fname_script", entry_eval_fname_script, super::super::parser::reovim_eval_fname_script, (name: *const u8) -> i32);
 uf_entry!(internal "translated_function_exists", entry_translated_function_exists, reovim_user_translated_function_exists, (key:*const u8) -> bool);
 uf_entry!(internal "get_user_func_name", entry_get_user_func_name, reovim_user_get_user_func_name, (context:&reovim_base::expand::Expand, index:i32) -> *mut u8);
-uf_entry!("ex_delfunction", entry_ex_delfunction, reovim_user_ex_delfunction, (command:*mut ExCommand) -> ());
+uf_entry!("ex_delfunction", entry_ex_delfunction, reovim_user_ex_delfunction, (command:*mut crate::value::abi_types::Exarg) -> ());
 uf_entry!(internal "func_unref", entry_func_unref, reovim_user_func_unref, (key:*mut u8) -> ());
 uf_entry!(internal "func_ptr_unref", entry_func_ptr_unref, reovim_user_func_ptr_unref, (fp:*mut Function) -> ());
 uf_entry!("func_ref", entry_func_ref, reovim_user_func_ref, (key:*mut u8) -> ());
 uf_entry!(internal "func_ptr_ref", entry_func_ptr_ref, reovim_user_func_ptr_ref, (fp:*mut Function) -> ());
-uf_entry!("ex_return", entry_ex_return, reovim_user_ex_return, (command:*mut ExCommand) -> ());
+uf_entry!("ex_return", entry_ex_return, reovim_user_ex_return, (command:*mut crate::value::abi_types::Exarg) -> ());
 uf_entry!(safe "can_add_defer", entry_can_add_defer, reovim_user_can_add_defer, () -> bool);
 uf_entry!(internal "add_defer", entry_add_defer, reovim_user_add_defer, (key:*mut u8, count:i32, args:*mut Value) -> ());
 uf_entry!(safe "invoke_all_defer", entry_invoke_all_defer, reovim_user_invoke_all_defer, () -> ());
-uf_entry!("ex_call", entry_ex_call, reovim_user_ex_call, (command:*mut ExCommand) -> ());
+uf_entry!("ex_call", entry_ex_call, reovim_user_ex_call, (command:*mut crate::value::abi_types::Exarg) -> ());
 uf_entry!(internal "do_return", entry_do_return, reovim_user_do_return, (command:*mut core::ffi::c_void, reanimate:bool, is_cmd:bool, value:*mut core::ffi::c_void) -> bool);
 uf_entry!(internal "get_return_cmd", entry_get_return_cmd, reovim_user_get_return_cmd, (value:*mut core::ffi::c_void) -> *mut u8);
 uf_entry!(internal "get_func_line", entry_get_func_line, reovim_user_get_func_line, (c:i32, cookie:*mut core::ffi::c_void, indent:i32, do_concat:bool) -> *mut u8);

@@ -525,7 +525,7 @@ msg_wrap!(do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *cons
 msg_wrap!(emsg, reovim_emsg, (text: *const u8) -> bool);
 msg_wrap!(emsg_invreg, reovim_emsg_invreg, (name: i32) -> ());
 msg_wrap!(emsg_multiline, reovim_emsg_multiline, (text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool);
-msg_wrap!(ex_messages, reovim_ex_messages, (command: *mut crate::value::abi_types::ExCommand) -> ());
+msg_wrap!(ex_messages, reovim_ex_messages, (command: *mut crate::value::abi_types::Exarg) -> ());
 msg_wrap!(give_warning, reovim_give_warning, (text: *const u8, highlight: bool, history: bool) -> ());
 msg_wrap!(hl_msg_free, reovim_hl_msg_free, (message: Highlighted) -> ());
 msg_wrap!(iemsg, reovim_iemsg, (text: *const u8) -> ());

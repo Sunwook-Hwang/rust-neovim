@@ -316,7 +316,7 @@ fn split_window() -> bool {
     unsafe { window::reovim_win_split(0, flags) != 0 }
 }
 
-pub unsafe extern "C" fn reovim_ex_diffsplit(e: *mut Exarg) {
+pub unsafe extern "C-unwind" fn reovim_ex_diffsplit(e: *mut Exarg) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let old = *crate::value::window::host::current_win();

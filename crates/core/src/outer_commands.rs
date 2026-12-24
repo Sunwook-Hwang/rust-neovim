@@ -1,91 +1,63 @@
-//! The functions of the Ex commands that crates above `reovim-command` own.
+//! The functions of the Ex commands in crates that `reovim-command` does not depend on.
 //!
 //! The dispatch cannot name them, so the editor, which knows every crate, hands them over at startup.
 use reovim_command::command::handlers::{OuterHandlers, set_outer_handlers};
-use reovim_features::ex_command::Exarg;
-
-unsafe extern "C-unwind" {
-    fn ex_abbreviate(command: *mut Exarg);
-    fn ex_abclear(command: *mut Exarg);
-    fn ex_changes(command: *mut Exarg);
-    fn ex_clearjumps(command: *mut Exarg);
-    fn ex_delmarks(command: *mut Exarg);
-    fn ex_display(command: *mut Exarg);
-    fn ex_doautoall(command: *mut Exarg);
-    fn ex_history(command: *mut Exarg);
-    fn ex_intro(command: *mut Exarg);
-    fn ex_jumps(command: *mut Exarg);
-    fn ex_loadkeymap(command: *mut Exarg);
-    fn ex_loadview(command: *mut Exarg);
-    fn ex_map(command: *mut Exarg);
-    fn ex_mapclear(command: *mut Exarg);
-    fn ex_marks(command: *mut Exarg);
-    fn ex_match(command: *mut Exarg);
-    fn ex_menutranslate(command: *mut Exarg);
-    fn ex_mkrc(command: *mut Exarg);
-    fn ex_ownsyntax(command: *mut Exarg);
-    fn ex_retab(command: *mut Exarg);
-    fn ex_sign(command: *mut Exarg);
-    fn ex_syntax(command: *mut Exarg);
-    fn ex_syntime(command: *mut Exarg);
-    fn ex_trust(command: *mut Exarg);
-    fn ex_unmap(command: *mut Exarg);
-    fn ex_version(command: *mut Exarg);
-    fn reovim_lua_ex_lua(command: *mut Exarg);
-    fn reovim_lua_ex_luado(command: *mut Exarg);
-    fn reovim_lua_ex_luafile(command: *mut Exarg);
-    fn reovim_upcall_l6u_menu_ex_emenu(command: *mut Exarg);
-    fn reovim_upcall_l6u_menu_ex_menu(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_finish(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_options(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_packadd(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_packloadall(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_runtime(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_scriptencoding(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_scriptnames(command: *mut Exarg);
-    fn reovim_upcall_rt_ex_source(command: *mut Exarg);
-}
+use reovim_edit::{
+    foundations::cmdhist_retired as cmdhist,
+    input::{
+        digraph::retired as digraph, mapping::retired as mapping, register::retired as register,
+    },
+    value::{indent::retired as indent, marks::retired as marks},
+};
+use reovim_eval::{ex_session::retired as session, version::retired as version};
+use reovim_events::autocmd::retired as autocmd;
+use reovim_lua::lua::converter::{executor, secure};
+use reovim_runtime::upcall_exports as runtime;
+use reovim_ui::{
+    matches::retired as matches, menu::retired as menu, signs::retired as signs, syntax,
+};
 
 static HANDLERS: OuterHandlers = OuterHandlers {
-    abbreviate: ex_abbreviate,
-    abclear: ex_abclear,
-    changes: ex_changes,
-    clearjumps: ex_clearjumps,
-    delmarks: ex_delmarks,
-    display: ex_display,
-    doautoall: ex_doautoall,
-    emenu: reovim_upcall_l6u_menu_ex_emenu,
-    finish: reovim_upcall_rt_ex_finish,
-    history: ex_history,
-    intro: ex_intro,
-    jumps: ex_jumps,
-    loadkeymap: ex_loadkeymap,
-    loadview: ex_loadview,
-    lua: reovim_lua_ex_lua,
-    luado: reovim_lua_ex_luado,
-    luafile: reovim_lua_ex_luafile,
-    map: ex_map,
-    mapclear: ex_mapclear,
-    marks: ex_marks,
-    r#match: ex_match,
-    menu: reovim_upcall_l6u_menu_ex_menu,
-    menutranslate: ex_menutranslate,
-    mkrc: ex_mkrc,
-    options: reovim_upcall_rt_ex_options,
-    ownsyntax: ex_ownsyntax,
-    packadd: reovim_upcall_rt_ex_packadd,
-    packloadall: reovim_upcall_rt_ex_packloadall,
-    retab: ex_retab,
-    runtime: reovim_upcall_rt_ex_runtime,
-    scriptencoding: reovim_upcall_rt_ex_scriptencoding,
-    scriptnames: reovim_upcall_rt_ex_scriptnames,
-    sign: ex_sign,
-    source: reovim_upcall_rt_ex_source,
-    syntax: ex_syntax,
-    syntime: ex_syntime,
-    trust: ex_trust,
-    unmap: ex_unmap,
-    version: ex_version,
+    abbreviate: mapping::ex_abbreviate,
+    abclear: mapping::ex_abclear,
+    changes: marks::entry_ex_changes,
+    clearjumps: marks::entry_ex_clearjumps,
+    delmarks: marks::entry_ex_delmarks,
+    display: register::entry_ex_display,
+    doautoall: autocmd::ex_doautoall,
+    emenu: menu::ex_emenu,
+    finish: runtime::reovim_upcall_rt_ex_finish,
+    history: cmdhist::entry_ex_history,
+    intro: version::ex_intro,
+    jumps: marks::entry_ex_jumps,
+    loadkeymap: digraph::ex_loadkeymap,
+    loadview: session::c_ex_loadview,
+    lua: executor::reovim_lua_ex_lua,
+    luado: executor::reovim_lua_ex_luado,
+    luafile: executor::reovim_lua_ex_luafile,
+    map: mapping::ex_map,
+    mapclear: mapping::ex_mapclear,
+    marks: marks::entry_ex_marks,
+    r#match: matches::entry_ex_match,
+    menu: menu::ex_menu,
+    menutranslate: menu::ex_menutranslate,
+    mkrc: session::c_ex_mkrc,
+    options: runtime::reovim_upcall_rt_ex_options,
+    ownsyntax: syntax::entry_ex_ownsyntax,
+    packadd: runtime::reovim_upcall_rt_ex_packadd,
+    packloadall: runtime::reovim_upcall_rt_ex_packloadall,
+    retab: indent::entry_ex_retab,
+    runtime: runtime::reovim_upcall_rt_ex_runtime,
+    scriptencoding: runtime::reovim_upcall_rt_ex_scriptencoding,
+    scriptnames: runtime::reovim_upcall_rt_ex_scriptnames,
+    set: reovim_options::options::ex_set,
+    sign: signs::ex_sign,
+    source: runtime::reovim_upcall_rt_ex_source,
+    syntax: syntax::entry_ex_syntax,
+    syntime: syntax::entry_ex_syntime,
+    trust: secure::entry_ex_trust,
+    unmap: mapping::ex_unmap,
+    version: version::ex_version,
 };
 
 /// Lets the dispatch run the Ex commands of every crate.

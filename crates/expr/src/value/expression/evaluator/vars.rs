@@ -1051,7 +1051,8 @@ fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<u
         }
     }
 }
-variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
+variable!(reovim_vars_ex_let,(command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<userfunc::ExCommand>();
     ex_let(&mut *command);
 });
 /// `:let` and `:const`.
@@ -1804,7 +1805,8 @@ variable!(reovim_vars_assert_error,(array:*const GArray)->(),{
     );
 });
 
-variable!(reovim_vars_ex_unlet,(command:*mut userfunc::ExCommand)->(),{
+variable!(reovim_vars_ex_unlet,(command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<userfunc::ExCommand>();
     let force = (*command).force != 0;
     let flags = if force { retired::GLV_QUIET } else { 0 };
     let arg = (*command).arg;
@@ -1814,7 +1816,8 @@ variable!(reovim_vars_ex_unlet,(command:*mut userfunc::ExCommand)->(),{
         (*command).next = super::eval_host::next_command(arg.add(end));
     }
 });
-variable!(reovim_vars_ex_lock,(command:*mut userfunc::ExCommand)->(),{
+variable!(reovim_vars_ex_lock,(command:*mut crate::value::abi_types::Exarg)->(),{
+    let command = command.cast::<userfunc::ExCommand>();
     let mut arg = (*command).arg;
     let deep = if (*command).force != 0 {
         -1

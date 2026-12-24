@@ -53,22 +53,6 @@ check_upcall_feat!(reovim_upcall_feat_tag_set_tagstack, (*mut c_void, *const c_v
 check_upcall_feat!(reovim_upcall_feat_tag_do_tags, (*mut c_void));
 
 // --- F2: quickfix ---
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cbelow, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cbottom, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cbuffer, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cc, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cclose, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cexpr, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cfile, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cnext, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_copen, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cwindow, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_helpgrep, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_make, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_vimgrep, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_qf_age, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_qf_history, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_qf_list, (*mut c_void));
 check_upcall_feat!(reovim_upcall_feat_qf_current_entry, (*mut c_void) -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_set_ref_in_quickfix, (i32) -> bool);
 check_upcall_feat!(

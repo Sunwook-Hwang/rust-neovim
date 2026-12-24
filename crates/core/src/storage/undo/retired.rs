@@ -249,8 +249,8 @@ entry!("undo_time",entry_undo_time,(step:i32,sec:bool,file:bool,absolute:bool)->
 entry!("undo_fmt_time",entry_undo_fmt_time,(out:*mut u8,capacity:usize,stamp:i64)->(),
     report::format_time(out,capacity,stamp));
 safe_entry!("u_sync",entry_u_sync,(force: bool)->(),reovim_undo_sync(force));
-entry!("ex_undolist",entry_ex_undolist,(_eap:*mut c_void)->(),report::undo_list());
-entry!("ex_undojoin",entry_ex_undojoin,(_eap:*mut c_void)->(),replay::undo_join());
+entry!("ex_undolist",entry_ex_undolist,(_eap:*mut crate::value::abi_types::Exarg)->(),report::undo_list());
+entry!("ex_undojoin",entry_ex_undojoin,(_eap:*mut crate::value::abi_types::Exarg)->(),replay::undo_join());
 entry!("u_unchanged",entry_u_unchanged,(b:*mut c_void)->(),reovim_undo_unchanged(b));
 entry!("u_find_first_changed",entry_u_find_first_changed,()->(),reovim_undo_first_changed());
 entry!("u_update_save_nr",entry_u_update_save_nr,(b:*mut c_void)->(),reovim_undo_save_number(b));

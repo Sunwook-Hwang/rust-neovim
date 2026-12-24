@@ -357,18 +357,25 @@ pub static reovim_indent_native_callbacks: [Callback; 32] = [
 // C entry points of the retired file.
 macro_rules! entry {
     (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(@emit [],$c,$name,($($arg:$ty),*)->$ret,$body);
+        entry!(@emit [],extern "C",$c,$name,($($arg:$ty),*)->$ret,$body);
+    };
+    // For the Ex commands: their dispatcher holds functions that may unwind.
+    (command $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        entry!(extern "C-unwind",$c,$name,($($arg:$ty),*)->$ret,$body);
     };
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(@emit [unsafe],$c,$name,($($arg:$ty),*)->$ret,{
+        entry!(extern "C",$c,$name,($($arg:$ty),*)->$ret,$body);
+    };
+    (extern $abi:literal,$c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        entry!(@emit [unsafe],extern $abi,$c,$name,($($arg:$ty),*)->$ret,{
             // SAFETY: Caller upholds the C entry-point contract of the retired `indent.c`.
             unsafe{$body}
         });
     };
-    (@emit [$($uns:tt)*],$c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+    (@emit [$($uns:tt)*],extern $abi:literal,$c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Retains the C entry point of the retired `indent.c`; same contract as the C function.
-        #[unsafe(export_name = $c)] pub $($uns)* extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+        #[unsafe(export_name = $c)] pub $($uns)* extern $abi fn $name($($arg:$ty),*)->$ret{$body}
     };
 }
 /// C entry points that kept a `CharsizeArg` on their stack for the Rust kernel.
@@ -421,7 +428,7 @@ entry!(safe "ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(c));
 scratch!("change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
     super::reovim_change_indent,(kind,amount,round,changed));
 entry!("copy_indent",entry_copy_indent,(size:i32,src:*mut u8)->bool,super::reovim_copy_indent(size,src));
-scratch!("ex_retab",entry_ex_retab,(eap:*mut c_void)->(),super::reovim_ex_retab,(eap));
+entry!(command "ex_retab",entry_ex_retab,(eap:*mut crate::value::abi_types::Exarg)->(),super::ex_retab(&mut *eap));
 entry!(safe "get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
 scratch!("get_lisp_indent",entry_get_lisp_indent,()->i32,super::reovim_get_lisp_indent,());
 entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::reovim_fixthisline(get));

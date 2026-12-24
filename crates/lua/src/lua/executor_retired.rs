@@ -189,8 +189,7 @@ pub(super) fn builtin_modules() -> &'static [Module] {
 
 // Exported entry points (executor.c's non-static functions).
 pub use super::{
-    reovim_lua_call as nlua_call, reovim_lua_ex_lua as ex_lua,
-    reovim_lua_get_empty_dict_ref as nlua_get_empty_dict_ref,
+    reovim_lua_call as nlua_call, reovim_lua_get_empty_dict_ref as nlua_get_empty_dict_ref,
     reovim_lua_get_nil_ref as nlua_get_nil_ref, reovim_lua_in_fast_event as nlua_in_fast_event,
     reovim_lua_push_ref as nlua_pushref, reovim_lua_ref_global as nlua_ref_global,
 };

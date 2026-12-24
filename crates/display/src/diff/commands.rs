@@ -176,7 +176,7 @@ fn finish() {
     }
 }
 
-pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
+pub unsafe extern "C-unwind" fn reovim_ex_diffgetput(e: *mut Exarg) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let commands = diff_command_host();

@@ -251,7 +251,7 @@ macro_rules! ex_entry {
         /// # Safety
         /// `eap` is the live command of the Ex dispatcher.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(eap: *mut c_void) {
+        pub unsafe extern "C-unwind" fn $name(eap: *mut crate::value::abi_types::Exarg) {
             unsafe {
                 super::entry::reovim_mapping_ex(eap.cast(), $kind, core::ptr::null())
             }

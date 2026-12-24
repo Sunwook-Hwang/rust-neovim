@@ -109,7 +109,8 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const
 /// # Safety
 /// Retains Neovim's `ex_trust` C entry point contract.
 #[unsafe(export_name = "ex_trust")]
-pub unsafe extern "C-unwind" fn entry_ex_trust(command: *mut ExCommand) {
+pub unsafe extern "C-unwind" fn entry_ex_trust(command: *mut crate::value::abi_types::Exarg) {
+    let command = command.cast::<ExCommand>();
     // SAFETY: Caller supplies a valid `ExCommand` pointer whose `arg` is a NUL-terminated C string.
     unsafe {
         let start = (*command).arg;

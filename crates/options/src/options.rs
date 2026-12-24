@@ -4280,7 +4280,8 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
     }
     1
 });
-option_cb!(#[unsafe(no_mangle)] ex_set, (command:*mut c_void) -> (), {
+option_cb!(extern "C-unwind" #[unsafe(no_mangle)] ex_set, (command:*mut crate::value::abi_types::Exarg) -> (), {
+    let command = command.cast::<c_void>();
     let index = load::<i32>(command,EX_COMMAND_INDEX);
     let mut flags = if index == SETLOCAL_COMMAND { 2 } else if index == SETGLOBAL_COMMAND { 1 } else { 0 };
     if load::<i32>(command,crate::options::EX_FORCE) != 0 { flags |= 0x20; }
