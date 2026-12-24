@@ -652,6 +652,10 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
     };
     counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let stmts = &compiled.stmts;
+    if stmts.is_empty() {
+        body.end();
+        return true;
+    }
     let mut locals: [Value; expr::MAX_LOCALS] = [super::empty_value(); expr::MAX_LOCALS];
     let slot_guard = SlotFrameGuard::push(fc, &locals);
     let mut ctx = expr::EvalCtx::new(&mut locals, args);
@@ -857,7 +861,8 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
         }
     }
     drop(slot_guard);
-    for slot in &mut locals {
+    // Most slots were never used.
+    for slot in locals.iter_mut().filter(|slot| slot.kind != 0) {
         TypvalMut::from_mut(slot).clear();
     }
     body.end();

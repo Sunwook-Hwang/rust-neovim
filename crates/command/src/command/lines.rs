@@ -1,15 +1,14 @@
 //! Nested Ex line getters and loop storage retain callback reentry and ownership.
 use super::ex_docmd_retired::line_native as native;
-use crate::{
-    allocation::reovim_xstrdup,
-    completion::boundary::reovim_getcmdline,
-    garray::{GArray, reovim_ga_append_via_ptr},
+use crate::{allocation::reovim_xmemdupz, completion::boundary::reovim_getcmdline};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
 };
-use core::{ffi::c_void, ptr};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 #[repr(C)]
 pub struct Cookie {
-    pub lines: *mut GArray,
+    pub lines: *mut Vec<StoredLine>,
     pub current: i32,
     pub repeating: i32,
     pub getter: Option<Getter>,
@@ -27,10 +26,21 @@ impl Default for Cookie {
         }
     }
 }
-#[repr(C)]
+/// A line of a `:while` or `:for` loop, kept to run it again.
 pub struct StoredLine {
-    pub line: *mut u8,
+    text: Box<CStr>,
     pub number: i32,
+}
+impl StoredLine {
+    pub(super) fn new(text: &CStr, number: i32) -> Self {
+        Self {
+            text: text.into(),
+            number,
+        }
+    }
+    pub(super) fn text(&self) -> &CStr {
+        &self.text
+    }
 }
 fn source_line() -> *mut i32 {
     // SAFETY: Main-thread execution stack has an active entry.
@@ -74,16 +84,6 @@ pub unsafe extern "C" fn reovim_cmd_getline_equal(
     }
 }
 /// # Safety
-/// Array owns Native allocations; line is borrowed; execution stack remains live after allocation.
-pub unsafe extern "C" fn reovim_cmd_store_line(array: *mut GArray, line: *const u8) {
-    unsafe {
-        let p = reovim_ga_append_via_ptr(array, core::mem::size_of::<StoredLine>())
-            .cast::<StoredLine>();
-        (*p).line = reovim_xstrdup(line);
-        (*p).number = *source_line();
-    }
-}
-/// # Safety
 /// Cookie and borrowed array stay valid across getline callbacks; returned strings are Native-owned.
 pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
     c: i32,
@@ -93,7 +93,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
 ) -> *mut u8 {
     unsafe {
         let cp = cookie.cast::<Cookie>();
-        if (*cp).current + 1 >= (*(*cp).lines).len {
+        if (*cp).current + 1 >= (*(*cp).lines).len() as i32 {
             if (*cp).repeating != 0 {
                 return ptr::null_mut();
             }
@@ -103,18 +103,16 @@ pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
                 reovim_getcmdline(c, 0, indent)
             };
             if !line.is_null() {
-                reovim_cmd_store_line((*cp).lines, line);
+                (*(*cp).lines).push(StoredLine::new(CStr::from_ptr(line.cast()), *source_line()));
                 (*cp).current += 1;
             }
             return line;
         }
         reovim_base::editor_globals::set_key_typed(false);
         (*cp).current += 1;
-        let p = (*(*cp).lines)
-            .data
-            .cast::<StoredLine>()
-            .add((*cp).current as usize);
-        *source_line() = (*p).number;
-        reovim_xstrdup((*p).line)
+        let stored = &(&*(*cp).lines)[(*cp).current as usize];
+        *source_line() = stored.number;
+        let text = stored.text().to_bytes();
+        reovim_xmemdupz(text.as_ptr().cast(), text.len()).cast()
     }
 }

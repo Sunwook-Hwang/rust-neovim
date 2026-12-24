@@ -19,6 +19,10 @@ pub use self::colon_white as reovim_ex_colon_white;
 pub unsafe fn reovim_ex_range(p: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees `p` is NUL-terminated; `offset <= bytes.len()`.
     unsafe {
+        // Most commands have none, and no range starts with a letter.
+        if (*p).is_ascii_alphabetic() {
+            return p.cast_mut();
+        }
         // A range is short, but a search pattern in it can be long: look at more text until the end
         // of the range, and the byte after the one that ends it, are in view.
         let mut limit = 16;

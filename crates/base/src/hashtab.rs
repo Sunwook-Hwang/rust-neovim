@@ -332,8 +332,12 @@ pub unsafe fn reovim_hash_lookup(
                 core::slice::from_raw_parts(key, len)
             };
             let (prefix, has_nul) = cstr_prefix(key_bytes);
-            let item_cstr = core::ffi::CStr::from_ptr(item_key.cast()).to_bytes();
-            if item_cstr != prefix {
+            // A key that is shorter ends at its NUL: no byte of `prefix` is one.
+            let same = prefix
+                .iter()
+                .enumerate()
+                .all(|(i, b)| *item_key.add(i) == *b);
+            if !same || *item_key.add(prefix.len()) != 0 {
                 return false;
             }
             !has_nul || *item_key.add(len) == 0

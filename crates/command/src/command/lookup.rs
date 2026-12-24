@@ -63,7 +63,8 @@ pub(crate) fn matches_c_prefix(a: &[u8], b: &[u8], n: usize) -> bool {
     if a.len() < n || b.len() < n {
         a == b
     } else {
-        a[..n] == b[..n]
+        // Command names are short: comparing them here costs less than a call.
+        a.iter().zip(b).take(n).all(|(a, b)| a == b)
     }
 }
 
@@ -126,8 +127,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 *full = 1;
             }
         } else {
-            let word = super::arguments::leading(p, |b| b.is_ascii_alphanumeric()).len();
-            let cmd_bytes = super::arguments::first_bytes(p, word + 1);
+            let cmd_bytes = super::arguments::leading_and_next(p, |b| b.is_ascii_alphanumeric());
             let (scanned_len, lookup_len, extra_flags) = scan_ex_cmd_token(cmd_bytes);
             p = p.add(scanned_len);
             (*eap).flags |= extra_flags;
@@ -159,7 +159,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
             while (*eap).cmdidx < self::count() {
                 let entry = &super::ex_docmd_retired::CMDNAMES[(*eap).cmdidx as usize];
                 let entry_name = entry.name.to_bytes();
-                if matches_c_prefix(entry_name, cmd_bytes, length as usize) {
+                if (length < 3 || entry_name.get(2) == cmd_bytes.get(2))
+                    && matches_c_prefix(entry_name, cmd_bytes, length as usize)
+                {
                     if !full.is_null() && entry_name.len() == length as usize {
                         *full = 1;
                     }

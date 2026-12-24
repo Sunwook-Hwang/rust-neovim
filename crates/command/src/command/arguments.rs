@@ -77,6 +77,16 @@ pub(crate) fn leading<'a>(p: *const u8, mut keep: impl FnMut(u8) -> bool) -> &'a
     }
 }
 
+/// What `leading` finds and the byte after it, when the text does not end there.
+pub(crate) fn leading_and_next<'a>(p: *const u8, mut keep: impl FnMut(u8) -> bool) -> &'a [u8] {
+    let mut inside = true;
+    leading(p, |b| {
+        let take = inside;
+        inside = inside && keep(b);
+        take
+    })
+}
+
 /// The first `limit` bytes at `p`, fewer when the text ends before that.
 pub(crate) fn first_bytes<'a>(p: *const u8, limit: usize) -> &'a [u8] {
     let mut left = limit;
@@ -197,6 +207,10 @@ pub unsafe fn reovim_cmd_checkforcmd(pp: *mut *mut u8, cmd: *const u8, min: i32)
 }
 /// The command index when the text at `p` starts with one of the one-letter commands.
 pub(crate) fn reovim_cmd_one_letter(p: *const u8) -> Option<i32> {
+    // They start with one of two letters: do not look at the rest of any other command.
+    if !matches!(first_bytes(p, 1), [b'k' | b's']) {
+        return None;
+    }
     match_one_letter_cmd(first_bytes(p, 5)).map(|command| match command {
         OneLetterCmd::Mark => ids()[0],
         OneLetterCmd::Substitute => ids()[1],
@@ -626,6 +640,17 @@ mod tests {
         assert_eq!(check(c"\nnext"), Some(1));
         assert_eq!(check(c"  foo|bar"), None);
         assert_eq!(check(c"   "), None);
+    }
+
+    #[test]
+    fn leading_and_next_takes_one_byte_more() {
+        let word = |text: &'static core::ffi::CStr| {
+            super::leading_and_next(text.as_ptr().cast(), |b| b.is_ascii_alphabetic())
+        };
+        assert_eq!(word(c"let x"), b"let ");
+        assert_eq!(word(c"let"), b"let");
+        assert_eq!(word(c"=x"), b"=");
+        assert_eq!(word(c""), b"");
     }
 
     #[test]

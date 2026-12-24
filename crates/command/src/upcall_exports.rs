@@ -42,7 +42,7 @@ macro_rules! e {
 /// Boxes a `CompiledBody` for the state-side handle; null when the call is too deep.
 fn body_begin(cookie: V) -> V {
     match cm::commandline::CompiledBody::begin(cookie) {
-        Some(body) => Box::into_raw(Box::new(body)).cast(),
+        Some(body) => Box::into_raw(body).cast(),
         None => core::ptr::null_mut(),
     }
 }

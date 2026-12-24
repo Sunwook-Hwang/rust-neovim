@@ -127,7 +127,8 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
             let mut p = super::reovim_ex_range((*e).cmd);
             // Ordered rules preserve abbreviation precedence without allocating or crossing C for byte parsing.
             let mut matched = false;
-            for (name, min, split, index) in MODIFIERS {
+            let candidates = if may_be_modifier(*p) { MODIFIERS } else { &[] };
+            for (name, min, split, index) in candidates {
                 if *p == name[0] && reovim_cmd_checkforcmd(&raw mut (*e).cmd, name.as_ptr(), *min) {
                     if *split {
                         (*mods).split |= id(*index);
@@ -297,6 +298,18 @@ const MODIFIERS: &[(&[u8], i32, bool, usize)] = &[
     (b"vertical\0", 4, true, 18),
     (b"topleft\0", 2, true, 19),
 ];
+/// The first letters of the names in `MODIFIERS`, one bit each: most commands have no modifier.
+const MODIFIER_INITIALS: u32 = {
+    let (mut set, mut i) = (0, 0);
+    while i < MODIFIERS.len() {
+        set |= 1 << (MODIFIERS[i].0[0] - b'a');
+        i += 1;
+    }
+    set
+};
+fn may_be_modifier(first: u8) -> bool {
+    first.is_ascii_lowercase() && MODIFIER_INITIALS & 1 << (first - b'a') != 0
+}
 /// # Safety
 /// Address callbacks preserve Native search/mark state; buffer/window chains and Exarg remain live.
 pub unsafe extern "C-unwind" fn reovim_parse_address(
@@ -305,6 +318,14 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
     silent: bool,
 ) -> i32 {
     unsafe {
+        let start = reovim_text_skipwhite((*e).cmd);
+        if (*e).addr_count == 0 && (*start).is_ascii_alphabetic() {
+            // No address starts with a letter: the range is the default one.
+            (*e).cmd = start;
+            (*e).line2 = reovim_cmd_default_range(e);
+            (*e).line1 = (*e).line2;
+            return 1;
+        }
         let mut count = 1;
         let mut number;
         let mut check = false;

@@ -364,10 +364,8 @@ fn set_address(ex: &mut Exarg, arg: Option<&[u8]>) {
 pub unsafe extern "C-unwind" fn reovim_cmd_set_address(e: *mut Exarg, p: *mut u8) {
     // SAFETY: `e` is a valid writable `Exarg`, and `p` is null or a NUL-terminated byte string.
     let (ex, arg) = unsafe {
-        let arg = (!p.is_null()).then(|| {
-            let white = super::arguments::leading(p, |b| matches!(b, b' ' | b'\t')).len();
-            super::arguments::first_bytes(p, white + 1)
-        });
+        let arg = (!p.is_null())
+            .then(|| super::arguments::leading_and_next(p, |b| matches!(b, b' ' | b'\t')));
         (&mut *e, arg)
     };
     set_address(ex, arg);
@@ -536,8 +534,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
     // SAFETY: `e` is a valid writable `Exarg` with NUL-terminated `(*e).arg`, and `error` is null or writable.
     unsafe {
         let argt = (*e).argt;
-        let digits = super::arguments::leading((*e).arg, |b| b.is_ascii_digit()).len();
-        let arg_bytes = super::arguments::first_bytes((*e).arg, digits + 1);
+        if argt & EX_COUNT == 0 {
+            return 1;
+        }
+        let arg_bytes = super::arguments::leading_and_next((*e).arg, |b| b.is_ascii_digit());
         if !is_count_token_valid(argt, arg_bytes) {
             return 1;
         }
