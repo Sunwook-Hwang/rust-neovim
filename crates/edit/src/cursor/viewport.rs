@@ -691,7 +691,7 @@ viewport!(reovim_validate_cursor,(w:*mut c_void)->(),h,{validate_cursor_win(Wind
 viewport!(reovim_validate_botline_win,(w:*mut c_void)->(),h,{let win=WindowRef::from_raw_unchecked(w);if *flags(win)&crate::cursor::VALID_BOTLINE==0{botline(win);}});
 viewport!(reovim_set_empty_rows,(w:*mut c_void,used:i32)->(),h,{empty_rows(WindowRef::from_raw_unchecked(w),used)});
 viewport!(reovim_plines_correct_topline,(w:*mut c_void,n:i32,next:*mut i32,limit:bool,folded:*mut bool)->i32,h,{correct_topline(WindowRef::from_raw_unchecked(w),n,next.as_mut(),limit,folded.as_mut())});
-viewport!(reovim_cursor_valid,(w:*mut c_void)->i32,h,{let win=WindowRef::from_raw_unchecked(w);check_moved(win);i32::from(*flags(win)&crate::cursor::VALID_WROW | crate::cursor::VALID_WCOL==3)});
+viewport!(reovim_cursor_valid,(w:*mut c_void)->i32,h,{let win=WindowRef::from_raw_unchecked(w);check_moved(win);let position=crate::cursor::VALID_WROW|crate::cursor::VALID_WCOL;i32::from(*flags(win)&position==position)});
 
 pub use reovim_set_topline as set_topline;
 pub use reovim_validate_cursor as validate_cursor;
