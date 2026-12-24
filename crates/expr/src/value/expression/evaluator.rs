@@ -4260,7 +4260,7 @@ fn set_option_from_tv(name: &CStr, tv: &mut Value) {
     let name_ptr = name.as_ptr().cast::<u8>();
     // SAFETY: `name` is a valid NUL-terminated CStr and `tv` is a live `Value`; owned option storage is freed on all paths.
     unsafe {
-        let index = eval_host::option_find(name_ptr);
+        let index = crate::options::lookup::find(name.to_bytes());
         if index == -1 {
             (crate::value::typval_retired::reovim_value_string_error)(
                 eval_host::unknown_option(),
@@ -5566,7 +5566,6 @@ pub mod eval_host {
         reovim_autocmd_prepare as prepare_buffer, reovim_autocmd_restore as restore_buffer,
     };
     pub(crate) use crate::environment::reovim_os_env_exists as environment_exists;
-    pub(crate) use crate::options::lookup::reovim_find_option as option_find;
     pub(crate) use crate::regex::{
         reovim_reg_submatch as submatch_string, reovim_reg_submatch_list as submatch_list,
     };

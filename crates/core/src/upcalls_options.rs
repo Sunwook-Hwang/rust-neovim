@@ -20,8 +20,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_lc_reovim_set_iminsert_global(buffer: *mut c_void);
     pub fn reovim_upcall_opt_lc_reovim_win_copy_options(from: *mut c_void, o: *mut c_void);
     pub safe fn reovim_upcall_opt_lc_set_init_tablocal();
-    pub fn reovim_upcall_opt_lk_find(ptr: *const u8, len: usize) -> i32;
-    pub fn reovim_upcall_opt_lk_reovim_find_option(name: *const u8) -> i32;
     pub fn reovim_upcall_opt_or_c_buf_copy_options(buffer: *mut c_void, flags: i32);
     pub safe fn reovim_upcall_opt_or_c_csh_like_shell() -> i32;
     pub fn reovim_upcall_opt_or_c_didset_window_options(window: *mut c_void, valid_cursor: bool);
@@ -211,7 +209,6 @@ mod link_test_stubs_split {
     use super::*;
     crate::upcall_link_test_stubs! {
         reovim_upcall_opt_lc_reovim_get_ve_flags(*mut c_void) -> u32;
-        reovim_upcall_opt_lk_reovim_find_option(*const u8) -> i32;
         reovim_upcall_opt_option_variable(*const c_void, i32, i32) -> *mut c_void;
         reovim_upcall_opt_or_c_didset_window_options(*mut c_void, bool);
         reovim_upcall_opt_reovim_get_fileformat(*const c_void) -> i32;

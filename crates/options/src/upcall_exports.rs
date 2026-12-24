@@ -60,8 +60,6 @@ upcall_opt!(reovim_upcall_opt_lc_reovim_win_copy_options, (from: *mut c_void, o:
 pub extern "C-unwind" fn reovim_upcall_opt_lc_set_init_tablocal() {
     crate::options::lifecycle::reovim_set_init_tablocal()
 }
-upcall_opt!(reovim_upcall_opt_lk_find, (ptr: *const u8, len: usize) -> i32, crate::options::lookup::reovim_find_option_len);
-upcall_opt!(reovim_upcall_opt_lk_reovim_find_option, (name: *const u8) -> i32, crate::options::lookup::reovim_find_option);
 upcall_opt_host!(reovim_upcall_opt_or_c_buf_copy_options, (buffer: *mut c_void, flags: i32), crate::options::reovim_buf_copy_options);
 #[unsafe(export_name = "reovim_upcall_opt_or_c_csh_like_shell")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_csh_like_shell() -> i32 {
