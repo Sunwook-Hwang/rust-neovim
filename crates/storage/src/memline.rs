@@ -926,16 +926,7 @@ pub(crate) fn ml_dup_line(buf: &mut LiveBufferMut<'_>, n: i32) -> *mut u8 {
     if n > l.count {
         return dup_bytes(b"???\0");
     }
-    let bytes = l.cached_bytes();
-    let len = bounded_cstr_len(bytes);
-    if len < bytes.len() {
-        dup_bytes(&bytes[..=len])
-    } else {
-        let mut owned = Vec::with_capacity(len + 1);
-        owned.extend_from_slice(&bytes[..len]);
-        owned.push(0);
-        dup_bytes(&owned)
-    }
+    dup_bytes(l.cached_line())
 }
 
 fn ml_get_impl_live(buf: &mut LiveBufferMut<'_>, n: i32, change: bool) -> *mut u8 {
@@ -3014,22 +3005,18 @@ fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, fla
                     .as_mut()
                     .is_none_or(|chunks| first + k > chunks.locate(first).next_line())
         };
-        let (total_bytes, line_bytes_copies, straddle_sizes) = {
+        let (total_bytes, utf_sizes, straddle_sizes) = {
             let Some(db) = handle.lock_data() else {
                 break;
             };
             let total_bytes = db.range_bytes(index as usize, (index + k - 1) as usize) as u32;
-            let copies = if !inhibit && need_codepoints {
-                let mut v = Vec::with_capacity(k as usize);
-                for j in 0..k {
-                    let slot = (index + j) as usize;
-                    let (_, sz) = db.line_span(slot);
-                    v.push(db.line_bytes(slot)[..sz - 1].to_vec());
-                }
-                v
-            } else {
-                Vec::new()
-            };
+            let utf_sizes = (!inhibit && need_codepoints).then(|| {
+                (index..index + k).fold((0, 0), |(points, units), slot| {
+                    let (_, size) = db.line_span(slot as usize);
+                    let of_line = utflen_slice(&db.line_bytes(slot as usize)[..size - 1]);
+                    (points + of_line.0 + 1, units + of_line.1 + 1)
+                })
+            });
             let sizes = if need_straddle_sizes && total_bytes != 0 {
                 let mut s = Vec::with_capacity(k as usize);
                 for j in 0..k {
@@ -3040,18 +3027,12 @@ fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, fla
             } else {
                 Vec::new()
             };
-            (total_bytes, copies, sizes)
+            (total_bytes, utf_sizes, sizes)
         };
         if !inhibit {
-            if !need_codepoints {
-                buf.update(buf::DELETED, |deleted| {
-                    deleted.add(total_bytes as usize, None)
-                });
-            } else {
-                for line_bytes in &line_bytes_copies {
-                    ml_deleted_len_live(buf, line_bytes);
-                }
-            }
+            buf.update(buf::DELETED, |deleted| {
+                deleted.add(total_bytes as usize, utf_sizes)
+            });
         }
         // Update chunks BEFORE mutating `DataBlock` indices (needed if straddling a chunk).
         update_chunk_delete_block(buf, first, k, total_bytes as i32, &straddle_sizes);
