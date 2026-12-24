@@ -110,6 +110,16 @@ struct Directories {
     previous: Option<CString>,
 }
 
+/// The windows of a tab page, saved when it is left; the current tab page has them in globals.
+#[derive(Clone, Copy, Default)]
+pub struct TabLayout {
+    /// Root of the layout tree.
+    pub frame: Option<FrameId>,
+    pub current_win: Option<WindowRef>,
+    pub first_win: Option<WindowRef>,
+    pub last_win: Option<WindowRef>,
+}
+
 /// The typed fields of a tab page.
 #[derive(Clone, Copy)]
 struct Fields {
@@ -476,6 +486,27 @@ impl TabpageId {
     #[track_caller]
     pub fn handle(self) -> i32 {
         self.read(|fields| fields.handle)
+    }
+
+    /// The saved windows, read as one.
+    #[track_caller]
+    pub fn layout(self) -> TabLayout {
+        self.read(|fields| TabLayout {
+            frame: fields.frame.filter(|frame| frame.is_live()),
+            current_win: fields.current_win,
+            first_win: fields.first_win,
+            last_win: fields.last_win,
+        })
+    }
+
+    #[track_caller]
+    pub fn set_layout(self, layout: TabLayout) {
+        self.update(|fields| {
+            fields.frame = layout.frame;
+            fields.current_win = layout.current_win;
+            fields.first_win = layout.first_win;
+            fields.last_win = layout.last_win;
+        });
     }
 
     #[track_caller]

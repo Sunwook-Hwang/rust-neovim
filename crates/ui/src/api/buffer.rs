@@ -1396,13 +1396,9 @@ pub(crate) fn legacy_del(id: i32, index: i64, arena: *mut Arena, e: &mut Error) 
 pub(crate) struct AcoSave([u8; 56]);
 
 /// Scratch layout exported for `tests/api_retired_buffer_verify.py`:
-/// `aco_save_T` size/align and `win_execute_T` size/align.
-pub static RETIRED_SCRATCH_LAYOUT: [usize; 4] = [
-    mem::size_of::<AcoSave>(),
-    mem::align_of::<AcoSave>(),
-    mem::size_of::<crate::value::window::ExecuteContext>(),
-    mem::align_of::<crate::value::window::ExecuteContext>(),
-];
+/// `aco_save_T` size/align.
+pub static RETIRED_SCRATCH_LAYOUT: [usize; 2] =
+    [mem::size_of::<AcoSave>(), mem::align_of::<AcoSave>()];
 macro_rules! entry {
     ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
         /// # Safety
@@ -1606,7 +1602,7 @@ mod buffer_newline_safe_tests {
         assert_eq!(wipe_noforce.action(), 4);
         assert_eq!(wipe_noforce.flags(), 0);
 
-        assert_eq!(super::RETIRED_SCRATCH_LAYOUT, [56, 8, 4160, 8]);
+        assert_eq!(super::RETIRED_SCRATCH_LAYOUT, [56, 8]);
     }
 
     #[test]

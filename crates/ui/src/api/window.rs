@@ -1152,7 +1152,7 @@ mod window_api_safe_tests {
     }
 
     #[test]
-    fn tab_options_and_win_execute_layout() {
+    fn tab_options() {
         assert_eq!(
             TabOptions {
                 present: 0,
@@ -1169,8 +1169,6 @@ mod window_api_safe_tests {
             .after_index(),
             3
         );
-        assert_eq!(core::mem::size_of::<super::window::ExecuteContext>(), 4160);
-        assert_eq!(core::mem::align_of::<super::window::ExecuteContext>(), 8);
     }
 
     #[test]

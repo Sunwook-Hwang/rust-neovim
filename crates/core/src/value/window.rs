@@ -463,6 +463,7 @@ macro_rules! export {
 use reovim_base::arena::{BufferId, FrameId};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::frame_store::{Frame, set_topframe, topframe};
+use reovim_base::tabpage_store::TabLayout;
 use reovim_base::typed_refs::{FrameLayout, LiveWindow, LiveWindowMut, WindowRef, buf, win};
 
 fn is_window_numbered(is_current: bool, hidden: bool, focusable: bool) -> bool {
@@ -1385,7 +1386,8 @@ export!(eval reovim_f_winrestview, f_winrestview);
 pub struct ExecuteContext {
     window: *mut c_void,
     position: reovim_base::Position,
-    cwd: [u8; 4096],
+    /// Only filled when a local directory or 'autochdir' is involved.
+    cwd: Vec<u8>,
     status: i32,
     acd: bool,
     short_name: *mut u8,
@@ -1401,7 +1403,7 @@ impl Default for ExecuteContext {
                 col: 0,
                 extra: 0,
             },
-            cwd: [0; 4096],
+            cwd: Vec::new(),
             status: 0,
             acd: false,
             short_name: ptr::null_mut(),
@@ -1469,14 +1471,13 @@ pub fn switch_win(
 pub fn restore_win_noblock(s: &mut SwitchWin, no_display: bool) {
     if let Some(tab) = s.tab.and_then(TabpageId::listed_in_place) {
         if no_display {
-            let saved = reovim_base::live_state::current_tab()
-                .expect("live curtab")
-                .current_win()
-                .map(LiveWindow::raw);
-            if let Some(cur_tab) = reovim_base::live_state::current_tab() {
-                unuse_tabpage(cur_tab);
-                cur_tab.set_current_win(saved);
-            }
+            let cur_tab = reovim_base::live_state::current_tab().expect("live curtab");
+            // The tab page that was only visited keeps its current window.
+            let current_win = cur_tab.layout().current_win;
+            cur_tab.set_layout(TabLayout {
+                current_win,
+                ..current_layout()
+            });
             use_tabpage(Some(tab));
         } else {
             host::goto_tabpage_live(tab, false, false);
@@ -1523,6 +1524,7 @@ pub fn win_execute_before(
                 && (cur_tab.has_local_dir() || target_tab.is_some_and(TabpageId::has_local_dir)))
             || host::acd_val())
     {
+        ctx.cwd = vec![0; crate::value::window::PATH_SIZE];
         ctx.status = host::dirname_buf(&mut ctx.cwd);
     }
     if ctx.status == 1 && host::acd_val() {
@@ -1551,6 +1553,7 @@ pub fn win_execute_before(
 pub fn win_execute_after(ctx: &mut ExecuteContext) {
     restore_win_noblock(&mut ctx.switch, true);
     let saved = ctx.short_name;
+    let cwd = core::mem::take(&mut ctx.cwd);
     if ctx.acd {
         // SAFETY: `saved` is null or an owned `xmemdupz` copy from `win_execute_before`.
         unsafe {
@@ -1558,7 +1561,7 @@ pub fn win_execute_after(ctx: &mut ExecuteContext) {
         }
         host::autochdir();
     } else if ctx.status == 1 {
-        if let Ok(cwd) = core::ffi::CStr::from_bytes_until_nul(&ctx.cwd) {
+        if let Ok(cwd) = core::ffi::CStr::from_bytes_until_nul(&cwd) {
             host::chdir(cwd);
         }
         if !saved.is_null() {
@@ -1824,21 +1827,32 @@ pub(super) fn frame_fix_height_live(wp: &mut reovim_base::typed_refs::LiveWindow
         fr.set_height(height);
     }
 }
-pub fn unuse_tabpage(tab_mut: TabpageId) {
-    tab_mut.set_frame(topframe());
-    let tab = tab_mut;
-    tab.set_first_win(host::firstwin_live().map(LiveWindow::raw));
-    tab.set_last_win(host::lastwin_live().map(LiveWindow::raw));
-    tab.set_current_win(host::curwin_live().map(LiveWindow::raw));
+pub fn unuse_tabpage(tab: TabpageId) {
+    tab.set_layout(current_layout());
+}
+
+/// The windows of the current tab page, which its own record does not follow.
+fn current_layout() -> TabLayout {
+    TabLayout {
+        frame: topframe(),
+        current_win: host::curwin_live().map(LiveWindow::raw),
+        first_win: host::firstwin_live().map(LiveWindow::raw),
+        last_win: host::lastwin_live().map(LiveWindow::raw),
+    }
 }
 
 pub fn use_tabpage(live_tp: Option<TabpageId>) {
     host::set_current_tab(live_tp);
     if let Some(tp) = live_tp {
-        set_topframe(tp.frame());
-        host::set_first_win(tp.first_win().map_or(ptr::null_mut(), LiveWindow::as_ptr));
-        host::set_last_win(tp.last_win().map_or(ptr::null_mut(), LiveWindow::as_ptr));
-        host::set_current_win(tp.current_win().map_or(ptr::null_mut(), LiveWindow::as_ptr));
+        let layout = tp.layout();
+        set_topframe(layout.frame);
+        host::set_first_win(layout.first_win.map_or(ptr::null_mut(), WindowRef::as_ptr));
+        host::set_last_win(layout.last_win.map_or(ptr::null_mut(), WindowRef::as_ptr));
+        host::set_current_win(
+            layout
+                .current_win
+                .map_or(ptr::null_mut(), WindowRef::as_ptr),
+        );
     }
 }
 
@@ -3373,46 +3387,6 @@ mod window_layout_tests {
                 offset_of!(SwitchWin, visual)
             ],
             [24, 8, 0, 8, 16, 17]
-        );
-    }
-
-    #[test]
-    fn execute_context_matches_offset_consts() {
-        assert_eq!(align_of::<ExecuteContext>(), 8);
-        assert_eq!(
-            [
-                size_of::<ExecuteContext>(),
-                offset_of!(ExecuteContext, window),
-                offset_of!(ExecuteContext, position),
-                offset_of!(ExecuteContext, cwd),
-                offset_of!(ExecuteContext, status),
-                offset_of!(ExecuteContext, acd),
-                offset_of!(ExecuteContext, short_name),
-                offset_of!(ExecuteContext, switch)
-            ],
-            [
-                EXEC_SIZE,
-                EXEC_WIN,
-                EXEC_POS,
-                EXEC_CWD,
-                EXEC_STATUS,
-                EXEC_ACD,
-                EXEC_SFNAME,
-                EXEC_SWITCH
-            ]
-        );
-        assert_eq!(
-            [
-                EXEC_SIZE,
-                EXEC_WIN,
-                EXEC_POS,
-                EXEC_CWD,
-                EXEC_STATUS,
-                EXEC_ACD,
-                EXEC_SFNAME,
-                EXEC_SWITCH
-            ],
-            [4160, 0, 8, 20, 4116, 4120, 4128, 4136]
         );
     }
 

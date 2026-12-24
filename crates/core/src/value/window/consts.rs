@@ -2,22 +2,6 @@
 //! Each was filled with the literal below by the `reovim_window_host` initializer; the doc comment
 //! names the C expression it equals (`tests/options_window_offset_const_verify.py`).
 
-/// `offsetof(win_execute_T,wp)`
-pub const EXEC_WIN: usize = 0;
-/// `offsetof(win_execute_T,curpos)`
-pub const EXEC_POS: usize = 8;
-/// `offsetof(win_execute_T,cwd)`
-pub const EXEC_CWD: usize = 20;
-/// `offsetof(win_execute_T,cwd_status)`
-pub const EXEC_STATUS: usize = 4116;
-/// `offsetof(win_execute_T,apply_acd)`
-pub const EXEC_ACD: usize = 4120;
-/// `offsetof(win_execute_T,save_sfname)`
-pub const EXEC_SFNAME: usize = 4128;
-/// `offsetof(win_execute_T,switchwin)`
-pub const EXEC_SWITCH: usize = 4136;
-/// `sizeof(win_execute_T)`
-pub const EXEC_SIZE: usize = 4160;
 /// `offsetof(win_T,w_p_wfw)`
 pub const WIN_FIXWIDTH: usize = 992;
 /// `offsetof(win_T,w_fraction)`

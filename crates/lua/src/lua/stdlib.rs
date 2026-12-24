@@ -633,8 +633,6 @@ stdlib!(reovim_lua_std_fold,(state:*mut State)->i32,{
 
 #[repr(C, align(16))]
 struct ScopeStorage([u8; 512]);
-#[repr(C, align(16))]
-struct WindowStorage([u8; 4608]);
 stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let mut flags = 0;
@@ -707,7 +705,7 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     };
     let mut tried = ScopeStorage([0u8; 512]);
     (try_enter())(tried.0.as_mut_ptr().cast());
-    let mut context = WindowStorage([0u8; 4608]);
+    let mut context = ScopeStorage([0u8; 512]);
     let mut status = 0;
     let mut results = 0;
     let mut window_context = crate::value::window::ExecuteContext::default();
