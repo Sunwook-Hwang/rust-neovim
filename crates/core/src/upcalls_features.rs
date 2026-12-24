@@ -13,6 +13,8 @@ use core::ffi::c_void;
 // Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_features`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Hands command-line completion the names that live in the crates above it.
+    pub safe fn reovim_upcall_core_install_completion_names();
     pub safe fn reovim_upcall_feat_cmp_find_ucmd(
         name: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch>;

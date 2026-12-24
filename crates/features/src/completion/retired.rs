@@ -35,27 +35,13 @@ use crate::value::{Value, mbyte::Position};
 use core::cell::Cell;
 use core::{ffi::c_void, ptr};
 
-// The getters of the generic-completion table that live in other crates.
-use crate::autocmd::retired::{expand_get_augroup_name, expand_get_event_name};
 use crate::profile_retired::get_profile_name;
-use crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name as get_highlight_name;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_get_arglist_name as get_arglist_name;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_get_command_name as get_command_name;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_expr_name as get_expr_name;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_function_name as get_function_name;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_user_func_name as get_user_func_name;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_user_var_name as get_user_var_name;
-use crate::upcalls_l5_input::reovim_upcall_l5i_h_get_history_arg as get_history_arg;
-use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_name as get_menu_name;
-pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_names as get_menu_names;
-use crate::upcalls_l6_ui::reovim_upcall_l6u_sign_get_name as get_sign_name;
-use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_syntax_name as get_syntax_name;
-use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_syntime_arg as get_syntime_arg;
 
 use crate::environment::users::entry_get_users as get_users;
 
 // Editor-thread completion state (replaces C file-scope statics from `cmdexpand.c`).
 struct CompletionState {
+    outer_completions: Cell<&'static [GenericCompletion]>,
     cmd_showtail: Cell<bool>,
     may_expand_pattern: Cell<bool>,
     pre_incsearch_pos: Cell<Position>,
@@ -71,6 +57,7 @@ struct CompletionState {
 thread_local! {
     static COMPLETION_STATE: CompletionState = const {
         CompletionState {
+            outer_completions: Cell::new(&[]),
             cmd_showtail: Cell::new(false),
             may_expand_pattern: Cell::new(false),
             pre_incsearch_pos: Cell::new(Position {
@@ -92,29 +79,17 @@ thread_local! {
 // `static` getters of the retired file are imported directly above.
 
 /// `EXPAND_*` (cmdexpand_defs.h) of the generic-completion table.
-const EXPAND_COMMANDS: i32 = 1;
-const EXPAND_EVENTS: i32 = 10;
-const EXPAND_MENUS: i32 = 11;
-const EXPAND_SYNTAX: i32 = 12;
-const EXPAND_HIGHLIGHT: i32 = 13;
-const EXPAND_AUGROUP: i32 = 14;
-const EXPAND_USER_VARS: i32 = 15;
-const EXPAND_FUNCTIONS: i32 = 18;
 const EXPAND_USER_FUNC: i32 = 19;
 const EXPAND_EXPRESSION: i32 = 20;
-const EXPAND_MENUNAMES: i32 = 21;
 const EXPAND_USER_COMMANDS: i32 = 22;
 const EXPAND_USER_CMD_FLAGS: i32 = 23;
 const EXPAND_USER_NARGS: i32 = 24;
 const EXPAND_USER_COMPLETE: i32 = 25;
 const EXPAND_ENV_VARS: i32 = 26;
 const EXPAND_LANGUAGE: i32 = 27;
-const EXPAND_SIGN: i32 = 34;
 const EXPAND_PROFILE: i32 = 35;
 const EXPAND_LOCALES: i32 = 39;
-const EXPAND_HISTORY: i32 = 40;
 const EXPAND_USER: i32 = 41;
-const EXPAND_SYNTIME: i32 = 42;
 const EXPAND_USER_ADDR_TYPE: i32 = 43;
 const EXPAND_MESSAGES: i32 = 45;
 const EXPAND_MAPCLEAR: i32 = 46;
@@ -126,55 +101,26 @@ const EXPAND_RETAB: i32 = 61;
 const EXPAND_CHECKHEALTH: i32 = 62;
 const EXPAND_LSP: i32 = 64;
 
-const fn generic(
-    context: i32,
-    callback: OptionGetter,
-    ignore_case: bool,
-    escaped: bool,
-) -> GenericCompletion {
-    GenericCompletion {
-        context,
-        callback,
-        ignore_case: ignore_case as i32,
-        escaped: escaped as i32,
-    }
-}
-
-/// The `entries` table of `reovim_completion_generics`, in its order.
-static GENERICS: [GenericCompletion; 33] = [
-    generic(EXPAND_COMMANDS, get_command_name, false, true),
-    generic(EXPAND_FILETYPECMD, get_filetypecmd_arg, true, true),
-    generic(EXPAND_MAPCLEAR, get_mapclear_arg, true, true),
-    generic(EXPAND_MESSAGES, get_messages_arg, true, true),
-    generic(EXPAND_HISTORY, get_history_arg, true, true),
-    generic(EXPAND_USER_COMMANDS, get_user_commands, false, true),
-    generic(EXPAND_USER_ADDR_TYPE, get_user_cmd_addr_type, false, true),
-    generic(EXPAND_USER_CMD_FLAGS, get_user_cmd_flags, false, true),
-    generic(EXPAND_USER_NARGS, get_user_cmd_nargs, false, true),
-    generic(EXPAND_USER_COMPLETE, get_user_cmd_complete, false, true),
-    generic(EXPAND_USER_VARS, get_user_var_name, false, true),
-    generic(EXPAND_FUNCTIONS, get_function_name, false, true),
-    generic(EXPAND_USER_FUNC, get_user_func_name, false, true),
-    generic(EXPAND_EXPRESSION, get_expr_name, false, true),
-    generic(EXPAND_MENUS, get_menu_name, false, true),
-    generic(EXPAND_MENUNAMES, get_menu_names, false, true),
-    generic(EXPAND_SYNTAX, get_syntax_name, true, true),
-    generic(EXPAND_SYNTIME, get_syntime_arg, true, true),
-    generic(EXPAND_HIGHLIGHT, get_highlight_name, true, false),
-    generic(EXPAND_EVENTS, expand_get_event_name, true, false),
-    generic(EXPAND_AUGROUP, expand_get_augroup_name, true, false),
-    generic(EXPAND_SIGN, get_sign_name, true, true),
-    generic(EXPAND_PROFILE, get_profile_name, true, true),
-    generic(EXPAND_LANGUAGE, get_lang_arg, true, false),
-    generic(EXPAND_LOCALES, get_locales, true, false),
-    generic(EXPAND_ENV_VARS, get_env_name, true, true),
-    generic(EXPAND_USER, get_users, true, false),
-    generic(EXPAND_ARGLIST, get_arglist_name, true, false),
-    generic(EXPAND_BREAKPOINT, get_breakadd_arg, true, true),
-    generic(EXPAND_SCRIPTNAMES, get_scriptnames_arg, true, false),
-    generic(EXPAND_RETAB, get_retab_arg, true, true),
-    generic(EXPAND_CHECKHEALTH, get_healthcheck_names, true, false),
-    generic(EXPAND_LSP, get_lsp_arg, true, false),
+/// The `entries` of generic completion whose names this crate and the ones below it own.
+static GENERICS: [GenericCompletion; 18] = [
+    GenericCompletion::new(EXPAND_FILETYPECMD, get_filetypecmd_arg, true, true),
+    GenericCompletion::new(EXPAND_MAPCLEAR, get_mapclear_arg, true, true),
+    GenericCompletion::new(EXPAND_MESSAGES, get_messages_arg, true, true),
+    GenericCompletion::new(EXPAND_USER_COMMANDS, get_user_commands, false, true),
+    GenericCompletion::new(EXPAND_USER_ADDR_TYPE, get_user_cmd_addr_type, false, true),
+    GenericCompletion::new(EXPAND_USER_CMD_FLAGS, get_user_cmd_flags, false, true),
+    GenericCompletion::new(EXPAND_USER_NARGS, get_user_cmd_nargs, false, true),
+    GenericCompletion::new(EXPAND_USER_COMPLETE, get_user_cmd_complete, false, true),
+    GenericCompletion::new(EXPAND_PROFILE, get_profile_name, true, true),
+    GenericCompletion::new(EXPAND_LANGUAGE, get_lang_arg, true, false),
+    GenericCompletion::new(EXPAND_LOCALES, get_locales, true, false),
+    GenericCompletion::new(EXPAND_ENV_VARS, get_env_name, true, true),
+    GenericCompletion::new(EXPAND_USER, get_users, true, false),
+    GenericCompletion::new(EXPAND_BREAKPOINT, get_breakadd_arg, true, true),
+    GenericCompletion::new(EXPAND_SCRIPTNAMES, get_scriptnames_arg, true, false),
+    GenericCompletion::new(EXPAND_RETAB, get_retab_arg, true, true),
+    GenericCompletion::new(EXPAND_CHECKHEALTH, get_healthcheck_names, true, false),
+    GenericCompletion::new(EXPAND_LSP, get_lsp_arg, true, false),
 ];
 
 // Safe Rust accessors for editor-thread completion state.
@@ -215,8 +161,18 @@ pub fn reovim_completion_runtime() -> CompletionRuntime {
     })
 }
 
-pub fn completion_generics() -> &'static [GenericCompletion] {
-    &GENERICS
+/// How the names of `context` are listed, if generic completion knows it.
+pub(crate) fn generic_completion(context: i32) -> Option<&'static GenericCompletion> {
+    let outer = COMPLETION_STATE.with(|s| s.outer_completions.get());
+    GENERICS
+        .iter()
+        .chain(outer)
+        .find(|entry| entry.context == context)
+}
+
+/// Adds the completions whose names live in crates that are built on this one.
+pub fn set_outer_completions(entries: &'static [GenericCompletion]) {
+    COMPLETION_STATE.with(|s| s.outer_completions.set(entries));
 }
 
 pub fn completion_search_origin() -> Position {

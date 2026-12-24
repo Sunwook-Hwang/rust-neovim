@@ -1526,8 +1526,8 @@ safe_export!(reovim_ExpandGeneric, (pattern:*const u8,xp:*mut c_void,expression:
     *matches = ptr::null_mut();
     *count = 0;
     let getter = callback;
-    let is_menu_names = core::ptr::fn_addr_eq(getter, crate::completion::retired::get_menu_names as crate::options::OptionGetter);
     let current = load::<i32>(xp,crate::options::EXPAND_CONTEXT);
+    let is_menu_names = current == expand::MENUNAMES;
     let sort = !fuzzy && ![expand::MENUNAMES, expand::STRING_SETTING, expand::MENUS, expand::SCRIPTNAMES, expand::ARGOPT].contains(&current);
     let function_sort = [expand::EXPRESSION, expand::FUNCTIONS, expand::USER_FUNC].contains(&current);
     let has_pattern = *load::<*mut u8>(xp,crate::options::EXPAND_PATTERN) != 0;
@@ -2646,20 +2646,35 @@ safe_export!(reovim_concat_pattern_with_buffer_match, (pattern:*mut u8,length:i3
     result
 });
 
-#[repr(C)]
+/// One entry of generic completion: where the names of a context come from.
 pub struct GenericCompletion {
     pub context: i32,
     pub callback: crate::options::OptionGetter,
-    pub ignore_case: i32,
-    pub escaped: i32,
+    pub ignore_case: bool,
+    pub escaped: bool,
+}
+impl GenericCompletion {
+    /// The names that `callback` lists complete `context`.
+    pub const fn new(
+        context: i32,
+        callback: crate::options::OptionGetter,
+        ignore_case: bool,
+        escaped: bool,
+    ) -> Self {
+        Self {
+            context,
+            callback,
+            ignore_case,
+            escaped,
+        }
+    }
 }
 safe_export!(reovim_ExpandOther, (pattern:*mut u8,xp:*mut c_void,expression:*mut crate::regex::Match,matches:*mut *mut *mut u8,count:*mut i32) -> i32, {
 
     let current = load::<i32>(xp,crate::options::EXPAND_CONTEXT);
-    for entry in crate::completion::retired::completion_generics() {
-        if entry.context != current { continue; }
-        if entry.ignore_case != 0 { (*expression).ic = true; }
-        reovim_ExpandGeneric(pattern,xp,expression,matches,count,entry.callback,entry.escaped != 0);
+    if let Some(entry) = crate::completion::retired::generic_completion(current) {
+        if entry.ignore_case { (*expression).ic = true; }
+        reovim_ExpandGeneric(pattern,xp,expression,matches,count,entry.callback,entry.escaped);
         return 1;
     }
     0

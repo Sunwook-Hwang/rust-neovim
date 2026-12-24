@@ -27,6 +27,7 @@ pub use reovim_ui::{
     terminal, terminfo, tui, ui, ui_client,
 };
 
+mod completion_names;
 mod upcall_checks;
 mod upcall_checks_all;
 
