@@ -1471,25 +1471,18 @@ fn flush_large_file_cached_bytes(buf: &mut LiveBufferMut<'_>) {
 /// Flushes a dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore` and releases
 /// the cached line buffer (matching `reovim_ml_flush` invariants) so `large_file::stream_write_fd`
 /// observes the latest edit without leaking `(*l).text`.
-///
-/// # Safety
-/// `b` must be a live main-thread `buf_T *`.
-pub unsafe fn sync_dirty_large_file_line(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live main-thread `buf_T *`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return;
-    };
-    if !is_large_file(&buf) {
+pub fn sync_dirty_large_file_line(buf: &mut LiveBufferMut<'_>) {
+    if !is_large_file(buf) {
         return;
     }
     {
-        let l = lines_mut(&mut buf);
+        let l = lines_mut(buf);
         if l.number == 0 || l.file.is_null() || (l.flags & 2) == 0 || l.text.is_null() {
             return;
         }
     }
-    flush_large_file_cached_bytes(&mut buf);
-    let l = lines_mut(&mut buf);
+    flush_large_file_cached_bytes(buf);
+    let l = lines_mut(buf);
     if l.flags & (2 | 16) != 0 {
         l.free_cached_text();
     }

@@ -1661,7 +1661,9 @@ fn buf_write(
                                     && live_buf.read(buf::EOL) == 0));
                         // Flush any dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore`
                         // before streaming directly from its piece-table spans.
-                        reovim_storage::memline::sync_dirty_large_file_line(buffer);
+                        if let Some(mut written) = LiveBufferMut::from_raw(buffer) {
+                            reovim_storage::memline::sync_dirty_large_file_line(&mut written);
+                        }
                         let want_dos = file_format == super::WRITE_EOL_DOS;
                         match reovim_storage::large_file::stream_write_fd(
                             buffer,
