@@ -459,7 +459,7 @@ fn normal_get_command_count(s: &mut NormalState) -> bool {
 }
 
 fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
-    let pos = crate::value::normal_mode::retired::callbacks::cursor_pos();
+    let pos = cursor();
     let visual = reovim_base::editor_globals::visual_active();
     let restart = reovim_base::editor_globals::restart_edit() != 0;
     let same_visual_pos = visual && s.old_pos.line == pos.line && s.old_pos.col == pos.col;

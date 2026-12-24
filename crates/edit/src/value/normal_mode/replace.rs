@@ -50,7 +50,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 let col = cursor::reovim_getviscol();
                 cursor::reovim_coladvance_force(if chr == 0 { col + count } else { col });
                 if chr == 0 {
-                    (*cursor()).col -= count;
+                    update_cursor(|pos| pos.col -= count);
                 }
             }
         }
@@ -102,7 +102,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::normal_mode::host::current_buf(),
             )
-            .field(BUF_OP_START) = *cursor();
+            .field(BUF_OP_START) = cursor();
             let state = *crate::value::normal_mode::host::state();
             if cap.composing_length > 0 {
                 crate::value::normal_mode::retired::AppendToRedobuff(
@@ -114,12 +114,12 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             for _ in 0..count {
                 *crate::value::normal_mode::host::state() = 0x110; // MODE_REPLACE
                 if matches!(c, 5 | 25) {
-                    let other = (*cursor()).line + if c == 25 { -1 } else { 1 };
+                    let other = cursor().line + if c == 25 { -1 } else { 1 };
                     let copied = edit::text::reovim_ins_copychar(other);
                     if copied != 0 {
                         change::reovim_change_insert_character(copied);
                     } else {
-                        (*cursor()).col += 1;
+                        update_cursor(|pos| pos.col += 1);
                     }
                 } else if cap.composing_length != 0 {
                     change::reovim_change_insert_character_bytes(
@@ -131,7 +131,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 }
                 *crate::value::normal_mode::host::state() = state;
             }
-            (*cursor()).col -= 1;
+            update_cursor(|pos| pos.col -= 1);
             crate::value::normal_mode::retired::mb_adjust_cursor();
             const BUF_OP_END: reovim_state::typed_refs::FieldOffset<
                 reovim_state::typed_refs::BufferTag,
@@ -140,7 +140,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::normal_mode::host::current_buf(),
             )
-            .field(BUF_OP_END) = *cursor();
+            .field(BUF_OP_END) = cursor();
             set_curswant_later(true);
             edit::reovim_set_last_insert(c);
         }

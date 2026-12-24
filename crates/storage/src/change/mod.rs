@@ -493,7 +493,10 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_characters(count: i32, fix:
     // SAFETY: Current cursor points into the NUL-terminated cached line.
     unsafe {
         let mut bytes = 0;
-        let mut tail = CStr::from_ptr(memline::reovim_ml_position(cursor()).cast()).to_bytes();
+        let mut tail = CStr::from_ptr(
+            memline::reovim_ml_position(&reovim_base::window_cursor::cursor()).cast(),
+        )
+        .to_bytes();
         let mut i = 0;
         while i < count && !tail.is_empty() {
             let len =
@@ -512,7 +515,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_character(fix: bool) -> i32
     // SAFETY: Main-thread current cursor and line buffer are live.
     unsafe {
         retired::mb_adjust_cursor();
-        if *memline::reovim_ml_position(cursor()) == 0 {
+        if *memline::reovim_ml_position(&reovim_base::window_cursor::cursor()) == 0 {
             0
         } else {
             reovim_change_delete_characters(1, i32::from(fix))

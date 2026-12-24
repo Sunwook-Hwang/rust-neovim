@@ -174,7 +174,7 @@ pub unsafe fn reovim_find_ident_under_cursor(
 ) -> usize {
     unsafe {
         let mut col = 0;
-        let current = *cursor();
+        let current = cursor();
         let len = find_ident_at_pos(
             *crate::value::normal_mode::host::current_win(),
             current.line,
@@ -188,7 +188,7 @@ pub unsafe fn reovim_find_ident_under_cursor(
             flags,
         );
         if !offset.is_null() {
-            *offset = (*cursor()).col - col;
+            *offset = cursor().col - col;
         }
         len
     }
@@ -258,7 +258,7 @@ pub unsafe fn reovim_find_decl(
             pattern.extend_from_slice(br"\>");
         }
         pattern.push(0);
-        let origin = *cursor();
+        let origin = cursor();
         let wrap = reovim_base::option_values::WRAPSCAN.replace(false);
         let smart = reovim_base::option_values::SMARTCASE.replace(false);
         let mut inclusive = false;
@@ -267,11 +267,11 @@ pub unsafe fn reovim_find_decl(
             || !textobject::reovim_findpar(&mut inclusive, BACKWARD, 1, i32::from(b'{'), false)
         {
             crate::value::normal_mode::retired::setpcmark();
-            (*cursor()).line = 1;
+            set_cursor_line(1);
             paragraph_line = 1;
         } else {
-            paragraph_line = (*cursor()).line;
-            while (*cursor()).line > 1 {
+            paragraph_line = cursor().line;
+            while cursor().line > 1 {
                 let mut p =
                     (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>();
                 while matches!(*p, b' ' | b'\t') {
@@ -280,16 +280,17 @@ pub unsafe fn reovim_find_decl(
                 if *p == 0 {
                     break;
                 }
-                (*cursor()).line -= 1;
+                update_cursor(|pos| pos.line -= 1);
             }
         }
-        (*cursor()).col = 0;
+        set_cursor_col(0);
         let mut candidate = None;
         let found = loop {
-            let matched = crate::search::patterns::reovim_searchit(
+            let mut at = cursor();
+            let found = crate::search::patterns::reovim_searchit(
                 *crate::value::normal_mode::host::current_win(),
                 *crate::value::normal_mode::host::current_buf(),
-                cursor(),
+                &raw mut at,
                 ptr::null_mut(),
                 FORWARD,
                 pattern.as_mut_ptr(),
@@ -298,17 +299,17 @@ pub unsafe fn reovim_find_decl(
                 flags,
                 2,
                 ptr::null_mut(),
-            ) != 0
-                && (*cursor()).line < origin.line;
-            if !matched {
+            ) != 0;
+            set_cursor(at);
+            if !found || cursor().line >= origin.line {
                 if let Some(pos) = candidate {
-                    *cursor() = pos;
+                    set_cursor(pos);
                     break true;
                 }
                 break false;
             }
             if this_block {
-                let travel = i64::from(origin.line - (*cursor()).line + 1);
+                let travel = i64::from(origin.line - cursor().line + 1);
                 let end = crate::search::patterns::reovim_findmatchlimit(
                     ptr::null_mut(),
                     i32::from(b'}'),
@@ -316,7 +317,7 @@ pub unsafe fn reovim_find_decl(
                     travel,
                 );
                 if !end.is_null() && (*end).line < origin.line {
-                    *cursor() = *end;
+                    set_cursor(*end);
                     continue;
                 }
             }
@@ -324,11 +325,11 @@ pub unsafe fn reovim_find_decl(
             if crate::value::normal_mode::retired::callbacks::comment_leader(
                 core::ffi::CStr::from_ptr(cur_line.cast()),
             ) {
-                (*cursor()).line += 1;
-                (*cursor()).col = 0;
+                update_cursor(|pos| pos.line += 1);
+                set_cursor_col(0);
                 continue;
             }
-            let offset = (*cursor()).col;
+            let offset = cursor().col;
             let valid = if offset <= 0 {
                 true
             } else {
@@ -338,26 +339,26 @@ pub unsafe fn reovim_find_decl(
                 )
             };
             if !valid && let Some(pos) = candidate {
-                *cursor() = pos;
+                set_cursor(pos);
                 break true;
             }
             if valid && !local {
                 break true;
             }
-            if valid && (*cursor()).line >= paragraph_line {
+            if valid && cursor().line >= paragraph_line {
                 if let Some(pos) = candidate {
-                    *cursor() = pos;
+                    set_cursor(pos);
                 }
                 break true;
             }
-            candidate = valid.then(|| *cursor());
+            candidate = valid.then(|| cursor());
             flags &= !0x100; // SEARCH_START
         };
         if found {
             set_curswant_later(true);
             crate::value::normal_mode::retired::reset_search_dir();
         } else {
-            *cursor() = origin;
+            set_cursor(origin);
         }
         reovim_base::option_values::WRAPSCAN.set(wrap);
         reovim_base::option_values::SMARTCASE.set(smart);
@@ -505,9 +506,10 @@ pub fn reovim_nv_ident(cap: &mut Command) {
         let mut skip = 0;
         if searching {
             crate::value::normal_mode::retired::setpcmark();
-            (*cursor()).col = p
-                .offset_from((crate::value::normal_mode::retired::get_cursor_line_ptr)().cast())
-                as i32;
+            set_cursor_col(
+                p.offset_from((crate::value::normal_mode::retired::get_cursor_line_ptr)().cast())
+                    as i32,
+            );
             if !g && crate::value::normal_mode::retired::vim_iswordp(p) {
                 command.extend_from_slice(br"\<");
             }

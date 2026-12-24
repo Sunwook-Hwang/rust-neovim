@@ -348,9 +348,7 @@ pub(in crate::value::normal_mode) fn with_curbuf_mut<R>(
     f(&mut live)
 }
 
-pub(in crate::value::normal_mode) fn cursor_pos() -> Pos {
-    with_curwin(|w| w.read(reovim_state::typed_refs::win::CURSOR))
-}
+use reovim_base::window_cursor::cursor;
 
 pub(in crate::value::normal_mode) fn visual_pos() -> Pos {
     reovim_base::editor_globals::VISUAL.get()
@@ -842,7 +840,7 @@ pub(in crate::value::normal_mode) fn prompt_before_start() -> bool {
     if !curbuf_is_prompt() {
         return false;
     }
-    let cursor_line = cursor_pos().line;
+    let cursor_line = cursor().line;
     let prompt_line = with_curbuf(|b| b.read(reovim_state::typed_refs::buf::PROMPT_START_LINE));
     cursor_line < prompt_line
 }
@@ -869,7 +867,7 @@ pub(in crate::value::normal_mode) fn save_changedtick_i() {
     });
 }
 pub(in crate::value::normal_mode) fn move_to_fold_edge(first: bool) {
-    let lnum = cursor_pos().line;
+    let lnum = cursor().line;
     let (fold_first, fold_last) = fold_range(lnum);
     let target = if first { fold_first } else { fold_last };
     with_curwin_mut(|w| {
@@ -931,7 +929,7 @@ pub(in crate::value::normal_mode) fn vcols(
     (*left, *right) = compute_vcols_bounds(from1, to1, from2, to2, sel_exclusive);
 }
 pub(in crate::value::normal_mode) fn save_cursor() -> bool {
-    let (top, bot) = cursor_save_bounds(cursor_pos().line);
+    let (top, bot) = cursor_save_bounds(cursor().line);
     save(top, bot)
 }
 pub(in crate::value::normal_mode) fn save_sub(lnum: i32) -> bool {

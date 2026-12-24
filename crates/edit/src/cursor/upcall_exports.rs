@@ -47,16 +47,16 @@ e!(reovim_upcall_l5c_check_cursor, (a: V), cr::entry_check_cursor(a));
 e!(reovim_upcall_l5c_check_cursor_col, (a: V), cr::entry_check_cursor_col(a));
 e!(reovim_upcall_l5c_check_cursor_lnum, (a: V), cr::entry_check_cursor_lnum(a));
 e!(reovim_upcall_l5c_check_pos, (a: V, b: *mut Position), cr::entry_check_pos(a, b));
-e!(
+e!(safe
     reovim_upcall_l5c_check_visual_pos,
     (),
     cr::entry_check_visual_pos()
 );
 e!(reovim_upcall_l5c_coladvance, (a: V, b: N) -> N, cr::entry_coladvance(a, b));
-e!(reovim_upcall_l5c_coladvance_force, (a: N) -> N, cr::entry_coladvance_force(a));
-e!(reovim_upcall_l5c_get_cursor_line_ptr, () -> *mut u8, cr::entry_get_cursor_line_ptr());
-e!(reovim_upcall_l5c_get_cursor_pos_ptr, () -> *mut u8, cr::entry_get_cursor_pos_ptr());
-e!(reovim_upcall_l5c_getviscol, () -> N, cr::entry_getviscol());
+e!(safe reovim_upcall_l5c_coladvance_force, (a: N) -> N, cr::entry_coladvance_force(a));
+e!(safe reovim_upcall_l5c_get_cursor_line_ptr, () -> *mut u8, cr::entry_get_cursor_line_ptr());
+e!(safe reovim_upcall_l5c_get_cursor_pos_ptr, () -> *mut u8, cr::entry_get_cursor_pos_ptr());
+e!(safe reovim_upcall_l5c_getviscol, () -> N, cr::entry_getviscol());
 e!(safe reovim_upcall_l5c_gchar_cursor, () -> N, c::reovim_gchar_cursor());
 e!(reovim_upcall_l5c_getvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N), pr::entry_getvcol(a, b, c, d, e));
 e!(reovim_upcall_l5c_getvvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N), pr::entry_getvvcol(a, b, c, d, e));

@@ -23,8 +23,9 @@ pub(crate) fn cursor_character() -> i32 {
 pub(crate) use crate::storage::memline::reovim_ml_position_char as character_at;
 #[inline]
 pub(crate) fn increment() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor` is live.
-    unsafe { crate::storage::memline::reovim_ml_increment(cursor()) }
+    reovim_base::window_cursor::update_cursor(|pos| {
+        crate::storage::memline::reovim_ml_increment(pos)
+    })
 }
 pub(crate) use crate::cursor::reovim_check_cursor_col as check_column;
 pub(crate) use crate::cursor::reovim_check_visual_pos as check_visual;

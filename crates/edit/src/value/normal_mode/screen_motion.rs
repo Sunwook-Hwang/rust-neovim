@@ -16,7 +16,6 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
     // SAFETY: Single-threaded editor runtime; `curwin`, cursor, fold, and option globals are live.
     unsafe {
         let w = *crate::value::normal_mode::host::current_win();
-        let pos = cursor();
         let want = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::CURSWANT);
         let virt = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -29,7 +28,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
         let at_end = width != 0 && *want == MAXCOL;
         oa.motion = 0;
         oa.inclusive = *want == MAXCOL;
-        let mut length = plines::reovim_linetabsize(w, (*pos).line);
+        let mut length = plines::reovim_linetabsize(w, cursor().line);
         let mut success = true;
         let folded = |line| crate::fold::reovim_fold_has(w, line, ptr::null_mut(), ptr::null_mut());
         if width != 0 {
@@ -47,19 +46,19 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
             }
             for _ in 0..dist {
                 if dir == BACKWARD {
-                    if *want >= first && !folded((*pos).line) {
+                    if *want >= first && !folded(cursor().line) {
                         *want -= cont;
-                    } else if (*pos).line <= 1 {
+                    } else if cursor().line <= 1 {
                         success = false;
                         break;
                     } else {
                         motion::reovim_cursor_up_inner(w, 1, skip);
-                        length = plines::reovim_linetabsize(w, (*pos).line);
+                        length = plines::reovim_linetabsize(w, cursor().line);
                         *want += row_end(length, first, cont) - first;
                     }
-                } else if *want + cont < row_end(length, first, cont) && !folded((*pos).line) {
+                } else if *want + cont < row_end(length, first, cont) && !folded(cursor().line) {
                     *want += cont;
-                } else if (*pos).line >= line_count() {
+                } else if cursor().line >= line_count() {
                     success = false;
                     break;
                 } else {
@@ -68,7 +67,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
                     if *want >= first {
                         *want -= cont;
                     }
-                    length = plines::reovim_linetabsize(w, (*pos).line);
+                    length = plines::reovim_linetabsize(w, cursor().line);
                 }
             }
         }
@@ -79,7 +78,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
                 *want
             },
         );
-        if (*pos).col > 0
+        if cursor().col > 0
             && reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::WRAP)
                 != 0
@@ -110,7 +109,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
                     (*want - first) % cont > cont / 2
                 })
             {
-                (*pos).col -= 1;
+                update_cursor(|pos| pos.col -= 1);
             }
         }
         if at_end {
@@ -148,7 +147,7 @@ pub fn reovim_nv_g_home_m_cmd(cap: &mut Command) {
             let skip = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::SKIPCOL);
             if skip > 0
-                && (*cursor()).line
+                && cursor().line
                     == reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                         .read(reovim_state::typed_refs::win::TOPLINE)
             {
@@ -202,7 +201,6 @@ pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
         let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::VIEW_WIDTH);
         let first = width - vp::reovim_win_col_off(w);
-        let pos = cursor();
         let count = cap.count_one;
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::WRAP)
@@ -222,8 +220,8 @@ pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
                 }
                 crate::value::normal_mode::retired::callbacks::col_advance(col);
                 vp::reovim_update_curswant_force();
-                if (*pos).col > 0 && *virt > col {
-                    (*pos).col -= 1;
+                if cursor().col > 0 && *virt > col {
+                    update_cursor(|pos| pos.col -= 1);
                 }
             } else if !nv_screengo(oa, FORWARD, count - 1, false) {
                 clearopbeep(oa);
@@ -236,19 +234,25 @@ pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
                 .read(reovim_state::typed_refs::win::LEFTCOL)
                 + first;
             crate::value::normal_mode::retired::callbacks::col_advance(end - 1);
-            if (*pos).col > 0
+            if cursor().col > 0
                 && crate::value::normal_mode::retired::utf_ptr2cells(
                     crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
                 ) > 1
             {
                 let mut col = 0;
-                plines::reovim_getvvcol(w, pos, ptr::null_mut(), ptr::null_mut(), &mut col);
+                plines::reovim_getvvcol(
+                    w,
+                    &mut cursor(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    &mut col,
+                );
                 if col
                     >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                         .read(reovim_state::typed_refs::win::LEFTCOL)
                         + first
                 {
-                    (*pos).col -= 1;
+                    update_cursor(|pos| pos.col -= 1);
                 }
             }
             vp::reovim_update_curswant_force();
@@ -271,7 +275,6 @@ pub fn reovim_nv_scroll(cap: &mut Command) {
         let w = *crate::value::normal_mode::host::current_win();
         cap.operator.motion = 1;
         crate::value::normal_mode::retired::setpcmark();
-        let pos = cursor();
         let top = || {
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::TOPLINE)
@@ -287,20 +290,22 @@ pub fn reovim_nv_scroll(cap: &mut Command) {
         let count = cap.count_one - 1;
         if cap.character == i32::from(b'L') {
             vp::reovim_validate_botline_win(w);
-            (*pos).line = bottom() - 1;
-            if count >= (*pos).line {
-                (*pos).line = 1;
+            set_cursor_line(bottom() - 1);
+            if count >= cursor().line {
+                set_cursor_line(1);
             } else if concealed() {
                 let mut remaining = count;
-                while remaining > 0 && (*pos).line > top() {
-                    fold((*pos).line, &raw mut (*pos).line, ptr::null_mut());
-                    remaining += i32::from(hidden((*pos).line)) - 1;
-                    if (*pos).line > top() {
-                        (*pos).line -= 1;
+                while remaining > 0 && cursor().line > top() {
+                    let mut line = cursor().line;
+                    fold(line, &raw mut line, ptr::null_mut());
+                    set_cursor_line(line);
+                    remaining += i32::from(hidden(cursor().line)) - 1;
+                    if cursor().line > top() {
+                        update_cursor(|pos| pos.line -= 1);
                     }
                 }
             } else {
-                (*pos).line -= count;
+                update_cursor(|pos| pos.line -= count);
             }
         } else {
             let mut n = count;
@@ -348,7 +353,7 @@ pub fn reovim_nv_scroll(cap: &mut Command) {
                 }
                 n = line - top();
             }
-            (*pos).line = (top() + n).min(line_count());
+            set_cursor_line((top() + n).min(line_count()));
         }
         if cap.operator.operation == OP_NOP {
             vp::scroll::reovim_cursor_correct(w);

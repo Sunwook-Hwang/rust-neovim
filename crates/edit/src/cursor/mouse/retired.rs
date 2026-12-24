@@ -54,18 +54,18 @@ pub static reovim_mouse_native_callbacks: [NativeCallback; 2] = [
 // C entry points of the retired file.
 macro_rules! entry {
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,safe $body:expr)=>{
-        entry!(@emit $c,$name,($($arg:$ty),*)->$ret,$body);
+        entry!(@emit [] $c,$name,($($arg:$ty),*)->$ret,$body);
     };
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(@emit $c,$name,($($arg:$ty),*)->$ret,{
+        entry!(@emit [unsafe] $c,$name,($($arg:$ty),*)->$ret,{
             // SAFETY: Caller upholds the C entry-point contract of the retired `mouse.c`.
             unsafe{$body}
         });
     };
-    (@emit $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+    (@emit [$($uns:tt)*] $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Retains the C entry point of the retired `mouse.c`; same contract as the C function.
-        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+        #[unsafe(export_name = $c)] pub $($uns)* extern "C" fn $name($($arg:$ty),*)->$ret{$body}
     };
 }
 type Window = *mut c_void;

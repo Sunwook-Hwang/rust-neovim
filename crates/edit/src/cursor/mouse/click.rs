@@ -815,11 +815,9 @@ pub unsafe fn reovim_do_mouse(
                         reovim_base::editor_globals::VISUAL.update(super::word_end);
                     } else {
                         reovim_base::editor_globals::VISUAL.update(super::word_start);
-                        let p = crate::storage::memline::reovim_ml_position(position(
-                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                                *crate::value::window::host::current_win(),
-                            ),
-                        ));
+                        let p = crate::storage::memline::reovim_ml_position(
+                            &reovim_base::window_cursor::cursor(),
+                        );
                         if reovim_base::option_values::SELECTION.first_byte() == b'e' && *p != 0 {
                             (*position(
                                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(

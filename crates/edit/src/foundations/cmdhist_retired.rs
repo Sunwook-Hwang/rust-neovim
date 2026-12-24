@@ -187,19 +187,19 @@ pub mod input_hf {
 
 macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {
-        entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, $body);
+        entry!(@emit [] $c, $name, ($($arg: $ty),*) -> $ret, $body);
     };
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, {
+        entry!(@emit [unsafe] $c, $name, ($($arg: $ty),*) -> $ret, {
             // SAFETY: Caller upholds the C entry-point contract of the retired `cmdhist.c`.
             unsafe { $body }
         });
     };
-    (@emit $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+    (@emit [$($uns:tt)*] $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Retains the C entry point of the retired `cmdhist.c`; same contract as the C function.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub $($uns)* extern "C" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
     };

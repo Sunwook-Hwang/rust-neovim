@@ -15,8 +15,9 @@ pub(crate) mod edit_hf {
     pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd as show_command;
     #[inline(always)]
     pub(crate) fn decrement() -> i32 {
-        // SAFETY: Single-threaded editor runtime; `curwin->w_cursor` is live.
-        unsafe { crate::storage::memline::reovim_ml_decrement(cursor()) }
+        reovim_base::window_cursor::update_cursor(|pos| {
+            crate::storage::memline::reovim_ml_decrement(pos)
+        })
     }
 }
 

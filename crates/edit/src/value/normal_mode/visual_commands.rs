@@ -39,7 +39,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
             return;
         }
         if cap.count > 0 && reovim_base::editor_globals::resel_visual_mode() != 0 {
-            reovim_base::editor_globals::VISUAL.set(*cursor());
+            reovim_base::editor_globals::VISUAL.set(cursor());
             reovim_base::editor_globals::set_visual_active(true);
             reovim_base::editor_globals::set_visual_reselect(1);
             if cap.argument == 0 {
@@ -54,9 +54,11 @@ pub fn reovim_nv_visual(cap: &mut Command) {
             let count = cap.count;
             let lines = reovim_base::editor_globals::resel_visual_line_count();
             if reovim_base::editor_globals::resel_visual_mode() != i32::from(b'v') || lines > 1 {
-                (*cursor()).line = (*cursor())
-                    .line
-                    .wrapping_add(lines.wrapping_mul(count).wrapping_sub(1));
+                set_cursor_line(
+                    cursor()
+                        .line
+                        .wrapping_add(lines.wrapping_mul(count).wrapping_sub(1)),
+                );
                 crate::value::normal_mode::retired::callbacks::check_cursor_cb();
             }
             reovim_base::editor_globals::set_visual_mode(
@@ -84,13 +86,13 @@ pub fn reovim_nv_visual(cap: &mut Command) {
                 *want = MAXCOL;
                 crate::value::normal_mode::retired::callbacks::col_advance(MAXCOL);
             } else if reovim_base::editor_globals::visual_mode() == CTRL_V {
-                let line = (*cursor()).line;
-                (*cursor()).line = reovim_base::editor_globals::VISUAL.get().line;
+                let line = cursor().line;
+                set_cursor_line(reovim_base::editor_globals::VISUAL.get().line);
                 viewport::reovim_update_curswant_force();
                 *want = (*want)
                     .wrapping_add(col.wrapping_mul(count))
                     .wrapping_sub(1);
-                (*cursor()).line = line;
+                set_cursor_line(line);
                 if reovim_base::option_values::SELECTION.first_byte() == b'e' {
                     *want = (*want).wrapping_add(1);
                 }
@@ -139,10 +141,8 @@ pub fn reovim_get_visual_text(
         if reovim_base::editor_globals::visual_mode() != i32::from(b'V') {
             unadjust_for_sel();
         }
-        let mut visual = reovim_base::editor_globals::VISUAL.get();
-        let vis: *mut Pos = &raw mut visual;
-        let cur = cursor();
-        if (*vis).line != (*cur).line {
+        let visual = reovim_base::editor_globals::VISUAL.get();
+        if visual.line != cursor().line {
             if let Some(cap) = cap {
                 clearopbeep(&mut cap.operator);
             }
@@ -152,16 +152,16 @@ pub fn reovim_get_visual_text(
             *out = (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast();
             *length = (crate::value::normal_mode::retired::get_cursor_line_len)() as usize;
         } else {
-            let (first, last) = if ((*cur).col, (*cur).extra) < ((*vis).col, (*vis).extra) {
-                (cur, vis)
+            let (first, last) = if (cursor().col, cursor().extra) < (visual.col, visual.extra) {
+                (cursor(), visual)
             } else {
-                (vis, cur)
+                (visual, cursor())
             };
-            *out = crate::value::normal_mode::retired::ml_get_pos(first);
+            *out = crate::value::normal_mode::retired::ml_get_pos(&first);
             *length = if **out == 0 {
                 0
             } else {
-                let diff = ((*last).col - (*first).col) as usize;
+                let diff = (last.col - first.col) as usize;
                 diff + crate::value::normal_mode::retired::callbacks::char_len(
                     core::ffi::CStr::from_ptr((*out).add(diff).cast()),
                 ) as usize
@@ -260,11 +260,11 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             )
             .field(reovim_state::typed_refs::buf::PROMPT_MARK)
             .cast::<Position>();
-            if (*cursor()).line != start.line {
+            if cursor().line != start.line {
                 clearopbeep(&mut cap.operator);
                 return;
             }
-            (*cursor()).col = start.col;
+            set_cursor_col(start.col);
             cap.character = i32::from(b'P');
         }
         // All put command and register names are single-byte ASCII.
@@ -339,9 +339,9 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 Position,
             >::new(7704));
             let cursor_before_start = if reovim_base::editor_globals::visual_mode() == VISUAL_LINE {
-                (*cursor()).line < start.line
+                cursor().line < start.line
             } else {
-                (*cursor()).col < start.col
+                cursor().col < start.col
             };
             dir = if cursor_before_start {
                 FORWARD
@@ -379,7 +379,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             let end = buf_ref.field(BUF_VISUAL_END);
             *end = buf_ref.read(BUF_OP_END);
             if reovim_base::option_values::SELECTION.first_byte() == b'e' {
-                (crate::storage::memline::native::inc)(end);
+                crate::storage::memline::native::inc(&mut *end);
             }
         }
         if empty && *crate::storage::memline::reovim_ml_get(line_count()) == 0 {
@@ -389,8 +389,8 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 line_count() + 1,
                 1,
             );
-            if (*cursor()).line > line_count() {
-                (*cursor()).line = line_count();
+            if cursor().line > line_count() {
+                set_cursor_line(line_count());
                 crate::value::normal_mode::retired::callbacks::col_advance(MAXCOL);
             }
         }

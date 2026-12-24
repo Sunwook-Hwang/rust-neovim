@@ -288,14 +288,14 @@ pub fn reovim_unadjust_for_sel() -> bool {
     if selection_first_byte() != b'e' {
         return false;
     }
-    let cur = cursor_pos();
+    let cur = cursor();
     let mut vis = visual_pos();
     let key = |p: Pos| (p.line, p.col, p.extra);
     if key(vis) == key(cur) {
         return false;
     }
     if key(vis) < key(cur) {
-        with_cursor_mut(unadjust_for_sel_inner)
+        update_cursor(unadjust_for_sel_inner)
     } else {
         let backed = unadjust_for_sel_inner(&mut vis);
         set_visual_pos(vis);
@@ -306,7 +306,7 @@ use reovim_unadjust_for_sel as unadjust_for_sel;
 
 /// Include the character under the cursor for an exclusive Visual selection.
 pub fn reovim_adjust_for_sel(cap: &mut Command) {
-    let cur = cursor_pos();
+    let cur = cursor();
     let vis = visual_pos();
     let inclusive = with_operator(cap, |o| o.inclusive);
     if reovim_base::editor_globals::visual_active()
@@ -359,7 +359,7 @@ pub fn reovim_end_visual_mode() {
     // mouse state and the saved Visual area for "gv"
     retired::callbacks::end_visual_save();
     if !retired::callbacks::virtual_is_active() {
-        with_cursor_mut(|c| c.extra = 0);
+        update_cursor(|c| c.extra = 0);
     }
 
     may_clear_cmdline();
@@ -830,7 +830,7 @@ pub fn reovim_nv_findpar(cap: &mut Command) {
         clear_cap_op_beep(cap);
         return;
     }
-    with_cursor_mut(|c| c.extra = 0);
+    update_cursor(|c| c.extra = 0);
     if retired::callbacks::fdo_block_typed() && op_type(cap) == OP_NOP {
         retired::foldOpenCursor();
     }
@@ -931,7 +931,7 @@ pub fn reovim_v_visop(cap: &mut Command) {
         with_normal_runtime(|s| s.visual_mode_orig = reovim_base::editor_globals::visual_mode());
         reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
     } else if plan.set_curswant_maxcol {
-        set_curswant(MAXCOL);
+        window_cursor::current_mut().set_curswant(MAXCOL);
     }
     cap.character = plan.operator;
     nv_operator(cap);
@@ -1022,6 +1022,9 @@ const MARK_SET_VIEW: i32 = 8;
 const MARK_JUMP_LIST: i32 = 16;
 const CTRL_C: i32 = 3;
 const CTRL_G: i32 = 7;
+use reovim_base::window_cursor::{
+    self, cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
+};
 const TAB: i32 = 9;
 const CAR: i32 = 13;
 const CTRL_N: i32 = 14;
@@ -1034,37 +1037,6 @@ const FDO_PERCENT: usize = 2;
 const FDO_MARK: usize = 3;
 const FDO_JUMP: usize = 4;
 
-fn cursor() -> *mut Pos {
-    retired::callbacks::with_curwin_mut(|w| {
-        w.as_ref()
-            .field_ptr(reovim_state::typed_refs::win::CURSOR)
-            .cast::<Pos>()
-    })
-}
-fn cursor_pos() -> Pos {
-    retired::callbacks::cursor_pos()
-}
-fn with_cursor_mut<R>(f: impl FnOnce(&mut Pos) -> R) -> R {
-    retired::callbacks::with_curwin_mut(|w| {
-        let mut pos = w.read(reovim_state::typed_refs::win::CURSOR);
-        let res = f(&mut pos);
-        w.write(reovim_state::typed_refs::win::CURSOR, pos);
-        res
-    })
-}
-fn set_cursor_pos(pos: Pos) {
-    retired::callbacks::with_curwin_mut(|w| {
-        w.write(reovim_state::typed_refs::win::CURSOR, pos);
-    });
-}
-fn curswant() -> i32 {
-    retired::callbacks::with_curwin_mut(|w| w.read(reovim_state::typed_refs::win::CURSWANT))
-}
-fn set_curswant(col: i32) {
-    retired::callbacks::with_curwin_mut(|w| {
-        w.write(reovim_state::typed_refs::win::CURSWANT, col);
-    });
-}
 fn pos_eq(a: Pos, b: Pos) -> bool {
     a.line == b.line && a.col == b.col && a.extra == b.extra
 }
@@ -1081,9 +1053,7 @@ fn set_use_reg1(cap: &mut Command) {
     with_operator_mut(cap, |o| o.use_register_one = true);
 }
 fn set_curswant_later(on: bool) {
-    retired::callbacks::with_curwin_mut(|w| {
-        w.write(reovim_state::typed_refs::win::SET_CURSWANT, i32::from(on));
-    });
+    window_cursor::current_mut().set_curswant_outdated(on);
 }
 fn line_count() -> i32 {
     retired::callbacks::with_curbuf_mut(|b| b.as_ref().line_count())
@@ -1129,7 +1099,7 @@ fn trim_trailing_blank_col(line: &[u8], mut col: i32) -> i32 {
 
 /// Byte length of the character at the cursor, or `None` when on the trailing NUL.
 fn cursor_char_len() -> Option<i32> {
-    let pos = cursor_pos();
+    let pos = cursor();
     crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
         let tail = line.get(pos.col.max(0) as usize..)?;
         (!tail.is_empty()).then(|| {
@@ -1154,7 +1124,7 @@ pub fn reovim_nv_down(cap: &mut Command) {
             reovim_base::editor_globals::set_cmdwin_result(CAR);
         } else if retired::callbacks::buf_prompt()
             && cap.character == CAR
-            && cursor_pos().line == line_count()
+            && cursor().line == line_count()
         {
             // In a prompt buffer a <CR> in the last line invokes the callback.
             retired::prompt_invoke_callback();
@@ -1185,7 +1155,7 @@ pub fn reovim_nv_dollar(cap: &mut Command) {
         || crate::cursor::reovim_gchar_cursor() != 0
         || op_type(cap) == OP_NOP
     {
-        set_curswant(MAXCOL); // so we stay at the end
+        window_cursor::current_mut().set_curswant(MAXCOL); // so we stay at the end
     }
     let upd_topline = op_type(cap) == OP_NOP;
     if !(retired::callbacks::cursor_down_cb)(cap.count_one - 1, upd_topline) {
@@ -1199,7 +1169,7 @@ use reovim_nv_dollar as nv_dollar;
 /// Search commands "/" and "?".
 /// If cap->arg is true don't set PC mark.
 pub fn reovim_nv_search(cap: &mut Command) {
-    let save_cursor = cursor_pos();
+    let save_cursor = cursor();
 
     if cap.character == i32::from(b'?') && op_type(cap) == OP_ROT13 {
         // Translate "g??" to "g?g?"
@@ -1221,7 +1191,7 @@ pub fn reovim_nv_search(cap: &mut Command) {
 
     // SAFETY: `get_cmdline` returned a non-null NUL-terminated C string buffer.
     let pat = unsafe { core::ffi::CStr::from_ptr(buf).to_bytes() };
-    let moved = !pos_eq(save_cursor, cursor_pos());
+    let moved = !pos_eq(save_cursor, cursor());
     let opt = if cap.argument != 0 || moved {
         0
     } else {
@@ -1235,12 +1205,12 @@ use reovim_nv_search as nv_search;
 /// Handle "N" and "n" commands.
 /// cap->arg is SEARCH_REV for "N", 0 for "n".
 pub fn reovim_nv_next(cap: &mut Command) {
-    let old = cursor_pos();
+    let old = cursor();
     let mut wrapped = 0;
     let opt = SEARCH_MARK | cap.argument;
     let i = normal_search_slice(cap, 0, &[], opt, Some(&mut wrapped));
 
-    if i == 1 && wrapped == 0 && pos_eq(old, cursor_pos()) {
+    if i == 1 && wrapped == 0 && pos_eq(old, cursor()) {
         // Avoid getting stuck on the current cursor position, which can happen when
         // an offset is given and the cursor is on the last char in the buffer:
         // Repeat with count + 1.
@@ -1263,7 +1233,7 @@ fn normal_search_slice(
     opt: i32,
     wrapped: Option<&mut i32>,
 ) -> i32 {
-    let prev_cursor = cursor_pos();
+    let prev_cursor = cursor();
 
     set_motion(cap, MT_CHAR_WISE);
     set_inclusive(cap, false);
@@ -1280,14 +1250,14 @@ fn normal_search_slice(
         if i == 2 {
             set_motion(cap, MT_LINE_WISE);
         }
-        with_cursor_mut(|c| c.extra = 0);
+        update_cursor(|c| c.extra = 0);
         if fold_open_wanted(cap, FDO_SEARCH) {
             retired::foldOpenCursor();
         }
     }
 
     // Redraw the window to refresh the highlighted matches.
-    if !pos_eq(cursor_pos(), prev_cursor) {
+    if !pos_eq(cursor(), prev_cursor) {
         retired::callbacks::redraw_for_hlsearch();
     }
 
@@ -1361,7 +1331,7 @@ pub fn reovim_nv_csearch(cap: &mut Command) {
         && retired::callbacks::virtual_is_active()
         && cap.argument == FORWARD
         && (t_cmd || op_type(cap) != OP_NOP);
-    with_cursor_mut(|cur| {
+    update_cursor(|cur| {
         cur.extra = if is_tab_virtual {
             retired::callbacks::char_cells_minus_one(cur)
         } else {
@@ -1377,7 +1347,7 @@ use reovim_nv_csearch as nv_csearch;
 
 /// Handle Normal mode "%" command.
 pub fn reovim_nv_percent(cap: &mut Command) {
-    let lnum = cursor_pos().line;
+    let lnum = cursor().line;
 
     set_inclusive(cap, true);
     let n = cap.count;
@@ -1392,7 +1362,7 @@ pub fn reovim_nv_percent(cap: &mut Command) {
             // Beyond 21474836 lines, (count * 100 + 99) would overflow on
             // 32bits, so use a formula with less accuracy to avoid overflows.
             let target = percent_target_line(line_count(), n);
-            with_cursor_mut(|cur| cur.line = target);
+            update_cursor(|cur| cur.line = target);
             crate::input::edit::motion::reovim_beginline(BL_SOL | BL_FIX);
         }
     } else {
@@ -1404,14 +1374,14 @@ pub fn reovim_nv_percent(cap: &mut Command) {
             None => clear_cap_op_beep(cap),
             Some(pos) => {
                 crate::value::marks::reovim_setpcmark();
-                set_cursor_pos(Pos { extra: 0, ..pos });
+                set_cursor(Pos { extra: 0, ..pos });
                 set_curswant_later(true);
                 adjust_for_sel(cap);
             }
         }
     }
     if op_type(cap) == OP_NOP
-        && lnum != cursor_pos().line
+        && lnum != cursor().line
         && retired::callbacks::fdo_has(fdo_ids_table()[FDO_PERCENT])
         && reovim_base::editor_globals::key_typed()
     {
@@ -1437,7 +1407,7 @@ pub fn reovim_nv_brace(cap: &mut Command) {
     // Don't leave the cursor on the NUL past end of line. Unless we
     // didn't move it forward.
     with_operator_mut(cap, adjust_cursor);
-    with_cursor_mut(|c| c.extra = 0);
+    update_cursor(|c| c.extra = 0);
     if retired::callbacks::fdo_block_typed() && op_type(cap) == OP_NOP {
         retired::foldOpenCursor();
     }
@@ -1550,7 +1520,7 @@ pub fn reovim_nv_gomark(cap: &mut Command) {
 
     // May need to clear the coladd that a mark includes.
     if !retired::callbacks::virtual_is_active() {
-        with_cursor_mut(|c| c.extra = 0);
+        update_cursor(|c| c.extra = 0);
     }
 
     if op_type(cap) == OP_NOP
@@ -1755,7 +1725,7 @@ pub fn reovim_nv_operator(cap: &mut Command) {
         // double operator works on lines
         nv_lineop(cap);
     } else if !check_clear_cap_op(cap) {
-        let pos = cursor_pos();
+        let pos = cursor();
         with_operator_mut(cap, |o| {
             o.start = pos;
             o.operation = op;
@@ -1825,9 +1795,9 @@ pub fn reovim_nv_pipe(cap: &mut Command) {
     crate::input::edit::motion::reovim_beginline(0);
     if cap.count > 0 {
         retired::callbacks::col_advance(cap.count - 1);
-        set_curswant(cap.count - 1);
+        window_cursor::current_mut().set_curswant(cap.count - 1);
     } else {
-        set_curswant(0);
+        window_cursor::current_mut().set_curswant(0);
     }
     // keep curswant at the column where we wanted to go, not where
     // we ended; differs if line is too short
@@ -1857,13 +1827,13 @@ fn adjust_cursor(o: &mut OperatorArguments) {
     // - the column is > 0
     // - not in Visual mode or 'selection' is "o"
     // - 'virtualedit' is not "all" and not "onemore".
-    if cursor_pos().col > 0
+    if cursor().col > 0
         && crate::cursor::reovim_gchar_cursor() == 0
         && (!reovim_base::editor_globals::visual_active() || selection_first_byte() == b'o')
         && !retired::callbacks::virtual_is_active()
         && !retired::callbacks::ve_onemore()
     {
-        with_cursor_mut(|c| c.col -= 1);
+        update_cursor(|c| c.col -= 1);
         // prevent cursor from moving on the trail byte
         // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are live.
         unsafe {
@@ -1914,7 +1884,7 @@ pub fn reovim_nv_goto(cap: &mut Command) {
         lnum = cap.count;
     }
     lnum = lnum.max(1).min(total);
-    with_cursor_mut(|c| c.line = lnum);
+    update_cursor(|c| c.line = lnum);
     crate::input::edit::motion::reovim_beginline(BL_SOL | BL_FIX);
     if fold_open_wanted(cap, FDO_JUMP) {
         retired::foldOpenCursor();
@@ -1995,9 +1965,9 @@ pub fn reovim_nv_left(cap: &mut Command) {
                 && retired::callbacks::whichwrap_has(i32::from(b'b')))
                 || (c == i32::from(b'h') && retired::callbacks::whichwrap_has(i32::from(b'h')))
                 || (c == keys[K_LEFT] && retired::callbacks::whichwrap_has(i32::from(b'<'))))
-                && cursor_pos().line > 1
+                && cursor().line > 1
             {
-                let line = with_cursor_mut(|cur| {
+                let line = update_cursor(|cur| {
                     cur.line -= 1;
                     cur.line
                 });
@@ -2011,7 +1981,7 @@ pub fn reovim_nv_left(cap: &mut Command) {
                 let op = op_type(cap);
                 if (op == OP_DELETE || op == OP_CHANGE) && !retired::callbacks::line_empty(line) {
                     if let Some(len) = cursor_char_len() {
-                        with_cursor_mut(|cur| cur.col += len);
+                        update_cursor(|cur| cur.col += len);
                     }
                     cap.result |= CA_NO_ADJ_OP_END;
                 }
@@ -2061,7 +2031,7 @@ pub fn reovim_nv_right(cap: &mut Command) {
             //        'l' wraps to next line if 'whichwrap' has 'l'.
             // CURS_RIGHT wraps to next line if 'whichwrap' has '>'.
             let c = cap.character;
-            let cur_line = cursor_pos().line;
+            let cur_line = cursor().line;
             if ((c == i32::from(b' ') && retired::callbacks::whichwrap_has(i32::from(b's')))
                 || (c == i32::from(b'l') && retired::callbacks::whichwrap_has(i32::from(b'l')))
                 || (c == keys[K_RIGHT] && retired::callbacks::whichwrap_has(i32::from(b'>'))))
@@ -2074,7 +2044,7 @@ pub fn reovim_nv_right(cap: &mut Command) {
                 if op != OP_NOP && !inclusive && !retired::callbacks::line_empty(cur_line) {
                     set_inclusive(cap, true);
                 } else {
-                    with_cursor_mut(|cur| {
+                    update_cursor(|cur| {
                         cur.line += 1;
                         cur.col = 0;
                         cur.extra = 0;
@@ -2099,7 +2069,7 @@ pub fn reovim_nv_right(cap: &mut Command) {
             if retired::callbacks::virtual_is_active() {
                 oneright();
             } else if let Some(len) = cursor_char_len() {
-                with_cursor_mut(|cur| cur.col += len);
+                update_cursor(|cur| cur.col += len);
             }
         }
         n -= 1;
@@ -2138,7 +2108,7 @@ pub fn reovim_nv_join(cap: &mut Command) {
     }
 
     cap.count = cap.count.max(2); // default for join is two lines!
-    let cur_line = cursor_pos().line;
+    let cur_line = cursor().line;
     let total = line_count();
     if cur_line + cap.count - 1 > total {
         // can't join when on the last line
@@ -2271,7 +2241,7 @@ pub fn reovim_set_cursor_for_append_to_line() {
         retired::callbacks::col_advance(MAXCOL);
     } else {
         let rest = crate::cursor::reovim_get_cursor_pos_len();
-        with_cursor_mut(|cur| cur.col += rest);
+        update_cursor(|cur| cur.col += rest);
     }
 }
 use reovim_set_cursor_for_append_to_line as set_cursor_for_append_to_line;
@@ -2316,7 +2286,7 @@ pub fn reovim_n_opencmd(cap: &mut Command) {
     retired::callbacks::move_to_fold_edge(above);
     // trigger TextChangedI for the 'o/O' command
     retired::callbacks::save_changedtick_i();
-    let line = cursor_pos().line;
+    let line = cursor().line;
     if retired::callbacks::save(
         line - i32::from(above),
         line + i32::from(cap.character == i32::from(b'o')),
@@ -2341,10 +2311,10 @@ pub fn reovim_nv_gi_cmd(cap: &mut Command) {
     );
     let last = retired::callbacks::with_curbuf_mut(|b| b.read(BUF_LAST_INSERT));
     if last.line != 0 {
-        set_cursor_pos(last);
+        set_cursor(last);
         retired::callbacks::check_lnum();
         let len = crate::cursor::reovim_get_cursor_line_len();
-        with_cursor_mut(|cur| {
+        update_cursor(|cur| {
             if cur.col > len {
                 if retired::callbacks::virtual_is_active() {
                     cur.extra += cur.col - len;
@@ -2362,18 +2332,18 @@ use reovim_nv_gi_cmd as nv_gi_cmd;
 pub fn reovim_nv_g_underscore_cmd(cap: &mut Command) {
     set_motion(cap, MT_CHAR_WISE);
     set_inclusive(cap, true);
-    set_curswant(MAXCOL);
+    window_cursor::current_mut().set_curswant(MAXCOL);
     let upd_topline = op_type(cap) == OP_NOP;
     if !(retired::callbacks::cursor_down_cb)(cap.count_one - 1, upd_topline) {
         clear_cap_op_beep(cap);
         return;
     }
 
-    let pos = cursor_pos();
+    let pos = cursor();
     let new_col = crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
         trim_trailing_blank_col(line, pos.col)
     });
-    with_cursor_mut(|cur| cur.col = new_col);
+    update_cursor(|cur| cur.col = new_col);
     set_curswant_later(true);
     adjust_for_sel(cap);
 }
@@ -2392,7 +2362,7 @@ fn pos_before(a: Pos, b: Pos) -> bool {
 /// cap->arg is true for "E" and "W".
 pub fn reovim_nv_wordcmd(cap: &mut Command) {
     let mut flag = false;
-    let startpos = cursor_pos();
+    let startpos = cursor();
 
     // Set inclusive for the "E" and "e" command.
     let c = cap.character;
@@ -2429,7 +2399,7 @@ pub fn reovim_nv_wordcmd(cap: &mut Command) {
 
     // Don't leave the cursor on the NUL past the end of line. Unless we
     // didn't move it forward.
-    if pos_before(startpos, cursor_pos()) {
+    if pos_before(startpos, cursor()) {
         with_operator_mut(cap, adjust_cursor);
     }
 
@@ -2447,15 +2417,15 @@ use reovim_nv_wordcmd as nv_wordcmd;
 /// "o" and "O" in Visual mode: swap corners of the selection.
 pub fn reovim_v_swap_corners(c: i32) {
     if c == i32::from(b'O') && reovim_base::editor_globals::visual_mode() == CTRL_V {
-        let mut old_cursor = cursor_pos();
+        let mut old_cursor = cursor();
         let mut vis = visual_pos();
         let (mut left, mut right) = (0, 0);
         retired::callbacks::vcols(&mut old_cursor, &mut vis, &mut left, &mut right);
-        with_cursor_mut(|cur| cur.line = vis.line);
+        update_cursor(|cur| cur.line = vis.line);
         retired::callbacks::col_advance(left);
-        vis = cursor_pos();
+        vis = cursor();
 
-        with_cursor_mut(|cur| cur.line = old_cursor.line);
+        update_cursor(|cur| cur.line = old_cursor.line);
         // 'selection "exclusive" and cursor at right-bottom corner: move it
         // right one column
         let exclusive = selection_first_byte() == b'e';
@@ -2464,27 +2434,27 @@ pub fn reovim_v_swap_corners(c: i32) {
         } else {
             right
         };
-        set_curswant(want);
+        window_cursor::current_mut().set_curswant(want);
         retired::callbacks::col_advance(want);
-        let now = cursor_pos();
+        let now = cursor();
         if now.col == old_cursor.col
             && (!retired::callbacks::virtual_is_active() || now.extra == old_cursor.extra)
         {
-            with_cursor_mut(|cur| cur.line = vis.line);
+            update_cursor(|cur| cur.line = vis.line);
             if old_cursor.line <= vis.line && exclusive {
                 right += 1;
             }
             retired::callbacks::col_advance(right);
-            vis = cursor_pos();
+            vis = cursor();
 
-            with_cursor_mut(|cur| cur.line = old_cursor.line);
+            update_cursor(|cur| cur.line = old_cursor.line);
             retired::callbacks::col_advance(left);
-            set_curswant(left);
+            window_cursor::current_mut().set_curswant(left);
         }
         set_visual_pos(vis);
     } else {
-        let old_cursor = cursor_pos();
-        set_cursor_pos(visual_pos());
+        let old_cursor = cursor();
+        set_cursor(visual_pos());
         set_visual_pos(old_cursor);
         set_curswant_later(true);
     }
@@ -2499,7 +2469,7 @@ pub fn reovim_n_swapchar(cap: &mut Command) {
         return;
     }
 
-    if retired::callbacks::line_empty(cursor_pos().line)
+    if retired::callbacks::line_empty(cursor().line)
         && !retired::callbacks::whichwrap_has(i32::from(b'~'))
     {
         clear_cap_op_beep(cap);
@@ -2512,18 +2482,16 @@ pub fn reovim_n_swapchar(cap: &mut Command) {
         return;
     }
 
-    let startpos = cursor_pos();
+    let startpos = cursor();
     let mut n = cap.count_one;
     let op = op_type(cap);
     while n > 0 {
-        let cur = cursor_pos();
+        let cur = cursor();
         did_change |= crate::value::operators::swapchar(op, &cur);
         crate::cursor::reovim_inc_cursor();
         if crate::cursor::reovim_gchar_cursor() == 0 {
-            if retired::callbacks::whichwrap_has(i32::from(b'~'))
-                && cursor_pos().line < line_count()
-            {
-                let line = with_cursor_mut(|c| {
+            if retired::callbacks::whichwrap_has(i32::from(b'~')) && cursor().line < line_count() {
+                let line = update_cursor(|c| {
                     c.line += 1;
                     c.col = 0;
                     c.line
@@ -2544,7 +2512,7 @@ pub fn reovim_n_swapchar(cap: &mut Command) {
     retired::callbacks::check_cursor_cb();
     set_curswant_later(true);
     if did_change {
-        let mut end = cursor_pos();
+        let mut end = cursor();
         retired::callbacks::lines_changed(startpos.line, startpos.col, end.line + 1);
         if end.col > 0 {
             end.col -= 1;
@@ -2649,15 +2617,15 @@ pub fn reovim_nv_edit(cap: &mut Command) {
             // column otherwise, also to append after an unprintable char
             let ch = crate::cursor::reovim_gchar_cursor();
             if retired::callbacks::virtual_is_active()
-                && (cursor_pos().extra > 0 || ch == 0 || ch == TAB)
+                && (cursor().extra > 0 || ch == 0 || ch == TAB)
             {
-                with_cursor_mut(|cur| cur.extra += 1);
+                update_cursor(|cur| cur.extra += 1);
             } else if ch != 0 {
                 crate::cursor::reovim_inc_cursor();
             }
         }
 
-        if cursor_pos().extra != 0 && cap.character != i32::from(b'A') {
+        if cursor().extra != 0 && cap.character != i32::from(b'A') {
             // Pretend Insert mode here to allow the cursor on the
             // character past the end of the line
             let _state_guard = InsertStateGuard::enter();
@@ -2681,7 +2649,7 @@ pub fn reovim_n_start_visual_mode(c: i32) {
     {
         retired::callbacks::coladvance_virtcol();
     }
-    set_visual_pos(cursor_pos());
+    set_visual_pos(cursor());
 
     retired::foldAdjustVisual();
 
@@ -2721,10 +2689,10 @@ pub fn reovim_nv_gv_cmd(cap: &mut Command) {
     if reovim_base::editor_globals::visual_active() {
         let old_mode = reovim_base::editor_globals::visual_mode();
         reovim_base::editor_globals::set_visual_mode(mode);
-        let old_curswant = curswant();
-        set_curswant(saved_curswant);
-        let old_cursor = cursor_pos();
-        set_cursor_pos(start);
+        let old_curswant = window_cursor::current().curswant();
+        window_cursor::current_mut().set_curswant(saved_curswant);
+        let old_cursor = cursor();
+        set_cursor(start);
         let old_visual = visual_pos();
         retired::callbacks::with_curbuf_mut(|b| {
             b.write(BUF_VISUAL_MODE, old_mode);
@@ -2735,8 +2703,8 @@ pub fn reovim_nv_gv_cmd(cap: &mut Command) {
         });
     } else {
         reovim_base::editor_globals::set_visual_mode(mode);
-        set_curswant(saved_curswant);
-        set_cursor_pos(start);
+        window_cursor::current_mut().set_curswant(saved_curswant);
+        set_cursor(start);
     }
 
     reovim_base::editor_globals::set_visual_active(true);
@@ -2745,8 +2713,8 @@ pub fn reovim_nv_gv_cmd(cap: &mut Command) {
     // Set Visual to the start and w_cursor to the end of the Visual
     // area.  Make sure they are on an existing character.
     retired::callbacks::check_cursor_cb();
-    set_visual_pos(cursor_pos());
-    set_cursor_pos(end);
+    set_visual_pos(cursor());
+    set_cursor(end);
     retired::callbacks::check_cursor_cb();
     retired::callbacks::topline();
 

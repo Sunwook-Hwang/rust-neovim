@@ -608,11 +608,21 @@ pub(crate) fn reovim_search_pair(
                     first = position;
                 }
                 if equal(position, found) {
+                    let mut next = reovim_base::Position {
+                        line: position.line,
+                        col: position.column,
+                        extra: position.added,
+                    };
                     if direction == -1 {
-                        funcs_retired::native::decl((&raw mut position).cast());
+                        funcs_retired::native::decl(&mut next);
                     } else {
-                        funcs_retired::native::incl((&raw mut position).cast());
+                        funcs_retired::native::incl(&mut next);
                     }
+                    position = Position {
+                        line: next.line,
+                        column: next.col,
+                        added: next.extra,
+                    };
                 }
                 found = position;
                 options &= !SEARCH_START;

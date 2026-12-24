@@ -41,12 +41,12 @@ e!(
     (a: *mut u8),
     crate::foundations::state_retired::entry_get_mode(a)
 );
-e!(
+e!(safe
     reovim_upcall_l5i_st_get_was_safe_state,
     () -> B,
     crate::foundations::state_retired::entry_get_was_safe_state()
 );
-e!(
+e!(safe
     reovim_upcall_l5i_h_get_history_arg,
     (a: &reovim_base::expand::Expand, b: N) -> *mut u8,
     crate::foundations::cmdhist_retired::entry_get_history_arg(a, b)

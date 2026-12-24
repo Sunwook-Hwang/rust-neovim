@@ -263,7 +263,7 @@ fn measure_visual_chars(first: &Pos, last: &Pos, inclusive_end: bool) -> (i32, i
 }
 
 fn selection_size() {
-    let cur = crate::value::normal_mode::retired::callbacks::cursor_pos();
+    let cur = cursor();
     let anchor = crate::value::normal_mode::retired::callbacks::visual_pos();
     let cursor_last = (anchor.line, anchor.col, anchor.extra) < (cur.line, cur.col, cur.extra);
     let (top_line, bottom_line) = if cursor_last {

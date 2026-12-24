@@ -4197,19 +4197,12 @@ use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as cursor_shape;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;
 #[inline]
 fn move_position(pos: &mut crate::value::mbyte::Position, forward: bool, skipnul: bool) -> i32 {
-    // SAFETY: `pos` is a valid mutable `Position` reference on the main thread.
-    unsafe {
-        if forward {
-            if skipnul {
-                crate::storage::memline::reovim_ml_increment_skip(pos)
-            } else {
-                crate::storage::memline::reovim_ml_increment(pos)
-            }
-        } else if skipnul {
-            crate::storage::memline::reovim_ml_decrement_skip(pos)
-        } else {
-            crate::storage::memline::reovim_ml_decrement(pos)
-        }
+    use crate::storage::memline;
+    match (forward, skipnul) {
+        (true, true) => memline::reovim_ml_increment_skip(pos),
+        (true, false) => memline::reovim_ml_increment(pos),
+        (false, true) => memline::reovim_ml_decrement_skip(pos),
+        (false, false) => memline::reovim_ml_decrement(pos),
     }
 }
 use crate::upcalls_features::reovim_upcall_feat_fold_open_cursor as fold_open;

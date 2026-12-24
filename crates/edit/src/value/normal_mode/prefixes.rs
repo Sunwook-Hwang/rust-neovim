@@ -98,7 +98,7 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
                 cap.operator.inclusive = false;
                 let length = plines::reovim_linetabsize(
                     *crate::value::normal_mode::host::current_win(),
-                    (*cursor()).line,
+                    cursor().line,
                 );
                 let count = cap.count;
                 crate::value::normal_mode::retired::callbacks::col_advance(
@@ -160,7 +160,7 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
             }
             Some(b'q' | b'w' | b'~' | b'u' | b'U' | b'?' | b'@') => {
                 if matches!(k, Some(b'q' | b'w')) {
-                    cap.operator.cursor_start = *cursor();
+                    cap.operator.cursor_start = cursor();
                 }
                 nv_operator(cap);
             }
@@ -266,14 +266,14 @@ pub fn reovim_nv_zet(cap: &mut Command) {
             key,
             Some(b'+' | 13 | 10 | b't' | b'.' | b'z' | b'^' | b'-' | b'b')
         ) && cap.count != 0
-            && cap.count != (*cursor()).line
+            && cap.count != cursor().line
         {
             crate::value::normal_mode::retired::setpcmark();
-            (*cursor()).line = cap.count.min(line_count());
+            set_cursor_line(cap.count.min(line_count()));
             crate::value::normal_mode::retired::callbacks::check_col();
         }
         let win = || *crate::value::normal_mode::host::current_win();
-        let pos = || *cursor();
+        let pos = || cursor();
         let enabled = || field::<i32>(win(), crate::fold::host::enabled());
         let level = || field::<i64>(win(), crate::fold::host::foldlevel());
         let folded = || {
@@ -298,22 +298,20 @@ pub fn reovim_nv_zet(cap: &mut Command) {
             Some(b'+' | 10 | 13 | b't' | b'.' | b'z' | b'^' | b'-' | b'b') => {
                 if key == Some(b'+') && cap.count == 0 {
                     viewport::reovim_validate_botline_win(win());
-                    (*cursor()).line =
-                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                            .read(reovim_state::typed_refs::win::BOTLINE)
-                            .min(line_count());
+                    let below = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
+                        .read(reovim_state::typed_refs::win::BOTLINE);
+                    set_cursor_line(below.min(line_count()));
                 } else if key == Some(b'^') {
                     if cap.count != 0 {
                         viewport::scroll::reovim_scroll_cursor_bot(win(), 0, true);
-                        (*cursor()).line =
+                        set_cursor_line(
                             reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                                .read(reovim_state::typed_refs::win::TOPLINE);
+                                .read(reovim_state::typed_refs::win::TOPLINE),
+                        );
                     } else {
-                        (*cursor()).line =
-                            (reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                                .read(reovim_state::typed_refs::win::TOPLINE)
-                                - 1)
-                            .max(1);
+                        let top = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
+                            .read(reovim_state::typed_refs::win::TOPLINE);
+                        set_cursor_line((top - 1).max(1));
                     }
                 }
                 if !matches!(dispatch, Some(b't' | b'z' | b'b')) {
@@ -369,7 +367,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                         let out = &raw mut col;
                         plines::reovim_getvcol(
                             win(),
-                            cursor(),
+                            &mut cursor(),
                             if start { out } else { ptr::null_mut() },
                             ptr::null_mut(),
                             if start { ptr::null_mut() } else { out },

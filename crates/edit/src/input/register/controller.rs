@@ -409,7 +409,7 @@ pub unsafe fn reovim_op_yank_reg(
                 (*op_end()).col = i32::MAX;
             }
             if motion != 1 && !(*o).inclusive {
-                memline::reovim_ml_decrement_skip(op_end());
+                memline::reovim_ml_decrement_skip(&mut *op_end());
             }
         }
     }

@@ -81,7 +81,7 @@ e!(
 e!(safe reovim_upcall_l5i_nm_add_to_showcmd, (a: N) -> B, nm::showcmd::reovim_add_to_showcmd(a));
 e!(reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (a: V) -> B, nm::state::reovim_check_text_or_curbuf_locked(a.cast::<crate::input::buffer::OperatorArguments>().as_mut()));
 e!(safe reovim_upcall_l5i_nm_do_nv_ident, (a: N, b: N), nm::ident::reovim_do_nv_ident(a, b));
-e!(reovim_upcall_l5i_nm_cursor_line_len, () -> N, nmr::get_cursor_line_len());
+e!(safe reovim_upcall_l5i_nm_cursor_line_len, () -> N, nmr::get_cursor_line_len());
 e!(safe reovim_upcall_l5i_buf_beep_flush, (), ibr::beep_flush());
 e!(safe reovim_upcall_l5i_buf_stuff_empty, () -> B, ibr::stuff_empty());
 e!(reovim_upcall_l5i_buf_save_redobuff, (a: V), ibr::saveRedobuff(a.cast()));
@@ -247,16 +247,16 @@ e!(safe reovim_upcall_l5i_reg_get_unname, () -> N, irr::entry_get_unname_registe
 e!(safe reovim_upcall_l5i_reg_get_yank, (a: N, b: N) -> V, irr::entry_get_yank_register(a, b).cast());
 e!(safe reovim_upcall_l5i_reg_op_set_previous, (a: i8) -> B, irr::entry_op_reg_set_previous(a as c_char));
 e!(safe reovim_upcall_l5i_edit_beginline, (a: N), crate::input::edit::motion::reovim_beginline(a));
-e!(reovim_upcall_l5i_edit_get_literal, (a: B) -> N, ier::entry_get_literal(a));
+e!(safe reovim_upcall_l5i_edit_get_literal, (a: B) -> N, ier::entry_get_literal(a));
 e!(reovim_upcall_l5i_edit_has_event, (a: N) -> B, ie::text::has_event(a));
-e!(
+e!(safe
     reovim_upcall_l5i_edit_free_last_insert,
     (),
     ier::entry_free_last_insert()
 );
-e!(reovim_upcall_l5i_edit_prompt_text, () -> *mut u8, ier::entry_prompt_text());
+e!(safe reovim_upcall_l5i_edit_prompt_text, () -> *mut u8, ier::entry_prompt_text());
 e!(reovim_upcall_l5i_edit_replace_push, (a: *mut u8, b: usize), ier::entry_replace_push(a, b));
-e!(
+e!(safe
     reovim_upcall_l5i_edit_replace_push_nul,
     (),
     ier::entry_replace_push_nul()

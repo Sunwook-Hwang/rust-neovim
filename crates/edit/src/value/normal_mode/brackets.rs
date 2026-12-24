@@ -3,88 +3,85 @@ use super::*;
 use crate::{cursor::mouse::control::Command, input::buffer, search::patterns, spell::navigation};
 
 fn nv_bracket_block(cap: &mut Command, old: Position) {
-    // SAFETY: Single-threaded editor runtime; `curwin`/cursor/fold globals are initialized.
-    unsafe {
-        if cap.next == i32::from(b'*') {
-            cap.next = i32::from(b'/');
-        }
-        let backward = cap.character == i32::from(b'[');
-        let method = matches!(u8::try_from(cap.next), Ok(b'm' | b'M'));
-        let brace = if backward { b'{' } else { b'}' };
-        let target = if method { i32::from(brace) } else { cap.next };
-        let find = |operator: &mut OperatorArguments| {
-            patterns::find_match_limit(Some(operator), target, if backward { 1 } else { 2 }, 0)
+    if cap.next == i32::from(b'*') {
+        cap.next = i32::from(b'/');
+    }
+    let backward = cap.character == i32::from(b'[');
+    let method = matches!(u8::try_from(cap.next), Ok(b'm' | b'M'));
+    let brace = if backward { b'{' } else { b'}' };
+    let target = if method { i32::from(brace) } else { cap.next };
+    let find = |operator: &mut OperatorArguments| {
+        patterns::find_match_limit(Some(operator), target, if backward { 1 } else { 2 }, 0)
+    };
+    let mut last = None;
+    let mut previous = None;
+    for _ in 0..if method { 9999 } else { cap.count_one } {
+        let Some(pos) = find(&mut cap.operator) else {
+            if last.is_none() && !method {
+                clearopbeep(&mut cap.operator);
+            }
+            break;
         };
-        let mut last = None;
-        let mut previous = None;
-        for _ in 0..if method { 9999 } else { cap.count_one } {
-            let Some(pos) = find(&mut cap.operator) else {
-                if last.is_none() && !method {
+        previous = last;
+        last = Some(pos);
+        set_cursor(pos);
+    }
+    set_cursor(old);
+
+    let mut destination = last;
+    if method {
+        // [m and ]M need one fewer search when already inside a method.
+        let near = backward == (cap.next == i32::from(b'm'));
+        let mut count = cap.count_one;
+        destination = previous;
+        if let Some(pos) = previous {
+            set_cursor(pos);
+            count -= i32::from(near);
+        }
+        while count > 0 {
+            let stepped = if backward {
+                update_cursor(|pos| crate::value::textobject_retired::dec(pos))
+            } else {
+                update_cursor(|pos| crate::value::textobject_retired::inc(pos))
+            };
+            if stepped < 0 {
+                if destination.is_none() {
                     clearopbeep(&mut cap.operator);
                 }
                 break;
-            };
-            previous = last;
-            last = Some(pos);
-            *cursor() = pos;
+            }
+            let c = crate::value::normal_mode::retired::gchar_cursor();
+            if c != i32::from(b'{') && c != i32::from(b'}') {
+                continue;
+            }
+            if (c == target && near) || (count == 1 && !near) {
+                last = Some(cursor());
+                destination = last;
+                break;
+            }
+            if last.is_none() {
+                last = Some(cursor());
+                destination = last;
+            } else {
+                destination = find(&mut cap.operator);
+                let Some(pos) = destination else { break };
+                set_cursor(pos);
+            }
+            count -= 1;
         }
-        *cursor() = old;
-
-        let mut destination = last;
-        if method {
-            // [m and ]M need one fewer search when already inside a method.
-            let near = backward == (cap.next == i32::from(b'm'));
-            let mut count = cap.count_one;
-            destination = previous;
-            if let Some(pos) = previous {
-                *cursor() = pos;
-                count -= i32::from(near);
-            }
-            while count > 0 {
-                let stepped = if backward {
-                    crate::value::textobject_retired::dec(cursor())
-                } else {
-                    crate::value::textobject_retired::inc(cursor())
-                };
-                if stepped < 0 {
-                    if destination.is_none() {
-                        clearopbeep(&mut cap.operator);
-                    }
-                    break;
-                }
-                let c = crate::value::normal_mode::retired::gchar_cursor();
-                if c != i32::from(b'{') && c != i32::from(b'}') {
-                    continue;
-                }
-                if (c == target && near) || (count == 1 && !near) {
-                    last = Some(*cursor());
-                    destination = last;
-                    break;
-                }
-                if last.is_none() {
-                    last = Some(*cursor());
-                    destination = last;
-                } else {
-                    destination = find(&mut cap.operator);
-                    let Some(pos) = destination else { break };
-                    *cursor() = pos;
-                }
-                count -= 1;
-            }
-            *cursor() = old;
-            if destination.is_none() && last.is_some() {
-                clearopbeep(&mut cap.operator);
-            }
+        set_cursor(old);
+        if destination.is_none() && last.is_some() {
+            clearopbeep(&mut cap.operator);
         }
-        if let Some(pos) = destination {
-            crate::value::normal_mode::retired::setpcmark();
-            *cursor() = pos;
-            set_curswant_later(true);
-            if crate::value::normal_mode::retired::callbacks::fdo_block_typed()
-                && cap.operator.operation == OP_NOP
-            {
-                crate::value::normal_mode::retired::foldOpenCursor();
-            }
+    }
+    if let Some(pos) = destination {
+        crate::value::normal_mode::retired::setpcmark();
+        set_cursor(pos);
+        set_curswant_later(true);
+        if crate::value::normal_mode::retired::callbacks::fdo_block_typed()
+            && cap.operator.operation == OP_NOP
+        {
+            crate::value::normal_mode::retired::foldOpenCursor();
         }
     }
 }
@@ -94,8 +91,8 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
     unsafe {
         cap.operator.motion = MT_CHAR_WISE;
         cap.operator.inclusive = false;
-        let old = *cursor();
-        (*cursor()).extra = 0;
+        let old = cursor();
+        update_cursor(|pos| pos.extra = 0);
         let backwards = cap.character == i32::from(b'[');
         let direction = if backwards { BACKWARD } else { FORWARD };
         let code = cap.next;
@@ -119,7 +116,7 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
                     } else {
                         2
                     };
-                    let start = if backwards { 1 } else { (*cursor()).line + 1 };
+                    let start = if backwards { 1 } else { cursor().line + 1 };
                     patterns::reovim_find_pattern_in_path(
                         pattern.as_mut_ptr(),
                         0,
@@ -169,7 +166,7 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
                 let mut mark = marks::reovim_pos_to_mark(
                     *crate::value::normal_mode::host::current_buf(),
                     ptr::null_mut(),
-                    *cursor(),
+                    cursor(),
                 );
                 for _ in 0..count {
                     let next = marks::reovim_getnextmark(
@@ -265,7 +262,7 @@ pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
             return 0;
         }
         if word.is_null() {
-            let old = *cursor();
+            let old = cursor();
             reovim_base::editor_globals::add_emsg_off(1);
             len = navigation::reovim_spell_navigation_move(
                 *crate::value::normal_mode::host::current_win(),
@@ -275,10 +272,10 @@ pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
                 ptr::null_mut(),
             );
             reovim_base::editor_globals::add_emsg_off(-1);
-            if len != 0 && (*cursor()).col <= old.col {
-                word = crate::value::normal_mode::retired::ml_get_pos(cursor());
+            if len != 0 && cursor().col <= old.col {
+                word = crate::value::normal_mode::retired::ml_get_pos(&cursor());
             }
-            *cursor() = old;
+            set_cursor(old);
         }
         if word.is_null() {
             len = ident::find_ident_under_cursor(&mut word, 1, ptr::null_mut());

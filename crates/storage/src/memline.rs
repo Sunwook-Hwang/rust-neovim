@@ -568,12 +568,19 @@ impl Lines {
         }
     }
 
-    /// The cached line without its NUL. The length is known, so this does not read the text.
-    fn cached_text(&self) -> &[u8] {
+    /// The cached line with the NUL that ends it; an empty line is that NUL alone. The length is
+    /// known, so this does not read the text.
+    fn cached_line(&self) -> &[u8] {
         match self.cached_bytes() {
-            [] | [0, ..] => &[],
-            [text @ .., _] => text,
+            [] | [0, ..] => b"\0",
+            line => line,
         }
+    }
+
+    /// [`Self::cached_line`] without its NUL.
+    fn cached_text(&self) -> &[u8] {
+        let line = self.cached_line();
+        &line[..line.len() - 1]
     }
 
     fn stack_allocated_mut(&mut self) -> &mut [Stack] {
@@ -890,15 +897,21 @@ fn error_line(buf: &mut LiveBufferMut<'_>, n: i32) -> *mut u8 {
 
 /// Returns the NUL-terminated line `n` as a borrowed byte slice (without trailing NUL) for internal callers.
 pub(crate) fn ml_get_line_bytes<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8] {
+    let line = ml_get_line_with_nul(buf, n);
+    &line[..line.len() - 1]
+}
+
+/// Line `n` with the NUL that ends it, for the character functions that stop at that NUL.
+fn ml_get_line_with_nul<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8] {
     ml_get_impl_live(buf, n, false);
     let l = lines_mut(buf);
     if l.file.is_null() {
-        return b"";
+        return b"\0";
     }
     if n > l.count {
-        return b"???";
+        return b"???\0";
     }
-    l.cached_text()
+    l.cached_line()
 }
 
 /// Duplicates line `n` as a newly allocated NUL-terminated `xmemdup` C string.
@@ -2815,31 +2828,22 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
 }
 
 // Position iteration shares the same cached-line controller as text mutation.
-/// # Safety
-/// Position references a live current-buffer line and valid byte column.
-pub unsafe extern "C-unwind" fn reovim_ml_position(p: *const Position) -> *mut u8 {
-    // SAFETY: Caller guarantees `p` points to a readable `Position`.
-    let pos = unsafe { *p };
+/// The text at `pos` in the current buffer.
+pub extern "C-unwind" fn reovim_ml_position(pos: &Position) -> *mut u8 {
     let Some(mut buf) = current_live_mut() else {
         return ptr::null_mut();
     };
     ml_get_impl_live(&mut buf, pos.line, false).wrapping_add(pos.col as usize)
 }
-/// # Safety
-/// Position references a live current buffer; the column obeys Native length arithmetic.
-pub unsafe extern "C-unwind" fn reovim_ml_position_length(p: *const Position) -> i32 {
-    // SAFETY: Caller guarantees `p` points to a readable `Position`.
-    let pos = unsafe { *p };
+/// The number of bytes from `pos` to the end of its line.
+pub extern "C-unwind" fn reovim_ml_position_length(pos: &Position) -> i32 {
     let Some(mut buf) = current_live_mut() else {
         return 0;
     };
     ml_get_length_live(&mut buf, pos.line) - pos.col
 }
-/// # Safety
-/// Position references a live line or the Native MAXCOL sentinel.
-pub unsafe extern "C-unwind" fn reovim_ml_position_char(p: *const Position) -> i32 {
-    // SAFETY: Caller guarantees `p` points to a readable `Position`.
-    let pos = unsafe { *p };
+/// The character at `pos`, 0 at the end of the line and for `MAXCOL`.
+pub extern "C-unwind" fn reovim_ml_position_char(pos: &Position) -> i32 {
     let Some(mut buf) = current_live_mut() else {
         return 0;
     };
@@ -3202,92 +3206,75 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_buffer(
     ml_flush_live(&mut buf, false);
     ml_delete_live(&mut buf, n, i32::from(message))
 }
-/// # Safety
-/// Writable position and current buffer obey Native byte-column and cluster contracts.
-pub unsafe extern "C-unwind" fn reovim_ml_increment(p: *mut Position) -> i32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        let pos = &mut *p;
-        let Some(mut buf) = current_live_mut() else {
-            return -1;
-        };
-        if pos.col != i32::MAX && pos.col >= 0 {
-            let col = pos.col as usize;
-            let text = ml_get_impl_live(&mut buf, pos.line, false);
-            let line = ml_get_line_bytes(&mut buf, pos.line);
-            if col < line.len() {
-                let len = reovim_upcall_l3_utfc_ptr2len(text.add(col));
-                pos.col += len;
-                return if col + len as usize >= line.len() {
-                    2
-                } else {
-                    0
-                };
-            }
-        }
-        if pos.line != lines_mut(&mut buf).count {
-            pos.col = 0;
-            pos.line += 1;
-            pos.extra = 0;
-            1
-        } else {
-            -1
+/// Moves `pos` to the next character: 1 when it went to the next line, 2 when it reached the
+/// end of its line, -1 at the end of the buffer, else 0.
+pub extern "C-unwind" fn reovim_ml_increment(pos: &mut Position) -> i32 {
+    let Some(mut buf) = current_live_mut() else {
+        return -1;
+    };
+    if pos.col != i32::MAX && pos.col >= 0 {
+        let col = pos.col as usize;
+        let line = ml_get_line_with_nul(&mut buf, pos.line);
+        if let Some(rest) = line.get(col..).filter(|rest| rest.len() > 1) {
+            // SAFETY: `rest` ends with the line's NUL, so it is a C string.
+            let len = unsafe { reovim_upcall_l3_utfc_ptr2len(rest.as_ptr()) };
+            pos.col += len;
+            return if len as usize >= rest.len() - 1 { 2 } else { 0 };
         }
     }
-}
-/// # Safety
-/// Writable position and buffer obey increment's cluster ownership contract.
-pub unsafe extern "C-unwind" fn reovim_ml_increment_skip(p: *mut Position) -> i32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        let r = reovim_ml_increment(p);
-        if r >= 1 && (*p).col != 0 {
-            reovim_ml_increment(p)
-        } else {
-            r
-        }
-    }
-}
-/// # Safety
-/// Writable position and current buffer obey Native column/sentinel contracts.
-pub unsafe extern "C-unwind" fn reovim_ml_decrement(p: *mut Position) -> i32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        let pos = &mut *p;
+    if pos.line != lines_mut(&mut buf).count {
+        pos.col = 0;
+        pos.line += 1;
         pos.extra = 0;
-        let result = if pos.col == i32::MAX {
-            0
-        } else if pos.col > 0 {
-            pos.col -= 1;
-            0
-        } else if pos.line > 1 {
-            pos.line -= 1;
-            1
-        } else {
-            return -1;
-        };
-        let Some(mut buf) = current_live_mut() else {
-            return -1;
-        };
-        if pos.col == i32::MAX || result == 1 {
-            pos.col = ml_get_length_live(&mut buf, pos.line);
-        }
-        let text = ml_get_impl_live(&mut buf, pos.line, false);
-        pos.col -= reovim_upcall_l3_utf_head_off(text, text.add(pos.col as usize));
-        result
+        1
+    } else {
+        -1
     }
 }
-/// # Safety
-/// Writable position and current buffer obey decrement's ownership contract.
-pub unsafe extern "C-unwind" fn reovim_ml_decrement_skip(p: *mut Position) -> i32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        let r = reovim_ml_decrement(p);
-        if r == 1 && (*p).col != 0 {
-            reovim_ml_decrement(p)
-        } else {
-            r
-        }
+/// [`reovim_ml_increment`] that does not stop at the end of a line.
+pub extern "C-unwind" fn reovim_ml_increment_skip(pos: &mut Position) -> i32 {
+    let r = reovim_ml_increment(pos);
+    if r >= 1 && pos.col != 0 {
+        reovim_ml_increment(pos)
+    } else {
+        r
+    }
+}
+/// Moves `pos` to the previous character: 1 when it went to the previous line, -1 at the start
+/// of the buffer, else 0.
+pub extern "C-unwind" fn reovim_ml_decrement(pos: &mut Position) -> i32 {
+    pos.extra = 0;
+    let result = if pos.col == i32::MAX {
+        0
+    } else if pos.col > 0 {
+        pos.col -= 1;
+        0
+    } else if pos.line > 1 {
+        pos.line -= 1;
+        1
+    } else {
+        return -1;
+    };
+    let Some(mut buf) = current_live_mut() else {
+        return -1;
+    };
+    if pos.col == i32::MAX || result == 1 {
+        pos.col = ml_get_length_live(&mut buf, pos.line);
+    }
+    let line = ml_get_line_with_nul(&mut buf, pos.line);
+    if let Some(rest) = line.get(pos.col as usize..).filter(|rest| !rest.is_empty()) {
+        // SAFETY: `rest` is a tail of `line`, which ends with its NUL.
+        pos.col -= unsafe { reovim_upcall_l3_utf_head_off(line.as_ptr(), rest.as_ptr()) };
+    }
+    result
+}
+/// [`reovim_ml_decrement`] that does not stop at the end of a line.
+pub extern "C-unwind" fn reovim_ml_decrement_skip(pos: &mut Position) -> i32 {
+    let r = reovim_ml_decrement(pos);
+    if r == 1 && pos.col != 0 {
+        reovim_ml_decrement(pos)
+    } else {
+        r
     }
 }
 
@@ -3528,6 +3515,22 @@ mod tests {
         assert!(!super::read_cache_hit(&cached_lines(10, 11, file), 11));
         assert!(!super::read_cache_hit(&cached_lines(10, 4, file), 5));
         assert!(!super::read_cache_hit(&cached_lines(10, 0, file), 0));
+    }
+
+    #[test]
+    fn cached_line_always_ends_with_its_nul() {
+        let mut lines = cached_lines(1, 1, core::ptr::null_mut());
+        assert_eq!(
+            (lines.cached_line(), lines.cached_text()),
+            (&b"\0"[..], &b""[..])
+        );
+        for text in [&b"\0"[..], b"a\0", b"\xec\x95\x88\0"] {
+            let mut owned = text.to_vec();
+            lines.text = owned.as_mut_ptr();
+            lines.text_length = text.len() as i32;
+            assert_eq!(lines.cached_line(), text);
+            assert_eq!(lines.cached_text(), &text[..text.len() - 1]);
+        }
     }
 
     #[test]

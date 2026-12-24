@@ -741,16 +741,6 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
 }
 
 /// Blockwise (`motion == 2`) put in Safe Rust; returns updated `added` line count.
-fn get_viscol() -> i32 {
-    // SAFETY: `entry_getviscol` reads live cursor/window state on the main editor thread.
-    unsafe { crate::cursor::retired::entry_getviscol() }
-}
-
-fn coladvance_force(vcol: i32) {
-    // SAFETY: `entry_coladvance_force` updates the live cursor on the main editor thread.
-    unsafe { crate::cursor::retired::entry_coladvance_force(vcol) };
-}
-
 fn msgmore(added: i32) {
     // SAFETY: `reovim_msgmore` emits a status message on the main editor thread.
     unsafe { crate::message::reovim_msgmore(added) };
@@ -1385,19 +1375,21 @@ fn do_put_inner(
 
         if ve == 4 && motion == 0 {
             if character() == 9 {
-                let virtual_col = get_viscol();
+                let virtual_col = crate::cursor::retired::entry_getviscol();
                 let should_advance = if direction == 1 {
                     tabstop_padding_at(virtual_col) != 1
                 } else {
                     cursor_pos().extra > 0
                 };
                 if should_advance {
-                    coladvance_force(virtual_col);
+                    crate::cursor::retired::entry_coladvance_force(virtual_col);
                 } else {
                     with_cursor_mut(|c| c.extra = 0);
                 }
             } else if cursor_pos().extra > 0 || character() == 0 {
-                coladvance_force(get_viscol() + i32::from(direction == 1));
+                crate::cursor::retired::entry_coladvance_force(
+                    crate::cursor::retired::entry_getviscol() + i32::from(direction == 1),
+                );
             }
         }
 

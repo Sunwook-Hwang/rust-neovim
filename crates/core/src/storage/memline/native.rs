@@ -950,6 +950,14 @@ safe_entry! {
     "ml_get" fn ml_get(lnum: i32) -> *mut u8 = reovim_ml_get(lnum);
     "ml_get_len" fn ml_get_len(lnum: i32) -> i32 = reovim_ml_length(lnum);
     "ml_line_alloced" fn ml_line_alloced() -> i32 = reovim_ml_allocated();
+    "ml_get_pos" fn ml_get_pos(pos: &Position) -> *mut u8 = reovim_ml_position(pos);
+    "ml_get_pos_len" fn ml_get_pos_len(pos: &Position) -> i32 =
+        reovim_ml_position_length(pos);
+    "gchar_pos" fn gchar_pos(pos: &Position) -> i32 = reovim_ml_position_char(pos);
+    "inc" fn inc(lp: &mut Position) -> i32 = reovim_ml_increment(lp);
+    "incl" fn incl(lp: &mut Position) -> i32 = reovim_ml_increment_skip(lp);
+    "dec" fn dec(lp: &mut Position) -> i32 = reovim_ml_decrement(lp);
+    "decl" fn decl(lp: &mut Position) -> i32 = reovim_ml_decrement_skip(lp);
 }
 entry! {
     "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
@@ -981,12 +989,8 @@ entry! {
         reovim_ml_get_buf(buf, lnum);
     "ml_get_buf_mut" fn ml_get_buf_mut(buf: *mut c_void, lnum: i32) -> *mut u8 =
         reovim_ml_get_mut(buf, lnum);
-    "ml_get_pos" fn ml_get_pos(pos: *const Position) -> *mut u8 = reovim_ml_position(pos);
-    "ml_get_pos_len" fn ml_get_pos_len(pos: *const Position) -> i32 =
-        reovim_ml_position_length(pos);
     "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
         reovim_ml_get_length(buf, lnum);
-    "gchar_pos" fn gchar_pos(pos: *const Position) -> i32 = reovim_ml_position_char(pos);
     // newfile ? ML_APPEND_NEW : 0
     "ml_append" fn ml_append(lnum: i32, line: *mut u8, len: i32, newfile: bool) -> i32 =
         reovim_ml_append_current(lnum, line, len, i32::from(newfile));
@@ -1044,10 +1048,6 @@ entry! {
         offp: *mut i32,
         no_ff: bool
     ) -> i32 = reovim_ml_find_offset(buf, lnum, offp, no_ff);
-    "inc" fn inc(lp: *mut Position) -> i32 = reovim_ml_increment(lp);
-    "incl" fn incl(lp: *mut Position) -> i32 = reovim_ml_increment_skip(lp);
-    "dec" fn dec(lp: *mut Position) -> i32 = reovim_ml_decrement(lp);
-    "decl" fn decl(lp: *mut Position) -> i32 = reovim_ml_decrement_skip(lp);
 }
 
 /// Borrows line `lnum` of `buf` as a byte slice for the duration of `f`.

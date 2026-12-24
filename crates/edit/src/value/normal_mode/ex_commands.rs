@@ -166,7 +166,7 @@ pub(super) fn nv_gotofile(cap: &mut Command) {
             *crate::value::normal_mode::host::current_win(),
         );
         if result == 1 && cap.next == i32::from(b'F') && line >= 0 {
-            (*cursor()).line = line;
+            set_cursor_line(line);
             crate::value::normal_mode::retired::callbacks::check_lnum();
             crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
         }

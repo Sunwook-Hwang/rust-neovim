@@ -2319,8 +2319,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn ml_decrement(pos: &mut crate::value::mbyte::Position) -> i32 {
-        // SAFETY: `pos` is a valid mutable `Position` on the main editor thread.
-        unsafe { crate::storage::memline::reovim_ml_decrement(pos) }
+        crate::storage::memline::reovim_ml_decrement(pos)
     }
 
     #[inline]

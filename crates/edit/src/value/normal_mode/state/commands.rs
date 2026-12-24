@@ -324,7 +324,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
             reovim_base::editor_globals::set_msg_didout(false);
             reovim_base::editor_globals::set_msg_col(0);
         }
-        s.old_pos = *cursor();
+        s.old_pos = reovim_base::window_cursor::cursor();
         if !reovim_base::editor_globals::visual_active()
             && reovim_base::editor_globals::km_startsel()
         {

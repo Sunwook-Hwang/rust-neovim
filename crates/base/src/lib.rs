@@ -80,6 +80,7 @@ pub mod uv_registry;
 pub mod viml_vec;
 pub mod vterm;
 pub mod win32;
+pub mod window_cursor;
 pub mod window_store;
 
 /// Single-source-of-truth count of Ex commands (matches `reovim_state::EX_COMMAND_COUNT`).
