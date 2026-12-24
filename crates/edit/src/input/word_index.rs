@@ -763,7 +763,13 @@ impl BufferWordIndex {
                 } else {
                     head == q.pattern
                 };
-                if !starts {
+                // The keyword search matches whole characters: not the first bytes of one, nor a
+                // character without the composing ones that follow it.
+                let inside_character = || {
+                    word.get(head.len()).is_some_and(|b| !b.is_ascii())
+                        && crate::value::mbyte::utf_head_off_slice(word, head.len()) != 0
+                };
+                if !starts || inside_character() {
                     continue;
                 }
                 i32::MIN
@@ -802,6 +808,18 @@ fn scanned_before(hit: &QueryHit, from: (i32, i32), q: &ScanQuery<'_>) -> bool {
     }
 }
 
+/// Whether the keyword search for `pattern` finds the words that start with its very bytes. What a
+/// broken sequence matches depends on the bytes around it, and composing characters match in any
+/// order and among others: both are left to the search.
+fn matches_bytewise(pattern: &[u8]) -> bool {
+    pattern.is_ascii()
+        || core::str::from_utf8(pattern).is_ok_and(|text| {
+            !text
+                .chars()
+                .any(|c| reovim_base::grapheme::utf_iscomposing_legacy(c as i32))
+        })
+}
+
 /// One step of the completion scan of another buffer, answered from its word index: the first
 /// match after `from` in the scan order of `query`.
 ///
@@ -823,6 +841,9 @@ pub(crate) fn next_match(
     // The edited buffer stays on the scanner: its changedtick moves on every key, so an index
     // would be rebuilt per keystroke.
     if buf == curbuf || (query.ignore_case && !query.pattern.is_ascii()) {
+        return None;
+    }
+    if !query.fuzzy && !matches_bytewise(query.pattern) {
         return None;
     }
     // Locale case mapping (`:language`) has no key: its fuzzy scores are never cached.
