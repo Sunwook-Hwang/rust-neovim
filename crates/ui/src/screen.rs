@@ -1,5 +1,4 @@
 //! Redraw scheduling traverses native windows without C forwarding between Rust kernels.
-use crate::value::window::LeafWindow;
 use crate::value::window::host;
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;

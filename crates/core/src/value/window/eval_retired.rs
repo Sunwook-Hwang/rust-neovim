@@ -3,7 +3,7 @@
 //! the file exported, which now call the Rust kernels directly with this host.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-use super::{ExecuteContext, List, SwitchWin, Value};
+use super::{List, Value};
 pub use crate::ffi::libc_ext::{iconv, iconv_close, time};
 pub use crate::maps::{Map, Set, reovim_set_destroy};
 use crate::script::api_object::ApiString;
@@ -24,7 +24,6 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
-use reovim_base::arena::TabpageId;
 use reovim_base::typed_refs::{
     LiveBufferMut, LiveFMark, LiveScreenGrid, LiveWindow, WindowRef, buf, fmark, screen_grid, win,
     win_config, wininfo,
@@ -651,84 +650,8 @@ pub fn win_id2wp(id: i32) -> *mut c_void {
 
 entry! {
     win_findbuf => reovim_win_findbuf(args: *mut Value, list: *mut List) -> ();
-    find_win_by_nr => reovim_find_win_by_nr(arg: *mut Value, tp: *mut c_void) -> *mut c_void;
     find_win_by_nr_or_id => reovim_find_win_by_nr_or_id(arg: *mut Value) -> *mut c_void;
     find_tabwin => reovim_find_tabwin(w: *mut Value, t: *mut Value) -> *mut c_void;
-}
-
-// The C names of the functions that take a tab page. A tab page or window that C hands in is looked
-// up here; the editor itself calls the functions of `window` with their IDs.
-
-#[unsafe(no_mangle)]
-pub extern "C" fn win_has_winnr(window: *mut c_void, tab: *mut c_void) -> bool {
-    let tab = TabpageId::from_ptr(tab);
-    let window = LiveWindow::find(window);
-    window
-        .zip(tab)
-        .is_some_and(|(window, tab)| super::win_has_winnr_live(window, tab))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn win_id2wp_tp(id: i32, tab_out: Option<&mut *mut c_void>) -> *mut c_void {
-    let Some((window, tab)) = super::win_id_to_refs(id) else {
-        return ptr::null_mut();
-    };
-    if let Some(tab_out) = tab_out {
-        *tab_out = tab.as_ptr();
-    }
-    window.as_ptr()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn win_execute_before(
-    context: &mut ExecuteContext,
-    window: *mut c_void,
-    tab: *mut c_void,
-) -> bool {
-    let window = LiveWindow::find(window);
-    let tab = TabpageId::from_ptr(tab);
-    window.is_some_and(|window| super::win_execute_before(context, window, tab))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn win_execute_after(context: &mut ExecuteContext) {
-    super::win_execute_after(context);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn switch_win(
-    saved: &mut SwitchWin,
-    window: *mut c_void,
-    tab: *mut c_void,
-    no_display: bool,
-) -> i32 {
-    super::switch_win(
-        saved,
-        WindowRef::from_raw(window),
-        TabpageId::from_ptr(tab),
-        no_display,
-    )
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn switch_win_noblock(
-    saved: &mut SwitchWin,
-    window: *mut c_void,
-    tab: *mut c_void,
-    no_display: bool,
-) -> i32 {
-    let window = WindowRef::from_raw(window);
-    super::switch_win_noblock(saved, window, TabpageId::from_ptr(tab), no_display)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn restore_win(saved: &mut SwitchWin, no_display: bool) {
-    super::restore_win(saved, no_display);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn restore_win_noblock(saved: &mut SwitchWin, no_display: bool) {
-    super::restore_win_noblock(saved, no_display);
 }
 
 builtins! {

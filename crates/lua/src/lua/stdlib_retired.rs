@@ -7,8 +7,7 @@
 use super::*;
 pub(super) use crate::api::incoming::{
     reovim_api_direct_api_clear_error, reovim_api_direct_dict_check_writable,
-    reovim_api_indirect_reovim_lua_find_scope, reovim_api_indirect_reovim_std_try_enter,
-    reovim_api_indirect_reovim_std_try_leave,
+    reovim_api_indirect_reovim_std_try_enter, reovim_api_indirect_reovim_std_try_leave,
 };
 pub(super) use core::ffi::VaList;
 

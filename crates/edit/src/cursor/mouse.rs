@@ -431,7 +431,7 @@ fn inner(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
             frame = next_frame;
         }
     }
-    let candidate = frame.win_ref();
+    let candidate = frame.win().map(|win| win.raw());
     let mut win = Some(first_win);
     while let Some(w) = win {
         if Some(w.raw()) == candidate {

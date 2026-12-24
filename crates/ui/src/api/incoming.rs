@@ -1,5 +1,5 @@
 //! Context-free Native callbacks enter canonical Rust API owners directly.
-use super::variables::Variables;
+use super::variables::{Scope, Variables};
 use super::{buffer, converter, extmark, helpers, ui, vim, vimscript};
 use crate::{
     allocation::Arena,
@@ -64,7 +64,16 @@ callback!(reovim_api_indirect_reovim_window_find_preview_buffer,(handle:i32,erro
 callback!(reovim_api_indirect_reovim_mapping_find_buffer,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(handle,error)});
 callback!(reovim_api_indirect_reovim_window_create_preview_buffer,(error:*mut Error)->i32,{vim::create_buffer(false,true,&mut *error)});
 callback!(reovim_api_indirect_reovim_lua_context,safe,()->ScriptContext,{helpers::sctx(crate::api::helpers::helpers_hf::internal_lua())});
-callback!(reovim_api_indirect_reovim_lua_find_scope,(kind:i32,handle:i32,error:*mut Error)->*mut core::ffi::c_void,{match kind{0=>helpers::reovim_api_find_buffer_by_handle(handle,error),1=>helpers::reovim_api_find_window_by_handle(handle,error),_=>helpers::find_tab_live(handle,&mut *error).map_or(core::ptr::null_mut(),|tab|tab.as_ptr())}});
+/// The variables of the scope that Lua names by `letter`, `None` when there is no such scope.
+/// Null after an invalid handle was reported in `error`.
+pub fn lua_scope_dict(letter: u8, handle: i32, error: &mut Error) -> Option<*mut VimDict> {
+    let scope = Scope::from_letter(letter, handle)?;
+    Some(
+        scope
+            .variables(error)
+            .map_or(core::ptr::null_mut(), |variables| variables.as_ptr()),
+    )
+}
 callback!(reovim_api_indirect_reovim_mapping_dict_to_value,(dict:Dict,result:*mut Value)->(),{let mut object=Object{kind:6,data:ApiData{dict}};converter::object_to_vim(&mut object,&mut *result,true)});
 callback!(reovim_api_indirect_reovim_option_arena_dict,(arena:*mut Arena,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_dictionary,(arena:*mut Arena,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});

@@ -1,6 +1,5 @@
 //! Session window selection, frame traversal and output on Native FILE storage.
 use crate::ffi::libc_ext::{fprintf, fwrite, putc};
-use crate::value::window::LeafWindow;
 use core::{ffi::c_void, marker::PhantomData, ptr::NonNull};
 use reovim_base::arena::FrameId;
 use reovim_base::typed_refs::{FrameLayout, LiveWindow, buf, win};

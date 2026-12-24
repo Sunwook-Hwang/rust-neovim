@@ -3,7 +3,6 @@ use super::*;
 use crate::value::TypedPayload;
 use crate::value::{Dict, DictItem};
 use core::ffi::c_void;
-use reovim_base::arena::TabpageId;
 #[path = "stdlib_retired.rs"]
 pub(crate) mod retired;
 #[repr(C)]
@@ -18,10 +17,6 @@ pub struct Match {
 const COMMAND_SIZE: usize = 248;
 const FLAGS_OFFSET: usize = 0;
 
-#[inline(always)]
-fn find_scope() -> unsafe extern "C-unwind" fn(i32, i32, *mut ApiError) -> *mut c_void {
-    retired::reovim_api_indirect_reovim_lua_find_scope
-}
 #[inline(always)]
 fn clear_error() -> unsafe extern "C-unwind" fn(*mut ApiError) {
     retired::reovim_api_direct_api_clear_error
@@ -162,32 +157,8 @@ unsafe fn scope(lua: LuaStack) -> *mut Dict {
             kind: super::ERROR_NONE,
             message: ptr::null_mut(),
         };
-        let dict = match kind {
-            b'g' => crate::value::expression::evaluator::vars::get_globvar_dict(),
-            b'v' => crate::value::expression::evaluator::vars::retired::entry_get_vimvar_dict(),
-            b'b' | b'w' | b't' => {
-                let index = match kind {
-                    b'b' => 0,
-                    b'w' => 1,
-                    _ => 2,
-                };
-                let object = (find_scope())(index, handle, &mut error);
-                if object.is_null() {
-                    ptr::null_mut()
-                } else {
-                    use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
-                    match index {
-                        0 => LiveBuffer::from_raw(object)
-                            .map_or(ptr::null_mut(), |b| b.read(buf::VARS).cast::<Dict>()),
-                        1 => LiveWindow::from_raw(object)
-                            .map_or(ptr::null_mut(), |w| w.read(win::VARS).cast::<Dict>()),
-                        _ => TabpageId::from_ptr(object).map_or(ptr::null_mut(), |t| {
-                            crate::value::window::tab_scope::dict(t)
-                        }),
-                    }
-                }
-            }
-            _ => lua.raise_error("invalid scope"),
+        let Some(dict) = crate::api::incoming::lua_scope_dict(kind, handle, &mut error) else {
+            lua.raise_error("invalid scope")
         };
         if error.kind != super::ERROR_NONE {
             retired::entry_nlua_push_errstr(

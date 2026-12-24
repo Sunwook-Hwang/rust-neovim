@@ -10,8 +10,8 @@
 use std::cell::RefCell;
 use std::mem::ManuallyDrop;
 
-use crate::arena::{FrameId, FrameTag, SlotArena, report_stale};
-use crate::typed_refs::{FrameLayout, WindowRef};
+use crate::arena::{FrameId, FrameTag, SlotArena, WindowId, report_stale};
+use crate::typed_refs::{FrameLayout, LiveWindow, LiveWindowMut};
 
 /// Node of the window layout tree (nvim's `frame_T`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,7 +25,7 @@ pub struct Frame {
     pub next: Option<FrameId>,
     pub prev: Option<FrameId>,
     pub child: Option<FrameId>,
-    pub win: Option<WindowRef>,
+    pub win: Option<WindowId>,
 }
 
 impl Frame {
@@ -188,11 +188,23 @@ impl FrameId {
         std::iter::successors(self.child(), |frame| frame.next())
     }
 
-    /// Handle of the leaf's window. A snapshot frame outlives the window it recorded, so compare
-    /// this with the window list before using it.
+    /// ID of the leaf's window. A snapshot frame outlives the window it recorded, so ask for the
+    /// window [in its place](WindowId::in_place) there.
     #[track_caller]
-    pub fn win_ref(self) -> Option<WindowRef> {
+    pub fn win_id(self) -> Option<WindowId> {
         self.get().win
+    }
+
+    /// The leaf's window, `None` for a row, for a column and for a window that was freed.
+    #[track_caller]
+    pub fn win(self) -> Option<LiveWindow<'static>> {
+        self.win_id().and_then(WindowId::live)
+    }
+
+    /// [`Self::win`] with field write access.
+    #[track_caller]
+    pub fn win_mut(self) -> Option<LiveWindowMut<'static>> {
+        self.win_id().and_then(WindowId::live_mut)
     }
 
     #[track_caller]
@@ -242,7 +254,7 @@ impl FrameId {
     }
 
     #[track_caller]
-    pub fn set_win(self, win: Option<WindowRef>) {
+    pub fn set_win(self, win: Option<WindowId>) {
         self.update(|frame| frame.win = win);
     }
 

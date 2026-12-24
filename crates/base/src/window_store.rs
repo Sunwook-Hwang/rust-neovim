@@ -16,7 +16,7 @@ use crate::click_table::{ClickAction, ClickArea, ClickTable, WindowClicks};
 use crate::handle_index::HandleIndex;
 use crate::jump_list::JumpList;
 use crate::tag_stack::TagStack;
-use crate::typed_refs::{self, WindowRef};
+use crate::typed_refs::{self, LiveWindow, LiveWindowMut, WindowRef};
 
 /// Bytes of `win_T` in nvim's layout.
 const C_SIZE: usize = 10_992;
@@ -134,6 +134,28 @@ impl WindowId {
             },
             <*mut _>::cast,
         )
+    }
+
+    /// The window in the place of this one: itself until it is freed, then the one that was opened
+    /// in its place. nvim compares addresses where it keeps a window that may be gone, so the new
+    /// window counts as the old one there.
+    pub fn in_place(self) -> Option<Self> {
+        STORE.with_borrow(|windows| windows.id_in_place_of(self))
+    }
+
+    fn live_ref(self) -> Option<WindowRef> {
+        let block = STORE.with_borrow(|windows| Some(windows.get(self)?.c_fields.get()))?;
+        WindowRef::from_raw(block.cast())
+    }
+
+    /// The window, `None` once it is freed.
+    pub fn live(self) -> Option<LiveWindow<'static>> {
+        self.live_ref().map(typed_refs::listed_window)
+    }
+
+    /// [`Self::live`] with field write access.
+    pub fn live_mut(self) -> Option<LiveWindowMut<'static>> {
+        self.live_ref().map(typed_refs::listed_window_mut)
     }
 
     #[track_caller]
@@ -303,6 +325,22 @@ mod tests {
         free_closed();
         assert_eq!(WindowId::from_ptr(handle), None);
         free_closed();
+    }
+
+    #[test]
+    fn a_window_takes_the_place_of_a_freed_one() {
+        let window = WindowId::alloc();
+        assert_eq!(window.in_place(), Some(window));
+        assert_eq!(
+            window.live().map(|live| live.as_ptr()),
+            Some(window.as_ptr())
+        );
+        window.free();
+        assert!(window.in_place().is_none() && window.live().is_none());
+        let next = WindowId::alloc();
+        assert_eq!(window.in_place(), Some(next));
+        assert!(window.live().is_none() && window.live_mut().is_none());
+        next.free();
     }
 
     #[test]

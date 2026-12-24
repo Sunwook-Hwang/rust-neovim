@@ -826,7 +826,7 @@ fn frame_flatten(fr: FrameId) {
     for child in parent.children() {
         child.set_parent(Some(parent));
     }
-    parent.set_win(fr.win_ref());
+    parent.set_win(fr.win_id());
     if let Some(mut wp) = parent.win_mut() {
         wp.set_frame(Some(parent));
     }
@@ -3024,8 +3024,8 @@ fn win_rotate(upwards: bool, mut count: i32) {
             if tail == first {
                 break;
             }
-            let moved_win_raw = first.win_ref().expect("leaf win");
-            let last_win_raw = tail.win_ref().expect("tail win");
+            let moved_win_raw = first.win().expect("leaf win").raw();
+            let last_win_raw = tail.win().expect("tail win").raw();
             let mut moved_mut = find_curtab_win_mut(moved_win_raw).expect("moved win");
             win_remove(Some(&mut moved_mut), None);
             first.unlink();
@@ -4228,7 +4228,7 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
 export!(live_win reovim_win_alloc,win_alloc,(hidden:bool)->*mut c_void);
 fn new_frame_live(w: &mut LiveWindowMut<'_>) {
     let frame = FrameId::alloc(Frame {
-        win: Some(w.raw()),
+        win: WindowId::from_ptr(w.as_ptr()),
         ..Frame::EMPTY
     });
     w.set_frame(Some(frame));
@@ -5562,11 +5562,8 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
             } else {
                 super::SNAPSHOT_QUICKFIX
             });
-            if let Some(prev_ref) = WindowRef::from_raw(previous)
-                && reovim_base::live_state::current_tab()
-                    .is_some_and(|ct| super::tabpage_win_valid(ct, prev_ref))
-            {
-                alternate = previous;
+            if let Some(previous) = previous {
+                alternate = previous.as_ptr();
             }
         }
         let mut close_current = false;
@@ -6286,7 +6283,7 @@ pub fn win_split_ins(
             container.set_layout(layout);
             container.set_child(Some(current_frame));
             container.set_win(None);
-            if current_frame.win_ref().is_some() {
+            if current_frame.win_id().is_some() {
                 live_old.set_frame(Some(current_frame));
             } else {
                 for child in current_frame.children() {

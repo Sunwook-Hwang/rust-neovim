@@ -460,7 +460,7 @@ macro_rules! export {
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
     };
 }
-use reovim_base::arena::{BufferId, FrameId};
+use reovim_base::arena::{BufferId, FrameId, WindowId};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::frame_store::{Frame, set_topframe, topframe};
 use reovim_base::tabpage_store::TabLayout;
@@ -653,15 +653,6 @@ pub fn find_win_by_nr_or_id_live<'a>(
     }
 }
 
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_find_win_by_nr(arg: *mut Value, tp: *mut c_void) -> *mut c_void {
-    let live_tp = TabpageId::from_ptr(tp);
-    // SAFETY: Caller passes a valid `Value` on the editor main thread.
-    let val = unsafe { ValueRef::from_raw(arg) };
-    let nr = val.map_or(0, ValueRef::number_or_minus_one) as i32;
-    find_win_by_nr_live_view(nr, live_tp).map_or(ptr::null_mut(), |w| w.as_ptr())
-}
 /// # Safety
 /// Borrowed editor objects and value arguments satisfy the pinned C contract.
 pub unsafe extern "C" fn reovim_find_win_by_nr_or_id(arg: *mut Value) -> *mut c_void {
@@ -1740,29 +1731,6 @@ pub fn one_window(
             .next()
             .is_none_or(reovim_base::typed_refs::LiveWindow::is_floating)
 }
-/// Window access for the leaves of a live layout tree. Do not use it on snapshot frames, which
-/// outlive the windows they recorded; compare [`FrameId::win_ref`] with the window list instead.
-pub trait LeafWindow {
-    fn win(self) -> Option<LiveWindow<'static>>;
-    fn win_mut(self) -> Option<LiveWindowMut<'static>>;
-}
-
-impl LeafWindow for FrameId {
-    fn win(self) -> Option<LiveWindow<'static>> {
-        self.win_ref().map(|win| {
-            // SAFETY: a window's frame is unlinked and freed before the window itself.
-            unsafe { win.as_live() }
-        })
-    }
-
-    fn win_mut(self) -> Option<LiveWindowMut<'static>> {
-        self.win_ref().map(|win| {
-            // SAFETY: a window's frame is unlinked and freed before the window itself.
-            unsafe { win.as_live_mut() }
-        })
-    }
-}
-
 pub(super) fn frame2win_live(
     mut fr: FrameId,
 ) -> Option<reovim_base::typed_refs::LiveWindow<'static>> {
@@ -1978,7 +1946,7 @@ fn make_snapshot_rec_live(src: FrameId) -> FrameId {
     let frame = src.get();
     let next = src.next().map(make_snapshot_rec_live);
     let child = src.child().map(make_snapshot_rec_live);
-    let current = host::curwin_live().map(LiveWindow::raw);
+    let is_current = |win: WindowId| win.live() == host::curwin_live();
     FrameId::alloc(Frame {
         layout: frame.layout,
         width: frame.width,
@@ -1987,7 +1955,7 @@ fn make_snapshot_rec_live(src: FrameId) -> FrameId {
         child,
         win: frame
             .win
-            .filter(|_| frame.layout.is_leaf() && frame.win == current),
+            .filter(|&win| frame.layout.is_leaf() && is_current(win)),
         ..Frame::EMPTY
     })
 }
@@ -2035,11 +2003,19 @@ pub fn tabpage_win_valid(tab: TabpageId, target: WindowRef) -> bool {
 }
 
 /// Window recorded in a snapshot tree. It may have been closed since the snapshot was made.
-fn get_snapshot_curwin_rec_live(fr: FrameId) -> Option<WindowRef> {
+fn get_snapshot_curwin_rec_live(fr: FrameId) -> Option<WindowId> {
     fr.next()
         .and_then(get_snapshot_curwin_rec_live)
         .or_else(|| fr.child().and_then(get_snapshot_curwin_rec_live))
-        .or_else(|| fr.win_ref())
+        .or_else(|| fr.win_id())
+}
+
+/// The window a snapshot recorded, `None` when neither it nor a window opened in its place is in the
+/// current tab page.
+fn snapshot_window(recorded: WindowId) -> Option<LiveWindow<'static>> {
+    let window = recorded.in_place()?.live()?;
+    let tab = reovim_base::live_state::current_tab()?;
+    tabpage_win_valid(tab, window.raw()).then_some(window)
 }
 
 /// Returns the live snapshot root frame for `index` in `tab`'s `tp_snapshot[SNAPSHOT_COUNT]` array.
@@ -2047,15 +2023,12 @@ fn tab_snapshot_frame(tab: TabpageId, index: i32) -> Option<FrameId> {
     tab.snapshot(index)
 }
 
-/// Pure Safe Rust lookup of the saved current window in snapshot `index` of the current tabpage.
-pub(super) fn get_snapshot_curwin_live(index: i32) -> *mut c_void {
+/// The window that was current when snapshot `index` of the current tab page was made, if it is still there.
+pub(super) fn get_snapshot_curwin_live(index: i32) -> Option<LiveWindow<'static>> {
     reovim_base::live_state::current_tab()
         .and_then(|tab| tab_snapshot_frame(tab, index))
         .and_then(get_snapshot_curwin_rec_live)
-        .map_or(ptr::null_mut(), WindowRef::as_ptr)
-}
-pub fn reovim_get_snapshot_curwin(index: i32) -> *mut c_void {
-    get_snapshot_curwin_live(index)
+        .and_then(snapshot_window)
 }
 
 /// Pure Safe Rust structural verification that snapshot tree `sn` matches live frame tree `fr`
@@ -2074,12 +2047,7 @@ fn check_snapshot_rec_live(sn: FrameId, fr: FrameId) -> bool {
         (None, None) => {}
         _ => return false,
     }
-    match sn.win_ref() {
-        None => true,
-        Some(wp) => {
-            reovim_base::live_state::current_tab().is_some_and(|ct| tabpage_win_valid(ct, wp))
-        }
-    }
+    sn.win_id().is_none_or(|win| snapshot_window(win).is_some())
 }
 /// Pure Safe Rust check that `fr` (and, when laid out along the orthogonal axis, all its
 /// immediate children) match `value` on the requested dimension (`height == true` -> height,
@@ -2710,7 +2678,7 @@ pub extern "C" fn reovim_min_rows_for_all_tabpages() -> i32 {
     min_rows_for_all_tabpages()
 }
 /// Pure Safe Rust recursive snapshot restore returning the saved focus window (if any).
-fn restore_snapshot_rec_live(live_sn: FrameId, live_fr: FrameId) -> Option<WindowRef> {
+fn restore_snapshot_rec_live(live_sn: FrameId, live_fr: FrameId) -> Option<WindowId> {
     let mut wp = None;
     let height = live_sn.height();
     let width = live_sn.width();
@@ -2719,7 +2687,7 @@ fn restore_snapshot_rec_live(live_sn: FrameId, live_fr: FrameId) -> Option<Windo
     if live_fr.layout() == FrameLayout::Leaf {
         frame_new_height_live(live_fr, height, false, false, false);
         frame_new_width_live(live_fr, width, false, false);
-        wp = live_sn.win_ref();
+        wp = live_sn.win_id();
     }
     let child_found = if let (Some(sn_child), Some(fr_child)) = (live_sn.child(), live_fr.child()) {
         restore_snapshot_rec_live(sn_child, fr_child)
@@ -2751,7 +2719,7 @@ pub(super) fn restore_snapshot_live(index: i32, close: i32) {
         win_comp_pos();
         if let Some(target_win) = wp
             && close != 0
-            && let Some(live_target) = find_tabpage_win_live(cur_tab, target_win)
+            && let Some(live_target) = snapshot_window(target_win)
         {
             goto_window_live(live_target);
         }

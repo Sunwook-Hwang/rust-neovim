@@ -46,6 +46,18 @@ impl Scope {
         }
     }
 
+    /// The scope that Lua names by its letter: `vim.g` is "g", `vim.b[handle]` is "b".
+    pub(crate) fn from_letter(letter: u8, handle: i32) -> Option<Self> {
+        Some(match letter {
+            b'g' => Self::Global,
+            b'v' => Self::Vim,
+            b'b' => Self::Buffer(handle),
+            b'w' => Self::Window(handle),
+            b't' => Self::Tabpage(handle),
+            _ => return None,
+        })
+    }
+
     /// The value of `key`; nil after a missing key or an invalid handle was reported in `err`.
     #[inline]
     pub(crate) fn get(self, key: &String, arena: Option<&mut Arena>, err: &mut Error) -> Object {
@@ -95,6 +107,10 @@ impl Variables<'_> {
             dict: NonNull::new(dict)?,
             owner: PhantomData,
         })
+    }
+
+    pub(crate) fn as_ptr(&self) -> *mut Dict {
+        self.dict.as_ptr()
     }
 
     fn dict(&self) -> &Dict {
