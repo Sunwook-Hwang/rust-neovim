@@ -6,7 +6,7 @@
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_grid`.
 use crate::script::api_object::ApiString;
 use crate::value::Dict;
-use crate::value::abi_types::{ClickDefinition, GridView, ScreenGrid, TerminalOptions};
+use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
 type V = *mut c_void;
 type G = *mut ScreenGrid;
@@ -58,7 +58,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_stl_win_redr_status(p0: V);
     pub fn reovim_upcall_l6g_stl_draw_tabline();
     pub fn reovim_upcall_l6g_stl_get_trans_bufname(p0: V);
-    pub fn reovim_upcall_l6g_stl_clear_click_defs(p0: *mut ClickDefinition, p1: usize);
     pub fn reovim_upcall_l6g_stl_global_attribute(p0: i32) -> i32;
     pub fn reovim_upcall_l6g_stl_build_stl_str_hl(
         p0: V,
@@ -191,7 +190,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_schar_from_str(*const u8) -> u32;
         reovim_upcall_l6g_schar_get(*mut u8, u32) -> usize;
         reovim_upcall_l6g_stl_build_stl_str_hl(V, *mut u8, usize, *mut u8, i32, i32, u32, i32, V, *mut usize, V, V) -> i32;
-        reovim_upcall_l6g_stl_clear_click_defs(*mut ClickDefinition, usize);
         reovim_upcall_l6g_stl_connected(V) -> bool;
         reovim_upcall_l6g_stl_draw_tabline();
         reovim_upcall_l6g_stl_fillchar_status(*mut i32, V) -> u32;

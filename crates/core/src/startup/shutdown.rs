@@ -49,7 +49,6 @@ use crate::{
     search::patterns::retired::entry_free_search_patterns as free_search_patterns,
     spell::retired::entry_spell_free_all as spell_free_all,
     startup::shutdown::exitfree::entered_free_all_mem,
-    statusline::retired::stl_clear_click_defs,
     storage::{
         buffer_retired::{close_buffer, free_titles},
         updates::buf_free_callbacks,
@@ -230,18 +229,6 @@ pub(crate) fn reovim_free_all_mem() {
         reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
         ctx_free_all();
         grid_free_all_mem();
-        stl_clear_click_defs(
-            (*crate::startup::globals_retired::tab_page_click_defs
-                .get()
-                .cast::<*mut c_void>())
-            .cast(),
-            reovim_base::editor_globals::tab_page_click_defs_size(),
-        );
-        (allocation.free)(
-            *crate::startup::globals_retired::tab_page_click_defs
-                .get()
-                .cast::<*mut c_void>(),
-        );
         clear_hl_tables(false);
         check_quickfix_busy();
         decor_free_all_mem();

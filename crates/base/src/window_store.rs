@@ -12,6 +12,7 @@ use core::ffi::c_void;
 use std::cell::{RefCell, UnsafeCell};
 
 use crate::arena::{SlotArena, WindowId, WindowTag, report_stale};
+use crate::click_table::{ClickAction, ClickArea, ClickTable, WindowClicks};
 use crate::handle_index::HandleIndex;
 use crate::typed_refs::{self, WindowRef};
 
@@ -25,6 +26,7 @@ struct Window {
     /// A C handle to the window is the address of this block, so it must stay first.
     c_fields: UnsafeCell<[u64; C_SIZE / 8]>,
     match_ids: MatchIds,
+    clicks: WindowClicks,
 }
 
 /// The IDs `matchadd()` hands out in one window (`w_next_match_id`).
@@ -78,6 +80,7 @@ impl WindowId {
             windows.insert(Window {
                 c_fields: UnsafeCell::new([0; C_SIZE / 8]),
                 match_ids: MatchIds::NEW,
+                clicks: WindowClicks::default(),
             })
         })
     }
@@ -132,6 +135,41 @@ impl WindowId {
     pub fn keep_match_ids_clear_of(self, id: i32) {
         self.with_match_ids(|ids| ids.keep_clear_of(id));
     }
+
+    #[track_caller]
+    fn with_clicks<R>(self, area: ClickArea, body: impl FnOnce(&mut ClickTable) -> R) -> R {
+        STORE.with_borrow_mut(|windows| match windows.get_mut(self) {
+            Some(window) => body(window.clicks.area(area)),
+            None => {
+                report_stale("window click table", self);
+                body(&mut ClickTable::new())
+            }
+        })
+    }
+
+    /// Forgets the click actions of `area`, which is about to be drawn `width` columns wide.
+    #[track_caller]
+    pub fn reset_clicks(self, area: ClickArea, width: i32) {
+        self.with_clicks(area, |table| table.reset(width));
+    }
+
+    /// Moves the click table of `area` out, to be filled and stored again.
+    /// An area that is not drawn any more just drops it.
+    #[track_caller]
+    pub fn take_clicks(self, area: ClickArea) -> ClickTable {
+        self.with_clicks(area, core::mem::take)
+    }
+
+    #[track_caller]
+    pub fn store_clicks(self, area: ClickArea, table: ClickTable) {
+        self.with_clicks(area, |slot| *slot = table);
+    }
+
+    /// What a click on `column` of `area` does, `None` outside the drawn line.
+    #[track_caller]
+    pub fn click_at(self, area: ClickArea, column: i32) -> Option<ClickAction> {
+        self.with_clicks(area, |table| table.get(column).cloned())
+    }
 }
 
 #[cfg(test)]
@@ -162,6 +200,21 @@ mod tests {
         assert_eq!((left.take_match_id(), right.take_match_id()), (2100, 1000));
         left.free();
         right.free();
+    }
+
+    #[test]
+    fn each_area_of_a_window_has_its_own_clicks() {
+        let window = WindowId::alloc();
+        window.reset_clicks(ClickArea::Winbar, 5);
+        let mut table = window.take_clicks(ClickArea::Winbar);
+        table.fill(2..4, &ClickAction::SelectTab(3));
+        window.store_clicks(ClickArea::Winbar, table);
+        let at = |area| window.click_at(area, 3);
+        assert_eq!(at(ClickArea::Winbar), Some(ClickAction::SelectTab(3)));
+        assert_eq!(at(ClickArea::Status), None);
+        drop(window.take_clicks(ClickArea::Winbar));
+        assert_eq!(at(ClickArea::Winbar), None);
+        window.free();
     }
 
     #[test]

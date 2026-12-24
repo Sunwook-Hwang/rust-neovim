@@ -324,14 +324,6 @@ pub struct GridView {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct ClickDefinition {
-    pub kind: i32,
-    pub tab: i32,
-    pub function: *mut u8,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct TerminalOptions {
     pub data: *mut c_void,
     pub width: u16,

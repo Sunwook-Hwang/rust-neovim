@@ -2044,10 +2044,6 @@ pub mod win {
     pub const LOCALBAR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(window::WIN_LOCALBAR);
     pub const WINHL_NAMESPACE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_WINHL_NAMESPACE);
-    pub const BAR_CLICK: FieldOffset<WindowTag, *mut c_void> =
-        FieldOffset::new(window::WIN_BAR_CLICK);
-    pub const BAR_CLICK_SIZE: FieldOffset<WindowTag, usize> =
-        FieldOffset::new(window::WIN_BAR_CLICK_SIZE);
     pub const BORDER_ADJ: FieldOffset<WindowTag, [i32; 4]> =
         FieldOffset::new(window::WIN_BORDER_ADJ);
     pub const BORDER_REDRAW: FieldOffset<WindowTag, bool> =
@@ -2076,14 +2072,6 @@ pub mod win {
     pub const LINES: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_LINES);
     pub const LOCKED: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_LOCKED);
     pub const ROW_OFFSET: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ROW_OFFSET);
-    pub const STATUSCOL_CLICK: FieldOffset<WindowTag, *mut c_void> =
-        FieldOffset::new(window::WIN_STATUSCOL_CLICK);
-    pub const STATUSCOL_CLICK_SIZE: FieldOffset<WindowTag, usize> =
-        FieldOffset::new(window::WIN_STATUSCOL_CLICK_SIZE);
-    pub const STATUS_CLICK: FieldOffset<WindowTag, *mut c_void> =
-        FieldOffset::new(window::WIN_STATUS_CLICK);
-    pub const STATUS_CLICK_SIZE: FieldOffset<WindowTag, usize> =
-        FieldOffset::new(window::WIN_STATUS_CLICK_SIZE);
     pub const VARS: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_VARS);
     pub const VIEWPORT_INVALID: FieldOffset<WindowTag, bool> =
         FieldOffset::new(window::WIN_VIEWPORT_INVALID);
@@ -2594,8 +2582,6 @@ mod tests {
             crate::window_consts::BUFFER_TICK_VALUE
         );
 
-        assert_aligned(win::BAR_CLICK);
-        assert_aligned(win::BAR_CLICK_SIZE);
         assert_aligned(win::BORDER_ADJ);
         assert_aligned(win::BORDER_REDRAW);
         assert_aligned(win::COL_OFFSET);
@@ -2614,19 +2600,10 @@ mod tests {
         assert_aligned(win::LINES);
         assert_aligned(win::LOCKED);
         assert_aligned(win::ROW_OFFSET);
-        assert_aligned(win::STATUSCOL_CLICK);
-        assert_aligned(win::STATUSCOL_CLICK_SIZE);
-        assert_aligned(win::STATUS_CLICK);
-        assert_aligned(win::STATUS_CLICK_SIZE);
         assert_aligned(win::VARS);
         assert_aligned(win::VIEWPORT_INVALID);
         assert_aligned(win::VSEP);
         assert_aligned(win::WIDTH_REQUEST);
-        assert_eq!(win::BAR_CLICK.offset(), crate::window_consts::WIN_BAR_CLICK);
-        assert_eq!(
-            win::BAR_CLICK_SIZE.offset(),
-            crate::window_consts::WIN_BAR_CLICK_SIZE
-        );
         assert_eq!(
             win::BORDER_ADJ.offset(),
             crate::window_consts::WIN_BORDER_ADJ
@@ -2698,22 +2675,6 @@ mod tests {
         assert_eq!(
             win::ROW_OFFSET.offset(),
             crate::window_consts::WIN_ROW_OFFSET
-        );
-        assert_eq!(
-            win::STATUSCOL_CLICK.offset(),
-            crate::window_consts::WIN_STATUSCOL_CLICK
-        );
-        assert_eq!(
-            win::STATUSCOL_CLICK_SIZE.offset(),
-            crate::window_consts::WIN_STATUSCOL_CLICK_SIZE
-        );
-        assert_eq!(
-            win::STATUS_CLICK.offset(),
-            crate::window_consts::WIN_STATUS_CLICK
-        );
-        assert_eq!(
-            win::STATUS_CLICK_SIZE.offset(),
-            crate::window_consts::WIN_STATUS_CLICK_SIZE
         );
         assert_eq!(win::VARS.offset(), crate::window_consts::WIN_VARS);
         assert_eq!(

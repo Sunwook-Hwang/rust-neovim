@@ -1,5 +1,4 @@
 //! Status-line rendering borrows native strings, click arrays and screen storage.
-pub use crate::value::abi_types::ClickDefinition;
 #[inline(always)]
 fn grid_host() -> *const crate::grid::controller::GridCtl {
     &crate::grid::controller::GridCtl
@@ -9,14 +8,20 @@ use crate::value::window::host::{
     buffers_live_iter, curbuf_live, curtab_live, curwin_live, firstwin_live, is_window_aucmd,
     tabpages_live_iter,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use reovim_base::arena::WindowId;
+use reovim_base::click_table::{self, ClickAction, ClickArea, ClickTable};
 use reovim_state::typed_refs::{
     BufferRef, FieldOffset, LiveWindow, WindowRef, WindowTag, buf, win,
 };
-#[repr(C)]
-#[derive(Clone, Copy)]
+use std::rc::Rc;
+/// A click item of a drawn line: `action` holds from the text at `start` on.
+#[derive(Clone)]
 pub struct ClickRecord {
-    pub definition: ClickDefinition,
+    pub action: ClickAction,
     pub start: *const u8,
 }
 #[repr(C)]
@@ -449,53 +454,21 @@ macro_rules! export {
         }
     };
 }
-export!(reovim_stl_clear_click_defs, (definitions: *mut ClickDefinition, size: usize) -> (), {
-    if !definitions.is_null() && size > 0 {
-        let defs = core::slice::from_raw_parts_mut(definitions, size);
-        for i in 0..defs.len() {
-            if i == 0 || defs[i].function != defs[i - 1].function {
-                crate::allocation::reovim_xfree(defs[i].function.cast());
-            }
-        }
-        defs.fill(ClickDefinition { kind: 0, tab: 0, function: ptr::null_mut() });
-    }
-});
-export!(reovim_stl_alloc_click_defs, (definitions: *mut ClickDefinition, width: i32, size: *mut usize) -> *mut ClickDefinition, {
-    if *size < width as usize {
-        crate::allocation::reovim_xfree(definitions.cast());
-        *size = width as usize;
-        crate::allocation::reovim_xcalloc(*size, core::mem::size_of::<ClickDefinition>()).cast()
-    } else { definitions }
-});
-/// Spreads click `records` over the screen columns of `defs` (`stl_fill_click_defs`).
+/// Spreads the click `records` of a line over its first `width` columns (`stl_fill_click_defs`).
 /// Each record starts at a byte of `text` (whose first byte lives at address `text_base`);
-/// the bytes before it are `measure`d to find the record's first column. A definition that
-/// covers no column is handed to `release` since no cell will own its function name.
-/// `defs` holds one definition per column of the drawn line.
-fn fill_click_definitions(
-    defs: &mut [ClickDefinition],
+/// the bytes before it are `measure`d to find the record's first column.
+fn spread_clicks(
+    table: &mut ClickTable,
     records: &[ClickRecord],
     text: &[u8],
     text_base: usize,
-    tabline: bool,
+    (width, tabline): (i32, bool),
     measure: &dyn Fn(&[u8]) -> i32,
-    release: &mut dyn FnMut(*mut u8),
 ) {
-    let width = defs.len() as i32;
     let mut column = 0;
     let mut length = 0;
     let mut cursor = 0usize;
-    let mut current = ClickDefinition {
-        kind: 0,
-        tab: 0,
-        function: ptr::null_mut(),
-    };
-    let spread = |defs: &mut [ClickDefinition], from: i32, to: i32, def: ClickDefinition| {
-        let end = (to as usize).min(defs.len());
-        if (from as usize) < end {
-            defs[from as usize..end].fill(def);
-        }
-    };
+    let mut current = &ClickAction::None;
     for record in records {
         let start = (record.start as usize)
             .saturating_sub(text_base)
@@ -504,40 +477,30 @@ fn fill_click_definitions(
             length += measure(&text[cursor..start]);
         }
         debug_assert!(length <= width);
-        if column < length {
-            spread(defs, column, length, current);
-            column = length;
-        } else {
-            release(current.function);
-        }
+        table.fill(column..length, current);
+        column = column.max(length);
         cursor = start;
-        current = record.definition;
-        if !tabline && !matches!(current.kind, 0 | 3) {
-            current.kind = 0;
-        }
+        // Only the tab line has tab page labels.
+        current = match &record.action {
+            ClickAction::SelectTab(_) | ClickAction::CloseTab(_) if !tabline => &ClickAction::None,
+            action => action,
+        };
     }
-    if column < width {
-        spread(defs, column, width, current);
-    } else {
-        release(current.function);
-    }
+    table.fill(column..width, current);
 }
-export!(reovim_stl_fill_click_defs, (definitions: *mut ClickDefinition, records: *mut ClickRecord, buffer: *const u8, width: i32, tabline: bool) -> (), {
-    if definitions.is_null() { return; }
-    let defs = if width > 0 {
-        core::slice::from_raw_parts_mut(definitions, width as usize)
-    } else {
-        &mut []
-    };
-    // Builder click arrays end with a record whose `start` is null.
-    let mut count = 0;
-    while !(*records.add(count)).start.is_null() { count += 1; }
-    let records = core::slice::from_raw_parts(records, count);
-    let text = core::ffi::CStr::from_ptr(buffer.cast()).to_bytes();
+/// Fills `table` from the click `records` that point into the drawn line `text`.
+fn fill_click_table(
+    table: &mut ClickTable,
+    records: &[ClickRecord],
+    text: &[u8],
+    width: i32,
+    tabline: bool,
+) {
     let arabic = reovim_base::live_state::arabic_shaping();
-    fill_click_definitions(defs, records, text, buffer as usize, tabline, &|span| slice_text_width(span, arabic),
-        &mut |function| crate::allocation::reovim_xfree(function.cast()));
-});
+    let measure = |span: &[u8]| slice_text_width(span, arabic);
+    let base = text.as_ptr() as usize;
+    spread_clicks(table, records, text, base, (width, tabline), &measure);
+}
 /// Pure Safe Rust check whether `win` is horizontally connected to a sibling frame
 /// (`stl_connected`: true when some ancestor frame has a next non-column sibling).
 fn is_window_connected(w: LiveWindow<'_>) -> bool {
@@ -671,7 +634,7 @@ export!(reovim_build_statuscol_str, (win: *mut c_void, line: i32, relative: i32,
         crate::value::expression::evaluator::vars::reovim_vars_set_number(status_hf::line_variable(), line as i64);
         crate::value::expression::evaluator::vars::reovim_vars_set_number(status_hf::relative_line_variable(), relative as i64);
     }
-    let mut records = ptr::null_mut();
+    let mut records = Vec::new();
     let src = win_live.read_cstr_bytes(win::STATUSCOLUMN);
     let mut format_guard = StatuscolFormatGuard::take();
     let format_buf = format_guard.get_mut();
@@ -680,15 +643,14 @@ export!(reovim_build_statuscol_str, (win: *mut c_void, line: i32, relative: i32,
     format_buf.push(0);
     let width = reovim_build_stl_str_hl(win, buffer, NAME_CAPACITY, format_buf.as_mut_ptr(), STATUSCOLUMN_OPTION, LOCAL_OPTION,
         0, (*column).width, ptr::addr_of_mut!((*column).highlights), ptr::null_mut(),
-        if fill_click { &mut records } else { ptr::null_mut() }, column);
+        if fill_click { &raw mut records } else { ptr::null_mut() }, column);
     drop(format_guard);
-    if fill_click {
-        let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
-        let definitions = win_mut.read(win::STATUSCOL_CLICK).cast::<ClickDefinition>();
-        reovim_stl_clear_click_defs(definitions, win_mut.read(win::STATUSCOL_CLICK_SIZE));
-        let definitions = reovim_stl_alloc_click_defs(definitions, width, win_mut.field_ptr(win::STATUSCOL_CLICK_SIZE));
-        win_mut.write(win::STATUSCOL_CLICK, definitions.cast());
-        reovim_stl_fill_click_defs(definitions, records, buffer, width, false);
+    if fill_click && let Some(window) = WindowId::from_ptr(win) {
+        let mut table = window.take_clicks(ClickArea::StatusColumn);
+        table.reset(width);
+        let text = CStr::from_ptr(buffer.cast()).to_bytes();
+        fill_click_table(&mut table, &records, text, width, false);
+        window.store_clicks(ClickArea::StatusColumn, table);
     }
     width
 });
@@ -798,14 +760,9 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             group = if win == *crate::value::window::host::current_win() { status_hf::groups()[1] } else { status_hf::groups()[2] };
             attribute = crate::screen::retired::reovim_screen_window_highlight(win, group);
             width = win_live.read(win::VIEW_WIDTH);
-            reovim_stl_clear_click_defs(win_live.read(win::BAR_CLICK).cast(), win_live.read(win::BAR_CLICK_SIZE));
-            let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
-            let new_defs = reovim_stl_alloc_click_defs(
-                win_mut.as_ref().read(win::BAR_CLICK).cast(),
-                width,
-                win_mut.field_ptr(win::BAR_CLICK_SIZE),
-            );
-            win_mut.write(win::BAR_CLICK, new_defs.cast());
+            if let Some(window) = WindowId::from_ptr(win) {
+                window.reset_clicks(ClickArea::Winbar, width);
+            }
         } else {
             let in_status = win_live.read(win::STATUS_HEIGHT) != 0 || global;
             if win_live.is_floating() && !global && !draw_ruler {
@@ -819,14 +776,9 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             }
             group = 0;
             fill = reovim_fillchar_status(&mut group, win);
-            reovim_stl_clear_click_defs(win_live.read(win::STATUS_CLICK).cast(), win_live.read(win::STATUS_CLICK_SIZE));
-            let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
-            let new_defs = reovim_stl_alloc_click_defs(
-                win_mut.as_ref().read(win::STATUS_CLICK).cast(),
-                width,
-                win_mut.field_ptr(win::STATUS_CLICK_SIZE),
-            );
-            win_mut.write(win::STATUS_CLICK, new_defs.cast());
+            if let Some(window) = WindowId::from_ptr(win) {
+                window.reset_clicks(ClickArea::Status, width);
+            }
             if draw_ruler {
                 global_format = reovim_base::option_values::RULERFORMAT.read();
                 format = global_format.as_ptr().cast_mut().cast::<u8>();
@@ -880,9 +832,9 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
         .format_buf
         .extend_from_slice(core::ffi::CStr::from_ptr(format.cast()).to_bytes_with_nul());
     let mut highlights = ptr::null_mut();
-    let mut clicks = ptr::null_mut();
+    let mut clicks = Vec::new();
     reovim_build_stl_str_hl(evaluation_window, scratch.buffer.as_mut_ptr(), scratch.buffer.len(), scratch.format_buf.as_mut_ptr(), option, scope,
-        fill, width, &mut highlights, ptr::null_mut(), &mut clicks, ptr::null_mut());
+        fill, width, &mut highlights, ptr::null_mut(), &raw mut clicks, ptr::null_mut());
     WindowRef::from_raw_unchecked(evaluation_window)
         .as_live_mut()
         .write(win::CURSORBIND, saved_cursorbind);
@@ -964,12 +916,18 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     } else {
         crate::grid::controller::abi::reovim_grid_grid_line_fill(column, start_column + width, fill, current_attribute);
         crate::grid::controller::abi::reovim_grid_grid_line_flush();
-        let definitions = if let Some(wl) = win_opt {
-            if draw_winbar { wl.read(win::BAR_CLICK).cast() } else { wl.read(win::STATUS_CLICK).cast() }
-        } else {
-            (*screen.tab_click_definitions()).cast()
-        };
-        reovim_stl_fill_click_defs(definitions, clicks, buffer.as_ptr(), width, win.is_null());
+        let text = CStr::from_bytes_until_nul(buffer).map_or(&[][..], CStr::to_bytes);
+        // The expressions in the format ran since the table was reset, and may have closed the window.
+        if win.is_null() {
+            let mut table = click_table::take_tabline_clicks();
+            fill_click_table(&mut table, &clicks, text, width, true);
+            click_table::store_tabline_clicks(table);
+        } else if let Some(window) = WindowId::from_ptr(win) {
+            let area = if draw_winbar { ClickArea::Winbar } else { ClickArea::Status };
+            let mut table = window.take_clicks(area);
+            fill_click_table(&mut table, &clicks, text, width, false);
+            window.store_clicks(area, table);
+        }
     }
     status_hf::set_render_busy(false);
 });
@@ -1076,8 +1034,7 @@ export!(reovim_draw_tabline, () -> (), {
     reovim_base::editor_globals::set_redraw_tabline(false);
     if crate::ui::reovim_ui_has(2) { reovim_ui_ext_tabline_update(); return; }
     if crate::value::window::reovim_tabline_height() < 1 { return; }
-    debug_assert!(reovim_base::editor_globals::tab_page_click_defs_size() >= *s.columns() as usize);
-    reovim_stl_clear_click_defs((*s.tab_click_definitions()).cast(), reovim_base::editor_globals::tab_page_click_defs_size());
+    click_table::reset_tabline_clicks(*s.columns());
     if reovim_base::option_values::TABLINE.first_byte() != 0 {
         reovim_win_redr_custom(ptr::null_mut(), false, false, false);
     } else {
@@ -1085,10 +1042,7 @@ export!(reovim_draw_tabline, () -> (), {
         let mut column = 0;
         let cols = *s.columns();
         let arabic = reovim_base::live_state::arabic_shaping();
-        let click_defs = core::slice::from_raw_parts_mut(
-            (*s.tab_click_definitions()).cast::<ClickDefinition>(),
-            reovim_base::editor_globals::tab_page_click_defs_size(),
-        );
+        let mut clicks = click_table::take_tabline_clicks();
         crate::grid::controller::abi::reovim_grid_grid_line_start((s.default_view().cast_mut()).cast(), 0);
         let tab_width = (if total_tabs > 0 { (cols - 1 + total_tabs / 2) / total_tabs } else { 0 }).max(6);
         let mut attr = inactive;
@@ -1154,15 +1108,9 @@ export!(reovim_draw_tabline, () -> (), {
             }
             crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr); column += 1;
             count += 1;
-            let click_end = (column as usize).min(click_defs.len());
-            if (start as usize) < click_end {
-                click_defs[start as usize..click_end].fill(ClickDefinition { kind: 1, tab: count, function: ptr::null_mut() });
-            }
+            clicks.fill(start..column, &ClickAction::SelectTab(count));
         }
-        let cols_end = (cols as usize).min(click_defs.len());
-        if (column as usize) < cols_end {
-            click_defs[column as usize..cols_end].fill(ClickDefinition { kind: 1, tab: 0, function: ptr::null_mut() });
-        }
+        clicks.fill(column..cols, &ClickAction::SelectTab(0));
         crate::grid::controller::abi::reovim_grid_grid_line_fill(column, cols, u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]), fill_attr);
         if reovim_base::option_values::SHOWCMD.get() && reovim_base::option_values::SHOWCMDLOC.first_byte() == b't' {
             let size = 10.min(cols - column - i32::from(count > 1) * 3);
@@ -1170,8 +1118,9 @@ export!(reovim_draw_tabline, () -> (), {
         }
         if count > 1 {
             crate::grid::controller::abi::reovim_grid_grid_line_put_schar(cols - 1, u32::from_ne_bytes([b'X', 0, 0, 0]), inactive);
-            click_defs[(cols - 1) as usize] = ClickDefinition { kind: 2, tab: 999, function: ptr::null_mut() };
+            clicks.fill(cols - 1..cols, &ClickAction::CloseTab(999));
         }
+        click_table::store_tabline_clicks(clicks);
         crate::grid::controller::abi::reovim_grid_grid_line_flush();
     }
     reovim_base::editor_globals::set_redraw_tabline(false);
@@ -1269,11 +1218,11 @@ export!(reovim_redraw_ruler, () -> (), {
     }
 });
 
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct StatusItem {
     pub start: *mut u8,
-    pub command: *mut u8,
+    /// The function a click calls, for a click item (`kind` 9).
+    pub command: Option<Rc<CStr>>,
     pub minimum: i32,
     pub maximum: i32,
     pub kind: i32,
@@ -1392,49 +1341,24 @@ fn collect_stl_highlights(active_items: &[StatusItem], out: &mut [HighlightRecor
     written
 }
 
-/// Populates `out` with click records from `active_items` (`kind` `8` or `9`) and writes a
-/// trailing sentinel record. Returns the number of records written (excluding the sentinel).
-fn collect_stl_clicks(active_items: &[StatusItem], out: &mut [ClickRecord]) -> usize {
-    let mut written = 0;
-    for item in active_items {
-        if item.kind == 8 {
-            let tab = item.minimum;
-            out[written] = ClickRecord {
-                start: item.start,
-                definition: ClickDefinition {
-                    kind: if tab == 0 {
-                        0
-                    } else if tab > 0 {
-                        1
-                    } else {
-                        2
-                    },
-                    tab: tab.abs(),
-                    function: ptr::null_mut(),
-                },
-            };
-            written += 1;
-        } else if item.kind == 9 {
-            out[written] = ClickRecord {
-                start: item.start,
-                definition: ClickDefinition {
-                    kind: 3,
-                    tab: item.minimum,
-                    function: item.command,
-                },
-            };
-            written += 1;
-        }
-    }
-    out[written] = ClickRecord {
-        start: ptr::null(),
-        definition: ClickDefinition {
-            kind: 0,
-            tab: 0,
-            function: ptr::null_mut(),
-        },
-    };
-    written
+/// The click records of `active_items`: tab page labels (`kind` 8) and function items (9).
+fn stl_clicks(active_items: &[StatusItem]) -> impl Iterator<Item = ClickRecord> + '_ {
+    active_items.iter().filter_map(|item| {
+        let action = match (item.kind, item.minimum) {
+            (8, 0) => ClickAction::None,
+            (8, tab @ 1..) => ClickAction::SelectTab(tab),
+            (8, tab) => ClickAction::CloseTab(tab.wrapping_neg()),
+            (9, id) => ClickAction::Call {
+                function: Rc::clone(item.command.as_ref()?),
+                id,
+            },
+            _ => return None,
+        };
+        Some(ClickRecord {
+            start: item.start,
+            action,
+        })
+    })
 }
 
 /// Returns true when a `%(`...`%)` group at `group` contains no visible items (`kind == 0`)
@@ -1494,7 +1418,7 @@ struct StlPostprocessRecords<'a> {
     start: i32,
     separators: &'a mut [i32],
     highlights: Option<&'a mut [HighlightRecord]>,
-    clicks: Option<&'a mut [ClickRecord]>,
+    clicks: Option<&'a mut Vec<ClickRecord>>,
 }
 
 struct StlPostprocessParams<'a, 't> {
@@ -1642,7 +1566,8 @@ fn stl_postprocess_buf_with(
         collect_stl_highlights(final_items, hl_out);
     }
     if let Some(click_out) = click_records {
-        collect_stl_clicks(final_items, click_out);
+        click_out.clear();
+        click_out.extend(stl_clicks(final_items));
     }
 
     PostprocessOutcome {
@@ -1687,10 +1612,10 @@ fn stl_postprocess(
     start: i32,
     count: &mut i32,
     (output_length, maximum, fill): (usize, i32, u32),
-    (want_highlights, want_clicks): (bool, bool),
+    (want_highlights, clicks): (bool, Option<&mut Vec<ClickRecord>>),
     (is_statuscolumn, arabic): (bool, bool),
 ) -> i32 {
-    let (active_items, separators, highlights, clicks) =
+    let (active_items, separators, highlights) =
         state.postprocess_views(start.max(0) as usize, (*count).max(0) as usize);
     let outcome = stl_postprocess_buf(
         out_buf,
@@ -1699,7 +1624,7 @@ fn stl_postprocess(
             start,
             separators,
             highlights: want_highlights.then_some(highlights),
-            clicks: want_clicks.then_some(clicks),
+            clicks,
         },
         output_length,
         maximum,
@@ -1709,9 +1634,7 @@ fn stl_postprocess(
     if let Some(cut) = outcome.truncated_cut {
         for item in &mut active_items[cut..] {
             if item.kind == 9 {
-                // SAFETY: `kind == 9` commands are owned `reovim_xmemdupz` copies of click labels.
-                unsafe { crate::allocation::reovim_xfree(item.command.cast()) };
-                item.command = ptr::null_mut();
+                item.command = None;
             }
         }
         // Preserve the native recursive-index assignment, including its absolute index.
@@ -2058,7 +1981,7 @@ fn apply_stl_item_prefix(
     item.start = output;
     item.minimum = minimum;
     if kind == 9 {
-        item.command = ptr::null_mut();
+        item.command = None;
     }
     if let Some(maximum) = maximum {
         item.maximum = maximum;
@@ -2759,7 +2682,7 @@ fn item_at_current(state: &mut retired::StatusBuilder) -> &mut StatusItem {
 
 export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8,
     option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut *mut HighlightRecord,
-    highlight_length: *mut usize, clicks: *mut *mut ClickRecord, statuscolumn: *mut StatusColumn) -> i32, {
+    highlight_length: *mut usize, clicks: *mut Vec<ClickRecord>, statuscolumn: *mut StatusColumn) -> i32, {
     let mut builder_guard = retired::StatusBuilderGuard::take();
     let state = builder_guard.get_mut();
     let mut temporary = [0u8; 70];
@@ -2891,8 +2814,8 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         {
             let label = &in_bytes[label_start..label_start + label_len];
             let idx = state.current as usize - 1;
-            state.items_mut()[idx].command =
-                crate::allocation::reovim_xmemdupz(label.as_ptr().cast(), label.len()).cast();
+            // The label is a part of a C string, so it has no NUL.
+            state.items_mut()[idx].command = std::ffi::CString::new(label).ok().map(Rc::from);
         }
         input = input.add(consumed);
         match action {
@@ -2980,10 +2903,9 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     state.current = evaluation_start;
     if used_format != format { crate::allocation::reovim_xfree(used_format.cast()); }
     if !highlights.is_null() { *highlights = state.highlights_ptr(); }
-    if !clicks.is_null() { *clicks = state.clicks_ptr(); }
     let arabic = reovim_base::live_state::arabic_shaping();
     let width = stl_postprocess(out_buf, state, evaluation_start, &mut count,
-        (output_length, maximum, fill), (!highlights.is_null(), !clicks.is_null()),
+        (output_length, maximum, fill), (!highlights.is_null(), clicks.as_mut()),
         (!statuscolumn.is_null(), arabic));
     if !highlight_length.is_null() { *highlight_length = count as usize; }
     reovim_base::editor_globals::set_redraw_not_allowed(saved_forbidden);
@@ -3073,33 +2995,6 @@ fn layout_statusitem(out: &mut [usize]) -> usize {
             core::mem::offset_of!(StatusItem, minimum),
             core::mem::offset_of!(StatusItem, maximum),
             core::mem::offset_of!(StatusItem, kind),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_clickdefinition(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<ClickDefinition>(),
-            core::mem::align_of::<ClickDefinition>(),
-            core::mem::offset_of!(ClickDefinition, kind),
-            core::mem::offset_of!(ClickDefinition, tab),
-            core::mem::offset_of!(ClickDefinition, function),
-        ],
-    )
-}
-
-#[cfg(test)]
-fn layout_clickrecord(out: &mut [usize]) -> usize {
-    copy_layout(
-        out,
-        &[
-            core::mem::size_of::<ClickRecord>(),
-            core::mem::align_of::<ClickRecord>(),
-            core::mem::offset_of!(ClickRecord, definition),
-            core::mem::offset_of!(ClickRecord, start),
         ],
     )
 }
@@ -3215,8 +3110,6 @@ mod layout_tests {
         assert!(layout_itemprefix(&mut buf) >= 2);
         assert!(layout_itemvalue(&mut buf) >= 2);
         assert!(layout_statusitem(&mut buf) >= 2);
-        assert!(layout_clickdefinition(&mut buf) >= 2);
-        assert!(layout_clickrecord(&mut buf) >= 2);
         assert!(layout_highlightrecord(&mut buf) >= 2);
         assert!(layout_statuscolumn(&mut buf) >= 2);
     }
@@ -3241,55 +3134,41 @@ mod layout_tests {
     fn click_records_spread_over_columns() {
         let text = b"ab[x]cd";
         let base = text.as_ptr() as usize;
-        let def = |kind, tab| ClickDefinition {
-            kind,
-            tab,
-            function: ptr::null_mut(),
-        };
-        let record = |offset: usize, definition| ClickRecord {
-            definition,
+        let record = |offset: usize, action| ClickRecord {
+            action,
             start: text[offset..].as_ptr(),
         };
-        // %3T at "[", tab close (kind 2) at "x", %T end at "]", empty-span record at "]".
+        let call = ClickAction::Call {
+            function: c"Click".into(),
+            id: 9,
+        };
+        // %3T at "[", tab close at "x", %T end at "]", function item at "]" too.
         let records = [
-            record(2, def(1, 3)),
-            record(3, def(2, 4)),
-            record(4, def(0, 0)),
-            record(4, def(3, 9)),
+            record(2, ClickAction::SelectTab(3)),
+            record(3, ClickAction::CloseTab(4)),
+            record(4, ClickAction::None),
+            record(4, call.clone()),
         ];
-        let mut defs = [def(-1, -1); 7];
-        let mut released = 0;
         let measure = |span: &[u8]| span.len() as i32;
-        fill_click_definitions(&mut defs, &records, text, base, true, &measure, &mut |_| {
-            released += 1
-        });
-        let cells: Vec<(i32, i32)> = defs.iter().map(|d| (d.kind, d.tab)).collect();
+        let spread = |width, tabline| {
+            let mut table = ClickTable::new();
+            table.reset(width);
+            spread_clicks(&mut table, &records, text, base, (width, tabline), &measure);
+            (0..width)
+                .filter_map(|column| table.get(column).cloned())
+                .collect::<Vec<_>>()
+        };
+        let none = ClickAction::None;
+        let (select, close) = (ClickAction::SelectTab(3), ClickAction::CloseTab(4));
         assert_eq!(
-            cells,
-            [(0, 0), (0, 0), (1, 3), (2, 4), (3, 9), (3, 9), (3, 9)]
+            spread(7, true),
+            [&none, &none, &select, &close, &call, &call, &call].map(Clone::clone)
         );
-        assert_eq!(released, 1, "the %T end record covers no column");
-        // Statusline/winbar: only function-call kinds survive, tab kinds read as none.
-        let mut defs = [def(-1, -1); 7];
-        fill_click_definitions(
-            &mut defs,
-            &records,
-            text,
-            base,
-            false,
-            &measure,
-            &mut |_| {},
-        );
+        // Statusline and winbar: only function items survive.
         assert_eq!(
-            defs.iter().map(|d| d.kind).collect::<Vec<_>>(),
-            [0, 0, 0, 0, 3, 3, 3]
+            spread(7, false),
+            [&none, &none, &none, &none, &call, &call, &call].map(Clone::clone)
         );
-        // Zero-width line: the trailing definition is released too.
-        let mut released = 0;
-        fill_click_definitions(&mut [], &[], b"", base, true, &measure, &mut |_| {
-            released += 1
-        });
-        assert_eq!(released, 1);
     }
 
     #[test]
@@ -3324,9 +3203,9 @@ mod layout_tests {
         assert!(builder.capacity > initial_cap);
         assert_eq!(builder.items_mut().len(), builder.capacity);
         assert_eq!(builder.groups_mut().len(), builder.capacity);
-        let (items, separators, highlights, clicks) = builder.postprocess_views(2, 3);
+        let (items, separators, highlights) = builder.postprocess_views(2, 3);
         assert_eq!((items.len(), separators.len()), (3, 3));
-        assert_eq!((highlights.len(), clicks.len()), (4, 4));
+        assert_eq!(highlights.len(), 4);
     }
 
     #[test]
@@ -3377,7 +3256,7 @@ mod layout_tests {
             }
         ));
         assert_eq!(state.items_mut()[1].kind, 9);
-        assert!(state.items_mut()[1].command.is_null());
+        assert_eq!(state.items_mut()[1].command, None);
         let (used, _, action) =
             apply_stl_item_prefix(b"}", output, state, &mut depth, &mut eval_depth);
         assert_eq!(
@@ -3492,7 +3371,7 @@ mod layout_tests {
     fn stl_tab_close_lookup_and_number_formatting() {
         let mk = |kind: i32, minimum: i32| StatusItem {
             start: core::ptr::null_mut(),
-            command: core::ptr::null_mut(),
+            command: None,
             minimum,
             maximum: 0,
             kind,
@@ -3634,7 +3513,7 @@ mod layout_tests {
         let ptr_at = core::ptr::without_provenance_mut::<u8>;
         let mk = |start: usize, minimum: i32, kind: i32| StatusItem {
             start: ptr_at(start),
-            command: ptr_at(0x200),
+            command: Some(c"Click".into()),
             minimum,
             maximum: 0,
             kind,
@@ -3675,20 +3554,16 @@ mod layout_tests {
         assert_eq!(hls[0].item, 0);
         assert!(hls[1].start.is_null());
 
-        let mut clicks = [ClickRecord {
-            definition: ClickDefinition {
-                kind: 0,
-                tab: 0,
-                function: core::ptr::null_mut(),
-            },
-            start: core::ptr::null(),
-        }; 7];
-        assert_eq!(collect_stl_clicks(&items, &mut clicks), 2);
-        assert_eq!(clicks[0].definition.kind, 2);
-        assert_eq!(clicks[0].definition.tab, 2);
-        assert_eq!(clicks[1].definition.kind, 3);
-        assert_eq!(clicks[1].definition.tab, 7);
-        assert!(clicks[2].start.is_null());
+        let clicks: Vec<ClickRecord> = stl_clicks(&items).collect();
+        assert_eq!(clicks.len(), 2);
+        assert_eq!(clicks[0].action, ClickAction::CloseTab(2));
+        assert_eq!(
+            clicks[1].action,
+            ClickAction::Call {
+                function: c"Click".into(),
+                id: 7
+            }
+        );
 
         shift_stl_items_after_truncation(&mut items[2..], ptr_at(30), ptr_at(45), 15);
         assert_eq!(items[2].start, ptr_at(30));
@@ -3702,7 +3577,7 @@ mod layout_tests {
         let ptr_at = core::ptr::without_provenance_mut::<u8>;
         let mk = |start: usize, minimum: i32, kind: i32| StatusItem {
             start: ptr_at(start),
-            command: core::ptr::null_mut(),
+            command: None,
             minimum,
             maximum: 0,
             kind,
@@ -3871,14 +3746,14 @@ mod layout_tests {
         let mut grp_items = [
             StatusItem {
                 start: grp_ptr,
-                command: core::ptr::null_mut(),
+                command: None,
                 minimum: 5,
                 maximum: 99,
                 kind: 2,
             },
             StatusItem {
                 start: grp_ptr,
-                command: core::ptr::null_mut(),
+                command: None,
                 minimum: 0,
                 maximum: 0,
                 kind: 0,
@@ -3904,28 +3779,28 @@ mod layout_tests {
         let mut pp_items = [
             StatusItem {
                 start: pp_ptr,
-                command: core::ptr::null_mut(),
+                command: None,
                 minimum: 0,
                 maximum: 0,
                 kind: 0,
             },
             StatusItem {
                 start: pp_ptr.wrapping_add(2),
-                command: core::ptr::null_mut(),
+                command: None,
                 minimum: 0,
                 maximum: 0,
                 kind: 3,
             },
             StatusItem {
                 start: pp_ptr.wrapping_add(2),
-                command: core::ptr::null_mut(),
+                command: None,
                 minimum: 2,
                 maximum: 0,
                 kind: 4,
             },
             StatusItem {
                 start: pp_ptr.wrapping_add(2),
-                command: core::ptr::null_mut(),
+                command: None,
                 minimum: 0,
                 maximum: 0,
                 kind: 0,

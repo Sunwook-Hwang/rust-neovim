@@ -5,13 +5,18 @@ use crate::{
     input::{buffer as input_buffer, register},
     value::{Payload, Value},
 };
+use core::ffi::CStr;
+use reovim_base::arena::WindowId;
+use reovim_base::click_table::{self, ClickAction, ClickArea};
 fn less(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) < (b.line, b.col, b.extra)
 }
 fn equal(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) == (b.line, b.col, b.extra)
 }
-pub unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i32, button: i32) {
+/// Calls the `function` of a click item with its number `id`.
+fn click(function: &CStr, id: i32, button: i32) {
+    // SAFETY: the arguments and their strings outlive the call, which copies what it keeps.
     unsafe {
         let masks = reovim_base::editor_globals::mod_mask();
         let mut modifiers = [
@@ -39,9 +44,8 @@ pub unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i3
             lock: 2,
             data: Payload { string: p },
         };
-        let def = defs.add(col as usize);
         let mut args = [
-            number(i64::from((*def).tab)),
+            number(i64::from(id)),
             number(match masks & 0x60 {
                 0x60 => 4,
                 0x40 => 3,
@@ -57,7 +61,7 @@ pub unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i3
             data: Payload { number: 0 },
         };
         crate::value::expression::evaluator::reovim_call_vim_function(
-            (*def).function,
+            function.as_ptr().cast_mut().cast(),
             4,
             args.as_mut_ptr(),
             &mut ret,
@@ -173,10 +177,6 @@ pub unsafe fn reovim_do_mouse(
             .get()
             .cast_const()
             .cast::<i32>();
-        let tab_clicks = crate::startup::globals_retired::tab_page_click_defs
-            .get()
-            .cast_const()
-            .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let provider =
             &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host;
         let (mut button, mut is_click, mut is_drag);
@@ -297,7 +297,7 @@ pub unsafe fn reovim_do_mouse(
         }
         let mut flags = if is_click { 0 } else { 1 | 4 };
         let old = *crate::value::window::host::current_win();
-        if !(*tab_clicks).is_null() {
+        if click_table::tabline_is_laid_out() {
             if reovim_base::editor_globals::mouse_grid() <= 1
                 && reovim_base::editor_globals::mouse_row() == 0
                 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -317,12 +317,12 @@ pub unsafe fn reovim_do_mouse(
                     && reovim_base::editor_globals::mouse_col()
                         < *crate::value::window::host::columns()
                 {
-                    let def = (*tab_clicks).add(reovim_base::editor_globals::mouse_col() as usize);
-                    let tab = (*def).tab;
+                    let action =
+                        click_table::tabline_click_at(reovim_base::editor_globals::mouse_col());
                     with_mouse_state(|s| s.in_tab_line = true);
-                    match (*def).kind {
-                        0 => {}
-                        1 => {
+                    match action.unwrap_or_default() {
+                        ClickAction::None => {}
+                        ClickAction::SelectTab(tab) => {
                             if button != 1 {
                                 if reovim_base::editor_globals::mod_mask() & 0x60 == 0x20 {
                                     crate::value::window::eval_retired::end_visual_mode();
@@ -342,13 +342,8 @@ pub unsafe fn reovim_do_mouse(
                                 control::reovim_mouse_tab_close(tab);
                             }
                         }
-                        2 => control::reovim_mouse_tab_close(tab),
-                        3 => click(
-                            *tab_clicks,
-                            reovim_base::editor_globals::mouse_col(),
-                            button,
-                        ),
-                        _ => {}
+                        ClickAction::CloseTab(tab) => control::reovim_mouse_tab_close(tab),
+                        ClickAction::Call { function, id } => click(&function, id, button),
                     }
                 }
                 return true;
@@ -455,22 +450,9 @@ pub unsafe fn reovim_do_mouse(
             if w.is_null() {
                 return false;
             }
-            let mut defs = load::<*mut crate::value::abi_types::ClickDefinition>(
-                w,
-                if status {
-                    crate::value::window::WIN_STATUS_CLICK
-                } else if winbar {
-                    crate::value::window::WIN_BAR_CLICK
-                } else {
-                    crate::value::window::WIN_STATUSCOL_CLICK
-                },
-            );
+            let mut clicked = w;
             if global {
-                defs = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::current_win(),
-                )
-                .read(reovim_state::typed_refs::win::STATUS_CLICK)
-                .cast();
+                clicked = *crate::value::window::host::current_win();
                 col = reovim_base::editor_globals::mouse_col();
             }
             if statuscol
@@ -483,38 +465,29 @@ pub unsafe fn reovim_do_mouse(
                     - col
                     - 1;
             }
-            if (statuscol
-                && col
-                    >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .read(reovim_state::typed_refs::win::STATUSCOL_CLICK_SIZE)
-                        as i32)
-                || (status
-                    && col
-                        >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(if global {
-                            *crate::value::window::host::current_win()
-                        } else {
-                            w
-                        })
-                        .read(reovim_state::typed_refs::win::STATUS_CLICK_SIZE)
-                            as i32)
+            let clicked_area = if status {
+                ClickArea::Status
+            } else if winbar {
+                ClickArea::Winbar
+            } else {
+                ClickArea::StatusColumn
+            };
+            // The action is a copy: its function may redraw or close the window.
+            match WindowId::from_ptr(clicked).and_then(|window| window.click_at(clicked_area, col))
             {
-                return false;
-            }
-            if !defs.is_null() {
-                match (*defs.add(col as usize)).kind {
-                    0 => {
-                        if statuscol
-                            && reovim_base::option_values::MOUSEMODEL.first_byte() == b'p'
-                            && button == 2
-                            && reovim_base::editor_globals::mod_mask() & 6 == 0
-                        {
-                            popup(button, area, mouse_pos);
-                        }
+                None => return false,
+                Some(ClickAction::None) => {
+                    if statuscol
+                        && reovim_base::option_values::MOUSEMODEL.first_byte() == b'p'
+                        && button == 2
+                        && reovim_base::editor_globals::mod_mask() & 6 == 0
+                    {
+                        popup(button, area, mouse_pos);
                     }
-                    3 => click(defs, col, button),
-                    _ => {
-                        debug_assert!(false, "Native window click definition");
-                    }
+                }
+                Some(ClickAction::Call { function, id }) => click(&function, id, button),
+                Some(ClickAction::SelectTab(_) | ClickAction::CloseTab(_)) => {
+                    debug_assert!(false, "Native window click definition");
                 }
             }
             if !(statuscol && flags & (0x200 | 0x400) != 0) {
@@ -868,7 +841,6 @@ pub unsafe fn reovim_do_mouse(
 }
 /// # Safety
 /// Click definitions and callback names are live until synchronous dispatch starts.
-pub use click as reovim_call_click_def_func;
 /// # Safety
 /// Position and menu/editor state obey the original synchronous popup contract.
 pub use popup as reovim_do_popup;

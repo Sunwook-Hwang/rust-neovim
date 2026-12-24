@@ -2,6 +2,7 @@
 use super::*;
 use crate::input::buffer::OperatorArguments;
 pub use crate::value::abi_types::CommandArguments as Command;
+use reovim_base::click_table;
 /// Pure Safe Rust mapping from `ins_mousescroll` direction code to mouse keycode.
 fn mousescroll_key(dir: i32) -> Option<i32> {
     match dir {
@@ -194,13 +195,10 @@ pub fn reovim_mouse_tab_close(number: i32) {
 }
 /// Move the current tab page to the clicked tab-line column.
 pub fn reovim_move_tab_to_mouse() {
-    // SAFETY: Single-threaded editor runtime; `tab_page_click_defs` is indexed by `mouse_col`.
+    let clicked = click_table::tabline_click_at(reovim_base::editor_globals::mouse_col());
+    let n = clicked.unwrap_or_default().number();
+    // SAFETY: the current tab page handle is live.
     unsafe {
-        let tab_clicks = crate::startup::globals_retired::tab_page_click_defs
-            .get()
-            .cast_const()
-            .cast::<*mut crate::value::abi_types::ClickDefinition>();
-        let n = (*(*tab_clicks).add(reovim_base::editor_globals::mouse_col() as usize)).tab;
         let current_idx =
             crate::value::window::reovim_tabpage_index(*crate::value::window::host::current_tab());
         crate::value::window::reovim_tabpage_move(tab_move_target(n, current_idx));

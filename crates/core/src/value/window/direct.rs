@@ -1150,7 +1150,6 @@ pub mod host_fns {
         }
     }
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_extmark_free_all as free_extmarks;
-    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_clear_click_defs as clear_click;
     #[inline]
     pub(crate) fn build_title(
         window: reovim_base::typed_refs::LiveWindow<'_>,

@@ -25,6 +25,7 @@ pub mod allocation;
 pub mod api_string;
 pub mod arena;
 pub mod array_host;
+pub mod click_table;
 pub mod codec;
 pub mod diff_store;
 pub mod editor_globals;

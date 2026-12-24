@@ -158,12 +158,6 @@ impl Screen {
             .cast_const()
             .cast()
     }
-    #[inline(always)]
-    pub(crate) fn tab_click_definitions(&self) -> *mut *mut c_void {
-        crate::startup::globals_retired::tab_page_click_defs
-            .get()
-            .cast()
-    }
 }
 pub(crate) fn field<T>(p: *const c_void, offset: usize) -> *mut T {
     p.cast::<u8>().wrapping_add(offset).cast_mut().cast()
@@ -1273,18 +1267,7 @@ fn allocate_default_grid(h: &Screen) -> bool {
             return false;
         }
         crate::grid::controller::abi::reovim_grid_grid_alloc(grid, rows, columns, true, true);
-        let mut tab_count = reovim_base::editor_globals::tab_page_click_defs_size();
-        crate::statusline::reovim_stl_clear_click_defs(
-            (*h.tab_click_definitions()).cast(),
-            tab_count,
-        );
-        *h.tab_click_definitions() = crate::statusline::reovim_stl_alloc_click_defs(
-            (*h.tab_click_definitions()).cast(),
-            columns,
-            &mut tab_count,
-        )
-        .cast();
-        reovim_base::editor_globals::set_tab_page_click_defs_size(tab_count);
+        reovim_base::click_table::reset_tabline_clicks(columns);
         (*grid).comp_height = rows;
         (*grid).comp_width = columns;
         (*grid).handle = 1;

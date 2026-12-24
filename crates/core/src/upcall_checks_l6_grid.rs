@@ -4,7 +4,7 @@ use crate::grid::upcall_exports as defs;
 use crate::script::api_object::ApiString;
 use crate::upcalls_l6_grid as decls;
 use crate::value::Dict;
-use crate::value::abi_types::{ClickDefinition, GridView, ScreenGrid, TerminalOptions};
+use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
 type V = *mut c_void;
 type G = *mut ScreenGrid;
@@ -66,10 +66,6 @@ check_upcall_l6g!(reovim_upcall_l6g_stl_fillchar_status, (*mut i32, V) -> u32);
 check_upcall_l6g!(reovim_upcall_l6g_stl_win_redr_status, (V));
 check_upcall_l6g!(reovim_upcall_l6g_stl_draw_tabline, ());
 check_upcall_l6g!(reovim_upcall_l6g_stl_get_trans_bufname, (V));
-check_upcall_l6g!(
-    reovim_upcall_l6g_stl_clear_click_defs,
-    (*mut ClickDefinition, usize)
-);
 check_upcall_l6g!(reovim_upcall_l6g_stl_global_attribute, (i32) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_stl_build_stl_str_hl, (V, *mut u8, usize, *mut u8, i32, i32, u32, i32, V, *mut usize, V, V) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_pum_visible, () -> bool);

@@ -714,7 +714,6 @@ static CALLED_EMSG: AtomicI32 = AtomicI32::new(0);
 static EMSG_ASSERT_FAILS_LNUM: AtomicI64 = AtomicI64::new(0);
 static GRID_LINE_BUF_SIZE: AtomicUsize = AtomicUsize::new(0);
 static MUST_REDRAW: AtomicI32 = AtomicI32::new(0);
-static TAB_PAGE_CLICK_DEFS_SIZE: AtomicUsize = AtomicUsize::new(0);
 static TSLUA_QUERY_PARSE_COUNT: AtomicU64 = AtomicU64::new(0);
 static VISUAL_MODE: AtomicI32 = AtomicI32::new(b'v' as i32);
 static AI_COL: AtomicI32 = AtomicI32::new(0);
@@ -2807,18 +2806,6 @@ pub fn must_redraw() -> i32 {
 #[inline]
 pub fn set_must_redraw(value: i32) {
     MUST_REDRAW.store(value, Ordering::Relaxed);
-}
-
-/// Allocated count of `tab_page_click_defs` (`tab_page_click_defs_size`).
-#[inline]
-pub fn tab_page_click_defs_size() -> usize {
-    TAB_PAGE_CLICK_DEFS_SIZE.load(Ordering::Relaxed)
-}
-
-/// Set `tab_page_click_defs_size`.
-#[inline]
-pub fn set_tab_page_click_defs_size(value: usize) {
-    TAB_PAGE_CLICK_DEFS_SIZE.store(value, Ordering::Relaxed);
 }
 
 /// Total tree-sitter Lua query parses (`tslua_query_parse_count`).
@@ -5029,10 +5016,6 @@ mod tests {
         set_must_redraw(40);
         assert_eq!(must_redraw(), 40);
         set_must_redraw(0);
-
-        set_tab_page_click_defs_size(16);
-        assert_eq!(tab_page_click_defs_size(), 16);
-        set_tab_page_click_defs_size(0);
 
         let before_ts = tslua_query_parse_count();
         inc_tslua_query_parse_count();

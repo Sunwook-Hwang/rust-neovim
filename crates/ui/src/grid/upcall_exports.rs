@@ -7,7 +7,7 @@ use crate::script::api_object::ApiString;
 use crate::statusline as stl;
 use crate::terminal as term;
 use crate::value::Dict;
-use crate::value::abi_types::{ClickDefinition, GridView, ScreenGrid, TerminalOptions};
+use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
 macro_rules! upcall_export {
     (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
@@ -90,7 +90,6 @@ upcall_export!(
     stl::reovim_draw_tabline()
 );
 upcall_export!(reovim_upcall_l6g_stl_get_trans_bufname, (buf: *mut c_void), stl::retired::get_trans_bufname(buf));
-upcall_export!(reovim_upcall_l6g_stl_clear_click_defs, (definitions: *mut ClickDefinition, size: usize), stl::reovim_stl_clear_click_defs(definitions, size));
 upcall_export!(safe reovim_upcall_l6g_stl_global_attribute, (group: i32) -> i32, stl::retired::reovim_status_global_attribute(group));
 upcall_export!(reovim_upcall_l6g_stl_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8, option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut c_void, highlight_length: *mut usize, clicks: *mut c_void, statuscolumn: *mut c_void) -> i32, stl::reovim_build_stl_str_hl(win, out, capacity, format, option, scope, fill, maximum, highlights.cast(), highlight_length, clicks.cast(), statuscolumn.cast()));
 upcall_export!(safe reovim_upcall_l6g_pum_visible, () -> bool, pum::reovim_pum_visible());

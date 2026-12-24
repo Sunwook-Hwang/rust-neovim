@@ -2,7 +2,7 @@
 //! (`did_show_ext_ruler`, busy flags, ruler column, reusable Vec-backed item builder),
 //! and the `reovim_status_host` table.
 #![allow(non_upper_case_globals)]
-use super::{ClickDefinition, ClickRecord, HighlightRecord, StatusColumn, StatusItem};
+use super::{ClickRecord, HighlightRecord, StatusColumn, StatusItem};
 use crate::{decoration::ApiArray, startup::globals_retired};
 use core::{cell::Cell, ffi::c_void, ptr};
 
@@ -13,7 +13,6 @@ pub(super) struct StatusBuilder {
     items: Vec<StatusItem>,
     groups: Vec<i32>,
     highlights: Vec<HighlightRecord>,
-    clicks: Vec<ClickRecord>,
     separators: Vec<i32>,
     pub(super) current: i32,
 }
@@ -27,7 +26,6 @@ impl StatusBuilder {
             items: Vec::new(),
             groups: Vec::new(),
             highlights: Vec::new(),
-            clicks: Vec::new(),
             separators: Vec::new(),
             current: 0,
         }
@@ -49,7 +47,7 @@ impl StatusBuilder {
             cap,
             StatusItem {
                 start: ptr::null_mut(),
-                command: ptr::null_mut(),
+                command: None,
                 minimum: 0,
                 maximum: 0,
                 kind: 0,
@@ -64,17 +62,6 @@ impl StatusBuilder {
                 item: 0,
             },
         );
-        self.clicks.resize(
-            cap + 1,
-            ClickRecord {
-                definition: ClickDefinition {
-                    kind: 0,
-                    tab: 0,
-                    function: ptr::null_mut(),
-                },
-                start: ptr::null(),
-            },
-        );
         self.separators.resize(cap, 0);
     }
 
@@ -83,22 +70,16 @@ impl StatusBuilder {
         &mut self.items
     }
     /// Disjoint views for post-processing `len` items from `start`: those items, and the
-    /// separator, highlight and click record arrays (`len + 1` records, terminator included).
+    /// separator, and highlight record arrays (`len + 1` records, terminator included).
     pub(super) fn postprocess_views(
         &mut self,
         start: usize,
         len: usize,
-    ) -> (
-        &mut [StatusItem],
-        &mut [i32],
-        &mut [HighlightRecord],
-        &mut [ClickRecord],
-    ) {
+    ) -> (&mut [StatusItem], &mut [i32], &mut [HighlightRecord]) {
         (
             &mut self.items[start..start + len],
             &mut self.separators[..len],
             &mut self.highlights[..len + 1],
-            &mut self.clicks[..len + 1],
         )
     }
     #[inline(always)]
@@ -108,10 +89,6 @@ impl StatusBuilder {
     #[inline(always)]
     pub(super) fn highlights_ptr(&mut self) -> *mut HighlightRecord {
         self.highlights.as_mut_ptr()
-    }
-    #[inline(always)]
-    pub(super) fn clicks_ptr(&mut self) -> *mut ClickRecord {
-        self.clicks.as_mut_ptr()
     }
 }
 
@@ -130,7 +107,7 @@ thread_local! {
 /// Re-entrancy-safe RAII guard over the thread-local `StatusBuilder`.
 /// Nested `nvim_eval_statusline()` calls inside `%{...}` / `%!...` receive a fresh
 /// `Box<StatusBuilder>`, eliminating `&mut` aliasing UB while keeping returned
-/// `highlights`/`clicks` pointers valid in `BUILDER_SLOT` after drop.
+/// `highlights` pointers valid in `BUILDER_SLOT` after drop.
 pub(super) struct StatusBuilderGuard {
     builder: Option<Box<StatusBuilder>>,
     prev_active: *mut StatusBuilder,
@@ -279,12 +256,6 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)
 entry!("win_redr_status",win_redr_status,(wp:*mut c_void),super::reovim_win_redr_status(wp));
 entry!("get_trans_bufname",get_trans_bufname,(buf:*mut c_void),super::reovim_get_trans_bufname(buf));
 entry!("stl_connected",stl_connected,(wp:*mut c_void)->bool,super::reovim_stl_connected(wp));
-entry!("stl_clear_click_defs",stl_clear_click_defs,(click_defs:*mut ClickDefinition,click_defs_size:usize),
-    super::reovim_stl_clear_click_defs(click_defs,click_defs_size));
-entry!("stl_alloc_click_defs",stl_alloc_click_defs,(cdp:*mut ClickDefinition,width:i32,size:*mut usize)->*mut ClickDefinition,
-    super::reovim_stl_alloc_click_defs(cdp,width,size));
-entry!("stl_fill_click_defs",stl_fill_click_defs,(click_defs:*mut ClickDefinition,click_recs:*mut ClickRecord,buf:*const u8,width:i32,tabline:bool),
-    super::reovim_stl_fill_click_defs(click_defs,click_recs,buf,width,tabline));
 entry!("win_redr_winbar",win_redr_winbar,(wp:*mut c_void),super::reovim_win_redr_winbar(wp));
 entry!(
     "redraw_ruler",
@@ -306,5 +277,5 @@ entry!("build_statuscol_str",build_statuscol_str,(wp:*mut c_void,lnum:i32,relnum
 //   int opt_scope, schar_T fillchar, int maxwidth, stl_hlrec_t **hltab, size_t *hltab_len,
 //   StlClickRecord **tabtab, statuscol_T *stcp)`
 entry!("build_stl_str_hl",build_stl_str_hl,(wp:*mut c_void,out:*mut u8,outlen:usize,fmt:*mut u8,opt_idx:i32,opt_scope:i32,
-    fillchar:u32,maxwidth:i32,hltab:*mut *mut HighlightRecord,hltab_len:*mut usize,tabtab:*mut *mut ClickRecord,stcp:*mut StatusColumn)->i32,
+    fillchar:u32,maxwidth:i32,hltab:*mut *mut HighlightRecord,hltab_len:*mut usize,tabtab:*mut Vec<ClickRecord>,stcp:*mut StatusColumn)->i32,
     super::reovim_build_stl_str_hl(wp,out,outlen,fmt,opt_idx,opt_scope,fillchar,maxwidth,hltab,hltab_len,tabtab,stcp));

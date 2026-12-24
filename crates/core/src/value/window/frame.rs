@@ -5,6 +5,7 @@ use super::{
 };
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use reovim_base::arena::{TabpageId, WindowId};
+use reovim_base::click_table::ClickArea;
 use reovim_base::typed_refs::{
     FieldOffset, FrameLayout, GridViewTag, LiveTabpageMut, LiveWindow, LiveWindowMut,
     ScreenGridTag, TabpageRef, WinConfigTag, WindowRef, WindowTag,
@@ -517,22 +518,10 @@ pub(super) fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i3
     super::host::redraw_live(None);
 }
 export!(live_win reovim_win_drag_vsep_line,win_drag_vsep_line,(offset:i32)->());
-fn clear_clicks_live(live_wp: &mut LiveWindowMut<'_>, bar: bool) {
-    use reovim_base::typed_refs::win;
-    let (off, len) = if bar {
-        (win::BAR_CLICK, win::BAR_CLICK_SIZE)
-    } else {
-        (win::STATUS_CLICK, win::STATUS_CLICK_SIZE)
-    };
-    let items = live_wp.read(off);
-    let count = live_wp.read(len);
-    // SAFETY: `items` is null or an owned `stlclickdefs_T` array of `count` elements on the main thread.
-    unsafe {
-        super::host::clear_click(items.cast(), count);
-        crate::allocation::xfree(items);
+fn clear_clicks_live(live_wp: &LiveWindowMut<'_>, area: ClickArea) {
+    if let Some(window) = WindowId::from_ptr(live_wp.as_ptr()) {
+        drop(window.take_clicks(area));
     }
-    live_wp.write(len, 0);
-    live_wp.write(off, ptr::null_mut());
 }
 /// Pure Safe Rust statusline removal state update on a live window.
 /// Returns `Some(new_height)` when the window height must be grown by 1 instead of adding a separator.
@@ -558,7 +547,7 @@ fn win_remove_status_line_live(live_win: &mut LiveWindowMut<'_>, separator: bool
         win_new_height_live(live_win, height);
     }
     super::host::comp_col();
-    clear_clicks_live(live_win, false);
+    clear_clicks_live(live_win, ClickArea::Status);
 }
 /// Pure Safe Rust upward traversal from `live_fr` to find an ancestor or sibling frame
 /// that has room above its minimum height to shrink vertically.
@@ -728,7 +717,7 @@ fn set_winbar_win_live(live_wp: &mut LiveWindowMut<'_>, room: bool, valid: bool)
         live_wp.set_bar_height(bar);
         super::host::win_set_inner_size_live(live_wp, valid);
         if bar == 0 {
-            clear_clicks_live(live_wp, true);
+            clear_clicks_live(live_wp, ClickArea::Winbar);
         }
     }
     1
@@ -4489,15 +4478,6 @@ fn win_free(
         }
         for dir_field in [win::LOCALDIR, win::PREVDIR] {
             crate::allocation::xfree(live_win.read(dir_field).cast());
-        }
-        for (items_f, size_f) in [
-            (win::STATUS_CLICK, win::STATUS_CLICK_SIZE),
-            (win::BAR_CLICK, win::BAR_CLICK_SIZE),
-            (win::STATUSCOL_CLICK, win::STATUSCOL_CLICK_SIZE),
-        ] {
-            let pointer = live_win.read(items_f);
-            super::host::clear_click(pointer.cast(), live_win.read(size_f));
-            crate::allocation::xfree(pointer);
         }
         let win_style = live_win.read(win::CONFIG_STYLE);
         let mut buffer = LiveBufferMut::from_raw(*super::host::first_buffer());

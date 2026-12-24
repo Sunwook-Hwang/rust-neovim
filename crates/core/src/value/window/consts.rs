@@ -894,14 +894,6 @@ pub const WIN_VSEP: usize = 452;
 pub const WIN_HSEP: usize = 448;
 /// `offsetof(win_T,w_p_wbr)`
 pub const WIN_LOCALBAR: usize = 1088;
-/// `offsetof(win_T,w_status_click_defs)`
-pub const WIN_STATUS_CLICK: usize = 10944;
-/// `offsetof(win_T,w_status_click_defs_size)`
-pub const WIN_STATUS_CLICK_SIZE: usize = 10952;
-/// `offsetof(win_T,w_winbar_click_defs)`
-pub const WIN_BAR_CLICK: usize = 10960;
-/// `offsetof(win_T,w_winbar_click_defs_size)`
-pub const WIN_BAR_CLICK_SIZE: usize = 10968;
 /// `UPD_NOT_VALID`
 pub const UPDATE_INVALID: i32 = 40;
 /// `offsetof(win_T,w_valid)`
@@ -973,10 +965,6 @@ pub const WIN_CURSORBIND: usize = 1136;
 pub const WIN_ONEBUF_OPTIONS: usize = 808;
 /// `offsetof(win_T,w_lines)`
 pub const WIN_LINES: usize = 624;
-/// `offsetof(win_T,w_statuscol_click_defs)`
-pub const WIN_STATUSCOL_CLICK: usize = 10976;
-/// `offsetof(win_T,w_statuscol_click_defs_size)`
-pub const WIN_STATUSCOL_CLICK_SIZE: usize = 10984;
 /// `offsetof(buf_T,b_next)`
 pub const BUFFER_NEXT: usize = 120;
 /// `offsetof(buf_T,b_wininfo.size)`
