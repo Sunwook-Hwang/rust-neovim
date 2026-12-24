@@ -234,33 +234,26 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_exarg_info(
     }
 }
 
-/// Checks if `name` is executable for `reovim-storage::paths`.
+/// Whether the program `name` can be run, for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_os_can_exe")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_can_exe(
-    name: *const u8,
-    path: *mut *mut u8,
-    force: bool,
-) -> bool {
-    // SAFETY: Caller passes valid path pointers.
-    unsafe { crate::filesystem::executable::reovim_os_can_exe(name, path, force) }
+pub fn reovim_upcall_l2_path_os_can_exe(name: &CStr, use_path: bool) -> bool {
+    crate::filesystem::os_can_exe(name, use_path)
 }
 
-/// Returns current working directory for `reovim-storage::paths`.
+/// The current directory, written to `buf`, or why there is none, for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_os_dirname")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_dirname(buf: *mut u8, len: usize) -> i32 {
-    // SAFETY: Caller passes valid writable buffer of `len` bytes.
-    unsafe { crate::filesystem::operations::reovim_os_dirname(buf, len) }
+pub fn reovim_upcall_l2_path_os_dirname(buf: &mut [u8]) -> Result<&CStr, &'static CStr> {
+    crate::runtime_rs::uv::os::current_dir(buf).map_err(|error| error.text())
 }
 
-/// Resolves realpath for `reovim-storage::paths`.
+/// Writes `path` with every link resolved to `buf`, as much as fits, for `reovim-storage::paths`; false
+/// when `path` names nothing.
 #[unsafe(export_name = "reovim_upcall_l2_path_os_realpath")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_realpath(
-    name: *const u8,
-    buf: *mut u8,
-    len: usize,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid path and output buffer.
-    unsafe { crate::filesystem::operations::reovim_os_realpath(name, buf, len) }
+pub fn reovim_upcall_l2_path_os_realpath(path: &CStr, buf: &mut [u8]) -> bool {
+    crate::runtime_rs::uv::fs::realpath(path, |resolved| {
+        reovim_base::text::strlcpy_bytes(buf, resolved.to_bytes());
+    })
+    .is_ok()
 }
 
 /// Checks if file is readable for `reovim-storage::paths`.
@@ -275,30 +268,14 @@ pub fn reovim_upcall_l2_path_os_fileid(path: &CStr) -> Option<FileId> {
     crate::filesystem::fileinfo(path).map(|stat| stat.id())
 }
 
-/// Opens a directory scan for `reovim-storage::paths`.
+/// Hands each name in the directory `path` to `each` until that answers false, for
+/// `reovim-storage::paths`; false when `path` cannot be read.
 #[unsafe(export_name = "reovim_upcall_l2_path_os_scandir")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_scandir(
-    dir: *mut c_void,
-    path: *const u8,
+pub fn reovim_upcall_l2_path_os_scandir(
+    path: &CStr,
+    each: reovim_storage::upcalls::EachName<'_>,
 ) -> bool {
-    // SAFETY: Caller passes valid `DirectoryStorage` and path pointer.
-    unsafe { crate::filesystem::operations::reovim_os_scandir(dir.cast(), path) }
-}
-
-/// Advances a directory scan for `reovim-storage::paths`.
-#[unsafe(export_name = "reovim_upcall_l2_path_os_scandir_next")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_scandir_next(
-    dir: *mut c_void,
-) -> *const u8 {
-    // SAFETY: Caller passes valid open `DirectoryStorage` pointer.
-    unsafe { crate::filesystem::operations::os_scandir_next(dir.cast()) }
-}
-
-/// Closes a directory scan for `reovim-storage::paths`.
-#[unsafe(export_name = "reovim_upcall_l2_path_os_closedir")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_closedir(dir: *mut c_void) {
-    // SAFETY: Caller passes valid open `DirectoryStorage` pointer.
-    unsafe { crate::filesystem::operations::reovim_os_closedir(dir.cast()) }
+    crate::runtime_rs::uv::fs::each_entry(path, each).is_ok()
 }
 
 /// Checks if symlink/file exists without following links for `reovim-storage::paths`.

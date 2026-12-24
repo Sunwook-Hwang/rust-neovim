@@ -310,17 +310,16 @@ fn init_child(proc: LivePtyProc<'_>) -> ! {
         for signal in h.reset_signals {
             (h.reset_signal)(signal);
         }
-        if !cwd.is_null() {
-            let err = os::chdir_legacy(cwd);
-            if err != 0 {
-                error!(
-                    c"init_child",
-                    "chdir({}) failed: {}",
-                    crate::logging::cstr_lossy(cwd),
-                    UvError(err).message()
-                );
-                _exit(122);
-            }
+        if !cwd.is_null()
+            && let Err(why) = os::chdir(core::ffi::CStr::from_ptr(cwd.cast()))
+        {
+            error!(
+                c"init_child",
+                "chdir({}) failed: {}",
+                crate::logging::cstr_lossy(cwd),
+                why.message()
+            );
+            _exit(122);
         }
         let program = if exepath.is_null() { *argv } else { exepath };
         *(h.environment)() = libuv_proc_host::reovim_libuv_to_env(env);

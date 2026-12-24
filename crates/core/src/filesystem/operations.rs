@@ -1,12 +1,7 @@
 //! Filesystem changes, recursive directory creation, enumeration and canonicalization.
-use crate::allocation::xmalloc;
 use crate::paths::is_pathsep;
 use crate::runtime_rs::uv::{error::UvError, fs, os};
-use crate::text::reovim_text_strlcpy;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
 use std::ffi::CString;
 
 pub fn is_dir_bytes(path: &[u8]) -> bool {
@@ -37,17 +32,6 @@ pub type Owner = u32;
 #[cfg(windows)]
 pub(crate) type Owner = u8;
 
-pub unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32 {
-    unsafe {
-        let mut size = capacity;
-        let status = os::cwd_into(buf, &mut size);
-        if status == 0 {
-            return 1;
-        }
-        reovim_text_strlcpy(buf, UvError(status).message_ptr(), size.min(capacity));
-        0
-    }
-}
 pub(crate) use os::exepath_into as reovim_os_exepath;
 pub(crate) fn reovim_os_fsync(fd: i32, calls: &mut i64) -> i32 {
     let status = UvError::status(fs::fsync(fd));
@@ -183,34 +167,10 @@ pub(super) fn mkdtemp(template: &CStr) -> Result<Vec<u8>, i32> {
 pub fn os_rmdir(path: &CStr) -> i32 {
     UvError::status(fs::rmdir(path))
 }
-pub(crate) unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> bool {
-    // SAFETY: the editor provides uninitialized Directory storage and a C string.
-    unsafe { fs::scandir(req, CStr::from_ptr(path.cast())) }
-}
-
-pub use fs::scandir_next as os_scandir_next;
-
-pub(crate) use fs::closedir as reovim_os_closedir;
 /// Removes the file `path`; 0 or a negative libuv code.
 pub fn os_remove(path: &CStr) -> i32 {
     UvError::status(fs::unlink(path))
 }
-pub unsafe extern "C" fn reovim_os_realpath(name: *const u8, buf: *mut u8, size: usize) -> *mut u8 {
-    // SAFETY: name is a C string. If non-null, buf is writable for size bytes.
-    unsafe {
-        fs::realpath(CStr::from_ptr(name.cast()), |resolved| {
-            let out = if buf.is_null() {
-                xmalloc(size).cast()
-            } else {
-                buf
-            };
-            reovim_text_strlcpy(out, resolved.as_ptr().cast(), size);
-            out
-        })
-        .unwrap_or(ptr::null_mut())
-    }
-}
-
 pub(crate) use reovim_os_exepath as os_exepath;
 pub use reovim_os_fchown as os_fchown;
 

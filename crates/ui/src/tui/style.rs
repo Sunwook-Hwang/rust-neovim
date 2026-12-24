@@ -307,13 +307,11 @@ pub(crate) fn chdir(path: &[u8]) {
     let Ok(target) = std::ffi::CString::new(path) else {
         return;
     };
-    // SAFETY: `target` is NUL-terminated.
-    let code = unsafe { os::chdir_legacy(target.as_ptr().cast()) };
-    if code != 0 {
+    if let Err(why) = os::chdir(&target) {
         log(
             4,
             c"tui_chdir",
-            format_args!("Failed to chdir to {name}: {}", uv_message(code)),
+            format_args!("Failed to chdir to {name}: {}", why.message()),
         );
     }
 }

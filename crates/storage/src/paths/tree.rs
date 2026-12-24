@@ -1,16 +1,12 @@
 //! Recursive directory scans for wildcard path components.
 use super::compare::reovim_path_fnamencmp;
-#[cfg(not(unix))]
-use super::retired::{
-    DirectoryStorage, os_closedir, os_file_is_readable, os_scandir, os_scandir_next,
-};
 use super::retired::{
     MAXPATHL, os_isdir, os_path_exists, path_breakcheck, path_link_exists, path_sort,
 };
+#[cfg(not(unix))]
+use super::retired::{os_file_is_readable, os_scandir};
 use super::wildcard::reovim_path_add_file_known;
 use super::{UNIX, WINDOWS, separator, wild_bytes};
-#[cfg(not(unix))]
-use core::ffi::c_void;
 use core::{
     ffi::CStr,
     ptr,
@@ -32,22 +28,6 @@ const NOBREAK: i32 = 0x40000;
 
 // Nested scans and editor events share both counters in the original editor.
 static STAR_DEPTH: AtomicUsize = AtomicUsize::new(0);
-#[cfg(not(unix))]
-static DOT_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(not(unix))]
-fn scandir_next_with_dots(dir: *mut c_void) -> *const u8 {
-    if dir.is_null() {
-        DOT_COUNT.store(0, Relaxed);
-        return ptr::null();
-    }
-    match DOT_COUNT.fetch_add(1, Relaxed) {
-        0 => c".".as_ptr().cast(),
-        1 => c"..".as_ptr().cast(),
-        // SAFETY: Caller passes a live `Directory` handle opened by `os_scandir`.
-        _ => unsafe { os_scandir_next(dir) },
-    }
-}
 
 enum SimpleGlob<'a> {
     Exact(&'a [u8]),
@@ -454,19 +434,19 @@ impl Expansion<'_> {
             }
             #[cfg(not(unix))]
             if os_file_is_readable(CStr::from_ptr(dirpath.cast())) {
-                let mut dir = DirectoryStorage::zeroed();
-                let dir_ptr = core::ptr::addr_of_mut!(dir).cast();
-                if os_scandir(dir_ptr, dirpath) {
-                    scandir_next_with_dots(ptr::null_mut());
-                    while !reovim_base::editor_globals::got_int() {
-                        let name = scandir_next_with_dots(dir_ptr);
-                        if name.is_null() {
+                // The scan leaves "." and ".." out.
+                let mut names = vec![c".".to_owned(), c"..".to_owned()];
+                let opened = os_scandir(CStr::from_ptr(dirpath.cast()), &mut |name| {
+                    names.push(name.to_owned());
+                    true
+                });
+                if opened {
+                    for name in &names {
+                        if reovim_base::editor_globals::got_int() {
                             break;
                         }
-                        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-                        handle_entry(name_bytes, None);
+                        handle_entry(name.to_bytes(), None);
                     }
-                    os_closedir(dir_ptr);
                 }
             }
             if !prog.is_null() {

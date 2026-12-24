@@ -1,8 +1,8 @@
 //! Filesystem operations on native C path bytes.
 
 pub use super::backend::libuv::{
-    access, chmod, chown, close, closedir, copyfile, fchown, fstat, fsync, lstat, mkdir, mkdtemp,
-    open, realpath, rename, rmdir, scandir, scandir_next, stat, unlink, utime,
+    access, chmod, chown, close, copyfile, each_entry, fchown, fstat, fsync, lstat, mkdir, mkdtemp,
+    open, realpath, rename, rmdir, stat, unlink, utime,
 };
 
 pub use super::backend::libuv::fs_extra::{

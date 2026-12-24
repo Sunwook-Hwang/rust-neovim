@@ -1026,6 +1026,12 @@ fn verbose_leave() {
 export!(safe reovim_msg_ext_set_kind,(kind:*const u8)->(), {set_kind(kind)});
 export!(safe reovim_msg_ext_set_append,(append:bool)->(), {flush_external();host::append().store(append, core::sync::atomic::Ordering::Relaxed);});
 export!(safe reovim_msg_ext_set_trigger,(trigger:*const u8)->(), {flush_external();host::trigger().store(trigger.cast_mut(), core::sync::atomic::Ordering::Relaxed);});
+/// Shows `text` as a message of its own that 'verbose' asked for.
+pub(crate) fn verbose_message(text: &[u8]) {
+    verbose_enter();
+    smsg_bytes(0, text);
+    verbose_leave();
+}
 export!(safe reovim_verbose_enter,()->(), {verbose_enter()});
 export!(safe reovim_verbose_leave,()->(), {verbose_leave()});
 export!(safe reovim_verbose_enter_scroll,()->(), {verbose_enter();if !host::has_verbose_file() {reovim_base::editor_globals::set_msg_scroll(1);}});

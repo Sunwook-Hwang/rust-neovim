@@ -1,19 +1,15 @@
 //! Executable search, node kinds, and directory-change notifications.
 use super::{fileinfo, reovim_fs_modes};
-use crate::allocation::xstrdup;
 use crate::decoration::ApiString;
 use crate::environment::access::getenv_bytes;
-use crate::message::{reovim_verbose_enter, reovim_verbose_leave};
 #[cfg(windows)]
 use crate::options::{OptionHost, reovim_copy_option_part};
-use crate::text::length;
 #[cfg(windows)]
-use crate::text::reovim_text_strlcpy;
+use crate::text::{length, reovim_text_strlcpy};
 #[cfg(windows)]
 use crate::text_unicode::mb_strnicmp;
 use core::ffi::CStr;
-#[cfg(windows)]
-use core::ptr;
+use std::ffi::CString;
 
 const S_IFREG: u64 = 0o100000;
 #[cfg(unix)]
@@ -39,7 +35,7 @@ use crate::ffi::libc_ext::_close;
 #[cfg(windows)]
 #[cfg(windows)]
 use crate::runtime_rs::uv::legacy;
-use crate::runtime_rs::uv::os;
+use crate::runtime_rs::uv::{error::UvResult, os};
 
 fn tail_dir_offset(
     path: &[u8],
@@ -60,13 +56,8 @@ fn tail_dir_offset(
     end
 }
 
-fn format_chdir_verbose(path: Option<&[u8]>) -> Vec<u8> {
-    let path_bytes = path.unwrap_or(b"[NULL]");
-    let mut text = Vec::with_capacity(7 + path_bytes.len());
-    text.extend_from_slice(b"chdir(");
-    text.extend_from_slice(path_bytes);
-    text.push(b')');
-    text
+fn format_chdir_verbose(path: &[u8]) -> Vec<u8> {
+    [b"chdir(", path, b")"].concat()
 }
 
 /// What a path names, as far as writing to it goes.
@@ -92,16 +83,14 @@ fn classify_unix_nodetype(mode: u64, type_mask: u64, dir_mode: u64) -> NodeType 
     }
 }
 
-fn save_abs_path(name: &CStr) -> *mut u8 {
-    let ptr = name.as_ptr().cast::<u8>();
-    // SAFETY: `ptr` is a valid NUL-terminated path string.
-    unsafe {
-        if crate::paths::native::is_absolute(ptr) {
-            xstrdup(ptr)
-        } else {
-            crate::paths::native::full_name(ptr, true)
-        }
+/// The absolute name of the file `name`.
+fn absolute_name(name: &CStr) -> CString {
+    use crate::paths::{HOST_PATH_FLAGS, is_absolute_bytes, resolve::save_full_name_bytes};
+    if is_absolute_bytes(name.to_bytes(), HOST_PATH_FLAGS) {
+        return name.to_owned();
     }
+    CString::from_vec_with_nul(save_full_name_bytes(name, true, HOST_PATH_FLAGS))
+        .expect("a full name ends at its only NUL")
 }
 
 fn has_dir_component(path: &CStr) -> bool {
@@ -112,38 +101,26 @@ fn has_dir_component(path: &CStr) -> bool {
     }) != 0
 }
 
-pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
-    // SAFETY: Called on the main thread with null or a valid NUL-terminated `path`.
-    unsafe {
-        if verbosity >= 5 {
-            reovim_verbose_enter();
-            let path_opt = if path.is_null() {
-                None
-            } else {
-                Some(core::slice::from_raw_parts(path, length(path)))
-            };
-            let text = format_chdir_verbose(path_opt);
-            crate::message::smsg_bytes(0, &text);
-            reovim_verbose_leave();
-        }
-        let result = os::chdir_legacy(path);
-        if result == 0 {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_c_chdir(ApiString {
-                data: path.cast_mut(),
-                size: length(path),
-            });
-        }
-        result
+/// Makes `path` the current directory and tells the user interfaces; the user hears of it from
+/// `verbosity` 5 on.
+pub(crate) fn reovim_os_chdir(path: &CStr, verbosity: i64) -> UvResult<()> {
+    if verbosity >= 5 {
+        crate::message::verbose_message(&format_chdir_verbose(path.to_bytes()));
     }
+    os::chdir(path)?;
+    let name = ApiString {
+        data: path.as_ptr().cast_mut().cast(),
+        size: path.count_bytes(),
+    };
+    // SAFETY: The event only reads `name`, on the main thread.
+    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_c_chdir(name) };
+    Ok(())
 }
 
-pub unsafe extern "C" fn os_chdir(path: *const u8) -> i32 {
-    // SAFETY: Called on the main thread with null or a valid NUL-terminated `path`.
-    unsafe { reovim_os_chdir(path, reovim_base::option_values::VERBOSE.get()) }
+/// Makes `path` the current directory, with the verbosity the user asked for.
+pub fn os_chdir(path: &CStr) -> UvResult<()> {
+    reovim_os_chdir(path, reovim_base::option_values::VERBOSE.get())
 }
-
-#[cfg(unix)]
-pub use os_chdir as chdir;
 
 /// What `name` is for a command that writes to it; a file that does not exist is a normal one.
 pub fn os_nodetype(name: &CStr) -> NodeType {
@@ -187,20 +164,14 @@ pub fn os_nodetype(name: &CStr) -> NodeType {
     }
 }
 
-fn is_executable(name: &CStr, absolute: Option<&mut *mut u8>) -> bool {
+fn is_executable(name: &CStr) -> bool {
     let regular =
         fileinfo(name).is_some_and(|stat| stat.mode & reovim_fs_modes.type_mask == S_IFREG);
     #[cfg(unix)]
     let ok = regular && crate::runtime_rs::uv::fs::access(name, X_OK).is_ok();
     #[cfg(not(unix))]
     let ok = regular;
-    if !ok {
-        return false;
-    }
-    if let Some(out) = absolute {
-        *out = save_abs_path(name);
-    }
-    true
+    ok
 }
 
 #[cfg(windows)]
@@ -217,8 +188,9 @@ fn shell_contains(token: &[u8]) -> bool {
     }
 }
 
+/// `found` for the program `name`, or for the one $PATHEXT makes of it.
 #[cfg(windows)]
-fn is_executable_ext(name: &CStr, mut absolute: Option<&mut *mut u8>) -> bool {
+fn with_executable<T>(name: &CStr, found: impl Fn(&CStr) -> T) -> Option<T> {
     let name_ptr = name.as_ptr().cast::<u8>();
     // SAFETY: Called on the main thread with a valid NUL-terminated `name` and `MAXPATHL` `os_buf`.
     unsafe {
@@ -238,8 +210,8 @@ fn is_executable_ext(name: &CStr, mut absolute: Option<&mut *mut u8>) -> bool {
         }
         while *extension != 0 {
             if *extension == b'.' && (*extension.add(1) == 0 || *extension.add(1) == ENV_SEP) {
-                if is_executable(name, absolute.as_deref_mut()) {
-                    return true;
+                if is_executable(name) {
+                    return Some(found(name));
                 }
                 extension = extension.add(1);
                 if *extension != 0 {
@@ -258,37 +230,40 @@ fn is_executable_ext(name: &CStr, mut absolute: Option<&mut *mut u8>) -> bool {
                 let matches = suffix
                     .is_some_and(|s| s.len() == n && mb_strnicmp(s.as_ptr(), previous, n) == 0);
                 let scratch_cstr = CStr::from_ptr(scratch.cast());
-                if ((matches || unix_shell) && is_executable(name, absolute.as_deref_mut()))
-                    || is_executable(scratch_cstr, absolute.as_deref_mut())
-                {
-                    return true;
+                if (matches || unix_shell) && is_executable(name) {
+                    return Some(found(name));
+                }
+                if is_executable(scratch_cstr) {
+                    return Some(found(scratch_cstr));
                 }
             }
         }
-        false
+        None
     }
 }
+/// `found` for the program `name`.
 #[cfg(not(windows))]
-fn is_executable_ext(name: &CStr, absolute: Option<&mut *mut u8>) -> bool {
-    is_executable(name, absolute)
+fn with_executable<T>(name: &CStr, found: impl Fn(&CStr) -> T) -> Option<T> {
+    is_executable(name).then(|| found(name))
 }
 
-/// Pure Safe Rust `PATH` search loop building NUL-terminated `<dir>/<name>` candidates.
-fn find_executable_in_path_bytes(
+/// The first answer of `try_candidate`, which gets a NUL-terminated `<dir>/<name>` for each directory of
+/// `path_env`.
+fn find_executable_in_path_bytes<T>(
     name: &[u8],
     path_env: &[u8],
     env_sep: u8,
     path_sep: u8,
     is_sep: impl Fn(u8) -> bool,
     prepend_dot: bool,
-    mut try_candidate: impl FnMut(&[u8]) -> bool,
-) -> bool {
+    mut try_candidate: impl FnMut(&[u8]) -> Option<T>,
+) -> Option<T> {
     let mut buf = Vec::with_capacity(name.len() + path_env.len() + 4);
     prepend_dot
         .then_some(&b"."[..])
         .into_iter()
         .chain(path_env.split(|&b| b == env_sep))
-        .any(|dir| {
+        .find_map(|dir| {
             buf.clear();
             buf.extend_from_slice(dir);
             if !dir.is_empty() && !dir.last().copied().is_some_and(&is_sep) {
@@ -300,10 +275,8 @@ fn find_executable_in_path_bytes(
         })
 }
 
-fn is_executable_in_path(name: &CStr, mut absolute: Option<&mut *mut u8>) -> bool {
-    let Some(dirs) = getenv_bytes(c"PATH") else {
-        return false;
-    };
+fn in_path<T>(name: &CStr, found: impl Fn(&CStr) -> T) -> Option<T> {
+    let dirs = getenv_bytes(c"PATH")?;
     let name_bytes = name.to_bytes();
     #[cfg(windows)]
     // SAFETY: Static NUL-terminated env var name.
@@ -323,31 +296,33 @@ fn is_executable_in_path(name: &CStr, mut absolute: Option<&mut *mut u8>) -> boo
         crate::paths::native::is_separator,
         prepend,
         |candidate_z| {
-            CStr::from_bytes_until_nul(candidate_z)
-                .ok()
-                .is_some_and(|cstr| is_executable_ext(cstr, absolute.as_deref_mut()))
+            let candidate = CStr::from_bytes_until_nul(candidate_z).ok()?;
+            with_executable(candidate, &found)
         },
     )
 }
 
-pub unsafe extern "C" fn reovim_os_can_exe(
-    name: *const u8,
-    absolute: *mut *mut u8,
-    use_path: bool,
-) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `name` and optional writable `absolute`.
-    let (name_cstr, absolute_ref) = unsafe {
-        (
-            CStr::from_ptr(name.cast()),
-            (!absolute.is_null()).then(|| &mut *absolute),
-        )
-    };
-    let has_dir = has_dir_component(name_cstr);
-    if !use_path || has_dir {
-        return (cfg!(windows) || use_path || has_dir)
-            && is_executable_ext(name_cstr, absolute_ref);
+/// `found` for the program that `name` stands for: the file of that name, or the one in $PATH when
+/// `use_path` is on and `name` has no directory.
+fn find_executable<T>(name: &CStr, use_path: bool, found: impl Fn(&CStr) -> T) -> Option<T> {
+    let has_dir = has_dir_component(name);
+    if use_path && !has_dir {
+        in_path(name, found)
+    } else if cfg!(windows) || has_dir {
+        with_executable(name, found)
+    } else {
+        None
     }
-    is_executable_in_path(name_cstr, absolute_ref)
+}
+
+/// Whether the program `name` can be run; without `use_path` only the file of that name counts.
+pub fn os_can_exe(name: &CStr, use_path: bool) -> bool {
+    find_executable(name, use_path, |_| ()).is_some()
+}
+
+/// The absolute name of the program `name`, `None` when there is none that can be run.
+pub fn executable_path(name: &CStr) -> Option<CString> {
+    find_executable(name, true, absolute_name)
 }
 
 #[cfg(test)]
@@ -366,12 +341,8 @@ mod tests {
     }
 
     #[test]
-    fn chdir_verbose_formats_path_and_null() {
-        assert_eq!(
-            format_chdir_verbose(Some(b"/tmp/work")),
-            b"chdir(/tmp/work)"
-        );
-        assert_eq!(format_chdir_verbose(None), b"chdir([NULL])");
+    fn chdir_verbose_formats_path() {
+        assert_eq!(format_chdir_verbose(b"/tmp/work"), b"chdir(/tmp/work)");
     }
 
     #[cfg(unix)]
@@ -410,10 +381,10 @@ mod tests {
             false,
             |cand| {
                 tried.push(cand.to_vec());
-                cand == b"/usr/bin/rvim\0"
+                (cand == b"/usr/bin/rvim\0").then_some(tried.len())
             },
         );
-        assert!(found);
+        assert_eq!(found, Some(2));
         assert_eq!(
             tried,
             vec![
@@ -432,10 +403,10 @@ mod tests {
             true,
             |cand| {
                 tried_dot.push(cand.to_vec());
-                false
+                None::<()>
             },
         );
-        assert!(!found_dot);
+        assert_eq!(found_dot, None);
         assert_eq!(
             tried_dot,
             vec![b"./tool\0".to_vec(), b"/bin/tool\0".to_vec()]

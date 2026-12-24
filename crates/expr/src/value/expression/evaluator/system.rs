@@ -187,20 +187,16 @@ pub(crate) fn reovim_system_argv(
     else {
         return ptr::null_mut();
     };
-    let mut resolved = ptr::null_mut();
-    // SAFETY: `first_cstr` is NUL-terminated; `argv` owns `count + 1` elements allocated via `xcalloc`.
-    unsafe {
-        if !crate::filesystem::executable::reovim_os_can_exe(
-            first_cstr.as_ptr().cast(),
-            &mut resolved,
-            true,
-        ) {
-            if let Some(exe_out) = executable {
-                emit_system_diag(SystemDiag::NotExecutable(first_cstr));
-                *exe_out = false;
-            }
-            return ptr::null_mut();
+    let Some(program) = crate::filesystem::executable::executable_path(first_cstr) else {
+        if let Some(exe_out) = executable {
+            emit_system_diag(SystemDiag::NotExecutable(first_cstr));
+            *exe_out = false;
         }
+        return ptr::null_mut();
+    };
+    // SAFETY: `argv` owns `count + 1` elements allocated via `xcalloc`, `resolved` the first of them.
+    unsafe {
+        let resolved = duplicate_bytes(program.to_bytes());
         if let Some(cmd_out) = command {
             *cmd_out = resolved;
         }

@@ -1666,13 +1666,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     let count = lua.get_top() - 1;
     if count == 0 && length == 6 && name_slice == b"getcwd" {
         let mut cwd = [0u8; 4096];
-        let (ptr, len) = crate::value::fs::getcwd_current(cwd.as_mut_ptr(), cwd.len());
-        let bytes = if ptr.is_null() || len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(ptr, len)
-        };
-        lua.push_bytes(bytes);
+        lua.push_bytes(crate::value::fs::getcwd_current(&mut cwd));
         return 1;
     }
     if count > 20 {

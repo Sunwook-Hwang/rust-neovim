@@ -1,4 +1,5 @@
 use super::{backend::libuv, native};
+use core::ffi::CStr;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,6 +27,11 @@ impl UvError {
 
     // Keep the legacy C string and its libuv-defined lifetime for editor diagnostics.
     pub fn message_ptr(self) -> *const u8 {
+        self.text().as_ptr().cast()
+    }
+
+    /// What libuv says about this error.
+    pub fn text(self) -> &'static CStr {
         libuv::error_message(self.0)
     }
 

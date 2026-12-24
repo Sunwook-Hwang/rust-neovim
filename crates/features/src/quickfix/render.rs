@@ -190,12 +190,12 @@ pub(super) fn append_qf_range(out: &mut Vec<u8>, e: &Entry) {
 /// # Safety
 /// The entry strings and buffer are live; append retains Native line ownership.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_qf_render_line(
+pub(super) unsafe fn reovim_qf_render_line(
     _l: *mut List,
     b: *mut c_void,
     n: i32,
     e: *const Entry,
-    directory: *mut u8,
+    directory: &mut [u8],
     custom: *const u8,
     first: bool,
 ) -> i32 {
@@ -222,10 +222,10 @@ pub unsafe extern "C" fn reovim_qf_render_line(
                             && (short.is_null()
                                 || crate::paths::reovim_path_abs_name(short, PATH_FLAGS))
                         {
-                            if *directory == 0 {
-                                crate::filesystem::operations::reovim_os_dirname(directory, 4096);
+                            if directory[0] == 0 {
+                                super::dummy::current_directory(directory);
                             }
-                            retired::shorten_buf_fname(error_buffer, directory, 0);
+                            retired::shorten_buf_fname(error_buffer, directory.as_mut_ptr(), 0);
                         }
                         let name = if entry.filename.is_null() {
                             err_buf.read(buf::FNAME)

@@ -4103,7 +4103,7 @@ fn enter_dir(dir: &CStr, scope: fn() -> i32, cwd: &CStr) {
     if events && !reovim_base::option_values::AUTOCHDIR.get() {
         eval_retired::reovim_window_dirchanged(dir, scope(), true);
     }
-    let changed = super::host::chdir(dir) == 0;
+    let changed = super::host::chdir(dir);
     if changed && events && !reovim_base::option_values::AUTOCHDIR.get() {
         eval_retired::reovim_window_dirchanged(dir, scope(), false);
     }

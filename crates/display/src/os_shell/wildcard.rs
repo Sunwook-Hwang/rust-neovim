@@ -1,7 +1,7 @@
 use super::command::*;
 use crate::{
     allocation::{xmalloc, xstrdup},
-    filesystem::reovim_os_can_exe,
+    filesystem::os_can_exe,
     message,
     os_time::reovim_os_delay,
     paths::{
@@ -404,9 +404,7 @@ fn select_files(
         // SAFETY: `name` is a valid NUL-terminated path; `copy` is a fresh `xmalloc` buffer
         // sized for `raw.len() + usize::from(add_sep) + 1` bytes.
         let copy = unsafe {
-            if needs_executable_check(dir, flags)
-                && !reovim_os_can_exe(name.as_ptr().cast(), ptr::null_mut(), flags & SHELLCMD == 0)
-            {
+            if needs_executable_check(dir, flags) && !os_can_exe(name, flags & SHELLCMD == 0) {
                 continue;
             }
             let copy = xmalloc(raw.len() + usize::from(add_sep) + 1).cast::<u8>();

@@ -65,7 +65,6 @@ pub(super) fn reovim_path_add_file_known(
     if expand & (if dir { EW_DIR } else { EW_FILE }) == 0 {
         return;
     }
-    let name_ptr = name.as_ptr().cast::<u8>();
     let name_bytes = name.to_bytes();
     let size = name_bytes.len();
     let add_sep = dir
@@ -73,12 +72,9 @@ pub(super) fn reovim_path_add_file_known(
         && name_bytes
             .last()
             .is_some_and(|&b| !separator(i32::from(b as c_char), platform, false));
-    // SAFETY: `name_ptr` is a valid NUL-terminated CStr of `size` bytes and `gap` is a live `GArray` of `*mut u8`.
+    // SAFETY: `gap` is a live `GArray` of `*mut u8`.
     unsafe {
-        if !dir
-            && expand & EW_EXEC != 0
-            && !os_can_exe(name_ptr, ptr::null_mut(), expand & EW_SHELLCMD == 0)
-        {
+        if !dir && expand & EW_EXEC != 0 && !os_can_exe(name, expand & EW_SHELLCMD == 0) {
             return;
         }
         let owned = reovim_xmalloc(size + 1 + usize::from(add_sep)).cast::<u8>();

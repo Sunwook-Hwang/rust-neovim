@@ -2,16 +2,16 @@
 use super::compare::reovim_path_fnamecmp;
 use super::resolve::reovim_path_full_name;
 use super::retired::{
-    MAXPATHL, expand_env, os_closedir, os_fileid, os_scandir, os_scandir_next, path_link_id,
-    utf8proc_grapheme_break_stateful,
+    MAXPATHL, expand_env, os_fileid, os_scandir, path_link_id, utf8proc_grapheme_break_stateful,
 };
 use super::{BACKSLASH, UNIX, reovim_path_after_separator, reovim_path_next, separator};
 use core::{
     ffi::{CStr, c_void},
-    ptr, slice,
+    slice,
 };
 use reovim_base::grapheme::reovim_cluster_len;
-use reovim_base::text::{case_compare::strcasecmp, length, reovim_text_strlcpy};
+use reovim_base::text::{length, reovim_text_strlcpy};
+use std::ffi::CString;
 
 /// Which file a path leads to: equal for two names of the same file.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -104,50 +104,28 @@ pub unsafe extern "C" fn reovim_path_full_compare(
     }
 }
 
-pub unsafe extern "C" fn reovim_path_fix_case(
-    name: *mut u8,
-    candidate: *mut u8,
-    directory: *mut c_void,
-) {
-    // SAFETY: Caller passes valid NUL-terminated `name`, writable `candidate[..=MAXPATHL]`, and an uninitialized `directory` handle buffer.
-    unsafe {
-        let Some(id) = path_link_id(CStr::from_ptr(name.cast())) else {
-            return;
-        };
-        let bytes = slice::from_raw_parts(name, length(name));
-        let (offset, open) = if let Some(i) = bytes.iter().rposition(|&c| c == b'/') {
-            *name.add(i) = 0;
-            let open = os_scandir(directory, name);
-            *name.add(i) = b'/';
-            (i + 1, open)
-        } else {
-            (0, os_scandir(directory, c".".as_ptr().cast()))
-        };
-        if !open {
-            return;
-        }
-        let tail = name.add(offset);
-        let size = length(tail);
-        let cap = MAXPATHL + 1;
-        if offset < cap {
-            loop {
-                let entry = os_scandir_next(directory);
-                if entry.is_null() {
-                    break;
-                }
-                if strcasecmp(tail, entry) != 0 || length(entry) != size {
-                    continue;
-                }
-                reovim_text_strlcpy(candidate, name, cap);
-                reovim_text_strlcpy(candidate.add(offset), entry, cap - offset);
-                if path_link_id(CStr::from_ptr(candidate.cast())) == Some(id) {
-                    ptr::copy_nonoverlapping(entry, tail, size + 1);
-                    break;
-                }
+/// `name` with its last component written as its directory has it; `None` when nothing there is the same
+/// file under that name in another case.
+pub fn fix_case(name: &CStr) -> Option<CString> {
+    let id = path_link_id(name)?;
+    let bytes = name.to_bytes();
+    let offset = bytes.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1);
+    let directory = match offset {
+        0 => c".".to_owned(),
+        _ => CString::new(&bytes[..offset - 1]).expect("C strings hold no NUL"),
+    };
+    let mut fixed = None;
+    os_scandir(&directory, &mut |entry| {
+        if entry.to_bytes().eq_ignore_ascii_case(&bytes[offset..]) {
+            let candidate = CString::new([&bytes[..offset], entry.to_bytes()].concat())
+                .expect("C strings hold no NUL");
+            if path_link_id(&candidate) == Some(id) {
+                fixed = Some(candidate);
             }
         }
-        os_closedir(directory);
-    }
+        fixed.is_none()
+    });
+    fixed
 }
 
 pub unsafe extern "C" fn reovim_path_simplify(

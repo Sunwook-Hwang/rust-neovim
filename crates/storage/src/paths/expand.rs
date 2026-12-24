@@ -1,20 +1,17 @@
 //! Wildcard entry points, result ordering and executable-path discovery.
 use super::compare::reovim_path_match_suffix;
 use super::identity::reovim_path_simplify;
-use super::is_absolute_bytes;
 use super::resolve::save_full_name_bytes;
 use super::retired::{MAXPATHL, PATHSEP_STR, globpath, os_can_exe, os_dirname};
 use super::search::expand_option;
+use super::{BACKSLASH, is_absolute_bytes};
 use crate::upcalls::reovim_upcall_l4e_eval_filename as reovim_eval_filename;
-use core::{
-    ffi::{CStr, c_char},
-    mem::size_of,
-    ptr, slice,
-};
+use core::{ffi::CStr, mem::size_of, ptr, slice};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
 use reovim_base::garray::GArray;
-use reovim_base::text::{reovim_text_strlcat, reovim_text_strlcpy};
+use reovim_base::text::strlcpy_bytes;
 use reovim_base::text_unicode::equals;
+use std::ffi::CString;
 
 const EW_KEEPALL: i32 = 0x10;
 
@@ -53,12 +50,11 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
             local
         };
         let mut cwd = vec![0u8; MAXPATHL];
-        os_dirname(cwd.as_mut_ptr(), MAXPATHL);
-        let cwd_bytes = CStr::from_bytes_until_nul(&cwd).map_or(&[][..], CStr::to_bytes);
+        let cwd = os_dirname(&mut cwd).unwrap_or_else(|why| why);
         let option_bytes = CStr::from_ptr(option.cast()).to_bytes();
         let file_opt = (!file.is_null()).then(|| CStr::from_ptr(file.cast()).to_bytes());
         let dirs = expand_option(
-            cwd_bytes,
+            cwd.to_bytes(),
             option_bytes,
             file_opt,
             platform,
@@ -201,55 +197,38 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_eval(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_path_guess_executable(
-    name: *const u8,
-    buf: *mut u8,
-    cap: usize,
-    scratch: *mut u8,
-    scratch_cap: usize,
-    delim: c_char,
+/// Writes to `buf` where the program `name` is likely to be: below the current directory when it has a
+/// directory of its own, else in one of the directories `paths`, which `delim` separates. An absolute
+/// name and one that is not found stay as they are.
+pub fn guess_executable(
+    name: &CStr,
+    buf: &mut [u8],
+    paths: Option<&[u8]>,
+    delim: u8,
     platform: u32,
-    getenv: unsafe extern "C" fn(*const u8) -> *mut u8,
 ) {
-    // SAFETY: Caller provides NUL-terminated `name`, writable `buf[..cap]`, `scratch[..scratch_cap]`, and valid `getenv`.
-    unsafe {
-        let paths = getenv(c"PATH".as_ptr().cast());
-        let bytes = CStr::from_ptr(name.cast()).to_bytes();
-        if !paths.is_null() && !is_absolute_bytes(bytes, platform) && cap != 0 {
-            if bytes.first() == Some(&b'.') || bytes.contains(&*PATHSEP_STR) {
+    let bytes = name.to_bytes();
+    let sep = if platform & BACKSLASH != 0 {
+        b'\\'
+    } else {
+        b'/'
+    };
+    let below = |dir: &[u8]| [dir, &[sep], bytes].concat();
+    let found = paths
+        .filter(|_| !is_absolute_bytes(bytes, platform))
+        .and_then(|paths| {
+            if bytes.first() == Some(&b'.') || bytes.contains(&sep) {
                 let mut cwd = vec![0u8; MAXPATHL];
-                if os_dirname(cwd.as_mut_ptr(), MAXPATHL) == 0 {
-                    cwd[0] = 0;
-                }
-                reovim_text_strlcpy(buf, cwd.as_ptr(), cap);
-                reovim_text_strlcat(buf, PATHSEP_STR, cap);
-                reovim_text_strlcat(buf, name, cap);
-                reovim_xfree(paths.cast());
-                return;
+                return Some(below(os_dirname(&mut cwd).unwrap_or(c"").to_bytes()));
             }
-            for dir in CStr::from_ptr(paths.cast())
-                .to_bytes()
-                .split(|&c| c == delim as u8)
-            {
-                if dir.is_empty() {
-                    break;
-                }
-                if dir.len() >= scratch_cap {
-                    continue;
-                }
-                ptr::copy_nonoverlapping(dir.as_ptr(), scratch, dir.len());
-                *scratch.add(dir.len()) = 0;
-                reovim_text_strlcat(scratch, PATHSEP_STR, scratch_cap);
-                reovim_text_strlcat(scratch, name, scratch_cap);
-                if os_can_exe(scratch, ptr::null_mut(), false) {
-                    reovim_text_strlcpy(buf, scratch, cap);
-                    reovim_xfree(paths.cast());
-                    return;
-                }
-            }
-        }
-        reovim_text_strlcpy(buf, name, cap);
-        reovim_xfree(paths.cast());
-    }
+            paths
+                .split(|&c| c == delim)
+                .take_while(|dir| !dir.is_empty())
+                .filter(|dir| dir.len() < MAXPATHL)
+                .map(below)
+                .find(|path| {
+                    CString::new(path.as_slice()).is_ok_and(|path| os_can_exe(&path, false))
+                })
+        });
+    strlcpy_bytes(buf, found.as_deref().unwrap_or(bytes));
 }

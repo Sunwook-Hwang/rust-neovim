@@ -9,9 +9,21 @@ use crate::paths::identity::FileId;
 use core::ffi::c_void;
 use reovim_base::array_host::GArray;
 
+/// Gets the name of each entry of a directory, and answers whether to go on.
+pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
+
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64;
+    pub safe fn reovim_upcall_l2_path_os_can_exe(name: &core::ffi::CStr, use_path: bool) -> bool;
+    pub safe fn reovim_upcall_l2_path_os_dirname(
+        buf: &mut [u8],
+    ) -> Result<&core::ffi::CStr, &'static core::ffi::CStr>;
+    pub safe fn reovim_upcall_l2_path_os_realpath(path: &core::ffi::CStr, buf: &mut [u8]) -> bool;
+    pub safe fn reovim_upcall_l2_path_os_scandir(
+        path: &core::ffi::CStr,
+        each: EachName<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l2_path_os_file_is_readable(name: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l2_path_os_fileid(path: &core::ffi::CStr) -> Option<FileId>;
     pub safe fn reovim_upcall_l2_path_link_exists(name: &core::ffi::CStr) -> bool;
@@ -182,16 +194,6 @@ unsafe extern "C-unwind" {
         g: bool,
     ) -> *mut u8;
     pub fn reovim_upcall_l4e_t_rem_backslash(a: *const u8) -> bool;
-    pub fn reovim_upcall_l2_path_os_can_exe(
-        name: *const u8,
-        path: *mut *mut u8,
-        force: bool,
-    ) -> bool;
-    pub fn reovim_upcall_l2_path_os_dirname(buf: *mut u8, len: usize) -> i32;
-    pub fn reovim_upcall_l2_path_os_realpath(name: *const u8, buf: *mut u8, len: usize) -> *mut u8;
-    pub fn reovim_upcall_l2_path_os_scandir(dir: *mut c_void, path: *const u8) -> bool;
-    pub fn reovim_upcall_l2_path_os_scandir_next(dir: *mut c_void) -> *const u8;
-    pub fn reovim_upcall_l2_path_os_closedir(dir: *mut c_void);
     pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
     pub fn reovim_upcall_l2_path_expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8;
     pub fn reovim_upcall_l2_path_get_cmd_output(

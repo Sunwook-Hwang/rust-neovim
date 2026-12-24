@@ -409,7 +409,6 @@ use crate::command::ex_cmds_retired::retired_check_fname as check_fname;
 pub(super) use crate::completion::ex_getln_retired::c_allbuf_locked as allbuf_locked;
 pub(crate) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
 pub(crate) use crate::completion::ex_getln_retired::c_text_locked as text_locked;
-pub(crate) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
 use crate::paths::file_search::vim_chdir;
 pub(crate) use crate::regex::entry_skip_regexp as skip_regexp;
 pub(super) use crate::storage::buffer_retired::otherfile;
@@ -1433,8 +1432,6 @@ pub(crate) mod feature_native {
 }
 
 pub(crate) mod directory_native {
-    #[allow(dead_code)]
-    pub(crate) use super::os_dirname as dirname;
     use super::*;
     pub(crate) fn ids() -> *const i32 {
         reovim_directory_ids.as_ptr()

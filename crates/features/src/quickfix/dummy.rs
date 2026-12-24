@@ -24,11 +24,18 @@ fn swap_name_needs_unload(name: &[u8]) -> bool {
     !name.ends_with(b"wp")
 }
 
+/// Writes the current directory to `buf`, or why there is none: `:cd` then reports that text.
+pub(super) fn current_directory(buf: &mut [u8]) {
+    if let Err(why) = crate::runtime_rs::uv::os::current_dir(buf) {
+        reovim_base::text::strlcpy_bytes(buf, why.text().to_bytes());
+    }
+}
+
 fn restore(start: *mut u8) {
     // SAFETY: `start` is a valid NUL-terminated path and `curwin` is live on the editor thread.
     unsafe {
         let mut now = vec![0u8; 4096];
-        crate::filesystem::operations::reovim_os_dirname(now.as_mut_ptr(), now.len());
+        current_directory(&mut now);
         if CStr::from_ptr(start.cast()).to_bytes() != CStr::from_ptr(now.as_ptr().cast()).to_bytes()
         {
             let mut e = retired::empty_exarg();
@@ -100,8 +107,8 @@ pub(super) fn unload(b: *mut c_void, start: *mut u8) {
         restore(start);
     }
 }
-pub(crate) fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_void {
-    // SAFETY: `name`, `start`, and `result` are valid main-thread paths for dummy buffer loading.
+pub(crate) fn load(name: *mut u8, start: *mut u8, now: &mut [u8]) -> *mut c_void {
+    // SAFETY: `name` and `start` are valid main-thread paths for dummy buffer loading.
     unsafe {
         let mut b = window::reovim_buflist_new(
             ptr::null_mut(),
@@ -168,7 +175,7 @@ pub(crate) fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .field(reovim_state::typed_refs::buf::FLAGS) |= FLAGS[0];
         }
-        crate::filesystem::operations::reovim_os_dirname(result, 4096usize);
+        current_directory(now);
         restore(start);
         if !original.is_live() {
             return ptr::null_mut();

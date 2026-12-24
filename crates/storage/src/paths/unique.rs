@@ -45,13 +45,12 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             return;
         }
         let mut cwd_buf = vec![0u8; MAXPATHL];
-        os_dirname(cwd_buf.as_mut_ptr(), MAXPATHL);
-        let cwd_bytes = CStr::from_bytes_until_nul(&cwd_buf).map_or(&[][..], CStr::to_bytes);
+        let cwd = os_dirname(&mut cwd_buf).unwrap_or_else(|why| why);
         let option_bytes = CStr::from_ptr(option.cast()).to_bytes();
         let buf_file = buffer_file();
         let file_opt = (!buf_file.is_null()).then(|| CStr::from_ptr(buf_file.cast()).to_bytes());
         let dirs = expand_option(
-            cwd_bytes,
+            cwd.to_bytes(),
             option_bytes,
             file_opt,
             platform,
@@ -84,9 +83,9 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
                 arabic,
             )
             .offset_from(paths[i].as_ptr()) as usize;
-            if reovim_path_fnamencmp(cwd_buf.as_ptr(), paths[i].as_ptr(), dir_len, platform) == 0
-                && dir_len < MAXPATHL
-                && cwd_buf[dir_len] == 0
+            if dir_len == cwd.count_bytes()
+                && reovim_path_fnamencmp(cwd.as_ptr().cast(), paths[i].as_ptr(), dir_len, platform)
+                    == 0
             {
                 *current_slot = Some(paths[i].clone());
             }
@@ -135,9 +134,9 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
                 }
             }
             if is_absolute_bytes(paths[i].as_bytes(), platform)
-                && cmp(cwd_buf.as_ptr(), paths[i].as_ptr(), cwd_bytes.len()) == 0
+                && cmp(cwd.as_ptr().cast(), paths[i].as_ptr(), cwd.to_bytes().len()) == 0
                 && let Some(short_off) =
-                    shorten_offset(paths[i].as_bytes(), cwd_bytes, platform, |b| {
+                    shorten_offset(paths[i].as_bytes(), cwd.to_bytes(), platform, |b| {
                         b.is_ascii_alphabetic()
                     })
                 && short_off > 1
@@ -161,8 +160,8 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             let Some(saved) = slot.as_ref() else {
                 continue;
             };
-            let short_off = if cmp(cwd_buf.as_ptr(), saved.as_ptr(), cwd_bytes.len()) == 0 {
-                shorten_offset(saved.as_bytes(), cwd_bytes, platform, |b| {
+            let short_off = if cmp(cwd.as_ptr().cast(), saved.as_ptr(), cwd.to_bytes().len()) == 0 {
+                shorten_offset(saved.as_bytes(), cwd.to_bytes(), platform, |b| {
                     b.is_ascii_alphabetic()
                 })
                 .unwrap_or(0)

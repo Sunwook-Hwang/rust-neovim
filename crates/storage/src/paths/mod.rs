@@ -22,16 +22,6 @@ pub(crate) mod retired {
     pub(super) use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
     use reovim_base::typed_refs::buf;
 
-    #[cfg(not(unix))]
-    #[repr(C, align(8))]
-    pub(super) struct DirectoryStorage([u8; 456]);
-    #[cfg(not(unix))]
-    impl DirectoryStorage {
-        pub(super) const fn zeroed() -> Self {
-            Self([0u8; 456])
-        }
-    }
-
     pub(super) const MAXPATHL: usize = 4096;
     pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
     pub(super) const K_SHELL_OPT_SILENT: i32 = 8;
@@ -51,14 +41,12 @@ pub(crate) mod retired {
     pub(super) use crate::upcalls::reovim_upcall_l2_path_get_cmd_output as get_cmd_output;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_link_exists as path_link_exists;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_can_exe as os_can_exe;
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_closedir as os_closedir;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_dirname as os_dirname;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_expand_wildcards as os_expand_wildcards;
     #[cfg(not(unix))]
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_file_is_readable as os_file_is_readable;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_realpath as os_realpath;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_scandir as os_scandir;
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_scandir_next as os_scandir_next;
     pub(super) use crate::upcalls::reovim_upcall_l3_expand_env as expand_env;
     pub(super) use crate::upcalls::reovim_upcall_l3_os_isdir as os_isdir;
     pub(super) use crate::upcalls::reovim_upcall_l3_os_path_exists as os_path_exists;

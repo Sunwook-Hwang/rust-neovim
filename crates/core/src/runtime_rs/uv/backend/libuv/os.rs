@@ -74,19 +74,20 @@ pub fn total_memory() -> u64 {
     ffi::uv_get_total_memory()
 }
 
-pub use ffi::{
-    uv_chdir as chdir_legacy, uv_exepath as exepath_into, uv_os_setenv as setenv,
-    uv_os_unsetenv as unsetenv,
-};
+pub use ffi::{uv_exepath as exepath_into, uv_os_setenv as setenv, uv_os_unsetenv as unsetenv};
 
 pub fn chdir(path: &CStr) -> UvResult<()> {
     // SAFETY: A CStr supplies a readable NUL-terminated path.
-    UvError::from_status(unsafe { chdir_legacy(path.as_ptr().cast()) }).map(|_| ())
+    UvError::from_status(unsafe { ffi::uv_chdir(path.as_ptr().cast()) }).map(|_| ())
 }
 
-/// # Safety
-/// buf must be writable for the capacity passed in size, per the editor ABI.
-pub use ffi::uv_cwd as cwd_into;
+/// The current directory, written to `buf`.
+pub fn current_dir(buf: &mut [u8]) -> UvResult<&CStr> {
+    let mut size = buf.len();
+    // SAFETY: libuv writes at most the `size` bytes of `buf`, the NUL included.
+    UvError::from_status(unsafe { ffi::uv_cwd(buf.as_mut_ptr(), &mut size) })?;
+    CStr::from_bytes_until_nul(buf).map_err(|_| UvError::INVALID)
+}
 
 /// # Safety
 /// buf must be writable for the capacity passed in size, per the editor ABI.

@@ -163,7 +163,7 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
                     b,
                     n,
                     e,
-                    directory.as_mut_ptr(),
+                    &mut directory,
                     text,
                     previous != (*e).buffer,
                 ) == 0

@@ -1,7 +1,9 @@
 //! Change directories and publish the matching DirChanged event payload.
 use super::{Context, StateCfg, state::reovim_file_search_cleanup};
 use crate::allocation::reovim_xfree;
+use crate::filesystem::executable::os_chdir;
 use crate::paths::{Alpha, reovim_path_tail_sep, wildcard::reovim_path_adjust_slashes};
+use crate::runtime_rs::uv::error::UvError;
 use crate::text::{length, reovim_text_strlcpy};
 use crate::value::abi_types::SavedEvent;
 use crate::value::{
@@ -84,8 +86,6 @@ fn build_matcher_pattern(matcher: &CStr) -> [u8; 8] {
 #[repr(C)]
 pub(super) struct CdCfg {
     pub(super) state: *const StateCfg,
-    pub(super) namebuf: *mut u8,
-    pub(super) namecap: usize,
     pub(super) alpha: Alpha,
     pub(super) current_file: unsafe extern "C" fn() -> *mut u8,
     pub(super) find: unsafe extern "C-unwind" fn(
@@ -96,8 +96,6 @@ pub(super) struct CdCfg {
         *mut *mut u8,
         *mut *mut Context,
     ) -> *mut u8,
-    pub(super) cwd: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    pub(super) cd: unsafe extern "C" fn(*const u8) -> i32,
     pub(super) compare: unsafe extern "C" fn(*const u8, *const u8, i32) -> i32,
     pub(super) normal: *const c_char,
     pub(super) opposite: *const c_char,
@@ -173,16 +171,15 @@ pub(super) unsafe fn reovim_file_search_cd_file(
         let dir = buf.as_mut_ptr();
         reovim_text_strlcpy(dir, file, buf.len());
         *reovim_path_tail_sep(dir, platform, h.alpha) = 0;
-        if (h.cwd)(h.namebuf, h.namecap) == 0 {
-            *h.namebuf = 0;
-        }
-        if (h.compare)(dir, h.namebuf, -1) == 0 {
+        let mut cwd = vec![0u8; (*h.state).maxpath];
+        let cwd = crate::runtime_rs::uv::os::current_dir(&mut cwd).unwrap_or(c"");
+        if (h.compare)(dir, cwd.as_ptr().cast(), -1) == 0 {
             return 1;
         }
         if cause != -1 {
             reovim_file_search_cd_event(dir, 0, cause, true, h);
         }
-        if (h.cd)(dir) != 0 {
+        if os_chdir(CStr::from_ptr(dir.cast())).is_err() {
             return 0;
         }
         if cause != -1 {
@@ -209,9 +206,9 @@ pub(super) unsafe fn reovim_file_search_cd(name: *mut u8, h: &CdCfg) -> i32 {
         if dir.is_null() {
             return -1;
         }
-        let result = (h.cd)(dir);
+        let changed = os_chdir(CStr::from_ptr(dir.cast()));
         reovim_xfree(dir.cast());
-        result
+        UvError::status(changed.map(|()| 0))
     }
 }
 

@@ -93,10 +93,10 @@ pub(super) fn shorten_all(force: i32, dir: &mut [u8]) {
     use reovim_base::typed_refs::{LiveBuffer, buf as bf};
     // SAFETY: `dir` provides `dir.len()` writable scratch bytes on the main thread.
     unsafe {
-        crate::paths::native::cwd(dir.as_mut_ptr(), dir.len());
+        let dir = crate::runtime_rs::uv::os::current_dir(dir).unwrap_or_else(|why| why.text());
         let mut buf = *crate::value::window::host::first_buffer();
         while let Some(live_buf) = LiveBuffer::from_raw(buf) {
-            shorten(buf, dir.as_mut_ptr(), force);
+            shorten(buf, dir.as_ptr().cast_mut().cast(), force);
             reovim_mf_fullname(live_buf.read(bf::MEMFILE).cast::<MemFile>());
             buf = live_buf.read(bf::NEXT);
         }
@@ -116,9 +116,8 @@ pub unsafe extern "C" fn modname(
         let mut cwd_buf;
         let (base_path, orig_name) = if name.is_null() || *name == 0 {
             cwd_buf = vec![0u8; retired::MAXPATHL + 2];
-            if crate::paths::native::cwd(cwd_buf.as_mut_ptr(), retired::MAXPATHL) == 0
-                || cwd_buf[0] == 0
-            {
+            let cwd = crate::runtime_rs::uv::os::current_dir(&mut cwd_buf[..retired::MAXPATHL]);
+            if !cwd.is_ok_and(|dir| !dir.is_empty()) {
                 return ptr::null_mut();
             }
             crate::paths::native::add_pathsep(cwd_buf.as_mut_ptr());

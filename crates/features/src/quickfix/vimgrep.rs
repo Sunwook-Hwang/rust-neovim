@@ -246,7 +246,7 @@ fn load(name: *mut u8, start: &mut [u8], now: &mut [u8]) -> *mut c_void {
         let saved = dispatch::reovim_autocmd_disable_event(c",Filetype".as_ptr().cast_mut().cast());
         let modelines = reovim_base::option_values::MODELINES.get();
         reovim_base::option_values::MODELINES.set(0);
-        let b = dummy::load(name, start.as_mut_ptr(), now.as_mut_ptr());
+        let b = dummy::load(name, start.as_mut_ptr(), now);
         reovim_base::option_values::MODELINES.set(modelines);
         dispatch::reovim_autocmd_restore_event(saved);
         b
@@ -545,7 +545,7 @@ fn files(
     // SAFETY: `s`, `win`, and `a.names[0..a.count]` are valid on the editor main thread.
     unsafe {
         let mut id = s.as_ref().and_then(Stack::current_slot).map_or(0, |l| l.id);
-        crate::filesystem::operations::reovim_os_dirname(start.as_mut_ptr(), start.len());
+        dummy::current_directory(&mut start);
         for i in 0..a.count {
             if reovim_base::editor_globals::got_int() || a.maximum <= 0 {
                 break;

@@ -23,8 +23,9 @@ unsafe fn with_request<T>(call: impl FnOnce(*mut c_void) -> T) -> T {
     result
 }
 
-pub fn error_message(error: i32) -> *const u8 {
-    ffi::uv_strerror(error)
+pub fn error_message(error: i32) -> &'static CStr {
+    // SAFETY: libuv answers with a NUL-terminated text that is never freed.
+    unsafe { CStr::from_ptr(ffi::uv_strerror(error).cast()) }
 }
 
 pub fn translate_sys_error(error: i32) -> i32 {
@@ -220,41 +221,22 @@ struct Dirent {
 const UV_FS: i32 = 6;
 const UV_EOF: i32 = -4095;
 
-// These three adapters borrow the editor ABI's inline Directory storage.
-/// # Safety
-/// dir must point to uninitialized, aligned Directory storage.
-pub unsafe fn scandir(dir: *mut c_void, path: &CStr) -> bool {
-    // SAFETY: Directory starts with uv_fs_t and the synchronous call initializes it.
-    let status = unsafe { ffi::uv_fs_scandir(ptr::null_mut(), dir, path.as_ptr().cast(), 0, None) };
-    if status < 0 {
-        // SAFETY: libuv initialized the request even on failure.
-        unsafe { closedir(dir) };
-    }
-    status >= 0
-}
-
-/// # Safety
-/// dir must point to a successfully opened Directory. The returned name is owned by the scan.
-pub unsafe fn scandir_next(dir: *mut c_void) -> *const u8 {
-    // SAFETY: Directory has a uv_dirent_t immediately after its uv_fs_t.
+/// Hands the name of each entry of the directory `path` to `each` until that answers false. An error
+/// when `path` cannot be read.
+pub fn each_entry(path: &CStr, mut each: impl FnMut(&CStr) -> bool) -> UvResult<()> {
+    // SAFETY: `path` is NUL-terminated. A successful scan fills `entry`, and its name lives until the
+    // next step of the scan.
     unsafe {
-        let entry = dir
-            .cast::<u8>()
-            .add(ffi::uv_req_size(UV_FS))
-            .cast::<Dirent>();
-        if ffi::uv_fs_scandir_next(dir, entry.cast()) == UV_EOF {
-            ptr::null()
-        } else {
-            (*entry).name
-        }
+        with_request(|req| {
+            let path = path.as_ptr().cast();
+            UvError::from_status(ffi::uv_fs_scandir(ptr::null_mut(), req, path, 0, None))?;
+            let mut entry = MaybeUninit::<Dirent>::uninit();
+            while ffi::uv_fs_scandir_next(req, entry.as_mut_ptr().cast()) == 0
+                && each(CStr::from_ptr((*entry.as_ptr()).name.cast()))
+            {}
+            Ok(())
+        })
     }
-}
-
-/// # Safety
-/// dir must point to an initialized request that has not been cleaned up.
-pub unsafe fn closedir(dir: *mut c_void) {
-    // SAFETY: the caller transfers cleanup responsibility for this initialized request.
-    unsafe { ffi::uv_fs_req_cleanup(dir) };
 }
 
 pub(in crate::runtime_rs::uv) mod dispatch;

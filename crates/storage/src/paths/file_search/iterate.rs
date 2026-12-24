@@ -277,14 +277,12 @@ fn check_names(
                             file.set_len(new_len);
                         }
                         let mut dir_buf = vec![0u8; state.maxpath];
-                        if crate::upcalls::reovim_upcall_l2_path_os_dirname(
-                            dir_buf.as_mut_ptr(),
-                            state.maxpath,
-                        ) != 0
+                        if let Ok(dir) =
+                            crate::upcalls::reovim_upcall_l2_path_os_dirname(&mut dir_buf)
                         {
                             let short = reovim_path_shorten(
                                 file.as_mut_ptr(),
-                                dir_buf.as_mut_ptr(),
+                                dir.as_ptr().cast_mut().cast(),
                                 flags,
                                 isalpha,
                                 state.compare_n,

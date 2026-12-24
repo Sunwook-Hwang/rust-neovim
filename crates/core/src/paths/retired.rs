@@ -4,10 +4,8 @@
 use super::*;
 use crate::garray::GArray;
 
-#[repr(C, align(8))]
-struct DirectoryStorage([u8; 456]);
-
-use crate::environment::access::reovim_os_getenv as os_getenv;
+use crate::environment::access::getenv_bytes;
+use core::ffi::CStr;
 /// Pure Safe Rust ASCII alphabetic check (`isalpha` C-ABI callback replacement).
 pub(super) extern "C" fn isalpha(c: i32) -> i32 {
     i32::from(u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic()))
@@ -35,9 +33,9 @@ pub(super) const PATHSEP_CHAR: core::ffi::c_char = b'/' as core::ffi::c_char;
 pub(super) const PATHSEP_CHAR: core::ffi::c_char = b'\\' as core::ffi::c_char;
 
 #[cfg(unix)]
-const ENV_SEPCHAR: core::ffi::c_char = b':' as core::ffi::c_char;
+const ENV_SEPCHAR: u8 = b':';
 #[cfg(windows)]
-const ENV_SEPCHAR: core::ffi::c_char = b';' as core::ffi::c_char;
+const ENV_SEPCHAR: u8 = b';';
 
 macro_rules! safe_entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
@@ -193,13 +191,9 @@ entry!("vim_FullName", entry_vim_full_name,
 entry!("fix_fname", entry_fix_fname, (fname: *const u8) -> *mut u8,
     resolve::reovim_path_fix_name(fname, PLATFORM));
 entry!("path_fix_case", entry_path_fix_case, (name: *mut u8) -> (), {
-    let mut dir = DirectoryStorage([0; 456]);
-    let mut candidate = [0u8; MAXPATHL + 1];
-    identity::reovim_path_fix_case(
-        name,
-        candidate.as_mut_ptr(),
-        (&raw mut dir).cast(),
-    )
+    if let Some(fixed) = identity::fix_case(CStr::from_ptr(name.cast())) {
+        core::ptr::copy_nonoverlapping(fixed.as_ptr().cast(), name, fixed.count_bytes());
+    }
 });
 entry!("after_pathsep", entry_after_pathsep, (b: *const u8, p: *const u8) -> i32,
     reovim_path_after_separator(b, p, PLATFORM));
@@ -235,8 +229,12 @@ entry!("match_suffix", entry_match_suffix, (fname: *mut u8) -> bool, {
     compare::reovim_path_match_suffix(fname, su, PLATFORM)
 });
 entry!("path_full_dir_name", entry_path_full_dir_name,
-    (directory: *mut u8, buffer: *mut u8, len: usize) -> i32,
-    resolve::reovim_path_full_directory(directory, buffer, len, PLATFORM));
+(directory: *mut u8, buffer: *mut u8, len: usize) -> i32,
+i32::from(resolve::full_directory(
+    CStr::from_ptr(directory.cast()),
+    core::slice::from_raw_parts_mut(buffer, len),
+    PLATFORM,
+)));
 entry!("append_path", entry_append_path,
     (path: *mut u8, to_append: *const u8, max_len: usize) -> i32,
     reovim_path_append(path, to_append, max_len, PLATFORM, PATHSEP_STR));
@@ -244,13 +242,10 @@ entry!("path_is_absolute", entry_path_is_absolute, (fname: *const u8) -> bool,
     reovim_path_absolute(fname, PLATFORM));
 entry!("path_guess_exepath", entry_path_guess_exepath,
 (argv0: *const u8, buf: *mut u8, bufsize: usize) -> (),
-expand::reovim_path_guess_executable(
-    argv0,
-    buf,
-    bufsize,
-    (crate::startup::globals_retired::NameBuff.get().cast::<[u8; 4096]>()).cast(),
-    MAXPATHL,
+expand::guess_executable(
+    CStr::from_ptr(argv0.cast()),
+    core::slice::from_raw_parts_mut(buf, bufsize),
+    getenv_bytes(c"PATH").as_deref(),
     ENV_SEPCHAR,
     PLATFORM,
-    os_getenv,
 ));

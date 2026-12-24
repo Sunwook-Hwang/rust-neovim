@@ -1973,11 +1973,14 @@ fn fname2fnum_ptr(name: *const u8) {
                 dst.len() as i32,
             )
         });
-        let _ =
-            crate::filesystem::operations::reovim_os_dirname(dir_buf.as_mut_ptr(), dir_buf.len());
-        let short = crate::paths::retired::entry_path_shorten_fname(
-            path_buf.as_mut_ptr(),
-            dir_buf.as_mut_ptr(),
+        let short = crate::runtime_rs::uv::os::current_dir(&mut dir_buf).map_or(
+            core::ptr::null_mut(),
+            |dir| {
+                crate::paths::retired::entry_path_shorten_fname(
+                    path_buf.as_mut_ptr(),
+                    dir.as_ptr().cast_mut().cast(),
+                )
+            },
         );
         let _ = crate::value::window::reovim_buflist_new(path_buf.as_mut_ptr(), short, 1, 0);
     }

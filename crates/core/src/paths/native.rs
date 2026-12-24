@@ -67,8 +67,6 @@ pub unsafe fn after_separator(base: *const u8, end: *const u8) -> bool {
     unsafe { super::reovim_path_after_separator(base, end, PLATFORM) != 0 }
 }
 
-pub use crate::filesystem::operations::reovim_os_dirname as cwd;
-
 pub unsafe fn is_absolute(name: *const u8) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated path string.
     unsafe { super::absolute(name, PLATFORM) }

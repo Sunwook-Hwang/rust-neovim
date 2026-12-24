@@ -8,9 +8,7 @@ pub(crate) use reovim_base::filesystem_attributes as attributes;
 pub use reovim_storage::filesystem_buffered as buffered;
 pub use reovim_storage::filesystem_descriptors as descriptors;
 pub mod executable;
-#[cfg(unix)]
-pub use executable::chdir;
-pub use executable::reovim_os_can_exe;
+pub use executable::os_can_exe;
 pub mod operations;
 pub mod tempdir;
 #[cfg(windows)]

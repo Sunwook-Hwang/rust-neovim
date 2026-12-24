@@ -163,9 +163,8 @@ pub mod host_fns {
 
     // --- Pure Rust / Filesystem / Paths / SHA256 / Environment / Time / Allocation ---
     #[inline]
-    pub(crate) fn chdir(path: &CStr) -> i32 {
-        // SAFETY: `path` is a valid NUL-terminated directory path on the editor main thread.
-        unsafe { crate::filesystem::executable::reovim_os_chdir(path.as_ptr().cast(), 0) }
+    pub(crate) fn chdir(path: &CStr) -> bool {
+        crate::filesystem::executable::reovim_os_chdir(path, 0).is_ok()
     }
     pub(crate) use crate::paths::native::fnamecmp as compare_filename;
     #[inline]

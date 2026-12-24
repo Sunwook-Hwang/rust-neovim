@@ -198,16 +198,9 @@ static CURSOR_HOST: cursor::CursorCfg<crate::value::abi_types::ScriptContext> = 
 
 static CD_HOST: cd::CdCfg = cd::CdCfg {
     state: &raw const STATE_HOST,
-    namebuf: (crate::startup::globals_retired::NameBuff
-        .get()
-        .cast::<[u8; MAXPATHL]>())
-    .cast(),
-    namecap: MAXPATHL,
     alpha: isalpha,
     current_file: fs_buffer_name,
     find: find_directory_in_path,
-    cwd: crate::filesystem::operations::reovim_os_dirname,
-    cd: crate::filesystem::executable::os_chdir,
     compare: pathcmp,
     #[cfg(windows)]
     normal: psepc.get().cast_const(),

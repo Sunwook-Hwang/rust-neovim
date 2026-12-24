@@ -114,12 +114,13 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                 }
                 if command == WriteCommand::Session {
                     let mut dir_buf = [0u8; super::path::MAXPATHL];
-                    if super::retired::os_dirname(dir_buf.as_mut_ptr(), super::path::MAXPATHL) == 0
-                        || super::retired::os_chdir(dir_buf.as_ptr()) != 0
+                    let directory = crate::runtime_rs::uv::os::current_dir(&mut dir_buf)
+                        .ok()
+                        .filter(|dir| super::retired::os_chdir(dir).is_ok())
+                        .unwrap_or(c"");
+                    if !directory.is_empty()
+                        && reovim_base::editor_globals::SSOP_FLAGS.intersects(2048)
                     {
-                        dir_buf[0] = 0;
-                    }
-                    if dir_buf[0] != 0 && reovim_base::editor_globals::SSOP_FLAGS.intersects(2048) {
                         if super::retired::vim_chdirfile(
                             filename.cast(),
                             super::retired::CD_CAUSE_OTHER,
@@ -127,21 +128,21 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                         {
                             super::retired::shorten_fnames(1);
                         }
-                    } else if dir_buf[0] != 0
+                    } else if !directory.is_empty()
                         && reovim_base::editor_globals::SSOP_FLAGS.intersects(4096)
                         && reovim_base::editor_globals::GLOBALDIR
                             .get()
-                            .is_some_and(|dir| super::retired::os_chdir(dir.as_ptr().cast()) == 0)
+                            .is_some_and(|dir| super::retired::os_chdir(&dir).is_ok())
                     {
                         super::retired::shorten_fnames(1);
                     }
-                    failed |= !makeopens(&mut out, dir_buf.as_ptr());
-                    if dir_buf[0] != 0
+                    failed |= !makeopens(&mut out, directory.as_ptr().cast());
+                    if !directory.is_empty()
                         && (reovim_base::editor_globals::SSOP_FLAGS.intersects(2048)
                             || reovim_base::editor_globals::SSOP_FLAGS.intersects(4096)
                                 && reovim_base::editor_globals::GLOBALDIR.is_set())
                     {
-                        if super::retired::os_chdir(dir_buf.as_ptr()) != 0 {
+                        if super::retired::os_chdir(directory).is_err() {
                             let _ = super::retired::emsg_cstr(
                                 c"E459: Cannot go back to previous directory",
                             );

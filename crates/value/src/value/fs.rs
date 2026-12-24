@@ -176,19 +176,22 @@ filesystem!(reovim_fs_executable,(h,args:*mut Value,result:*mut Value)->(),{
     if !crate::value::arg_check::ArgType::String.check(&*args, 0) {
         return;
     }
-    (*result).data.number = i64::from(crate::filesystem::reovim_os_can_exe(control::reovim_value_get_string(args), ptr::null_mut(), true));
+    (*result).data.number = i64::from(crate::filesystem::os_can_exe(core::ffi::CStr::from_ptr(control::reovim_value_get_string(args).cast()), true));
 });
 filesystem!(reovim_fs_exepath,(h,args:*mut Value,result:*mut Value)->(),{
     if !crate::value::arg_check::ArgType::NonemptyString.check(&*args, 0) {
         return;
     }
-    let mut path = ptr::null_mut();
-    crate::filesystem::reovim_os_can_exe(control::reovim_value_get_string(args), &mut path, true);
-    if BACKSLASH && !path.is_null() {
-        crate::paths::native::adjust_slashes(path);
+    let name = core::ffi::CStr::from_ptr(control::reovim_value_get_string(args).cast());
+    let Some(path) = crate::filesystem::executable::executable_path(name) else {
+        (*result).set_empty_string();
+        return;
+    };
+    let mut path = path.into_bytes();
+    if BACKSLASH {
+        reovim_base::paths::forward_slash_bytes(&mut path);
     }
-    (*result).kind = STRING;
-    (*result).data.string = path;
+    (*result).set_bytes(&path);
 });
 filesystem!(reovim_fs_filecopy,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).data.number = 0;
@@ -419,20 +422,15 @@ fn directory_scope(
     }
     Some((req.scope, tab, window))
 }
-/// # Safety
-/// Resolves the process working directory (matching 0-arg `getcwd()`, `scope == -1`)
-/// into caller-supplied `buf[..cap]`, returning `(ptr, len)` without heap allocation.
-pub unsafe fn getcwd_current(buf: *mut u8, cap: usize) -> (*const u8, usize) {
-    // SAFETY: Filesystem services are initialized on the main thread and `buf[..cap]` is valid.
-    unsafe {
-        if crate::filesystem::operations::reovim_os_dirname(buf, cap) == 0 {
-            return (c"".as_ptr().cast(), 0);
-        }
-        if BACKSLASH {
-            crate::paths::native::adjust_slashes(buf);
-        }
-        (buf.cast_const(), garray::string_len(buf))
+/// The current directory as `getcwd()` without arguments gives it, written to `buf`; empty when there
+/// is none.
+pub fn getcwd_current(buf: &mut [u8]) -> &[u8] {
+    let len = crate::runtime_rs::uv::os::current_dir(buf).map_or(0, core::ffi::CStr::count_bytes);
+    let dir = &mut buf[..len];
+    if BACKSLASH {
+        reovim_base::paths::forward_slash_bytes(dir);
     }
+    dir
 }
 
 pub(super) fn f_getcwd(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
@@ -1467,7 +1465,10 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             full = false;
             if !path.is_null() {
                 if modifier == b'.' {
-                    crate::filesystem::operations::reovim_os_dirname(directory, MAX_PATH);
+                    let buf = core::slice::from_raw_parts_mut(directory, MAX_PATH);
+                    if let Err(why) = crate::runtime_rs::uv::os::current_dir(buf) {
+                        reovim_base::text::strlcpy_bytes(buf, why.text().to_bytes());
+                    }
                     if home {
                         let saved = crate::allocation::reovim_xstrdup(directory);
                         crate::environment::home::home_replace_c(ptr::null(), saved, directory, MAX_PATH, true);
@@ -1721,6 +1722,12 @@ fn resolve_symlinks_posix(
     Ok(path)
 }
 
+/// `path` with every link resolved, for the caller to free; null when it names nothing.
+fn real_path(path: &core::ffi::CStr) -> *mut u8 {
+    crate::runtime_rs::uv::fs::realpath(path, |resolved| duplicate_bytes(resolved.to_bytes()))
+        .unwrap_or(ptr::null_mut())
+}
+
 filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = STRING;
     let name = control::reovim_value_get_string(args);
@@ -1728,7 +1735,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
         let name_cstr = std::ffi::CStr::from_ptr(name.cast());
         let mut resolved = retired::fs_shortcut(name_cstr);
         if resolved.is_null() && retired::fs_reparse(name_cstr) {
-            resolved = crate::filesystem::operations::reovim_os_realpath(name, ptr::null_mut(), MAX_PATH + 1);
+            resolved = real_path(name_cstr);
         }
         (*result).data.string = if resolved.is_null() {
             crate::allocation::reovim_xstrdup(name)
@@ -1736,7 +1743,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             resolved
         };
     } else if RESOLVE_MODE == 2 {
-        let resolved = crate::filesystem::operations::reovim_os_realpath(name, ptr::null_mut(), MAX_PATH + 1);
+        let resolved = real_path(std::ffi::CStr::from_ptr(name.cast()));
         (*result).data.string = if resolved.is_null() {
             crate::allocation::reovim_xstrdup(name)
         } else {

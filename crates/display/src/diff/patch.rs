@@ -2,9 +2,7 @@
 use super::{retired::diff_update_host, windows};
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 #[cfg(unix)]
-use crate::filesystem::{
-    chdir as os_chdir, operations::reovim_os_dirname as os_dirname, tempdir::get as vim_gettempdir,
-};
+use crate::filesystem::{executable::os_chdir, tempdir::get as vim_gettempdir};
 use crate::{
     allocation::xfree,
     autocmd::{dispatch, groups},
@@ -46,18 +44,13 @@ fn error(code: i32) {
 }
 
 #[cfg(unix)]
-fn enter_tempdir() -> Option<Vec<u8>> {
-    // SAFETY: Queries and changes working directory to tempdir on the main thread.
-    unsafe {
-        let mut current = vec![0; crate::value::window::PATH_SIZE];
-        if os_dirname(current.as_mut_ptr(), current.len()) != 1 || os_chdir(current.as_ptr()) != 0 {
-            return None;
-        }
-        let temp = vim_gettempdir();
-        os_chdir(temp.as_deref().unwrap_or(c"/tmp").as_ptr().cast());
-        shorten_fnames(1);
-        Some(current)
-    }
+fn enter_tempdir() -> Option<CString> {
+    let mut current = vec![0; crate::value::window::PATH_SIZE];
+    let current = crate::runtime_rs::uv::os::current_dir(&mut current).ok()?;
+    os_chdir(current).ok()?;
+    let _ = os_chdir(vim_gettempdir().as_deref().unwrap_or(c"/tmp"));
+    shorten_fnames(1);
+    Some(current.to_owned())
 }
 
 fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
@@ -95,7 +88,7 @@ fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
         #[cfg(unix)]
         {
             if let Some(directory) = directory {
-                if os_chdir(directory.as_ptr()) != 0 {
+                if os_chdir(&directory).is_err() {
                     error(5);
                 }
                 shorten_fnames(1);

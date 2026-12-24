@@ -159,109 +159,100 @@ fn prepare(
     let cap = state.maxpath;
     let sep = PATHSEPSTR[0];
     let mut path_bytes = path.to_bytes_with_nul();
-    // SAFETY: `path_bytes`, `related`, and upcall pointers are valid NUL-terminated C strings.
-    unsafe {
-        if path_bytes[0] == b'.'
-            && (path_bytes[1] == 0 || separator(path_bytes[1].into(), flags, false))
-            && (ctx.tag == 0 || !reovim_base::option_values::CPOPTIONS.has_flag(b'd'))
-            && let Some(related_cstr) = related
-        {
-            let related_bytes = related_cstr.to_bytes();
-            let tail_len = tail_bytes(related_bytes, flags, |b| b.is_ascii_alphabetic()).len();
-            let n = related_bytes.len() - tail_len;
-            let related_prefix = CBytes::from_bytes(&related_bytes[..n]);
-            ctx.start = if !is_abs_name_bytes(related_bytes, flags) && n + 1 < cap {
-                resolve_full_name_cbytes(related_prefix.as_c_str(), false)
-            } else {
-                Some(related_prefix)
-            };
+    if path_bytes[0] == b'.'
+        && (path_bytes[1] == 0 || separator(path_bytes[1].into(), flags, false))
+        && (ctx.tag == 0 || !reovim_base::option_values::CPOPTIONS.has_flag(b'd'))
+        && let Some(related_cstr) = related
+    {
+        let related_bytes = related_cstr.to_bytes();
+        let tail_len = tail_bytes(related_bytes, flags, |b| b.is_ascii_alphabetic()).len();
+        let n = related_bytes.len() - tail_len;
+        let related_prefix = CBytes::from_bytes(&related_bytes[..n]);
+        ctx.start = if !is_abs_name_bytes(related_bytes, flags) && n + 1 < cap {
+            resolve_full_name_cbytes(related_prefix.as_c_str(), false)
+        } else {
+            Some(related_prefix)
+        };
+        path_bytes = &path_bytes[1..];
+        if path_bytes[0] != 0 {
             path_bytes = &path_bytes[1..];
-            if path_bytes[0] != 0 {
-                path_bytes = &path_bytes[1..];
-            }
-        } else if path_bytes[0] == 0
-            || !is_abs_name_bytes(&path_bytes[..path_bytes.len() - 1], flags)
-        {
-            let mut dir_buf = vec![0u8; cap];
-            if flags & BACKSLASH != 0 && path_bytes[0] != 0 && path_bytes[1] == b':' {
-                let drive_arr = [path_bytes[0], b':', 0];
-                let drive =
-                    CStr::from_bytes_with_nul(&drive_arr).expect("drive prefix is NUL-terminated");
-                if fs_full_name(drive, &mut dir_buf, true) == 0 {
-                    return false;
-                }
-                path_bytes = &path_bytes[2..];
-            } else if crate::upcalls::reovim_upcall_l2_path_os_dirname(dir_buf.as_mut_ptr(), cap)
-                == 0
-            {
+        }
+    } else if path_bytes[0] == 0 || !is_abs_name_bytes(&path_bytes[..path_bytes.len() - 1], flags) {
+        let mut dir_buf = vec![0u8; cap];
+        if flags & BACKSLASH != 0 && path_bytes[0] != 0 && path_bytes[1] == b':' {
+            let drive_arr = [path_bytes[0], b':', 0];
+            let drive =
+                CStr::from_bytes_with_nul(&drive_arr).expect("drive prefix is NUL-terminated");
+            if fs_full_name(drive, &mut dir_buf, true) == 0 {
                 return false;
             }
-            let dir_len = CStr::from_bytes_until_nul(&dir_buf).map_or(0, |s| s.to_bytes().len());
-            ctx.start = Some(CBytes::from_bytes(&dir_buf[..dir_len]));
-        }
-        if let Some(stops_cstr) = stops {
-            set_stops(ctx, stops_cstr, flags);
-        }
-        ctx.level = level;
-        let (ok, err_msg) = parts(ctx, &path_bytes[..path_bytes.len() - 1], flags);
-        if let Some(msg) = err_msg {
-            reovim_base::upcalls::semsg(msg);
-        }
-        if !ok {
+            path_bytes = &path_bytes[2..];
+        } else if crate::upcalls::reovim_upcall_l2_path_os_dirname(&mut dir_buf).is_err() {
             return false;
         }
-        if ctx.start.is_none() {
-            ctx.start = Some(ctx.fixed.clone());
-            ctx.fixed.clear();
-        }
-        let start = ctx.start.as_ref().expect("start initialized above");
-        if start.len() + ctx.fixed.len() + 3 >= cap {
-            const MSG: &[u8] = b"E854: Path too long for completion";
-            reovim_base::upcalls::semsg(MSG);
-            return false;
-        }
-        let mut fixed_buf = Vec::with_capacity(start.len() + ctx.fixed.len() + 2);
-        fixed_buf.extend_from_slice(start.as_bytes());
-        if needs_separator(start.as_bytes(), flags) {
-            fixed_buf.push(sep);
-        }
-        let mut candidate = Vec::with_capacity(fixed_buf.len() + ctx.fixed.len() + 1);
-        candidate.extend_from_slice(&fixed_buf);
-        candidate.extend_from_slice(ctx.fixed.as_bytes());
-        candidate.push(0);
-        if CStr::from_bytes_until_nul(&candidate)
-            .is_ok_and(crate::upcalls::reovim_upcall_l3_os_isdir)
-        {
-            if !ctx.fixed.is_empty() {
-                fixed_buf.extend_from_slice(ctx.fixed.as_bytes());
-                if needs_separator(ctx.fixed.as_bytes(), flags) {
-                    fixed_buf.push(sep);
-                }
-            }
-        } else {
-            let fixed_bytes = ctx.fixed.as_bytes();
-            let tail_len = tail_bytes(fixed_bytes, flags, |b| b.is_ascii_alphabetic()).len();
-            let tail_off = fixed_bytes.len() - tail_len;
-            let mut n = fixed_bytes.len();
-            if tail_off > 0 {
-                n = tail_off - 1;
-                if n >= 2 && fixed_bytes.starts_with(b"..") && (n == 2 || fixed_bytes[2] == sep) {
-                    return false;
-                }
-                fixed_buf.extend_from_slice(&fixed_bytes[..n]);
-                if needs_separator(fixed_bytes, flags) {
-                    fixed_buf.push(sep);
-                }
-            }
-            if let Some(wild) = ctx.wild.as_mut() {
-                wild.prepend_bytes(&ctx.fixed.as_bytes()[n..]);
-            }
-        }
-        let wild_slice = ctx.wild.as_ref().map_or(&[][..], CBytes::as_bytes);
-        ctx.stack
-            .push(StackFrame::new(&fixed_buf, wild_slice, level, 0));
-        true
+        let dir_len = CStr::from_bytes_until_nul(&dir_buf).map_or(0, |s| s.to_bytes().len());
+        ctx.start = Some(CBytes::from_bytes(&dir_buf[..dir_len]));
     }
+    if let Some(stops_cstr) = stops {
+        set_stops(ctx, stops_cstr, flags);
+    }
+    ctx.level = level;
+    let (ok, err_msg) = parts(ctx, &path_bytes[..path_bytes.len() - 1], flags);
+    if let Some(msg) = err_msg {
+        reovim_base::upcalls::semsg(msg);
+    }
+    if !ok {
+        return false;
+    }
+    if ctx.start.is_none() {
+        ctx.start = Some(ctx.fixed.clone());
+        ctx.fixed.clear();
+    }
+    let start = ctx.start.as_ref().expect("start initialized above");
+    if start.len() + ctx.fixed.len() + 3 >= cap {
+        const MSG: &[u8] = b"E854: Path too long for completion";
+        reovim_base::upcalls::semsg(MSG);
+        return false;
+    }
+    let mut fixed_buf = Vec::with_capacity(start.len() + ctx.fixed.len() + 2);
+    fixed_buf.extend_from_slice(start.as_bytes());
+    if needs_separator(start.as_bytes(), flags) {
+        fixed_buf.push(sep);
+    }
+    let mut candidate = Vec::with_capacity(fixed_buf.len() + ctx.fixed.len() + 1);
+    candidate.extend_from_slice(&fixed_buf);
+    candidate.extend_from_slice(ctx.fixed.as_bytes());
+    candidate.push(0);
+    if CStr::from_bytes_until_nul(&candidate).is_ok_and(crate::upcalls::reovim_upcall_l3_os_isdir) {
+        if !ctx.fixed.is_empty() {
+            fixed_buf.extend_from_slice(ctx.fixed.as_bytes());
+            if needs_separator(ctx.fixed.as_bytes(), flags) {
+                fixed_buf.push(sep);
+            }
+        }
+    } else {
+        let fixed_bytes = ctx.fixed.as_bytes();
+        let tail_len = tail_bytes(fixed_bytes, flags, |b| b.is_ascii_alphabetic()).len();
+        let tail_off = fixed_bytes.len() - tail_len;
+        let mut n = fixed_bytes.len();
+        if tail_off > 0 {
+            n = tail_off - 1;
+            if n >= 2 && fixed_bytes.starts_with(b"..") && (n == 2 || fixed_bytes[2] == sep) {
+                return false;
+            }
+            fixed_buf.extend_from_slice(&fixed_bytes[..n]);
+            if needs_separator(fixed_bytes, flags) {
+                fixed_buf.push(sep);
+            }
+        }
+        if let Some(wild) = ctx.wild.as_mut() {
+            wild.prepend_bytes(&ctx.fixed.as_bytes()[n..]);
+        }
+    }
+    let wild_slice = ctx.wild.as_ref().map_or(&[][..], CBytes::as_bytes);
+    ctx.stack
+        .push(StackFrame::new(&fixed_buf, wild_slice, level, 0));
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
