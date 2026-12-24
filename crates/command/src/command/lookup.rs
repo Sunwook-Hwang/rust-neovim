@@ -157,18 +157,18 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
             if length == 3 && cmd_bytes.starts_with(b"def") {
                 (*eap).cmdidx = self::count();
             }
-            while (*eap).cmdidx < self::count() {
-                let entry = &super::ex_docmd_retired::CMDNAMES[(*eap).cmdidx as usize];
-                let entry_name = entry.name.to_bytes();
-                if (length < 3 || entry_name.get(2) == cmd_bytes.get(2))
-                    && matches_c_prefix(entry_name, cmd_bytes, length as usize)
+            if (*eap).cmdidx < self::count() {
+                let found = crate::ex_cmds_table::first_with_prefix(
+                    (*eap).cmdidx as usize,
+                    &cmd_bytes[..lookup_len],
+                );
+                (*eap).cmdidx = found.map_or(self::count(), |index| index as i32);
+                if let Some(index) = found
+                    && !full.is_null()
+                    && commands()[index].name.count_bytes() == lookup_len
                 {
-                    if !full.is_null() && entry_name.len() == length as usize {
-                        *full = 1;
-                    }
-                    break;
+                    *full = 1;
                 }
-                (*eap).cmdidx += 1;
             }
             if (*eap).cmdidx == self::count() && (*(*eap).cmd).is_ascii_uppercase() {
                 while (*p).is_ascii_alphanumeric() {

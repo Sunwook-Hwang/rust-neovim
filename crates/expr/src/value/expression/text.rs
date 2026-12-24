@@ -1442,6 +1442,26 @@ fn init_chartab_tables(
     true
 }
 
+/// Whether `c`, below 256, has a lower or an upper case partner: what "@" in 'iskeyword' stands for.
+fn is_letter(c: i32) -> bool {
+    /// The letters with the default 'casemap', a bit for each.
+    static LETTERS: std::sync::OnceLock<[u64; 4]> = std::sync::OnceLock::new();
+    const INTERNAL_KEEPASCII: u32 = 3;
+    let ask = |c| retired::mb_islower(c) || retired::mb_isupper(c);
+    if reovim_base::editor_globals::CMP_FLAGS.get() & INTERNAL_KEEPASCII != INTERNAL_KEEPASCII {
+        // The C library answers, and its answer depends on the locale.
+        return ask(c);
+    }
+    let letters = LETTERS.get_or_init(|| {
+        let mut letters = [0; 4];
+        for c in (0..256).filter(|&c| ask(c)) {
+            letters[c as usize / 64] |= 1 << (c % 64);
+        }
+        letters
+    });
+    letters[c as usize / 64] >> (c % 64) & 1 != 0
+}
+
 fn init_buf_chartab(
     live_buf: &mut crate::typed_refs::LiveBufferMut<'_>,
     global: bool,
@@ -1465,9 +1485,7 @@ fn init_buf_chartab(
             global_opts,
             buf_isk,
         };
-        init_chartab_tables(chartab, &mut keyword, &opts, |c| {
-            retired::mb_islower(c) || retired::mb_isupper(c)
-        })
+        init_chartab_tables(chartab, &mut keyword, &opts, is_letter)
     };
     live_buf.write(buf::CHARTAB, keyword);
     if ok {
