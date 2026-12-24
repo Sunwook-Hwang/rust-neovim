@@ -966,7 +966,7 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                     }
                     w = win_ref.next().map_or(ptr::null_mut(), LiveWindow::as_ptr);
                 } else if e.cmdidx == id(5) {
-                    let Some(tab) = t.filter(|tab| tab.is_listed()) else {
+                    let Some(tab) = t.and_then(TabpageId::listed_in_place) else {
                         break;
                     };
                     crate::value::window::goto_tabpage_tp(Some(tab), true, true);

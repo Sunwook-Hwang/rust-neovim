@@ -306,11 +306,10 @@ pub(crate) fn reovim_f_settabvar(args: &mut [Value], _ret: &mut Value) {
     host::goto_tabpage_live(target, false, false);
     set_scoped_variable(b't', name, value);
     // Setting the variable can run a dictionary watcher that closes either tab page.
-    let still_open = |tab: Option<TabpageId>| tab.filter(|tab| tab.slot().is_some());
-    if let Some(original) = still_open(original) {
+    if let Some(original) = original.and_then(TabpageId::listed_in_place) {
         host::goto_tabpage_live(original, false, false);
-        if still_open(last_used).is_some() {
-            tabpage_store::set_last_used(last_used);
+        if let Some(last_used) = last_used.and_then(TabpageId::listed_in_place) {
+            tabpage_store::set_last_used(Some(last_used));
         }
     }
 }

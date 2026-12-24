@@ -581,26 +581,28 @@ pub fn close_other_tab(tab: TabpageId, force: i32) {
         return;
     }
     super::ex_docmd_retired::trigger_tabclosedpre(Some(tab));
-    if tab.is_listed() {
+    if let Some(tab) = tab.listed_in_place() {
         tab.set_closed_pre(true);
     }
     for _ in 0..999 {
-        if !tab.is_listed() {
+        let Some(tab) = tab.listed_in_place() else {
             return;
-        }
+        };
         let Some(last_win) = tab.last_win() else {
             break;
         };
         let closing = last_win.raw();
         super::editing::close_window(force != 0, last_win, Some(tab));
-        if !tab.is_listed() {
+        let Some(tab) = tab.listed_in_place() else {
             return;
-        }
+        };
         if tab.last_win().map(LiveWindow::raw) == Some(closing) {
             break;
         }
     }
-    tab.set_closed_pre(false);
+    if let Some(tab) = tab.in_place() {
+        tab.set_closed_pre(false);
+    }
 }
 /// # Safety
 /// Live tab/window state is reacquired after autocommands; Native close ordering is retained.
@@ -630,7 +632,9 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
         {
             super::editing::close_window(force != 0, w, None);
         }
-        if reovim_base::live_state::current_tab() == Some(saved) {
+        if let Some(saved) = saved.in_place()
+            && reovim_base::live_state::current_tab() == Some(saved)
+        {
             saved.set_closed_pre(false);
         }
     }
@@ -685,7 +689,7 @@ pub(crate) fn reovim_ex_tabonly(e: &mut ExCommand<'_>) {
         let top_frame = reovim_base::frame_store::topframe();
         if let Some(tab) = TabpageId::all().find(|t| t.frame() != top_frame) {
             close_other_tab(tab, e.forceit);
-            if tab.is_listed() {
+            if tab.listed_in_place().is_some() {
                 stop = true;
             }
         }

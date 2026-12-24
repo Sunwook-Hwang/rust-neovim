@@ -166,12 +166,10 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
                 let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::BUFFER)
                     .cast();
-                let weight = 1
-                    + u8::from(reovim_base::live_state::current_tab() == original_tab)
-                    + u8::from(
-                        reovim_base::live_state::current_tab() == original_tab
-                            && win == original_win,
-                    );
+                let in_original = reovim_base::live_state::current_tab()
+                    == original_tab.and_then(TabpageId::in_place);
+                let weight =
+                    1 + u8::from(in_original) + u8::from(in_original && win == original_win);
                 let index = mark_window(s, win, buf, weight, h, a);
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .field(reovim_state::typed_refs::win::ARG_INDEX) = index;
@@ -219,7 +217,7 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
                 break;
             }
             let next_tab = next_tab
-                .filter(|tab| tab.is_listed())
+                .and_then(TabpageId::listed_in_place)
                 .or_else(tabpage_store::first);
             goto_tabpage_tp(next_tab, true, true);
         }
@@ -412,19 +410,19 @@ fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
         retired::alist_unlink(s.list);
         super::set_arglist_locked(locked);
         reovim_base::editor_globals::add_autocmd_no_enter(-1);
-        if last_tab != s.new_tab {
-            if last_tab.is_some_and(TabpageId::is_listed) {
-                goto_tabpage_tp(last_tab, true, true);
+        if last_tab.map(TabpageId::index) != s.new_tab.map(TabpageId::index) {
+            if let Some(tab) = last_tab.and_then(TabpageId::listed_in_place) {
+                goto_tabpage_tp(Some(tab), true, true);
             }
             if reovim_win_valid(last_win) {
                 reovim_win_enter(last_win, false);
             }
         }
-        if s.new_tab.is_some_and(TabpageId::is_listed) {
-            goto_tabpage_tp(s.new_tab, true, true);
+        if let Some(tab) = s.new_tab.and_then(TabpageId::listed_in_place) {
+            goto_tabpage_tp(Some(tab), true, true);
         }
-        if original_tab.is_some_and(TabpageId::is_listed) {
-            tabpage_store::set_last_used(original_tab);
+        if let Some(tab) = original_tab.and_then(TabpageId::listed_in_place) {
+            tabpage_store::set_last_used(Some(tab));
         }
         if reovim_win_valid(s.new_win) {
             reovim_win_enter(s.new_win, false);

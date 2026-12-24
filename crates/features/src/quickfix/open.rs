@@ -344,7 +344,7 @@ fn open_new(s: *mut Stack, height: i32) -> i32 {
             set_options();
         }
         if let Some(curwin) = host::curwin_live()
-            && reovim_base::live_state::current_tab() == tab
+            && reovim_base::live_state::current_tab() == tab.and_then(TabpageId::in_place)
             && curwin.width() == host::columns_val()
         {
             window::reovim_win_setheight_win(height, curwin.as_ptr());

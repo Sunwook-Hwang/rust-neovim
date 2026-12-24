@@ -365,6 +365,14 @@ impl<Tag, T> SlotArena<Tag, T> {
         self.get(id).is_some()
     }
 
+    /// Returns the ID of the live value in the slot of `id`: `id` itself while it is live, then the
+    /// value that was inserted in its place.
+    pub fn id_in_place_of(&self, id: SlotId<Tag>) -> Option<SlotId<Tag>> {
+        let slot = self.slot(id.index())?;
+        slot.value.as_ref()?;
+        Some(SlotId::from_parts(id.index(), slot.generation))
+    }
+
     /// Returns the ID of the live value that starts at address `addr`, or `None` when no live
     /// value of this arena starts there (freed, foreign, or pointing inside a value).
     ///

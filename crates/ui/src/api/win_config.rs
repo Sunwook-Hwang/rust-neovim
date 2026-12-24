@@ -1895,7 +1895,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
             return false;
         }
         if tab != parent_tab
-            && let Some(tab) = tab.filter(|tab| tab.is_live())
+            && let Some(tab) = tab.and_then(TabpageId::in_place)
             && tab.current_win().is_some_and(|w| w.raw() == wref.raw())
         {
             tab.set_current_win(alt);

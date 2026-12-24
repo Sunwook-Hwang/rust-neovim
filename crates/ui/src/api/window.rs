@@ -871,7 +871,7 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
         }
         return 0;
     };
-    let Some(live_tp) = Some(tref).filter(|tab| tab.is_listed()) else {
+    let Some(live_tp) = tref.listed_in_place() else {
         helpers::clear_error_ref(e);
         error(e, b"Tabpage was closed immediately");
         return 0;
@@ -886,12 +886,12 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
             let _autocmd_guard = AutocmdBlockGuard::enter(block);
             win_set_buf_live(live_win, b, e);
         }
-        if !live_tp.is_listed() {
-            helpers::clear_error_ref(e);
-            error(e, b"Tabpage was closed immediately");
-            return 0;
-        }
     }
+    let Some(live_tp) = live_tp.listed_in_place() else {
+        helpers::clear_error_ref(e);
+        error(e, b"Tabpage was closed immediately");
+        return 0;
+    };
     live_tp.handle()
 }
 macro_rules! entry_export {

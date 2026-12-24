@@ -2329,6 +2329,8 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                             let win_changed = crate::value::window::host::curwin_live()
                                 .is_some_and(|w| w.raw() != saved_window)
                                 && valid_window(saved_window);
+                            let saved_tab =
+                                saved_tab.and_then(reovim_base::arena::TabpageId::in_place);
                             let tab_changed = reovim_base::live_state::current_tab() != saved_tab
                                 && saved_tab.is_some_and(|tab| tab.is_listed());
                             if win_changed || tab_changed {

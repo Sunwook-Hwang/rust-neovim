@@ -255,6 +255,21 @@ impl TabpageId {
         }
     }
 
+    /// The tab page in the place of this one: itself until it is freed, then the one that was opened
+    /// in its place.
+    ///
+    /// nvim keeps the address of a tab page while autocommands run. When they close it and open
+    /// another one, that one gets the same address and nvim goes on with it. Code that keeps an ID
+    /// while autocommands run asks this before it uses or compares the ID.
+    pub fn in_place(self) -> Option<Self> {
+        STORE.with_borrow(|store| store.arena.id_in_place_of(self))
+    }
+
+    /// [`Self::in_place`] when that tab page is in the list (nvim's `valid_tabpage()`).
+    pub fn listed_in_place(self) -> Option<Self> {
+        self.in_place().filter(|tab| tab.is_listed())
+    }
+
     /// Returns `true` until the tab page is freed.
     pub fn is_live(self) -> bool {
         STORE.with_borrow(|store| store.arena.contains(self))
@@ -691,6 +706,7 @@ mod tests {
         assert_eq!(super::last_used(), None);
         assert_eq!(super::by_handle(handle), None);
         assert_eq!(TabpageId::from_ptr(address), None);
+        assert_eq!(left.in_place(), None);
 
         assert_eq!(left.next(), None);
 
@@ -698,6 +714,12 @@ mod tests {
         assert_eq!(reused.as_ptr(), address);
         assert!(reused.handle() > right.handle());
         assert!(!left.is_live());
+        assert_eq!(left.in_place(), Some(reused));
+        assert_eq!(right.in_place(), Some(right));
+        assert_eq!(left.listed_in_place(), None);
+        reused.insert_at(1);
+        assert_eq!(left.listed_in_place(), Some(reused));
+        assert_eq!(left.next(), None);
         assert_eq!(right.ch_used(), 2);
     }
 

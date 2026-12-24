@@ -1467,7 +1467,7 @@ pub fn switch_win(
 
 /// Restores the window and tab page saved by [`switch_win_noblock`].
 pub fn restore_win_noblock(s: &mut SwitchWin, no_display: bool) {
-    if let Some(tab) = s.tab.filter(|tab| tab.is_listed()) {
+    if let Some(tab) = s.tab.and_then(TabpageId::listed_in_place) {
         if no_display {
             let saved = reovim_base::live_state::current_tab()
                 .expect("live curtab")

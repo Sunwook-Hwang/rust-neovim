@@ -218,7 +218,8 @@ pub(super) fn reovim_diffgetput(
             next = idx;
         }
         // Adjusting the marks may have dropped the block, then there is no place to go on.
-        let valid = current_tab() == tab && current_diff(|diff| idx < diff.blocks.len());
+        let valid = current_tab() == tab.and_then(reovim_base::arena::TabpageId::in_place)
+            && current_diff(|diff| idx < diff.blocks.len());
         if added != 0 && !valid {
             break;
         }

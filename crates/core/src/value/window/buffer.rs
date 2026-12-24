@@ -3780,7 +3780,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                 break;
             }
             goto_tabpage_tp(
-                next_tab.filter(|tab| tab.is_live()),
+                next_tab.and_then(TabpageId::in_place),
                 true,
                 true,
             );
