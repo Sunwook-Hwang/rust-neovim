@@ -633,7 +633,7 @@ impl<'a> Reader<'a> {
                 *h = History {
                     kind,
                     text: dupz_with_sep(s, separator),
-                    bytes: s.to_vec(),
+                    bytes: s.into(),
                     separator,
                 };
                 return Ok(n as usize - 2 - usize::from(search));

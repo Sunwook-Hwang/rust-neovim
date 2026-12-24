@@ -796,7 +796,8 @@ pub fn reovim_clr_history(kind: i32) -> i32 {
     };
     with_history_slot(kind, |table, newest, number| {
         if let Some(table_slice) = table {
-            for entry in table_slice {
+            // 'history' is 10000 by default and most of the table is empty.
+            for entry in table_slice.iter_mut().filter(|e| !e.string.is_null()) {
                 free_entry(entry);
             }
         }

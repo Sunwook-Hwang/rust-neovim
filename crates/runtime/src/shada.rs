@@ -644,9 +644,17 @@ pub(crate) fn reovim_shada_read_string(data: ApiString, flags: i32) {
         restore::reovim_shada_read(file.as_mut(), flags);
     }
 }
+/// `File::read_into` for the few bytes of an item's header: most of them are in the file's buffer.
+fn read_header(fp: &mut File, buf: &mut [u8]) -> isize {
+    if let Some(bytes) = file_try_read_slice(fp, buf.len()) {
+        buf.copy_from_slice(bytes);
+        return bytes.len() as isize;
+    }
+    fp.read_into(buf)
+}
 fn reovim_shada_fread_len(fp: &mut File, buf: &mut [u8]) -> Status {
     let n = buf.len();
-    let count = fp.read_into(buf);
+    let count = read_header(fp, buf);
     if count < 0 {
         report_semsg(
             msg(Message::ReadError),
@@ -663,7 +671,7 @@ fn reovim_shada_fread_len(fp: &mut File, buf: &mut [u8]) -> Status {
 fn reovim_shada_msgpack_read_uint64(fp: &mut File, allow_eof: bool) -> Result<u64, Status> {
     let pos = fp.bytes_read;
     let mut lead = [0u8; 1];
-    let count = fp.read_into(&mut lead);
+    let count = read_header(fp, &mut lead);
     if count < 0 {
         report_semsg(
             msg(Message::IntegerError),

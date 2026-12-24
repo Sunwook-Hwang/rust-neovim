@@ -5,9 +5,12 @@ use crate::{
     value::abi_types::HistoryEntry,
     value::{Value, control::clear::tv_clear},
 };
-use core::mem;
+use core::{
+    hash::{BuildHasherDefault, Hasher},
+    mem,
+};
 use reovim_ui::api::helpers::{api_free_dict, api_free_string};
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -36,7 +39,8 @@ pub(super) struct Mark {
 pub(super) struct History {
     pub kind: u8,
     pub text: *mut u8,
-    pub bytes: Vec<u8>,
+    /// The text, shared with the list that finds an entry by it.
+    pub bytes: Rc<[u8]>,
     pub separator: u8,
 }
 #[repr(C)]
@@ -108,7 +112,7 @@ impl EntryData {
             4 => Self::History(History {
                 kind: 0,
                 text: ptr::null_mut(),
-                bytes: Vec::new(),
+                bytes: Rc::default(),
                 separator: 0,
             }),
             5 => Self::Register(Register {
@@ -258,9 +262,33 @@ impl Drop for Entry {
     }
 }
 
+/// Hashes a history text eight bytes at a time. The default hasher guards against chosen keys,
+/// which a user's own history does not need, and costs several times more on a short text.
+#[derive(Default)]
+struct TextHasher(u64);
+impl Hasher for TextHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+    fn write_u64(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn write_usize(&mut self, word: usize) {
+        self.write_u64(word as u64);
+    }
+    /// The table takes both ends of the hash; the product is mixed best in its high bits.
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
+
 struct Slot {
     entry: Entry,
-    key: Vec<u8>,
+    key: Rc<[u8]>,
     next: Option<usize>,
     prev: Option<usize>,
 }
@@ -274,13 +302,12 @@ pub(super) struct List {
     free: Option<usize>,
     pub(super) limit: usize,
     length: usize,
-    by_text: HashMap<Vec<u8>, usize>,
+    by_text: HashMap<Rc<[u8]>, usize, BuildHasherDefault<TextHasher>>,
 }
 
 impl List {
     pub(super) fn init(&mut self, limit: usize) {
         self.slots.clear();
-        self.slots.reserve(limit.min(1024));
         self.first = None;
         self.last = None;
         self.free = None;
@@ -347,9 +374,13 @@ impl List {
     pub(super) fn insert_after(
         &mut self,
         mut after: Option<usize>,
-        key: Vec<u8>,
+        key: Rc<[u8]>,
         entry: Entry,
     ) -> Option<Entry> {
+        if self.slots.is_empty() {
+            // Growing in steps would hash every text several times.
+            self.by_text.reserve(self.limit.min(1024));
+        }
         let mut evicted = None;
         if self.length == self.limit
             && let Some(first_idx) = self.first
@@ -454,7 +485,7 @@ fn reovim_shada_hist_iter(
         // hist_iter only initializes the string pointer at end of iteration.
         *out = Entry::empty();
         if !h.string.is_null() {
-            let bytes = core::slice::from_raw_parts(h.string, h.length).to_vec();
+            let bytes = core::slice::from_raw_parts(h.string, h.length).into();
             *out = Entry {
                 owned: take,
                 timestamp: h.timestamp,
@@ -488,7 +519,7 @@ pub(super) fn reovim_shada_hms_insert(p: &mut Merger, entry: Entry, iterate: boo
     let EntryData::History(h) = &entry.data else {
         return;
     };
-    let key = h.bytes.clone();
+    let key = Rc::clone(&h.bytes);
     let l = &mut p.list;
     if let Some(idx) = l.get_by_text(&key) {
         let existing_ts = l.entry_at(idx).timestamp;
@@ -605,17 +636,17 @@ mod tests {
         let mut list = List::default();
         list.init(3);
         assert!(
-            list.insert_after(None, b"b".to_vec(), test_entry(20))
+            list.insert_after(None, b"b"[..].into(), test_entry(20))
                 .is_none()
         );
         let after = list.find_insert_after(10);
         assert!(
-            list.insert_after(after, b"a".to_vec(), test_entry(10))
+            list.insert_after(after, b"a"[..].into(), test_entry(10))
                 .is_none()
         );
         let after = list.find_insert_after(30);
         assert!(
-            list.insert_after(after, b"c".to_vec(), test_entry(30))
+            list.insert_after(after, b"c"[..].into(), test_entry(30))
                 .is_none()
         );
 
@@ -630,7 +661,7 @@ mod tests {
         // Inserting a 4th item evicts the oldest ("a", ts=10).
         let after = list.find_insert_after(25);
         let evicted = list
-            .insert_after(after, b"d".to_vec(), test_entry(25))
+            .insert_after(after, b"d"[..].into(), test_entry(25))
             .unwrap();
         assert_eq!(evicted.timestamp, 10);
         assert!(list.get_by_text(b"a").is_none());
