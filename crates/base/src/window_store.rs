@@ -55,6 +55,16 @@ impl MatchIds {
 
 std::thread_local! {
     static STORE: RefCell<SlotArena<WindowTag, Window>> = const { RefCell::new(SlotArena::new()) };
+    /// Windows closed while an autocommand runs that may still read them.
+    static FREE_LATER: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Frees what [`WindowId::free_later`] kept. To be called when no autocommand runs.
+pub fn free_closed() {
+    FREE_LATER
+        .with_borrow_mut(core::mem::take)
+        .into_iter()
+        .for_each(WindowId::free);
 }
 
 static BY_HANDLE: HandleIndex<typed_refs::WindowTag> = HandleIndex::new();
@@ -95,6 +105,11 @@ impl WindowId {
         if !STORE.with_borrow_mut(|windows| windows.discard(self)) {
             report_stale("window freed", self);
         }
+    }
+
+    /// Frees the window when the running autocommands are done: see [`free_closed`].
+    pub fn free_later(self) {
+        FREE_LATER.with_borrow_mut(|windows| windows.push(self));
     }
 
     /// The window behind the C handle `window`, `None` when it was freed.
@@ -246,6 +261,17 @@ mod tests {
         let reused = WindowId::alloc();
         assert_ne!(reused, windows[7]);
         assert_eq!(reused.take_match_id(), 1000);
+    }
+
+    #[test]
+    fn a_window_closed_in_an_autocommand_stays_until_the_autocommand_is_done() {
+        let window = WindowId::alloc();
+        let handle = window.as_ptr();
+        window.free_later();
+        assert_eq!(WindowId::from_ptr(handle), Some(window));
+        free_closed();
+        assert_eq!(WindowId::from_ptr(handle), None);
+        free_closed();
     }
 
     #[test]

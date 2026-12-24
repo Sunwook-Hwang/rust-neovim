@@ -30,11 +30,6 @@ pub(crate) const AUCMD_COUNT: *const usize = crate::value::window::eval_retired:
 pub(crate) const GLOBAL_ALIST: *mut c_void = crate::value::window::eval_retired::global_alist
     .get()
     .cast();
-/// `(void **)&au_pending_free_win`
-pub(crate) const PENDING_FREE_WIN: *mut *mut c_void =
-    crate::value::window::eval_retired::au_pending_free_win
-        .get()
-        .cast();
 /// `&cmdmod.cmod_flags`
 pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired::cmdmod
     .get()
@@ -60,11 +55,6 @@ pub(crate) const MODELINE_CONTEXT: *mut crate::value::abi_types::ScriptContext =
         .cast();
 /// `IObuff`
 pub(crate) const IO_BUFFER: *mut u8 = crate::value::window::eval_retired::IObuff.get().cast();
-/// `(void **)&au_pending_free_buf`
-pub(crate) const PENDING_FREE_BUFFER: *mut *mut c_void =
-    crate::value::window::eval_retired::au_pending_free_buf
-        .get()
-        .cast();
 /// `NameBuff`
 pub(crate) const LIST_NAME_BUFFER: *mut u8 =
     crate::value::window::eval_retired::NameBuff.get().cast();

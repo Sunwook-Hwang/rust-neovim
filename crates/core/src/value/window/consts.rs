@@ -553,7 +553,6 @@ pub const FMARK_ADDITIONAL: usize = 32;
 /// `NMARKS`
 pub const NAMED_MARKS_COUNT: usize = 26;
 /// `sizeof(((buf_T *)0)->b_changelist)`
-pub const CHANGE_MARKS_BYTES: usize = 4000;
 /// `DO_NOT_FREE_CNT`
 pub const DICT_KEEP_THRESHOLD: i32 = 1073741823;
 /// `CMOD_KEEPALT`
@@ -679,7 +678,6 @@ pub const BUFFER_UPDATE_CALLBACKS_SIZE: usize = 12680;
 /// `offsetof(buf_T,update_callbacks.capacity)`
 pub const BUFFER_UPDATE_CALLBACKS_CAPACITY: usize = 12688;
 /// `sizeof(buf_T)`
-pub const BUFFER_OBJECT_SIZE: usize = 12752;
 /// `BLN_NEW`
 pub const NEW_BUFFER_FLAG: i32 = 8;
 /// `BLN_CURBUF`
@@ -1066,10 +1064,6 @@ pub const SWITCHBUF_NEWTAB: u32 = 8;
 pub const BUFFER_ADDITIONAL: usize = 12488;
 /// `offsetof(buf_T,b_last_cursor)`
 pub const BUFFER_LAST_CURSOR: usize = 1464;
-/// `offsetof(buf_T,b_changelist)`
-pub const BUFFER_CHANGE_MARKS: usize = 1584;
-/// `offsetof(buf_T,b_changelistlen)`
-pub const BUFFER_CHANGE_COUNT: usize = 5584;
 /// `offsetof(buf_T,b_help)`
 pub const BUFFER_HELP: usize = 11170;
 /// `offsetof(buf_T,b_p_ft)`

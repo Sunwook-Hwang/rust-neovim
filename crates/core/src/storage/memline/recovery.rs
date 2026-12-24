@@ -9,6 +9,7 @@ use crate::{
     storage::{buffer, change},
 };
 use core::ffi::CStr;
+use reovim_base::arena::BufferId;
 use reovim_base::typed_refs::buf;
 
 #[inline]
@@ -50,7 +51,7 @@ fn changed() {
 pub(crate) fn reovim_storage_recover(check_extension: bool) {
     // SAFETY: Runs on the main thread with a live current buffer and Neovim memline/memfile invariants.
     unsafe {
-        let mut temporary_buf: Option<Box<[u64; 12752 / 8]>> = None;
+        let mut temporary_buf: Option<BufferId> = None;
         let mut temporary = ptr::null_mut();
         let mut file = ptr::null_mut();
         let mut used = ptr::null_mut();
@@ -121,8 +122,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             {
                 native::getout(1);
             }
-            let temp_slot = temporary_buf.insert(Box::new([0u64; 12752 / 8]));
-            temporary = temp_slot.as_mut_ptr().cast::<c_void>();
+            temporary = temporary_buf.insert(BufferId::alloc()).as_ptr();
             let state = lines(temporary);
             (*state).capacity = 0;
             (*state).stack = ptr::null_mut();
@@ -573,6 +573,9 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
         }
         if !temporary.is_null() {
             allocation::reovim_xfree((*lines(temporary)).stack.cast());
+        }
+        if let Some(buffer) = temporary_buf {
+            buffer.free();
         }
         if serious && called_main {
             lifecycle::reovim_storage_close(reovim_base::live_state::current_buffer_ptr(), 1);

@@ -54,6 +54,11 @@ pub struct FrameTag;
 pub struct SlotId<Tag>(NonZeroU64, PhantomData<fn() -> Tag>);
 
 impl<Tag> SlotId<Tag> {
+    /// The ID as a word of a C layout block; an all-zero word reads as `None`.
+    pub(crate) fn to_bits(self) -> u64 {
+        self.0.get()
+    }
+
     #[inline]
     fn from_parts(index: u32, generation: u32) -> Self {
         debug_assert!(generation != 0, "SlotId generation must be non-zero");

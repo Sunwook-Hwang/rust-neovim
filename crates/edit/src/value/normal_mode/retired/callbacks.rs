@@ -744,9 +744,9 @@ pub(in crate::value::normal_mode) fn find_mark(
             }),
             MarkScope::Invalid => return None,
         },
-        MarkSource::ChangeList(count) => with_curbuf_mut(|b| {
-            with_curwin_mut(|w| marks::reovim_get_changelist(b.raw(), w.raw(), count))
-        }),
+        MarkSource::ChangeList(count) => {
+            return with_curbuf(|b| with_curwin_mut(|w| marks::change_mark(b, w, count)));
+        }
         MarkSource::JumpList(count) => {
             with_curwin_mut(|w| marks::reovim_get_jumplist(w.raw(), count))
         }
@@ -755,7 +755,7 @@ pub(in crate::value::normal_mode) fn find_mark(
     unsafe { found.as_ref() }.copied()
 }
 pub(in crate::value::normal_mode) fn changelist_error(count1: i32) {
-    let change_count = with_curbuf(|b| b.read(reovim_state::typed_refs::buf::CHANGE_COUNT));
+    let change_count = with_curbuf(|b| b.change_count());
     emsg_cstr(changelist_error_message(change_count, count1));
 }
 pub(in crate::value::normal_mode) fn suspend() {

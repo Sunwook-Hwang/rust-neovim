@@ -2212,20 +2212,17 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
                 super::host::clear_buffer_mark(live_mark);
             }
         }
-        for (marks_field, count) in [
-            (buf::NAMED_MARKS, super::NAMED_MARKS_COUNT),
-            (buf::CHANGE_MARKS, live_buf.read(buf::CHANGE_COUNT) as usize),
-        ] {
-            let marks = core::slice::from_raw_parts(
-                live_buf
-                    .field_ptr(marks_field)
-                    .cast::<crate::value::abi_types::Mark>(),
-                count,
-            );
-            for mark in marks {
-                crate::allocation::xfree(mark.additional);
-            }
+        let marks = core::slice::from_raw_parts(
+            live_buf
+                .field_ptr(buf::NAMED_MARKS)
+                .cast::<crate::value::abi_types::Mark>(),
+            super::NAMED_MARKS_COUNT,
+        );
+        for mark in marks {
+            crate::allocation::xfree(mark.additional);
         }
+        live_buf.clear_changes();
+        let id = live_buf.read(buf::ID).expect("a buffer that is not freed yet");
         if reovim_base::editor_globals::autocmd_busy() != 0 {
             let zero_mark = super::host::zero_fmark_value();
             core::slice::from_raw_parts_mut(
@@ -2235,18 +2232,12 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
                 super::NAMED_MARKS_COUNT,
             )
             .fill(zero_mark);
-            core::slice::from_raw_parts_mut(
-                live_buf
-                    .field_ptr(buf::CHANGE_MARKS)
-                    .cast::<crate::value::abi_types::Mark>(),
-                super::CHANGE_MARKS_BYTES / core::mem::size_of::<crate::value::abi_types::Mark>(),
-            )
-            .fill(zero_mark);
-            live_buf.write(buf::NEXT, *super::PENDING_FREE_BUFFER);
-            *super::PENDING_FREE_BUFFER = live_buf.as_ptr();
+            // A loop that stands on this buffer ends here.
+            live_buf.write(buf::NEXT, ptr::null_mut());
+            id.free_later();
         } else {
             let raw_buf = live_buf.as_ptr();
-            crate::allocation::xfree(raw_buf);
+            id.free();
             if *super::host::current_buf() == raw_buf {
                 *super::host::current_buf() = ptr::null_mut();
             }
@@ -3197,7 +3188,7 @@ fn buflist_new_live<'a>(
             }
         }
         if buffer != *super::host::current_buf() || (*super::host::current_buf()).is_null() {
-            buffer = crate::allocation::xcalloc(1, super::BUFFER_OBJECT_SIZE);
+            buffer = BufferId::alloc().as_ptr();
             let mut new_buf = LiveBufferMut::from_raw(buffer).expect("allocated buffer");
             let variables = reovim_tv_dict_alloc();
             new_buf.write(buf::VARS, variables.cast());
@@ -4916,10 +4907,6 @@ mod buffer_layout_tests {
         assert_eq!(
             size_of::<crate::value::abi_types::Mark>(),
             super::super::FMARK_SIZE
-        );
-        assert_eq!(
-            super::super::CHANGE_MARKS_BYTES % size_of::<crate::value::abi_types::Mark>(),
-            0
         );
         let dm = super::super::host::default_fmark_value();
         assert_eq!(

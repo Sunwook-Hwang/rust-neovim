@@ -4,23 +4,12 @@ use super::*;
 use abi_types::{Mark, MarkView as View};
 
 const KEEP_JUMPS: i32 = 1024;
-const JUMP_CAPACITY: i32 = 100;
 const NOT_VALID: i32 = 40;
 
-fn should_add_changelist_entry(
-    previous: Option<Position>,
-    line: i32,
-    column: i32,
-    textwidth: i32,
-) -> bool {
-    let Some(prev) = previous else {
-        return true;
-    };
-    if prev.line != line {
-        return true;
-    }
+/// Whether two changes in one line are more than a screen line apart.
+fn far_apart(newest: Position, column: i32, textwidth: i32) -> bool {
     let columns = if textwidth == 0 { 79 } else { textwidth };
-    prev.col + columns < column || column + columns < prev.col
+    newest.col + columns < column || column + columns < newest.col
 }
 
 fn adjust_cursorline(last_cursorline: i32, line: i32, end: i32, extra: i32) -> i32 {
@@ -30,55 +19,6 @@ fn adjust_cursorline(last_cursorline: i32, line: i32, end: i32, extra: i32) -> i
         0
     } else {
         last_cursorline + extra
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ChangelistUpdate {
-    shifted: bool,
-    appended: bool,
-    pre_increment_len: i32,
-}
-
-fn record_changelist_mark(
-    changes: &mut [Mark; JUMP_CAPACITY as usize],
-    length: &mut i32,
-    new_change: &mut bool,
-    mark: Mark,
-    textwidth: impl FnOnce() -> i32,
-) -> ChangelistUpdate {
-    let mut shifted = false;
-    let mut appended = false;
-    let mut pre_increment_len = *length;
-    if *new_change || *length == 0 {
-        let previous = (*length > 0).then(|| changes[*length as usize - 1].position);
-        let add = match previous {
-            None => true,
-            Some(prev) if prev.line != mark.position.line => true,
-            Some(prev) => should_add_changelist_entry(
-                Some(prev),
-                mark.position.line,
-                mark.position.col,
-                textwidth(),
-            ),
-        };
-        if add {
-            *new_change = false;
-            appended = true;
-            if *length == JUMP_CAPACITY {
-                shifted = true;
-                *length = JUMP_CAPACITY - 1;
-                changes.copy_within(1..JUMP_CAPACITY as usize, 0);
-            }
-            pre_increment_len = *length;
-            *length += 1;
-        }
-    }
-    changes[*length as usize - 1] = mark;
-    ChangelistUpdate {
-        shifted,
-        appended,
-        pre_increment_len,
     }
 }
 
@@ -103,8 +43,9 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
         }
         if reovim_base::live_state::command_modifiers() & KEEP_JUMPS == 0 {
             let mut view = View::NONE;
-            let current = super::curwin();
-            if current.read(win::BUFFER) == buffer
+            let mut current = super::curwin_mut();
+            let is_current = current.read(win::BUFFER) == buffer;
+            if is_current
                 && line >= current.read(win::TOPLINE)
                 && line <= current.read(win::BOTLINE)
             {
@@ -114,7 +55,9 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 };
             }
             let last = &mut *buf_ref.field_ptr(buf::LAST_CHANGE).cast::<Mark>();
-            allocation::reovim_xfree(last.additional);
+            if !last.additional.is_null() {
+                allocation::reovim_xfree(last.additional);
+            }
             *last = Mark {
                 position: Position {
                     line,
@@ -126,30 +69,26 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 view,
                 additional: ptr::null_mut(),
             };
-            let length = &mut *buf_ref.field_ptr(buf::CHANGE_COUNT);
-            let changes = &mut *buf_ref
-                .field_ptr(buf::CHANGE_MARKS)
-                .cast::<[Mark; JUMP_CAPACITY as usize]>();
-            let new_change = &mut *buf_ref.field_ptr(buf::NEW_CHANGE);
-            let update = record_changelist_mark(changes, length, new_change, *last, || {
-                retired::comp_textwidth(false)
+            let mut buf_mut = LiveBufferMut::from_raw(buffer).expect("a live buffer");
+            let newest = buf_mut.record_change(last, |newest| {
+                far_apart(newest, column, retired::comp_textwidth(false))
             });
-            if update.appended {
+            let index = newest.index as i32;
+            if newest.added {
                 for win in reovim_base::live_state::all_windows().map(LiveWindow::raw) {
                     if win.read(win::BUFFER) == buffer {
-                        let index = win.field(win::CHANGELIST_INDEX);
-                        if update.shifted && *index > 0 {
-                            *index -= 1;
+                        let at = win.field(win::CHANGELIST_INDEX);
+                        if newest.shifted && *at > 0 {
+                            *at -= 1;
                         }
-                        if *index == update.pre_increment_len {
-                            *index += 1;
+                        if *at == index {
+                            *at += 1;
                         }
                     }
                 }
             }
-            let mut curwin = super::curwin_mut();
-            if curwin.read(win::BUFFER) == buffer {
-                curwin.write(win::CHANGELIST_INDEX, *length);
+            if is_current {
+                current.write(win::CHANGELIST_INDEX, index + 1);
             }
         }
         if super::curwin().read(win::BUFFER) == buffer
@@ -192,19 +131,21 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 if win.read(win::CURSOR).line == line {
                     win.write(win::CLINE_FOLDED, folded);
                 }
-                let folded = retired::fold(
-                    win_ptr,
-                    last,
-                    ptr::null_mut(),
-                    &mut last,
-                    false,
-                    ptr::null_mut(),
-                );
+                let has_folding = retired::has_folding(win_ptr) != 0;
+                let folded = has_folding
+                    && retired::fold(
+                        win_ptr,
+                        last,
+                        ptr::null_mut(),
+                        &mut last,
+                        false,
+                        ptr::null_mut(),
+                    );
                 if win.read(win::CURSOR).line == last {
                     win.write(win::CLINE_FOLDED, folded);
                 }
                 views::invalidate_window(win.as_live(), line, column, end, extra);
-                if retired::has_folding(win_ptr) != 0 {
+                if has_folding {
                     retired::set_topline(win_ptr, win.read(win::TOPLINE));
                 }
                 if win.read(win::RELATIVENUMBER) != 0 && extra != 0 {
@@ -249,11 +190,10 @@ mod tests {
             col: 5,
             extra: 0,
         };
-        assert!(should_add_changelist_entry(None, 10, 5, 0));
-        assert!(should_add_changelist_entry(Some(p), 11, 5, 0));
-        assert!(!should_add_changelist_entry(Some(p), 10, 20, 0));
-        assert!(should_add_changelist_entry(Some(p), 10, 90, 0));
-        assert!(should_add_changelist_entry(Some(p), 10, 20, 10));
+        assert!(!far_apart(p, 20, 0));
+        assert!(!far_apart(p, 84, 0));
+        assert!(far_apart(p, 85, 0));
+        assert!(far_apart(p, 20, 10));
     }
 
     #[test]
@@ -262,40 +202,5 @@ mod tests {
         assert_eq!(adjust_cursorline(6, 5, 8, 2), 0);
         assert_eq!(adjust_cursorline(8, 5, 8, 2), 10);
         assert_eq!(adjust_cursorline(10, 5, 8, -2), 8);
-    }
-
-    #[test]
-    fn record_changelist_mark_shifts_at_capacity() {
-        let dummy_mark = |line: i32| Mark {
-            position: Position {
-                line,
-                col: 0,
-                extra: 0,
-            },
-            number: 1,
-            timestamp: 0,
-            view: View::NONE,
-            additional: ptr::null_mut(),
-        };
-        let mut changes = [dummy_mark(0); JUMP_CAPACITY as usize];
-        for (i, slot) in changes.iter_mut().enumerate() {
-            slot.position.line = i as i32 + 1;
-        }
-        let mut length = JUMP_CAPACITY;
-        let mut new_change = true;
-        let update = record_changelist_mark(
-            &mut changes,
-            &mut length,
-            &mut new_change,
-            dummy_mark(999),
-            || 0,
-        );
-        assert!(update.shifted);
-        assert!(update.appended);
-        assert_eq!(update.pre_increment_len, JUMP_CAPACITY - 1);
-        assert_eq!(length, JUMP_CAPACITY);
-        assert!(!new_change);
-        assert_eq!(changes[0].position.line, 2);
-        assert_eq!(changes[JUMP_CAPACITY as usize - 1].position.line, 999);
     }
 }

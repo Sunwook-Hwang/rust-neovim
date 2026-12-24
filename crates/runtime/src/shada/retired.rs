@@ -182,8 +182,6 @@ pub(super) fn write_layout() -> &'static WriteLayout {
     WRITE_LAYOUT.get_or_init(|| WriteLayout {
         win_next: crate::value::window::WIN_NEXT,
         win_pos: crate::value::window::host::win_cursor(),
-        changes: crate::value::window::BUFFER_CHANGE_MARKS,
-        change_count: crate::value::window::BUFFER_CHANGE_COUNT,
     })
 }
 
@@ -193,8 +191,6 @@ pub(super) fn restore() -> &'static RestoreLayout {
         argc: 0,
         number: crate::value::window::BUF_NUMBER,
         last_cursor: crate::value::window::BUFFER_LAST_CURSOR,
-        changes: crate::value::window::BUFFER_CHANGE_MARKS,
-        change_count: crate::value::window::BUFFER_CHANGE_COUNT,
         jumps: crate::value::window::WIN_JUMPLIST,
         jump_count: crate::value::window::WIN_JUMPLIST_LEN,
         jump_index: crate::value::window::WIN_JUMPLIST_IDX,

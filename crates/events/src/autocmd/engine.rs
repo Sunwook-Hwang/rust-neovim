@@ -132,18 +132,7 @@ pub(super) fn apply(
                     }
                 } else {
                     *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = false;
-                    while !(*PENDING_BUFFER).is_null() {
-                        let old = *PENDING_BUFFER;
-                        let next = *field::<*mut c_void>(old, BUFFER[9]);
-                        reovim_base::array_host::free(old);
-                        *PENDING_BUFFER = next;
-                    }
-                    while !(*PENDING_WINDOW).is_null() {
-                        let old = *PENDING_WINDOW;
-                        let next = *field::<*mut c_void>(old, WINDOW[2]);
-                        reovim_base::array_host::free(old);
-                        *PENDING_WINDOW = next;
-                    }
+                    free_wiped_out();
                 }
                 registry::cleanup();
                 break 'run;
@@ -348,20 +337,7 @@ pub(super) fn apply(
                     super::retired::restoreRedobuff(redo.as_mut_ptr().cast());
                 }
                 *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = false;
-                while !(*PENDING_BUFFER).is_null() {
-                    let old = *PENDING_BUFFER;
-                    let next = *field::<*mut c_void>(old, BUFFER[9]);
-                    reovim_base::array_host::free(old);
-                    *PENDING_BUFFER = next;
-                }
-                while !(*PENDING_WINDOW).is_null() {
-                    let old = *PENDING_WINDOW;
-                    let next = *field::<*mut c_void>(old, WINDOW[2]);
-                    if let Some(id) = reovim_base::arena::WindowId::from_ptr(old) {
-                        id.free();
-                    }
-                    *PENDING_WINDOW = next;
-                }
+                free_wiped_out();
             }
             if *super::CURRENT_BUFFER == old_buffer && flags & RESTORE_CHANGED != 0 {
                 if (*field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0) != saved_changed {
@@ -411,16 +387,11 @@ pub(crate) const FIRST_WINDOW: *const *mut c_void = crate::startup::globals_reti
     .get()
     .cast_const()
     .cast();
-/// `&au_pending_free_buf`
-pub(crate) const PENDING_BUFFER: *mut *mut c_void =
-    crate::startup::globals_retired::au_pending_free_buf
-        .get()
-        .cast();
-/// `&au_pending_free_win`
-pub(crate) const PENDING_WINDOW: *mut *mut c_void =
-    crate::startup::globals_retired::au_pending_free_win
-        .get()
-        .cast();
+/// Frees the buffers and windows that went away while autocommands could still read them.
+fn free_wiped_out() {
+    reovim_base::buffer_store::free_wiped_out();
+    reovim_base::window_store::free_closed();
+}
 /// `MAXPATHL`
 pub(crate) const MAX_PATH: usize = 4096;
 /// `ETYPE_AUCMD`

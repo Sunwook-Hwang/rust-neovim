@@ -4390,11 +4390,14 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         if win_valid_any_tab(window) {
             win_remove(Some(&mut live_win), live_tab);
         }
-        if reovim_base::editor_globals::autocmd_busy() != 0 {
-            live_win.write(win::NEXT, *super::PENDING_FREE_WIN);
-            *super::PENDING_FREE_WIN = window;
-        } else if let Some(id) = WindowId::from_ptr(window) {
-            id.free();
+        if let Some(id) = WindowId::from_ptr(window) {
+            if reovim_base::editor_globals::autocmd_busy() != 0 {
+                // A loop that stands on this window ends here.
+                live_win.write(win::NEXT, ptr::null_mut());
+                id.free_later();
+            } else {
+                id.free();
+            }
         }
         crate::value::window::eval_retired::reovim_window_block(false);
     }

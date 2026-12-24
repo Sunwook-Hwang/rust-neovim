@@ -274,7 +274,7 @@ fn encode_entry_header(kind: u64, timestamp: u64, payload_len: usize) -> MsgPack
     hdr
 }
 
-fn additional_parts<'a>(p: Native) -> (u32, &'a [u8]) {
+pub(super) fn additional_parts<'a>(p: Native) -> (u32, &'a [u8]) {
     // SAFETY: `p` is either null or points to a valid `Additional` header with `size` trailing bytes.
     unsafe {
         match p.cast::<Additional>().as_ref() {

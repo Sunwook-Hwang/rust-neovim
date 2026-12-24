@@ -25,8 +25,6 @@ use std::collections::HashSet;
 pub(super) struct Layout {
     pub(super) win_next: usize,
     pub(super) win_pos: usize,
-    pub(super) changes: usize,
-    pub(super) change_count: usize,
 }
 #[repr(C)]
 pub(super) struct Replacement {
@@ -285,9 +283,9 @@ fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: &mut [
 fn capture_file(w: &mut WriterState, buf: LiveBuffer<'_>) {
     let fname = buf.read(buf::FULL_NAME);
     let f = w.files.entry(buf.read_cstr_bytes(buf::FULL_NAME));
-    f.count = buf.read(buf::CHANGE_COUNT) as usize;
-    let changes_ptr = buf.field_ptr(buf::CHANGE_MARKS).cast::<EditorMark>();
-    // SAFETY: `buf` is a live buffer on the main thread with `f.count` initialized change marks.
+    let changes = buf.change_marks();
+    f.count = changes.len();
+    // SAFETY: `buf` is a live buffer on the main thread; the mark iterator reads its local marks.
     unsafe {
         let mut iter = ptr::null();
         loop {
@@ -303,12 +301,7 @@ fn capture_file(w: &mut WriterState, buf: LiveBuffer<'_>) {
                 break;
             }
         }
-        let changes = if f.count > 0 && !changes_ptr.is_null() {
-            core::slice::from_raw_parts(changes_ptr, f.count)
-        } else {
-            &[]
-        };
-        for (slot, &m) in f.changes[..f.count].iter_mut().zip(changes) {
+        for (slot, m) in f.changes.iter_mut().zip(changes) {
             *slot = mark_entry(11, 0, fname, m);
             f.timestamp = f.timestamp.max(m.timestamp);
         }

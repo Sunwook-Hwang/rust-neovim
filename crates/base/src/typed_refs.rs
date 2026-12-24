@@ -1429,8 +1429,6 @@ pub mod buf {
     pub const FIXEOL: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_FIXEOL);
     pub const LOCKED: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_LOCKED);
     pub const CHANNEL: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUFFER_CHANNEL);
-    pub const CHANGE_COUNT: FieldOffset<BufferTag, i32> =
-        FieldOffset::new(window::BUFFER_CHANGE_COUNT);
     pub const TEXTWIDTH: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUF_TEXTWIDTH);
     pub const UNDO_SYNCED: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_UNDO_SYNCED);
@@ -1521,10 +1519,15 @@ pub mod buf {
     pub const READ_LOCK: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_READ_LOCK);
     pub const TICK_VALUE: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_TICK_VALUE);
+    /// Which buffer of the store this is. This and the state have the place of nvim's
+    /// `b_changelist`, which no code reads by offset any more.
+    pub const ID: FieldOffset<BufferTag, Option<crate::arena::BufferId>> = FieldOffset::new(1584);
+    pub(crate) const STATE: FieldOffset<
+        BufferTag,
+        Option<&'static crate::buffer_store::BufferState>,
+    > = FieldOffset::new(1592);
     pub const ADDITIONAL: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_ADDITIONAL);
-    pub const CHANGE_MARKS: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(window::BUFFER_CHANGE_MARKS);
     pub const DID_FILETYPE: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_DID_FILETYPE);
     pub const FILE_ID: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUFFER_FILE_ID);
@@ -1623,7 +1626,6 @@ pub mod buf {
     /// `offsetof(buf_T, b_visual.vi_curswant)` (`colnr_T` / `i32`)
     pub const VISUAL_CURSWANT: FieldOffset<BufferTag, i32> = FieldOffset::new(1452);
     /// `offsetof(buf_T, b_new_change)` (`bool`)
-    pub const NEW_CHANGE: FieldOffset<BufferTag, bool> = FieldOffset::new(5588);
     /// `offsetof(buf_T, b_chartab)` (`uint64_t[4]`)
     pub const CHARTAB: FieldOffset<BufferTag, [u64; 4]> = FieldOffset::new(5592);
     /// `offsetof(buf_T, b_maphash)` (`mapblock_T *[MAX_MAPHASH]`)
@@ -2280,7 +2282,7 @@ mod tests {
         assert_aligned(buf::FIXEOL);
         assert_aligned(buf::LOCKED);
         assert_aligned(buf::CHANNEL);
-        assert_aligned(buf::CHANGE_COUNT);
+        assert_aligned(buf::ID);
         assert_aligned(buf::TEXTWIDTH);
         assert_aligned(buf::UNDO_SYNCED);
         assert_aligned(buf::VARS);
@@ -2551,10 +2553,6 @@ mod tests {
         assert_eq!(
             buf::ADDITIONAL.offset(),
             crate::window_consts::BUFFER_ADDITIONAL
-        );
-        assert_eq!(
-            buf::CHANGE_MARKS.offset(),
-            crate::window_consts::BUFFER_CHANGE_MARKS
         );
         assert_eq!(
             buf::DID_FILETYPE.offset(),
@@ -2913,7 +2911,6 @@ mod tests {
         assert_aligned(buf::MOD_TICK_SYN);
         assert_aligned(buf::MOD_TICK_DECOR);
         assert_aligned(buf::VISUAL_CURSWANT);
-        assert_aligned(buf::NEW_CHANGE);
         assert_aligned(buf::CHARTAB);
         assert_aligned(buf::FIRST_ABBR);
         assert_aligned(buf::KEEP_FILETYPE);

@@ -42,6 +42,7 @@ pub mod garray;
 pub mod garray_retired;
 
 pub mod buffer_store;
+pub mod change_list;
 pub mod globals_retired;
 pub mod grapheme;
 mod handle_index;
@@ -53,6 +54,7 @@ pub mod key_trace;
 pub mod keycodes;
 pub mod layout;
 pub mod libc_ext;
+pub mod line_shift;
 pub mod literal_replace;
 pub mod live_state;
 pub mod logging_records;

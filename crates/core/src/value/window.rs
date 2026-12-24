@@ -460,7 +460,7 @@ macro_rules! export {
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
     };
 }
-use reovim_base::arena::FrameId;
+use reovim_base::arena::{BufferId, FrameId};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::frame_store::{Frame, set_topframe, topframe};
 use reovim_base::typed_refs::{FrameLayout, LiveWindow, LiveWindowMut, WindowRef, buf, win};

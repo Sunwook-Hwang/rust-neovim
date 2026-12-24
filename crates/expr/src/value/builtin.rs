@@ -427,18 +427,6 @@ fn read_jumplist<'a>(win_ref: LiveWindow<'a>) -> Vec<JumpEntry<'a>> {
     }
 }
 
-fn read_change_marks(buf_ref: LiveBuffer<'_>, change_count: i32) -> &[reovim_base::Mark] {
-    let count = usize::try_from(change_count).unwrap_or(0);
-    if count == 0 {
-        return &[];
-    }
-    let marks_base = buf_ref
-        .field_ptr(buf::CHANGE_MARKS)
-        .cast::<reovim_base::Mark>();
-    // SAFETY: `b_changelist` holds `b_changelistlen` initialized `fmark_T` (`reovim_base::Mark`) entries.
-    unsafe { core::slice::from_raw_parts(marks_base, count) }
-}
-
 pub(crate) fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut list) = ret_val.alloc_list(-3) else {
@@ -538,7 +526,8 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
     let Some(buf_ref) = buf_ref else {
         return;
     };
-    let change_count = buf_ref.read(buf::CHANGE_COUNT);
+    let changes = buf_ref.change_positions();
+    let change_count = changes.len() as i32;
     let change_index = match crate::value::window::host::curwin_live() {
         Some(win_ref) if buf_ref.as_ptr() == win_ref.read(win::BUFFER) => {
             win_ref.read(win::CHANGELIST_INDEX)
@@ -549,9 +538,9 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
     let Some(mut list) = outer.append_new_list(change_count as isize) else {
         return;
     };
-    for mark in read_change_marks(buf_ref, change_count) {
-        if mark.position.line != 0 {
-            append_mark_dict(&mut list, mark.position, None);
+    for position in changes {
+        if position.line != 0 {
+            append_mark_dict(&mut list, position, None);
         }
     }
     outer.append_number(i64::from(change_index));

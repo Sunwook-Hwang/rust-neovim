@@ -3,6 +3,7 @@ use super::*;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char};
 use reovim_base::arena::WindowId;
+use reovim_base::line_shift::LineShift;
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveExarg, LiveWinInfoMut,
     LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, exarg, win, wininfo,
@@ -59,7 +60,6 @@ const MARKHOST_BUF_VISUAL_END: usize = 1436;
 const MARKHOST_BUF_VISUAL_MODE: usize = 1448;
 const MAXCOL: i32 = 0x7fffffff;
 const JUMPLIST_CAPACITY: usize = 100;
-const CHANGELIST_CAPACITY: usize = 100;
 const GLOBAL_MARKS_COUNT: usize = 36;
 const EVENT_MARKSET: i32 = 82;
 const CMDMOD_KEEPJUMPS: i32 = 0x400;
@@ -111,18 +111,6 @@ fn buf_named_mark_offset(idx: usize) -> FieldOffset<BufferTag, Mark> {
 fn buf_named_mark_pos_offset(idx: usize) -> FieldOffset<BufferTag, Position> {
     assert!(idx < 26);
     FieldOffset::new(buf::NAMED_MARKS.offset() + idx * size_of::<Mark>())
-}
-
-#[inline]
-fn buf_change_mark_offset(idx: usize) -> FieldOffset<BufferTag, Mark> {
-    assert!(idx < CHANGELIST_CAPACITY);
-    FieldOffset::new(buf::CHANGE_MARKS.offset() + idx * size_of::<Mark>())
-}
-
-#[inline]
-fn buf_change_mark_pos_offset(idx: usize) -> FieldOffset<BufferTag, Position> {
-    assert!(idx < CHANGELIST_CAPACITY);
-    FieldOffset::new(buf::CHANGE_MARKS.offset() + idx * size_of::<Mark>())
 }
 
 #[inline]
@@ -848,21 +836,18 @@ pub fn reovim_checkpcmark() {
 }
 use reovim_checkpcmark as checkpcmark;
 
-pub fn reovim_get_changelist(b: BufferRef, w: WindowRef, count: i32) -> *mut Mark {
-    let (mut live_b, mut live_w) = (buf_live_mut(b), win_live_mut(w));
-    let len = live_b.as_ref().read(buf::CHANGE_COUNT);
-    let idx = live_w.as_ref().read(win::CHANGELIST_INDEX);
-    let Some(new) = changelist_step(idx, len, count) else {
-        return ptr::null_mut();
-    };
-    live_w.write(win::CHANGELIST_INDEX, new);
-    let offset = buf_change_mark_offset(new as usize);
-    let mut m = live_b.as_ref().read(offset);
-    m.number = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
-    live_b.write(offset, m);
-    live_b.field_ptr(offset)
+/// The change `count` steps from the one window `w` is at.
+pub fn change_mark(b: LiveBuffer<'_>, w: &mut LiveWindowMut<'_>, count: i32) -> Option<Mark> {
+    let index = changelist_step(
+        w.as_ref().read(win::CHANGELIST_INDEX),
+        b.change_count(),
+        count,
+    )?;
+    w.write(win::CHANGELIST_INDEX, index);
+    let mut mark = b.change_mark(index as usize)?;
+    mark.number = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
+    Some(mark)
 }
-use reovim_get_changelist as get_changelist;
 
 fn cleanup_jumplist_live(w: &mut LiveWindowMut<'_>, loadfiles: bool) {
     let cur_len = w.as_ref().read(win::JUMPLIST_LEN).max(0) as usize;
@@ -1468,12 +1453,7 @@ pub fn reovim_clrallmarks(b: BufferRef, time: u64) {
     let mut op_end = live_b.as_ref().read(buf::OP_END);
     op_end.line = 0;
     live_b.write(buf::OP_END, op_end);
-    let change_count =
-        (live_b.as_ref().read(buf::CHANGE_COUNT).max(0) as usize).min(CHANGELIST_CAPACITY);
-    for i in 0..change_count {
-        clear_buf_mark_slot(&mut live_b, buf_change_mark_offset(i), time);
-    }
-    live_b.write(buf::CHANGE_COUNT, 0);
+    live_b.clear_changes();
 }
 use reovim_clrallmarks as clrallmarks;
 
@@ -2483,14 +2463,10 @@ pub fn reovim_ex_changes() {
     };
     msg_ext_set_list_cmd();
     msg_puts_title_cstr(c"\nchange line  col text");
-    let count = cb
-        .read(buf::CHANGE_COUNT)
-        .clamp(0, CHANGELIST_CAPACITY as i32);
-    for i in 0..count {
+    for (i, p) in (0..).zip(cb.change_positions()) {
         if got_int() {
             break;
         }
-        let p = cb.read(buf_change_mark_pos_offset(i as usize));
         if p.line != 0 {
             msg_putchar(i32::from(b'\n'));
             if got_int() {
@@ -2510,44 +2486,11 @@ pub fn reovim_ex_changes() {
             crate::input::os::reovim_os_breakcheck();
         }
     }
-    if cw.read(win::CHANGELIST_INDEX) == cb.read(buf::CHANGE_COUNT) {
+    if cw.read(win::CHANGELIST_INDEX) == cb.change_count() {
         msg_puts_cstr(c"\n>");
     }
 }
 use reovim_ex_changes as ex_changes;
-
-#[derive(Clone, Copy)]
-struct LineShift {
-    first: i32,
-    last: i32,
-    amount: i32,
-    after: i32,
-}
-impl LineShift {
-    fn line<const NODEL: bool>(self, p: &mut i32) {
-        if *p >= self.first && *p <= self.last {
-            *p = if self.amount == MAXCOL {
-                if NODEL { self.first } else { 0 }
-            } else {
-                (*p).wrapping_add(self.amount)
-            };
-        } else if self.after != 0 && *p > self.last {
-            *p = (*p).wrapping_add(self.after);
-        }
-    }
-    fn cursor(self, p: &mut Position) {
-        if p.line >= self.first && p.line <= self.last {
-            if self.amount == MAXCOL {
-                p.line = (self.first - 1).max(1);
-                p.col = 0;
-            } else {
-                p.line = p.line.wrapping_add(self.amount);
-            }
-        } else if self.after != 0 && p.line > self.last {
-            p.line = p.line.wrapping_add(self.after);
-        }
-    }
-}
 
 fn adjust_window_topline(
     top: &mut i32,
@@ -2580,7 +2523,11 @@ fn shift_buf_pos<const NODEL: bool>(
     shift: LineShift,
 ) {
     let mut pos = b.as_ref().read(off);
-    shift.line::<NODEL>(&mut pos.line);
+    if NODEL {
+        shift.shift(&mut pos.line);
+    } else {
+        shift.shift_or_unset(&mut pos.line);
+    }
     b.write(off, pos);
 }
 
@@ -2597,7 +2544,11 @@ fn shift_win_pos<const NODEL: bool>(
     shift: LineShift,
 ) {
     let mut pos = w.as_ref().read(off);
-    shift.line::<NODEL>(&mut pos.line);
+    if NODEL {
+        shift.shift(&mut pos.line);
+    } else {
+        shift.shift_or_unset(&mut pos.line);
+    }
     w.write(off, pos);
 }
 
@@ -2680,12 +2631,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
     if last < first && after == 0 {
         return;
     }
-    let shift = LineShift {
-        first,
-        last,
-        amount,
-        after,
-    };
+    let shift = LineShift::new(first, last, amount, after);
     let api = mode == MarkAdjustMode::Api;
     let term = mode == MarkAdjustMode::Terminal;
     let lockmarks = command_flags() & CMDMOD_LOCKMARKS != 0;
@@ -2694,7 +2640,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
             shift_buf_pos::<false>(&mut live_b, buf_named_mark_pos_offset(i), shift);
         }
         visit_matching_global_marks(num, 0..GLOBAL_MARKS_COUNT, |pos| {
-            shift.line::<true>(&mut pos.line);
+            shift.shift(&mut pos.line);
         });
         shift_buf_pos::<false>(&mut live_b, BUF_LAST_INSERT_POS, shift);
         shift_buf_pos::<false>(&mut live_b, BUF_LAST_CHANGE_POS, shift);
@@ -2708,17 +2654,13 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
             },
         ) && (!term || last_cur.line < live_b.as_ref().line_count())
         {
-            shift.line::<false>(&mut last_cur.line);
+            shift.shift_or_unset(&mut last_cur.line);
             live_b.write(BUF_LAST_CURSOR_POS, last_cur);
         }
         if is_prompt_buf(live_b.as_ref()) {
             shift_buf_pos::<true>(&mut live_b, BUF_PROMPT_POS, shift);
         }
-        let change_count =
-            (live_b.as_ref().read(buf::CHANGE_COUNT).max(0) as usize).min(CHANGELIST_CAPACITY);
-        for i in 0..change_count {
-            shift_buf_pos::<true>(&mut live_b, buf_change_mark_pos_offset(i), shift);
-        }
+        live_b.shift_changes(shift);
         for off in [BUF_VISUAL_START, BUF_VISUAL_END] {
             shift_buf_pos::<true>(&mut live_b, off, shift);
         }
@@ -2726,13 +2668,16 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
             let qf = live_b.as_ref().read(buf::HAS_QF_ENTRY) & !1;
             live_b.write(buf::HAS_QF_ENTRY, qf);
         }
-        let mut found = false;
-        reovim_base::live_state::for_each_window_mut(|w| {
-            found |= qf_mark_adjust(b_raw, Some(w.raw()), first, last, amount, after);
-        });
-        if !found {
-            let qf = live_b.as_ref().read(buf::HAS_QF_ENTRY) & !2;
-            live_b.write(buf::HAS_QF_ENTRY, qf);
+        // Without an entry in a location list no window has anything to adjust.
+        if live_b.as_ref().read(buf::HAS_QF_ENTRY) & 2 != 0 {
+            let mut found = false;
+            reovim_base::live_state::for_each_window_mut(|w| {
+                found |= qf_mark_adjust(b_raw, Some(w.raw()), first, last, amount, after);
+            });
+            if !found {
+                let qf = live_b.as_ref().read(buf::HAS_QF_ENTRY) & !2;
+                live_b.write(buf::HAS_QF_ENTRY, qf);
+            }
         }
     }
     if op != 0 {
@@ -2751,7 +2696,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
         }
         with_saved_cursor(|saved| {
             if saved.line != 0 {
-                shift.line::<true>(&mut saved.line);
+                shift.shift(&mut saved.line);
             }
         });
     }
@@ -2765,21 +2710,21 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
                 let off = win_jumplist_entry_offset(i);
                 let mut m = w.as_ref().read(off);
                 if m.mark.number == num {
-                    shift.line::<true>(&mut m.mark.position.line);
+                    shift.shift(&mut m.mark.position.line);
                     w.write(off, m);
                 }
             }
         }
         if w.as_ref().read(win::BUFFER) == b_ptr {
             if !lockmarks {
-                for_each_tag_position(w.as_ref(), num, |p| shift.line::<true>(&mut p.line));
+                for_each_tag_position(w.as_ref(), num, |p| shift.shift(&mut p.line));
             }
             let mut old_cur = w.as_ref().read(win::OLD_CURSOR_LNUM);
             if old_cur != 0 {
-                shift.line::<true>(&mut old_cur);
+                shift.shift(&mut old_cur);
                 w.write(win::OLD_CURSOR_LNUM, old_cur);
                 let mut old_vis = w.as_ref().read(win::OLD_VISUAL_LNUM);
-                shift.line::<true>(&mut old_vis);
+                shift.shift(&mut old_vis);
                 w.write(win::OLD_VISUAL_LNUM, old_vis);
             }
             let mut cursor = w.as_ref().read(win::CURSOR);
@@ -2796,7 +2741,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
                 }
             }
             if !api && adjust_other {
-                shift.cursor(&mut cursor);
+                shift.shift_cursor(&mut cursor);
                 w.write(win::CURSOR, cursor);
             }
             if adjust_folds {
@@ -2814,7 +2759,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
     for_each_wininfo_mut(&live_b, |mut info| {
         let mut pos = info.read(WININFO_MARK_POS);
         if !term || pos.line < buf_lines {
-            shift.cursor(&mut pos);
+            shift.shift_cursor(&mut pos);
             info.write(WININFO_MARK_POS, pos);
         }
     });
@@ -2959,11 +2904,7 @@ fn for_each_col_mark(mut f: impl FnMut(&mut Position)) {
     if is_prompt_buf(b.as_ref()) {
         visit_buf_pos(&mut b, BUF_PROMPT_POS, &mut f);
     }
-    let change_count =
-        (b.as_ref().read(buf::CHANGE_COUNT).max(0) as usize).min(CHANGELIST_CAPACITY);
-    for i in 0..change_count {
-        visit_buf_pos(&mut b, buf_change_mark_pos_offset(i), &mut f);
-    }
+    b.adjust_changes(&mut f);
     for off in [BUF_VISUAL_START, BUF_VISUAL_END] {
         visit_buf_pos(&mut b, off, &mut f);
     }
@@ -3227,43 +3168,7 @@ mod tests {
     }
 
     #[test]
-    fn line_shift_and_column_shift_update_positions() {
-        let shift = LineShift {
-            first: 5,
-            last: 10,
-            amount: 3,
-            after: 2,
-        };
-        let mut l = 7;
-        shift.line::<false>(&mut l);
-        assert_eq!(l, 10);
-
-        let mut after_l = 12;
-        shift.line::<false>(&mut after_l);
-        assert_eq!(after_l, 14);
-
-        let del_shift = LineShift {
-            first: 5,
-            last: 10,
-            amount: MAXCOL,
-            after: -6,
-        };
-        let mut del_l = 6;
-        del_shift.line::<false>(&mut del_l);
-        assert_eq!(del_l, 0);
-
-        let mut nodel_l = 6;
-        del_shift.line::<true>(&mut nodel_l);
-        assert_eq!(nodel_l, 5);
-
-        let mut cur = Position {
-            line: 7,
-            col: 12,
-            extra: 0,
-        };
-        del_shift.cursor(&mut cur);
-        assert_eq!((cur.line, cur.col), (4, 0));
-
+    fn column_shift_updates_positions() {
         let col_shift = ColumnShift {
             line: 4,
             mincol: 5,

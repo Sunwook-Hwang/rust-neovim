@@ -270,7 +270,6 @@ use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string
 pub(super) use crate::value::expression::text::retired::entry_transchar as transchar;
 pub(super) use crate::value::expression::text::retired::entry_vim_iswordp as vim_iswordp;
 pub(super) use crate::value::expression::text::retired::entry_vim_strsize as vim_strsize;
-use crate::value::marks::retired::entry_get_changelist as get_changelist;
 use crate::value::marks::retired::entry_get_jumplist as get_jumplist;
 use crate::value::marks::retired::entry_mark_get as mark_get;
 use crate::value::marks::retired::entry_mark_move_to as mark_move_to;

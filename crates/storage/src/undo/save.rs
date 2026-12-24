@@ -1,7 +1,6 @@
 //! Undo saves keep branching and duplicate-line coalescing inside Rust.
 use super::*;
 // `buf_T` field offset (buffer_defs.h) retained for external module callers.
-pub const B_NEW_CHANGE: usize = 5588;
 
 /// Outcome of inspecting an existing undo entry during single-line save coalescing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +80,7 @@ pub(crate) fn save_common(
         }
         let size = bottom - top - 1;
         if buf.as_ref().read(buf::UNDO_SYNCED) {
-            buf.write(buf::NEW_CHANGE, true);
+            buf.begin_change_step();
             let header = if undo_level(buf.as_ref()) >= 0 {
                 let p = allocation::reovim_xmalloc(size_of::<Header>()).cast::<Header>();
                 ptr::write(&raw mut (*p).extmarks, Vec::new());

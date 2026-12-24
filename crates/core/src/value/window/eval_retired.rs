@@ -922,8 +922,6 @@ pub(crate) use crate::startup::globals_retired::IObuff;
 pub(crate) use crate::startup::globals_retired::NameBuff;
 use crate::startup::globals_retired::Rows;
 pub(crate) use crate::startup::globals_retired::State;
-pub(crate) use crate::startup::globals_retired::au_pending_free_buf;
-pub(crate) use crate::startup::globals_retired::au_pending_free_win;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
 use crate::startup::globals_retired::cmdline_win;
 pub(crate) use crate::startup::globals_retired::cmdmod;

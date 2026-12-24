@@ -19,12 +19,11 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf};
-use reovim_base::{allocation, live_state};
+use reovim_base::arena::BufferId;
+use reovim_base::live_state;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf};
 use reovim_base::{grapheme, render, utf8proc};
 use std::sync::Mutex;
-
-const BUF_SIZE: usize = 12752;
 
 #[allow(non_upper_case_globals)]
 pub static int_wordlist: Mutex<Option<Vec<u8>>> = Mutex::new(None);
@@ -126,7 +125,9 @@ pub(crate) fn close_buffer(b: *mut c_void) {
             return;
         }
         storage_close(b, 1);
-        allocation::xfree(b);
+        if let Some(id) = LiveBuffer::from_raw(b).and_then(|buffer| buffer.read(buf::ID)) {
+            id.free();
+        }
     }
 }
 pub(crate) fn clear_suggestion(slang: &mut Slang) {
@@ -463,7 +464,7 @@ pub(crate) fn prefix(
 pub(crate) fn open_buffer() -> *mut c_void {
     // SAFETY: Allocates and initializes a spell scratch buffer on the main editor thread.
     unsafe {
-        let b = allocation::reovim_xcalloc(1, BUF_SIZE);
+        let b = BufferId::alloc().as_ptr();
         if let Some(mut buf) = LiveBufferMut::from_raw(b) {
             *field::<bool>(buf.as_ptr(), OFF_B_SPELL) = true;
             buf.write(buf::SWAPFILE, 1);

@@ -1,4 +1,5 @@
 //! Restore selected ShaDa records into live editor state with timestamp and ownership checks.
+use super::pack::additional_parts;
 use super::{emit::Replacement, history::*, parse::reovim_shada_read_next_item, snapshots::*, *};
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark as free_fmark;
 use crate::{
@@ -19,6 +20,7 @@ use crate::{
     },
 };
 use core::mem;
+use reovim_base::change_list::ExtraFields;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, buf, win};
 use std::collections::{HashMap, HashSet};
 #[repr(C)]
@@ -27,8 +29,6 @@ pub(super) struct Layout {
     pub(super) argc: usize,
     pub(super) number: usize,
     pub(super) last_cursor: usize,
-    pub(super) changes: usize,
-    pub(super) change_count: usize,
     pub(super) jumps: usize,
     pub(super) jump_count: usize,
     pub(super) jump_index: usize,
@@ -307,28 +307,8 @@ impl Restore {
                 }
             } else {
                 self.changed.insert(b as usize);
-                let list = live_b.field_ptr(buf::CHANGE_MARKS).cast::<EditorMark>();
-                let slice = core::slice::from_raw_parts_mut(list, 100);
-                let count = live_b.read(buf::CHANGE_COUNT);
-                let mut i = count;
-                while i > 0 {
-                    let old = slice[i as usize - 1];
-                    if old.timestamp <= e.timestamp {
-                        if reovim_shada_marks_equal(old.position, fm.position) {
-                            i = -1;
-                        }
-                        break;
-                    }
-                    i -= 1;
-                }
-                if i > 0 && count == 100 {
-                    free_fmark(slice[0]);
-                }
-                if let Some(pos) = marklist_insert_slot(slice, count as usize, i as isize) {
-                    slice[pos] = fm;
-                    live_b.write(buf::CHANGE_COUNT, (count + 1).min(100));
-                    e.extra = ptr::null_mut();
-                }
+                let (count, packed) = additional_parts(e.extra);
+                live_b.merge_change(fm, ExtraFields::new(count, packed));
             }
         }
     }
@@ -383,7 +363,7 @@ impl Restore {
                 if let Some(b) = w.as_ref().buffer()
                     && self.changed.contains(&(b.as_ptr() as usize))
                 {
-                    w.write(win::CHANGELIST_INDEX, b.read(buf::CHANGE_COUNT));
+                    w.write(win::CHANGELIST_INDEX, b.change_count());
                 }
             });
         }

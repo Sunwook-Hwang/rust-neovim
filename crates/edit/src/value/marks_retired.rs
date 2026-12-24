@@ -167,7 +167,6 @@ c_entry!("mark_forget_file", entry_mark_forget_file, (wp: *mut c_void, fnum: i32
 c_entry!("setpcmark", entry_setpcmark, () -> (), safe super::reovim_setpcmark());
 c_entry!("checkpcmark", entry_checkpcmark, () -> (), safe super::reovim_checkpcmark());
 c_entry!("get_jumplist", entry_get_jumplist, (win: *mut c_void, count: i32) -> *mut Mark, super::reovim_get_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), count));
-c_entry!("get_changelist", entry_get_changelist, (buf: *mut c_void, win: *mut c_void, count: i32) -> *mut Mark, super::reovim_get_changelist(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), count));
 c_entry!("mark_get", entry_mark_get, (buf: *mut c_void, win: *mut c_void, fmp: *mut Mark, flag: i32, name: i32) -> *mut Mark, super::reovim_mark_get(buf, win, fmp, flag, name));
 c_entry!("mark_get_global", entry_mark_get_global, (resolve: bool, name: i32) -> *mut ExtendedMark, safe super::reovim_mark_get_global(resolve, name));
 c_entry!("mark_get_local", entry_mark_get_local, (buf: *mut c_void, win: *mut c_void, name: i32) -> *mut Mark, super::reovim_mark_get_local(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), name));

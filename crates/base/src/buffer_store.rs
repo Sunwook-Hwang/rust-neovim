@@ -1,9 +1,174 @@
-//! The buffers (nvim's `buf_T`) by number.
+//! The buffers (nvim's `buf_T`).
+//!
+//! The arena owns every [`Buffer`] from `buflist_new` until it is freed, which is after the
+//! running autocommand when one is active. A [`BufferId`] names one in the arena, a
+//! [`BufferNumber`] names one that was not wiped out yet.
+//!
+//! State moves out of the C layout group by group, into [`BufferState`]. No borrow of it leaves
+//! this module, so code that runs a callback between two calls sees what the callback changed.
 
+use core::ffi::c_void;
+use core::ptr;
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
+use std::cell::{RefCell, RefMut};
 
+use crate::arena::{self, BufferId, SlotArena, report_stale};
+use crate::change_list::{ChangeList, ExtraFields, Newest};
 use crate::handle_index::HandleIndex;
+use crate::line_shift::LineShift;
 use crate::typed_refs::{BufferRef, BufferTag, LiveBuffer, LiveBufferMut, buf};
+use crate::{Mark, Position};
+
+/// Bytes of `buf_T` in nvim's layout.
+const C_SIZE: usize = 12_752;
+
+/// One buffer.
+struct Buffer {
+    /// The fields that are still read by offset, one of them [`buf::ID`]. A C handle to the
+    /// buffer is the address of this block, which has an allocation of its own and never moves.
+    /// The words are pointers for the sake of [`buf::STATE`], the others are plain bytes.
+    c_fields: Vec<*mut c_void>,
+    state: &'static BufferState,
+}
+
+/// What a buffer has in Rust types.
+///
+/// A buffer finds its state through [`buf::STATE`], without a lookup in the store. A state is
+/// made when there are more buffers than ever before, and goes to a later buffer, empty, when its
+/// buffer is freed. So a reference to it never dangles, like a slot of the arena never moves.
+#[derive(Default)]
+pub(crate) struct BufferState {
+    changes: RefCell<ChangeList>,
+}
+
+impl BufferState {
+    /// Drops everything the buffer still owns.
+    fn clear(&self) {
+        let Self { changes } = self;
+        changes.take();
+    }
+}
+
+std::thread_local! {
+    static STORE: RefCell<SlotArena<arena::BufferTag, Buffer>> =
+        const { RefCell::new(SlotArena::new()) };
+    /// The states of freed buffers.
+    static SPARE_STATES: RefCell<Vec<&'static BufferState>> = const { RefCell::new(Vec::new()) };
+    /// Buffers wiped out while an autocommand runs that may still read them.
+    static FREE_LATER: RefCell<Vec<BufferId>> = const { RefCell::new(Vec::new()) };
+}
+
+impl BufferId {
+    /// Makes a buffer whose C layout fields are all zero, but for its ID and its state.
+    pub fn alloc() -> Self {
+        let state = SPARE_STATES
+            .with_borrow_mut(Vec::pop)
+            .unwrap_or_else(|| Box::leak(Box::default()));
+        STORE.with_borrow_mut(|buffers| {
+            buffers.insert_with_id(|id| {
+                let mut c_fields = vec![ptr::null_mut(); C_SIZE / 8];
+                c_fields[buf::ID.offset() / 8] = ptr::without_provenance_mut(id.to_bits() as usize);
+                c_fields[buf::STATE.offset() / 8] = ptr::from_ref(state).cast_mut().cast();
+                Buffer { c_fields, state }
+            })
+        })
+    }
+
+    /// Drops the buffer and everything it still owns.
+    #[track_caller]
+    pub fn free(self) {
+        let Some(freed) = STORE.with_borrow_mut(|buffers| buffers.remove(self)) else {
+            report_stale("buffer freed", self);
+            return;
+        };
+        freed.state.clear();
+        SPARE_STATES.with_borrow_mut(|states| states.push(freed.state));
+    }
+
+    /// Frees the buffer when the running autocommands are done: see [`free_wiped_out`].
+    pub fn free_later(self) {
+        FREE_LATER.with_borrow_mut(|buffers| buffers.push(self));
+    }
+
+    /// The C handle of the buffer: the address of its C layout block.
+    #[track_caller]
+    pub fn as_ptr(self) -> *mut c_void {
+        STORE.with_borrow_mut(|buffers| match buffers.get_mut(self) {
+            Some(buffer) => buffer.c_fields.as_mut_ptr().cast(),
+            None => {
+                report_stale("buffer read", self);
+                ptr::null_mut()
+            }
+        })
+    }
+}
+
+/// Frees what [`BufferId::free_later`] kept. To be called when no autocommand runs.
+pub fn free_wiped_out() {
+    FREE_LATER
+        .with_borrow_mut(core::mem::take)
+        .into_iter()
+        .for_each(BufferId::free);
+}
+
+impl<'a> LiveBuffer<'a> {
+    fn state(self) -> &'a BufferState {
+        self.read(buf::STATE)
+            .expect("a buffer has its state from alloc to free")
+    }
+
+    /// The change list, oldest entry first. The marks still belong to the buffer.
+    pub fn change_marks(self) -> Vec<Mark> {
+        self.state().changes.borrow().marks().collect()
+    }
+
+    /// Where the changes of [`LiveBuffer::change_marks`] are.
+    pub fn change_positions(self) -> Vec<Position> {
+        self.state().changes.borrow().positions().collect()
+    }
+
+    pub fn change_mark(self, index: usize) -> Option<Mark> {
+        self.state().changes.borrow().marks().nth(index)
+    }
+
+    pub fn change_count(self) -> i32 {
+        self.state().changes.borrow().len() as i32
+    }
+}
+
+impl LiveBufferMut<'_> {
+    fn changes(&mut self) -> RefMut<'_, ChangeList> {
+        self.as_ref().state().changes.borrow_mut()
+    }
+
+    /// See [`ChangeList::record`]; `is_far` must not come back to the buffer.
+    pub fn record_change(&mut self, mark: &Mark, is_far: impl FnOnce(Position) -> bool) -> Newest {
+        self.changes().record(mark, is_far)
+    }
+
+    /// The next change begins a new undo step.
+    pub fn begin_change_step(&mut self) {
+        self.changes().begin_step();
+    }
+
+    pub fn clear_changes(&mut self) {
+        self.changes().clear();
+    }
+
+    /// See [`ChangeList::merge`].
+    pub fn merge_change(&mut self, mark: Mark, extra: Option<ExtraFields>) {
+        self.changes().merge(mark, extra);
+    }
+
+    pub fn shift_changes(&mut self, shift: LineShift) {
+        self.changes().shift(shift);
+    }
+
+    /// Runs `visit` on the position of each change; it must not come back to the buffer.
+    pub fn adjust_changes(&mut self, visit: impl FnMut(&mut Position)) {
+        self.changes().positions_mut().for_each(visit);
+    }
+}
 
 static BY_HANDLE: HandleIndex<BufferTag> = HandleIndex::new();
 static WIPED: AtomicU32 = AtomicU32::new(0);
@@ -78,4 +243,71 @@ pub fn entering() -> BufferNumber {
 /// Sets [`entering`] and returns what it was.
 pub fn set_entering(buffer: BufferNumber) -> BufferNumber {
     BufferNumber(ENTERING.swap(buffer.0, Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_live(buffer: BufferId) -> bool {
+        STORE.with_borrow(|buffers| buffers.contains(buffer))
+    }
+
+    #[test]
+    fn a_block_keeps_its_address_and_its_buffer_its_id() {
+        let first = BufferId::alloc();
+        let block = first.as_ptr();
+        let others: Vec<BufferId> = (0..100).map(|_| BufferId::alloc()).collect();
+        assert_eq!(first.as_ptr(), block);
+        first.free();
+        assert!(!is_live(first));
+        assert!(others.iter().all(|&buffer| is_live(buffer)));
+        others.into_iter().for_each(BufferId::free);
+    }
+
+    #[test]
+    fn a_buffer_wiped_out_in_an_autocommand_stays_until_the_autocommand_is_done() {
+        let buffer = BufferId::alloc();
+        buffer.free_later();
+        assert!(is_live(buffer));
+        free_wiped_out();
+        assert!(!is_live(buffer));
+        free_wiped_out();
+    }
+
+    #[test]
+    fn a_new_buffer_has_nothing_of_the_buffer_whose_state_it_reuses() {
+        let state = |buffer: BufferId| {
+            STORE.with_borrow(|buffers| buffers.get(buffer).map(|buffer| buffer.state))
+        };
+        let first = BufferId::alloc();
+        let old = state(first).expect("a live buffer");
+        old.changes
+            .borrow_mut()
+            .merge(crate::change_list::tests::mark(1, 0), None);
+        first.free();
+        let next = BufferId::alloc();
+        let new = state(next).expect("a live buffer");
+        assert!(ptr::eq(old, new));
+        assert!(new.changes.borrow().is_empty());
+        next.free();
+    }
+
+    #[test]
+    fn a_number_names_no_buffer_when_none_is_listed_under_it() {
+        assert_eq!(BufferNumber::default(), BufferNumber::NONE);
+        assert!(!BufferNumber::NONE.is_live());
+        assert!(BufferNumber::NONE.get().is_none());
+        assert!(!BufferNumber::NONE.names(None));
+    }
+
+    #[test]
+    fn the_buffer_to_enter_is_put_back_by_a_nested_edit() {
+        let outer = set_entering(BufferNumber(7));
+        let inner = set_entering(BufferNumber(8));
+        assert_eq!((outer, inner), (BufferNumber::NONE, BufferNumber(7)));
+        assert_eq!(set_entering(inner), BufferNumber(8));
+        assert_eq!(entering(), BufferNumber(7));
+        set_entering(outer);
+    }
 }
