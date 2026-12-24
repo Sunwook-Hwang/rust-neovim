@@ -280,10 +280,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_cb_from_tv(a: *mut Cb, b: *const Tv) -> B;
     pub fn reovim_upcall_l4e_e_cb_set_ref(a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B;
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
-    pub fn reovim_upcall_l4e_e_tv_check_dict(a: *const Tv, b: N) -> N;
-    pub fn reovim_upcall_l4e_e_tv_check_nonempty_str(a: *const Tv, b: N) -> N;
-    pub fn reovim_upcall_l4e_e_tv_check_nonnull_dict(a: *const Tv, b: N) -> N;
-    pub fn reovim_upcall_l4e_e_tv_check_str(a: *const Tv, b: N) -> N;
     pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: *const Tv) -> B;
     pub fn reovim_upcall_l4e_e_tv_dict_watcher_free(a: V);
     pub fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
@@ -348,8 +344,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_execute_common(a: *mut Tv, b: *mut Tv, c: N);
     pub fn reovim_upcall_l4e_e_eexe_mod_op(a: *mut Tv, b: *mut Tv, c: U) -> N;
     pub fn reovim_upcall_l4e_e_value_check_lock(a: N, b: U, c: usize) -> B;
-    pub fn reovim_upcall_l4e_e_tv_check_blob(a: *const Tv, b: N) -> N;
-    pub fn reovim_upcall_l4e_e_tv_check_list(a: *const Tv, b: N) -> N;
     // B8: calls from reovim-state into `reovim-command` (`command` and `arglist`).
     pub fn reovim_upcall_l4e_cmd_skip_vimgrep_pat(
         a: *mut u8,
@@ -377,9 +371,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_cmd_body_end(a: V);
     // B9: calls from reovim-state into `reovim-expr` (`value::expression`).
     pub fn reovim_upcall_l4e_x_isfilec_or_wc(c: N) -> B;
-    pub fn reovim_upcall_l4e_x_tv_check_for_number_arg(args: *const Tv, idx: N) -> N;
-    pub fn reovim_upcall_l4e_x_tv_check_for_string_or_number_arg(args: *const Tv, idx: N) -> N;
-    pub fn reovim_upcall_l4e_x_tv_check_for_string_or_list_arg(args: *const Tv, idx: N) -> N;
     pub fn reovim_upcall_l4e_x_tv_dict2list(args: *mut Tv, ret: *mut Tv, what: N);
     pub fn reovim_upcall_l4e_x_encode_tv2string(tv: *mut Tv, len: *mut usize) -> *mut u8;
     pub fn reovim_upcall_l4e_x_partial_name(partial: *mut Partial) -> *mut u8;
@@ -539,9 +530,6 @@ mod link_test_stubs {
         vim_isprintc(N) -> B;
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
-        reovim_upcall_l4e_x_tv_check_for_number_arg(*const Tv, N) -> N;
-        reovim_upcall_l4e_x_tv_check_for_string_or_number_arg(*const Tv, N) -> N;
-        reovim_upcall_l4e_x_tv_check_for_string_or_list_arg(*const Tv, N) -> N;
         reovim_upcall_l4e_x_tv_dict2list(*mut Tv, *mut Tv, N);
         reovim_upcall_l4e_x_encode_tv2string(*mut Tv, *mut usize) -> *mut u8;
         reovim_upcall_l4e_x_partial_name(*mut Partial) -> *mut u8;

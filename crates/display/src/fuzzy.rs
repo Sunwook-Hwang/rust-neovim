@@ -1183,8 +1183,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
         let mut sequence = false;
         let mut maximum_matches = 0;
         if (*arguments.add(2)).kind != 0 {
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(arguments, 2) == 0
-            {
+            if !crate::value::arg_check::ArgType::NonNullDict.check(&*arguments.add(2), 2) {
                 return;
             }
             let dictionary = (*arguments.add(2)).data.dict;

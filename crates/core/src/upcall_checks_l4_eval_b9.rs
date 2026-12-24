@@ -18,9 +18,6 @@ macro_rules! c {
 }
 
 c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
-c!(reovim_upcall_l4e_x_tv_check_for_number_arg, (*const Tv, N) -> N);
-c!(reovim_upcall_l4e_x_tv_check_for_string_or_number_arg, (*const Tv, N) -> N);
-c!(reovim_upcall_l4e_x_tv_check_for_string_or_list_arg, (*const Tv, N) -> N);
 c!(reovim_upcall_l4e_x_tv_dict2list, (*mut Tv, *mut Tv, N));
 c!(reovim_upcall_l4e_x_encode_tv2string, (*mut Tv, *mut usize) -> *mut u8);
 c!(reovim_upcall_l4e_x_partial_name, (*mut Partial) -> *mut u8);
@@ -143,10 +140,6 @@ c!(reovim_upcall_l4e_e_cb_call, (*mut Cb, N, *mut Tv, *mut Tv) -> B);
 c!(reovim_upcall_l4e_e_cb_from_tv, (*mut Cb, *const Tv) -> B);
 c!(reovim_upcall_l4e_e_cb_set_ref, (*mut Cb, N, *mut V, *mut V) -> B);
 c!(reovim_upcall_l4e_e_string2float, (U, *mut f64) -> usize);
-c!(reovim_upcall_l4e_e_tv_check_dict, (*const Tv, N) -> N);
-c!(reovim_upcall_l4e_e_tv_check_nonempty_str, (*const Tv, N) -> N);
-c!(reovim_upcall_l4e_e_tv_check_nonnull_dict, (*const Tv, N) -> N);
-c!(reovim_upcall_l4e_e_tv_check_str, (*const Tv, N) -> N);
 c!(reovim_upcall_l4e_e_tv_check_str_or_nr, (*const Tv) -> B);
 c!(reovim_upcall_l4e_e_tv_dict_watcher_free, (V));
 c!(
@@ -205,5 +198,3 @@ c!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (*mut Tv) -> V);
 c!(reovim_upcall_l4e_e_execute_common, (*mut Tv, *mut Tv, N));
 c!(reovim_upcall_l4e_e_eexe_mod_op, (*mut Tv, *mut Tv, U) -> N);
 c!(reovim_upcall_l4e_e_value_check_lock, (N, U, usize) -> B);
-c!(reovim_upcall_l4e_e_tv_check_blob, (*const Tv, N) -> N);
-c!(reovim_upcall_l4e_e_tv_check_list, (*const Tv, N) -> N);

@@ -327,7 +327,7 @@ pub(crate) fn check_str(v: &Value) -> bool {
 pub(crate) fn check_opt_bool_arg(args: &[Value], idx: usize) -> bool {
     match args.get(idx) {
         None => true,
-        Some(v) => check_opt_bool(v, idx),
+        Some(v) => ArgType::Bool.check_optional(v, idx),
     }
 }
 

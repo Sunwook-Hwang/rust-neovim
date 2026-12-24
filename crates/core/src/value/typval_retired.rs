@@ -214,45 +214,6 @@ unsafe extern "C" fn reovim_value_convert(
     unsafe { crate::value::mbyte::retired::string_convert(conv.cast(), s.cast_mut(), len) }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ValueArgCheckKind {
-    Dict,
-    Blob,
-    List,
-}
-
-#[inline]
-fn select_arg_check_kind(kind: i32) -> ValueArgCheckKind {
-    if kind == DICT {
-        ValueArgCheckKind::Dict
-    } else if kind == BLOB {
-        ValueArgCheckKind::Blob
-    } else {
-        ValueArgCheckKind::List
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_value_check_arg(
-    args: *mut Value,
-    idx: i32,
-    kind: i32,
-) -> i32 {
-    // SAFETY: Caller guarantees `args` points to a valid Vimscript argument array at `idx`.
-    unsafe {
-        match select_arg_check_kind(kind) {
-            ValueArgCheckKind::Dict => {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args, idx)
-            }
-            ValueArgCheckKind::Blob => {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_blob(args, idx)
-            }
-            ValueArgCheckKind::List => {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_list(args, idx)
-            }
-        }
-    }
-}
-
 extern "C" fn reovim_value_invalid_blob(n: i32) {
     // SAFETY: Static NUL-terminated format string with one signed integer argument.
     unsafe {
@@ -586,12 +547,6 @@ val_entry!("tv_get_number_chk", entry_tv_get_number_chk, reovim_tv_get_number_ch
 ctrl_entry!("tv_get_bool", entry_tv_get_bool, super::control::reovim_value_bool, (value:*const Value) -> i64);
 ctrl_entry!("tv_get_bool_chk", entry_tv_get_bool_chk, super::control::reovim_value_bool_checked, (value:*const Value, error:*mut bool) -> i64);
 val_entry!("tv_get_float", entry_tv_get_float, reovim_tv_get_float, (tv: *const Value) -> f64);
-ctrl_entry!("tv_check_for_opt_string_arg", entry_tv_check_for_opt_string_arg, super::control::reovim_value_check_optional_string, (args:*const Value, index:i32) -> i32);
-ctrl_entry!("tv_check_for_opt_number_arg", entry_tv_check_for_opt_number_arg, super::control::reovim_value_check_optional_number, (args:*const Value, index:i32) -> i32);
-ctrl_entry!("tv_check_for_opt_dict_arg", entry_tv_check_for_opt_dict_arg, super::control::reovim_value_check_optional_dict, (args:*const Value, index:i32) -> i32);
-ctrl_entry!("tv_check_for_buffer_arg", entry_tv_check_for_buffer_arg, super::control::reovim_value_check_buffer, (args:*const Value, index:i32) -> i32);
-ctrl_entry!("tv_check_for_lnum_arg", entry_tv_check_for_lnum_arg, super::control::reovim_value_check_lnum, (args:*const Value, index:i32) -> i32);
-ctrl_entry!("tv_check_for_opt_string_or_list_arg", entry_tv_check_for_opt_string_or_list_arg, super::control::reovim_value_check_optional_string_list, (args:*const Value, index:i32) -> i32);
 val_entry!("tv_get_string_buf_chk", entry_tv_get_string_buf_chk, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut u8) -> *const u8);
 ctrl_entry!("tv_get_string_chk", entry_tv_get_string_chk, super::control::reovim_value_string_checked, (value:*const Value) -> *const u8);
 ctrl_entry!("tv_get_string", entry_tv_get_string, super::control::reovim_value_get_string, (value:*const Value) -> *const u8);
@@ -620,14 +575,6 @@ mod tests {
             select_string_getter_mode(true, true),
             StringGetterMode::BufChecked
         );
-    }
-
-    #[test]
-    fn select_arg_check_kind_routes_dict_blob_and_list_default() {
-        assert_eq!(select_arg_check_kind(DICT), ValueArgCheckKind::Dict);
-        assert_eq!(select_arg_check_kind(BLOB), ValueArgCheckKind::Blob);
-        assert_eq!(select_arg_check_kind(LIST), ValueArgCheckKind::List);
-        assert_eq!(select_arg_check_kind(-1), ValueArgCheckKind::List);
     }
 
     #[test]

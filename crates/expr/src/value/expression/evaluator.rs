@@ -5684,9 +5684,6 @@ pub mod eval_host {
     pub(crate) use crate::storage::memline::reovim_ml_get_buf as get_buffer_line;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as secure;
     pub(crate) use crate::value::control::reovim_value_bool_checked as bool_check;
-    pub(crate) use crate::value::control::{
-        reovim_value_check_buffer as check_buffer_arg, reovim_value_check_lnum as check_lnum_arg,
-    };
     pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
     pub(crate) use parser::reovim_check_luafunc_name as lua_name_check;
     pub(crate) use parser::reovim_encode_tv2string as encode_string;

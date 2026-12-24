@@ -13,10 +13,7 @@ use crate::{
     upcalls_l4_eval::reovim_upcall_l4e_do_exedit as reovim_do_exedit,
     upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
     value::abi_types::Exarg,
-    value::{
-        self, Dict, List, Value, abi_types::ScriptContext,
-        control::reovim_value_check_optional_dict,
-    },
+    value::{self, Dict, List, Value, abi_types::ScriptContext, arg_check::ArgType},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -107,7 +104,7 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
     // SAFETY: `args` and `ret` are valid builtin function value references on the main thread.
     unsafe {
         let list = value::reovim_tv_list_alloc_ret(ret, (*script_items.get()).len as isize);
-        if reovim_value_check_optional_dict(args, 0) == 0 {
+        if !ArgType::Dict.check_optional(args, 0) {
             return;
         }
         let mut id = -1i64;

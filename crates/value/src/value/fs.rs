@@ -173,13 +173,13 @@ filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
     }
 });
 filesystem!(reovim_fs_executable,(h,args:*mut Value,result:*mut Value)->(),{
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 0) == 0 {
+    if !crate::value::arg_check::ArgType::String.check(&*args, 0) {
         return;
     }
     (*result).data.number = i64::from(crate::filesystem::reovim_os_can_exe(control::reovim_value_get_string(args), ptr::null_mut(), true));
 });
 filesystem!(reovim_fs_exepath,(h,args:*mut Value,result:*mut Value)->(),{
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonempty_str(args, 0) == 0 {
+    if !crate::value::arg_check::ArgType::NonemptyString.check(&*args, 0) {
         return;
     }
     let mut path = ptr::null_mut();
@@ -193,8 +193,8 @@ filesystem!(reovim_fs_exepath,(h,args:*mut Value,result:*mut Value)->(),{
 filesystem!(reovim_fs_filecopy,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).data.number = 0;
     if crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure()
-        || crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 0) == 0
-        || crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 1) == 0
+        || !crate::value::arg_check::ArgType::String.check(&*args, 0)
+        || !crate::value::arg_check::ArgType::String.check(&*args.add(1), 1)
     {
         return;
     }

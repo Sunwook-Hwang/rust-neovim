@@ -1,5 +1,6 @@
 //! Vimscript assertions retain Native diagnostics and reentrant command state.
 use super::*;
+use crate::value::arg_check::ArgType;
 mod retired;
 
 const EQUALFILE_ERROR_MAX_BYTES: usize = 1024;
@@ -240,10 +241,10 @@ builtin!(reovim_testing_assert_nobeep, (h, args, ret), {
     (*ret).data.number = reovim_testing_beeps(args, true) as i64;
 });
 builtin!(reovim_testing_assert_inrange, (h, args, ret), {
-    if retired::tv_check_for_float_or_nr_arg(args, 0) == 0
-        || retired::tv_check_for_float_or_nr_arg(args, 1) == 0
-        || retired::tv_check_for_float_or_nr_arg(args, 2) == 0
-        || retired::tv_check_for_opt_string_arg(args, 3) == 0
+    if !ArgType::FloatOrNumber.check(&*args, 0)
+        || !ArgType::FloatOrNumber.check(&*args.add(1), 1)
+        || !ArgType::FloatOrNumber.check(&*args.add(2), 2)
+        || !ArgType::String.check_optional(&*args.add(3), 3)
     {
         return;
     }
@@ -709,13 +710,13 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
     unsafe {
         let saved = reovim_base::editor_globals::trylevel();
         let before = reovim_base::editor_globals::called_emsg();
-        if retired::tv_check_for_string_or_number_arg(args, 0) == 0
-            || retired::tv_check_for_opt_string_or_list_arg(args, 1) == 0
+        if !ArgType::StringOrNumber.check(&*args, 0)
+            || !ArgType::StringOrList.check_optional(&*args.add(1), 1)
             || ((*args.add(1)).kind != UNKNOWN
                 && (*args.add(2)).kind != UNKNOWN
-                && (retired::tv_check_for_opt_number_arg(args, 3) == 0
+                && (!ArgType::Number.check_optional(&*args.add(3), 3)
                     || ((*args.add(3)).kind != UNKNOWN
-                        && retired::tv_check_for_opt_string_arg(args, 4) == 0)))
+                        && !ArgType::String.check_optional(&*args.add(4), 4))))
         {
             return;
         }

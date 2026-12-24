@@ -566,14 +566,7 @@ impl<'a> EvalArgs<'a> {
     #[inline]
     pub fn check_dict(self, idx: usize) -> Option<DictRef<'a>> {
         let slot = self.args.get(idx)?;
-        // SAFETY: `self.args` is the live `argvars` array checked by `reovim_upcall_l4e_e_tv_check_nonnull_dict`.
-        let valid = unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(
-                self.args.as_ptr().cast_mut(),
-                idx as i32,
-            ) != 0
-        };
-        if !valid {
+        if !arg_check::ArgType::NonNullDict.check(slot, idx) {
             return None;
         }
         slot.as_dict().map(DictRef)
@@ -2867,7 +2860,7 @@ kernel!(blob_to_list, reovim_f_blob2list, (args: *mut Value, tv: *mut Value) -> 
     // SAFETY: allocates the return list before validation, matching C's error-result behavior.
     unsafe {
         let Some(mut list) = (*tv).alloc_list(-3) else { return; };
-        if (crate::value::typval_retired::reovim_value_check_arg)(args, 0, BLOB) == 0 { return; }
+        if !arg_check::ArgType::Blob.check(&*args, 0) { return; }
         let b = (*args).data.blob;
         let len = blob_len(b) as usize;
         if len > 0 {
@@ -2882,7 +2875,7 @@ kernel!(list_to_blob, reovim_f_list2blob, (args: *mut Value, tv: *mut Value) -> 
     // SAFETY: each input value is checked before appending; failures clear the allocated byte buffer.
     unsafe {
         let b = (*tv).alloc_blob();
-        if (crate::value::typval_retired::reovim_value_check_arg)(args, 0, LIST) == 0 { return; }
+        if !arg_check::ArgType::List.check(&*args, 0) { return; }
         let l = (*args).data.list; if l.is_null() { return; }
         let mut item = (*l).first;
         while !item.is_null() {
@@ -3164,6 +3157,8 @@ kernel!(value_bool, reovim_tv2bool, (tv: *const Value) -> bool, {// SAFETY: acti
 });
 
 pub mod abi_types;
+
+pub mod arg_check;
 
 pub mod expr_types;
 

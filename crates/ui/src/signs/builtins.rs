@@ -1,6 +1,7 @@
 //! Sign Vimscript controllers connect Native argument ownership to Rust sign state.
 use super::*;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as buffer;
+use crate::value::arg_check::ArgType;
 use crate::value::{UNKNOWN, Value, ValueMut};
 use reovim_features::safe_facade::{DictRef, ListRef, TypvalKind, TypvalRef};
 
@@ -26,26 +27,13 @@ fn get_lnum(tv: TypvalRef<'_>) -> i32 {
 }
 
 fn check_str_arg(args: &[Value], index: usize) -> bool {
-    if args.get(index).is_none() {
-        return false;
-    }
-    // SAFETY: `args` is an `UNKNOWN`-terminated `argvars` slice valid through `index`.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args.as_ptr(), index as i32) != 0
-    }
+    args.get(index)
+        .is_some_and(|arg| ArgType::String.check(arg, index))
 }
 
 fn optional_dict(args: &[Value], index: usize) -> bool {
-    let Some(arg) = args.get(index) else {
-        return true;
-    };
-    if TypvalRef::from_ref(arg).is_unknown() {
-        return true;
-    }
-    // SAFETY: `args` is an `UNKNOWN`-terminated `argvars` slice valid through `index`.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args.as_ptr(), index as i32) != 0
-    }
+    args.get(index)
+        .is_none_or(|arg| ArgType::Dict.check_optional(arg, index))
 }
 
 fn check_optional_nonnull_dict(args: &[Value], index: usize) -> Option<Option<&Dict>> {
@@ -56,14 +44,7 @@ fn check_optional_nonnull_dict(args: &[Value], index: usize) -> Option<Option<&D
     if arg_ref.is_unknown() {
         return Some(None);
     }
-    // SAFETY: `args` is an `UNKNOWN`-terminated `argvars` slice valid through `index`.
-    let valid = unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(
-            args.as_ptr(),
-            index as i32,
-        ) != 0
-    };
-    if !valid {
+    if !ArgType::NonNullDict.check(arg, index) {
         return None;
     }
     Some(arg_ref.as_raw().as_dict())

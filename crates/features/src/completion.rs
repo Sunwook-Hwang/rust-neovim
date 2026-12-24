@@ -3655,7 +3655,7 @@ safe_export!(reovim_may_add_char_to_search, (first:i32,character:*mut i32,state:
 
 safe_export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(arguments,1) == 0 { return; }
+    if !crate::value::arg_check::ArgType::String.check(&*arguments.add(1), 1) { return; }
     let arg0 = TypvalRef::from_ref(&*arguments);
     let arg1 = TypvalRef::from_ref(&*arguments.add(1));
     let arg2 = TypvalRef::from_ref(&*arguments.add(2));
@@ -3732,7 +3732,7 @@ safe_export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:
 safe_export!(reovim_f_getcompletiontype, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
     (*result).kind = 2; (*result).data.string = ptr::null_mut();
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(arguments,0) == 0 { return; }
+    if !crate::value::arg_check::ArgType::String.check(&*arguments, 0) { return; }
     let value = TypvalRef::from_ref(&*arguments)
         .as_str_ptr()
         .unwrap_or_else(crate::value::host::empty);
@@ -3770,9 +3770,9 @@ safe_export!(reovim_f_cmdcomplete_info, (_arguments:*mut crate::value::Value,res
 
 safe_export!(reovim_f_setcmdline, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(arguments,0) == 0 { return; }
+    if !crate::value::arg_check::ArgType::String.check(&*arguments, 0) { return; }
     let arg1 = TypvalRef::from_ref(&*arguments.add(1));
-    if !arg1.is_unknown() && crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_number_arg(arguments,1) == 0 { return; }
+    if !crate::value::arg_check::ArgType::Number.check_optional(&*arguments.add(1), 1) { return; }
     let mut position = -1;
     if !arg1.is_unknown() {
         let Some(num) = arg1.get_number_checked() else { return; };

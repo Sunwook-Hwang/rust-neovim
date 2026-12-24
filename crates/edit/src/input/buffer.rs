@@ -307,7 +307,6 @@ pub(crate) mod host {
         unsafe { crate::upcalls::reovim_lua_execute_on_key(character, typed.as_mut_ptr()) }
     }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush_ui;
-    pub(crate) use crate::value::control::reovim_value_check_optional_dict as check_dictionary_argument;
     #[inline]
     pub(crate) fn busy(busy: bool) {
         if busy {
@@ -2560,7 +2559,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
     let mut error = false;
     let mut simplify = true;
     let mut cursor = 0u8;
-    if (*arguments).kind != 0 && host::check_dictionary_argument(arguments, 1) == 0 {
+    if (*arguments).kind != 0 && !crate::value::arg_check::ArgType::Dict.check_optional(&*arguments.add(1), 1) {
         return;
     }
     if (*arguments).kind != 0 && (*arguments.add(1)).kind == 5 {

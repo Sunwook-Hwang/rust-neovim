@@ -70,7 +70,6 @@ fn format_digraph_number(out: &mut [u8], number: i32) {
     let pos = w.pos;
     out[pos] = 0;
 }
-pub(crate) use crate::value::expression::entry_tv_check_for_opt_bool_arg as optional_bool;
 pub(crate) use crate::value::reovim_tv_get_string_buf_chk as string_buffer_checked;
 #[inline]
 fn boolean(value: &Value) -> i64 {
@@ -759,7 +758,7 @@ pub unsafe fn reovim_f_digraph_getlist(
 ) {
     // SAFETY: Caller supplies valid Vimscript `arguments` and `result` pointers.
     unsafe {
-        if optional_bool(arguments, 0) == 0 {
+        if !crate::value::arg_check::ArgType::Bool.check_optional(&*arguments, 0) {
             return;
         }
         let all = (*arguments).kind != 0 && boolean(&*arguments) != 0;

@@ -177,7 +177,7 @@ pub unsafe extern "C" fn parse_sort_args(args: *mut Value, info: *mut SortInfo) 
             }
         }
         if (*args.add(2)).kind != UNKNOWN {
-            if (crate::value::typval_retired::reovim_value_check_arg)(args, 2, DICT) == 0 {
+            if !crate::value::arg_check::ArgType::Dict.check(&*args.add(2), 2) {
                 return 0;
             }
             (*info).selfdict = (*args.add(2)).data.dict;
@@ -671,36 +671,6 @@ support!(reovim_value_compare_function_keep,(a:*const c_void,b:*const c_void)->i
 });
 support!(reovim_value_compare_function_stable,(a:*const c_void,b:*const c_void)->i32,{
     item_compare_function(a, b, false)
-});
-support!(reovim_value_check_buffer,(args:*const Value,index:i32)->i32,{
-    crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_string_or_number_arg(args, index)
-});
-support!(reovim_value_check_lnum,(args:*const Value,index:i32)->i32,{
-    crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_string_or_number_arg(args, index)
-});
-support!(reovim_value_check_optional_dict,(args:*const Value,index:i32)->i32,{
-    if (*args.add(index as usize)).kind == UNKNOWN {
-        return 1;
-    }
-    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args, index)
-});
-support!(reovim_value_check_optional_number,(args:*const Value,index:i32)->i32,{
-    if (*args.add(index as usize)).kind == UNKNOWN {
-        return 1;
-    }
-    crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_number_arg(args, index)
-});
-support!(reovim_value_check_optional_string,(args:*const Value,index:i32)->i32,{
-    if (*args.add(index as usize)).kind == UNKNOWN {
-        return 1;
-    }
-    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, index)
-});
-support!(reovim_value_check_optional_string_list,(args:*const Value,index:i32)->i32,{
-    if (*args.add(index as usize)).kind == UNKNOWN {
-        return 1;
-    }
-    crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_string_or_list_arg(args, index)
 });
 support!(reovim_value_dict_add_str,(dict:*mut Dict,key:*const u8,length:usize,text:*const u8)->i32,{
     reovim_tv_dict_add_str_len(dict, key, length, text, -1)
