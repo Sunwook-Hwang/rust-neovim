@@ -287,7 +287,7 @@ pub(super) fn additional_parts<'a>(p: Native) -> (u32, &'a [u8]) {
     }
 }
 
-fn api_bytes<'a>(s: ApiString) -> &'a [u8] {
+pub(super) fn api_bytes<'a>(s: ApiString) -> &'a [u8] {
     if s.size == 0 || s.data.is_null() {
         &[]
     } else {

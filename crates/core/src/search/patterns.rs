@@ -1,14 +1,17 @@
-//! Search-pattern ownership and nested saves operate directly on C-owned slots.
+//! Searching, and what it remembers of the last patterns.
 use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
 pub(crate) mod path;
+#[path = "remembered.rs"]
+pub mod remembered;
 #[path = "retired.rs"]
 pub mod retired;
 #[path = "state.rs"]
 pub mod state;
 use crate::value::abi_types::{CommandArguments, OperatorArguments};
-pub use crate::value::abi_types::{SearchOffset as Offset, SearchPattern as Pattern};
+pub use crate::value::abi_types::{SearchOffset as Offset, SearchPattern};
 pub use path::reovim_find_pattern_in_path;
+pub use remembered::{ExtraKeys, Pattern, SharedText};
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct SearchStat {
@@ -104,62 +107,48 @@ fn write_cursor(pos: crate::value::mbyte::Position) {
         .expect("live curwin")
         .write(reovim_base::typed_refs::win::CURSOR, pos);
 }
-fn free_pattern(p: &mut Pattern) {
-    // SAFETY: `p`'s fields are null or heap-allocated via `xmalloc` on the main thread.
-    unsafe {
-        crate::allocation::xfree(p.pattern.cast());
-        crate::allocation::xfree(p.additional);
-    }
-}
-fn store_re_pat(index: i32, pat_bytes: &[u8], magic: bool, timestamp: u64) -> bool {
-    let slot = retired::PatternSlot::from_index(index);
-    let mut p = retired::pattern_slot(slot);
-    free_pattern(&mut p);
-    p.pattern = crate::value::duplicate_bytes(pat_bytes);
-    p.len = pat_bytes.len();
-    p.magic = magic;
-    p.no_scs = reovim_base::editor_globals::no_smartcase();
-    p.unclosed = false;
-    p.timestamp = timestamp;
-    p.additional = ptr::null_mut();
-    retired::write_pattern_slot(slot, p);
-    retired::last_index().store(index, core::sync::atomic::Ordering::Relaxed);
+/// Remembers `text` in the slot. Returns whether matches shown on the screen are now stale.
+fn store_re_pat(slot: retired::PatternSlot, text: &SharedText, magic: bool, timestamp: u64) -> bool {
+    retired::update_slot(slot, |pat| {
+        *pat = Pattern {
+            text: Some(text.clone()),
+            magic,
+            no_scs: reovim_base::editor_globals::no_smartcase(),
+            unclosed: false,
+            timestamp,
+            offset: pat.offset,
+            extra: None,
+        };
+    });
+    retired::last_index().store(slot as i32, core::sync::atomic::Ordering::Relaxed);
     retired::is_hlsearch()
 }
-unsafe fn save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
+/// `save_re_pat()`: remembers a pattern that was given, not one that the slot already holds.
+fn save_re_pat(slot: retired::PatternSlot, text: &SharedText, magic: bool) {
+    if store_re_pat(slot, text, magic, time()) {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
+            self::retired::UPD_SOME_VALID,
+        );
+    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
+}
+/// # Safety
+/// `pat` must be readable for `len` bytes on the editor main thread.
+pub unsafe fn reovim_save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
     let slot = retired::PatternSlot::from_index(index);
-    if retired::pattern_slot(slot).pattern == pat {
+    if retired::read_slot(slot, |slot| slot.as_c_layout().pattern) == pat {
         return;
     }
-    // SAFETY: `index` is 0 or 1 and `pat` is readable for `len` bytes on the main thread.
-    unsafe {
-        let pat_bytes = core::slice::from_raw_parts(pat, len);
-        if store_re_pat(index, pat_bytes, magic != 0, time()) {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
-                self::retired::UPD_SOME_VALID,
-            );
-        }
-        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
-    }
-}
-export!(reovim_save_re_pat,save_re_pat,(index:i32,pat:*mut u8,len:usize,magic:i32) -> ());
-fn free_pattern_and_restore_hlsearch(old_pat: *mut u8, no_hlsearch: bool) {
-    // SAFETY: `old_pat` was allocated via `xmalloc` (or null); setting `no_hlsearch` runs on the main thread.
-    unsafe {
-        crate::allocation::xfree(old_pat.cast());
-        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(no_hlsearch);
-    }
+    // SAFETY: Caller passes `pat` readable for `len` bytes; it is copied before anything else.
+    let text = SharedText::new(unsafe { core::slice::from_raw_parts(pat, len) });
+    save_re_pat(slot, &text, magic != 0);
 }
 fn save_search_patterns() {
     let old = retired::save_level().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     if old != 0 {
         return;
     }
-    for i in 0..2 {
-        let slot = retired::PatternSlot::from_index(i);
-        retired::set_saved_pattern_slot(slot, retired::SavedPattern::from_slot(slot));
-    }
-    retired::save_mr_pattern();
+    retired::save_patterns();
     retired::saved_index().store(
         retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
         core::sync::atomic::Ordering::Relaxed,
@@ -175,30 +164,13 @@ fn restore_search_patterns() {
     if remaining != 0 {
         return;
     }
-    for i in 0..2 {
-        let slot = retired::PatternSlot::from_index(i);
-        let mut dst = retired::pattern_slot(slot);
-        free_pattern(&mut dst);
-        retired::write_pattern_slot(slot, retired::take_saved_pattern_slot(slot).into_pattern());
-    }
+    retired::restore_patterns();
     state::reovim_search_set_forward();
-    let (saved_pat, saved_len) = match retired::take_saved_mr_pattern() {
-        Some(bytes) => {
-            let len = bytes.len();
-            (crate::value::duplicate_bytes(&bytes), len)
-        }
-        None => (ptr::null_mut(), 0),
-    };
-    let old_pat = retired::pattern().swap(saved_pat, core::sync::atomic::Ordering::Relaxed);
-    retired::pattern_len().store(saved_len, core::sync::atomic::Ordering::Relaxed);
     retired::last_index().store(
         retired::saved_index().load(core::sync::atomic::Ordering::Relaxed),
         core::sync::atomic::Ordering::Relaxed,
     );
-    free_pattern_and_restore_hlsearch(
-        old_pat,
-        retired::saved_highlight().load(core::sync::atomic::Ordering::Relaxed),
-    );
+    crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(retired::saved_highlight().load(core::sync::atomic::Ordering::Relaxed));
 }
 export_safe_abi!(reovim_restore_search_patterns,restore_search_patterns,() -> ());
 fn save_last_search_pattern() {
@@ -206,9 +178,7 @@ fn save_last_search_pattern() {
     if level != 1 {
         return;
     }
-    retired::set_saved_last_pattern(retired::SavedPattern::from_slot(
-        retired::PatternSlot::Search,
-    ));
+    retired::save_last_pattern();
     retired::saved_last_index().store(
         retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
         core::sync::atomic::Ordering::Relaxed,
@@ -230,18 +200,13 @@ fn restore_last_search_pattern() {
         );
         return;
     }
-    let dst = retired::pattern_slot(retired::PatternSlot::Search);
-    retired::write_pattern_slot(
-        retired::PatternSlot::Search,
-        retired::take_saved_last_pattern().into_pattern(),
-    );
+    retired::restore_last_pattern();
     state::reovim_search_set_forward();
     retired::last_index().store(
         retired::saved_last_index().load(core::sync::atomic::Ordering::Relaxed),
         core::sync::atomic::Ordering::Relaxed,
     );
-    free_pattern_and_restore_hlsearch(
-        dst.pattern,
+    crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(
         retired::saved_last_highlight().load(core::sync::atomic::Ordering::Relaxed),
     );
 }
@@ -274,34 +239,23 @@ fn apply_last_search_pat(
     timestamp: u64,
 ) -> bool {
     let slot = retired::PatternSlot::from_index(index);
-    let mut p = retired::pattern_slot(slot);
-    free_pattern(&mut p);
-    if pat_bytes.is_empty() {
-        p.pattern = ptr::null_mut();
-        p.len = 0;
-    } else {
-        p.len = pat_bytes.len();
-        p.pattern = crate::value::duplicate_bytes(pat_bytes);
-    }
-    p.timestamp = timestamp;
-    p.additional = ptr::null_mut();
-    p.magic = magic;
-    p.no_scs = false;
-    p.unclosed = false;
-    p.offset.dir = b'/';
-    p.offset.line = false;
-    p.offset.end = false;
-    p.offset.amount = 0;
-    retired::write_pattern_slot(slot, p);
+    let text = (!pat_bytes.is_empty()).then(|| SharedText::new(pat_bytes));
+    retired::update_slot(slot, |pat| {
+        *pat = Pattern {
+            text: text.clone(),
+            magic,
+            timestamp,
+            ..Pattern::EMPTY
+        };
+    });
     state::reovim_search_set_forward();
     if setlast {
         retired::last_index().store(index, core::sync::atomic::Ordering::Relaxed);
     }
     if retired::save_level().load(core::sync::atomic::Ordering::Relaxed) != 0 {
         // Preserve the original source slot, including its offset and metadata.
-        let mut saved = retired::SavedPattern::from_slot(retired::PatternSlot::Search);
-        saved.pattern = (!pat_bytes.is_empty()).then(|| pat_bytes.into());
-        retired::set_saved_pattern_slot(slot, saved);
+        let saved = retired::pattern_slot(retired::PatternSlot::Search);
+        retired::set_saved_pattern_slot(slot, Pattern { text, ..saved });
         retired::saved_index().store(
             retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
             core::sync::atomic::Ordering::Relaxed,
@@ -627,8 +581,6 @@ struct PatternText<'a> {
     bytes: &'a [u8],
     /// How much of `bytes` is remembered as the last pattern.
     saved_len: usize,
-    /// The caller's NUL-terminated copy of `bytes`, reported back as the used pattern.
-    raw: Option<*mut u8>,
 }
 
 impl<'a> PatternText<'a> {
@@ -636,92 +588,77 @@ impl<'a> PatternText<'a> {
         Self {
             bytes,
             saved_len: bytes.len(),
-            raw: None,
         }
     }
 }
 
+/// Compiles `pattern`, or for an empty one the remembered pattern that `which` names, into
+/// `matched`, and remembers it as `save` says. Returns the pattern that was compiled, `None` after
+/// reporting why there is no program.
 fn search_regcomp(
     pattern: PatternText<'_>,
-    used: Option<&mut *mut u8>,
     save: i32,
     which: i32,
     options: i32,
     matched: &mut crate::regex::MultiMatch,
-) -> i32 {
-    let PatternText {
-        bytes: pat_bytes,
-        saved_len,
-        raw: raw_pat,
-    } = pattern;
-    let mut c_pat = LineBuf::new();
-    // SAFETY: Caller / FFI boundary passes valid `raw_pat` (when `Some`) on the main thread.
-    unsafe {
-        crate::regex::rc_did_emsg_set(false);
-        let mut magic = i32::from(magic_set());
-        let (pat, len) = if raw_pat.is_none() && pat_bytes.is_empty() {
-            let index = if which == 2 {
-                retired::last_index().load(core::sync::atomic::Ordering::Relaxed)
-            } else {
-                which
-            };
-            let p = retired::pattern_slot(retired::PatternSlot::from_index(index));
-            if p.pattern.is_null() {
-                missing_pattern(which == 1);
-                crate::regex::rc_did_emsg_set(true);
-                return 0;
-            }
-            magic = i32::from(p.magic);
-            reovim_base::editor_globals::set_no_smartcase(p.no_scs);
-            (p.pattern, p.len)
+) -> Option<SharedText> {
+    use retired::PatternSlot;
+    crate::regex::rc_did_emsg_set(false);
+    let (text, saved, magic, source) = if pattern.bytes.is_empty() {
+        let source = PatternSlot::from_index(if which == 2 {
+            retired::last_index().load(core::sync::atomic::Ordering::Relaxed)
         } else {
-            let pat_ptr = match raw_pat {
-                Some(ptr) => ptr,
-                None => {
-                    c_pat.set_bytes(pat_bytes);
-                    c_pat.0.as_mut_ptr()
-                }
-            };
-            if options & 0x20 != 0 {
-                history(pat_ptr, saved_len);
-            }
-            (pat_ptr, saved_len)
+            which
+        });
+        let last = retired::pattern_slot(source);
+        let Some(text) = last.text else {
+            missing_pattern(which == 1);
+            crate::regex::rc_did_emsg_set(true);
+            return None;
         };
-        if let Some(used_out) = used {
-            *used_out = pat;
+        reovim_base::editor_globals::set_no_smartcase(last.no_scs);
+        (text.clone(), text, last.magic, Some(source))
+    } else {
+        let text = SharedText::new(pattern.bytes);
+        if options & 0x20 != 0 {
+            history(text.as_cstr(), pattern.saved_len);
         }
-        let pat_cstr = core::ffi::CStr::from_ptr(pat.cast());
-        let new_pat = if crate::value::window::host::curwin_live().is_some_and(|w| {
-            w.read(reovim_base::typed_refs::win::RIGHTLEFT) != 0
-                && w.read_cstr_bytes(reovim_base::typed_refs::win::RLCMD)
-                    .first()
-                    == Some(&b's')
-        }) {
-            let reversed = reverse_bytes(pat_cstr.to_bytes());
-            crate::value::duplicate_bytes(&reversed[..reversed.len().saturating_sub(1)])
+        let saved = if pattern.saved_len < pattern.bytes.len() {
+            SharedText::new(&pattern.bytes[..pattern.saved_len])
         } else {
-            crate::value::duplicate_bytes(core::slice::from_raw_parts(pat, len))
+            text.clone()
         };
-        let old_pat = retired::pattern().swap(new_pat, core::sync::atomic::Ordering::Relaxed);
-        crate::allocation::xfree(old_pat.cast());
-        retired::pattern_len().store(len, core::sync::atomic::Ordering::Relaxed);
-        if options & 0x400 == 0 && retired::cmd_flags_val() & 0x1000 == 0 {
-            if save == 0 || save == 2 {
-                save_re_pat(0, pat, len, magic);
-            }
-            if save == 1 || save == 2 {
-                save_re_pat(1, pat, len, magic);
-            }
+        (text, saved, magic_set(), None)
+    };
+    let reversed = crate::value::window::host::curwin_live().is_some_and(|w| {
+        w.read(reovim_base::typed_refs::win::RIGHTLEFT) != 0
+            && w.read_cstr_bytes(reovim_base::typed_refs::win::RLCMD)
+                .first()
+                == Some(&b's')
+    });
+    retired::set_compiled(if reversed {
+        let reversed = reverse_bytes(text.as_cstr().to_bytes());
+        SharedText::new(&reversed[..reversed.len().saturating_sub(1)])
+    } else {
+        saved.clone()
+    });
+    if options & 0x400 == 0 && retired::cmd_flags_val() & 0x1000 == 0 {
+        if (save == 0 || save == 2) && source != Some(PatternSlot::Search) {
+            save_re_pat(PatternSlot::Search, &saved, magic);
         }
-        matched.ic = ignorecase_opt(
-            pat_cstr,
-            i32::from(reovim_base::option_values::IGNORECASE.get()),
-            i32::from(reovim_base::option_values::SMARTCASE.get()),
-        );
-        matched.maxcol = 0;
-        matched.prog = crate::regex::reovim_vim_regcomp(pat, i32::from(magic != 0));
-        i32::from(!matched.prog.is_null())
+        if (save == 1 || save == 2) && source != Some(PatternSlot::Substitute) {
+            save_re_pat(PatternSlot::Substitute, &saved, magic);
+        }
     }
+    matched.ic = ignorecase_opt(
+        text.as_cstr(),
+        i32::from(reovim_base::option_values::IGNORECASE.get()),
+        i32::from(reovim_base::option_values::SMARTCASE.get()),
+    );
+    matched.maxcol = 0;
+    // SAFETY: `text` is NUL-terminated and only read.
+    matched.prog = unsafe { crate::regex::reovim_vim_regcomp(text.as_c_ptr(), i32::from(magic)) };
+    (!matched.prog.is_null()).then_some(text)
 }
 /// # Safety
 /// Arguments and C-owned pattern slots satisfy the pinned search compilation contract.
@@ -734,40 +671,43 @@ pub unsafe fn reovim_search_regcomp(
     options: i32,
     matched: *mut crate::regex::MultiMatch,
 ) -> i32 {
-    // SAFETY: Caller passes valid pattern/out-pointers and `MultiMatch` on the main thread.
-    let (pat_bytes, raw_pat, used_out, matched_ref) = unsafe {
-        let pat_bytes = if pat.is_null() || *pat == 0 {
+    // SAFETY: Caller passes a null or NUL-terminated pattern and a valid `MultiMatch`.
+    let (bytes, matched) = unsafe {
+        let bytes = if pat.is_null() {
             &[]
         } else {
-            core::slice::from_raw_parts(pat, len)
+            core::ffi::CStr::from_ptr(pat.cast()).to_bytes()
         };
-        let raw_pat = (!pat.is_null() && *pat != 0).then_some(pat);
-        let used_out = (!used.is_null()).then(|| &mut *used);
-        (pat_bytes, raw_pat, used_out, &mut *matched)
+        (bytes, &mut *matched)
     };
-    search_regcomp(
-        PatternText {
-            raw: raw_pat,
-            ..PatternText::whole(pat_bytes)
-        },
-        used_out,
-        save,
-        which,
-        options,
-        matched_ref,
-    )
+    let pattern = PatternText {
+        bytes,
+        saved_len: len,
+    };
+    let Some(text) = search_regcomp(pattern, save, which, options, matched) else {
+        return 0;
+    };
+    if !used.is_null() {
+        let used_pat = if bytes.is_empty() {
+            text.as_c_ptr()
+        } else {
+            pat
+        };
+        // SAFETY: Caller passes a null or writable `used`; a remembered pattern stays in its slot.
+        unsafe { *used = used_pat };
+    }
+    1
 }
 fn last_pat_prog(matched: &mut crate::regex::MultiMatch) {
     let last_idx = retired::last_index().load(core::sync::atomic::Ordering::Relaxed);
-    if retired::pattern_slot(retired::PatternSlot::from_index(last_idx))
-        .pattern
-        .is_null()
-    {
+    if retired::read_slot(retired::PatternSlot::from_index(last_idx), |pat| {
+        pat.text.is_none()
+    }) {
         matched.prog = ptr::null_mut();
         return;
     }
     reovim_base::editor_globals::add_emsg_off(1);
-    search_regcomp(PatternText::whole(&[]), None, 0, last_idx, 0x400, matched);
+    search_regcomp(PatternText::whole(&[]), 0, last_idx, 0x400, matched);
     reovim_base::editor_globals::add_emsg_off(-1);
 }
 /// # Safety
@@ -1110,26 +1050,26 @@ fn is_zero_width(
 ) -> i32 {
     let mut result = -1;
     let errors = reovim_base::editor_globals::called_emsg();
-    let fallback_pat: Vec<u8>;
+    let last;
     let pat_bytes = match pattern_opt {
         Some(pat) => pat,
         None => {
             let slot = retired::PatternSlot::from_index(
                 retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
             );
-            fallback_pat = retired::with_pattern_view(slot, |b, _, _| b.to_vec());
-            &fallback_pat
+            last = retired::pattern_slot(slot);
+            last.bytes()
         }
     };
     let mut matched = empty_multi_match();
     if search_regcomp(
         PatternText::whole(pat_bytes),
-        None,
         0,
         0,
         0x400,
         &mut matched,
-    ) == 0
+    )
+    .is_none()
     {
         return -1;
     }
@@ -1331,7 +1271,7 @@ fn current_search(count: i32, forward: bool) -> i32 {
         }
         let cur_cursor = read_cursor();
         let zero = retired::with_pattern_view(cur_slot, |pat_bytes, _, pat| {
-            let pat_opt = (!pat.pattern.is_null()).then_some(pat_bytes);
+            let pat_opt = pat.text.is_some().then_some(pat_bytes);
             is_zero_width(pat_opt, true, &cur_cursor, 1)
         });
         if zero == -1 {
@@ -1356,14 +1296,14 @@ fn current_search(count: i32, forward: bool) -> i32 {
             if round == 0 {
                 reovim_base::option_values::WRAPSCAN.set(false);
             }
-            let pat_bytes = retired::with_pattern_view(cur_slot, |b, _, _| b.to_vec());
+            let last = retired::pattern_slot(cur_slot);
             let result = searchit(
                 SearchQuery {
                     win: crate::value::window::host::curwin_live(),
                     buf: crate::value::window::host::curbuf_live(),
                     dir: if dir { 1 } else { -1 },
-                    pat: &pat_bytes,
-                    saved_len: pat_bytes.len(),
+                    pat: last.bytes(),
+                    saved_len: last.bytes().len(),
                     count: if round == 0 { 1 } else { count },
                     options: 0x400 | flags,
                     pat_use: 0,
@@ -1610,18 +1550,16 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
         let pat_slot_kind = retired::PatternSlot::from_index(
             retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
         );
-        let mut slot = retired::pattern_slot(pat_slot_kind);
         let should_count = pattern.as_ref().is_none_or(|p| !p.is_empty());
         if should_count {
             if let Some(pat_bytes) = pattern.as_deref() {
-                crate::allocation::xfree(slot.pattern.cast());
-                slot.len = pat_bytes.len();
-                slot.pattern = crate::value::duplicate_bytes(pat_bytes);
-                slot.unclosed = false;
-                retired::write_pattern_slot(pat_slot_kind, slot);
+                let text = SharedText::new(pat_bytes);
+                retired::update_slot(pat_slot_kind, |pat| {
+                    pat.text = Some(text);
+                    pat.unclosed = false;
+                });
             }
-            let has_pattern =
-                retired::with_pattern_view(pat_slot_kind, |pat_bytes, _, _| !pat_bytes.is_empty());
+            let has_pattern = retired::read_slot(pat_slot_kind, |pat| !pat.bytes().is_empty());
             if has_pattern {
                 let mut stat = SearchStat::default();
                 let pos_copy = pos;
@@ -2326,30 +2264,13 @@ fn searchit_impl<const COUNT_ONLY: bool>(
     let mut wrapped_hit = false;
     // SAFETY: Caller / FFI boundary provides valid window/buffer handles, `tm` pointer, and pattern state on the main thread.
     unsafe {
-        let last_compiled_pat_cstr = || {
-            let pat_ptr = retired::pattern().load(core::sync::atomic::Ordering::Relaxed);
-            if pat_ptr.is_null() {
-                c""
-            } else {
-                core::ffi::CStr::from_ptr(pat_ptr.cast())
-            }
-        };
-        let resolve_pat_bytes = || {
-            if pat.is_empty() {
-                let pat_slot = retired::pattern_slot(retired::PatternSlot::from_index(
+        // `n` passes an empty pattern: the last one, as `search_regcomp` reads it.
+        let remembered = || {
+            pat.is_empty().then(|| {
+                retired::pattern_slot(retired::PatternSlot::from_index(
                     retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
-                ));
-                if !pat_slot.pattern.is_null() && pat_slot.len > 0 {
-                    (
-                        core::slice::from_raw_parts(pat_slot.pattern, pat_slot.len),
-                        pat_slot.magic,
-                    )
-                } else {
-                    (&[][..], false)
-                }
-            } else {
-                (pat, magic_set())
-            }
+                ))
+            })
         };
 
         if matched.prog.is_null()
@@ -2358,15 +2279,15 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                     saved_len,
                     ..PatternText::whole(pat)
                 },
-                None,
                 0,
                 pat_use,
                 options & (0x20 | 0x400),
                 matched,
-            ) == 0
+            )
+            .is_none()
         {
             if options & 0x0c != 0 && !crate::regex::rc_did_emsg() {
-                search_error(SearchErrorKind::InvalidString(last_compiled_pat_cstr()));
+                search_error(SearchErrorKind::InvalidString(compiled_cstr(&retired::compiled())));
             }
             if !COUNT_ONLY && let Some(r) = reusable {
                 *r = clone_multi_match(&local);
@@ -2384,8 +2305,9 @@ fn searchit_impl<const COUNT_ONLY: bool>(
             && pos.line >= 1
         {
             // Same magic `search_regcomp` used above; `matched.ic` is its ignore-case result.
-            // `search_regcomp` reads an empty pattern (`n` passes "") as the last pattern too.
-            let (pat_bytes, magic) = resolve_pat_bytes();
+            let last = remembered();
+            let pat_bytes = last.as_ref().map_or(pat, Pattern::bytes);
+            let magic = last.as_ref().map_or_else(|| magic_set(), |last| last.magic);
             let wrap = reovim_base::option_values::WRAPSCAN.get();
             let include_start = (options & 0x100) != 0;
             let key = index_key(BufferText::current(), matched.ic, magic);
@@ -2397,7 +2319,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                         search_error(SearchErrorKind::for_not_found(
                             wrap,
                             dir == -1,
-                            last_compiled_pat_cstr(),
+                            compiled_cstr(&retired::compiled()),
                         ));
                     }
                     crate::regex::entry_vim_regfree(matched.prog);
@@ -2445,13 +2367,15 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         // Lines tried one by one before block scans start: setting one up costs more than a few
         // lines, and a caller that steps through every match finds the next one right here.
         let mut near_lines: u32 = 8;
+        let parallel_last;
         let mut parallel_pat = if !COUNT_ONLY
             && (tm.is_null() || *tm.cast::<u64>() == 0)
             && !matched.prog.is_null()
             && (pat_use == 0 || pat_use == 2)
             && crate::regex::entry_re_multiline(matched.prog) == 0
         {
-            let (raw_bytes, _) = resolve_pat_bytes();
+            parallel_last = remembered();
+            let raw_bytes = parallel_last.as_ref().map_or(pat, Pattern::bytes);
             crate::storage::parallel_search::parse_simple_pattern(raw_bytes, matched.ic != 0)
         } else {
             None
@@ -2893,7 +2817,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                 search_error(SearchErrorKind::for_not_found(
                     reovim_base::option_values::WRAPSCAN.get(),
                     line_number == 0,
-                    last_compiled_pat_cstr(),
+                    compiled_cstr(&retired::compiled()),
                 ));
             }
             return 0;
@@ -3101,22 +3025,24 @@ unsafe fn do_search(
     // SAFETY: Called on the main thread with valid `oap`, `pat[..patlen]`, and optional `SearchArgs`.
     unsafe {
         reovim_base::editor_globals::set_searchcmdlen(0);
-        let mut slot = retired::pattern_slot(retired::PatternSlot::Search);
-        if slot.offset.line && retired::cpo_contains(b'o') {
-            slot.offset.line = false;
-            slot.offset.amount = 0;
-            retired::write_pattern_slot(retired::PatternSlot::Search, slot);
-        }
-        let old_offset = slot.offset;
+        let old_offset = retired::update_slot(retired::PatternSlot::Search, |slot| {
+            if slot.offset.line && retired::cpo_contains(b'o') {
+                slot.offset.line = false;
+                slot.offset.amount = 0;
+            }
+            slot.offset
+        });
         let lines = || {
             crate::value::window::host::curbuf_live()
                 .map_or(0, |b| b.read(reovim_base::typed_refs::buf::LINES))
         };
         let mut pos = read_cursor();
         if dir == 0 {
-            dir = i32::from(slot.offset.dir);
+            dir = i32::from(old_offset.dir);
         } else {
-            retired::set_pattern_dir(retired::PatternSlot::Search, dir as u8);
+            retired::update_slot(retired::PatternSlot::Search, |slot| {
+                slot.offset.dir = dir as u8;
+            });
             state::reovim_search_set_forward();
         }
         if options & 1 != 0 {
@@ -3147,22 +3073,17 @@ unsafe fn do_search(
         let mut has_offset = false;
         let mut after_semicolon = false;
         let result = 'command: loop {
-            let mut search_fallback: Option<Vec<u8>> = None;
+            let mut search_fallback: Option<SharedText> = None;
             let mut empty_or_delim = false;
-            let cur_search_slot = retired::pattern_slot(retired::PatternSlot::Search);
             let first_byte = remaining.first().copied().unwrap_or(0);
             if first_byte == 0 || i32::from(first_byte) == delimiter {
                 empty_or_delim = true;
-                if cur_search_slot.pattern.is_null() {
-                    let sub_slot = retired::pattern_slot(retired::PatternSlot::Substitute);
-                    if sub_slot.pattern.is_null() {
+                if retired::read_slot(retired::PatternSlot::Search, |slot| slot.text.is_none()) {
+                    search_fallback = retired::pattern_slot(retired::PatternSlot::Substitute).text;
+                    if search_fallback.is_none() {
                         missing_pattern(false);
                         break 'command 0;
                     }
-                    search_fallback = Some(retired::with_pattern_view(
-                        retired::PatternSlot::Substitute,
-                        |b, _, _| b.to_vec(),
-                    ));
                 }
             }
             let mut search_from_pat: &[u8] = &[];
@@ -3200,11 +3121,14 @@ unsafe fn do_search(
                 let rest = &remaining[rest_start..max_off];
                 let (off_line, off_end, off_amount, off_consumed) =
                     parse_search_offset(rest, options & 0x10 != 0);
-                let mut updated = retired::pattern_slot(retired::PatternSlot::Search);
-                updated.offset.line = off_line;
-                updated.offset.end = off_end;
-                updated.offset.amount = off_amount;
-                retired::write_pattern_slot(retired::PatternSlot::Search, updated);
+                retired::update_slot(retired::PatternSlot::Search, |slot| {
+                    slot.offset = Offset {
+                        dir: slot.offset.dir,
+                        line: off_line,
+                        end: off_end,
+                        amount: off_amount,
+                    };
+                });
                 let consumed = (rest_start + off_consumed).min(max_off);
                 reovim_base::editor_globals::set_searchcmdlen(
                     reovim_base::editor_globals::searchcmdlen() + consumed as i32,
@@ -3213,7 +3137,7 @@ unsafe fn do_search(
                 remaining = &remaining[consumed..];
             }
             let search_slice: &[u8] = if empty_or_delim {
-                search_fallback.as_deref().unwrap_or(&[])
+                search_fallback.as_ref().map_or(&[], SharedText::bytes)
             } else {
                 search_from_pat
             };
@@ -3340,9 +3264,7 @@ unsafe fn do_search(
             );
             if unclosed.is_some() && options & 0x400 == 0 && retired::cmd_flags_val() & 0x1000 == 0
             {
-                let mut searched = retired::pattern_slot(retired::PatternSlot::Search);
-                searched.unclosed = true;
-                retired::write_pattern_slot(retired::PatternSlot::Search, searched);
+                retired::update_slot(retired::PatternSlot::Search, |slot| slot.unclosed = true);
             }
             let wrapped = !short_message(b's') && !extra.is_null() && (*extra).wrapped != 0;
             if matched == 0 {
@@ -3408,9 +3330,9 @@ unsafe fn do_search(
             after_semicolon = true;
         };
         if options & 0x400 != 0 || retired::cmd_flags_val() & 0x1000 != 0 {
-            let mut updated = retired::pattern_slot(retired::PatternSlot::Search);
-            updated.offset = old_offset;
-            retired::write_pattern_slot(retired::PatternSlot::Search, updated);
+            retired::update_slot(retired::PatternSlot::Search, |slot| {
+                slot.offset = old_offset;
+            });
         }
         crate::allocation::xfree(copied.cast());
         result
@@ -4120,10 +4042,23 @@ fn magic(pat: &core::ffi::CStr) -> i32 {
     m
 }
 pub use crate::options::reovim_magic_isset as magic_set;
-#[inline]
-pub unsafe fn history(pat: *mut u8, len: usize) {
-    // SAFETY: Caller passes `pat` readable for `len` bytes on the main thread.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_add(1, pat, len, true, 0) }
+/// Adds the first `len` bytes of `pat` to the search history.
+pub fn history(pat: &core::ffi::CStr, len: usize) {
+    let len = len.min(pat.count_bytes());
+    // SAFETY: `pat` holds at least `len` bytes and is only read, on the main thread.
+    unsafe {
+        crate::upcalls_l5_input::reovim_upcall_l5i_h_add(
+            1,
+            pat.as_ptr().cast_mut().cast(),
+            len,
+            true,
+            0,
+        );
+    }
+}
+/// The pattern compiled last as a message shows it.
+fn compiled_cstr(compiled: &Option<SharedText>) -> &core::ffi::CStr {
+    compiled.as_ref().map_or(c"", SharedText::as_cstr)
 }
 #[inline]
 fn missing_pattern(subst: bool) {

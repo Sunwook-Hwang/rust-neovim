@@ -8,8 +8,10 @@ use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
+use core::cell::RefCell;
 use core::ffi::CStr;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicUsize};
+use core::mem::ManuallyDrop;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8};
 use reovim_base::typed_refs::{buf, win};
 
 const IOSIZE: usize = 1025;
@@ -21,40 +23,6 @@ pub(super) const EQUAL_FILES: i32 = 1;
 const HLF_D: i32 = 5;
 const HLF_R: i32 = 18;
 pub(super) const VV_SEARCHFORWARD: i32 = 56;
-
-const EMPTY_PATTERN: Pattern = Pattern {
-    pattern: ptr::null_mut(),
-    len: 0,
-    magic: true,
-    no_scs: false,
-    unclosed: false,
-    timestamp: 0,
-    offset: Offset {
-        dir: b'/',
-        line: false,
-        end: false,
-        amount: 0,
-    },
-    additional: ptr::null_mut(),
-};
-
-pub(super) const ZERO_OFFSET: Offset = Offset {
-    dir: 0,
-    line: false,
-    end: false,
-    amount: 0,
-};
-
-const ZERO_PATTERN: Pattern = Pattern {
-    pattern: ptr::null_mut(),
-    len: 0,
-    magic: false,
-    no_scs: false,
-    unclosed: false,
-    timestamp: 0,
-    offset: ZERO_OFFSET,
-    additional: ptr::null_mut(),
-};
 
 /// Typed index into Neovim's two canonical search pattern slots (`spats[0..2]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,9 +52,13 @@ impl PatternSlot {
     }
 }
 
+/// What the main thread keeps until the process ends: other thread-locals that end before may
+/// still ask for it, so it has no destructor.
+type Kept<T> = ManuallyDrop<RefCell<T>>;
+
 thread_local! {
-    static spats: core::cell::RefCell<[Pattern; 2]> =
-        const { core::cell::RefCell::new([EMPTY_PATTERN, EMPTY_PATTERN]) };
+    static spats: Kept<[Pattern; 2]> =
+        const { ManuallyDrop::new(RefCell::new([Pattern::EMPTY, Pattern::EMPTY])) };
 }
 static last_idx: AtomicI32 = AtomicI32::new(0);
 static LASTC: AtomicU8 = AtomicU8::new(0);
@@ -98,74 +70,20 @@ thread_local! {
 }
 static lastc_bytelen: AtomicI32 = AtomicI32::new(1);
 
-/// Owned Safe Rust snapshot of a `Pattern` for save/restore stacks.
-pub(super) struct SavedPattern {
-    pub(super) pattern: Option<Box<[u8]>>,
-    pub(super) magic: bool,
-    pub(super) no_scs: bool,
-    pub(super) unclosed: bool,
-    pub(super) timestamp: u64,
-    pub(super) offset: Offset,
-    pub(super) additional: *mut c_void,
-}
-
-impl SavedPattern {
-    pub(super) const EMPTY: Self = Self {
-        pattern: None,
-        magic: false,
-        no_scs: false,
-        unclosed: false,
-        timestamp: 0,
-        offset: ZERO_OFFSET,
-        additional: ptr::null_mut(),
-    };
-
-    pub(super) fn from_slot(slot: PatternSlot) -> Self {
-        with_pattern_view(slot, |bytes, _, src| Self {
-            pattern: (!src.pattern.is_null()).then(|| bytes.into()),
-            magic: src.magic,
-            no_scs: src.no_scs,
-            unclosed: src.unclosed,
-            timestamp: src.timestamp,
-            offset: src.offset,
-            additional: src.additional,
-        })
-    }
-
-    pub(super) fn into_pattern(self) -> Pattern {
-        let (pattern, len) = match self.pattern {
-            Some(bytes) => {
-                let len = bytes.len();
-                (crate::value::duplicate_bytes(&bytes), len)
-            }
-            None => (ptr::null_mut(), 0),
-        };
-        Pattern {
-            pattern,
-            len,
-            magic: self.magic,
-            no_scs: self.no_scs,
-            unclosed: self.unclosed,
-            timestamp: self.timestamp,
-            offset: self.offset,
-            additional: self.additional,
-        }
-    }
-}
-
 thread_local! {
-    static saved_spats: core::cell::RefCell<[SavedPattern; 2]> =
-        const { core::cell::RefCell::new([SavedPattern::EMPTY, SavedPattern::EMPTY]) };
-    static saved_mr_pattern: core::cell::RefCell<Option<Box<[u8]>>> =
-        const { core::cell::RefCell::new(None) };
-    static saved_last_search_spat: core::cell::RefCell<SavedPattern> =
-        const { core::cell::RefCell::new(SavedPattern::EMPTY) };
+    static saved_spats: Kept<[Pattern; 2]> =
+        const { ManuallyDrop::new(RefCell::new([Pattern::EMPTY, Pattern::EMPTY])) };
+    /// The pattern compiled last (`mr_pattern`): reversed for 'rightleftcmd'.
+    static compiled_pattern: Kept<Option<SharedText>> =
+        const { ManuallyDrop::new(RefCell::new(None)) };
+    static saved_compiled_pattern: Kept<Option<SharedText>> =
+        const { ManuallyDrop::new(RefCell::new(None)) };
+    static saved_last_search_spat: Kept<Pattern> =
+        const { ManuallyDrop::new(RefCell::new(Pattern::EMPTY)) };
 }
 static saved_spats_last_idx: AtomicI32 = AtomicI32::new(0);
 static saved_spats_no_hlsearch: AtomicBool = AtomicBool::new(false);
 
-static mr_pattern: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
-static mr_patternlen: AtomicUsize = AtomicUsize::new(0);
 
 static SAVE_LEVEL: AtomicI32 = AtomicI32::new(0);
 static did_save_last_search_spat: AtomicI32 = AtomicI32::new(0);
@@ -437,77 +355,66 @@ fn write_global<T: Copy, const N: usize>(
     }
 }
 
-#[inline(always)]
-pub fn patterns() -> *mut Pattern {
-    spats.with(|cell| cell.as_ptr().cast())
-}
-#[inline(always)]
-fn with_spats<R>(f: impl FnOnce(&mut [Pattern; 2]) -> R) -> R {
-    spats.with_borrow_mut(f)
-}
-#[inline(always)]
+/// The slot as it is now. It shares its text with the slot, so searching again meanwhile is fine.
+#[inline]
 pub(super) fn pattern_slot(slot: PatternSlot) -> Pattern {
-    with_spats(|slots| slots[slot as usize])
+    read_slot(slot, Pattern::clone)
 }
-#[inline(always)]
+/// Reads the slot; `f` may not search.
+#[inline]
+pub(super) fn read_slot<R>(slot: PatternSlot, f: impl FnOnce(&Pattern) -> R) -> R {
+    spats.with(|slots| f(&slots.borrow()[slot as usize]))
+}
+/// Changes the slot; `f` may not search.
+#[inline]
+pub(super) fn update_slot<R>(slot: PatternSlot, f: impl FnOnce(&mut Pattern) -> R) -> R {
+    spats.with(|slots| f(&mut slots.borrow_mut()[slot as usize]))
+}
+/// Hands `f` the text of the slot, whole and as C reads it.
+#[inline]
 pub(super) fn with_pattern_view<R>(
     slot: PatternSlot,
     f: impl FnOnce(&[u8], &CStr, &Pattern) -> R,
 ) -> R {
     let pat = pattern_slot(slot);
-    if pat.pattern.is_null() {
-        return f(&[], c"", &pat);
+    f(pat.bytes(), pat.as_cstr(), &pat)
+}
+/// Forgets both patterns and the compiled one, at exit.
+pub(super) fn clear_patterns() {
+    for slot in [PatternSlot::Search, PatternSlot::Substitute] {
+        update_slot(slot, |pat| *pat = Pattern::EMPTY);
     }
-    // SAFETY: Non-null `pat.pattern` is a NUL-terminated allocation of `pat.len + 1` bytes.
-    let with_nul = unsafe { core::slice::from_raw_parts(pat.pattern, pat.len + 1) };
-    let cstr = CStr::from_bytes_until_nul(with_nul).unwrap_or(c"");
-    f(&with_nul[..pat.len], cstr, &pat)
+    compiled_pattern.with(|text| text.take());
 }
-#[inline(always)]
-pub(super) fn write_pattern_slot(slot: PatternSlot, pat: Pattern) {
-    with_spats(|slots| slots[slot as usize] = pat);
+/// Keeps both patterns and the compiled one for [`restore_patterns`].
+pub(super) fn save_patterns() {
+    let slots = spats.with(|slots| slots.borrow().clone());
+    saved_spats.with(|saved| saved.replace(slots));
+    saved_compiled_pattern.with(|saved| saved.replace(compiled()));
 }
-#[inline(always)]
-pub(super) fn set_pattern_dir(slot: PatternSlot, dir: u8) {
-    with_spats(|slots| slots[slot as usize].offset.dir = dir);
+pub(super) fn restore_patterns() {
+    let slots = saved_spats.with(|saved| saved.replace([Pattern::EMPTY, Pattern::EMPTY]));
+    spats.with(|current| current.replace(slots));
+    let text = saved_compiled_pattern.with(|saved| saved.take());
+    compiled_pattern.with(|current| current.replace(text));
 }
-#[inline(always)]
-pub(super) fn clear_pattern_slots() {
-    with_spats(|slots| *slots = [ZERO_PATTERN, ZERO_PATTERN]);
+/// Changes what [`restore_patterns`] will put back into the slot.
+pub(super) fn set_saved_pattern_slot(slot: PatternSlot, pat: Pattern) {
+    saved_spats.with(|saved| saved.borrow_mut()[slot as usize] = pat);
 }
-#[inline(always)]
-pub(super) fn set_saved_pattern_slot(slot: PatternSlot, pat: SavedPattern) {
-    saved_spats.with(|cell| cell.borrow_mut()[slot as usize] = pat);
+pub(super) fn save_last_pattern() {
+    saved_last_search_spat.with(|saved| saved.replace(pattern_slot(PatternSlot::Search)));
 }
-#[inline(always)]
-pub(super) fn take_saved_pattern_slot(slot: PatternSlot) -> SavedPattern {
-    saved_spats
-        .with(|cell| core::mem::replace(&mut cell.borrow_mut()[slot as usize], SavedPattern::EMPTY))
+pub(super) fn restore_last_pattern() {
+    let saved = saved_last_search_spat.with(|saved| saved.replace(Pattern::EMPTY));
+    update_slot(PatternSlot::Search, |pat| *pat = saved);
 }
-#[inline(always)]
-pub(super) fn set_saved_last_pattern(pat: SavedPattern) {
-    saved_last_search_spat.with(|cell| *cell.borrow_mut() = pat);
+/// The pattern compiled last.
+pub(super) fn compiled() -> Option<SharedText> {
+    compiled_pattern.with(|text| text.borrow().clone())
 }
-#[inline(always)]
-pub(super) fn take_saved_last_pattern() -> SavedPattern {
-    saved_last_search_spat
-        .with(|cell| core::mem::replace(&mut *cell.borrow_mut(), SavedPattern::EMPTY))
-}
-pub(super) fn save_mr_pattern() {
-    let cur_pat = mr_pattern.load(core::sync::atomic::Ordering::Relaxed);
-    let saved = if cur_pat.is_null() {
-        None
-    } else {
-        let cur_len = mr_patternlen.load(core::sync::atomic::Ordering::Relaxed);
-        // SAFETY: `mr_pattern` is readable for `mr_patternlen` bytes on the main thread.
-        let bytes = unsafe { core::slice::from_raw_parts(cur_pat, cur_len) };
-        Some(bytes.into())
-    };
-    saved_mr_pattern.with(|cell| *cell.borrow_mut() = saved);
-}
-#[inline(always)]
-pub(super) fn take_saved_mr_pattern() -> Option<Box<[u8]>> {
-    saved_mr_pattern.with(|cell| cell.borrow_mut().take())
+pub(super) fn set_compiled(text: SharedText) {
+    compiled_pattern.with(|current| current.replace(Some(text)));
 }
 #[inline(always)]
 pub fn last_index() -> &'static AtomicI32 {
@@ -536,14 +443,6 @@ pub fn saved_highlight() -> &'static AtomicBool {
 #[inline(always)]
 pub fn saved_last_highlight() -> &'static AtomicBool {
     &saved_no_hlsearch
-}
-#[inline(always)]
-pub fn pattern() -> &'static AtomicPtr<u8> {
-    &mr_pattern
-}
-#[inline(always)]
-pub fn pattern_len() -> &'static AtomicUsize {
-    &mr_patternlen
 }
 #[inline(always)]
 pub fn last_char() -> &'static AtomicU8 {
@@ -795,12 +694,12 @@ search_entry!("check_linecomment", entry_check_linecomment, reovim_check_linecom
 search_entry!("showmatch", entry_showmatch, reovim_showmatch, (c: i32) -> ());
 search_entry!("current_search", entry_current_search, reovim_current_search, (count: i32, forward: bool) -> i32);
 state_entry_safe!("linewhite", entry_linewhite, reovim_search_line_white, (lnum: i32) -> bool);
-state_entry!("get_search_pattern", entry_get_search_pattern, reovim_search_get_pattern, (pat: *mut Pattern) -> ());
-state_entry!("get_substitute_pattern", entry_get_substitute_pattern, reovim_search_get_substitute, (pat: *mut Pattern) -> ());
+state_entry!("get_search_pattern", entry_get_search_pattern, reovim_search_get_pattern, (pat: *mut SearchPattern) -> ());
+state_entry!("get_substitute_pattern", entry_get_substitute_pattern, reovim_search_get_substitute, (pat: *mut SearchPattern) -> ());
 state_entry_safe!("get_search_pattern_timestamp", entry_get_search_pattern_timestamp, reovim_search_pattern_timestamp, (substitute: bool) -> u64);
 state_entry_safe!("search_pattern_cleared", entry_search_pattern_cleared, reovim_search_pattern_cleared, (substitute: bool) -> bool);
-state_entry!("set_search_pattern", entry_set_search_pattern, reovim_search_set_pattern, (pat: Pattern) -> ());
-state_entry!("set_substitute_pattern", entry_set_substitute_pattern, reovim_search_set_substitute, (pat: Pattern) -> ());
+state_entry!("set_search_pattern", entry_set_search_pattern, reovim_search_set_pattern, (pat: SearchPattern) -> ());
+state_entry!("set_substitute_pattern", entry_set_substitute_pattern, reovim_search_set_substitute, (pat: SearchPattern) -> ());
 state_entry_safe!("set_last_used_pattern", entry_set_last_used_pattern, reovim_search_set_last_used, (is_substitute_pattern: bool) -> ());
 state_entry_safe!("search_was_last_used", entry_search_was_last_used, reovim_search_used_last, () -> bool);
 
@@ -876,15 +775,9 @@ mod tests {
     }
 
     #[test]
-    fn saved_pattern_slot_and_last_pattern_round_trip() {
-        let prev_search = take_saved_pattern_slot(PatternSlot::Search);
-        let prev_last = take_saved_last_pattern();
-
-        let saved = SavedPattern {
-            pattern: Some(b"needle".to_vec().into_boxed_slice()),
-            magic: true,
-            no_scs: true,
-            unclosed: false,
+    fn saved_patterns_are_put_back_and_then_gone() {
+        let needle = Pattern {
+            text: Some(SharedText::new(b"needle")),
             timestamp: 42,
             offset: Offset {
                 dir: b'?',
@@ -892,31 +785,29 @@ mod tests {
                 end: false,
                 amount: 3,
             },
-            additional: ptr::null_mut(),
+            ..Pattern::EMPTY
         };
-        set_saved_pattern_slot(PatternSlot::Search, saved);
-        let restored = take_saved_pattern_slot(PatternSlot::Search);
-        assert_eq!(restored.pattern.as_deref(), Some(b"needle".as_slice()));
-        assert!(restored.magic);
-        assert!(restored.no_scs);
-        assert_eq!(restored.timestamp, 42);
-        assert_eq!(restored.offset.dir, b'?');
-        assert_eq!(restored.offset.amount, 3);
-        assert!(
-            take_saved_pattern_slot(PatternSlot::Search)
-                .pattern
-                .is_none()
-        );
+        update_slot(PatternSlot::Search, |pat| *pat = needle);
+        set_compiled(SharedText::new(b"compiled"));
+        save_patterns();
+        save_last_pattern();
 
-        set_saved_last_pattern(SavedPattern {
-            pattern: Some(b"last".to_vec().into_boxed_slice()),
-            ..SavedPattern::EMPTY
+        update_slot(PatternSlot::Search, |pat| {
+            pat.text = Some(SharedText::new(b"other"));
+            pat.offset.amount = 0;
         });
-        let restored_last = take_saved_last_pattern();
-        assert_eq!(restored_last.pattern.as_deref(), Some(b"last".as_slice()));
-        assert!(take_saved_last_pattern().pattern.is_none());
+        set_compiled(SharedText::new(b"other"));
+        restore_patterns();
+        let restored = pattern_slot(PatternSlot::Search);
+        assert_eq!(restored.bytes(), b"needle");
+        assert_eq!((restored.timestamp, restored.offset.amount), (42, 3));
+        assert_eq!(restored.offset.dir, b'?');
+        assert_eq!(compiled().unwrap().bytes(), b"compiled");
 
-        set_saved_pattern_slot(PatternSlot::Search, prev_search);
-        set_saved_last_pattern(prev_last);
+        update_slot(PatternSlot::Search, |pat| pat.text = None);
+        restore_last_pattern();
+        assert_eq!(pattern_slot(PatternSlot::Search).bytes(), b"needle");
+        clear_patterns();
+        assert!(pattern_slot(PatternSlot::Search).text.is_none() && compiled().is_none());
     }
 }

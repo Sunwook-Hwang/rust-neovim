@@ -15,25 +15,37 @@ pub use reovim_text::regex_types::Prog;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SearchOffset {
-    pub(crate) dir: u8,
-    pub(crate) line: bool,
-    pub(crate) end: bool,
-    pub(crate) amount: i64,
+    /// `/` or `?`.
+    pub dir: u8,
+    pub line: bool,
+    pub end: bool,
+    pub amount: i64,
 }
 
+impl SearchOffset {
+    pub(crate) const FORWARD: Self = Self {
+        dir: b'/',
+        ..Self::NONE
+    };
+    pub(crate) const NONE: Self = Self {
+        dir: 0,
+        line: false,
+        end: false,
+        amount: 0,
+    };
+}
+
+/// `SearchPattern` of the C entry points; the editor keeps `search::patterns::Pattern`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SearchPattern {
-    pub(crate) pattern: *mut u8,
-    pub(crate) len: usize,
-    pub(crate) magic: bool,
-    pub(crate) no_scs: bool,
-    /// Came after a `;` and without a closing delimiter ("/foo/;/bar"): nvim counts its NUL as
-    /// part of it, so a message that shows the pattern ends there.
-    pub(crate) unclosed: bool,
-    pub(crate) timestamp: u64,
-    pub(crate) offset: SearchOffset,
-    pub(crate) additional: *mut c_void,
+    pub pattern: *mut u8,
+    pub len: usize,
+    pub magic: bool,
+    pub no_scs: bool,
+    pub timestamp: u64,
+    pub offset: SearchOffset,
+    pub additional: *mut c_void,
 }
 
 // --- L5 (`value::marks`, `input::buffer`) ---

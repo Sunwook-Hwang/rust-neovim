@@ -5121,17 +5121,19 @@ safe_export!(reovim_may_do_command_line_next_incsearch, (first:i32,count:i32,sta
         crate::search::patterns::reovim_restore_last_search_pattern();return 0;
     }
     crate::options::host::search_busy_start();crate::options::host::completion_ui_flush();
-    let pattern=if delimiter== *text.add(skip as usize) as i32 {
-        let pattern=crate::options::retired::last_search_pattern();
-        if pattern.is_null() { crate::search::patterns::reovim_restore_last_search_pattern();return 0; }
-        length=crate::options::retired::last_search_pattern_len() as i32;
-        pattern
-    } else { text.add(skip as usize) };
-    let mut backslash=false;
-    if length>2 && first== *pattern.add(length as usize-1) as i32 {
-        length-=1;
-        if *pattern.add(length as usize-1)==b'\\' { *pattern.add(length as usize-1)=first as u8;backslash=true; }
+    let mut pattern=if delimiter== *text.add(skip as usize) as i32 {
+        let Some(last)=crate::search::patterns::state::remembered_pattern(false).text else {
+            crate::search::patterns::reovim_restore_last_search_pattern();return 0;
+        };
+        last.bytes().to_vec()
+    } else { core::slice::from_raw_parts(text.add(skip as usize),length as usize).to_vec() };
+    // The closing delimiter is no part of the pattern; an escaped one is, without its backslash.
+    if pattern.len()>2 && pattern.last()==Some(&(first as u8)) {
+        pattern.pop();
+        if let Some(last)=pattern.last_mut() && *last==b'\\' { *last=first as u8; }
     }
+    let length=pattern.len();
+    pattern.push(0);
     let offsets=crate::completion::ex_getln_retired::c_reovim_search_incstate_fields();
     let start=field::<Position>(state,*offsets.add(6));
     let end=field::<Position>(state,*offsets.add(7));
@@ -5143,11 +5145,8 @@ safe_export!(reovim_may_do_command_line_next_incsearch, (first:i32,count:i32,sta
     }
     if !reovim_base::option_values::HLSEARCH.get() { flags+=0x400; }
     reovim_base::editor_globals::add_emsg_off(1);
-    let saved = *pattern.add(length as usize);*pattern.add(length as usize)=0;
-    let found=crate::search::patterns::reovim_searchit(curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr),&mut position,ptr::null_mut(),if next { 1 } else { -1 },pattern,length as usize,count,flags,0,ptr::null_mut());
+    let found=crate::search::patterns::reovim_searchit(curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr),&mut position,ptr::null_mut(),if next { 1 } else { -1 },pattern.as_mut_ptr(),length,count,flags,0,ptr::null_mut());
     reovim_base::editor_globals::add_emsg_off(-(1));
-    *pattern.add(length as usize)=saved;
-    if backslash { *pattern.add(length as usize-1)=b'\\'; }
     crate::options::host::search_busy_stop();
     if found!=0 {
         let search=field::<Position>(state,*offsets);

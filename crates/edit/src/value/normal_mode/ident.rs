@@ -611,7 +611,8 @@ pub fn reovim_nv_ident(cap: &mut Command) {
             let n = command.len();
             command.push(0);
             crate::input::reovim_init_history();
-            crate::search::patterns::history(command.as_mut_ptr(), n);
+            let pattern = core::ffi::CStr::from_bytes_until_nul(&command).unwrap_or_default();
+            crate::search::patterns::history(pattern, n);
             normal_search(
                 cap,
                 i32::from(if forward { b'/' } else { b'?' }),

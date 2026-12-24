@@ -1,6 +1,12 @@
 //! Restore selected ShaDa records into live editor state with timestamp and ownership checks.
-use super::pack::additional_parts;
-use super::{emit::Replacement, history::*, parse::reovim_shada_read_next_item, snapshots::*, *};
+use super::{
+    emit::Replacement,
+    history::*,
+    pack::{additional_parts, api_bytes},
+    parse::reovim_shada_read_next_item,
+    snapshots::*,
+    *,
+};
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark as free_fmark;
 use crate::{
     options::magic_isset,
@@ -37,11 +43,7 @@ pub(super) struct Layout {
     pub(super) oldfiles: i32,
 }
 use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
-use crate::upcalls_l3::{
-    reovim_upcall_l3_set_last_used_pattern as set_last_used_pattern,
-    reovim_upcall_l3_set_search_pattern as entry_set_search_pattern,
-    reovim_upcall_l3_set_substitute_pattern as entry_set_substitute_pattern,
-};
+use crate::search::patterns::{ExtraKeys, Offset, Pattern, SharedText, state as search_state};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement;
 use reovim_edit::input::{
     register::{reovim_op_reg_get as op_reg_get_raw, reovim_op_reg_set as op_reg_set},
@@ -56,41 +58,34 @@ fn empty_view() -> View {
     View::NONE
 }
 fn search(mut e: Entry, force: bool) {
-    // SAFETY: Main-thread search pattern restore; transfers ownership of `pattern` and `extra` when applied.
-    unsafe {
-        let EntryData::Search(s) = e.data else {
-            return;
-        };
-        if !force {
-            let pat = Pattern::current(s.substitute);
-            if !pat.text.is_null() && pat.timestamp >= e.timestamp {
-                return;
-            }
-        }
-        let pat = mem::transmute::<Pattern, crate::value::abi_types::SearchPattern>(Pattern {
-            text: s.pattern.data,
-            len: s.pattern.size,
-            magic: s.magic,
-            no_smartcase: !s.smartcase,
-            timestamp: e.timestamp,
-            extra: e.extra,
-            offset: PatternOffset {
-                direction: if s.backward { b'?' } else { b'/' },
-                line: s.has_offset,
-                end: s.at_end,
-                offset: s.offset,
-            },
-        });
-        e.disarm();
-        if s.substitute {
-            entry_set_substitute_pattern(pat)
-        } else {
-            entry_set_search_pattern(pat)
-        }
-        if s.last {
-            set_last_used_pattern(s.substitute);
-            set_no_hlsearch(!s.highlight);
-        }
+    let EntryData::Search(s) = e.data else {
+        return;
+    };
+    if !force
+        && !search_state::reovim_search_pattern_cleared(s.substitute)
+        && search_state::reovim_search_pattern_timestamp(s.substitute) >= e.timestamp
+    {
+        return;
+    }
+    // SAFETY: The entry owns a text of `size` bytes, freed with it after it was copied, and its
+    // extra keys, which are taken out of it.
+    let (text, extra) = unsafe {
+        (
+            (!s.pattern.data.is_null()).then(|| SharedText::new(api_bytes(s.pattern))),
+            ExtraKeys::from_owned(mem::replace(&mut e.extra, ptr::null_mut()).cast()),
+        )
+    };
+    let offset = Offset {
+        dir: if s.backward { b'?' } else { b'/' },
+        line: s.has_offset,
+        end: s.at_end,
+        amount: s.offset,
+    };
+    let pat = Pattern::restored(text, s.magic, !s.smartcase, e.timestamp, offset, extra);
+    search_state::remember_pattern(s.substitute, pat);
+    if s.last {
+        search_state::reovim_search_set_last_used(s.substitute);
+        set_no_hlsearch(!s.highlight);
     }
 }
 fn replacement(mut e: Entry, force: bool) {

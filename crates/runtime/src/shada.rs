@@ -796,8 +796,6 @@ mod tests {
         let ext = empty_extended_mark();
         assert!(ext.name.is_null());
 
-        let pat = snapshots::Pattern::default();
-        assert!(pat.text.is_null());
         let repl = emit::Replacement::default();
         assert!(repl.text.is_null());
 

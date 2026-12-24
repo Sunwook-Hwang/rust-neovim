@@ -5,6 +5,7 @@ use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_m_setpcmark as setpcmark,
 };
 use crate::{
+    search::patterns::state::remembered_pattern,
     storage::buffer::{BufferTypeKind, buffer_type_live},
     upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter,
     value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
@@ -27,54 +28,6 @@ pub(super) struct Layout {
     pub(super) jumplist: usize,
     pub(super) jump_count: usize,
     pub(super) reg_index: fn(i32) -> i32,
-}
-#[repr(C)]
-#[derive(Default)]
-pub(super) struct PatternOffset {
-    pub(super) direction: u8,
-    pub(super) line: bool,
-    pub(super) end: bool,
-    pub(super) offset: i64,
-}
-#[repr(C)]
-pub(super) struct Pattern {
-    pub(super) text: *mut u8,
-    pub(super) len: usize,
-    pub(super) magic: bool,
-    pub(super) no_smartcase: bool,
-    pub(super) timestamp: u64,
-    pub(super) offset: PatternOffset,
-    pub(super) extra: Native,
-}
-
-impl Default for Pattern {
-    fn default() -> Self {
-        Self {
-            text: ptr::null_mut(),
-            len: 0,
-            magic: false,
-            no_smartcase: false,
-            timestamp: 0,
-            offset: PatternOffset::default(),
-            extra: ptr::null_mut(),
-        }
-    }
-}
-
-impl Pattern {
-    /// Snapshot the current editor search or substitute pattern.
-    pub(super) fn current(substitute: bool) -> Self {
-        let mut pat = Self::default();
-        // SAFETY: Main-thread read of the active search/substitute pattern into a valid `Pattern` slot.
-        unsafe {
-            if substitute {
-                crate::upcalls_l3::reovim_upcall_l3_get_substitute_pattern((&raw mut pat).cast());
-            } else {
-                crate::upcalls_l3::reovim_upcall_l3_get_search_pattern((&raw mut pat).cast());
-            }
-        }
-        pat
-    }
 }
 use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 use crate::value::control::clear::tv_clear;
@@ -191,29 +144,29 @@ pub(super) fn reovim_shada_add_search_pattern(
     last_search: bool,
     highlighted: bool,
 ) {
-    let pat = Pattern::current(substitute);
-    if !pat.text.is_null() {
+    // The slot keeps the text and the extra keys while the entry borrows them.
+    let pat = remembered_pattern(substitute);
+    if let Some(text) = &pat.text {
+        let lent = pat.as_c_layout();
         let last = substitute ^ last_search;
-        // SAFETY: `Pattern::current` returns a valid NUL-terminated `pat.text`.
-        let size = unsafe { CStr::from_ptr(pat.text.cast()).count_bytes() };
         *out = Entry {
             owned: false,
             timestamp: pat.timestamp,
-            extra: pat.extra,
+            extra: lent.additional,
             data: EntryData::Search(Search {
                 fields: 0,
                 magic: pat.magic,
-                smartcase: !pat.no_smartcase,
+                smartcase: !pat.no_scs,
                 has_offset: !substitute && pat.offset.line,
                 at_end: !substitute && pat.offset.end,
                 last,
                 substitute,
                 highlight: last && highlighted,
-                backward: !substitute && pat.offset.direction == b'?',
-                offset: if substitute { 0 } else { pat.offset.offset },
+                backward: !substitute && pat.offset.dir == b'?',
+                offset: if substitute { 0 } else { pat.offset.amount },
                 pattern: ApiString {
-                    data: pat.text,
-                    size,
+                    data: lent.pattern,
+                    size: text.as_cstr().count_bytes(),
                 },
             }),
         };
