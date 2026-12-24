@@ -204,10 +204,6 @@ pub const WIN_ALL_SCROLLOFF: usize = 2800;
 pub const WIN_SIDESCROLLOFF: usize = 1152;
 /// `offsetof(win_T,w_allbuf_opt.wo_siso)`
 pub const WIN_ALL_SIDESCROLLOFF: usize = 2792;
-/// `offsetof(win_T,w_next_match_id)`
-pub const WIN_NEXT_MATCH_ID: usize = 9008;
-/// `sizeof(win_T)`
-pub const WIN_SIZE: usize = 10992;
 /// `offsetof(win_T,w_allbuf_opt)`
 pub const WIN_ALLBUF_OPTIONS: usize = 2448;
 /// `offsetof(win_T,w_p_lcs_chars.multispace)`

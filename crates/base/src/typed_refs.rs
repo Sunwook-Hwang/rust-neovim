@@ -2125,8 +2125,6 @@ pub mod win {
     pub const LOCALDIR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(window::WIN_LOCALDIR);
     pub const MULTISPACE: FieldOffset<WindowTag, *mut c_void> =
         FieldOffset::new(window::WIN_MULTISPACE);
-    pub const NEXT_MATCH_ID: FieldOffset<WindowTag, i32> =
-        FieldOffset::new(window::WIN_NEXT_MATCH_ID);
     pub const NORMALNC_ATTR: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_NORMALNC_ATTR);
     pub const NORMAL_ATTR: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_NORMAL_ATTR);
@@ -2912,7 +2910,6 @@ mod tests {
         assert_aligned(win::LEADMULTISPACE);
         assert_aligned(win::LOCALDIR);
         assert_aligned(win::MULTISPACE);
-        assert_aligned(win::NEXT_MATCH_ID);
         assert_aligned(win::NORMALNC_ATTR);
         assert_aligned(win::NORMAL_ATTR);
         assert_aligned(win::OUTER_HEIGHT);
@@ -3019,10 +3016,6 @@ mod tests {
         assert_eq!(
             win::MULTISPACE.offset(),
             crate::window_consts::WIN_MULTISPACE
-        );
-        assert_eq!(
-            win::NEXT_MATCH_ID.offset(),
-            crate::window_consts::WIN_NEXT_MATCH_ID
         );
         assert_eq!(
             win::NORMALNC_ATTR.offset(),

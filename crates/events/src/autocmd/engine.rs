@@ -365,7 +365,9 @@ pub(super) fn apply(
                 while !(*PENDING_WINDOW).is_null() {
                     let old = *PENDING_WINDOW;
                     let next = *field::<*mut c_void>(old, WINDOW[2]);
-                    reovim_base::array_host::free(old);
+                    if let Some(id) = reovim_base::arena::WindowId::from_ptr(old) {
+                        id.free();
+                    }
                     *PENDING_WINDOW = next;
                 }
             }

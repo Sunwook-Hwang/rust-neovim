@@ -4,7 +4,7 @@ use super::{
     reovim_clear_snapshot as clear_snapshot, reovim_switch_win_noblock as switch_win_noblock,
 };
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use reovim_base::arena::TabpageId;
+use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::typed_refs::{
     FieldOffset, FrameLayout, GridViewTag, LiveTabpageMut, LiveWindow, LiveWindowMut,
     ScreenGridTag, TabpageRef, WinConfigTag, WindowRef, WindowTag,
@@ -4317,8 +4317,7 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
     let after = after.map_or(ptr::null_mut(), LiveWindow::as_ptr);
     // SAFETY: Main-thread allocation and initialization of a new `win_T`.
     unsafe {
-        let raw = crate::allocation::xcalloc(1, super::WIN_SIZE);
-        let Some(mut w) = LiveWindowMut::from_raw(raw) else {
+        let Some(mut w) = LiveWindowMut::from_raw(WindowId::alloc().as_ptr()) else {
             return ptr::null_mut();
         };
         let next_id = retired::reovim_window_last_win_id()
@@ -4377,7 +4376,6 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
         w.write(win::PREV_FRACTION_ROW, -1);
         super::host::init_folds(w.as_ptr());
         crate::value::window::eval_retired::reovim_window_block(false);
-        w.write(win::NEXT_MATCH_ID, 1000);
         w.as_ptr()
     }
 }
@@ -4576,8 +4574,8 @@ fn win_free(
         if reovim_base::editor_globals::autocmd_busy() != 0 {
             live_win.write(win::NEXT, *super::PENDING_FREE_WIN);
             *super::PENDING_FREE_WIN = window;
-        } else {
-            crate::allocation::xfree(window);
+        } else if let Some(id) = WindowId::from_ptr(window) {
+            id.free();
         }
         crate::value::window::eval_retired::reovim_window_block(false);
     }

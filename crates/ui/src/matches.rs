@@ -11,6 +11,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::arena::WindowId;
 use reovim_features::safe_facade::{ListRef, TypvalKind, TypvalRef};
 use reovim_state::typed_refs::{LiveWindow, LiveWindowMut, WindowRef, win};
 use std::ffi::CString;
@@ -1072,17 +1073,17 @@ pub(crate) fn match_add(
         report_match_error(MatchError::InvalidIdAdd, MatchErrorArg::Number(id as i64));
         return -1;
     }
+    let Some(window) = WindowId::from_ptr(win.as_ptr()) else {
+        return -1;
+    };
     if id == -1 {
-        id = win.read(win::NEXT_MATCH_ID);
-        win.write(win::NEXT_MATCH_ID, id.wrapping_add(1));
+        id = window.take_match_id();
     } else {
         if get_match(win.as_ref(), id).is_some() {
             report_match_error(MatchError::IdTaken, MatchErrorArg::Number(id as i64));
             return -1;
         }
-        if win.read(win::NEXT_MATCH_ID) < id.wrapping_add(100) {
-            win.write(win::NEXT_MATCH_ID, id.wrapping_add(100));
-        }
+        window.keep_match_ids_clear_of(id);
     }
     // SAFETY: `name` is a readable group name of the given length.
     let group = unsafe { highlight_group::reovim_syn_check_group(name.as_ptr(), name.len()) };

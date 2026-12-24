@@ -17,7 +17,6 @@ use core::ffi::c_void;
 pub(super) const NUMBUFLEN: usize = 65;
 // `win_T` field offsets of the original initializer, in `offsets[]` order.
 pub(super) const W_MATCH_HEAD: usize = 9000;
-pub(super) const W_NEXT_MATCH_ID: usize = 9008;
 pub(super) const W_BUFFER: usize = reovim_base::typed_refs::win::BUFFER.offset();
 pub(super) const W_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 pub(super) const W_TOPLINE: usize = reovim_base::typed_refs::win::TOPLINE.offset();
