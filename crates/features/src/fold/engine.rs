@@ -261,11 +261,11 @@ fn recurse(
                     }
                 }
                 if level < depth + count {
-                    let nested_slice = FoldList::from_ref(&fold_ref.nested).as_slice();
-                    let found_idx = match find_fold_index(nested_slice, info.line - fold_ref.top) {
-                        Ok(i) | Err(i) => i,
-                    };
-                    if let Some(next) = nested_slice.get(found_idx) {
+                    let nested = FoldList::from_ref(&fold_ref.nested);
+                    let (Ok(found_idx) | Err(found_idx)) = nested.find(info.line - fold_ref.top);
+                    // Below the last nested fold this is the free slot after it: nvim reads that
+                    // too, and it decides how far the levels are computed again.
+                    if let Some(next) = nested.slots().get(found_idx) {
                         bottom = next.top + next.len - 1 + fold_ref.top;
                     }
                 } else if fold_ref.top + fold_ref.len <= info.line && level >= depth {

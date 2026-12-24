@@ -123,11 +123,21 @@ impl<'a> FoldList<'a> {
 
     #[inline]
     fn as_slice(&self) -> &'a [Fold] {
+        &self.slots()[..self.0.len.max(0) as usize]
+    }
+
+    /// The folds and the free slots after them. A free slot is zero, or holds the fold that was there
+    /// before the list became shorter; the fields other than `top` and `len` mean nothing then.
+    #[inline]
+    fn slots(&self) -> &'a [Fold] {
         if self.0.len <= 0 || self.0.data.is_null() {
             &[]
         } else {
-            // SAFETY: A live fold `GArray` stores `len` initialized `Fold` entries at `data`.
-            unsafe { core::slice::from_raw_parts(self.0.data.cast::<Fold>(), self.0.len as usize) }
+            // SAFETY: A live fold `GArray` has `maxlen >= len` slots at `data`; `garray::grow` zeroes
+            // new ones, which is a valid `Fold`.
+            unsafe {
+                core::slice::from_raw_parts(self.0.data.cast::<Fold>(), self.0.maxlen as usize)
+            }
         }
     }
 
@@ -218,7 +228,11 @@ impl<'a> FoldListMut<'a> {
         let len = self.len();
         debug_assert!(index < len);
         if index + 1 < len {
-            self.as_mut_slice()[index..].rotate_left(1);
+            // The free slot keeps the last fold, as after nvim's memmove(): see `FoldList::slots`.
+            let folds = self.as_mut_slice();
+            let last = (folds[len - 1].top, folds[len - 1].len);
+            folds[index..].rotate_left(1);
+            (folds[len - 1].top, folds[len - 1].len) = last;
         }
         self.0.len = (len - 1) as i32;
     }
@@ -270,9 +284,6 @@ impl<'a> FoldListMut<'a> {
         let count = len - from_idx;
         let dst_len = dest.len();
         dest.reserve(count);
-        for fold in &mut self.as_mut_slice()[from_idx..] {
-            fold.top += top_delta;
-        }
         // SAFETY: `self.0` and `dest.0` are disjoint `GArray`s; `dest` has capacity for `dst_len + count`.
         unsafe {
             let src = self.0.data.cast::<Fold>().add(from_idx);
@@ -280,6 +291,9 @@ impl<'a> FoldListMut<'a> {
             ptr::copy_nonoverlapping(src, dst, count);
             dest.0.len = (dst_len + count) as i32;
             self.0.len = from_idx as i32;
+        }
+        for fold in &mut dest.as_mut_slice()[dst_len..] {
+            fold.top += top_delta;
         }
     }
 }
