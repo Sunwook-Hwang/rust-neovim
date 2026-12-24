@@ -81,7 +81,7 @@ use super::converter::executor::retired::{
 use crate::ffi::luajit::{
     lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_dump, lua_error,
     lua_getfenv, lua_getfield, lua_getmetatable, lua_gettable, lua_gettop, lua_insert,
-    lua_isnumber, lua_isstring, lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean,
+    lua_isnumber, lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean,
     lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil,
     lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset, lua_rawseti,
     lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_setmetatable, lua_settable, lua_settop,
@@ -412,8 +412,7 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn is_string(self, idx: i32) -> bool {
-        // SAFETY: `self.0` is a live `lua_State*`.
-        unsafe { lua_isstring(self.0, idx) != 0 }
+        matches!(self.type_at(idx), 3 | 4)
     }
 
     #[inline]
@@ -597,11 +596,15 @@ impl LuaStack {
     /// Copies the Lua function/userdata environment (`fenv`) from `from_idx` onto `to_idx`.
     #[inline]
     pub(crate) fn copy_fenv(self, from_idx: i32, to_idx: i32) {
-        // SAFETY: `self.0` is a live `lua_State*`; `lua_getfenv` pushes 1 value consumed by `lua_setfenv`.
-        unsafe {
-            lua_getfenv(self.0, from_idx);
-            lua_setfenv(self.0, to_idx);
-        }
+        self.get_fenv(from_idx);
+        // SAFETY: `self.0` is a live `lua_State*` with the environment `get_fenv` pushed on top.
+        unsafe { lua_setfenv(self.0, to_idx) };
+    }
+
+    /// Pushes the environment of the value at `idx`; nil when it has none.
+    pub(crate) fn get_fenv(self, idx: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_getfenv(self.0, idx) };
     }
 
     /// Reads a `Copy` value from a full Lua userdata at `idx` when non-null and exact `size_of::<T>()`.

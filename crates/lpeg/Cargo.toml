@@ -7,9 +7,6 @@ publish = false
 [lib]
 crate-type = ["rlib", "staticlib"]
 
-[features]
-# Entry point for the CMake code generator's nlua0 module.
-codegen-module = []
 
 [dependencies]
 libc = "0.2"

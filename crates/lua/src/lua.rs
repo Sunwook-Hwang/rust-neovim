@@ -4,6 +4,7 @@
 pub mod converter;
 mod diag_async_parse;
 mod diagnostic_store;
+mod lpeg_match;
 mod luv;
 mod rvim_explorer;
 mod rvim_git;

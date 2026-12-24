@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use mlua::{Table, Value};
+use mlua::{Lua, Table, Value};
 
 use super::constant::Constant;
 
@@ -771,6 +771,7 @@ impl From<LpErr> for GrammarErr {
 /// Replaces open references by calls, given the rule keys. Shared
 /// subtrees stay shared.
 pub(crate) fn resolve(
+    lua: &Lua,
     p: &P,
     keys: &[Value],
     memo: &mut HashMap<*const Node, P>,
@@ -785,7 +786,7 @@ pub(crate) fn resolve(
     }
     let r = match &**p {
         Node::Open(key) => {
-            let key = key.get().map_err(LpErr::from)?;
+            let key = key.get(lua).map_err(LpErr::from)?;
             match keys.iter().position(|candidate| key_eq(candidate, &key)) {
                 Some(index) => Rc::new(Node::Call(index as u32)),
                 None => return Err(GrammarErr::Undefined(key)),
@@ -808,7 +809,7 @@ pub(crate) fn resolve(
             let mut changed = false;
             let mut new_ops = Vec::with_capacity(ops.len());
             for o in &ops {
-                let r = resolve(o, keys, memo, depth + 1)?;
+                let r = resolve(lua, o, keys, memo, depth + 1)?;
                 changed |= !Rc::ptr_eq(&r, o);
                 new_ops.push(r);
             }
@@ -827,20 +828,20 @@ pub(crate) fn resolve(
                 acc
             }
         }
-        Node::Rep(b) => rebuild1(p, b, keys, memo, depth, Node::Rep)?,
+        Node::Rep(b) => rebuild1(lua, p, b, keys, memo, depth, Node::Rep)?,
         Node::RepMax(b, n) => {
             let n = *n;
-            rebuild1(p, b, keys, memo, depth, move |x| Node::RepMax(x, n))?
+            rebuild1(lua, p, b, keys, memo, depth, move |x| Node::RepMax(x, n))?
         }
-        Node::Not(b) => rebuild1(p, b, keys, memo, depth, Node::Not)?,
-        Node::And(b) => rebuild1(p, b, keys, memo, depth, Node::And)?,
+        Node::Not(b) => rebuild1(lua, p, b, keys, memo, depth, Node::Not)?,
+        Node::And(b) => rebuild1(lua, p, b, keys, memo, depth, Node::And)?,
         Node::Behind(b, n) => {
             let n = *n;
-            rebuild1(p, b, keys, memo, depth, move |x| Node::Behind(x, n))?
+            rebuild1(lua, p, b, keys, memo, depth, move |x| Node::Behind(x, n))?
         }
         Node::Capture(c, b) => {
             let c = c.clone();
-            rebuild1(p, b, keys, memo, depth, move |x| Node::Capture(c, x))?
+            rebuild1(lua, p, b, keys, memo, depth, move |x| Node::Capture(c, x))?
         }
         _ => p.clone(),
     };
@@ -849,6 +850,7 @@ pub(crate) fn resolve(
 }
 
 fn rebuild1(
+    lua: &Lua,
     p: &P,
     b: &P,
     keys: &[Value],
@@ -856,7 +858,7 @@ fn rebuild1(
     depth: u32,
     f: impl FnOnce(P) -> Node,
 ) -> Result<P, GrammarErr> {
-    let r = resolve(b, keys, memo, depth + 1)?;
+    let r = resolve(lua, b, keys, memo, depth + 1)?;
     Ok(if Rc::ptr_eq(&r, b) {
         p.clone()
     } else {

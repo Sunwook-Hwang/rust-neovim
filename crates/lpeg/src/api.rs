@@ -7,19 +7,20 @@
 //! `luaL_argerror`), because LPeg is a C library built on them and its
 //! error messages come from there.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use mlua::{AnyUserData, Lua, MultiValue, Table, UserData, Value};
 use mlua_sys as ffi;
 
-use super::capture::Eval;
+use super::capture::{ENV_EQUAL, ENV_INDEX, ENV_PROGRAM, Eval, Frame};
 use super::compile::{self, Program};
 use super::constant::Constant;
+use super::stack::{MatchError, Stack, Type};
 use super::tree::{self, Cap, CharSet, Grammar, GrammarErr, MAX_BEHIND, MAX_RULES, Node, P, Rule};
 use super::vm::{self, MatchInput};
-use super::{LpErr, State, rule_name};
+use super::{LpErr, StackScope, State, rule_name};
 
 /// Largest value accepted by `lpeg.setmaxstack`.
 const MAX_STACK_LIMIT: i64 = 21_474_836;
@@ -27,23 +28,65 @@ const MAX_STACK_LIMIT: i64 = 21_474_836;
 /// Largest index of `lpeg.Carg` and of numbered captures.
 const MAX_INDEX: i64 = 32767;
 
-/// Number of values above which a match reports a Lua stack overflow.
-/// Kept below mlua's ~7,996 auxiliary stack slot limit so LuaJIT never panics.
-pub(crate) const MAX_RESULTS: usize = 7_500;
-
 /// A pattern userdata.
 pub(crate) struct Pattern {
     pub tree: P,
-    prog: RefCell<Option<Rc<Program>>>,
+    /// Where the compiled program is in `PROGRAMS`.
+    program: Cell<Option<usize>>,
 }
 
 impl Pattern {
     fn new(tree: P) -> Pattern {
         Pattern {
             tree,
-            prog: RefCell::new(None),
+            program: Cell::new(None),
         }
     }
+}
+
+impl Drop for Pattern {
+    fn drop(&mut self) {
+        if let Some(slot) = self.program.get() {
+            // The thread may be past the destruction of its locals.
+            let _ = PROGRAMS.try_with(|programs| programs.borrow_mut().remove(slot));
+        }
+    }
+}
+
+/// A program and what a match with it needs from its library instance.
+struct Compiled {
+    program: Program,
+    max_stack: Rc<Cell<usize>>,
+}
+
+/// Compiled programs by number, so that a match finds the one of its pattern
+/// through a number in the pattern's environment.
+#[derive(Default)]
+struct Programs {
+    slots: Vec<Option<Rc<Compiled>>>,
+    free: Vec<usize>,
+}
+
+impl Programs {
+    fn add(&mut self, compiled: Compiled) -> usize {
+        let slot = self.free.pop().unwrap_or(self.slots.len());
+        if slot == self.slots.len() {
+            self.slots.push(None);
+        }
+        self.slots[slot] = Some(Rc::new(compiled));
+        slot
+    }
+
+    fn remove(&mut self, slot: usize) -> Option<Rc<Compiled>> {
+        self.free.push(slot);
+        self.slots[slot].take()
+    }
+}
+
+thread_local! {
+    static PROGRAMS: RefCell<Programs> = RefCell::default();
+    /// Reusable match buffers.
+    static BUFFERS: RefCell<Vec<vm::Buffers>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(super) const METATABLE: &std::ffi::CStr = c"lpeg-pattern";
@@ -70,11 +113,18 @@ fn create_pattern(lua: &Lua, tree: P) -> mlua::Result<AnyUserData> {
 }
 
 fn pattern_storage(lua: &Lua, value: &Value) -> mlua::Result<Option<AnyUserData>> {
+    match pattern_environment(lua, value)? {
+        Some(environment) => environment.raw_get(super::sentinel()),
+        None => Ok(None),
+    }
+}
+
+fn pattern_environment(lua: &Lua, value: &Value) -> mlua::Result<Option<Table>> {
     let Value::UserData(userdata) = value else {
         return Ok(None);
     };
     // Check the public metatable before reading the Lua environment.
-    let environment: Option<Table> = unsafe {
+    unsafe {
         lua.exec_raw(userdata.clone(), |state| {
             if ffi::lua_getmetatable(state, 1) == 0 {
                 ffi::lua_settop(state, 0);
@@ -88,10 +138,6 @@ fn pattern_storage(lua: &Lua, value: &Value) -> mlua::Result<Option<AnyUserData>
             }
             ffi::lua_remove(state, 1);
         })
-    }?;
-    match environment {
-        Some(environment) => environment.raw_get(super::sentinel()),
-        None => Ok(None),
     }
 }
 
@@ -121,7 +167,6 @@ pub(crate) fn functions() -> Vec<(&'static str, RawFn)> {
                 Rc::new(Node::Capture(Cap::Position, Rc::new(Node::True))),
             )
         }),
-        ("match", lp_match),
         ("type", lp_type),
         ("setmaxstack", lp_setmaxstack),
         ("locale", lp_locale),
@@ -194,11 +239,18 @@ fn lp_gc(lua: &Lua, st: &State, args: MultiValue) -> Result<MultiValue, LpErr> {
         None => None,
     };
     let storage = storage.ok_or_else(|| type_error(lua, st, args.front(), 1, "lpeg-pattern"))?;
-    storage.borrow::<Pattern>()?.prog.replace(None);
+    if let Some(slot) = storage.borrow::<Pattern>()?.program.take() {
+        PROGRAMS.with(|programs| programs.borrow_mut().remove(slot));
+        if let Some(value) = args.front()
+            && let Some(environment) = pattern_environment(lua, value)?
+        {
+            environment.raw_set(ENV_PROGRAM, Value::Nil)?;
+        }
+    }
     Ok(MultiValue::new())
 }
 
-pub(super) fn lua_integer(number: f64) -> i64 {
+pub(crate) fn lua_integer(number: f64) -> i64 {
     // LuaJIT truncates finite numbers and returns INT64_MIN on conversion overflow.
     const MIN: f64 = i64::MIN as f64;
     if (MIN..-MIN).contains(&number) {
@@ -324,7 +376,7 @@ fn grammar(lua: &Lua, st: &State, t: &Table, argn: u32) -> Result<P, LpErr> {
     let mut memo = HashMap::new();
     let mut rules = Vec::with_capacity(keys.len());
     for body in &bodies {
-        let body = tree::resolve(body, &keys, &mut memo, 0).map_err(|e| err(e, &keys))?;
+        let body = tree::resolve(lua, body, &keys, &mut memo, 0).map_err(|e| err(e, &keys))?;
         rules.push(Rule { body });
     }
     let nullable = tree::rules_nullable(&rules)?;
@@ -577,86 +629,112 @@ fn lp_locale(lua: &Lua, st: &State, a: MultiValue) -> Result<MultiValue, LpErr> 
     one(Value::Table(t))
 }
 
-/// The compiled program of a pattern argument, cached in the userdata.
-fn program(lua: &Lua, st: &State, v: Option<&Value>) -> Result<Rc<Program>, LpErr> {
-    if let Some(value) = v
-        && let Some(storage) = pattern_storage(lua, value)?
-    {
-        let p = storage.borrow::<Pattern>()?;
-        if let Some(prog) = p.prog.borrow().as_ref() {
-            return Ok(prog.clone());
+/// Turns the first argument of `lpeg.match` into a pattern whose
+/// environment has everything a match reads.
+pub(crate) fn prepare(lua: &Lua, st: &State, value: &Value) -> Result<Value, LpErr> {
+    let pattern = match pattern_storage(lua, value)? {
+        Some(_) => value.clone(),
+        None => {
+            let tree = to_tree(lua, st, Some(value), 1)?;
+            Value::UserData(create_pattern(lua, tree)?)
         }
-        let prog = Rc::new(compile::compile(lua, &p.tree)?);
-        *p.prog.borrow_mut() = Some(prog.clone());
-        return Ok(prog);
+    };
+    let Some(storage) = pattern_storage(lua, &pattern)? else {
+        return Err(type_error(lua, st, Some(value), 1, "lpeg-pattern"));
+    };
+    let storage = storage.borrow::<Pattern>()?;
+    let compiled = Compiled {
+        program: compile::compile(lua, &storage.tree)?,
+        max_stack: st.max_stack.clone(),
+    };
+    let slot = PROGRAMS.with(|programs| programs.borrow_mut().add(compiled));
+    if let Some(old) = storage.program.replace(Some(slot)) {
+        PROGRAMS.with(|programs| programs.borrow_mut().remove(old));
     }
-    let t = to_tree(lua, st, v, 1)?;
-    Ok(Rc::new(compile::compile(lua, &t)?))
+    let Some(environment) = pattern_environment(lua, &pattern)? else {
+        return Err(type_error(lua, st, Some(value), 1, "lpeg-pattern"));
+    };
+    environment.raw_set(ENV_EQUAL, &st.equality)?;
+    environment.raw_set(ENV_INDEX, &st.index)?;
+    environment.raw_set(ENV_PROGRAM, slot)?;
+    Ok(pattern)
 }
 
-fn lp_match(lua: &Lua, st: &State, args: MultiValue) -> Result<MultiValue, LpErr> {
-    let prog = program(lua, st, args.front())?;
-    let subject = check_string(lua, st, args.get(1), 2)?;
-    let init = match args.get(2) {
-        None | Some(Value::Nil) => 1,
-        v => check_integer(lua, st, v, 3)?,
+/// `lpeg.match(pattern, subject [, init [, ...]])` for the arguments in the
+/// frame of `stack`. Returns the number of results on its top, or `None` when
+/// the first argument is no pattern with a program: `prepare` makes it one.
+pub fn match_pattern<S: Stack>(stack: S) -> Result<Option<i32>, MatchError> {
+    let arguments = stack.top();
+    let frame = Frame { arguments };
+    if !stack.reserve(8) {
+        return Err("stack overflow (too many captures)".into());
+    }
+    if arguments == 0 || !stack.push_pattern_environment(1) {
+        return Ok(None);
+    }
+    stack.raw_geti(frame.environment(), ENV_PROGRAM);
+    if stack.type_at(arguments + 2) != Type::Number {
+        stack.set_top(arguments);
+        return Ok(None);
+    }
+    let slot = stack.number_at(arguments + 2) as usize;
+    let init = stack.check_match_arguments(arguments);
+    let Some(compiled) =
+        PROGRAMS.with(|programs| programs.borrow().slots.get(slot).cloned().flatten())
+    else {
+        stack.set_top(arguments);
+        return Ok(None);
     };
-    let extra: Vec<Value> = args.iter().skip(3).cloned().collect();
-    let mut a = MultiValue::new();
-    let bytes = subject.as_bytes();
-    let len = bytes.len();
+    stack.set_top(frame.dynamic_base());
+    let subject = stack.bytes_at(vm::SUBJECT);
+    let len = subject.len();
     let start = if init > 0 {
         ((init - 1) as u64).min(len as u64) as usize
-    } else if init.unsigned_abs() <= len as u64 {
-        len - init.unsigned_abs() as usize
     } else {
-        0
+        len.saturating_sub(init.unsigned_abs().min(len as u64 + 1) as usize)
     };
-    let mut buf = st.pool.borrow_mut().pop().unwrap_or_default();
-    let inp = MatchInput {
-        lua,
-        st,
-        subject: &subject,
-        bytes: &bytes,
-        args: &extra,
-        max_stack: st.max_stack.get(),
+    let mut buffers = BUFFERS
+        .with(|pool| pool.borrow_mut().pop())
+        .unwrap_or_default();
+    let input = MatchInput {
+        stack,
+        frame,
+        bytes: subject,
+        max_stack: compiled.max_stack.get(),
     };
-    let result = match vm::run(&prog, &inp, start, &mut buf) {
-        Ok(Some(end)) => {
-            if buf.caps.is_empty() {
-                a.push_back(Value::Integer(end as i64 + 1));
-                Ok(a)
-            } else {
-                let mut ev = Eval::new(lua, st, &buf.caps, &bytes, &prog, &buf.dynvals, &extra);
-                ev.out = std::mem::take(&mut buf.out);
-                let r = match ev.eval_range(0, buf.caps.len()) {
-                    Ok(()) if ev.out.is_empty() => {
-                        a.push_back(Value::Integer(end as i64 + 1));
-                        Ok(a)
-                    }
-                    Ok(()) if ev.out.len() > MAX_RESULTS => Err(LpErr::Raw(Value::String(
-                        lua.create_string("stack overflow (too many captures)")?,
-                    ))),
-                    Ok(()) => {
-                        a.extend(ev.out.drain(..));
-                        Ok(a)
-                    }
-                    Err(e) => Err(e),
-                };
-                ev.out.clear();
-                buf.out = ev.out;
-                r
-            }
-        }
-        Ok(None) => {
-            a.push_back(Value::Nil);
-            Ok(a)
-        }
-        Err(e) => Err(e),
+    let _scope = StackScope::enter();
+    let result = run(&compiled.program, &input, start, &mut buffers);
+    buffers.reset();
+    BUFFERS.with(|pool| pool.borrow_mut().push(buffers));
+    result.map(Some)
+}
+
+fn run<S: Stack>(
+    program: &Program,
+    input: &MatchInput<S>,
+    start: usize,
+    buffers: &mut vm::Buffers,
+) -> Result<i32, MatchError> {
+    let stack = input.stack;
+    let Some(end) = vm::run(program, input, start, buffers)? else {
+        stack.push_nil();
+        return Ok(1);
     };
-    buf.reset();
-    st.pool.borrow_mut().push(buf);
-    result
+    let base = stack.top();
+    Eval {
+        stack,
+        frame: input.frame,
+        caps: &buffers.caps,
+        subject: input.bytes,
+        prog: program,
+        depth: 0,
+        base,
+    }
+    .eval_range(0, buffers.caps.len())?;
+    if stack.top() == base {
+        stack.push_number((end + 1) as f64);
+    }
+    Ok(stack.top() - base)
 }
 
 fn lp_ptree(lua: &Lua, st: &State, args: MultiValue) -> Result<MultiValue, LpErr> {

@@ -4,14 +4,18 @@ mod api;
 mod capture;
 mod compile;
 mod constant;
+mod stack;
 mod tree;
 mod vm;
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use mlua::{Function, LightUserData, Lua, MultiValue, Table, Value};
 use mlua_sys as ffi;
+
+pub use api::match_pattern;
+pub use stack::{MatchError, Stack, Type};
 
 /// Address of this static identifies the error sentinel.
 static SENTINEL: u8 = 0;
@@ -45,31 +49,10 @@ pub(crate) struct State {
     equality: Function,
     pub constants: Table,
     /// Value set by `lpeg.setmaxstack`.
-    pub max_stack: Cell<usize>,
-    /// Reusable match buffers.
-    pub pool: RefCell<Vec<vm::Buffers>>,
+    pub max_stack: Rc<Cell<usize>>,
 }
 
 impl State {
-    fn equal(&self, left: Value, right: Value) -> Result<bool, LpErr> {
-        if left == right {
-            return Ok(true);
-        }
-        // LuaJIT also applies equality metamethods to non-identical objects.
-        if !matches!(
-            (&left, &right),
-            (Value::Table(_), Value::Table(_))
-                | (Value::UserData(_), Value::UserData(_))
-                | (Value::Other(_), _)
-                | (_, Value::Other(_))
-        ) {
-            return Ok(false);
-        }
-        let args = MultiValue::from_vec(vec![left, right]);
-        let result = call_function(&self.pcall, &Value::Function(self.equality.clone()), args)?;
-        Ok(matches!(result.front(), Some(Value::Boolean(true))))
-    }
-
     fn index(&self, table: Value, key: Value) -> Result<Value, LpErr> {
         if let Value::Table(table) = &table
             && table.metatable().is_none()
@@ -143,11 +126,6 @@ fn number_string(lua: &Lua, v: &Value) -> Option<String> {
 /// Display form of a grammar rule key in error messages.
 pub(crate) fn rule_name(lua: &Lua, v: &Value) -> String {
     number_string(lua, v).unwrap_or_else(|| format!("(a {})", type_name(v)))
-}
-
-/// Display form of a group key in error messages.
-pub(crate) fn key_name(lua: &Lua, v: &Value) -> String {
-    number_string(lua, v).unwrap_or_else(|| "(null)".into())
 }
 
 thread_local! {
@@ -230,16 +208,6 @@ unsafe extern "C-unwind" fn initialize(state: *mut ffi::lua_State) -> i32 {
     unsafe { Lua::entrypoint1(state, module) }
 }
 
-#[cfg(feature = "codegen-module")]
-/// Loads LPeg from the CMake code generator's LuaJIT C function frame.
-///
-/// # Safety
-/// LuaJIT must call this as a Lua C function with a live state.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn luaopen_rvi_lpeg(state: *mut ffi::lua_State) -> i32 {
-    unsafe { initialize(state) }
-}
-
 fn module(lua: &Lua) -> mlua::Result<Table> {
     let pcall: Function = lua.globals().get("pcall")?;
     let index: Function = lua
@@ -259,8 +227,7 @@ fn module(lua: &Lua) -> mlua::Result<Table> {
         index,
         equality,
         constants,
-        max_stack: Cell::new(vm::MIN_STACK),
-        pool: RefCell::new(Vec::new()),
+        max_stack: Rc::new(Cell::new(vm::MIN_STACK)),
     });
     let lpeg = lua.create_table()?;
     let mt = lua.create_table()?;
@@ -283,6 +250,20 @@ fn module(lua: &Lua) -> mlua::Result<Table> {
             lpeg.raw_set(name, entry)?;
         }
     }
+    // `match` runs on the Lua stack, in the function the crate that owns the
+    // state puts here. What it replaces makes a pattern ready for it.
+    let prepare = lua.create_function(move |lua, value: Value| {
+        let _scope = StackScope::enter();
+        match api::prepare(lua, &st, &value) {
+            Ok(pattern) => Ok(MultiValue::from_vec(vec![pattern])),
+            Err(error) => {
+                let mut values = State::error_values(lua, error)?;
+                values[0] = Value::Boolean(false);
+                Ok(values)
+            }
+        }
+    })?;
+    lpeg.raw_set("match", prepare)?;
     lpeg.raw_set("version", "LPeg 1.1.0")?;
     mt.raw_set("__index", &lpeg)?;
     lua.set_named_registry_value("lpeg-pattern", mt)?;

@@ -829,6 +829,7 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
     lua.set_field(-2, c"mpack");
     lua.pop(3);
     (open_lpeg())(state);
+    crate::lua::lpeg_match::install(lua);
     lua.push_value(-1);
     lua.set_field(-3, c"lpeg");
     lua.get_field(-10002, c"package");

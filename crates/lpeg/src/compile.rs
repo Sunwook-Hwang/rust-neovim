@@ -430,7 +430,7 @@ impl Gen<'_> {
                 }
             }
             Node::Open(k) => {
-                let name = super::rule_name(self.lua, &k.get()?);
+                let name = super::rule_name(self.lua, &k.get(self.lua)?);
                 return Err(LpErr::Msg(format!("rule '{name}' used outside a grammar")));
             }
             Node::Call(i) => {

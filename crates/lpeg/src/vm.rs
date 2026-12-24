@@ -10,15 +10,19 @@
 //! match-time captures are reused between matches, so a match allocates
 //! nothing per character.
 
-use mlua::{Lua, MultiValue, Value};
-
-use super::capture::{Entry, Eval, Kind};
+use super::capture::{Entry, Eval, Frame, Kind};
 use super::compile::{Inst, Program};
+use super::stack::{MatchError, Stack, Type};
 use super::tree::Cap;
-use super::{LpErr, State, call_function};
 
 /// Minimum capacity of the backtrack stack.
 pub(crate) const MIN_STACK: usize = 400;
+
+/// Index of the subject among the arguments.
+pub(crate) const SUBJECT: i32 = 2;
+
+/// `SHRT_MAX`: how many values one match-time capture may return.
+const MAX_RUNTIME_RESULTS: i32 = 32767;
 
 /// Marker for return-address frames.
 const CALL: usize = usize::MAX;
@@ -26,7 +30,7 @@ const CALL: usize = usize::MAX;
 const GIVEUP: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
-struct Frame {
+struct Choice {
     pc: u32,
     caps: u32,
     pos: usize,
@@ -35,30 +39,31 @@ struct Frame {
 /// Reusable match buffers.
 #[derive(Default)]
 pub(crate) struct Buffers {
-    stack: Vec<Frame>,
+    stack: Vec<Choice>,
     pub caps: Vec<Entry>,
-    pub dynvals: Vec<Value>,
-    /// (capture-list index, end of its values in `dynvals`) for each `Dyn`
-    /// entry, in list order.
-    dynmarks: Vec<(usize, usize)>,
-    /// Value stack for capture evaluation.
-    pub out: Vec<Value>,
+    /// (capture-list index, number of match-time values up to its last) for
+    /// each `Dyn` entry, in list order. The values are on the Lua stack.
+    dynmarks: Vec<(usize, i32)>,
 }
 
 impl Buffers {
-    fn truncate_captures(&mut self, len: usize) {
+    fn truncate_captures(&mut self, len: usize, stack: impl Stack, frame: Frame) {
         self.caps.truncate(len);
+        if self.dynmarks.last().is_none_or(|&(index, _)| index < len) {
+            return;
+        }
         while self.dynmarks.last().is_some_and(|&(index, _)| index >= len) {
             self.dynmarks.pop();
         }
-        self.dynvals
-            .truncate(self.dynmarks.last().map_or(0, |&(_, end)| end));
+        stack.set_top(frame.dynamic_base() + self.dynamic_values());
     }
 
-    /// Drops references to Lua values and shrinks oversized buffers.
+    fn dynamic_values(&self) -> i32 {
+        self.dynmarks.last().map_or(0, |&(_, end)| end)
+    }
+
+    /// Shrinks oversized buffers.
     pub fn reset(&mut self) {
-        self.dynvals.clear();
-        self.dynmarks.clear();
         if self.stack.capacity() > 4096 {
             self.stack = Vec::new();
         }
@@ -69,37 +74,33 @@ impl Buffers {
 }
 
 /// Inputs of a match besides the program.
-pub(crate) struct MatchInput<'a> {
-    pub lua: &'a Lua,
-    pub st: &'a State,
-    /// The subject (passed to match-time captures).
-    pub subject: &'a mlua::String,
+pub(crate) struct MatchInput<'a, S> {
+    pub stack: S,
+    pub frame: Frame,
     pub bytes: &'a [u8],
-    pub args: &'a [Value],
     pub max_stack: usize,
 }
 
-fn overflow(max: usize) -> LpErr {
-    LpErr::Msg(format!("backtrack stack overflow (current limit is {max})"))
+fn overflow(max: usize) -> MatchError {
+    format!("backtrack stack overflow (current limit is {max})").into()
 }
 
 /// Runs `prog` from position `init`. Returns the end position of a
 /// successful match; the captures are left in `buf.caps`.
-pub(crate) fn run(
+pub(crate) fn run<S: Stack>(
     prog: &Program,
-    inp: &MatchInput,
+    inp: &MatchInput<S>,
     init: usize,
     buf: &mut Buffers,
-) -> Result<Option<usize>, LpErr> {
+) -> Result<Option<usize>, MatchError> {
     let code = &prog.code[..];
     let s = inp.bytes;
     let len = s.len();
     let limit = inp.max_stack.max(MIN_STACK);
     buf.stack.clear();
     buf.caps.clear();
-    buf.dynvals.clear();
     buf.dynmarks.clear();
-    buf.stack.push(Frame {
+    buf.stack.push(Choice {
         pc: GIVEUP,
         caps: 0,
         pos: init,
@@ -191,7 +192,7 @@ pub(crate) fn run(
                 }
             }
             Inst::Ret => {
-                let f = buf.stack.pop().unwrap_or(Frame {
+                let f = buf.stack.pop().unwrap_or(Choice {
                     pc: GIVEUP,
                     caps: 0,
                     pos: CALL,
@@ -204,7 +205,7 @@ pub(crate) fn run(
                 if buf.stack.len() >= limit {
                     return Err(overflow(inp.max_stack));
                 }
-                buf.stack.push(Frame {
+                buf.stack.push(Choice {
                     pc: t,
                     caps: buf.caps.len() as u32,
                     pos,
@@ -220,7 +221,7 @@ pub(crate) fn run(
                 if buf.stack.len() >= limit {
                     return Err(overflow(inp.max_stack));
                 }
-                buf.stack.push(Frame {
+                buf.stack.push(Choice {
                     pc: pc as u32 + 1,
                     caps: 0,
                     pos: CALL,
@@ -244,7 +245,7 @@ pub(crate) fn run(
             Inst::BackCommit(t) => {
                 if let Some(f) = buf.stack.pop() {
                     pos = f.pos;
-                    buf.truncate_captures(f.caps as usize);
+                    buf.truncate_captures(f.caps as usize, inp.stack, inp.frame);
                 }
                 pc = t as usize;
                 continue;
@@ -312,7 +313,7 @@ pub(crate) fn run(
             }
             if f.pos != CALL {
                 pos = f.pos;
-                buf.truncate_captures(f.caps as usize);
+                buf.truncate_captures(f.caps as usize, inp.stack, inp.frame);
                 pc = f.pc as usize;
                 break;
             }
@@ -323,18 +324,18 @@ pub(crate) fn run(
 /// Closes a match-time capture: evaluates its nested captures, calls its
 /// function and interprets the result. Returns the new position, or
 /// `None` if the match fails here.
-fn run_time(
+fn run_time<S: Stack>(
     prog: &Program,
-    inp: &MatchInput,
+    inp: &MatchInput<S>,
     pos: usize,
     buf: &mut Buffers,
-) -> Result<Option<usize>, LpErr> {
+) -> Result<Option<usize>, MatchError> {
     // Find the open entry.
     let mut depth = 0usize;
     let mut open = buf.caps.len();
     loop {
         if open == 0 {
-            return Err(LpErr::Msg("internal error: unbalanced captures".into()));
+            return Err("internal error: unbalanced captures".into());
         }
         open -= 1;
         match buf.caps[open].kind {
@@ -350,65 +351,71 @@ fn run_time(
     }
     let entry = buf.caps[open];
     let Cap::RunTime(f) = &prog.caps[entry.idx as usize] else {
-        return Err(LpErr::Msg("internal error: bad match-time capture".into()));
+        return Err("internal error: bad match-time capture".into());
     };
-    let mut values = {
-        let mut ev = Eval::new(
-            inp.lua,
-            inp.st,
-            &buf.caps,
-            inp.bytes,
-            prog,
-            &buf.dynvals,
-            inp.args,
-        );
-        ev.eval_range(open + 1, buf.caps.len())?;
-        ev.out
-    };
-    // Without nested values the function gets the whole match.
-    if values.is_empty() {
-        values.push(Value::String(
-            inp.lua.create_string(&inp.bytes[entry.pos..pos])?,
-        ));
+    let (stack, frame) = (inp.stack, inp.frame);
+    let function = stack.top() + 1;
+    if !stack.reserve(4) {
+        return Err("stack overflow (too many runtime captures)".into());
     }
-    let mut args = MultiValue::with_capacity(values.len() + 2);
-    args.push_back(Value::String(inp.subject.clone()));
-    args.push_back(Value::Integer(pos as i64 + 1));
-    args.extend(values);
-    let res = call_function(&inp.st.pcall, &f.get()?, args)?;
-    let mut it = res.into_iter();
-    let first = it.next().unwrap_or(Value::Nil);
-    let newpos = match first {
-        Value::Nil | Value::Boolean(false) => return Ok(None),
-        Value::Boolean(true) => pos,
-        v => {
-            let bad = || LpErr::Msg("invalid position returned by match-time capture".into());
-            let p = match v {
-                Value::Integer(value) => value,
-                value => inp
-                    .lua
-                    .coerce_number(value)?
-                    .map_or(0, super::api::lua_integer),
-            };
+    let mut eval = Eval {
+        stack,
+        frame,
+        caps: &buf.caps,
+        subject: inp.bytes,
+        prog,
+        depth: 0,
+        base: function + 2,
+    };
+    eval.push_constant(f);
+    stack.push_copy(SUBJECT);
+    stack.push_number((pos + 1) as f64);
+    eval.eval_range(open + 1, buf.caps.len())?;
+    // Without nested values the function gets the whole match.
+    if stack.top() == function + 2 {
+        stack.push_bytes(&inp.bytes[entry.pos..pos]);
+    }
+    let results = eval.call(function)?;
+    let newpos = match stack.type_at(function) {
+        Type::None | Type::Nil => None,
+        Type::Boolean => stack.bool_at(function).then_some(pos),
+        _ => {
+            let p = super::api::lua_integer(stack.number_at(function));
             if p <= pos as i64 || p > inp.bytes.len() as i64 + 1 {
-                return Err(bad());
+                return Err("invalid position returned by match-time capture".into());
             }
-            (p - 1) as usize
+            Some((p - 1) as usize)
         }
     };
-    buf.truncate_captures(open);
-    let start = buf.dynvals.len();
-    buf.dynvals.extend(it);
-    let n = buf.dynvals.len() - start;
-    if n > 0 {
+    let Some(newpos) = newpos else {
+        stack.set_top(function - 1);
+        return Ok(None);
+    };
+    // The extra results take the place of the values of nested captures.
+    let extra = (results - 1).max(0);
+    if extra > MAX_RUNTIME_RESULTS {
+        return Err("too many results in match-time capture".into());
+    }
+    buf.caps.truncate(open);
+    while buf.dynmarks.last().is_some_and(|&(index, _)| index >= open) {
+        buf.dynmarks.pop();
+    }
+    let start = buf.dynamic_values();
+    let first = frame.dynamic_base() + 1 + start;
+    for k in 0..extra {
+        stack.push_copy(function + 1 + k);
+        stack.replace(first + k);
+    }
+    stack.set_top(first + extra - 1);
+    if extra > 0 {
         buf.caps.push(Entry {
             kind: Kind::Dyn,
             pos: entry.pos,
             len: newpos - entry.pos,
             idx: start as u32,
-            n: n as u32,
+            n: extra as u32,
         });
-        buf.dynmarks.push((open, buf.dynvals.len()));
+        buf.dynmarks.push((open, start + extra));
     }
     Ok(Some(newpos))
 }
