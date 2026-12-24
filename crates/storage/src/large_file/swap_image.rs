@@ -295,11 +295,15 @@ impl Writer<'_> {
         };
         for (si, span) in spans.iter().enumerate() {
             match span {
-                LineSpan::Owned(page) if page.len() > 0 => {
-                    open.push((Piece::Page(page.version), si));
-                    bytes += page.byte_len();
+                &LineSpan::Owned {
+                    page,
+                    lines: 1..,
+                    bytes: size,
+                } => {
+                    open.push((Piece::Page(self.store.pages.get(page).version), si));
+                    bytes += size;
                 }
-                LineSpan::Owned(_) | LineSpan::File { count: 0, .. } => {}
+                LineSpan::Owned { .. } | LineSpan::File { count: 0, .. } => {}
                 LineSpan::File {
                     orig_start: start,
                     count,
@@ -347,7 +351,8 @@ impl Writer<'_> {
                     self.store
                         .for_each_original_line(*start, *count, |line| lines.push(line))?;
                 }
-                (Piece::Page(_), LineSpan::Owned(page)) => {
+                (Piece::Page(_), &LineSpan::Owned { page, .. }) => {
+                    let page = self.store.pages.get(page);
                     for i in 0..page.len() {
                         let line = page.line_slice(i);
                         lines.push(line.strip_suffix(&[0]).unwrap_or(line));

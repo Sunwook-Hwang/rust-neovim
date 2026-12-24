@@ -444,18 +444,6 @@ impl<T: Item> SumTree<T> {
         None
     }
 
-    /// Access for changes the owner does not count as one, and that leave the total as it is.
-    pub(crate) fn get_unchanged_mut(&mut self, path: &Path) -> Option<&mut T> {
-        let mut node = &mut self.root;
-        for &at in path.slots() {
-            match &mut node.kids {
-                Kids::Items(items) => return items.get_mut(usize::from(at)),
-                Kids::Nodes(nodes) => node = nodes.get_mut(usize::from(at))?,
-            }
-        }
-        None
-    }
-
     /// Changes an item. Other paths stay valid.
     pub(crate) fn update<R>(&mut self, path: &Path, change: impl FnOnce(&mut T) -> R) -> Option<R> {
         self.root.update(path.slots(), change)

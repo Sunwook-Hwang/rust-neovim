@@ -13,6 +13,7 @@
 //!   byte and changing a line cost O(log spans) plus a scan inside one span, wherever they happen.
 
 mod marks;
+mod pages;
 mod recent;
 mod swap_image;
 
@@ -22,7 +23,7 @@ use std::cell::RefCell;
 use std::fs::File;
 use std::io::{Seek, Write};
 use std::mem::ManuallyDrop;
-use std::ops::{AddAssign, SubAssign};
+use std::ops::{AddAssign, RangeInclusive, SubAssign};
 use std::os::unix::fs::{DirBuilderExt, FileExt};
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
@@ -31,7 +32,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::sum_tree::{Item, Path as SpanPath, SumTree};
 use marks::MarkedLines;
-use recent::RecentSpans;
+use pages::{PageId, Pages};
+use recent::{RecentSpans, SpanText};
 pub use swap_image::SwapStep;
 use swap_image::{SpanImage, SwapImage};
 
@@ -166,7 +168,7 @@ fn next_page_version() -> u64 {
 ///
 /// Eliminates per-line `Box<[u8]>` `malloc`/`free` churn, bounds descriptor shifts to <= 2 KiB,
 /// and maintains `byte_len` in O(1) so the total of a span never iterates inner lines.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct OwnedPage {
     data: Vec<u8>,
     /// `(start, len_with_nul)` inside `data`; every entry ends with NUL (`0`).
@@ -363,6 +365,7 @@ impl OwnedPage {
     }
 }
 
+#[derive(Clone, Copy)]
 enum LineSpan {
     /// Unmodified contiguous lines from the backing file (`orig_start` is 0-based).
     /// `byte_start` / `byte_end` cache the exact file byte range `[orig_start, orig_start + count)`
@@ -375,7 +378,12 @@ enum LineSpan {
         byte_end: u64,
     },
     /// CoW modified/inserted lines stored in a bounded contiguous arena (max `OWNED_PAGE_MAX` lines).
-    Owned(OwnedPage),
+    /// `lines` and `bytes` are those of the page.
+    Owned {
+        page: PageId,
+        lines: u32,
+        bytes: u64,
+    },
 }
 
 impl LineSpan {
@@ -383,7 +391,16 @@ impl LineSpan {
     fn len(&self) -> u32 {
         match self {
             Self::File { count, .. } => *count,
-            Self::Owned(page) => page.len() as u32,
+            Self::Owned { lines, .. } => *lines,
+        }
+    }
+
+    /// Where the lines are.
+    #[inline]
+    fn text(&self) -> SpanText {
+        match *self {
+            Self::File { orig_start, .. } => SpanText::File(orig_start),
+            Self::Owned { page, .. } => SpanText::Page(page),
         }
     }
 }
@@ -452,11 +469,11 @@ impl Item for LineSpan {
                     bytes: if known { *byte_end - *byte_start } else { 0 },
                 }
             }
-            Self::Owned(page) => SpanTotal {
-                lines: page.len() as u32,
+            Self::Owned { lines, bytes, .. } => SpanTotal {
+                lines: *lines,
                 file_lines: 0,
                 unknown: 0,
-                bytes: page.byte_len(),
+                bytes: *bytes,
             },
         }
     }
@@ -807,6 +824,8 @@ pub struct LargeFileStore {
     is_dos: bool,
     checkpoints: Vec<u64>,
     spans: SumTree<LineSpan>,
+    /// The text of the `Owned` spans.
+    pages: Pages,
     cache: Vec<CacheSlot>,
     clock: u64,
     /// Scratch empty NUL-terminated line returned for a line number that is out of range.
@@ -821,26 +840,37 @@ pub struct LargeFileStore {
     swap: SwapImage,
 }
 
+/// A span of a page that becomes one of `pages`.
+fn new_page_span(pages: &mut Pages, page: OwnedPage) -> LineSpan {
+    let (lines, bytes) = (page.len() as u32, page.byte_len());
+    LineSpan::Owned {
+        page: pages.add(page),
+        lines,
+        bytes,
+    }
+}
+
 impl LargeFileStore {
     fn from_indexed(fnum: i32, idx: IndexedFile) -> Self {
-        let mut spans = Vec::with_capacity(4);
+        let mut pages = Pages::default();
         let byte_start = idx.checkpoints.first().copied().unwrap_or(0);
         let byte_end = idx.checkpoints.last().copied().unwrap_or(byte_start);
-        spans.push(LineSpan::File {
+        let file_span = LineSpan::File {
             orig_start: 0,
             count: idx.line_count as u32,
             byte_start,
             byte_end,
-        });
+        };
         // Match `ml_append_bulk_current` contract: trailing empty placeholder line N+1 that
         // `readfile` removes after handling any `tail`.
-        spans.push(LineSpan::Owned(OwnedPage::from_single_line(&[0u8])));
+        let placeholder = new_page_span(&mut pages, OwnedPage::from_single_line(&[0u8]));
         Self {
             fnum,
             file: idx.file,
             is_dos: idx.is_dos,
             checkpoints: idx.checkpoints,
-            spans: SumTree::new(spans),
+            spans: SumTree::new(vec![file_span, placeholder]),
+            pages,
             cache: Vec::with_capacity(CACHE_SLOTS),
             clock: 0,
             empty_line: Box::from(&[0u8][..]),
@@ -860,9 +890,8 @@ impl LargeFileStore {
     /// Finds the span of 1-based `lnum`, and the 0-based line in it.
     #[inline]
     fn locate(&self, lnum: i32) -> Option<(SpanPath, usize)> {
-        let recent = self.recent.find(lnum);
-        if recent.is_some() {
-            return recent;
+        if let Some((place, line)) = self.recent.find(lnum) {
+            return Some((place.path, line));
         }
         if lnum < 1 {
             return None;
@@ -971,24 +1000,27 @@ impl LargeFileStore {
         at
     }
 
+    /// The text of the span of 1-based `lnum`, and the 0-based line in it. Remembers the span.
+    #[inline]
+    fn text_at(&mut self, lnum: i32) -> Option<(SpanText, usize)> {
+        if let Some((place, line)) = self.recent.find(lnum) {
+            return Some((place.text, line));
+        }
+        let (path, line) = self.locate(lnum)?;
+        let span = self.spans.get(&path)?;
+        self.recent
+            .add(lnum - line as i32, span.len(), path, span.text());
+        Some((span.text(), line))
+    }
+
     #[inline]
     fn get_line(&mut self, lnum: i32) -> (*mut u8, usize) {
-        let (path, off, known) = match self.recent.find(lnum) {
-            Some((path, off)) => (path, off, true),
-            None => match self.locate(lnum) {
-                Some((path, off)) => (path, off, false),
-                None => return (self.empty_line.as_mut_ptr(), 1),
-            },
-        };
-        let Some(span) = self.spans.get_unchanged_mut(&path) else {
+        let Some((text, off)) = self.text_at(lnum) else {
             return (self.empty_line.as_mut_ptr(), 1);
         };
-        if !known {
-            self.recent.add(lnum - off as i32, span.len(), path);
-        }
-        let orig_line = match span {
-            LineSpan::Owned(page) => return page.line_ptr_len(off),
-            LineSpan::File { orig_start, .. } => *orig_start + off as u32,
+        let orig_line = match text {
+            SpanText::Page(page) => return self.pages.get_mut(page).line_ptr_len(off),
+            SpanText::File(orig_start) => orig_start + off as u32,
         };
         let Some((at, index)) = self.load(orig_line) else {
             return (self.empty_line.as_mut_ptr(), 1);
@@ -1032,8 +1064,38 @@ impl LargeFileStore {
     /// The page at `path`, if it has room for another line.
     fn page_with_room(&self, path: Option<SpanPath>) -> Option<SpanPath> {
         path.filter(
-            |path| matches!(self.spans.get(path), Some(LineSpan::Owned(page)) if !page.is_full()),
+            |path| matches!(self.spans.get(path), Some(&LineSpan::Owned { page, .. }) if !self.pages.get(page).is_full()),
         )
+    }
+
+    /// Changes the span at `path`, which starts at line `first`, to another one of the same lines.
+    fn set_span(&mut self, path: &SpanPath, first: i32, new: LineSpan) {
+        self.recent.set_text(first, new.text());
+        self.spans.update(path, |span| *span = new);
+    }
+
+    /// Makes a span of a new page in front of `path`.
+    fn insert_page(&mut self, path: &SpanPath, page: OwnedPage) {
+        self.recent.clear();
+        let span = new_page_span(&mut self.pages, page);
+        self.spans.splice(path, 0, [span]);
+    }
+
+    /// Frees the pages whose lines are all in `lines`. The span at `path` starts at line `first`.
+    fn release_pages(&mut self, path: &SpanPath, mut first: i32, lines: RangeInclusive<i32>) {
+        for span in self.spans.iter_from(*path) {
+            let next = first + span.len() as i32;
+            if first > *lines.end() {
+                break;
+            }
+            if let LineSpan::Owned { page, .. } = *span
+                && first >= *lines.start()
+                && next - 1 <= *lines.end()
+            {
+                self.pages.release(page);
+            }
+            first = next;
+        }
     }
 
     /// Changes the page at `path`.
@@ -1043,7 +1105,12 @@ impl LargeFileStore {
         edit: impl FnOnce(&mut OwnedPage) -> R,
     ) -> Option<R> {
         self.spans.update(path, |span| match span {
-            LineSpan::Owned(page) => Some(edit(page)),
+            LineSpan::Owned { page, lines, bytes } => {
+                let page = self.pages.get_mut(*page);
+                let result = edit(page);
+                (*lines, *bytes) = (page.len() as u32, page.byte_len());
+                Some(result)
+            }
             LineSpan::File { .. } => None,
         })?
     }
@@ -1053,17 +1120,22 @@ impl LargeFileStore {
         let Some(next) = self.spans.next(path) else {
             return;
         };
-        let (Some(LineSpan::Owned(page)), Some(LineSpan::Owned(more))) =
-            (self.spans.get(path), self.spans.get(&next))
+        let (
+            Some(&LineSpan::Owned { page, .. }),
+            Some(&LineSpan::Owned {
+                page: next_page, ..
+            }),
+        ) = (self.spans.get(path), self.spans.get(&next))
         else {
             return;
         };
+        let (page, more) = (self.pages.get(page), self.pages.get(next_page));
         if page.len() + more.len() > OWNED_PAGE_MAX
             || page.byte_len() + more.byte_len() > OWNED_PAGE_BYTES
         {
             return;
         }
-        let more = more.slice_clone(0, more.len());
+        let more = self.pages.release(next_page);
         self.edit_page(path, |page| page.extend_from_page(&more));
         self.recent.clear();
         self.spans.remove(&next, Some(&next.behind()));
@@ -1080,7 +1152,7 @@ impl LargeFileStore {
                 byte_start,
                 byte_end,
             }) => (orig_start, count, byte_start, byte_end),
-            Some(LineSpan::Owned(_)) => {
+            Some(LineSpan::Owned { .. }) => {
                 let second = self.edit_page(&path, |page| {
                     page.replace_line(off, bytes_with_nul);
                     // Many lines that grew: the page must not grow with all of them.
@@ -1088,9 +1160,7 @@ impl LargeFileStore {
                         .then(|| page.split_half())
                 });
                 if let Some(Some(second)) = second {
-                    self.recent.clear();
-                    self.spans
-                        .splice(&path.behind(), 0, [LineSpan::Owned(second)]);
+                    self.insert_page(&path.behind(), second);
                 }
                 return;
             }
@@ -1100,8 +1170,8 @@ impl LargeFileStore {
 
         if cnt == 1 {
             let page = OwnedPage::from_single_line(bytes_with_nul);
-            self.spans
-                .update(&path, |span| *span = LineSpan::Owned(page));
+            let span = new_page_span(&mut self.pages, page);
+            self.set_span(&path, lnum, span);
             self.join_with_next(&path);
             if let Some(previous) = self
                 .locate(lnum)
@@ -1121,9 +1191,9 @@ impl LargeFileStore {
                 .filter(|_| b_start != u64::MAX)
                 .map(|len| b_start + len);
             let rest = self.make_file_span(orig + 1, cnt - 1, next_start, Some(b_end));
-            self.spans.update(&path, |span| *span = rest);
             self.edit_page(&previous, |page| page.push_line(bytes_with_nul));
             self.recent.border_moved(lnum, lnum + 1);
+            self.set_span(&path, lnum + 1, rest);
             return;
         }
         if off == cnt - 1
@@ -1139,7 +1209,8 @@ impl LargeFileStore {
         if off > 0 {
             parts.push(self.make_file_span(orig, off, Some(b_start), None));
         }
-        parts.push(LineSpan::Owned(OwnedPage::from_single_line(bytes_with_nul)));
+        let page = OwnedPage::from_single_line(bytes_with_nul);
+        parts.push(new_page_span(&mut self.pages, page));
         if off + 1 < cnt {
             parts.push(self.make_file_span(orig + off + 1, cnt - off - 1, None, Some(b_end)));
         }
@@ -1169,17 +1240,17 @@ impl LargeFileStore {
         after_lnum: i32,
         bytes_with_nul: &[u8],
     ) {
-        let Some(span) = self.spans.get(path) else {
+        let Some(&span) = self.spans.get(path) else {
             return;
         };
         let len = span.len() as usize;
-        let file = match *span {
-            LineSpan::Owned(ref page) if !page.is_full() => {
+        let file = match span {
+            LineSpan::Owned { page, .. } if !self.pages.get(page).is_full() => {
                 self.edit_page(path, |page| page.insert_line(at, bytes_with_nul));
                 self.recent.resized(after_lnum - at as i32 + 1, 1);
                 return;
             }
-            LineSpan::Owned(_) => None,
+            LineSpan::Owned { .. } => None,
             LineSpan::File {
                 orig_start,
                 count,
@@ -1187,7 +1258,6 @@ impl LargeFileStore {
                 byte_end,
             } => Some((orig_start, count, byte_start, byte_end)),
         };
-        let new_page = |line| LineSpan::Owned(OwnedPage::from_single_line(line));
         if at == len
             && let Some(next) = self.page_with_room(self.spans.next(path))
         {
@@ -1195,21 +1265,21 @@ impl LargeFileStore {
             self.recent.resized(after_lnum + 1, 1);
             return;
         }
-        self.recent.clear();
+        let line = || OwnedPage::from_single_line(bytes_with_nul);
         if at == 0 {
-            self.spans.splice(path, 0, [new_page(bytes_with_nul)]);
+            self.insert_page(path, line());
         } else if at == len {
             // Bulk appends come here once per page; the lines of a full page are not copied.
-            self.spans
-                .splice(&path.behind(), 0, [new_page(bytes_with_nul)]);
+            self.insert_page(&path.behind(), line());
         } else if let Some((orig, cnt, b_start, b_end)) = file {
             let before = at as u32;
             let cut = self.orig_line_byte_offset(orig + before);
             let parts = [
                 self.make_file_span(orig, before, Some(b_start), cut),
-                new_page(bytes_with_nul),
+                new_page_span(&mut self.pages, line()),
                 self.make_file_span(orig + before, cnt - before, cut, Some(b_end)),
             ];
+            self.recent.clear();
             self.spans.splice(path, 1, parts);
         } else {
             let second = self.edit_page(path, |page| {
@@ -1221,14 +1291,14 @@ impl LargeFileStore {
                 second
             });
             if let Some(second) = second {
-                self.spans
-                    .splice(&path.behind(), 0, [LineSpan::Owned(second)]);
+                self.insert_page(&path.behind(), second);
             }
         }
     }
 
-    /// Deletes lines `from..to` (0-based) of the span at `path`, not all of them.
-    fn delete_in_span(&mut self, path: &SpanPath, from: u32, to: u32) {
+    /// Deletes lines `from..to` (0-based) of the span at `path`, not all of them. The span starts
+    /// at line `first`.
+    fn delete_in_span(&mut self, path: &SpanPath, first: i32, from: u32, to: u32) {
         let file = match self.spans.get(path) {
             Some(&LineSpan::File {
                 orig_start,
@@ -1236,7 +1306,7 @@ impl LargeFileStore {
                 byte_start,
                 byte_end,
             }) => (orig_start, count, byte_start, byte_end),
-            Some(LineSpan::Owned(_)) => {
+            Some(LineSpan::Owned { .. }) => {
                 self.edit_page(path, |page| page.drain_range(from as usize, to as usize));
                 return;
             }
@@ -1251,7 +1321,7 @@ impl LargeFileStore {
                 self.spans.splice(path, 1, [front, back]);
             }
             (Some(rest), None) | (None, Some(rest)) => {
-                self.spans.update(path, |span| *span = rest);
+                self.set_span(path, first, rest);
             }
             (None, None) => {}
         }
@@ -1269,17 +1339,18 @@ impl LargeFileStore {
         let (first_len, last_len) = (len(&first), len(&last));
         let (from, to) = (from as u32, to as u32 + 1);
         if first == last && to - from < first_len {
-            self.delete_in_span(&first, from, to);
+            self.delete_in_span(&first, start - from as i32, from, to);
             self.recent
                 .resized(start - from as i32, from as i32 - to as i32);
         } else {
             self.recent.clear();
+            self.release_pages(&first, start - from as i32, start..=end);
             // Shortening the two outer spans keeps their places.
             if from > 0 {
-                self.delete_in_span(&first, from, first_len);
+                self.delete_in_span(&first, start - from as i32, from, first_len);
             }
             if to < last_len {
-                self.delete_in_span(&last, 0, to);
+                self.delete_in_span(&last, end + 1 - to as i32, 0, to);
             }
             let from = if from > 0 { first.behind() } else { first };
             let to = if to < last_len { last } else { last.behind() };
@@ -1288,7 +1359,8 @@ impl LargeFileStore {
         self.marked.shift_delete(start, end);
         if self.total_lines() == 0 {
             self.recent.clear();
-            self.spans = SumTree::new(vec![LineSpan::Owned(OwnedPage::from_single_line(&[0]))]);
+            let page = OwnedPage::from_single_line(&[0]);
+            self.spans = SumTree::new(vec![new_page_span(&mut self.pages, page)]);
         }
     }
 
@@ -1412,7 +1484,8 @@ impl LargeFileStore {
                         });
                     }
                 }
-                LineSpan::Owned(page) => {
+                &LineSpan::Owned { page, .. } => {
+                    let page = self.pages.get(page);
                     planned += page.byte_len() + page.len() as u64;
                     plan.push(WritePiece::OwnedSlice {
                         page,
@@ -1578,7 +1651,9 @@ impl LargeFileStore {
                 let bytes = end.checked_sub(*byte_start)? as i64;
                 size + bytes + i64::from(lines) * (eol - file_eol)
             }
-            LineSpan::Owned(page) => page
+            &LineSpan::Owned { page, .. } => self
+                .pages
+                .get(page)
                 .lines
                 .iter()
                 .take(lines as usize)
@@ -1596,9 +1671,9 @@ impl LargeFileStore {
             return None;
         }
         let mut line = before.lines;
-        match self.spans.get(&path)? {
-            LineSpan::Owned(page) => {
-                for &(_, len) in &page.lines {
+        match *self.spans.get(&path)? {
+            LineSpan::Owned { page, .. } => {
+                for &(_, len) in &self.pages.get(page).lines {
                     let len = i64::from(len) + eol - 1;
                     if rest < len {
                         return Some((line, rest));
@@ -1608,7 +1683,7 @@ impl LargeFileStore {
                 }
                 None
             }
-            &LineSpan::File {
+            LineSpan::File {
                 orig_start,
                 count,
                 byte_start,
@@ -1740,7 +1815,8 @@ impl LargeFileStore {
                         chunk_lo = chunk_hi;
                     }
                 }
-                LineSpan::Owned(page) => {
+                &LineSpan::Owned { page, .. } => {
+                    let page = self.pages.get(page);
                     let cloned = if sub_lo == 0 && sub_hi as usize == page.len() {
                         page.clone()
                     } else {
@@ -2005,7 +2081,8 @@ where
         {
             let take = (span.len() as usize - off).min(count - emitted);
             match span {
-                LineSpan::Owned(page) => {
+                &LineSpan::Owned { page, .. } => {
+                    let page = s.pages.get(page);
                     for &(st, ln) in &page.lines[off..off + take] {
                         let ptr = page.data[st as usize..].as_ptr();
                         cb(emitted, ptr, (ln as usize).saturating_sub(1));
@@ -2373,11 +2450,14 @@ mod tests {
             }
             assert_eq!(s.total_lines() as usize, model.len());
             let probe = random(model.len());
-            assert_eq!(
-                line(&mut s, probe as i32 + 1),
-                model[probe],
-                "round {round}"
-            );
+            // The lines around the change too: their spans are remembered.
+            for probe in (at.saturating_sub(2)..(at + 3).min(model.len())).chain([probe]) {
+                assert_eq!(
+                    line(&mut s, probe as i32 + 1),
+                    model[probe],
+                    "round {round}"
+                );
+            }
             if round % 60 == 0 {
                 for dos in [0, 1] {
                     let size = |line: &Vec<u8>| line.len() as i32 + 1 + dos;
@@ -2395,6 +2475,9 @@ mod tests {
         for (i, expected) in model.iter().enumerate() {
             assert_eq!(&line(&mut s, i as i32 + 1), expected);
         }
+        let spans = s.spans.iter_from(s.spans.first());
+        let page_spans = spans.filter(|span| matches!(span, LineSpan::Owned { .. }));
+        assert_eq!(s.pages.in_use(), page_spans.count());
     }
 
     #[test]
