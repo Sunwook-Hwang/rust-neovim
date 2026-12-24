@@ -4051,7 +4051,7 @@ pub unsafe fn reovim_findmatchlimit(
     }
 }
 fn set_char_search_from_args(eval_args: crate::value::EvalArgs<'_>) {
-    let Some(dict) = eval_args.check_dict(0) else {
+    let Some(dict) = eval_args.dict(0) else {
         return;
     };
     let mut number_buffer = [0u8; 65];

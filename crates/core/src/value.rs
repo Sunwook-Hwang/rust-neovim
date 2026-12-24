@@ -550,6 +550,17 @@ impl<'a> EvalArgs<'a> {
         self.args.as_ptr().cast_mut()
     }
 
+    /// The Vimscript `Dict` in argument `idx`, or `None`: with the type error of
+    /// `tv_check_for_dict_arg()` for another type, silently for a null `Dict`.
+    #[inline]
+    pub fn dict(self, idx: usize) -> Option<DictRef<'a>> {
+        let slot = self.args.get(idx)?;
+        if slot.kind == DICT {
+            return slot.as_dict().map(DictRef);
+        }
+        self.check_dict(idx)
+    }
+
     /// Validates that argument `idx` is a non-null Vimscript `Dict` (emitting the standard
     /// Neovim type error if not) and returns a borrowed [`DictRef`] when valid.
     #[inline]
@@ -2236,8 +2247,7 @@ kernel!(list_flatten, reovim_tv_list_flatten, (l: *mut List, first_item: *mut Li
                 list_drop(l, item, item); list_extend(l, inner, next);
                 if maxdepth > 0 {
                     let start = if (*item).prev.is_null() { (*l).first } else { (*(*item).prev).next };
-                    // C reads inner->lv_len here (non-NULL is its positive-depth input contract).
-                    list_flatten(l, start, i64::from((*inner).len), maxdepth - 1);
+                    list_flatten(l, start, i64::from(list_len(inner)), maxdepth - 1);
                 }
                 (*item).value.clear(); crate::allocation::xfree(item.cast());
             }

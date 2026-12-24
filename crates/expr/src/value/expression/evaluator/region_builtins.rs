@@ -357,7 +357,7 @@ fn for_each_region_line(
     args: &mut [Value],
     need_block: impl Fn(RegionKind, Pos, Pos, i32) -> bool,
     need_line: impl Fn(bool) -> bool,
-    mut visit: impl FnMut(&RegionSetup, i32, &[u8], Option<&RegionBlock<'_>>),
+    mut visit: impl FnMut(&[Value], &RegionSetup, i32, &[u8], Option<&RegionBlock<'_>>),
 ) {
     // SAFETY: Saves/restores main-thread `curbuf`/`virtual_op` around region traversal and
     // reads valid memline buffers and `BlockDefinition` pointers for each validated line.
@@ -428,7 +428,7 @@ fn for_each_region_line(
                     text_offset,
                 }
             });
-            visit(&setup, line_number, line_bytes, block.as_ref());
+            visit(args, &setup, line_number, line_bytes, block.as_ref());
         }
         *BUFFER = saved;
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
@@ -447,7 +447,7 @@ pub(crate) fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
                 || (kind == RegionKind::Charwise && (line == first.line || line == last.line))
         },
         |has_block| !has_block,
-        |_, _, line_bytes, block| {
+        |_, _, _, line_bytes, block| {
             let Some(list) = out_list.as_mut() else {
                 return;
             };
@@ -499,16 +499,19 @@ const fn empty_block_def() -> BlockDefinition {
 }
 
 pub(crate) fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
-    let allow_eol = args
-        .get(2)
-        .and_then(safe_tv::dict_ref)
-        .is_some_and(|d| FacadeDictRef::from_ref(d).get_bool(c"eol", 0));
+    let mut allow_eol = None;
     safe_tv::ListOut::alloc_ret(result, -3);
     for_each_region_line(
         args,
         |kind, _, _, _| kind != RegionKind::Linewise,
         |_| true,
-        |setup, line_number, line_bytes, block| {
+        |args, setup, line_number, line_bytes, block| {
+            // Read once, after the other arguments are found valid.
+            let allow_eol = *allow_eol.get_or_insert_with(|| {
+                args.get(2)
+                    .and_then(safe_tv::dict_ref)
+                    .is_some_and(|d| FacadeDictRef::from_ref(d).get_bool(c"eol", 0))
+            });
             let (left, right) = compute_region_range(
                 setup.kind,
                 setup.first,

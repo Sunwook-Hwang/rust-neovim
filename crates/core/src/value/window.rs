@@ -1278,7 +1278,7 @@ fn f_win_findbuf(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 export!(eval reovim_f_win_findbuf, f_win_findbuf);
 fn f_win_getid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let nr = args.get(0).map(|v| v.number_or_zero() as i32);
-    let tab_nr = if nr.is_some() {
+    let tab_nr = if nr.is_some_and(|nr| nr > 0) {
         args.get(1).map(|v| v.number_or_zero() as i32)
     } else {
         None

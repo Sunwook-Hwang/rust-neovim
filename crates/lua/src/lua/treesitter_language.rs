@@ -15,7 +15,12 @@ pub(super) fn reovim_ts_language_check(lua: LuaStack, index: i32) -> TsLanguageR
     match retired::reovim_ts_language_lookup(name_bytes) {
         Some(language) => language,
         None => {
-            lua.raise_error([b"no such language: ", name_bytes].concat());
+            // nvim formats the name with `%s`.
+            let shown = name_bytes
+                .split(|&byte| byte == 0)
+                .next()
+                .unwrap_or_default();
+            lua.raise_error([b"no such language: ", shown].concat());
         }
     }
 }

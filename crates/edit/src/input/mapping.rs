@@ -456,14 +456,14 @@ pub(crate) mod host {
     }
     #[inline]
     pub(crate) fn dictionary_string(
-        dictionary: &crate::value::Dict,
+        dictionary: Option<&crate::value::Dict>,
         key: &CStr,
         save: bool,
     ) -> *mut u8 {
-        // SAFETY: `dictionary` is a live `Dict`, `key` is NUL-terminated, and number buffer is static.
+        // SAFETY: `dictionary` is a live `Dict` or null (which has no keys), `key` is NUL-terminated, and number buffer is static.
         unsafe {
             crate::value::reovim_tv_dict_get_string(
-                dictionary,
+                dictionary.map_or(ptr::null(), ptr::from_ref),
                 key.as_ptr().cast(),
                 save,
                 dictionary_number_buffer(),
@@ -1975,7 +1975,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     let dictionary;let abbreviation;
     let mode_text=if (*arguments).kind==VAL_DICT {
         dictionary=(*arguments).data.dict;
-        let mode=host::dictionary_string(&*dictionary,c"mode",false);
+        let mode=host::dictionary_string(dictionary.as_ref(),c"mode",false);
         abbreviation=crate::value::reovim_tv_dict_get_bool(dictionary,c"abbr".as_ptr().cast(),-1) as i32;
         if mode.is_null() || abbreviation<0 {(crate::value::typval_retired::reovim_value_message)(host::missing_entries());return;}
         mode.cast_const()
@@ -1987,10 +1987,10 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     };
     let mode=reovim_get_map_mode_string(mode_text,abbreviation!=0);
     if mode==0 {crate::message::typed_error(host::illegal_mode_format(), mode_text, false);return;}
-    let lhs=host::dictionary_string(&*dictionary,c"lhs",false);
-    let raw=host::dictionary_string(&*dictionary,c"lhsraw",false);
-    let alternate=host::dictionary_string(&*dictionary,c"lhsrawalt",false);
-    let mut right=host::dictionary_string(&*dictionary,c"rhs",false);let mut lua= LUA_REF_NONE;
+    let lhs=host::dictionary_string(dictionary.as_ref(),c"lhs",false);
+    let raw=host::dictionary_string(dictionary.as_ref(),c"lhsraw",false);
+    let alternate=host::dictionary_string(dictionary.as_ref(),c"lhsrawalt",false);
+    let mut right=host::dictionary_string(dictionary.as_ref(),c"rhs",false);let mut lua= LUA_REF_NONE;
     let callback=crate::value::reovim_tv_dict_find(dictionary,c"callback".as_ptr().cast(),8);
     if !callback.is_null() && (*callback).value.kind==VAL_FUNC {
         let function=crate::value::expression::evaluator::userfunc::reovim_user_find_func((*callback).value.data.string);
@@ -2006,7 +2006,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
         silent: crate::value::reovim_tv_dict_get_number_def(dictionary, c"silent".as_ptr().cast(), 0) != 0,
         nowait: crate::value::reovim_tv_dict_get_number_def(dictionary, c"nowait".as_ptr().cast(), 0) != 0,
         replace_keycodes: crate::value::reovim_tv_dict_get_number_def(dictionary, c"replace_keycodes".as_ptr().cast(), 0) != 0,
-        description: host::dictionary_string(&*dictionary, c"desc", true),
+        description: host::dictionary_string(dictionary.as_ref(), c"desc", true),
         ..MapArguments::default()
     };
     let script=crate::value::reovim_tv_dict_get_number_def(dictionary,c"sid".as_ptr().cast(),0) as i32;

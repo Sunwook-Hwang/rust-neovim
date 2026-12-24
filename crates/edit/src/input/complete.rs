@@ -4528,14 +4528,11 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
     let mut user_data = Value::unknown();
     let mut numbuf = [0u8; 65];
     if let Some((dref, dict_ptr)) = value_as_dict(vref) {
-        let Some(word_val) = dref.find_value(b"word") else {
-            return 0;
-        };
-        let empty = dref.get_number_or(b"empty", 0) != 0;
-        let wb = word_val.str_bytes(&mut numbuf).unwrap_or(&[]);
-        if !empty && wb.is_empty() {
-            return 0;
-        }
+        // Every entry is read, and its error given, before an item without a word is refused.
+        let word_val = dref.find_value(b"word");
+        let wb = word_val
+            .and_then(|word| word.str_bytes(&mut numbuf))
+            .unwrap_or(&[]);
         let mut word_range = (0usize, 0usize);
         let mut disp_ranges: [Option<(usize, usize)>; 4] = [None; 4];
         ADD_TV_SCRATCH.with_borrow_mut(|scratch| {
@@ -4575,8 +4572,13 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
             flags |= 16;
         }
         let allow_duplicate = dref.get_number_or(b"dup", 0) != 0;
+        let empty = dref.get_number_or(b"empty", 0) != 0;
         if dref.get_number(b"equal").is_some_and(|n| n != 0) {
             flags |= 8;
+        }
+        if word_val.is_none() || (!empty && word_range.1 == 0) {
+            host::clear_tv(&mut user_data);
+            return 0;
         }
         let result = ADD_TV_SCRATCH.with_borrow(|scratch| {
             let word_slice = &scratch[word_range.0..word_range.1];

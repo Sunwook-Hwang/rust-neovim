@@ -1041,7 +1041,9 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                     );
                 } else {
                     let dictionary = (*value).data.dict;
-                    (*dictionary).refs += 1;
+                    if let Some(dictionary) = dictionary.as_mut() {
+                        dictionary.refs += 1;
+                    }
                     let mut args = [
                         Value {
                             kind: 5,

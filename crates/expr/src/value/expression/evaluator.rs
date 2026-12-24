@@ -4654,12 +4654,6 @@ pub(crate) fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
         safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"msgpackdump()");
         return;
     }
-    let mut namebuf = [0u8; 65];
-    let blob = args
-        .get(1)
-        .filter(|v| v.kind != UNKNOWN)
-        .and_then(|v| safe_tv::get_string_buf(v, &mut namebuf))
-        .is_some_and(|s| s.to_bytes() == b"B");
     let frame = EvaluatorFrame::new();
     // SAFETY: packer buffer ownership transfers to blob or is freed after list encoding.
     unsafe {
@@ -4686,6 +4680,13 @@ pub(crate) fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
         }
         let data = packer.start;
         let len = packer.position.offset_from(data) as usize;
+        // Read after the list: its errors come first.
+        let mut namebuf = [0u8; 65];
+        let blob = args
+            .get(1)
+            .filter(|v| v.kind != UNKNOWN)
+            .and_then(|v| safe_tv::get_string_buf(v, &mut namebuf))
+            .is_some_and(|s| s.to_bytes() == b"B");
         if blob {
             let b = ret.alloc_blob();
             b.array.data = data;
@@ -4974,8 +4975,9 @@ pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
             }
         }
         LIST => {
-            let (idx, error) = safe_tv::get_number_checked(&args[1]);
-            if !error
+            // nvim does not read the index for a null list.
+            if as_list_ref(&args[0]).is_some()
+                && let (idx, false) = safe_tv::get_number_checked(&args[1])
                 && let Some(val) =
                     safe_tv::ListIter::from_index(&args[0], idx as i32).and_then(|mut it| it.next())
             {

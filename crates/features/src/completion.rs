@@ -1743,8 +1743,8 @@ safe_export!(reovim_ExpandOne, (xp:*mut c_void,pattern:*mut u8,original:*mut u8,
 });
 safe_export!(reovim_set_cmd_context, (xp:*mut c_void,text:*mut u8,length:i32,column:i32,use_line:i32) -> (), {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
-    let old = if column < length { *text.add(column as usize) } else { 0 };
-    *text.add(column as usize) = 0;
+    // Only text after the column has to be cut off: an empty `text` is a string constant.
+    let cut = (column < length).then(|| text.add(column as usize).replace(0));
     if use_line != 0 && command_load::<i32>(line,5) == 61 {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_context_for_expr(xp,text.cast(),crate::value::window::COMMAND_SIZE);
     } else if use_line != 0 && command_load::<i32>(line,13) != 0 {
@@ -1764,7 +1764,7 @@ safe_export!(reovim_set_cmd_context, (xp:*mut c_void,text:*mut u8,length:i32,col
     }
     *field::<*mut u8>(xp,crate::options::EXPAND_LINE) = text;
     *field::<i32>(xp,crate::options::EXPAND_COLUMN) = column;
-    *text.add(column as usize) = old;
+    if let Some(old) = cut { *text.add(column as usize) = old; }
 });
 safe_export!(reovim_set_expand_context, (xp:*mut c_void) -> (), {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();

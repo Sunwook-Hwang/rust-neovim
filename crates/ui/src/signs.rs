@@ -669,7 +669,6 @@ pub(crate) fn sign_get_info_dict(sign: &DefinedSign) -> value::DictMut<'static> 
 
 pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) -> i32 {
     let dict_ref = dict.map(reovim_features::safe_facade::DictRef::from_ref);
-    let priority = dict_ref.map_or(-1, |d| d.get_number_def(c"priority", -1) as i32);
     let mut name_buf = [0u8; 65];
     let owned_name = match name {
         Some(_) => None,
@@ -711,6 +710,7 @@ pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) ->
             }
         }
     }
+    let priority = dict_ref.map_or(-1, |d| d.get_number_def(c"priority", -1) as i32);
     sign_define_by_name(
         name_cstr,
         SignDefineAttrs {

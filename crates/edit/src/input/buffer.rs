@@ -2581,7 +2581,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         }
         simplify =
             crate::value::reovim_tv_dict_get_bool(dictionary, c"simplify".as_ptr().cast(), 1) != 0;
-        let setting = crate::input::complete::host::dictionary_string(&*dictionary, c"cursor", false);
+        let setting = crate::input::complete::host::dictionary_string(dictionary.as_ref(), c"cursor", false);
         if !setting.is_null() {
             let text = CStr::from_ptr(setting.cast()).to_bytes();
             if let Some(mode) = parse_getchar_cursor_option(text) {
