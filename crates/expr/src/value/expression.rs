@@ -3032,46 +3032,118 @@ pub fn reovim_f_reduce(args: &mut [Value], ret: &mut Value) {
 
 pub use crate::value::abi_types::EvalFuncData;
 
-macro_rules! list_builtin_entry {
-    ($c_name:literal, $entry:ident, $reovim:ident $(, $extra:expr)*) => {
-        /// # Safety
-        /// Retains Neovim's `eval/list.c` VimLFunc C entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry(
-            argvars: *mut Value,
-            rettv: *mut Value,
-            _fptr: EvalFuncData,
-        ) {
-            // SAFETY: Caller guarantees `argvars` is `UNKNOWN`-terminated and `rettv` is writable.
-            let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(argvars), &mut *rettv) };
-            $reovim(args, ret $(, $extra)*)
-        }
-    };
+// The slots of the builtin function table in reovim-state that this module fills: the generated table names
+// them as `extern "C"` functions.
+
+/// `filter()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_filter(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_filter_map(args, ret, 0);
 }
 
-list_builtin_entry!("f_filter", entry_f_filter, reovim_filter_map, 0);
-list_builtin_entry!("f_map", entry_f_map, reovim_filter_map, 1);
-list_builtin_entry!("f_mapnew", entry_f_mapnew, reovim_filter_map, 2);
-list_builtin_entry!("f_foreach", entry_f_foreach, reovim_filter_map, 3);
-list_builtin_entry!("f_add", entry_f_add, reovim_f_add);
-list_builtin_entry!("f_count", entry_f_count, reovim_f_count);
-list_builtin_entry!(
-    "f_extend",
-    entry_f_extend,
-    reovim_extend,
-    c"extend() argument",
-    false
-);
-list_builtin_entry!(
-    "f_extendnew",
-    entry_f_extendnew,
-    reovim_extend,
-    c"extendnew() argument",
-    true
-);
-list_builtin_entry!("f_insert", entry_f_insert, reovim_f_insert);
-list_builtin_entry!("f_remove", entry_f_remove, reovim_f_remove);
-list_builtin_entry!("f_reverse", entry_f_reverse, reovim_f_reverse);
+/// `map()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_map(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_filter_map(args, ret, 1);
+}
+
+/// `mapnew()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_mapnew(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_filter_map(args, ret, 2);
+}
+
+/// `foreach()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_foreach(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_filter_map(args, ret, 3);
+}
+
+/// `add()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_add(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_f_add(args, ret);
+}
+
+/// `count()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_count(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_f_count(args, ret);
+}
+
+/// `extend()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_extend(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_extend(args, ret, c"extend() argument", false);
+}
+
+/// `extendnew()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_extendnew(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_extend(args, ret, c"extendnew() argument", true);
+}
+
+/// `insert()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_insert(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_f_insert(args, ret);
+}
+
+/// `remove()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_remove(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_f_remove(args, ret);
+}
+
+/// `reverse()`.
+/// # Safety
+/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_reverse(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
+    // SAFETY: as above, and the table's caller keeps both for the call.
+    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
+    reovim_f_reverse(args, ret);
+}
 
 #[cfg(test)]
 mod safe_helper_tests {
