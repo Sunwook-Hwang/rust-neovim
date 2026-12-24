@@ -66,6 +66,29 @@ pub enum TypedPayload {
     Partial(*mut expr_types::Partial),
 }
 
+impl TypedPayload {
+    /// The kind and the member of the union that belong together: the mirror of [`Value::payload`].
+    #[inline]
+    const fn sealed(self) -> (i32, Payload) {
+        match self {
+            Self::Unknown => (UNKNOWN, Payload { number: 0 }),
+            Self::Number(number) => (NUMBER, Payload { number }),
+            Self::Float(float) => (FLOAT, Payload { float }),
+            Self::Bool(small) => (BOOL, Payload { small }),
+            Self::Special(small) => (SPECIAL, Payload { small }),
+            Self::Text(string) => (STRING, Payload { string }),
+            Self::Func(string) => (FUNC, Payload { string }),
+            Self::List(list) => (LIST, Payload { list }),
+            Self::Dict(dict) => (DICT, Payload { dict }),
+            Self::Blob(blob) => (BLOB, Payload { blob }),
+            Self::Partial(partial) => {
+                let pointer = partial.cast();
+                (PARTIAL, Payload { pointer })
+            }
+        }
+    }
+}
+
 const fn null_container(null: bool, kind: i32) -> Option<ScalarSnapshot> {
     if null {
         Some(ScalarSnapshot::NullContainer(kind))
@@ -117,6 +140,22 @@ impl Value {
                 },
             },
         }
+    }
+
+    /// An unlocked value that owns this payload.
+    #[inline]
+    pub const fn new(payload: TypedPayload) -> Self {
+        let (kind, data) = payload.sealed();
+        let lock = 0;
+        Self { kind, lock, data }
+    }
+
+    /// Stores a payload together with its kind and leaves `lock` as it is.
+    ///
+    /// The value owns the payload from here on. What it held before is not released: clear it first.
+    #[inline]
+    pub const fn set_payload(&mut self, payload: TypedPayload) {
+        (self.kind, self.data) = payload.sealed();
     }
 
     /// The payload that the kind of this value selects.

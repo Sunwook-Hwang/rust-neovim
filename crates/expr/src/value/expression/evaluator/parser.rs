@@ -508,8 +508,7 @@ fn lua_callable() -> Value {
         let partial = super::vars::lua_partial();
         if !partial.is_null() {
             (*partial).refs.update(|refs| refs + 1);
-            value.kind = PARTIAL;
-            value.data.pointer = partial.cast();
+            value.set_payload(TypedPayload::Partial(partial));
         }
     }
     value
@@ -612,8 +611,7 @@ fn eval_func(
     let called = get_func_tv(e, (name, length), ret, cursor, context, &mut call);
     if !evaluate && ret.kind == UNKNOWN && cursor.peek() == b'(' {
         // What follows is parsed as another call. The value owns its name, so there is none.
-        ret.kind = FUNC;
-        ret.data.string = ptr::null_mut();
+        ret.set_payload(TypedPayload::Func(ptr::null_mut()));
     }
     if evaluate && safe_tv::is_aborting() {
         if called {
@@ -1314,8 +1312,6 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
             }
             LIST => {
                 let list = TypvalRef::from_ref(&*source).as_list_ptr();
-                (*target).kind = LIST;
-                (*target).lock = 0;
                 let out = match list {
                     None => ptr::null_mut(),
                     Some(l) if copy_id != 0 && (*l).copy_id == copy_id => {
@@ -1327,7 +1323,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                     }
                     Some(l) => list_copy(conversion, l, deep, copy_id),
                 };
-                (*target).data.list = out;
+                *target = Value::new(TypedPayload::List(out));
                 if out.is_null() && list.is_some() {
                     result = 0;
                 }
@@ -1335,8 +1331,6 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
             BLOB => blob_copy((*source).blob_ptr(), target),
             DICT => {
                 let dict = TypvalRef::from_ref(&*source).as_dict_ptr();
-                (*target).kind = DICT;
-                (*target).lock = 0;
                 let out = match dict {
                     None => ptr::null_mut(),
                     Some(d) if copy_id != 0 && (*d).copy_id == copy_id => {
@@ -1346,7 +1340,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                     }
                     Some(d) => dict_copy(conversion, d, deep, copy_id),
                 };
-                (*target).data.dict = out;
+                *target = Value::new(TypedPayload::Dict(out));
                 if out.is_null() && dict.is_some() {
                     result = 0;
                 }
@@ -2343,7 +2337,7 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
         let tv = ptr::addr_of!((*item).value);
         match (*tv).kind {
             FUNC => {
-                let name = (*tv).data.string;
+                let name = (*tv).text_ptr();
                 if name.is_null() {
                     *length = 0;
                     crate::value::host::empty().cast_mut()
@@ -2535,7 +2529,7 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
         if !last.is_null() {
             let n = scan(0);
             if n > 0 {
-                let old = (*last).value.data.string;
+                let old = (*last).value.text_ptr();
                 let old_len = if old.is_null() {
                     0
                 } else {
@@ -2546,7 +2540,7 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
                     old_len + n + 1,
                 )
                 .cast::<u8>();
-                (*last).value.data.string = out;
+                (*last).value.set_owned_string(out);
                 let tail = out.add(old_len);
                 ptr::copy_nonoverlapping(source, tail, n);
                 *tail.add(n) = 0;
@@ -3042,13 +3036,7 @@ pub(super) fn conv_error_entries(
                     } else {
                         dict.slot.sub(1)
                     };
-                    let mut tv = Value {
-                        kind: STRING,
-                        lock: 0,
-                        data: Payload {
-                            string: (*slot).key.cast_mut(),
-                        },
-                    };
+                    let mut tv = Value::new(TypedPayload::Text((*slot).key.cast_mut()));
                     let key =
                         OwnedXString::from_raw(encode_result(&mut tv, None, EncodeKind::String));
                     let key_bytes = if key.is_null() {
@@ -3786,43 +3774,23 @@ mod fold_option_index_tests {
 
     #[test]
     fn resolve_foldexpr_value_decodes_numbers_strings_and_unknown() {
-        use crate::value::{NUMBER, Payload, STRING, UNKNOWN, Value};
+        use crate::value::{NUMBER, STRING, TypedPayload, UNKNOWN, Value};
 
-        let num = Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: 3 },
-        };
+        let num = Value::new(TypedPayload::Number(3));
         assert_eq!(super::resolve_foldexpr_value(&num), (3, 0));
 
         let mut s_prefixed = *b">2\0";
-        let str_prefixed = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: s_prefixed.as_mut_ptr(),
-            },
-        };
+        let str_prefixed = Value::new(TypedPayload::Text(s_prefixed.as_mut_ptr()));
         assert_eq!(
             super::resolve_foldexpr_value(&str_prefixed),
             (2, i32::from(b'>'))
         );
 
         let mut s_neg = *b"-1\0";
-        let str_neg = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: s_neg.as_mut_ptr(),
-            },
-        };
+        let str_neg = Value::new(TypedPayload::Text(s_neg.as_mut_ptr()));
         assert_eq!(super::resolve_foldexpr_value(&str_neg), (-1, 0));
 
-        let unk = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let unk = Value::new(TypedPayload::Unknown);
         assert_eq!(super::resolve_foldexpr_value(&unk), (0, 0));
     }
 
@@ -3969,7 +3937,7 @@ mod fold_option_index_tests {
     #[test]
     fn swap_string_value_slot_and_let_string_op_match_vim_rules() {
         use super::LetStringOp;
-        use crate::value::{Payload, STRING, Value};
+        use crate::value::{STRING, TypedPayload, Value};
 
         assert_eq!(
             super::parse_let_string_op_bytes(None),
@@ -3989,13 +3957,7 @@ mod fold_option_index_tests {
 
         let mut initial = *b"err1\0";
         let mut next = *b"err2\0";
-        let mut slot = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: initial.as_mut_ptr(),
-            },
-        };
+        let mut slot = Value::new(TypedPayload::Text(initial.as_mut_ptr()));
         assert_eq!(
             super::swap_string_value_slot(&mut slot, core::ptr::null_mut()),
             initial.as_mut_ptr()
@@ -4009,13 +3971,7 @@ mod fold_option_index_tests {
             next.as_mut_ptr()
         );
 
-        let mut null_slot = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: core::ptr::null_mut(),
-            },
-        };
+        let mut null_slot = Value::new(TypedPayload::Text(core::ptr::null_mut()));
         assert_eq!(
             super::swap_string_value_slot(&mut null_slot, core::ptr::null_mut()),
             core::ptr::null_mut()

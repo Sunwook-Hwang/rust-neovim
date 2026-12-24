@@ -1,7 +1,7 @@
 //! Remaining name/path builtin bodies share existing Rust value and user-function kernels.
 use super::*;
-use crate::value::ValueMut;
 use crate::value::expression::safe_tv;
+use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef, TypvalKind, TypvalRef};
 
@@ -300,8 +300,7 @@ pub(crate) fn reovim_remaining_expand(args: &mut [Value; 3], result: &mut Value)
         if err {
             error = true;
         } else if n != 0 {
-            result.kind = LIST;
-            result.data.list = ptr::null_mut();
+            result.set_payload(TypedPayload::List(ptr::null_mut()));
             want_list = true;
         }
     }

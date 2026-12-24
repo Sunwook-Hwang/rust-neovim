@@ -2592,9 +2592,7 @@ evaluation!(init_var_dict, reovim_init_var_dict, (e, dict: *mut Dict, item: *mut
         (*dict).scope = scope;
         (*dict).refs = i32::MAX / 2;
         (*dict).copy_id = 0;
-        (*item).value.data.dict = dict;
-        (*item).value.kind = DICT;
-        (*item).value.lock = 2;
+        (*item).value.set_payload(TypedPayload::Dict(dict)); (*item).value.lock = 2;
         (*item).flags = 5;
         *ptr::addr_of_mut!((*item).key).cast::<u8>() = 0;
         let queue = ptr::addr_of_mut!((*dict).watchers);
@@ -2661,8 +2659,7 @@ evaluation!(set_vim_var_string, reovim_set_vim_var_string, (_e, index: i32, stri
     unsafe {
         let tv = &mut (*eval_host::variable_slot(index)).value;
         TypvalMut::from_mut(tv).clear();
-        tv.kind = STRING;
-        tv.data.string = if string.is_null() {
+        tv.set_payload(TypedPayload::Text(if string.is_null() {
             ptr::null_mut()
         } else {
             let n = if len == -1 {
@@ -2671,7 +2668,7 @@ evaluation!(set_vim_var_string, reovim_set_vim_var_string, (_e, index: i32, stri
                 crate::ffi::libc_ext::strnlen(string.cast(), len as usize)
             };
             duplicate(string, n)
-        };
+        }));
     }
 });
 evaluation!(set_vim_var_list, reovim_set_vim_var_list, (_e, index: i32, list: *mut List) -> (), {
@@ -2679,8 +2676,7 @@ evaluation!(set_vim_var_list, reovim_set_vim_var_list, (_e, index: i32, list: *m
     unsafe {
         let tv = &mut (*eval_host::variable_slot(index)).value;
         TypvalMut::from_mut(tv).clear();
-        tv.kind = LIST;
-        tv.data.list = list;
+        tv.set_payload(TypedPayload::List(list));
         if !list.is_null() {
             (*list).refs += 1;
         }
@@ -2691,8 +2687,7 @@ evaluation!(set_vim_var_dict, reovim_set_vim_var_dict, (_e, index: i32, dict: *m
     unsafe {
         let tv = &mut (*eval_host::variable_slot(index)).value;
         TypvalMut::from_mut(tv).clear();
-        tv.kind = DICT;
-        tv.data.dict = dict;
+        tv.set_payload(TypedPayload::Dict(dict));
         if !dict.is_null() {
             (*dict).refs += 1;
             dict_readonly(dict);
@@ -2704,8 +2699,10 @@ evaluation!(prepare_vimvar, reovim_prepare_vimvar, (e, index: i32, saved: *mut V
     unsafe {
         let item = eval_host::variable_slot(index);
         ptr::copy_nonoverlapping(ptr::addr_of!((*item).value), saved, 1);
-        (*item).value.data.pointer = ptr::null_mut();
-        if (*item).value.kind == UNKNOWN {
+        let value = &mut (*item).value;
+        // `saved` owns the payload now, so the variable keeps only its kind.
+        *value = Value::from_scalar(ScalarSnapshot::NullContainer(value.kind), value.lock);
+        if value.kind == UNKNOWN {
             (crate::value::typval_retired::reovim_value_hash_add)(
                 ptr::addr_of_mut!((*eval_host::vim_dict()).table),
                 ptr::addr_of!((*item).key).cast(),
@@ -2759,21 +2756,21 @@ evaluation!(before_set_vvar, reovim_before_set_vvar, (e, name: *const u8, item: 
                 safe_tv::copy_temporary(&*target, &mut old);
             }
             if (*target).kind == STRING {
-                crate::allocation::xfree((*target).data.string.cast());
-                (*target).data.string = ptr::null_mut();
+                crate::allocation::xfree((*target).text_ptr().cast());
+                (*target).set_empty_string();
                 if copy || (*tv).kind != STRING {
                     let mut buf = [0u8; 65];
                     let s = safe_tv::get_string_buf(&*tv, &mut buf).unwrap_or(c"");
-                    if (*target).data.string.is_null() {
-                        (*target).data.string = duplicate_bytes(s.to_bytes());
+                    if (*target).text_ptr().is_null() {
+                        (*target).set_bytes(s.to_bytes());
                     }
                 } else {
-                    (*target).data.string = (*tv).data.string;
-                    (*tv).data.string = ptr::null_mut();
+                    (*target).set_owned_string((*tv).text_ptr());
+                    (*tv).set_empty_string();
                 }
             } else {
                 let num = safe_tv::number_or_zero(&*tv);
-                (*target).data.number = num;
+                (*target).set_number(num);
                 let bytes = CStr::from_ptr(name.cast()).to_bytes();
                 match classify_vvar_side_effect(bytes, num) {
                     VVarSideEffect::SearchForward(dir) => {
@@ -3132,13 +3129,7 @@ evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e, r
         if (*reader).dict.is_null() {
             false
         } else {
-            let tv = Value {
-                kind: DICT,
-                lock: 0,
-                data: Payload {
-                    dict: (*reader).dict,
-                },
-            };
+            let tv = Value::new(TypedPayload::Dict((*reader).dict));
             gc::reovim_gc_item(&tv, copy_id, hash_stack.cast::<*mut gc::HashStack>().as_mut(), list_stack.cast::<*mut gc::ListStack>().as_mut())
         }
     }
@@ -3600,8 +3591,7 @@ pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
         if list == 0 {
             ValueMut::from_value(ret).set_owned_string(eval_host::submatch_string(index));
         } else {
-            ret.kind = LIST;
-            ret.data.list = eval_host::submatch_list(index);
+            ret.set_payload(TypedPayload::List(eval_host::submatch_list(index)));
         }
     }
 }
@@ -4232,27 +4222,11 @@ const fn coerce_optval_bool(n: i64) -> i32 {
 #[inline]
 fn optval_bool_to_value(boolean: i32, numeric_bool: bool) -> Value {
     if numeric_bool {
-        Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload {
-                number: i64::from(boolean),
-            },
-        }
+        Value::new(TypedPayload::Number(i64::from(boolean)))
     } else if boolean != -1 {
-        Value {
-            kind: BOOL,
-            lock: 0,
-            data: Payload {
-                small: i32::from(boolean == 1),
-            },
-        }
+        Value::new(TypedPayload::Bool(i32::from(boolean == 1)))
     } else {
-        Value {
-            kind: SPECIAL,
-            lock: 0,
-            data: Payload { number: 0 },
-        }
+        Value::new(TypedPayload::Special(0))
     }
 }
 
@@ -4721,7 +4695,6 @@ pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                         Some(PartialQuery::Func | PartialQuery::Name) => {
                             let mut name = partial_name(&frame, partial).cast_const();
                             let is_func = query == Some(PartialQuery::Func);
-                            ret.kind = if is_func { FUNC } else { STRING };
                             if is_func {
                                 if !name.is_null() {
                                     userfunc::func_ref(CStr::from_ptr(name.cast()));
@@ -4732,13 +4705,17 @@ pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                                 )
                                 .cast_const();
                             }
-                            ret.data.string = duplicate(name, garray::string_len(name));
+                            let owned = duplicate(name, garray::string_len(name));
+                            ret.set_payload(if is_func {
+                                TypedPayload::Func(owned)
+                            } else {
+                                TypedPayload::Text(owned)
+                            });
                         }
                         Some(PartialQuery::Dict) => {
                             let dict = (*partial).dict;
                             if !dict.is_null() {
-                                ret.kind = DICT;
-                                ret.data.dict = dict;
+                                ret.set_payload(TypedPayload::Dict(dict));
                                 (*dict).refs += 1;
                             } else {
                                 is_dict = true;
@@ -5012,12 +4989,10 @@ fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, func
                         (*partial).name = raw_owned;
                         userfunc::func_ref(CStr::from_ptr(raw_owned.cast()));
                     }
-                    ret.kind = PARTIAL;
-                    ret.data.pointer = partial.cast();
+                    ret.set_payload(TypedPayload::Partial(partial));
                 } else {
                     let raw_owned = owned.into_raw();
-                    ret.kind = FUNC;
-                    ret.data.string = raw_owned;
+                    ret.set_payload(TypedPayload::Func(raw_owned));
                     userfunc::func_ref(CStr::from_ptr(raw_owned.cast()));
                 }
             }
@@ -5859,20 +5834,12 @@ mod plain_name_tests {
     #[test]
     fn safe_eval_arithmetic_and_validation_helpers() {
         use super::{
-            FLOAT, NUMBER, Payload, STRING, Value, check_can_index_val, eval_addsub_number_val,
-            eval_expr_valid_arg_val, eval_multdiv_number_val,
+            FLOAT, NUMBER, STRING, TypedPayload, Value, check_can_index_val,
+            eval_addsub_number_val, eval_expr_valid_arg_val, eval_multdiv_number_val,
         };
 
-        let num = |n: i64| Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: n },
-        };
-        let flt = |f: f64| Value {
-            kind: FLOAT,
-            lock: 0,
-            data: Payload { float: f },
-        };
+        let num = |n: i64| Value::new(TypedPayload::Number(n));
+        let flt = |f: f64| Value::new(TypedPayload::Float(f));
 
         let mut a = num(10);
         let mut b = num(25);
@@ -5913,13 +5880,7 @@ mod plain_name_tests {
 
         let unk = Value::unknown();
         assert!(!eval_expr_valid_arg_val(&unk));
-        let empty_str = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: core::ptr::null_mut(),
-            },
-        };
+        let empty_str = Value::new(TypedPayload::Text(core::ptr::null_mut()));
         assert!(!eval_expr_valid_arg_val(&empty_str));
         assert!(eval_expr_valid_arg_val(&num(0)));
 
@@ -5932,41 +5893,15 @@ mod plain_name_tests {
     fn eval5_lhs_and_lit_string_and_common_func_arg_plan_helpers() {
         use super::{
             BLOB, CommonFuncArgError, CommonFuncArgsPlan, FLOAT, LIST, LitStringOutcome, NUMBER,
-            Payload, STRING, Value, eval5_check_lhs, parse_lit_string_cstr,
+            STRING, TypedPayload, Value, eval5_check_lhs, parse_lit_string_cstr,
             plan_common_function_args,
         };
 
-        let num = Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: 1 },
-        };
-        let flt = Value {
-            kind: FLOAT,
-            lock: 0,
-            data: Payload { float: 1.5 },
-        };
-        let null_list = Value {
-            kind: LIST,
-            lock: 0,
-            data: Payload {
-                list: core::ptr::null_mut(),
-            },
-        };
-        let null_blob = Value {
-            kind: BLOB,
-            lock: 0,
-            data: Payload {
-                blob: core::ptr::null_mut(),
-            },
-        };
-        let empty_str = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: core::ptr::null_mut(),
-            },
-        };
+        let num = Value::new(TypedPayload::Number(1));
+        let flt = Value::new(TypedPayload::Float(1.5));
+        let null_list = Value::new(TypedPayload::List(core::ptr::null_mut()));
+        let null_blob = Value::new(TypedPayload::Blob(core::ptr::null_mut()));
+        let empty_str = Value::new(TypedPayload::Text(core::ptr::null_mut()));
 
         assert!(eval5_check_lhs(&num, b'+'));
         assert!(eval5_check_lhs(&flt, b'+'));
@@ -6037,9 +5972,9 @@ mod plain_name_tests {
     #[test]
     fn safe_name_end_cluster_number_and_blob_helpers() {
         use super::{
-            LIST, NUMBER, NumberLiteralPrefix, Payload, Value, classify_number_literal, cluster_at,
-            cluster_len_cstr, find_name_end_bytes, format_scoped_var_name, get_blob_byte,
-            is_valid_rand_seed, str2float_prefix, strip_option_prefix,
+            LIST, NUMBER, NumberLiteralPrefix, TypedPayload, Value, classify_number_literal,
+            cluster_at, cluster_len_cstr, find_name_end_bytes, format_scoped_var_name,
+            get_blob_byte, is_valid_rand_seed, str2float_prefix, strip_option_prefix,
         };
 
         assert_eq!(cluster_len_cstr(b""), 0);
@@ -6109,19 +6044,9 @@ mod plain_name_tests {
         assert_eq!(get_blob_byte(b"\x10\x20\x30", 3), None);
         assert_eq!(get_blob_byte(b"\x10\x20\x30", -4), None);
 
-        let num = Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: 1 },
-        };
+        let num = Value::new(TypedPayload::Number(1));
         assert!(!is_valid_rand_seed(&num));
-        let null_list = Value {
-            kind: LIST,
-            lock: 0,
-            data: Payload {
-                list: core::ptr::null_mut(),
-            },
-        };
+        let null_list = Value::new(TypedPayload::List(core::ptr::null_mut()));
         assert!(!is_valid_rand_seed(&null_list));
     }
 
@@ -6129,7 +6054,7 @@ mod plain_name_tests {
     fn exists_target_container_kind_and_partial_query_helpers() {
         use super::{
             BLOB, CompareOp, ContainerKind, DICT, ExistsTarget, LIST, NUMBER, PartialQuery,
-            Payload, Value, classify_exists_target, compare_number_values,
+            TypedPayload, Value, classify_exists_target, compare_number_values,
         };
 
         assert_eq!(
@@ -6297,7 +6222,7 @@ mod plain_name_tests {
     #[test]
     fn skip_var_list_bytes_and_list2fpos_val_are_pure_safe() {
         use super::{
-            LIST, NUMBER, Payload, Position, SkipVarListError, Value, list2fpos_val,
+            LIST, NUMBER, Position, SkipVarListError, TypedPayload, Value, list2fpos_val,
             skip_var_list_bytes,
         };
 
@@ -6327,18 +6252,8 @@ mod plain_name_tests {
         );
 
         let mut pos = Position::default();
-        let num = Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: 1 },
-        };
-        let null_list = Value {
-            kind: LIST,
-            lock: 0,
-            data: Payload {
-                list: core::ptr::null_mut(),
-            },
-        };
+        let num = Value::new(TypedPayload::Number(1));
+        let null_list = Value::new(TypedPayload::List(core::ptr::null_mut()));
         assert!(!list2fpos_val(&num, &mut pos, None, None, 1, None));
         assert!(!list2fpos_val(&null_list, &mut pos, None, None, 1, None));
     }

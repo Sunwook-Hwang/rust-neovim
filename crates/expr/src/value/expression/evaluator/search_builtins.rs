@@ -10,11 +10,7 @@ pub struct Arguments {
     wrapped: i32,
 }
 
-const UNKNOWN_VALUE: Value = Value {
-    kind: UNKNOWN,
-    lock: 0,
-    data: Payload { number: 0 },
-};
+const UNKNOWN_VALUE: Value = Value::new(TypedPayload::Unknown);
 const NOMOVE: i32 = 1;
 const REPEAT: i32 = 2;
 const COUNT: i32 = 4;
@@ -779,8 +775,8 @@ pub mod search_builtins_funcs_retired;
 mod tests {
     use super::{
         AsciiPairScanConfig, AsciiPairScanState, COLUMN, COUNT, END, KEEP, LineScanOutcome, MARK,
-        NOMOVE, NUMBER, Payload, REPEAT, SEARCH_COLUMN, SEARCH_END, SEARCH_START, START, STRING,
-        SUBPAT, TypvalRef, UNKNOWN_VALUE, Value, build_pair_patterns, invalid_pair_flags,
+        NOMOVE, NUMBER, REPEAT, SEARCH_COLUMN, SEARCH_END, SEARCH_START, START, STRING, SUBPAT,
+        TypedPayload, TypvalRef, UNKNOWN_VALUE, Value, build_pair_patterns, invalid_pair_flags,
         invalid_search_flags, is_multibyte_cluster_at, scan_line_ascii_pair,
         search_options_from_flags, skip_is_trivially_false, skip_is_valid_expr,
     };
@@ -820,16 +816,8 @@ mod tests {
     #[test]
     fn skip_is_trivially_false_checks_none_zero_and_empty_strings() {
         assert!(skip_is_trivially_false(None));
-        let zero_num = Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
-        let nonzero_num = Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: 1 },
-        };
+        let zero_num = Value::new(TypedPayload::Number(0));
+        let nonzero_num = Value::new(TypedPayload::Number(1));
         assert!(skip_is_trivially_false(Some(TypvalRef::from_ref(
             &zero_num
         ))));
@@ -839,27 +827,9 @@ mod tests {
 
         let s_zero = b"0\0";
         let s_one = b"1\0";
-        let str_null = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: ptr::null_mut(),
-            },
-        };
-        let str_zero = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: s_zero.as_ptr().cast_mut(),
-            },
-        };
-        let str_one = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: s_one.as_ptr().cast_mut(),
-            },
-        };
+        let str_null = Value::new(TypedPayload::Text(ptr::null_mut()));
+        let str_zero = Value::new(TypedPayload::Text(s_zero.as_ptr().cast_mut()));
+        let str_one = Value::new(TypedPayload::Text(s_one.as_ptr().cast_mut()));
         assert!(skip_is_trivially_false(Some(TypvalRef::from_ref(
             &str_null
         ))));
@@ -873,34 +843,12 @@ mod tests {
 
     #[test]
     fn skip_is_valid_expr_rejects_unknown_and_empty_strings() {
-        let zero_num = Value {
-            kind: NUMBER,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
-        let empty_str = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: ptr::null_mut(),
-            },
-        };
+        let zero_num = Value::new(TypedPayload::Number(0));
+        let empty_str = Value::new(TypedPayload::Text(ptr::null_mut()));
         let empty_lit = b"\0";
-        let empty_nonnull = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: empty_lit.as_ptr().cast_mut(),
-            },
-        };
+        let empty_nonnull = Value::new(TypedPayload::Text(empty_lit.as_ptr().cast_mut()));
         let expr_lit = b"1\0";
-        let valid_expr = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: expr_lit.as_ptr().cast_mut(),
-            },
-        };
+        let valid_expr = Value::new(TypedPayload::Text(expr_lit.as_ptr().cast_mut()));
         assert!(!skip_is_valid_expr(&UNKNOWN_VALUE));
         assert!(!skip_is_valid_expr(&empty_str));
         assert!(!skip_is_valid_expr(&empty_nonnull));

@@ -4,7 +4,7 @@
 //! expression builtins (`f_abs`, `f_and`, `f_empty`, `f_len`, `f_range`, `f_srand`, etc.) and
 //! internal evaluator kernels operate on safe `&Value`, `&mut Value`, and `&[Value]` slices.
 use super::*;
-use crate::value::{ListMut, ScalarSnapshot, ValueMut, ValueRef};
+use crate::value::{ListMut, ScalarSnapshot, TypedPayload, ValueMut, ValueRef};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 
@@ -151,14 +151,13 @@ pub(crate) fn get_number_checked(v: &Value) -> (i64, bool) {
 /// Writes an integer result into a pre-initialized `NUMBER` `Value`.
 #[inline]
 pub(crate) fn set_number(ret: &mut Value, n: i64) {
-    ret.data.number = n;
+    ret.set_number(n);
 }
 
 /// Writes a `FLOAT` result into `ret`.
 #[inline]
 pub(crate) fn set_float(ret: &mut Value, f: f64) {
-    ret.kind = FLOAT;
-    ret.data.float = f;
+    ret.set_payload(TypedPayload::Float(f));
 }
 
 /// Writes an owned heap-allocated copy of `bytes` as a `STRING` into `ret`.
@@ -177,14 +176,14 @@ pub(crate) fn append_string(a: &mut Value, tail: &CStr) -> bool {
     // SAFETY: a STRING value owns its NUL-terminated `xmalloc` string or holds null; `tail` cannot
     // lie in it, which `a` borrows exclusively.
     unsafe {
-        if a.data.string.is_null() {
+        let text = a.text_ptr();
+        if text.is_null() {
             return false;
         }
-        let len = garray::string_len(a.data.string);
-        let grown = evaluator::retired::hosts::xrealloc(a.data.string.cast(), len + tail.len())
-            .cast::<u8>();
+        let len = garray::string_len(text);
+        let grown = evaluator::retired::hosts::xrealloc(text.cast(), len + tail.len()).cast::<u8>();
         ptr::copy_nonoverlapping(tail.as_ptr(), grown.add(len), tail.len());
-        a.data.string = grown;
+        a.set_payload(TypedPayload::Text(grown));
     }
     true
 }
@@ -619,7 +618,7 @@ pub(crate) fn blob_bytes(v: &Value) -> &[u8] {
     if is_null_container(v, BLOB) {
         return &[];
     }
-    // SAFETY: `v.kind == BLOB` and `!v.data.blob.is_null()`; `array.data` is valid for `len` bytes.
+    // SAFETY: `v` holds a Blob that is not null; `array.data` is valid for `len` bytes.
     unsafe {
         let b = v.blob_ptr();
         let len = blob_len(b);
@@ -637,7 +636,7 @@ pub(crate) fn with_blob_mut<R>(v: &Value, f: impl FnOnce(&mut Blob) -> R) -> Opt
     if is_null_container(v, BLOB) {
         return None;
     }
-    // SAFETY: `v.kind == BLOB` and `!v.data.blob.is_null()` on the single-threaded editor runtime.
+    // SAFETY: `v` holds a Blob that is not null on the single-threaded editor runtime.
     Some(f(unsafe { &mut *v.blob_ptr() }))
 }
 
@@ -692,9 +691,9 @@ pub(crate) fn list_insert_at(list_val: &Value, item: &Value, before: Option<i64>
     if is_null_container(list_val, LIST) {
         return false;
     }
-    // SAFETY: `!is_null_container(list_val, LIST)` guarantees `list_val.data.list` is live; `item` is borrowed.
+    // SAFETY: `!is_null_container(list_val, LIST)` guarantees that the List is live; `item` is borrowed.
     unsafe {
-        let l = list_val.data.list;
+        let l = list_val.list_ptr();
         match before {
             None => {
                 list_insert_tv(l, item, ptr::null_mut());

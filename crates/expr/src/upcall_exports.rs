@@ -335,7 +335,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
     expr: *mut c_void,
     single_match: *mut reovim_text::regex_types::Match,
 ) -> *mut u8 {
-    use crate::value::{Payload, StaticList10, Value};
+    use crate::value::{StaticList10, TypedPayload, Value};
     thread_local! {
         static ACTIVE_SINGLE_MATCH: core::cell::Cell<*mut reovim_text::regex_types::Match> =
             const { core::cell::Cell::new(core::ptr::null_mut()) };
@@ -360,7 +360,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
             if !varargs && count <= skip {
                 return skip;
             }
-            let list = (*argv.offset(skip as isize)).data.list;
+            let list = (*argv.offset(skip as isize)).list_ptr();
             crate::value::reovim_tv_list_init_static10(list.cast::<StaticList10>());
             let m = ACTIVE_SINGLE_MATCH.get();
             let mut item = (*list).first;
@@ -370,8 +370,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
                     Some(len) => crate::allocation::xmemdupz((*m).start[i].cast(), len),
                     None => core::ptr::null_mut(),
                 };
-                (*item).value.kind = 2;
-                (*item).value.data.string = s;
+                (*item).value.set_payload(TypedPayload::Text(s));
                 item = (*item).next;
             }
             skip + 1
@@ -405,20 +404,9 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
             },
             items: [EMPTY_ITEM; 10],
         };
-        let mut ret = Value {
-            kind: 2,
-            lock: 0,
-            data: Payload {
-                string: core::ptr::null_mut(),
-            },
-        };
-        let mut args = [Value {
-            kind: 0,
-            lock: 0,
-            data: Payload { number: 0 },
-        }; 2];
-        args[0].kind = 4;
-        args[0].data.list = &mut matched.list;
+        let mut ret = Value::new(TypedPayload::Text(core::ptr::null_mut()));
+        let mut args = [Value::new(TypedPayload::Unknown); 2];
+        args[0].set_payload(TypedPayload::List(&mut matched.list));
         if matches!((*expr).kind, 3 | 9) {
             #[repr(C, align(8))]
             struct FuncExeBuf([u8; 64]);
@@ -448,7 +436,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
         if matched.list.len > 0 {
             let mut item = matched.list.first;
             while !item.is_null() {
-                crate::allocation::xfree((*item).value.data.string.cast());
+                crate::allocation::xfree((*item).value.text_ptr().cast());
                 item = (*item).next;
             }
         }

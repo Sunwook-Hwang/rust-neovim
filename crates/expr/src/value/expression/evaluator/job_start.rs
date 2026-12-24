@@ -240,6 +240,7 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             }
         }
         let env = job_environment::reovim_job_environment(environment, clear, pty, true, term_name);
+        let mut status = result.as_number().unwrap_or(0);
         let channel = funcs_retired::native::reovim_channel_job_start_native(
             argv,
             ptr::null(),
@@ -255,8 +256,9 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             width,
             height,
             env,
-            ptr::addr_of_mut!(result.data.number),
+            &mut status,
         );
+        result.set_number(status);
         if channel.is_null() {
             return;
         }
@@ -264,7 +266,7 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             funcs_retired::native::reovim_channel_create_event_native(channel, ptr::null());
             return;
         }
-        if result.data.number <= 0 {
+        if status <= 0 {
             return;
         }
         let pid = *channel.add(CHANNEL_PID_OFFSET).cast::<i32>();

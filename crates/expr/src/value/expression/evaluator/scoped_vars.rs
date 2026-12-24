@@ -1,6 +1,7 @@
 //! `getbufvar()`, `getwinvar()`, `gettabvar()` and their setters: variables and options of a
 //! buffer, window or tab page other than the current one.
 use super::*;
+use crate::value::TypedPayload;
 use crate::value::window::{SwitchWin, find_win_by_nr_live_view, host, tab_scope};
 use reovim_base::arena::TabpageId;
 use reovim_base::tabpage_store;
@@ -57,11 +58,7 @@ impl Scope<'_> {
             if dict.is_null() {
                 return false;
             }
-            let options = Value {
-                kind: DICT,
-                lock: 0,
-                data: Payload { dict },
-            };
+            let options = Value::new(TypedPayload::Dict(dict));
             options.clone_into(ret);
             return true;
         }
@@ -145,8 +142,7 @@ fn value_or_default(
     lookup: impl FnOnce(&mut Value) -> bool,
 ) {
     let _emsg_off = EmsgOffGuard::enter();
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    ret.set_payload(TypedPayload::Text(ptr::null_mut()));
     if !lookup(ret)
         && let Some(default) = default
     {

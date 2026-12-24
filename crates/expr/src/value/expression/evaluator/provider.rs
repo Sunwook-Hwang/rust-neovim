@@ -2,7 +2,7 @@
 use super::*;
 pub use crate::value::expr_types::StackEntry;
 use crate::value::expression::safe_tv;
-use crate::value::{ListMut, ScalarSnapshot};
+use crate::value::{ListMut, ScalarSnapshot, TypedPayload};
 use core::cell::RefCell;
 use core::ffi::CStr;
 use reovim_base::editor_globals::SharedCStr;
@@ -166,23 +166,13 @@ fn provider_call(
     let arg_ptr = arguments.as_mut().map_or(ptr::null_mut(), ListMut::as_ptr);
     let mut args = [
         match method {
-            Some(m) => Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload {
-                    string: m.as_ptr().cast_mut().cast(),
-                },
-            },
+            Some(m) => Value::new(TypedPayload::Text(m.as_ptr().cast_mut().cast())),
             None => Value::from_scalar(ScalarSnapshot::NullContainer(STRING), 0),
         },
         if arg_ptr.is_null() {
             Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0)
         } else {
-            Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list: arg_ptr },
-            }
+            Value::new(TypedPayload::List(arg_ptr))
         },
         Value::unknown(),
     ];

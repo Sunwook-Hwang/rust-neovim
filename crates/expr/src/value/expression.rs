@@ -5,7 +5,7 @@ pub mod evaluator;
 pub(crate) mod safe_tv;
 pub mod text;
 use crate::grapheme::reovim_cluster_len;
-use crate::value::ValueMut;
+use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
 use reovim_state::typed_refs::LiveBuffer;
@@ -1120,8 +1120,7 @@ pub(crate) fn flatten_common(
                 false,
                 crate::value::expression::evaluator::retired::get_copyID(),
             );
-            ret.kind = LIST;
-            ret.data.list = copied;
+            ret.set_payload(TypedPayload::List(copied));
             if copied.is_null() {
                 return;
             }
@@ -1702,11 +1701,7 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
         }
         list_extend(one, two, item);
         if is_new {
-            *ret = Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list: one },
-            };
+            *ret = Value::new(TypedPayload::List(one));
         } else {
             copy_temporary(&args[0], ret);
         }
@@ -1767,11 +1762,7 @@ fn extend_dict(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
         };
         dict_extend(one, two, action_cstr.as_ptr().cast());
         if is_new {
-            *ret = Value {
-                kind: DICT,
-                lock: 0,
-                data: Payload { dict: one },
-            };
+            *ret = Value::new(TypedPayload::Dict(one));
         } else {
             copy_temporary(&args[0], ret);
         }
@@ -1986,8 +1977,7 @@ pub(crate) fn callback_store(cb: &Callback, tv: &mut Value) {
     match callback_funcref(cb) {
         Some(funcref) => funcref.clone_into(tv),
         None => {
-            tv.kind = SPECIAL;
-            tv.data.small = 0;
+            tv.set_payload(TypedPayload::Special(0));
         }
     }
     tv.lock = lock;
@@ -2125,17 +2115,9 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut D
         let mut key_val = empty_value();
         ValueMut::from_value(&mut key_val).set_bytes(key_cstr.to_bytes());
         let mut args = [
-            Value {
-                kind: DICT,
-                lock: 0,
-                data: Payload { dict: d },
-            },
+            Value::new(TypedPayload::Dict(d)),
             key_val,
-            Value {
-                kind: DICT,
-                lock: 0,
-                data: Payload { dict: data },
-            },
+            Value::new(TypedPayload::Dict(data)),
         ];
         (*d).refs += 1;
         let head = ptr::addr_of_mut!((*d).watchers);

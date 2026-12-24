@@ -1,5 +1,6 @@
 //! Register builtins own argument decoding, value construction and temporary strings.
 use super::*;
+use crate::value::TypedPayload;
 use crate::value::expression::text;
 use reovim_features::safe_facade::DictRef;
 
@@ -88,8 +89,7 @@ pub(crate) fn reovim_f_getreg(args: &mut [Value], ret: &mut Value) {
     let flags = if expression != 0 { GREG_EXPR_SRC } else { 0 };
     match reg_contents(name, flags, as_list) {
         RegContents::List(Some(list)) => {
-            ret.kind = LIST;
-            ret.data.list = list;
+            ret.set_payload(TypedPayload::List(list));
             list.refs += 1;
         }
         RegContents::List(None) => {
@@ -193,8 +193,7 @@ pub(crate) fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
     let Some(dict) = Dict::alloc_new(1) else {
         return;
     };
-    ret.kind = DICT;
-    ret.data.dict = dict;
+    ret.set_payload(TypedPayload::Dict(dict));
     let RegContents::List(Some(list)) = reg_contents(name, GREG_EXPR_SRC, true) else {
         return;
     };

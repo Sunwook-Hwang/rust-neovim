@@ -178,10 +178,12 @@ pub(crate) fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
                         );
                         // Native get_vim_var_nr reads the union during Lua bootstrap, before
                         // all builtin variable type tags have been initialized.
-                        let saved = (*shell).data.number as i32;
+                        let saved = (*shell).as_number();
                         let feature = alias.map_or(name_ptr, |a| a.as_ptr().cast());
                         let provider_found = provider::reovim_provider_has(PROVIDER, feature, true);
-                        (*shell).data.number = i64::from(saved);
+                        if let Some(status) = saved {
+                            (*shell).set_number(i64::from(status as i32));
+                        }
                         provider_found
                     }
                     _ => false,

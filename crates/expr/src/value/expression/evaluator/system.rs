@@ -264,11 +264,10 @@ pub(crate) fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist:
             if retlist {
                 let keep = args.get(2).map_or(0, |a| safe_tv::number_or_zero(a) as i32);
                 let list = crate::value::expression::reovim_string_to_list(result, read, keep != 0);
-                ret.data.list = list;
+                ret.set_payload(TypedPayload::List(list));
                 if !list.is_null() {
                     (*list).refs += 1;
                 }
-                ret.kind = LIST;
                 crate::allocation::xfree(result.cast());
             } else {
                 crate::text::reovim_text_memsub(result, 0, 1, read);

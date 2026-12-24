@@ -2,6 +2,7 @@
 #[allow(unused_imports)]
 use self::environment_funcs_retired::*;
 use super::*;
+use crate::value::TypedPayload;
 use crate::value::expression::safe_tv;
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalRef};
@@ -107,8 +108,7 @@ pub(crate) fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
     // SAFETY: `key` is a valid NUL-terminated C string pointer on the editor main thread.
     let p = unsafe { crate::value::expression::evaluator::eval_host::getenv(key) };
     if p.is_null() {
-        ret.kind = SPECIAL;
-        ret.data.small = 0;
+        ret.set_payload(TypedPayload::Special(0));
     } else {
         crate::value::ValueMut::from_value(ret).set_owned_string(p);
     }
@@ -208,11 +208,11 @@ pub(crate) fn reovim_f_hostname(ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_getpid(ret: &mut Value) {
-    ret.data.number = funcs_retired::native::os_get_pid();
+    ret.set_number(funcs_retired::native::os_get_pid());
 }
 
 pub(crate) fn reovim_f_localtime(ret: &mut Value) {
-    ret.data.number = environment_funcs_retired::environment_time();
+    ret.set_number(environment_funcs_retired::environment_time());
 }
 
 /// Pure Safe Rust conversion between Vimscript's `[high, low]` reltime pair and `u64` nanoseconds.
@@ -273,8 +273,7 @@ pub(crate) fn reovim_f_reltime(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    ret.set_payload(TypedPayload::Text(ptr::null_mut()));
     if let Some(time) = list_to_proftime(&args[0]) {
         let signed = if time <= i64::MAX as u64 {
             time as i64
@@ -291,11 +290,8 @@ pub(crate) fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_reltimefloat(args: &mut [Value], ret: &mut Value) {
-    ret.kind = FLOAT;
-    ret.data.float = 0.0;
-    if let Some(time) = list_to_proftime(&args[0]) {
-        ret.data.float = proftime_to_seconds(time);
-    }
+    let seconds = list_to_proftime(&args[0]).map_or(0.0, proftime_to_seconds);
+    ret.set_payload(TypedPayload::Float(seconds));
 }
 
 #[path = "environment_funcs_retired.rs"]

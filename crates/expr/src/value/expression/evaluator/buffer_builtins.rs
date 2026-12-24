@@ -24,15 +24,13 @@ pub(crate) fn reovim_tv_get_buf<'a>(tv: &Value, current_tab: i32) -> Option<Live
     // SAFETY: `tv` is a valid `Value` reference on the editor main thread; the buffer lookups and
     // the `curbuf`/`lastbuf` slots yield null or a live buffer.
     unsafe {
-        if tv.kind == NUMBER {
-            return LiveBuffer::from_raw(funcs_retired::native::buflist_findnr(
-                tv.data.number as i32,
-            ));
+        if let Some(number) = tv.as_number() {
+            return LiveBuffer::from_raw(funcs_retired::native::buflist_findnr(number as i32));
         }
         if tv.kind != STRING {
             return None;
         }
-        let name = tv.data.string;
+        let name = tv.text_ptr();
         if name.is_null() {
             return LiveBuffer::from_raw(*buffer_builtins_funcs_retired::current());
         }

@@ -3,8 +3,8 @@
 #[allow(unused_imports)]
 use self::syntax_builtins_funcs_retired::*;
 use super::*;
-use crate::value::ValueMut;
 use crate::value::expression::safe_tv;
+use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::win;
@@ -277,8 +277,7 @@ fn collect_synstack(
 }
 
 pub(crate) fn reovim_f_synstack(args: &mut [Value], ret: &mut Value) {
-    ret.kind = LIST;
-    ret.data.list = ptr::null_mut();
+    ret.set_payload(TypedPayload::List(ptr::null_mut()));
     let (line, col) = location(args);
     if in_lines(line)
         && col >= 0

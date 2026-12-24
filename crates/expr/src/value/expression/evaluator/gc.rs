@@ -1,6 +1,7 @@
 //! Iterative container marking shares the native GC stacks and allocation contract.
 use super::retired::hosts;
 use super::*;
+use crate::value::TypedPayload;
 use crate::value::expression::{DictWatcher, Partial};
 use reovim_base::arena::TabpageId;
 use reovim_features::safe_facade::{TypvalKind, TypvalRef};
@@ -194,11 +195,7 @@ fn set_ref_in_item_partial(
         (abort, argv)
     };
     if !partial.dict.is_null() {
-        let tv = Value {
-            kind: DICT,
-            lock: 0,
-            data: Payload { dict: partial.dict },
-        };
+        let tv = Value::new(TypedPayload::Dict(partial.dict));
         abort = abort || reovim_gc_item(&tv, id, hash.as_deref_mut(), list.as_deref_mut());
     }
     for arg in argv {
@@ -616,13 +613,7 @@ mod tests {
             Value::from_scalar(ScalarSnapshot::Bool(1), 0),
             Value::from_scalar(ScalarSnapshot::NullContainer(DICT), 0),
             Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0),
-            Value {
-                kind: PARTIAL,
-                lock: 0,
-                data: Payload {
-                    pointer: ptr::null_mut(),
-                },
-            },
+            Value::new(TypedPayload::Partial(ptr::null_mut())),
         ] {
             assert!(!reovim_gc_item(&tv, 4, None, None));
         }

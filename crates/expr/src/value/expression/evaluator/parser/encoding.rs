@@ -1,5 +1,6 @@
 //! Shared iterative traversal and format output preserve Native encoding contracts.
 use super::*;
+use crate::value::TypedPayload;
 pub use crate::value::expr_types::Event;
 use core::ffi::CStr;
 use reovim_features::safe_facade::{TypvalKind, TypvalRef};
@@ -474,7 +475,10 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                             self.stack[frame_index].data.list.item = (*data.item).next;
                             ptr::addr_of_mut!((*data.item).value)
                         } else {
-                            let pair = (*data.item).value.data.list;
+                            // A frame of pairs is made only after each item was seen to be a list of two.
+                            let TypedPayload::List(pair) = (*data.item).value.payload() else {
+                                return false;
+                            };
                             let key = ptr::addr_of_mut!((*(*pair).first).value);
                             if !self.simple(24, key)
                                 || !self.one(&mut *key)

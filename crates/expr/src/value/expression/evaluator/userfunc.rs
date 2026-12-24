@@ -2,6 +2,7 @@
 //! Mutation remains on the main thread; no reference survives a host callback.
 use super::lvalue::{LValue, LvalueError, OwnedValue, Target};
 use super::*;
+use crate::value::TypedPayload;
 pub use crate::value::expr_types::SavedCall;
 pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
 use crate::value::expression::safe_tv;
@@ -1287,7 +1288,7 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
             let key = if let Some(s) = result_ref.as_str_ptr() {
                 s.cast_mut()
             } else if (*result).kind == FUNC {
-                (*result).data.string
+                (*result).text_ptr()
             } else if let Some(bound) = result_ref
                 .as_partial_ptr()
                 .and_then(|p| p.cast::<Partial>().as_ref())
@@ -1296,7 +1297,7 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
             } else {
                 ptr::null_mut()
             };
-            if key.is_null(){(*result).kind=FUNC;(*result).data.string=ptr::null_mut();}
+            if key.is_null(){(*result).set_payload(TypedPayload::Func(ptr::null_mut()));}
             else {
                 let mut buffer=[0u8;41];let mut owned=OwnedXString::null();let mut error=0;
                 let key=parser::reovim_fname_trans_sid(key,buffer.as_mut_ptr(),owned.slot_mut(),&mut error);
@@ -1306,9 +1307,9 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
         if !fp.is_null() && (*fp).flags & FC_DICT != 0 {
             let partial=crate::allocation::xcalloc(1,size_of::<Partial>()).cast::<Partial>();
             (*partial).refs.set(1);(*partial).dict=selfdict;(*selfdict).refs+=1;(*partial).auto=true;
-            if matches!((*result).kind,FUNC|STRING) {(*partial).name=(*result).data.string;}
+            if matches!((*result).kind,FUNC|STRING) {(*partial).name=(*result).text_ptr();}
             else {
-                let previous=(*result).data.pointer.cast::<Partial>();
+                let previous=(*result).partial_ptr();
                 if !(*previous).name.is_null() {
                     let prev_name = CStr::from_ptr((*previous).name.cast()).to_bytes();
                     (*partial).name = OwnedXString::from_bytes(prev_name).into_raw();
@@ -1330,7 +1331,7 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
                 }
                 super::reovim_partial_unref(previous.cast());
             }
-            (*result).kind=PARTIAL;(*result).data.pointer=partial.cast();
+            (*result).set_payload(TypedPayload::Partial(partial));
         }
     }
 });
@@ -2264,9 +2265,8 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                 let function = value.map(reovim_features::safe_facade::TypvalRef::from_ref);
                 if let Some(value) = value
                     && value.kind == FUNC
-                    && !value.data.string.is_null()
+                    && let Some(name) = value.as_text()
                 {
-                    let name = CStr::from_ptr(value.data.string.cast());
                     output = OwnedXString::from_bytes(name.to_bytes()).into_raw();
                     *cursor = end;
                 } else if let Some(bound) = function
@@ -3617,8 +3617,11 @@ pub(super) fn get_lambda_tv(
     }
     cursor.advance(1);
     if evaluate {
-        result.data.pointer = new_lambda(args, body, uses_locals.get()).cast();
-        result.kind = PARTIAL;
+        result.set_payload(TypedPayload::Partial(new_lambda(
+            args,
+            body,
+            uses_locals.get(),
+        )));
     }
     Some(true)
 }
@@ -3815,7 +3818,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         if !selfdict.is_null(){
             let item=argument_slot(&mut (*fc).fixed,&mut fixed,b"self");
             crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).locals.table),ptr::addr_of_mut!((*item).key).cast());
-            (*item).value.kind=DICT;(*item).value.lock=0;(*item).value.data.dict=selfdict;(*selfdict).refs+=1;
+            (*item).value.set_payload(TypedPayload::Dict(selfdict)); (*item).value.lock = 0;(*selfdict).refs+=1;
         }
         reovim_init_var_dict(ptr::addr_of_mut!((*fc).args),ptr::addr_of_mut!((*fc).arg_scope).cast(),1);
         if (*fp).flags & FC_NOARGS == 0 {
@@ -3825,7 +3828,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         if (*fp).flags & FC_NOARGS == 0{
             let item=argument_slot(&mut (*fc).fixed,&mut fixed,b"000");
             crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).args.table),ptr::addr_of_mut!((*item).key).cast());
-            (*item).value.kind=LIST;(*item).value.lock=2;(*item).value.data.list=ptr::addr_of_mut!((*fc).varargs);
+            (*item).value.set_payload(TypedPayload::List(ptr::addr_of_mut!((*fc).varargs))); (*item).value.lock = 2;
         }
         (*fc).varargs.init_static();(*fc).varargs.lock=2;
         if (*fp).flags & FC_NOARGS == 0 {
@@ -4283,9 +4286,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut crate::value::abi_ty
                     } else {
                         TypvalMut::from_mut(&mut (*dictionary.item).value).clear();
                     }
-                    (*dictionary.item).value.kind = FUNC;
-                    (*dictionary.item).value.data.string =
-                        OwnedXString::from_bytes(key_bytes).into_raw();
+                    (*dictionary.item).value.set_payload(TypedPayload::Func(OwnedXString::from_bytes(key_bytes).into_raw()));
                     flags |= FC_DICT;
                 }
                 if overwrite {

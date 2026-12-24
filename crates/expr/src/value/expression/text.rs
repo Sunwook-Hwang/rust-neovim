@@ -1083,8 +1083,7 @@ pub fn reovim_f_tr(args: &mut [Value], ret: &mut Value) {
     let source = safe_tv::get_string(&args[0]);
     let mut one = [0u8; 65];
     let mut two = [0u8; 65];
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    ret.set_payload(TypedPayload::Text(ptr::null_mut()));
     let (Some(from), Some(to)) = (
         args.get(1)
             .and_then(|v| safe_tv::get_string_buf(v, &mut one)),
@@ -1242,8 +1241,7 @@ pub fn reovim_f_trim(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let mut one = [0u8; 65];
     let mut two = [0u8; 65];
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    ret.set_payload(TypedPayload::Text(ptr::null_mut()));
     let Some(head) = safe_tv::get_string_buf(&args[0], &mut one) else {
         return;
     };
