@@ -309,9 +309,7 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
             tab_opt = tab.next();
         }
         if ssop_flags & 32768 != 0 {
-            let tab_index = super::retired::tabpage_index(
-                current_tab.map_or(core::ptr::null_mut(), TabpageId::as_ptr),
-            );
+            let tab_index = super::retired::tabpage_index(current_tab);
             if writeln!(out, "tabnext {tab_index}").is_err() {
                 return false;
             }

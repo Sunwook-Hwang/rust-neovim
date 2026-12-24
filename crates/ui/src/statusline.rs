@@ -1134,7 +1134,7 @@ export!(reovim_redraw_ruler, () -> (), {
     {
         cw.as_ptr()
     } else {
-        crate::value::window::reovim_lastwin_nofloating(ptr::null_mut())
+        crate::value::window::lastwin_nofloating(None).map_or(ptr::null_mut(), |win| win.as_ptr())
     };
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
     let global = crate::value::window::reovim_global_stl_height() > 0;

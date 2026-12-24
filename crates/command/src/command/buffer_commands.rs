@@ -557,7 +557,7 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
             && let Some((t, w)) = find_buffer_tab_win(found_live.raw())
         {
             let held = BufferNumber::of(found_live);
-            crate::value::window::reovim_goto_tabpage_win(t.as_ptr(), w.as_ptr());
+            crate::value::window::goto_tabpage_win(t, w.raw());
             live = held.is_live();
         }
         if live && Some(found_live.raw()) != host::curbuf_live().map(LiveBuffer::raw) {
@@ -763,7 +763,7 @@ pub(crate) fn reovim_ex_drop(e: &mut ExCommand<'_>) {
         if let Some(target) = BufferRef::from_raw(crate::value::window::reovim_buflist_findnr(fnum))
             && let Some((t, w)) = find_buffer_tab_win(target)
         {
-            crate::value::window::reovim_goto_tabpage_win(t.as_ptr(), w.as_ptr());
+            crate::value::window::goto_tabpage_win(t, w.raw());
             if let Some(mut cur_win) = host::curwin_live_mut() {
                 cur_win.write(win::ARG_INDEX, 0);
             }
@@ -901,9 +901,9 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                 host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
             };
             let mut t = if e.cmdidx == id(5) {
-                nth_tabpage_from(e.line1).map_or(ptr::null_mut(), TabpageId::as_ptr)
+                nth_tabpage_from(e.line1)
             } else {
-                reovim_base::tabpage_store::first().map_or(ptr::null_mut(), TabpageId::as_ptr)
+                reovim_base::tabpage_store::first()
             };
             let mut has_target = !current().is_null();
             let mut qf_size = 0;
@@ -966,12 +966,11 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                     }
                     w = win_ref.next().map_or(ptr::null_mut(), LiveWindow::as_ptr);
                 } else if e.cmdidx == id(5) {
-                    if !crate::value::window::reovim_valid_tabpage(t) {
+                    let Some(tab) = t.filter(|tab| tab.is_listed()) else {
                         break;
-                    }
-                    let tp_ref = TabpageId::from_ptr(t).expect("valid tabpage non-null");
-                    crate::value::window::reovim_goto_tabpage_tp(t, true, true);
-                    t = tp_ref.next().map_or(ptr::null_mut(), TabpageId::as_ptr);
+                    };
+                    crate::value::window::goto_tabpage_tp(Some(tab), true, true);
+                    t = tab.next();
                 } else if e.cmdidx == id(7) {
                     next_number = host::curbuf_live().map_or(-1, find_next_listed_buf_nr);
                 }

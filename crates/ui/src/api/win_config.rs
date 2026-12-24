@@ -512,18 +512,9 @@ impl Drop for WindowBlockGuard {
     }
 }
 
-#[inline]
-fn native_tab_arg(tp: *mut c_void, current_tab: *mut c_void) -> *mut c_void {
-    if tp == current_tab {
-        ptr::null_mut()
-    } else {
-        tp
-    }
-}
-
 use super::helpers::set_error as fail;
 use reovim_state::typed_refs::{
-    FieldOffset, LiveBuffer, LiveWindow, WindowRef, WindowTag, buf, win,
+    FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
 
 const WIN_CONFIG: FieldOffset<WindowTag, Config> = FieldOffset::new(win::CONFIG.offset());
@@ -1360,20 +1351,18 @@ fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
     }
     out
 }
-fn can_move(wref: LiveWindow<'_>, tp: *mut c_void, e: &mut Error) -> bool {
+fn can_move(wref: LiveWindow<'_>, tab: Option<TabpageId>, e: &mut Error) -> bool {
     let win = wref.as_ptr();
-    let current_tab = reovim_base::live_state::current_tabpage_ptr();
-    let native_tab = native_tab_arg(tp, current_tab);
-    // SAFETY: `wref` and `tp` are live editor pointers on the main thread.
+    if window::one_window(wref, tab.and_then(TabpageId::unless_current)) {
+        fail(e, 0, b"Cannot move last non-floating window");
+        return false;
+    }
+    if wref.read(win::LOCKED) {
+        fail(e, 0, b"Cannot move window to another tabpage whilst in use");
+        return false;
+    }
+    // SAFETY: `e` is a live error and `textlock` is read on the main thread.
     unsafe {
-        if window::reovim_one_window(win, native_tab) {
-            fail(e, 0, b"Cannot move last non-floating window");
-            return false;
-        }
-        if wref.read(win::LOCKED) {
-            fail(e, 0, b"Cannot move window to another tabpage whilst in use");
-            return false;
-        }
         if window::reovim_window_layout_locked_err(
             crate::value::window::COMMAND_SIZE,
             ptr::from_mut(e).cast(),
@@ -1403,18 +1392,13 @@ fn can_move(wref: LiveWindow<'_>, tp: *mut c_void, e: &mut Error) -> bool {
         true
     }
 }
-fn find_altwin(wref: LiveWindow<'_>, tp: *mut c_void) -> *mut c_void {
-    let win = wref.as_ptr();
-    let current_tab = reovim_base::live_state::current_tabpage_ptr();
-    let native_tab = native_tab_arg(tp, current_tab);
-    // SAFETY: `wref` and `tp` are live editor pointers on the main thread.
-    unsafe {
-        if wref.is_floating() {
-            window::reovim_win_float_find_altwin(win, native_tab)
-        } else {
-            let mut direction = 0;
-            window::reovim_winframe_find_altwin(win, &mut direction, native_tab, ptr::null_mut())
-        }
+/// The window that is entered when `wref` leaves `tab`.
+fn find_altwin(wref: LiveWindow<'_>, tab: Option<TabpageId>) -> Option<WindowRef> {
+    let tab = tab.and_then(TabpageId::unless_current);
+    if wref.is_floating() {
+        window::win_float_find_altwin(Some(wref.raw()), tab)
+    } else {
+        WindowRef::from_raw(window::winframe_find_altwin(Some(wref), None, tab, None))
     }
 }
 fn new_float(win: *mut c_void, c: &Config, e: &mut Error) -> *mut c_void {
@@ -1468,7 +1452,7 @@ fn open_window_inner(
     e: &mut Error,
 ) -> i32 {
     let split = o.has(OptionKey::Split) || o.has(OptionKey::Vertical);
-    let mut tp = reovim_base::live_state::current_tabpage_ptr();
+    let mut tab = reovim_base::live_state::current_tab();
     let curwin_ptr =
         crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
     let mut parent = if o.win == 0 {
@@ -1485,7 +1469,7 @@ fn open_window_inner(
             return 0;
         }
         parent = parent_live.as_ptr();
-        tp = window::reovim_win_find_tabpage(parent);
+        tab = window::win_find_tabpage(parent_live.raw());
     }
     if !split
         && crate::value::window::host::curwin_live()
@@ -1496,7 +1480,7 @@ fn open_window_inner(
         return 0;
     }
     // SAFETY: `b` is a live buffer pointer and window creation runs on the main thread.
-    let (wref, tp) = unsafe {
+    let (wref, tab) = unsafe {
         let win = if split {
             if !window::reovim_check_split_disallowed_err(
                 if parent.is_null() { curwin_ptr } else { parent },
@@ -1520,11 +1504,12 @@ fn open_window_inner(
             let created = if parent.is_null() || parent == curwin_ptr {
                 window::win_split_ins(size, flags, None, 0, None)
             } else {
-                let mut switched = mem::MaybeUninit::<window::SwitchWin>::uninit();
-                let result = window::reovim_switch_win(switched.as_mut_ptr(), parent, tp, true);
+                let mut switched = window::SwitchWin::default();
+                let target = WindowRef::from_raw(parent);
+                let result = window::switch_win(&mut switched, target, tab, true);
                 debug_assert_eq!(result, 1);
                 let created = window::win_split_ins(size, flags, None, 0, None);
-                window::reovim_restore_win(switched.as_mut_ptr(), true);
+                window::restore_win(&mut switched, true);
                 created
             };
             helpers::try_leave(&saved, e);
@@ -1555,8 +1540,8 @@ fn open_window_inner(
         }
         let id = BufferNumber::of(b);
         if !c.noautocmd {
-            let mut switched = mem::MaybeUninit::<window::SwitchWin>::uninit();
-            let result = window::reovim_switch_win_noblock(switched.as_mut_ptr(), win, tp, true);
+            let mut switched = window::SwitchWin::default();
+            let result = window::switch_win_noblock(&mut switched, Some(wref.raw()), tab, true);
             debug_assert_eq!(result, 1);
             let curbuf = crate::value::window::host::curbuf_live()
                 .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
@@ -1565,27 +1550,27 @@ fn open_window_inner(
                 ptr::null_mut(),
                 curbuf,
             ) {
-                tp = window::reovim_win_find_tabpage(win);
+                tab = window::win_find_tabpage(wref.raw());
             }
-            window::reovim_restore_win_noblock(switched.as_mut_ptr(), true);
+            window::restore_win_noblock(&mut switched, true);
         }
-        if !tp.is_null() && enter {
-            window::reovim_goto_tabpage_win(tp, win);
-            tp = window::reovim_win_find_tabpage(win);
+        if let Some(target) = tab.filter(|_| enter) {
+            window::goto_tabpage_win(target, wref.raw());
+            tab = window::win_find_tabpage(wref.raw());
         }
-        if !tp.is_null() && id.is_live() && b.as_ptr() != wref.read(win::BUFFER) {
+        if tab.is_some() && id.is_live() && b.as_ptr() != wref.read(win::BUFFER) {
             let curwin_now = crate::value::window::host::curwin_live()
                 .map_or(ptr::null_mut(), LiveWindow::as_ptr);
             let _autocmd_guard =
                 super::window::AutocmdBlockGuard::enter(curwin_now != win && !c.noautocmd);
             window::reovim_win_set_buf(win, b.as_ptr(), ptr::from_mut(e).cast());
             if !c.noautocmd {
-                tp = window::reovim_win_find_tabpage(win);
+                tab = window::win_find_tabpage(wref.raw());
             }
         }
-        (wref, tp)
+        (wref, tab)
     };
-    if tp.is_null() {
+    if tab.is_none() {
         helpers::clear_error_ref(e);
         fail(e, 0, b"Window was closed immediately");
         return 0;
@@ -1639,60 +1624,58 @@ fn set_config(id: i32, o: &Options, e: &mut Error) {
     }
 }
 fn restore_current(wref: LiveWindow<'_>, moving: bool) {
-    let win = wref.as_ptr();
-    let current_tab = reovim_base::live_state::current_tabpage_ptr();
-    // SAFETY: `wref` is checked against the current tabpage before calling `reovim_win_goto`.
-    unsafe {
-        if moving && window::reovim_tabpage_win_valid(current_tab, win) {
-            window::reovim_win_goto(win);
-        }
+    if moving
+        && reovim_base::live_state::current_tab()
+            .is_some_and(|tab| window::tabpage_win_valid(tab, wref.raw()))
+    {
+        window::win_goto(Some(wref));
     }
 }
 fn config_float(wref: LiveWindow<'_>, o: &Options, c: &Config, e: &mut Error) -> bool {
     let win = wref.as_ptr();
-    let mut tp = window::reovim_win_find_tabpage(win);
-    let mut parent = win;
-    let mut parent_tp = tp;
+    let mut tab = window::win_find_tabpage(wref.raw());
+    let mut parent = wref.raw();
+    let mut parent_tab = tab;
     if o.has(OptionKey::Win) {
         let Some(parent_live) = helpers::find_window_live(c.window, e) else {
             return false;
         };
-        parent = parent_live.as_ptr();
-        parent_tp = window::reovim_win_find_tabpage(parent);
+        parent = parent_live.raw();
+        parent_tab = window::win_find_tabpage(parent);
     }
     // SAFETY: `wref` is a live `WindowRef` and float reconfiguration runs on the main thread.
     unsafe {
         let mut moving = false;
-        let mut alt = ptr::null_mut();
-        if tp != parent_tp {
-            if !can_move(wref, tp, e) {
+        let mut alt = None;
+        if tab != parent_tab {
+            if !can_move(wref, tab, e) {
                 return false;
             }
-            alt = find_altwin(wref, tp);
-            debug_assert!(!alt.is_null());
+            alt = find_altwin(wref, tab);
+            debug_assert!(alt.is_some());
             let is_curwin =
                 crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win);
             if is_curwin {
                 moving = true;
-                window::reovim_win_goto(alt);
+                window::win_goto(alt.map(|alt| alt.as_live()));
                 if crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win) {
                     let message = format!("Failed to switch away from window {}", wref.handle());
                     fail(e, 0, message.as_bytes());
                     return false;
                 }
-                tp = window::reovim_win_find_tabpage(win);
-                parent_tp = window::reovim_win_find_tabpage(parent);
-                if tp.is_null() || parent_tp.is_null() {
+                tab = window::win_find_tabpage(wref.raw());
+                parent_tab = window::win_find_tabpage(parent);
+                if tab.is_none() || parent_tab.is_none() {
                     fail(e, 0, b"Target windows were closed");
                     restore_current(wref, moving);
                     return false;
                 }
-                if tp != parent_tp && !can_move(wref, tp, e) {
+                if tab != parent_tab && !can_move(wref, tab, e) {
                     restore_current(wref, moving);
                     return false;
                 }
-                alt = find_altwin(wref, tp);
-                debug_assert!(!alt.is_null());
+                alt = find_altwin(wref, tab);
+                debug_assert!(alt.is_some());
             }
         }
         if !wref.is_floating() {
@@ -1702,17 +1685,19 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: &Config, e: &mut Error) ->
             }
             crate::screen::reovim_redraw_later(win, 40i32);
         }
-        if tp != parent_tp {
-            let current_tab = reovim_base::live_state::current_tabpage_ptr();
-            window::reovim_win_remove(win, native_tab_arg(tp, current_tab));
-            let append_tp = native_tab_arg(parent_tp, current_tab);
-            let last = window::reovim_lastwin_nofloating(append_tp);
-            window::reovim_win_append(last, win, append_tp);
-            if tp != current_tab
-                && let Some(tp_mut) = TabpageId::from_ptr(tp)
-                && tp_mut.current_win().is_some_and(|w| w.as_ptr() == win)
+        if tab != parent_tab {
+            let from = tab.and_then(TabpageId::unless_current);
+            window::win_remove(LiveWindowMut::from_raw(win).as_mut(), from);
+            let to = parent_tab.and_then(TabpageId::unless_current);
+            window::win_append(
+                window::lastwin_nofloating_mut(to),
+                LiveWindowMut::from_raw(win),
+                to,
+            );
+            if let Some(from) = from
+                && from.current_win().is_some_and(|w| w.raw() == wref.raw())
             {
-                tp_mut.set_current_win(WindowRef::from_raw(alt));
+                from.set_current_win(alt);
             }
             compositor::reovim_ui_comp_remove_grid(wref.field_ptr(win::GRID).cast());
             crate::screen::reovim_redraw_later(win, 40i32);
@@ -1761,33 +1746,33 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
     if (!vertical && !has_split) || (was_split && !o.has(OptionKey::Win) && old == c.split) {
         return resize_split(wref, o, c, was_split);
     }
-    let mut parent = ptr::null_mut();
-    let mut parent_tp = ptr::null_mut();
+    let mut parent = None;
+    let mut parent_tab = None;
     let mut parent_floating = false;
     let mut parent_handle = 0;
     if o.win == 0 {
         if let Some(cw) = crate::value::window::host::curwin_live() {
-            parent = cw.as_ptr();
+            parent = Some(cw.raw());
             parent_floating = cw.is_floating();
             parent_handle = cw.handle();
         }
-        parent_tp = reovim_base::live_state::current_tabpage_ptr();
+        parent_tab = reovim_base::live_state::current_tab();
     } else if o.win > 0 {
         let Some(parent_live) = helpers::find_window_live(c.window, e) else {
             return false;
         };
-        parent = parent_live.as_ptr();
+        parent = Some(parent_live.raw());
         parent_floating = parent_live.is_floating();
         parent_handle = parent_live.handle();
-        parent_tp = window::reovim_win_find_tabpage(parent);
+        parent_tab = window::win_find_tabpage(parent_live.raw());
     }
-    let mut tp = window::reovim_win_find_tabpage(win);
-    if !parent.is_null() {
+    let mut tab = window::win_find_tabpage(wref.raw());
+    if parent.is_some() {
         if parent_floating {
             fail(e, 0, b"Cannot split a floating window");
             return false;
         }
-        if tp != parent_tp && !can_move(wref, tp, e) {
+        if tab != parent_tab && !can_move(wref, tab, e) {
             return false;
         }
     }
@@ -1797,25 +1782,27 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
             return false;
         }
         let moving = crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win)
-            && !parent.is_null()
-            && tp != parent_tp;
+            && parent.is_some()
+            && tab != parent_tab;
         if moving {
-            let alt = find_altwin(wref, tp);
-            debug_assert!(!alt.is_null());
-            window::reovim_win_goto(alt);
+            let alt = find_altwin(wref, tab);
+            debug_assert!(alt.is_some());
+            window::win_goto(alt.map(|alt| alt.as_live()));
             if crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win) {
                 let message = format!("Failed to switch away from window {}", wref.handle());
                 fail(e, 0, message.as_bytes());
                 return false;
             }
-            tp = window::reovim_win_find_tabpage(win);
-            if tp.is_null() || !window::reovim_win_valid_any_tab(parent) {
+            tab = window::win_find_tabpage(wref.raw());
+            if tab.is_none()
+                || parent.is_none_or(|parent| window::win_find_tabpage(parent).is_none())
+            {
                 fail(e, 0, b"Windows to split were closed");
                 restore_current(wref, moving);
                 return false;
             }
             if was_split == wref.is_floating()
-                || LiveWindow::from_raw(parent).is_some_and(LiveWindow::is_floating)
+                || parent.is_some_and(|parent| parent.as_live().is_floating())
             {
                 fail(e, 0, b"Floating state of windows to split changed");
                 restore_current(wref, moving);
@@ -1824,6 +1811,8 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
         }
         let mut direction = 0;
         let mut unflat = None;
+        // `None` for the current tab page, whose window list is in `firstwin`.
+        let from = tab.and_then(TabpageId::unless_current);
         let alt;
         if was_split {
             let Some(frame_parent) = wref.frame().and_then(|f| f.parent()) else {
@@ -1831,11 +1820,12 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
                 restore_current(wref, moving);
                 return false;
             };
-            let current_tab = reovim_base::live_state::current_tabpage_ptr();
-            let native_tp = native_tab_arg(tp, current_tab);
-            if !parent.is_null() && parent_handle == wref.handle() {
+            let mut remove = || {
+                window::winframe_remove(Some(wref), Some(&mut direction), from, Some(&mut unflat))
+            };
+            if parent.is_some() && parent_handle == wref.handle() {
                 let frames = core::iter::successors(frame_parent.child(), |fr| fr.next()).count();
-                let mut neighbor = ptr::null_mut();
+                let mut neighbor = None;
                 if frames > 2 {
                     if frame_parent.parent().is_some() {
                         let adj = if c.split == 2 || c.split == 0 {
@@ -1843,13 +1833,11 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
                         } else {
                             wref.prev()
                         };
-                        neighbor = adj.map_or(ptr::null_mut(), LiveWindow::as_ptr);
+                        neighbor = adj.map(LiveWindow::raw);
                     }
-                    alt =
-                        window::reovim_winframe_remove(win, &mut direction, native_tp, &mut unflat);
+                    alt = WindowRef::from_raw(remove());
                 } else if frames == 2 {
-                    alt =
-                        window::reovim_winframe_remove(win, &mut direction, native_tp, &mut unflat);
+                    alt = WindowRef::from_raw(remove());
                     neighbor = alt;
                 } else {
                     fail(e, 0, b"Cannot split window into itself");
@@ -1858,41 +1846,41 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
                 }
                 parent = neighbor;
             } else {
-                alt = window::reovim_winframe_remove(win, &mut direction, native_tp, &mut unflat);
+                alt = WindowRef::from_raw(remove());
             }
         } else {
-            let current_tab = reovim_base::live_state::current_tabpage_ptr();
-            alt = window::reovim_win_float_find_altwin(win, native_tab_arg(tp, current_tab));
+            alt = window::win_float_find_altwin(Some(wref.raw()), from);
         }
-        let current_tab = reovim_base::live_state::current_tabpage_ptr();
-        window::reovim_win_remove(win, native_tab_arg(tp, current_tab));
-        if tp == current_tab {
+        window::win_remove(LiveWindowMut::from_raw(win).as_mut(), from);
+        if from.is_none() {
             window::reovim_last_status(false);
             window::reovim_win_comp_pos();
         }
-        let flags = split_flags(c.split, parent.is_null()) | 512i32;
-        parent_tp = if parent.is_null() {
-            current_tab
-        } else {
-            window::reovim_win_find_tabpage(parent)
-        };
+        let flags = split_flags(c.split, parent.is_none()) | 512i32;
+        parent_tab = parent.map_or_else(
+            reovim_base::live_state::current_tab,
+            window::win_find_tabpage,
+        );
         let mut saved = helpers::TryState::default();
         helpers::try_enter(&mut saved);
-        let need_switch = !parent.is_null()
-            && crate::value::window::host::curwin_live().is_none_or(|cw| cw.as_ptr() != parent);
-        let mut switched = mem::MaybeUninit::<window::SwitchWin>::uninit();
+        let need_switch = parent.is_some()
+            && crate::value::window::host::curwin_live().map(LiveWindow::raw) != parent;
+        let mut switched = window::SwitchWin::default();
         if need_switch {
-            let result = window::reovim_switch_win(switched.as_mut_ptr(), parent, parent_tp, true);
+            let result = window::switch_win(&mut switched, parent, parent_tab, true);
             debug_assert_eq!(result, 1);
         }
         let success = !window::win_split_ins(0, flags, Some(wref), 0, unflat).is_null();
         if !success {
             let prev_win = wref.prev().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-            let cur_tab_now = reovim_base::live_state::current_tabpage_ptr();
-            window::reovim_win_append(prev_win, win, native_tab_arg(tp, cur_tab_now));
+            window::win_append(
+                LiveWindowMut::from_raw(prev_win),
+                LiveWindowMut::from_raw(win),
+                tab.and_then(TabpageId::unless_current),
+            );
         }
         if need_switch {
-            window::reovim_restore_win(switched.as_mut_ptr(), true);
+            window::restore_win(&mut switched, true);
         }
         helpers::try_leave(&saved, e);
         if !success {
@@ -1906,11 +1894,11 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
             restore_current(wref, moving);
             return false;
         }
-        if tp != parent_tp
-            && let Some(tp_mut) = TabpageId::from_ptr(tp)
-            && tp_mut.current_win().is_some_and(|w| w.as_ptr() == win)
+        if tab != parent_tab
+            && let Some(tab) = tab.filter(|tab| tab.is_live())
+            && tab.current_win().is_some_and(|w| w.raw() == wref.raw())
         {
-            tp_mut.set_current_win(WindowRef::from_raw(alt));
+            tab.set_current_win(alt);
         }
     }
     resize_split(wref, o, c, was_split)

@@ -305,10 +305,6 @@ pub mod native {
         // SAFETY: `a0` points to a valid initialized `Value` on the editor main thread.
         unsafe { crate::value::window::eval_retired::find_win_by_nr_or_id(a0).cast() }
     }
-    pub(crate) unsafe extern "C" fn win_id2wp_tp(a0: i32, a1: *mut *mut c_void) -> *mut u8 {
-        // SAFETY: `a1` is null or points to writable tabpage output storage.
-        unsafe { crate::value::window::eval_retired::win_id2wp_tp(a0, a1).cast() }
-    }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_info as get_syntax_info;
     pub(crate) unsafe extern "C" fn loop_on_put(q: *mut c_void, data: *mut c_void) {
         // SAFETY: `q` and `data` are valid `Queue` and loop-state pointers from multiqueue callback.

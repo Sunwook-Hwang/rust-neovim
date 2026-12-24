@@ -92,12 +92,6 @@ pub fn current_tab() -> Option<TabpageId> {
     crate::tabpage_store::current()
 }
 
-/// The current tab page as a C handle.
-#[inline]
-pub fn current_tabpage_ptr() -> *mut c_void {
-    current_tab().map_or(core::ptr::null_mut(), TabpageId::as_ptr)
-}
-
 /// The window the last `CursorMoved` was triggered for; only valid for identity comparison.
 #[inline]
 pub fn last_cursormoved_window_ptr() -> *mut c_void {

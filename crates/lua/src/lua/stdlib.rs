@@ -710,13 +710,11 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     let mut context = WindowStorage([0u8; 4608]);
     let mut status = 0;
     let mut results = 0;
-    let ready = if !window.is_null() {
-        let tab = crate::value::window::reovim_win_find_tabpage(window);
-        crate::value::window::eval_retired::win_execute_before(
-            context.0.as_mut_ptr().cast(),
-            window,
-            tab,
-        )
+    let mut window_context = crate::value::window::ExecuteContext::default();
+    let live_window = reovim_base::typed_refs::LiveWindow::from_raw(window);
+    let ready = if let Some(window) = live_window {
+        let tab = crate::value::window::win_find_tabpage(window.raw());
+        crate::value::window::win_execute_before(&mut window_context, window, tab)
     } else {
         if !buffer.is_null() {
             crate::autocmd::context::aucmd_prepbuf(context.0.as_mut_ptr().cast(), buffer);
@@ -728,8 +726,8 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
         lua.push_value(2);
         status = lua.pcall(0, -1, 0);
         results = lua.get_top() - top;
-        if !window.is_null() {
-            crate::value::window::eval_retired::win_execute_after(context.0.as_mut_ptr().cast());
+        if live_window.is_some() {
+            crate::value::window::win_execute_after(&mut window_context);
         } else if !buffer.is_null() {
             crate::autocmd::context::aucmd_restbuf(context.0.as_mut_ptr().cast());
         }

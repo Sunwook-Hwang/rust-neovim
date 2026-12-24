@@ -2,7 +2,7 @@
 #[cfg(not(feature = "exitfree"))]
 #[allow(dead_code)]
 const _: () = {
-    let _ = crate::value::window::reovim_free_tabpage;
+    let _ = crate::value::window::free_tabpage;
     let _ = crate::value::window::reovim_win_free_all;
 };
 #[cfg(feature = "exitfree")]
@@ -213,7 +213,7 @@ pub(crate) fn reovim_free_all_mem() {
         free_highlight();
         reset_last_sourcing();
         if let Some(first) = reovim_base::tabpage_store::first() {
-            crate::value::window::reovim_free_tabpage(first.as_ptr());
+            crate::value::window::free_tabpage(first);
         }
         msg_hist_clear(0);
         channel_free_all_mem();

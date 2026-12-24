@@ -418,7 +418,6 @@ pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor as va
 use crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch as end_batch_changes;
 pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 pub(crate) use crate::value::window::retired::find_tabpage;
-pub(crate) use crate::value::window::retired::valid_tabpage;
 pub(crate) use crate::value::window::retired::win_setheight_win;
 pub(crate) use crate::value::window::retired::win_setwidth_win;
 pub(crate) use crate::value::window::retired::window_layout_locked;
@@ -1797,7 +1796,6 @@ use crate::command::lookup::reovim_cmd_get_name;
 use crate::command::lookup::reovim_cmd_is_loclist;
 use crate::command::lookup::reovim_cmd_is_map;
 use crate::command::lookup::reovim_cmd_is_ni;
-use crate::command::navigation::reovim_ex_close_other_tab;
 use crate::command::navigation::reovim_ex_close_tab;
 use crate::command::navigation::reovim_ex_new_tab;
 use crate::command::normal::reovim_ex_syncbind;

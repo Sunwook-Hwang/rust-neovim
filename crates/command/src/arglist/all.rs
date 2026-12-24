@@ -7,8 +7,8 @@ use crate::{
     storage::buffer::reovim_buffer_empty,
     value::window::{
         control::{reovim_win_enter, reovim_win_valid},
-        reovim_buf_hide, reovim_goto_tabpage_tp, reovim_lastwin_nofloating, reovim_tabpage_index,
-        reovim_valid_tabpage, reovim_win_close, reovim_win_move_after, reovim_win_split,
+        goto_tabpage_tp, lastwin_nofloating, reovim_buf_hide, reovim_win_close,
+        reovim_win_move_after, reovim_win_split, tabpage_index,
     },
 };
 use core::{ffi::c_void, ptr};
@@ -32,7 +32,7 @@ struct State {
     opened: Vec<u8>,
     len: i32,
     new_win: *mut c_void,
-    new_tab: *mut c_void,
+    new_tab: Option<TabpageId>,
 }
 
 fn starting_window() -> *mut c_void {
@@ -124,7 +124,7 @@ fn mark_window(
                             .field(reovim_state::typed_refs::win::ARG_INDEX) = s.len;
                     }
                     s.new_win = win;
-                    s.new_tab = reovim_base::live_state::current_tabpage_ptr();
+                    s.new_tab = reovim_base::live_state::current_tab();
                 }
             } else if s.keep_tabs {
                 index = s.len;
@@ -151,21 +151,15 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
     unsafe {
         let h = super::retired::state_host();
         let original_win = *crate::value::window::host::current_win();
-        let original_tab = reovim_base::live_state::current_tabpage_ptr();
+        let original_tab = reovim_base::live_state::current_tab();
         if s.tab > 0 {
-            reovim_goto_tabpage_tp(
-                reovim_base::tabpage_store::first().map_or(ptr::null_mut(), TabpageId::as_ptr),
-                true,
-                true,
-            );
+            goto_tabpage_tp(tabpage_store::first(), true, true);
         }
         reovim_base::editor_globals::set_tabpage_move_disallowed(
             reovim_base::editor_globals::tabpage_move_disallowed() + 1,
         );
         loop {
-            let mut next_tab = reovim_base::live_state::current_tab()
-                .and_then(TabpageId::next)
-                .map_or(ptr::null_mut(), TabpageId::as_ptr);
+            let next_tab = reovim_base::live_state::current_tab().and_then(TabpageId::next);
             let mut win = starting_window();
             while !win.is_null() {
                 let mut next = next_window(win);
@@ -173,9 +167,9 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
                     .read(reovim_state::typed_refs::win::BUFFER)
                     .cast();
                 let weight = 1
-                    + u8::from(reovim_base::live_state::current_tabpage_ptr() == original_tab)
+                    + u8::from(reovim_base::live_state::current_tab() == original_tab)
                     + u8::from(
-                        reovim_base::live_state::current_tabpage_ptr() == original_tab
+                        reovim_base::live_state::current_tab() == original_tab
                             && win == original_win,
                     );
                 let index = mark_window(s, win, buf, weight, h, a);
@@ -221,14 +215,13 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
                 }
                 win = next;
             }
-            if s.tab == 0 || next_tab.is_null() {
+            if s.tab == 0 || next_tab.is_none() {
                 break;
             }
-            if !reovim_valid_tabpage(next_tab) {
-                next_tab =
-                    reovim_base::tabpage_store::first().map_or(ptr::null_mut(), TabpageId::as_ptr);
-            }
-            reovim_goto_tabpage_tp(next_tab, true, true);
+            let next_tab = next_tab
+                .filter(|tab| tab.is_listed())
+                .or_else(tabpage_store::first);
+            goto_tabpage_tp(next_tab, true, true);
         }
         reovim_base::editor_globals::set_tabpage_move_disallowed(
             reovim_base::editor_globals::tabpage_move_disallowed() - 1,
@@ -255,7 +248,7 @@ fn move_open(s: &mut State, i: i32, a: &AllCfg) -> bool {
             {
                 if s.keep_tabs {
                     s.new_win = win;
-                    s.new_tab = reovim_base::live_state::current_tabpage_ptr();
+                    s.new_tab = reovim_base::live_state::current_tab();
                 } else if !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::FLOATING)
                 {
@@ -331,7 +324,7 @@ fn reovim_arglist_open_windows(s: &mut State, count: i32, a: &AllCfg) {
                 .field(reovim_state::typed_refs::win::ARG_INDEX) = i;
                 if i == 0 {
                     s.new_win = *crate::value::window::host::current_win();
-                    s.new_tab = reovim_base::live_state::current_tabpage_ptr();
+                    s.new_tab = reovim_base::live_state::current_tab();
                 }
                 let name = super::entry_name(&(*s.list).entries()[i as usize]);
                 let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -360,8 +353,7 @@ fn reovim_arglist_open_windows(s: &mut State, count: i32, a: &AllCfg) {
             }
             crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck();
             if s.tab > 0
-                && i64::from(reovim_tabpage_index(ptr::null_mut()))
-                    <= reovim_base::option_values::TABPAGEMAX.get()
+                && i64::from(tabpage_index(None)) <= reovim_base::option_values::TABPAGEMAX.get()
             {
                 *crate::value::window::host::tab_modifier() = 9999;
             }
@@ -395,12 +387,12 @@ fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
             opened: vec![0u8; len as usize],
             len,
             new_win: ptr::null_mut(),
-            new_tab: ptr::null_mut(),
+            new_tab: None,
         };
         s.list = current_list(h);
         (*s.list).refs += 1;
         super::set_arglist_locked(true);
-        let original_tab = reovim_base::live_state::current_tabpage_ptr();
+        let original_tab = reovim_base::live_state::current_tab();
         crate::upcalls_edit::reovim_upcall_l5i_nm_reset_visual_and_resel();
         reovim_arglist_close_unused(&mut s, a);
         let count = if count > len || count <= 0 {
@@ -411,27 +403,28 @@ fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
         reovim_base::editor_globals::add_autocmd_no_enter(1);
         reovim_base::editor_globals::add_autocmd_no_leave(1);
         let last_win = *crate::value::window::host::current_win();
-        let last_tab = reovim_base::live_state::current_tabpage_ptr();
-        reovim_win_enter(reovim_lastwin_nofloating(ptr::null_mut()), false);
+        let last_tab = reovim_base::live_state::current_tab();
+        reovim_win_enter(
+            lastwin_nofloating(None).map_or(ptr::null_mut(), |win| win.as_ptr()),
+            false,
+        );
         reovim_arglist_open_windows(&mut s, count, a);
         retired::alist_unlink(s.list);
         super::set_arglist_locked(locked);
         reovim_base::editor_globals::add_autocmd_no_enter(-1);
         if last_tab != s.new_tab {
-            if reovim_valid_tabpage(last_tab) {
-                reovim_goto_tabpage_tp(last_tab, true, true);
+            if last_tab.is_some_and(TabpageId::is_listed) {
+                goto_tabpage_tp(last_tab, true, true);
             }
             if reovim_win_valid(last_win) {
                 reovim_win_enter(last_win, false);
             }
         }
-        if reovim_valid_tabpage(s.new_tab) {
-            reovim_goto_tabpage_tp(s.new_tab, true, true);
+        if s.new_tab.is_some_and(TabpageId::is_listed) {
+            goto_tabpage_tp(s.new_tab, true, true);
         }
-        if reovim_valid_tabpage(original_tab) {
-            reovim_base::tabpage_store::set_last_used(reovim_base::arena::TabpageId::from_ptr(
-                original_tab,
-            ));
+        if original_tab.is_some_and(TabpageId::is_listed) {
+            tabpage_store::set_last_used(original_tab);
         }
         if reovim_win_valid(s.new_win) {
             reovim_win_enter(s.new_win, false);

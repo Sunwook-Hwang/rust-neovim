@@ -527,7 +527,8 @@ export!(
 );
 pub use entry_win_float_find_preview as reovim_win_float_find_preview;
 
-fn win_float_find_altwin_live(
+/// The window that is entered when the float `target` leaves `explicit_tab`.
+pub fn win_float_find_altwin(
     target_ref: Option<WindowRef>,
     explicit_tab: Option<TabpageId>,
 ) -> Option<WindowRef> {
@@ -542,13 +543,13 @@ fn win_float_find_altwin_live(
             let first = tp.first_win();
             let previous = tp.prev_win();
             let alt = previous
-                .filter(|prev| tabpage_win_valid_live(tp, prev.raw()))
+                .filter(|prev| tabpage_win_valid(tp, prev.raw()))
                 .or(first);
             (alt, first, Some(tp))
         }
     };
     if let (Some(alt), Some(tp)) = (alternate, check_tab)
-        && tabpage_win_valid_live(tp, alt.raw())
+        && tabpage_win_valid(tp, alt.raw())
         && Some(alt.raw()) != target_ref
         && alt.is_focusable()
         && !alt.is_hidden()
@@ -558,18 +559,6 @@ fn win_float_find_altwin_live(
         fallback.map(reovim_base::typed_refs::LiveWindow::raw)
     }
 }
-
-export!(
-    entry_custom "win_float_find_altwin",
-    entry_win_float_find_altwin,
-    (win: *const c_void, tp: *const c_void) -> *mut c_void,
-    {
-        let explicit_tab = TabpageId::from_ptr(tp);
-        win_float_find_altwin_live(WindowRef::from_raw(win.cast_mut()), explicit_tab)
-            .map_or(ptr::null_mut(), WindowRef::as_ptr)
-    }
-);
-pub use entry_win_float_find_altwin as reovim_win_float_find_altwin;
 
 fn handle_error_and_cleanup(
     window: Option<LiveWindowMut<'_>>,

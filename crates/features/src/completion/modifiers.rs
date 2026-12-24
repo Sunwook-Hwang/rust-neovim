@@ -12,7 +12,7 @@ pub struct CommandModifiers {
 
 #[inline]
 fn current_tab_index() -> i32 {
-    crate::value::window::reovim_tabpage_index(reovim_base::live_state::current_tabpage_ptr())
+    crate::value::window::tabpage_index(reovim_base::live_state::current_tab())
 }
 
 /// Appends a single modifier word to `out`, inserting a space if `multiple` is already set.

@@ -1048,15 +1048,16 @@ fn set_current_window(id: i32, err: &mut Error) {
         .map(reovim_state::typed_refs::LiveBuffer::as_ptr);
     let cur_buf =
         crate::value::window::host::curbuf_live().map(reovim_state::typed_refs::LiveBuffer::as_ptr);
-    let win_ptr = win.as_ptr();
-    let tab = window::reovim_win_find_tabpage(win_ptr);
+    let tab = window::win_find_tabpage(win.raw());
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
     if win_buf != cur_buf {
         // This is the existing input owner service, not the original API body.
         crate::value::window::eval_retired::reset_VIsual_and_resel();
     }
-    window::reovim_goto_tabpage_win(tab, win_ptr);
+    if let Some(tab) = tab {
+        window::goto_tabpage_win(tab, win.raw());
+    }
     helpers::try_leave(&saved, err);
 }
 fn set_current_tab(id: i32, err: &mut Error) {
@@ -1065,7 +1066,7 @@ fn set_current_tab(id: i32, err: &mut Error) {
     };
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
-    window::reovim_goto_tabpage_tp(tab.as_ptr(), true, true);
+    window::goto_tabpage_tp(Some(tab), true, true);
     helpers::try_leave(&saved, err);
 }
 fn current_line() -> (i32, i64) {

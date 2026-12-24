@@ -11,9 +11,8 @@ use super::{
     lookup::reovim_cmd_after_range,
     operations::cursor,
     ranges::{
-        AddrDomain, Exarg, lines, reovim_cmd_all_range, reovim_cmd_current_tab,
-        reovim_cmd_current_window, reovim_cmd_default_range, reovim_cmd_parse_count,
-        reovim_cmd_set_address, win_arglist_len,
+        AddrDomain, Exarg, current_tab_nr, lines, reovim_cmd_all_range, reovim_cmd_current_window,
+        reovim_cmd_default_range, reovim_cmd_parse_count, reovim_cmd_set_address, win_arglist_len,
     },
     substitution::reovim_vimgrep_pattern,
 };
@@ -219,11 +218,10 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                             return 0;
                         }
                         if nr == i32::MAX {
-                            (*mods).tab = reovim_cmd_current_tab(
-                                reovim_base::live_state::current_tabpage_ptr(),
-                            ) + 1;
+                            (*mods).tab =
+                                current_tab_nr(reovim_base::live_state::current_tab()) + 1;
                         } else {
-                            if nr < 0 || nr > reovim_cmd_current_tab(ptr::null()) {
+                            if nr < 0 || nr > current_tab_nr(None) {
                                 *error = parser_error_text(0);
                                 return 0;
                             }
@@ -610,9 +608,7 @@ fn current_address(e: *mut Exarg, domain: Option<AddrDomain>) -> i32 {
             Some(AddrDomain::Loaded | AddrDomain::Buffers) => {
                 crate::command::ranges::live_buffer().read(reovim_state::typed_refs::buf::NUMBER)
             }
-            Some(AddrDomain::Tabs) => {
-                reovim_cmd_current_tab(reovim_base::live_state::current_tabpage_ptr())
-            }
+            Some(AddrDomain::Tabs) => current_tab_nr(reovim_base::live_state::current_tab()),
             Some(AddrDomain::Quickfix) => {
                 crate::command::ex_docmd_retired::qf_get_cur_idx(e.cast()) as i32
             }
@@ -651,7 +647,7 @@ fn last_address(e: *mut Exarg, domain: Option<AddrDomain>) -> Option<i32> {
                 *super::ranges::last_buffer(),
             )
             .read(reovim_state::typed_refs::buf::NUMBER),
-            AddrDomain::Tabs => reovim_cmd_current_tab(ptr::null()),
+            AddrDomain::Tabs => current_tab_nr(None),
             // Every entry counts for ADDR_QUICKFIX; only valid entries (or, for
             // :cfdo/:lfdo, files) for ADDR_QUICKFIX_VALID.
             AddrDomain::Quickfix => (super::ex_docmd_retired::qf_get_size(e.cast()) as i32).max(1),

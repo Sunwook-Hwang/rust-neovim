@@ -1375,24 +1375,24 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
         );
         if !crate::ui::reovim_ui_has(4) {
             let cur_rows = host::rows_val();
-            let cur_tab_ptr = reovim_base::live_state::current_tabpage_ptr();
+            let cur_tab = reovim_base::live_state::current_tab();
             if let Some(clamped) = clamp_tab_cmdheight(
                 reovim_base::option_values::CMDHEIGHT.get(),
                 cur_rows,
-                crate::value::window::control::min_rows(cur_tab_ptr),
+                crate::value::window::control::current_min_rows(),
             ) {
                 reovim_base::option_values::CMDHEIGHT.set(clamped);
-                if let Some(cur_tab) = reovim_base::live_state::current_tab() {
+                if let Some(cur_tab) = cur_tab {
                     cur_tab.set_ch_used(clamped);
                 }
             }
             let mut tab = reovim_base::tabpage_store::first();
             while let Some(t) = tab {
-                if t.as_ptr() != cur_tab_ptr
+                if Some(t) != cur_tab
                     && let Some(clamped) = clamp_tab_cmdheight(
                         t.ch_used(),
                         cur_rows,
-                        crate::value::window::control::min_rows(t.as_ptr()),
+                        crate::value::window::control::min_rows(t),
                     )
                 {
                     t.set_ch_used(clamped);
@@ -1678,9 +1678,9 @@ pub fn reovim_update_screen() -> i32 {
                 host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
                 kind >= 40,
             );
-            let cur_tab_ptr = reovim_base::live_state::current_tabpage_ptr();
+            let cur_tab = reovim_base::live_state::current_tab();
             for t in TabpageId::all() {
-                if t.as_ptr() != cur_tab_ptr
+                if Some(t) != cur_tab
                     && let Some(tw) = t.current_win()
                 {
                     crate::highlight::core::abi::reovim_hlcore_update_window_hl(

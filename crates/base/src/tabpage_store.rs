@@ -302,6 +302,12 @@ impl TabpageId {
         core::iter::successors(first, |win| win.next())
     }
 
+    /// The tab page, or `None` when it is the current one. The window functions take `None` for the
+    /// current tab page, whose window list is in `firstwin` and `lastwin`.
+    pub fn unless_current(self) -> Option<Self> {
+        (current() != Some(self)).then_some(self)
+    }
+
     /// Whether the tab page is in the list (nvim's `valid_tabpage()`). `false` for a freed one.
     pub fn is_listed(self) -> bool {
         self.slot().is_some()
@@ -500,6 +506,12 @@ impl TabpageId {
     #[track_caller]
     pub fn last_win<'a>(self) -> Option<LiveWindow<'a>> {
         self.read(|fields| fields.last_win).map(listed_window)
+    }
+
+    /// [`Self::last_win`] with field write access.
+    #[track_caller]
+    pub fn last_win_mut<'a>(self) -> Option<LiveWindowMut<'a>> {
+        self.read(|fields| fields.last_win).map(listed_window_mut)
     }
 
     #[track_caller]

@@ -162,9 +162,7 @@ fn window_count() -> i32 {
 }
 
 fn current_tab_number() -> i32 {
-    let cur =
-        reovim_base::live_state::current_tab().map_or(ptr::null(), |t| t.as_ptr().cast_const());
-    reovim_cmd_current_tab(cur)
+    current_tab_nr(reovim_base::live_state::current_tab())
 }
 
 fn tab_count() -> i32 {
@@ -197,15 +195,11 @@ pub(crate) extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
     nr
 }
 
-pub(crate) extern "C" fn reovim_cmd_current_tab(tab: *const c_void) -> i32 {
-    let mut nr = 0;
-    for t in TabpageId::all() {
-        nr += 1;
-        if t.as_ptr().cast_const() == tab {
-            break;
-        }
-    }
-    nr
+/// Number of the tab page, counted from 1. For `None` and for a tab page that is not listed it is the
+/// number of tab pages.
+pub(crate) fn current_tab_nr(tab: Option<TabpageId>) -> i32 {
+    let slot = tab.and_then(TabpageId::slot);
+    slot.map_or_else(reovim_base::tabpage_store::count, |slot| slot + 1) as i32
 }
 
 /// Computes the target buffer number for buffer-domain Ex ranges.

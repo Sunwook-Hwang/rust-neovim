@@ -125,7 +125,7 @@ fn in_window<R>(
     struct Restore(SwitchWin);
     impl Drop for Restore {
         fn drop(&mut self) {
-            crate::value::window::restore_win_live(&mut self.0, true);
+            crate::value::window::restore_win(&mut self.0, true);
         }
     }
     if tab == reovim_base::live_state::current_tab() && Some(window) == host::curwin_live() {
@@ -133,7 +133,7 @@ fn in_window<R>(
     }
     let mut saved = Restore(SwitchWin::default());
     let switched =
-        crate::value::window::switch_win_live(&mut saved.0, Some(window.raw()), tab, true) != 0;
+        crate::value::window::switch_win(&mut saved.0, Some(window.raw()), tab, true) != 0;
     switched.then(f)
 }
 
@@ -155,7 +155,7 @@ fn value_or_default(
 }
 
 fn tab_argument(arg: &Value) -> Option<TabpageId> {
-    crate::value::window::find_tabpage_live(safe_tv::number_or_minus_one(arg) as i32)
+    crate::value::window::find_tabpage(safe_tv::number_or_minus_one(arg) as i32)
 }
 
 fn window_argument<'a>(arg: &Value, tab: Option<TabpageId>) -> Option<LiveWindow<'a>> {

@@ -12,7 +12,11 @@ use core::{
     ptr,
 };
 use reovim_base::buffer_store::BufferNumber;
-use reovim_base::{arena::TabpageId, editor_globals, typed_refs::LiveBuffer};
+use reovim_base::{
+    arena::TabpageId,
+    editor_globals,
+    typed_refs::{LiveBuffer, LiveWindowMut},
+};
 use std::{cell::RefCell, ffi::CString};
 #[repr(C)]
 pub struct WindowSlot {
@@ -190,7 +194,11 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
             save.directories = stash_directories();
             dispatch::reovim_autocmd_block();
             if append {
-                super::retired::win_append(*LAST_WINDOW, temporary, ptr::null_mut());
+                super::retired::win_append(
+                    LiveWindowMut::from_raw(*LAST_WINDOW),
+                    LiveWindowMut::from_raw(temporary),
+                    None,
+                );
                 let key = *field::<i32>(temporary, WINDOW[0]);
                 if let Some(window) = reovim_base::typed_refs::WindowRef::from_raw(temporary) {
                     reovim_base::window_store::list_handle(key, window);
@@ -228,13 +236,13 @@ fn restore(save: &mut AutoCommandSave) {
                     TabpageId::all().find(|tab| tab.windows().any(|w| w.as_ptr() == temporary));
                 if let Some(tab) = owner {
                     if Some(tab) != reovim_base::live_state::current_tab() {
-                        super::retired::goto_tabpage_tp(tab.as_ptr(), true, true);
+                        super::retired::goto_tabpage_tp(Some(tab), true, true);
                     }
                     super::retired::win_goto(temporary);
                 }
             }
             *field::<i32>(*buffer, engine::BUFFER[4]) -= 1;
-            super::retired::win_remove(*current, ptr::null_mut());
+            super::retired::win_remove(LiveWindowMut::from_raw(*current).as_mut(), None);
             reovim_base::window_store::unlist_handle(*field::<i32>(*current, WINDOW[0]));
             let grid = (*current).cast::<u8>().add(WINDOW[3]).cast::<c_void>();
             if !(*field::<*mut c_void>(grid, WINDOW[4])).is_null() {
@@ -246,10 +254,10 @@ fn restore(save: &mut AutoCommandSave) {
                 super::retired::grid_free((*current).cast::<u8>().add(WINDOW[3]).cast());
             }
             (*(*WINDOWS).items.add(save.window_index as usize)).used = false;
-            if super::retired::valid_tabpage_win(reovim_base::live_state::current_tabpage_ptr())
-                == 0
+            if let Some(tab) = reovim_base::live_state::current_tab()
+                && !super::retired::valid_tabpage_win(tab)
             {
-                super::retired::close_tabpage(reovim_base::live_state::current_tabpage_ptr());
+                super::retired::close_tabpage(tab);
             }
             dispatch::reovim_autocmd_unblock();
             let saved = super::retired::win_find_by_handle(save.window_handle);

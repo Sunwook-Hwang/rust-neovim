@@ -234,10 +234,6 @@ use reovim_state::typed_refs::{
     BufferRef, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, win as win_fields,
 };
 
-fn find_win_tabpage_live(win: LiveWindow<'_>) -> Option<TabpageId> {
-    TabpageId::all().find(|&tp| tp.windows().any(|w| w.raw() == win.raw()))
-}
-
 fn find_window_live_mut<'a>(id: i32, err: &mut Error) -> Option<LiveWindowMut<'a>> {
     let w = helpers::find_window_live(id, err)?;
     // SAFETY: API window mutations run on the editor main thread with exclusive access to `w`.
@@ -297,26 +293,20 @@ fn resolve_hl_ns(ns: i64) -> Option<i32> {
 }
 
 struct SwitchWinGuard {
-    saved: mem::MaybeUninit<window::SwitchWin>,
+    saved: window::SwitchWin,
 }
 
 impl SwitchWinGuard {
     fn enter(win: LiveWindow<'_>) -> Self {
-        let mut saved = mem::MaybeUninit::<window::SwitchWin>::uninit();
-        // SAFETY: `win` is live on the main thread; `saved` is initialized by `reovim_switch_win`.
-        unsafe {
-            window::reovim_switch_win(saved.as_mut_ptr(), win.as_ptr(), ptr::null_mut(), true);
-        }
+        let mut saved = window::SwitchWin::default();
+        window::switch_win(&mut saved, Some(win.raw()), None, true);
         Self { saved }
     }
 }
 
 impl Drop for SwitchWinGuard {
     fn drop(&mut self) {
-        // SAFETY: `self.saved` was initialized by `reovim_switch_win` in `SwitchWinGuard::enter`.
-        unsafe {
-            window::reovim_restore_win(self.saved.as_mut_ptr(), true);
-        }
+        window::restore_win(&mut self.saved, true);
     }
 }
 
@@ -483,7 +473,7 @@ fn get_position(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
 }
 fn get_tabpage(id: i32, e: &mut Error) -> i32 {
     helpers::find_window_live(id, e)
-        .and_then(find_win_tabpage_live)
+        .and_then(|win| window::win_find_tabpage(win.raw()))
         .map_or(0, TabpageId::handle)
 }
 fn resolve_window_number(
@@ -595,7 +585,7 @@ fn prepare_window_close<'a>(id: i32, e: &mut Error) -> Option<CloseTarget<'a>> {
     if !can_close_in_cmdwin_live(win, e) {
         return None;
     }
-    let tab = find_win_tabpage_live(win);
+    let tab = window::win_find_tabpage(win.raw());
     let curtab = reovim_base::live_state::current_tab();
     let in_curtab = tab.is_some() && curtab == tab;
     Some(CloseTarget {
@@ -642,14 +632,14 @@ fn close(id: i32, force: bool, e: &mut Error) {
 /// `saved`'s message list, so this lives in the caller's frame and
 /// [`WinCallGuard`] only borrows it: the guard may move, the state cannot.
 struct WinCallFrame {
-    scratch: WinExecute,
+    context: window::ExecuteContext,
     saved: helpers::TryState,
 }
 
 impl WinCallFrame {
     fn new() -> Self {
         Self {
-            scratch: WinExecute::new(),
+            context: window::ExecuteContext::default(),
             saved: helpers::TryState::default(),
         }
     }
@@ -667,15 +657,7 @@ impl<'a> WinCallGuard<'a> {
         frame: &'a mut WinCallFrame,
     ) -> (Self, bool) {
         helpers::try_enter(&mut frame.saved);
-        let tab_ptr = tab.map_or(ptr::null_mut(), TabpageId::as_ptr);
-        // SAFETY: `scratch` has `win_execute_T` layout and stays in the caller's frame across the synchronous call on the main thread.
-        let entered = unsafe {
-            window::reovim_win_execute_before(
-                (&raw mut frame.scratch).cast(),
-                win.as_ptr(),
-                tab_ptr,
-            )
-        };
+        let entered = window::win_execute_before(&mut frame.context, win, tab);
         (
             Self {
                 frame,
@@ -686,10 +668,7 @@ impl<'a> WinCallGuard<'a> {
     }
 
     fn restore(&mut self, err: &mut Error) {
-        // SAFETY: `scratch` was initialized via `reovim_win_execute_before` in `enter`.
-        unsafe {
-            window::reovim_win_execute_after((&raw mut self.frame.scratch).cast());
-        }
+        window::win_execute_after(&mut self.frame.context);
         helpers::try_leave(&self.frame.saved, err);
     }
 
@@ -712,7 +691,7 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     let Some(w) = helpers::find_window_live(id, e) else {
         return helpers::nil();
     };
-    let tab = find_win_tabpage_live(w);
+    let tab = window::win_find_tabpage(w.raw());
     let mut frame = WinCallFrame::new();
     let (guard, entered) = WinCallGuard::enter(w, tab, &mut frame);
     let result = if entered {
@@ -886,7 +865,7 @@ fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
     }
 }
 fn tab_number(id: i32, e: &mut Error) -> i64 {
-    helpers::find_tab_live(id, e).map_or(0, |t| window::reovim_tabpage_index(t.as_ptr()) as i64)
+    helpers::find_tab_live(id, e).map_or(0, |t| window::tabpage_index(Some(t)) as i64)
 }
 fn tab_valid(id: i32) -> bool {
     valid::<true>(id)
@@ -907,10 +886,9 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
     let after = opts.after_index();
     let mut p = ptr::null_mut();
     let t = with_try(e, || {
-        // SAFETY: `reovim_win_new_tabpage` runs on the main thread inside a try block.
-        unsafe { window::reovim_win_new_tabpage(after.wrapping_add(1), ptr::null(), enter, &mut p) }
+        window::win_new_tabpage(after.wrapping_add(1), None, enter, Some(&mut p))
     });
-    let Some(tref) = TabpageId::from_ptr(t) else {
+    let Some(tref) = t else {
         if e.kind == -1 {
             error(e, b"Failed to create new tabpage")
         }
@@ -970,15 +948,6 @@ entry_export!("nvim_open_tabpage",entry_nvim_open_tabpage,(buf:i32,enter:bool,co
 
 // Retired `api/window.c`: the host table and the C entry points now live here.
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
-/// Stack scratch with the `sizeof`/`_Alignof` of `win_execute_T` (4160/8).
-#[repr(C, align(8))]
-pub(crate) struct WinExecute([u8; 4160]);
-
-impl WinExecute {
-    const fn new() -> Self {
-        Self([0u8; 4160])
-    }
-}
 macro_rules! entry {
     ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
         /// # Safety
@@ -1041,7 +1010,7 @@ pub fn win_call<T>(
     let Some(w) = helpers::find_window_live(win_id, err.as_mut()) else {
         return Err(api_error_message(err.as_mut()));
     };
-    let t = find_win_tabpage_live(w);
+    let t = window::win_find_tabpage(w.raw());
 
     let mut frame = WinCallFrame::new();
     let (guard, entered) = WinCallGuard::enter(w, t, &mut frame);
@@ -1081,9 +1050,9 @@ pub static reovim_api_window_host: u8 = 0;
 mod window_api_safe_tests {
     use super::{
         CmdwinCloseDecision, CursorPosError, HeightOptionError, HeightOptions, OwnedError,
-        TabOptions, TextHeightMetrics, ValidatedHeightRange, WINDOW_KIND, WinExecute,
-        check_cmdwin_close, is_cmdwin_restricted, resolve_hl_ns, resolve_window_number,
-        should_block_open_tab, validate_cursor_pos, validate_height_options, window_object,
+        TabOptions, TextHeightMetrics, ValidatedHeightRange, WINDOW_KIND, check_cmdwin_close,
+        is_cmdwin_restricted, resolve_hl_ns, resolve_window_number, should_block_open_tab,
+        validate_cursor_pos, validate_height_options, window_object,
     };
     use reovim_state::typed_refs::{BufferRef, WindowRef};
 
@@ -1223,8 +1192,8 @@ mod window_api_safe_tests {
             .after_index(),
             3
         );
-        assert_eq!(core::mem::size_of::<WinExecute>(), 4160);
-        assert_eq!(core::mem::align_of::<WinExecute>(), 8);
+        assert_eq!(core::mem::size_of::<super::window::ExecuteContext>(), 4160);
+        assert_eq!(core::mem::align_of::<super::window::ExecuteContext>(), 8);
     }
 
     #[test]

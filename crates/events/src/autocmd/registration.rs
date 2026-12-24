@@ -370,15 +370,17 @@ fn register_bytes(
                     && !registry::has_commands(EVENTS[3])
                     && !registry::has_commands(EVENTS[4])
                 {
-                    let saved = reovim_base::live_state::current_tabpage_ptr();
+                    let saved = reovim_base::live_state::current_tab();
                     for tab in TabpageId::all() {
-                        super::retired::unuse_tabpage(
-                            reovim_base::live_state::current_tabpage_ptr(),
-                        );
-                        super::retired::use_tabpage(tab.as_ptr());
+                        if let Some(current) = reovim_base::live_state::current_tab() {
+                            super::retired::unuse_tabpage(current);
+                        }
+                        super::retired::use_tabpage(Some(tab));
                         super::retired::snapshot_windows_scroll_size();
                     }
-                    super::retired::unuse_tabpage(reovim_base::live_state::current_tabpage_ptr());
+                    if let Some(current) = reovim_base::live_state::current_tab() {
+                        super::retired::unuse_tabpage(current);
+                    }
                     super::retired::use_tabpage(saved);
                 }
                 (*pat).group = resolve_group(group, crate::autocmd::groups::current_group());

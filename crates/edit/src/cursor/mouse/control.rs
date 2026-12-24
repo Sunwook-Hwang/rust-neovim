@@ -176,20 +176,18 @@ pub fn reovim_ins_mousescroll(dir: i32) {
 }
 /// Close the clicked tab page (`999` closes the current tab page).
 pub fn reovim_mouse_tab_close(number: i32) {
-    // SAFETY: Single-threaded editor runtime; tabpage list and close controllers are live.
-    unsafe {
-        let tab = if number == 999 {
-            reovim_base::live_state::current_tabpage_ptr()
-        } else {
-            crate::value::window::reovim_find_tabpage(number)
-        };
-        if tab == reovim_base::live_state::current_tabpage_ptr() {
-            if reovim_base::tabpage_store::count() > 1 {
-                crate::command::navigation::reovim_ex_close_tab(0);
-            }
-        } else if !tab.is_null() {
-            crate::command::navigation::reovim_ex_close_other_tab(tab, 0);
+    let current = reovim_base::live_state::current_tab();
+    let tab = if number == 999 {
+        current
+    } else {
+        crate::value::window::find_tabpage(number)
+    };
+    if tab == current {
+        if reovim_base::tabpage_store::count() > 1 {
+            crate::command::navigation::reovim_ex_close_tab(0);
         }
+    } else if let Some(tab) = tab {
+        crate::command::navigation::close_other_tab(tab, 0);
     }
 }
 /// Move the current tab page to the clicked tab-line column.
@@ -198,9 +196,8 @@ pub fn reovim_move_tab_to_mouse() {
     let n = clicked.unwrap_or_default().number();
     // SAFETY: the current tab page handle is live.
     unsafe {
-        let current_idx = crate::value::window::reovim_tabpage_index(
-            reovim_base::live_state::current_tabpage_ptr(),
-        );
+        let current_idx =
+            crate::value::window::tabpage_index(reovim_base::live_state::current_tab());
         crate::value::window::reovim_tabpage_move(tab_move_target(n, current_idx));
     }
 }

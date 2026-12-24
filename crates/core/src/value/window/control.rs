@@ -60,10 +60,9 @@ pub fn last_window(window: *mut c_void) -> bool {
         .and_then(TabpageId::next)
         .is_none()
 }
-pub use min_rows as reovim_min_rows;
 /// Pure Safe Rust minimum row count required to display `tab`.
-pub fn min_rows_live(tab: TabpageId) -> i32 {
-    if super::host::firstwin_live().is_none() {
+pub fn min_rows(tab: TabpageId) -> i32 {
+    if !tab.is_listed() || super::host::firstwin_live().is_none() {
         return 2;
     }
     let mut total = tab
@@ -81,10 +80,9 @@ pub fn min_rows_live(tab: TabpageId) -> i32 {
     }
     total
 }
-pub fn min_rows(tab: *mut c_void) -> i32 {
-    TabpageId::from_ptr(tab)
-        .filter(|tab| tab.is_listed())
-        .map_or(2, min_rows_live)
+/// [`min_rows`] of the current tab page.
+pub fn current_min_rows() -> i32 {
+    reovim_base::live_state::current_tab().map_or(2, min_rows)
 }
 pub fn reovim_only_one_window() -> bool {
     if reovim_base::tabpage_store::first()

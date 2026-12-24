@@ -1251,6 +1251,16 @@ impl<'a> LiveWindowMut<'a> {
     }
 }
 
+impl LiveWindow<'_> {
+    /// The window behind a C handle, looked up in the window store: `None` for null and for a
+    /// window that was freed.
+    pub fn find(window: *const c_void) -> Option<Self> {
+        crate::arena::WindowId::from_ptr(window)
+            .and_then(|id| WindowRef::from_raw(id.as_ptr()))
+            .map(listed_window)
+    }
+}
+
 /// A window a tab page names. Windows leave their tab page before they are freed.
 pub(crate) fn listed_window<'a>(raw: WindowRef) -> LiveWindow<'a> {
     LiveRef {

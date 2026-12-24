@@ -1407,8 +1407,8 @@ pub(crate) struct AcoSave([u8; 56]);
 pub static RETIRED_SCRATCH_LAYOUT: [usize; 4] = [
     mem::size_of::<AcoSave>(),
     mem::align_of::<AcoSave>(),
-    mem::size_of::<super::window::WinExecute>(),
-    mem::align_of::<super::window::WinExecute>(),
+    mem::size_of::<crate::value::window::ExecuteContext>(),
+    mem::align_of::<crate::value::window::ExecuteContext>(),
 ];
 macro_rules! entry {
     ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {

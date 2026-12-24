@@ -2229,8 +2229,7 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                     let saved_window = crate::value::window::host::curwin_live()
                         .expect("live curwin")
                         .raw();
-                    let saved_tab = reovim_base::live_state::current_tab()
-                        .map_or(ptr::null_mut(), |t| t.as_ptr());
+                    let saved_tab = reovim_base::live_state::current_tab();
                     if floating {
                         crate::autocmd::retired::block_autocmds();
                     }
@@ -2330,15 +2329,11 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                             let win_changed = crate::value::window::host::curwin_live()
                                 .is_some_and(|w| w.raw() != saved_window)
                                 && valid_window(saved_window);
-                            let tab_changed = reovim_base::live_state::current_tab()
-                                .map_or(ptr::null_mut(), |t| t.as_ptr())
-                                != saved_tab
-                                && crate::value::window::reovim_valid_tabpage(saved_tab);
+                            let tab_changed = reovim_base::live_state::current_tab() != saved_tab
+                                && saved_tab.is_some_and(|tab| tab.is_listed());
                             if win_changed || tab_changed {
                                 if tab_changed {
-                                    crate::value::window::reovim_goto_tabpage_tp(
-                                        saved_tab, false, false,
-                                    );
+                                    crate::value::window::goto_tabpage_tp(saved_tab, false, false);
                                 }
                                 if crate::input::complete::tail::reovim_ins_compl_active()
                                     && !resized

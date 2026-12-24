@@ -578,10 +578,11 @@ fn open_in_tab(e: &mut ExCommand<'_>, old: *mut c_void) {
     } else {
         e.line2 + 1
     };
-    // SAFETY: The argument is NUL-terminated.
-    let page =
-        unsafe { super::ex_docmd_retired::win_new_tabpage(after, e.arg, true, ptr::null_mut()) };
-    if page.is_null() {
+    let name = (!e.arg.is_null()).then(|| {
+        // SAFETY: The argument is NUL-terminated.
+        unsafe { core::ffi::CStr::from_ptr(e.arg.cast()) }
+    });
+    if super::ex_docmd_retired::win_new_tabpage(after, name, true, None).is_none() {
         return;
     }
     edit_command(e, old);
