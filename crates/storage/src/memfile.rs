@@ -875,8 +875,10 @@ fn error(kind: i32) {
         }
     };
     let perror = |prefix: &str| {
-        let os_err = std::io::Error::last_os_error();
-        let text = format!("{prefix}: {os_err}");
+        // Rust appends " (os error N)" to the system's text.
+        let os_err = std::io::Error::last_os_error().to_string();
+        let reason = os_err.split(" (os error ").next().unwrap_or_default();
+        let text = format!("{prefix}: {reason}");
         emit_err(text.as_bytes());
     };
     match kind {

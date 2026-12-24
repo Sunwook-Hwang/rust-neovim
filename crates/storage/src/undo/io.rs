@@ -7,6 +7,8 @@ pub const HEADER_MAGIC: i32 = 0x5fd0;
 pub const ENTRY_MAGIC: i32 = 0xf518;
 pub const ENTRY_END_MAGIC: i32 = 0x3581;
 pub const END_MAGIC: u64 = 0xe7aa;
+/// Strings up to this length are allocated before they are read.
+const STRING_CHUNK: usize = 1 << 20;
 
 /// Fixed-width big-endian integer kinds matching Vim's `get4c`/`get2c`/`getc`/`get8ctime`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,19 +140,36 @@ impl BufferInfo {
     /// Allocates a NUL-terminated Native string of `len` bytes and fills it from the stream.
     /// Returns null on read failure (freeing the allocation).
     pub fn read_string(&mut self, len: usize) -> *mut u8 {
+        let mut long = Vec::new();
+        if len > STRING_CHUNK && !self.read_long(&mut long, len) {
+            return ptr::null_mut();
+        }
         // SAFETY: `reovim_xmallocz(len)` returns a writable Native allocation of `len + 1` bytes
         // with trailing NUL, and `reovim_xfree` releases it on read failure.
         unsafe {
             let text = allocation::reovim_xmallocz(len).cast::<u8>();
-            if len > 0 {
-                let slice = core::slice::from_raw_parts_mut(text, len);
-                if !self.read_exact_or_zero(slice) {
-                    allocation::reovim_xfree(text.cast());
-                    return ptr::null_mut();
-                }
+            let slice = core::slice::from_raw_parts_mut(text, len);
+            if !long.is_empty() {
+                slice.copy_from_slice(&long);
+            } else if len > 0 && !self.read_exact_or_zero(slice) {
+                allocation::reovim_xfree(text.cast());
+                return ptr::null_mut();
             }
             text
         }
+    }
+
+    /// Reads `len` bytes into `text`, which grows only as far as the file has the bytes: a damaged
+    /// length must not allocate and clear gigabytes.
+    fn read_long(&mut self, text: &mut Vec<u8>, len: usize) -> bool {
+        while text.len() < len {
+            let have = text.len();
+            text.resize(len.min(have + have.max(STRING_CHUNK)), 0);
+            if !self.read_exact_or_zero(&mut text[have..]) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Serializes a `Position` as 12 big-endian bytes.

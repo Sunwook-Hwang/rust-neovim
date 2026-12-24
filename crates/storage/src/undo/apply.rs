@@ -8,7 +8,8 @@ fn compute_header_flags(changed: bool, buf_empty_flag: bool, old_flags: i32) -> 
 
 #[inline]
 fn validate_entry_bounds(top: i32, bottom: i32, line_count: i32) -> bool {
-    top <= line_count && top < bottom && bottom <= line_count + 1
+    // A negative line can only come from a damaged undo file.
+    (0..=line_count).contains(&top) && top < bottom && bottom <= line_count + 1
 }
 
 #[inline]
@@ -251,7 +252,7 @@ pub fn undo_apply(undo: bool, event: bool) {
             *buf.field_ptr(buf::VISUAL).cast::<Visual>() = (*header).visual;
             (*header).visual = visual;
         }
-        if (*header).cursor.line + 1 == (*cursor()).line && (*cursor()).line > 1 {
+        if (*header).cursor.line == (*cursor()).line - 1 && (*cursor()).line > 1 {
             (*cursor()).line -= 1;
         }
         if (*cursor()).line <= buf.as_ref().line_count() {
@@ -284,7 +285,10 @@ pub fn undo_apply(undo: bool, event: bool) {
             );
         }
         if (*header).save_number != 0 {
-            buf.write(buf::U_SAVE_NR_CUR, (*header).save_number - i32::from(undo));
+            buf.write(
+                buf::U_SAVE_NR_CUR,
+                (*header).save_number.wrapping_sub(i32::from(undo)),
+            );
         }
         buf.write(buf::U_TIME_CUR, (*header).time);
         retired::unblock_autocmds();
@@ -302,6 +306,8 @@ mod tests {
         assert!(validate_entry_bounds(0, 2, 1));
         assert!(!validate_entry_bounds(2, 2, 5));
         assert!(!validate_entry_bounds(0, 7, 5));
+        assert!(!validate_entry_bounds(-1, 2, 5));
+        assert!(!validate_entry_bounds(i32::MIN, 2, 5));
         assert_eq!(update_op_end_line(0, 3, 0), 4);
         assert_eq!(update_op_end_line(10, 3, 2), 10);
         assert_eq!(update_op_end_line(4, 3, 5), 8);

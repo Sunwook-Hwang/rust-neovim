@@ -303,7 +303,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                         break;
                     }
                     if (*header).sequence == target && above {
-                        buf.write(buf::U_SEQ_CUR, target - 1);
+                        buf.write(buf::U_SEQ_CUR, target.wrapping_sub(1));
                         break;
                     }
                     apply::undo_apply(false, true);

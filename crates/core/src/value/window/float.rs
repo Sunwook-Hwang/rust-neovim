@@ -320,7 +320,7 @@ fn win_config_float_live(
                 .buffer()
                 .map_or(0, reovim_base::typed_refs::LiveBuffer::line_count);
             let mut position = crate::value::mbyte::Position {
-                line: (dest.bufpos.line + 1).min(max_line),
+                line: dest.bufpos.line.wrapping_add(1).min(max_line),
                 col: dest.bufpos.col,
                 extra: 0,
             };

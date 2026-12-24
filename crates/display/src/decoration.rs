@@ -733,8 +733,8 @@ pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl() {
         let _ = unsafe { crate::highlight_core::abi::reovim_hlcore_hl_check_ns() };
     }
 }
+/// `namespace` is any number: `nvim_set_hl()` takes one that was never created, as nvim does.
 pub extern "C" fn reovim_get_decor_provider(namespace: i32, force: bool) -> *mut Provider {
-    debug_assert!(namespace > 0);
     crate::decoration_provider::get_or_insert_provider_ptr(namespace, force)
 }
 /// # Safety

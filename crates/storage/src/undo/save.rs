@@ -138,7 +138,7 @@ pub(crate) fn save_common(
             if !newest.is_null() {
                 (*newest).previous.pointer = header;
             }
-            let seq_last = buf.as_ref().read(buf::U_SEQ_LAST) + 1;
+            let seq_last = buf.as_ref().read(buf::U_SEQ_LAST).wrapping_add(1);
             buf.write(buf::U_SEQ_LAST, seq_last);
             (*header).sequence = seq_last;
             buf.write(buf::U_SEQ_CUR, (*header).sequence);

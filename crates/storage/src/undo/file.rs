@@ -45,6 +45,29 @@ struct HeaderSeqEntry {
     links: [i32; 4],
 }
 
+/// Whether the headers are the tree nvim writes: each one is reached exactly once from the oldest,
+/// over `previous` (the change after it) and `alternate` (another change from the same text), its
+/// `next` and `alternate_previous` name the header it was reached from, and nothing follows `new`.
+/// Every walk over the headers relies on this to end, and freeing them to free each of them once.
+fn headers_form_tree(links: &[[Option<usize>; 4]], [old, new, _]: [Option<usize>; 3]) -> bool {
+    let Some(oldest) = old else {
+        return links.is_empty();
+    };
+    let mut reached = 0;
+    let mut pending = vec![(oldest, [None, None])];
+    while let Some((index, parents)) = pending.pop() {
+        let [next, previous, alternate, alternate_previous] = links[index];
+        // Each header has one place, so a second visit fails here.
+        if [next, alternate_previous] != parents {
+            return false;
+        }
+        reached += 1;
+        pending.extend(previous.map(|child| (child, [Some(index), None])));
+        pending.extend(alternate.map(|child| (child, [next, Some(index)])));
+    }
+    reached == links.len() && new.is_some_and(|index| links[index][1].is_none())
+}
+
 /// Validates unique header sequence numbers and resolves each header's 4 link indices plus the
 /// `[old, new, cur]` root indices. Preserves Native's allocation-free small-tree path (`< 32`)
 /// and linear expected time `HashMap` path (`>= 32`).
@@ -105,6 +128,9 @@ fn resolve_header_links(
         }
     }
 
+    if !headers_form_tree(&resolved_links, root_indices) {
+        return Err(c"header links");
+    }
     Ok((resolved_links, root_indices))
 }
 
@@ -121,12 +147,17 @@ fn message(kind: i32, name: *const u8, verbose: bool) {
     }
 }
 
-/// # Safety
-/// Error strings are terminated and host messages use Native ownership.
-pub unsafe fn reovim_undo_corruption(tag: *const u8, name: *const u8) {
-    // SAFETY: Caller guarantees `tag` and `name` are NUL-terminated C strings.
+/// Reports `E825: Corrupted undo file`, with `tag` naming the damaged part.
+pub fn reovim_undo_corruption(tag: &CStr, name: &CStr) {
+    // SAFETY: Both strings are NUL-terminated and outlive the message call.
     unsafe {
-        retired::reovim_undo_native_file_message(14, name, tag, 0, 0);
+        retired::reovim_undo_native_file_message(
+            14,
+            name.as_ptr().cast(),
+            tag.as_ptr().cast(),
+            0,
+            0,
+        );
     }
 }
 
@@ -326,7 +357,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             }
             let mut digest = [0u8; 32];
             if !info.read_exact_or_zero(&mut digest) {
-                reovim_undo_corruption(c"hash".as_ptr().cast(), filename);
+                reovim_undo_corruption(c"hash", CStr::from_ptr(filename.cast()));
                 break 'read;
             }
             let count = info.read_i32(io::NumberWidth::U32);
@@ -348,7 +379,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             let line_number = info.read_i32(io::NumberWidth::U32);
             let column = info.read_i32(io::NumberWidth::U32);
             if line_number < 0 || column < 0 {
-                reovim_undo_corruption(c"line lnum/col".as_ptr().cast(), filename);
+                reovim_undo_corruption(c"line lnum/col", CStr::from_ptr(filename.cast()));
                 break 'read;
             }
             let mut sequence = [0i32; 6];
@@ -364,7 +395,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             let mut marker = info.read_i32(io::NumberWidth::U16);
             while marker == io::HEADER_MAGIC {
                 if (table.len() as i32) >= heads {
-                    reovim_undo_corruption(c"num_head too small".as_ptr().cast(), filename);
+                    reovim_undo_corruption(c"num_head too small", CStr::from_ptr(filename.cast()));
                     break 'read;
                 }
                 let header = codec::unserialize_header(&mut info, CStr::from_ptr(filename.cast()));
@@ -375,11 +406,11 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 marker = info.read_i32(io::NumberWidth::U16);
             }
             if (table.len() as i32) != heads {
-                reovim_undo_corruption(c"num_head".as_ptr().cast(), filename);
+                reovim_undo_corruption(c"num_head", CStr::from_ptr(filename.cast()));
                 break 'read;
             }
             if marker != io::END_MAGIC as i32 {
-                reovim_undo_corruption(c"end marker".as_ptr().cast(), filename);
+                reovim_undo_corruption(c"end marker", CStr::from_ptr(filename.cast()));
                 break 'read;
             }
             let seq_entries: Vec<Option<HeaderSeqEntry>> = table
@@ -400,7 +431,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 match resolve_header_links(&seq_entries, [old, new, cur]) {
                     Ok(res) => res,
                     Err(tag) => {
-                        reovim_undo_corruption(tag.as_ptr().cast(), filename);
+                        reovim_undo_corruption(tag, CStr::from_ptr(filename.cast()));
                         break 'read;
                     }
                 };
@@ -519,17 +550,50 @@ mod tests {
     #[test]
     fn resolve_header_links_exceeds_i16_max_without_panicking() {
         let count = i16::MAX as usize + 100;
+        let last_seq = count as i32;
         let entries: Vec<Option<HeaderSeqEntry>> = (1..=count as i32)
             .map(|seq| {
                 Some(HeaderSeqEntry {
                     seq,
-                    links: [if seq > 1 { seq - 1 } else { 0 }, 0, 0, 0],
+                    links: [seq - 1, if seq < last_seq { seq + 1 } else { 0 }, 0, 0],
                 })
             })
             .collect();
-        let last_seq = count as i32;
         let (links, roots) = resolve_header_links(&entries, [1, last_seq, last_seq]).unwrap();
         assert_eq!(roots, [Some(0), Some(count - 1), Some(count - 1)]);
         assert_eq!(links[count - 1], [Some(count - 2), None, None, None]);
+    }
+
+    #[test]
+    fn only_a_tree_of_headers_is_accepted() {
+        // 1 - 2 - 4 with 3 as another change from the text before 2.
+        let tree = [
+            (1, [0, 2, 0, 0]),
+            (2, [1, 4, 3, 0]),
+            (3, [1, 0, 0, 2]),
+            (4, [2, 0, 0, 0]),
+        ];
+        let resolve = |tree: &[(i32, [i32; 4])], roots| {
+            let entries: Vec<_> = tree
+                .iter()
+                .map(|&(seq, links)| Some(HeaderSeqEntry { seq, links }))
+                .collect();
+            resolve_header_links(&entries, roots).map(|_| ())
+        };
+        assert_eq!(resolve(&tree, [1, 4, 0]), Ok(()));
+        assert_eq!(resolve(&tree, [1, 3, 2]), Ok(()));
+        assert_eq!(resolve(&[], [0; 3]), Ok(()));
+        for roots in [[0, 4, 0], [2, 4, 0], [1, 0, 0], [1, 2, 0]] {
+            assert_eq!(resolve(&tree, roots), Err(c"header links"));
+        }
+        for (header, link) in (0..4).flat_map(|header| (0..4).map(move |link| (header, link))) {
+            for seq in (0..=5).filter(|&seq| seq != tree[header].0) {
+                let mut damaged = tree;
+                damaged[header].1[link] = seq;
+                let same = seq % 5 == tree[header].1[link];
+                let result = resolve(&damaged, [1, 4, 0]);
+                assert_eq!(result.is_ok(), same, "{header} {link} {seq}");
+            }
+        }
     }
 }

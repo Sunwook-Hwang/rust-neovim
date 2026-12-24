@@ -11,7 +11,7 @@ enum TimeFormat {
 
 #[inline]
 fn classify_time_delta(now: i64, stamp: i64) -> TimeFormat {
-    let delta = now - stamp;
+    let delta = now.wrapping_sub(stamp);
     if delta < 100 {
         TimeFormat::SecondsAgo(delta)
     } else if delta < 43200 {

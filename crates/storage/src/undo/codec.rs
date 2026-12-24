@@ -140,47 +140,52 @@ fn serialize_entry(b: &mut BufferInfo, e: &Entry) -> bool {
     true
 }
 
+/// Reads the `count` saved lines of an entry. A line that cannot be read ends the list early, so
+/// memory grows with what the file holds, never with a count it claims.
+fn read_entry_lines(b: &mut BufferInfo, count: i32, name: &CStr) -> Vec<*mut u8> {
+    let mut lines = Vec::new();
+    while lines.len() < count as usize {
+        let len = b.read_i32(NumberWidth::U32);
+        if len < 0 {
+            retired::reovim_undo_native_corruption(c"line length", name);
+            break;
+        }
+        let line = b.read_string(len as usize);
+        if line.is_null() {
+            break;
+        }
+        lines.push(line);
+    }
+    lines
+}
+
 /// Reads one entry record from `b` into a fresh Native allocation; `name` labels corruption
 /// reports. Sets `*error` (and returns the partial entry) when a saved line cannot be read.
 fn unserialize_entry(b: &mut BufferInfo, error: &mut bool, name: &CStr) -> *mut Entry {
-    // SAFETY: `reovim_xcalloc` allocates zeroed Native storage for `Entry` and its `size` line
-    // slots, and only that fresh storage is written; `name` is a NUL-terminated `CStr`.
+    let [top, bottom, line_count, count] = [(); 4].map(|()| b.read_i32(NumberWidth::U32));
+    let lines = if count < 0 {
+        // nvim asks for a first line all the same, and only its length can be reported.
+        if b.read_i32(NumberWidth::U32) < 0 {
+            retired::reovim_undo_native_corruption(c"line length", name);
+        }
+        Vec::new()
+    } else {
+        read_entry_lines(b, count, name)
+    };
+    let size = lines.len() as i32;
+    *error = size != count;
+    // SAFETY: `reovim_xcalloc` allocates zeroed Native storage for `Entry` and for the `size` line
+    // pointers that move into it from `lines`.
     unsafe {
         let e = allocation::reovim_xcalloc(1, size_of::<Entry>()).cast::<Entry>();
-        (*e).top = b.read_i32(NumberWidth::U32);
-        (*e).bottom = b.read_i32(NumberWidth::U32);
-        (*e).line_count = b.read_i32(NumberWidth::U32);
-        (*e).size = b.read_i32(NumberWidth::U32);
-        if (*e).size > 0 && ((*e).size as usize) < usize::MAX / size_of::<*mut u8>() {
+        (*e).top = top;
+        (*e).bottom = bottom;
+        (*e).line_count = line_count;
+        (*e).size = size;
+        if size > 0 {
             (*e).lines =
-                allocation::reovim_xcalloc((*e).size as usize, size_of::<*mut u8>()).cast();
-        }
-        let report_line_length = || {
-            retired::reovim_undo_native_corruption(
-                c"line length".as_ptr().cast(),
-                name.as_ptr().cast(),
-            );
-        };
-        if (*e).size < 0 {
-            // The record ends before its line count; nvim asks for a first line all the same.
-            report_line_length();
-            *error = true;
-        } else if (*e).size > 0 {
-            let lines = core::slice::from_raw_parts_mut((*e).lines, (*e).size as usize);
-            for slot in lines {
-                let len = b.read_i32(NumberWidth::U32);
-                let line = if len >= 0 {
-                    b.read_string(len as usize)
-                } else {
-                    report_line_length();
-                    ptr::null_mut()
-                };
-                if line.is_null() {
-                    *error = true;
-                    return e;
-                }
-                *slot = line;
-            }
+                allocation::reovim_xcalloc(lines.len(), size_of::<*mut u8>()).cast::<*mut u8>();
+            ptr::copy_nonoverlapping(lines.as_ptr(), (*e).lines, lines.len());
         }
         e
     }
@@ -252,7 +257,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
         (*e).alternate_previous.sequence = b.read_i32(NumberWidth::U32);
         (*e).sequence = b.read_i32(NumberWidth::U32);
         if (*e).sequence <= 0 {
-            retired::reovim_undo_native_corruption(c"uh_seq".as_ptr().cast(), name.as_ptr().cast());
+            retired::reovim_undo_native_corruption(c"uh_seq", name);
             allocation::reovim_xfree(e.cast());
             return ptr::null_mut();
         }
@@ -270,10 +275,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
         match read_header_extra_fields(b) {
             Some(save_number) => (*e).save_number = save_number,
             None => {
-                retired::reovim_undo_native_corruption(
-                    c"truncated".as_ptr().cast(),
-                    name.as_ptr().cast(),
-                );
+                retired::reovim_undo_native_corruption(c"truncated", name);
                 reovim_undo_free_header_data(e);
                 return ptr::null_mut();
             }
@@ -296,10 +298,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
             marker = b.read_i32(NumberWidth::U16);
         }
         if marker != ENTRY_END_MAGIC {
-            retired::reovim_undo_native_corruption(
-                c"entry end".as_ptr().cast(),
-                name.as_ptr().cast(),
-            );
+            retired::reovim_undo_native_corruption(c"entry end", name);
             reovim_undo_free_header_data(e);
             return ptr::null_mut();
         }
@@ -307,8 +306,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
         marker = b.read_i32(NumberWidth::U16);
         while marker == ENTRY_MAGIC {
             let Some(extmark) = decode_extmark(b) else {
-                // Preserve Native's failure ownership: this path frees the vector only.
-                allocation::reovim_xfree(v.items.cast());
+                reovim_undo_free_header_data(e);
                 return ptr::null_mut();
             };
             if v.size == v.capacity {
@@ -322,10 +320,7 @@ pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
             marker = b.read_i32(NumberWidth::U16);
         }
         if marker != ENTRY_END_MAGIC {
-            retired::reovim_undo_native_corruption(
-                c"entry end".as_ptr().cast(),
-                name.as_ptr().cast(),
-            );
+            retired::reovim_undo_native_corruption(c"entry end", name);
             reovim_undo_free_header_data(e);
             return ptr::null_mut();
         }

@@ -630,7 +630,7 @@ pub unsafe extern "C" fn reovim_undo_save_number(b: *mut c_void) {
         let Some(mut buf) = LiveBufferMut::from_raw(b) else {
             return;
         };
-        let last = buf.as_ref().read(buf::U_SAVE_NR_LAST) + 1;
+        let last = buf.as_ref().read(buf::U_SAVE_NR_LAST).wrapping_add(1);
         buf.write(buf::U_SAVE_NR_LAST, last);
         buf.write(buf::U_SAVE_NR_CUR, last);
         let mut header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();

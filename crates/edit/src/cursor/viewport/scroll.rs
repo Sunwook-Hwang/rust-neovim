@@ -1464,7 +1464,7 @@ fn page(
             let window = crate::value::window::host::window_option_val();
             let single_win = crate::value::window::host::firstwin_live()
                 == crate::value::window::host::lastwin_live();
-            count *= if single_win
+            let page = if single_win
                 && window > 0
                 && window < i64::from(crate::value::window::host::rows_val() - 1)
             {
@@ -1472,6 +1472,7 @@ fn page(
             } else {
                 overlap(dir)
             };
+            count = count.wrapping_mul(page);
             moved = smooth(dir, count, &mut count);
             if moved {
                 validate_botline(cur);

@@ -384,7 +384,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_corruption(
     name: *const u8,
 ) {
     // SAFETY: Caller passes valid NUL-terminated `tag` and `name` C strings.
-    unsafe { file::reovim_undo_corruption(tag, name) }
+    unsafe { file::reovim_undo_corruption(CStr::from_ptr(tag.cast()), CStr::from_ptr(name.cast())) }
 }
 pub(super) extern "C-unwind" fn reovim_undo_native_check(_may_be_null: bool) {}
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_extmark(
