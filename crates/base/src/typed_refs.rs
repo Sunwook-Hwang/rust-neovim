@@ -1578,13 +1578,9 @@ pub mod buf {
     pub const READ_LOCK: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_READ_LOCK);
     pub const TICK_VALUE: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_TICK_VALUE);
-    /// Which buffer of the store this is. This and the state have the place of nvim's
-    /// `b_changelist`, which no code reads by offset any more.
+    /// Which buffer of the store this is. This and the state (see `buffer_store`) have the place
+    /// of nvim's `b_changelist`, which no code reads by offset any more.
     pub const ID: FieldOffset<BufferTag, Option<crate::arena::BufferId>> = FieldOffset::new(1584);
-    pub(crate) const STATE: FieldOffset<
-        BufferTag,
-        Option<&'static crate::buffer_store::BufferState>,
-    > = FieldOffset::new(1592);
     pub const ADDITIONAL: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_ADDITIONAL);
     pub const DID_FILETYPE: FieldOffset<BufferTag, bool> =

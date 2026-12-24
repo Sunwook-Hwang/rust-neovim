@@ -13,7 +13,7 @@ use crate::{
 use core::mem::offset_of;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::jump_list::Jump;
-use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf};
+use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf};
 use reovim_expr::value::expression::evaluator::{
     parser::direct::var_flavour, vars::get_globvar_ht,
 };
@@ -56,36 +56,40 @@ pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(&CStr, &Value) 
         true
     }
 }
-/// The buffer of each file that was asked for.
+/// The buffer of each file that was asked for. It lives as long as the read, and the buffer list in
+/// a file runs autocommands: a buffer is kept by its number.
 #[derive(Default)]
 pub(super) struct FileBuffers {
-    known: HashMap<Box<[u8]>, Native>,
+    known: HashMap<Box<[u8]>, BufferNumber>,
     /// The marks of a file mostly follow each other: its name is compared before one is looked up.
-    last: (Vec<u8>, Native),
+    last: (Vec<u8>, BufferNumber),
 }
 impl FileBuffers {
-    /// The buffer of the file `name`, null when it has none.
-    pub(super) fn find(&mut self, name: &CStr) -> Native {
+    /// The buffer of the file `name`.
+    pub(super) fn find<'a>(&mut self, name: &CStr) -> Option<LiveBufferMut<'a>> {
         let (last, buffer) = &mut self.last;
         if last != name.to_bytes() {
             *buffer = reovim_shada_find_buffer(&mut self.known, name);
             last.clear();
             last.extend_from_slice(name.to_bytes());
         }
-        *buffer
+        buffer.get_mut()
     }
 }
-fn reovim_shada_find_buffer(cache: &mut HashMap<Box<[u8]>, Native>, filename: &CStr) -> Native {
+fn reovim_shada_find_buffer(
+    cache: &mut HashMap<Box<[u8]>, BufferNumber>,
+    filename: &CStr,
+) -> BufferNumber {
     let key = filename.to_bytes();
     if let Some(&buf) = cache.get(key) {
         return buf;
     }
-    let mut found = ptr::null_mut();
+    let mut found = BufferNumber::NONE;
     for buf in crate::value::window::host::buffers_live_iter() {
         let path = buf.read(buf::FULL_NAME);
         // SAFETY: `filename` and non-null `buf::FULL_NAME` are valid NUL-terminated paths on the main thread.
         if !path.is_null() && unsafe { path_fnamecmp(filename.as_ptr().cast(), path) } == 0 {
-            found = buf.as_ptr();
+            found = BufferNumber::of(buf);
             break;
         }
     }

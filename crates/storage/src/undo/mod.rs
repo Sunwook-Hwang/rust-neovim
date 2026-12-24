@@ -434,8 +434,13 @@ pub unsafe extern "C" fn reovim_undo_clear_and_free(b: *mut c_void) {
     let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
         return;
     };
-    undo_block_free(&mut buf);
-    undo_clear(&mut buf);
+    clear_undo(&mut buf);
+}
+
+/// Drops all that can be undone or redone in the buffer.
+pub fn clear_undo(buf: &mut LiveBufferMut<'_>) {
+    undo_block_free(buf);
+    undo_clear(buf);
 }
 
 fn undo_clear_line(buf: &mut LiveBufferMut<'_>) {

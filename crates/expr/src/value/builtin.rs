@@ -485,8 +485,7 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
     let Some(buf_ref) = buf_ref else {
         return;
     };
-    let changes = buf_ref.change_positions();
-    let change_count = changes.len() as i32;
+    let change_count = buf_ref.change_count();
     let change_index = match crate::value::window::host::curwin_live() {
         Some(win_ref) if buf_ref.as_ptr() == win_ref.read(win::BUFFER) => {
             win_ref.read(win::CHANGELIST_INDEX)
@@ -497,11 +496,11 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
     let Some(mut list) = outer.append_new_list(change_count as isize) else {
         return;
     };
-    for position in changes {
+    buf_ref.for_each_change(|position| {
         if position.line != 0 {
             append_mark_dict(&mut list, position, None);
         }
-    }
+    });
     outer.append_number(i64::from(change_index));
 }
 

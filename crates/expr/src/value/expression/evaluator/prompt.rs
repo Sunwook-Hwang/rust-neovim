@@ -87,18 +87,19 @@ pub(crate) fn prompt_invoke_callback() {
     if has_callback {
         safe_tv::set_string_bytes(&mut argv[0], &input);
     }
-    // SAFETY: `cb` is a valid `Callback`, `argv`/`ret` are live `Value`s, and `cb_buf` is live on the main thread.
-    unsafe {
-        if has_callback {
-            reovim_callback_call(&mut cb, 1, argv.as_mut_ptr(), &mut ret);
-        }
-        crate::storage::undo::retired::entry_u_clearallandblockfree(cb_buf.as_ptr());
-    }
     if has_callback {
+        // SAFETY: `cb` is a valid `Callback`, `argv`/`ret` are live `Value`s.
+        unsafe { reovim_callback_call(&mut cb, 1, argv.as_mut_ptr(), &mut ret) };
         callback_release(&mut cb);
         safe_tv::clear_val(&mut argv[0]);
         safe_tv::clear_val(&mut ret);
     }
+    // The callback can have wiped the prompt buffer out, or entered another one: like nvim, the
+    // rest is for the buffer that is the current one now.
+    let Some(mut cb_buf) = crate::value::window::host::curbuf_live_mut() else {
+        return;
+    };
+    crate::storage::undo::clear_undo(&mut cb_buf);
     let lines = cb_buf.as_ref().line_count();
     cb_buf.write(buf::PROMPT_START_LINE, lines);
     cb_buf.write(buf::PROMPT_APPEND, true);

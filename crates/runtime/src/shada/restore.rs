@@ -26,6 +26,7 @@ use crate::{
     },
 };
 use core::mem;
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::change_list::ExtraFields;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, buf, win};
 use std::collections::HashSet;
@@ -155,12 +156,12 @@ fn mark_file<'m>(files: &mut FileBuffers, mark: &'m mut Mark) -> (i32, Option<&'
     // SAFETY: The entry of `mark` owns its NUL-terminated file name; a buffer that is found is live.
     unsafe {
         let name = CStr::from_ptr(mark.filename.cast());
-        let Some(buf) = LiveBuffer::from_raw(files.find(name)) else {
+        let Some(buf) = files.find(name) else {
             return (0, Some(name));
         };
         xfree(mark.filename.cast());
         mark.filename = ptr::null_mut();
-        (buf.read(buf::NUMBER), None)
+        (buf.as_ref().read(buf::NUMBER), None)
     }
 }
 fn global_mark(files: &mut FileBuffers, mut e: Entry, force: bool) {
@@ -221,7 +222,7 @@ fn buffers(mut e: Entry) {
 }
 struct Restore {
     files: FileBuffers,
-    changed: HashSet<usize>,
+    changed: HashSet<BufferNumber>,
     names: HashSet<Box<[u8]>>,
     oldfiles: *mut List,
     get_old: bool,
@@ -281,8 +282,7 @@ impl Restore {
             if !self.marks {
                 return;
             }
-            let b = self.files.find(name_cstr);
-            let Some(mut live_b) = LiveBufferMut::from_raw(b) else {
+            let Some(mut live_b) = self.files.find(name_cstr) else {
                 return;
             };
             let m = *m_ref;
@@ -294,11 +294,11 @@ impl Restore {
                 additional: e.extra,
             };
             if is_local {
-                if mark_set_local(m.name as i8, b, fm, !self.force) {
+                if mark_set_local(m.name as i8, live_b.as_ptr(), fm, !self.force) {
                     e.extra = ptr::null_mut();
                 }
             } else {
-                self.changed.insert(b as usize);
+                self.changed.insert(BufferNumber::of(live_b.as_ref()));
                 let (count, packed) = additional_parts(e.extra);
                 live_b.merge_change(fm, ExtraFields::new(count, packed));
             }
@@ -357,7 +357,7 @@ impl Restore {
         if !self.changed.is_empty() {
             reovim_base::live_state::for_each_window_mut(|w| {
                 if let Some(b) = w.as_ref().buffer()
-                    && self.changed.contains(&(b.as_ptr() as usize))
+                    && self.changed.contains(&BufferNumber::of(b))
                 {
                     w.write(win::CHANGELIST_INDEX, b.change_count());
                 }

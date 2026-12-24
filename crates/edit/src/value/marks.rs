@@ -2211,7 +2211,10 @@ pub fn reovim_ex_changes() {
     };
     msg_ext_set_list_cmd();
     msg_puts_title_cstr(c"\nchange line  col text");
-    for (i, p) in (0..).zip(cb.change_positions()) {
+    for i in 0..cb.change_count() {
+        let Some(Mark { position: p, .. }) = cb.change_mark(i as usize) else {
+            break;
+        };
         if got_int() {
             break;
         }

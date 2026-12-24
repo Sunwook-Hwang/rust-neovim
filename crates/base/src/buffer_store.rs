@@ -6,45 +6,59 @@
 //!
 //! State moves out of the C layout group by group, into [`BufferState`]. No borrow of it leaves
 //! this module, so code that runs a callback between two calls sees what the callback changed.
+//! A state serves one buffer after the other; it knows whose it is, so a caller that still holds a
+//! freed buffer gets an error and an empty state, never the state of the next buffer.
 
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, RefCell};
 
 use crate::arena::{self, BufferId, SlotArena, report_stale};
 use crate::change_list::{ChangeList, ExtraFields, Newest};
 use crate::handle_index::HandleIndex;
 use crate::line_shift::LineShift;
-use crate::typed_refs::{BufferRef, BufferTag, LiveBuffer, LiveBufferMut, buf};
+use crate::typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf};
 use crate::{Mark, Position};
 
 /// Bytes of `buf_T` in nvim's layout.
 const C_SIZE: usize = 12_752;
 
+/// The state of a buffer, in the place that nvim's `b_changelist` has after [`buf::ID`]. Private: the
+/// one way to a state is [`LiveBuffer::with_state`].
+const STATE: FieldOffset<BufferTag, Option<&'static BufferState>> = FieldOffset::new(1592);
+
 /// One buffer.
 struct Buffer {
     /// The fields that are still read by offset, one of them [`buf::ID`]. A C handle to the
     /// buffer is the address of this block, which has an allocation of its own and never moves.
-    /// The words are pointers for the sake of [`buf::STATE`], the others are plain bytes.
+    /// The words are pointers for the sake of [`STATE`], the others are plain bytes.
     c_fields: Vec<*mut c_void>,
     state: &'static BufferState,
 }
 
 /// What a buffer has in Rust types.
 ///
-/// A buffer finds its state through [`buf::STATE`], without a lookup in the store. A state is
+/// A buffer finds its state through [`STATE`], without a lookup in the store. A state is
 /// made when there are more buffers than ever before, and goes to a later buffer, empty, when its
 /// buffer is freed. So a reference to it never dangles, like a slot of the arena never moves.
 #[derive(Default)]
-pub(crate) struct BufferState {
+struct BufferState {
+    /// The buffer that has this state now.
+    owner: Cell<Option<BufferId>>,
     changes: RefCell<ChangeList>,
 }
 
 impl BufferState {
+    /// `state` if it is still the one of `buffer`: a freed buffer's belongs to another one or to none.
+    fn of(buffer: Option<BufferId>, state: Option<&'static Self>) -> Option<&'static Self> {
+        state.filter(|state| buffer.is_some() && state.owner.get() == buffer)
+    }
+
     /// Drops everything the buffer still owns.
     fn clear(&self) {
-        let Self { changes } = self;
+        let Self { owner, changes } = self;
+        owner.take();
         changes.take();
     }
 }
@@ -66,9 +80,10 @@ impl BufferId {
             .unwrap_or_else(|| Box::leak(Box::default()));
         STORE.with_borrow_mut(|buffers| {
             buffers.insert_with_id(|id| {
+                state.owner.set(Some(id));
                 let mut c_fields = vec![ptr::null_mut(); C_SIZE / 8];
                 c_fields[buf::ID.offset() / 8] = ptr::without_provenance_mut(id.to_bits() as usize);
-                c_fields[buf::STATE.offset() / 8] = ptr::from_ref(state).cast_mut().cast();
+                c_fields[STATE.offset() / 8] = ptr::from_ref(state).cast_mut().cast();
                 Buffer { c_fields, state }
             })
         })
@@ -114,62 +129,81 @@ pub fn free_wiped_out() {
         .for_each(BufferId::free);
 }
 
-impl<'a> LiveBuffer<'a> {
-    fn state(self) -> &'a BufferState {
-        self.read(buf::STATE)
-            .expect("a buffer has its state from alloc to free")
+impl LiveBuffer<'_> {
+    /// Runs `access` on the state of this buffer, on an empty one if the buffer was freed.
+    #[inline]
+    #[track_caller]
+    fn with_state<R>(self, access: impl FnOnce(&BufferState) -> R) -> R {
+        let id = self.read(buf::ID);
+        match BufferState::of(id, self.read(STATE)) {
+            Some(state) => access(state),
+            None => Self::with_empty_state(id, access),
+        }
+    }
+
+    // Not a part of `with_state`: every caller would carry the empty state in its frame.
+    #[cold]
+    #[inline(never)]
+    #[track_caller]
+    fn with_empty_state<R>(id: Option<BufferId>, access: impl FnOnce(&BufferState) -> R) -> R {
+        if let Some(id) = id {
+            report_stale("buffer state used", id);
+        }
+        access(&BufferState::default())
     }
 
     /// The change list, oldest entry first. The marks still belong to the buffer.
     pub fn change_marks(self) -> Vec<Mark> {
-        self.state().changes.borrow().marks().collect()
+        self.with_state(|state| state.changes.borrow().marks().collect())
     }
 
-    /// Where the changes of [`LiveBuffer::change_marks`] are.
-    pub fn change_positions(self) -> Vec<Position> {
-        self.state().changes.borrow().positions().collect()
+    /// Runs `visit` on the position of each change, oldest first; it must not change the buffer.
+    pub fn for_each_change(self, visit: impl FnMut(Position)) {
+        self.with_state(|state| state.changes.borrow().positions().for_each(visit));
     }
 
     pub fn change_mark(self, index: usize) -> Option<Mark> {
-        self.state().changes.borrow().marks().nth(index)
+        self.with_state(|state| state.changes.borrow().get(index))
     }
 
     pub fn change_count(self) -> i32 {
-        self.state().changes.borrow().len() as i32
+        self.with_state(|state| state.changes.borrow().len() as i32)
     }
 }
 
 impl LiveBufferMut<'_> {
-    fn changes(&mut self) -> RefMut<'_, ChangeList> {
-        self.as_ref().state().changes.borrow_mut()
+    #[track_caller]
+    fn with_changes<R>(&mut self, access: impl FnOnce(&mut ChangeList) -> R) -> R {
+        self.as_ref()
+            .with_state(|state| access(&mut state.changes.borrow_mut()))
     }
 
     /// See [`ChangeList::record`]; `is_far` must not come back to the buffer.
     pub fn record_change(&mut self, mark: &Mark, is_far: impl FnOnce(Position) -> bool) -> Newest {
-        self.changes().record(mark, is_far)
+        self.with_changes(|changes| changes.record(mark, is_far))
     }
 
     /// The next change begins a new undo step.
     pub fn begin_change_step(&mut self) {
-        self.changes().begin_step();
+        self.with_changes(ChangeList::begin_step);
     }
 
     pub fn clear_changes(&mut self) {
-        self.changes().clear();
+        self.with_changes(ChangeList::clear);
     }
 
     /// See [`ChangeList::merge`].
     pub fn merge_change(&mut self, mark: Mark, extra: Option<ExtraFields>) {
-        self.changes().merge(mark, extra);
+        self.with_changes(|changes| changes.merge(mark, extra));
     }
 
     pub fn shift_changes(&mut self, shift: LineShift) {
-        self.changes().shift(shift);
+        self.with_changes(|changes| changes.shift(shift));
     }
 
     /// Runs `visit` on the position of each change; it must not come back to the buffer.
     pub fn adjust_changes(&mut self, visit: impl FnMut(&mut Position)) {
-        self.changes().positions_mut().for_each(visit);
+        self.with_changes(|changes| changes.positions_mut().for_each(visit));
     }
 }
 
@@ -204,7 +238,7 @@ pub fn wiped_count() -> u32 {
 /// This is what to hold across anything that can wipe the buffer out: an autocommand, Lua,
 /// Vimscript, a dialog. A [`LiveBuffer`] from before such a call must not be used after it; ask
 /// the `BufferNumber` again, it answers `None` when the buffer is gone (nvim's `bufref_valid`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub struct BufferNumber(i32);
 
@@ -312,6 +346,28 @@ mod tests {
         let new = state(next).expect("a live buffer");
         assert!(ptr::eq(old, new));
         assert!(new.changes.borrow().is_empty());
+        next.free();
+    }
+
+    #[test]
+    fn a_state_answers_only_to_the_buffer_that_has_it_now() {
+        let state = |buffer: BufferId| {
+            STORE.with_borrow(|buffers| buffers.get(buffer).map(|buffer| buffer.state))
+        };
+        let answers = |buffer, state| BufferState::of(buffer, state).is_some();
+        let first = BufferId::alloc();
+        let held = state(first);
+        assert!(answers(Some(first), held));
+        first.free();
+        assert!(!answers(Some(first), held));
+        let next = BufferId::alloc();
+        assert!(ptr::eq(
+            held.expect("a state"),
+            state(next).expect("a state")
+        ));
+        assert!(!answers(Some(first), held));
+        assert!(answers(Some(next), held));
+        assert!(!answers(None, held) && !answers(Some(next), None));
         next.free();
     }
 

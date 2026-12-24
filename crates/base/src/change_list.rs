@@ -91,6 +91,10 @@ impl ChangeList {
         self.changes.is_empty()
     }
 
+    pub fn get(&self, index: usize) -> Option<Mark> {
+        self.changes.get(index).map(Change::mark)
+    }
+
     pub fn marks(&self) -> impl Iterator<Item = Mark> {
         self.changes.iter().map(Change::mark)
     }
