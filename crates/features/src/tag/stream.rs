@@ -3,16 +3,6 @@ use super::Pattern;
 use crate::{garray::GArray, hashtab::HashTable};
 use core::{ffi::c_void, mem, ptr};
 
-static TAG_FILE_READS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-
-/// Counts tag-file reads from disk; with `RVI_TAG_STATS` set, writes the running total there.
-pub(super) fn note_tag_file_read() {
-    static STATS_PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    let total = TAG_FILE_READS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
-    if let Some(path) = STATS_PATH.get_or_init(|| std::env::var("RVI_TAG_STATS").ok()) {
-        let _ = std::fs::write(path, format!("{total}\n"));
-    }
-}
 #[repr(C)]
 pub struct Conversion {
     pub kind: i32,
@@ -166,73 +156,54 @@ impl Drop for State {
 pub(super) const BUFFER_NAME: usize = 176;
 const MAX_PATH: usize = 4096;
 const LINE_SIZE: usize = 512;
-use std::cell::RefCell;
 use std::ffi::CStr;
-use std::io::Read as _;
-use std::sync::Arc;
+use std::fs::File;
+use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom};
 
-const MAX_CACHED_TAG_FILES: usize = 128;
-const MAX_CACHED_FILE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_CACHED_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+/// The first read at a new place. A step of the binary search needs two lines there.
+const FIRST_READ: usize = 4096;
+/// Reads that go on where the last one ended grow to this size.
+const LARGEST_READ: usize = 64 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct TagFileVersion {
-    device: u64,
-    inode: u64,
-    len: u64,
-    mtime: (i64, i64),
-    ctime: (i64, i64),
-}
-
-impl TagFileVersion {
-    #[cfg(unix)]
-    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
-        use std::os::unix::fs::MetadataExt as _;
-        meta.is_file().then(|| Self {
-            device: meta.dev(),
-            inode: meta.ino(),
-            len: meta.len(),
-            mtime: (meta.mtime(), meta.mtime_nsec()),
-            ctime: (meta.ctime(), meta.ctime_nsec()),
-        })
-    }
-
-    #[cfg(not(unix))]
-    fn from_metadata(_: &std::fs::Metadata) -> Option<Self> {
-        // Without a reliable file identity and change time, read the file on each lookup.
-        None
-    }
-}
-
-struct CachedTagFile {
-    path: Vec<u8>,
-    version: TagFileVersion,
-    data: Arc<[u8]>,
-}
-
+/// A tags file read through one window, so that a lookup holds a part of it, whatever its size.
 pub struct TagReader {
-    data: Arc<[u8]>,
-    pos: usize,
+    file: File,
+    /// The bytes of the file from offset `start`; the file position is at their end.
+    window: Vec<u8>,
+    start: u64,
+    pos: u64,
 }
 
 impl TagReader {
     pub(super) fn open(path_bytes: &[u8]) -> Option<Self> {
-        if path_bytes.is_empty() {
-            return None;
-        }
-        let data = load_cached_tag_bytes(path_bytes)?;
-        Some(Self { data, pos: 0 })
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt as _;
+            std::path::Path::new(std::ffi::OsStr::from_bytes(path_bytes))
+        };
+        #[cfg(not(unix))]
+        let path = std::path::Path::new(core::str::from_utf8(path_bytes).ok()?);
+        Some(Self {
+            file: File::open(path).ok()?,
+            window: Vec::new(),
+            start: 0,
+            pos: 0,
+        })
+    }
+
+    /// The size of the file, or None for one that cannot be searched by offset.
+    pub(super) fn size(&self) -> Option<i64> {
+        let meta = self
+            .file
+            .metadata()
+            .ok()
+            .filter(std::fs::Metadata::is_file)?;
+        i64::try_from(meta.len()).ok()
     }
 
     #[inline]
-    pub(super) fn seek(&mut self, offset: i64, origin: i32) -> i32 {
-        let target = match origin {
-            0 => offset,
-            2 => self.data.len() as i64 + offset,
-            _ => self.pos as i64 + offset,
-        };
-        self.pos = target.clamp(0, self.data.len() as i64) as usize;
-        0
+    pub(super) fn seek(&mut self, offset: i64) {
+        self.pos = u64::try_from(offset).unwrap_or(0);
     }
 
     #[inline]
@@ -240,108 +211,62 @@ impl TagReader {
         self.pos as i64
     }
 
-    #[inline]
-    pub(super) fn rewind(&mut self) {
-        self.pos = 0;
+    /// The part of the window from the current position on, read from the file when there is none.
+    /// Empty at the end of the file and after a read error.
+    fn rest(&mut self) -> &[u8] {
+        let end = self.start + self.window.len() as u64;
+        if !(self.start..end).contains(&self.pos) {
+            let size = if self.pos == end {
+                (self.window.len() * 2).clamp(FIRST_READ, LARGEST_READ)
+            } else {
+                FIRST_READ
+            };
+            let there = self.pos == end || self.file.seek(SeekFrom::Start(self.pos)).is_ok();
+            self.window.resize(size, 0);
+            let len = if there { self.fill() } else { 0 };
+            self.window.truncate(len);
+            self.start = self.pos;
+        }
+        &self.window[(self.pos - self.start) as usize..]
     }
 
-    #[inline]
+    fn fill(&mut self) -> usize {
+        loop {
+            match self.file.read(&mut self.window) {
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                result => return result.unwrap_or(0),
+            }
+        }
+    }
+
+    /// Reads a line as `vim_fgets()` does: what does not fit in `buf` is skipped, and the byte before
+    /// the last one is not NUL then. Returns true at the end of the file.
     pub(super) fn read_line(&mut self, buf: &mut [u8]) -> bool {
-        debug_assert!(!buf.is_empty());
-        if self.pos >= self.data.len() {
-            return true;
-        }
-        if buf.len() > 1 {
-            buf[buf.len() - 2] = 0;
-        }
-        let avail = &self.data[self.pos..];
-        let line_end = match avail.iter().position(|&b| b == b'\n') {
-            Some(p) => p + 1,
-            None => avail.len(),
-        };
-        let max_copy = buf.len().saturating_sub(1);
-        let copy_len = line_end.min(max_copy);
-        buf[..copy_len].copy_from_slice(&avail[..copy_len]);
-        buf[copy_len] = 0;
-        self.pos += line_end;
-        false
-    }
-}
-
-thread_local! {
-    static TAG_CACHE: RefCell<Vec<CachedTagFile>> = const { RefCell::new(Vec::new()) };
-}
-
-fn load_cached_tag_bytes(path_bytes: &[u8]) -> Option<Arc<[u8]>> {
-    #[cfg(unix)]
-    let path = {
-        use std::os::unix::ffi::OsStrExt as _;
-        std::path::Path::new(std::ffi::OsStr::from_bytes(path_bytes))
-    };
-    #[cfg(not(unix))]
-    let path = std::path::Path::new(core::str::from_utf8(path_bytes).ok()?);
-
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    let version = TagFileVersion::from_metadata(&meta);
-
-    let hit = version.and_then(|version| {
-        TAG_CACHE.with(|cell| {
-            let mut cache = cell.borrow_mut();
-            if let Some(pos) = cache.iter().position(|e| e.path.as_slice() == path_bytes) {
-                if cache[pos].version == version {
-                    let data = Arc::clone(&cache[pos].data);
-                    if pos + 1 != cache.len() {
-                        let entry = cache.remove(pos);
-                        cache.push(entry);
-                    }
-                    return Some(data);
-                }
-                cache.remove(pos);
+        let room = buf.len() - 1;
+        buf[room - 1] = 0;
+        let mut copied = 0;
+        let mut eof = true;
+        loop {
+            let rest = self.rest();
+            if rest.is_empty() {
+                break;
             }
-            None
-        })
-    });
-    if hit.is_some() {
-        return hit;
-    }
-
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    let data: Arc<[u8]> = Arc::from(bytes);
-    note_tag_file_read();
-    // A replacement between metadata lookup and open must not associate the
-    // new bytes with the old file's cache key.
-    if let Some(version) = version
-        && data.len() <= MAX_CACHED_FILE_BYTES
-        && file
-            .metadata()
-            .ok()
-            .as_ref()
-            .and_then(TagFileVersion::from_metadata)
-            == Some(version)
-    {
-        TAG_CACHE.with(|cell| {
-            let mut cache = cell.borrow_mut();
-            let mut total: usize = cache.iter().map(|e| e.data.len()).sum();
-            while !cache.is_empty()
-                && (cache.len() >= MAX_CACHED_TAG_FILES
-                    || total + data.len() > MAX_CACHED_TOTAL_BYTES)
-            {
-                let evicted = cache.remove(0);
-                total = total.saturating_sub(evicted.data.len());
+            eof = false;
+            let newline = memchr::memchr(b'\n', rest);
+            let len = newline.map_or(rest.len(), |at| at + 1);
+            let copy = len.min(room - copied);
+            buf[copied..copied + copy].copy_from_slice(&rest[..copy]);
+            copied += copy;
+            self.pos += len as u64;
+            if newline.is_some() {
+                break;
             }
-            cache.push(CachedTagFile {
-                path: path_bytes.to_vec(),
-                version,
-                data: Arc::clone(&data),
-            });
-        });
+        }
+        if !eof {
+            buf[copied] = 0;
+        }
+        eof
     }
-    Some(data)
 }
 
 pub(super) fn open_tag_reader(filename: *const u8) -> Option<TagReader> {
@@ -529,16 +454,15 @@ pub(crate) fn reovim_tag_stream_start(
                 s.state = 1;
                 return false;
             };
-            if file.seek(0, 2) != 0 {
-                s.state = 1;
-            } else {
-                let size = file.tell();
-                let _ = file.seek(0, 0);
+            if let Some(size) = file.size() {
+                file.seek(0);
                 info.low = 0;
                 info.low_char = 0;
                 info.high = size;
                 info.current = 0;
                 info.high_char = 255;
+            } else {
+                s.state = 1;
             }
             return false;
         }
@@ -559,7 +483,7 @@ pub(crate) fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
         i.current -= (s.line.len() * 2) as i64;
         if i.current < 0 {
             i.current = 0;
-            file.rewind();
+            file.seek(0);
             s.state = 4;
         }
     }
@@ -568,12 +492,12 @@ pub(crate) fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
     unsafe {
         if s.state == 2 || s.state == 3 {
             i.used = i.current;
-            let _ = file.seek(i.current, 0);
+            file.seek(i.current);
             eof = file.read_line(&mut s.line);
             if !eof && i.current != 0 {
                 i.current = file.tell();
                 if i.current == i.high {
-                    let _ = file.seek(i.low, 0);
+                    file.seek(i.low);
                     i.current = i.low;
                 }
                 eof = file.read_line(&mut s.line);
@@ -668,27 +592,43 @@ mod tag_stream_safe_tests {
     }
 
     #[test]
-    fn tag_reader_reads_seeks_and_rewinds_safely() {
-        let mut reader = super::TagReader {
-            data: std::sync::Arc::from(&b"alpha\tfile.c\t1\nbeta\tfile.c\t2"[..]),
-            pos: 0,
-        };
-        let mut buf = vec![0u8; 32];
-        assert!(!reader.read_line(&mut buf));
-        assert_eq!(&buf[..15], b"alpha\tfile.c\t1\n");
-        assert_eq!(buf[15], 0);
-        assert_eq!(reader.tell(), 15);
+    fn tag_reader_reads_lines_across_its_windows() {
+        let path = std::env::temp_dir().join(format!("rvi-tag-reader-{}", std::process::id()));
+        let mut text = b"alpha\tfile.c\t1\n".to_vec();
+        for size in [1, 510, 511, 4095, 4096, 70_000, 200_000] {
+            text.extend(std::iter::repeat_n(b'x', size));
+            text.push(b'\n');
+        }
+        text.extend(b"beta\tfile.c\t2");
+        std::fs::write(&path, &text).unwrap();
+        let mut reader = super::TagReader::open(path.to_str().unwrap().as_bytes()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(reader.size(), Some(text.len() as i64));
 
-        assert!(!reader.read_line(&mut buf));
-        assert_eq!(&buf[..13], b"beta\tfile.c\t2");
-        assert_eq!(buf[13], 0);
-        assert!(reader.read_line(&mut buf));
-
-        assert_eq!(reader.seek(0, 2), 0);
-        assert_eq!(reader.tell(), 28);
-        reader.rewind();
-        assert_eq!(reader.tell(), 0);
-        assert_eq!(reader.seek(-5, 0), 0);
+        let mut buf = vec![0u8; 512];
+        // Twice, the second time from the start again; then every line alone, from the last one.
+        let mut starts = Vec::new();
+        for _ in 0..2 {
+            reader.seek(0);
+            starts.clear();
+            for line in text.split_inclusive(|&byte| byte == b'\n') {
+                starts.push((reader.tell(), line));
+                assert!(!reader.read_line(&mut buf));
+                let shown = line.len().min(511);
+                assert_eq!((&buf[..shown], buf[shown]), (&line[..shown], 0));
+                assert_eq!(buf[510] != 0, line.len() >= 511);
+            }
+            assert_eq!(reader.tell(), text.len() as i64);
+            assert!(reader.read_line(&mut buf));
+        }
+        for (start, line) in starts.into_iter().rev() {
+            reader.seek(start);
+            assert!(!reader.read_line(&mut buf));
+            assert_eq!(buf[..line.len().min(511)], line[..line.len().min(511)]);
+            assert_eq!(reader.tell(), start + line.len() as i64);
+            assert!(reader.window.len() <= super::LARGEST_READ);
+        }
+        reader.seek(-5);
         assert_eq!(reader.tell(), 0);
 
         let args = super::MatchArgs::for_flags(4);

@@ -339,7 +339,7 @@ fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8) {
                 if (s.state == 4 || s.state == 1)
                     && let Some(file) = s.file.as_mut()
                 {
-                    let _ = file.seek(info.current, 0);
+                    file.seek(info.current);
                 }
                 info.current = 0;
                 continue;
