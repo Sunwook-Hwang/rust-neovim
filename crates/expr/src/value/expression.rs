@@ -735,26 +735,8 @@ pub(crate) fn eval_addlist(a: &mut Value, b: &mut Value) -> i32 {
     *a = temp;
     1
 }
-expression!(grow_string_tv, reovim_grow_string_tv, (e, a: *mut Value, s: *const u8) -> i32, {
-    // SAFETY: retain the original realloc/memmove input contract and allocation ownership.
-    unsafe {
-        if (*a).kind != STRING || (*a).data.string.is_null() {
-            return 0;
-        }
-        let n1 = garray::string_len((*a).data.string);
-        let n2 = garray::string_len(s);
-        let dest = crate::value::expression::evaluator::retired::hosts::xrealloc(
-            (*a).data.string.cast(),
-            n1.wrapping_add(n2).wrapping_add(1),
-        )
-        .cast::<u8>();
-        ptr::copy(s, dest.add(n1), n2 + 1);
-        (*a).data.string = dest;
-        1
-    }
-});
 /// String `a .. b`: appends `b` to `a` in place when `a` owns a string, else rebuilds `a`.
-pub(crate) fn eval_concat_str(e: &ExpressionFrame, a: &mut Value, b: &mut Value) -> i32 {
+pub(crate) fn eval_concat_str(a: &mut Value, b: &mut Value) -> i32 {
     // A non-string `a` is converted (and may report its error) before `b`, as in C.
     let mut one = [0u8; 65];
     let prefix = (a.kind != STRING).then(|| {
@@ -769,8 +751,7 @@ pub(crate) fn eval_concat_str(e: &ExpressionFrame, a: &mut Value, b: &mut Value)
         clear_val(b);
         return 0;
     };
-    // SAFETY: `a` is a live `Value`; `s2` is a NUL-terminated string owned by `b` or `two`.
-    if prefix.is_none() && unsafe { grow_string_tv(e, a, s2.as_ptr().cast()) } == 1 {
+    if prefix.is_none() && safe_tv::append_string(a, s2) {
         return 1;
     }
     let mut combined = prefix.unwrap_or_default();

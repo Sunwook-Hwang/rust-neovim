@@ -671,10 +671,7 @@ fn eval_leader(op: u8, out: &mut Value) -> bool {
 
 fn eval_arith_binop(op: u8, kind: i32, out: &mut Value, rhs: &mut Value) -> bool {
     let ok = match op {
-        b'.' => {
-            let frame = crate::value::expression::ExpressionFrame::new();
-            crate::value::expression::eval_concat_str(&frame, out, rhs) != 0
-        }
+        b'.' => crate::value::expression::eval_concat_str(out, rhs) != 0,
         b'+' if kind == BLOB && rhs.kind == BLOB => {
             crate::value::expression::eval_addblob(out, rhs);
             true

@@ -109,7 +109,6 @@ entry!("eval_foldexpr",eval_foldexpr,(window:*const c_void, prefix:*mut c_void)-
 entry!(internal "free_for_info",free_for_info,(state:*mut c_void)->(),crate::value::expression::evaluator::iteration::reovim_iteration_free((!state.is_null()).then(|| Box::from_raw(state.cast()))));
 entry!(internal "set_context_for_expression",set_context_for_expression,(xp:*mut c_void, arg:*mut c_void, command:i32)->(),crate::value::expression::evaluator::completion::reovim_expression_context(xp.cast(), arg.cast(), command));
 entry!(internal "pattern_match",pattern_match,(pattern:*const c_void, text:*const c_void, ic:bool)->i32,crate::value::expression::evaluator::reovim_pattern_match(pattern.cast(), text.cast(), ic));
-entry!(internal "grow_string_tv",grow_string_tv,(a:*mut c_void, s:*const c_void)->i32,crate::value::expression::reovim_grow_string_tv(a.cast(), s.cast()));
 entry!("f_slice",f_slice,(args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_f_slice(args.cast(), ret.cast()));
 entry!(internal "partial_name",partial_name,(partial:*mut c_void)->*mut c_void,crate::value::expression::evaluator::reovim_partial_name(partial.cast()).cast());
 entry!(internal "partial_unref",partial_unref,(partial:*mut c_void)->(),crate::value::expression::evaluator::reovim_partial_unref(partial.cast()));

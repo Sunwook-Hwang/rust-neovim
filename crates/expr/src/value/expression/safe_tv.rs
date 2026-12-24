@@ -167,6 +167,28 @@ pub(crate) fn set_string_bytes(ret: &mut Value, bytes: &[u8]) {
     ValueMut::from_value(ret).set_bytes(bytes);
 }
 
+/// Appends `tail` to the string `a` owns, growing its allocation in place. False, with `a` as it
+/// was, when `a` holds no string.
+pub(crate) fn append_string(a: &mut Value, tail: &CStr) -> bool {
+    if a.kind != STRING {
+        return false;
+    }
+    let tail = tail.to_bytes_with_nul();
+    // SAFETY: a STRING value owns its NUL-terminated `xmalloc` string or holds null; `tail` cannot
+    // lie in it, which `a` borrows exclusively.
+    unsafe {
+        if a.data.string.is_null() {
+            return false;
+        }
+        let len = garray::string_len(a.data.string);
+        let grown = evaluator::retired::hosts::xrealloc(a.data.string.cast(), len + tail.len())
+            .cast::<u8>();
+        ptr::copy_nonoverlapping(tail.as_ptr(), grown.add(len), tail.len());
+        a.data.string = grown;
+    }
+    true
+}
+
 /// Releases any heap payload owned by `tv` and resets it to `UNKNOWN`.
 #[inline]
 pub(crate) fn clear_val(tv: &mut Value) {

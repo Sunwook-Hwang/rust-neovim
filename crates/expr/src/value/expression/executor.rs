@@ -115,15 +115,17 @@ fn tv_op_string(a: &mut Value, b: &Value) -> i32 {
         return 0;
     }
     let mut buf = [0u8; 65];
-    let rhs_bytes = safe_tv::get_string_buf(b, &mut buf).map_or(b"".as_slice(), |s| s.to_bytes());
-    let mut left_buf = [0u8; 65];
-    let lhs_bytes =
-        safe_tv::get_string_buf(a, &mut left_buf).map_or(b"".as_slice(), |s| s.to_bytes());
-    let mut combined = Vec::with_capacity(lhs_bytes.len() + rhs_bytes.len());
-    combined.extend_from_slice(lhs_bytes);
-    combined.extend_from_slice(rhs_bytes);
-    safe_tv::clear_val(a);
-    safe_tv::set_string_bytes(a, &combined);
+    let tail = safe_tv::get_string_buf(b, &mut buf).unwrap_or(c"");
+    if !safe_tv::append_string(a, tail) {
+        let mut head = [0u8; 65];
+        let mut joined = safe_tv::get_string_buf(a, &mut head)
+            .unwrap_or(c"")
+            .to_bytes()
+            .to_vec();
+        joined.extend_from_slice(tail.to_bytes());
+        safe_tv::clear_val(a);
+        safe_tv::set_string_bytes(a, &joined);
+    }
     1
 }
 fn tv_op_nr_or_string(a: &mut Value, b: &Value, op: u8) -> i32 {
@@ -171,9 +173,22 @@ fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 {
 }
 
 expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (_e, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
-    // SAFETY: FFI caller passes distinct live `a` (mutable LHS) and `b` (RHS) plus NUL-terminated `op`.
-    let (a, b, op_cstr) = unsafe { (&mut *a, &*b, core::ffi::CStr::from_ptr(op.cast())) };
-    mod_op_value(a, b, op_cstr)
+    let same = ptr::eq(a, b);
+    // SAFETY: `a` and `b` are live values and `op` is NUL-terminated; `b` is borrowed only when it
+    // is not `a`.
+    let (a, b, op) = unsafe {
+        let right = (!same).then(|| &*b);
+        (&mut *a, right, core::ffi::CStr::from_ptr(op.cast()))
+    };
+    if let Some(b) = b {
+        return mod_op_value(a, b, op);
+    }
+    // `let l[0:1] .= l`: the operator moves or frees what `a` holds while it reads the right side.
+    let mut own = empty_value();
+    safe_tv::copy_temporary(a, &mut own);
+    let result = mod_op_value(a, &own, op);
+    safe_tv::clear_val(&mut own);
+    result
 });
 
 #[cfg(test)]

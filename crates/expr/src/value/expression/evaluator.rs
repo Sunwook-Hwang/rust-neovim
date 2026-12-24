@@ -1055,7 +1055,7 @@ fn eval5(
             continue;
         }
         let result = if op == b'.' {
-            eval_concat_str(&e.expression, ret, &mut second)
+            eval_concat_str(ret, &mut second)
         } else if op == b'+' && ret.kind == BLOB && second.kind == BLOB {
             eval_addblob(ret, &second);
             1
