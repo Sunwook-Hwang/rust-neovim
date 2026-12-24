@@ -184,6 +184,9 @@ local TSCallbackNames = {
 ---@field private _valid_regions table<integer,true> Set of valid region IDs.
 ---@field private _num_valid_regions integer Number of valid regions
 ---@field private _is_entirely_valid boolean Whether the entire tree (excluding children) is valid.
+---@field private _rvim_region_gen integer Changes whenever the meaning of a region index changes.
+---@field private _rvim_tree_gen integer Changes whenever a tree or a region changes.
+---@field private _rvim_halted integer? Region whose unfinished parse `_parser` holds.
 ---@field private _logger? fun(logtype: string, msg: string)
 ---@field private _logfile? file*
 local LanguageTree = {}
@@ -228,6 +231,8 @@ function LanguageTree.new(source, lang, opts)
     _valid_regions = {},
     _num_valid_regions = 0,
     _num_regions = 1,
+    _rvim_region_gen = 0,
+    _rvim_tree_gen = 0,
     _is_entirely_valid = false,
     _parser = vim._create_ts_parser(lang),
     _ranges_being_parsed = {},
@@ -339,7 +344,7 @@ function LanguageTree:invalidate(reload)
   self._valid_regions = {}
   self._num_valid_regions = 0
   self._is_entirely_valid = false
-  self._parser:reset()
+  self:_regions_changed()
 
   -- buffer was reloaded, reparse all trees
   if reload then
@@ -486,15 +491,28 @@ function LanguageTree:source()
   return self._source
 end
 
---- Parse region {i} on a background thread when the buffer is large, yielding until it is done.
+--- The region list or the text of its regions changed: a parse that is suspended now must not store
+--- its tree, and the parser must not continue it.
+---
+--- @private
+function LanguageTree:_regions_changed()
+  self._rvim_region_gen = self._rvim_region_gen + 1
+  self._rvim_tree_gen = self._rvim_tree_gen + 1
+  self._rvim_halted = nil
+  self._parser:reset()
+end
+
+--- Parse region {i} on a background thread when the region is large, yielding until it is done.
+--- (Every such parse takes a snapshot of the whole buffer.)
 ---
 --- @private
 --- @param i integer
+--- @param ranges Range6[]
 --- @param thread_state ParserThreadState
 --- @return number? parse_time
 --- @return TSTree? tree `nil` if there is no background parse, or it was cancelled
 --- @return Range6[]? tree_changes
-function LanguageTree:_parse_region_in_background(i, thread_state)
+function LanguageTree:_parse_region_in_background(i, ranges, thread_state)
   local rvim_mod = vim.rvim
   if
     thread_state.timeout == nil
@@ -504,7 +522,8 @@ function LanguageTree:_parse_region_in_background(i, thread_state)
   then
     return
   end
-  local line_count = vim.api.nvim_buf_line_count(self._source --[[@as integer]])
+  local line_count = #ranges == 0 and vim.api.nvim_buf_line_count(self._source --[[@as integer]])
+    or ranges[#ranges][4] - ranges[1][1] + 1
   if
     not (
       (self._trees[i] == nil and line_count >= 2000)
@@ -549,6 +568,53 @@ function LanguageTree:_parse_region_in_background(i, thread_state)
   end
 end
 
+--- Parse region {i}, yielding whenever the time slice is used up.
+---
+--- @private
+--- @param i integer
+--- @param ranges Range6[]
+--- @param thread_state ParserThreadState
+--- @return number? parse_time `nil` if the region was replaced or parsed by others while this waited
+--- @return TSTree? tree
+--- @return Range6[]? tree_changes
+function LanguageTree:_parse_region(i, ranges, thread_state)
+  local gen = self._rvim_region_gen
+  if not self._rvim_halted then
+    self._parser:set_included_ranges(ranges)
+    local parse_time, tree, tree_changes = self:_parse_region_in_background(i, ranges, thread_state)
+    if
+      self._rvim_region_gen ~= gen
+      or self._valid_regions[i]
+      or (not tree and self._rvim_halted)
+    then
+      return
+    elseif tree then
+      return parse_time, tree, tree_changes
+    end
+    self._parser:set_included_ranges(ranges)
+  end
+
+  while true do
+    local parse_time, tree, tree_changes = tcall(
+      self._parser.parse,
+      self._parser,
+      self._trees[i],
+      self._source,
+      true,
+      thread_state.timeout
+    )
+    if tree then
+      self._rvim_halted = nil
+      return parse_time, tree, tree_changes
+    end
+    self._rvim_halted = i
+    coroutine.yield(self._trees, false)
+    if self._rvim_region_gen ~= gen or self._valid_regions[i] then
+      return
+    end
+  end
+end
+
 --- @private
 --- @param range boolean|Range|Range[]?
 --- @param thread_state ParserThreadState
@@ -560,54 +626,38 @@ function LanguageTree:_parse_regions(range, thread_state)
   local no_regions_parsed = 0
   local total_parse_time = 0
 
-  -- If there are no ranges, set to an empty list
-  -- so the included ranges in the parser are cleared.
-  for i, ranges in pairs(self:included_regions()) do
-    if
-      not self._valid_regions[i]
-      and (
-        intercepts_region(ranges, range)
-        or (self._trees[i] and intercepts_region(self._trees[i]:included_ranges(false), range))
-      )
-    then
-      self._parser:set_included_ranges(ranges)
+  -- Other parses of this LanguageTree can run whenever this one yields, and they can replace the
+  -- list of regions. An index only means something in the list it was taken from: start again then.
+  local restart ---@type boolean
+  repeat
+    restart = false
+    -- If there are no ranges, set to an empty list
+    -- so the included ranges in the parser are cleared.
+    for i, ranges in pairs(self:included_regions()) do
+      if
+        not self._valid_regions[i]
+        and (
+          intercepts_region(ranges, range)
+          or (self._trees[i] and intercepts_region(self._trees[i]:included_ranges(false), range))
+        )
+      then
+        -- The parser holds one unfinished parse at most: finish that one first.
+        local halted = self._rvim_halted
+        if halted and halted ~= i then
+          i, ranges, restart = halted, self:included_regions()[halted], true
+        end
 
-      local bg_time, bg_tree, bg_changes = self:_parse_region_in_background(i, thread_state)
-      -- While this parse waited, another one may have parsed the region (and it owns the parser's
-      -- included ranges since then): keep its tree and only do what is still missing.
-      if not self._valid_regions[i] then
-        local parse_time, tree, tree_changes = bg_time, bg_tree, bg_changes
+        local parse_time, tree, tree_changes = self:_parse_region(i, ranges, thread_state)
         if not tree then
-          self._parser:set_included_ranges(ranges)
-          parse_time, tree, tree_changes = tcall(
-            self._parser.parse,
-            self._parser,
-            self._trees[i],
-            self._source,
-            true,
-            thread_state.timeout
-          )
+          restart = true
+          break
         end
-        while true do
-          if tree then
-            break
-          end
-          coroutine.yield(self._trees, false)
-
-          parse_time, tree, tree_changes = tcall(
-            self._parser.parse,
-            self._parser,
-            self._trees[i],
-            self._source,
-            true,
-            thread_state.timeout
-          )
-        end
-
-        self:_subtract_time(thread_state, parse_time)
 
         self:_do_callback('changedtree', tree_changes, tree)
         self._trees[i] = tree
+        self._rvim_tree_gen = self._rvim_tree_gen + 1
+        -- Need to run injections when we parsed something
+        self._processed_injection_region = nil
         vim.list_extend(changes, tree_changes)
 
         total_parse_time = total_parse_time + parse_time
@@ -621,9 +671,16 @@ function LanguageTree:_parse_regions(range, thread_state)
           self._is_entirely_valid = true
           self._rvim_large_edit = nil
         end
+
+        local gen = self._rvim_region_gen
+        self:_subtract_time(thread_state, parse_time)
+        if restart or self._rvim_region_gen ~= gen then
+          restart = true
+          break
+        end
       end
     end
-  end
+  until not restart
 
   return changes, no_regions_parsed, total_parse_time
 end
@@ -857,29 +914,32 @@ function LanguageTree:_parse(range, thread_state)
   local query_time = 0
   local total_parse_time = 0
 
-  -- At least 1 region is invalid
-  if not self:is_valid(true, type(range) == 'table' and range or nil) then
-    changes, no_regions_parsed, total_parse_time = self:_parse_regions(range, thread_state)
-
-    -- Need to run injections when we parsed something
-    if no_regions_parsed > 0 then
-      self._processed_injection_region = nil
+  while true do
+    -- At least 1 region is invalid
+    if not self:is_valid(true, type(range) == 'table' and range or nil) then
+      changes, no_regions_parsed, total_parse_time = self:_parse_regions(range, thread_state)
     end
-  end
 
-  if
-    range
-    and not (
-      self._processed_injection_region
-      and contains_region(
-        self._processed_injection_region,
-        range ~= true and range or entire_document_range
+    if
+      not range
+      or (
+        self._processed_injection_region
+        and contains_region(
+          self._processed_injection_region,
+          range ~= true and range or entire_document_range
+        )
       )
-    )
-  then
+    then
+      break
+    end
+
+    -- `nil` if a tree was replaced while the query ran: its regions are those of an old tree.
     local injections_by_lang = self:_get_injections(range, thread_state)
-    local time = tcall(self._add_injections, self, injections_by_lang)
-    self:_subtract_time(thread_state, time)
+    if injections_by_lang then
+      local time = tcall(self._add_injections, self, injections_by_lang)
+      self:_subtract_time(thread_state, time)
+      break
+    end
   end
 
   self:_log({
@@ -890,9 +950,20 @@ function LanguageTree:_parse(range, thread_state)
     range = range,
   })
 
-  for _, child in pairs(self._children) do
-    child:_parse(range, thread_state)
-  end
+  -- A child can be removed, added or replaced by another parse while this one waits.
+  local parsed = {} ---@type table<string, vim.treesitter.LanguageTree>
+  local again ---@type boolean
+  repeat
+    again = false
+    for lang, child in pairs(self._children) do
+      if parsed[lang] ~= child then
+        parsed[lang] = child
+        child:_parse(range, thread_state)
+        again = true
+        break
+      end
+    end
+  until not again
 
   return self._trees, true
 end
@@ -966,7 +1037,8 @@ end
 --- `remove_child` must be called on the parent to remove it.
 function LanguageTree:destroy()
   -- Cleanup here
-  cancel_rvim_bg_jobs(self, false)
+  -- (a parse that waits for one of these jobs still has to finish the rest and run its callbacks)
+  cancel_rvim_bg_jobs(self, true)
   for _, child in pairs(self._children) do
     child:destroy()
   end
@@ -1066,6 +1138,7 @@ function LanguageTree:set_included_regions(new_regions)
 
   self._regions = new_regions
   self._num_regions = #new_regions
+  self:_regions_changed()
 end
 
 ---Gets the set of included regions managed by this LanguageTree. This can be different from the
@@ -1294,7 +1367,7 @@ end
 --- @private
 --- @param range Range|Range[]|true
 --- @param thread_state ParserThreadState
---- @return table<string, Range6[][]>
+--- @return table<string, Range6[][]>? injections `nil` if the trees changed while this yielded
 function LanguageTree:_get_injections(range, thread_state)
   if not self._injection_query or #self._injection_query.captures == 0 then
     self._processed_injection_region = entire_document_range
@@ -1302,6 +1375,7 @@ function LanguageTree:_get_injections(range, thread_state)
   end
 
   local start = hrtime()
+  local tree_gen = self._rvim_tree_gen
 
   ---@type table<string,Range6[][]>
   local result = {}
@@ -1398,6 +1472,9 @@ function LanguageTree:_get_injections(range, thread_state)
     end
   end
 
+  if self._rvim_tree_gen ~= tree_gen then
+    return
+  end
   if full_scan then
     self._processed_injection_region = entire_document_range
   else
@@ -1444,14 +1521,21 @@ function LanguageTree:_edit(
     )
   end
 
-  self._parser:reset()
+  self:_regions_changed()
 
   if self._regions then
     local regions = {} ---@type table<integer, Range6[]>
+    local num_regions = 0
     for i, tree in pairs(self._trees) do
       regions[i] = tree:included_ranges(true)
+      num_regions = num_regions + 1
+    end
+    -- Regions that were not parsed yet are lost here; only the parent can find them again.
+    if num_regions ~= self._num_regions and self._parent then
+      self._parent._processed_injection_region = nil
     end
     self._regions = regions
+    self._num_regions = num_regions
   end
 
   local changed_range = {
