@@ -1017,6 +1017,7 @@ pub use lifecycle::reovim_reset_option_was_set as c_reset_option_was_set;
 pub use lifecycle::reovim_set_iminsert_global as c_set_iminsert_global;
 pub use lifecycle::reovim_set_imsearch_global as c_set_imsearch_global;
 pub use lifecycle::reovim_win_copy_options as c_win_copy_options;
+pub use lookup::reovim_find_option_len as c_find_option_len;
 
 #[cfg(test)]
 mod option_ids_tests {

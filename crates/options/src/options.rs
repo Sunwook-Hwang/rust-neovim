@@ -18,7 +18,7 @@ pub use reovim_base::options_consts::*;
 mod direct;
 pub mod initial;
 pub mod lifecycle;
-pub use reovim_base::option_lookup as lookup;
+pub mod lookup;
 pub mod option_retired;
 mod parse;
 mod refs;
@@ -264,9 +264,8 @@ export!(reovim_didset_string_options, () -> (), {
     }
 });
 option_cb!(reovim_did_set_backspace, (args:*mut OptionSet) -> *const u8, {
-    let first = reovim_base::option_values::BACKSPACE.read().to_bytes().first().copied();
-    if first.is_some_and(|c| c.is_ascii_digit()) {
-        return if first == Some(b'2') { ptr::null() } else { crate::options::host::invalid_argument() };
+    if (**BACKSPACE).is_ascii_digit() {
+        return if **BACKSPACE != b'2' { crate::options::host::invalid_argument() } else { ptr::null() };
     }
     reovim_did_set_str_generic(args)
 });
@@ -281,11 +280,10 @@ pub extern "C" fn reovim_did_set_backupext_or_patchmode(_args: *mut OptionSet) -
         ptr::null()
     }
 }
-/// 'breakat' was set: keep the table of its characters.
-pub extern "C" fn reovim_did_set_breakat(_args: *mut OptionSet) -> *const u8 {
-    reovim_base::editor_globals::set_breakat(reovim_base::option_values::BREAKAT.read().to_bytes());
+option_cb!(reovim_did_set_breakat, (_args:*mut OptionSet) -> *const u8, {
+    reovim_base::editor_globals::set_breakat(if (*BREAKAT).is_null() { &[] } else { bytes(*BREAKAT) });
     ptr::null()
-}
+});
 option_cb!(reovim_did_set_breakindentopt, (args:*mut OptionSet) -> *const u8, {
     let window = (*args).window;
     let variable = (*args).variable.cast::<*mut u8>();
@@ -314,10 +312,9 @@ option_cb!(reovim_did_set_commentstring, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_completeopt, (args:*mut OptionSet) -> *const u8, {
     let buffer = BufferRef::from_raw_unchecked((*args).buffer);
     let local = (*args).flags & 2 != 0;
-    let global = reovim_base::option_values::COMPLETEOPT.read();
-    let value = if local { buffer.as_live().read_cstr_bytes(buf::COMPLETE) } else { global.to_bytes() };
+    let value = if local { buffer.read(buf::COMPLETE) } else { *COMPLETE_OPTIONS };
     if !local && (*args).flags & 1 == 0 { buffer.write(buf::COMPLETE_FLAGS, 0); }
-    let Some(parsed) = string_flags(value, COMPLETE_VALUES, true) else { return crate::options::host::invalid_argument(); };
+    let Some(parsed) = string_flags(bytes(value), COMPLETE_VALUES, true) else { return crate::options::host::invalid_argument(); };
     if local { buffer.write(buf::COMPLETE_FLAGS, parsed); } else { COT_FLAGS.set(parsed); }
     ptr::null()
 });
@@ -596,8 +593,8 @@ pub extern "C" fn reovim_magic_isset() -> bool {
 }
 option_safe!(reovim_can_bs, (kind:i32) -> bool, {
     if kind == b's' as i32 && crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(*crate::value::window::host::current_buf(), 4) { return false; }
-    if reovim_base::option_values::BACKSPACE.has(b'2') { return kind != b'p' as i32; }
-    u8::try_from(kind).is_ok_and(|kind| reovim_base::option_values::BACKSPACE.has(kind))
+    if **BACKSPACE == b'2' { return kind != b'p' as i32; }
+    kind != 0 && (0..=255).contains(&kind) && bytes(*BACKSPACE).contains(&(kind as u8))
 });
 export!(reovim_get_fileformat, (buffer:*const c_void) -> i32, {
     let buffer = buffer.cast_mut();
@@ -644,7 +641,13 @@ export!(reovim_get_scrolloff_value, (window:*mut c_void) -> i64, {
     let local = WindowRef::from_raw_unchecked(window).read(win::SCROLLOFF);
     if local < 0 { reovim_base::option_values::SCROLLOFF.get() } else { local }
 });
-
+export!(reovim_get_showbreak_value, (window:*mut c_void) -> *mut u8, {
+    let value = WindowRef::from_raw_unchecked(window).read(win::SHOWBREAK);
+    if value.is_null() || *value == 0 { return *SHOWBREAK; }
+    // Short-circuit at the first mismatch or NUL; never scan a long prefix.
+    if *value == b'N' && *value.add(1) == b'O' && *value.add(2) == b'N'
+        && *value.add(3) == b'E' && *value.add(4) == 0 { crate::options::host::empty() } else { value }
+});
 /// 'completeitemalign' was set: keep its parsed form for the popup menu.
 pub extern "C" fn reovim_did_set_completeitemalign(_args: *mut OptionSet) -> *const u8 {
     let Some(flags) = parse::parse_completeitemalign(
@@ -920,27 +923,13 @@ export!(reovim_optval_from_varp, (index:i32,variable:*mut c_void) -> OptionValue
     };
     OptionValue{kind,data}
 });
-/// The option `index` if its letters are kept parsed next to the text.
-fn letter_option(index: i32) -> Option<&'static reovim_base::option_values::LetterOption> {
-    use reovim_base::option_values::{BACKSPACE, MOUSE, SHORTMESS, WHICHWRAP};
-    match index {
-        ids::K_OPT_BACKSPACE => Some(&BACKSPACE),
-        ids::K_OPT_MOUSE => Some(&MOUSE),
-        ids::K_OPT_SHORTMESS => Some(&SHORTMESS),
-        ids::K_OPT_WHICHWRAP => Some(&WHICHWRAP),
-        _ => None,
-    }
-}
 export!(reovim_set_option_varp, (index:i32,variable:*mut c_void,value:OptionValue,free_old:bool) -> (), {
     debug_assert_eq!(load::<i32>(lifecycle::reovim_get_option(index),OPTION_TYPE),value.kind);
     let old = free_old.then(|| reovim_optval_from_varp(index,variable));
     match value.kind {
         0=>*variable.cast::<i32>()=value.data.boolean,
         1=>*variable.cast::<i64>()=value.data.number,
-        2=>{
-            *variable.cast::<*mut u8>()=value.data.string.data;
-            if let Some(letters) = letter_option(index) { letters.refresh(); }
-        }
+        2=>*variable.cast::<*mut u8>()=value.data.string.data,
         _=>std::process::abort(),
     }
     if let Some(old) = old { reovim_optval_free(old); }
@@ -1337,14 +1326,13 @@ option_cb!(reovim_did_set_spelllang, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_virtualedit, (args:*mut OptionSet) -> *const u8, {
     let window=(*args).window;
     let local=(*args).flags&2!=0;
-    let global=reovim_base::option_values::VIRTUALEDIT.read();
-    let value=if local {WindowRef::from_raw_unchecked(window).as_live().read_cstr_bytes(win::VIRTUALEDIT)} else {global.to_bytes()};
+    let value=if local {WindowRef::from_raw_unchecked(window).read(win::VIRTUALEDIT)} else {*VIRTUALEDIT};
     let store=|flags:u32| if local {WindowRef::from_raw_unchecked(window).write(win::VIRTUAL_FLAGS,flags)} else {VE_FLAGS.set(flags)};
-    if local && value.is_empty(){store(0);}
+    if local && *value==0{store(0);}
     else {
-        let Some(parsed)=string_flags(value,VIRTUAL_VALUES,true) else {return crate::options::host::invalid_argument();};
+        let Some(parsed)=string_flags(bytes(value),VIRTUAL_VALUES,true) else {return crate::options::host::invalid_argument();};
         store(parsed);
-        if value!=bytes((*args).old.string.data){
+        if bytes(value)!=bytes((*args).old.string.data){
             crate::value::window::host::validate_virtual_column(window);
             crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(window,WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_COLUMN));
         }
@@ -2062,9 +2050,9 @@ export!(reovim_find_option_end, (argument:*const u8, index:*mut i32) -> *const u
     let tty = reovim_find_tty_option_end(argument);
     if !tty.is_null() { *index = -1; return tty; }
     if !(*argument).is_ascii_alphabetic() { *index = -1; return ptr::null(); }
-    let name = bytes(argument).split(|c| !c.is_ascii_alphabetic()).next().unwrap_or_default();
-    *index = lookup::find(name);
-    argument.add(name.len())
+    let length = bytes(argument).iter().take_while(|c| c.is_ascii_alphabetic()).count();
+    *index = crate::options::retired::find_option_len(argument,length);
+    argument.add(length)
 });
 
 fn global_local_option(index: i32) -> bool {
@@ -3150,7 +3138,7 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
         reovim_do_spelllang_source(*crate::value::window::host::current_win());
     }
     crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
-    if variable == reovim_base::option_values::MOUSE.as_ptr().cast() { crate::options::host::set_mouse(); }
+    if variable == MOUSE_OPTION.cast() { crate::options::host::set_mouse(); }
     else if (variable == reovim_base::option_values::FORMATLISTPAT.as_ptr().cast() || variable == BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).field(buf::FORMATLIST).cast()) && WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::BRIOPT_LIST) != 0 { crate::options::host::all_redraw(40); }
     else if variable == reovim_base::option_values::WINBAR.as_ptr().cast() || variable == WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::WINBAR).cast() { crate::value::window::reovim_set_winbar(true); }
     let option_flags = load::<u32>(option,OPTION_FLAGS);
@@ -3526,7 +3514,7 @@ export!(reovim_vimoption2dict, (option:*mut c_void, flags:i32, buffer:*mut c_voi
 });
 export!(reovim_get_vimoption, (name:OptionString, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:*mut c_void, error:*mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, {
 
-    let index = if name.data.is_null() { -1 } else { lookup::find(core::slice::from_raw_parts(name.data, name.size)) };
+    let index = crate::options::retired::find_option_len(name.data,name.size);
     if index == -1 { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(error,name.data); return crate::script::api_object::ApiDict{size:0,capacity:0,items:ptr::null_mut()}; }
     reovim_vimoption2dict(lifecycle::reovim_get_option(index),flags,buffer,window,arena)
 });
@@ -3620,7 +3608,7 @@ option_safe!(reovim_ui_refresh_options, () -> (), {
         let value = reovim_optval_as_object(reovim_optval_from_varp(index as i32,load(option,OPTION_VAR)));
         crate::upcalls_l6_ui::reovim_upcall_l6u_c_option_set(crate::script::api_object::ApiString{data:name,size:bytes(name).len()},value);
     }
-    if reovim_base::option_values::MOUSE.is_initialized() { crate::options::host::set_mouse(); }
+    if !(*MOUSE_OPTION).is_null() { crate::options::host::set_mouse(); }
 });
 export!(reovim_wc_use_keyname, (variable:*const c_void, character:*mut i64) -> i32, {
     if variable == reovim_base::option_values::WILDCHAR.as_ptr().cast() || variable == reovim_base::option_values::WILDCHARM.as_ptr().cast() {
@@ -3674,7 +3662,7 @@ export!(reovim_ExpandOldSetting, (count:*mut i32, matches:*mut *mut *mut u8) -> 
     *count = 0;
     *matches = crate::allocation::xmalloc(size_of::<*mut u8>()).cast();
     let state = &*crate::options::retired::reovim_option_completion_state();
-    if *state.index == -1 { *state.index = lookup::find(bytes(state.name)); }
+    if *state.index == -1 { *state.index = crate::options::retired::find_option_len(state.name,bytes(state.name).len()); }
     let value = if *state.index != -1 {
         reovim_option_value2string(lifecycle::reovim_get_option(*state.index),*state.flags);
         crate::options::host::name_buffer()
@@ -3721,6 +3709,12 @@ fn for_each_escaped_comma_item(input: &[u8], mut f: impl FnMut(&[u8])) {
         }
         start = end + 1;
     }
+}
+
+fn has_shortmess_flag(value: &[u8], abbrevs: &[u8], ch: i32) -> bool {
+    reovim_base::text_unicode::find_char_offset(value, ch).is_some()
+        || (reovim_base::text_unicode::find_char_offset(value, i32::from(b'a')).is_some()
+            && reovim_base::text_unicode::find_char_offset(abbrevs, ch).is_some())
 }
 
 export!(reovim_ExpandSettingSubtract, (context:&Expand, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
@@ -3773,6 +3767,15 @@ export!(reovim_ExpandSettingSubtract, (context:&Expand, regex:*mut c_void, count
         return 1;
     }
     reovim_ExpandOldSetting(count,matches)
+});
+export!(reovim_shortmess, (character:i32) -> bool, {
+    let value = *SHORT_MESSAGE;
+    !value.is_null()
+        && has_shortmess_flag(
+            bytes(value),
+            bytes(crate::options::host::short_message_abbreviations()),
+            character,
+        )
 });
 
 #[repr(C)]
@@ -4317,6 +4320,10 @@ pub extern "C" fn reovim_option_is_global_only(index: i32) -> bool {
 pub extern "C" fn reovim_option_is_window_local(index: i32) -> bool {
     option_single_scope(index, 1)
 }
+export!(reovim_get_flp_value, (buffer:*mut c_void) -> *mut u8, {
+    let value = BufferRef::from_raw_unchecked(buffer).read(buf::FORMATLIST);
+    if value.is_null() || *value == 0 { *reovim_base::option_values::FORMATLISTPAT.as_ptr() } else { value }
+});
 
 #[repr(C)]
 pub struct OptionFoldField {
@@ -4563,11 +4570,11 @@ mod optval_tests {
         apply_number_option_op, copy_option_value_with, cstr_prefix_equal, diffopt_suboption_kind,
         display_width_with, every_cluster_single_cell_with, find_key_item_range,
         find_tty_option_end_offset, for_each_escaped_comma_item, format_set_error_into,
-        format_spelllang_runtime_glob, is_set_all_keyword, is_wildchar_key_literal,
-        optval_bytes_equal, parse_ctrl_or_single_key, parse_encoded_hex_escape, parse_option_op,
-        parse_option_prefix, parse_rulerformat_width, parse_termcode_key, prepend_item_bytes,
-        remove_comma_item_bytes, remove_dup_ascii_flags, remove_dup_flags_vec,
-        remove_key_item_bytes, resolve_boolean_option_value, string_flags,
+        format_spelllang_runtime_glob, has_shortmess_flag, is_set_all_keyword,
+        is_wildchar_key_literal, optval_bytes_equal, parse_ctrl_or_single_key,
+        parse_encoded_hex_escape, parse_option_op, parse_option_prefix, parse_rulerformat_width,
+        parse_termcode_key, prepend_item_bytes, remove_comma_item_bytes, remove_dup_ascii_flags,
+        remove_dup_flags_vec, remove_key_item_bytes, resolve_boolean_option_value, string_flags,
         stropt_concat_with_comma_bytes, stropt_handle_keymatch_bytes, stropt_remove_val_bytes,
         validate_matchpairs_with, validate_number_rule, validate_shada, values_option_index,
     };
@@ -4814,6 +4821,14 @@ mod optval_tests {
         let mut items = Vec::new();
         for_each_escaped_comma_item(b"a\\,b,c,", |item| items.push(item.to_vec()));
         assert_eq!(items, vec![b"a\\,b".to_vec(), b"c".to_vec()]);
+
+        assert!(has_shortmess_flag(
+            b"filnxtToOF",
+            b"filnxt",
+            i32::from(b'T')
+        ));
+        assert!(has_shortmess_flag(b"a", b"filnxt", i32::from(b'f')));
+        assert!(!has_shortmess_flag(b"f", b"filnxt", i32::from(b'T')));
 
         let mut err_buf = [0u8; 64];
         format_set_error_into(&mut err_buf, b"E518: Unknown option", b"foo");

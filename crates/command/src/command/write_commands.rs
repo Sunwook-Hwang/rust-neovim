@@ -285,9 +285,9 @@ pub(crate) fn reovim_ex_file(e: &mut ExCommand<'_>) {
         }
         reovim_base::editor_globals::set_redraw_tabline(true);
     }
-    // SAFETY: Reads the live current buffer.
+    // SAFETY: Reads 'shortmess' and the live current buffer.
     unsafe {
-        if !named || !reovim_base::option_values::shortmess(b'F') {
+        if !named || !super::ex_cmds_retired::shortmess(id(6)) {
             super::ex_cmds_retired::fileinfo(0, 0, e.forceit != 0);
         }
     }

@@ -328,6 +328,15 @@ pub fn utf_iscomposing_legacy(c: i32) -> bool {
 pub fn utf_iscomposing_first(c: i32) -> bool {
     c >= 128 && !crate::utf8proc::grapheme_break(32, c)
 }
+/// # Safety
+/// The callback implements the native utf8proc Unicode pair predicate.
+pub unsafe fn reovim_utf_iscomposing_first(
+    character: i32,
+    breaks: unsafe extern "C" fn(i32, i32) -> bool,
+) -> bool {
+    // SAFETY: caller provides a valid pair break callback.
+    unsafe { character >= 128 && !breaks(32, character) }
+}
 
 #[cfg(test)]
 mod tests {

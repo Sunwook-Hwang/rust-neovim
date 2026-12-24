@@ -59,7 +59,6 @@ pub mod main_stack;
 pub mod maps;
 pub mod memory_retired;
 pub mod mpack;
-pub mod option_lookup;
 pub mod option_text;
 pub mod option_values;
 pub mod options_consts;

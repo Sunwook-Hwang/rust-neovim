@@ -33,13 +33,17 @@ use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
-
+pub(crate) use crate::startup::globals_retired::p_breakat;
+pub(crate) use crate::startup::globals_retired::p_bs;
+pub(crate) use crate::startup::globals_retired::p_cot;
 pub(crate) use crate::startup::globals_retired::p_fcs;
 pub(crate) use crate::startup::globals_retired::p_lcs;
-
+pub(crate) use crate::startup::globals_retired::p_mouse;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
-
+pub(crate) use crate::startup::globals_retired::p_sbr;
+pub(crate) use crate::startup::globals_retired::p_shm;
+pub(crate) use crate::startup::globals_retired::p_ve;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 use crate::startup::globals_retired::textlock;
@@ -83,6 +87,7 @@ pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsete
 pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
 pub(crate) use crate::options::option_retired::buffer_option_operations;
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
+pub use crate::options::option_retired::c_find_option_len as find_option_len;
 pub use crate::options::option_retired::c_get_option as get_option;
 pub(crate) use crate::options::option_retired::c_reovim_buffer_option_callback as reovim_buffer_option_callback;
 pub(crate) use crate::options::option_retired::c_reovim_dependent_option_fields as reovim_dependent_option_fields;
@@ -1525,7 +1530,10 @@ pub(super) mod host_fns {
     pub fn current_context() -> *const OptionContext {
         current_sctx.get().cast_const().cast()
     }
-
+    #[inline(always)]
+    pub(crate) fn short_message_abbreviations() -> *const u8 {
+        c"rmlw".as_ptr().cast()
+    }
     #[inline(always)]
     pub fn fuzzy_blocked_contexts() -> *const i32 {
         FUZZY_BLOCKED_CONTEXTS.as_ptr()

@@ -20,11 +20,14 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_lc_reovim_set_iminsert_global(buffer: *mut c_void);
     pub fn reovim_upcall_opt_lc_reovim_win_copy_options(from: *mut c_void, o: *mut c_void);
     pub safe fn reovim_upcall_opt_lc_set_init_tablocal();
+    pub fn reovim_upcall_opt_lk_find(ptr: *const u8, len: usize) -> i32;
+    pub fn reovim_upcall_opt_lk_reovim_find_option(name: *const u8) -> i32;
     pub fn reovim_upcall_opt_or_c_buf_copy_options(buffer: *mut c_void, flags: i32);
     pub safe fn reovim_upcall_opt_or_c_csh_like_shell() -> i32;
     pub fn reovim_upcall_opt_or_c_didset_window_options(window: *mut c_void, valid_cursor: bool);
     pub safe fn reovim_upcall_opt_or_c_fish_like_shell() -> bool;
     pub fn reovim_upcall_opt_or_c_free_all_options();
+    pub fn reovim_upcall_opt_or_c_get_flp_value(buffer: *mut c_void) -> *mut u8;
     pub safe fn reovim_upcall_opt_or_c_get_option(index: i32) -> *mut c_void;
     pub safe fn reovim_upcall_opt_or_c_get_option_sctx(index: i32) -> *mut OptionContext;
     pub safe fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool;
@@ -110,7 +113,7 @@ unsafe extern "C-unwind" {
         error: *mut crate::script::api_object::ApiError,
     ) -> OptionValue;
     pub fn reovim_upcall_opt_reovim_get_scrolloff_value(window: *mut c_void) -> i64;
-
+    pub fn reovim_upcall_opt_reovim_get_showbreak_value(window: *mut c_void) -> *mut u8;
     pub fn reovim_upcall_opt_reovim_get_tty_option(name: *const u8) -> OptionValue;
     pub fn reovim_upcall_opt_reovim_get_vimoption(
         name: OptionString,
@@ -186,7 +189,7 @@ unsafe extern "C-unwind" {
     ) -> *const u8;
     pub safe fn reovim_upcall_opt_reovim_set_options_bin(old: i32, new: i32, flags: i32);
     pub fn reovim_upcall_opt_reovim_set_tty_option(name: *const u8, value: *mut u8) -> bool;
-
+    pub fn reovim_upcall_opt_reovim_shortmess(character: i32) -> bool;
     pub safe fn reovim_upcall_opt_reovim_ui_refresh_options();
     pub fn reovim_upcall_opt_reovim_was_set_insecurely(
         window: *mut c_void,
@@ -208,6 +211,7 @@ mod link_test_stubs_split {
     use super::*;
     crate::upcall_link_test_stubs! {
         reovim_upcall_opt_lc_reovim_get_ve_flags(*mut c_void) -> u32;
+        reovim_upcall_opt_lk_reovim_find_option(*const u8) -> i32;
         reovim_upcall_opt_option_variable(*const c_void, i32, i32) -> *mut c_void;
         reovim_upcall_opt_or_c_didset_window_options(*mut c_void, bool);
         reovim_upcall_opt_reovim_get_fileformat(*const c_void) -> i32;
@@ -220,7 +224,7 @@ mod link_test_stubs_split {
         reovim_upcall_opt_reovim_parse_winhl_opt(*const u8, *mut c_void, *const c_void) -> bool;
         reovim_upcall_opt_reovim_set_option_direct(i32, OptionValue, i32, i32, *const c_void);
         reovim_upcall_opt_reovim_set_option_value(i32, OptionValue, i32, *const c_void) -> *const u8;
-
+        reovim_upcall_opt_reovim_shortmess(i32, *const c_void) -> bool;
         reovim_upcall_opt_st_reovim_free_string_option(*mut u8);
     }
     crate::upcall_link_test_stubs! {

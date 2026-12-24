@@ -1150,8 +1150,18 @@ pub(crate) fn reovim_handle_showbreak_and_filler(
     line: &mut LineVars,
     gap_attribute: i32,
 ) {
+    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    let live_win = unsafe { win.as_live() };
+    let (live_win, showbreak_bytes) = unsafe {
+        let live_win = win.as_live();
+        let text = crate::options::reovim_get_showbreak_value(win_ptr);
+        let bytes = if text.is_null() || *text == 0 {
+            &[][..]
+        } else {
+            core::ffi::CStr::from_ptr(text.cast()).to_bytes()
+        };
+        (live_win, bytes)
+    };
     let remaining = live_win.read(win::VIEW_WIDTH) - line.offset;
     if line.filler_todo > line.filler_lines - line.virtual_line_count {
         fill_column(line, ascii_cell(b' '), remaining, 0);
@@ -1160,16 +1170,14 @@ pub(crate) fn reovim_handle_showbreak_and_filler(
         let deleted_attr = window_attribute(live_win, DELETED_HIGHLIGHT);
         fill_column(line, diff_ch, remaining, deleted_attr);
     }
-    if line.need_showbreak && reovim_base::option_values::has_showbreak(live_win) {
+    if !showbreak_bytes.is_empty() && line.need_showbreak {
         let attention_attr = window_attribute(live_win, ATTENTION_HIGHLIGHT);
         let attr = combine(
             combine(line.cursorline_attribute, gap_attribute),
             attention_attr,
         );
         let before = line.virtual_column;
-        reovim_base::option_values::with_showbreak(live_win, |text| {
-            reovim_draw_col_buf(live_win, line, text.to_bytes(), attr, None, true);
-        });
+        reovim_draw_col_buf(live_win, line, showbreak_bytes, attr, None, true);
         line.showbreak_column = line.virtual_column;
         advance_selection_bounds(line, before);
     }
@@ -1595,7 +1603,7 @@ pub(crate) fn reovim_wlv_put_linebuf(
         }
         if line.row == 0
             && live_win.read(win::SKIPCOL) > 0
-            && !reovim_base::option_values::has_showbreak(live_win)
+            && *crate::options::reovim_get_showbreak_value(live_win.as_ptr()) == 0
             && !(live_win.read(win::LIST) != 0 && live_win.read(win::LIST_CHAR_STATE).precedes != 0)
         {
             let skip_num =

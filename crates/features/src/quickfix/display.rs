@@ -334,7 +334,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
         } else if (reovim_base::editor_globals::msg_scrolled() == 0
             || (reovim_base::option_values::CMDHEIGHT.get() == 0
                 && reovim_base::editor_globals::msg_scrolled() == 1))
-            && reovim_base::option_values::shortmess(b'O')
+            && crate::options::reovim_shortmess(i32::from(b'O'))
         {
             reovim_base::editor_globals::set_msg_scroll(0);
         }

@@ -414,7 +414,7 @@ pub(super) fn marker(win: WindowRef, mut extra: i32) -> i32 {
         if extra == -1 {
             extra = col_off(win) - col_off2(win);
         }
-        let has_showbreak = reovim_base::option_values::has_showbreak(win.as_live());
+        let has_showbreak = *crate::options::reovim_get_showbreak_value(win.as_ptr()) != 0;
         let has_list_precedes =
             win.read(win::LIST) != 0 && load::<i32>(win.as_ptr(), W_P_LCS_PREC) != 0;
         compute_sms_marker(extra, has_showbreak, has_list_precedes)

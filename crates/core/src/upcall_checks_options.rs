@@ -31,6 +31,8 @@ check_upcall_opt!(
     (*mut c_void, *mut c_void)
 );
 check_upcall_opt!(reovim_upcall_opt_lc_set_init_tablocal, ());
+check_upcall_opt!(reovim_upcall_opt_lk_find, (*const u8, usize) -> i32);
+check_upcall_opt!(reovim_upcall_opt_lk_reovim_find_option, (*const u8) -> i32);
 check_upcall_opt!(reovim_upcall_opt_or_c_buf_copy_options, (*mut c_void, i32));
 check_upcall_opt!(reovim_upcall_opt_or_c_csh_like_shell, () -> i32);
 check_upcall_opt!(
@@ -39,6 +41,7 @@ check_upcall_opt!(
 );
 check_upcall_opt!(reovim_upcall_opt_or_c_fish_like_shell, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_free_all_options, ());
+check_upcall_opt!(reovim_upcall_opt_or_c_get_flp_value, (*mut c_void) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option, (i32) -> *mut c_void);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option_sctx, (i32) -> *mut OptionContext);
 check_upcall_opt!(reovim_upcall_opt_or_c_is_option_hidden, (i32) -> bool);
@@ -89,7 +92,7 @@ check_upcall_opt!(reovim_upcall_opt_reovim_get_option_default, (i32, i32) -> Opt
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value, (i32, i32) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value_for, (i32, i32, i32, *mut c_void, *mut crate::script::api_object::ApiError) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_scrolloff_value, (*mut c_void) -> i64);
-
+check_upcall_opt!(reovim_upcall_opt_reovim_get_showbreak_value, (*mut c_void) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_tty_option, (*const u8) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_vimoption, (OptionString, i32, *mut c_void, *mut c_void, *mut c_void, *mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_winbuf_options, (i32) -> *mut crate::value::Dict);
@@ -131,7 +134,7 @@ check_upcall_opt!(
 check_upcall_opt!(reovim_upcall_opt_reovim_set_option_value_handle_tty, (*const u8, i32, OptionValue, i32) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_set_options_bin, (i32, i32, i32));
 check_upcall_opt!(reovim_upcall_opt_reovim_set_tty_option, (*const u8, *mut u8) -> bool);
-
+check_upcall_opt!(reovim_upcall_opt_reovim_shortmess, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
 check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (&reovim_base::expand::Expand, i32) -> *mut u8);

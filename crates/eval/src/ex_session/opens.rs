@@ -58,7 +58,10 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
         let show_tabline = reovim_base::option_values::SHOWTABLINE.get();
         let window_height = reovim_base::option_values::WINHEIGHT.get();
         let window_width = reovim_base::option_values::WINWIDTH.get();
-
+        let short_messages = *crate::startup::globals_retired::p_shm
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
         let only_windows = ssop_flags & 1 == 0;
         let mut restore_size = true;
         let mut edited: Option<WindowRef> = None;
@@ -326,10 +329,12 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
             return false;
         }
         if ssop_flags & 32 != 0 {
-            if !out.put_bytes(b"set shortmess=")
-                || !out.put_bytes(reovim_base::option_values::SHORTMESS.read().to_bytes())
-                || !out.put_eol()
-            {
+            let shm = if short_messages.is_null() {
+                b"".as_slice()
+            } else {
+                CStr::from_ptr(short_messages.cast()).to_bytes()
+            };
+            if !out.put_bytes(b"set shortmess=") || !out.put_bytes(shm) || !out.put_eol() {
                 return false;
             }
         } else if !out.put_line("let &shortmess = s:shortmess_save") {

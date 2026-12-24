@@ -164,15 +164,15 @@ mod tests {
         assert_eq!(params.lua_arg0, -1);
         assert!(!params.clean);
 
-        assert_eq!(
-            windows::shortmess_with_f(c"ltToOCF").as_c_str(),
-            c"FltToOCF"
-        );
+        let shm = windows::format_shortmess_with_f(b"ltToOCF");
+        assert_eq!(&shm[..8], b"FltToOCF");
+        assert_eq!(shm[8], 0);
 
-        let long_input = std::ffi::CString::new([b'a'; 120]).unwrap();
-        let truncated = windows::shortmess_with_f(&long_input);
-        assert_eq!(truncated.as_bytes()[0], b'F');
-        assert_eq!(truncated.as_bytes()[1..], [b'a'; 98]);
+        let long_input = [b'a'; 120];
+        let truncated = windows::format_shortmess_with_f(&long_input);
+        assert_eq!(truncated[0], b'F');
+        assert_eq!(truncated[98], b'a');
+        assert_eq!(truncated[99], 0);
 
         assert_eq!(
             remote::RemoteReplyKey::from_bytes(b"errmsg"),

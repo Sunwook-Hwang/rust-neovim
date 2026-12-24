@@ -611,23 +611,18 @@ struct BreakindentCache {
 }
 
 impl BreakindentCache {
-    fn matches(
-        &self,
-        key: &BreakindentKey,
-        line_with_nul: &[u8],
-        is_same_pattern: impl FnOnce(&[u8]) -> bool,
-    ) -> bool {
+    fn matches(&self, key: &BreakindentKey, line_with_nul: &[u8], pattern_with_nul: &[u8]) -> bool {
         self.key.as_ref() == Some(key)
             && self.line.as_slice() == line_with_nul
-            && is_same_pattern(&self.pattern)
+            && self.pattern.as_slice() == pattern_with_nul
     }
 
-    fn update(&mut self, key: BreakindentKey, line_with_nul: &[u8], pattern: &[u8]) {
+    fn update(&mut self, key: BreakindentKey, line_with_nul: &[u8], pattern_with_nul: &[u8]) {
         self.key = Some(key);
         self.line.clear();
         self.line.extend_from_slice(line_with_nul);
         self.pattern.clear();
-        self.pattern.extend_from_slice(pattern);
+        self.pattern.extend_from_slice(pattern_with_nul);
         self.list = 0;
     }
 }
@@ -650,8 +645,7 @@ fn get_breakindent_win(
             + host::col_off2(w);
         let column = win.read(reovim_state::typed_refs::win::BRIOPT_VCOL);
         let listopt = win.read(reovim_state::typed_refs::win::BRIOPT_LIST);
-        let live_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live();
-        let has_local_flp = live_buf.first_byte(reovim_state::typed_refs::buf::FORMATLIST) != 0;
+        let flp = retired::native_edit_flp(b);
         let wopts = crate::value::mbyte::retired::reovim_width_options();
         let uhex = reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX);
         let display_width = crate::unicode::DisplayWidthKey::from_options(
@@ -678,26 +672,13 @@ fn get_breakindent_win(
             display_width,
         };
         let line_bytes = line_cstr.to_bytes_with_nul();
+        let flp_cstr = core::ffi::CStr::from_ptr(flp.cast());
+        let flp_bytes = flp_cstr.to_bytes_with_nul();
         let (indent, list) = BRI_CACHE.with(|slot| {
             let mut cache = slot.borrow_mut();
             // Match the upstream line cache. Regex options only affect compilation
             // when the cached indent is recomputed, not when it is read.
-            let is_same_pattern = |cached: &[u8]| {
-                if has_local_flp {
-                    live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::FORMATLIST) == cached
-                } else {
-                    reovim_base::option_values::FORMATLISTPAT.is(cached)
-                }
-            };
-            if !cache.matches(&key, line_bytes, is_same_pattern) {
-                let global_flp = reovim_base::option_values::FORMATLISTPAT.read();
-                let flp = if has_local_flp {
-                    live_buf
-                        .read_cstr(reovim_state::typed_refs::buf::FORMATLIST)
-                        .unwrap_or_default()
-                } else {
-                    &global_flp
-                };
+            if !cache.matches(&key, line_bytes, flp_bytes) {
                 if column == 0 {
                     cache.indent = if key.no_tabstop {
                         indent_size_no_ts(line_cstr.to_bytes())
@@ -705,11 +686,11 @@ fn get_breakindent_win(
                         reovim_indent_size_ts(line, key.tabstop, vts)
                     };
                 }
-                cache.update(key, line_bytes, flp.to_bytes());
+                cache.update(key, line_bytes, flp_bytes);
 
                 if listopt != 0 && column == 0 {
                     drop(cache);
-                    let prog = breakindent_flp_prog(flp);
+                    let prog = breakindent_flp_prog(flp_cstr);
                     if !prog.is_null() {
                         let mut reg = crate::input::empty_regex_match(prog);
                         let matched = retired::vim_regexec(&mut reg, line, 0);
@@ -760,10 +741,7 @@ fn get_breakindent_win(
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::BRIOPT_SBR)
         {
-            bri -= reovim_base::option_values::with_showbreak(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live(),
-                |text| retired::vim_strsize(text.as_ptr().cast()),
-            );
+            bri -= retired::vim_strsize(retired::native_edit_showbreak(w));
         }
         if bri < 0 {
             0
@@ -1930,7 +1908,6 @@ mod tests {
 
     #[test]
     fn breakindent_cache_matches_and_updates_without_strcmp() {
-        const PATTERN: &[u8] = b"^\\s*\\d+\\.";
         let make_key = |changedtick| super::BreakindentKey {
             buffer_number: 1,
             changedtick,
@@ -1950,14 +1927,14 @@ mod tests {
         let key1 = make_key(10);
         let key2 = make_key(11);
         let mut cache = super::BreakindentCache::default();
-        assert!(!cache.matches(&key1, b"  foo\0", |p| p == PATTERN));
+        assert!(!cache.matches(&key1, b"  foo\0", b"^\\s*\\d+\\.\0"));
         cache.list = 7;
-        cache.update(key1, b"  foo\0", PATTERN);
+        cache.update(key1, b"  foo\0", b"^\\s*\\d+\\.\0");
         assert_eq!(cache.list, 0);
-        assert!(cache.matches(cache.key.as_ref().unwrap(), b"  foo\0", |p| p == PATTERN));
-        assert!(!cache.matches(cache.key.as_ref().unwrap(), b"  bar\0", |p| p == PATTERN));
-        assert!(!cache.matches(cache.key.as_ref().unwrap(), b"  foo\0", |p| p == b"other"));
-        assert!(!cache.matches(&key2, b"  foo\0", |p| p == PATTERN));
+        assert!(cache.matches(cache.key.as_ref().unwrap(), b"  foo\0", b"^\\s*\\d+\\.\0"));
+        assert!(!cache.matches(cache.key.as_ref().unwrap(), b"  bar\0", b"^\\s*\\d+\\.\0"));
+        assert!(!cache.matches(cache.key.as_ref().unwrap(), b"  foo\0", b"other\0"));
+        assert!(!cache.matches(&key2, b"  foo\0", b"^\\s*\\d+\\.\0"));
     }
 
     #[test]

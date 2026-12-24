@@ -67,7 +67,6 @@ pub(crate) fn empty_character_size_context() -> crate::decoration::CharacterSize
         window: ptr::null_mut(),
         line: ptr::null_mut(),
         tabstop: false,
-        wrap_indent: false,
         indent_width: 0,
         virtual_row: 0,
         left_width: 0,

@@ -84,6 +84,11 @@ const fn normalize_select_register(reg: i32, valid: bool) -> i32 {
     if valid { reg } else { 0 }
 }
 
+/// Pure Safe Rust byte-membership check for ASCII option strings (`'whichwrap'`, `'cpoptions'`, `'selectmode'`).
+fn option_contains_byte(opt: &[u8], ch: i32) -> bool {
+    u8::try_from(ch).is_ok_and(|b| opt.contains(&b))
+}
+
 /// Pure Safe Rust error selector for `g;` / `g,` changelist boundary errors.
 const fn changelist_error_message(change_count: i32, count1: i32) -> &'static CStr {
     if change_count == 0 {
@@ -205,6 +210,11 @@ const fn can_insert_in_buffer(modifiable: bool, is_terminal: bool) -> bool {
     modifiable || is_terminal
 }
 
+/// Pure Safe Rust predicate for whether search count messages should be shown.
+fn should_show_search_count(messaging: bool, msg_silent: i32, shm_bytes: &[u8]) -> bool {
+    messaging && msg_silent == 0 && !option_contains_byte(shm_bytes, SHM_SEARCHCOUNT)
+}
+
 /// Pure Safe Rust `(top, bot)` undo-save bounds for a single cursor line.
 const fn cursor_save_bounds(line: i32) -> (i32, i32) {
     let top = if line > 0 { line - 1 } else { 0 };
@@ -282,6 +292,28 @@ pub(in crate::value::normal_mode) fn write_global<T: Copy, const N: usize>(
     value: T,
 ) {
     let _ = swap_global(slot, value);
+}
+
+pub(in crate::value::normal_mode) fn with_option_bytes<R, const N: usize>(
+    slot: &reovim_base::SyncCell<globals::Align8<N>>,
+    f: impl FnOnce(&[u8]) -> R,
+) -> R {
+    const { assert!(N >= size_of::<*const c_char>() && align_of::<*const c_char>() <= 8) };
+    let p = read_global::<*const c_char, N>(slot);
+    let bytes = if p.is_null() {
+        &[]
+    } else {
+        // SAFETY: Non-null `p` from option slot `slot` points to a valid NUL-terminated C string.
+        unsafe { CStr::from_ptr(p).to_bytes() }
+    };
+    f(bytes)
+}
+
+fn option_has_byte<const N: usize>(
+    slot: &reovim_base::SyncCell<globals::Align8<N>>,
+    ch: i32,
+) -> bool {
+    with_option_bytes(slot, |bytes| option_contains_byte(bytes, ch))
 }
 
 fn emsg_cstr(msg: &CStr) {
@@ -789,8 +821,8 @@ pub(in crate::value::normal_mode) fn one_left() -> bool {
 pub(in crate::value::normal_mode) fn one_right() -> bool {
     crate::input::edit::motion::reovim_oneright() != 0
 }
-pub(in crate::value::normal_mode) fn whichwrap_has(c: i32) -> bool {
-    u8::try_from(c).is_ok_and(|c| reovim_base::option_values::WHICHWRAP.has(c))
+pub(crate) fn whichwrap_has(c: i32) -> bool {
+    option_has_byte(&globals::p_ww, c)
 }
 pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
     with_curbuf(|b| crate::cursor::buf_line_len(b.raw(), lnum) == 0)
@@ -1053,9 +1085,9 @@ pub(in crate::value::normal_mode) fn comment_leader(line: &core::ffi::CStr) -> b
 pub(in crate::value::normal_mode) fn show_search_count() -> bool {
     // SAFETY: Single-threaded editor runtime; messaging state is initialized.
     let messaging = unsafe { crate::message::reovim_messaging() };
-    messaging
-        && reovim_base::editor_globals::msg_silent() == 0
-        && !reovim_base::option_values::SHORTMESS.has(b'S')
+    with_option_bytes(&globals::p_shm, |shm| {
+        should_show_search_count(messaging, reovim_base::editor_globals::msg_silent(), shm)
+    })
 }
 pub(in crate::value::normal_mode) fn keyword_terminal_map() {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -1099,8 +1131,9 @@ mod callbacks_safe_tests {
         adjust_langmap_ascii, build_showcmd_content, can_insert_in_buffer,
         changelist_error_message, classify_mark_scope, compute_vcols_bounds, cursor_save_bounds,
         exit_hint_message, grapheme_cluster_len, hlsearch_active, langmap_should_adjust,
-        lookup_hl_attr, normalize_select_register, order_pos_pair, resolve_ve_flags,
-        should_invalidate_visual_lnums, vim_var_str_args,
+        lookup_hl_attr, normalize_select_register, option_contains_byte, order_pos_pair,
+        resolve_ve_flags, should_invalidate_visual_lnums, should_show_search_count,
+        vim_var_str_args,
     };
 
     #[test]
@@ -1185,6 +1218,11 @@ mod callbacks_safe_tests {
         assert_eq!(normalize_select_register(b'"' as i32, true), 0);
         assert_eq!(normalize_select_register(b'a' as i32, true), b'a' as i32);
         assert_eq!(normalize_select_register(b'a' as i32, false), 0);
+
+        assert!(option_contains_byte(b"b,s,<,>", b'b' as i32));
+        assert!(!option_contains_byte(b"b,s,<,>", b'h' as i32));
+        assert!(!option_contains_byte(b"b,s,<,>", -1));
+        assert!(!option_contains_byte(b"b,s,<,>", 300));
 
         assert_eq!(changelist_error_message(0, 1), c"E664: Changelist is empty");
         assert_eq!(
@@ -1273,6 +1311,11 @@ mod callbacks_safe_tests {
         assert!(can_insert_in_buffer(true, false));
         assert!(can_insert_in_buffer(false, true));
         assert!(!can_insert_in_buffer(false, false));
+
+        assert!(should_show_search_count(true, 0, b"filnxtToO"));
+        assert!(!should_show_search_count(true, 0, b"filnxtToOS"));
+        assert!(!should_show_search_count(false, 0, b""));
+        assert!(!should_show_search_count(true, 1, b""));
 
         assert!(should_invalidate_visual_lnums(UPD_VALID));
         assert!(!should_invalidate_visual_lnums(UPD_INVERTED));

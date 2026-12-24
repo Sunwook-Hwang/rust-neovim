@@ -6,6 +6,7 @@ use crate::{
         reovim_msg_check_for_delay, reovim_msg_clr_eos, reovim_msg_may_trunc, reovim_msg_outtrans,
         reovim_msg_progress, reovim_msg_putchar, reovim_msg_start,
     },
+    options::reovim_shortmess,
 };
 use core::ffi::CStr;
 use reovim_base::typed_refs::{LiveBuffer, buf};
@@ -93,7 +94,7 @@ pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &C
     let scroll = reovim_base::editor_globals::msg_scroll();
     // SAFETY: Runs on the editor main thread where message and option globals are initialized.
     unsafe {
-        if reovim_base::option_values::shortmess(b'O')
+        if reovim_shortmess(b'O'.into())
             && msg_listdo_overwrite() == 0
             && !reovim_base::editor_globals::exiting()
             && reovim_base::option_values::VERBOSE.get() == 0
@@ -136,7 +137,8 @@ pub(super) fn format(eol: i32) -> bool {
 }
 
 pub(super) fn count(insert: i32, lines: i32, bytes: i64) {
-    let short_l = reovim_base::option_values::shortmess(b'l');
+    // SAFETY: Called on the main thread where `'shortmess'` is initialized.
+    let short_l = unsafe { reovim_shortmess(b'l'.into()) };
     let summary = format_file_count_summary(insert != 0, short_l, lines, bytes);
     with_io_buf(|io_buf| append_cstr_bytes(io_buf, summary.as_bytes()));
 }
