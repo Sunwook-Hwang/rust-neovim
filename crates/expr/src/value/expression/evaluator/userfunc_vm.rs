@@ -51,6 +51,8 @@ enum Stmt {
     },
     PushFinally {
         finally_pc: usize,
+        /// Line of the `:endtry`.
+        end_line: i32,
     },
     EnterFinally,
     EndTry,
@@ -445,7 +447,10 @@ fn compile_lines<'a>(
                     has_finally: false,
                     loop_depth: loop_stack.len(),
                 });
-                stmts.push(Stmt::PushFinally { finally_pc: 0 });
+                stmts.push(Stmt::PushFinally {
+                    finally_pc: 0,
+                    end_line: 0,
+                });
             }
             b"finally" | b"fina" => {
                 if !is_empty_or_comment(rest) {
@@ -456,7 +461,10 @@ fn compile_lines<'a>(
                     return None;
                 }
                 let finally_pc = stmts.len();
-                if let Stmt::PushFinally { finally_pc: slot } = &mut stmts[frame.push_idx] {
+                if let Stmt::PushFinally {
+                    finally_pc: slot, ..
+                } = &mut stmts[frame.push_idx]
+                {
                     *slot = finally_pc;
                 }
                 stmts.push(Stmt::EnterFinally);
@@ -469,6 +477,9 @@ fn compile_lines<'a>(
                 let frame = try_stack.pop()?;
                 if !frame.has_finally {
                     return None;
+                }
+                if let Stmt::PushFinally { end_line, .. } = &mut stmts[frame.push_idx] {
+                    *end_line = line_no;
                 }
                 stmts.push(Stmt::EndTry);
             }
@@ -644,8 +655,14 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
     let mut locals: [Value; expr::MAX_LOCALS] = [super::empty_value(); expr::MAX_LOCALS];
     let slot_guard = SlotFrameGuard::push(fc, &locals);
     let mut ctx = expr::EvalCtx::new(&mut locals, args);
-    // Open `:try` regions: (finally pc, pending state once its `:finally` is entered).
-    let mut tries: Vec<(usize, Option<PendingTry>)> = Vec::new();
+    /// An open `:try` region.
+    struct OpenTry {
+        finally_pc: usize,
+        end_line: i32,
+        /// Set once its `:finally` is entered.
+        pending: Option<PendingTry>,
+    }
+    let mut tries: Vec<OpenTry> = Vec::new();
     let mut returning = false;
     let mut pc = 0usize;
     // Leave the body, or jump to the innermost `:finally` not yet entered.
@@ -653,14 +670,18 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
         () => {
             let keep = tries
                 .iter()
-                .rposition(|t| t.1.is_none())
+                .rposition(|t| t.pending.is_none())
                 .map_or(0, |i| i + 1);
-            for (_, pending) in tries.drain(keep..).rev() {
-                body.leave_try(pending, false);
+            for left in tries.drain(keep..).rev() {
+                // An exception from a `:finally` block is thrown again at the `:endtry`.
+                if reovim_base::editor_globals::did_throw() {
+                    set_source_line(left.end_line);
+                }
+                body.leave_try(left.pending, false);
             }
             match tries.last() {
                 Some(t) => {
-                    pc = t.0;
+                    pc = t.finally_pc;
                     continue;
                 }
                 None => break,
@@ -797,15 +818,22 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                 pc = *target;
                 reovim_base::editor_globals::got_int()
             }
-            Stmt::PushFinally { finally_pc } => {
+            Stmt::PushFinally {
+                finally_pc,
+                end_line,
+            } => {
                 body.enter_try();
-                tries.push((*finally_pc, None));
+                tries.push(OpenTry {
+                    finally_pc: *finally_pc,
+                    end_line: *end_line,
+                    pending: None,
+                });
                 pc += 1;
                 false
             }
             Stmt::EnterFinally => {
                 if let Some(t) = tries.last_mut() {
-                    t.1 = Some(body.enter_finally());
+                    t.pending = Some(body.enter_finally());
                 }
                 pc += 1;
                 false
@@ -813,7 +841,11 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
             Stmt::EndTry => {
                 pc += 1;
                 match tries.pop() {
-                    Some((_, pending)) => body.leave_try(pending, true) || returning,
+                    Some(left) => {
+                        // A pending exception is thrown again here: its call stack names this line.
+                        set_source_line(left.end_line);
+                        body.leave_try(left.pending, true) || returning
+                    }
                     None => false,
                 }
             }
