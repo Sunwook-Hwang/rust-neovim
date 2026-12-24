@@ -1050,8 +1050,8 @@ fn nofold_limited(win: WindowRef, n: i32, limit_lines: Option<i32>) -> i32 {
     let mut scratch = crate::input::empty_character_size_context();
     let fast_type = init(&mut scratch, win, n, text);
     let ctx = &mut scratch;
-    let width = super::win_read(win, win::VIEW_WIDTH) - crate::cursor::viewport::col_off(win);
-    let width2 = width + crate::cursor::viewport::col_off2(win);
+    let (off, off2) = crate::cursor::viewport::col_offsets(win);
+    let (width, width2) = compute_wrap_widths(super::win_read(win, win::VIEW_WIDTH), off, off2);
     let buf_ptr = super::win_read(win, win::BUFFER);
     // SAFETY: `win` is a live `WindowRef`; `text` is NUL-terminated for buffer line `n`.
     let mut col = unsafe {

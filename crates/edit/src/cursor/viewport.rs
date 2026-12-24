@@ -152,7 +152,7 @@ pub(crate) fn col_offsets(win: WindowRef) -> (i32, i32) {
         } else {
             0
         };
-        let cpo_n = reovim_base::option_values::CPOPTIONS.has_flag(b'n');
+        let cpo_n = has_number_or_status && reovim_base::option_values::CPOPTIONS.has_flag(b'n');
         compute_col_offsets(ColOffsetInputs {
             has_number_or_status,
             has_statuscolumn,

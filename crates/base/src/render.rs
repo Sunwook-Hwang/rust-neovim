@@ -591,26 +591,28 @@ fn all_nonspace_printable_ascii_8(w: u64) -> bool {
 /// Safe slice core for [`scan_printable_ascii_swar`].
 #[inline]
 pub fn scan_printable_ascii_bytes<const NO_SPACE: bool>(bytes: &[u8], max_bytes: usize) -> usize {
-    let mut i = 0usize;
-    for chunk in bytes[..max_bytes].as_chunks::<8>().0 {
-        let w = u64::from_ne_bytes(*chunk);
-        let ok = if NO_SPACE {
+    let text = &bytes[..max_bytes];
+    let whole = |chunk: &&[u8; 8]| {
+        let w = u64::from_ne_bytes(**chunk);
+        if NO_SPACE {
             all_nonspace_printable_ascii_8(w)
         } else {
             all_printable_ascii_8(w)
-        };
-        if !ok {
-            break;
         }
-        i += 8;
-    }
+    };
+    let first = if NO_SPACE { b'!' } else { b' ' };
+    let mut i = text.as_chunks::<8>().0.iter().take_while(whole).count() * 8;
+    i += text[i..]
+        .iter()
+        .take_while(|byte| (first..=b'~').contains(byte))
+        .count();
     if i > 0 && bytes[i] >= 0x80 {
         i -= 1;
     }
     i
 }
 
-/// Advance across a contiguous run of printable ASCII bytes (`0x20..=0x7E`, or
+/// Advance across the whole run of printable ASCII bytes (`0x20..=0x7E`, or
 /// `0x21..=0x7E` when `NO_SPACE` is true) using 8-byte SWAR reads, stopping
 /// before any ASCII byte immediately followed by a non-ASCII byte (`>= 0x80`)
 /// so combining characters stay attached to their base character.
@@ -816,7 +818,25 @@ mod tests {
         assert_eq!(scan_printable_ascii_bytes::<false>(buf, 8), 7);
         let spaces = b"abc defg ";
         assert_eq!(scan_printable_ascii_bytes::<false>(spaces, 8), 8);
-        assert_eq!(scan_printable_ascii_bytes::<true>(spaces, 8), 0);
+        assert_eq!(scan_printable_ascii_bytes::<true>(spaces, 8), 3);
+        // Bytes that do not fill a group of eight count too.
+        assert_eq!(scan_printable_ascii_bytes::<false>(b"abc\0", 3), 3);
+        assert_eq!(
+            scan_printable_ascii_bytes::<false>(b"abcdefghij\tk\0", 12),
+            10
+        );
+        assert_eq!(
+            scan_printable_ascii_bytes::<false>(b"abcdefghij\x7f\0", 11),
+            10
+        );
+        assert_eq!(
+            scan_printable_ascii_bytes::<false>("ab\u{e9}\0".as_bytes(), 4),
+            1
+        );
+        assert_eq!(
+            scan_printable_ascii_bytes::<false>("\u{e9}\0".as_bytes(), 2),
+            0
+        );
     }
 
     #[test]
