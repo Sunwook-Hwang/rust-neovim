@@ -8,7 +8,7 @@ use reovim_state::script::api_object::{
 };
 use reovim_state::value::{
     Callback, Dict,
-    abi_types::{AutoCommandSave, CallbackReader as Reader, Command, Commands},
+    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands},
 };
 
 macro_rules! check_upcall_ev {
@@ -89,7 +89,6 @@ check_upcall_ev!(
 );
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_delete_event, (i32, i32, *const u8) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_delete_id, (i64) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_aucmd_handler_to_string, (*mut Command) -> *mut u8);
 check_upcall_ev!(reovim_upcall_ev_ac_may_trigger_vim_suspend_resume, (bool));
 check_upcall_ev!(reovim_upcall_ev_ac_do_autocmd_uienter, (u64, bool));
 check_upcall_ev!(reovim_upcall_ev_ac_do_autocmd_focusgained, (bool));

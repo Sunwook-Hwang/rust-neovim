@@ -1,5 +1,4 @@
 //! C-style text formatting, and the format tables that live in `reovim-base`.
-pub mod output;
 pub mod printf;
 pub use reovim_base::format::*;
 

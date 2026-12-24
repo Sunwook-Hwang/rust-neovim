@@ -198,9 +198,6 @@ entry!(internal "transstr_buf", entry_transstr_buf,
     reovim_transstr_buf(s, slen, buf, buflen, untab));
 entry!(internal "transstr", entry_transstr, (s: *const u8, untab: bool) -> *mut u8,
     reovim_transstr(s, untab));
-entry!(internal "kv_transstr", entry_kv_transstr,
-    (builder: *mut StringBuilder, s: *const u8, untab: bool) -> usize,
-    reovim_kv_transstr(builder, s, untab));
 entry!(internal "str_foldcase", entry_str_foldcase,
     (s: *mut u8, orglen: i32, buf: *mut u8, buflen: i32) -> *mut u8,
     reovim_str_foldcase(s, orglen, buf, buflen));

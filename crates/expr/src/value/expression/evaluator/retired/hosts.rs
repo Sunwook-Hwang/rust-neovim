@@ -20,12 +20,6 @@ pub(crate) use crate::text::case_compare::strncasecmp;
 
 pub(crate) use reovim_state::xmalloc_u8 as xmalloc;
 
-pub(crate) use crate::upcalls::{api_new_luaref, nlua_is_deferred_safe};
-/// `nlua_funcref_str()` with the untyped arena pointer the tables and callers use.
-pub(crate) unsafe extern "C" fn nlua_funcref_str(luaref: i32, arena: *mut c_void) -> *mut u8 {
-    // SAFETY: Caller supplies a valid Lua ref and arena pointer on the editor main thread.
-    unsafe { crate::upcalls::nlua_funcref_str(luaref, arena.cast()) }
-}
 pub use crate::message::retired::msg::{
     emsg_multiline, msg_end, msg_puts_len, verb_msg, verbose_enter_scroll, verbose_leave_scroll,
 };
@@ -34,6 +28,7 @@ pub use crate::message::retired::msg::{
     msg_puts_hl, msg_sb_eol, msg_start, verbose_enter, verbose_leave,
 };
 pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
+pub(crate) use crate::upcalls::{api_new_luaref, nlua_is_deferred_safe};
 
 pub(crate) use crate::runtime::retired::exestack;
 pub(crate) use globals::current_sctx;

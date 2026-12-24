@@ -120,9 +120,9 @@ check_upcall!(
     unsafe extern "C-unwind" fn(*const u8) -> bool
 );
 check_upcall!(
-    reovim_lua_funcref_str,
-    executor::reovim_lua_funcref_str,
-    unsafe extern "C-unwind" fn(i32, *mut Arena) -> *mut u8
+    reovim_lua_funcref_text,
+    executor::reovim_lua_funcref_text,
+    fn(i32) -> std::ffi::CString
 );
 check_upcall!(
     reovim_lua_do_ucmd,
@@ -155,11 +155,6 @@ check_upcall!(
     nlua_set_sctx,
     lua_retired::nlua_set_sctx,
     unsafe extern "C-unwind" fn(*mut ScriptContext)
-);
-check_upcall!(
-    nlua_funcref_str,
-    lua_retired::nlua_funcref_str,
-    unsafe extern "C-unwind" fn(i32, *mut Arena) -> *mut u8
 );
 check_upcall!(
     reovim_lua_exec_file,

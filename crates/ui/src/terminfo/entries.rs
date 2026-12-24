@@ -1,38 +1,30 @@
 //! Terminal families, optional database capabilities, and the verbose startup report.
 use super::reader::Terminfo;
-use crate::{
-    decoration::ApiString, format::output::Builder, value::expression::text::reovim_kv_transstr,
-};
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
-use std::ffi::CString;
+use crate::{input::tui::stream::KeyStrings, value::expression::text::transstr_vec};
+use core::ffi::CStr;
+use std::{borrow::Cow, ffi::CString, io::Write as _};
 
 pub(super) const CAPS: usize = 49;
 pub(super) const STANDARD: usize = 41;
 pub(super) const KEYS: usize = 16;
 pub(super) const FKEYS: usize = 63;
-pub(super) type Text = *const c_char;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Entry {
+/// A terminfo entry: the built-in tables hold `&CStr`, a loaded entry owns its texts.
+pub(crate) struct Entry<Text> {
     pub(crate) bce: bool,
     pub(super) rgb: bool,
     pub(crate) underline: bool,
     pub(crate) max_colors: i32,
     pub(super) lines: i32,
     pub(super) columns: i32,
-    pub(super) caps: [Text; CAPS],
-    pub(super) keys: [[Text; 2]; KEYS],
-    pub(super) fkeys: [Text; FKEYS],
+    pub(super) caps: [Option<Text>; CAPS],
+    pub(super) keys: [[Option<Text>; 2]; KEYS],
+    pub(super) fkeys: [Option<Text>; FKEYS],
 }
 pub(super) struct Builtin {
     pub(super) name: &'static CStr,
-    pub(super) entry: &'static Entry,
+    pub(super) entry: &'static Entry<&'static CStr>,
 }
-#[repr(C)]
 pub(super) struct Database {
     pub(super) bce: i32,
     pub(super) max_colors: i32,
@@ -47,17 +39,6 @@ pub(super) struct Database {
 
 pub(crate) fn family(term: &[u8], name: &[u8]) -> bool {
     matches!(term.strip_prefix(name), Some([] | [b'-' | b'.', ..]))
-}
-
-#[allow(dead_code)]
-unsafe extern "C" fn terminfo_is_term_family(term: Text, name: Text) -> bool {
-    !term.is_null()
-        && unsafe {
-            family(
-                CStr::from_ptr(term).to_bytes(),
-                CStr::from_ptr(name).to_bytes(),
-            )
-        }
 }
 
 pub(crate) fn is_bsd_console(_term: &[u8]) -> bool {
@@ -132,11 +113,9 @@ pub(crate) enum Cap {
     SetUnderlineStyle,
 }
 
-/// The capabilities of the running terminal: the C-layout table libtermkey reads, and the
-/// storage behind every string that did not come from a static table.
+/// The capabilities of the running terminal.
 pub(crate) struct TermCaps {
-    entry: Entry,
-    owned: Vec<CString>,
+    entry: Entry<Cow<'static, CStr>>,
 }
 
 impl TermCaps {
@@ -149,11 +128,10 @@ impl TermCaps {
                 max_colors: 0,
                 lines: 0,
                 columns: 0,
-                caps: [ptr::null(); CAPS],
-                keys: [[ptr::null(); 2]; KEYS],
-                fkeys: [ptr::null(); FKEYS],
+                caps: [const { None }; CAPS],
+                keys: [const { [const { None }; 2] }; KEYS],
+                fkeys: [const { None }; FKEYS],
             },
-            owned: Vec::new(),
         }
     }
 
@@ -177,15 +155,27 @@ impl TermCaps {
                 name => family(term, name),
             })
             .unwrap_or(&super::retired::reovim_ti_builtins[0]);
+        let entry = selected.entry;
+        let text = |text: Option<&'static CStr>| text.map(Cow::Borrowed);
         let caps = Self {
-            entry: *selected.entry,
-            owned: Vec::new(),
+            entry: Entry {
+                caps: entry.caps.map(text),
+                keys: entry.keys.map(|key| key.map(text)),
+                fkeys: entry.fkeys.map(text),
+                bce: entry.bce,
+                rgb: entry.rgb,
+                underline: entry.underline,
+                max_colors: entry.max_colors,
+                lines: entry.lines,
+                columns: entry.columns,
+            },
         };
         (caps, selected.name)
     }
 
     /// The system terminfo entry for `name`.
     pub(crate) fn from_database(name: &[u8]) -> Option<Self> {
+        let owned = |text: Option<&CStr>| text.map(|text| Cow::Owned(text.to_owned()));
         let db = super::retired::reovim_ti_database;
         let term = Terminfo::from_term(name)?;
         let mut this = Self::new();
@@ -201,35 +191,28 @@ impl TermCaps {
             }
         }
         for (i, &id) in db.caps.iter().enumerate() {
-            this.entry.caps[i] = this.keep(term.get_str(id));
+            this.entry.caps[i] = owned(term.get_str(id));
         }
         for (i, &cap) in db.ext_names.iter().enumerate() {
             if let Some((_, value)) = term.ext_strs().find(|&(name, _)| name == cap) {
-                this.entry.caps[STANDARD + i] = this.keep(value);
+                this.entry.caps[STANDARD + i] = owned(value);
             }
         }
         for (i, &[key, shift]) in db.keys.iter().enumerate() {
             if let Some(data) = term.get_str(key) {
-                this.entry.keys[i][0] = this.keep(Some(data));
+                this.entry.keys[i][0] = owned(Some(data));
                 if shift != db.no_shift {
-                    this.entry.keys[i][1] = this.keep(term.get_str(shift));
+                    this.entry.keys[i][1] = owned(term.get_str(shift));
                 }
             }
         }
         for (i, &key) in db.fkeys.iter().enumerate() {
-            this.entry.fkeys[i] = this.keep(term.get_str(key));
+            this.entry.fkeys[i] = owned(term.get_str(key));
         }
         Some(this)
     }
 
-    fn keep(&mut self, text: Option<&CStr>) -> Text {
-        text.map_or(ptr::null(), |text| {
-            self.owned.push(text.to_owned());
-            self.owned[self.owned.len() - 1].as_ptr()
-        })
-    }
-
-    pub(crate) fn entry(&self) -> &Entry {
+    pub(crate) fn entry(&self) -> &Entry<Cow<'static, CStr>> {
         &self.entry
     }
     pub(crate) fn has_rgb(&self) -> bool {
@@ -247,16 +230,15 @@ impl TermCaps {
     }
 
     pub(crate) fn has(&self, cap: Cap) -> bool {
-        !self.entry.caps[cap as usize].is_null()
+        self.entry.caps[cap as usize].is_some()
     }
     pub(crate) fn get(&self, cap: Cap) -> Option<&[u8]> {
-        let text = self.entry.caps[cap as usize];
-        // SAFETY: `caps` is private to this module and `retired`, which store only NUL-terminated
-        // strings that are static or held by `owned` for as long as `self` lives.
-        (!text.is_null()).then(|| unsafe { CStr::from_ptr(text) }.to_bytes())
+        self.entry.caps[cap as usize]
+            .as_ref()
+            .map(|text| text.to_bytes())
     }
     pub(crate) fn set(&mut self, cap: Cap, text: Option<&'static CStr>) {
-        self.entry.caps[cap as usize] = text.map_or(ptr::null(), CStr::as_ptr);
+        self.entry.caps[cap as usize] = text.map(Cow::Borrowed);
     }
     pub(crate) fn set_if_missing(&mut self, cap: Cap, text: &'static CStr) {
         if !self.has(cap) {
@@ -270,98 +252,93 @@ impl TermCaps {
             .and_then(edit)
             .and_then(|text| CString::new(text).ok());
         if let Some(text) = text {
-            self.entry.caps[cap as usize] = self.keep(Some(&text));
+            self.entry.caps[cap as usize] = Some(Cow::Owned(text));
         }
     }
-}
 
-fn fmt(value: bool) -> Text {
-    if value {
-        c"true".as_ptr()
-    } else {
-        c"false".as_ptr()
+    /// The strings of the special keys, with the ones corrected that terminals commonly
+    /// misreport. `erase` is the character the tty erases with, or empty.
+    pub(crate) fn key_strings<'a>(&'a self, erase: &'a CStr) -> KeyStrings<'a> {
+        let mut special = self
+            .entry
+            .keys
+            .each_ref()
+            .map(|key| key.each_ref().map(Option::as_deref));
+        if !erase.is_empty() {
+            special[KeyStrings::BACKSPACE][0] = Some(erase);
+        }
+        let delete = &mut special[KeyStrings::DELETE][0];
+        if *delete == Some(erase) {
+            *delete = Some(if erase == c"\x7f" { c"\x08" } else { c"\x7f" });
+        }
+        KeyStrings {
+            special,
+            function: self.entry.fkeys.each_ref().map(Option::as_deref),
+        }
     }
-}
 
-pub(crate) unsafe extern "C" fn terminfo_info_msg(
-    ti: &Entry,
-    termname: Text,
-    from_db: bool,
-) -> ApiString {
-    let mut data = Builder {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    };
-    let out = &raw mut data;
-    unsafe {
-        let out_b = out.cast::<crate::format::output::Builder>();
-        let cstr = |p: Text| crate::logging::cstr_lossy(p.cast());
-        let source = if from_db {
+    /// The report of `nvim -V3` on the entry in use, which came from the system's terminfo
+    /// database or from the built-in tables.
+    pub(crate) fn report(&self, term: &CStr, from_database: bool) -> Vec<u8> {
+        let ti = &self.entry;
+        let mut out = b"&term: ".to_vec();
+        out.extend_from_slice(term.to_bytes());
+        let source = if from_database {
             "terminfo database"
         } else {
             "builtin terminfo"
         };
-        crate::format::output::kv_push_fmt(
-            out_b,
-            format_args!("&term: {}\nusing {source}\n\n", cstr(termname)),
-        );
-        crate::format::output::kv_push_fmt(
-            out_b,
-            format_args!(
-                "Boolean capabilities:\n  back_color_erase: {}\n  truecolor ('Tc' or 'RGB'): {}\n  extended underline ('Su'): {}\n\n",
-                cstr(fmt(ti.bce)),
-                cstr(fmt(ti.rgb)),
-                cstr(fmt(ti.underline)),
-            ),
-        );
         // The upstream diagnostic displays the column count on both of the last two lines.
-        crate::format::output::kv_push_fmt(
-            out_b,
-            format_args!(
-                "Numeric capabilities: (-1 for unknown)\n  lines: {}\n  columns: {}\n  max_colors: {}\n\nString capabilities:\n",
-                ti.lines, ti.columns, ti.columns,
-            ),
+        let _ = write!(
+            out,
+            "\nusing {source}\n\n\
+             Boolean capabilities:\n  \
+               back_color_erase: {}\n  \
+               truecolor ('Tc' or 'RGB'): {}\n  \
+               extended underline ('Su'): {}\n\n\
+             Numeric capabilities: (-1 for unknown)\n  \
+               lines: {}\n  \
+               columns: {}\n  \
+               max_colors: {}\n\n\
+             String capabilities:\n",
+            ti.bce, ti.rgb, ti.underline, ti.lines, ti.columns, ti.columns,
         );
-        let translate = |s: Text| {
-            reovim_kv_transstr(out.cast(), s.cast(), false);
+        let mut line = |label: std::fmt::Arguments<'_>, text: &CStr| {
+            let _ = out.write_fmt(label);
+            out.extend_from_slice(&transstr_vec(text.to_bytes(), false));
         };
-        for (i, &cap) in ti.caps.iter().enumerate() {
-            if !cap.is_null() {
-                crate::format::output::kv_push_fmt(
-                    out_b,
-                    format_args!(
-                        "  {:<31} = ",
-                        cstr(super::retired::reovim_ti_cap_names[i].0)
-                    ),
-                );
-                translate(cap);
-                crate::format::output::kv_push_bytes(out_b, b"\n");
+        let name = |name: &'static CStr| name.to_str().unwrap_or_default();
+        for (cap, &known) in ti.caps.iter().zip(&super::retired::reovim_ti_cap_names) {
+            if let Some(cap) = cap {
+                line(format_args!("  {:<31} = ", name(known)), cap);
+                line(format_args!("\n"), c"");
             }
         }
-        for (i, &[key, shift]) in ti.keys.iter().enumerate().skip(1) {
-            if !key.is_null() {
-                let kname = cstr(super::retired::reovim_ti_key_names[i].0);
-                crate::format::output::kv_push_fmt(out_b, format_args!("  key_{kname:<27} = "));
-                translate(key);
-                if !shift.is_null() {
-                    crate::format::output::kv_push_fmt(out_b, format_args!(", key_s{kname} = "));
-                    translate(shift);
+        for (key, &known) in ti
+            .keys
+            .iter()
+            .zip(&super::retired::reovim_ti_key_names)
+            .skip(1)
+        {
+            if let [Some(key), shift] = key {
+                line(format_args!("  key_{:<27} = ", name(known)), key);
+                if let Some(shift) = shift {
+                    line(format_args!(", key_s{} = ", name(known)), shift);
                 }
-                crate::format::output::kv_push_bytes(out_b, b"\n");
+                line(format_args!("\n"), c"");
             }
         }
-        for (i, &key) in ti.fkeys.iter().enumerate().skip(1) {
-            if !key.is_null() {
-                let fname = cstr(super::retired::reovim_ti_fkey_names[i].0);
-                crate::format::output::kv_push_fmt(out_b, format_args!("  key_{fname:<27} = "));
-                translate(key);
-                crate::format::output::kv_push_bytes(out_b, b"\n");
+        for (key, &known) in ti
+            .fkeys
+            .iter()
+            .zip(&super::retired::reovim_ti_fkey_names)
+            .skip(1)
+        {
+            if let Some(key) = key {
+                line(format_args!("  key_{:<27} = ", name(known)), key);
+                line(format_args!("\n"), c"");
             }
         }
-    }
-    ApiString {
-        data: data.items,
-        size: data.size,
+        out
     }
 }

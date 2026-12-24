@@ -1,6 +1,11 @@
 //! Layout of the input stream state inside the TUI, read by offset from `reovim-edit`.
 use crate::event::rstream_host;
-use core::{ffi::c_void, mem::offset_of, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem::offset_of,
+    ptr,
+};
+use std::{ffi::CString, sync::OnceLock};
 
 const KEY_BUFFER_SIZE: usize = 0x1000;
 
@@ -12,8 +17,6 @@ pub(super) struct TermInput {
     pub(super) ttimeout: bool,
     pub(super) ttimeoutlen: i64,
     pub(super) tk: *mut c_void,
-    pub(super) tk_ti_hook_fn:
-        Option<unsafe extern "C" fn(*const u8, *const u8, *mut c_void) -> *const u8>,
     pub(super) bg_query_timer: [u64; 40],
     pub(super) timer_handle: [u64; 40],
     pub(super) loop_: *mut c_void,
@@ -33,7 +36,6 @@ impl TermInput {
             ttimeout: false,
             ttimeoutlen: 0,
             tk: ptr::null_mut(),
-            tk_ti_hook_fn: None,
             bg_query_timer: [0; 40],
             timer_handle: [0; 40],
             loop_: ptr::null_mut(),
@@ -57,8 +59,13 @@ impl TermInput {
         unsafe { crate::event::stream::entry_stream_set_blocking(self.in_fd, blocking) };
     }
 
-    /// The tty's erase character, or 0 when it has none.
-    pub(super) fn erase_char(&self) -> u8 {
+    /// The tty's erase character as it was at the first call, or no text when it has none.
+    pub(super) fn erase_text(&self) -> &'static CStr {
+        static ERASE: OnceLock<CString> = OnceLock::new();
+        ERASE.get_or_init(|| CString::new([self.erase_char()]).unwrap_or_default())
+    }
+
+    fn erase_char(&self) -> u8 {
         #[cfg(unix)]
         {
             #[cfg(target_os = "macos")]
@@ -92,7 +99,6 @@ pub struct TInputLayout {
     in_fd: usize,
     timeout: usize,
     timeoutlen: usize,
-    hook: usize,
     timer: usize,
     loop_: usize,
     stream: usize,
@@ -111,7 +117,6 @@ pub static REOVIM_TINPUT_LAYOUT: TInputLayout = TInputLayout {
     in_fd: offset_of!(TermInput, in_fd),
     timeout: offset_of!(TermInput, ttimeout),
     timeoutlen: offset_of!(TermInput, ttimeoutlen),
-    hook: offset_of!(TermInput, tk_ti_hook_fn),
     timer: offset_of!(TermInput, timer_handle),
     loop_: offset_of!(TermInput, loop_),
     stream: offset_of!(TermInput, read_stream),

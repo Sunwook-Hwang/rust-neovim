@@ -6,12 +6,6 @@ use crate::ffi::libc_ext::strtoimax;
 use crate::format::format_type_bytes;
 use crate::message::{FormatArg, semsg_fmt};
 use crate::utf8::reovim_utf_ptr2char as code;
-#[repr(C)]
-pub struct StringBuilder {
-    size: usize,
-    capacity: usize,
-    items: *mut u8,
-}
 pub use host::*;
 pub mod host {
     use super::*;
@@ -1881,7 +1875,8 @@ fn translate_byte_pure(
     }
 }
 
-fn transstr_vec(bytes: &[u8], untab: bool) -> Vec<u8> {
+/// `bytes` with the unprintable characters translated, tabs too with `untab`.
+pub fn transstr_vec(bytes: &[u8], untab: bool) -> Vec<u8> {
     let uhex = retired::text_uhex();
     let ff = retired::curbuf_fileformat();
     host::with_chartab_state(|chartab, initialized| {
@@ -2015,48 +2010,6 @@ pub unsafe extern "C" fn reovim_transstr(source: *const u8, untab: bool) -> *mut
     alloc_nul_terminated(&transstr_vec(bytes, untab))
 }
 
-#[inline]
-fn next_pow2_capacity(required: usize) -> usize {
-    let mut capacity = required - 1;
-    capacity |= capacity >> 1;
-    capacity |= capacity >> 2;
-    capacity |= capacity >> 4;
-    capacity |= capacity >> 8;
-    capacity |= capacity >> 16;
-    capacity + 1
-}
-
-/// # Safety
-/// `builder` must be valid and `source` must be NULL or NUL-terminated.
-pub unsafe extern "C" fn reovim_kv_transstr(
-    builder: *mut StringBuilder,
-    source: *const u8,
-    untab: bool,
-) -> usize {
-    if source.is_null() {
-        return 0;
-    }
-    // SAFETY: `builder` and `source` obey the `StringBuilder` ABI contract.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
-        let len = transstr_len_host(bytes, untab);
-        let builder = &mut *builder;
-        let required = builder.size + len + 1;
-        if builder.capacity < required {
-            let capacity = next_pow2_capacity(required);
-            builder.capacity = capacity;
-            builder.items = crate::value::expression::evaluator::retired::hosts::xrealloc(
-                builder.items.cast(),
-                capacity,
-            )
-            .cast();
-        }
-        let out = core::slice::from_raw_parts_mut(builder.items.add(builder.size), len + 1);
-        transstr_buf_host(bytes, None, out, untab);
-        builder.size += len;
-        len
-    }
-}
 /// Pure Safe Rust single-pass O(N) case-folding builder (`str_foldcase`).
 /// Respects an optional `max_len` byte cap (excluding NUL) by keeping the original
 /// codepoint when lowercasing would expand the total length past `max_len`.
@@ -2807,12 +2760,11 @@ mod text_safe_tests {
         FmtValidateError, IsOptEntry, IsOptTarget, PrintfParseError, ShellEscapeOptions, TrimDir,
         apply_isopt_entries, ascii_leading_count_bytes, bounded_slice_bytes, byteidx_bytes,
         charidx_bytes, chartab_has_flag, foldcase_bytes, init_chartab_tables, leading_ascii_digits,
-        next_pow2_capacity, parse_decimal_i64, parse_isopt_bytes, parse_printf_format_bytes,
-        parse_printf_uint, rem_backslash_bytes, scanned_codepoint_length_bytes, shellescape_bytes,
-        str2nr_eval_bytes, strcase_bytes, strcharpart_bytes, strgetchar_bytes, strpart_bytes,
-        trans_characters_slice, translate_byte_pure, translate_bytes, transstr_buf_bytes,
-        transstr_len_bytes, trim_bytes, try_getdigits_parsed, utf16_index_bytes,
-        utf16idx_cluster_bytes, validate_fmt_slots_bytes,
+        parse_decimal_i64, parse_isopt_bytes, parse_printf_format_bytes, parse_printf_uint,
+        rem_backslash_bytes, scanned_codepoint_length_bytes, shellescape_bytes, str2nr_eval_bytes,
+        strcase_bytes, strcharpart_bytes, strgetchar_bytes, strpart_bytes, trans_characters_slice,
+        translate_byte_pure, translate_bytes, transstr_buf_bytes, transstr_len_bytes, trim_bytes,
+        try_getdigits_parsed, utf16_index_bytes, utf16idx_cluster_bytes, validate_fmt_slots_bytes,
     };
 
     #[test]
@@ -3428,8 +3380,6 @@ mod text_safe_tests {
             4
         );
         assert_eq!(&out[..4], b"<a0>");
-        assert_eq!(next_pow2_capacity(1), 1);
-        assert_eq!(next_pow2_capacity(5), 8);
     }
 
     #[test]

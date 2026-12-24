@@ -14,6 +14,12 @@ use crate::value::abi_types::ExCommand;
 use crate::value::abi_types::ScriptContext;
 use core::ffi::c_void;
 
+// Defined in `reovim_lua`; an owned text comes back, hence the Rust ABI.
+#[cfg(not(test))]
+unsafe extern "Rust" {
+    pub safe fn reovim_lua_funcref_text(reference: i32) -> std::ffi::CString;
+}
+
 #[cfg(not(test))]
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -60,7 +66,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
     pub fn reovim_lua_set_sctx(current: *mut ScriptContext);
     pub fn reovim_lua_func_exists(name: *const u8) -> bool;
-    pub fn reovim_lua_funcref_str(reference: i32, arena: *mut Arena) -> *mut u8;
     pub fn reovim_lua_do_ucmd(user: *mut c_void, command: *mut ExCommand, preview: bool) -> i32;
     pub fn api_free_luaref(ref_: i32);
     pub fn nlua_exec(
@@ -73,7 +78,6 @@ unsafe extern "C-unwind" {
     ) -> ApiObject;
     pub safe fn nlua_is_deferred_safe() -> bool;
     pub fn nlua_set_sctx(current: *mut ScriptContext);
-    pub fn nlua_funcref_str(ref_: i32, arena: *mut Arena) -> *mut u8;
     pub fn reovim_lua_exec_file(path: *const u8) -> bool;
     pub fn reovim_lua_exec_ga(array: *mut GArray, name: *const u8);
     pub fn reovim_lua_init(args: *mut *mut u8, count: i32, arg0: i32);
@@ -115,6 +119,9 @@ mod test_stubs {
             )*
         };
     }
+    pub fn reovim_lua_funcref_text(reference: i32) -> std::ffi::CString {
+        unreachable!("reovim_lua_funcref_text is not linked in reovim-state --lib unit tests")
+    }
     stub! {
         reovim_lua_get_global() -> *mut State;
         reovim_lua_free_ref(ref_: i32);
@@ -132,13 +139,11 @@ mod test_stubs {
         reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
         reovim_lua_set_sctx(current: *mut ScriptContext);
         reovim_lua_func_exists(name: *const u8) -> bool;
-        reovim_lua_funcref_str(reference: i32, arena: *mut Arena) -> *mut u8;
         reovim_lua_do_ucmd(user: *mut c_void, command: *mut ExCommand, preview: bool) -> i32;
         api_free_luaref(ref_: i32);
         nlua_exec(text: ApiString, chunkname: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
         nlua_is_deferred_safe() -> bool;
         nlua_set_sctx(current: *mut ScriptContext);
-        nlua_funcref_str(ref_: i32, arena: *mut Arena) -> *mut u8;
         reovim_lua_exec_file(path: *const u8) -> bool;
         reovim_lua_exec_ga(array: *mut GArray, name: *const u8);
         reovim_lua_init(args: *mut *mut u8, count: i32, arg0: i32);

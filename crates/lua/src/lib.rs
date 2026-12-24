@@ -8,8 +8,8 @@ pub(crate) use reovim_features::fold;
 pub(crate) use reovim_features::profile_retired;
 pub(crate) use reovim_state::{
     allocation, autocmd, codec, completion, decoration, environment, event, ffi, filesystem,
-    format, garray, hashtab, keycodes, linematch, logging, message, os_shell, os_time, paths,
-    regex, runtime, runtime_rs, script, spell, startup, storage, text, text_unicode,
+    garray, hashtab, keycodes, linematch, message, os_shell, os_time, paths, regex, runtime,
+    runtime_rs, script, spell, startup, storage, text, text_unicode,
 };
 pub(crate) use reovim_ui::{api, screen, ui};
 
@@ -23,7 +23,7 @@ pub mod lua;
 #[doc(hidden)]
 pub mod upcall_targets {
     pub use crate::lua::converter::executor::retired::{
-        api_free_luaref, nlua_exec, nlua_funcref_str, nlua_is_deferred_safe, nlua_set_sctx,
+        api_free_luaref, nlua_exec, nlua_is_deferred_safe, nlua_set_sctx,
     };
 }
 

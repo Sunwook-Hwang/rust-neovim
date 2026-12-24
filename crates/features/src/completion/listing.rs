@@ -168,9 +168,8 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     );
                     retired::msg_puts_hl(label.as_ptr(), retired::HLF_8, false);
                 } else if lua_reference != retired::LUA_NOREF {
-                    let reference = retired::nlua_funcref_str(lua_reference, ptr::null_mut());
-                    retired::msg_puts_hl(reference, retired::HLF_8, false);
-                    reovim_base::allocation::ops::free(reference.cast());
+                    let reference = crate::upcalls::reovim_lua_funcref_text(lua_reference);
+                    retired::msg_puts_hl(reference.as_ptr().cast(), retired::HLF_8, false);
                 }
                 if (native_reference != 0 || lua_reference != retired::LUA_NOREF)
                     && *(*cmd).replacement != 0

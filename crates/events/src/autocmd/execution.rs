@@ -518,9 +518,8 @@ fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
             let oneshot = ac.once;
             if reovim_base::option_values::VERBOSE.get() >= 9 {
                 super::retired::reovim_autocmd_execution_verbose(3, None);
-                let text = registry::handler_string(ac);
-                super::retired::reovim_autocmd_execution_verbose(4, super::groups::opt_cstr(text));
-                reovim_base::array_host::free(text.cast());
+                let text = registry::handler_text(ac);
+                super::retired::reovim_autocmd_execution_verbose(4, Some(&text));
                 super::retired::reovim_autocmd_execution_verbose(5, None);
             }
             super::retired::set_nested(ac.nested);

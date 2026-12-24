@@ -809,8 +809,6 @@ entries! {
     aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];
     aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =
         super::reovim_autocmd_normalize[NO_HOST];
-    aucmd_handler_to_string(ac: *mut crate::value::abi_types::Command) -> *mut u8 =
-        registry::reovim_autocmd_handler_string[NO_HOST];
     may_trigger_vim_suspend_resume(suspend: bool) -> () = triggers::reovim_autocmd_suspend_resume[NO_HOST];
     do_autocmd_uienter(chanid: u64, attached: bool) -> () = triggers::reovim_autocmd_ui[NO_HOST];
     do_autocmd_focusgained(gained: bool) -> () = triggers::reovim_autocmd_focus[NO_HOST];

@@ -178,7 +178,6 @@ pub mod retired {
         reovim_upcall_ev_ac_aubuflocal_remove as aubuflocal_remove,
         reovim_upcall_ev_ac_aucmd_defer as aucmd_defer,
         reovim_upcall_ev_ac_aucmd_del_for_event_and_group as aucmd_del_for_event_and_group,
-        reovim_upcall_ev_ac_aucmd_handler_to_string as aucmd_handler_to_string,
         reovim_upcall_ev_ac_aucmd_prepbuf as aucmd_prepbuf,
         reovim_upcall_ev_ac_aucmd_restbuf as aucmd_restbuf,
         reovim_upcall_ev_ac_augroup_add as augroup_add,

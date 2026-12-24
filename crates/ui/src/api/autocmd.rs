@@ -1003,7 +1003,6 @@ fn collect_autocmds(
                     put(&mut info, c"command", obj_string(borrowed(ac.command)));
                 } else {
                     put(&mut info, c"command", obj_string(helpers::empty_string()));
-                    let cb = ptr::addr_of!(ac.callback).cast_mut();
                     match &ac.callback {
                         Callback::Lua(id) => {
                             if lua_ref_is_function(*id) {
@@ -1023,13 +1022,14 @@ fn collect_autocmds(
                             }
                         }
                         Callback::Func(_) | Callback::Partial(_) => {
+                            let text = expression::callback_text(&ac.callback);
                             put(
                                 &mut info,
                                 c"callback",
-                                obj_string(borrowed(expression::reovim_callback_to_string(
-                                    cb,
-                                    helpers::arena_ptr(a.as_deref_mut()).cast(),
-                                ))),
+                                obj_string(helpers::arena_string(
+                                    helpers::arena_ptr(a.as_deref_mut()),
+                                    borrowed(text.as_ptr().cast()),
+                                )),
                             );
                         }
                         Callback::None => std::process::abort(),

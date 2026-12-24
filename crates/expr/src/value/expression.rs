@@ -1993,34 +1993,27 @@ pub(crate) fn callback_store(cb: &Callback, tv: &mut Value) {
     tv.lock = lock;
 }
 
-expression!(callback_to_string, reovim_callback_to_string, (_e, cb: *mut Callback, arena: *mut c_void) -> *mut u8, {
-    use crate::script::ScriptEngine;
-    use crate::value::expression::evaluator::retired::hosts;
-    // SAFETY: caller passes a valid `Callback` pointer.
-    let (format, name) = match unsafe { &*cb } {
-        Callback::None => return duplicate_bytes(b""),
-        Callback::Func(name) => (&b"<vim function: %s>"[..], Some(name.as_cstr())),
-        Callback::Partial(partial) => (&b"<vim partial: %s>"[..], partial.function_name()),
-        // SAFETY: the callback owns a live Lua ref and the caller supplies the arena.
-        Callback::Lua(id) => unsafe {
-            return hosts::nlua_funcref_str(*id, arena);
-        },
+/// What the editor shows for `cb`; the text for a Vim function has at most 99 bytes.
+pub fn callback_text(cb: &Callback) -> std::ffi::CString {
+    use std::ffi::CString;
+    let (kind, name) = match cb {
+        Callback::None => return CString::default(),
+        Callback::Func(name) => (&b"<vim function: "[..], Some(name.as_cstr())),
+        Callback::Partial(partial) => (&b"<vim partial: "[..], partial.function_name()),
+        Callback::Lua(id) => return crate::upcalls::reovim_lua_funcref_text(*id),
         Callback::Native(id) => {
-            let label = ScriptEngine::Native.label(*id);
-            // SAFETY: the arena returns `label.len() + 1` writable bytes.
-            let out = unsafe {
-                let out = crate::allocation::reovim_arena_alloc(arena.cast(), label.len() + 1, false);
-                core::slice::from_raw_parts_mut(out.cast::<u8>(), label.len() + 1)
-            };
-            out[..label.len()].copy_from_slice(label.as_bytes());
-            out[label.len()] = 0;
-            return out.as_mut_ptr();
+            return CString::new(crate::script::ScriptEngine::Native.label(*id))
+                .unwrap_or_default();
         }
     };
-    let mut text = [0u8; 100];
-    let len = hosts::format_single_s(&mut text, format, name.map_or(b"(null)", CStr::to_bytes));
-    duplicate_bytes(&text[..len])
-});
+    let name = name.map_or(b"(null)".as_slice(), CStr::to_bytes);
+    let mut text = Vec::with_capacity(kind.len() + name.len() + 2);
+    text.extend_from_slice(kind);
+    text.extend_from_slice(name);
+    text.push(b'>');
+    text.truncate(99);
+    CString::new(text).unwrap_or_default()
+}
 expression!(tv_dict_watcher_add, reovim_tv_dict_watcher_add, (_e, d: *mut Dict, pattern: *const u8, len: usize, cb: *const Callback) -> (), {
     // SAFETY: callback bytes transfer ownership to an allocated watcher linked at the existing queue tail.
     unsafe {

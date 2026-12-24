@@ -1,6 +1,7 @@
 //! Route raw terminal chunks through focus, bracketed paste, or libtermkey.
 pub mod controller;
 pub(crate) mod replies;
+pub use super::termkey::terminfo::KeyStrings;
 pub use controller::{tinput_destroy, tinput_start, tinput_stop};
 
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
@@ -48,7 +49,6 @@ struct Layout {
     in_fd: usize,
     timeout: usize,
     timeoutlen: usize,
-    hook: usize,
     timer: usize,
     loop_: usize,
     stream: usize,

@@ -533,16 +533,6 @@ pub(crate) mod host {
             crate::upcalls::reovim_lua_set_sctx((context as *mut MappingScriptContext).cast())
         }
     }
-    #[inline]
-    pub(crate) fn lua_description(reference: i32, arena: Option<&mut c_void>) -> *mut u8 {
-        // SAFETY: Single-threaded editor runtime; `arena` is either live or null for an owned string.
-        unsafe {
-            crate::upcalls::reovim_lua_funcref_str(
-                reference,
-                arena.map_or(ptr::null_mut(), |a| (a as *mut c_void).cast()),
-            )
-        }
-    }
     pub(crate) use crate::upcalls::reovim_lua_copy_ref as retain_lua;
     pub(crate) use crate::upcalls::reovim_lua_free_ref as free_lua;
     #[inline]
@@ -704,9 +694,8 @@ export!(reovim_showmap,(entry:*mut MapBlock,local:bool)->(),h,{
     }
     host::put_character(if local {64} else {32});
     if (*entry).lua_reference != LUA_REF_NONE {
-        let description=host::lua_description((*entry).lua_reference,None);
-        host::put_highlight(description,SPECIAL_HIGHLIGHT,false);
-        crate::input::free(description.cast());
+        let description=crate::upcalls::reovim_lua_funcref_text((*entry).lua_reference);
+        host::put_highlight(description.as_ptr().cast(),SPECIAL_HIGHLIGHT,false);
     } else if *(*entry).text==0 {host::put_highlight(c"<Nop>".as_ptr().cast(),SPECIAL_HIGHLIGHT,false);}
     else {host::put_special((*entry).text,false,0);}
     if !(*entry).description.is_null() {
@@ -1849,7 +1838,10 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
     }
     if !dictionary {
         if !right.is_null() {(*result).data.string=if *right==0 {crate::input::save_string(c"<Nop>".as_ptr().cast(),5)} else {host::special_save(right,false,false)};}
-        else if lua!= LUA_REF_NONE {(*result).data.string=host::lua_description((*entry).lua_reference,None);}
+        else if lua!= LUA_REF_NONE {
+            let text=crate::upcalls::reovim_lua_funcref_text((*entry).lua_reference);
+            (*result).data.string=crate::input::save_string(text.as_ptr().cast(),text.count_bytes());
+        }
     } else if !entry.is_null() && (!right.is_null() || lua!= LUA_REF_NONE) {
         let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
         let dict=reovim_mapblock_fill_dict(entry,if simplified {left} else {ptr::null_mut()},local,abbreviation,true,&mut arena);

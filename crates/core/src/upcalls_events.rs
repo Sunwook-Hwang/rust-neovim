@@ -7,7 +7,7 @@ use crate::script::api_object::{
 };
 use crate::value::{
     Callback, Dict,
-    abi_types::{AutoCommandSave, CallbackReader as Reader, Command, Commands},
+    abi_types::{AutoCommandSave, CallbackReader as Reader, Commands},
 };
 use core::ffi::c_void;
 
@@ -147,7 +147,6 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_ev_ac_autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32;
     pub fn reovim_upcall_ev_ac_autocmd_delete_id(id: i64) -> bool;
-    pub fn reovim_upcall_ev_ac_aucmd_handler_to_string(ac: *mut Command) -> *mut u8;
     pub fn reovim_upcall_ev_ac_may_trigger_vim_suspend_resume(suspend: bool);
     pub fn reovim_upcall_ev_ac_do_autocmd_uienter(chanid: u64, attached: bool);
     pub fn reovim_upcall_ev_ac_do_autocmd_focusgained(gained: bool);
@@ -318,7 +317,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_aupat_normalize_buflocal_pat(*mut u8, *const u8, i32, i32);
         reovim_upcall_ev_ac_autocmd_delete_event(i32, i32, *const u8) -> i32;
         reovim_upcall_ev_ac_autocmd_delete_id(i64) -> bool;
-        reovim_upcall_ev_ac_aucmd_handler_to_string(*mut Command) -> *mut u8;
         reovim_upcall_ev_ac_may_trigger_vim_suspend_resume(bool);
         reovim_upcall_ev_ac_do_autocmd_uienter(u64, bool);
         reovim_upcall_ev_ac_do_autocmd_focusgained(bool);

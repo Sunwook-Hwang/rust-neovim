@@ -226,14 +226,6 @@ pub unsafe extern "C-unwind" fn nlua_set_sctx(current: *mut ScriptContext) {
     // SAFETY: Caller provides a valid `ScriptContext` pointer.
     unsafe { reovim_lua_set_sctx(current) }
 }
-/// # Safety
-/// As the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn nlua_funcref_str(ref_: i32, arena: *mut Arena) -> *mut u8 {
-    // SAFETY: Caller provides a valid Lua ref and arena pointer.
-    unsafe { reovim_lua_funcref_str(ref_, arena) }
-}
-
 // Re-exports of `reovim_lua_*` callbacks and Lua C functions under their legacy names.
 pub(super) use super::{
     reovim_lua_common_free_all_mem as nlua_common_free_all_mem, reovim_lua_debug as nlua_debug,

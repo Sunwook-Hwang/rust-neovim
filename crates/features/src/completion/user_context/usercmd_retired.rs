@@ -61,7 +61,6 @@ pub(in crate::completion) use crate::runtime::retired::exestack;
 use crate::upcalls as lua;
 pub(in crate::completion) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 pub(in crate::completion) use lua::reovim_lua_do_ucmd as nlua_do_ucmd;
-pub(in crate::completion) use lua::reovim_lua_funcref_str as nlua_funcref_str;
 pub(in crate::completion) use lua::{
     reovim_lua_copy_ref as api_new_luaref, reovim_lua_free_ref as api_free_luaref,
     reovim_lua_set_sctx as nlua_set_sctx,

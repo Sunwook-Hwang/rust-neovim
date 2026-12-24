@@ -113,7 +113,6 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_aupat_normalize_buflocal_pat, ar::aupat_normalize_buflocal_pat, (dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32));
     ac_export!(reovim_upcall_ev_ac_autocmd_delete_event, ar::autocmd_delete_event, (group: i32, event: i32, pat: *const u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_autocmd_delete_id, ar::autocmd_delete_id, (id: i64) -> bool);
-    ac_export!(reovim_upcall_ev_ac_aucmd_handler_to_string, ar::aucmd_handler_to_string, (ac: *mut crate::value::abi_types::Command) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_may_trigger_vim_suspend_resume, ar::may_trigger_vim_suspend_resume, (suspend: bool));
     ac_export!(reovim_upcall_ev_ac_do_autocmd_uienter, ar::do_autocmd_uienter, (chanid: u64, attached: bool));
     ac_export!(reovim_upcall_ev_ac_do_autocmd_focusgained, ar::do_autocmd_focusgained, (gained: bool));

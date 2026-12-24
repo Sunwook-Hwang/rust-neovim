@@ -5,10 +5,7 @@ use crate::{
     event_args::Arg,
     input::tui::stream::{boolean, send, string},
     runtime_rs::uv::os,
-    terminfo::{
-        Param,
-        entries::{Cap, terminfo_info_msg},
-    },
+    terminfo::{Param, entries::Cap},
 };
 use std::{
     borrow::Cow,
@@ -247,18 +244,11 @@ impl Tui {
 
     /// Echo the terminfo in use, as `nvim -V3` does.
     fn show_verbose_terminfo(&self) {
-        // SAFETY: the name and entry are live for the call; the text it returns is ours to free.
-        let text = unsafe {
-            terminfo_info_msg(
-                self.ti.entry(),
-                self.term.as_ptr(),
-                self.terminfo_found_in_db,
-            )
-        };
+        let text = self.ti.report(&self.term, self.terminfo_found_in_db);
         let title = string(b"Title".as_ptr(), 5);
         let banner = b"\n\n--- Terminal info --- {{{\n";
         let mut first = [string(banner.as_ptr(), banner.len()), title];
-        let mut info = [string(text.data, text.size)];
+        let mut info = [string(text.as_ptr(), text.len())];
         let mut end = [string(b"}}}\n".as_ptr(), 4), title];
         let mut chunks = [array(&mut first), array(&mut info), array(&mut end)];
         let mut opts = [ApiPair {
@@ -279,8 +269,6 @@ impl Tui {
             },
         };
         send(c"nvim_echo", &mut [array(&mut chunks), boolean(true), dict]);
-        // SAFETY: allocated by `terminfo_info_msg`.
-        unsafe { crate::allocation::xfree(text.data.cast()) };
     }
 }
 

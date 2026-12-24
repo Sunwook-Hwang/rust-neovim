@@ -1,6 +1,6 @@
 //! TUI startup, suspension, shutdown and native event-loop integration.
 use super::{
-    Tui, device, log,
+    Tui, log,
     state::{activate, deactivate, with_active},
 };
 use crate::{
@@ -50,7 +50,6 @@ pub(crate) fn start() -> Started {
         watchers::reovim_event_signal_signal_watcher_init(loop_, signal, ptr::null_mut());
         watchers::reovim_event_signal_signal_watcher_start(signal, winch_cb, SIGWINCH);
     }
-    tui.input.tk_ti_hook_fn = Some(device::tk_ti_getstr);
     tui.terminal_start();
     let timer = (&raw mut tui.startup_delay_timer).cast();
     // SAFETY: as for the signal handle.
@@ -120,11 +119,11 @@ impl Tui {
         self.print_attr_id = -1;
         self.terminfo_start();
         let input = self.input_ptr();
-        // SAFETY: `input` and `ti` stay at these addresses until `tinput_destroy`.
+        let erase = self.input.erase_text();
+        // SAFETY: `input` stays at this address until `tinput_destroy`.
         unsafe {
             if self.input.loop_.is_null() {
-                let ti = ptr::from_ref(self.ti.entry()).cast_mut().cast();
-                tinput_init(input, main_loop(), ti);
+                tinput_init(input, main_loop(), &self.ti.key_strings(erase));
             }
             self.guess_size();
             tinput_start(input);

@@ -194,8 +194,8 @@ fn show(group: i32, event: i32, text: &[u8]) {
                     if reovim_base::editor_globals::got_int() {
                         return;
                     }
-                    let handler = registry::handler_string(ac);
-                    let handler_cstr = groups::opt_cstr(handler);
+                    let handler = registry::handler_text(ac);
+                    let handler_cstr = Some(handler.as_c_str());
                     if !ac.desc.is_null() {
                         let desc_bytes = CStr::from_ptr(ac.desc.cast()).to_bytes();
                         let mut msg = [0u8; 101];
@@ -224,7 +224,6 @@ fn show(group: i32, event: i32, text: &[u8]) {
                             HIGHLIGHTS[2],
                         );
                     }
-                    reovim_base::array_host::free(handler.cast());
                     if reovim_base::option_values::VERBOSE.get() > 0 {
                         super::retired::last_set_msg(ac.script);
                     }

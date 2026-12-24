@@ -1,6 +1,7 @@
 //! Autocommand storage owns reference release and stable deferred compaction.
 use crate::value::abi_types::{Command, Commands, Pattern};
-use core::{ops::ControlFlow, ptr};
+use core::{ffi::CStr, ops::ControlFlow, ptr};
+use std::ffi::CString;
 /// Drops one reference to `pat` and frees it with its text and cached name
 /// when none remain.
 pub(super) fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
@@ -161,18 +162,12 @@ pub(super) fn any_live_pattern(event: i32, matches: impl FnMut(&Pattern, &[u8]) 
     visit_matching_commands_mut(event, matches, |_| ControlFlow::Break(()))
 }
 
-pub(super) fn handler_string(ac: &mut Command) -> *mut u8 {
+/// The command of `ac`, or what stands for its callback.
+pub(super) fn handler_text(ac: &Command) -> CString {
     if ac.command.is_null() {
-        // SAFETY: `ac.callback` is an initialized `Callback` when `ac.command` is null.
-        unsafe {
-            reovim_expr::value::expression::reovim_callback_to_string(
-                ptr::addr_of_mut!(ac.callback),
-                ptr::null_mut(),
-            )
-        }
+        reovim_expr::value::expression::callback_text(&ac.callback)
     } else {
-        let bytes = super::groups::opt_cstr(ac.command).map_or(&[][..], core::ffi::CStr::to_bytes);
-        super::execution::duplicate_bytes(bytes)
+        super::groups::opt_cstr(ac.command).map_or_else(CString::default, CStr::to_owned)
     }
 }
 
@@ -263,7 +258,6 @@ pub fn reovim_autocmd_delete_id(id: i64, _h: *const core::ffi::c_void) -> bool {
     }
     success
 }
-export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| handler_string(&mut *ac));
 pub fn reovim_autocmd_free_all(_h: *const core::ffi::c_void) {
     for event in 0..COUNT {
         with_commands(event, |commands| {

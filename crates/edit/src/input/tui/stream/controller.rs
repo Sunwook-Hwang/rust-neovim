@@ -7,12 +7,12 @@ use crate::startup::main_retired::os_exit;
 use core::sync::atomic::{AtomicI32, Ordering};
 
 use super::super::termkey::{
-    CANON_DELBS, FLAG_KEEPC0, FLAG_NOSTART, FLAG_UTF8, TermKey, terminfo::TerminfoHook,
+    CANON_DELBS, FLAG_KEEPC0, FLAG_NOSTART, FLAG_UTF8, TermKey, terminfo::KeyStrings,
 };
 
 /// # Safety
-/// `input`, `loop_`, and `ti` point to valid Neovim TUI structures per `tinput_init`.
-pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
+/// `input` and `loop_` point to valid Neovim TUI structures per `tinput_init`.
+pub unsafe fn tinput_init(input: Input, loop_: Input, keys: &KeyStrings<'_>) {
     unsafe {
         let h = tinput_layout();
         let stdin_fd = 0;
@@ -25,13 +25,10 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
         write(input, h.timeoutlen, timeoutlen);
         rs::reovim_event_rstream_rstream_init_fd(loop_, input.byte_add(h.stream), stdin_fd);
         let mut tk = Box::new(TermKey::new_abstract(
-            ti,
             FLAG_UTF8 | FLAG_NOSTART | FLAG_KEEPC0,
         ));
         tk.set_buffer_size(h.initial_buffer_size);
-        let hook: Option<TerminfoHook> = read(input, h.hook);
-        tk.hook_terminfo_getstr(hook, input);
-        tk.start();
+        tk.start(keys);
         let canon = tk.get_canonflags();
         tk.set_canonflags(canon | CANON_DELBS);
         write(input, h.tk, Box::into_raw(tk));

@@ -10,7 +10,9 @@ use crate::api::incoming::{
 use crate::ffi::luajit::{lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunction};
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, OwnedLuaState, SafeLuaFn};
+use core::ffi::CStr;
 use core::sync::atomic::Ordering;
+use std::{ffi::CString, io::Write as _};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
 
@@ -2286,38 +2288,59 @@ const _: () = assert!(
     core::mem::size_of::<DebugStorage>()
         >= crate::lua::converter::executor::retired::LUA_DEBUG_SIZE
 );
-runtime!(reovim_lua_funcref_str,(h,reference:i32,arena:*mut Arena)->*mut u8,{
-    let state = *crate::lua::converter::executor::retired::global_lstate.get().cast::<*mut crate::lua::converter::State>();
-    if state.is_null() {
-        return crate::format::output::arena_push_fmt(arena, format_args!("<Lua {reference}>")).data;
-    }
-    let lua = LuaStack::from_raw(state);
-    if lua.check_stack(1) {
+/// What the editor shows for the Lua function `reference`: where its definition is, if known.
+#[unsafe(no_mangle)]
+pub extern "Rust" fn reovim_lua_funcref_text(reference: i32) -> CString {
+    let text = lua_definition(reference).unwrap_or_else(|| {
+        crate::script::ScriptEngine::Lua
+            .label(reference)
+            .into_bytes()
+    });
+    CString::new(text).unwrap_or_default()
+}
+
+/// `<Lua 3: ~/file.lua:12>`, when the function `reference` comes from a file.
+fn lua_definition(reference: i32) -> Option<Vec<u8>> {
+    use crate::lua::converter::executor::retired::{LUA_DEBUG_DEFINED, LUA_DEBUG_SOURCE};
+    // SAFETY: the editor calls this on the main thread, whose Lua state is live or null.
+    // `lua_getinfo` pops the function and fills `info`; its source text lives as long as the
+    // function, which the registry holds.
+    unsafe {
+        let state = ensure_global_lstate();
+        if state.is_null() {
+            return None;
+        }
+        let lua = LuaStack::from_raw(state);
+        if !lua.check_stack(1) {
+            return None;
+        }
         reovim_lua_push_ref(state, reference);
         if lua.type_at(-1) != 6 {
             lua.pop(1);
-        } else {
-            let mut storage = DebugStorage([0u8; 512]);
-            let info = storage.0.as_mut_ptr().cast::<c_void>();
-            if lua_getinfo(state, c">S".as_ptr().cast(), info) != 0 {
-                let source = *info.byte_add(crate::lua::converter::executor::retired::LUA_DEBUG_SOURCE).cast::<*const u8>();
-                let line = *info.byte_add(crate::lua::converter::executor::retired::LUA_DEBUG_DEFINED).cast::<i32>();
-                if *source == b'@' && line >= 0 {
-                    let source = crate::lua::OwnedCAlloc::from_xmalloc(
-                        retired::home_replace_save(ptr::null_mut(), source.add(1)),
-                    );
-                    let src = crate::logging::cstr_lossy(source.as_ptr());
-                    return crate::format::output::arena_push_fmt(
-                        arena,
-                        format_args!("<Lua {reference}: {src}:{line}>"),
-                    )
-                    .data;
-                }
-            }
+            return None;
         }
+        let mut storage = DebugStorage([0u8; 512]);
+        let info = storage.0.as_mut_ptr().cast::<c_void>();
+        if lua_getinfo(state, c">S".as_ptr().cast(), info) == 0 {
+            return None;
+        }
+        let source = *info.byte_add(LUA_DEBUG_SOURCE).cast::<*const u8>();
+        let line = *info.byte_add(LUA_DEBUG_DEFINED).cast::<i32>();
+        if *source != b'@' || line < 0 {
+            return None;
+        }
+        let source = crate::lua::OwnedCAlloc::from_xmalloc(retired::home_replace_save(
+            ptr::null_mut(),
+            source.add(1),
+        ));
+        let source = CStr::from_ptr(source.as_ptr().cast()).to_bytes();
+        let mut text = Vec::with_capacity(source.len() + 40);
+        let _ = write!(text, "<Lua {reference}: ");
+        text.extend_from_slice(source);
+        let _ = write!(text, ":{line}>");
+        Some(text)
     }
-    crate::format::output::arena_push_fmt(arena, format_args!("<Lua {reference}>")).data
-});
+}
 
 runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::abi_types::Exarg)->(),{
     let command = command.cast::<crate::value::expression::evaluator::userfunc::ExCommand>();
