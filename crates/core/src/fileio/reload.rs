@@ -11,6 +11,7 @@ use crate::{
         undo::{self, save},
         updates,
     },
+    upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
     value::abi_types::Exarg,
     value::{
         abi_types::AutoCommandSave,
@@ -205,8 +206,10 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 }
                 updates::reovim_update_unload(*current, true);
                 if let Some(mut cur_b) = LiveBufferMut::from_raw(*current) {
-                    cur_b.write(bf::MODIFIED_WAS_SET, true);
+                    cur_b.write(bf::MOD_SET, true);
                 }
+                // Reading a file asks for this too, a BufReadCmd handler need not touch a line.
+                reovim_upcall_l6s_redraw_curbuf_later(retired::UPD_NOT_VALID);
             }
         }
         reovim_xfree(ea.cmd.cast());
