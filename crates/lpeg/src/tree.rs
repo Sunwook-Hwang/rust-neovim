@@ -237,6 +237,26 @@ pub(crate) fn flatten_choice<'a>(p: &'a Node, out: &mut Vec<&'a Node>) {
     }
 }
 
+/// The alternatives of `p + ""`, in order: the choices at the head of `p`,
+/// also those inside `^-n`, are part of the same chain.
+pub(crate) fn optional_alternatives(p: &P) -> Vec<P> {
+    let mut out = Vec::new();
+    let mut stack = vec![Rc::new(Node::True), p.clone()];
+    while let Some(p) = stack.pop() {
+        match &*p {
+            Node::Choice(a, b) => stack.extend([b.clone(), a.clone()]),
+            Node::RepMax(b, 1) => stack.extend([Rc::new(Node::True), b.clone()]),
+            Node::RepMax(b, n) => {
+                let rest = Rc::new(Node::RepMax(b.clone(), n - 1));
+                out.push(Rc::new(Node::Seq(b.clone(), rest)));
+                out.push(Rc::new(Node::True));
+            }
+            _ => out.push(p),
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------
 // Constructors with the algebraic simplifications LPeg documents.
 
@@ -416,9 +436,7 @@ fn nofail_in(p: &Node, g: Option<&Grammar>, visiting: &mut Vec<u32>, depth: u32)
 
 /// Whether `p` can fail only on its first character (so that a test of
 /// that character decides failure).
-/// Calls refer to the rules of `g` (a call is as its
-/// rule, as in LPeg 1.0.1, where `a = V"b" * V"a" + ""` with `b = 1`
-/// recurses in constant stack).
+/// Calls refer to the rules of `g` (a call is as its rule).
 pub(crate) fn headfail_in(p: &Node, g: Option<&Grammar>, depth: u32) -> bool {
     headfail_rules(p, g, &mut Vec::new(), depth)
 }
@@ -438,7 +456,7 @@ fn headfail_rules(p: &Node, g: Option<&Grammar>, visiting: &mut Vec<u32>, depth:
             visiting.pop();
             r
         }
-        Node::Set(_) | Node::Any(1) => true,
+        Node::False | Node::Set(_) | Node::Any(1) => true,
         Node::Str(s) => s.len() == 1,
         Node::Seq(..) => {
             let mut items = Vec::new();
@@ -456,7 +474,10 @@ fn headfail_rules(p: &Node, g: Option<&Grammar>, visiting: &mut Vec<u32>, depth:
                 .all(|it| headfail_rules(it, g, visiting, depth + 1))
         }
         Node::Capture(Cap::RunTime(_), _) => false,
-        Node::Capture(_, b) => headfail_rules(b, g, visiting, depth + 1),
+        Node::Capture(_, b) | Node::And(b) => headfail_rules(b, g, visiting, depth + 1),
+        Node::Grammar(gr) => {
+            headfail_rules(&gr.rules[0].body, Some(gr), &mut Vec::new(), depth + 1)
+        }
         _ => false,
     }
 }
@@ -472,8 +493,9 @@ pub(crate) const RUNS_CODE: u8 = 2;
 /// The first-character set of `p` when `follow` holds the characters that
 /// may follow it: `(set, how)`. If `how` is [`NEEDS_CHAR`], `p` succeeds
 /// only on a character in `set`; otherwise the set also holds what
-/// `follow` lets through, and `how` says why it cannot decide (the rules
-/// observed in LPeg 1.0.1, whose tests skip match-time captures).
+/// `follow` lets through, and `how` says why it cannot decide. The rules are
+/// those of LPeg 1.1: they decide how many backtrack entries a match needs
+/// and which match-time captures a test skips.
 pub(crate) fn first(
     p: &Node,
     follow: CharSet,
@@ -485,8 +507,13 @@ pub(crate) fn first(
     }
     Ok(match p {
         Node::True | Node::Behind(..) => (follow, MAY_BE_EMPTY),
+        // The first bytes of the encodings of the range.
+        Node::UtfRange(lo, hi) => (
+            CharSet::range(utf8_first_byte(*lo), utf8_first_byte(*hi)),
+            NEEDS_CHAR,
+        ),
         Node::False => (CharSet::EMPTY, NEEDS_CHAR),
-        Node::Any(_) | Node::UtfRange(..) => (CharSet::FULL, NEEDS_CHAR),
+        Node::Any(_) => (CharSet::FULL, NEEDS_CHAR),
         Node::Set(s) => (*s, NEEDS_CHAR),
         Node::Str(s) => (CharSet::single(s[0]), NEEDS_CHAR),
         Node::Seq(..) => {
@@ -504,12 +531,26 @@ pub(crate) fn first(
             }
             acc
         }
-        Node::Rep(b) | Node::RepMax(b, _) => {
-            let (s, e) = first(b, follow, ctx, depth + 1)?;
-            (s.union(&follow), MAY_BE_EMPTY | (e & RUNS_CODE))
+        Node::Rep(b) => {
+            let (s, _) = first(b, follow, ctx, depth + 1)?;
+            (s.union(&follow), MAY_BE_EMPTY)
+        }
+        // `(p (p ... + "") + "")`: what follows each `p` is the rest.
+        Node::RepMax(b, n) => {
+            let mut rest = (follow, MAY_BE_EMPTY);
+            for _ in 0..*n {
+                let (s, e) = first(b, rest.0, ctx, depth + 1)?;
+                let next = (s.union(&follow), MAY_BE_EMPTY | ((e | rest.1) & RUNS_CODE));
+                if next == rest {
+                    break;
+                }
+                rest = next;
+            }
+            rest
         }
         Node::Not(b) => match as_charset(b) {
             Some(s) => (s.complement(), MAY_BE_EMPTY),
+            None if matches!(**b, Node::False) => (CharSet::FULL, MAY_BE_EMPTY),
             None => {
                 let (_, e) = first(b, CharSet::FULL, ctx, depth + 1)?;
                 (follow, MAY_BE_EMPTY | (e & RUNS_CODE))
@@ -538,29 +579,60 @@ pub(crate) fn first(
 }
 
 /// [`first`] of the sequence `items`.
-fn seq_first(
+pub(crate) fn seq_first(
     items: &[&Node],
     follow: CharSet,
     ctx: &mut FirstCtx,
     depth: u32,
 ) -> Result<(CharSet, u8), LpErr> {
-    let Some((head, rest)) = items.split_first() else {
-        return Ok((follow, MAY_BE_EMPTY));
-    };
-    if rest.is_empty() {
-        return first(head, follow, ctx, depth);
+    // What comes after an item that needs input has nothing to contribute
+    // (and may call the rule this set is computed for).
+    let mut end = 0;
+    let mut acc = (follow, MAY_BE_EMPTY);
+    for it in items {
+        end += 1;
+        if !nullable(it, ctx.nullable_rules(), depth)? {
+            acc = first(it, CharSet::FULL, ctx, depth)?;
+            end -= 1;
+            break;
+        }
     }
-    // The rest first: an and-predicate at the head intersects with its
-    // first set even if its pattern needs a character.
-    let (s2, e2) = seq_first(rest, follow, ctx, depth + 1)?;
-    let (s1, e1) = first(head, s2, ctx, depth)?;
-    Ok(if e1 == NEEDS_CHAR {
-        (s1, NEEDS_CHAR)
-    } else if (e1 | e2) & RUNS_CODE != 0 {
-        (s1, RUNS_CODE | e2)
-    } else {
-        (s1, e2)
-    })
+    for it in items[..end].iter().rev() {
+        let (s, e) = first(it, acc.0, ctx, depth)?;
+        let how = if e == NEEDS_CHAR {
+            NEEDS_CHAR
+        } else if (e | acc.1) & RUNS_CODE != 0 {
+            RUNS_CODE
+        } else {
+            acc.1
+        };
+        acc = (s, how);
+    }
+    Ok(acc)
+}
+
+/// The first byte of the UTF-8 encoding of `c`.
+fn utf8_first_byte(c: u32) -> u8 {
+    let (lead, shift) = match c {
+        0..=0x7f => (0, 0),
+        0x80..=0x7ff => (0xc0, 6),
+        0x800..=0xffff => (0xe0, 12),
+        _ => (0xf0, 18),
+    };
+    lead | (c >> shift) as u8
+}
+
+/// Whether the code of `p` depends on the characters that may follow it.
+pub(crate) fn needs_follow(p: &Node) -> bool {
+    let mut p = p;
+    loop {
+        match p {
+            Node::Choice(..) | Node::Rep(_) | Node::RepMax(..) => return true,
+            Node::Capture(Cap::RunTime(_), _) => return false,
+            Node::Capture(_, b) | Node::Seq(_, b) => p = b,
+            _ => return false,
+        }
+    }
 }
 
 /// A rule's [`first`] for one follow set (None while being computed).
@@ -579,6 +651,10 @@ impl FirstCtx {
             grammar,
             memo: vec![Vec::new(); n],
         }
+    }
+
+    fn nullable_rules(&self) -> &[bool] {
+        self.grammar.as_ref().map_or(&[], |g| &g.nullable)
     }
 
     fn rule_first(&mut self, i: u32, follow: CharSet, depth: u32) -> Result<(CharSet, u8), LpErr> {
