@@ -22,48 +22,43 @@ pub(crate) const BUFFER_MAPPED_OFFSET: usize = 12496;
 pub(crate) const MOUSE_MOVE: i32 = 100;
 pub(crate) const INPUT_FLAGS: i32 = 1;
 
-/// Owned OS input byte buffer with safe index-based read/write cursors,
-/// replacing the raw `INPUT_BUFFER`/`INPUT_READ_POS`/`INPUT_WRITE_POS` globals.
+/// Bytes that were read from the terminal or the UI and not used yet, at most [`CAPACITY`] of them.
 struct OsInputBuffer {
-    buf: [u8; CAPACITY],
+    bytes: Vec<u8>,
+    /// Where the unread bytes start.
     read: usize,
-    write: usize,
 }
 
 impl OsInputBuffer {
     const fn new() -> Self {
         Self {
-            buf: [0; CAPACITY],
+            bytes: Vec::new(),
             read: 0,
-            write: 0,
         }
     }
 
     #[inline]
     fn available(&self) -> usize {
-        self.write - self.read
+        self.bytes.len() - self.read
     }
 
+    /// Room behind the last byte. The bytes that were read count until the next `enqueue_raw`.
     #[inline]
     fn space(&self) -> usize {
-        CAPACITY - self.write
+        CAPACITY - self.bytes.len()
     }
 
     fn enqueue_raw(&mut self, data: &[u8]) {
-        if self.read > 0 {
-            let available = self.available();
-            self.buf.copy_within(self.read..self.write, 0);
-            self.read = 0;
-            self.write = available;
-        }
+        self.bytes.drain(..self.read);
+        self.read = 0;
         let n = data.len().min(self.space());
-        self.buf[self.write..self.write + n].copy_from_slice(&data[..n]);
-        self.write += n;
+        self.bytes.extend_from_slice(&data[..n]);
     }
 
     fn read_into(&mut self, dst: &mut [u8]) -> usize {
-        let count = dst.len().min(self.available());
-        dst[..count].copy_from_slice(&self.buf[self.read..self.read + count]);
+        let unread = &self.bytes[self.read..];
+        let count = dst.len().min(unread.len());
+        dst[..count].copy_from_slice(&unread[..count]);
         self.read += count;
         count
     }
@@ -71,7 +66,7 @@ impl OsInputBuffer {
     /// Scans backwards for Ctrl-C (`0x03` or `[k_special, ks_modifier, mod_ctrl, b'C']`).
     /// If found, replaces the byte with `0x03`, discards preceding unread bytes, and returns `true`.
     fn scan_ctrl_c(&mut self, k_special: u8, ks_modifier: u8, mod_ctrl: u8) -> bool {
-        let slice = &mut self.buf[self.read..self.write];
+        let slice = &mut self.bytes[self.read..];
         let mut idx = slice.len();
         while idx > 0 {
             idx -= 1;
@@ -819,7 +814,7 @@ mod tests {
         // Enqueue compacts remaining "llo" to index 0 before appending.
         buf.enqueue_raw(b"!");
         assert_eq!(buf.read, 0);
-        assert_eq!(buf.write, 4);
+        assert_eq!(buf.bytes.len(), 4);
         let mut rest = [0u8; 8];
         assert_eq!(buf.read_into(&mut rest), 4);
         assert_eq!(&rest[..4], b"llo!");

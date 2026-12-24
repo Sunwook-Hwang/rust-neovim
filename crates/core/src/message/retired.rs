@@ -103,9 +103,12 @@ static MESSAGE_SOURCE_RECURSIVE: AtomicBool = AtomicBool::new(false);
 thread_local! {
     static MESSAGE_ERROR_BUFFER: core::cell::UnsafeCell<[u8; IOSIZE]> =
         const { core::cell::UnsafeCell::new([0; IOSIZE]) };
-    static MESSAGE_MULTILINE_BUFFER: core::cell::UnsafeCell<[u8; 8192]> =
-        const { core::cell::UnsafeCell::new([0; 8192]) };
+    /// Made by the first message that needs it: most sessions show none.
+    static MESSAGE_MULTILINE_BUFFER: core::cell::OnceCell<&'static [Cell<u8>; MULTILINE_CAPACITY]> =
+        const { core::cell::OnceCell::new() };
 }
+
+const MULTILINE_CAPACITY: usize = 8192;
 
 use crate::autocmd::dispatch::direct::has_event;
 use crate::autocmd::retired::apply_autocmds_group;
@@ -511,11 +514,14 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn multiline_buffer() -> *mut u8 {
-        super::MESSAGE_MULTILINE_BUFFER.with(|cell| cell.get().cast())
+        let buffer = super::MESSAGE_MULTILINE_BUFFER.with(|buffer| {
+            *buffer.get_or_init(|| Box::leak(Box::new([const { Cell::new(0) }; _])))
+        });
+        buffer.as_ptr().cast_mut().cast()
     }
     #[inline(always)]
     pub fn multiline_capacity() -> usize {
-        8192
+        super::MULTILINE_CAPACITY
     }
 }
 
