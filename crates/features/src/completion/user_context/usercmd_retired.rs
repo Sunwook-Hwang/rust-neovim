@@ -491,27 +491,27 @@ fn modifiers(cmod: *const c_void) -> CommandModifiers {
 }
 
 /// `char *get_user_commands(expand_T *xp, int idx)`
-pub extern "C" fn get_user_commands(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub extern "C-unwind" fn get_user_commands(_xp: *mut c_void, idx: i32) -> *mut u8 {
     reovim_get_user_commands(idx)
 }
 
 /// `char *get_user_cmd_addr_type(expand_T *xp, int idx)`
-pub extern "C" fn get_user_cmd_addr_type(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub extern "C-unwind" fn get_user_cmd_addr_type(_xp: *mut c_void, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_addr_type(idx)
 }
 
 /// `char *get_user_cmd_flags(expand_T *xp, int idx)`
-pub extern "C" fn get_user_cmd_flags(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub extern "C-unwind" fn get_user_cmd_flags(_xp: *mut c_void, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_flags(idx)
 }
 
 /// `char *get_user_cmd_nargs(expand_T *xp, int idx)`
-pub extern "C" fn get_user_cmd_nargs(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub extern "C-unwind" fn get_user_cmd_nargs(_xp: *mut c_void, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_nargs(idx)
 }
 
 /// `char *get_user_cmd_complete(expand_T *xp, int idx)`
-pub extern "C" fn get_user_cmd_complete(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub extern "C-unwind" fn get_user_cmd_complete(_xp: *mut c_void, idx: i32) -> *mut u8 {
     reovim_get_user_cmd_complete(idx)
 }
 

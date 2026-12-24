@@ -57,8 +57,8 @@ fn empty_garray() -> crate::garray::GArray {
 
 macro_rules! safe_export {
     // Entries of the generic completion table and the state-loop callbacks.
-    (extern $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
-        pub(crate) extern "C" fn $name($($arg:$typ),*) -> $ret {
+    (extern $abi:literal $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
+        pub(crate) extern $abi fn $name($($arg:$typ),*) -> $ret {
             // SAFETY: Editor-thread completion helper operating on active editor state.
             unsafe { $body }
         }
@@ -142,7 +142,10 @@ safe_export!(reovim_expand_showtail, (xp:*mut c_void) -> bool, {
     }
     true
 });
-pub(crate) extern "C" fn reovim_get_filetypecmd_arg(_xp: *mut c_void, index: i32) -> *mut u8 {
+pub(crate) extern "C-unwind" fn reovim_get_filetypecmd_arg(
+    _xp: *mut c_void,
+    index: i32,
+) -> *mut u8 {
     if index < 0 {
         return ptr::null_mut();
     }
@@ -168,7 +171,7 @@ pub(crate) extern "C" fn reovim_get_filetypecmd_arg(_xp: *mut c_void, index: i32
         .cast()
 }
 
-pub(crate) extern "C" fn reovim_get_breakadd_arg(_xp: *mut c_void, index: i32) -> *mut u8 {
+pub(crate) extern "C-unwind" fn reovim_get_breakadd_arg(_xp: *mut c_void, index: i32) -> *mut u8 {
     if !(0..=3).contains(&index) {
         return ptr::null_mut();
     }
@@ -2341,7 +2344,7 @@ fn cached_name(names: crate::decoration::ApiObject, index: i32) -> *mut u8 {
             .map_or(ptr::null_mut(), |value| value.data.string.data)
     }
 }
-safe_export!(extern reovim_get_healthcheck_names, (_xp:*mut c_void,index:i32) -> *mut u8, {
+safe_export!(extern "C-unwind" reovim_get_healthcheck_names, (_xp:*mut c_void,index:i32) -> *mut u8, {
     let generation = crate::options::host::prompt_generation();
     let needs_refresh = LUA_NAME_CACHE.with_borrow(|c| c.health_generation != generation || c.health_generation == 0);
     if needs_refresh {
@@ -2370,7 +2373,7 @@ safe_export!(extern reovim_get_healthcheck_names, (_xp:*mut c_void,index:i32) ->
     let names = LUA_NAME_CACHE.with_borrow(|c| c.health_names);
     cached_name(names, index)
 });
-safe_export!(extern reovim_get_lsp_arg, (xp:*mut c_void,index:i32) -> *mut u8, {
+safe_export!(extern "C-unwind" reovim_get_lsp_arg, (xp:*mut c_void,index:i32) -> *mut u8, {
     let line = load::<*const u8>(xp,crate::options::EXPAND_LINE);
     let line_bytes = bytes(line);
     let generation = crate::options::host::prompt_generation();
@@ -3791,7 +3794,7 @@ fn state_load<T: Copy>(state: *mut c_void, index: usize) -> T {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe { state_field::<T>(state, index).read() }
 }
-safe_export!(extern reovim_command_line_check, (state:*mut c_void) -> i32, {
+safe_export!(extern "C" reovim_command_line_check, (state:*mut c_void) -> i32, {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     *state_field::<i32>(state,0) = command_load(line,3);
     let previous = state_field::<*mut u8>(state,1);
@@ -5494,7 +5497,7 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
 });
 
 // Script-name lookup remains migrated support rather than a new logic body.
-safe_export!(extern reovim_get_scriptnames_arg, (_xp:*mut c_void,index:i32) -> *mut u8, {
+safe_export!(extern "C-unwind" reovim_get_scriptnames_arg, (_xp:*mut c_void,index:i32) -> *mut u8, {
     let id=index.wrapping_add(1);
     if id<=0 || id>(*crate::options::host::completion_scripts()).len { return ptr::null_mut(); }
     let script = *(*crate::options::host::completion_scripts()).data.cast::<*mut c_void>().add(index as usize);
@@ -5758,7 +5761,7 @@ pub(crate) fn swap_rtl_key(key: i32, pairs: &[[i32; 2]]) -> i32 {
     key
 }
 
-safe_export!(extern reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, {
+safe_export!(extern "C" reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, {
     let keys=core::slice::from_raw_parts(crate::options::host::cmdline_execute_keys(),23);
     if keys[..2].contains(&key) { return -1; }
     let layout=crate::completion::ex_getln_retired::c_reovim_cmdline_execute_layout();

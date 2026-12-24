@@ -106,7 +106,7 @@ unsafe fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 
     buf
 }
 
-pub unsafe extern "C" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
+pub unsafe extern "C-unwind" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
     // SAFETY: `xp` points to a valid `expand_T` whose scratch buffer is at offset 120 (256 bytes).
     unsafe {
         let buf = xp.cast::<u8>().add(120);

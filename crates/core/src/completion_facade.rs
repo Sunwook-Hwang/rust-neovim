@@ -6,7 +6,6 @@
     non_upper_case_globals
 )]
 
-use crate::options::OptionGetter;
 use crate::upcalls_features as uf;
 pub use crate::value::abi_types::FuzzyString;
 
@@ -117,39 +116,12 @@ pub mod metadata {
 }
 
 pub mod retired {
-    use super::{OptionGetter, uf};
-    use crate::regex::Match;
-    use core::ffi::c_void;
 
     pub use crate::upcalls_features::{
         reovim_upcall_feat_cmp_expand_cleanup as ExpandCleanup,
         reovim_upcall_feat_cmp_expand_init as ExpandInit,
         reovim_upcall_feat_cmp_expand_one as ExpandOne,
     };
-
-    #[allow(non_snake_case)] // keeps the C name `ExpandGeneric` of the moved entry point
-    pub unsafe extern "C" fn ExpandGeneric(
-        pat: *const u8,
-        xp: *mut c_void,
-        regmatch: *mut Match,
-        matches: *mut *mut *mut u8,
-        num_matches: *mut i32,
-        func: OptionGetter,
-        insensitive: bool,
-    ) {
-        // SAFETY: Caller obeys Neovim `ExpandGeneric` C ABI.
-        unsafe {
-            uf::reovim_upcall_feat_cmp_expand_generic(
-                pat,
-                xp,
-                regmatch.cast(),
-                matches,
-                num_matches,
-                func,
-                insensitive,
-            )
-        }
-    }
 }
 
 pub mod ex_getln_retired {

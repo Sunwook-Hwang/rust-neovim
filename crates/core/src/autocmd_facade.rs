@@ -209,6 +209,8 @@ pub mod retired {
         reovim_upcall_ev_ac_event_name2nr_str as event_name2nr_str,
         reovim_upcall_ev_ac_event_nr2name as event_nr2name,
         reovim_upcall_ev_ac_ex_doautoall as ex_doautoall,
+        reovim_upcall_ev_ac_expand_get_augroup_name as expand_get_augroup_name,
+        reovim_upcall_ev_ac_expand_get_event_name as expand_get_event_name,
         reovim_upcall_ev_ac_free_all_autocmds as free_all_autocmds,
         reovim_upcall_ev_ac_get_event_name_no_group as get_event_name_no_group,
         reovim_upcall_ev_ac_getnextac as getnextac, reovim_upcall_ev_ac_has_autocmd as has_autocmd,
@@ -220,22 +222,6 @@ pub mod retired {
         reovim_upcall_ev_ac_trigger_cursorhold as trigger_cursorhold,
         reovim_upcall_ev_ac_unblock_autocmds as unblock_autocmds,
     };
-
-    pub unsafe extern "C" fn expand_get_augroup_name(
-        xp: *mut core::ffi::c_void,
-        idx: i32,
-    ) -> *mut u8 {
-        // SAFETY: Caller obeys Neovim `OptionGetter` C ABI.
-        unsafe { super::ue::reovim_upcall_ev_ac_expand_get_augroup_name(xp, idx) }
-    }
-
-    pub unsafe extern "C" fn expand_get_event_name(
-        xp: *mut core::ffi::c_void,
-        idx: i32,
-    ) -> *mut u8 {
-        // SAFETY: Caller obeys Neovim `OptionGetter` C ABI.
-        unsafe { super::ue::reovim_upcall_ev_ac_expand_get_event_name(xp, idx) }
-    }
 
     pub unsafe extern "C-unwind" fn aucmd_span_pattern(
         pat: *const u8,

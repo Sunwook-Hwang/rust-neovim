@@ -119,7 +119,6 @@ struct SyncStrings<const N: usize>([*mut u8; N]);
 unsafe impl<const N: usize> Sync for SyncStrings<N> {}
 
 type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
-type CompleteGetter = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
 
 pub(super) const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
 pub(super) const EXPAND_NOTHING: i32 = 0;
@@ -745,44 +744,16 @@ extern "C-unwind" fn find_pattern_in_path(
     }
 }
 pub(super) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
+use crate::message::reovim_emsg_multiline as emsg_multiline;
 pub(super) use crate::storage::memline::native::ml_preserve;
 pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_vpeekc as vpeekc;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
+use crate::value::expression::evaluator::retired::callback_call;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_start as var_redir_start;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_stop as var_redir_stop;
 pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
-#[inline]
-#[allow(clippy::too_many_arguments)]
-pub(super) extern "C-unwind" fn ExpandGeneric(
-    pat: *const u8,
-    xp: *mut c_void,
-    regmatch: *mut c_void,
-    matches: *mut *mut *mut u8,
-    num_matches: *mut i32,
-    func: Option<CompleteGetter>,
-    escaped: bool,
-) {
-    // SAFETY: Caller passes valid expand context, pattern, and output pointers on editor thread;
-    // `Option<CompleteGetter>` has the same C ABI representation as a nullable function pointer.
-    unsafe {
-        crate::completion::retired::ExpandGeneric(
-            pat,
-            xp,
-            regmatch.cast(),
-            matches,
-            num_matches,
-            core::mem::transmute::<
-                Option<CompleteGetter>,
-                unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-            >(func),
-            escaped,
-        )
-    }
-}
-use crate::message::reovim_emsg_multiline as emsg_multiline;
-use crate::value::expression::evaluator::retired::callback_call;
 #[inline]
 pub(crate) extern "C-unwind" fn normal_cmd(oap: *mut Operator, toplevel: bool) {
     // SAFETY: Caller passes a valid `oparg_T` pointer on the editor main thread.
@@ -1406,11 +1377,12 @@ pub(super) static reovim_ex_lookup_functions: SyncPtrs<7> = SyncPtrs([
     ex_script_ni as *const c_void,
 ]);
 
-static reovim_filename_getters: [Option<CompleteGetter>; 4] = [
-    Some(get_fileformat_name),
-    Some(get_encoding_name),
-    Some(reovim_cmd_get_bad_name),
-    Some(reovim_cmd_get_argopt_name),
+/// The values of `++ff=`, `++enc=` and `++bad=`, and the names of the `++opt` arguments.
+pub(super) const ARGOPT_GETTERS: [crate::options::OptionGetter; 4] = [
+    get_fileformat_name,
+    get_encoding_name,
+    reovim_cmd_get_bad_name,
+    reovim_cmd_get_argopt_name,
 ];
 
 // ---------------------------------------------------------------------------
@@ -1600,9 +1572,6 @@ pub mod filename_native {
     }
     pub(crate) fn find_callback() -> *mut ValueCallback {
         ffu_cb_ptr().cast()
-    }
-    pub(crate) fn complete_getters() -> *const Option<CompleteGetter> {
-        reovim_filename_getters.as_ptr()
     }
     pub(crate) fn grep_internal(cmdidx: i32) -> i32 {
         super::grep_internal(cmdidx)

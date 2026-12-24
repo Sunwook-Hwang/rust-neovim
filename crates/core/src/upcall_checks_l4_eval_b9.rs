@@ -47,7 +47,7 @@ c!(reovim_upcall_l4e_x_do_return, (V, B, B, V) -> B);
 c!(reovim_upcall_l4e_x_get_return_cmd, (V) -> *mut u8);
 c!(reovim_upcall_l4e_x_get_user_func_name, (V, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_set_vim_var_char, (N));
-c!(reovim_upcall_l4e_x_get_user_var_name, (CV, N) -> *mut u8);
+c!(reovim_upcall_l4e_x_get_user_var_name, (V, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_ex_breakadd, (*mut ExCommand));
 c!(reovim_upcall_l4e_x_dbg_check_skipped, (*mut ExCommand) -> B);
 c!(reovim_upcall_l4e_x_get_expr_name, (V, N) -> *mut u8);

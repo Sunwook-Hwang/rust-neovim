@@ -259,7 +259,7 @@ macro_rules! entry {
         /// # Safety
         /// Retains the original `profile.c` entry point contract.
         #[unsafe(export_name = $name)]
-        pub unsafe extern "C" fn $port($($arg: $ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $port($($arg: $ty),*) -> $ret {
             // SAFETY: Caller obeys the original `profile.c` C ABI contract.
             unsafe { $body }
         }

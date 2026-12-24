@@ -22,7 +22,6 @@ use reovim_base::editor_globals::SharedCStr;
 use reovim_base::options_consts::{EXPAND_LINE, EXPAND_PATTERN, EXPAND_PATTERN_LENGTH, OptionSet};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use reovim_state::typed_refs::{FieldOffset, LiveBuffer, buf};
-pub type CompleteGetter = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
 pub(super) fn filename_error_cstr(kind: i32) -> &'static CStr {
     match kind {
         0 => c"E194: No alternate file name to substitute for '#'",
@@ -212,11 +211,8 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
         match classify_argopt(before_pattern, pat_len, pat_bytes) {
             ArgoptAction::None => 0,
             ArgoptAction::ValueGetter(index) => {
-                let getter = *native::complete_getters().add(index);
-                if getter.is_none() {
-                    return 0;
-                }
-                super::ex_docmd_retired::ExpandGeneric(
+                let getter = super::ex_docmd_retired::ARGOPT_GETTERS[index];
+                crate::upcalls_features::reovim_upcall_feat_cmp_expand_generic(
                     pat, xp, regex, matches, count, getter, false,
                 );
                 1
@@ -230,13 +226,13 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
                 1
             }
             ArgoptAction::DefaultArgopt => {
-                super::ex_docmd_retired::ExpandGeneric(
+                crate::upcalls_features::reovim_upcall_feat_cmp_expand_generic(
                     pat,
                     xp,
                     regex,
                     matches,
                     count,
-                    *native::complete_getters().add(3),
+                    super::ex_docmd_retired::ARGOPT_GETTERS[3],
                     false,
                 );
                 1

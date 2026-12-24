@@ -29,76 +29,30 @@ pub(crate) use super::{
 };
 use crate::environment::get_env_name;
 use crate::environment::locale::{get_lang_arg, get_locales};
-use core::cell::Cell;
-unsafe extern "C" fn get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: forwarded to `reovim_display::highlight_group::retired::get_highlight_name`.
-    unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name(xp, idx) }
-}
-unsafe extern "C" fn get_menu_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: forwarded to `reovim_ui::menu::retired::get_menu_name` via L6 UI upcall.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_name(xp, idx) }
-}
-pub(crate) unsafe extern "C" fn get_menu_names(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: forwarded to `reovim_ui::menu::retired::get_menu_names` via L6 UI upcall.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_names(xp, idx) }
-}
 use crate::options::OptionGetter;
 use crate::startup::globals_retired;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{Value, mbyte::Position};
+use core::cell::Cell;
 use core::{ffi::c_void, ptr};
 
-// The getters the generic-completion table names that live in other files.
+// The getters of the generic-completion table that live in other crates.
 use crate::autocmd::retired::{expand_get_augroup_name, expand_get_event_name};
-/// `get_history_arg` lives in L5 `cmdhist_retired`; the table slot needs a C-ABI function.
-unsafe extern "C" fn get_history_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Same contract as the C `get_history_arg`; the L5 shim forwards both arguments.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_get_history_arg(xp, idx) }
-}
 use crate::profile_retired::get_profile_name;
-unsafe extern "C" fn get_sign_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: forwarded to `reovim_ui::signs::retired::get_sign_name` via L6 UI upcall.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_sign_get_name(xp, idx) }
-}
-unsafe extern "C" fn get_syntax_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: caller upholds `get_syntax_name` expand-context preconditions.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_syntax_name(xp, idx) }
-}
-unsafe extern "C" fn get_syntime_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: caller upholds `get_syntime_arg` expand-context preconditions.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_syntime_arg(xp, idx) }
-}
-/// The generic-completion table slot needs a C-ABI function; the getter lives in L4 `reovim-expr`.
-unsafe extern "C" fn get_user_func_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Same contract as the C `get_user_func_name`; the L4 shim forwards both arguments.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_user_func_name(xp, idx) }
-}
-/// The generic-completion table slot needs a C-ABI function; the getter lives in L4 `reovim-expr`.
-unsafe extern "C" fn get_expr_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Same contract as the C `get_expr_name`; the L4 shim forwards both arguments.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_expr_name(xp, idx) }
-}
-/// The generic-completion table slot needs a C-ABI function; the getter lives in L4 `reovim-expr`.
-unsafe extern "C" fn get_function_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Same contract as the C `get_function_name`; the L4 shim forwards both arguments.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_function_name(xp, idx) }
-}
-/// `get_user_var_name` takes `*const c_void`; the table slot spells `*mut c_void`. Both are
-/// the same C ABI, so the address is unchanged.
-// SAFETY: Both function pointer types share the identical C ABI calling convention and layout.
-const get_user_var_name: OptionGetter = unsafe {
-    core::mem::transmute::<unsafe extern "C-unwind" fn(*const c_void, i32) -> *mut u8, OptionGetter>(
-        crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_user_var_name,
-    )
-};
-
+use crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name as get_highlight_name;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_get_arglist_name as get_arglist_name;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_get_command_name as get_command_name;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_expr_name as get_expr_name;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_function_name as get_function_name;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_user_func_name as get_user_func_name;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_user_var_name as get_user_var_name;
+use crate::upcalls_l5_input::reovim_upcall_l5i_h_get_history_arg as get_history_arg;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_name as get_menu_name;
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_names as get_menu_names;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_sign_get_name as get_sign_name;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_syntax_name as get_syntax_name;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_syntime_arg as get_syntime_arg;
 
-/// `get_arglist_name`, the `:arglist` completion source in reovim-command.
-unsafe extern "C" fn get_arglist_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: completion callback contract; forwards unchanged.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_get_arglist_name(xp, idx) }
-}
 use crate::environment::users::entry_get_users as get_users;
 
 // Editor-thread completion state (replaces C file-scope statics from `cmdexpand.c`).
@@ -189,18 +143,7 @@ const fn generic(
 
 /// The `entries` table of `reovim_completion_generics`, in its order.
 static GENERICS: [GenericCompletion; 33] = [
-    generic(
-        EXPAND_COMMANDS,
-        // SAFETY: same address and arguments; only the unwind ABI differs.
-        unsafe {
-            core::mem::transmute::<
-                unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8,
-                OptionGetter,
-            >(get_command_name)
-        },
-        false,
-        true,
-    ),
+    generic(EXPAND_COMMANDS, get_command_name, false, true),
     generic(EXPAND_FILETYPECMD, get_filetypecmd_arg, true, true),
     generic(EXPAND_MAPCLEAR, get_mapclear_arg, true, true),
     generic(EXPAND_MESSAGES, get_messages_arg, true, true),

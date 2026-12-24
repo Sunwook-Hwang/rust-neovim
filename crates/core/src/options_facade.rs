@@ -281,6 +281,8 @@ pub mod retired {
     pub use crate::paths::retired::entry_expand_wildcards_eval as expand_wildcards_eval;
     pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
     pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
+    pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
+    pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt as excmd_get_argt;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
@@ -288,6 +290,7 @@ pub mod retired {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_findfunc;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags as find_help_tags;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple as cmdline_expression_parser_init;
     pub use crate::upcalls_l4_eval::{
         reovim_upcall_l4e_cleanup_help_tags as cleanup_help_tags,
@@ -301,14 +304,8 @@ pub mod retired {
         reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show,
         reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show,
     };
+    pub use crate::upcalls_options::reovim_upcall_opt_ret_get_fileformat_name as get_fileformat_name;
     pub use reovim_base::upcalls::emsg_cstr as error_message;
-    pub unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
-        // SAFETY: Caller passes a valid `expand_T` pointer on the main thread.
-        unsafe { up::reovim_upcall_opt_ret_get_fileformat_name(context, index) }
-    }
-    pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
-    pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
     pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
         // SAFETY: Caller passes a valid NUL-terminated string pointer.
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0) }

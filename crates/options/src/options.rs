@@ -74,11 +74,15 @@ macro_rules! option_safe {
 }
 macro_rules! option_cb {
     ($(#[$meta:meta])* $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
+        option_cb!(extern "C" $(#[$meta])* $name, ($($arg:$typ),*) -> $ret, $body);
+    };
+    // The getters of names that generic completion calls through `OptionGetter` may unwind.
+    (extern $abi:literal $(#[$meta:meta])* $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Native arguments and host storage obey the original option callback contract.
         #[allow(non_snake_case)]
         $(#[$meta])*
-        pub unsafe extern "C" fn $name($($arg:$typ),*) -> $ret {
+        pub unsafe extern $abi fn $name($($arg:$typ),*) -> $ret {
             // SAFETY: Option callbacks run on the main thread.
             unsafe {
                 $body
@@ -2235,7 +2239,7 @@ export!(reovim_expand_set_opt_string, (args:*mut OptionExpand, values:*const &'s
     *matches_count = length as i32;
     1
 });
-option_cb!(reovim_expand_set_opt_callback, (context:*mut c_void, index:i32) -> *mut u8, {
+option_cb!(extern "C-unwind" reovim_expand_set_opt_callback, (context:*mut c_void, index:i32) -> *mut u8, {
     if index == 0 {
         if (*COMPLETION_ORIGINAL).is_null() { c"".as_ptr().cast_mut().cast() } else { *COMPLETION_ORIGINAL }
     } else { (*COMPLETION_GETTER).unwrap()(context,index-1) }
@@ -2320,7 +2324,7 @@ option_cb!(reovim_expand_set_diffopt, (args:*mut c_void, matches_count:*mut i32,
         DiffoptSuboption::Generic => strings::reovim_expand_set_str_generic(args.cast(), matches_count, matches),
     }
 });
-option_cb!(reovim_get_eventignore_name, (context:*mut c_void, index:i32) -> *mut u8, {
+option_cb!(extern "C-unwind" reovim_get_eventignore_name, (context:*mut c_void, index:i32) -> *mut u8, {
     let subtract = *load::<*const u8>(context,crate::options::EXPAND_PATTERN) == b'-';
     if !subtract && index == 0 { return c"all".as_ptr().cast_mut().cast(); }
     let name = crate::autocmd::groups::reovim_autocmd_event_no_group(context,index-1+i32::from(subtract),*EXPAND_EIW,ptr::null());

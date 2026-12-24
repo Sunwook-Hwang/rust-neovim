@@ -394,14 +394,14 @@ pub fn reovim_free_locales() {
 #[allow(dead_code)]
 pub use reovim_free_locales as free_locales;
 
-pub extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
+pub extern "C-unwind" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
     init_locales();
     LOCALES.with(|l| l.borrow().get_ptr(index))
 }
 
 /// # Safety
 /// Callback for `ExpandGeneric()` per Neovim's `get_lang_arg`.
-pub unsafe extern "C" fn get_lang_arg(xp: *mut c_void, index: i32) -> *mut u8 {
+pub unsafe extern "C-unwind" fn get_lang_arg(xp: *mut c_void, index: i32) -> *mut u8 {
     if let Some((name, _)) = CATEGORIES.get(index as usize) {
         name.as_ptr().cast_mut().cast()
     } else if index >= 4 {

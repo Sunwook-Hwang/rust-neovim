@@ -48,8 +48,7 @@ option_cb!(reovim_did_set_tabline,(args:*mut OptionSet)->*const u8,{reovim_did_s
 option_cb!(reovim_did_set_winbar,(args:*mut OptionSet)->*const u8,{reovim_did_set_statustabline_rulerformat(args,false,false)});
 
 option_cb!(reovim_expand_set_encoding,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),crate::value::mbyte::retired::get_encoding_name,count,matches)});
-option_cb!(get_highlight_name_cb,(xp:*mut core::ffi::c_void,idx:i32)->*mut u8,{crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name(xp,idx)});
-option_cb!(reovim_expand_set_winhighlight,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),get_highlight_name_cb,count,matches)});
+option_cb!(reovim_expand_set_winhighlight,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name,count,matches)});
 option_cb!(reovim_expand_set_eventignore,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();*super::EXPAND_EIW=(*args).variable.cast::<c_void>()!=crate::startup::globals_retired::p_ei.get().cast();reovim_expand_set_opt_generic(args,super::retired::get_eventignore_name,count,matches)});
 option_cb!(reovim_expand_set_str_generic,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();let values=(*super::lifecycle::reovim_get_option(super::values_option_index((*args).index)).cast::<super::option_retired::VimOption>()).values();reovim_expand_set_opt_string(args,values.as_ptr(),values.len(),count,matches)});
 /// `get_fileformat_name`: the `index`th 'fileformat' value for command-line completion,
@@ -61,5 +60,5 @@ pub extern "C" fn reovim_get_fileformat_name(context: *mut c_void, index: i32) -
         .and_then(|index| super::option_retired::table::OPT_FF_VALUES.get(index))
         .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
 }
-option_cb!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});
-option_cb!(reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::LIST_CHAR_TABLE.add(index as usize)).name.data}});
+option_cb!(extern "C-unwind" reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});
+option_cb!(extern "C-unwind" reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,{let _=context;if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::LIST_CHAR_TABLE.add(index as usize)).name.data}});

@@ -482,7 +482,10 @@ pub(crate) fn reovim_cmd_get_bad_opt(bytes: &[u8], e: &mut Exarg) -> bool {
 }
 /// # Safety
 /// Index is nonnegative; returned static strings are borrowed and must not be mutated.
-pub unsafe extern "C" fn reovim_cmd_get_bad_name(_context: *mut c_void, index: i32) -> *mut u8 {
+pub unsafe extern "C-unwind" fn reovim_cmd_get_bad_name(
+    _context: *mut c_void,
+    index: i32,
+) -> *mut u8 {
     match index {
         0 => c"?".as_ptr(),
         1 => c"keep".as_ptr(),
@@ -494,7 +497,10 @@ pub unsafe extern "C" fn reovim_cmd_get_bad_name(_context: *mut c_void, index: i
 }
 /// # Safety
 /// Index is nonnegative; returned static strings are borrowed and must not be mutated.
-pub unsafe extern "C" fn reovim_cmd_get_argopt_name(_context: *mut c_void, index: i32) -> *mut u8 {
+pub unsafe extern "C-unwind" fn reovim_cmd_get_argopt_name(
+    _context: *mut c_void,
+    index: i32,
+) -> *mut u8 {
     match index {
         0 => c"fileformat=".as_ptr(),
         1 => c"encoding=".as_ptr(),

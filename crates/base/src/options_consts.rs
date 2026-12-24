@@ -69,7 +69,7 @@ pub struct ListChars {
 pub struct FillChars {
     pub characters: [u32; 21],
 }
-pub type OptionGetter = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
+pub type OptionGetter = unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OptionContext {

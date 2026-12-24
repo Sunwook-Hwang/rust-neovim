@@ -432,7 +432,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_get_return_cmd(value: V) -> *mut u8;
     pub fn reovim_upcall_l4e_x_get_user_func_name(ctx: V, idx: N) -> *mut u8;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
-    pub fn reovim_upcall_l4e_x_get_user_var_name(expand: CV, idx: N) -> *mut u8;
+    pub fn reovim_upcall_l4e_x_get_user_var_name(expand: V, idx: N) -> *mut u8;
     pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut ExCommand);
     pub fn reovim_upcall_l4e_x_dbg_check_skipped(eap: *mut ExCommand) -> B;
     pub fn reovim_upcall_l4e_x_get_expr_name(xp: V, idx: N) -> *mut u8;
@@ -556,7 +556,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_get_return_cmd(V) -> *mut u8;
         reovim_upcall_l4e_x_get_user_func_name(V, N) -> *mut u8;
         reovim_upcall_l4e_x_set_vim_var_char(N);
-        reovim_upcall_l4e_x_get_user_var_name(CV, N) -> *mut u8;
+        reovim_upcall_l4e_x_get_user_var_name(V, N) -> *mut u8;
         reovim_upcall_l4e_x_ex_breakadd(*mut ExCommand);
         reovim_upcall_l4e_x_dbg_check_skipped(*mut ExCommand) -> B;
         reovim_upcall_l4e_x_get_expr_name(V, N) -> *mut u8;
