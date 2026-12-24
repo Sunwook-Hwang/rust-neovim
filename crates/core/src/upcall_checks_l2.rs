@@ -90,3 +90,84 @@ check_upcall_l2!(
     reovim_upcall_l2_vim_tempname,
     unsafe extern "C-unwind" fn() -> *mut u8
 );
+
+/// The same for the upcalls that `crate::storage::$module` answers.
+macro_rules! check_upcall_storage {
+    ($name:ident, $module:ident, $ty:ty) => {
+        const _: () = {
+            let _: $ty = reovim_storage::upcalls::$name;
+            let _: $ty = crate::storage::$module::retired::l2_upcall_exports::$name;
+        };
+    };
+}
+
+check_upcall_storage!(
+    reovim_upcall_l2_chg_buffer_increment_tick,
+    change,
+    unsafe extern "C-unwind" fn(*mut c_void)
+);
+check_upcall_storage!(
+    reovim_upcall_l2_chg_mb_adjust_cursor,
+    change,
+    unsafe extern "C-unwind" fn()
+);
+check_upcall_storage!(
+    reovim_upcall_l2_chg_mb_prevptr,
+    change,
+    unsafe extern "C-unwind" fn(*mut u8, *mut u8) -> *mut u8
+);
+check_upcall_storage!(
+    reovim_upcall_l2_chg_msg_clr_eos,
+    change,
+    unsafe extern "C-unwind" fn()
+);
+check_upcall_storage!(
+    reovim_upcall_l2_chg_msg_delay,
+    change,
+    unsafe extern "C-unwind" fn(u64, bool)
+);
+check_upcall_storage!(
+    reovim_upcall_l2_chg_open_lisp_indent,
+    change,
+    unsafe extern "C-unwind" fn()
+);
+check_upcall_storage!(
+    reovim_upcall_l2_chg_readonly_warning,
+    change,
+    unsafe extern "C-unwind" fn()
+);
+check_upcall_storage!(
+    reovim_upcall_l2_chg_update_changes,
+    change,
+    unsafe extern "C-unwind" fn(*mut c_void, i32, i64, i64)
+);
+check_upcall_storage!(
+    reovim_upcall_l2_chg_wait_return,
+    change,
+    unsafe extern "C-unwind" fn(i32)
+);
+check_upcall_storage!(
+    reovim_upcall_l2_chg_window_redraw_line,
+    change,
+    unsafe extern "C-unwind" fn(*mut c_void, i32)
+);
+check_upcall_storage!(
+    reovim_upcall_l2_undo_bt_dontwrite,
+    undo,
+    unsafe extern "C-unwind" fn(*mut c_void) -> bool
+);
+check_upcall_storage!(
+    reovim_upcall_l2_undo_messaging,
+    undo,
+    unsafe extern "C-unwind" fn() -> bool
+);
+check_upcall_storage!(
+    reovim_upcall_l2_undo_native_list_message,
+    undo,
+    unsafe extern "C-unwind" fn(bool)
+);
+check_upcall_storage!(
+    reovim_upcall_l2_undo_update_tick,
+    undo,
+    unsafe extern "C-unwind" fn(*mut c_void)
+);

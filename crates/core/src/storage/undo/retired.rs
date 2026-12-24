@@ -268,7 +268,7 @@ entry!("f_undotree",entry_f_undotree,(args:*mut Value,result:*mut Value,_data:*c
     metadata::tree_result(&*args,&mut *result));
 entry!("u_force_get_undo_header",entry_u_force_get_undo_header,(b:*mut c_void)->*mut Header,reovim_undo_force_header(b));
 
-mod l2_upcall_exports {
+pub(crate) mod l2_upcall_exports {
     use super::*;
     use core::ffi::c_void;
 

@@ -108,7 +108,7 @@ entry!("del_lines",del_lines,(nlines:i32,undo:bool),super::reovim_change_delete_
 entry!("get_leader_len",get_leader_len,(line:*mut u8,flags:*mut *mut u8,backward:bool,include_space:bool)->i32,leader::reovim_change_leader_length(line,flags,backward,include_space));
 entry!("get_last_leader_offset",get_last_leader_offset,(line:*mut u8,flags:*mut *mut u8)->i32,leader::reovim_change_last_leader(line,flags));
 
-mod l2_upcall_exports {
+pub(crate) mod l2_upcall_exports {
     use super::*;
     use core::ffi::c_void;
 
