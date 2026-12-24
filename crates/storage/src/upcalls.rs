@@ -8,6 +8,12 @@
 use core::ffi::c_void;
 use reovim_base::array_host::GArray;
 
+// Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l2_fs_os_file_mkdir(path: &core::ffi::CStr, mode: i32) -> i32;
+    pub safe fn reovim_upcall_l2_undo_native_make_directory(directory: &core::ffi::CStr) -> bool;
+}
+
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     /// `ga_init(gap, itemsize, growsize)` of `garray_retired.rs`.
@@ -76,7 +82,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     /// Read current buffer line count and binary flag for `fileio_read_decode`.
     pub fn reovim_upcall_l2_fileio_decode_context(line_count: *mut i32, is_binary: *mut bool);
-    pub fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8, mode: i32) -> i32;
     pub fn reovim_upcall_l2_fs_uv_open(path: *const u8, flags: i32, mode: i32) -> i32;
     pub safe fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32;
     pub safe fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i32;
@@ -243,7 +248,6 @@ unsafe extern "C-unwind" {
         stamp: *const u8,
     );
     pub safe fn reovim_upcall_l2_undo_native_list_message(header: bool);
-    pub fn reovim_upcall_l2_undo_native_make_directory(directory: *const u8) -> bool;
     pub fn reovim_upcall_l2_undo_native_resolve(name: *const u8, out: *mut u8) -> i32;
     pub fn reovim_upcall_l2_undo_native_file_group(
         original: *const u8,

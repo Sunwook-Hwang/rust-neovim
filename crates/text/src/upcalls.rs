@@ -2,6 +2,11 @@
 
 use core::ffi::c_void;
 
+// Rust values are lent here, so the Rust ABI is used; the definition is in `reovim-core`.
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> bool;
+}
+
 unsafe extern "C-unwind" {
 
     pub safe fn reovim_upcall_l5i_os_veryfast_breakcheck();
@@ -58,11 +63,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6s_redraw_all_later(kind: i32);
     pub fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8);
     pub safe fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8;
-    pub fn reovim_upcall_l3_os_mkdir_recurse(
-        path: *const u8,
-        mode: i32,
-        failed: *mut *mut u8,
-    ) -> i32;
     pub fn reovim_upcall_l3_tempname() -> *mut u8;
     pub fn reovim_upcall_l3_directory_exists(path: *const u8) -> bool;
     pub fn reovim_upcall_l3_spell_command_arglist(

@@ -636,7 +636,7 @@ pub unsafe extern "C" fn entry_file_open(
     unsafe {
         if flags & MKDIR != 0 {
             debug_assert!(flags & CREATE_ONLY == 0 || o_nofollow == 0);
-            let status = os_file_mkdir(fname.cast_mut(), 0o755);
+            let status = os_file_mkdir(core::ffi::CStr::from_ptr(fname.cast()), 0o755);
             if status < 0 {
                 return status;
             }

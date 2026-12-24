@@ -228,24 +228,10 @@ pub extern "C-unwind" fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8 {
     crate::environment::reovim_get_xdg_home(kind as usize)
 }
 
-/// # Safety
-/// Forwards `filesystem::operations::reovim_os_mkdir_recurse` for `reovim-text::spell_wordlist`.
+/// Makes `path` and what is missing above it for `reovim-text::spell_wordlist`; true when it is there.
 #[unsafe(export_name = "reovim_upcall_l3_os_mkdir_recurse")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_mkdir_recurse(
-    path: *const u8,
-    mode: i32,
-    failed: *mut *mut u8,
-) -> i32 {
-    // SAFETY: caller guarantees NUL-terminated `path` and writable `failed`.
-    unsafe {
-        crate::filesystem::operations::reovim_os_mkdir_recurse(
-            path,
-            mode,
-            failed,
-            core::ptr::null_mut(),
-            crate::paths::native::separator_byte(),
-        )
-    }
+pub fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> bool {
+    crate::filesystem::operations::mkdir_recurse(path, mode).is_ok()
 }
 
 /// # Safety

@@ -93,12 +93,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_decode_context(
     }
 }
 
-/// # Safety
 /// Forwards `filesystem::operations::os_file_mkdir` for `reovim-storage::filesystem_buffered`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_os_file_mkdir")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8, mode: i32) -> i32 {
-    // SAFETY: caller guarantees NUL-terminated `path`.
-    unsafe { crate::filesystem::operations::os_file_mkdir(path, mode) }
+pub fn reovim_upcall_l2_fs_os_file_mkdir(path: &core::ffi::CStr, mode: i32) -> i32 {
+    crate::filesystem::operations::os_file_mkdir(path, mode)
 }
 
 /// # Safety

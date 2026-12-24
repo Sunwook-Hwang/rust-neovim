@@ -1,14 +1,15 @@
 //! Filesystem changes, recursive directory creation, enumeration and canonicalization.
-use crate::allocation::{xfree, xmalloc, xmemdupz};
-use crate::paths::{full_name_save, is_pathsep};
+use crate::allocation::xmalloc;
+use crate::paths::is_pathsep;
 use crate::runtime_rs::uv::{error::UvError, fs, os};
 use crate::text::reovim_text_strlcpy;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use std::ffi::CString;
 
-fn is_dir_bytes(path: &[u8]) -> bool {
+pub fn is_dir_bytes(path: &[u8]) -> bool {
     if path.is_empty() {
         return false;
     }
@@ -23,7 +24,8 @@ fn is_dir_bytes(path: &[u8]) -> bool {
     }
 }
 
-fn tail_sep_offset(path: &[u8]) -> usize {
+/// Where the last name of `path` starts, separators before it included.
+pub fn tail_sep_offset(path: &[u8]) -> usize {
     let tail = reovim_base::paths::tail_sep_bytes(path, reovim_base::paths::HOST_PATH_FLAGS, |b| {
         b.is_ascii_alphabetic()
     });
@@ -34,11 +36,6 @@ fn tail_sep_offset(path: &[u8]) -> usize {
 pub type Owner = u32;
 #[cfg(windows)]
 pub(crate) type Owner = u8;
-
-#[cfg(windows)]
-const PATHSEP: u8 = b'\\';
-#[cfg(not(windows))]
-const PATHSEP: u8 = b'/';
 
 pub unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32 {
     unsafe {
@@ -120,122 +117,69 @@ fn mkdir_recurse_prefixes(
     to_create
 }
 
-fn os_mkdir_recurse_cstr(
-    path: &CStr,
-    mode: i32,
-    failed: &mut *mut u8,
-    mut created: Option<&mut *mut u8>,
-    sep: u8,
-) -> i32 {
-    let path_bytes = path.to_bytes();
-    let head_len = reovim_base::paths::past_head_offset(
-        path_bytes,
-        reovim_base::paths::HOST_PATH_FLAGS,
-        |b| b.is_ascii_alphabetic(),
-    );
-    let prefixes = mkdir_recurse_prefixes(path_bytes, head_len, sep, is_dir_bytes, tail_sep_offset);
-    let mut scratch = Vec::with_capacity(path_bytes.len() + 1);
-    for prefix_len in prefixes {
-        scratch.clear();
-        scratch.extend_from_slice(&path_bytes[..prefix_len]);
-        scratch.push(0);
-        let prefix_cstr = CStr::from_bytes_until_nul(&scratch).unwrap_or(c"");
-        let status = UvError::status(fs::mkdir(prefix_cstr, mode));
-        if status != 0 && is_dir_bytes(&path_bytes[..prefix_len]) {
+/// A directory that could not be made: the libuv status and the part of the path that failed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MkdirError {
+    pub status: i32,
+    pub failed: CString,
+}
+
+/// Makes `path` and the directories above it that are missing. Returns the first one made, as it is
+/// spelled in `path`, or `None` when everything was there.
+pub fn mkdir_recurse(path: &CStr, mode: i32) -> Result<Option<CString>, MkdirError> {
+    let path = path.to_bytes();
+    let head_len =
+        reovim_base::paths::past_head_offset(path, reovim_base::paths::HOST_PATH_FLAGS, |b| {
+            b.is_ascii_alphabetic()
+        });
+    let sep = crate::paths::native::separator_byte();
+    let mut first = None;
+    for end in mkdir_recurse_prefixes(path, head_len, sep, is_dir_bytes, tail_sep_offset) {
+        let directory = CString::new(&path[..end]).unwrap_or_default();
+        let status = UvError::status(fs::mkdir(&directory, mode));
+        if status != 0 && is_dir_bytes(&path[..end]) {
             // Another process made it since the plan was drawn up; the editor and its UI client
             // both do so for a new state directory. It is there, which is what was asked for.
             continue;
         }
         if status != 0 {
-            // SAFETY: `scratch[..prefix_len]` is valid; `xmemdupz` allocates a NUL-terminated copy.
-            *failed = unsafe { xmemdupz(scratch.as_ptr().cast(), prefix_len).cast() };
-            return status;
+            return Err(MkdirError {
+                status,
+                failed: directory,
+            });
         }
-        if let Some(created_slot) = created.as_deref_mut()
-            && created_slot.is_null()
-        {
-            // SAFETY: `scratch` is a valid NUL-terminated path buffer.
-            *created_slot = unsafe { full_name_save(scratch.as_ptr(), false) };
-        }
+        first.get_or_insert(directory);
     }
-    0
+    Ok(first)
 }
 
-pub(crate) unsafe fn reovim_os_mkdir_recurse(
-    path: *const u8,
-    mode: i32,
-    failed: *mut *mut u8,
-    created: *mut *mut u8,
-    sep: u8,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `path` and valid `failed`/optional `created` out-pointers.
-    let (path_cstr, failed_ref, created_ref) = unsafe {
-        (
-            CStr::from_ptr(path.cast()),
-            &mut *failed,
-            (!created.is_null()).then(|| &mut *created),
-        )
-    };
-    os_mkdir_recurse_cstr(path_cstr, mode, failed_ref, created_ref, sep)
-}
-
-pub unsafe extern "C" fn os_mkdir_recurse_c(
-    path: *const u8,
-    mode: i32,
-    failed: *mut *mut u8,
-    created: *mut *mut u8,
-) -> i32 {
-    // SAFETY: Caller passes valid C pointers per `os_mkdir_recurse` contract.
-    unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, PATHSEP) }
-}
-
-fn os_file_mkdir_cstr(path: &CStr, mode: i32, sep: u8, no_name: &CStr, mkdir_error: &CStr) -> i32 {
-    let path_bytes = path.to_bytes();
-    let tail_offset = tail_sep_offset(path_bytes);
-    if tail_offset == 0 || is_dir_bytes(&path_bytes[..tail_offset]) {
+/// Makes the directories above the file `path`; reports a failure and returns its status.
+pub fn os_file_mkdir(path: &CStr, mode: i32) -> i32 {
+    let path = path.to_bytes();
+    let tail_offset = tail_sep_offset(path);
+    if tail_offset == 0 || is_dir_bytes(&path[..tail_offset]) {
         return 0;
     }
-    if path_bytes
-        .last()
-        .copied()
-        .is_some_and(|b| is_pathsep(i32::from(b)))
-    {
-        // SAFETY: `no_name` is a static NUL-terminated error message.
-        unsafe { crate::message::emsg(no_name.as_ptr().cast()) };
+    if path.last().is_some_and(|&b| is_pathsep(i32::from(b))) {
+        crate::message::emsg_cstr(c"E32: No file name");
         return -1;
     }
-    let mut parent = Vec::with_capacity(tail_offset + 1);
-    parent.extend_from_slice(&path_bytes[..tail_offset]);
-    parent.push(0);
-    let parent_cstr = CStr::from_bytes_until_nul(&parent).unwrap_or(c"");
-    let mut failed = ptr::null_mut();
-    let status = os_mkdir_recurse_cstr(parent_cstr, mode, &mut failed, None, sep);
-    if status < 0 {
-        // SAFETY: `mkdir_error`, `failed`, and `UvError::message_ptr` are valid NUL-terminated strings.
-        unsafe {
-            crate::message::semsg_fmt(
-                mkdir_error.as_ptr().cast(),
+    let parent = CString::new(&path[..tail_offset]).unwrap_or_default();
+    match mkdir_recurse(&parent, mode) {
+        Ok(_) => 0,
+        Err(MkdirError { status, failed }) => {
+            crate::message::semsg_bytes(
                 &[
-                    crate::message::FormatArg::Str(failed),
-                    crate::message::FormatArg::Str(UvError(status).message_ptr()),
-                ],
+                    b"E739: Cannot create directory ",
+                    failed.to_bytes(),
+                    b": ",
+                    UvError(status).message().as_bytes(),
+                ]
+                .concat(),
             );
-            xfree(failed.cast());
+            status
         }
     }
-    status
-}
-
-pub unsafe extern "C" fn os_file_mkdir(path: *mut u8, mode: i32) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated path buffer.
-    let path_cstr = unsafe { CStr::from_ptr(path.cast()) };
-    os_file_mkdir_cstr(
-        path_cstr,
-        mode,
-        PATHSEP,
-        c"E32: No file name",
-        c"E739: Cannot create directory %s: %s",
-    )
 }
 
 pub(super) fn mkdtemp(template: &CStr) -> Result<Vec<u8>, i32> {
@@ -283,17 +227,6 @@ pub unsafe extern "C" fn reovim_os_realpath(name: *const u8, buf: *mut u8, size:
 
 pub(crate) use reovim_os_exepath as os_exepath;
 pub use reovim_os_fchown as os_fchown;
-
-pub unsafe fn os_mkdir_recurse(
-    path: *const u8,
-    mode: i32,
-    failed: *mut *mut u8,
-    created: *mut *mut u8,
-) -> i32 {
-    let sep = if cfg!(windows) { b'\\' } else { b'/' };
-    // SAFETY: Caller passes valid C pointers per `os_mkdir_recurse` contract.
-    unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, sep) }
-}
 
 pub use reovim_os_remove as os_remove;
 

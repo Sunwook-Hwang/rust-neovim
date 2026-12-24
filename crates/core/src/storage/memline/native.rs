@@ -125,7 +125,6 @@ pub(super) use crate::fileio::retired::{c_modname as modname, c_readfile as read
 pub(crate) use crate::fileio::retired::{
     c_vim_deltempdir as vim_deltempdir, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
 };
-use crate::filesystem::operations::os_mkdir_recurse_c as os_mkdir_recurse;
 use crate::paths::after_pathsep;
 use crate::runtime_rs::uv::error::UvError;
 pub(super) use crate::startup::main_retired::getout;

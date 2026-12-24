@@ -7,9 +7,7 @@ pub(super) use crate::fileio::retired::{
     c_delete_recursive as delete_recursive, c_file_pat_to_reg_pat as file_pat_to_reg_pat,
     c_vim_copyfile as vim_copyfile, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
 };
-pub(super) use crate::filesystem::operations::{
-    os_mkdir_recurse_c as os_mkdir_recurse, reovim_os_rmdir as os_rmdir,
-};
+pub(super) use crate::filesystem::operations::reovim_os_rmdir as os_rmdir;
 #[cfg(windows)]
 pub(super) use crate::filesystem::windows_links::{
     reovim_os_is_reparse_point_include as os_is_reparse_point_include,

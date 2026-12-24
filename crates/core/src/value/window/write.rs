@@ -539,29 +539,15 @@ fn buf_get_backup_name(
  let directory = std::ffi::CString::new(directory).unwrap_or_default();
     let filename = filename_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     let extension = extension_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    if directories.rest().is_empty()
+        && !crate::runtime_rs::uv::fs::stat(&directory).is_ok_and(|s| s.is_dir())
+        && let Err(error) = super::host::mkdir_backup(&directory)
+    {
+        let reason = crate::runtime_rs::uv::error::UvError(error.status).message();
+        super::host::mkdir_backup_error(error.failed.to_bytes(), &reason);
+    }
     // SAFETY: `filename`/`extension` are null or NUL-terminated.
     unsafe {
-        if directories.rest().is_empty()
-   && !crate::runtime_rs::uv::fs::stat(&directory).is_ok_and(|s| s.is_dir())
-        {
-            let mut failed = ptr::null_mut();
-            let result = super::host::mkdir_backup(&directory, &mut failed);
-            if result != 0 {
-                let failed_dir = if failed.is_null() {
-                    &[]
-                } else {
-                    CStr::from_ptr(failed.cast()).to_bytes()
-                };
-                let err_ptr = crate::runtime_rs::uv::error::UvError(result).message_ptr();
-                let err_str = if err_ptr.is_null() {
-                    ""
-                } else {
-                    CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
-                };
-                super::host::mkdir_backup_error(failed_dir, err_str);
-                crate::allocation::xfree(failed.cast());
-            }
-        }
         let mut backup = ptr::null_mut();
   let start = directory.as_ptr().cast_mut().cast::<u8>();
   if doubled_separator {

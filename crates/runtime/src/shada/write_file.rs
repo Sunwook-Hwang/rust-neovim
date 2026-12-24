@@ -3,12 +3,9 @@ use super::*;
 use crate::fileio::{c_modname as modname, c_vim_rename as vim_rename};
 #[cfg(unix)]
 use crate::filesystem::operations::os_fchown;
-use crate::{
-    filesystem::{
-        operations::{os_mkdir_recurse, os_remove},
-        os_getperm, os_isdir,
-    },
-    paths::path_tail_with_sep,
+use crate::filesystem::{
+    operations::{is_dir_bytes, mkdir_recurse, os_remove, tail_sep_offset},
+    os_getperm,
 };
 #[repr(C)]
 pub(super) struct Info {
@@ -116,30 +113,20 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
     }
     true
 }
-fn create_direct(file: &mut OwnedCPath) -> Option<ShadaFile> {
-    // SAFETY: `file` is a valid mutable NUL-terminated path buffer on the main thread.
-    let mkdir_err: Option<(OwnedCPath, i32)> = unsafe {
-        let file_ptr = file.as_mut_ptr();
-        let tail = path_tail_with_sep(file_ptr);
-        let mut out = None;
-        if tail != file_ptr {
-            let saved = *tail;
-            *tail = 0;
-            if !os_isdir(file_ptr) {
-                let mut failed = ptr::null_mut();
-                let err = os_mkdir_recurse(file_ptr, 0o700, &raw mut failed, ptr::null_mut());
-                if err != 0 {
-                    out = OwnedCPath::new(failed.cast()).map(|p| (p, err));
-                }
-            }
-            *tail = saved;
-        }
-        out
-    };
-    if let Some((failed, err)) = mkdir_err {
+fn create_direct(file: &OwnedCPath) -> Option<ShadaFile> {
+    let path = file.as_cstr().to_bytes();
+    let parent = &path[..tail_sep_offset(path)];
+    if !parent.is_empty()
+        && !is_dir_bytes(parent)
+        && let Err(error) =
+            mkdir_recurse(&std::ffi::CString::new(parent).unwrap_or_default(), 0o700)
+    {
         report_semsg(
             message(Error::MakeDir),
-            &[MsgArg::Str(failed.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
+            &[
+                MsgArg::Str(&error.failed),
+                MsgArg::Str(uv_err_cstr(error.status)),
+            ],
         );
         return None;
     }
@@ -187,7 +174,7 @@ fn create_temp(temp: &mut [u8], file: &CStr) -> Option<ShadaFile> {
     }
 }
 pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &mut [u8]) -> i32 {
-    let Some(mut file) = reovim_shada_filename(name) else {
+    let Some(file) = reovim_shada_filename(name) else {
         return 0;
     };
     let mut reader: Option<ShadaFile> = None;
@@ -213,7 +200,7 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
     }
     let writer = match temp.as_deref_mut() {
         Some(temp_path) => create_temp(temp_path, file.as_cstr()),
-        None => create_direct(&mut file),
+        None => create_direct(&file),
     };
     let Some(mut writer) = writer else {
         return 0;

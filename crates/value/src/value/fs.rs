@@ -860,25 +860,16 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
             return;
         }
         if bytes.contains(&b'p') {
-            let mut failed = ptr::null_mut();
-            let error = retired::os_mkdir_recurse(
-                directory,
-                permissions,
-                &mut failed,
-                if defer || recursive {
-                    &mut created
-                } else {
-                    ptr::null_mut()
-                },
-            );
-            if error != 0 {
-                retired::fs_io_error(
-                    MKDIR_FAILURE,
-                    error,
-                    (!failed.is_null()).then(|| std::ffi::CStr::from_ptr(failed.cast())),
-                );
-                crate::allocation::xfree(failed.cast());
-                return;
+            let path = std::ffi::CStr::from_ptr(directory.cast());
+            match crate::filesystem::operations::mkdir_recurse(path, permissions) {
+                Ok(Some(first)) if defer || recursive => {
+                    created = crate::paths::full_name_save(first.as_ptr().cast(), false);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    retired::fs_io_error(MKDIR_FAILURE, error.status, Some(error.failed.as_c_str()));
+                    return;
+                }
             }
             (*result).data.number = 1;
         }

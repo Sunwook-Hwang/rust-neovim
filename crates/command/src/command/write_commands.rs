@@ -185,7 +185,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8) {
 /// `name` is a NUL-terminated path.
 pub(crate) unsafe fn make_parent_dir(e: &ExCommand<'_>, name: *mut u8) -> bool {
     // SAFETY: The caller's path is only read.
-    e.mkdir_p == 0 || unsafe { crate::filesystem::operations::os_file_mkdir(name, 0o755) >= 0 }
+    let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) };
+    e.mkdir_p == 0 || crate::filesystem::operations::os_file_mkdir(name, 0o755) >= 0
 }
 
 /// # Safety

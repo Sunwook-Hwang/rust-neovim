@@ -123,7 +123,8 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                 });
                 let mut exists = retired::os_isdir(directory.as_ptr());
                 if !exists && rest.is_empty() && !reading {
-                    exists = retired::reovim_undo_native_make_directory(directory.as_ptr());
+                    exists = CStr::from_bytes_until_nul(&directory)
+                        .is_ok_and(retired::reovim_undo_native_make_directory);
                 }
                 if exists {
                     let munged_buf = munged.get_or_insert_with(|| {

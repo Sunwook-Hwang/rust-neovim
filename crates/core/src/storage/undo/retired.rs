@@ -6,10 +6,7 @@
 use super::{codec::Extmark, *};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as get_buf_arg;
 use crate::value::Value;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::{CStr, c_void};
 
 // Declarations mirror the C prototypes; other modules spell the same symbols with
 // u8/i8 pointees or a different unwind marker.
@@ -26,14 +23,11 @@ pub use crate::message::{
 };
 use crate::runtime_rs::uv::error::UvError;
 
-use crate::allocation::xfree;
 use crate::filesystem::attributes::{
     reovim_os_free_acl as os_free_acl, reovim_os_get_acl as os_get_acl,
     reovim_os_set_acl as os_set_acl,
 };
-pub(super) use crate::filesystem::operations::{
-    os_mkdir_recurse_c as os_mkdir_recurse, reovim_os_setperm as os_setperm,
-};
+pub(super) use crate::filesystem::operations::reovim_os_setperm as os_setperm;
 pub(super) use crate::filesystem::reovim_os_getperm as os_getperm;
 pub(super) use crate::os_time::entry_os_localtime_r as os_localtime_r;
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
@@ -661,28 +655,20 @@ mod l2_upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_make_directory")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_make_directory(
-        directory: *const u8,
-    ) -> bool {
-        // SAFETY: Caller passes a valid NUL-terminated directory path; `failed` is freed if allocated.
-        unsafe {
-            let mut failed: *mut u8 = ptr::null_mut();
-            let ret = os_mkdir_recurse(directory, 0o755, &mut failed, ptr::null_mut());
-            if ret != 0 {
-                crate::message::semsg_fmt(
-                    c"E5003: Unable to create directory \"%s\" for undo file: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[
-                        crate::message::FormatArg::Str(failed),
-                        crate::message::FormatArg::Str(UvError(ret).message_ptr()),
-                    ],
-                );
-                xfree(failed.cast());
-                return false;
-            }
-            true
-        }
+    pub fn reovim_upcall_l2_undo_native_make_directory(directory: &CStr) -> bool {
+        let Err(error) = crate::filesystem::operations::mkdir_recurse(directory, 0o755) else {
+            return true;
+        };
+        crate::message::semsg_bytes(
+            &[
+                b"E5003: Unable to create directory \"",
+                error.failed.to_bytes(),
+                b"\" for undo file: ",
+                UvError(error.status).message().as_bytes(),
+            ]
+            .concat(),
+        );
+        false
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_resolve")]

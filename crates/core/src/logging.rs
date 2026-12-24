@@ -5,11 +5,10 @@ use crate::{
         reovim_expand_env, reovim_get_xdg_home, reovim_os_setenv,
         reovim_stdpaths_user_state_subpath,
     },
-    filesystem::{operations::reovim_os_mkdir_recurse, reovim_os_isdir},
+    filesystem::{operations::mkdir_recurse, reovim_os_isdir},
     text::reovim_text_strlcpy,
 };
 use core::ffi::{CStr, c_char, c_int, c_void};
-use core::ptr;
 use reovim_base::logging_records as records;
 pub mod retired;
 mod retired_prep;
@@ -191,12 +190,7 @@ pub unsafe extern "C" fn reovim_log_path_init(
             reovim_os_setenv(c"__NVIM_LOG_FILE_WANT".as_ptr().cast(), path.cast(), 1);
         }
         let home = reovim_get_xdg_home(state_home as usize);
-        let mut failed_dir: *mut u8 = ptr::null_mut();
-        let failure = if reovim_os_isdir(home) {
-            0
-        } else {
-            reovim_os_mkdir_recurse(home, 0o700, &mut failed_dir, ptr::null_mut(), pathsep())
-        };
+        let made = mkdir_recurse(CStr::from_ptr(home.cast()), 0o700);
         xfree(home.cast());
         let default =
             reovim_stdpaths_user_state_subpath(c"nvim.log".as_ptr().cast(), 0, true, pathsep());
@@ -211,13 +205,12 @@ pub unsafe extern "C" fn reovim_log_path_init(
         // Upstream reopens even a successful default path before publishing it.
         if reovim_log_try_create(path) {
             reovim_os_setenv(c"NVIM_LOG_FILE".as_ptr().cast(), path.cast(), 1);
-            if failure != 0 {
-                warn(failed_dir.cast(), failure);
+            if let Err(error) = made {
+                warn(error.failed.as_ptr(), error.status);
             }
         } else {
             *path = 0;
         }
-        xfree(failed_dir.cast());
     }
 }
 

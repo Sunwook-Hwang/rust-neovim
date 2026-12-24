@@ -75,22 +75,17 @@ fn init_spellfile() {
     let mut buf: Vec<u8>;
     if tail == 0 {
         // Use the "site/spell" directory below the data home; create it when needed.
-        // SAFETY: `get_xdg_home` returns an owned NUL-terminated string, freed once here;
-        // `buf` is NUL-terminated and `failed` receives null or an owned string.
+        // SAFETY: `get_xdg_home` returns an owned NUL-terminated string, freed once here.
         unsafe {
             let home = get_xdg_home(1);
             buf = CStr::from_ptr(home.cast()).to_bytes().to_vec();
             allocation::xfree(home.cast());
             buf.extend_from_slice(b"/site/spell");
             buf.truncate(MAXPATHL - 1);
-            buf.push(0);
-            let mut failed: *mut u8 = ptr::null_mut();
-            if os_mkdir_recurse(buf.as_ptr(), 0o755, &mut failed) != 0 {
-                allocation::xfree(failed.cast());
-                return;
-            }
         }
-        buf.pop();
+        if !std::ffi::CString::new(buf.as_slice()).is_ok_and(|dir| os_mkdir_recurse(&dir, 0o755)) {
+            return;
+        }
     } else {
         // Use the directory that is part of the 'spelllang' value.
         if language.len() >= MAXPATHL {

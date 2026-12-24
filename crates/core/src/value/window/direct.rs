@@ -299,17 +299,10 @@ pub mod host_fns {
         crate::runtime_rs::uv::fs::access(name, 2).is_ok()
     }
     #[inline]
-    pub(crate) fn mkdir_backup(path: &CStr, failed: &mut *mut u8) -> i32 {
-        // SAFETY: `path` is a valid NUL-terminated C path string and `failed` is a valid out-pointer.
-        unsafe {
-            crate::filesystem::operations::reovim_os_mkdir_recurse(
-                path.as_ptr().cast_mut().cast(),
-                0o755,
-                failed,
-                ptr::null_mut(),
-                b'/',
-            )
-        }
+    pub(crate) fn mkdir_backup(
+        path: &CStr,
+    ) -> Result<(), crate::filesystem::operations::MkdirError> {
+        crate::filesystem::operations::mkdir_recurse(path, 0o755).map(|_| ())
     }
     pub(crate) use crate::codec::sha256::reovim_sha256_finish as write_hash_finish;
     pub(crate) use crate::codec::sha256::reovim_sha256_start as write_hash_start;

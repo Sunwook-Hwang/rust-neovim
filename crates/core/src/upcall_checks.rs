@@ -343,9 +343,9 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_fileio_decode_context;
     let _: unsafe extern "C-unwind" fn(*mut i32, *mut bool) =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_decode_context;
-    let _: unsafe extern "C-unwind" fn(*mut u8, i32) -> i32 =
+    let _: fn(&core::ffi::CStr, i32) -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_fs_os_file_mkdir;
-    let _: unsafe extern "C-unwind" fn(*mut u8, i32) -> i32 =
+    let _: fn(&core::ffi::CStr, i32) -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_fs_os_file_mkdir;
     let _: unsafe extern "C-unwind" fn(*const u8, i32, i32) -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_fs_uv_open;
@@ -608,9 +608,9 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_get_xdg_home;
     let _: unsafe extern "C-unwind" fn(i32) -> *mut u8 =
         crate::upcall_exports_l3::reovim_upcall_l3_get_xdg_home;
-    let _: unsafe extern "C-unwind" fn(*const u8, i32, *mut *mut u8) -> i32 =
+    let _: fn(&core::ffi::CStr, i32) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_os_mkdir_recurse;
-    let _: unsafe extern "C-unwind" fn(*const u8, i32, *mut *mut u8) -> i32 =
+    let _: fn(&core::ffi::CStr, i32) -> bool =
         crate::upcall_exports_l3::reovim_upcall_l3_os_mkdir_recurse;
     let _: unsafe extern "C-unwind" fn() -> *mut u8 =
         reovim_text::upcalls::reovim_upcall_l3_tempname;
