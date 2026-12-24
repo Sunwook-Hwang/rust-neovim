@@ -121,12 +121,9 @@ pub(super) unsafe fn reovim_ui_log_repeated(name: *const u8, count: usize) {
     if cfg!(debug_assertions) {
         unsafe {
             let name_s = crate::logging::cstr_lossy(name);
-            crate::logging::log_fmt_raw(
+            crate::logging::log_in_context(
                 LOGLVL_DBG,
-                c"UI: ".as_ptr().cast(),
-                ptr::null(),
-                -1,
-                true,
+                c"UI: ",
                 format_args!("{name_s} (+{count} times...)"),
             );
         }
@@ -136,14 +133,7 @@ pub(super) unsafe fn reovim_ui_log_single(name: *const u8) {
     if cfg!(debug_assertions) {
         unsafe {
             let name_s = crate::logging::cstr_lossy(name);
-            crate::logging::log_fmt_raw(
-                LOGLVL_DBG,
-                c"UI: ".as_ptr().cast(),
-                ptr::null(),
-                -1,
-                true,
-                format_args!("{name_s}"),
-            );
+            crate::logging::log_in_context(LOGLVL_DBG, c"UI: ", format_args!("{name_s}"));
         }
     }
 }
@@ -152,9 +142,8 @@ pub(super) unsafe fn reovim_ui_callback_log(name: *const u8, ns: *const u8, msg:
         let name_s = crate::logging::cstr_lossy(name);
         let ns_s = crate::logging::cstr_lossy(ns);
         let msg_s = crate::logging::cstr_lossy(msg);
-        crate::logging::log_fmt(
+        crate::logging::log_line(
             LOGLVL_ERR,
-            ptr::null(),
             c"reovim_ui_callback_log",
             line!(),
             true,

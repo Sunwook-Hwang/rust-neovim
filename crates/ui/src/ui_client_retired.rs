@@ -285,9 +285,8 @@ pub(super) unsafe fn reovim_ui_client_log(
         match log_kind {
             UiLogKind::UiEventError => {
                 let text_s = crate::logging::cstr_lossy(text);
-                crate::logging::log_fmt(
+                crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     func,
                     0,
                     true,
@@ -297,9 +296,8 @@ pub(super) unsafe fn reovim_ui_client_log(
             UiLogKind::ConnectFatal => {
                 let text_s = crate::logging::cstr_lossy(text);
                 let err_s = crate::logging::cstr_lossy(err);
-                crate::logging::log_fmt(
+                crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     func,
                     0,
                     true,
@@ -309,9 +307,8 @@ pub(super) unsafe fn reovim_ui_client_log(
             UiLogKind::ConnectRetry => {
                 let text_s = crate::logging::cstr_lossy(text);
                 let err_s = crate::logging::cstr_lossy(err);
-                crate::logging::log_fmt(
+                crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     func,
                     0,
                     true,
@@ -319,20 +316,18 @@ pub(super) unsafe fn reovim_ui_client_log(
                 );
             }
             UiLogKind::TestLog => {
-                crate::logging::log_cstr(
+                crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     func,
                     0,
                     true,
-                    c"test log message",
+                    format_args!("test log message"),
                 );
             }
             UiLogKind::ConnectEventError => {
                 let text_s = crate::logging::cstr_lossy(text);
-                crate::logging::log_fmt(
+                crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     func,
                     0,
                     true,
@@ -475,17 +470,13 @@ pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32
 fn log_event_error(func: &core::ffi::CStr) {
     let name = func.to_string_lossy();
     let event = name.trim_start_matches("ui_client_event_");
-    // SAFETY: a null context is allowed; the other arguments are safe references.
-    unsafe {
-        crate::logging::log_fmt(
-            LOGLVL_ERR,
-            ptr::null(),
-            func,
-            0,
-            true,
-            format_args!("Error handling ui event '{event}'"),
-        );
-    }
+    crate::logging::log_line(
+        LOGLVL_ERR,
+        func,
+        0,
+        true,
+        format_args!("Error handling ui event '{event}'"),
+    );
 }
 
 pub unsafe extern "C" fn ui_client_event_mode_info_set(args: ApiArray) {

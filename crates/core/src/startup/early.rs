@@ -38,7 +38,7 @@ use crate::{
 };
 use core::ffi::{c_char, c_int};
 
-use crate::logging::retired::log_init;
+use crate::logging::file::log_init;
 use crate::options::option_retired::c_set_init_1 as set_init_1;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_init as eval_init;
 use crate::upcalls_l4_eval::{

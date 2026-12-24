@@ -332,13 +332,6 @@ unsafe extern "C-unwind" {
     pub fn pthread_exit(value: *mut c_void) -> !;
 }
 
-// `execinfo.h` (`logging` stack capture).
-#[cfg(unix)]
-unsafe extern "C" {
-    #[allow(dead_code)]
-    pub fn backtrace(array: *mut *mut c_void, size: c_int) -> c_int;
-}
-
 // Consolidated libc declarations moved from os_pty/os_proc/os_signal/os_time/tag/ex_session.
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C" {

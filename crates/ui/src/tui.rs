@@ -26,10 +26,7 @@ use std::borrow::Cow;
 #[track_caller]
 fn log(level: i32, func: &CStr, message: core::fmt::Arguments<'_>) {
     let line = core::panic::Location::caller().line();
-    // SAFETY: a null context is allowed; the other arguments are safe references.
-    unsafe {
-        crate::logging::log_fmt(level, ptr::null(), func, line, true, message);
-    }
+    crate::logging::log_line(level, func, line, true, message);
 }
 
 fn uv_message(code: i32) -> Cow<'static, str> {

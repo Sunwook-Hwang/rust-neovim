@@ -247,22 +247,6 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(i32) -> bool = reovim_base::upcalls::vim_isprintc;
     let _: unsafe extern "C" fn(i32) -> bool =
         crate::value::expression::text::retired::entry_vim_isprintc;
-    let _: unsafe extern "C-unwind" fn(
-        *mut core::ffi::c_char,
-        usize,
-        core::ffi::c_int,
-        unsafe extern "C" fn(*const core::ffi::c_char, core::ffi::c_int),
-    ) = reovim_base::upcalls::reovim_upcall_l0_log_path_init;
-    let _: unsafe extern "C-unwind" fn(
-        *mut core::ffi::c_char,
-        usize,
-        core::ffi::c_int,
-        unsafe extern "C" fn(*const core::ffi::c_char, core::ffi::c_int),
-    ) = crate::upcall_exports_l0::reovim_upcall_l0_log_path_init;
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut usize) -> i32 =
-        reovim_base::upcalls::reovim_upcall_l0_os_exepath;
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut usize) -> i32 =
-        crate::upcall_exports_l0::reovim_upcall_l0_os_exepath;
 };
 
 // L2 `reovim-storage` -> higher layers (`garray_retired` + `memfile` upcalls).

@@ -61,16 +61,13 @@ pub(super) unsafe extern "C" fn reovim_compositor_invalid_position(
     if cfg!(debug_assertions) {
         let func = c"reovim_compositor_invalid_position";
         let kind = if row { "row" } else { "last column" };
-        unsafe {
-            crate::logging::log_fmt(
-                1, // LOGLVL_DBG
-                ptr::null(),
-                func,
-                line!(),
-                true,
-                format_args!("compositor: invalid {kind} {value} on grid {grid}"),
-            );
-        }
+        crate::logging::log_line(
+            1, // LOGLVL_DBG
+            func,
+            line!(),
+            true,
+            format_args!("compositor: invalid {kind} {value} on grid {grid}"),
+        );
     }
 }
 pub(super) extern "C" fn reovim_compositor_check_size(row: i64, endcol: i64) {

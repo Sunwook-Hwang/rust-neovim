@@ -1,20 +1,8 @@
-//! Log path selection and native stream ownership.
-use crate::{
-    allocation::xfree,
-    environment::{
-        reovim_expand_env, reovim_get_xdg_home, reovim_os_setenv,
-        reovim_stdpaths_user_state_subpath,
-    },
-    filesystem::{operations::mkdir_recurse, os_isdir},
-    text::reovim_text_strlcpy,
-};
-use core::ffi::{CStr, c_char, c_int, c_void};
-use reovim_base::logging_records as records;
-pub mod retired;
-mod retired_prep;
-use reovim_base::logging_trace as trace;
+//! Lines for the editor log.
+use core::ffi::CStr;
+use reovim_base::logging_records::Record;
 
-use crate::ffi::libc_ext::{fclose, fopen};
+pub(crate) mod file;
 
 struct StackLogWriter {
     buf: [u8; 1024],
@@ -36,11 +24,11 @@ impl StackLogWriter {
             vec.extend_from_slice(bytes);
             return;
         }
-        if self.len + bytes.len() < self.buf.len() {
+        if self.len + bytes.len() <= self.buf.len() {
             self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
             self.len += bytes.len();
         } else {
-            let mut vec = Vec::with_capacity(self.len + bytes.len() + 1);
+            let mut vec = Vec::with_capacity(self.len + bytes.len());
             vec.extend_from_slice(&self.buf[..self.len]);
             vec.extend_from_slice(bytes);
             self.overflow = Some(vec);
@@ -48,15 +36,9 @@ impl StackLogWriter {
     }
 
     /// The text up to its first NUL, as C's `%s` would print it.
-    fn as_cstr(&mut self) -> &CStr {
-        let text = if let Some(vec) = &mut self.overflow {
-            vec.push(0);
-            vec.as_slice()
-        } else {
-            self.buf[self.len] = 0;
-            &self.buf[..=self.len]
-        };
-        CStr::from_bytes_until_nul(text).unwrap_or_default()
+    fn text(&self) -> &[u8] {
+        let text = self.overflow.as_deref().unwrap_or(&self.buf[..self.len]);
+        text.split(|&byte| byte == 0).next().unwrap_or_default()
     }
 }
 
@@ -83,176 +65,44 @@ pub fn log_line(
     eol: bool,
     args: core::fmt::Arguments<'_>,
 ) -> bool {
-    log_record(level, None, Some(function), line as i32, eol, args)
-}
-
-fn log_record(
-    level: i32,
-    context: Option<&CStr>,
-    function: Option<&CStr>,
-    line: i32,
-    eol: bool,
-    args: core::fmt::Arguments<'_>,
-) -> bool {
     use core::fmt::Write as _;
     let mut writer = StackLogWriter::new();
     let _ = writer.write_fmt(args);
-    retired::log_text(level, context, function, line, eol, writer.as_cstr())
+    file::log(&Record {
+        level,
+        context: None,
+        function: Some(function),
+        line: line as i32,
+        newline: eol,
+        text: writer.text(),
+    })
 }
 
-/// # Safety
-/// `context` is null or a NUL-terminated string that lives through the call.
-pub unsafe fn log_cstr(
-    level: i32,
-    context: *const u8,
-    function: &CStr,
-    line: u32,
-    eol: bool,
-    text: &CStr,
-) -> bool {
-    // SAFETY: A non-null `context` is NUL-terminated per this function's contract.
-    let context = (!context.is_null()).then(|| unsafe { CStr::from_ptr(context.cast()) });
-    retired::log_text(level, context, Some(function), line as i32, eol, text)
+/// Write `text`, which may be any bytes, to the editor log as one line.
+pub fn log_bytes(level: i32, function: &CStr, line: u32, text: &[u8]) -> bool {
+    file::log(&Record {
+        level,
+        context: None,
+        function: Some(function),
+        line: line as i32,
+        newline: true,
+        text,
+    })
 }
 
-/// # Safety
-/// `context` is null or a NUL-terminated string that lives through the call.
-pub unsafe fn log_fmt(
-    level: i32,
-    context: *const u8,
-    function: &CStr,
-    line: u32,
-    eol: bool,
-    args: core::fmt::Arguments<'_>,
-) -> bool {
-    // SAFETY: A non-null `context` is NUL-terminated per this function's contract.
-    let context = (!context.is_null()).then(|| unsafe { CStr::from_ptr(context.cast()) });
-    log_record(level, context, Some(function), line as i32, eol, args)
-}
-
-/// # Safety
-/// `context` and `function` are null or NUL-terminated strings that live through the call.
-pub unsafe fn log_fmt_raw(
-    level: i32,
-    context: *const u8,
-    function: *const u8,
-    line: i32,
-    eol: bool,
-    args: core::fmt::Arguments<'_>,
-) -> bool {
-    let borrow = |text: *const u8| {
-        // SAFETY: Both strings are NUL-terminated when non-null per this function's contract.
-        (!text.is_null()).then(|| unsafe { CStr::from_ptr(text.cast()) })
-    };
-    log_record(level, borrow(context), borrow(function), line, eol, args)
-}
-
-#[inline]
-fn pathsep() -> u8 {
-    crate::paths::native::separator_byte()
-}
-
-/// # Safety
-/// A non-null `path` points to a NUL-terminated path.
-pub unsafe extern "C" fn reovim_log_try_create(path: *const c_char) -> bool {
-    if path.is_null() || unsafe { *path } == 0 {
-        return false;
-    }
-    let stream = unsafe { fopen(path.cast(), c"a".as_ptr().cast()) };
-    if stream.is_null() {
-        return false;
-    }
-    unsafe { fclose(stream) };
-    true
-}
-
-/// # Safety
-/// `path` holds `capacity` writable bytes, and the warning callback accepts the
-/// live failed-directory allocation and libuv error code for this call.
-pub unsafe extern "C" fn reovim_log_path_init(
-    path: *mut c_char,
-    capacity: usize,
-    state_home: c_int,
-    warn: unsafe extern "C" fn(*const c_char, c_int),
-) {
-    let requested = c"$NVIM_LOG_FILE";
-    unsafe {
-        reovim_expand_env(
-            requested.as_ptr().cast(),
-            path.cast(),
-            (capacity - 1) as i32,
-        );
-        let user_set = CStr::from_ptr(path) != requested;
-        if user_set && *path != 0 && !os_isdir(CStr::from_ptr(path)) && reovim_log_try_create(path)
-        {
-            return;
-        }
-        if user_set {
-            reovim_os_setenv(c"__NVIM_LOG_FILE_WANT".as_ptr().cast(), path.cast(), 1);
-        }
-        let home = reovim_get_xdg_home(state_home as usize);
-        let made = mkdir_recurse(CStr::from_ptr(home.cast()), 0o700);
-        xfree(home.cast());
-        let default =
-            reovim_stdpaths_user_state_subpath(c"nvim.log".as_ptr().cast(), 0, true, pathsep());
-        let len = reovim_text_strlcpy(path.cast(), default, capacity);
-        xfree(default.cast());
-        if len >= capacity || !reovim_log_try_create(path) {
-            if !user_set {
-                reovim_os_setenv(c"__NVIM_LOG_FILE_WANT".as_ptr().cast(), path.cast(), 1);
-            }
-            reovim_text_strlcpy(path.cast(), c"nvim.log".as_ptr().cast(), capacity);
-        }
-        // Upstream reopens even a successful default path before publishing it.
-        if reovim_log_try_create(path) {
-            reovim_os_setenv(c"NVIM_LOG_FILE".as_ptr().cast(), path.cast(), 1);
-            if let Err(error) = made {
-                warn(error.failed.as_ptr(), error.status);
-            }
-        } else {
-            *path = 0;
-        }
-    }
-}
-
-/// # Safety
-/// The callback reports the native `errno` on the process's standard error stream.
-pub unsafe extern "C" fn reovim_open_log_file(
-    path: *const c_char,
-    stderr: *mut c_void,
-    failed: unsafe extern "C" fn(),
-) -> *mut c_void {
-    if unsafe { *path } != 0 {
-        let stream = unsafe { fopen(path.cast(), c"a".as_ptr().cast()) };
-        if !stream.is_null() {
-            return stream;
-        }
-    }
-    unsafe { failed() };
-    stderr
-}
-
-/// # Safety
-/// All streams and the libuv loop belong to this editor. The supplied operations
-/// are Neovim's recursive log lock, stream opener and libuv's handle printer.
-pub unsafe extern "C" fn reovim_log_uv_handles(
-    event_loop: *mut c_void,
-    stdout: *mut c_void,
-    stderr: *mut c_void,
-    lock: unsafe extern "C" fn(),
-    unlock: unsafe extern "C" fn(),
-    open: unsafe extern "C" fn() -> *mut c_void,
-    print: unsafe extern "C" fn(*mut c_void, *mut c_void),
-) {
-    unsafe {
-        lock();
-        let stream = open();
-        print(event_loop, stream);
-        if stream != stdout && stream != stderr {
-            fclose(stream);
-        }
-        unlock();
-    }
+/// Write one line to the editor log that starts with `context` in place of a function.
+pub fn log_in_context(level: i32, context: &CStr, args: core::fmt::Arguments<'_>) -> bool {
+    use core::fmt::Write as _;
+    let mut writer = StackLogWriter::new();
+    let _ = writer.write_fmt(args);
+    file::log(&Record {
+        level,
+        context: Some(context),
+        function: None,
+        line: -1,
+        newline: true,
+        text: writer.text(),
+    })
 }
 
 #[cfg(test)]
@@ -264,7 +114,7 @@ mod tests {
         for part in parts {
             writer.push_bytes(part.as_bytes());
         }
-        writer.as_cstr().to_bytes().to_vec()
+        writer.text().to_vec()
     }
 
     #[test]

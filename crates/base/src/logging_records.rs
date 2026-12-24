@@ -1,128 +1,86 @@
-//! Recursive logger entry, prefix formatting and lifetime of the output stream.
-use core::ffi::{CStr, c_char, c_void};
-use core::ptr;
+//! One line of the editor log, the name of the instance that writes it, and the lock around both.
+use core::ffi::CStr;
 use std::cell::RefCell;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicI16, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use crate::libc_ext::{fclose, fflush, fprintf, fwrite};
-
-static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static MUTEX: Mutex<()> = Mutex::new(());
 thread_local! {
     static HELD: RefCell<Option<(MutexGuard<'static, ()>, usize)>> = const { RefCell::new(None) };
 }
-static IN_RECORD: AtomicBool = AtomicBool::new(false);
-static REPORTED_RECURSION: AtomicBool = AtomicBool::new(false);
 
-pub fn reovim_log_lock() {
-    HELD.with_borrow_mut(|held| match held {
-        Some((_, depth)) => *depth += 1,
-        None => *held = Some((MUTEX.lock().unwrap_or_else(|e| e.into_inner()), 1)),
-    });
-}
+/// The log is this thread's until this goes away; a thread may lock it again.
+pub struct LogLock(());
 
-pub fn reovim_log_unlock() {
-    HELD.with_borrow_mut(|held| match held {
-        Some((_, 1)) => *held = None,
-        Some((_, depth)) => *depth -= 1,
-        None => std::process::abort(),
-    });
-}
-
-/// # Safety
-/// The path buffer and warning sink belong to this editor's startup invocation.
-pub unsafe fn reovim_log_init(
-    path: *mut c_char,
-    size: usize,
-    state: i32,
-    warn: unsafe extern "C" fn(*const c_char, i32),
-) {
-    // SAFETY: caller supplies the startup log path buffer and warning callback.
-    unsafe { crate::upcalls::reovim_upcall_l0_log_path_init(path, size, state, warn) };
-    INITIALIZED.store(true, Ordering::Release);
-}
-
-#[repr(C)]
-pub struct Record {
-    pub level: i32,
-    pub context: *const u8,
-    pub function: *const u8,
-    pub line: i32,
-    pub newline: bool,
-    pub format: *const u8,
-    pub args: *mut c_void,
-}
-#[repr(C)]
-pub struct Streams {
-    pub out: *mut c_void,
-    pub err: *mut c_void,
-    pub open: unsafe extern "C" fn() -> *mut c_void,
-    pub emit: unsafe extern "C" fn(*mut c_void, *const Record) -> bool,
-    pub payload: unsafe extern "C" fn(*mut c_void, *const Record) -> i32,
-    pub recursive: unsafe extern "C" fn(*const u8, i32),
-}
-
-/// # Safety
-/// The record's strings and native va_list live until this call returns, and the
-/// stream operations accept the record and the streams they are given.
-pub unsafe fn reovim_logmsg(
-    record: &Record,
-    streams: &Streams,
-    skipped: &AtomicI16,
-    min_level: i32,
-    in_cleanup: bool,
-) -> bool {
-    // SAFETY: `record`, `streams`, and `skipped` follow the active editor's logging ABI contract.
-    unsafe {
-        if !INITIALIZED.load(Ordering::Acquire) {
-            skipped.fetch_add(1, Ordering::Relaxed);
-            return false;
-        }
-        if record.level < min_level {
-            return false;
-        }
-        if in_cleanup {
-            fprintf(
-                streams.err,
-                c"FATAL: error in free_all_mem\n %s %s %d: ".as_ptr().cast(),
-                record.context,
-                record.function,
-                record.line,
-            );
-            (streams.payload)(streams.err, record);
-            if record.newline {
-                fwrite(b"\n".as_ptr().cast(), 1, 1, streams.err);
-            }
-            std::process::abort();
-        }
-        reovim_log_lock();
-        if IN_RECORD.swap(true, Ordering::Relaxed) {
-            if !REPORTED_RECURSION.swap(true, Ordering::Relaxed) {
-                let name = if record.function.is_null() {
-                    record.context
-                } else {
-                    record.function
-                };
-                (streams.recursive)(name, record.line);
-            }
-            skipped.fetch_add(1, Ordering::Relaxed);
-            reovim_log_unlock();
-            return false;
-        }
-        let stream = (streams.open)();
-        let ok = (streams.emit)(stream, record);
-        if stream != streams.out && stream != streams.err {
-            fclose(stream);
-        }
-        IN_RECORD.store(false, Ordering::Relaxed);
-        reovim_log_unlock();
-        ok
+impl LogLock {
+    pub fn new() -> Self {
+        HELD.with_borrow_mut(|held| match held {
+            Some((_, depth)) => *depth += 1,
+            None => *held = Some((MUTEX.lock().unwrap_or_else(|e| e.into_inner()), 1)),
+        });
+        Self(())
     }
 }
 
-type Identity = unsafe extern "C" fn(*mut u8, usize, *mut *const u8, *mut *const u8);
+impl Drop for LogLock {
+    fn drop(&mut self) {
+        HELD.with_borrow_mut(|held| match held {
+            Some((_, 1)) | None => *held = None,
+            Some((_, depth)) => *depth -= 1,
+        });
+    }
+}
+
+/// A record is being written. Writing one may log again, which would never end.
+pub struct Writing(());
+
+static IN_RECORD: AtomicBool = AtomicBool::new(false);
+
+impl Writing {
+    /// `None` when a record is being written already. The caller holds the lock.
+    pub fn begin(_lock: &LogLock) -> Option<Self> {
+        (!IN_RECORD.swap(true, Ordering::Relaxed)).then_some(Self(()))
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        IN_RECORD.store(false, Ordering::Relaxed);
+    }
+}
+
+/// What is logged and by whom.
+pub struct Record<'a> {
+    pub level: i32,
+    pub context: Option<&'a CStr>,
+    pub function: Option<&'a CStr>,
+    pub line: i32,
+    pub newline: bool,
+    pub text: &'a [u8],
+}
+
+impl Record<'_> {
+    /// The line this record makes at `time` in the log of the instance `name`; `None` for a level that is
+    /// never logged.
+    pub fn format(&self, (time, millis): (&[u8], i32), name: &[u8]) -> Option<Vec<u8>> {
+        let mut line = format_log_header(
+            level_tag(self.level)?,
+            time,
+            millis,
+            name,
+            self.context.map(CStr::to_bytes),
+            self.function.map(CStr::to_bytes),
+            self.line,
+        );
+        line.extend_from_slice(self.text);
+        if self.newline {
+            line.push(b'\n');
+        }
+        Some(line)
+    }
+}
+
 static INSTANCE: Mutex<[u8; 32]> = Mutex::new([0; 32]);
 
 fn write_fixed_cstr(dst: &mut [u8; 32], parts: &[&[u8]]) {
@@ -196,139 +154,23 @@ fn format_log_header(
     out
 }
 
-fn instance_name(ui: bool, scratch: &mut [u8], identity: Identity) -> [u8; 32] {
+/// The name of this instance in the log. `identity` answers with the names of the parent instance and of the
+/// server of this one, either of which may be empty; it is asked until there is a name.
+pub fn instance_name(ui: bool, identity: impl FnOnce() -> (Vec<u8>, Vec<u8>)) -> Vec<u8> {
+    let text = |name: &[u8; 32]| name.split(|&b| b == 0).next().unwrap_or_default().to_vec();
     let cached = *INSTANCE.lock().unwrap_or_else(|e| e.into_inner());
     if !ui && !matches!(cached[0], 0 | b'?') {
-        return cached;
+        return text(&cached);
     }
-    let mut parent = ptr::null();
-    let mut server = ptr::null();
-    // SAFETY: `identity` populates `parent` and `server` with valid NUL-terminated C strings using `scratch`.
-    let (parent_bytes, server_bytes) = unsafe {
-        identity(
-            scratch.as_mut_ptr(),
-            scratch.len(),
-            &mut parent,
-            &mut server,
-        );
-        (
-            CStr::from_ptr(parent.cast()).to_bytes(),
-            CStr::from_ptr(server.cast()).to_bytes(),
-        )
-    };
-    let pid = if parent_bytes.is_empty() && server_bytes.is_empty() {
+    let (parent, server) = identity();
+    let pid = if parent.is_empty() && server.is_empty() {
         crate::environment_identity::reovim_os_get_pid()
     } else {
         0
     };
-    let name = format_instance_name(ui, parent_bytes, server_bytes, pid);
+    let name = format_instance_name(ui, &parent, &server, pid);
     *INSTANCE.lock().unwrap_or_else(|e| e.into_inner()) = name;
-    name
-}
-
-#[repr(C)]
-pub struct Output {
-    pub ui: bool,
-    pub scratch: *mut u8,
-    pub capacity: usize,
-    pub time: unsafe extern "C" fn(*mut u8, usize, *mut i32) -> bool,
-    pub identity: Identity,
-}
-
-/// # Safety
-/// The native va_list belongs to the caller until the record has been flushed.
-pub unsafe fn reovim_log_write_record(
-    stream: *mut c_void,
-    record: &Record,
-    output: &Output,
-    payload: unsafe extern "C" fn(*mut c_void, *const Record) -> i32,
-) -> bool {
-    // SAFETY: `stream`, `record`, `output`, and `payload` satisfy the active logging ABI contract.
-    unsafe { write_record(stream, record, output, || payload(stream, record)) }
-}
-
-/// # Safety
-/// A null `cause` requests the trace header. Otherwise `cause` and `path`
-/// point to live native strings describing the error opening the log.
-pub unsafe fn reovim_log_notice(
-    stream: *mut c_void,
-    function: *const u8,
-    line: i32,
-    cause: *const u8,
-    path: *const u8,
-    output: &Output,
-) {
-    let trace = cause.is_null();
-    let format = if trace {
-        c"trace:"
-    } else {
-        c"failed to open $NVIM_LOG_FILE (%s): %s"
-    };
-    let record = Record {
-        level: if trace { 1 } else { 4 },
-        context: ptr::null(),
-        function,
-        line,
-        newline: true,
-        format: format.as_ptr().cast(),
-        args: ptr::null_mut(),
-    };
-    // SAFETY: `stream`, `function`, `cause`, `path`, and `output` are valid for the duration of `write_record`.
-    unsafe {
-        write_record(stream, &record, output, || {
-            fprintf(stream, record.format, cause, path)
-        });
-    }
-}
-
-unsafe fn write_record(
-    stream: *mut c_void,
-    record: &Record,
-    output: &Output,
-    payload: impl FnOnce() -> i32,
-) -> bool {
-    let Some(level) = level_tag(record.level) else {
-        return false;
-    };
-    // SAFETY: `stream`, `record` C strings, and `output` callbacks are valid for this log write.
-    unsafe {
-        let mut timestamp = [0_u8; 20];
-        let mut millis = 0;
-        if !(output.time)(timestamp.as_mut_ptr(), timestamp.len(), &mut millis) {
-            return false;
-        }
-        let scratch = if output.scratch.is_null() || output.capacity == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(output.scratch, output.capacity)
-        };
-        let name = instance_name(output.ui, scratch, output.identity);
-        let ts_len = timestamp
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(timestamp.len());
-        let name_len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-        let context =
-            (!record.context.is_null()).then(|| CStr::from_ptr(record.context.cast()).to_bytes());
-        let function =
-            (!record.function.is_null()).then(|| CStr::from_ptr(record.function.cast()).to_bytes());
-        let header = format_log_header(
-            level,
-            &timestamp[..ts_len],
-            millis,
-            &name[..name_len],
-            context,
-            function,
-            record.line,
-        );
-        if fwrite(header.as_ptr().cast(), 1, header.len(), stream) < header.len() || payload() < 0 {
-            return false;
-        }
-        if record.newline {
-            fwrite(b"\n".as_ptr().cast(), 1, 1, stream);
-        }
-        fflush(stream) != -1
-    }
+    text(&name)
 }
 
 #[cfg(test)]
@@ -338,44 +180,43 @@ mod tests {
 
     #[test]
     fn only_the_outer_unlock_releases_the_mutex() {
-        reovim_log_lock();
-        reovim_log_lock();
-        reovim_log_unlock();
+        let outer = LogLock::new();
+        drop(LogLock::new());
         let (send, receive) = channel();
         std::thread::scope(|scope| {
             scope.spawn(move || send.send(MUTEX.try_lock().is_err()).unwrap());
             assert!(receive.recv().unwrap());
         });
-        reovim_log_unlock();
+        drop(outer);
         assert!(MUTEX.try_lock().is_ok());
     }
 
     #[test]
-    fn logging_has_no_retired_extern_trampolines() {
-        let records_src = include_str!("logging_records.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
-        assert!(
-            !records_src.contains("fn os_get_pid("),
-            "logging_records.rs must not declare extern trampoline os_get_pid"
-        );
-        let trace_src = include_str!("logging_trace.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
-        assert!(
-            !trace_src.contains("fn os_exepath("),
-            "logging_trace.rs must not declare extern trampoline os_exepath"
-        );
+    fn a_record_ends_before_the_next_one_begins() {
+        let lock = LogLock::new();
+        let writing = Writing::begin(&lock);
+        assert!(writing.is_some() && Writing::begin(&lock).is_none());
+        drop(writing);
+        assert!(Writing::begin(&lock).is_some());
     }
 
     #[test]
-    fn direct_strlcpy_matches_expected_behavior() {
-        let mut buf = [0u8; 5];
-        let len = crate::text::strlcpy_bytes(&mut buf, b"nvim.log");
-        assert_eq!(len, 8);
-        assert_eq!(&buf, b"nvim\0");
+    fn a_record_is_one_line() {
+        let mut record = Record {
+            level: 3,
+            context: None,
+            function: Some(c"main"),
+            line: 7,
+            newline: true,
+            text: b"a\xff",
+        };
+        let time = (&b"2026-12-06T09:00:00"[..], 7);
+        assert_eq!(
+            record.format(time, b"srv").as_deref(),
+            Some(&b"WRN 2026-12-06T09:00:00.007 srv        main:7: a\xff\n"[..])
+        );
+        record.level = 0;
+        assert_eq!(record.format(time, b"srv"), None);
     }
 
     #[test]

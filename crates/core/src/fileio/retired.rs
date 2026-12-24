@@ -521,7 +521,7 @@ fn rename_temp_candidate(from: &[u8], suffix_idx: u8) -> Vec<u8> {
 }
 
 #[cfg(unix)]
-fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
+pub(crate) fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
     use std::os::unix::ffi::OsStrExt;
     Some(std::path::Path::new(std::ffi::OsStr::from_bytes(
         path_bytes,
@@ -529,7 +529,7 @@ fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
 }
 
 #[cfg(not(unix))]
-fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
+pub(crate) fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
     std::str::from_utf8(path_bytes)
         .ok()
         .map(std::path::Path::new)

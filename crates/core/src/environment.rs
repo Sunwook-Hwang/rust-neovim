@@ -17,8 +17,7 @@ pub use identity::reovim_os_get_pid;
 pub use reovim_base::environment_users as users;
 pub use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
 pub use stdpaths::{
-    reovim_get_appname, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var,
-    reovim_stdpaths_user_state_subpath, store_display_name,
+    reovim_get_appname, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var, store_display_name,
 };
 pub(crate) use users::reovim_os_get_username;
 

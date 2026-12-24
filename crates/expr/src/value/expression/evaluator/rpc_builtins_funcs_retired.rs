@@ -75,18 +75,14 @@ pub(super) fn server_peers(args: ApiArray, arena: &mut Arena, err: &mut ApiError
 }
 /// `ELOG("vim._core.serverlist failed: %s", text)`.
 pub(super) fn server_log_error(text: &CStr) {
-    // SAFETY: Logging subsystem is live on the editor main thread.
-    unsafe {
-        crate::logging::log_fmt(
-            // LOGLVL_ERR
-            4,
-            ptr::null(),
-            c"reovim_server_log_error",
-            9804,
-            true,
-            format_args!("vim._core.serverlist failed: {}", text.to_string_lossy()),
-        );
-    }
+    crate::logging::log_line(
+        // LOGLVL_ERR
+        4,
+        c"reovim_server_log_error",
+        9804,
+        true,
+        format_args!("vim._core.serverlist failed: {}", text.to_string_lossy()),
+    );
 }
 
 /// `api_wrapper()`: the table entry of every API function callable from Vimscript.

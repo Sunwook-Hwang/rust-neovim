@@ -953,17 +953,13 @@ pub(super) fn reovim_ui_command_console() {
 }
 
 pub(super) fn reovim_ui_command_log(channel: u64) {
-    // SAFETY: Static C string log target on the editor main thread.
-    unsafe {
-        crate::logging::log_fmt_raw(
-            1, // INFO_LOG_LEVEL
-            ptr::null(),
-            s(c"reovim_ui_command_log"),
-            -1,
-            true,
-            format_args!("detach current_ui={}", channel as i64),
-        );
-    }
+    crate::logging::log_line(
+        1, // INFO_LOG_LEVEL
+        c"reovim_ui_command_log",
+        line!(),
+        true,
+        format_args!("detach current_ui={}", channel as i64),
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -10,23 +10,12 @@ use crate::autocmd::retired::do_termresponse_autocmd;
 
 fn log_error(channel: u64, _kind: i64, message: String) {
     // ELOG(...) from the retired api/events.c helper (LOGLVL_ERR == 4).
-    let text: *const u8 = if message.size != 0 {
-        message.data
-    } else {
-        c"".as_ptr().cast()
-    };
-    // SAFETY: `text` is either a valid `ApiString` data pointer or a static empty C string.
-    unsafe {
-        let msg = crate::logging::cstr_lossy(text);
-        crate::logging::log_fmt(
-            4,
-            core::ptr::null(),
-            c"reovim_api_event_log",
-            92,
-            true,
-            format_args!("async error on channel {}: {}", channel as i64, msg),
-        );
+    let mut text = format!("async error on channel {}: ", channel as i64).into_bytes();
+    if message.size != 0 {
+        // SAFETY: The data of an API string that is not empty is NUL-terminated.
+        text.extend_from_slice(unsafe { CStr::from_ptr(message.data.cast()) }.to_bytes());
     }
+    crate::logging::log_bytes(4, c"reovim_api_event_log", 92, &text);
 }
 
 /// # Safety

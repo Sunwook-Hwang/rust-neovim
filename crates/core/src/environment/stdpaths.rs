@@ -256,7 +256,7 @@ pub extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
     stdpaths_get_xdg_var_bytes(index).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
 }
 
-fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
+pub(crate) fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
     let dir = stdpaths_get_xdg_var_bytes(index)?;
     let mut app = appname_bytes(false);
     if cfg!(windows) && matches!(index, DATA | STATE) {
@@ -297,16 +297,10 @@ pub fn stdpaths_user_conf_subpath(name: &CStr) -> *mut u8 {
     alloc_cstr(&bytes)
 }
 
-pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
-    name: *const u8,
-    trailing: usize,
-    escape_commas: bool,
-    pathsep: u8,
-) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `name`.
-    let path = user_subpath_bytes(STATE, unsafe { CStr::from_ptr(name.cast()).to_bytes() });
-    let final_bytes = format_state_subpath(&path, trailing, escape_commas, pathsep).unwrap_or(path);
-    alloc_cstr(&final_bytes)
+/// `name` in the state directory of the user, with `trailing` separators after it.
+pub(crate) fn user_state_subpath(name: &CStr, trailing: usize, escape_commas: bool) -> Vec<u8> {
+    let path = user_subpath_bytes(STATE, name.to_bytes());
+    format_state_subpath(&path, trailing, escape_commas, PATHSEP).unwrap_or(path)
 }
 
 pub(crate) use reovim_get_appname as get_appname;
@@ -328,10 +322,8 @@ pub unsafe extern "C" fn entry_stdpaths_user_state_subpath(
     escape_commas: bool,
 ) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `fname`.
-    let path = user_subpath_bytes(STATE, unsafe { CStr::from_ptr(fname.cast()).to_bytes() });
-    let final_bytes =
-        format_state_subpath(&path, trailing_pathseps, escape_commas, PATHSEP).unwrap_or(path);
-    alloc_cstr(&final_bytes)
+    let name = unsafe { CStr::from_ptr(fname.cast()) };
+    alloc_cstr(&user_state_subpath(name, trailing_pathseps, escape_commas))
 }
 
 pub use entry_stdpaths_user_state_subpath as stdpaths_user_state_subpath;

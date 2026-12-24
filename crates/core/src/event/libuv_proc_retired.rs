@@ -19,7 +19,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicI32},
 };
 
-pub use crate::logging::retired::log_uv_handles;
+pub use crate::logging::file::log_uv_handles;
 pub use crate::upcalls_features::{
     reovim_upcall_feat_pty_proc_close as pty_proc_close,
     reovim_upcall_feat_pty_proc_close_master as pty_proc_close_master,

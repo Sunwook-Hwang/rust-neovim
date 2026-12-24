@@ -204,44 +204,57 @@ pub unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
     }
 }
 
+/// Sets the environment variable `name`, one that is there only with `overwrite`. The log says why when
+/// that fails.
+pub fn os_setenv(name: &CStr, value: &CStr, overwrite: bool) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let (name_ptr, value_ptr) = (name.as_ptr().cast(), value.as_ptr().cast());
+    // SAFETY: `name` and `value` are NUL-terminated, and the environment is the main thread's.
+    unsafe {
+        #[cfg(windows)]
+        {
+            if !overwrite && !reovim_os_env_exists(name_ptr, true) {
+                return true;
+            }
+            if value.is_empty() {
+                return reovim_os_unsetenv(name_ptr) == 0;
+            }
+            if [c"LC_ALL", c"LANGUAGE", c"LANG", c"LC_MESSAGES"]
+                .iter()
+                .any(|locale| striequal(name_ptr, locale.as_ptr().cast()))
+            {
+                let status = _putenv_s(name_ptr, value_ptr);
+                debug_assert_eq!(status, 0);
+            }
+        }
+        #[cfg(not(windows))]
+        if !overwrite && reovim_os_env_exists(name_ptr, false) {
+            return true;
+        }
+        let status = os::setenv(name_ptr, value_ptr);
+        debug_assert_ne!(status, UV_EINVAL);
+        if status != 0 {
+            log_failure(c"os_setenv", c"uv_os_setenv", name, status, line!());
+        }
+        status == 0
+    }
+}
+
+/// # Safety
+/// `name` and `value` are NUL-terminated.
 pub unsafe extern "C" fn reovim_os_setenv(
     name: *const u8,
     value: *const u8,
     overwrite: i32,
 ) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated `name` and `value` pointers.
-    unsafe {
-        let name_cstr = CStr::from_ptr(name.cast());
-        if name_cstr.to_bytes().is_empty() {
-            return -1;
-        }
-        #[cfg(windows)]
-        {
-            if overwrite == 0 && !reovim_os_env_exists(name, true) {
-                return 0;
-            }
-            if *value == 0 {
-                return reovim_os_unsetenv(name);
-            }
-            if [c"LC_ALL", c"LANGUAGE", c"LANG", c"LC_MESSAGES"]
-                .iter()
-                .any(|locale| striequal(name, locale.as_ptr().cast()))
-            {
-                let status = _putenv_s(name, value);
-                debug_assert_eq!(status, 0);
-            }
-        }
-        #[cfg(not(windows))]
-        if overwrite == 0 && reovim_os_env_exists(name, false) {
-            return 0;
-        }
-        let status = os::setenv(name, value);
-        debug_assert_ne!(status, UV_EINVAL);
-        if status != 0 {
-            log_failure(c"os_setenv", c"uv_os_setenv", name_cstr, status, line!());
-            return -1;
-        }
+    // SAFETY: The caller passes NUL-terminated strings.
+    let (name, value) = unsafe { (CStr::from_ptr(name.cast()), CStr::from_ptr(value.cast())) };
+    if os_setenv(name, value, overwrite != 0) {
         0
+    } else {
+        -1
     }
 }
 
