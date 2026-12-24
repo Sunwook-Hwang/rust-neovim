@@ -242,6 +242,7 @@ dependencies = [
 name = "reovim-edit"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "reovim-base",
  "reovim-command",
  "reovim-display",
@@ -274,6 +275,7 @@ dependencies = [
 name = "reovim-expr"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "reovim-base",
  "reovim-display",
  "reovim-features",
@@ -370,6 +372,7 @@ dependencies = [
 name = "reovim-ui"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "reovim-base",
  "reovim-command",
  "reovim-display",

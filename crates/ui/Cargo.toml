@@ -9,6 +9,7 @@ exitfree = ["reovim-command/exitfree", "reovim-state/exitfree"]
 selftest = ["reovim-state/selftest"]
 
 [dependencies]
+memchr = "2.8"
 reovim-features = { path = "../features" }
 reovim-command = { path = "../command" }
 reovim-eval = { path = "../eval" }

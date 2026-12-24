@@ -469,14 +469,23 @@ impl XmallocLineBuf {
 
     /// Allocates a NUL-terminated `xmalloc` buffer containing the assembled bytes for `ml_replace`.
     pub(crate) fn into_xmalloc_cstr(self) -> *mut u8 {
-        let len = self.0.len();
-        // SAFETY: `xmalloc` returns a freshly allocated, non-overlapping writable buffer of `len + 1` bytes.
-        unsafe {
-            let ptr = crate::foundations::memory_retired::xmalloc(len + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(self.0.as_ptr(), ptr, len);
-            *ptr.add(len) = 0;
-            ptr
+        xmalloc_cstr(&[&self.0])
+    }
+}
+
+/// Allocates a NUL-terminated `xmalloc` buffer with `parts` one after the other, each copied once.
+pub(crate) fn xmalloc_cstr(parts: &[&[u8]]) -> *mut u8 {
+    let len = parts.iter().map(|part| part.len()).sum::<usize>();
+    // SAFETY: `xmalloc` returns a new writable buffer of `len + 1` bytes, and the parts together have `len`.
+    unsafe {
+        let start = crate::foundations::memory_retired::xmalloc(len + 1).cast::<u8>();
+        let mut end = start;
+        for part in parts {
+            ptr::copy_nonoverlapping(part.as_ptr(), end, part.len());
+            end = end.add(part.len());
         }
+        *end = 0;
+        start
     }
 }
 

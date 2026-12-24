@@ -8,6 +8,7 @@ publish = false
 exitfree = ["reovim-state/exitfree", "reovim-value/exitfree"]
 
 [dependencies]
+memchr = "2.8"
 reovim-base = { path = "../base" }
 reovim-display = { path = "../display" }
 reovim-features = { path = "../features" }

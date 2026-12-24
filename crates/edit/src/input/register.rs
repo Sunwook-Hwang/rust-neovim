@@ -4,7 +4,7 @@ pub mod put;
 pub mod retired;
 use crate::decoration::ApiString;
 pub use crate::value::abi_types::{BlockDefinition, YankRegister};
-use crate::value::operators::XmallocLineBuf;
+use crate::value::operators::{XmallocLineBuf, xmalloc_cstr};
 use core::{
     cell::{Cell, RefCell},
     ffi::{CStr, c_void},
@@ -27,31 +27,47 @@ fn build_appended_reg_line(existing: &[u8], suffix: &[u8]) -> XmallocLineBuf {
     out
 }
 
-/// The bytes of `segment` as a register keeps them: a NUL is a `\n`.
-fn build_str_to_reg_line(segment: &[u8]) -> Cow<'_, [u8]> {
-    if !segment.contains(&0) {
+/// The bytes of `segment` as a register keeps them: a NUL is a `\n`. The `missing` bytes of a
+/// character that the end of the text cut off are kept as NULs.
+fn build_str_to_reg_line(segment: &[u8], missing: usize) -> Cow<'_, [u8]> {
+    if missing == 0 && memchr::memchr(0, segment).is_none() {
         return Cow::Borrowed(segment);
     }
-    let translate = |&byte: &u8| if byte == 0 { b'\n' } else { byte };
-    Cow::Owned(segment.iter().map(translate).collect())
+    let mut line = Vec::with_capacity(segment.len() + missing);
+    line.extend(
+        segment
+            .iter()
+            .map(|&byte| if byte == 0 { b'\n' } else { byte }),
+    );
+    line.resize(segment.len() + missing, b'\n');
+    Cow::Owned(line)
 }
 
-/// Pure Safe Rust builder joining register lines with `\n` separators (and trailing `\n` when
-/// `linewise` is true) for `reovim_get_reg_contents`.
-fn join_register_lines(lines: &[&[u8]], linewise: bool) -> XmallocLineBuf {
-    let total: usize = lines
-        .iter()
-        .enumerate()
-        .map(|(i, line)| line.len() + usize::from(linewise || i + 1 < lines.len()))
-        .sum();
-    let mut out = XmallocLineBuf::with_capacity(total);
-    for (i, line) in lines.iter().enumerate() {
-        out.push_slice(line);
-        if linewise || i + 1 < lines.len() {
-            out.push_slice(b"\n");
-        }
+/// How many bytes the last character of `line` lacks when the end of the text cut it off, by its
+/// lead byte.
+fn missing_bytes(line: &[u8]) -> usize {
+    let tail = &line[line.len().saturating_sub(5)..];
+    tail.iter()
+        .rposition(|&byte| byte & 0xc0 != 0x80)
+        .map_or(0, |lead| {
+            let there = tail.len() - lead;
+            crate::utf8::byte_length_slice(&tail[lead..]).saturating_sub(there)
+        })
+}
+
+/// The register `lines` as one text: a `\n` between them, and after the last one when `linewise`.
+fn joined_register_lines<'a>(
+    lines: impl ExactSizeIterator<Item = &'a [u8]>,
+    linewise: bool,
+) -> Vec<&'a [u8]> {
+    let mut parts = Vec::with_capacity(2 * lines.len());
+    for line in lines {
+        parts.extend([line, b"\n"]);
     }
-    out
+    if !linewise {
+        parts.pop();
+    }
+    parts
 }
 
 const MAX_EXPR_EVAL_DEPTH: i32 = 10;
@@ -730,7 +746,7 @@ export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,
     if list {
         let mut lines=text.cast::<*mut u8>();while !(*lines).is_null() {added+=1;lines=lines.add(1);}
     } else {
-        added=core::slice::from_raw_parts(text,length).iter().filter(|&&byte|byte==10).count();
+        added=memchr::memchr_iter(b'\n',text_slice).count();
         if motion==0 || length==0 || *text.add(length-1)!=10 {extra_line=true;added+=1;}
         if (*register).count>0 && (*register).motion==0 {append=true;added-=1;}
     }
@@ -751,19 +767,20 @@ export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,
     } else {
         let mut start=0usize;
         while start<length+usize::from(extra_line) {
-            let mut end=start;let mut width=0i32;
-            while end<length {
-                if *text.add(end)==10 {break;}
-                if motion==2 {width=width.wrapping_add(host::character_cells(if length<=end { &[] } else { core::slice::from_raw_parts(text.add(end),length-end) }));}
-                end+=if *text.add(end)==0 {1} else {crate::utf8::reovim_utf_ptr2len_len(text.add(end),(length-end) as i32) as usize};
+            let rest = &text_slice[start.min(length)..];
+            let line = &rest[..memchr::memchr(b'\n', rest).unwrap_or(rest.len())];
+            let missing = if line.len() == rest.len() { missing_bytes(line) } else { 0 };
+            if motion==2 {
+                let mut width=0i32;
+                let mut end=0;
+                while end<line.len() {
+                    width=width.wrapping_add(host::character_cells(&rest[end..]));
+                    end+=crate::utf8::byte_length_slice(&rest[end..]);
+                }
+                max_width=max_width.max(width as usize);
             }
-            let line_length=end-start;max_width=max_width.max(width as usize);
-            let seg_slice = if line_length > 0 {
-                core::slice::from_raw_parts(text.add(start), line_length)
-            } else {
-                &[][..]
-            };
-            let built = build_str_to_reg_line(seg_slice);
+            let line_length=line.len()+missing;
+            let built = build_str_to_reg_line(line, missing);
             if append {
                 // The line grows in place: a register that collects many pieces copies each once.
                 append = false;
@@ -867,13 +884,10 @@ export!(safe reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
         return list.cast();
     }
     let reg_lines = core::slice::from_raw_parts((*register).lines, (*register).count);
-    let slices: Vec<&[u8]> = reg_lines
+    let lines = reg_lines
         .iter()
-        .map(|line| core::slice::from_raw_parts(line.data, line.size))
-        .collect();
-    join_register_lines(&slices, (*register).motion == 1)
-        .into_xmalloc_cstr()
-        .cast()
+        .map(|line| core::slice::from_raw_parts(line.data, line.size));
+    xmalloc_cstr(&joined_register_lines(lines, (*register).motion == 1)).cast()
 });
 export!(safe reovim_put_reedit_in_typebuf,(silent:i32)->(),h,{
     let restart = reovim_base::editor_globals::restart_edit();
@@ -1296,13 +1310,27 @@ mod tests {
         let appended = build_appended_reg_line(b"foo", b"bar");
         assert_eq!(appended.as_slice(), b"foobar");
 
-        assert_eq!(&*build_str_to_reg_line(b"a\0b\0"), b"a\nb\n");
+        assert_eq!(&*build_str_to_reg_line(b"a\0b\0", 0), b"a\nb\n");
+        assert_eq!(&*build_str_to_reg_line(b"a\xf0\x9f", 2), b"a\xf0\x9f\n\n");
+        let cut_off: [(&[u8], usize); 7] = [
+            (b"", 0),
+            (b"abc", 0),
+            (b"\xc3\xa9", 0),
+            (b"abc\xc3", 1),
+            (b"\xf0\x9f", 2),
+            (b"\xc3\xa9\x95", 0),
+            (b"\x95\x95\x95\x95\x95\x95", 0),
+        ];
+        for (line, missing) in cut_off {
+            assert_eq!(missing_bytes(line), missing, "{line:?}");
+        }
 
-        let charwise = join_register_lines(&[b"one", b"two", b"three"], false);
-        assert_eq!(charwise.as_slice(), b"one\ntwo\nthree");
+        let lines: [&[u8]; 3] = [b"one", b"two", b"three"];
+        let charwise = joined_register_lines(lines.into_iter(), false).concat();
+        assert_eq!(charwise, b"one\ntwo\nthree");
 
-        let linewise = join_register_lines(&[b"one", b"two"], true);
-        assert_eq!(linewise.as_slice(), b"one\ntwo\n");
+        let linewise = joined_register_lines(lines.into_iter(), true).concat();
+        assert_eq!(linewise, b"one\ntwo\nthree\n");
 
         let mut regs = [YankRegister {
             lines: core::ptr::null_mut(),
