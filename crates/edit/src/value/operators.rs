@@ -199,22 +199,6 @@ fn redraw_curbuf_later(kind: i32) {
 }
 
 #[inline]
-fn ins_char(c: i32) {
-    // SAFETY: Main-thread editor runtime; `curbuf` and `curwin->w_cursor` are live.
-    unsafe {
-        ops_hf::ins_char(c);
-    }
-}
-
-#[inline]
-fn del_bytes(count: i32, fixpos: bool, use_delcombine: bool) {
-    // SAFETY: Main-thread editor runtime; `curbuf` and `curwin->w_cursor` are live.
-    unsafe {
-        let _ = crate::storage::change::retired::del_bytes(count, fixpos, use_delcombine);
-    }
-}
-
-#[inline]
 fn smsg_bytes_safe(attr: i32, bytes: &[u8]) {
     crate::message::smsg_bytes(attr, bytes);
 }
@@ -1274,7 +1258,7 @@ fn shift_block(oap: &mut OperatorArguments, amount: i32) {
                 )
             };
             ml_replace_line(cur_line, built);
-            ops_hf::changed_bytes(cur_line, bd.textcol);
+            crate::storage::change::views::changed_bytes(cur_line, bd.textcol);
             (startcol, oldlen, newlen)
         }
     };
@@ -1420,7 +1404,7 @@ export!(safe reovim_pbyte,pbyte,(lp:Position,c:i32) -> ());
 /// This takes care of multi-byte characters.
 fn replace_character(c: i32) {
     let n = swap_global(&crate::startup::globals_retired::State, MODE_REPLACE);
-    ins_char(c);
+    crate::storage::change::insert_char(c);
     write_global(&crate::startup::globals_retired::State, n);
     // Backup to the replaced character.
     let _ = crate::cursor::reovim_dec_cursor();
@@ -1567,8 +1551,8 @@ pub(crate) fn swapchar(op_type: i32, pos: &Position) -> bool {
             let sp = cursor();
             set_cursor(*pos);
             // don't use del_char(), it also removes composing chars
-            del_bytes(len, false, false);
-            ins_char(nc);
+            crate::storage::change::delete_bytes(len, false, false);
+            crate::storage::change::insert_char(nc);
             set_cursor(sp);
         } else {
             pbyte(*pos, nc);
@@ -2814,8 +2798,8 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                         set_cursor_col(col);
                         let sp = cursor();
                         did_change = true;
-                        let _ = crate::storage::change::retired::del_char(false);
-                        ins_char(firstdigit);
+                        crate::storage::change::delete_character(false);
+                        crate::storage::change::insert_char(firstdigit);
                         let ep = cursor();
                         set_cursor_col(col);
                         (sp, ep)
@@ -2897,7 +2881,7 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                             if u >= 0 {
                                 deleted_upper = Some(u != 0);
                             }
-                            let _ = crate::storage::change::retired::del_char(false);
+                            crate::storage::change::delete_character(false);
                             c = crate::cursor::reovim_gchar_cursor();
                         }
                         let hex_upper = deleted_upper.unwrap_or_else(|| {
@@ -2905,7 +2889,7 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                         });
                         HEXUPPER.store(hex_upper, core::sync::atomic::Ordering::Relaxed);
 
-                        let mut buf1 = format_addsub_number(AddsubFormatSpec {
+                        let buf1 = format_addsub_number(AddsubFormatSpec {
                             n,
                             negative,
                             visual,
@@ -2916,9 +2900,7 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                             hex_upper,
                             length,
                         });
-                        let buf1len = buf1.len();
-                        buf1.push(0);
-                        ops_hf::ins_str(buf1.as_mut_ptr(), buf1len);
+                        crate::storage::change::insert_text(&buf1);
                         let ep = cursor();
                         update_cursor(|cur| {
                             if cur.col != 0 {
@@ -3178,7 +3160,7 @@ fn do_join(
         // have moved up (last line deleted), so the current lnum is kept in t.
         let t = cursor().line;
         update_cursor(|cur| cur.line += 1);
-        crate::storage::change::retired::del_lines(count as i32 - 1, false);
+        crate::storage::change::delete_lines(count as i32 - 1, false);
         set_cursor_line(t);
     }
 
@@ -3740,7 +3722,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
                     return;
                 }
                 for _ in 0..bd.endspaces {
-                    ins_char(i32::from(b' '));
+                    crate::storage::change::insert_char(i32::from(b' '));
                 }
                 bd.textlen += bd.endspaces;
             }
@@ -4038,7 +4020,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     if oap.line_count > 1 {
                         let lnum = cursor().line;
                         update_cursor(|cur| cur.line += 1);
-                        crate::storage::change::retired::del_lines(oap.line_count - 1, true);
+                        crate::storage::change::delete_lines(oap.line_count - 1, true);
                         set_cursor_line(lnum);
                     }
                     if !u_save_cursor() {
@@ -4053,14 +4035,14 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     } else {
                         crate::input::edit::motion::reovim_beginline(0);
                     }
-                    crate::storage::change::retired::truncate_line(0); // delete the rest of the line
+                    crate::storage::change::truncate_line(false); // delete the rest of the line
                     if oap.line_count > 1 {
                         crate::storage::undo::retired::entry_u_clearline(
                             crate::cursor::curbuf().as_ptr(),
                         ); // cancel 'U' command
                     }
                 } else {
-                    crate::storage::change::retired::del_lines(oap.line_count, true);
+                    crate::storage::change::delete_lines(oap.line_count, true);
                     crate::input::edit::motion::reovim_beginline(1 | 4); // BL_WHITE | BL_FIX
                     crate::storage::undo::retired::entry_u_clearline(
                         crate::cursor::curbuf().as_ptr(),
@@ -4157,7 +4139,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                         }
                     }
 
-                    del_bytes(n, !virt, use_delcombine);
+                    crate::storage::change::delete_bytes(n, !virt, use_delcombine);
                 } else {
                     // delete characters between lines
 
@@ -4177,17 +4159,17 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                         startpos.col,
                         oap.end.col,
                     ) + i64::from(inclusive);
-                    crate::storage::change::retired::truncate_line(1); // delete from cursor to end of line
+                    crate::storage::change::truncate_line(true); // delete from cursor to end of line
 
                     let curpos = cursor(); // remember curwin->w_cursor
                     update_cursor(|cur| cur.line += 1);
 
-                    crate::storage::change::retired::del_lines(oap.line_count - 2, false);
+                    crate::storage::change::delete_lines(oap.line_count - 2, false);
 
                     // delete from start of line until op_end
                     let n = oap.end.col + 1 - i32::from(!inclusive);
                     set_cursor_col(0);
-                    del_bytes(n, !virt, use_delcombine);
+                    crate::storage::change::delete_bytes(n, !virt, use_delcombine);
                     set_cursor(curpos); // restore curwin->w_cursor
                     do_join(2, false, false, false, false);
                     reovim_base::editor_globals::set_curbuf_splice_pending(

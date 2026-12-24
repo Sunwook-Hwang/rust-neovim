@@ -228,7 +228,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5c_check_cursor(wp: *mut c_void);
     pub fn reovim_upcall_l5c_check_cursor_col(wp: *mut c_void);
     pub fn reovim_upcall_l5c_coladvance(wp: *mut c_void, wcol: i32) -> i32;
-    pub fn reovim_upcall_l5c_getviscol() -> i32;
+    pub safe fn reovim_upcall_l5c_getviscol() -> i32;
     pub fn reovim_upcall_l5c_check_cursor_lnum(wp: *mut c_void);
     pub fn reovim_upcall_l5c_check_pos(buf: *mut c_void, pos: *mut reovim_base::Position);
     pub safe fn reovim_upcall_l5e_m_adjust(l1: i32, l2: i32, amt: i32, amt_after: i32, ext: i32);
@@ -275,7 +275,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_vim_strnsize(a: *const u8, b: i32) -> i32;
     pub fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
     pub fn reovim_upcall_l5c_check_visual_pos();
-    pub fn reovim_upcall_l5c_coladvance_force(a: i32) -> i32;
+    pub safe fn reovim_upcall_l5c_coladvance_force(a: i32) -> i32;
     pub fn reovim_upcall_l5c_getvcol(
         a: *mut c_void,
         b: *mut reovim_base::Position,
@@ -308,7 +308,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_compl_active() -> bool;
     pub fn reovim_upcall_l5i_edit_prompt_text() -> *mut u8;
     pub fn reovim_upcall_l5i_edit_replace_push(a: *mut u8, b: usize);
-    pub fn reovim_upcall_l5i_edit_replace_push_nul();
+    pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
     pub safe fn reovim_upcall_l6s_set_must_redraw(kind: i32);
     pub fn reovim_upcall_l6s_redraw_buf_status_later(buffer: *mut c_void);
     pub safe fn reovim_upcall_l6s_showmode() -> i32;

@@ -3,7 +3,10 @@
 //! Every scalar is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/storage_retired_change_verify.py`).
 use super::{leader, notify, open, views};
-use core::ffi::c_void;
+use core::{
+    ffi::{CStr, c_void},
+    slice::from_raw_parts,
+};
 use reovim_base::typed_refs::{LiveBuffer, buf};
 
 pub(super) use crate::message::{
@@ -76,13 +79,15 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)
   // SAFETY: Exported C-unwind entry point forwarding validated ABI arguments to the Rust kernel.
   unsafe{$body}
  }
+};(safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
+ #[unsafe(export_name = $c)] pub extern "C-unwind" fn $name($($arg:$ty),*)$(->$ret)?{$body}
 }}
 entry!("change_warning",change_warning,(buf:*mut c_void,col:i32),notify::reovim_change_warning(buf,col));
 entry!("changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf));
 entry!("changed_internal",changed_internal,(buf:*mut c_void),super::reovim_change_internal(buf));
 entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),views::reovim_change_invalidate_buffer(buf,lnum,col,lnume,xtra));
-entry!("changed_bytes",changed_bytes,(lnum:i32,col:i32),views::reovim_change_bytes(lnum,col));
-entry!("inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::reovim_change_inserted(lnum,start_col,old_col,new_col));
+entry!(safe "changed_bytes",changed_bytes,(lnum:i32,col:i32),views::changed_bytes(lnum,col));
+entry!(safe "inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::inserted_bytes(lnum,start_col,old_col,new_col));
 entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count));
 entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(curbuf_ptr(),lnum,count));
 entry!("appended_lines_mark",appended_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,false));
@@ -94,17 +99,17 @@ entry!("changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32
 entry!("unchanged",unchanged,(buf:*mut c_void,ff:bool,always_inc_changedtick:bool),super::reovim_change_unchanged(buf,ff,always_inc_changedtick));
 entry!("save_file_ff",save_file_ff,(buf:*mut c_void),super::reovim_change_save_format(buf));
 entry!("file_ff_differs",file_ff_differs,(buf:*mut c_void,ignore_empty:bool)->bool,super::reovim_change_format_differs(buf,ignore_empty));
-entry!("ins_bytes",ins_bytes,(p:*mut u8),super::reovim_change_insert_string_bytes(p));
-entry!("ins_bytes_len",ins_bytes_len,(p:*mut u8,len:usize),super::reovim_change_insert_bytes(p,len));
-entry!("ins_char",ins_char,(c:i32),super::reovim_change_insert_character(c));
-entry!("ins_char_bytes",ins_char_bytes,(buf:*mut u8,charlen:usize),super::reovim_change_insert_character_bytes(buf,charlen));
-entry!("ins_str",ins_str,(s:*mut u8,slen:usize),super::reovim_change_insert_string(s,slen));
-entry!("del_char",del_char,(fixpos:bool)->i32,super::reovim_change_delete_character(fixpos));
-entry!("del_chars",del_chars,(count:i32,fixpos:i32)->i32,super::reovim_change_delete_characters(count,fixpos));
-entry!("del_bytes",del_bytes,(count:i32,fixpos_arg:bool,use_delcombine:bool)->i32,super::reovim_change_delete_bytes(count,fixpos_arg,use_delcombine));
-entry!("open_line",open_line,(dir:i32,flags:i32,second_line_indent:i32,did_do_comment:*mut bool)->bool,open::reovim_change_open_line(dir,flags,second_line_indent,did_do_comment));
-entry!("truncate_line",truncate_line,(fixpos:i32),super::reovim_change_truncate(fixpos));
-entry!("del_lines",del_lines,(nlines:i32,undo:bool),super::reovim_change_delete_lines(nlines,undo));
+entry!("ins_bytes",ins_bytes,(p:*mut u8),super::insert_bytes(CStr::from_ptr(p.cast()).to_bytes()));
+entry!("ins_bytes_len",ins_bytes_len,(p:*mut u8,len:usize),super::insert_bytes(from_raw_parts(p,len)));
+entry!(safe "ins_char",ins_char,(c:i32),super::insert_char(c));
+entry!("ins_char_bytes",ins_char_bytes,(buf:*mut u8,charlen:usize),super::insert_char_bytes(from_raw_parts(buf,charlen)));
+entry!("ins_str",ins_str,(s:*mut u8,slen:usize),super::insert_text(from_raw_parts(s,slen)));
+entry!(safe "del_char",del_char,(fixpos:bool)->i32,i32::from(super::delete_character(fixpos)));
+entry!(safe "del_chars",del_chars,(count:i32,fixpos:i32)->i32,i32::from(super::delete_characters(count,fixpos!=0)));
+entry!(safe "del_bytes",del_bytes,(count:i32,fixpos_arg:bool,use_delcombine:bool)->i32,i32::from(super::delete_bytes(count,fixpos_arg,use_delcombine)));
+entry!("open_line",open_line,(dir:i32,flags:i32,second_line_indent:i32,did_do_comment:*mut bool)->bool,open::open_line(dir,flags,second_line_indent,did_do_comment.as_mut()));
+entry!(safe "truncate_line",truncate_line,(fixpos:i32),super::truncate_line(fixpos!=0));
+entry!(safe "del_lines",del_lines,(nlines:i32,undo:bool),super::delete_lines(nlines,undo));
 entry!("get_leader_len",get_leader_len,(line:*mut u8,flags:*mut *mut u8,backward:bool,include_space:bool)->i32,leader::reovim_change_leader_length(line,flags,backward,include_space));
 entry!("get_last_leader_offset",get_last_leader_offset,(line:*mut u8,flags:*mut *mut u8)->i32,leader::reovim_change_last_leader(line,flags));
 

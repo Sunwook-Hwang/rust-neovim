@@ -232,7 +232,7 @@ pub fn reovim_ins_del() {
                     );
                 }
             }
-        } else if crate::input::edit::lifecycle::delete_character(false) == 0 {
+        } else if !crate::input::edit::lifecycle::delete_character(false) {
             crate::input::edit::movement::beep(BACKSPACE_BEEP);
         }
         reovim_base::editor_globals::set_did_ai(false);

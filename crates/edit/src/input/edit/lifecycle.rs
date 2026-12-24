@@ -31,14 +31,7 @@ pub(crate) fn increment() -> i32 {
 }
 pub(crate) use crate::cursor::check_cursor_col as check_column;
 pub(crate) use crate::cursor::reovim_check_visual_pos as check_visual;
-pub(crate) fn delete_bytes(count: i32, fix_cursor: bool, state_delete: bool) -> i32 {
-    // SAFETY: the current buffer and the cursor are live; the service checks the range.
-    unsafe { crate::storage::change::reovim_change_delete_bytes(count, fix_cursor, state_delete) }
-}
-pub(crate) fn delete_character(fix_cursor: bool) -> i32 {
-    // SAFETY: the current buffer and the cursor are live; the service checks the column.
-    unsafe { crate::storage::change::reovim_change_delete_character(fix_cursor) }
-}
+pub(crate) use crate::storage::change::{delete_bytes, delete_character};
 #[inline]
 pub(crate) fn format_option(character: i32) -> bool {
     if reovim_base::option_values::PASTE.get() {
@@ -131,7 +124,7 @@ fn delete_unused_indent(end: Position) {
             update_cursor(|pos| pos.col -= 1);
         }
         let character = cursor_character();
-        if !white(character) || delete_character(true) == 0 {
+        if !white(character) || !delete_character(true) {
             break character;
         }
     };
@@ -289,11 +282,11 @@ pub fn reovim_ins_eol(character: i32) -> bool {
             update_cursor(|pos| pos.col += rest);
         }
         super::super::buffer::reovim_AppendToRedobuff(c"\n".as_ptr().cast());
-        let result = crate::storage::change::open::reovim_change_open_line(
+        let result = crate::storage::change::open::open_line(
             1,
             if format_option(114) { 2 } else { 0 },
             reovim_base::editor_globals::old_indent(),
-            core::ptr::null_mut(),
+            None,
         );
         reovim_base::editor_globals::set_old_indent(0);
         super::with_edit_state(|s| s.can_cindent = true);
@@ -353,7 +346,7 @@ pub fn reovim_replace_do_bs(limit: i32) {
                 }
                 update_cursor(|pos| pos.col -= inserted_length);
             }
-            crate::storage::change::views::reovim_change_bytes(cursor().line, cursor().col);
+            crate::storage::change::views::changed_bytes(cursor().line, cursor().col);
         } else if character == 0 {
             reovim_del_char_after_col(limit);
         }

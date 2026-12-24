@@ -2374,7 +2374,7 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::abi_types::Exarg)->()
                 }
             }
             retired::ml_replace(line, transformed, false);
-            crate::storage::change::retired::inserted_bytes(line, 0, old_length, new_length as i32);
+            crate::storage::change::inserted_bytes(line, 0, old_length, new_length as i32);
         }
         lua.pop(1);
         line = line.wrapping_add(1);
