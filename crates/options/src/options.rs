@@ -3817,6 +3817,16 @@ export!(reovim_restore_option_context, (state:*mut c_void, scope:i32) -> (), {
         _ => {},
     }
 });
+/// Whether `buf_copy_options()` gives a buffer the global values: always for a buffer without
+/// values, unless 'cpoptions' has "s" and it is not entered, and at every entry when it has "S".
+fn copies_buffer_options(initialized: bool, entering: bool) -> bool {
+    let cpoptions = &reovim_base::option_values::CPOPTIONS;
+    if entering {
+        !initialized || cpoptions.has_flag(b'S')
+    } else {
+        !initialized && !cpoptions.has_flag(b's')
+    }
+}
 export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::script::api_object::ApiError) -> OptionValue, {
     // Fast path: resolve the option slot directly without switching windows/buffers when the
     // switch does not decide the answer (see docs/optimization/t2-option-get-direct.md).
@@ -3846,7 +3856,10 @@ export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_
                         return None;
                     }
                 }
-                if crate::autocmd::context::autocmd_window_needed(from) {
+                let initialized = BufferRef::from_raw_unchecked(from).read(buf::OPTIONS_INITIALIZED);
+                if copies_buffer_options(initialized, true)
+                    || crate::autocmd::context::autocmd_window_needed(from)
+                {
                     return None;
                 }
                 (from, ptr::null_mut())
@@ -3867,6 +3880,9 @@ export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_
             let current = *crate::value::window::host::current_buf();
             if *BufferRef::from_raw_unchecked(current).read(buf::TYPE) == b'p' {
                 return None;
+            }
+            if reovim_base::option_values::SPLITKEEP.first_byte() == b'c' {
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*crate::value::window::host::current_win());
             }
             *WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::REDR_STATUS) = true;
             reovim_base::editor_globals::set_redraw_tabline(true);
@@ -4439,11 +4455,10 @@ unsafe fn copy_buffer_tabstops(buffer: *mut c_void) {
 }
 export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
 
-    let mut should_copy = true;
     let mut did_keyword = false;
     if reovim_base::option_values::CPOPTIONS.is_initialized() {
         let initialized = BufferRef::from_raw_unchecked(buffer).read(buf::OPTIONS_INITIALIZED);
-        if (!reovim_base::option_values::CPOPTIONS.has_flag(b'S') || flags & 1 == 0) && (initialized || (flags & 1 == 0 && reovim_base::option_values::CPOPTIONS.has_flag(b's'))) { should_copy = false; }
+        let should_copy = copies_buffer_options(initialized, flags & 1 != 0);
         if should_copy || flags & 2 != 0 {
             ptr::write_bytes(BufferRef::from_raw_unchecked(buffer).field(buf::SCRIPT_CONTEXTS).cast::<u8>(),0,BUFFER_CONTEXT_BYTES);
             let preserve_help = (flags & 4 != 0 && BufferRef::from_raw_unchecked(buffer).read(buf::HELP)) || initialized;
