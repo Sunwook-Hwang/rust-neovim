@@ -144,63 +144,61 @@ pub(crate) fn reovim_iteration_eval(
     let mut fi = Box::new(ForInfo::new());
     *error = true;
     let skip = context.flags & 1 == 0;
-    let cmd_ptr = command.map_or(ptr::null_mut(), |c| ptr::from_mut(c).cast());
-    // SAFETY: `arg`, `error`, `cmd_ptr`, and `context` are valid on the editor main thread; `fi` is heap-pinned in `Box`.
-    unsafe {
-        let mut semicolon = 0;
-        let names = &mut fi.targets.names;
-        let end = super::skip_var_list_text(arg, names, &mut semicolon, false);
-        fi.targets.rest = semicolon != 0;
-        let Some(end) = end else {
-            return fi;
-        };
-        let expr = crate::text::reovim_text_skipwhite(arg.as_ptr().add(end).cast());
-        let tail = CStr::from_ptr(expr.cast()).to_bytes();
-        if !has_in_keyword(tail) {
-            super::retired::hosts::reovim_iteration_diagnostic(0);
-            return fi;
+    let Some((targets, end)) = skip_targets(arg, false) else {
+        return fi;
+    };
+    fi.targets = targets;
+    let mut cursor = Cursor::new(arg);
+    cursor.advance_white(end);
+    if !has_in_keyword(cursor.bytes()) {
+        super::retired::hosts::reovim_iteration_diagnostic(0);
+        return fi;
+    }
+    cursor.advance_white(2);
+    let _skip_guard = EmsgSkipGuard::enter(skip);
+    let mut tv_val = userfunc::empty_value();
+    let frame = EvaluatorFrame::new();
+    let (complete, next) = eval0_of_command(&frame, cursor.rest(), &mut tv_val, Some(context));
+    if let (Some(next), Some(command)) = (next, command) {
+        command.next = next;
+    }
+    if !complete {
+        return fi;
+    }
+    *error = false;
+    if skip {
+        return fi;
+    }
+    let tv_ref = TypvalRef::from_ref(&tv_val);
+    match tv_ref.kind() {
+        TypvalKind::List => {
+            let list = OwnedValue::take(&mut tv_val);
+            fi.walk = ListWalk::new(list, Box::new(idle_watch()));
         }
-        if skip {
-            reovim_base::editor_globals::add_emsg_skip(1);
-        }
-        let expr = crate::text::reovim_text_skipwhite(expr.add(2));
-        let mut tv_val = userfunc::empty_value();
-        if reovim_eval0(expr, &mut tv_val, cmd_ptr, context) == 1 {
-            *error = false;
-            if !skip {
-                let tv_ref = TypvalRef::from_ref(&tv_val);
-                match tv_ref.kind() {
-                    TypvalKind::List => {
-                        let list = OwnedValue::take(&mut tv_val);
-                        fi.walk = ListWalk::new(list, Box::new(idle_watch()));
-                    }
-                    TypvalKind::Blob => {
-                        if !tv_val.data.blob.is_null() {
-                            crate::value::reovim_tv_blob_copy(tv_val.data.blob, fi.blob.as_mut());
-                        }
-                        safe_tv::clear_val(&mut tv_val);
-                    }
-                    TypvalKind::String => {
-                        let mut owned = Vec::new();
-                        if let Some(bytes) = tv_ref.as_nonnull_str_bytes() {
-                            owned.extend_from_slice(bytes);
-                        }
-                        owned.push(0);
-                        fi.string = Some(owned);
-                        safe_tv::clear_val(&mut tv_val);
-                    }
-                    _ => {
-                        super::retired::hosts::reovim_iteration_diagnostic(1);
-                        safe_tv::clear_val(&mut tv_val);
-                    }
+        TypvalKind::Blob => {
+            // SAFETY: both are live values of this function, one the Blob, one empty.
+            unsafe {
+                if !tv_val.data.blob.is_null() {
+                    crate::value::reovim_tv_blob_copy(tv_val.data.blob, fi.blob.as_mut());
                 }
             }
+            safe_tv::clear_val(&mut tv_val);
         }
-        if skip {
-            reovim_base::editor_globals::add_emsg_skip(-1);
+        TypvalKind::String => {
+            let mut owned = Vec::new();
+            if let Some(bytes) = tv_ref.as_nonnull_str_bytes() {
+                owned.extend_from_slice(bytes);
+            }
+            owned.push(0);
+            fi.string = Some(owned);
+            safe_tv::clear_val(&mut tv_val);
         }
-        fi
+        _ => {
+            super::retired::hosts::reovim_iteration_diagnostic(1);
+            safe_tv::clear_val(&mut tv_val);
+        }
     }
+    fi
 }
 
 /// Assigns the next item to the targets in `arg`; false when there is none or that failed.

@@ -21,12 +21,6 @@ pub(crate) const fn is_ex_arg_end(byte: u8) -> bool {
     matches!(byte, 0 | b'|' | b'\n')
 }
 
-/// Sets where the next command starts once the argument is read up to `end`.
-fn finish_command(command: &mut ExCommand, end: usize) {
-    // SAFETY: `end` is where reading stopped, at most at the NUL of the argument.
-    command.next = unsafe { super::eval_host::next_command(command.arg.add(end)) };
-}
-
 /// Shows one value of `:echo` or `:echon`.
 fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut bool) {
     let text = parser::encode_owned(value, true);
@@ -80,8 +74,7 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
         safe_tv::clear_val(&mut ret);
         cursor.skip_white();
     }
-    let end = cursor.pos();
-    finish_command(command, end);
+    command.next = next_pointer(next_command(cursor.rest()));
     // SAFETY: Resets message append state and flushes/terminates echo output on the editor main thread.
     unsafe {
         hosts::msg_ext_set_append(false);
@@ -159,14 +152,14 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand) {
         safe_tv::clear_val(&mut ret);
         cursor.skip_white();
     }
-    let end = cursor.pos();
+    let next = next_pointer(next_command(cursor.rest()));
     if parsed && let Some(mut out) = joined {
         out.push(0);
         if let Ok(text) = CStr::from_bytes_until_nul(&out) {
             run_joined(command, text);
         }
     }
-    finish_command(command, end);
+    command.next = next;
     if skip {
         reovim_base::editor_globals::add_emsg_skip(-1);
     }

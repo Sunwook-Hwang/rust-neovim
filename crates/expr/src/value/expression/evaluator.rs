@@ -682,17 +682,56 @@ fn eval0_simple(
 ) -> bool {
     simple_func_call(e, text, ret).unwrap_or_else(|| eval0_text(e, text, ret, context).0)
 }
+/// The text after the bar or line break that ends a command at the start of `rest`, if one does.
+fn next_command(rest: &CStr) -> Option<&CStr> {
+    let mut at = Cursor::new(rest);
+    at.skip_white();
+    matches!(at.peek(), b'|' | b'\n').then(|| {
+        at.advance(1);
+        at.rest()
+    })
+}
+/// The `next` of a command: NULL when nothing follows it.
+fn next_pointer(next: Option<&CStr>) -> *mut u8 {
+    next.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast())
+}
+/// [`eval0_text`] for a command: the second value, if any, is the `next` it gets.
+fn eval0_of_command(
+    e: &EvaluatorFrame,
+    text: &CStr,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+) -> (bool, Option<*mut u8>) {
+    let (complete, end) = eval0_text(e, text, ret, context);
+    let next = next_command(&text[end..]);
+    // After an error in `a || b` the rest of the expression is not a command.
+    let known = complete || next.is_some_and(|text| text.to_bytes_with_nul()[0] != b'|');
+    (complete, known.then(|| next_pointer(next)))
+}
+/// Evaluates what `command` has from `start` of its argument on, or only parses it when the command
+/// is skipped, and notes where the next command starts.
+fn eval_argument(
+    e: &EvaluatorFrame,
+    command: &mut userfunc::ExCommand,
+    start: usize,
+    ret: &mut Value,
+) -> bool {
+    let mut context = EvalArg::for_command(command.skip != 0);
+    let text = &command_argument(command)[start..];
+    let (complete, next) = eval0_of_command(e, text, ret, Some(&mut context));
+    if let Some(next) = next {
+        command.next = next;
+    }
+    complete
+}
 evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
     // SAFETY: `arg` is NUL-terminated, `ret` live, `command` and `context` NULL or live.
     unsafe {
         let text = command_text(command.cast::<userfunc::ExCommand>().as_ref(), arg)
             .unwrap_or_else(|| CStr::from_ptr(arg.cast()));
-        let (complete, end) = eval0_text(e, text, &mut *ret, context.as_mut());
-        if !command.is_null() {
-            let next = eval_host::next_command(arg.add(end));
-            if complete || (!next.is_null() && *next != b'|') {
-                (*command.cast::<userfunc::ExCommand>()).next = next;
-            }
+        let (complete, next) = eval0_of_command(e, text, &mut *ret, context.as_mut());
+        if let (Some(next), Some(command)) = (next, command.cast::<userfunc::ExCommand>().as_mut()) {
+            command.next = next;
         }
         i32::from(complete)
     }
@@ -866,20 +905,15 @@ fn eval_choice(
     }
     false
 }
-/// # Safety
-/// `*arg` is NUL-terminated, `ret` a live value and `context` NULL or live.
-pub unsafe extern "C-unwind" fn reovim_eval1(
-    arg: *mut *mut u8,
-    ret: *mut Value,
-    context: *mut EvalArg,
-) -> i32 {
-    // SAFETY: forwarded from the caller.
-    unsafe {
-        with_cursor(arg, None, |cursor| {
-            let context = context.as_mut();
-            i32::from(eval1(&EvaluatorFrame::new(), cursor, &mut *ret, context))
-        })
-    }
+/// Evaluates the expression that `text` starts with.
+fn evaluate_prefix(text: &CStr, ret: &mut Value) -> bool {
+    let mut context = EvalArg::for_command(false);
+    eval1(
+        &EvaluatorFrame::new(),
+        &mut Cursor::new(text),
+        ret,
+        Some(&mut context),
+    )
 }
 /// Runs `parse` with the evaluating context that callers outside the parser share. When an
 /// operand of `&&` or `||` fails the context stays switched off, as in C.
@@ -3082,31 +3116,25 @@ fn skip_var_list_bytes(
     }
 }
 
-/// The offset after the variable or `[list]` of variables at the start of `text`. An error is
-/// reported unless `silent`.
-fn skip_var_list_text(
-    text: &CStr,
-    count: &mut i32,
-    semicolon: &mut i32,
-    silent: bool,
-) -> Option<usize> {
-    let error = match skip_var_list_bytes(text.to_bytes_with_nul(), count, semicolon) {
-        Ok(offset) => return Some(offset),
-        Err(error) => error,
-    };
-    if !silent {
-        match error {
-            SkipVarListError::DoubleSemicolon => {
-                safe_tv::emit_error(c"E452: Double ; in list of variables");
-            }
-            SkipVarListError::InvArg(at) => {
-                safe_tv::emit_string_error(c"E475: Invalid argument: %s", &text[at..]);
-            }
+/// Skips the target of `:let` or `:for` at the start of `text`, or the `[a, b; rest]` with several:
+/// how many there are and where they end. `silent` leaves out the message when that is not one.
+fn skip_targets(text: &CStr, silent: bool) -> Option<(vars::TargetCount, usize)> {
+    let (mut names, mut semicolon) = (0, 0);
+    match skip_var_list_bytes(text.to_bytes_with_nul(), &mut names, &mut semicolon) {
+        Ok(end) => {
+            let rest = semicolon != 0;
+            return Some((vars::TargetCount { names, rest }, end));
+        }
+        Err(_) if silent => {}
+        Err(SkipVarListError::DoubleSemicolon) => {
+            safe_tv::emit_error(c"E452: Double ; in list of variables");
+        }
+        Err(SkipVarListError::InvArg(at)) => {
+            safe_tv::emit_string_error(c"E475: Invalid argument: %s", &text[at..]);
         }
     }
     None
 }
-
 evaluation!(get_copyID, reovim_get_copyID, (_e) -> i32, {
     static COPY_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     COPY_ID

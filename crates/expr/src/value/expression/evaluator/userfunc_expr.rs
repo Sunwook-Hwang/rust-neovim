@@ -619,40 +619,29 @@ pub(super) fn take_number(v: &mut Value) -> Option<i64> {
     TypvalMut::from_mut(v).take_number()
 }
 
+/// Evaluates `src`, which ends with a NUL.
 fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
-    with_mut_cstr(src, |start| {
-        let mut arg = EvalArg::parsing();
-        arg.flags = 1;
-        let (did, called) = (
-            reovim_base::editor_globals::did_emsg(),
-            reovim_base::editor_globals::called_emsg(),
-        );
-        let mut p = start;
-        // SAFETY: `start` is NUL-terminated for `reovim_eval1`, and `out` is a valid writable `Value`.
-        unsafe {
-            let ok = reovim_eval1(&mut p, out, &mut arg) != 0;
-            let p = crate::text::reovim_text_skipwhite(p);
-            let trailing = ok && !super::eval_host::ends_command(i32::from(*p));
-            if ok && !trailing {
-                return true;
-            }
-            if trailing {
-                TypvalMut::from_mut(out).clear();
-            }
-            if !safe_tv::is_aborting()
-                && reovim_base::editor_globals::did_emsg() == did
-                && reovim_base::editor_globals::called_emsg() == called
-            {
-                let (msg, at) = if trailing {
-                    (c"E488: Trailing characters: %s", p)
-                } else {
-                    (c"E15: Invalid expression: \"%s\"", start)
-                };
-                safe_tv::emit_string_error(msg, CStr::from_ptr(at.cast()));
-            }
-            false
+    let text = CStr::from_bytes_until_nul(src).unwrap_or_default();
+    let before = ReportedErrors::now();
+    let mut context = EvalArg::for_command(false);
+    let mut cursor = Cursor::new(text);
+    let ok = eval1(&EvaluatorFrame::new(), &mut cursor, out, Some(&mut context));
+    cursor.skip_white();
+    let trailing = ok && !super::eval_host::ends_command(i32::from(cursor.peek()));
+    if ok && !trailing {
+        return true;
+    }
+    if trailing {
+        TypvalMut::from_mut(out).clear();
+    }
+    if !safe_tv::is_aborting() && ReportedErrors::now() == before {
+        if trailing {
+            safe_tv::emit_string_error(c"E488: Trailing characters: %s", cursor.rest());
+        } else {
+            safe_tv::emit_string_error(INVALID_EXPRESSION, text);
         }
-    })
+    }
+    false
 }
 
 fn eval_vim_var(var: VimVarKind) -> i64 {

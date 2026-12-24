@@ -2684,25 +2684,47 @@ fn user_func_error(error: i32, key: &CStr, found_var: bool) {
 pub use crate::value::abi_types::ExCommand;
 function!(ex_return,reovim_user_ex_return,(command:*mut ExCommand)->(),{
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
-    unsafe {
-        let arg=(*command).arg;let mut returning=false;
-        if get_current_funccal().is_null() {
-            safe_tv::emit_error(c"E133: :return not inside a function");
-            return;
-        }
-        let mut context=EvalArg::parsing();context.flags=if (*command).skip!=0{0}else{1};
-        let _skip_guard = ((*command).skip != 0).then(EmsgSkipGuard::enter);
-        (*command).next=ptr::null_mut();let mut result = empty_value();
-        if !matches!(*arg,0|b'|'|b'\n') && reovim_eval0(arg,&mut result,command.cast(),&mut context)!=0{
-            if (*command).skip==0{returning=do_return(command.cast(),false,true,ptr::addr_of_mut!(result).cast());}
-            else{TypvalMut::from_mut(&mut result).clear();}
-        }else if (*command).skip==0{
-            safe_tv::update_force_abort();if !safe_tv::is_aborting(){returning=do_return(command.cast(),false,true,ptr::null_mut());}
-        }
-        if returning{(*command).next=ptr::null_mut();}else if (*command).next.is_null(){(*command).next=super::eval_host::next_command(arg);}
-        drop(_skip_guard);
-    }
+    return_command(unsafe { &mut *command });
 });
+/// `:return`.
+fn return_command(command: &mut ExCommand) {
+    if get_current_funccal().is_null() {
+        safe_tv::emit_error(c"E133: :return not inside a function");
+        return;
+    }
+    let skip = command.skip != 0;
+    let _skip_guard = skip.then(EmsgSkipGuard::enter);
+    command.next = ptr::null_mut();
+    let mut result = empty_value();
+    let empty = matches!(
+        command_argument(command).to_bytes_with_nul()[0],
+        0 | b'|' | b'\n'
+    );
+    let has_value = !empty && eval_argument(&EvaluatorFrame::new(), command, 0, &mut result);
+    let mut returning = false;
+    if skip {
+        TypvalMut::from_mut(&mut result).clear();
+    } else {
+        if !has_value {
+            safe_tv::update_force_abort();
+        }
+        if has_value || !safe_tv::is_aborting() {
+            let value = if has_value {
+                &raw mut result
+            } else {
+                ptr::null_mut()
+            };
+            // SAFETY: the command is live; `do_return` takes over the value, if any.
+            returning =
+                unsafe { do_return(ptr::from_mut(command).cast(), false, true, value.cast()) };
+        }
+    }
+    if returning {
+        command.next = ptr::null_mut();
+    } else if command.next.is_null() {
+        command.next = next_pointer(next_command(command_argument(command)));
+    }
+}
 function!(ex_delfunction,reovim_user_ex_delfunction,(command:*mut ExCommand)->(),{
     // SAFETY: `command` is a valid `ExCommand*` on the main editor thread.
     unsafe {
@@ -2821,7 +2843,7 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
             let mut result = empty_value();
             {
                 let _skip_guard = EmsgSkipGuard::enter();
-                if reovim_eval0(cmd.arg, &mut result, command.cast(), &mut context) != 0 {
+                if eval_argument(&EvaluatorFrame::new(), cmd, 0, &mut result) {
                     TypvalMut::from_mut(&mut result).clear();
                 }
             }
@@ -3273,20 +3295,11 @@ unsafe fn get_function_body(
                             false
                         };
                     if matched_let_or_const {
-                        let mut count = 0;
-                        let mut semicolon = 0;
-                        arg = skip_var_list_text(
-                            CStr::from_ptr(arg.cast()),
-                            &mut count,
-                            &mut semicolon,
-                            true,
-                        )
-                        .map_or(ptr::null(), |end| arg.add(end).cast_const())
-                        .cast_mut();
-                        if !arg.is_null() {
-                            arg = body_white(arg);
+                        let targets = skip_targets(CStr::from_ptr(arg.cast()), true);
+                        if let Some((_, end)) = targets {
+                            arg = body_white(arg.add(end));
                         }
-                        if !arg.is_null()
+                        if targets.is_some()
                             && CStr::from_ptr(arg.cast()).to_bytes().starts_with(b"=<<")
                         {
                             let spec = parse_assign_heredoc_bytes(
@@ -3851,8 +3864,8 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
                 local=lambda;
                 is_default=argument+(*fp).defaults.len>=0 && index>=count;
                 if is_default{
-                    let mut expression = fp_defaults[(argument + (*fp).defaults.len) as usize];let mut context=EvalArg::parsing();context.flags=1;
-                    if reovim_eval1(&mut expression,&mut default,&mut context)==0{failed_default=true;break;}
+                    let expression = CStr::from_ptr(fp_defaults[(argument + (*fp).defaults.len) as usize].cast());
+                    if !evaluate_prefix(expression, &mut default) {failed_default=true;break;}
                 }
                 CStr::from_ptr(key.cast()).to_bytes()
             }else{
@@ -3911,7 +3924,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         *fn_host::script_context().cast_mut() = (*fp).script;
         let saved_error = reovim_base::editor_globals::take_did_emsg();
         if failed_default && ((*fp).flags & FC_ABORT != 0 || reovim_base::editor_globals::trylevel()>0){reovim_base::editor_globals::set_did_emsg(1);}
-        else if lambda{if let Some(&line_ptr) = ga_ptrs::<u8>(&(*fp).lines).first() {let mut expression=line_ptr.add(7);reovim_base::editor_globals::add_ex_nesting_level(1);let mut eval=EvalArg::parsing();eval.flags=1;reovim_eval1(&mut expression,result,&mut eval);reovim_base::editor_globals::add_ex_nesting_level(-1);}}
+        else if lambda{if let Some(&line_ptr) = ga_ptrs::<u8>(&(*fp).lines).first() {let expression=CStr::from_ptr(line_ptr.add(7).cast());reovim_base::editor_globals::add_ex_nesting_level(1);evaluate_prefix(expression,&mut *result);reovim_base::editor_globals::add_ex_nesting_level(-1);}}
         else if !vm::try_run(&mut *fc, &*fp, if count <= 0 || args.is_null() { &[] } else { core::slice::from_raw_parts(args, count as usize) }){crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(ptr::null_mut(), Some(reovim_user_get_func_line), fc.cast(), retired::DOCMD_FUNC_FLAGS);}
         if let Some(cur) = fn_host::current_call().as_mut() {
             handle_defer_one(cur);

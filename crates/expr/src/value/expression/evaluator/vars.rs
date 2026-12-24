@@ -1052,67 +1052,94 @@ fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<u
     }
 }
 variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
-    let constant = (*command).index == crate::value::expression::evaluator::vars::retired::CMD_CONST;
-    let mut arg = (*command).arg;
-    let targets = command_text(command.as_ref(), arg).unwrap_or_else(|| CStr::from_ptr(arg.cast()));
-    let mut names = 0;
-    let mut semicolon = 0;
-    let Some(end) = super::skip_var_list_text(targets, &mut names, &mut semicolon, false) else {
+    ex_let(&mut *command);
+});
+/// `:let` and `:const`.
+fn ex_let(command: &mut userfunc::ExCommand) {
+    let constant = command.index == retired::CMD_CONST;
+    let skip = command.skip != 0;
+    let text = command_argument(command);
+    let Some((count, end)) = skip_targets(text, false) else {
         return;
     };
-    let count = TargetCount { names, rest: semicolon != 0 };
-    let expr = whitespace(arg.add(end));
-    let expr_bytes = command_text(command.as_ref(), expr).unwrap_or_else(|| CStr::from_ptr(expr.cast())).to_bytes();
-    let Some((assign_op, consumed)) = AssignOp::parse_ex_let(expr_bytes) else {
-        let mut first = 1;
-        if *arg == b'[' {
-            (crate::value::typval_retired::reovim_value_message)(retired::var_runtime_host::invalid_argument());
-        } else if !super::eval_host::ends_command(i32::from(*arg)) {
-            arg = reovim_vars_list_arguments(command, arg, &mut first).cast_mut();
-        } else if (*command).skip == 0 {
-            for scope in VarScope::ALL {
-                list_scope_vars(scope, &mut first);
+    let mut cursor = Cursor::new(text);
+    cursor.advance_white(end);
+    let Some((assign_op, consumed)) = AssignOp::parse_ex_let(cursor.bytes()) else {
+        list_variables(command);
+        return;
+    };
+    let mut value = lvalue::OwnedValue::empty();
+    let mode = if assign_op == AssignOp::Heredoc {
+        cursor.advance(consumed);
+        let marker = cursor.pos();
+        // SAFETY: `marker` lies inside the argument of the live command. A new list has no owner yet.
+        unsafe {
+            let marker = command.arg.add(marker);
+            let list = reovim_vars_heredoc(command, marker, false);
+            if list.is_null() {
+                return;
             }
-        }
-        (*command).next = super::eval_host::next_command(arg);
-        return;
-    };
-    if assign_op == AssignOp::Heredoc {
-        let list = reovim_vars_heredoc(command, expr.add(consumed), false);
-        if !list.is_null() {
             (*list).refs += 1;
-            let mut value = Value {
+            let mut list = Value {
                 kind: LIST,
                 lock: 0,
                 data: Payload { list },
             };
-            if (*command).skip == 0 {
-                // The heredoc may have cut the command after its first line.
-                let targets = command_text(command.as_ref(), (*command).arg)
-                    .unwrap_or_else(|| CStr::from_ptr((*command).arg.cast()));
-                let mode = LetMode { constant, endchars: Some(b"="), op: Some(c"=") };
-                let_vars(targets, &mut value, None, false, count, &mode);
-            }
-            crate::value::typval_retired::entry_tv_clear(&mut value);
+            value = lvalue::OwnedValue::take(&mut list);
         }
-        return;
-    }
-    let mut value = userfunc::empty_value();
-    let op = Some(assign_op.op_cstr());
-    let expr = whitespace(expr.add(consumed));
-    let mut context = EvalArg::for_command((*command).skip != 0);
-    let result = {
-        let _skip_guard = EmsgSkipGuard::new((*command).skip != 0);
-        reovim_eval0(expr, &mut value, command.cast(), &mut context)
+        LetMode {
+            constant,
+            endchars: Some(b"="),
+            op: Some(c"="),
+        }
+    } else {
+        cursor.advance_white(consumed);
+        let start = cursor.pos();
+        let _skip_guard = EmsgSkipGuard::new(skip);
+        if !eval_argument(&EvaluatorFrame::new(), command, start, value.as_mut()) {
+            return;
+        }
+        let op = assign_op.op_cstr();
+        LetMode {
+            constant,
+            endchars: Some(op.to_bytes()),
+            op: Some(op),
+        }
     };
-    if (*command).skip == 0 && result != 0 {
-        let mode = LetMode { constant, endchars: op.map(CStr::to_bytes), op };
-        let_vars(targets, &mut value, None, false, count, &mode);
+    if !skip {
+        let_vars(
+            command_argument(command),
+            value.as_mut(),
+            None,
+            false,
+            count,
+            &mode,
+        );
     }
-    if result != 0 {
-        crate::value::typval_retired::entry_tv_clear(&mut value);
+}
+
+/// `:let` without an assignment lists the variables it names, or all of them.
+fn list_variables(command: &mut userfunc::ExCommand) {
+    let mut first = 1;
+    let text = command_argument(command);
+    let kind = text.to_bytes_with_nul()[0];
+    let mut end = text;
+    if kind == b'[' {
+        safe_tv::emit_error(c"E474: Invalid argument");
+    } else if !super::eval_host::ends_command(i32::from(kind)) {
+        // SAFETY: the command and its argument are live; the end lies inside the argument.
+        end = unsafe {
+            let arg = command.arg;
+            let end = reovim_vars_list_arguments(command, arg, &mut first);
+            command_text(Some(command), end).unwrap_or_else(|| CStr::from_ptr(end.cast()))
+        };
+    } else if command.skip == 0 {
+        for scope in VarScope::ALL {
+            list_scope_vars(scope, &mut first);
+        }
     }
-});
+    command.next = next_pointer(next_command(end));
+}
 
 variable!(reovim_vars_list_value,(prefix:*const u8,name:*const u8,length:isize,kind:i32,text:*const u8,first:*mut i32)->(),{
     let mut text = text;
