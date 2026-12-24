@@ -94,86 +94,31 @@ pub fn undo_apply(undo: bool, event: bool) {
                 }
             }
             let mut empty = false;
-            // Line 1 outlives the deletion of all lines, with its `:global` mark.
-            let empties = old_size > 0 && old_size >= buf.as_ref().line_count();
-            let first_marked = empties && memline::is_marked(&mut buf, 1);
-            // Lines are replaced in place when nothing can see the state between deleting the old
-            // and adding the new ones. A cursor left behind the end can: it moves to the start of
-            // the closed fold there, and finding that fold evaluates 'foldexpr'.
-            let lines_between = (buf.as_ref().line_count() - old_size).max(1);
-            let cursor_behind = (*cursor()).line > lines_between;
-            let new_array = if old_size > 0
-                && old_size == new_size
-                && !crate::large_file::is_active(buf.as_ref())
-                && !(cursor_behind
-                    && crate::upcalls::reovim_upcall_feat_fold_has_any_folding(curwin) != 0)
-            {
+            let new_array = if old_size > 0 {
                 let array = allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
                     .cast::<*mut u8>();
                 let array_slice = core::slice::from_raw_parts_mut(array, old_size as usize);
-                memline::store_first_edit(&mut buf);
-                for (i, (slot, &text)) in array_slice.iter_mut().zip(entry_lines.iter()).enumerate()
-                {
-                    let line = top + 1 + i as i32;
-                    *slot = memline::ml_dup_line(&mut buf, line);
-                    memline::reovim_ml_replace_current(line, text, true);
+                for (i, slot) in array_slice.iter_mut().enumerate() {
+                    *slot = memline::ml_dup_line(&mut buf, top + 1 + i as i32);
+                }
+                empty = old_size >= buf.as_ref().line_count();
+                memline::delete_lines_backwards(&mut buf, top + 1, old_size);
+                array
+            } else {
+                ptr::null_mut()
+            };
+            retired::check_cursor_lnum(curwin);
+            if !entry_lines.is_empty() {
+                for (i, &text) in entry_lines.iter().enumerate() {
+                    let line = top + i as i32;
+                    if empty && line == 0 {
+                        memline::reovim_ml_replace_current(1, text, true);
+                    } else {
+                        memline::reovim_ml_append_current(line, text, 0, 0);
+                    }
                     allocation::reovim_xfree(text.cast());
                 }
                 allocation::reovim_xfree((*entry).lines.cast());
-                memline::unmark_new_lines(&mut buf, top + 1, old_size);
-                if empties {
-                    memline::count_emptied_buffer(&mut buf);
-                }
-                if cursor_behind {
-                    (*cursor()).line = lines_between;
-                }
-                array
-            } else {
-                let array = if old_size > 0 {
-                    let array =
-                        allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
-                            .cast::<*mut u8>();
-                    let array_slice = core::slice::from_raw_parts_mut(array, old_size as usize);
-                    if old_size > 1 {
-                        for (i, slot) in array_slice.iter_mut().enumerate() {
-                            *slot = memline::ml_dup_line(&mut buf, top + 1 + i as i32);
-                        }
-                        if old_size >= buf.as_ref().line_count() {
-                            empty = true;
-                        }
-                        memline::reovim_ml_delete_range(buf.as_ptr(), top + 1, old_size, 0);
-                    } else {
-                        let line = top + 1;
-                        array_slice[0] = memline::ml_dup_line(&mut buf, line);
-                        if buf.as_ref().line_count() == 1 {
-                            empty = true;
-                        }
-                        memline::reovim_ml_delete_current(line, 0);
-                    }
-                    array
-                } else {
-                    ptr::null_mut()
-                };
-                retired::check_cursor_lnum(curwin);
-                if !entry_lines.is_empty() {
-                    for (i, &text) in entry_lines.iter().enumerate() {
-                        let line = top + i as i32;
-                        if empty && line == 0 {
-                            memline::reovim_ml_replace_current(1, text, true);
-                        } else {
-                            memline::reovim_ml_append_current(line, text, 0, 0);
-                        }
-                        allocation::reovim_xfree(text.cast());
-                    }
-                    allocation::reovim_xfree((*entry).lines.cast());
-                }
-                array
-            };
-            if empties {
-                memline::unmark_new_lines(&mut buf, 1, 1);
-                if first_marked {
-                    memline::mark_line(&mut buf, 1);
-                }
             }
             if old_size != new_size {
                 crate::upcalls::reovim_upcall_l5e_m_adjust(

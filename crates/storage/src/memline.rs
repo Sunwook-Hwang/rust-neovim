@@ -321,9 +321,9 @@ impl<'a> LockedDataBlock<'a> {
     }
 
     #[inline]
-    fn set_mark(&mut self, i: usize, marked: bool) {
-        let start = self.index(i) & MASK;
-        self.set_index(i, if marked { start | MARK } else { start });
+    fn set_mark(&mut self, i: usize) {
+        let v = self.index(i) | MARK;
+        self.set_index(i, v);
     }
 
     #[inline]
@@ -1649,14 +1649,6 @@ fn ml_begin_replace(buf: &mut LiveBufferMut<'_>, n: i32) {
     }
 }
 
-/// Counts the empty line that nvim leaves in a buffer between deleting all its lines and putting
-/// the new ones in, for a caller that replaces the lines one by one instead.
-pub fn count_emptied_buffer(buf: &mut LiveBufferMut<'_>) {
-    if buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
-        ml_deleted_len_live(buf, b"");
-    }
-}
-
 /// Second half of a replacement that `ml_begin_replace` started: the cache takes `text` over.
 fn ml_replace_finish_owned(
     buf: &mut LiveBufferMut<'_>,
@@ -1788,59 +1780,18 @@ fn ml_mark_live(buf: &mut LiveBufferMut<'_>, n: i32) {
     if lowest() == 0 || lowest() > n {
         set_lowest(n);
     }
-    ml_set_mark_live(buf, n, true);
-}
-
-/// Sets or takes away the `:global` mark of line `n`.
-fn ml_set_mark_live(buf: &mut LiveBufferMut<'_>, n: i32, marked: bool) {
-    if !crate::large_file::set_marked(buf.as_ref(), n, marked) {
-        let Some(mut handle) = ml_find_live(buf, n, 0x13) else {
-            return;
-        };
-        let index = (n - lines_mut(buf).low) as usize;
-        if let Some(mut db) = handle.lock_data() {
-            db.set_mark(index, marked);
-        }
-    }
-    lines_mut(buf).flags |= 4;
-}
-
-/// Stores an edited line that is still in the cache, as a deletion does, when that is what makes
-/// the byte offsets. Once they exist, a replacement counts from the stored line.
-pub fn store_first_edit(buf: &mut LiveBufferMut<'_>) {
-    if lines_mut(buf).chunks.is_none() {
-        ml_flush_live(buf, false);
-    }
-}
-
-/// Whether a running `:global` has still to visit line `n`.
-pub fn is_marked(buf: &mut LiveBufferMut<'_>, n: i32) -> bool {
-    if lowest() == 0 {
-        return false;
-    }
-    if let Some(marked) = crate::large_file::is_marked(buf.as_ref(), n) {
-        return marked;
+    if crate::large_file::set_marked(buf.as_ref(), n, true) {
+        lines_mut(buf).flags |= 4;
+        return;
     }
     let Some(mut handle) = ml_find_live(buf, n, 0x13) else {
-        return false;
+        return;
     };
     let index = (n - lines_mut(buf).low) as usize;
-    handle.lock_data().is_some_and(|db| db.is_marked(index))
-}
-
-/// Takes `count` lines from `first` on away from a running `:global`: they were replaced in place
-/// where nvim deletes them and adds new ones, which it does not visit.
-pub fn unmark_new_lines(buf: &mut LiveBufferMut<'_>, first: i32, count: i32) {
-    if lowest() != 0 {
-        for n in first..first + count {
-            ml_set_mark_live(buf, n, false);
-        }
+    if let Some(mut db) = handle.lock_data() {
+        db.set_mark(index);
     }
-}
-
-/// Marks line `n` of `buf` for a running `:global`.
-pub fn mark_line(buf: &mut LiveBufferMut<'_>, n: i32) {
-    ml_mark_live(buf, n);
+    lines_mut(buf).flags |= 4;
 }
 
 /// Marks line `n` of the current buffer for `:global`.
@@ -3134,6 +3085,18 @@ fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, fla
         deleted += k;
     }
     deleted
+}
+
+/// Deletes `count` lines from `first` on as undo does, the last one first. It matters when that empties
+/// the buffer: line 1 is then the one that is not deleted but replaced by an empty line.
+pub fn delete_lines_backwards(buf: &mut LiveBufferMut<'_>, first: i32, count: i32) {
+    if count >= lines_mut(buf).count {
+        ml_delete_range_live(buf, 2, count - 1, 0);
+        ml_flush_live(buf, false);
+        ml_delete_live(buf, 1, 0);
+    } else {
+        ml_delete_range_live(buf, first, count, 0);
+    }
 }
 
 /// Bulk-deletes up to `count` contiguous lines starting at 1-based `first` (`RS-088`).
