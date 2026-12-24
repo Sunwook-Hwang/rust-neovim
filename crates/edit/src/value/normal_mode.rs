@@ -9,18 +9,6 @@ use core::ptr;
 
 // Compile-time verification that `Command` (`cmdarg_T`) and `OperatorArguments` (`oparg_T`)
 // match the pinned C ABI offsets previously hardcoded as raw byte offsets in this module.
-const _: () = assert!(offset_of!(Command, operator) == 0);
-const _: () = assert!(offset_of!(Command, character) == 12);
-const _: () = assert!(offset_of!(Command, next) == 16);
-const _: () = assert!(offset_of!(Command, composing) == 20);
-const _: () = assert!(offset_of!(Command, composing_length) == 52);
-const _: () = assert!(offset_of!(Command, extra) == 56);
-const _: () = assert!(offset_of!(Command, operator_count) == 60);
-const _: () = assert!(offset_of!(Command, count) == 64);
-const _: () = assert!(offset_of!(Command, count_one) == 68);
-const _: () = assert!(offset_of!(Command, argument) == 72);
-const _: () = assert!(offset_of!(Command, result) == 76);
-const _: () = assert!(offset_of!(Command, search) == 80);
 
 const _: () = assert!(offset_of!(OperatorArguments, operation) == 0);
 const _: () = assert!(offset_of!(OperatorArguments, register) == 4);
@@ -83,16 +71,12 @@ fn fdo_ids_table() -> &'static [i32; 5] {
 
 #[inline]
 fn with_operator<R>(cap: &Command, f: impl FnOnce(&OperatorArguments) -> R) -> R {
-    // SAFETY: Caller passes a valid `Command` (`cmdarg_T`) with a live non-null `operator`.
-    let op = unsafe { &*cap.operator };
-    f(op)
+    f(&cap.operator)
 }
 
 #[inline]
 fn with_operator_mut<R>(cap: &mut Command, f: impl FnOnce(&mut OperatorArguments) -> R) -> R {
-    // SAFETY: Caller passes a valid `Command` (`cmdarg_T`) with a live non-null `operator`.
-    let op = unsafe { &mut *cap.operator };
-    f(op)
+    f(&mut cap.operator)
 }
 
 #[inline]
@@ -128,7 +112,7 @@ mod prefixes;
 mod replace;
 pub mod retired;
 pub(crate) use retired::host_retired as host;
-mod screen_motion;
+pub(crate) mod screen_motion;
 pub mod scrollbind;
 pub mod showcmd;
 pub(crate) mod state;
@@ -2928,7 +2912,7 @@ mod tests {
 
     #[test]
     fn clear_op_fields_resets_pending_operator_state() {
-        let mut op = crate::cursor::mouse::control::empty_operator_arguments();
+        let mut op = crate::input::buffer::OperatorArguments::empty();
         op.operation = OP_DELETE;
         op.register = i32::from(b'a');
         op.force = 2;

@@ -2045,7 +2045,7 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
     if error!=0 {host::open_error(CStr::from_ptr(name.cast()),error);retired::with_getchar_state(|s| s.curscript -= 1);return;}
     reovim_save_typebuf();
     if directly {
-        let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
+        let mut operator = crate::input::buffer::OperatorArguments::empty();
         let saved_mode = host::mode().get();
         let saved_restart = reovim_base::editor_globals::restart_edit();
         let saved_operation = reovim_base::editor_globals::finish_op();

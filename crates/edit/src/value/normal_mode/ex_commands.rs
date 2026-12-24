@@ -3,8 +3,7 @@ use super::*;
 use crate::{cursor::mouse::control::Command, input::buffer};
 
 pub fn reovim_nv_colon(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
-    // and cmdline/message/visual globals are initialized.
+    // SAFETY: Single-threaded editor runtime; cmdline/message/visual globals are initialized.
     unsafe {
         let key = cap.character == 4294940419_usize as i32;
         let lua = cap.character == 4294940675_usize as i32;
@@ -12,10 +11,9 @@ pub fn reovim_nv_colon(cap: &mut Command) {
             nv_operator(cap);
             return;
         }
-        let oa = cap.operator;
-        if (*oa).operation != OP_NOP {
-            (*oa).motion = 0;
-            (*oa).inclusive = false;
+        if cap.operator.operation != OP_NOP {
+            cap.operator.motion = 0;
+            cap.operator.inclusive = false;
         } else if cap.count != 0 && !key && !lua {
             crate::value::normal_mode::retired::stuffcharReadbuff(i32::from(b'.'));
             if cap.count > 1 {
@@ -30,27 +28,32 @@ pub fn reovim_nv_colon(cap: &mut Command) {
         let ok = if lua {
             buffer::reovim_map_execute_lua(true, false)
         } else {
-            crate::value::normal_mode::retired::callbacks::ex_input(key, (*oa).operation != OP_NOP)
+            crate::value::normal_mode::retired::callbacks::ex_input(
+                key,
+                cap.operator.operation != OP_NOP,
+            )
         };
         crate::message::reovim_msg_ext_set_trigger(c"".as_ptr().cast());
         if !ok {
-            clearop(&mut *oa);
-        } else if (*oa).operation != OP_NOP
-            && ((*oa).start.line > line_count()
-                || (*oa).start.col
-                    > crate::value::normal_mode::retired::callbacks::line_len((*oa).start.line)
+            clearop(&mut cap.operator);
+        } else if cap.operator.operation != OP_NOP
+            && (cap.operator.start.line > line_count()
+                || cap.operator.start.col
+                    > crate::value::normal_mode::retired::callbacks::line_len(
+                        cap.operator.start.line,
+                    )
                 || reovim_base::editor_globals::did_emsg() != 0)
         {
-            clearopbeep(&mut *oa);
+            clearopbeep(&mut cap.operator);
         }
     }
 }
 pub(super) use reovim_nv_colon as nv_colon;
 
 pub fn reovim_nv_zet_upper(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`.
+    // SAFETY: Single-threaded editor runtime.
     unsafe {
-        if checkclearopq(&mut *cap.operator) {
+        if checkclearopq(&mut cap.operator) {
             return;
         }
         let command = match u8::try_from(cap.next) {
@@ -62,7 +65,7 @@ pub fn reovim_nv_zet_upper(cap: &mut Command) {
                 _ => c"restart",
             },
             _ => {
-                clearopbeep(&mut *cap.operator);
+                clearopbeep(&mut cap.operator);
                 return;
             }
         };
@@ -71,11 +74,9 @@ pub fn reovim_nv_zet_upper(cap: &mut Command) {
 }
 
 pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
-    // and input/window globals are initialized.
+    // SAFETY: Single-threaded editor runtime; input/window globals are initialized.
     unsafe {
-        let oa = cap.operator;
-        if checkclearop(&mut *oa) {
+        if checkclearop(&mut cap.operator) {
             return false;
         }
         let mut count = *key - i32::from(b'0');
@@ -92,7 +93,7 @@ pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
                 count /= 10;
             } else if (48..=57).contains(&c) {
                 if !crate::text::append_digit(&mut count, c - 48) {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                     break;
                 }
             } else if c == 13 {
@@ -111,21 +112,19 @@ pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
                 *key = c;
                 return true;
             } else {
-                clearopbeep(&mut *oa);
+                clearopbeep(&mut cap.operator);
                 break;
             }
         }
-        (*oa).operation = OP_NOP;
+        cap.operator.operation = OP_NOP;
         false
     }
 }
 
 pub(super) fn nv_gotofile(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
-    // and `curbuf`/`curwin` are initialized.
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` are initialized.
     unsafe {
-        let oa = cap.operator;
-        if state::check_text_or_curbuf_locked(Some(&mut *oa)) {
+        if state::check_text_or_curbuf_locked(Some(&mut cap.operator)) {
             return;
         }
         if !crate::value::window::reovim_check_can_set_curbuf_disabled() {
@@ -134,7 +133,7 @@ pub(super) fn nv_gotofile(cap: &mut Command) {
         let mut line = -1;
         let path = crate::value::normal_mode::retired::grab_file_name(cap.count_one, &mut line);
         if path.is_null() {
-            clearop(&mut *oa);
+            clearop(&mut cap.operator);
             return;
         }
         if crate::options::host::buffer_is_changed()

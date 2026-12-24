@@ -7,15 +7,13 @@ use crate::{
 };
 
 pub fn reovim_nv_replace(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
-    // and cursor/buffer/redo globals are initialized.
+    // SAFETY: Single-threaded editor runtime; cursor/buffer/redo globals are initialized.
     unsafe {
-        let oa = cap.operator;
-        if checkclearop(&mut *oa) {
+        if checkclearop(&mut cap.operator) {
             return;
         }
         if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-            clearopbeep(&mut *oa);
+            clearopbeep(&mut cap.operator);
             return;
         }
         let mut literal = 0;
@@ -27,7 +25,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
         }
         let c = cap.next;
         if c < 0 {
-            clearopbeep(&mut *oa);
+            clearopbeep(&mut cap.operator);
             return;
         }
         if reovim_base::editor_globals::visual_active() {
@@ -61,7 +59,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
             ) < count
         {
-            clearopbeep(&mut *oa);
+            clearopbeep(&mut cap.operator);
             return;
         }
         if literal == 0
@@ -88,7 +86,15 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             crate::value::normal_mode::retired::stuffcharReadbuff(27);
             invoke_edit(cap, 1, i32::from(b'r'), 0);
         } else {
-            prep_redo((*oa).register, count, 0, i32::from(b'r'), 0, literal, 0);
+            prep_redo(
+                cap.operator.register,
+                count,
+                0,
+                i32::from(b'r'),
+                0,
+                literal,
+                0,
+            );
             const BUF_OP_START: reovim_state::typed_refs::FieldOffset<
                 reovim_state::typed_refs::BufferTag,
                 Position,

@@ -17,13 +17,6 @@ use retired::ops_hf;
 
 // Compile-time verification that `Command` (`cmdarg_T`) and `OperatorArguments` (`oparg_T`)
 // match the pinned C ABI offsets previously accessed via raw byte offsets.
-const _: () = assert!(offset_of!(Command, operator) == 0);
-const _: () = assert!(offset_of!(Command, character) == 12);
-const _: () = assert!(offset_of!(Command, next) == 16);
-const _: () = assert!(offset_of!(Command, count) == 64);
-const _: () = assert!(offset_of!(Command, count_one) == 68);
-const _: () = assert!(offset_of!(Command, argument) == 72);
-const _: () = assert!(offset_of!(Command, result) == 76);
 
 const _: () = assert!(offset_of!(OperatorArguments, operation) == 0);
 const _: () = assert!(offset_of!(OperatorArguments, register) == 4);
@@ -1715,10 +1708,10 @@ fn clear_oparg(oap: &mut crate::input::buffer::OperatorArguments) {
 export!(reovim_clear_oparg,(oap:*mut c_void) -> () => clear_oparg(&mut *oap.cast()));
 
 /// @return  true if "cap" is the ":" or the "<Cmd>" command character.
-fn is_ex_cmdchar(cap: &crate::cursor::mouse::control::Command) -> bool {
-    cap.character == i32::from(b':') || ops_hf::is_command_key(cap.character)
+fn is_ex_cmdchar(character: i32) -> bool {
+    character == i32::from(b':') || ops_hf::is_command_key(character)
 }
-export!(reovim_is_ex_cmdchar,(cap:*mut c_void) -> bool => is_ex_cmdchar(&*cap.cast()));
+export!(reovim_is_ex_cmdchar,(cap:*mut c_void) -> bool => is_ex_cmdchar((*cap.cast::<Command>()).character));
 
 /// Process the 'operatorfunc' option value.
 fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
@@ -3268,7 +3261,7 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
     };
     let mut min_pos = zero;
     let mut max_pos = zero;
-    let mut oparg = crate::cursor::mouse::control::empty_operator_arguments();
+    let mut oparg = crate::input::buffer::OperatorArguments::empty();
     let mut bd = BlockDef::default();
     let l_visual_active = reovim_base::editor_globals::visual_active();
     let l_visual_mode = reovim_base::editor_globals::visual_mode();
@@ -4388,13 +4381,13 @@ fn adjust_pending_fold_and_bounds(oap: &mut OperatorArguments) {
 }
 
 fn finish_pending_visual_selection(
-    oap: &mut OperatorArguments,
-    cap: &Command,
+    cap: &mut Command,
     gui_yank: bool,
     redo_yank: bool,
     include_line_break: bool,
     lbr_saved: bool,
 ) {
+    let oap = &mut cap.operator;
     get_op_vcol(oap, redo_visual_get().rv_vcol, true);
 
     if reovim_base::editor_globals::redo_visual_busy() == 0 && !gui_yank {
@@ -4456,7 +4449,7 @@ fn finish_pending_visual_selection(
                 cap.character,
                 cap.next,
             );
-        } else if !is_ex_cmdchar(cap) && !ops_hf::is_lua_key(cap.character) {
+        } else if !is_ex_cmdchar(cap.character) && !ops_hf::is_lua_key(cap.character) {
             let opchar = get_op_char(oap.operation);
             let extra_opchar = get_extra_op_char(oap.operation);
             let mut nc = if oap.operation == OP_REPLACE {
@@ -4598,10 +4591,9 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
     let finish_op = reovim_base::editor_globals::finish_op();
     let visual_active: bool = reovim_base::editor_globals::visual_active();
 
-    // SAFETY: `cap.operator` is a live `OperatorArguments` for the duration of this call;
-    // `curwin`/`curbuf`/redo buffers are live on the main editor thread.
+    // SAFETY: `curwin`/`curbuf`/redo buffers are live on the main editor thread.
     unsafe {
-        let oap: &mut OperatorArguments = &mut *cap.operator;
+        let mut oap = &mut cap.operator;
 
         // If an operation is pending, handle it...
         if (finish_op || visual_active) && oap.operation != OP_NOP {
@@ -4619,7 +4611,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
             // Only redo yank when 'y' flag is in 'cpoptions'.
             // Never redo "zf" (define fold).
             let vis_now: bool = reovim_base::editor_globals::visual_active();
-            let ex_or_lua = is_ex_cmdchar(cap) || ops_hf::is_lua_key(cap.character);
+            let ex_or_lua = is_ex_cmdchar(cap.character) || ops_hf::is_lua_key(cap.character);
             if (redo_yank || oap.operation != OP_YANK)
                 && ((!vis_now || oap.force != 0)
                     // Also redo Operator-pending Visual mode mappings.
@@ -4637,7 +4629,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     cap.next,
                 );
                 // the search pattern, command line or Lua reference that goes with it
-                ops_hf::redo_append_cmd(core::ptr::from_mut(cap).cast::<c_void>());
+                ops_hf::redo_append_cmd(cap.character, cap.search);
             }
 
             if reovim_base::editor_globals::redo_visual_busy() != 0 {
@@ -4726,13 +4718,13 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                 || reovim_base::editor_globals::redo_visual_busy() != 0
             {
                 finish_pending_visual_selection(
-                    oap,
                     cap,
                     gui_yank,
                     redo_yank,
                     include_line_break,
                     lbr_saved,
                 );
+                oap = &mut cap.operator;
             }
 
             // Include the trailing byte of a multi-byte char.

@@ -70,14 +70,14 @@ macro_rules! entry {
 }
 type Window = *mut c_void;
 entry!("do_mouse",entry_do_mouse,(oap:*mut OperatorArguments,c:i32,dir:i32,count:i32,fixindent:bool)->bool,
-    click::reovim_do_mouse(oap,c,dir,count,fixindent));
+    click::reovim_do_mouse(oap.as_mut(),c,dir,count,fixindent));
 entry!("ins_mouse",entry_ins_mouse,(c:i32)->(),safe click::reovim_ins_mouse(c));
-entry!("do_mousescroll",entry_do_mousescroll,(cap:*mut control::Command)->(),control::reovim_do_mousescroll(cap));
+entry!("do_mousescroll",entry_do_mousescroll,(cap:*mut control::Command)->(),control::do_mousescroll(&mut *cap));
 entry!("ins_mousescroll",entry_ins_mousescroll,(dir:i32)->(),safe control::reovim_ins_mousescroll(dir));
 entry!("is_mouse_key",entry_is_mouse_key,(c:i32)->bool,safe super::reovim_is_mouse_key(c));
 entry!("reset_dragwin",entry_reset_dragwin,()->(),safe super::reovim_reset_dragwin());
 entry!("jump_to_mouse",entry_jump_to_mouse,(flags:i32,inclusive:*mut bool,which_button:i32)->i32,
-    jump::reovim_jump_to_mouse(flags,inclusive,which_button));
+    jump::reovim_jump_to_mouse(flags,inclusive.as_mut(),which_button));
 entry!("nv_mousescroll",entry_nv_mousescroll,(cap:*mut control::Command)->(),control::reovim_nv_mousescroll(&mut *cap));
 entry!("nv_mouse",entry_nv_mouse,(cap:*mut control::Command)->(),click::reovim_nv_mouse(&mut *cap));
 entry!("mouse_comp_pos",entry_mouse_comp_pos,(w:Window,row:*mut i32,col:*mut i32,lnum:*mut i32)->bool,

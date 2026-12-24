@@ -1,7 +1,7 @@
 //! Normal-state entry, command preparation and checks before waiting for input.
 pub(super) mod commands;
 use super::*;
-use crate::cursor::mouse::control::{Command, empty_operator_arguments};
+use crate::cursor::mouse::control::Command;
 use crate::input::{buffer, buffer::OperatorArguments, state::VimState};
 use crate::startup::globals_retired as globals;
 use crate::value::normal_mode::retired::callbacks::{self, read_global, swap_global, write_global};
@@ -19,7 +19,6 @@ pub struct NormalState {
     cmdwin: bool,
     noexmode: bool,
     toplevel: bool,
-    oa: OperatorArguments,
     ca: Command,
     mapped_len: i32,
     old_mapped_len: i32,
@@ -30,9 +29,7 @@ pub struct NormalState {
 }
 
 const _: () = {
-    assert!(size_of::<NormalState>() == 232);
-    assert!(offset_of!(NormalState, oa) == 24 && offset_of!(NormalState, ca) == 112);
-    assert!(offset_of!(NormalState, mapped_len) == 200 && offset_of!(NormalState, old_pos) == 220);
+    assert!(offset_of!(NormalState, state) == 0);
 };
 
 impl NormalState {
@@ -50,7 +47,6 @@ impl NormalState {
             cmdwin: false,
             noexmode: false,
             toplevel: false,
-            oa: empty_operator_arguments(),
             ca: Command::empty(),
             mapped_len: 0,
             old_mapped_len: 0,
@@ -95,7 +91,7 @@ pub fn reovim_normal_enter(cmdwin: bool, noexmode: bool) {
     storage.cmdwin = cmdwin;
     storage.noexmode = noexmode;
     storage.toplevel = (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
-    let _oap_guard = super::CurrentOapGuard::push((&raw mut storage.oa).cast());
+    let _oap_guard = super::CurrentOapGuard::push((&raw mut storage.ca.operator).cast());
     crate::input::state::reovim_state_enter(&mut storage.state);
 }
 
@@ -143,23 +139,22 @@ fn is_curbuf_locked() -> bool {
 }
 
 fn normal_prepare(s: &mut NormalState) {
-    s.ca = Command::empty();
-    s.ca.operator = &raw mut s.oa;
+    s.ca.next_command();
     s.ca.operator_count = reovim_base::editor_globals::opcount();
-    let finishing = s.oa.operation != OP_NOP;
+    let finishing = s.ca.operator.operation != OP_NOP;
     if reovim_base::editor_globals::replace_finish_op(finishing) != finishing {
         ui_cursor_shape();
     }
     crate::input::state::reovim_may_trigger_modechanged();
-    s.set_prevcount = !reovim_base::editor_globals::finish_op() && s.oa.register == 0;
+    s.set_prevcount = !reovim_base::editor_globals::finish_op() && s.ca.operator.register == 0;
     if s.set_prevcount {
         s.ca.operator_count = 0;
     }
-    if s.oa.previous_operator_count > 0 || s.oa.previous_count > 0 {
-        s.ca.operator_count = s.oa.previous_operator_count;
-        s.ca.count = s.oa.previous_count;
-        s.oa.previous_operator_count = 0;
-        s.oa.previous_count = 0;
+    if s.ca.operator.previous_operator_count > 0 || s.ca.operator.previous_count > 0 {
+        s.ca.operator_count = s.ca.operator.previous_operator_count;
+        s.ca.count = s.ca.operator.previous_count;
+        s.ca.operator.previous_operator_count = 0;
+        s.ca.operator.previous_count = 0;
     }
     s.mapped_len = buffer::reovim_typebuf_maplen();
     let _ = replace_mode_state(0x1001); // MODE_NORMAL_BUSY
@@ -171,11 +166,11 @@ fn normal_prepare(s: &mut NormalState) {
 pub fn reovim_normal_cmd(oap: &mut OperatorArguments, toplevel: bool) {
     let mut storage = NormalState::new();
     storage.toplevel = toplevel;
-    core::mem::swap(&mut storage.oa, oap);
+    core::mem::swap(&mut storage.ca.operator, oap);
     normal_prepare(&mut storage);
     let key = buffer::reovim_safe_vgetc();
     commands::normal_execute_state(&mut storage, key);
-    core::mem::swap(&mut storage.oa, oap);
+    core::mem::swap(&mut storage.ca.operator, oap);
 }
 
 pub(super) fn check_text_locked(oa: Option<&mut OperatorArguments>) -> bool {
@@ -242,7 +237,7 @@ fn normal_need_additional_char(s: &NormalState) -> bool {
     needs_additional_char_for(
         command_flags(s.idx),
         s.ca.character,
-        s.oa.operation != OP_NOP,
+        s.ca.operator.operation != OP_NOP,
         reovim_base::editor_globals::reg_recording(),
         reovim_base::editor_globals::reg_executing(),
         reovim_base::editor_globals::visual_active(),
@@ -267,7 +262,7 @@ fn normal_handle_special_visual_command(s: &mut NormalState) -> bool {
             unshift_special(&mut s.ca);
             refresh_index(s);
             if s.idx < 0 {
-                clearopbeep(&mut s.oa);
+                clearopbeep(&mut s.ca.operator);
                 return true;
             }
         } else if flags & NV_SSS != 0 {
@@ -453,7 +448,7 @@ fn normal_get_command_count(s: &mut NormalState) -> bool {
         }
         count_key(s, true);
     }
-    if s.c == 23 && !s.ctrl_w && s.oa.operation == OP_NOP {
+    if s.c == 23 && !s.ctrl_w && s.ca.operator.operation == OP_NOP {
         s.ctrl_w = true;
         s.ca.operator_count = s.ca.count;
         s.ca.count = 0;
@@ -483,14 +478,14 @@ fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
             && !visual
             && reovim_base::editor_globals::msg_scroll() != 0
             && reovim_base::editor_globals::emsg_on_display()))
-        && s.oa.register == 0
+        && s.ca.operator.register == 0
         && s.ca.result & CA_COMMAND_BUSY == 0
         && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
         && crate::value::normal_mode::retired::callbacks::typed()
         && reovim_base::editor_globals::emsg_silent() == 0
         && !reovim_base::editor_globals::in_assert_fails()
         && !reovim_base::editor_globals::did_wait_return()
-        && s.oa.operation == OP_NOP
+        && s.ca.operator.operation == OP_NOP
 }
 
 struct KeptMessageGuard {

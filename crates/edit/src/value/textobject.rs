@@ -166,14 +166,7 @@ fn showmode() {
 
 #[inline]
 fn findmatch_pos(what: i32, flags: Option<i32>) -> Option<Position> {
-    // SAFETY: Main-thread editor runtime; `curwin`/`curbuf` are live and non-null return is a valid `Position`.
-    unsafe {
-        let pos = match flags {
-            Some(f) => retired::findmatchlimit(ptr::null_mut(), what, f, 0),
-            None => retired::findmatch(ptr::null_mut(), what),
-        };
-        if pos.is_null() { None } else { Some(*pos) }
-    }
+    crate::search::patterns::find_match_limit(None, what, flags.unwrap_or(0), 0)
 }
 
 #[inline]
@@ -945,7 +938,7 @@ fn lt(a: Position, b: Position) -> bool {
 
 /// Find word under cursor, cursor at end.
 /// Used while an operator is pending, and in Visual mode.
-fn current_word(
+pub(crate) fn current_word(
     oap: &mut crate::input::buffer::OperatorArguments,
     mut count: i32,
     include: bool,
@@ -1092,7 +1085,7 @@ export!(reovim_current_word,(oap:*mut c_void,count:i32,include:bool,bigword:bool
 
 /// Find sentence(s) under the cursor, cursor at end.
 /// When Visual active, extend it by one or more sentences.
-fn current_sent(
+pub(crate) fn current_sent(
     oap: &mut crate::input::buffer::OperatorArguments,
     mut count: i32,
     include: bool,
@@ -1267,7 +1260,7 @@ export!(reovim_current_sent,(oap:*mut c_void,count:i32,include:bool) -> i32 => c
 
 /// Go to the "count"th enclosing block ("what" opens it, "other" closes it).
 /// "include" selects the delimiters as well.
-fn current_block(
+pub(crate) fn current_block(
     oap: &mut crate::input::buffer::OperatorArguments,
     mut count: i32,
     include: bool,
@@ -1505,7 +1498,7 @@ fn in_html_tag(end_tag: bool) -> bool {
 }
 
 /// Find tag block under the cursor, cursor at end.
-fn current_tagblock(
+pub(crate) fn current_tagblock(
     oap: &mut crate::input::buffer::OperatorArguments,
     count_arg: i32,
     include: bool,
@@ -1715,7 +1708,7 @@ const MT_LINE_WISE: i32 = 1;
 
 /// Find paragraph(s) under the cursor, cursor at end.
 /// "type" is 'p' for paragraph, 'S' for section (not implemented).
-fn current_par(
+pub(crate) fn current_par(
     oap: &mut crate::input::buffer::OperatorArguments,
     count: i32,
     include: bool,
@@ -1976,7 +1969,7 @@ fn find_prev_quote_bytes(
 
 /// Find quote under the cursor, cursor at end.
 /// Returns true if found, else false.
-fn current_quote(
+pub(crate) fn current_quote(
     oap: &mut crate::input::buffer::OperatorArguments,
     count: i32,
     include: bool,

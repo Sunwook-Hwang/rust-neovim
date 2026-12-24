@@ -573,14 +573,12 @@ pub(crate) fn reovim_ops_is_lua_key(c: i32) -> bool {
     c == K_LUA
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void) {
-    // SAFETY: Caller passes a valid `Command` (`cmdarg_T*`) pointer on the main editor thread.
+pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(cmdchar: i32, search: *mut u8) {
+    // SAFETY: `search` is the NUL-terminated pattern of the `/` or `?` command being recorded.
     unsafe {
-        let cap = &*p.cast::<Command>();
-        let cmdchar = cap.character;
         if cmdchar == i32::from(b'/') || cmdchar == i32::from(b'?') {
             if !super::cpo_has(super::cpo::REDO) {
-                AppendToRedobuffLit(cap.search, -1);
+                AppendToRedobuffLit(search, -1);
             }
             AppendToRedobuff(s(c"\n"));
         } else if cmdchar == i32::from(b':') || cmdchar == K_COMMAND {

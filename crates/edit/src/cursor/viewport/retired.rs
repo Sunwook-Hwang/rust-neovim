@@ -106,12 +106,7 @@ entry!("scroll_cursor_bot",entry_scroll_cursor_bot,(w:Window,min_scroll:i32,set_
 entry!("scroll_cursor_halfway",entry_scroll_cursor_halfway,(w:Window,atend:bool,prefer_above:bool)->(),
     scroll::reovim_scroll_cursor_halfway(w,atend,prefer_above));
 entry!("cursor_correct",entry_cursor_correct,(w:Window)->(),scroll::reovim_cursor_correct(w));
-entry!("pagescroll",entry_pagescroll,(dir:i32,count:i32,half:bool)->i32,{
-    // `oparg_T oa = {0}; cmdarg_T ca = {.oap = &oa};`
-    let mut operator = OperatorScratch([0; 84]);
-    let mut command = CommandScratch { operator: &raw mut operator, rest: [0; 80] };
-    scroll::reovim_pagescroll(dir,count,half,(&raw mut operator).cast(),(&raw mut command).cast())
-});
+entry!(safe "pagescroll",entry_pagescroll,(dir:i32,count:i32,half:bool)->i32,scroll::pagescroll(dir,count,half));
 entry!(safe "do_check_cursorbind",entry_do_check_cursorbind,()->(),scroll::reovim_do_check_cursorbind());
 
 /// `lineoff_T` of the retired file, which the scroll owner reads through `LineOffset`.

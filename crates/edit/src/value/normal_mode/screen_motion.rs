@@ -123,13 +123,11 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
 pub(super) use reovim_nv_screengo as nv_screengo;
 
 pub fn reovim_nv_g_home_m_cmd(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
-    // and `curwin`/cursor globals are initialized.
+    // SAFETY: Single-threaded editor runtime; `curwin`/cursor globals are initialized.
     unsafe {
         let w = *crate::value::normal_mode::host::current_win();
-        let oa = cap.operator;
-        (*oa).motion = 0;
-        (*oa).inclusive = false;
+        cap.operator.motion = 0;
+        cap.operator.inclusive = false;
         let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::VIEW_WIDTH);
         let wrap = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -195,11 +193,10 @@ pub fn reovim_nv_g_home_m_cmd(cap: &mut Command) {
 pub(super) use reovim_nv_g_home_m_cmd as nv_g_home_m_cmd;
 
 pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
-    // and `curwin`/cursor globals are initialized.
+    // SAFETY: Single-threaded editor runtime; `curwin`/cursor globals are initialized.
     unsafe {
         let w = *crate::value::normal_mode::host::current_win();
-        let oa = &mut *cap.operator;
+        let oa = &mut cap.operator;
         oa.motion = 0;
         oa.inclusive = true;
         let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -269,12 +266,10 @@ pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
 }
 
 pub fn reovim_nv_scroll(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
-    // and `curwin`/cursor globals are initialized.
+    // SAFETY: Single-threaded editor runtime; `curwin`/cursor globals are initialized.
     unsafe {
         let w = *crate::value::normal_mode::host::current_win();
-        let oa = cap.operator;
-        (*oa).motion = 1;
+        cap.operator.motion = 1;
         crate::value::normal_mode::retired::setpcmark();
         let pos = cursor();
         let top = || {
@@ -355,7 +350,7 @@ pub fn reovim_nv_scroll(cap: &mut Command) {
             }
             (*pos).line = (top() + n).min(line_count());
         }
-        if (*oa).operation == OP_NOP {
+        if cap.operator.operation == OP_NOP {
             vp::scroll::reovim_cursor_correct(w);
         }
         crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);

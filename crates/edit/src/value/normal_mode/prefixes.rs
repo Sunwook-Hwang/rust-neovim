@@ -6,10 +6,8 @@ use crate::{
 };
 
 pub fn reovim_nv_g_cmd(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
-    // and key/window/visual/operator globals are initialized.
+    // SAFETY: Single-threaded editor runtime; key/window/visual/operator globals are initialized.
     unsafe {
-        let oa = cap.operator;
         let key = cap.next;
         // Normalize only for dispatch. Helpers still see the original keypad key.
         let dispatch = if key == *crate::value::normal_mode::host::keys().add(K_BS) {
@@ -39,7 +37,7 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
                     cap.next = 0;
                     nv_addsub(cap);
                 } else {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
             }
             Some(b'R') => {
@@ -63,7 +61,7 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
                     key == i32::from(b'n'),
                 ) == 0
                 {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
             }
             Some(b'j' | b'k') => {
@@ -75,29 +73,29 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
                     != 0
                 {
                     screen_motion::nv_screengo(
-                        &mut *oa,
+                        &mut cap.operator,
                         if down { FORWARD } else { BACKWARD },
                         cap.count_one,
                         false,
                     )
                 } else {
-                    (*oa).motion = MT_LINE_WISE;
+                    cap.operator.motion = MT_LINE_WISE;
                     let step = if down {
                         crate::value::normal_mode::retired::callbacks::cursor_down_cb
                     } else {
                         crate::value::normal_mode::retired::callbacks::cursor_up_cb
                     };
-                    step(cap.count_one, (*oa).operation == OP_NOP)
+                    step(cap.count_one, cap.operator.operation == OP_NOP)
                 };
                 if !moved {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
             }
             Some(b'J') => nv_join(cap),
             Some(b'^' | b'0' | b'm') => screen_motion::nv_g_home_m_cmd(cap),
             Some(b'M') => {
-                (*oa).motion = MT_CHAR_WISE;
-                (*oa).inclusive = false;
+                cap.operator.motion = MT_CHAR_WISE;
+                cap.operator.inclusive = false;
                 let length = plines::reovim_linetabsize(
                     *crate::value::normal_mode::host::current_win(),
                     (*cursor()).line,
@@ -116,23 +114,23 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
             Some(b'$') => screen_motion::nv_g_dollar_cmd(cap),
             Some(b'*' | b'#' | 0xa3 | 29 | b']') => ident::nv_ident(cap),
             Some(b'e' | b'E') => {
-                (*oa).motion = MT_CHAR_WISE;
+                cap.operator.motion = MT_CHAR_WISE;
                 set_curswant_later(true);
-                (*oa).inclusive = true;
+                cap.operator.inclusive = true;
                 if crate::value::textobject::reovim_bckend_word(
                     cap.count_one,
                     key == i32::from(b'E'),
                     false,
                 ) == 0
                 {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
             }
             Some(7) => crate::value::operators::reovim_cursor_pos_info(ptr::null_mut()),
             Some(b'i') => nv_gi_cmd(cap),
             Some(b'I') => {
                 crate::value::normal_mode::retired::beginline(0);
-                if !checkclearopq(&mut *oa) {
+                if !checkclearopq(&mut cap.operator) {
                     invoke_edit(cap, 0, i32::from(b'g'), 0);
                 }
             }
@@ -162,18 +160,20 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
             }
             Some(b'q' | b'w' | b'~' | b'u' | b'U' | b'?' | b'@') => {
                 if matches!(k, Some(b'q' | b'w')) {
-                    (*oa).cursor_start = *cursor();
+                    cap.operator.cursor_start = *cursor();
                 }
                 nv_operator(cap);
             }
-            Some(b'd' | b'D') => ident::nv_gd(&mut *oa, key, cap.count),
+            Some(b'd' | b'D') => ident::nv_gd(&mut cap.operator, key, cap.count),
             Some(b'p' | b'P') => nv_put(cap),
             Some(b'o') => {
-                (*oa).inclusive = false;
+                cap.operator.inclusive = false;
                 crate::value::normal_mode::retired::goto_byte(cap.count);
             }
             Some(b'Q') => {
-                if !state::check_text_locked(Some(&mut *oa)) && !checkclearopq(&mut *oa) {
+                if !state::check_text_locked(Some(&mut cap.operator))
+                    && !checkclearopq(&mut cap.operator)
+                {
                     crate::value::normal_mode::retired::do_exmode();
                 }
             }
@@ -184,7 +184,7 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
                 nv_pcmark(cap);
             }
             Some(b't' | b'T') => {
-                if !checkclearop(&mut *oa) {
+                if !checkclearop(&mut cap.operator) {
                     crate::value::normal_mode::retired::goto_tabpage(if k == Some(b't') {
                         cap.count
                     } else {
@@ -193,13 +193,14 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
                 }
             }
             Some(9) => {
-                if !checkclearop(&mut *oa) && !crate::value::window::reovim_goto_tabpage_lastused()
+                if !checkclearop(&mut cap.operator)
+                    && !crate::value::window::reovim_goto_tabpage_lastused()
                 {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
             }
             Some(b'+' | b'-') => {
-                if !checkclearopq(&mut *oa) {
+                if !checkclearopq(&mut cap.operator) {
                     crate::value::normal_mode::retired::callbacks::undo_timeline(
                         if k == Some(b'-') {
                             -cap.count_one
@@ -219,14 +220,14 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
                 if ignored[1..11].contains(&key) || ignored[15..21].contains(&key) {
                     reovim_base::editor_globals::set_mod_mask(MOD_MASK_CTRL);
                     crate::cursor::mouse::click::reovim_do_mouse(
-                        oa,
+                        Some(&mut cap.operator),
                         key,
                         BACKWARD,
                         cap.count_one,
                         false,
                     );
                 } else {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
             }
         }
@@ -235,10 +236,8 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
 pub(super) use reovim_nv_g_cmd as nv_g_cmd;
 
 pub fn reovim_nv_zet(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
-    // and fold/window/cursor globals are initialized.
+    // SAFETY: Single-threaded editor runtime; fold/window/cursor globals are initialized.
     unsafe {
-        let oa = cap.operator;
         let old_enabled = load::<i32>(
             *crate::value::normal_mode::host::current_win(),
             crate::fold::host::enabled(),
@@ -258,7 +257,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
         if !matches!(original, Some(b'f' | b'F' | b'j' | b'k'))
             && !(reovim_base::editor_globals::visual_active()
                 && matches!(original, Some(b'd' | b'c' | b'C' | b'o' | b'O')))
-            && checkclearop(&mut *oa)
+            && checkclearop(&mut cap.operator)
         {
             return;
         }
@@ -405,12 +404,12 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     cap.next = i32::from(b'f');
                     nv_operator(cap);
                     *enabled() = 1;
-                    if key == Some(b'F') && (*oa).operation == 19 {
+                    if key == Some(b'F') && cap.operator.operation == 19 {
                         nv_operator(cap);
                         reovim_base::editor_globals::set_finish_op(true);
                     }
                 } else {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
             }
             Some(b'd' | b'D') => {
@@ -504,7 +503,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     count,
                 ) == 0
                 {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
             }
             Some(b'u' | b'g' | b'w' | b'G' | b'W') => {
@@ -513,11 +512,11 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                 }
             }
             Some(b'=') => {
-                if !checkclearop(&mut *oa) {
+                if !checkclearop(&mut cap.operator) {
                     crate::value::normal_mode::retired::spell_suggest(cap.count);
                 }
             }
-            _ => clearopbeep(&mut *oa),
+            _ => clearopbeep(&mut cap.operator),
         }
         if old_enabled != *enabled() {
             if fold::reovim_fold_method_diff(win())

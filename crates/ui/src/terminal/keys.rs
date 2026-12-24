@@ -48,56 +48,6 @@ use super::vterm::keyboard::{
     KEY_KP_PLUS, KEY_LEFT, KEY_NONE, KEY_PAGEDOWN, KEY_PAGEUP, KEY_RIGHT, KEY_TAB, KEY_UP,
 };
 
-const fn empty_operator_args() -> OperatorArguments {
-    let zero_pos = reovim_base::Position {
-        line: 0,
-        col: 0,
-        extra: 0,
-    };
-    OperatorArguments {
-        operation: 0,
-        register: 0,
-        motion: 0,
-        force: 0,
-        use_register_one: false,
-        inclusive: false,
-        end_adjusted: false,
-        start: zero_pos,
-        end: zero_pos,
-        cursor_start: zero_pos,
-        line_count: 0,
-        empty: false,
-        visual: false,
-        start_column: 0,
-        end_column: 0,
-        previous_operator_count: 0,
-        previous_count: 0,
-        exclude_whitespace: false,
-    }
-}
-
-const fn empty_mouse_command(
-    operator: *mut OperatorArguments,
-    character: i32,
-    argument: i32,
-) -> Command {
-    Command {
-        operator,
-        prefix: 0,
-        character,
-        next: 0,
-        composing: [0u8; 32],
-        composing_length: 0,
-        extra: 0,
-        operator_count: 0,
-        count: 0,
-        count_one: 0,
-        argument,
-        result: 0,
-        search: core::ptr::null_mut(),
-    }
-}
-
 /// Inverse of `simplify_key`: a modified special key such as `<S-Del>` becomes the plain
 /// key plus its `MOD_MASK_*` bit, from the `modifier_keys_table` rows
 /// (modifier, key bytes, plain key bytes). Neovim 5eb59f083b.
@@ -312,10 +262,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                     .get()
                     .cast::<Terminal>() = win;
                 *CURBUF = win_buf;
-                let mut op = empty_operator_args();
-                clear_oparg((&raw mut op).cast());
-                let mut cmd = empty_mouse_command(&raw mut op, c, dir);
-                do_mousescroll(&raw mut cmd);
+                do_mousescroll(&mut Command {
+                    character: c,
+                    argument: dir,
+                    ..Command::empty()
+                });
                 let curwin = crate::value::window::host::curwin_live()
                     .map_or(ptr::null_mut(), |w| w.as_ptr());
                 write(curwin, h.redraw, true);
@@ -344,24 +295,5 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
             ungetchars(len);
         }
         true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn empty_operator_args_and_mouse_command_without_unsafe() {
-        let mut op = empty_operator_args();
-        assert_eq!(op.operation, 0);
-        assert_eq!(op.start.line, 0);
-        assert!(!op.inclusive && !op.visual);
-
-        let cmd = empty_mouse_command(&raw mut op, K_MOUSEUP, 7);
-        assert_eq!(cmd.character, K_MOUSEUP);
-        assert_eq!(cmd.argument, 7);
-        assert!(cmd.search.is_null());
-        assert_eq!(cmd.composing_length, 0);
     }
 }

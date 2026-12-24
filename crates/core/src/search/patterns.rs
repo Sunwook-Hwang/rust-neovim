@@ -6,6 +6,7 @@ pub(crate) mod path;
 pub mod retired;
 #[path = "state.rs"]
 pub mod state;
+use crate::value::abi_types::{CommandArguments, OperatorArguments};
 pub use crate::value::abi_types::{SearchOffset as Offset, SearchPattern as Pattern};
 pub use path::reovim_find_pattern_in_path;
 #[repr(C)]
@@ -60,27 +61,6 @@ pub struct SearchArgs {
 }
 const SEARCHHOST_CHAR_CAPACITY: usize = 33;
 
-#[repr(C)]
-struct SearchCmdArg {
-    operator: *mut crate::value::abi_types::OperatorArguments,
-    _prefix: i32,
-    _character: i32,
-    next: i32,
-    composing: [u8; 32],
-    composing_length: i32,
-    _extra: i32,
-    _operator_count: i32,
-    _count: i32,
-    count_one: i32,
-    argument: i32,
-}
-
-const _: () = assert!(core::mem::offset_of!(SearchCmdArg, operator) == 0);
-const _: () = assert!(core::mem::offset_of!(SearchCmdArg, next) == 16);
-const _: () = assert!(core::mem::offset_of!(SearchCmdArg, composing) == 20);
-const _: () = assert!(core::mem::offset_of!(SearchCmdArg, composing_length) == 52);
-const _: () = assert!(core::mem::offset_of!(SearchCmdArg, count_one) == 68);
-const _: () = assert!(core::mem::offset_of!(SearchCmdArg, argument) == 72);
 /// `FDO_SEARCH`.
 pub(crate) const FOLD_SEARCH: u32 = 64;
 
@@ -1032,7 +1012,7 @@ fn run_char_search(
     mut dir: i32,
     count: i32,
     mut until: bool,
-    op: &mut crate::value::abi_types::OperatorArguments,
+    op: &mut OperatorArguments,
 ) -> bool {
     let mut stop = true;
     if c != 0 {
@@ -1101,29 +1081,26 @@ fn run_char_search(
     write_cursor(pos);
     true
 }
-/// # Safety
-/// Caller passes a valid `cmdarg_T` pointer with a live `operator` on the editor main thread.
-pub unsafe fn reovim_searchc(cap: *mut c_void, until: bool) -> i32 {
-    // SAFETY: Caller passes a valid `cmdarg_T` (`SearchCmdArg`) with a valid `operator` pointer.
-    let (cmd, op) = unsafe {
-        let cmd = &*cap.cast::<SearchCmdArg>();
-        (cmd, &mut *cmd.operator)
-    };
-    let composing_len = cmd.composing_length;
-    let composing = if composing_len != 0 {
-        &cmd.composing[..(composing_len.max(0) as usize).min(cmd.composing.len())]
-    } else {
-        &[]
-    };
-    i32::from(run_char_search(
-        cmd.next,
+/// `f`, `F`, `t` and `T`, and with `next` NUL the repeats `;` and `,`: move the cursor to the
+/// character that `command` names.
+pub fn search_char(command: &mut CommandArguments, until: bool) -> bool {
+    let len = usize::try_from(command.composing_length).unwrap_or(0);
+    let composing = &command.composing[..len.min(command.composing.len())];
+    run_char_search(
+        command.next,
         composing,
-        composing_len,
-        cmd.argument,
-        cmd.count_one,
+        command.composing_length,
+        command.argument,
+        command.count_one,
         until,
-        op,
-    ))
+        &mut command.operator,
+    )
+}
+/// # Safety
+/// `cap` must point to a valid `CommandArguments` that nothing else uses during the call.
+pub unsafe fn reovim_searchc(cap: *mut c_void, until: bool) -> i32 {
+    // SAFETY: Caller passes a valid, unshared `CommandArguments`.
+    i32::from(search_char(unsafe { &mut *cap.cast() }, until))
 }
 fn is_zero_width(
     pattern_opt: Option<&[u8]>,
@@ -4030,6 +4007,20 @@ fn findmatchlimit_pos(
     };
     (found.then_some(pos), set_motion)
 }
+/// Find the match of the item under or after the cursor, or of `init`. An operator that waits for
+/// this motion becomes linewise when the match asks for it.
+pub fn find_match_limit(
+    operator: Option<&mut OperatorArguments>,
+    init: i32,
+    flags: i32,
+    maxtravel: i64,
+) -> Option<crate::value::mbyte::Position> {
+    let (found, linewise) = findmatchlimit_pos(init, flags, maxtravel);
+    if linewise && let Some(operator) = operator {
+        operator.motion = 1;
+    }
+    found
+}
 /// # Safety
 /// `oap` must be null or a valid writable `OperatorArguments` pointer on the main thread.
 pub unsafe fn reovim_findmatchlimit(
@@ -4038,14 +4029,9 @@ pub unsafe fn reovim_findmatchlimit(
     flags: i32,
     maxtravel: i64,
 ) -> *mut crate::value::mbyte::Position {
-    let (pos_opt, set_motion) = findmatchlimit_pos(init, flags, maxtravel);
-    if set_motion && !oap.is_null() {
-        // SAFETY: Caller passes a valid mutable `OperatorArguments` pointer when `oap` is non-null.
-        unsafe {
-            (*oap.cast::<crate::value::abi_types::OperatorArguments>()).motion = 1;
-        }
-    }
-    match pos_opt {
+    // SAFETY: Caller passes null or a valid, unshared `OperatorArguments`.
+    let operator = unsafe { oap.cast::<OperatorArguments>().as_mut() };
+    match find_match_limit(operator, init, flags, maxtravel) {
         Some(pos) => retired::set_match_position(pos),
         None => ptr::null_mut(),
     }
@@ -5098,15 +5084,8 @@ mod tests {
     }
 
     #[test]
-    fn search_cmd_arg_offsets_and_searchcount_entries_match_expected() {
-        use super::{SearchCmdArg, SearchStat, searchcount_stat_entries};
-        assert_eq!(core::mem::offset_of!(SearchCmdArg, operator), 0);
-        assert_eq!(core::mem::offset_of!(SearchCmdArg, next), 16);
-        assert_eq!(core::mem::offset_of!(SearchCmdArg, composing), 20);
-        assert_eq!(core::mem::offset_of!(SearchCmdArg, composing_length), 52);
-        assert_eq!(core::mem::offset_of!(SearchCmdArg, count_one), 68);
-        assert_eq!(core::mem::offset_of!(SearchCmdArg, argument), 72);
-
+    fn searchcount_entries_match_expected() {
+        use super::{SearchStat, searchcount_stat_entries};
         let stat = SearchStat {
             current: 2,
             count: 7,

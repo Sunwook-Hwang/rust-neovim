@@ -3,10 +3,8 @@ use super::*;
 use crate::{cursor::mouse::control::Command, input::buffer, search::patterns, spell::navigation};
 
 fn nv_bracket_block(cap: &mut Command, old: Position) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
-    // and `curwin`/cursor/fold globals are initialized.
+    // SAFETY: Single-threaded editor runtime; `curwin`/cursor/fold globals are initialized.
     unsafe {
-        let oa = cap.operator;
         if cap.next == i32::from(b'*') {
             cap.next = i32::from(b'/');
         }
@@ -14,17 +12,15 @@ fn nv_bracket_block(cap: &mut Command, old: Position) {
         let method = matches!(u8::try_from(cap.next), Ok(b'm' | b'M'));
         let brace = if backward { b'{' } else { b'}' };
         let target = if method { i32::from(brace) } else { cap.next };
-        let find = move || {
-            let p =
-                patterns::reovim_findmatchlimit(oa.cast(), target, if backward { 1 } else { 2 }, 0);
-            p.as_ref().copied()
+        let find = |operator: &mut OperatorArguments| {
+            patterns::find_match_limit(Some(operator), target, if backward { 1 } else { 2 }, 0)
         };
         let mut last = None;
         let mut previous = None;
         for _ in 0..if method { 9999 } else { cap.count_one } {
-            let Some(pos) = find() else {
+            let Some(pos) = find(&mut cap.operator) else {
                 if last.is_none() && !method {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
                 break;
             };
@@ -52,7 +48,7 @@ fn nv_bracket_block(cap: &mut Command, old: Position) {
                 };
                 if stepped < 0 {
                     if destination.is_none() {
-                        clearopbeep(&mut *oa);
+                        clearopbeep(&mut cap.operator);
                     }
                     break;
                 }
@@ -69,7 +65,7 @@ fn nv_bracket_block(cap: &mut Command, old: Position) {
                     last = Some(*cursor());
                     destination = last;
                 } else {
-                    destination = find();
+                    destination = find(&mut cap.operator);
                     let Some(pos) = destination else { break };
                     *cursor() = pos;
                 }
@@ -77,7 +73,7 @@ fn nv_bracket_block(cap: &mut Command, old: Position) {
             }
             *cursor() = old;
             if destination.is_none() && last.is_some() {
-                clearopbeep(&mut *oa);
+                clearopbeep(&mut cap.operator);
             }
         }
         if let Some(pos) = destination {
@@ -85,7 +81,7 @@ fn nv_bracket_block(cap: &mut Command, old: Position) {
             *cursor() = pos;
             set_curswant_later(true);
             if crate::value::normal_mode::retired::callbacks::fdo_block_typed()
-                && (*oa).operation == OP_NOP
+                && cap.operator.operation == OP_NOP
             {
                 crate::value::normal_mode::retired::foldOpenCursor();
             }
@@ -94,12 +90,10 @@ fn nv_bracket_block(cap: &mut Command, old: Position) {
 }
 
 pub fn reovim_nv_brackets(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
-    // and editor buffer/window/mark globals are initialized.
+    // SAFETY: Single-threaded editor runtime; editor buffer/window/mark globals are initialized.
     unsafe {
-        let oa = cap.operator;
-        (*oa).motion = MT_CHAR_WISE;
-        (*oa).inclusive = false;
+        cap.operator.motion = MT_CHAR_WISE;
+        cap.operator.inclusive = false;
         let old = *cursor();
         (*cursor()).extra = 0;
         let backwards = cap.character == i32::from(b'[');
@@ -113,7 +107,7 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
                 let mut word = ptr::null_mut();
                 let len = ident::find_ident_under_cursor(&mut word, 1, ptr::null_mut());
                 if len == 0 {
-                    clearop(&mut *oa);
+                    clearop(&mut cap.operator);
                 } else {
                     // The path search can replace the buffer containing the identifier.
                     let mut pattern = core::slice::from_raw_parts(word, len).to_vec();
@@ -149,19 +143,20 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
             b'[' | b']' => {
                 let flag = if code == cap.character { b'{' } else { b'}' };
                 set_curswant_later(true);
-                let both = (*oa).operation != OP_NOP && cap.argument == FORWARD && flag == b'{';
+                let both =
+                    cap.operator.operation != OP_NOP && cap.argument == FORWARD && flag == b'{';
                 if !crate::value::textobject::reovim_findpar(
-                    &raw mut (*oa).inclusive,
+                    &raw mut cap.operator.inclusive,
                     cap.argument,
                     count,
                     i32::from(flag),
                     both,
                 ) {
-                    clearopbeep(&mut *oa);
-                } else if (*oa).operation == OP_NOP {
+                    clearopbeep(&mut cap.operator);
+                } else if cap.operator.operation == OP_NOP {
                     crate::value::normal_mode::retired::beginline(BL_WHITE | BL_FIX);
                     if crate::value::normal_mode::retired::callbacks::fdo_block_typed()
-                        && (*oa).operation == OP_NOP
+                        && cap.operator.operation == OP_NOP
                     {
                         crate::value::normal_mode::retired::foldOpenCursor();
                     }
@@ -196,7 +191,7 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
                     crate::value::normal_mode::retired::diff_move_to(direction, count)
                 };
                 if moved == 0 {
-                    clearopbeep(&mut *oa);
+                    clearopbeep(&mut cap.operator);
                 }
             }
             b'r' | b's' | b'S' => {
@@ -215,12 +210,12 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
                         ptr::null_mut(),
                     ) == 0
                     {
-                        clearopbeep(&mut *oa);
+                        clearopbeep(&mut cap.operator);
                         break;
                     }
                     set_curswant_later(true);
                 }
-                if (*oa).operation == OP_NOP
+                if cap.operator.operation == OP_NOP
                     && crate::value::normal_mode::retired::callbacks::fdo_has(
                         *crate::value::normal_mode::host::fdo_ids().add(FDO_SEARCH),
                     )
@@ -230,18 +225,22 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
                 }
             }
             _ if (super::RIGHT_RELEASE as i32..=super::LEFT_MOUSE as i32).contains(&code) => {
-                crate::cursor::mouse::click::reovim_do_mouse(oa, code, direction, count, true);
+                crate::cursor::mouse::click::reovim_do_mouse(
+                    Some(&mut cap.operator),
+                    code,
+                    direction,
+                    count,
+                    true,
+                );
             }
-            _ => clearopbeep(&mut *oa),
+            _ => clearopbeep(&mut cap.operator),
         }
     }
 }
 
 pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
-    // and spell/input globals are initialized.
+    // SAFETY: Single-threaded editor runtime; spell/input globals are initialized.
     unsafe {
-        let oa = cap.operator;
         let undo = key == i32::from(b'u');
         if undo {
             *crate::input::buffer::buffer_hf::no_mapping() += 1;
@@ -251,11 +250,11 @@ pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
             reovim_base::editor_globals::adjust_allow_keys(-1);
             showcmd::add_to_showcmd(key);
             if !matches!(u8::try_from(key), Ok(b'g' | b'G' | b'w' | b'W')) {
-                clearopbeep(&mut *oa);
+                clearopbeep(&mut cap.operator);
                 return 1;
             }
         }
-        if checkclearop(&mut *oa) {
+        if checkclearop(&mut cap.operator) {
             return 1;
         }
         let mut word = ptr::null_mut();

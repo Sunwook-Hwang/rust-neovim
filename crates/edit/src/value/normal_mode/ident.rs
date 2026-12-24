@@ -227,9 +227,7 @@ pub(super) fn is_ident_bytes(line: &[u8], offset: usize) -> bool {
 }
 
 pub fn reovim_do_nv_ident(first: i32, second: i32) {
-    let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
     let mut cmd = Command {
-        operator: &mut operator,
         character: first,
         next: second,
         ..Command::default()
@@ -441,8 +439,8 @@ fn keyword_prefix(
 }
 
 pub fn reovim_nv_ident(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `cap.operator` is a live `OperatorArguments`
-    // and cursor/buffer/visual/cmdline globals are initialized.
+    // SAFETY: Single-threaded editor runtime; cursor/buffer/visual/cmdline globals are
+    // initialized.
     unsafe {
         use core::ffi::CStr;
         let g = cap.character == i32::from(b'g');
@@ -459,7 +457,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
             {
                 return;
             }
-            if checkclearopq(&mut *cap.operator) {
+            if checkclearopq(&mut cap.operator) {
                 return;
             }
         }
@@ -472,7 +470,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
                 &mut offset,
             );
             if len == 0 {
-                clearop(&mut *cap.operator);
+                clearop(&mut cap.operator);
                 return;
             }
         }

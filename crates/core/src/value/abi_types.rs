@@ -118,6 +118,91 @@ pub struct OperatorArguments {
     pub exclude_whitespace: bool,
 }
 
+/// The operator a Normal-mode command works for, the command itself and its counts.
+///
+/// The command owns the operator arguments, so whoever may use the command may use them too.
+#[repr(C)]
+pub struct CommandArguments {
+    pub operator: OperatorArguments,
+    pub prefix: i32,
+    pub character: i32,
+    pub next: i32,
+    pub composing: [u8; 32],
+    pub composing_length: i32,
+    pub extra: i32,
+    pub operator_count: i32,
+    pub count: i32,
+    pub count_one: i32,
+    pub argument: i32,
+    pub result: i32,
+    pub search: *mut u8,
+}
+
+impl CommandArguments {
+    pub const fn empty() -> Self {
+        Self {
+            operator: OperatorArguments::empty(),
+            prefix: 0,
+            character: 0,
+            next: 0,
+            composing: [0; 32],
+            composing_length: 0,
+            extra: 0,
+            operator_count: 0,
+            count: 0,
+            count_one: 0,
+            argument: 0,
+            result: 0,
+            search: core::ptr::null_mut(),
+        }
+    }
+
+    /// Start the next command; the operator that waits for a motion stays.
+    pub fn next_command(&mut self) {
+        let operator = core::mem::replace(&mut self.operator, OperatorArguments::empty());
+        *self = Self {
+            operator,
+            ..Self::empty()
+        };
+    }
+}
+
+impl Default for CommandArguments {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl OperatorArguments {
+    pub const fn empty() -> Self {
+        const ZERO: Position = Position {
+            line: 0,
+            col: 0,
+            extra: 0,
+        };
+        Self {
+            operation: 0,
+            register: 0,
+            motion: 0,
+            force: 0,
+            use_register_one: false,
+            inclusive: false,
+            end_adjusted: false,
+            start: ZERO,
+            end: ZERO,
+            cursor_start: ZERO,
+            line_count: 0,
+            empty: false,
+            visual: false,
+            start_column: 0,
+            end_column: 0,
+            previous_operator_count: 0,
+            previous_count: 0,
+            exclude_whitespace: false,
+        }
+    }
+}
+
 // --- L4 (`value::expression::evaluator::parser`, `command::ranges`) ---
 
 pub use reovim_base::expand::ScriptContext;
@@ -674,3 +759,31 @@ pub struct ExCommand {
 }
 
 pub static G_CHARTAB: SyncCell<[u8; 256]> = SyncCell::new([0; 256]);
+
+#[cfg(test)]
+mod tests {
+    use super::{CommandArguments, OperatorArguments};
+
+    #[test]
+    fn next_command_keeps_the_operator_only() {
+        let mut command = CommandArguments {
+            operator: OperatorArguments {
+                operation: 3,
+                register: 97,
+                previous_count: 4,
+                ..OperatorArguments::empty()
+            },
+            character: 100,
+            count: 7,
+            composing_length: 2,
+            ..CommandArguments::empty()
+        };
+        command.next_command();
+        assert_eq!(command.operator.operation, 3);
+        assert_eq!(command.operator.register, 97);
+        assert_eq!(command.operator.previous_count, 4);
+        assert_eq!((command.character, command.count), (0, 0));
+        assert_eq!(command.composing_length, 0);
+        assert!(command.search.is_null());
+    }
+}

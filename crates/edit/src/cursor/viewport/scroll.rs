@@ -1406,15 +1406,8 @@ fn page(
     dir: i32,
     mut count: i32,
     half: bool,
-    operator: Option<&mut crate::input::buffer::OperatorArguments>,
-    command: Option<&mut crate::cursor::mouse::control::Command>,
+    command: &mut crate::cursor::mouse::control::Command,
 ) -> i32 {
-    let operator = operator.map_or(ptr::null_mut(), |o| {
-        (o as *mut crate::input::buffer::OperatorArguments).cast()
-    });
-    let command = command.map_or(ptr::null_mut(), |c| {
-        (c as *mut crate::cursor::mouse::control::Command).cast()
-    });
     let cur = curwin();
     let w = cur.as_ptr();
     let mut moved = false;
@@ -1454,7 +1447,12 @@ fn page(
                 win_write(cur, win::CURSWANT, old_want);
             }
             if win_read(cur, win::WRAP) != 0 {
-                let _ = super::retired::nv_screengo(operator, dir, curscount, true);
+                let _ = crate::value::normal_mode::screen_motion::reovim_nv_screengo(
+                    &mut command.operator,
+                    dir,
+                    curscount,
+                    true,
+                );
             } else if dir == 1 {
                 crate::input::edit::motion::reovim_cursor_down_inner(w, curscount, true);
             } else {
@@ -1495,18 +1493,18 @@ fn page(
         } else if win_read(cur, win::SMOOTHSCROLL) == 0 {
             crate::input::edit::motion::reovim_beginline(2 | 4);
         } else if crate::value::window::host::start_of_line_val() {
-            super::retired::nv_g_home_m_cmd(command);
+            crate::value::normal_mode::screen_motion::reovim_nv_g_home_m_cmd(command);
         }
     }
     i32::from(moved)
 }
-scroll!(reovim_pagescroll,(dir:i32,count:i32,half:bool,operator:*mut c_void,command:*mut c_void)->i32,s,{page(dir,count,half,operator.cast::<crate::input::buffer::OperatorArguments>().as_mut(),command.cast::<crate::cursor::mouse::control::Command>().as_mut())});
-/// Safe current-window entry point for page scrolling without raw scratch pointers.
-pub(crate) fn pagescroll_curwin(dir: i32, count: i32, half: bool) -> i32 {
-    let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
-    let mut command = crate::cursor::mouse::control::Command::empty();
-    command.operator = &raw mut operator;
-    page(dir, count, half, Some(&mut operator), Some(&mut command))
+pub(crate) fn pagescroll(dir: i32, count: i32, half: bool) -> i32 {
+    page(
+        dir,
+        count,
+        half,
+        &mut crate::cursor::mouse::control::Command::empty(),
+    )
 }
 fn cursor_bot(win: WindowRef, min_scroll: i32, set_topbot: bool) {
     let w = win.as_ptr();

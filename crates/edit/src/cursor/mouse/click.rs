@@ -123,7 +123,7 @@ pub fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
             }
         }
         if flags != 0 {
-            flags = jump::reovim_jump_to_mouse(flags, ptr::null_mut(), button);
+            flags = jump::reovim_jump_to_mouse(flags, None, button);
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(
                 if reovim_base::editor_globals::visual_active() {
                     20
@@ -161,8 +161,8 @@ fn word_character(c: i32) -> bool {
 }
 /// # Safety
 /// The live editor mouse event, operator and reentrant services satisfy the Native click contract.
-pub unsafe extern "C" fn reovim_do_mouse(
-    oap: *mut OperatorArguments,
+pub unsafe fn reovim_do_mouse(
+    mut oap: Option<&mut OperatorArguments>,
     c: i32,
     mut dir: i32,
     count: i32,
@@ -239,11 +239,13 @@ pub unsafe extern "C" fn reovim_do_mouse(
         if !is_click && button == 1 {
             return false;
         }
-        let mut regname = if oap.is_null() { 0 } else { (*oap).register };
+        let mut regname = oap.as_ref().map_or(0, |oap| oap.register);
         if button == 1 {
             if *state == 1 {
-                if !oap.is_null() && (*oap).operation != 0 {
-                    super::retired::clearopbeep(oap.cast());
+                if let Some(oap) = oap.as_deref_mut()
+                    && oap.operation != 0
+                {
+                    crate::value::normal_mode::reovim_clearopbeep(oap);
                     return false;
                 }
                 if reovim_base::editor_globals::visual_active() {
@@ -416,9 +418,12 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 flags |= 1;
             }
         }
-        if !is_drag && !oap.is_null() && (*oap).operation != 0 {
+        if !is_drag
+            && let Some(oap) = oap.as_deref_mut()
+            && oap.operation != 0
+        {
             with_mouse_state(|s| s.got_click = false);
-            (*oap).motion = 0;
+            oap.motion = 0;
         }
         if !is_click && !is_drag {
             flags |= 0x20;
@@ -430,11 +435,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
         if !reovim_base::editor_globals::visual_active() || mouse_visual {
             flags = jump::reovim_jump_to_mouse(
                 flags,
-                if oap.is_null() {
-                    ptr::null_mut()
-                } else {
-                    ptr::addr_of_mut!((*oap).inclusive)
-                },
+                oap.as_deref_mut().map(|oap| &mut oap.inclusive),
                 button,
             );
         }
@@ -523,10 +524,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
             return false;
         }
         if *crate::value::window::host::current_win() != old
-            && !oap.is_null()
-            && (*oap).operation != 0
+            && let Some(oap) = oap.as_deref_mut()
+            && oap.operation != 0
         {
-            super::retired::clearop(oap.cast());
+            crate::value::normal_mode::reovim_clearop(oap);
         }
         if reovim_base::editor_globals::mod_mask() == 0
             && !is_drag
@@ -750,7 +751,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 }
             }
             if reovim_base::editor_globals::mod_mask() & 0x60 == 0x20 {
-                let mut matched = ptr::null_mut();
+                let mut matched = None;
                 if is_click {
                     end = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                         *crate::value::window::host::current_win(),
@@ -758,10 +759,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     while matches!(character(&end), 9 | 32) {
                         crate::storage::memline::reovim_ml_increment(&mut end);
                     }
-                    if !oap.is_null() {
-                        (*oap).motion = 0;
+                    if let Some(oap) = oap.as_deref_mut() {
+                        oap.motion = 0;
                     }
-                    if !oap.is_null()
+                    if oap.is_some()
                         && reovim_base::editor_globals::visual_mode() == 118
                         && !word_character(character(&end))
                         && equal(
@@ -772,13 +773,13 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         )
                     {
                         matched =
-                            crate::search::patterns::reovim_findmatchlimit(oap.cast(), 0, 0, 0);
+                            crate::search::patterns::find_match_limit(oap.as_deref_mut(), 0, 0, 0);
                     }
-                    if !matched.is_null() {
+                    if let Some(found) = matched {
                         *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                             *crate::value::window::host::current_win(),
-                        )) = *matched;
-                        if (*oap).motion == 1 {
+                        )) = found;
+                        if oap.as_ref().is_some_and(|oap| oap.motion == 1) {
                             reovim_base::editor_globals::set_visual_mode(86);
                         } else if reovim_base::option_values::SELECTION.first_byte() == b'e' {
                             if less(
@@ -799,7 +800,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         }
                     }
                 }
-                if matched.is_null() && (is_click || is_drag) {
+                if matched.is_none() && (is_click || is_drag) {
                     if less(
                         *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                             *crate::value::window::host::current_win(),
@@ -875,9 +876,15 @@ pub use click as reovim_call_click_def_func;
 pub use popup as reovim_do_popup;
 /// Handle a Normal/Visual-mode mouse command.
 pub fn reovim_nv_mouse(cap: &mut control::Command) {
-    // SAFETY: Normal-mode `Command::operator` points to a live `OperatorArguments`.
+    // SAFETY: the mouse and window globals are live.
     unsafe {
-        reovim_do_mouse(cap.operator, cap.character, -1, cap.count_one, false);
+        reovim_do_mouse(
+            Some(&mut cap.operator),
+            cap.character,
+            -1,
+            cap.count_one,
+            false,
+        );
     }
 }
 /// Handle a mouse click/drag/release in Insert mode.
@@ -889,7 +896,7 @@ pub fn reovim_ins_mouse(c: i32) {
         let mut pos = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
         ));
-        if reovim_do_mouse(ptr::null_mut(), c, -1, 1, false) {
+        if reovim_do_mouse(None, c, -1, 1, false) {
             let new = *crate::value::window::host::current_win();
             if *crate::value::window::host::current_win() != old
                 && crate::value::window::control::reovim_win_valid(old)

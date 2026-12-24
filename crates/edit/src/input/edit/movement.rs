@@ -260,5 +260,5 @@ pub fn reovim_ins_pagedown() {
 pub(crate) use crate::cursor::plines::reovim_getvcol_nolist as start_column;
 #[inline]
 pub(crate) fn scroll_page(a0: i32, a1: i32, a2: bool) -> i32 {
-    crate::cursor::viewport::scroll::pagescroll_curwin(a0, a1, a2)
+    crate::cursor::viewport::scroll::pagescroll(a0, a1, a2)
 }

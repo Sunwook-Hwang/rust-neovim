@@ -536,7 +536,7 @@ fn curbuf_is_prompt() -> bool {
 }
 
 fn scroll_pages(dir: i32, count: i32, half: bool) {
-    let _ = crate::cursor::viewport::scroll::pagescroll_curwin(dir, count, half);
+    let _ = crate::cursor::viewport::scroll::pagescroll(dir, count, half);
 }
 
 fn redraw_curwin(kind: i32) {
@@ -699,15 +699,12 @@ pub(in crate::value::normal_mode) fn search_char(
     cap: &mut crate::cursor::mouse::control::Command,
     t_cmd: bool,
 ) -> bool {
-    // SAFETY: Single-threaded editor runtime; `cap` is a live `Command` (`cmdarg_T`).
-    unsafe { searchc((&raw mut *cap).cast(), t_cmd) != 0 }
+    crate::search::patterns::search_char(cap, t_cmd)
 }
 pub(in crate::value::normal_mode) fn find_match(
     oap: &mut crate::input::buffer::OperatorArguments,
 ) -> Option<Pos> {
-    // SAFETY: Single-threaded editor runtime; `oap` is a live `OperatorArguments`
-    // and `findmatch` returns null or a valid `Pos` for the current match.
-    unsafe { findmatch((&raw mut *oap).cast(), 0).as_ref().copied() }
+    crate::search::patterns::find_match_limit(Some(oap), 0, 0, 0)
 }
 pub(in crate::value::normal_mode) fn find_sent(dir: i32, count: i32) -> bool {
     findsent(dir, count) != 0

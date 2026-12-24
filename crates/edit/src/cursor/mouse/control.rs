@@ -1,76 +1,7 @@
 //! Normal/Insert scroll and tab/position controllers share canonical Rust window owners.
 use super::*;
 use crate::input::buffer::OperatorArguments;
-#[repr(C)]
-pub struct Command {
-    pub operator: *mut OperatorArguments,
-    pub prefix: i32,
-    pub character: i32,
-    pub next: i32,
-    pub composing: [u8; 32],
-    pub composing_length: i32,
-    pub extra: i32,
-    pub operator_count: i32,
-    pub count: i32,
-    pub count_one: i32,
-    pub argument: i32,
-    pub result: i32,
-    pub search: *mut u8,
-}
-
-impl Command {
-    pub(crate) const fn empty() -> Self {
-        Self {
-            operator: core::ptr::null_mut(),
-            prefix: 0,
-            character: 0,
-            next: 0,
-            composing: [0; 32],
-            composing_length: 0,
-            extra: 0,
-            operator_count: 0,
-            count: 0,
-            count_one: 0,
-            argument: 0,
-            result: 0,
-            search: core::ptr::null_mut(),
-        }
-    }
-}
-
-impl Default for Command {
-    fn default() -> Self {
-        Self::empty()
-    }
-}
-
-pub(crate) const fn empty_operator_arguments() -> OperatorArguments {
-    let zero_pos = crate::value::mbyte::Position {
-        line: 0,
-        col: 0,
-        extra: 0,
-    };
-    OperatorArguments {
-        operation: 0,
-        register: 0,
-        motion: 0,
-        force: 0,
-        use_register_one: false,
-        inclusive: false,
-        end_adjusted: false,
-        start: zero_pos,
-        end: zero_pos,
-        cursor_start: zero_pos,
-        line_count: 0,
-        empty: false,
-        visual: false,
-        start_column: 0,
-        end_column: 0,
-        previous_operator_count: 0,
-        previous_count: 0,
-        exclude_whitespace: false,
-    }
-}
+pub use crate::value::abi_types::CommandArguments as Command;
 /// Pure Safe Rust mapping from `ins_mousescroll` direction code to mouse keycode.
 fn mousescroll_key(dir: i32) -> Option<i32> {
     match dir {
@@ -160,17 +91,10 @@ pub fn scroll(cap: &mut Command) {
         let shifted = modifiers & 6 != 0;
         if (*cap).argument == 1 || (*cap).argument == 0 {
             if *state & 1 != 0 && shifted {
-                let mut op = empty_operator_arguments();
-                let mut cmd = Command {
-                    operator: &mut op,
-                    ..Command::default()
-                };
-                super::super::viewport::scroll::reovim_pagescroll(
+                super::super::viewport::scroll::pagescroll(
                     if (*cap).argument != 0 { 1 } else { -1 },
                     1,
                     false,
-                    core::ptr::addr_of_mut!(op).cast(),
-                    core::ptr::addr_of_mut!(cmd).cast(),
                 );
             } else {
                 let w = *crate::value::window::host::current_win();
@@ -202,12 +126,6 @@ pub fn scroll(cap: &mut Command) {
         }
     }
 }
-/// # Safety
-/// `cap` must point to a valid `Command` for the duration of the scroll call.
-pub unsafe fn reovim_do_mousescroll(cap: *mut Command) {
-    // SAFETY: Caller guarantees `cap` is a valid writable `Command` pointer.
-    unsafe { scroll(&mut *cap) }
-}
 /// Handle a Normal/Visual-mode mouse scroll command, restoring the active window/buffer.
 pub fn reovim_nv_mousescroll(cap: &mut Command) {
     let Some(guard) = MouseWindowGuard::try_select() else {
@@ -225,9 +143,7 @@ pub fn reovim_ins_mousescroll(dir: i32) {
             0
         }
     };
-    let mut op = empty_operator_arguments();
     let mut cap = Command {
-        operator: &mut op,
         argument: dir,
         character,
         ..Command::default()
@@ -291,7 +207,7 @@ pub fn reovim_move_tab_to_mouse() {
     }
 }
 
-pub use reovim_do_mousescroll as do_mousescroll;
+pub use scroll as do_mousescroll;
 
 #[cfg(test)]
 mod tests {
@@ -300,7 +216,6 @@ mod tests {
     #[test]
     fn command_default_and_empty_operator_arguments_are_zeroed() {
         let cmd = Command::default();
-        assert!(cmd.operator.is_null());
         assert!(cmd.search.is_null());
         assert_eq!(cmd.composing, [0; 32]);
         assert_eq!(
@@ -319,7 +234,7 @@ mod tests {
             (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         );
 
-        let oa = empty_operator_arguments();
+        let oa = &cmd.operator;
         assert_eq!(
             (
                 oa.operation,

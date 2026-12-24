@@ -124,7 +124,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
                 s.ca.next = s.ca.extra;
                 refresh_index(s);
             } else if s.ca.character == i32::from(b'g') && matches!(s.ca.next, 110 | 78) {
-                (*s.ca.operator).operation = crate::value::operators::reovim_get_op_type(*key, 0);
+                s.ca.operator.operation = crate::value::operators::reovim_get_op_type(*key, 0);
             } else if *key == 28 {
                 let mut wait = if reovim_base::option_values::TTIMEOUTLEN.get() >= 0 {
                     reovim_base::option_values::TTIMEOUTLEN.get()
@@ -165,16 +165,16 @@ fn reset_register() {
 }
 
 fn normal_finish_command(s: &mut NormalState) {
-    // SAFETY: Single-threaded editor runtime; `s.ca.operator` points to `s.oa` and
-    // global editor state (`curwin`, `finish_op`, `NV_CMDS`) is initialized.
+    // SAFETY: Single-threaded editor runtime; global editor state (`curwin`, `finish_op`,
+    // `NV_CMDS`) is initialized.
     unsafe {
         let mut visual_op = false;
         if !s.command_finished {
             if !reovim_base::editor_globals::finish_op()
-                && s.oa.operation == OP_NOP
+                && s.ca.operator.operation == OP_NOP
                 && command_flags(s.idx) & 0x100 == 0
             {
-                clearop(&mut s.oa);
+                clearop(&mut s.ca.operator);
                 reset_register();
             }
             if s.old_mapped_len > 0 {
@@ -184,7 +184,7 @@ fn normal_finish_command(s: &mut NormalState) {
                 && s.ca.character != crate::value::normal_mode::retired::showcmd_ignored()[4]
             {
                 visual_op = reovim_base::editor_globals::visual_active()
-                    && !matches!(s.oa.operation, OP_NOP | 10);
+                    && !matches!(s.ca.operator.operation, OP_NOP | 10);
                 crate::value::operators::reovim_do_pending_operator(
                     (&raw mut s.ca).cast(),
                     s.old_col,
@@ -200,7 +200,7 @@ fn normal_finish_command(s: &mut NormalState) {
             reset_register();
         }
         let finished = reovim_base::editor_globals::finish_op();
-        if s.oa.operation == OP_NOP {
+        if s.ca.operator.operation == OP_NOP {
             reovim_base::editor_globals::set_finish_op(false);
             crate::value::normal_mode::retired::may_trigger_modechanged();
         }
@@ -210,8 +210,8 @@ fn normal_finish_command(s: &mut NormalState) {
         {
             crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
         }
-        if s.oa.operation == OP_NOP
-            && s.oa.register == 0
+        if s.ca.operator.operation == OP_NOP
+            && s.ca.operator.register == 0
             && s.ca.character != crate::input::state::EVENT_KEY
         {
             showcmd::clear_showcmd();
@@ -250,11 +250,11 @@ fn normal_finish_command(s: &mut NormalState) {
                 && !reovim_base::editor_globals::visual_active()
                 && s.old_mapped_len == 0
         };
-        if s.oa.operation == OP_NOP
+        if s.ca.operator.operation == OP_NOP
             && (resume_edit() || reovim_base::editor_globals::restart_visual_select() == 1)
             && s.ca.result & CA_COMMAND_BUSY == 0
             && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
-            && s.oa.register == 0
+            && s.ca.operator.register == 0
         {
             if reovim_base::editor_globals::restart_visual_select() == 1 {
                 reovim_base::editor_globals::set_visual_select(true);
@@ -279,14 +279,15 @@ fn normal_finish_command(s: &mut NormalState) {
 }
 
 fn dispatch_command(s: &mut NormalState) -> bool {
-    // SAFETY: Single-threaded editor runtime; `s.idx` indexes `NV_CMDS` once checked >= 0,
-    // and `s.ca.operator` points to `s.oa`.
+    // SAFETY: Single-threaded editor runtime; `s.idx` indexes `NV_CMDS` once checked >= 0.
     unsafe {
         if s.idx < 0 {
-            clearopbeep(&mut s.oa);
+            clearopbeep(&mut s.ca.operator);
             return false;
         }
-        if command_flags(s.idx) & 0x200 != 0 && check_text_or_curbuf_locked(Some(&mut s.oa)) {
+        if command_flags(s.idx) & 0x200 != 0
+            && check_text_or_curbuf_locked(Some(&mut s.ca.operator))
+        {
             return false;
         }
         if reovim_base::editor_globals::visual_active() && normal_handle_special_visual_command(s) {
@@ -316,7 +317,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
         }
         *crate::value::normal_mode::host::state() = 1;
         if s.ca.next == 27 || s.ca.extra == 27 {
-            clearop(&mut s.oa);
+            clearop(&mut s.ca.operator);
             return false;
         }
         if s.ca.character != keys_table()[K_IGNORE] {
@@ -392,8 +393,8 @@ pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
     s.need_flushbuf = showcmd::add_to_showcmd(s.c);
     while normal_get_command_count(s) {}
     if s.c == crate::input::state::EVENT_KEY {
-        s.oa.previous_operator_count = s.ca.operator_count;
-        s.oa.previous_count = s.ca.count;
+        s.ca.operator.previous_operator_count = s.ca.operator_count;
+        s.ca.operator.previous_count = s.ca.count;
     } else {
         s.ca.count = combine_operator_count(s.ca.count, s.ca.operator_count);
     }

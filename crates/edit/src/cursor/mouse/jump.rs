@@ -57,9 +57,9 @@ fn no_move(flags: i32) -> i32 {
 pub(super) use crate::cursor::viewport::scroll::advance;
 /// # Safety
 /// Mouse/editor globals are live and Native service callbacks preserve the editor reentry contract.
-pub unsafe extern "C" fn reovim_jump_to_mouse(
+pub unsafe fn reovim_jump_to_mouse(
     mut flags: i32,
-    inclusive: *mut bool,
+    inclusive: Option<&mut bool>,
     button: i32,
 ) -> i32 {
     unsafe {
@@ -512,11 +512,11 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             col,
         ) == 0
         {
-            if !inclusive.is_null() {
+            if let Some(inclusive) = inclusive {
                 *inclusive = true;
             }
             reovim_base::editor_globals::set_mouse_past_eol(true);
-        } else if !inclusive.is_null() {
+        } else if let Some(inclusive) = inclusive {
             *inclusive = false;
         }
         let mut count = if statuscolumn { 8 | 0x1000 } else { 1 };
