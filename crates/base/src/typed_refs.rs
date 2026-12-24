@@ -1522,12 +1522,6 @@ pub mod buf {
         FieldOffset::new(oc::BUFFER_MODIFIED_WAS_SET);
     pub const OPTIONS_INITIALIZED: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_OPTIONS_INITIALIZED);
-    pub const PROMPT_MARK: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(oc::BUFFER_PROMPT_MARK);
-    pub const PROMPT_START_LINE: FieldOffset<BufferTag, i32> =
-        FieldOffset::new(oc::BUFFER_PROMPT_MARK);
-    pub const PROMPT_START_COL: FieldOffset<BufferTag, i32> =
-        FieldOffset::new(oc::BUFFER_PROMPT_MARK + 4);
     pub const READONLY: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_READONLY);
     pub const SCRIPT_CONTEXTS: FieldOffset<BufferTag, oc::OptionContext> =
         FieldOffset::new(oc::BUFFER_SCRIPT_CONTEXTS);
@@ -1561,8 +1555,6 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_INFOS_SIZE);
     pub const INFOS_ITEMS: FieldOffset<BufferTag, *mut c_void> =
         FieldOffset::new(window::BUFFER_INFOS_ITEMS);
-    pub const LAST_CURSOR: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(window::BUFFER_LAST_CURSOR);
     pub const LAST_INSERT_TICK: FieldOffset<BufferTag, i64> =
         FieldOffset::new(window::BUFFER_LAST_INSERT_TICK);
     pub const LAST_TICK: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUFFER_LAST_TICK);
@@ -1592,10 +1584,6 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_KEYWORDS_IGNORE_CASE);
     pub const LANGUAGES: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_LANGUAGES);
-    pub const LAST_CHANGE: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(window::BUFFER_LAST_CHANGE);
-    pub const LAST_INSERT: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(window::BUFFER_LAST_INSERT);
     pub const LAST_POPUP_TICK: FieldOffset<BufferTag, i64> =
         FieldOffset::new(window::BUFFER_LAST_POPUP_TICK);
     pub const MODELINE: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_MODELINE);
@@ -1603,8 +1591,6 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_MODIFIED_NANOSECONDS);
     pub const MODIFIED_SECONDS: FieldOffset<BufferTag, i64> =
         FieldOffset::new(window::BUFFER_MODIFIED_SECONDS);
-    pub const NAMED_MARKS: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(window::BUFFER_NAMED_MARKS);
     pub const OPERATION_END: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_OPERATION_END);
     pub const OPERATION_START: FieldOffset<BufferTag, c_void> =
@@ -2484,10 +2470,6 @@ mod tests {
             crate::window_consts::BUFFER_INFOS_ITEMS
         );
         assert_eq!(
-            buf::LAST_CURSOR.offset(),
-            crate::window_consts::BUFFER_LAST_CURSOR
-        );
-        assert_eq!(
             buf::LAST_INSERT_TICK.offset(),
             crate::window_consts::BUFFER_LAST_INSERT_TICK
         );
@@ -2659,14 +2641,6 @@ mod tests {
             crate::window_consts::BUFFER_LANGUAGES
         );
         assert_eq!(
-            buf::LAST_CHANGE.offset(),
-            crate::window_consts::BUFFER_LAST_CHANGE
-        );
-        assert_eq!(
-            buf::LAST_INSERT.offset(),
-            crate::window_consts::BUFFER_LAST_INSERT
-        );
-        assert_eq!(
             buf::LAST_POPUP_TICK.offset(),
             crate::window_consts::BUFFER_LAST_POPUP_TICK
         );
@@ -2681,10 +2655,6 @@ mod tests {
         assert_eq!(
             buf::MODIFIED_SECONDS.offset(),
             crate::window_consts::BUFFER_MODIFIED_SECONDS
-        );
-        assert_eq!(
-            buf::NAMED_MARKS.offset(),
-            crate::window_consts::BUFFER_NAMED_MARKS
         );
         assert_eq!(
             buf::OPERATION_END.offset(),

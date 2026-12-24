@@ -14,8 +14,8 @@ use crate::{
         window::frame::direct::buflist_findnr,
     },
 };
+use reovim_base::buffer_marks::BufferMark;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, buf, win};
-use reovim_edit::value::marks::direct::mark_buffer_iter;
 use reovim_expr::value::expression::evaluator::{
     direct::get_copy_id,
     gc::direct::{set_ref_in_ht, set_ref_in_list_items},
@@ -285,26 +285,16 @@ fn capture_file(w: &mut WriterState, buf: LiveBuffer<'_>) {
     let f = w.files.entry(buf.read_cstr_bytes(buf::FULL_NAME));
     let changes = buf.change_marks();
     f.count = changes.len();
-    // SAFETY: `buf` is a live buffer on the main thread; the mark iterator reads its local marks.
-    unsafe {
-        let mut iter = ptr::null();
-        loop {
-            let mut m = empty_editor_mark();
-            let mut name = 0;
-            iter = mark_buffer_iter(iter, buf.as_ptr(), (&raw mut name).cast(), &raw mut m);
-            if name == 0 {
-                break;
-            }
-            f.marks[local_index(name).unwrap()] = mark_entry(10, name, fname, m);
-            f.timestamp = f.timestamp.max(m.timestamp);
-            if iter.is_null() {
-                break;
-            }
-        }
-        for (slot, m) in f.changes.iter_mut().zip(changes) {
-            *slot = mark_entry(11, 0, fname, m);
+    for mark in BufferMark::saved() {
+        let m = buf.mark(mark);
+        if m.position.line != 0 {
+            f.marks[local_index(mark.name()).unwrap()] = mark_entry(10, mark.name(), fname, m);
             f.timestamp = f.timestamp.max(m.timestamp);
         }
+    }
+    for (slot, m) in f.changes.iter_mut().zip(changes) {
+        *slot = mark_entry(11, 0, fname, m);
+        f.timestamp = f.timestamp.max(m.timestamp);
     }
 }
 fn pack_entries(out: &mut Packer, items: &mut [Entry], limit: usize) -> bool {

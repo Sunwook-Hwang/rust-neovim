@@ -1,5 +1,6 @@
 //! Undo entry reversal splices saved lines through Rust text storage.
 use super::{retired, *};
+use reovim_base::buffer_marks::{BufferMark, BufferMarks};
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
@@ -42,9 +43,7 @@ pub fn undo_apply(undo: bool, event: bool) {
             old_flags,
         );
         crate::upcalls::reovim_upcall_l5e_m_setpcmark();
-        let marks = buf.field_ptr(buf::NAMED_MARKS).cast::<[Mark; 26]>();
-        clear_mark_data(&mut *marks);
-        let saved_marks = *marks;
+        let saved_marks = buf.with_marks(BufferMarks::take_named);
         let visual = *buf.field_ptr(buf::VISUAL).cast::<Visual>();
         let op_start = buf.field_ptr(buf::OPERATION_START).cast::<Position>();
         let op_end = buf.field_ptr(buf::OPERATION_END).cast::<Position>();
@@ -206,16 +205,17 @@ pub fn undo_apply(undo: bool, event: bool) {
         if event {
             retired::update_tick(buf.as_ptr());
         }
-        let named_marks = &mut *buf.field_ptr(buf::NAMED_MARKS).cast::<[Mark; 26]>();
-        for (i, saved) in saved_marks.into_iter().enumerate() {
-            if (*header).marks[i].position.line != 0 {
-                allocation::reovim_xfree(named_marks[i].additional.cast());
-                named_marks[i] = (*header).marks[i];
+        for ((name, saved), kept) in BufferMark::named()
+            .zip(saved_marks)
+            .zip(&mut (*header).marks)
+        {
+            if kept.position.line != 0 {
+                buf.set_mark(name, *kept);
             }
             if saved.position.line != 0 {
-                (*header).marks[i] = saved;
+                *kept = saved;
             } else {
-                (*header).marks[i].position.line = 0;
+                kept.position.line = 0;
             }
         }
         if (*header).visual.start.line != 0 {

@@ -126,14 +126,12 @@ fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
                 return;
             }
         } else {
-            let curwin =
-                crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+            let curwin = crate::value::window::host::curwin_live().map(|w| w.raw());
             for buf in crate::value::window::host::buffers_live_iter() {
                 let path = buf.read(buf::FULL_NAME);
                 if !path.is_null() && path_fnamecmp(m.filename, path) == 0 {
-                    let mut fm = empty_editor_mark();
-                    let found = mark_get(buf.as_ptr(), curwin, &raw mut fm, 0, i32::from(m.name));
-                    if !found.is_null() && (*found).timestamp >= entry.timestamp {
+                    let found = mark_get(buf.raw(), curwin, 0, i32::from(m.name));
+                    if found.is_some_and(|found| found.timestamp >= entry.timestamp) {
                         return;
                     }
                 }

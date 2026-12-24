@@ -780,12 +780,12 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
             if dir != retired::FORWARD {
                 let b = current();
                 if retired::buffer_type(b, 4)
-                    && cursor().line
-                        == (*BufferRef::from_raw_unchecked(b)
-                            .field(buf::PROMPT_MARK)
-                            .cast::<abi_types::Mark>())
-                        .position
-                        .line
+                    && LiveBuffer::from_raw(b).is_some_and(|buffer| {
+                        buffer
+                            .mark_position(reovim_base::buffer_marks::BufferMark::PROMPT)
+                            .line
+                            == cursor().line
+                    })
                 {
                     let text = memline::reovim_ml_get(cursor().line);
                     let prompt = retired::prompt_text();

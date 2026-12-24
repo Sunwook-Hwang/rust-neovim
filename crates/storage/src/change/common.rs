@@ -54,11 +54,7 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                     skipcol: current.read(win::SKIPCOL),
                 };
             }
-            let last = &mut *buf_ref.field_ptr(buf::LAST_CHANGE).cast::<Mark>();
-            if !last.additional.is_null() {
-                allocation::reovim_xfree(last.additional);
-            }
-            *last = Mark {
+            let last = Mark {
                 position: Position {
                     line,
                     col: column,
@@ -91,8 +87,8 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 current.write(win::CHANGELIST_INDEX, index + 1);
             }
         }
-        if super::curwin().read(win::BUFFER) == buffer
-            && reovim_base::editor_globals::visual_active()
+        if reovim_base::editor_globals::visual_active()
+            && super::curwin().read(win::BUFFER) == buffer
         {
             retired::check_visual_pos();
         }

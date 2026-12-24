@@ -1,5 +1,6 @@
 //! Undo saves keep branching and duplicate-line coalescing inside Rust.
 use super::*;
+use reovim_base::buffer_marks::BufferMarks;
 use reovim_base::window_cursor::cursor;
 // `buf_T` field offset (buffer_defs.h) retained for external module callers.
 
@@ -156,9 +157,7 @@ pub(crate) fn save_common(
             };
             (*header).flags = i32::from(buf.as_ref().read(buf::CHANGED) != 0)
                 + if buf.as_ref().has_no_lines() { 2 } else { 0 };
-            let marks = buf.field_ptr(buf::NAMED_MARKS).cast::<Mark>();
-            clear_mark_data(&mut *marks.cast::<[Mark; 26]>());
-            ptr::copy(marks, ptr::addr_of_mut!((*header).marks).cast(), 26);
+            (*header).marks = buf.with_marks(BufferMarks::take_named);
             (*header).visual = *buf.field_ptr(buf::VISUAL).cast::<Visual>();
             buf.write(buf::U_NEWHEAD, header.cast());
             if buf.as_ref().read(buf::U_OLDHEAD).is_null() {

@@ -445,30 +445,23 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                             }
                             (*e).cmd = (*e).cmd.add(1);
                             if (*e).skip == 0 {
-                                let mark = super::ex_docmd_retired::mark_get_visual(
-                                    super::ranges::cur_buffer(),
-                                    i32::from(b'<'),
-                                );
-                                if !native::mark_check(mark, error) {
-                                    break 'parse 0;
-                                }
-                                assert!(!mark.is_null());
-                                (*e).line1 = *mark
-                                    .cast::<u8>()
-                                    .add(native::MARK_LINE_OFFSET)
-                                    .cast::<i32>();
-                                let mark = super::ex_docmd_retired::mark_get_visual(
-                                    super::ranges::cur_buffer(),
-                                    i32::from(b'>'),
-                                );
-                                if !native::mark_check(mark, error) {
-                                    break 'parse 0;
-                                }
-                                assert!(!mark.is_null());
-                                (*e).line2 = *mark
-                                    .cast::<u8>()
-                                    .add(native::MARK_LINE_OFFSET)
-                                    .cast::<i32>();
+                                let buffer = super::ranges::live_buffer().raw();
+                                let line = |name| {
+                                    marked_line(super::ex_docmd_retired::mark_get_visual(
+                                        buffer, name,
+                                    ))
+                                };
+                                let lines = line(i32::from(b'<'))
+                                    .and_then(|first| Ok((first, line(i32::from(b'>'))?)));
+                                ((*e).line1, (*e).line2) = match lines {
+                                    Ok(lines) => lines,
+                                    Err(text) => {
+                                        if let Some(text) = text {
+                                            *error = text.as_ptr().cast();
+                                        }
+                                        break 'parse 0;
+                                    }
+                                };
                                 (*e).addr_count += 1;
                             }
                         }
@@ -733,34 +726,28 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         } else {
                             id(30)
                         };
+                        let buffer = super::ranges::live_buffer();
                         let mark = native::mark_get(
-                            super::ranges::cur_buffer(),
-                            super::ranges::cur_window(),
-                            ptr::null_mut(),
+                            buffer.raw(),
+                            Some(super::ranges::live_window().raw()),
                             flag,
                             i32::from(*cmd as i8),
                         );
                         cmd = cmd.add(1);
-                        if !mark.is_null()
-                            && *mark
-                                .cast::<u8>()
-                                .add(native::MARK_NUMBER_OFFSET)
-                                .cast::<i32>()
-                                != crate::command::ranges::live_buffer()
-                                    .read(reovim_state::typed_refs::buf::NUMBER)
-                        {
-                            super::ex_docmd_retired::mark_move_to(mark.cast(), 0);
+                        if mark.is_some_and(|mark| mark.number != buffer.number()) {
+                            super::ex_docmd_retired::mark_move_to(mark, 0);
                             line = (*cursor()).line;
                         } else {
-                            if !native::mark_check(mark, error) {
-                                cmd = ptr::null_mut();
-                                break;
-                            }
-                            assert!(!mark.is_null());
-                            line = *mark
-                                .cast::<u8>()
-                                .add(native::MARK_LINE_OFFSET)
-                                .cast::<i32>();
+                            line = match marked_line(mark) {
+                                Ok(line) => line,
+                                Err(text) => {
+                                    if let Some(text) = text {
+                                        *error = text.as_ptr().cast();
+                                    }
+                                    cmd = ptr::null_mut();
+                                    break;
+                                }
+                            };
                         }
                     }
                 }
@@ -1097,3 +1084,9 @@ b",@###############################i                                            
 b"n@@@@@@@#########################+                                                                   `##\0",
 b"`      `.:.`.,:iii;;;;;;;;iii;;;:`       `.``                                                        `nW\0",
 ];
+
+/// The line of a mark that a range names, or the message that tells why it has none.
+fn marked_line(mark: Option<reovim_base::Mark>) -> Result<i32, Option<&'static core::ffi::CStr>> {
+    native::mark_check(mark.as_ref())?;
+    Ok(mark.map_or(0, |mark| mark.position.line))
+}

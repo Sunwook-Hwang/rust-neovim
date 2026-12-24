@@ -7,8 +7,8 @@ use crate::storage::memline;
 use crate::value::expression::evaluator::vars::{
     StringVariable, set_string_variable, string_variable,
 };
-use crate::value::marks::BUF_PROMPT_POS;
 use crate::value::window::host::{curbuf_live, curbuf_live_mut, curwin_live};
+use reovim_base::buffer_marks::BufferMark;
 use reovim_base::editor_globals;
 use reovim_base::live_state::{TextLock, UnmappedKeys, mode_state, replace_mode_state};
 use reovim_base::typed_text::{
@@ -360,6 +360,11 @@ pub(super) fn reovim_do_insert_char_pre(character: i32) -> Option<Vec<u8>> {
     replaced
 }
 
+/// Where the input of the current prompt buffer begins.
+pub(super) fn prompt_start() -> reovim_base::Position {
+    current_buffer().mark_position(BufferMark::PROMPT)
+}
+
 /// Prepares the line with the prompt of a prompt buffer for the start of Insert mode.
 pub fn reovim_init_prompt(pending_command: i32) {
     let prompt = current_buffer()
@@ -367,12 +372,12 @@ pub fn reovim_init_prompt(pending_command: i32) {
         .map_or(&b"% "[..], core::ffi::CStr::to_bytes)
         .to_vec();
     let prompt_length = prompt.len() as i32;
-    let mut start = current_buffer().read(BUF_PROMPT_POS);
+    let mut start = prompt_start();
     let lines = current_buffer().line_count();
     if start.line < 1 || start.line > lines {
         start.line = start.line.min(lines).max(1);
         let mut buffer = current_buffer_mut();
-        buffer.write(BUF_PROMPT_POS, start);
+        buffer.with_marks(|marks| *marks.position_mut(BufferMark::PROMPT) = start);
         buffer.write(buf::PROMPT_APPEND, true);
     }
     set_cursor_line(cursor().line.max(start.line));
@@ -394,7 +399,7 @@ pub fn reovim_init_prompt(pending_command: i32) {
             unsafe { crate::storage::undo::reovim_undo_clear_and_free(curbuf().as_ptr()) };
         }
         start.col = prompt_length;
-        current_buffer_mut().write(BUF_PROMPT_POS, start);
+        current_buffer_mut().with_marks(|marks| *marks.position_mut(BufferMark::PROMPT) = start);
         set_cursor_line(current_buffer().line_count());
         lifecycle::advance(curwin(), movement::MAX_COLUMN);
     }

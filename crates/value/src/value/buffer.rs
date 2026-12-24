@@ -1,6 +1,7 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
 use reovim_base::arena::TabpageId;
+use reovim_base::buffer_marks::BufferMark;
 use reovim_base::typed_refs::{
     LiveBuffer, LiveBufferMut, LiveWinInfo, LiveWindow, LiveWindowMut, buf, win,
 };
@@ -743,7 +744,11 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     if !retired::native_prompt(live_ro) {
         return;
     }
-    let number = live_ro.read(buf::PROMPT_START_LINE).wrapping_sub(1).max(0);
+    let number = live_ro
+        .mark_position(BufferMark::PROMPT)
+        .line
+        .wrapping_sub(1)
+        .max(0);
     let lines_kind = arg1.kind();
     let lines = arg1.as_ptr();
     // SAFETY: `live_ro` and `arg1` are live editor objects on the main thread.
@@ -846,12 +851,13 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
         let prompt_bytes = arg1.str_bytes(&mut nbuf).unwrap_or(b"");
         let length = prompt_bytes.len() as i32;
         if retired::native_prompt(live_buf.as_ref()) && live_buf.as_ref().is_loaded() {
-            let mut number = live_buf.read(buf::PROMPT_START_LINE);
+            let start = live_buf.as_ref().mark_position(BufferMark::PROMPT);
+            let mut number = start.line;
             let cur_lines =
                 crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::line_count);
             if number < 1 || number > cur_lines {
                 number = number.min(live_buf.as_ref().line_count()).max(1);
-                live_buf.write(buf::PROMPT_START_LINE, number);
+                live_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).line = number);
                 if let Some(mut cur_b) = crate::value::window::host::curbuf_live_mut() {
                     cur_b.write(buf::PROMPT_APPEND, true);
                 }
@@ -863,7 +869,7 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
             };
             let cur_col =
                 crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).col);
-            let old_column = live_buf.read(buf::PROMPT_START_COL);
+            let old_column = start.col;
             let (plan, replacement) = crate::storage::memline::native::with_buf_line(
                 live_buf.as_ref(),
                 number,
@@ -928,7 +934,7 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
             buf::PROMPT_TEXT,
             crate::value::duplicate_bytes(prompt_bytes),
         );
-        live_buf.write(buf::PROMPT_START_COL, length);
+        live_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).col = length);
     }
 }
 

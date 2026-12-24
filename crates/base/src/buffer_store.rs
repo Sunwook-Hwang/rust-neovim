@@ -15,6 +15,7 @@ use core::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::cell::{Cell, RefCell};
 
 use crate::arena::{self, BufferId, SlotArena, report_stale};
+use crate::buffer_marks::{BufferMark, BufferMarks};
 use crate::change_list::{ChangeList, ExtraFields, Newest};
 use crate::handle_index::HandleIndex;
 use crate::line_shift::LineShift;
@@ -47,6 +48,7 @@ struct BufferState {
     /// The buffer that has this state now.
     owner: Cell<Option<BufferId>>,
     changes: RefCell<ChangeList>,
+    marks: RefCell<BufferMarks>,
 }
 
 impl BufferState {
@@ -57,9 +59,14 @@ impl BufferState {
 
     /// Drops everything the buffer still owns.
     fn clear(&self) {
-        let Self { owner, changes } = self;
+        let Self {
+            owner,
+            changes,
+            marks,
+        } = self;
         owner.take();
         changes.take();
+        marks.borrow_mut().clear();
     }
 }
 
@@ -169,6 +176,22 @@ impl LiveBuffer<'_> {
     pub fn change_count(self) -> i32 {
         self.with_state(|state| state.changes.borrow().len() as i32)
     }
+
+    /// A copy of the mark. Its `additional` data still belongs to the buffer.
+    #[inline]
+    pub fn mark(self, mark: BufferMark) -> Mark {
+        self.with_state(|state| state.marks.borrow().get(mark))
+    }
+
+    /// The positions of `'a` to `'z`.
+    pub fn named_positions(self) -> [Position; 26] {
+        self.with_state(|state| state.marks.borrow().named_positions())
+    }
+
+    #[inline]
+    pub fn mark_position(self, mark: BufferMark) -> Position {
+        self.with_state(|state| state.marks.borrow().position(mark))
+    }
 }
 
 impl LiveBufferMut<'_> {
@@ -178,9 +201,26 @@ impl LiveBufferMut<'_> {
             .with_state(|state| access(&mut state.changes.borrow_mut()))
     }
 
-    /// See [`ChangeList::record`]; `is_far` must not come back to the buffer.
-    pub fn record_change(&mut self, mark: &Mark, is_far: impl FnOnce(Position) -> bool) -> Newest {
-        self.with_changes(|changes| changes.record(mark, is_far))
+    /// Runs `access` on the marks; it must not come back to the buffer.
+    #[inline]
+    pub fn with_marks<R>(&mut self, access: impl FnOnce(&mut BufferMarks) -> R) -> R {
+        self.as_ref()
+            .with_state(|state| access(&mut state.marks.borrow_mut()))
+    }
+
+    #[inline]
+    pub fn set_mark(&mut self, mark: BufferMark, value: Mark) {
+        self.with_marks(|marks| marks.set(mark, value, None));
+    }
+
+    /// A change at `mark`: it is the last one, and it goes into the change list (see
+    /// [`ChangeList::record`]). `is_far` must not come back to the buffer.
+    pub fn record_change(&mut self, mark: Mark, is_far: impl FnOnce(Position) -> bool) -> Newest {
+        self.as_ref().with_state(|state| {
+            let mut marks = state.marks.borrow_mut();
+            marks.set(BufferMark::LAST_CHANGE, mark, None);
+            state.changes.borrow_mut().record(&mark, is_far)
+        })
     }
 
     /// The next change begins a new undo step.
@@ -197,8 +237,20 @@ impl LiveBufferMut<'_> {
         self.with_changes(|changes| changes.merge(mark, extra));
     }
 
-    pub fn shift_changes(&mut self, shift: LineShift) {
-        self.with_changes(|changes| changes.shift(shift));
+    /// Moves the marks and the change list with an edit. The last cursor position follows if
+    /// `with_last_cursor` says so for its line, the start of the prompt if `with_prompt`.
+    pub fn shift_marks(
+        &mut self,
+        shift: LineShift,
+        with_last_cursor: impl FnOnce(i32) -> bool,
+        with_prompt: bool,
+    ) {
+        self.as_ref().with_state(|state| {
+            let mut marks = state.marks.borrow_mut();
+            let last_cursor = marks.position(BufferMark::LAST_CURSOR).line;
+            marks.shift(shift, with_last_cursor(last_cursor), with_prompt);
+            state.changes.borrow_mut().shift(shift);
+        });
     }
 
     /// Runs `visit` on the position of each change; it must not come back to the buffer.

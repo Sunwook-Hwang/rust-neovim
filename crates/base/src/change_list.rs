@@ -1,5 +1,6 @@
 //! Where a buffer was changed (`:changes`, `g;`, `getchangelist()`).
 
+use core::ffi::c_void;
 use std::collections::VecDeque;
 
 use crate::line_shift::LineShift;
@@ -13,6 +14,11 @@ pub struct ExtraFields(
 );
 
 impl ExtraFields {
+    /// The fields as the `additional` data of a [`Mark`], which must not outlive them.
+    pub(crate) fn as_raw(&self) -> *mut c_void {
+        self.0.as_ptr().cast_mut().cast()
+    }
+
     /// `None` when there are no fields to keep.
     pub fn new(count: u32, packed: &[u8]) -> Option<Self> {
         let words = packed.chunks(4).map(|chunk| {
@@ -54,9 +60,7 @@ impl Change {
     fn mark(&self) -> Mark {
         let extra = self.extra.as_ref();
         Mark {
-            additional: extra.map_or(core::ptr::null_mut(), |extra| {
-                extra.0.as_ptr().cast_mut().cast()
-            }),
+            additional: extra.map_or(core::ptr::null_mut(), ExtraFields::as_raw),
             ..self.mark
         }
     }

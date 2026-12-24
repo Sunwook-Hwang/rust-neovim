@@ -3,7 +3,8 @@ use crate::upcalls_l5_edit as decls;
 use crate::value::abi_types::{ExtendedMark, Mark, MarkView};
 use crate::value::marks::upcall_exports as defs;
 use crate::value::mbyte::Position;
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
+use reovim_base::typed_refs::{BufferRef, WindowRef};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -18,6 +19,16 @@ macro_rules! c {
         const _: () = { let _: unsafe extern "C-unwind" fn($($a),*) = decls::$n; let _: unsafe extern "C-unwind" fn($($a),*) = defs::$n; };
     };
 }
+macro_rules! r {
+    ($n:ident, ($($a:ty),* $(,)?) -> $r:ty) => {
+        const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
+    };
+}
+r!(reovim_upcall_l5e_m_get, (BufferRef, Option<WindowRef>, N, N) -> Option<Mark>);
+r!(reovim_upcall_l5e_m_place, (BufferRef, WindowRef, N) -> Option<(Position, i32)>);
+r!(reovim_upcall_l5e_m_get_visual, (BufferRef, N) -> Option<Mark>);
+r!(reovim_upcall_l5e_m_check, (Option<&Mark>) -> Result<(), Option<&'static CStr>>);
+r!(reovim_upcall_l5e_m_move_to, (Option<Mark>, N) -> N);
 c!(reovim_upcall_l5e_m_free_all, ());
 c!(reovim_upcall_l5e_m_adjust, (N, N, N, N, N));
 c!(reovim_upcall_l5e_m_adjust_nofold, (N, N, N, N, N));
@@ -25,10 +36,6 @@ c!(reovim_upcall_l5e_m_adjust_buf, (V, N, N, N, N, B, N, N));
 c!(reovim_upcall_l5e_m_col_adjust, (N, N, N, N, N));
 c!(reovim_upcall_l5e_m_setpcmark, ());
 c!(reovim_upcall_l5e_m_checkpcmark, ());
-c!(reovim_upcall_l5e_m_check, (*mut Mark, *mut U) -> B);
-c!(reovim_upcall_l5e_m_get, (V, V, *mut Mark, N, N) -> *mut Mark);
-c!(reovim_upcall_l5e_m_get_visual, (V, N) -> *mut Mark);
-c!(reovim_upcall_l5e_m_move_to, (*mut Mark, N) -> N);
 c!(reovim_upcall_l5e_m_setmark, (N) -> N);
 c!(reovim_upcall_l5e_m_setmark_pos, (N, *mut Position, N, *mut MarkView) -> N);
 c!(reovim_upcall_l5e_m_set_last_cursor, (V));

@@ -365,7 +365,6 @@ pub(super) fn refresh_host() -> &'static Refresh {
             sync: offset_of!(TermData, synchronized_output),
             events: offset_of!(TermData, pending) + offset_of!(TermPending, events),
             buf_lines: crate::value::window::BUF_LINES,
-            buf_last: crate::value::window::BUFFER_LAST_CURSOR,
             buf_win_count: crate::value::window::BUFFER_INFOS_SIZE,
             buf_win_items: crate::value::window::BUFFER_INFOS_ITEMS,
             info_line: WI_MARK_LNUM_OFF,

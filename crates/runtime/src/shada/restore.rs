@@ -26,6 +26,7 @@ use crate::{
     },
 };
 use core::mem;
+use reovim_base::buffer_marks::BufferMark;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::change_list::ExtraFields;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, buf, win};
@@ -35,7 +36,6 @@ pub(super) struct Layout {
     pub(super) args: usize,
     pub(super) argc: usize,
     pub(super) number: usize,
-    pub(super) last_cursor: usize,
     pub(super) win_buf: usize,
     pub(super) change_index: usize,
     pub(super) oldfiles: i32,
@@ -48,7 +48,8 @@ use reovim_edit::input::{
     register::{reovim_op_reg_get as op_reg_get_raw, reovim_op_reg_set as op_reg_set},
     reovim_clr_history as clr_history, reovim_hist_get_array as hist_get_array_raw,
 };
-use reovim_edit::value::marks::direct::{mark_set_global, mark_set_local};
+use reovim_edit::value::marks::direct::mark_set_global;
+use reovim_edit::value::marks::mark_set_local;
 use reovim_expr::value::expression::evaluator::parser::direct::var_set_global;
 use std::ffi::CString;
 fn position([line, col, extra]: [i32; 3]) -> Position {
@@ -198,17 +199,16 @@ fn buffers(mut e: Entry) {
         for b in items.iter_mut() {
             let short = path_try_shorten_fname(b.filename);
             let buf = reovim_buflist_new(b.filename, short, 0, 2);
-            if let Some(live_buf) = LiveBufferMut::from_raw(buf) {
-                let m = live_buf.field_ptr(buf::LAST_CURSOR).cast::<EditorMark>();
-                free_fmark(*m);
+            if let Some(mut live_buf) = LiveBufferMut::from_raw(buf) {
                 let pos = position(b.pos);
-                m.write(EditorMark {
+                let mark = EditorMark {
                     position: pos,
                     number: 0,
                     timestamp: now_timestamp(),
                     view: empty_view(),
                     additional: ptr::null_mut(),
-                });
+                };
+                live_buf.set_mark(BufferMark::LAST_CURSOR, mark);
                 let curwin = crate::value::window::host::curwin_live()
                     .map_or(ptr::null_mut(), |w| w.as_ptr());
                 buflist_setfpos(buf, curwin, pos.line, pos.col, false);
@@ -291,16 +291,15 @@ impl Restore {
                 number: live_b.read(buf::NUMBER),
                 timestamp: e.timestamp,
                 view: empty_view(),
-                additional: e.extra,
+                additional: ptr::null_mut(),
             };
+            let (count, packed) = additional_parts(e.extra);
+            let extra = ExtraFields::new(count, packed);
             if is_local {
-                if mark_set_local(m.name as i8, live_b.as_ptr(), fm, !self.force) {
-                    e.extra = ptr::null_mut();
-                }
+                mark_set_local(m.name, &mut live_b, fm, extra, !self.force);
             } else {
                 self.changed.insert(BufferNumber::of(live_b.as_ref()));
-                let (count, packed) = additional_parts(e.extra);
-                live_b.merge_change(fm, ExtraFields::new(count, packed));
+                live_b.merge_change(fm, extra);
             }
         }
     }

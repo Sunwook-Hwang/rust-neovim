@@ -5,6 +5,7 @@
 //! and checked against `offsetof` by `tests/normal_retired_normal_verify.py`.
 #![allow(non_upper_case_globals)]
 use super::super::Pos;
+use reovim_base::buffer_marks::BufferMark;
 // The C declarations live in the parent module.
 use super::*;
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
@@ -669,23 +670,23 @@ pub(in crate::value::normal_mode) fn find_mark(
     source: MarkSource,
 ) -> Option<crate::value::marks::Mark> {
     use crate::value::marks;
-    let found = match source {
+    match source {
         MarkSource::Named(name) => match classify_mark_scope(name) {
-            MarkScope::Global => marks::reovim_mark_get_global(true, name).cast(),
+            MarkScope::Global => {
+                with_curbuf(|b| marks::reovim_mark_get(b.raw(), None, marks::MARK_GET_ALL, name))
+            }
             MarkScope::Local => with_curbuf_mut(|b| {
                 with_curwin_mut(|w| marks::reovim_mark_get_local(b.raw(), w.raw(), name))
             }),
-            MarkScope::Invalid => return None,
+            MarkScope::Invalid => None,
         },
         MarkSource::ChangeList(count) => {
-            return with_curbuf(|b| with_curwin_mut(|w| marks::change_mark(b, w, count)));
+            with_curbuf(|b| with_curwin_mut(|w| marks::change_mark(b, w, count)))
         }
         MarkSource::JumpList(count) => {
-            return with_curwin_mut(|w| marks::reovim_get_jumplist(w.raw(), count));
+            with_curwin_mut(|w| marks::reovim_get_jumplist(w.raw(), count))
         }
-    };
-    // SAFETY: each getter returns null or a mark of the current window, buffer or global list.
-    unsafe { found.as_ref() }.copied()
+    }
 }
 pub(in crate::value::normal_mode) fn changelist_error(count1: i32) {
     let change_count = with_curbuf(|b| b.change_count());
@@ -769,7 +770,7 @@ pub(in crate::value::normal_mode) fn prompt_before_start() -> bool {
         return false;
     }
     let cursor_line = cursor().line;
-    let prompt_line = with_curbuf(|b| b.read(reovim_state::typed_refs::buf::PROMPT_START_LINE));
+    let prompt_line = with_curbuf(|b| b.mark_position(BufferMark::PROMPT).line);
     cursor_line < prompt_line
 }
 pub(in crate::value::normal_mode) fn exec_register(regname: i32) -> bool {

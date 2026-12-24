@@ -470,22 +470,12 @@ pub const BUFFER_PROMPT_TEXT: usize = 11176;
 pub const BUFFER_PROMPT_CALLBACK: usize = 11184;
 /// `offsetof(buf_T,b_prompt_interrupt)`
 pub const BUFFER_PROMPT_INTERRUPT: usize = 11200;
-/// `offsetof(buf_T,b_last_insert)`
-pub const BUFFER_LAST_INSERT: usize = 1504;
-/// `offsetof(buf_T,b_last_change)`
-pub const BUFFER_LAST_CHANGE: usize = 1544;
-/// `offsetof(buf_T,b_prompt_start)`
-pub const BUFFER_PROMPT_START: usize = 11224;
-/// `offsetof(buf_T,b_namedm)`
-pub const BUFFER_NAMED_MARKS: usize = 384;
 /// `offsetof(buf_T,b_wininfo.capacity)`
 pub const BUFFER_INFOS_CAPACITY: usize = 296;
 /// `sizeof(fmark_T)`
 pub const FMARK_SIZE: usize = 40;
 /// `offsetof(fmark_T,additional_data)`
 pub const FMARK_ADDITIONAL: usize = 32;
-/// `NMARKS`
-pub const NAMED_MARKS_COUNT: usize = 26;
 /// `sizeof(((buf_T *)0)->b_changelist)`
 /// `DO_NOT_FREE_CNT`
 pub const DICT_KEEP_THRESHOLD: i32 = 1073741823;
@@ -950,8 +940,6 @@ pub const SWITCHBUF_VSPLIT: u32 = 16;
 pub const SWITCHBUF_NEWTAB: u32 = 8;
 /// `offsetof(buf_T,additional_data)`
 pub const BUFFER_ADDITIONAL: usize = 12488;
-/// `offsetof(buf_T,b_last_cursor)`
-pub const BUFFER_LAST_CURSOR: usize = 1464;
 /// `offsetof(buf_T,b_help)`
 pub const BUFFER_HELP: usize = 11170;
 /// `offsetof(buf_T,b_p_ft)`

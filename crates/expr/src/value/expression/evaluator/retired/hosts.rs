@@ -77,7 +77,6 @@ pub(crate) use crate::value::mbyte::retired::utf_head_off;
 
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;
 pub(crate) use crate::storage::buffer_retired::bt_prompt;
-use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_global_iter as mark_global_iter;
 use crate::upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter as op_global_reg_iter;
 use crate::value::expression::evaluator::reovim_prepare_vimvar as prepare_vimvar;
@@ -119,7 +118,6 @@ const HLF_E: i32 = 6;
 const K_UI_MESSAGES: i32 = 4;
 /// `DOCMD_NOWAIT | DOCMD_VERBOSE`
 const DOCMD_NOWAIT_VERBOSE: i32 = 3;
-const K_MARK_ALL: i32 = 1;
 const IOSIZE: usize = 1025;
 const K_OBJECT_TYPE_STRING: i32 = 4;
 
@@ -508,15 +506,6 @@ pub static reovim_provider_host: u8 = 0;
 pub static reovim_lifecycle_host: u8 = 0;
 
 // --- reovim_position_host ---------------------------------------------------------------
-pub(crate) unsafe extern "C" fn reovim_position_mark(
-    buffer: *mut c_void,
-    window: *mut c_void,
-    name: i32,
-) -> *const u8 {
-    // SAFETY: Caller supplies valid `buf_T*` and `win_T*` pointers on the editor main thread.
-    unsafe { mark_get(buffer, window, ptr::null_mut(), K_MARK_ALL, name).cast() }
-}
-
 pub static reovim_position_host: u8 = 0;
 
 // --- reovim_expression_completion_host --------------------------------------------------

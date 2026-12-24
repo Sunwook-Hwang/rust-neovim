@@ -2,7 +2,6 @@
 use crate::{decoration::ApiString, value::mbyte::Position};
 use core::{cell::RefCell, ffi::c_void, ptr};
 pub(crate) const PROMPT_TEXT_OFFSET: usize = 11176;
-pub(crate) const PROMPT_START_OFFSET: usize = 11224;
 pub(crate) const BYTE_LIMIT: usize = 21;
 pub(crate) const ZERO_KEY: i32 = -22783;
 pub(crate) mod edit_hf {
@@ -513,7 +512,12 @@ pub fn reovim_ins_need_undo_get() -> bool {
 }
 export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut()).read(reovim_state::typed_refs::buf::PROMPT_TEXT);if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
 export!(safe reovim_prompt_text,()->*mut u8,h,{reovim_buf_prompt_text(buffer().cast())});
-export!(safe reovim_prompt_curpos_editable,()->bool,h,{let p=&*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast()).field(reovim_state::typed_refs::buf::PROMPT_MARK).cast::<Position>();let c=&cursor();c.line>p.line||(c.line==p.line&&c.col>=p.col)});
+/// Whether the cursor of a prompt buffer is in the text that can be edited.
+pub fn reovim_prompt_curpos_editable() -> bool {
+    let start = text::prompt_start();
+    let cursor = cursor();
+    (cursor.line, cursor.col) >= (start.line, start.col)
+}
 export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if *crate::input::state::state_hf::mode()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
 /// Adds a character typed with CTRL-V to the redo buffer; a digit is written as its number.
 pub fn reovim_redo_literal(character: i32) {

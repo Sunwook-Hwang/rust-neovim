@@ -188,7 +188,6 @@ pub(super) fn restore() -> &'static RestoreLayout {
         args: crate::value::window::WIN_ALIST,
         argc: 0,
         number: crate::value::window::BUF_NUMBER,
-        last_cursor: crate::value::window::BUFFER_LAST_CURSOR,
         win_buf: crate::value::window::WIN_BUFFER,
         change_index: 8992_usize,
         oldfiles: VV_OLDFILES,

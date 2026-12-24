@@ -10,7 +10,8 @@ use crate::value::mbyte::Position;
 use crate::value::operators as op;
 use crate::value::operators::retired as opr;
 use crate::value::textformat::retired as tfr;
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
+use reovim_state::typed_refs::{BufferRef, WindowRef};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -49,6 +50,19 @@ macro_rules! e {
         }
     };
 }
+macro_rules! by_value {
+    ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $f:path) => {
+        #[unsafe(no_mangle)]
+        pub fn $n($($a: $t),*) -> $r {
+            $f($($a),*)
+        }
+    };
+}
+by_value!(reovim_upcall_l5e_m_get, (buffer: BufferRef, window: Option<WindowRef>, flags: N, name: N) -> Option<Mark>, m::reovim_mark_get);
+by_value!(reovim_upcall_l5e_m_place, (buffer: BufferRef, window: WindowRef, name: N) -> Option<(Position, i32)>, m::mark_place);
+by_value!(reovim_upcall_l5e_m_get_visual, (buffer: BufferRef, name: N) -> Option<Mark>, m::reovim_mark_get_visual);
+by_value!(reovim_upcall_l5e_m_check, (mark: Option<&Mark>) -> Result<(), Option<&'static CStr>>, m::mark_check);
+by_value!(reovim_upcall_l5e_m_move_to, (mark: Option<Mark>, flags: N) -> N, m::mark_move_to_opt);
 e!(safe reovim_upcall_l5e_m_free_all, (), mr::entry_free_all_marks());
 e!(safe reovim_upcall_l5e_m_adjust, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust(a, b, c, d, e));
 e!(safe reovim_upcall_l5e_m_adjust_nofold, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust_nofold(a, b, c, d, e));
@@ -56,10 +70,6 @@ e!(reovim_upcall_l5e_m_adjust_buf, (a: V, b: N, c: N, d: N, e: N, f: B, g: N, h:
 e!(safe reovim_upcall_l5e_m_col_adjust, (a: N, b: N, c: N, d: N, e: N), mr::entry_mark_col_adjust(a, b, c, d, e));
 e!(safe reovim_upcall_l5e_m_setpcmark, (), m::direct::setpcmark());
 e!(safe reovim_upcall_l5e_m_checkpcmark, (), crate::value::marks::reovim_checkpcmark());
-e!(reovim_upcall_l5e_m_check, (a: *mut Mark, b: *mut U) -> B, mr::entry_mark_check(a, b));
-e!(reovim_upcall_l5e_m_get, (a: V, b: V, c: *mut Mark, d: N, e: N) -> *mut Mark, m::direct::mark_get(a, b, c, d, e));
-e!(reovim_upcall_l5e_m_get_visual, (a: V, b: N) -> *mut Mark, mr::entry_mark_get_visual(a, b));
-e!(reovim_upcall_l5e_m_move_to, (a: *mut Mark, b: N) -> N, mr::entry_mark_move_to(a, b));
 e!(safe reovim_upcall_l5e_m_setmark, (a: N) -> N, crate::value::marks::reovim_setmark(a));
 e!(reovim_upcall_l5e_m_setmark_pos, (a: N, b: *mut Position, c: N, d: *mut MarkView) -> N, mr::entry_setmark_pos(a, b, c, d));
 e!(reovim_upcall_l5e_m_set_last_cursor, (a: V), m::direct::set_last_cursor(reovim_state::typed_refs::WindowRef::from_raw_unchecked(a)));

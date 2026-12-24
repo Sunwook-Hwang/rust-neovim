@@ -1,12 +1,9 @@
 //! Vim position conversion shares Rust list and Unicode traversal.
 use super::retired::hosts;
 use super::*;
-use reovim_state::typed_refs::{
-    FMarkTag, FieldOffset, LiveBuffer, LiveFMark, LiveWindow, fmark, win,
-};
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_place;
+use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, win};
 pub type PositionHost = u8;
-/// `offsetof(fmark_T, fnum)`
-const FMARK_FNUM: FieldOffset<FMarkTag, i32> = FieldOffset::new(12);
 
 #[inline]
 fn cluster_len_bytes(bytes: &[u8], arabic: bool) -> usize {
@@ -195,17 +192,16 @@ pub(crate) unsafe fn reovim_var2fpos(
                     (pos.line != 0).then(|| finalize_charcol(pos, charcol, buf_ref))
                 }
                 Some(NamePosTarget::Mark { name, write_fnum }) => {
-                    let mark_ptr =
-                        hosts::reovim_position_mark(buf_ref.as_ptr(), win_ref.as_ptr(), name);
-                    let Some(mark_ref) = LiveFMark::from_raw(mark_ptr.cast_mut().cast()) else {
+                    let place = reovim_upcall_l5e_m_place(buf_ref.raw(), win_ref.raw(), name);
+                    let Some((position, file)) = place else {
                         return ptr::null_mut();
                     };
-                    let pos = from_base_pos(mark_ref.read(fmark::POSITION));
+                    let pos = from_base_pos(position);
                     if pos.line <= 0 {
                         return ptr::null_mut();
                     }
                     if write_fnum {
-                        fnum_out = Some(mark_ref.read(FMARK_FNUM));
+                        fnum_out = Some(file);
                     }
                     Some(finalize_charcol(pos, charcol, buf_ref))
                 }

@@ -659,14 +659,6 @@ pub unsafe extern "C" fn reovim_undo_unchanged(b: *mut c_void) {
 }
 
 /// Frees and clears each named mark's owned `additional` allocation.
-pub(crate) fn clear_mark_data(marks: &mut [Mark; 26]) {
-    for mark in marks.iter_mut() {
-        // SAFETY: `additional` is null or an owned `xmalloc` allocation, nulled right after.
-        unsafe { allocation::reovim_xfree(mark.additional.cast()) };
-        mark.additional = ptr::null_mut();
-    }
-}
-
 fn undo_buffer_changed(buf: LiveBuffer<'_>) -> bool {
     // SAFETY: `buf` is a live loaded `buf_T*`.
     unsafe {

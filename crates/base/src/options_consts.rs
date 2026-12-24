@@ -284,26 +284,8 @@ pub const BUFFER_INSERT_MODE: usize = 7840;
 pub const BUFFER_SEARCH_MODE: usize = 7848;
 /// `offsetof(buf_T,b_p_bt)`
 pub const BUFFER_TYPE: usize = 10152;
-/// `offsetof(buf_T,b_prompt_start)`
-pub const BUFFER_PROMPT_MARK: usize = 11224;
 /// `offsetof(win_T,w_p_winhl)`
 pub const WINDOW_HIGHLIGHT: usize = 1168;
-/// `offsetof(fmark_T,mark.lnum)`
-pub const MARK_LINE: usize = 0;
-/// `offsetof(fmark_T,mark.col)`
-pub const MARK_COLUMN: usize = 4;
-/// `offsetof(fmark_T,mark.coladd)`
-pub const MARK_COLUMN_ADD: usize = 8;
-/// `offsetof(fmark_T,fnum)`
-pub const MARK_NUMBER: usize = 12;
-/// `offsetof(fmark_T,timestamp)`
-pub const MARK_TIMESTAMP: usize = 16;
-/// `offsetof(fmark_T,view.topline_offset)`
-pub const MARK_VIEW_TOP: usize = 24;
-/// `offsetof(fmark_T,view.skipcol)`
-pub const MARK_VIEW_SKIP: usize = 28;
-/// `offsetof(fmark_T,additional_data)`
-pub const MARK_ADDITIONAL: usize = 32;
 /// `MAXLNUM`
 pub const MAX_LINE: i32 = 2147483647;
 /// `kOptComments`

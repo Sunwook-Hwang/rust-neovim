@@ -17,6 +17,8 @@ use reovim_base::editor_globals::{
 };
 use reovim_base::expand::Expand;
 use reovim_base::live_state::current_window;
+#[cfg(unix)]
+use reovim_base::{Mark, MarkView, Position, buffer_marks::BufferMark, typed_refs::LiveBufferMut};
 
 // Module declarations stay at file depth 0 so the build-time symbol resolver
 // (`build_codegen/symbol_resolver.rs`) reaches these submodules.
@@ -2227,18 +2229,17 @@ option_cb!(reovim_did_set_buftype, (args:&mut OptionSet<'_>) -> *const u8, {
     if *value == b'p' {
         let empty = OptionValue{kind:2,data:OptionData{string:OptionString{data:c"".as_ptr().cast_mut().cast(),size:0}}};
         reovim_set_option_direct(COMMENTS_INDEX,empty,2,crate::options::NO_SCRIPT_ID);
-        let mark = BufferRef::from_raw_unchecked(buffer).field(buf::PROMPT_MARK);
-        let line = load::<i32>(buffer,crate::value::window::BUF_LINES);
-        let column = load::<i32>(mark,MARK_COLUMN);
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark(ptr::read(mark.cast::<crate::value::abi_types::Mark>()));
-        *field::<i32>(mark,MARK_LINE) = line;
-        *field::<i32>(mark,MARK_COLUMN) = column;
-        *field::<i32>(mark,MARK_COLUMN_ADD) = 0;
-        *field::<i32>(mark,MARK_NUMBER) = 0;
-        *field::<u64>(mark,MARK_TIMESTAMP) = crate::value::window::eval_retired::reovim_buffer_current_time() as u64;
-        *field::<i32>(mark,MARK_VIEW_TOP) = MAX_LINE;
-        *field::<i32>(mark,MARK_VIEW_SKIP) = 0;
-        *field::<*mut c_void>(mark,MARK_ADDITIONAL) = ptr::null_mut();
+        if let Some(mut live) = LiveBufferMut::from_raw(buffer) {
+            let col = live.as_ref().mark_position(BufferMark::PROMPT).col;
+            let line = live.as_ref().line_count();
+            live.set_mark(BufferMark::PROMPT, Mark {
+                position: Position { line, col, extra: 0 },
+                number: 0,
+                timestamp: crate::value::window::eval_retired::reovim_buffer_current_time() as u64,
+                view: MarkView::NONE,
+                additional: ptr::null_mut(),
+            });
+        }
     }
     if WindowRef::from_raw_unchecked(window).read(win::STATUS_HEIGHT) != 0 || crate::value::window::reovim_global_stl_height() != 0 {
         *WindowRef::from_raw_unchecked(window).field(win::REDR_STATUS) = true;

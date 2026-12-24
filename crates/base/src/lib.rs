@@ -47,6 +47,7 @@ pub mod frame_store;
 pub mod garray;
 pub mod garray_retired;
 
+pub mod buffer_marks;
 pub mod buffer_store;
 pub mod change_list;
 pub mod char_options;

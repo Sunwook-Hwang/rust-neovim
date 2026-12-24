@@ -154,6 +154,59 @@ macro_rules! c_entry {
     };
 }
 
+std::thread_local! {
+    /// The mark that a C entry point handed out last.
+    static HANDED_OUT: core::cell::Cell<Mark> = const { core::cell::Cell::new(super::empty_mark(0)) };
+}
+
+/// A mark for a C caller: in `out`, or in memory that the next mark uses again. Null for no mark.
+fn hand_out(mark: Option<Mark>, out: Option<&mut Mark>) -> *mut Mark {
+    match (mark, out) {
+        (None, _) => ptr::null_mut(),
+        (Some(mark), Some(out)) => {
+            *out = mark;
+            out
+        }
+        (Some(mark), None) => HANDED_OUT.with(|handed_out| {
+            handed_out.set(mark);
+            handed_out.as_ptr()
+        }),
+    }
+}
+
+/// `mark_buffer_iter`: gives the set mark after the first `seen` ones, and how many are seen then.
+fn next_buffer_mark(
+    seen: usize,
+    buffer: Option<LiveBuffer<'_>>,
+    name: &mut c_char,
+    out: &mut Mark,
+) -> *const c_void {
+    *name = 0;
+    let next = buffer.and_then(|buffer| {
+        BufferMark::saved()
+            .enumerate()
+            .skip(seen)
+            .map(|(index, mark)| (index, mark, buffer.mark(mark)))
+            .find(|(_, _, mark)| mark.position.line != 0)
+    });
+    let Some((index, mark, value)) = next else {
+        return ptr::null();
+    };
+    *name = mark.name() as c_char;
+    *out = value;
+    ptr::without_provenance(index + 1)
+}
+
+/// `mark_set_local`: the buffer takes the mark over, so its `additional` data is freed.
+fn set_local_mark(name: u8, buffer: Option<LiveBufferMut<'_>>, mark: Mark, update: bool) -> bool {
+    let is_set = buffer
+        .is_some_and(|mut buffer| super::mark_set_local(name, &mut buffer, mark, None, update));
+    if is_set {
+        super::reovim_free_fmark(mark);
+    }
+    is_set
+}
+
 c_entry!("setmark", entry_setmark, (c: i32) -> i32, safe super::reovim_setmark(c));
 c_entry!("free_fmark", entry_free_fmark, (fm: Mark) -> (), safe super::reovim_free_fmark(fm));
 c_entry!("free_xfmark", entry_free_xfmark, (fm: ExtendedMark) -> (), safe super::reovim_free_xfmark(fm));
@@ -163,17 +216,17 @@ c_entry!("mark_jumplist_forget_file", entry_mark_jumplist_forget_file, (wp: *mut
 c_entry!("mark_forget_file", entry_mark_forget_file, (wp: *mut c_void, fnum: i32) -> (), super::reovim_mark_forget_file(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp), fnum));
 c_entry!("setpcmark", entry_setpcmark, () -> (), safe super::reovim_setpcmark());
 c_entry!("checkpcmark", entry_checkpcmark, () -> (), safe super::reovim_checkpcmark());
-c_entry!("get_jumplist", entry_get_jumplist, (win: *mut c_void, count: i32) -> *mut Mark, super::reovim_get_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), count).map_or(ptr::null_mut(), |found| super::with_scratch_mark(|mark| *mark = found)));
-c_entry!("mark_get", entry_mark_get, (buf: *mut c_void, win: *mut c_void, fmp: *mut Mark, flag: i32, name: i32) -> *mut Mark, super::reovim_mark_get(buf, win, fmp, flag, name));
+c_entry!("get_jumplist", entry_get_jumplist, (win: *mut c_void, count: i32) -> *mut Mark, hand_out(super::reovim_get_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), count), None));
+c_entry!("mark_get", entry_mark_get, (buf: *mut c_void, win: *mut c_void, fmp: *mut Mark, flag: i32, name: i32) -> *mut Mark, hand_out(super::reovim_mark_get(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw(win), flag, name), fmp.as_mut()));
 c_entry!("mark_get_global", entry_mark_get_global, (resolve: bool, name: i32) -> *mut ExtendedMark, safe super::reovim_mark_get_global(resolve, name));
-c_entry!("mark_get_local", entry_mark_get_local, (buf: *mut c_void, win: *mut c_void, name: i32) -> *mut Mark, super::reovim_mark_get_local(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), name));
-c_entry!("mark_get_motion", entry_mark_get_motion, (buf: *mut c_void, win: *mut c_void, name: i32) -> *mut Mark, super::reovim_mark_get_motion(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), name));
-c_entry!("mark_get_visual", entry_mark_get_visual, (buf: *mut c_void, name: i32) -> *mut Mark, super::reovim_mark_get_visual(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), name));
-c_entry!("pos_to_mark", entry_pos_to_mark, (buf: *mut c_void, fmp: *mut Mark, pos: Position) -> *mut Mark, super::reovim_pos_to_mark(buf, fmp, pos));
+c_entry!("mark_get_local", entry_mark_get_local, (buf: *mut c_void, win: *mut c_void, name: i32) -> *mut Mark, hand_out(super::reovim_mark_get_local(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), name), None));
+c_entry!("mark_get_motion", entry_mark_get_motion, (buf: *mut c_void, win: *mut c_void, name: i32) -> *mut Mark, hand_out(super::reovim_mark_get_motion(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), name), None));
+c_entry!("mark_get_visual", entry_mark_get_visual, (buf: *mut c_void, name: i32) -> *mut Mark, hand_out(super::reovim_mark_get_visual(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), name), None));
+c_entry!("pos_to_mark", entry_pos_to_mark, (buf: *mut c_void, fmp: *mut Mark, pos: Position) -> *mut Mark, hand_out(Some(super::mark_at(LiveBuffer::from_raw(buf).map_or(0, LiveBuffer::number), pos)), fmp.as_mut()));
 c_entry!("mark_move_to", entry_mark_move_to, (fm: *mut Mark, flags: i32) -> i32, super::reovim_mark_move_to(fm, flags));
 c_entry!("mark_view_restore", entry_mark_view_restore, (fm: *mut Mark) -> (), super::reovim_mark_view_restore(fm.as_ref()));
 c_entry!("mark_view_make", entry_mark_view_make, (wp: *const c_void, pos: Position) -> View, super::reovim_mark_view_make(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp.cast_mut()), pos));
-c_entry!("getnextmark", entry_getnextmark, (startpos: *mut Position, dir: i32, begin_line: i32) -> *mut Mark, super::reovim_getnextmark(startpos, dir, begin_line));
+c_entry!("getnextmark", entry_getnextmark, (startpos: *mut Position, dir: i32, begin_line: i32) -> *mut Mark, hand_out(startpos.as_ref().and_then(|start| super::reovim_getnextmark(*start, dir, begin_line != 0)), None));
 c_entry!("fmarks_check_names", entry_fmarks_check_names, (buf: *mut c_void) -> (), super::reovim_fmarks_check_names(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)));
 c_entry!("mark_check", entry_mark_check, (fm: *mut Mark, errormsg: *mut *const u8) -> bool, super::reovim_mark_check(fm, errormsg));
 c_entry!("mark_check_line_bounds", entry_mark_check_line_bounds, (buf: *mut c_void, fm: *mut Mark, errormsg: *mut *const u8) -> bool, super::reovim_mark_check_line_bounds(buf, fm, errormsg));
@@ -194,9 +247,9 @@ c_entry!("cleanup_jumplist", entry_cleanup_jumplist, (wp: *mut c_void, loadfiles
 c_entry!("copy_jumplist", entry_copy_jumplist, (from: *mut c_void, to: *mut c_void) -> (), super::reovim_copy_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(from), reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)));
 c_entry!("mark_jumplist_iter", entry_mark_jumplist_iter, (iter: *const c_void, win: *mut c_void, fm: *mut ExtendedMark) -> *const c_void, super::reovim_mark_jumplist_iter(iter, win, fm));
 c_entry!("mark_global_iter", entry_mark_global_iter, (iter: *const c_void, name: *mut c_char, fm: *mut ExtendedMark) -> *const c_void, super::reovim_mark_global_iter(iter, name, fm));
-c_entry!("mark_buffer_iter", entry_mark_buffer_iter, (iter: *const c_void, buf: *mut c_void, name: *mut c_char, fm: *mut Mark) -> *const c_void, super::reovim_mark_buffer_iter(iter, buf, name, fm));
+c_entry!("mark_buffer_iter", entry_mark_buffer_iter, (iter: *const c_void, buf: *mut c_void, name: *mut c_char, fm: *mut Mark) -> *const c_void, next_buffer_mark(iter.addr(), LiveBuffer::from_raw(buf), &mut *name, &mut *fm));
 c_entry!("mark_set_global", entry_mark_set_global, (name: c_char, fm: ExtendedMark, update: bool) -> bool, safe super::reovim_mark_set_global(name, fm, update));
-c_entry!("mark_set_local", entry_mark_set_local, (name: c_char, buf: *mut c_void, fm: Mark, update: bool) -> bool, super::reovim_mark_set_local(name, reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), fm, update));
+c_entry!("mark_set_local", entry_mark_set_local, (name: c_char, buf: *mut c_void, fm: Mark, update: bool) -> bool, set_local_mark(name as u8, LiveBufferMut::from_raw(buf), fm, update));
 c_entry!("free_jumplist", entry_free_jumplist, (wp: *mut c_void) -> (), super::reovim_free_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)));
 c_entry!("set_last_cursor", entry_set_last_cursor, (win: *mut c_void) -> (), super::reovim_set_last_cursor(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)));
 c_entry!("free_all_marks", entry_free_all_marks, () -> (), safe super::reovim_free_all_marks());

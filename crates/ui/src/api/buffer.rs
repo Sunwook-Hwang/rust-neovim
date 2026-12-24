@@ -1160,19 +1160,8 @@ fn find_mark(
     err_bytes: Option<&[u8]>,
     e: &mut Error,
 ) -> Option<value::marks::Mark> {
-    let curwin =
-        crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    // SAFETY: `b` is a live buffer on the main thread.
-    let mark = unsafe {
-        let mark = value::marks::reovim_mark_get(
-            b.as_ptr(),
-            curwin,
-            ptr::null_mut(),
-            2i32,
-            i32::from(mark_char),
-        );
-        (!mark.is_null()).then(|| *mark)
-    };
+    let curwin = crate::value::window::host::curwin_live().map(LiveWindow::raw);
+    let mark = value::marks::reovim_mark_get(b, curwin, 2, i32::from(mark_char));
     if mark.is_none() {
         helpers::invalid_cstr(
             e,

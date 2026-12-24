@@ -56,8 +56,18 @@ impl LineShift {
 
     /// [`LineShift::shift`] for many marks, without a branch for each.
     pub fn shift_all<'a>(self, lines: impl Iterator<Item = &'a mut i32>) {
+        self.move_all(lines, self.first);
+    }
+
+    /// [`LineShift::shift_or_unset`] for many marks, without a branch for each.
+    pub fn shift_or_unset_all<'a>(self, lines: impl Iterator<Item = &'a mut i32>) {
+        self.move_all(lines, 0);
+    }
+
+    #[inline(always)]
+    fn move_all<'a>(self, lines: impl Iterator<Item = &'a mut i32>, deleted: i32) {
         if self.amount == Self::DELETED {
-            lines.for_each(|line| self.shift(line));
+            lines.for_each(|line| *line = self.moved(*line, deleted));
             return;
         }
         lines.for_each(|line| {

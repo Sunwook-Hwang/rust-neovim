@@ -11,6 +11,7 @@ use crate::{
     value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
 };
 use core::mem::offset_of;
+use reovim_base::buffer_marks::BufferMark;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::jump_list::Jump;
 use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf};
@@ -136,8 +137,6 @@ pub(super) fn reovim_shada_ignore_buf(buf: Option<LiveBuffer<'_>>, set: &HashSet
         || set.contains(&(buf.as_ptr() as usize))
 }
 pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer>) {
-    const LAST_CURSOR: FieldOffset<BufferTag, [i32; 3]> =
-        FieldOffset::new(crate::value::window::BUFFER_LAST_CURSOR);
     const ADDITIONAL: FieldOffset<BufferTag, Native> =
         FieldOffset::new(crate::value::window::BUFFER_ADDITIONAL);
     let limit = reovim_get_shada_parameter(i32::from(b'%'));
@@ -148,8 +147,9 @@ pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer
             if limit >= 0 && items.len() >= limit as usize {
                 break;
             }
+            let last = buf.mark_position(BufferMark::LAST_CURSOR);
             items.push(Buffer {
-                pos: buf.read(LAST_CURSOR),
+                pos: [last.line, last.col, last.extra],
                 filename: buf.read(buf::FULL_NAME),
                 extra: buf.read(ADDITIONAL),
             });

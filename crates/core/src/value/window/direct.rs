@@ -897,11 +897,6 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_fmarks_check_names as check_mark_names;
     #[inline]
-    pub(crate) fn clear_buffer_mark(m: reovim_base::typed_refs::LiveFMarkMut<'_>) {
-        // SAFETY: `m` is a live writable `fmark_T` on the editor main thread.
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clear_fmark(m.as_ptr().cast(), 0) }
-    }
-    #[inline]
     pub(crate) fn clear_all_buffer_marks(b: reovim_base::typed_refs::LiveBuffer<'_>) {
         // SAFETY: `b` is a live `buf_T` on the editor main thread.
         unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clrallmarks(b.as_ptr(), 0) }
@@ -1697,23 +1692,6 @@ pub mod host_fns {
             number: 0,
             timestamp: 0,
             view: crate::value::abi_types::MarkView::NONE,
-            additional: ptr::null_mut(),
-        }
-    }
-    #[inline]
-    pub(crate) const fn zero_fmark_value() -> crate::value::abi_types::Mark {
-        crate::value::abi_types::Mark {
-            position: crate::value::mbyte::Position {
-                line: 0,
-                col: 0,
-                extra: 0,
-            },
-            number: 0,
-            timestamp: 0,
-            view: crate::value::abi_types::MarkView {
-                top_offset: 0,
-                skipcol: 0,
-            },
             additional: ptr::null_mut(),
         }
     }

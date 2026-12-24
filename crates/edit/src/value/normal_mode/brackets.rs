@@ -163,23 +163,16 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
             b'\'' | b'`' => {
                 use crate::value::marks;
                 let beginning = key == b'\'';
-                let mut mark = marks::reovim_pos_to_mark(
-                    *crate::value::normal_mode::host::current_buf(),
-                    ptr::null_mut(),
-                    cursor(),
-                );
+                let number = crate::value::window::host::curbuf_live()
+                    .map_or(0, reovim_state::typed_refs::LiveBuffer::number);
+                let mut mark = marks::mark_at(number, cursor());
                 for _ in 0..count {
-                    let next = marks::reovim_getnextmark(
-                        &raw mut (*mark).position,
-                        direction,
-                        i32::from(beginning),
-                    );
-                    if next.is_null() {
-                        break;
+                    match marks::reovim_getnextmark(mark.position, direction, beginning) {
+                        Some(next) => mark = next,
+                        None => break,
                     }
-                    mark = next;
                 }
-                nv_mark_move_to(cap, 2 | i32::from(beginning), Some(*mark));
+                nv_mark_move_to(cap, 2 | i32::from(beginning), Some(mark));
             }
             b'z' | b'c' => {
                 let moved = if key == b'z' {

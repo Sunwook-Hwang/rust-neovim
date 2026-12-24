@@ -18,6 +18,7 @@ use crate::{
     ui::{ui_busy_start, ui_busy_stop, ui_mode_info_set},
     value::mbyte::direct::mb_check_adjust_col,
 };
+use reovim_base::buffer_marks::BufferMark;
 #[repr(C)]
 pub(super) struct Refresh {
     pub(super) row: usize,
@@ -31,7 +32,6 @@ pub(super) struct Refresh {
     pub(super) sync: usize,
     pub(super) events: usize,
     pub(super) buf_lines: usize,
-    pub(super) buf_last: usize,
     pub(super) buf_win_count: usize,
     pub(super) buf_win_items: usize,
     pub(super) info_line: usize,
@@ -405,7 +405,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
     // SAFETY: Caller passes a live `Terminal` (`TermData`) and a live `buf_T` pointer;
     // `buf`'s `INFOS_ITEMS` array holds `INFOS_SIZE` valid `wininfo_T` pointers.
     unsafe {
-        let Some(live_buf) = LiveBufferMut::from_raw(buf) else {
+        let Some(mut live_buf) = LiveBufferMut::from_raw(buf) else {
             return;
         };
         let n = live_buf.as_ref().line_count();
@@ -434,9 +434,12 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
                 }
             }
         });
-        if let Some(last_mark) = LiveFMarkMut::from_raw(live_buf.field_ptr(buf::LAST_CURSOR)) {
-            bump_fmark_line(last_mark, n, added);
-        }
+        live_buf.with_marks(|marks| {
+            let last_cursor = marks.position_mut(BufferMark::LAST_CURSOR);
+            if n == last_cursor.line + added {
+                last_cursor.line = n;
+            }
+        });
         let count = live_buf.as_ref().read(buf::INFOS_SIZE);
         let items_ptr = live_buf
             .as_ref()

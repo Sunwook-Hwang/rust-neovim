@@ -15,8 +15,6 @@ use crate::{decoration::ApiString, host_tables, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::LiveWindowMut;
 
-/// `offsetof(buf_T, b_last_insert)`.
-const B_LAST_INSERT: usize = 1504;
 /// `offsetof(buf_T, b_marktree) + offsetof(MarkTree, meta_root) + kMTMetaInline * 4`.
 const B_META_INLINE: usize = 12504 + 8;
 
@@ -30,22 +28,16 @@ pub(super) extern "C" fn reovim_insert_exit_mark() {
         let win_ref = WindowRef::from_raw_unchecked(*crate::value::marks::host::current_win());
         let cursor = *win_ref.field(win::CURSOR).cast::<Position>();
         let view = crate::value::marks::reovim_mark_view_make(win_ref, cursor);
-        let buf_ref = BufferRef::from_raw_unchecked(*crate::value::marks::host::current_buf());
-        let mark = buf_ref
-            .field(buf::LAST_INSERT)
-            .cast::<crate::value::marks::Mark>();
-        crate::value::marks::reovim_free_fmark(ptr::read(mark));
-        let cursor = *win_ref.field(win::CURSOR).cast::<Position>();
-        ptr::write(
-            mark,
-            crate::value::marks::Mark {
+        if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
+            let mark = crate::value::marks::Mark {
                 position: cursor,
-                number: buf_ref.read(buf::NUMBER),
+                number: buffer.as_ref().number(),
                 timestamp: crate::os_time::reovim_os_time(),
                 view,
                 additional: ptr::null_mut(),
-            },
-        );
+            };
+            buffer.set_mark(reovim_base::buffer_marks::BufferMark::LAST_INSERT, mark);
+        }
     }
 }
 /// `buf_meta_total(curbuf, kMTMetaInline) > 0`.

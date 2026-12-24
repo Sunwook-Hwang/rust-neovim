@@ -1606,11 +1606,9 @@ pub(crate) mod parser_native {
     pub(crate) fn ex_getter() -> *const c_void {
         getexline as *const c_void
     }
-    pub(crate) use super::mark_check;
-    pub(crate) const MARK_LINE_OFFSET: usize = 0;
     pub(crate) use super::check_cursor;
+    pub(crate) use super::mark_check;
     pub(crate) use super::mark_get;
-    pub(crate) const MARK_NUMBER_OFFSET: usize = 12;
     pub(crate) use super::skip_regexp;
 }
 

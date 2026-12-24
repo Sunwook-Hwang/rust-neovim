@@ -2,7 +2,8 @@
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
 use crate::value::abi_types::{ExtendedMark, Mark, MarkView};
 use crate::value::mbyte::Position;
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
+use reovim_base::typed_refs::{BufferRef, WindowRef};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -19,10 +20,6 @@ unsafe extern "C-unwind" {
     /// Implemented by the safe `marks::reovim_setpcmark()`.
     pub safe fn reovim_upcall_l5e_m_setpcmark();
     pub safe fn reovim_upcall_l5e_m_checkpcmark();
-    pub fn reovim_upcall_l5e_m_check(a: *mut Mark, b: *mut U) -> B;
-    pub fn reovim_upcall_l5e_m_get(a: V, b: V, c: *mut Mark, d: N, e: N) -> *mut Mark;
-    pub fn reovim_upcall_l5e_m_get_visual(a: V, b: N) -> *mut Mark;
-    pub fn reovim_upcall_l5e_m_move_to(a: *mut Mark, b: N) -> N;
     pub safe fn reovim_upcall_l5e_m_setmark(a: N) -> N;
     pub fn reovim_upcall_l5e_m_setmark_pos(a: N, b: *mut Position, c: N, d: *mut MarkView) -> N;
     pub fn reovim_upcall_l5e_m_set_last_cursor(a: V);
@@ -81,11 +78,53 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_get_buf_local_marks(a: V, b: V);
 }
 
+// Marks by value: both sides are Rust.
+unsafe extern "Rust" {
+    /// A copy of the mark `name`, `None` if no mark has this name.
+    pub safe fn reovim_upcall_l5e_m_get(
+        buffer: BufferRef,
+        window: Option<WindowRef>,
+        flags: i32,
+        name: i32,
+    ) -> Option<Mark>;
+    /// The position and the file number of the mark `name`, a global one also if it is in another file.
+    pub safe fn reovim_upcall_l5e_m_place(
+        buffer: BufferRef,
+        window: WindowRef,
+        name: i32,
+    ) -> Option<(Position, i32)>;
+    pub safe fn reovim_upcall_l5e_m_get_visual(buffer: BufferRef, name: i32) -> Option<Mark>;
+    /// Whether the cursor can go to the mark, or why not; an invalid line has no message.
+    pub safe fn reovim_upcall_l5e_m_check(mark: Option<&Mark>)
+    -> Result<(), Option<&'static CStr>>;
+    pub safe fn reovim_upcall_l5e_m_move_to(mark: Option<Mark>, flags: i32) -> i32;
+}
+
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_m_get(_: BufferRef, _: Option<WindowRef>, _: i32, _: i32) -> Option<Mark> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_m_place(_: BufferRef, _: WindowRef, _: i32) -> Option<(Position, i32)> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_m_get_visual(_: BufferRef, _: i32) -> Option<Mark> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_m_check(_: Option<&Mark>) -> Result<(), Option<&'static CStr>> {
+        Err(None)
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_m_move_to(_: Option<Mark>, _: i32) -> i32 {
+        0
+    }
     crate::upcall_link_test_stubs! {
         reovim_upcall_l5e_ci_parse_cino(V);
         reovim_upcall_l5e_i_briopt_check(*mut u8, V) -> B;
@@ -103,7 +142,6 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_adjust(N, N, N, N, N);
         reovim_upcall_l5e_m_adjust_buf(V, N, N, N, N, B, N, N);
         reovim_upcall_l5e_m_adjust_nofold(N, N, N, N, N);
-        reovim_upcall_l5e_m_check(*mut Mark, *mut U) -> B;
         reovim_upcall_l5e_m_checkpcmark();
         reovim_upcall_l5e_m_cleanup_jumplist(V, B);
         reovim_upcall_l5e_m_clear_fmark(*mut Mark, u64);
@@ -112,13 +150,10 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_fmarks_check_names(V);
         reovim_upcall_l5e_m_forget_file(V, N);
         reovim_upcall_l5e_m_free_fmark(Mark);
-        reovim_upcall_l5e_m_get(V, V, *mut Mark, N, N) -> *mut Mark;
         reovim_upcall_l5e_m_get_buf_local_marks(V, V);
         reovim_upcall_l5e_m_get_global_marks(V);
-        reovim_upcall_l5e_m_get_visual(V, N) -> *mut Mark;
         reovim_upcall_l5e_m_global_iter(CV, *mut c_char, *mut ExtendedMark) -> CV;
         reovim_upcall_l5e_m_mb_adjustpos(V, *mut Position);
-        reovim_upcall_l5e_m_move_to(*mut Mark, N) -> N;
         reovim_upcall_l5e_m_set_last_cursor(V);
         reovim_upcall_l5e_m_setmark(N) -> N;
         reovim_upcall_l5e_m_setmark_pos(N, *mut Position, N, *mut MarkView) -> N;

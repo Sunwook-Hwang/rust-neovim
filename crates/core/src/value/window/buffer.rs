@@ -676,11 +676,6 @@ const WININFO_MARK_POS_FIELD: reovim_base::typed_refs::FieldOffset<
         + reovim_base::typed_refs::fmark::POSITION.offset(),
 );
 
-const BUF_PROMPT_MARK_FIELD: reovim_base::typed_refs::FieldOffset<
-    reovim_base::typed_refs::BufferTag,
-    crate::value::abi_types::Mark,
-> = reovim_base::typed_refs::FieldOffset::new(reovim_base::typed_refs::buf::PROMPT_MARK.offset());
-
 const BUF_PROMPT_CB_FIELD: reovim_base::typed_refs::FieldOffset<
     reovim_base::typed_refs::BufferTag,
     Callback,
@@ -2199,38 +2194,8 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
         for cb_field in [BUF_PROMPT_CB_FIELD, BUF_PROMPT_INT_FIELD] {
             super::host::free_callback(&mut live_buf, cb_field);
         }
-        for mark_field in [
-            buf::LAST_CURSOR,
-            buf::LAST_INSERT,
-            buf::LAST_CHANGE,
-            buf::PROMPT_MARK,
-        ] {
-            if let Some(live_mark) =
-                reovim_base::typed_refs::LiveFMarkMut::from_raw(live_buf.field_ptr(mark_field))
-            {
-                super::host::clear_buffer_mark(live_mark);
-            }
-        }
-        let marks = core::slice::from_raw_parts(
-            live_buf
-                .field_ptr(buf::NAMED_MARKS)
-                .cast::<crate::value::abi_types::Mark>(),
-            super::NAMED_MARKS_COUNT,
-        );
-        for mark in marks {
-            crate::allocation::xfree(mark.additional);
-        }
-        live_buf.clear_changes();
         let id = live_buf.read(buf::ID).expect("a buffer that is not freed yet");
         if reovim_base::editor_globals::autocmd_busy() != 0 {
-            let zero_mark = super::host::zero_fmark_value();
-            core::slice::from_raw_parts_mut(
-                live_buf
-                    .field_ptr(buf::NAMED_MARKS)
-                    .cast::<crate::value::abi_types::Mark>(),
-                super::NAMED_MARKS_COUNT,
-            )
-            .fill(zero_mark);
             // A loop that stands on this buffer ends here.
             live_buf.write(buf::NEXT, ptr::null_mut());
             id.free_later();
@@ -3312,7 +3277,7 @@ fn buflist_new_live<'a>(
         let mut prompt_mark = super::host::default_fmark_value();
         prompt_mark.position.line = 0;
         prompt_mark.position.col = 2;
-        live_buf.write(BUF_PROMPT_MARK_FIELD, prompt_mark);
+        live_buf.set_mark(reovim_base::buffer_marks::BufferMark::PROMPT, prompt_mark);
         live_buf.write(buf::PROMPT_APPEND, true);
         Some(live_buf)
     }
@@ -4875,12 +4840,6 @@ mod buffer_layout_tests {
             (1, 0, 0)
         );
         assert!(dm.additional.is_null());
-        let zm = super::super::host::zero_fmark_value();
-        assert_eq!(
-            (zm.position.line, zm.position.col, zm.position.extra),
-            (0, 0, 0)
-        );
-        assert!(zm.additional.is_null());
     }
 
     #[test]
@@ -5159,10 +5118,6 @@ mod buffer_layout_tests {
         assert_eq!(
             super::WININFO_MARK_POS_FIELD.offset(),
             wininfo::MARK.offset() + fmark::POSITION.offset()
-        );
-        assert_eq!(
-            super::BUF_PROMPT_MARK_FIELD.offset(),
-            buf::PROMPT_MARK.offset()
         );
         assert_eq!(
             super::BUF_PROMPT_CB_FIELD.offset(),

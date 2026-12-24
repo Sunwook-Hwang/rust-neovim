@@ -255,11 +255,9 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             return;
         }
         if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-            let start = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::normal_mode::host::current_buf(),
-            )
-            .field(reovim_state::typed_refs::buf::PROMPT_MARK)
-            .cast::<Position>();
+            let start = crate::value::normal_mode::retired::callbacks::with_curbuf(|b| {
+                b.mark_position(reovim_base::buffer_marks::BufferMark::PROMPT)
+            });
             if cursor().line != start.line {
                 clearopbeep(&mut cap.operator);
                 return;

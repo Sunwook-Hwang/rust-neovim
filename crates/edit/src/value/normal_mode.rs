@@ -2291,13 +2291,9 @@ use reovim_n_opencmd as n_opencmd;
 
 /// "gi": start Insert at the last position.
 pub fn reovim_nv_gi_cmd(cap: &mut Command) {
-    const BUF_LAST_INSERT: reovim_state::typed_refs::FieldOffset<
-        reovim_state::typed_refs::BufferTag,
-        Pos,
-    > = reovim_state::typed_refs::FieldOffset::new(
-        reovim_state::typed_refs::buf::LAST_INSERT.offset(),
-    );
-    let last = retired::callbacks::with_curbuf_mut(|b| b.read(BUF_LAST_INSERT));
+    let last = retired::callbacks::with_curbuf(|b| {
+        b.mark_position(reovim_base::buffer_marks::BufferMark::LAST_INSERT)
+    });
     if last.line != 0 {
         set_cursor(last);
         retired::callbacks::check_lnum();

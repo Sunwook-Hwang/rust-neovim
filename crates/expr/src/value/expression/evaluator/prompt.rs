@@ -4,6 +4,7 @@ use crate::storage::buffer::{BufferTypeKind, buffer_type_live};
 use crate::storage::memline::native::with_buf_line;
 use crate::value::ValueMut;
 use crate::value::expression::{buffer_callback, callback_duplicate, callback_release, safe_tv};
+use reovim_base::buffer_marks::BufferMark;
 use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf, win};
 
 pub type PromptHost = u8;
@@ -24,9 +25,9 @@ fn prompt_input_bytes(live_buf: LiveBuffer<'_>) -> Option<Vec<u8>> {
     if !buffer_type_live(live_buf, BufferTypeKind::Prompt) {
         return None;
     }
-    let first = live_buf.read(buf::PROMPT_START_LINE);
+    let start = live_buf.mark_position(BufferMark::PROMPT);
+    let (first, column) = (start.line, start.col);
     let last = live_buf.line_count();
-    let column = live_buf.read(buf::PROMPT_START_COL);
     let mut full = with_buf_line(live_buf, first, |bytes| {
         let tail = prompt_line_tail(bytes, column);
         let mut out = Vec::with_capacity(tail.len() + 1);
@@ -75,7 +76,7 @@ pub fn prompt_invoke_callback() {
     cursor.line = line + 1;
     cursor.col = 0;
     cw.write(win::CURSOR, cursor);
-    cb_buf.write(buf::PROMPT_START_LINE, line + 1);
+    cb_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).line = line + 1);
     // The callback can install another one for this buffer while it runs.
     let mut cb = callback_duplicate(buffer_callback(cb_buf.as_ref(), PROMPT_CALLBACK_FIELD));
     let has_callback = !cb.is_none();
@@ -98,7 +99,7 @@ pub fn prompt_invoke_callback() {
     };
     crate::storage::undo::clear_undo(&mut cb_buf);
     let lines = cb_buf.as_ref().line_count();
-    cb_buf.write(buf::PROMPT_START_LINE, lines);
+    cb_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).line = lines);
     cb_buf.write(buf::PROMPT_APPEND, true);
 }
 

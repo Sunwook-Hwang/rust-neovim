@@ -545,18 +545,17 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mark_position(
 ) -> bool {
     // SAFETY: caller guarantees writable `line_out`/`col_out` and live `buf`/`win`.
     unsafe {
-        let fm = crate::upcalls_l5_edit::reovim_upcall_l5e_m_get(
-            buf,
-            win,
-            core::ptr::null_mut(),
+        let mark = crate::upcalls_l5_edit::reovim_upcall_l5e_m_get(
+            reovim_base::typed_refs::BufferRef::from_raw_unchecked(buf),
+            reovim_base::typed_refs::WindowRef::from_raw(win),
             0,
             name,
         );
-        if fm.is_null() {
+        let Some(mark) = mark else {
             return false;
-        }
-        *line_out = (*fm).position.line;
-        *col_out = (*fm).position.col;
+        };
+        *line_out = mark.position.line;
+        *col_out = mark.position.col;
         true
     }
 }
