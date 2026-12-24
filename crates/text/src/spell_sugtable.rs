@@ -12,58 +12,95 @@ const MAXWLEN: usize = 254;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
 
-/// Pure Safe Rust trie word-count pass storing in `idxs[node]` the number of words below each
-/// node of the compressed trie `byts`. `poll_interrupt(check_break)` returns `true` to abort.
+/// Where the pass is with the node that starts at an index of the tree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visit {
+    New,
+    Open,
+    Counted,
+}
+
+/// A node whose children are being counted.
+struct Level {
+    node: usize,
+    /// The next entry of the node, from 1.
+    entry: usize,
+    words: i32,
+}
+
+/// Stores in `idxs[node]` the number of words below each node of the compressed trie `byts`.
+/// False when it is no tree a spell file may hold: an entry lies outside of it, a node is below
+/// itself, or a word is longer than `MAXWLEN`. `poll_interrupt(check_break)` returns `true` to stop.
+///
+/// Words share their ends, so a node can have many parents; it is counted once.
 pub fn count_words_with_interrupt(
     byts: &[u8],
     idxs: &mut [i32],
     mut poll_interrupt: impl FnMut(bool) -> bool,
-) {
+) -> bool {
     if byts.is_empty() || idxs.len() < byts.len() {
-        return;
+        return true;
     }
-    let byts_len = byts.len() as i32;
-    let mut arridx = [0i32; MAXWLEN];
-    let mut curi = [0i32; MAXWLEN];
-    let mut wordcount = [0i32; MAXWLEN];
-    curi[0] = 1;
-    let mut depth = 0isize;
-    while depth >= 0 && !poll_interrupt(false) {
-        let d = depth as usize;
-        if curi[d] > i32::from(byts[arridx[d] as usize]) {
+    let mut visits = vec![Visit::New; byts.len()];
+    let mut path = Vec::with_capacity(MAXWLEN);
+    visits[0] = Visit::Open;
+    path.push(Level {
+        node: 0,
+        entry: 1,
+        words: 0,
+    });
+    while let Some(level) = path.last_mut()
+        && !poll_interrupt(false)
+    {
+        if level.entry > usize::from(byts[level.node]) {
             // Done all bytes at this node, go up one level.
-            idxs[arridx[d] as usize] = wordcount[d];
-            if d > 0 {
-                wordcount[d - 1] += wordcount[d];
+            let Level { node, words, .. } = *level;
+            idxs[node] = words;
+            visits[node] = Visit::Counted;
+            path.pop();
+            if let Some(parent) = path.last_mut() {
+                parent.words = parent.words.wrapping_add(words);
             }
-            depth -= 1;
             let _ = poll_interrupt(true);
-        } else {
-            // Do one more byte at this node.
-            let mut n = arridx[d] + curi[d];
-            curi[d] += 1;
-            if byts[n as usize] == 0 {
+            continue;
+        }
+        let at = level.node + level.entry;
+        level.entry += 1;
+        match byts.get(at) {
+            None => return false,
+            Some(0) => {
                 // End of word, count it. Skip over any other NUL bytes (same word with
                 // different flags).
-                wordcount[d] += 1;
-                while n + 1 < byts_len && byts[n as usize + 1] == 0 {
-                    n += 1;
-                    curi[d] += 1;
+                level.words = level.words.wrapping_add(1);
+                level.entry += byts[at + 1..].iter().take_while(|&&byte| byte == 0).count();
+            }
+            Some(_) => {
+                let Some((child, visit)) = usize::try_from(idxs[at])
+                    .ok()
+                    .and_then(|child| Some((child, visits.get_mut(child)?)))
+                else {
+                    return false;
+                };
+                match visit {
+                    Visit::Counted => level.words = level.words.wrapping_add(idxs[child]),
+                    Visit::New if path.len() < MAXWLEN => {
+                        *visit = Visit::Open;
+                        path.push(Level {
+                            node: child,
+                            entry: 1,
+                            words: 0,
+                        });
+                    }
+                    Visit::New | Visit::Open => return false,
                 }
-            } else {
-                // Normal char, go one level deeper to count the words.
-                depth += 1;
-                let d = depth as usize;
-                arridx[d] = idxs[n as usize];
-                curi[d] = 1;
-                wordcount[d] = 0;
             }
         }
     }
+    true
 }
 
-/// Store in `idxs` the number of words below each node of the compressed tree `byts`.
-pub fn count_words(byts: &[u8], idxs: &mut [i32]) {
+/// [`count_words_with_interrupt`] that CTRL-C stops.
+pub fn count_words(byts: &[u8], idxs: &mut [i32]) -> bool {
     count_words_with_interrupt(byts, idxs, |do_breakcheck| {
         if do_breakcheck {
             fast_breakcheck();
@@ -71,7 +108,7 @@ pub fn count_words(byts: &[u8], idxs: &mut [i32]) {
         } else {
             reovim_base::editor_globals::got_int()
         }
-    });
+    })
 }
 pub(crate) fn clear_flags(arena: &mut WordTreeArena, node: Option<NodeId>) {
     let mut cur = node;

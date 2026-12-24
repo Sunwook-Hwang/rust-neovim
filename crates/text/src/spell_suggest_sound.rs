@@ -1,7 +1,7 @@
 //! Sound-based spelling suggestions: walking the sound-folded trie, mapping a sound-folded
 //! word back to the words that fold to it, and finding the keep-case form of a word.
 use crate::spell_characters as characters;
-use crate::spell_models::{Language, Slang, SpellTrie};
+use crate::spell_models::{Language, Slang, SpellTrie, child_at};
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
@@ -71,9 +71,7 @@ pub fn finish() {
 
 /// Pure Safe Rust lookup of the word number of sound-folded `word` in `strie`, or `-1`.
 pub fn soundfold_find_trie(strie: &SpellTrie, word: &[u8]) -> i32 {
-    let byts = strie.byts.as_slice();
-    let idxs = strie.idxs.as_slice();
-    if byts.is_empty() {
+    if strie.is_empty() {
         return -1;
     }
     let mut arridx = 0usize;
@@ -81,17 +79,17 @@ pub fn soundfold_find_trie(strie: &SpellTrie, word: &[u8]) -> i32 {
     let mut wordnr = 0i32;
     loop {
         // First byte is the number of possible bytes.
-        let mut len = i32::from(byts[arridx]);
+        let mut len = i32::from(strie.byte(arridx));
         arridx += 1;
         // If the first possible byte is a zero the word could end here. If the word
         // ends we found the word. If not skip the NUL bytes.
         let mut c = word.get(wlen).copied().map_or(0, i32::from);
-        if byts[arridx] == 0 {
+        if strie.byte(arridx) == 0 {
             if c == 0 {
                 break;
             }
             // Skip over the zeros, there can be several.
-            while len > 0 && byts[arridx] == 0 {
+            while len > 0 && strie.byte(arridx) == 0 {
                 arridx += 1;
                 len -= 1;
             }
@@ -109,9 +107,9 @@ pub fn soundfold_find_trie(strie: &SpellTrie, word: &[u8]) -> i32 {
             // <Tab> is handled like <Space>
             c = i32::from(b' ');
         }
-        while i32::from(byts[arridx]) < c {
+        while i32::from(strie.byte(arridx)) < c {
             // The word count is in the first idxs[] entry of the child.
-            wordnr += idxs[idxs[arridx] as usize];
+            wordnr += strie.index(strie.index(arridx) as usize);
             arridx += 1;
             len -= 1;
             if len == 0 {
@@ -119,12 +117,12 @@ pub fn soundfold_find_trie(strie: &SpellTrie, word: &[u8]) -> i32 {
                 return -1;
             }
         }
-        if i32::from(byts[arridx]) != c {
+        if i32::from(strie.byte(arridx)) != c {
             // didn't find the byte
             return -1;
         }
         // Continue at the child (if there is one).
-        arridx = idxs[arridx] as usize;
+        arridx = strie.index(arridx) as usize;
         wlen += 1;
         // One space in the good word may stand for several spaces in the checked word.
         if c == i32::from(b' ') {
@@ -147,9 +145,8 @@ pub fn find_keepcap_word(slang: &Slang, fword: &[u8], kword: &mut [u8]) {
     if kword.is_empty() {
         return;
     }
-    let byts = slang.sl_ktrie.byts.as_slice();
-    let idxs = slang.sl_ktrie.idxs.as_slice();
-    if byts.is_empty() {
+    let trie = &slang.sl_ktrie;
+    if trie.is_empty() {
         // array is empty: "cannot happen"
         kword[0] = 0;
         return;
@@ -170,7 +167,7 @@ pub fn find_keepcap_word(slang: &Slang, fword: &[u8], kword: &mut [u8]) {
         if fwordidx[d] >= fword.len() {
             // We are at the end of "fword". If the tree allows a word to end here we have
             // found a match.
-            if byts[arridx[d] + 1] == 0 {
+            if trie.byte(arridx[d] + 1) == 0 {
                 kword[kwordlen[d]] = 0;
                 return;
             }
@@ -199,31 +196,15 @@ pub fn find_keepcap_word(slang: &Slang, fword: &[u8], kword: &mut [u8]) {
             let mut tryidx = arridx[d] as i32;
             while l > 0 {
                 // Perform a binary search in the list of accepted bytes.
-                let count = i32::from(byts[tryidx as usize]);
-                tryidx += 1;
+                let count = i32::from(trie.byte(tryidx as usize));
                 let c = cand.get(ci).copied().unwrap_or(0);
                 ci += 1;
-                let mut lo = tryidx;
-                let mut hi = tryidx + count - 1;
-                while lo < hi {
-                    let m = (lo + hi) / 2;
-                    let b = byts[m as usize];
-                    if b > c {
-                        hi = m - 1;
-                    } else if b < c {
-                        lo = m + 1;
-                    } else {
-                        lo = m;
-                        hi = m;
-                        break;
-                    }
-                }
                 // Stop if there is no matching byte.
-                if hi < lo || byts[lo as usize] != c {
+                let Some(at) = child_at(&trie.byts, tryidx + 1, count, c) else {
                     break;
-                }
+                };
                 // Continue at the child (if there is one).
-                tryidx = idxs[lo as usize];
+                tryidx = trie.index(at as usize);
                 l -= 1;
             }
             if l == 0 {
@@ -259,23 +240,21 @@ pub fn lookup_ftrie_word_by_nr(
     orgnr: i32,
     theword: &mut [u8; MAXWLEN],
 ) -> (usize, usize) {
-    let byts = ftrie.byts.as_slice();
-    let idxs = ftrie.idxs.as_slice();
     let mut n = 0usize;
     let mut wordcount = 0i32;
     let mut wlen = 0usize;
     let mut i = 1usize;
     'walk: while wlen < MAXWLEN - 3 {
         i = 1;
-        if wordcount == orgnr && byts[n + 1] == 0 {
+        if wordcount == orgnr && ftrie.byte(n + 1) == 0 {
             break; // found end of word
         }
-        if byts[n + 1] == 0 {
+        if ftrie.byte(n + 1) == 0 {
             wordcount += 1;
         }
         // skip over the NUL bytes
-        while byts[n + i] == 0 {
-            if i > usize::from(byts[n]) {
+        while ftrie.byte(n + i) == 0 {
+            if i > usize::from(ftrie.byte(n)) {
                 // safety check
                 theword[wlen..wlen + 3].copy_from_slice(b"BAD");
                 wlen += 3;
@@ -284,16 +263,16 @@ pub fn lookup_ftrie_word_by_nr(
             i += 1;
         }
         // One of the siblings must have the word.
-        while i < usize::from(byts[n]) {
-            let wc = idxs[idxs[n + i] as usize];
-            if wordcount + wc > orgnr {
+        while i < usize::from(ftrie.byte(n)) {
+            let wc = ftrie.index(ftrie.index(n + i) as usize);
+            if wordcount.wrapping_add(wc) > orgnr {
                 break;
             }
-            wordcount += wc;
+            wordcount = wordcount.wrapping_add(wc);
             i += 1;
         }
-        theword[wlen] = byts[n + i];
-        n = idxs[n + i] as usize;
+        theword[wlen] = ftrie.byte(n + i);
+        n = ftrie.index(n + i) as usize;
         wlen += 1;
     }
     theword[wlen] = 0;
@@ -330,17 +309,19 @@ pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &L
 
     while !nrline.is_empty() {
         // The wordnr was stored in a NUL terminated byte string of 1, 2, 3 or 4 bytes.
-        let (delta, consumed) = suggest_score::decode_sug_offset(nrline).unwrap_or((0, 0));
+        let Some((delta, consumed)) = suggest_score::decode_sug_offset(nrline) else {
+            break; // cut off in a damaged file
+        };
         nrline = &nrline[consumed..];
-        orgnr += delta;
+        orgnr = orgnr.wrapping_add(delta);
 
         let (n, mut i) = lookup_ftrie_word_by_nr(ftrie, orgnr, &mut theword);
         let theword_bytes = characters::cstr_slice(&theword);
 
         // Go over the possible flags and regions.
-        while i <= usize::from(ftrie.byts[n]) && ftrie.byts[n + i] == 0 {
+        while i <= usize::from(ftrie.byte(n)) && ftrie.byte(n + i) == 0 {
             let mut cword = [0u8; MAXWLEN];
-            let mut flags = ftrie.idxs[n + i];
+            let mut flags = ftrie.index(n + i);
             i += 1;
             // skip words with the NOSUGGEST flag
             if flags & WF_NOSUGGEST != 0 {

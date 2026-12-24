@@ -71,9 +71,11 @@ fn read(slang: &mut Slang, r: &mut Reader) -> Option<i32> {
         }
     }
     // Count the words in the trees, needed to turn a word number into a word.
-    sugtable::count_words(&slang.sl_ftrie.byts, &mut slang.sl_ftrie.idxs);
-    sugtable::count_words(&slang.sl_strie.byts, &mut slang.sl_strie.idxs);
-    None
+    // A damaged .spl file shows here first: only suggestions walk its whole tree.
+    let counted = [&mut slang.sl_ftrie, &mut slang.sl_strie]
+        .into_iter()
+        .all(|tree| sugtable::count_words(&tree.byts, &mut tree.idxs));
+    (!counted).then_some(M_READ_ERROR)
 }
 pub fn load() {
     // SAFETY: Reads current window's live language list and opens matching `.sug` files on the main thread.

@@ -49,6 +49,44 @@ impl SalTable {
         matches!(self, Self::Sofo(_))
     }
 }
+/// The byte at `at` of a tree. The nodes of a damaged file can lead past the end of the tree, where
+/// every byte is 0: the end of a word.
+#[inline]
+pub fn byte_at(byts: &[u8], at: usize) -> u8 {
+    byts.get(at).copied().unwrap_or_else(past_the_end)
+}
+
+/// The index at `at` of a tree, 0 past the end like [`byte_at`].
+#[inline]
+pub fn index_at(idxs: &[i32], at: usize) -> i32 {
+    idxs.get(at).copied().unwrap_or_else(past_the_end)
+}
+
+/// Out of line, so that the reads of a sound tree cost what an index does.
+#[cold]
+fn past_the_end<T: Default>() -> T {
+    T::default()
+}
+
+/// Where `code` is among the `len` sorted entries of a node from `first` on. The steps are nvim's: they
+/// decide what is found in a damaged node that is not sorted.
+pub fn child_at(byts: &[u8], first: i32, len: i32, code: u8) -> Option<i32> {
+    let node = byts.get(usize::try_from(first).ok()?..)?;
+    let (mut low, mut end) = (0, usize::try_from(len).ok()?);
+    while end - low > 1 {
+        let middle = (low + end - 1) / 2;
+        let byte = byte_at(node, middle);
+        if byte > code {
+            end = middle;
+        } else if byte < code {
+            low = middle + 1;
+        } else {
+            return Some(first + middle as i32);
+        }
+    }
+    (low < end && byte_at(node, low) == code).then_some(first + low as i32)
+}
+
 /// Owned Safe Rust compressed word trie (`byts` node bytes + parallel `idxs` child/flag indices)
 /// replacing raw `xcalloc`/`xfree` `sl_{f,k,p,s}{byts,idxs}` arrays on `Slang`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -66,6 +104,18 @@ impl SpellTrie {
     #[inline]
     pub fn len(&self) -> i32 {
         self.byts.len() as i32
+    }
+
+    /// [`byte_at`] of this tree.
+    #[inline]
+    pub fn byte(&self, at: usize) -> u8 {
+        byte_at(&self.byts, at)
+    }
+
+    /// [`index_at`] of this tree.
+    #[inline]
+    pub fn index(&self, at: usize) -> i32 {
+        index_at(&self.idxs, at)
     }
 
     #[inline]
@@ -509,6 +559,22 @@ impl SpellInfo {
 mod spell_models_safe_tests {
     use super::{SalRule, SalTable};
     use std::collections::HashMap;
+
+    #[test]
+    fn child_at_finds_entries_and_stays_in_the_tree() {
+        for (code, at) in [
+            (b'a', Some(0)),
+            (b'e', Some(2)),
+            (b'z', Some(4)),
+            (b'b', None),
+        ] {
+            assert_eq!(super::child_at(b"acegz", 0, 5, code), at);
+        }
+        assert_eq!(super::child_at(b"xacegz", 1, 5, b'g'), Some(4));
+        assert_eq!(super::child_at(b"", 0, 0, b'a'), None);
+        assert_eq!(super::child_at(b"ac", 1, 200, b'c'), None);
+        assert_eq!((super::byte_at(b"ac", 2), super::index_at(&[1], 9)), (0, 0));
+    }
 
     #[test]
     fn spell_info_safe_helpers_and_defaults() {

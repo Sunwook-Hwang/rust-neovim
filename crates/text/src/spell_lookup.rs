@@ -2,7 +2,7 @@
 use crate::{
     spell_characters::{self as characters},
     spell_dictionary::{self as dictionary},
-    spell_models::Language,
+    spell_models::{Language, byte_at, child_at, index_at},
     spell_window::SpellBlock,
     terminated,
     upcalls::reovim_upcall_l3_utf_head_off as utf_head_off,
@@ -90,21 +90,6 @@ pub fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
     let b_prefix = &b[..b.len().min(n)];
     a_prefix == b_prefix
 }
-/// Pure Safe Rust ascending-byte binary search over a spell trie node's child byte slice.
-#[inline]
-pub fn find_sorted_child(children: &[u8], code: u8) -> Option<usize> {
-    children.binary_search(&code).ok()
-}
-
-#[inline]
-fn trie_child(bytes: &[u8], first: i32, len: i32, code: u8) -> Option<i32> {
-    if len <= 0 {
-        return None;
-    }
-    let start = first as usize;
-    let slice = bytes.get(start..start + len as usize)?;
-    find_sorted_child(slice, code).map(|off| first + off as i32)
-}
 fn cluster_len(bytes: &[u8], arabic: bool) -> usize {
     reovim_base::grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
         reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
@@ -187,12 +172,12 @@ fn prefix(m: &mut MatchInfo<'_>, mode: i32) {
             if remaining == 0 && *m.mi_fend != 0 {
                 remaining = more(m);
             }
-            let mut count = i32::from(bytes[index as usize]);
+            let mut count = i32::from(byte_at(bytes, index as usize));
             index += 1;
-            if bytes[index as usize] == 0 {
+            if byte_at(bytes, index as usize) == 0 {
                 m.mi_prefarridx = index;
                 m.mi_prefcnt = count;
-                while count > 0 && bytes[index as usize] == 0 {
+                while count > 0 && byte_at(bytes, index as usize) == 0 {
                     index += 1;
                     count -= 1;
                 }
@@ -215,10 +200,10 @@ fn prefix(m: &mut MatchInfo<'_>, mode: i32) {
             if code == 0 {
                 break;
             }
-            let Some(found) = trie_child(bytes, index, count, code) else {
+            let Some(found) = child_at(bytes, index, count, code) else {
                 break;
             };
-            index = indices[found as usize];
+            index = index_at(indices, found as usize);
             length += 1;
             remaining -= 1;
         }
@@ -268,9 +253,9 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
             if remaining <= 0 && *m.mi_fend != 0 {
                 remaining = more(m);
             }
-            let mut count = i32::from(bytes[index as usize]);
+            let mut count = i32::from(byte_at(bytes, index as usize));
             index += 1;
-            if bytes[index as usize] == 0 {
+            if byte_at(bytes, index as usize) == 0 {
                 if ends == 254 {
                     emsg_cstr(c"E759: Format error in spell file");
                     return;
@@ -280,7 +265,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                 ends += 1;
                 index += 1;
                 count -= 1;
-                while count > 0 && bytes[index as usize] == 0 {
+                while count > 0 && byte_at(bytes, index as usize) == 0 {
                     index += 1;
                     count -= 1;
                 }
@@ -295,10 +280,10 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
             if code == 9 {
                 code = 32;
             }
-            let Some(found) = trie_child(bytes, index, count, code) else {
+            let Some(found) = child_at(bytes, index, count, code) else {
                 break;
             };
-            index = indices[found as usize];
+            index = index_at(indices, found as usize);
             length += 1;
             remaining -= 1;
             if code == 32 {
@@ -340,12 +325,12 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                     characters::arabic_shaping(),
                 ) as i32;
             }
-            let mut alternatives = i32::from(bytes[(index - 1) as usize]);
-            while alternatives > 0 && bytes[index as usize] == 0 {
+            let mut alternatives = i32::from(byte_at(bytes, (index - 1) as usize));
+            while alternatives > 0 && byte_at(bytes, index as usize) == 0 {
                 let current = index;
                 index += 1;
                 alternatives -= 1;
-                let mut flags = indices[current as usize] as u32;
+                let mut flags = index_at(indices, current as usize) as u32;
                 if mode == FOLD {
                     if m.mi_cend != m.mi_word.add(length as usize) {
                         m.mi_cend = m.mi_word.add(length as usize);
@@ -747,16 +732,7 @@ export!(reovim_spell_lookup_check,check,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*m
 
 #[cfg(test)]
 mod spell_lookup_safe_tests {
-    use super::{corresponding_offset, find_sorted_child};
-
-    #[test]
-    fn find_sorted_child_locates_bytes_and_handles_empty_slices() {
-        assert_eq!(find_sorted_child(b"acegz", b'a'), Some(0));
-        assert_eq!(find_sorted_child(b"acegz", b'e'), Some(2));
-        assert_eq!(find_sorted_child(b"acegz", b'z'), Some(4));
-        assert_eq!(find_sorted_child(b"acegz", b'b'), None);
-        assert_eq!(find_sorted_child(b"", b'a'), None);
-    }
+    use super::corresponding_offset;
 
     #[test]
     fn corresponding_offset_maps_casefolded_and_multibyte_prefixes() {

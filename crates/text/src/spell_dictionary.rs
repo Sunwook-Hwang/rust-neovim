@@ -442,7 +442,7 @@ pub(crate) fn prefix(
     let id = ((flags as u32) >> 24) as i32;
     let mut count = total - 1;
     while count >= 0 {
-        let value = slang.sl_ptrie.idxs[(index + count) as usize];
+        let value = slang.sl_ptrie.index((index + count) as usize);
         count -= 1;
         if id != value & 255 || (flags & 0x100 != 0 && value & 0x0200_0000 != 0) {
             continue;

@@ -314,18 +314,18 @@ fn prefixes_safe(
     while depth >= 0 && !reovim_base::editor_globals::got_int() {
         let d = depth as usize;
         let mut node = indices[d];
-        let length = i32::from(lang.sl_ptrie.byts[node as usize]);
+        let length = i32::from(lang.sl_ptrie.byte(node as usize));
         if current[d] > length {
             depth -= 1;
             check_interrupt();
         } else {
             node += current[d];
             current[d] += 1;
-            let byte = lang.sl_ptrie.byts[node as usize];
+            let byte = lang.sl_ptrie.byte(node as usize);
             if byte == 0 {
                 let mut count = 1;
                 while count < length {
-                    if lang.sl_ptrie.byts[(node + count) as usize] != 0 {
+                    if lang.sl_ptrie.byte((node + count) as usize) != 0 {
                         break;
                     }
                     count += 1;
@@ -389,10 +389,11 @@ fn prefixes_safe(
                         }
                     }
                 }
-            } else {
+            } else if d + 1 < indices.len() {
+                // Deeper than any word a spell file may hold: a node of a damaged file below itself.
                 prefix[d] = byte;
                 depth += 1;
-                indices[depth as usize] = lang.sl_ptrie.idxs[node as usize];
+                indices[depth as usize] = lang.sl_ptrie.index(node as usize);
                 current[depth as usize] = 1;
             }
         }
@@ -486,10 +487,10 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
                     } else {
                         &slang.sl_ktrie
                     };
-                    let limit = i32::from(trie.byts[indices[d] as usize]);
+                    let limit = i32::from(trie.byte(indices[d] as usize));
                     let node_idx = indices[d] + current[d];
                     let (code, next_val) = if current[d] <= limit {
-                        (trie.byts[node_idx as usize], trie.idxs[node_idx as usize])
+                        (trie.byte(node_idx as usize), trie.index(node_idx as usize))
                     } else {
                         (0, 0)
                     };

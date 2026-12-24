@@ -2,7 +2,7 @@
 //! and replacing letters at each node of the word tree (or the sound-folded word tree).
 use crate::spell_characters as characters;
 use crate::spell_dictionary as dictionary;
-use crate::spell_models::Language;
+use crate::spell_models::{Language, byte_at, index_at};
 use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound as suggest_sound;
@@ -208,8 +208,9 @@ fn last_word(bytes: &[u8]) -> &[u8] {
     &bytes[last_word_offset(bytes)..]
 }
 /// The byte at index `i` of a tree byte slice.
+#[inline]
 fn at(byts: &[u8], i: i32) -> i32 {
-    i32::from(byts[i as usize])
+    i32::from(byte_at(byts, i as usize))
 }
 
 /// Try finding suggestions by adding/removing/swapping letters.
@@ -455,7 +456,7 @@ fn trie_walk(
                         // End of word in tree.
                         (*sp).curi = (*sp).curi.wrapping_add(1); // eat one NUL byte
 
-                        let mut flags = idxs[arridx as usize];
+                        let mut flags = index_at(idxs, arridx as usize);
 
                         // Skip words with the NOSUGGEST flag.
                         if flags & WF_NOSUGGEST != 0 {
@@ -1039,7 +1040,7 @@ fn trie_walk(
                                 }
                                 *tword.add(usize::from((*sp).twordlen)) = c as u8;
                                 (*sp).twordlen = (*sp).twordlen.wrapping_add(1);
-                                (*sp).arridx = idxs[arridx as usize];
+                                (*sp).arridx = index_at(idxs, arridx as usize);
                                 if newscore == SCORE_SUBST {
                                     (*sp).isdiff = DIFF_YES;
                                 }
@@ -1230,7 +1231,7 @@ fn trie_walk(
                             sp = stack.add(depth as usize);
                             *tword.add(usize::from((*sp).twordlen)) = c as u8;
                             (*sp).twordlen = (*sp).twordlen.wrapping_add(1);
-                            (*sp).arridx = idxs[n as usize];
+                            (*sp).arridx = index_at(idxs, n as usize);
                             let fl = byte2len(c);
                             if fl > 1 {
                                 // There are following bytes for the same character. We must

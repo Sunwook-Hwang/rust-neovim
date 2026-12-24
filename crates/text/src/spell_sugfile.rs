@@ -53,7 +53,6 @@ fn fill_tree(spin: &mut SpellInfo, slang: &mut Slang) -> i32 {
     let mut tword = [0u8; MAXWLEN];
     let mut tsalword = [0u8; MAXWLEN];
     let mut words_done = 0u32;
-    let mut wordcount = [0i32; MAXWLEN];
 
     // The trie gets the soundfolded words; the word number is kept in the flags and
     // region fields, and every word gets its own node.
@@ -65,6 +64,11 @@ fn fill_tree(spin: &mut SpellInfo, slang: &mut Slang) -> i32 {
     if slang.sl_ftrie.is_empty() {
         return FAIL;
     }
+    // The word counts stay in the tree: they are needed to turn a word number into a word.
+    if !sugtable::count_words(&slang.sl_ftrie.byts, &mut slang.sl_ftrie.idxs) {
+        crate::spell_affix::semsg_fmt(b"E759: Format error in spell file", &[]);
+        return FAIL;
+    }
     let fbyts_len = slang.sl_ftrie.len();
     curi[0] = 1;
     let mut depth = 0isize;
@@ -72,10 +76,6 @@ fn fill_tree(spin: &mut SpellInfo, slang: &mut Slang) -> i32 {
         let d = depth as usize;
         if curi[d] > i32::from(slang.sl_ftrie.byts[arridx[d] as usize]) {
             // Done all bytes at this node, go up one level.
-            slang.sl_ftrie.idxs[arridx[d] as usize] = wordcount[d];
-            if d > 0 {
-                wordcount[d - 1] += wordcount[d];
-            }
             depth -= 1;
             line_breakcheck();
         } else {
@@ -104,7 +104,6 @@ fn fill_tree(spin: &mut SpellInfo, slang: &mut Slang) -> i32 {
                     return FAIL;
                 }
                 words_done += 1;
-                wordcount[d] += 1;
                 // Reset the block count each time to avoid compression kicking in.
                 spin.arena.blocks_cnt = 0;
                 // Skip over any other NUL bytes (same word with different flags).
@@ -119,7 +118,6 @@ fn fill_tree(spin: &mut SpellInfo, slang: &mut Slang) -> i32 {
                 let d = depth as usize;
                 arridx[d] = slang.sl_ftrie.idxs[n as usize];
                 curi[d] = 1;
-                wordcount[d] = 0;
             }
         }
     }

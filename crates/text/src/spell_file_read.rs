@@ -164,7 +164,7 @@ fn read_cnt_vec(r: &mut Reader, n: usize) -> Result<Vec<u8>, i32> {
     r.take(len).map(<[u8]>::to_vec).map_err(|_| OTHER)
 }
 
-use crate::spell_characters::arabic_shaping;
+use crate::spell_characters::{arabic_shaping, cstr_slice};
 
 /// Decode the first codepoint and grapheme cluster byte length from `bytes`.
 pub(crate) fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (usize, i32) {
@@ -360,11 +360,14 @@ fn rep(r: &mut Reader, list: &mut Vec<RepEntry>, first: &mut [i16; 256]) -> i32 
             Ok(b) => b,
             Err(err) => return err,
         };
-        list.push(RepEntry { from, to });
+        list.push(RepEntry {
+            from: cstr_slice(&from).to_vec(),
+            to: cstr_slice(&to).to_vec(),
+        });
     }
     first.fill(-1);
     for (i, item) in list.iter().enumerate() {
-        let slot = &mut first[item.from[0] as usize];
+        let slot = &mut first[usize::from(item.from.first().copied().unwrap_or(0))];
         if *slot == -1 {
             *slot = i as i16;
         }
@@ -424,13 +427,17 @@ fn parse_sal_rules(r: &mut Reader, arabic: bool) -> Result<Vec<SalRule>, i32> {
         if i < ccnt {
             let rem = (ccnt - i) as usize;
             let tail = r.take(rem)?;
+            if tail.contains(&0) {
+                return Err(FORM);
+            }
             rule_bytes.extend_from_slice(tail);
         }
         let to = read_cnt_vec(r, 1)?;
-        let lead_w = decode_wide_clusters(&lead, arabic);
-        let leadlen = count_clusters_slice(&lead, arabic);
+        let lead = cstr_slice(&lead);
+        let lead_w = decode_wide_clusters(lead, arabic);
+        let leadlen = count_clusters_slice(lead, arabic);
         let mut oneof_w = match oneof {
-            Some(buf) => decode_wide_clusters(&buf, arabic),
+            Some(buf) => decode_wide_clusters(cstr_slice(&buf), arabic),
             None => Vec::new(),
         };
         if oneof_w.last() == Some(&0) {
@@ -439,7 +446,7 @@ fn parse_sal_rules(r: &mut Reader, arabic: bool) -> Result<Vec<SalRule>, i32> {
         let mut to_w = if to.is_empty() {
             Vec::new()
         } else {
-            decode_wide_clusters(&to, arabic)
+            decode_wide_clusters(cstr_slice(&to), arabic)
         };
         if to_w.last() == Some(&0) {
             to_w.pop();
@@ -448,7 +455,7 @@ fn parse_sal_rules(r: &mut Reader, arabic: bool) -> Result<Vec<SalRule>, i32> {
             lead_w,
             leadlen,
             oneof_w,
-            rules: rule_bytes,
+            rules: cstr_slice(&rule_bytes).to_vec(),
             to_w,
         });
     }
@@ -550,7 +557,7 @@ fn read_sofo(r: &mut Reader, slang: &mut Slang) -> i32 {
     if from.is_empty() != to.is_empty() {
         return FORM;
     }
-    match parse_sofo_tables(&from, &to, &mut slang.sl_sal_first) {
+    match parse_sofo_tables(cstr_slice(&from), cstr_slice(&to), &mut slang.sl_sal_first) {
         Ok(map) => {
             slang.sl_sal = SalTable::Sofo(map);
             0
@@ -605,7 +612,7 @@ fn parse_compound_section(r: &mut Reader, slang: &mut Slang, len: i32) -> Result
             }
             let bytes = read_cnt_vec(r, 1)?;
             todo -= (bytes.len() as i32) + 1;
-            g.push(bytes);
+            g.push(cstr_slice(&bytes).to_vec());
         }
     }
     if !(0..=100000).contains(&todo) {
@@ -953,11 +960,7 @@ fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
                 let Ok(bytes) = r.take(n as usize) else {
                     return false;
                 };
-                let bytes = match bytes.iter().position(|&b| b == 0) {
-                    Some(z) => &bytes[..z],
-                    None => bytes,
-                };
-                apply_map_bytes(slang, bytes);
+                apply_map_bytes(slang, cstr_slice(bytes));
                 0
             }
             13 => words(r, slang, n),
@@ -982,11 +985,7 @@ fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
                 let Ok(bytes) = r.take(n as usize) else {
                     return false;
                 };
-                let bytes = match bytes.iter().position(|&b| b == 0) {
-                    Some(z) => &bytes[..z],
-                    None => bytes,
-                };
-                slang.sl_syllable = Some(bytes.to_vec());
+                slang.sl_syllable = Some(cstr_slice(bytes).to_vec());
                 if dictionary::init_syllables_safe(slang) != 1 {
                     return false;
                 }
@@ -1209,10 +1208,38 @@ mod spell_file_read_safe_tests {
         assert_eq!(trie.byts, vec![1, b'h', 1, b'i', 1, 0]);
         assert_eq!(trie.idxs, vec![0, 2, 0, 4, 0, 0]);
 
-        crate::spell_sugtable::count_words_with_interrupt(&trie.byts, &mut trie.idxs, |_| false);
+        let count = |byts: &[u8], idxs: &mut [i32]| {
+            crate::spell_sugtable::count_words_with_interrupt(byts, idxs, |_| false)
+        };
+        assert!(count(&trie.byts, &mut trie.idxs));
         assert_eq!(trie.idxs[0], 1);
         assert_eq!(trie.idxs[2], 1);
         assert_eq!(trie.idxs[4], 1);
+
+        // "ab" and "bb" share the node after their first byte: it counts for both.
+        let mut idxs = [0, 3, 3, 0, 5, 0, 0];
+        assert!(count(&[2, b'a', b'b', 1, b'b', 1, 0], &mut idxs));
+        assert_eq!((idxs[0], idxs[3], idxs[5]), (2, 1, 1));
+
+        // A node below itself, an entry outside of the tree, a node cut off by its end.
+        assert!(!count(&[1, b'a', 1, b'b'], &mut [0, 2, 0, 0]));
+        assert!(!count(&[1, b'a', 0, 0], &mut [0, 9, 0, 0]));
+        assert!(!count(&[1, b'a', 0, 0], &mut [0, -1, 0, 0]));
+        assert!(!count(&[1, b'a', 9, 0], &mut [0, 2, 0, 0]));
+        // 40 levels of two entries with one child: 2^40 ways to the end, 40 nodes.
+        let nodes = 40usize;
+        let mut byts: Vec<u8> = [2, b'a', b'b'].repeat(nodes);
+        byts.extend([1, 0]);
+        let mut idxs: Vec<i32> = (0..byts.len() as i32).map(|at| at / 3 * 3 + 3).collect();
+        assert!(count(&byts, &mut idxs));
+        assert_eq!(idxs[3 * (nodes - 10)], 1 << 10);
+        // A chain of MAXWLEN nodes is the longest word there may be.
+        for (nodes, valid) in [(253usize, true), (254, false)] {
+            let mut byts: Vec<u8> = [1, b'a'].repeat(nodes);
+            byts.extend([1, 0]);
+            let mut idxs: Vec<i32> = (0..byts.len() as i32).map(|at| at / 2 * 2 + 2).collect();
+            assert_eq!(count(&byts, &mut idxs), valid);
+        }
     }
 
     #[test]
