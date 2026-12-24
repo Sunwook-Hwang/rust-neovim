@@ -150,14 +150,12 @@ unsafe fn special_dict(
             0 => push_nil(lua, special),
             1 if tv.kind == 1 => lua.push_bool(tv.data.number != 0),
             2 if tv.kind == 4 && list_len(tv.data.list) == 4 => {
-                let mut item = (*tv.data.list).first;
                 let mut parts = [0i64; 4];
-                for part in &mut parts {
-                    if (*item).value.kind != 1 {
+                for (part, value) in parts.iter_mut().zip(&*tv.data.list) {
+                    if value.kind != 1 {
                         return None;
                     }
-                    *part = (*item).value.data.number;
-                    item = (*item).next;
+                    *part = value.data.number;
                 }
                 let decoded = decode_msgpack_int64(parts)?;
                 lua.push_number(decoded);
@@ -198,12 +196,10 @@ unsafe fn special_dict(
             6 if tv.kind == 4 => {
                 let list_ptr = tv.data.list;
                 if !list_ptr.is_null() {
-                    let mut item = (*list_ptr).first;
-                    while !item.is_null() {
-                        if (*item).value.kind != 4 || list_len((*item).value.data.list) != 2 {
+                    for value in &*list_ptr {
+                        if value.kind != 4 || list_len(value.data.list) != 2 {
                             return None;
                         }
-                        item = (*item).next;
                     }
                 }
                 if list_ptr.is_null() || (*list_ptr).len == 0 {
@@ -223,21 +219,20 @@ unsafe fn special_dict(
                 ));
             }
             7 if tv.kind == 4 && list_len(tv.data.list) == 2 => {
-                let first = (*tv.data.list).first;
-                let last = (*tv.data.list).last;
-                if (*first).value.kind != 1
-                    || !(-128..=127).contains(&(*first).value.data.number)
-                    || (*last).value.kind != 4
+                let mut values = (*tv.data.list).iter();
+                let (Some(ext_type), Some(data)) = (values.next(), values.next()) else {
+                    return None;
+                };
+                if ext_type.kind != 1
+                    || !(-128..=127).contains(&ext_type.data.number)
+                    || data.kind != 4
                 {
                     return None;
                 }
                 let mut length = 0;
                 let mut buffer = ptr::null_mut();
-                if !parser::reovim_encode_vim_list_to_buf(
-                    (*last).value.data.list,
-                    &mut length,
-                    &mut buffer,
-                ) {
+                if !parser::reovim_encode_vim_list_to_buf(data.data.list, &mut length, &mut buffer)
+                {
                     return None;
                 }
                 let _buffer = crate::lua::OwnedCAlloc::from_xmalloc(buffer);

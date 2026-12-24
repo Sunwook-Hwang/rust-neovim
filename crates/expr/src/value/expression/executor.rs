@@ -40,7 +40,7 @@ fn tv_op_list(a: &mut Value, b: &Value, op: u8) -> i32 {
     }
     // Bound iteration by the initial length so self-extension (`a += a`) terminates cleanly.
     let count = safe_tv::list_ref(b).map_or(0, |l| l.len.max(0) as usize);
-    for item in safe_tv::ListIter::from_val(b).take(count) {
+    for item in safe_tv::list_values(b).take(count) {
         safe_tv::list_insert_at(a, item, None);
     }
     1

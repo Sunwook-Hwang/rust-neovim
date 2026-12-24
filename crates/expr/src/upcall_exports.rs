@@ -434,10 +434,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
         }
         drop(_guard);
         if matched.list.len > 0 {
-            let mut item = matched.list.first;
-            while !item.is_null() {
-                crate::allocation::xfree((*item).value.text_ptr().cast());
-                item = (*item).next;
+            for value in &matched.list {
+                crate::allocation::xfree(value.text_ptr().cast());
             }
         }
         let out = if ret.kind == 0 {

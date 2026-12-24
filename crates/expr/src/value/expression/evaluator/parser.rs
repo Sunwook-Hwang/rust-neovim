@@ -2370,7 +2370,7 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
 fn collect_list_call_args(args: &Value, limit: i32, argv: &mut [Value; 21]) -> (i32, bool) {
     let mut argc = 0i32;
     let mut valid = true;
-    for item in safe_tv::ListIter::from_val(args) {
+    for item in safe_tv::list_values(args) {
         if argc == limit {
             safe_tv::emit_error(c"E699: Too many arguments");
             valid = false;
@@ -2578,7 +2578,7 @@ parser!(encode_init_lrstate, (e, list:*const List)->ListReader, {
     // SAFETY: `list` is a non-empty live `List` whose first item holds a `STRING` `Value`.
     unsafe {
         let _ = e;
-        let item = first(list);
+        let item = (*list).first;
         let len = TypvalRef::from_ref(&(*item).value)
             .as_nonnull_str_bytes()
             .map_or(0, <[u8]>::len);
@@ -3048,7 +3048,7 @@ pub(super) fn conv_error_entries(
                 }
                 1 | 2 => {
                     let list = v.data.list;
-                    let idx = if list.item == first(list.list) {
+                    let idx = if list.item == (*list.list).first {
                         0
                     } else if list.item.is_null() {
                         list_len(list.list) - 1
@@ -3066,9 +3066,9 @@ pub(super) fn conv_error_entries(
                     {
                         append_conv_path_segment(&mut out, ConvPathSegment::ListIndex(idx));
                     } else {
-                        let first = first((*item).value.list_ptr());
-                        debug_assert!(!first.is_null());
-                        let mut tv = (*first).value;
+                        let first = (*item).value.list_ptr().as_ref().and_then(List::front);
+                        debug_assert!(first.is_some());
+                        let mut tv = first.copied().unwrap_or_default();
                         let key =
                             OwnedXString::from_raw(encode_result(&mut tv, None, EncodeKind::Echo));
                         let key_bytes = if key.is_null() {

@@ -343,7 +343,7 @@ pub(crate) fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
         match contents {
             Some(contents_val) if contents_val.kind == LIST => {
                 let mut failed = false;
-                for item in safe_tv::ListIter::from_val(contents_val) {
+                for item in safe_tv::list_values(contents_val) {
                     let mut buf = [0u8; 65];
                     let Some(text) = safe_tv::get_string_buf(item, &mut buf) else {
                         failed = true;

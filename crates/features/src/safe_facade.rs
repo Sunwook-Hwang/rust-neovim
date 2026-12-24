@@ -470,32 +470,8 @@ impl<'a> ListRef<'a> {
 
     /// Iterates over all items in the list as `TypvalRef<'a>`.
     #[inline]
-    pub fn iter(&self) -> ListIter<'a> {
-        ListIter {
-            cur: self.0.first,
-            _marker: core::marker::PhantomData,
-        }
-    }
-}
-
-/// Safe iterator over items of a `ListRef<'a>`.
-pub struct ListIter<'a> {
-    cur: *const ListItem,
-    _marker: core::marker::PhantomData<&'a ListItem>,
-}
-
-impl<'a> Iterator for ListIter<'a> {
-    type Item = TypvalRef<'a>;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.cur.is_null() {
-            return None;
-        }
-        // SAFETY: `self.cur` is a non-null node in a live `List` outliving `'a`.
-        let node = unsafe { &*self.cur };
-        self.cur = node.next;
-        Some(TypvalRef::from_ref(&node.value))
+    pub fn iter(&self) -> impl Iterator<Item = TypvalRef<'a>> + use<'a> {
+        self.0.iter().map(TypvalRef::from_ref)
     }
 }
 

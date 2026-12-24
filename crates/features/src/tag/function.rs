@@ -180,16 +180,14 @@ pub(crate) fn reovim_tag_function(
             return 0;
         }
         let names_only = flags & 2 != 0;
-        let mut item = (*(*ret).list_ptr()).first;
         let mut total = 0;
         let result = 1;
-        while !item.is_null() {
-            let tv = ptr::addr_of_mut!((*item).value);
-            if (*tv).kind != 5 {
+        for tv in &*(*ret).list_ptr() {
+            if tv.kind != 5 {
                 invalid();
                 break;
             }
-            let d = (*tv).dict_ptr();
+            let d = tv.dict_ptr();
             let mut fields: [Option<&[u8]>; 4] = [None; 4];
             let mut extras: Vec<(&[u8], &[u8])> = Vec::new();
             value::each_dict(d, |_, di| {
@@ -227,7 +225,6 @@ pub(crate) fn reovim_tag_function(
             *(*ga).data.cast::<*mut u8>().add((*ga).len as usize) = record;
             (*ga).len += 1;
             total += 1;
-            item = (*item).next;
         }
         value::clear_value(ret);
         *count = total;

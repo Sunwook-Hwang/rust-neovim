@@ -121,22 +121,9 @@ impl Drop for OtherBufferGuard {
 
 #[inline]
 fn list_values(val: ValueRef<'_>) -> Vec<ValueRef<'_>> {
-    if val.kind() != LIST {
-        return Vec::new();
-    }
-    // SAFETY: `val.kind() == LIST` guarantees `data.list` is null or a live `List` with valid `ListItem` links on the main thread.
-    unsafe {
-        let Some(list) = (*val.as_ptr()).list_ptr().as_ref() else {
-            return Vec::new();
-        };
-        let mut out = Vec::with_capacity(list.len.max(0) as usize);
-        let mut item = list.first;
-        while let Some(node) = item.as_ref() {
-            out.push(ValueRef::from_value(&node.value));
-            item = node.next;
-        }
-        out
-    }
+    val.as_list().map_or_else(Vec::new, |list| {
+        list.iter().map(ValueRef::from_value).collect()
+    })
 }
 
 fn eval_value_to_cstring(val: ValueRef<'_>) -> Option<std::ffi::CString> {

@@ -10,10 +10,10 @@ use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
 use reovim_state::typed_refs::LiveBuffer;
 use safe_tv::{
-    ListIter, SavedKeyValScope, blob_bytes, blob_bytes_mut, blob_insert_byte_at, blob_remove_val,
-    clear_val, copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr, for_each_dict,
+    SavedKeyValScope, blob_bytes, blob_bytes_mut, blob_insert_byte_at, blob_remove_val, clear_val,
+    copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr, for_each_dict,
     is_null_container, list_append_val, list_index_err_fmt, list_insert_at, list_lock_val,
-    values_equal, with_blob_mut,
+    list_values, list_values_from, values_equal, with_blob_mut,
 };
 // Cache addresses only: callbacks may replace values, but the C variable slots
 // remain at fixed addresses. Nested kernels share a frame; reentrant exports
@@ -1132,7 +1132,7 @@ pub(crate) fn flatten_common(
     }
 }
 fn count_list(list_val: &Value, needle: &Value, index: i64, ic: bool) -> i64 {
-    let Some(iter) = ListIter::from_index(list_val, index as i32) else {
+    let Some(iter) = list_values_from(list_val, index as i32) else {
         safe_tv::emit_number_error(list_index_err_fmt(), index);
         return 0;
     };
@@ -1313,7 +1313,7 @@ pub(crate) fn max_min(_e: &ExpressionFrame, tv: &Value, ret: &mut Value, maximum
     };
     match tv.kind {
         LIST => {
-            for item in ListIter::from_val(tv) {
+            for item in list_values(tv) {
                 if !visit(item) {
                     break;
                 }
@@ -1380,7 +1380,7 @@ fn tv_list2items(list_val: &Value, ret: &mut Value) {
     let Some(mut list) = out.alloc_list(cap) else {
         return;
     };
-    for (index, val) in ListIter::from_val(list_val).enumerate() {
+    for (index, val) in list_values(list_val).enumerate() {
         if let Some(mut pair) = list.append_new_list(2) {
             pair.append_number(index as i64);
             list_append_val(&mut pair, val);
@@ -1515,7 +1515,7 @@ pub fn reovim_f_index(args: &mut [Value], ret: &mut Value) {
         };
         idx = valid;
     }
-    let Some(iter) = ListIter::from_index(&args[0], idx) else {
+    let Some(iter) = list_values_from(&args[0], idx) else {
         return;
     };
     for item_val in iter {
@@ -1541,7 +1541,7 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
                 return;
             };
             for _ in 0..n.max(0) {
-                for item in ListIter::from_val(&args[0]) {
+                for item in list_values(&args[0]) {
                     list_append_val(&mut list, item);
                 }
             }
@@ -2225,7 +2225,7 @@ fn collect_join_parts(list_val: &Value, sep_len: usize) -> Option<(JoinParts, us
         spans: Vec::with_capacity(cap),
     };
     let mut sum = 0usize;
-    for item_val in ListIter::from_val(list_val) {
+    for item_val in list_values(list_val) {
         if reovim_base::editor_globals::got_int() {
             break;
         }
@@ -2393,7 +2393,7 @@ fn filter_map_list_mode<const MODE: i32>(
             (*l).lock = 1;
         }
         let mut index = 0i32;
-        let mut item = first(l);
+        let mut item = (*l).first;
         while !item.is_null() {
             if MODE == 1 && check_lock_msg((*item).value.lock, Some(message)) {
                 break;
@@ -2707,7 +2707,7 @@ fn indexof_list(e: &ExpressionFrame, list_val: &Value, start: i64, expr: &mut Va
     let Some(start_idx) = resolve_indexof_list_start(len, start) else {
         return -1;
     };
-    let Some(iter) = ListIter::from_index(list_val, start_idx) else {
+    let Some(iter) = list_values_from(list_val, start_idx) else {
         return -1;
     };
     let mut idx = i64::from(start_idx);
@@ -2812,7 +2812,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
     let (list_arg, rest) = args.split_at_mut(1);
     let list_val = &list_arg[0];
     let skip = if rest.get(1).is_none_or(|v| v.kind == UNKNOWN) {
-        let Some(first_val) = ListIter::from_val(list_val).next() else {
+        let Some(first_val) = list_values(list_val).next() else {
             safe_tv::emit_string_error(
                 c"E998: Reduce of an empty %s with no initial value",
                 c"List",
@@ -2830,7 +2830,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
     }
     let expr = &mut rest[0];
     with_locked_list(list_val, || {
-        for item_val in ListIter::from_val(list_val).skip(skip) {
+        for item_val in list_values(list_val).skip(skip) {
             let mut argv = [*ret, *item_val, empty_value()];
             ret.kind = UNKNOWN;
             let ok = eval_expr(expr, true, &mut argv, ret);

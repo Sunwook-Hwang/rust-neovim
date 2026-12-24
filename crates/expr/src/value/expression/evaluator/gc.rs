@@ -298,14 +298,9 @@ pub unsafe fn reovim_gc_list(mut list: *mut List, id: i32, hash: *mut *mut HashS
     unsafe {
         loop {
             if !abort && !list.is_null() {
-                let mut item = (*list).first;
-                while !item.is_null() {
-                    if reovim_gc_item(&(*item).value, id, hash.as_mut(), Some(&mut stack)) {
-                        abort = true;
-                        break;
-                    }
-                    item = (*item).next;
-                }
+                abort = (*list)
+                    .iter()
+                    .any(|value| reovim_gc_item(value, id, hash.as_mut(), Some(&mut stack)));
             }
             if stack.is_null() {
                 break;

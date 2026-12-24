@@ -895,14 +895,8 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
     }
 }
 
-fn iter_list<'a>(list: &'a crate::value::List) -> impl Iterator<Item = ValueRef<'a>> {
-    let mut cur = list.first;
-    core::iter::from_fn(move || {
-        // SAFETY: `cur` is null or points to a live `ListItem` owned by `list`.
-        let item: &'a crate::value::ListItem = unsafe { cur.as_ref() }?;
-        cur = item.next;
-        Some(ValueRef::from_value(&item.value))
-    })
+fn iter_list(list: &crate::value::List) -> impl Iterator<Item = ValueRef<'_>> {
+    list.iter().map(ValueRef::from_value)
 }
 
 fn parse_cellwidth_row_numbers(

@@ -89,7 +89,7 @@ pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
         reovim_base::editor_globals::set_msg_scroll(1);
         funcs_retired::native::msg_clr_eos();
         let ui_messages = input_builtins_funcs_retired::reovim_evaluator_input_messages();
-        for (idx, item) in safe_tv::ListIter::from_val(&args[0]).enumerate() {
+        for (idx, item) in safe_tv::list_values(&args[0]).enumerate() {
             let mut buf = [0u8; 65];
             let text = safe_tv::get_string_buf(item, &mut buf).unwrap_or(c"");
             funcs_retired::native::msg_puts(text.as_ptr().cast());

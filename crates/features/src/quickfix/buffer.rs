@@ -3,7 +3,7 @@ use super::{Entry, List, Stack, properties, render, retired, window_state};
 use crate::options::field;
 use crate::{
     storage::memline::Lines,
-    value::{ListItem, abi_types::AutoCommandSave, mbyte::Position},
+    value::{abi_types::AutoCommandSave, mbyte::Position},
 };
 use core::{ffi::c_void, ptr};
 fn lines(b: *mut c_void) -> *mut Lines {
@@ -143,19 +143,14 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
                 )
             };
             let custom = render::reovim_qf_render_callback(l, win, n + 1, (*l).count);
-            let mut item: *mut ListItem = if custom.is_null() {
-                ptr::null_mut()
-            } else {
-                (*custom).first
-            };
+            let mut custom_texts = custom.as_ref().map(|list| list.iter());
             let mut previous = -1;
-            let mut invalid = false;
             while n < (*l).count {
                 let mut text = ptr::null();
-                if !item.is_null() && !invalid {
-                    text = retired::tv_get_string_chk(&raw const (*item).value);
+                if let Some(value) = custom_texts.as_mut().and_then(Iterator::next) {
+                    text = retired::tv_get_string_chk(value);
                     if text.is_null() {
-                        invalid = true;
+                        custom_texts = None;
                     }
                 }
                 if render::reovim_qf_render_line(
@@ -175,9 +170,6 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
                 e = (*e).next;
                 if e.is_null() {
                     break;
-                }
-                if !item.is_null() {
-                    item = (*item).next;
                 }
             }
             if old.is_null() {

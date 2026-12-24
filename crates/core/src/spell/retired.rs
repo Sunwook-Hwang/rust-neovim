@@ -354,15 +354,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
     unsafe {
         let list = entry_eval_spell_expr(badword.cast_const(), expr).cast::<crate::value::List>();
         if !list.is_null() {
-            let mut li = (*list).first;
-            while !li.is_null() {
-                let tv = &(*li).value;
+            for tv in &*list {
                 if tv.kind == crate::value::LIST {
                     let mut p: *const u8 = ptr::null();
                     let score = entry_get_spellword(tv.list_ptr().cast(), &mut p);
                     visit(ctx, p, score);
                 }
-                li = (*li).next;
             }
             entry_tv_list_unref(list);
         }

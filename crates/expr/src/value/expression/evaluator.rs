@@ -1375,7 +1375,7 @@ fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
         if let Some(list) = safe_tv::list_ref(tv)
             && list.len > 0
         {
-            for (i, item) in safe_tv::ListIter::from_val(tv).enumerate() {
+            for (i, item) in safe_tv::list_values(tv).enumerate() {
                 if reovim_base::editor_globals::got_int() {
                     break;
                 }
@@ -4064,7 +4064,7 @@ fn is_valid_rand_seed(arg: &Value) -> bool {
             return false;
         }
         let mut count = 0usize;
-        for v in safe_tv::ListIter::from_val(arg) {
+        for v in safe_tv::list_values(arg) {
             if v.kind != NUMBER {
                 return false;
             }
@@ -4100,7 +4100,7 @@ pub(crate) fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
                 unsafe {
                     let mut seed = [0u32; 4];
                     let mut slots = [ptr::null_mut::<Value>(); 4];
-                    let mut item = first(list);
+                    let mut item = (*list).first;
                     for i in 0..4 {
                         slots[i] = ptr::addr_of_mut!((*item).value);
                         seed[i] = safe_tv::number_or_minus_one(&*slots[i]) as u32;
@@ -4346,7 +4346,7 @@ pub(crate) fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
         );
         let mut buf = [0u8; 1025];
         let tmpl = CStr::from_ptr(msg.cast()).to_bytes();
-        for (index, item) in safe_tv::ListIter::from_val(&args[0]).enumerate() {
+        for (index, item) in safe_tv::list_values(&args[0]).enumerate() {
             let label = safe_tv::format_number(&mut buf, tmpl, index as i64);
             if parser::encoding::encode(
                 &frame,
@@ -4530,7 +4530,7 @@ fn msgpackparse_unpack_blob(blob_val: &Value, output: &mut ListMut<'_>) {
     }
 }
 fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
-    let Some(first_item) = safe_tv::ListIter::from_val(list_val).next() else {
+    let Some(first_item) = safe_tv::list_values(list_val).next() else {
         return;
     };
     if first_item.kind != STRING {
@@ -4660,7 +4660,7 @@ pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
             if as_list_ref(&args[0]).is_some()
                 && let (idx, false) = safe_tv::get_number_checked(&args[1])
                 && let Some(val) =
-                    safe_tv::ListIter::from_index(&args[0], idx as i32).and_then(|mut it| it.next())
+                    safe_tv::list_values_from(&args[0], idx as i32).and_then(|mut it| it.next())
             {
                 source = Some(val);
             }
@@ -4959,8 +4959,8 @@ fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, func
                             index = src_argv.len();
                         }
                         if let Some(a_idx) = plan.arg_index {
-                            for (item, dst) in safe_tv::ListIter::from_val(&args[a_idx])
-                                .zip(dst_argv[index..].iter_mut())
+                            for (item, dst) in
+                                safe_tv::list_values(&args[a_idx]).zip(dst_argv[index..].iter_mut())
                             {
                                 safe_tv::copy_temporary(item, dst);
                             }
@@ -5428,7 +5428,7 @@ fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kin
     let hit = if let Some(reg) = reg_opt.as_mut() {
         if is_nonnull_list {
             let mut matched_hit = None;
-            if let Some(iter) = safe_tv::ListIter::from_index(&args[0], index) {
+            if let Some(iter) = safe_tv::list_values_from(&args[0], index) {
                 for item in iter {
                     let outcome = with_encoded_echo(item, |encoded| {
                         let caps = reg.exec_captures_at(encoded, 0, column)?;

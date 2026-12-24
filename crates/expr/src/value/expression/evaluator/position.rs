@@ -87,7 +87,7 @@ fn finalize_charcol(mut pos: Position, charcol: bool, buf: LiveBuffer<'_>) -> Po
 }
 
 fn var2fpos_list(tv: &Value, buf: LiveBuffer<'_>, charcol: bool) -> Option<Position> {
-    let mut iter = safe_tv::ListIter::from_val(tv);
+    let mut iter = safe_tv::list_values(tv);
     let line = TypvalRef::from_ref(iter.next()?).get_number_checked()? as i32;
     if line <= 0 || line > buf.line_count() {
         return None;

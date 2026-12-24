@@ -4,7 +4,7 @@
 //! expression builtins (`f_abs`, `f_and`, `f_empty`, `f_len`, `f_range`, `f_srand`, etc.) and
 //! internal evaluator kernels operate on safe `&Value`, `&mut Value`, and `&[Value]` slices.
 use super::*;
-use crate::value::{ListMut, ScalarSnapshot, TypedPayload, ValueMut, ValueRef};
+use crate::value::{List, ListMut, ScalarSnapshot, TypedPayload, ValueMut, ValueRef, list::Items};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 
@@ -724,57 +724,20 @@ pub(crate) fn list_ref(v: &Value) -> Option<&List> {
     Some(unsafe { &*l })
 }
 
-/// Non-mutating iterator over `&Value` elements of a Vimscript `List`.
-pub(crate) struct ListIter<'a> {
-    next: *const ListItem,
-    _life: core::marker::PhantomData<&'a Value>,
+/// Walks the values of a list; a value that is no list, or a null list, has none.
+#[inline]
+pub(crate) fn list_values(v: &Value) -> Items<'_> {
+    list_ref(v).map(List::iter).unwrap_or_default()
 }
 
-impl<'a> ListIter<'a> {
-    #[inline]
-    pub(crate) fn from_val(v: &'a Value) -> Self {
-        Self {
-            next: list_ref(v).map_or(ptr::null(), |l| l.first.cast_const()),
-            _life: core::marker::PhantomData,
-        }
+/// Walks the values of a list from item `idx`. `None` when a list with items has no such item.
+#[inline]
+pub(crate) fn list_values_from(v: &Value, idx: i32) -> Option<Items<'_>> {
+    if value_len(v).unwrap_or(0) == 0 {
+        return Some(Items::default());
     }
-
-    #[inline]
-    pub(crate) fn from_index(v: &'a Value, idx: i32) -> Option<Self> {
-        if value_len(v).unwrap_or(0) == 0 {
-            return Some(Self {
-                next: ptr::null(),
-                _life: core::marker::PhantomData,
-            });
-        }
-        // SAFETY: `v.kind == LIST` and non-empty; `list_find` caches valid index.
-        let item = unsafe { list_find(v.list_ptr(), idx).cast_const() };
-        if item.is_null() {
-            None
-        } else {
-            Some(Self {
-                next: item,
-                _life: core::marker::PhantomData,
-            })
-        }
-    }
-}
-
-impl<'a> Iterator for ListIter<'a> {
-    type Item = &'a Value;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.next.is_null() {
-            return None;
-        }
-        // SAFETY: `self.next` points to a live `ListItem` during non-mutating traversal.
-        unsafe {
-            let item = &*self.next;
-            self.next = item.next.cast_const();
-            Some(&item.value)
-        }
-    }
+    // SAFETY: `v` is a list with items, so its pointer names a live `List`.
+    unsafe { &mut *v.list_ptr() }.iter_from(idx)
 }
 
 /// Returns the lock level of a `LIST` `Value` (`2` when null).
