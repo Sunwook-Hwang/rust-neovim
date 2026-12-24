@@ -35,9 +35,6 @@ pub(super) struct Layout {
     pub(super) argc: usize,
     pub(super) number: usize,
     pub(super) last_cursor: usize,
-    pub(super) jumps: usize,
-    pub(super) jump_count: usize,
-    pub(super) jump_index: usize,
     pub(super) win_buf: usize,
     pub(super) change_index: usize,
     pub(super) oldfiles: i32,
@@ -45,12 +42,14 @@ pub(super) struct Layout {
 use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
 use crate::search::patterns::{ExtraKeys, Offset, Pattern, SharedText, state as search_state};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement;
+use reovim_base::jump_list::{FromShada, Jump};
 use reovim_edit::input::{
     register::{reovim_op_reg_get as op_reg_get_raw, reovim_op_reg_set as op_reg_set},
     reovim_clr_history as clr_history, reovim_hist_get_array as hist_get_array_raw,
 };
-use reovim_edit::value::marks::direct::{free_xfmark, mark_set_global, mark_set_local};
+use reovim_edit::value::marks::direct::{mark_set_global, mark_set_local};
 use reovim_expr::value::expression::evaluator::parser::direct::var_set_global;
+use std::ffi::CString;
 fn position([line, col, extra]: [i32; 3]) -> Position {
     Position { line, col, extra }
 }
@@ -164,6 +163,21 @@ fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool
         }
         let m = *m;
         let buf_num = LiveBuffer::from_raw(buf).map_or(0, |b| b.read(buf::NUMBER));
+        if !is_global {
+            if let Some(window) = crate::value::window::host::curwin_id() {
+                let name =
+                    (!m.filename.is_null()).then(|| CStr::from_ptr(m.filename.cast()).into());
+                let jump = Jump {
+                    position: position(m.position),
+                    file: buf_num,
+                    timestamp: e.timestamp,
+                    view: empty_view(),
+                    from_shada: from_shada(name, e.extra),
+                };
+                window.with_jumps(|jumps| jumps.insert_by_time(jump));
+            }
+            return;
+        }
         let fm = ExtendedMark {
             mark: EditorMark {
                 position: position(m.position),
@@ -174,51 +188,16 @@ fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool
             },
             name: m.filename,
         };
-        if is_global {
-            if mark_set_global(m.name as i8, fm, !force) {
-                e.disarm();
-            }
-            return;
-        }
-        let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
-            return;
-        };
-        let list = curwin.field_ptr(win::JUMPLIST).cast::<ExtendedMark>();
-        let slice = core::slice::from_raw_parts_mut(list, 100);
-        let count = curwin.read(win::JUMPLIST_LEN);
-        let mut i = count;
-        while i > 0 {
-            let old = slice[i as usize - 1];
-            if old.mark.timestamp <= e.timestamp {
-                if reovim_shada_marks_equal(old.mark.position, fm.mark.position)
-                    && if buf.is_null() {
-                        !old.name.is_null()
-                            && CStr::from_ptr(fm.name.cast()) == CStr::from_ptr(old.name.cast())
-                    } else {
-                        fm.mark.number == old.mark.number
-                    }
-                {
-                    i = -1;
-                }
-                break;
-            }
-            i -= 1;
-        }
-        if i > 0 && count == 100 {
-            free_xfmark(slice[0]);
-        }
-        let Some(pos) = marklist_insert_slot(slice, count as usize, i as isize) else {
-            return;
-        };
-        slice[pos] = fm;
-        e.disarm();
-        let count = (count + 1).min(100);
-        curwin.write(win::JUMPLIST_LEN, count);
-        let idx = curwin.read(win::JUMPLIST_IDX);
-        if idx >= i && idx < count {
-            curwin.write(win::JUMPLIST_IDX, idx + 1);
+        if mark_set_global(m.name as i8, fm, !force) {
+            e.disarm();
         }
     }
+}
+/// What a jump keeps of its ShaDa entry, if anything.
+fn from_shada(name: Option<CString>, fields: Native) -> Option<Box<FromShada>> {
+    let (count, packed) = additional_parts(fields);
+    let extra = ExtraFields::new(count, packed);
+    (name.is_some() || extra.is_some()).then(|| Box::new(FromShada { name, extra }))
 }
 fn buffers(mut e: Entry) {
     // SAFETY: Main-thread buffer list restore; transfers `b.extra` to created buffers and drops the rest.

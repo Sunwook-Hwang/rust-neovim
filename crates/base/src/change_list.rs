@@ -6,6 +6,7 @@ use crate::line_shift::LineShift;
 use crate::{Mark, Position};
 
 /// Fields of a ShaDa mark that this version does not know, kept to be written back.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtraFields(
     /// As the ShaDa writer reads them: the field count, the size in bytes, the packed fields.
     Box<[u32]>,
@@ -27,6 +28,11 @@ impl ExtraFields {
                     .collect(),
             )
         })
+    }
+
+    /// The bytes the ShaDa writer reads.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|word| word.to_ne_bytes()).collect()
     }
 }
 

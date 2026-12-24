@@ -66,8 +66,6 @@ e!(reovim_upcall_l5e_m_set_last_cursor, (a: V), m::direct::set_last_cursor(reovi
 e!(raw reovim_upcall_l5e_m_free_fmark, (a: Mark), m::direct::free_fmark(a));
 e!(reovim_upcall_l5e_m_clear_fmark, (a: *mut Mark, b: u64), m::reovim_clear_fmark(&mut *a, b));
 e!(reovim_upcall_l5e_m_clrallmarks, (a: V, b: u64), m::reovim_clrallmarks(reovim_state::typed_refs::BufferRef::from_raw_unchecked(a), b));
-e!(reovim_upcall_l5e_m_copy_jumplist, (a: V, b: V), m::reovim_copy_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(a), reovim_state::typed_refs::WindowRef::from_raw_unchecked(b)));
-e!(reovim_upcall_l5e_m_free_jumplist, (a: V), m::reovim_free_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(a)));
 e!(reovim_upcall_l5e_m_cleanup_jumplist, (a: V, b: B), m::direct::cleanup_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(a), b));
 e!(reovim_upcall_l5e_m_fmarks_check_names, (a: V), m::reovim_fmarks_check_names(reovim_state::typed_refs::BufferRef::from_raw_unchecked(a)));
 e!(reovim_upcall_l5e_m_view_restore, (a: *mut Mark), mr::entry_mark_view_restore(a));
@@ -75,7 +73,6 @@ e!(reovim_upcall_l5e_m_view_make, (a: CV, b: Position) -> MarkView, mr::entry_ma
 e!(reovim_upcall_l5e_m_fm_getname, (a: *mut Mark, b: N) -> *mut u8, m::reovim_fm_getname(&*a, b));
 e!(reovim_upcall_l5e_m_mb_adjustpos, (a: V, b: *mut Position), mr::entry_mark_mb_adjustpos(a, b));
 e!(reovim_upcall_l5e_m_forget_file, (a: V, b: N), mr::entry_mark_forget_file(a, b));
-e!(reovim_upcall_l5e_m_jumplist_forget_file, (a: V, b: N), mr::entry_mark_jumplist_forget_file(a, b));
 e!(reovim_upcall_l5e_m_global_iter, (a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV, m::direct::mark_global_iter(a, b, c));
 e!(safe reovim_upcall_l5e_i_set_indent, (a: N, b: N) -> B, ir::entry_set_indent(a, b));
 e!(reovim_upcall_l5e_i_copy_indent, (a: N, b: *mut u8) -> B, ind::reovim_copy_indent(a, b));

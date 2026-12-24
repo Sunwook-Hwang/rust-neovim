@@ -716,7 +716,7 @@ pub(in crate::value::normal_mode) fn find_mark(
             return with_curbuf(|b| with_curwin_mut(|w| marks::change_mark(b, w, count)));
         }
         MarkSource::JumpList(count) => {
-            with_curwin_mut(|w| marks::reovim_get_jumplist(w.raw(), count))
+            return with_curwin_mut(|w| marks::reovim_get_jumplist(w.raw(), count));
         }
     };
     // SAFETY: each getter returns null or a mark of the current window, buffer or global list.

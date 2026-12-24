@@ -50,6 +50,7 @@ pub mod hash;
 pub mod hashtab;
 pub mod hashtab_retired;
 pub mod hlf;
+pub mod jump_list;
 pub mod key_trace;
 pub mod keycodes;
 pub mod layout;

@@ -310,20 +310,6 @@ pub mod synblock {
     pub const CJK: FieldOffset<SynBlockTag, i32> = FieldOffset::new(window::SYNTAX_CJK);
 }
 
-/// Marker tag for Neovim `xfmark_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct XfMarkTag;
-/// Borrowed live read-only view of an `xfmark_T`.
-pub type LiveXfMark<'a> = LiveRef<'a, XfMarkTag>;
-
-/// Typed `xfmark_T` field offsets.
-pub mod xfmark {
-    use super::{FieldOffset, XfMarkTag};
-    use crate::window_consts as window;
-
-    pub const NUMBER: FieldOffset<XfMarkTag, i32> = FieldOffset::new(window::EXTENDED_MARK_NUMBER);
-}
-
 /// Marker tag for Neovim `ScreenGrid` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenGridTag;
@@ -2042,11 +2028,6 @@ pub mod win {
     pub const FOLDINVALID: FieldOffset<WindowTag, bool> =
         FieldOffset::new(window::WINDOW_FOLDINVALID);
     pub const FRACTION: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_FRACTION);
-    pub const JUMPLIST: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_JUMPLIST);
-    pub const JUMPLIST_IDX: FieldOffset<WindowTag, i32> =
-        FieldOffset::new(window::WIN_JUMPLIST_IDX);
-    pub const JUMPLIST_LEN: FieldOffset<WindowTag, i32> =
-        FieldOffset::new(window::WIN_JUMPLIST_LEN);
     pub const LAST_HEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_LAST_HEIGHT);
     pub const LAST_LEFTCOL: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_LAST_LEFTCOL);
@@ -2777,8 +2758,6 @@ mod tests {
         assert_aligned(win::FIX_CURSOR_PENDING);
         assert_aligned(win::FOLDINVALID);
         assert_aligned(win::FRACTION);
-        assert_aligned(win::JUMPLIST_IDX);
-        assert_aligned(win::JUMPLIST_LEN);
         assert_aligned(win::LAST_HEIGHT);
         assert_aligned(win::LAST_LEFTCOL);
         assert_aligned(win::LAST_SKIPCOL);
@@ -2851,15 +2830,6 @@ mod tests {
             crate::window_consts::WINDOW_FOLDINVALID
         );
         assert_eq!(win::FRACTION.offset(), crate::window_consts::WIN_FRACTION);
-        assert_eq!(win::JUMPLIST.offset(), crate::window_consts::WIN_JUMPLIST);
-        assert_eq!(
-            win::JUMPLIST_IDX.offset(),
-            crate::window_consts::WIN_JUMPLIST_IDX
-        );
-        assert_eq!(
-            win::JUMPLIST_LEN.offset(),
-            crate::window_consts::WIN_JUMPLIST_LEN
-        );
         assert_eq!(
             win::LAST_HEIGHT.offset(),
             crate::window_consts::WIN_LAST_HEIGHT

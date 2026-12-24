@@ -4272,7 +4272,7 @@ pub(super) fn do_buffer_ext(
     mut count: i32,
     flags: i32,
 ) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, LiveXfMark, buf, win, xfmark};
+    use reovim_base::typed_refs::{LiveBuffer, buf, win};
     let mut update_jumplist = true;
     let unload = action == super::UNLOAD_BUFFER_ACTION
         || action == super::DELETE_BUFFER_ACTION
@@ -4460,12 +4460,9 @@ pub(super) fn do_buffer_ext(
             }
             if super::host::curbuf_live().is_none_or(|cb| cb.as_ptr() != buffer) {
                 if super::host::jump_options_val() & super::JUMP_CLEAN_FLAG != 0
-                    && let Some(cw) = super::host::curwin_live()
+                    && let Some(window) = super::host::curwin_id()
                 {
-                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(
-                        cw.as_ptr(),
-                        number,
-                    );
+                    window.with_jumps(|jumps| jumps.forget_file(number));
                 }
                 close_windows(LiveBuffer::from_raw(buffer), false);
                 if super::host::curbuf_live().is_none_or(|cb| cb.as_ptr() != buffer)
@@ -4488,43 +4485,28 @@ pub(super) fn do_buffer_ext(
                 .filter(|b| b.read(buf::SPLIT_LOCK) == 0);
             if let Some(preferred) = preferred {
                 buffer = preferred.as_ptr();
-            } else if super::host::curwin_live().is_some_and(|w| w.read(win::JUMPLIST_LEN) > 0) {
-                if super::host::jump_options_val() & super::JUMP_CLEAN_FLAG != 0
-                    && let Some(cw) = super::host::curwin_live()
-                {
-                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(
-                        cw.as_ptr(),
-                        number,
-                    );
+            } else if let Some(window) = super::host::curwin_id()
+                && !window.with_jumps(|jumps| jumps.is_empty())
+            {
+                let jump_clean = super::host::jump_options_val() & super::JUMP_CLEAN_FLAG != 0;
+                if jump_clean {
+                    window.with_jumps(|jumps| jumps.forget_file(number));
                 }
-                if let Some(mut cw) = super::host::curwin_live_mut()
-                    && cw.read(win::JUMPLIST_LEN) > 0
-                {
-                    let mut index = cw.read(win::JUMPLIST_IDX);
-                    let jl_len = cw.read(win::JUMPLIST_LEN);
-                    let jump_clean = super::host::jump_options_val() & super::JUMP_CLEAN_FLAG != 0;
-                    if jump_clean {
-                        if index == jl_len {
-                            index = jl_len - 1;
-                            cw.write(win::JUMPLIST_IDX, index);
-                        }
+                let (files, mut current) = window.with_jumps(|jumps| {
+                    let files: Vec<i32> = jumps.jumps().iter().map(|jump| jump.file).collect();
+                    (files, jumps.index())
+                });
+                if let Some(last) = files.len().checked_sub(1) {
+                    let mut index = if jump_clean {
+                        current = current.min(last);
+                        window.with_jumps(|jumps| jumps.set_index(current));
+                        current
                     } else {
-                        index -= 1;
-                        if index < 0 {
-                            index = jl_len - 1;
-                        }
-                    }
+                        current.checked_sub(1).unwrap_or(last)
+                    };
                     let initial_index = index;
-                    let jumplist = core::slice::from_raw_parts(
-                        cw.field_ptr(win::JUMPLIST).cast::<RawXfMark>(),
-                        jl_len as usize,
-                    );
-                    while jump_clean || index != cw.read(win::JUMPLIST_IDX) {
-                        let fnum = LiveXfMark::from_raw(
-                            ptr::from_ref(&jumplist[index as usize]).cast_mut().cast(),
-                        )
-                        .map_or(0, |m| m.read(xfmark::NUMBER));
-                        buffer = buflist_findnr(fnum);
+                    while jump_clean || index != current {
+                        buffer = buflist_findnr(files[index]);
                         if let Some(cand) = LiveBuffer::from_raw(buffer) {
                             if Some(cand) == super::host::curbuf_live()
                                 || cand.read(buf::LISTED) == 0
@@ -4541,18 +4523,15 @@ pub(super) fn do_buffer_ext(
                         }
                         if !buffer.is_null() {
                             if jump_clean {
-                                cw.write(win::JUMPLIST_IDX, index);
+                                window.with_jumps(|jumps| jumps.set_index(index));
                                 update_jumplist = false;
                             }
                             break;
                         }
-                        if index == 0 && cw.read(win::JUMPLIST_IDX) == cw.read(win::JUMPLIST_LEN) {
+                        if index == 0 && current == files.len() {
                             break;
                         }
-                        index -= 1;
-                        if index < 0 {
-                            index = cw.read(win::JUMPLIST_LEN) - 1;
-                        }
+                        index = index.checked_sub(1).unwrap_or(last);
                         if index == initial_index {
                             break;
                         }
@@ -4828,12 +4807,6 @@ fn ExpandBufnames(
 }
 export!(expand_bufnames reovim_ExpandBufnames, ExpandBufnames);
 
-/// Retired `tests/window_layout.c`: `bufmatch_T` of `buffer.c` and `fuzmatch_str_T`.
-/// Opaque ABI-aligned slot for `xfmark_T` inside `win_T::w_jumplist`.
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct RawXfMark([u8; super::EXTENDED_MARK_SIZE]);
-
 /// Pure Safe Rust helper stripping a single leading `^` anchor from a pattern `CStr`.
 #[inline]
 fn strip_leading_caret_cstr(pattern: &CStr) -> &CStr {
@@ -4861,7 +4834,7 @@ fn reorder_buffer_completions<T: Copy>(items: &[T], move_first_to_end: bool, out
 #[cfg(test)]
 mod buffer_layout_tests {
     use super::{
-        FuzzyBufferCompletion, RawXfMark, compute_rel_pos_counts, encode_buffer_line_bytes,
+        FuzzyBufferCompletion, compute_rel_pos_counts, encode_buffer_line_bytes,
         extract_modeline_commands, find_modeline_start, reorder_buffer_completions,
         resolve_close_buffer_actions, should_append_line_newline, sorted_fuzzy_buffer_names,
     };
@@ -5171,11 +5144,7 @@ mod buffer_layout_tests {
     }
 
     #[test]
-    fn raw_xfmark_layout_and_completion_reordering_invariants() {
-        assert_eq!(
-            core::mem::size_of::<RawXfMark>(),
-            super::super::EXTENDED_MARK_SIZE
-        );
+    fn completion_reordering_invariants() {
         let mut out = [0u32; 4];
         reorder_buffer_completions(&[10, 20, 30, 40], true, &mut out);
         assert_eq!(out, [20, 30, 40, 10]);

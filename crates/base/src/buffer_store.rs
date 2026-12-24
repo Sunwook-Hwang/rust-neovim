@@ -205,6 +205,13 @@ pub fn wiped_count() -> u32 {
 #[repr(transparent)]
 pub struct BufferNumber(i32);
 
+/// The number of a buffer as nvim's structures keep it: 0 names no buffer.
+impl From<i32> for BufferNumber {
+    fn from(number: i32) -> Self {
+        Self(number)
+    }
+}
+
 impl BufferNumber {
     pub const NONE: Self = Self(0);
 

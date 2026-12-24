@@ -3,6 +3,7 @@ use super::*;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char};
 use reovim_base::arena::WindowId;
+use reovim_base::jump_list::{Jump, JumpList};
 use reovim_base::line_shift::LineShift;
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveExarg, LiveWinInfoMut,
@@ -59,7 +60,6 @@ const MARKHOST_BUF_VISUAL_START: usize = 1424;
 const MARKHOST_BUF_VISUAL_END: usize = 1436;
 const MARKHOST_BUF_VISUAL_MODE: usize = 1448;
 const MAXCOL: i32 = 0x7fffffff;
-const JUMPLIST_CAPACITY: usize = 100;
 const GLOBAL_MARKS_COUNT: usize = 36;
 const EVENT_MARKSET: i32 = 82;
 const CMDMOD_KEEPJUMPS: i32 = 0x400;
@@ -111,12 +111,6 @@ fn buf_named_mark_offset(idx: usize) -> FieldOffset<BufferTag, Mark> {
 fn buf_named_mark_pos_offset(idx: usize) -> FieldOffset<BufferTag, Position> {
     assert!(idx < 26);
     FieldOffset::new(buf::NAMED_MARKS.offset() + idx * size_of::<Mark>())
-}
-
-#[inline]
-fn win_jumplist_entry_offset(idx: usize) -> FieldOffset<WindowTag, ExtendedMark> {
-    assert!(idx < JUMPLIST_CAPACITY);
-    FieldOffset::new(win::JUMPLIST.offset() + idx * size_of::<ExtendedMark>())
 }
 
 #[inline]
@@ -264,80 +258,6 @@ fn with_saved_cursor<R>(f: impl FnOnce(&mut Position) -> R) -> R {
     let result = f(&mut saved);
     reovim_base::editor_globals::SAVED_CURSOR.set(saved);
     result
-}
-
-/// Safe abstraction over jumplist storage (either a slice/array in tests or a live `win_T`).
-trait JumplistStorage {
-    fn cap(&self) -> usize;
-    fn get(&self, idx: usize) -> ExtendedMark;
-    fn set(&mut self, idx: usize, mark: ExtendedMark);
-    fn shift_left(&mut self, from: usize, end: usize, dst: usize) {
-        for offset in 0..(end - from) {
-            let val = self.get(from + offset);
-            self.set(dst + offset, val);
-        }
-    }
-}
-
-impl JumplistStorage for [ExtendedMark] {
-    fn cap(&self) -> usize {
-        self.len()
-    }
-    fn get(&self, idx: usize) -> ExtendedMark {
-        self[idx]
-    }
-    fn set(&mut self, idx: usize, mark: ExtendedMark) {
-        self[idx] = mark;
-    }
-    fn shift_left(&mut self, from: usize, end: usize, dst: usize) {
-        self.copy_within(from..end, dst);
-    }
-}
-
-impl<const N: usize> JumplistStorage for [ExtendedMark; N] {
-    fn cap(&self) -> usize {
-        N
-    }
-    fn get(&self, idx: usize) -> ExtendedMark {
-        self[idx]
-    }
-    fn set(&mut self, idx: usize, mark: ExtendedMark) {
-        self[idx] = mark;
-    }
-    fn shift_left(&mut self, from: usize, end: usize, dst: usize) {
-        self.copy_within(from..end, dst);
-    }
-}
-
-struct WindowJumplist<'a, 'w> {
-    win: &'a mut LiveWindowMut<'w>,
-}
-
-impl JumplistStorage for WindowJumplist<'_, '_> {
-    fn cap(&self) -> usize {
-        JUMPLIST_CAPACITY
-    }
-    fn get(&self, idx: usize) -> ExtendedMark {
-        self.win.as_ref().read(win_jumplist_entry_offset(idx))
-    }
-    fn set(&mut self, idx: usize, mark: ExtendedMark) {
-        self.win.write(win_jumplist_entry_offset(idx), mark);
-    }
-}
-
-fn with_window_jumplist_mut<R>(
-    w: &mut LiveWindowMut<'_>,
-    f: impl FnOnce(&mut WindowJumplist<'_, '_>, &mut i32, &mut i32) -> R,
-) -> R {
-    let mut len = w.read(win::JUMPLIST_LEN);
-    let mut idx = w.read(win::JUMPLIST_IDX);
-    let res = {
-        let mut store = WindowJumplist { win: w };
-        f(&mut store, &mut len, &mut idx)
-    };
-    w.write(win::JUMPLIST_LEN, len);
-    w.write(win::JUMPLIST_IDX, idx);
-    res
 }
 
 #[inline]
@@ -638,53 +558,6 @@ pub unsafe fn reovim_setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut 
         crate::value::window::host::curwin_live().is_some_and(|w| p == w.field_ptr(win::CURSOR));
     setmark_pos_live(c, pos, p_is_curwin_cursor, num, view_val)
 }
-/// Removes all jumplist entries for buffer `num` in place, adjusting `len` and `idx`
-/// and invoking `on_drop` on each removed entry.
-fn jumplist_forget_file_slice<S: JumplistStorage + ?Sized>(
-    items: &mut S,
-    len: &mut i32,
-    idx: &mut i32,
-    num: i32,
-    mut on_drop: impl FnMut(ExtendedMark),
-) {
-    let mut cur_len = ((*len).max(0) as usize).min(items.cap());
-    for i in (0..cur_len).rev() {
-        let entry = items.get(i);
-        if entry.mark.number == num {
-            on_drop(entry);
-            if *idx > i as i32 {
-                *idx -= 1;
-            }
-            cur_len -= 1;
-            items.shift_left(i + 1, cur_len + 1, i);
-        }
-    }
-    *len = cur_len as i32;
-}
-
-/// Reserves and returns the slot index for a new jumplist entry in the 100-slot ring,
-/// truncating forward entries in stack mode (`jumpoptions=stack`) and evicting slot 0 when full.
-fn jumplist_push_slot<S: JumplistStorage + ?Sized>(
-    items: &mut S,
-    len: &mut i32,
-    idx: &mut i32,
-    stack_mode: bool,
-    mut on_evict: impl FnMut(ExtendedMark),
-) -> usize {
-    let cap = items.cap();
-    if stack_mode && *idx < *len - 1 {
-        *len = *idx + 1;
-    }
-    *len += 1;
-    if *len > cap as i32 {
-        *len = cap as i32;
-        on_evict(items.get(0));
-        items.shift_left(1, cap, 0);
-    }
-    *idx = *len;
-    (*len - 1) as usize
-}
-
 /// Steps the changelist index by `count` within `0..len`, returning `None` if empty or
 /// already clamped at the target boundary.
 fn changelist_step(idx: i32, len: i32, count: i32) -> Option<i32> {
@@ -701,87 +574,16 @@ fn changelist_step(idx: i32, len: i32, count: i32) -> Option<i32> {
     }
 }
 
-/// Compacts a jumplist in place by deduplicating `(number, line)` entries (respecting
-/// `stack_mode`), remapping `idx`, and invoking `on_free` with the dropped entry's `name`.
-fn compact_jumplist_slice<S: JumplistStorage + ?Sized>(
-    items: &mut S,
-    len: &mut i32,
-    idx: &mut i32,
-    stack_mode: bool,
-    mut on_free: impl FnMut(*mut u8),
-) {
-    let cur_len = ((*len).max(0) as usize).min(items.cap());
-    let mut to = 0usize;
-    for from in 0..cur_len {
-        if *idx == from as i32 {
-            *idx = to as i32;
-        }
-        let cur = items.get(from);
-        let num = cur.mark.number;
-        let line = cur.mark.position.line;
-        let dup_pos = if num != 0 {
-            (from + 1..cur_len).find(|&next| {
-                let entry = items.get(next);
-                entry.mark.number == num && entry.mark.position.line == line
-            })
-        } else {
-            None
-        };
-        let mustfree = dup_pos.is_some_and(|i| i == from + 1 || !stack_mode);
-        if mustfree {
-            on_free(cur.name);
-        } else {
-            if to != from {
-                items.set(to, cur);
-            }
-            to += 1;
-        }
-    }
-    if *idx == cur_len as i32 {
-        *idx = to as i32;
-    }
-    *len = to as i32;
-}
-
-/// Returns true when `cleanup_jumplist` should drop the trailing entry because it matches
-/// the current buffer and cursor line while `idx == len`.
-fn should_drop_trailing_jumplist_entry<S: JumplistStorage + ?Sized>(
-    items: &S,
-    len: i32,
-    idx: i32,
-    cur_buf_num: i32,
-    cur_line: i32,
-) -> bool {
-    if len <= 0 || idx != len {
-        return false;
-    }
-    let pos = (len - 1) as usize;
-    if pos >= items.cap() {
-        return false;
-    }
-    let last = items.get(pos);
-    last.mark.number == cur_buf_num && last.mark.position.line == cur_line
-}
-
-fn mark_jumplist_forget_file_live(w: &mut LiveWindowMut<'_>, num: i32) {
-    if w.read(win::JUMPLIST_LEN) <= 0 {
-        return;
-    }
-    with_window_jumplist_mut(w, |items, len, idx| {
-        jumplist_forget_file_slice(items, len, idx, num, free_extended);
-    });
-}
-
 pub fn reovim_mark_jumplist_forget_file(w: WindowRef, num: i32) {
-    let mut live_w = win_live_mut(w);
-    mark_jumplist_forget_file_live(&mut live_w, num);
+    if let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+        window.with_jumps(|jumps| jumps.forget_file(num));
+    }
 }
 use reovim_mark_jumplist_forget_file as mark_jumplist_forget_file;
 
 pub fn reovim_mark_forget_file(w: WindowRef, num: i32) {
-    let mut live_w = win_live_mut(w);
-    mark_jumplist_forget_file_live(&mut live_w, num);
-    if let Some(window) = WindowId::from_ptr(live_w.as_ptr()) {
+    if let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+        window.with_jumps(|jumps| jumps.forget_file(num));
         window.with_tags(|tags| tags.forget_file(num));
     }
 }
@@ -805,21 +607,16 @@ pub fn reovim_setpcmark() {
     }
     w.write(win::PCMARK, p);
     let stack_mode = jump_flags() & JOP_STACK != 0;
-    let slot = with_window_jumplist_mut(&mut w, |items, len, idx| {
-        jumplist_push_slot(items, len, idx, stack_mode, free_extended)
-    });
-    let view = View {
-        top_offset: p.line - w.read(win::TOPLINE),
-        skipcol: w.read(win::SKIPCOL),
+    let jump = Jump {
+        position: p,
+        file: crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number),
+        timestamp: os_time_now(),
+        view: mark_view_make_live(w.as_ref(), p),
+        from_shada: None,
     };
-    let buf_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
-    w.write(
-        win_jumplist_entry_offset(slot),
-        ExtendedMark {
-            mark: make_mark(p, buf_num, view),
-            name: ptr::null_mut(),
-        },
-    );
+    if let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+        window.with_jumps(|jumps| jumps.push(jump, stack_mode));
+    }
 }
 use reovim_setpcmark as setpcmark;
 
@@ -849,83 +646,66 @@ pub fn change_mark(b: LiveBuffer<'_>, w: &mut LiveWindowMut<'_>, count: i32) -> 
     Some(mark)
 }
 
-fn cleanup_jumplist_live(w: &mut LiveWindowMut<'_>, loadfiles: bool) {
-    let cur_len = w.as_ref().read(win::JUMPLIST_LEN).max(0) as usize;
-    if cur_len == 0 {
+pub fn reovim_cleanup_jumplist(w: WindowRef, loadfiles: bool) {
+    let Some(window) = WindowId::from_ptr(w.as_ptr()) else {
         return;
-    }
-    if loadfiles {
-        for i in 0..cur_len.min(JUMPLIST_CAPACITY) {
-            let m = w.as_ref().read(win_jumplist_entry_offset(i));
-            if m.mark.number == 0 && m.mark.position.line != 0 {
-                fname2fnum_ptr(m.name);
-            }
-        }
+    };
+    let mut start = 0;
+    while loadfiles && let Some((i, name)) = window.with_jumps(|jumps| jumps.next_named(start)) {
+        fname2fnum(&name);
+        start = i + 1;
     }
     let stack_mode = jump_flags() & JOP_STACK != 0;
-    let cur_buf_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
-    let cur_line = w.as_ref().read(win::CURSOR).line;
-    with_window_jumplist_mut(w, |items, len, idx| {
-        compact_jumplist_slice(items, len, idx, stack_mode, |name| xfree_ptr(name.cast()));
-        if loadfiles
-            && should_drop_trailing_jumplist_entry(items, *len, *idx, cur_buf_num, cur_line)
-        {
-            xfree_ptr(items.get((*len - 1) as usize).name.cast());
-            *len -= 1;
-            *idx -= 1;
+    let file = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
+    let line = win_live_mut(w).as_ref().read(win::CURSOR).line;
+    window.with_jumps(|jumps| {
+        jumps.remove_repeated(stack_mode);
+        if loadfiles {
+            jumps.drop_last_at(file, line);
         }
     });
 }
-
-pub fn reovim_cleanup_jumplist(w: WindowRef, loadfiles: bool) {
-    let mut live_w = win_live_mut(w);
-    cleanup_jumplist_live(&mut live_w, loadfiles);
-}
 use reovim_cleanup_jumplist as cleanup_jumplist;
 
-pub fn reovim_get_jumplist(w: WindowRef, mut count: i32) -> *mut Mark {
-    let mut live_w = win_live_mut(w);
-    cleanup_jumplist_live(&mut live_w, true);
-    if live_w.as_ref().read(win::JUMPLIST_LEN) == 0 {
-        return ptr::null_mut();
-    }
-    // setpcmark() appends to (and may dedupe or truncate) this jumplist, so the
-    // length and index are read from the window each time, never kept across it.
+/// The jump `count` places from the current one in the list of `w`, which becomes the current one.
+/// Jumps to files that are gone do not count.
+pub fn reovim_get_jumplist(w: WindowRef, count: i32) -> Option<Mark> {
+    let window = WindowId::from_ptr(w.as_ptr())?;
+    let mut count = count as isize;
+    cleanup_jumplist(w, true);
+    // setpcmark() and loading a file can change this list, so it is asked again after each of them.
     loop {
-        let len = live_w.as_ref().read(win::JUMPLIST_LEN);
-        let mut idx = live_w.as_ref().read(win::JUMPLIST_IDX);
-        if idx.wrapping_add(count) < 0 || idx.wrapping_add(count) >= len {
-            return ptr::null_mut();
-        }
-        if idx == len {
+        let (len, index) = window.with_jumps(|jumps| (jumps.len(), jumps.index()));
+        let mut target = index.checked_add_signed(count).filter(|&i| i < len)?;
+        if index == len {
             // First CTRL-O/CTRL-I after a jump: add the cursor position, then
             // skip the new entry.
             setpcmark();
-            idx = live_w.as_ref().read(win::JUMPLIST_IDX) - 1;
-            live_w.write(win::JUMPLIST_IDX, idx);
-            if idx.wrapping_add(count) < 0 {
-                return ptr::null_mut();
-            }
+            let index = window.with_jumps(|jumps| {
+                jumps.set_index(jumps.index().saturating_sub(1));
+                jumps.index()
+            });
+            target = index.checked_add_signed(count)?;
         }
-        idx += count;
-        live_w.write(win::JUMPLIST_IDX, idx);
-        let offset = win_jumplist_entry_offset(idx as usize);
-        let m = live_w.as_ref().read(offset);
-        if m.mark.number == 0 {
-            fname2fnum_ptr(m.name);
+        window.with_jumps(|jumps| jumps.set_index(target));
+        let jump_at = |i| window.with_jumps(|jumps| jumps.jumps().get(i).cloned());
+        let mut jump = jump_at(target)?;
+        if jump.file == 0
+            && let Some(name) = jump.name()
+        {
+            fname2fnum(name);
+            jump = jump_at(target)?;
         }
-        let resolved = live_w.as_ref().read(offset);
         let cur_buf_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
-        if resolved.mark.number != cur_buf_num
-            && crate::value::window::reovim_buflist_findnr(resolved.mark.number).is_null()
+        if jump.file != cur_buf_num
+            && crate::value::window::reovim_buflist_findnr(jump.file).is_null()
         {
             count += if count < 0 { -1 } else { 1 };
             continue;
         }
-        return live_w.field_ptr(offset).cast();
+        return Some(jump.mark());
     }
 }
-use reovim_get_jumplist as get_jumplist;
 
 /// Pure Safe Rust selection of the `<` or `>` visual mark position, including linewise `'V'` col clamping.
 fn select_visual_mark_position(
@@ -953,8 +733,10 @@ pub fn reovim_mark_get_global(resolve: bool, name: i32) -> *mut ExtendedMark {
         .unwrap_or(0);
     if resolve {
         let cur = global_mark_read(index);
-        if cur.mark.number == 0 {
-            fname2fnum_ptr(cur.name);
+        if cur.mark.number == 0
+            && let Some(name) = cstr_from_raw(cur.name)
+        {
+            fname2fnum(name);
         }
     }
     global_mark_ptr(index)
@@ -1385,21 +1167,21 @@ pub unsafe fn reovim_getnextmark(start: *mut Position, dir: i32, begin: i32) -> 
     })
 }
 use reovim_getnextmark as getnextmark;
+/// Whether two paths name the same file ('fileignorecase').
+fn same_file_name(a: &CStr, b: &CStr) -> bool {
+    // SAFETY: both are NUL-terminated for the whole call.
+    unsafe { crate::paths::retired::entry_path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast()) == 0 }
+}
+
 fn fmarks_check_one(m: &mut ExtendedMark, name: &CStr, buf_num: i32) -> bool {
-    if m.mark.number != 0 || m.name.is_null() {
-        return false;
-    }
-    // SAFETY: `name` is NUL-terminated and `m.name` is a valid NUL-terminated path pointer.
-    let same_name =
-        unsafe { crate::paths::retired::entry_path_fnamecmp(name.as_ptr().cast(), m.name) == 0 };
-    if same_name {
+    let named =
+        m.mark.number == 0 && cstr_from_raw(m.name).is_some_and(|own| same_file_name(name, own));
+    if named {
         m.mark.number = buf_num;
         xfree_ptr(m.name.cast());
         m.name = ptr::null_mut();
-        true
-    } else {
-        false
     }
+    named
 }
 
 pub fn reovim_fmarks_check_names(b: BufferRef) {
@@ -1416,14 +1198,11 @@ pub fn reovim_fmarks_check_names(b: BufferRef) {
         }
     }
     let mut w_opt = crate::value::window::host::firstwin_live_mut();
-    while let Some(mut w) = w_opt {
-        let len = (w.as_ref().read(win::JUMPLIST_LEN).max(0) as usize).min(JUMPLIST_CAPACITY);
-        for i in 0..len {
-            let off = win_jumplist_entry_offset(i);
-            let mut m = w.as_ref().read(off);
-            if fmarks_check_one(&mut m, name_cstr, buf_num) {
-                w.write(off, m);
-            }
+    while let Some(w) = w_opt {
+        if let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+            window.with_jumps(|jumps| {
+                jumps.number_file(buf_num, |name| same_file_name(name_cstr, name));
+            });
         }
         w_opt = w.into_next();
     }
@@ -1458,72 +1237,45 @@ pub fn reovim_clrallmarks(b: BufferRef, time: u64) {
 use reovim_clrallmarks as clrallmarks;
 
 pub fn reovim_copy_jumplist(from: WindowRef, to: WindowRef) {
-    let (live_from, mut live_to) = (win_live_mut(from), win_live_mut(to));
-    let len = live_from.as_ref().read(win::JUMPLIST_LEN);
-    let count = (len.max(0) as usize).min(JUMPLIST_CAPACITY);
-    for i in 0..count {
-        let off = win_jumplist_entry_offset(i);
-        let mut entry = live_from.as_ref().read(off);
-        if !entry.name.is_null() {
-            entry.name = dup_cstr_ptr(entry.name);
-        }
-        live_to.write(off, entry);
-    }
-    live_to.write(win::JUMPLIST_LEN, len);
-    live_to.write(
-        win::JUMPLIST_IDX,
-        live_from.as_ref().read(win::JUMPLIST_IDX),
+    let (from, to) = (
+        WindowId::from_ptr(from.as_ptr()),
+        WindowId::from_ptr(to.as_ptr()),
     );
+    if let (Some(from), Some(to)) = (from, to) {
+        let copy = from.with_jumps(|jumps| jumps.clone());
+        to.with_jumps(|jumps| *jumps = copy);
+    }
 }
 use reovim_copy_jumplist as copy_jumplist;
 
-fn next_jumplist_entry(
-    w: LiveWindow<'_>,
-    cur_iter: *const c_void,
-) -> (ExtendedMark, *const c_void) {
-    let len = (w.read(win::JUMPLIST_LEN).max(0) as usize).min(JUMPLIST_CAPACITY);
-    let idx = if cur_iter.is_null() {
-        Some(0)
-    } else {
-        (0..len).find(|&i| {
-            w.field_ptr(win_jumplist_entry_offset(i))
-                .cast_const()
-                .cast()
-                == cur_iter
-        })
-    };
-    let Some(idx) = idx.filter(|&i| i < len) else {
-        return (empty_extended_mark(), ptr::null());
-    };
-    let entry = w.read(win_jumplist_entry_offset(idx));
-    let next = if idx + 1 < len {
-        w.field_ptr(win_jumplist_entry_offset(idx + 1))
-            .cast_const()
-            .cast()
-    } else {
-        ptr::null()
-    };
-    (entry, next)
-}
-
+/// One step of a walk over the jumps of `w`. A walk starts and ends with a null `iter`.
+///
 /// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
+/// `out` is null or writable. The name it gets stays valid until the jump list changes.
 pub unsafe fn reovim_mark_jumplist_iter(
     iter: *const c_void,
     w: *mut c_void,
     out: *mut ExtendedMark,
 ) -> *const c_void {
-    let Some(w_ref) = WindowRef::from_raw(w) else {
+    // SAFETY: `out` is null or writable for this call.
+    let (Some(window), Some(out)) = (WindowId::from_ptr(w), unsafe { out.as_mut() }) else {
         return ptr::null();
     };
-    // SAFETY: `w_ref` is a live `win_T` and `out` is null or writable on the main editor thread.
-    let (live_w, out_opt) = unsafe { (w_ref.as_live(), out.as_mut()) };
-    let Some(out_ref) = out_opt else {
-        return ptr::null();
-    };
-    let (entry, next) = next_jumplist_entry(live_w, iter);
-    *out_ref = entry;
-    next
+    // The cursor is the number of the next jump, not an address.
+    let i = iter.addr();
+    window.with_jumps(|jumps| {
+        *out = jumps
+            .jumps()
+            .get(i)
+            .map_or_else(empty_extended_mark, |jump| ExtendedMark {
+                mark: jump.mark(),
+                name: jump
+                    .name()
+                    .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast()),
+            });
+        let next = Some(i + 1).filter(|&next| next < jumps.len());
+        next.map_or(ptr::null(), ptr::without_provenance)
+    })
 }
 use reovim_mark_jumplist_iter as mark_jumplist_iter;
 
@@ -1937,11 +1689,8 @@ fn build_mark_path_into(
     }
 }
 
-fn fname2fnum_ptr(name: *const u8) {
-    let Some(name_cstr) = cstr_from_raw(name) else {
-        return;
-    };
-    let name_bytes = name_cstr.to_bytes();
+fn fname2fnum(name: &CStr) {
+    let name_bytes = name.to_bytes();
     let mut path_buf = [0u8; crate::value::marks::retired::MAXPATHL];
     let mut dir_buf = [0u8; crate::value::mbyte::retired::IOSIZE];
     // SAFETY: `path_buf` and `dir_buf` are valid stack buffers and env/buffer list globals are live.
@@ -2401,22 +2150,22 @@ pub fn reovim_ex_jumps() {
     let Some(cw) = crate::value::window::host::curwin_live() else {
         return;
     };
+    let Some(window) = WindowId::from_ptr(cw.as_ptr()) else {
+        return;
+    };
     cleanup_jumplist(cw.raw(), true);
     msg_ext_set_list_cmd();
     msg_puts_title_cstr(c"\n jump line  col file/text");
     let cur_buf_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
-    let len = cw
-        .read(win::JUMPLIST_LEN)
-        .clamp(0, JUMPLIST_CAPACITY as i32);
-    for i in 0..len {
-        if got_int() {
+    let row =
+        |i: usize| window.with_jumps(|jumps| Some((jumps.jumps().get(i)?.mark(), jumps.index())));
+    for i in 0.. {
+        let Some((mark, index)) = row(i).filter(|_| !got_int()) else {
             break;
-        }
-        let m = cw.read(win_jumplist_entry_offset(i as usize));
-        if m.mark.position.line != 0 {
-            let idx = cw.read(win::JUMPLIST_IDX);
-            let mut name = mark_display_name(&m.mark, 16);
-            if name.as_cstr().is_none() && i == idx {
+        };
+        if mark.position.line != 0 {
+            let mut name = mark_display_name(&mark, 16);
+            if name.as_cstr().is_none() && i == index {
                 name = OwnedMarkName::Borrowed(c"-invalid-");
             }
             let Some(name_cstr) = name.as_cstr() else {
@@ -2429,16 +2178,15 @@ pub fn reovim_ex_jumps() {
             if got_int() {
                 break;
             }
-            let idx = cw.read(win::JUMPLIST_IDX);
             self::retired::emit_mark_row(
                 self::retired::MarkRowKind::Jump,
-                if i == idx { b'>' } else { b' ' },
-                (i - idx).abs(),
-                m.mark.position,
+                if i == index { b'>' } else { b' ' },
+                i.abs_diff(index) as i32,
+                mark.position,
             );
             msg_outtrans(
                 name_cstr,
-                if m.mark.number == cur_buf_num {
+                if mark.number == cur_buf_num {
                     reovim_base::hlf::HLF_D
                 } else {
                     0
@@ -2448,7 +2196,7 @@ pub fn reovim_ex_jumps() {
             crate::input::os::reovim_os_breakcheck();
         }
     }
-    if cw.read(win::JUMPLIST_IDX) == cw.read(win::JUMPLIST_LEN) {
+    if window.with_jumps(|jumps| jumps.index() == jumps.len()) {
         msg_puts_cstr(c"\n>");
     }
 }
@@ -2703,17 +2451,10 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
     let curwin_raw = crate::value::window::host::curwin_live().map(LiveWindow::raw);
     let buf_lines = live_b.as_ref().line_count();
     reovim_base::live_state::for_each_window_mut(|w| {
-        if !lockmarks {
-            let jl_len =
-                (w.as_ref().read(win::JUMPLIST_LEN).max(0) as usize).min(JUMPLIST_CAPACITY);
-            for i in 0..jl_len {
-                let off = win_jumplist_entry_offset(i);
-                let mut m = w.as_ref().read(off);
-                if m.mark.number == num {
-                    shift.shift(&mut m.mark.position.line);
-                    w.write(off, m);
-                }
-            }
+        if !lockmarks && let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+            window.with_jumps(|jumps| {
+                shift.shift_all(jumps.positions_in(num).map(|p| &mut p.line));
+            });
         }
         if w.as_ref().read(win::BUFFER) == b_ptr {
             if !lockmarks {
@@ -2917,14 +2658,8 @@ fn for_each_col_mark(mut f: impl FnMut(&mut Position)) {
     let curwin_raw = crate::value::window::host::curwin_live().map(LiveWindow::raw);
     let mut w_opt = crate::value::window::host::firstwin_live_mut();
     while let Some(mut w) = w_opt {
-        let jl_len = (w.as_ref().read(win::JUMPLIST_LEN).max(0) as usize).min(JUMPLIST_CAPACITY);
-        for i in 0..jl_len {
-            let off = win_jumplist_entry_offset(i);
-            let mut m = w.as_ref().read(off);
-            if m.mark.number == num {
-                f(&mut m.mark.position);
-                w.write(off, m);
-            }
+        if let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+            window.with_jumps(|jumps| jumps.positions_in(num).for_each(&mut f));
         }
         if w.as_ref().read(win::BUFFER) == b_ptr {
             for_each_tag_position(w.as_ref(), num, &mut f);
@@ -2973,26 +2708,17 @@ pub fn reovim_fm_getname(m: &Mark, lead: i32) -> *mut u8 {
 }
 use reovim_fm_getname as fm_getname;
 
-fn free_jumplist_live(w: &mut LiveWindowMut<'_>) {
-    let len = (w.as_ref().read(win::JUMPLIST_LEN).max(0) as usize).min(JUMPLIST_CAPACITY);
-    for i in 0..len {
-        free_extended(w.as_ref().read(win_jumplist_entry_offset(i)));
-    }
-    w.write(win::JUMPLIST_LEN, 0);
-}
-
 pub fn reovim_free_jumplist(w: WindowRef) {
-    let mut live_w = win_live_mut(w);
-    free_jumplist_live(&mut live_w);
+    if let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+        window.with_jumps(JumpList::clear);
+    }
 }
 use reovim_free_jumplist as free_jumplist;
 
 pub fn reovim_ex_clearjumps() {
-    let Some(mut w) = crate::value::window::host::curwin_live_mut() else {
-        return;
-    };
-    free_jumplist_live(&mut w);
-    w.write(win::JUMPLIST_IDX, 0);
+    if let Some(w) = crate::value::window::host::curwin_live() {
+        free_jumplist(w.raw());
+    }
 }
 use reovim_ex_clearjumps as ex_clearjumps;
 
@@ -3057,12 +2783,10 @@ pub mod direct {
 
     pub(crate) use super::reovim_cleanup_jumplist as cleanup_jumplist;
     pub(crate) use super::reovim_free_fmark as free_fmark;
-    pub use super::reovim_free_xfmark as free_xfmark;
     pub use super::reovim_mark_adjust_buf as mark_adjust_buf;
     pub use super::reovim_mark_buffer_iter as mark_buffer_iter;
     pub(crate) use super::reovim_mark_get as mark_get;
     pub(crate) use super::reovim_mark_global_iter as mark_global_iter;
-    pub use super::reovim_mark_jumplist_iter as mark_jumplist_iter;
     pub(crate) use super::reovim_set_last_cursor as set_last_cursor;
     pub(crate) use super::reovim_setpcmark as setpcmark;
 
@@ -3265,76 +2989,7 @@ mod tests {
     }
 
     #[test]
-    fn jumplist_and_changelist_slice_operations() {
-        let mk = |num: i32, line: i32, tag: usize| ExtendedMark {
-            mark: Mark {
-                position: Position {
-                    line,
-                    col: 0,
-                    extra: 0,
-                },
-                number: num,
-                timestamp: 0,
-                view: View {
-                    top_offset: 0,
-                    skipcol: 0,
-                },
-                additional: core::ptr::null_mut(),
-            },
-            name: core::ptr::without_provenance_mut(tag),
-        };
-
-        // Forget buffer 2 and adjust idx.
-        let mut jl = [mk(1, 10, 1), mk(2, 20, 2), mk(3, 30, 3), mk(2, 40, 4)];
-        let (mut len, mut idx) = (4, 3);
-        let mut dropped = Vec::new();
-        jumplist_forget_file_slice(&mut jl, &mut len, &mut idx, 2, |m| {
-            dropped.push(m.mark.position.line)
-        });
-        assert_eq!((len, idx), (2, 2));
-        assert_eq!(dropped, vec![40, 20]);
-        assert_eq!(jl[0].mark.number, 1);
-        assert_eq!(jl[1].mark.number, 3);
-
-        // Compact duplicates: non-stack removes earlier non-adjacent dup; stack keeps non-adjacent.
-        let mut jl2 = [mk(1, 10, 1), mk(2, 20, 2), mk(1, 10, 3), mk(1, 10, 4)];
-        let (mut len2, mut idx2) = (4, 4);
-        let mut freed = Vec::new();
-        compact_jumplist_slice(&mut jl2, &mut len2, &mut idx2, false, |p| {
-            freed.push(p as usize)
-        });
-        assert_eq!((len2, idx2), (2, 2));
-        assert_eq!(freed, vec![1, 3]);
-        assert!(should_drop_trailing_jumplist_entry(&jl2, len2, idx2, 1, 10));
-        assert!(!should_drop_trailing_jumplist_entry(
-            &jl2, len2, idx2, 1, 11
-        ));
-
-        // Stack mode keeps non-adjacent duplicate (index 0) and only drops adjacent duplicate (index 2).
-        let mut jl3 = [mk(1, 10, 1), mk(2, 20, 2), mk(1, 10, 3), mk(1, 10, 4)];
-        let (mut len3, mut idx3) = (4, 2);
-        freed.clear();
-        compact_jumplist_slice(&mut jl3, &mut len3, &mut idx3, true, |p| {
-            freed.push(p as usize)
-        });
-        assert_eq!((len3, idx3), (3, 2));
-        assert_eq!(freed, vec![3]);
-
-        // Push slot evicts oldest at 100 and truncates forward entries in stack mode.
-        let mut ring = [mk(0, 0, 0); 100];
-        ring[0] = mk(99, 1, 99);
-        let (mut rlen, mut ridx) = (100, 100);
-        let mut evicted = Vec::new();
-        let slot = jumplist_push_slot(&mut ring, &mut rlen, &mut ridx, false, |m| {
-            evicted.push(m.mark.number)
-        });
-        assert_eq!((slot, rlen, ridx), (99, 100, 100));
-        assert_eq!(evicted, vec![99]);
-
-        let (mut slen, mut sidx) = (5, 2);
-        let slot2 = jumplist_push_slot(&mut ring, &mut slen, &mut sidx, true, |_| {});
-        assert_eq!((slot2, slen, sidx), (3, 4, 4));
-
+    fn the_change_list_index_stays_in_the_list() {
         // Changelist stepping clamps cleanly and returns None at boundaries.
         assert_eq!(changelist_step(0, 0, 1), None);
         assert_eq!(changelist_step(0, 5, -1), None);

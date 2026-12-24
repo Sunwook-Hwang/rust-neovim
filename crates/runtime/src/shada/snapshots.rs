@@ -1,5 +1,5 @@
 //! Prepare marks, search patterns, registers and the list of persisted buffers.
-use super::{history::*, *};
+use super::{history::*, parse::dupz_bytes, *};
 use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_m_cleanup_jumplist as cleanup_jumplist,
     reovim_upcall_l5e_m_setpcmark as setpcmark,
@@ -11,8 +11,9 @@ use crate::{
     value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
 };
 use core::mem::offset_of;
-use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveWindow, buf, win};
-use reovim_edit::value::marks::direct::mark_jumplist_iter;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::jump_list::Jump;
+use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf};
 use reovim_expr::value::expression::evaluator::{
     parser::direct::var_flavour, vars::get_globvar_ht,
 };
@@ -25,8 +26,6 @@ pub(super) struct Layout {
     pub(super) initialized: usize,
     pub(super) additional: usize,
     pub(super) timestamp: usize,
-    pub(super) jumplist: usize,
-    pub(super) jump_count: usize,
     pub(super) reg_index: fn(i32) -> i32,
 }
 use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
@@ -247,61 +246,72 @@ pub(super) fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: &
     }
 }
 pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usize>) -> usize {
-    let curwin = crate::value::window::host::curwin_live();
-    let curwin_ptr = curwin.map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    // SAFETY: Main-thread traversal of current window's jumplist.
+    let Some(window) = crate::value::window::host::curwin_id() else {
+        return 0;
+    };
+    // SAFETY: the current window is live.
     unsafe {
         setpcmark();
-        cleanup_jumplist(curwin_ptr, false);
-        let mut count = 0;
-        let mut iter = ptr::null();
-        loop {
-            let mut fm = empty_extended_mark();
-            iter = mark_jumplist_iter(iter, curwin_ptr, &raw mut fm);
-            let pos = fm.mark.position;
-            if pos.line == 0 {
-                let mut buf = [0u8; 128];
-                let len = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!(
-                        "ShaDa: mark lnum zero (ji:{:p}, js:{:p}, len:{})",
-                        iter,
-                        curwin.map_or(ptr::null_mut(), |w| w.field_ptr(win::JUMPLIST)),
-                        curwin.map_or(0, |w| w.read(win::JUMPLIST_LEN)),
-                    ),
-                );
-                crate::message::siemsg_bytes(&buf[..len]);
-            } else {
-                let name = if fm.mark.number == 0 {
-                    fm.name
-                } else {
-                    let live_buf = LiveBuffer::from_raw(buflist_findnr(fm.mark.number));
-                    if reovim_shada_ignore_buf(live_buf, set) {
-                        ptr::null_mut()
-                    } else {
-                        live_buf.map_or(ptr::null_mut(), |b| b.read(buf::FULL_NAME))
-                    }
-                };
-                if !name.is_null() {
-                    out[count] = Entry {
-                        owned: false,
-                        timestamp: fm.mark.timestamp,
-                        extra: fm.mark.additional,
-                        data: EntryData::Jump(Mark {
-                            name: 0,
-                            position: [pos.line, pos.col, pos.extra],
-                            filename: name,
-                        }),
-                    };
-                    count += 1;
-                }
-            }
-            if iter.is_null() {
-                break;
-            }
-        }
-        count
+        cleanup_jumplist(window.as_ptr(), false);
     }
+    let jumps = window.with_jumps(|jumps| jumps.clone());
+    let jumps = jumps.jumps();
+    if jumps.is_empty() {
+        zero_line_error(jumps, 0);
+    }
+    let mut count = 0;
+    for (i, jump) in jumps.iter().enumerate() {
+        if jump.position.line == 0 {
+            zero_line_error(jumps, i);
+            continue;
+        }
+        // Only what is not the buffer's own name has to be copied for the writer.
+        let from = jump.from_shada.as_deref();
+        let filename = if jump.file == 0 {
+            jump.name().map(|name| (true, dupz_bytes(name.to_bytes())))
+        } else {
+            BufferNumber::from(jump.file)
+                .get()
+                .filter(|&buf| !reovim_shada_ignore_buf(Some(buf), set))
+                .map(|buf| match from {
+                    Some(_) => (true, dupz_bytes(buf.read_cstr_bytes(buf::FULL_NAME))),
+                    None => (false, buf.read(buf::FULL_NAME)),
+                })
+        };
+        let Some((owned, filename)) = filename else {
+            continue;
+        };
+        out[count] = Entry {
+            owned,
+            timestamp: jump.timestamp,
+            extra: from
+                .and_then(|from| from.extra.as_ref())
+                .map_or(ptr::null_mut(), |extra| {
+                    dupz_bytes(&extra.to_bytes()).cast()
+                }),
+            data: EntryData::Jump(Mark {
+                name: 0,
+                position: [jump.position.line, jump.position.col, jump.position.extra],
+                filename,
+            }),
+        };
+        count += 1;
+    }
+    count
+}
+
+fn zero_line_error(jumps: &[Jump], i: usize) {
+    let mut buf = [0u8; 128];
+    let len = crate::message::format_into_stack_buf(
+        &mut buf,
+        format_args!(
+            "ShaDa: mark lnum zero (ji:{:p}, js:{:p}, len:{})",
+            jumps.get(i + 1).map_or(ptr::null(), ptr::from_ref),
+            jumps.as_ptr(),
+            jumps.len(),
+        ),
+    );
+    crate::message::siemsg_bytes(&buf[..len]);
 }
 
 #[cfg(test)]

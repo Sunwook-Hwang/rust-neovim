@@ -3025,6 +3025,11 @@ pub mod host {
         live_global(current_win())
     }
 
+    /// The current window, `None` before there is one.
+    pub fn curwin_id() -> Option<reovim_base::arena::WindowId> {
+        reovim_base::arena::WindowId::from_ptr(curwin_live()?.as_ptr())
+    }
+
     #[inline]
     pub fn curwin_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
         live_global_mut(current_win())

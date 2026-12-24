@@ -707,10 +707,6 @@ pub const LIST_NAME_CAPACITY: usize = 4096;
 pub const BUFFER_LAST_START: i32 = 2;
 /// `DOBUF_MOD`
 pub const BUFFER_MODIFIED_START: i32 = 3;
-/// `sizeof(xfmark_T)`
-pub const EXTENDED_MARK_SIZE: usize = 48;
-/// `offsetof(xfmark_T,fmark.fnum)`
-pub const EXTENDED_MARK_NUMBER: usize = 12;
 /// `BUF_DIFF_FILTER`
 pub const COMPLETION_DIFF_FILTER: i32 = 8192;
 /// `WILD_HOME_REPLACE`
@@ -1102,8 +1098,3 @@ pub const BUFFER_MODIFIED_NANOSECONDS: usize = 336;
 pub const ENTER_AUTOCMD: i32 = 8;
 /// `WEE_TRIGGER_LEAVE_AUTOCMDS`
 pub const LEAVE_AUTOCMD: i32 = 16;
-
-/// `win_T` jumplist layout (formerly `MarkHost::win_jump*` fields).
-pub const WIN_JUMPLIST: usize = 4184;
-pub const WIN_JUMPLIST_LEN: usize = 8984;
-pub const WIN_JUMPLIST_IDX: usize = 8988;

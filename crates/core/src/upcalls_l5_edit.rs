@@ -29,8 +29,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_free_fmark(a: Mark);
     pub fn reovim_upcall_l5e_m_clear_fmark(a: *mut Mark, b: u64);
     pub fn reovim_upcall_l5e_m_clrallmarks(a: V, b: u64);
-    pub fn reovim_upcall_l5e_m_copy_jumplist(a: V, b: V);
-    pub fn reovim_upcall_l5e_m_free_jumplist(a: V);
     pub fn reovim_upcall_l5e_m_cleanup_jumplist(a: V, b: B);
     pub fn reovim_upcall_l5e_m_fmarks_check_names(a: V);
     pub fn reovim_upcall_l5e_m_view_restore(a: *mut Mark);
@@ -38,7 +36,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_fm_getname(a: *mut Mark, b: N) -> *mut u8;
     pub fn reovim_upcall_l5e_m_mb_adjustpos(a: V, b: *mut Position);
     pub fn reovim_upcall_l5e_m_forget_file(a: V, b: N);
-    pub fn reovim_upcall_l5e_m_jumplist_forget_file(a: V, b: N);
     pub fn reovim_upcall_l5e_m_global_iter(a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV;
     pub safe fn reovim_upcall_l5e_i_set_indent(a: N, b: N) -> B;
     pub fn reovim_upcall_l5e_i_copy_indent(a: N, b: *mut u8) -> B;
@@ -111,18 +108,15 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_cleanup_jumplist(V, B);
         reovim_upcall_l5e_m_clear_fmark(*mut Mark, u64);
         reovim_upcall_l5e_m_clrallmarks(V, u64);
-        reovim_upcall_l5e_m_copy_jumplist(V, V);
         reovim_upcall_l5e_m_fm_getname(*mut Mark, N) -> *mut u8;
         reovim_upcall_l5e_m_fmarks_check_names(V);
         reovim_upcall_l5e_m_forget_file(V, N);
         reovim_upcall_l5e_m_free_fmark(Mark);
-        reovim_upcall_l5e_m_free_jumplist(V);
         reovim_upcall_l5e_m_get(V, V, *mut Mark, N, N) -> *mut Mark;
         reovim_upcall_l5e_m_get_buf_local_marks(V, V);
         reovim_upcall_l5e_m_get_global_marks(V);
         reovim_upcall_l5e_m_get_visual(V, N) -> *mut Mark;
         reovim_upcall_l5e_m_global_iter(CV, *mut c_char, *mut ExtendedMark) -> CV;
-        reovim_upcall_l5e_m_jumplist_forget_file(V, N);
         reovim_upcall_l5e_m_mb_adjustpos(V, *mut Position);
         reovim_upcall_l5e_m_move_to(*mut Mark, N) -> N;
         reovim_upcall_l5e_m_set_last_cursor(V);

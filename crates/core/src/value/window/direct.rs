@@ -889,8 +889,6 @@ pub mod host_fns {
     pub(crate) fn set_quote_mark() {
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(b'\'' as i32);
     }
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_copy_jumplist as copy_jumps;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_jumplist as free_jumps;
     #[inline]
     pub(crate) fn restore_mark_view(m: reovim_base::typed_refs::LiveFMark<'_>) {
         // SAFETY: `m` is a live `fmark_T` on the editor main thread.

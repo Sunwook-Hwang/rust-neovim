@@ -3327,7 +3327,6 @@ fn win_init_live(new_win: &mut LiveWindowMut<'_>, old_win: LiveWindow<'_>, flags
         for pos_off in [win::PCMARK, win::PREV_PCMARK] {
             new_win.write(pos_off, old_win.read(pos_off));
         }
-        super::host::copy_jumps(old, new);
         if flags & super::SPLIT_NEWLOC != 0 {
             new_win.write(win::LLIST_REF, ptr::null_mut());
         } else {
@@ -3346,6 +3345,8 @@ fn win_init_live(new_win: &mut LiveWindowMut<'_>, old_win: LiveWindow<'_>, flags
         if let (Some(source), Some(target)) = (WindowId::from_ptr(old), WindowId::from_ptr(new)) {
             let tags = source.with_tags(|tags| tags.for_split());
             target.with_tags(|copy| *copy = tags);
+            let jumps = source.with_jumps(|jumps| jumps.clone());
+            target.with_jumps(|copy| *copy = jumps);
         }
         new_win.write(win::CHANGELIST_INDEX, old_win.read(win::CHANGELIST_INDEX));
         super::host::copy_folding(old, new);
@@ -4383,7 +4384,6 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         super::host::clear_virttext(ptr::addr_of_mut!(cfg.title_chunks).cast());
         super::host::clear_virttext(ptr::addr_of_mut!(cfg.footer_chunks).cast());
         super::host::clear_matches(window);
-        super::host::free_jumps(window);
         eval_retired::reovim_window_free_quickfix(window);
         crate::allocation::xfree(live_win.read(win::COLORCOLUMNS).cast());
         win_free_grid_live(&mut live_win, false);

@@ -14,6 +14,7 @@ use std::cell::{RefCell, UnsafeCell};
 use crate::arena::{SlotArena, WindowId, WindowTag, report_stale};
 use crate::click_table::{ClickAction, ClickArea, ClickTable, WindowClicks};
 use crate::handle_index::HandleIndex;
+use crate::jump_list::JumpList;
 use crate::tag_stack::TagStack;
 use crate::typed_refs::{self, WindowRef};
 
@@ -29,6 +30,7 @@ struct Window {
     match_ids: MatchIds,
     clicks: WindowClicks,
     tags: TagStack,
+    jumps: JumpList,
 }
 
 /// The IDs `matchadd()` hands out in one window (`w_next_match_id`).
@@ -94,6 +96,7 @@ impl WindowId {
                 match_ids: MatchIds::NEW,
                 clicks: WindowClicks::default(),
                 tags: TagStack::default(),
+                jumps: JumpList::new(),
             })
         })
     }
@@ -197,6 +200,19 @@ impl WindowId {
             None => {
                 report_stale("window tag stack", self);
                 body(&mut TagStack::default())
+            }
+        })
+    }
+
+    /// Reads or changes the jump list. The store is borrowed until `body` returns, so `body` must
+    /// not call anything that asks for a window.
+    #[track_caller]
+    pub fn with_jumps<R>(self, body: impl FnOnce(&mut JumpList) -> R) -> R {
+        STORE.with_borrow_mut(|windows| match windows.get_mut(self) {
+            Some(window) => body(&mut window.jumps),
+            None => {
+                report_stale("window jump list", self);
+                body(&mut JumpList::new())
             }
         })
     }

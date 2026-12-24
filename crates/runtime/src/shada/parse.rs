@@ -95,7 +95,7 @@ enum Error {
     BufferFile,
     ExtraBytes,
 }
-fn dupz_bytes(bytes: &[u8]) -> *mut u8 {
+pub(super) fn dupz_bytes(bytes: &[u8]) -> *mut u8 {
     // SAFETY: `bytes` is a valid readable slice; `xmemdupz` allocates a NUL-terminated copy.
     unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
 }

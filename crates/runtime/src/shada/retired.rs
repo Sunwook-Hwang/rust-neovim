@@ -172,8 +172,6 @@ pub(super) fn snapshots() -> &'static SnapshotsLayout {
         initialized: crate::value::window::BUFFER_OPTIONS_INITIALIZED,
         additional: crate::value::window::BUFFER_ADDITIONAL,
         timestamp: offset_of!(FileMarks, timestamp),
-        jumplist: crate::value::window::WIN_JUMPLIST,
-        jump_count: crate::value::window::WIN_JUMPLIST_LEN,
         reg_index: op_reg_index,
     })
 }
@@ -191,9 +189,6 @@ pub(super) fn restore() -> &'static RestoreLayout {
         argc: 0,
         number: crate::value::window::BUF_NUMBER,
         last_cursor: crate::value::window::BUFFER_LAST_CURSOR,
-        jumps: crate::value::window::WIN_JUMPLIST,
-        jump_count: crate::value::window::WIN_JUMPLIST_LEN,
-        jump_index: crate::value::window::WIN_JUMPLIST_IDX,
         win_buf: crate::value::window::WIN_BUFFER,
         change_index: 8992_usize,
         oldfiles: VV_OLDFILES,

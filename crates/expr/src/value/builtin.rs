@@ -3,25 +3,11 @@ use super::*;
 use crate::value::expression::safe_tv;
 use builtin_funcs_retired as bfr;
 use core::ffi::CStr;
+use reovim_base::arena::WindowId;
 use reovim_features::safe_facade::TypvalKind;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{
     FieldOffset, LiveBuffer, LiveWinInfo, LiveWindow, MemfileTag, buf, win, wininfo,
-};
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct XfMark {
-    mark: reovim_base::Mark,
-    fname: *mut u8,
-}
-
-const _: () = {
-    assert!(size_of::<reovim_base::Mark>() == 40);
-    assert!(size_of::<XfMark>() == 48);
-    assert!(offset_of!(reovim_base::Mark, position) == 0);
-    assert!(offset_of!(reovim_base::Mark, number) == 12);
-    assert!(offset_of!(XfMark, fname) == 40);
 };
 
 const MEMFILE_FNAME: FieldOffset<MemfileTag, *mut u8> = FieldOffset::new(0);
@@ -381,12 +367,6 @@ pub(crate) fn reovim_builtin_swapinfo(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-struct JumpEntry<'a> {
-    position: mbyte::Position,
-    bufnr: i32,
-    filename: Option<&'a CStr>,
-}
-
 fn append_mark_dict(
     list: &mut ListMut<'_>,
     position: mbyte::Position,
@@ -405,26 +385,6 @@ fn append_mark_dict(
         }
     }
     list.append_dict(dict);
-}
-
-fn read_jumplist<'a>(win_ref: LiveWindow<'a>) -> Vec<JumpEntry<'a>> {
-    let count = usize::try_from(win_ref.read(win::JUMPLIST_LEN)).unwrap_or(0);
-    if count == 0 {
-        return Vec::new();
-    }
-    let jumplist_base = win_ref.field_ptr(win::JUMPLIST).cast::<XfMark>();
-    // SAFETY: `w_jumplist` holds `w_jumplistlen` initialized `xfmark_T` (`XfMark`) entries with NUL-terminated `fname`.
-    unsafe {
-        core::slice::from_raw_parts(jumplist_base, count)
-            .iter()
-            .filter(|entry| entry.mark.position.line != 0)
-            .map(|entry| JumpEntry {
-                position: entry.mark.position,
-                bufnr: entry.mark.number,
-                filename: (!entry.fname.is_null()).then(|| CStr::from_ptr(entry.fname.cast())),
-            })
-            .collect()
-    }
 }
 
 pub(crate) fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
@@ -474,19 +434,18 @@ pub(crate) fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
     }) else {
         return;
     };
-    let jump_len = win_ref.read(win::JUMPLIST_LEN);
-    let jump_idx = win_ref.read(win::JUMPLIST_IDX);
-    let Some(mut list) = outer.append_new_list(jump_len as isize) else {
+    let Some(window) = WindowId::from_ptr(win_ref.as_ptr()) else {
         return;
     };
-    for entry in read_jumplist(win_ref) {
-        append_mark_dict(
-            &mut list,
-            entry.position,
-            Some((entry.bufnr, entry.filename)),
-        );
-    }
-    outer.append_number(i64::from(jump_idx));
+    window.with_jumps(|jumps| {
+        let Some(mut list) = outer.append_new_list(jumps.len() as isize) else {
+            return;
+        };
+        for jump in jumps.jumps().iter().filter(|jump| jump.position.line != 0) {
+            append_mark_dict(&mut list, jump.position, Some((jump.file, jump.name())));
+        }
+        outer.append_number(jumps.index() as i64);
+    });
 }
 
 fn find_win_change_index(buf_ref: LiveBuffer<'_>, win_ptr: *mut c_void, default: i32) -> i32 {
