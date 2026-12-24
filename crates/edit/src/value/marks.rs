@@ -2,6 +2,7 @@
 use super::*;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char};
+use reovim_base::arena::WindowId;
 use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveExarg, LiveTabpage,
     LiveWinInfoMut, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, exarg, tab, win, wininfo,
@@ -56,13 +57,9 @@ impl Drop for OwnedMarkName<'_> {
 const MARKHOST_BUF_VISUAL_START: usize = 1424;
 const MARKHOST_BUF_VISUAL_END: usize = 1436;
 const MARKHOST_BUF_VISUAL_MODE: usize = 1448;
-const MARKHOST_TAG_FNUM: usize = 20;
-const MARKHOST_TAG_SIZE: usize = 64;
-const MARKHOST_TAG_POS: usize = 8;
 const MAXCOL: i32 = 0x7fffffff;
 const JUMPLIST_CAPACITY: usize = 100;
 const CHANGELIST_CAPACITY: usize = 100;
-const TAGSTACK_CAPACITY: usize = 20;
 const GLOBAL_MARKS_COUNT: usize = 36;
 const EVENT_MARKSET: i32 = 82;
 const CMDMOD_KEEPJUMPS: i32 = 0x400;
@@ -132,24 +129,6 @@ fn buf_change_mark_pos_offset(idx: usize) -> FieldOffset<BufferTag, Position> {
 fn win_jumplist_entry_offset(idx: usize) -> FieldOffset<WindowTag, ExtendedMark> {
     assert!(idx < JUMPLIST_CAPACITY);
     FieldOffset::new(win::JUMPLIST.offset() + idx * size_of::<ExtendedMark>())
-}
-
-#[inline]
-fn win_tag_fnum_offset(idx: usize) -> FieldOffset<WindowTag, i32> {
-    assert!(idx < TAGSTACK_CAPACITY);
-    FieldOffset::new(win::TAGSTACK.offset() + idx * MARKHOST_TAG_SIZE + MARKHOST_TAG_FNUM)
-}
-
-#[inline]
-fn win_tag_pos_offset(idx: usize) -> FieldOffset<WindowTag, Position> {
-    assert!(idx < TAGSTACK_CAPACITY);
-    FieldOffset::new(win::TAGSTACK.offset() + idx * MARKHOST_TAG_SIZE + MARKHOST_TAG_POS)
-}
-
-#[inline]
-fn win_tag_entry_offset(idx: usize) -> FieldOffset<WindowTag, [u8; MARKHOST_TAG_SIZE]> {
-    assert!(idx < TAGSTACK_CAPACITY);
-    FieldOffset::new(win::TAGSTACK.offset() + idx * MARKHOST_TAG_SIZE)
 }
 
 #[inline]
@@ -371,39 +350,6 @@ fn with_window_jumplist_mut<R>(
     w.write(win::JUMPLIST_LEN, len);
     w.write(win::JUMPLIST_IDX, idx);
     res
-}
-
-/// Safe abstraction over fixed-size tagstack entry storage (byte slices in tests or `win_T`).
-trait TagstackStorage {
-    fn len_cap(&self) -> usize;
-    fn copy_entry(&mut self, from: usize, to: usize);
-}
-
-#[cfg(test)]
-struct ByteTagstack<'a> {
-    buf: &'a mut [u8],
-    entry_size: usize,
-}
-
-#[cfg(test)]
-impl TagstackStorage for ByteTagstack<'_> {
-    fn len_cap(&self) -> usize {
-        self.buf.len().checked_div(self.entry_size).unwrap_or(0)
-    }
-    fn copy_entry(&mut self, from: usize, to: usize) {
-        let es = self.entry_size;
-        self.buf.copy_within(from * es..(from + 1) * es, to * es);
-    }
-}
-
-impl TagstackStorage for LiveWindowMut<'_> {
-    fn len_cap(&self) -> usize {
-        TAGSTACK_CAPACITY
-    }
-    fn copy_entry(&mut self, from: usize, to: usize) {
-        let entry = self.as_ref().read(win_tag_entry_offset(from));
-        self.write(win_tag_entry_offset(to), entry);
-    }
 }
 
 #[inline]
@@ -728,56 +674,6 @@ fn jumplist_forget_file_slice<S: JumplistStorage + ?Sized>(
     *len = cur_len as i32;
 }
 
-/// Removes matching fixed-size tagstack entries from `store` in place, adjusting `len` and `idx`.
-fn tagstack_forget_entries<S: TagstackStorage>(
-    store: &mut S,
-    len: &mut i32,
-    idx: &mut i32,
-    mut is_match: impl FnMut(&S, usize) -> bool,
-    mut on_drop: impl FnMut(&mut S, usize),
-) {
-    let mut cur_len = ((*len).max(0) as usize).min(store.len_cap());
-    for i in (0..cur_len).rev() {
-        if is_match(store, i) {
-            on_drop(store, i);
-            if *idx > i as i32 {
-                *idx -= 1;
-            }
-            cur_len -= 1;
-            for j in i..cur_len {
-                store.copy_entry(j + 1, j);
-            }
-        }
-    }
-    *len = cur_len as i32;
-}
-
-/// Removes matching fixed-size tagstack entries from `buf` in place, adjusting `len` and `idx`.
-#[cfg(test)]
-fn tagstack_forget_file_bytes(
-    buf: &mut [u8],
-    entry_size: usize,
-    len: &mut i32,
-    idx: &mut i32,
-    mut is_match: impl FnMut(&[u8]) -> bool,
-    mut on_drop: impl FnMut(&mut [u8]),
-) {
-    let mut store = ByteTagstack { buf, entry_size };
-    tagstack_forget_entries(
-        &mut store,
-        len,
-        idx,
-        |s, i| {
-            let start = i * s.entry_size;
-            is_match(&s.buf[start..start + s.entry_size])
-        },
-        |s, i| {
-            let start = i * s.entry_size;
-            on_drop(&mut s.buf[start..start + s.entry_size]);
-        },
-    );
-}
-
 /// Reserves and returns the slot index for a new jumplist entry in the 100-slot ring,
 /// truncating forward entries in stack mode (`jumpoptions=stack`) and evicting slot 0 when full.
 fn jumplist_push_slot<S: JumplistStorage + ?Sized>(
@@ -894,31 +790,12 @@ pub fn reovim_mark_jumplist_forget_file(w: WindowRef, num: i32) {
 }
 use reovim_mark_jumplist_forget_file as mark_jumplist_forget_file;
 
-fn tagstack_clear_entry_live(w: &mut LiveWindowMut<'_>, idx: usize) {
-    let ptr = w.field_ptr(win_tag_entry_offset(idx)).cast();
-    // SAFETY: `ptr` points to live `taggy_T` slot `idx < TAGSTACK_CAPACITY` inside `win_T.w_tagstack`.
-    unsafe {
-        crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(ptr);
-    }
-}
-
 pub fn reovim_mark_forget_file(w: WindowRef, num: i32) {
     let mut live_w = win_live_mut(w);
     mark_jumplist_forget_file_live(&mut live_w, num);
-    let mut len = live_w.as_ref().read(win::TAGSTACK_LEN);
-    if len <= 0 {
-        return;
+    if let Some(window) = WindowId::from_ptr(live_w.as_ptr()) {
+        window.with_tags(|tags| tags.forget_file(num));
     }
-    let mut idx = live_w.as_ref().read(win::TAGSTACK_INDEX);
-    tagstack_forget_entries(
-        &mut live_w,
-        &mut len,
-        &mut idx,
-        |win, i| win.as_ref().read(win_tag_fnum_offset(i)) == num,
-        tagstack_clear_entry_live,
-    );
-    live_w.write(win::TAGSTACK_LEN, len);
-    live_w.write(win::TAGSTACK_INDEX, idx);
 }
 use reovim_mark_forget_file as mark_forget_file;
 
@@ -2722,6 +2599,13 @@ fn shift_buf_pos<const NODEL: bool>(
     b.write(off, pos);
 }
 
+/// Visits the places in file `num` that the tag stack of `w` goes back to.
+fn for_each_tag_position(w: LiveWindow<'_>, num: i32, visit: impl FnMut(&mut Position)) {
+    if let Some(window) = WindowId::from_ptr(w.as_ptr()) {
+        window.with_tags(|tags| tags.positions_in(num).for_each(visit));
+    }
+}
+
 fn shift_win_pos<const NODEL: bool>(
     w: &mut LiveWindowMut<'_>,
     off: FieldOffset<WindowTag, Position>,
@@ -2903,13 +2787,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
         }
         if w.as_ref().read(win::BUFFER) == b_ptr {
             if !lockmarks {
-                let tag_len =
-                    (w.as_ref().read(win::TAGSTACK_LEN).max(0) as usize).min(TAGSTACK_CAPACITY);
-                for i in 0..tag_len {
-                    if w.as_ref().read(win_tag_fnum_offset(i)) == num {
-                        shift_win_pos::<true>(w, win_tag_pos_offset(i), shift);
-                    }
-                }
+                for_each_tag_position(w.as_ref(), num, |p| shift.line::<true>(&mut p.line));
             }
             let mut old_cur = w.as_ref().read(win::OLD_CURSOR_LNUM);
             if old_cur != 0 {
@@ -3123,13 +3001,7 @@ fn for_each_col_mark(mut f: impl FnMut(&mut Position)) {
             }
         }
         if w.as_ref().read(win::BUFFER) == b_ptr {
-            let tag_len =
-                (w.as_ref().read(win::TAGSTACK_LEN).max(0) as usize).min(TAGSTACK_CAPACITY);
-            for i in 0..tag_len {
-                if w.as_ref().read(win_tag_fnum_offset(i)) == num {
-                    visit_win_pos(&mut w, win_tag_pos_offset(i), &mut f);
-                }
-            }
+            for_each_tag_position(w.as_ref(), num, &mut f);
             if Some(w.raw()) != curwin_raw {
                 visit_win_pos(&mut w, win::CURSOR, &mut f);
             }
@@ -3503,7 +3375,7 @@ mod tests {
     }
 
     #[test]
-    fn jumplist_tagstack_and_changelist_slice_operations() {
+    fn jumplist_and_changelist_slice_operations() {
         let mk = |num: i32, line: i32, tag: usize| ExtendedMark {
             mark: Mark {
                 position: Position {
@@ -3580,22 +3452,6 @@ mod tests {
         assert_eq!(changelist_step(2, 5, -10), Some(0));
         assert_eq!(changelist_step(2, 5, 10), Some(4));
         assert_eq!(changelist_step(2, 5, 1), Some(3));
-
-        // Tagstack byte compaction removes matching 4-byte entries and shifts tail.
-        let mut tags = [1u8, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0];
-        let (mut tlen, mut tidx) = (3, 2);
-        let mut tdrop = Vec::new();
-        tagstack_forget_file_bytes(
-            &mut tags,
-            4,
-            &mut tlen,
-            &mut tidx,
-            |e| e[0] == 2,
-            |e| tdrop.push(e[0]),
-        );
-        assert_eq!((tlen, tidx), (2, 1));
-        assert_eq!(tdrop, vec![2]);
-        assert_eq!(&tags[..8], &[1, 0, 0, 0, 3, 0, 0, 0]);
     }
 
     #[test]

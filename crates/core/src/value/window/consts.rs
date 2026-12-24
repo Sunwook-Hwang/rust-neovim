@@ -148,20 +148,8 @@ pub const SNAPSHOT_QUICKFIX: i32 = 2;
 pub const WIN_PREVDIR: usize = 800;
 /// `offsetof(win_T,w_alt_fnum)`
 pub const WIN_ALT_FNUM: usize = 768;
-/// `offsetof(win_T,w_tagstack)`
-pub const WIN_TAGSTACK: usize = 9016;
-/// `offsetof(win_T,w_tagstacklen)`
-pub const WIN_TAGSTACK_LEN: usize = 10300;
-/// `offsetof(win_T,w_tagstackidx)`
-pub const WIN_TAGSTACK_INDEX: usize = 10296;
 /// `offsetof(win_T,w_changelistidx)`
 pub const WIN_CHANGELIST_INDEX: usize = 8992;
-/// `offsetof(taggy_T,tagname)`
-pub const TAG_NAME: usize = 0;
-/// `offsetof(taggy_T,user_data)`
-pub const TAG_USER_DATA: usize = 56;
-/// `sizeof(taggy_T)`
-pub const TAG_SIZE: usize = 64;
 /// `WSP_NEWLOC`
 pub const SPLIT_NEWLOC: i32 = 256;
 /// `offsetof(buf_T,b_locked_split)`

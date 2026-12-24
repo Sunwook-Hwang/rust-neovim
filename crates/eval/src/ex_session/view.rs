@@ -6,10 +6,9 @@ use super::{
 };
 use crate::garray::GArray;
 use core::ffi::{CStr, c_void};
+use reovim_base::arena::WindowId;
 use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win};
 use std::io::Write;
-/// `sizeof(taggy_T)`
-const TAGGY_SIZE: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ViewOptions {
@@ -94,22 +93,14 @@ pub(super) fn put_view(
                 return false;
             };
             if win_buf.is_help() {
-                let mut tag_bytes: &[u8] = b"";
-                let index = window.read(win::TAGSTACK_INDEX);
-                if index > 0 && index <= window.read(win::TAGSTACK_LEN) {
-                    let tag = window
-                        .field_ptr(win::TAGSTACK)
-                        .cast::<u8>()
-                        .add((index as usize - 1) * TAGGY_SIZE)
-                        .cast::<*const u8>()
-                        .read();
-                    if !tag.is_null() {
-                        tag_bytes = CStr::from_ptr(tag.cast()).to_bytes();
-                    }
-                }
+                let tag = WindowId::from_ptr(window.as_ptr())
+                    .and_then(|id| {
+                        id.with_tags(|tags| Some(tags.last_used()?.name.to_bytes().to_vec()))
+                    })
+                    .unwrap_or_default();
                 if !out.put_line("enew | setl bt=help")
                     || !out.put_bytes(b"help ")
-                    || !out.put_bytes(tag_bytes)
+                    || !out.put_bytes(&tag)
                     || !out.put_eol()
                 {
                     return false;

@@ -69,8 +69,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_tagname_free(tnp: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_tagstack_clear_entry(item: *mut c_void);
-    #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_expand_tags(
         tagnames: bool,
         pat: *mut u8,
@@ -644,7 +642,6 @@ mod test_stubs {
         0
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_tagname_free(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_tagstack_clear_entry(_: *mut c_void) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_expand_tags(
         _: bool,
         _: *mut u8,

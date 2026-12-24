@@ -8,7 +8,6 @@ use super::{
     resources::reovim_tag_option_set,
     results::{reovim_tag_expand, reovim_tag_get_results},
     search::reovim_tag_find,
-    stack::Entry,
 };
 pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
@@ -18,8 +17,6 @@ use crate::{
     startup::globals_retired,
     value::{
         Callback, CallbackPayload, List,
-        abi_types::{Mark, MarkView as View},
-        mbyte::Position,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
     },
 };
@@ -29,6 +26,7 @@ use core::{
     mem::size_of,
     ptr,
 };
+use std::ffi::CString;
 
 macro_rules! global_ptr {
     (cell $fn_name:ident, $sym:ident, $ty:ty) => {
@@ -54,12 +52,21 @@ pub(super) static MT_NAMES: [&CStr; 8] = [
     c"FSC", c"F C", c"F  ", c"FS ", c" SC", c"  C", c"   ", c" S ",
 ];
 
+/// The tag that `:ptag` shows.
+pub(super) struct PreviewTag {
+    pub name: Option<CString>,
+    /// The match that is shown, from 0.
+    pub current: i32,
+    /// The number of the file whose own tags are preferred.
+    pub number: i32,
+}
+
 /// Thread-local runtime state for the tag subsystem (replacing the retired C file-scope globals).
 struct TagRuntimeState {
     nofile_fname: RefCell<Option<Vec<u8>>>,
     tag_match_name: RefCell<Option<Vec<u8>>>,
     tag_fnames: RefCell<Vec<Vec<u8>>>,
-    ptag_entry: Cell<Entry>,
+    preview_tag: RefCell<PreviewTag>,
     tfu_in_use: Cell<bool>,
     tfu_cb: Cell<Callback>,
 }
@@ -70,22 +77,10 @@ impl TagRuntimeState {
             nofile_fname: RefCell::new(None),
             tag_match_name: RefCell::new(None),
             tag_fnames: RefCell::new(Vec::new()),
-            ptag_entry: Cell::new(Entry {
-                name: ptr::null_mut(),
-                mark: Mark {
-                    position: Position {
-                        line: 0,
-                        col: 0,
-                        extra: 0,
-                    },
-                    number: 0,
-                    timestamp: 0,
-                    view: View::NONE,
-                    additional: ptr::null_mut(),
-                },
+            preview_tag: RefCell::new(PreviewTag {
+                name: None,
                 current: 0,
                 number: 0,
-                user: ptr::null_mut(),
             }),
             tfu_in_use: Cell::new(false),
             tfu_cb: Cell::new(Callback {
@@ -181,13 +176,8 @@ pub(super) fn tag_fnames_contains(path: &[u8]) -> bool {
 }
 
 #[inline]
-pub(super) fn ptag_entry_ptr() -> *mut Entry {
-    TAG_STATE.with(|s| s.ptag_entry.as_ptr())
-}
-
-#[inline]
-pub(super) fn ptag_current() -> i32 {
-    TAG_STATE.with(|s| s.ptag_entry.get().current)
+pub(super) fn with_preview_tag<R>(body: impl FnOnce(&mut PreviewTag) -> R) -> R {
+    TAG_STATE.with(|s| body(&mut s.preview_tag.borrow_mut()))
 }
 
 #[inline]

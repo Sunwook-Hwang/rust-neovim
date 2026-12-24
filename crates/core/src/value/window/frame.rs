@@ -40,11 +40,7 @@ fn find_curtab_win_mut<'a>(target: WindowRef) -> Option<LiveWindowMut<'a>> {
     None
 }
 
-/// Opaque ABI-aligned slot types for inline/heap C arrays (`taggy_T`, `aucmd_win_T`).
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct RawTagEntry([u8; super::TAG_SIZE]);
-
+/// Opaque ABI-aligned slot of a heap C array (`aucmd_win_T`).
 #[repr(C, align(8))]
 #[derive(Clone, Copy)]
 struct RawAucmdWin([u8; super::AUCMD_SIZE]);
@@ -3437,38 +3433,11 @@ fn win_init_live(new_win: &mut LiveWindowMut<'_>, old_win: LiveWindow<'_>, flags
             new_win.write(win::PREV_HEIGHT, old_win.read(win::HEIGHT));
             new_win.write(win::PREV_ROW, old_win.read(win::ROW));
         }
-        let tag_len = usize::try_from(old_win.read(win::TAGSTACK_LEN)).unwrap_or(0);
-        let old_tags = core::slice::from_raw_parts(
-            old_win.field_ptr(win::TAGSTACK).cast::<RawTagEntry>(),
-            tag_len,
-        );
-        let new_tags = core::slice::from_raw_parts_mut(
-            new_win.field_ptr(win::TAGSTACK).cast::<RawTagEntry>(),
-            tag_len,
-        );
-        new_tags.copy_from_slice(old_tags);
-        for (target, source) in new_tags.iter_mut().zip(old_tags.iter()) {
-            if let (Some(mut dst), Some(src)) = (
-                reovim_base::typed_refs::LiveTagEntryMut::from_raw(ptr::from_mut(target).cast()),
-                reovim_base::typed_refs::LiveTagEntry::from_raw(
-                    ptr::from_ref(source).cast_mut().cast(),
-                ),
-            ) {
-                for field_off in [
-                    reovim_base::typed_refs::tag_entry::NAME,
-                    reovim_base::typed_refs::tag_entry::USER_DATA,
-                ] {
-                    copy_live_string(&mut dst, src, field_off);
-                }
-            }
+        if let (Some(source), Some(target)) = (WindowId::from_ptr(old), WindowId::from_ptr(new)) {
+            let tags = source.with_tags(|tags| tags.for_split());
+            target.with_tags(|copy| *copy = tags);
         }
-        for field_off in [
-            win::TAGSTACK_INDEX,
-            win::TAGSTACK_LEN,
-            win::CHANGELIST_INDEX,
-        ] {
-            new_win.write(field_off, old_win.read(field_off));
-        }
+        new_win.write(win::CHANGELIST_INDEX, old_win.read(win::CHANGELIST_INDEX));
         super::host::copy_folding(old, new);
         win_init_some_live(new_win, old_win);
         new_win.write(win::BAR_HEIGHT, old_win.read(win::BAR_HEIGHT));
@@ -4468,14 +4437,6 @@ fn win_free(
             page = live_tab.into_next();
         }
         crate::allocation::xfree(live_win.read(win::LINES));
-        let tag_len = usize::try_from(live_win.read(win::TAGSTACK_LEN)).unwrap_or(0);
-        let tagstack = core::slice::from_raw_parts_mut(
-            live_win.field_ptr(win::TAGSTACK).cast::<RawTagEntry>(),
-            tag_len,
-        );
-        for entry in tagstack {
-            eval_retired::reovim_window_clear_tag_entry(ptr::from_mut(entry).cast());
-        }
         for dir_field in [win::LOCALDIR, win::PREVDIR] {
             crate::allocation::xfree(live_win.read(dir_field).cast());
         }
@@ -7375,12 +7336,12 @@ fn compute_float_comp_pos(input: FloatCompInput) -> (i32, i32) {
 #[cfg(test)]
 mod frame_geometry_tests {
     use super::{
-        FloatCompInput, RawAucmdWin, RawTagEntry, clamp_win_height, clamp_win_width,
-        compute_available_rows, compute_fix_cursor_target, compute_float_comp_pos,
-        compute_float_relative_row_offset, compute_max_wincount, compute_overflow_skipcol,
-        compute_status_drag_down_base_room, decode_win_sizes, default_scroll_amount,
-        encode_win_sizes, format_cmd_with_count_into, frame_outer_height, frame_outer_width,
-        leaf_frame_needs_resize, parse_colorcolumns, parse_foldcolumn_width,
+        FloatCompInput, RawAucmdWin, clamp_win_height, clamp_win_width, compute_available_rows,
+        compute_fix_cursor_target, compute_float_comp_pos, compute_float_relative_row_offset,
+        compute_max_wincount, compute_overflow_skipcol, compute_status_drag_down_base_room,
+        decode_win_sizes, default_scroll_amount, encode_win_sizes, format_cmd_with_count_into,
+        frame_outer_height, frame_outer_width, leaf_frame_needs_resize, parse_colorcolumns,
+        parse_foldcolumn_width,
     };
 
     #[test]
@@ -7692,7 +7653,6 @@ mod frame_geometry_tests {
         );
 
         // Verify typed opaque slot sizes and Config virttext field offsets match ABI constants.
-        assert_eq!(core::mem::size_of::<RawTagEntry>(), super::super::TAG_SIZE);
         assert_eq!(
             core::mem::size_of::<RawAucmdWin>(),
             super::super::AUCMD_SIZE

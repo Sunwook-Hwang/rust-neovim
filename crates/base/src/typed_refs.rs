@@ -399,24 +399,6 @@ pub mod win_config {
     pub const MOUSE: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_MOUSE);
 }
 
-/// Marker tag for Neovim `taggy_T` (tagstack entry) pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TagEntryTag;
-/// Borrowed live read-only view of a `taggy_T`.
-pub type LiveTagEntry<'a> = LiveRef<'a, TagEntryTag>;
-/// Borrowed live mutable view of a `taggy_T`.
-pub type LiveTagEntryMut<'a> = LiveRefMut<'a, TagEntryTag>;
-
-/// Typed `taggy_T` field offsets.
-pub mod tag_entry {
-    use super::{FieldOffset, TagEntryTag};
-    use crate::window_consts as window;
-
-    pub const NAME: FieldOffset<TagEntryTag, *mut u8> = FieldOffset::new(window::TAG_NAME);
-    pub const USER_DATA: FieldOffset<TagEntryTag, *mut u8> =
-        FieldOffset::new(window::TAG_USER_DATA);
-}
-
 /// Marker tag for Neovim `aucmd_win_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AucmdWinTag;
@@ -2145,11 +2127,6 @@ pub mod win {
         FieldOffset::new(window::WIN_SAVED_TOPLINE);
     pub const SCROLL_LNUM: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SCROLL_LNUM);
     pub const SCROLL_SID: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SCROLL_SID);
-    pub const TAGSTACK: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_TAGSTACK);
-    pub const TAGSTACK_INDEX: FieldOffset<WindowTag, i32> =
-        FieldOffset::new(window::WIN_TAGSTACK_INDEX);
-    pub const TAGSTACK_LEN: FieldOffset<WindowTag, i32> =
-        FieldOffset::new(window::WIN_TAGSTACK_LEN);
     pub const TOPLINE_WAS_SET: FieldOffset<WindowTag, u8> =
         FieldOffset::new(window::WINDOW_TOPLINE_WAS_SET);
     pub const VIEWPORT_BOTLINE: FieldOffset<WindowTag, i32> =
@@ -2896,8 +2873,6 @@ mod tests {
         assert_aligned(win::SAVED_TOPLINE);
         assert_aligned(win::SCROLL_LNUM);
         assert_aligned(win::SCROLL_SID);
-        assert_aligned(win::TAGSTACK_INDEX);
-        assert_aligned(win::TAGSTACK_LEN);
         assert_aligned(win::TOPLINE_WAS_SET);
         assert_aligned(win::VIEWPORT_BOTLINE);
         assert_aligned(win::VIEWPORT_SKIPCOL);
@@ -3038,15 +3013,6 @@ mod tests {
         assert_eq!(
             win::SCROLL_SID.offset(),
             crate::window_consts::WIN_SCROLL_SID
-        );
-        assert_eq!(win::TAGSTACK.offset(), crate::window_consts::WIN_TAGSTACK);
-        assert_eq!(
-            win::TAGSTACK_INDEX.offset(),
-            crate::window_consts::WIN_TAGSTACK_INDEX
-        );
-        assert_eq!(
-            win::TAGSTACK_LEN.offset(),
-            crate::window_consts::WIN_TAGSTACK_LEN
         );
         assert_eq!(
             win::TOPLINE_WAS_SET.offset(),
@@ -3227,8 +3193,6 @@ mod tests {
         assert_aligned(win::CONFIG_WINDOW);
         assert_aligned(win_config::WIDTH);
         assert_aligned(win_config::FOCUSABLE);
-        assert_aligned(tag_entry::NAME);
-        assert_aligned(tag_entry::USER_DATA);
         assert_aligned(aucmd_win::WINDOW);
         assert_aligned(file_info::MODE);
         assert_aligned(file_info::UID);

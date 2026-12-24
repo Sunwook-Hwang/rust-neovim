@@ -14,6 +14,7 @@ use std::cell::{RefCell, UnsafeCell};
 use crate::arena::{SlotArena, WindowId, WindowTag, report_stale};
 use crate::click_table::{ClickAction, ClickArea, ClickTable, WindowClicks};
 use crate::handle_index::HandleIndex;
+use crate::tag_stack::TagStack;
 use crate::typed_refs::{self, WindowRef};
 
 /// Bytes of `win_T` in nvim's layout.
@@ -27,6 +28,7 @@ struct Window {
     c_fields: UnsafeCell<[u64; C_SIZE / 8]>,
     match_ids: MatchIds,
     clicks: WindowClicks,
+    tags: TagStack,
 }
 
 /// The IDs `matchadd()` hands out in one window (`w_next_match_id`).
@@ -81,6 +83,7 @@ impl WindowId {
                 c_fields: UnsafeCell::new([0; C_SIZE / 8]),
                 match_ids: MatchIds::NEW,
                 clicks: WindowClicks::default(),
+                tags: TagStack::default(),
             })
         })
     }
@@ -168,6 +171,19 @@ impl WindowId {
     #[track_caller]
     pub fn click_at(self, area: ClickArea, column: i32) -> Option<ClickAction> {
         self.with_clicks(area, |table| table.get(column).cloned())
+    }
+
+    /// Reads or changes the tag stack. The store is borrowed until `body` returns, so `body` must
+    /// not call anything that asks for a window.
+    #[track_caller]
+    pub fn with_tags<R>(self, body: impl FnOnce(&mut TagStack) -> R) -> R {
+        STORE.with_borrow_mut(|windows| match windows.get_mut(self) {
+            Some(window) => body(&mut window.tags),
+            None => {
+                report_stale("window tag stack", self);
+                body(&mut TagStack::default())
+            }
+        })
     }
 }
 

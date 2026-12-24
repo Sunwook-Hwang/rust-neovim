@@ -1,6 +1,7 @@
 //! Tag records borrow their packed line; patterns share canonical regex ownership.
 use crate::regex::Match;
 use core::ptr;
+use reovim_base::arena::WindowId;
 #[repr(C)]
 pub struct Pointers {
     pub name: *mut u8,
@@ -348,6 +349,10 @@ fn packed_len(line: *const u8) -> usize {
         let p = line.add(length(line.add(1)) + 2);
         p.offset_from(line) as usize + length(p)
     }
+}
+
+fn current_window() -> Option<WindowId> {
+    WindowId::from_ptr(crate::value::window::host::curwin_live()?.as_ptr())
 }
 
 pub mod files;

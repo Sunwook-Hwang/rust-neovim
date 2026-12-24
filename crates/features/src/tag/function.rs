@@ -4,6 +4,7 @@ use crate::{
     value::{self, Callback, Payload, Value, mbyte::Position},
 };
 use core::ptr;
+use std::ffi::CString;
 
 const fn empty_value() -> Value {
     Value {
@@ -14,11 +15,6 @@ const fn empty_value() -> Value {
 }
 const BUFFER_OPTION: usize = 10328;
 pub(super) const BUFFER_CALLBACK: usize = 10336;
-pub(super) const WINDOW_STACK: usize = 9016;
-const STACK_SIZE: usize = 64;
-const STACK_USER: usize = 56;
-pub(super) const WINDOW_LENGTH: usize = 10300;
-pub(super) const WINDOW_INDEX: usize = 10296;
 pub(super) const WINDOW_CURSOR: usize = 136;
 fn invalid() {
     crate::message::emsg_cstr(c"E987: Invalid return value from tagfunc");
@@ -89,6 +85,14 @@ fn build_tag_record(
     buf.push(0);
     buf
 }
+/// The user data of the tag that `:tag` would go to, or of the last one behind it.
+fn stack_user_data() -> Option<CString> {
+    super::current_window()?.with_tags(|tags| {
+        let index = tags.index().min(tags.len().checked_sub(1)?);
+        tags.get(index)?.0.user_data.clone()
+    })
+}
+
 /// # Safety
 /// Callback arguments/return values obey Native reference counts and owned-record lifetimes.
 pub(crate) fn reovim_tag_function(
@@ -99,15 +103,6 @@ pub(crate) fn reovim_tag_function(
     filename: *mut u8,
 ) -> i32 {
     unsafe {
-        let win = (*super::retired::curwin_ptr()).cast::<u8>();
-        let len = *win.add(WINDOW_LENGTH).cast::<i32>();
-        let mut tag = ptr::null_mut();
-        if len > 0 {
-            let index = *win.add(WINDOW_INDEX).cast::<i32>();
-            tag = win
-                .add(WINDOW_STACK)
-                .add((if index == len { index - 1 } else { index }) as usize * STACK_SIZE);
-        }
         let buffer = (*super::retired::curbuf_ptr()).cast::<u8>();
         if **buffer.add(BUFFER_OPTION).cast::<*mut u8>() == 0
             || (*buffer.add(BUFFER_CALLBACK).cast::<Callback>()).kind == 0
@@ -120,11 +115,16 @@ pub(crate) fn reovim_tag_function(
         args[0].data.string = pat;
         args[1].kind = 2;
         let dict = value::reovim_tv_dict_alloc_lock(2);
-        if flags & 64 == 0 && !tag.is_null() {
-            let data = *tag.add(STACK_USER).cast::<*mut u8>();
-            if !data.is_null() {
-                value::reovim_tv_dict_add_str_len(dict, c"user_data".as_ptr().cast(), 9, data, -1);
-            }
+        if flags & 64 == 0
+            && let Some(data) = stack_user_data()
+        {
+            value::reovim_tv_dict_add_str_len(
+                dict,
+                c"user_data".as_ptr().cast(),
+                9,
+                data.as_ptr().cast(),
+                -1,
+            );
         }
         if !filename.is_null() {
             value::reovim_tv_dict_add_str_len(

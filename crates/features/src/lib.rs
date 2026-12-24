@@ -78,10 +78,6 @@ pub mod upcall_exports {
     pub extern "C-unwind" fn reovim_upcall_feat_tag_tagname_free(tnp: *mut c_void) {
         tag::files::reovim_tag_free_name(tnp.cast());
     }
-    #[unsafe(export_name = "reovim_upcall_feat_tag_tagstack_clear_entry")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_tagstack_clear_entry(item: *mut c_void) {
-        tag::stack::reovim_tag_stack_free(item.cast());
-    }
     #[unsafe(export_name = "reovim_upcall_feat_tag_expand_tags")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_expand_tags(
         tagnames: bool,

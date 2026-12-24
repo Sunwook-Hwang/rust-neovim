@@ -1,7 +1,9 @@
 //! Tag presentation shares the canonical message, stack, parser and value owners.
-use super::{Pointers, stack::Entry};
+use super::Pointers;
 use crate::value;
-use core::{ffi::c_void, ptr};
+use core::{ffi::CStr, ptr};
+use reovim_base::tag_stack::TagSlot;
+use std::ffi::CString;
 pub(super) const BUFFER_NUMBER: usize = 0;
 const PRIORITY_MASK: usize = 7;
 const COMMAND_SIZE: i32 = 1024;
@@ -135,84 +137,56 @@ fn format_tag_display_row(dst: &mut [u8], row: TagDisplayRow<'_>) -> usize {
     w.finish()
 }
 
-fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i32, marker: i32) {
-    // SAFETY: `name` is null or NUL-terminated and main-thread IO buffer is initialized.
+/// The text of `row`, cut where nvim's `IObuff` ends.
+fn row_text(row: TagDisplayRow<'_>) -> Vec<u8> {
+    let mut text = vec![0; crate::message::host::io_capacity()];
+    let length = format_tag_display_row(&mut text, row);
+    text.truncate(length);
+    text
+}
+
+/// The name of the file `slot` goes back to, or the text of the line when it is in the current
+/// buffer. `None` when the file is gone.
+fn origin_name(slot: &TagSlot) -> Option<CString> {
+    let mut mark = slot.mark();
+    // SAFETY: `mark` is a complete mark that lives until the call returns.
+    let name = unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_fm_getname(&raw mut mark, 30) };
+    // SAFETY: The result is null or an allocated NUL-terminated string that belongs to this caller.
     unsafe {
-        let cap = crate::message::host::io_capacity();
-        let io = super::retired::iobuff_ptr();
-        if cap == 0 {
-            return;
-        }
-        let dst = core::slice::from_raw_parts_mut(io, cap);
-        let name_bytes = if name.is_null() {
-            b"[NULL]".as_slice()
-        } else {
-            core::ffi::CStr::from_ptr(name.cast()).to_bytes()
-        };
-        let row = match mode {
-            0 => TagDisplayRow::StackEntry {
-                marker: marker as u8,
-                index,
-                match_nr,
-                name: name_bytes,
-                line,
-            },
-            1 => TagDisplayRow::MatchChoice {
-                marker: marker as u8,
-                index,
-                name: name_bytes,
-            },
-            _ => TagDisplayRow::LocationTitle { name: name_bytes },
-        };
-        format_tag_display_row(dst, row);
+        let copy = (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned());
+        crate::allocation::xfree(name.cast());
+        copy
     }
 }
+
 pub fn reovim_tag_show_stack() {
-    // SAFETY: `curwin_ptr()` is a live editor-thread `win_T*` whose tagstack fields match `WINDOW_*` offsets.
-    unsafe {
-        let w = (*super::retired::curwin_ptr()).cast::<u8>();
-        let entries = w.add(super::function::WINDOW_STACK).cast::<Entry>();
-        let index = *w.add(super::function::WINDOW_INDEX).cast::<i32>();
-        let len = *w.add(super::function::WINDOW_LENGTH).cast::<i32>();
-        let io = super::retired::iobuff_ptr();
-        crate::message::reovim_msg_puts_title(translate(
-            c"\n  # TO tag         FROM line  in file/text"
-                .as_ptr()
-                .cast(),
-        ));
-        for i in 0..len {
-            let e = entries.add(i as usize);
-            if !(*e).name.is_null() {
-                let name =
-                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_fm_getname(&raw mut (*e).mark, 30);
-                if name.is_null() {
-                    continue;
-                }
-                crate::message::reovim_msg_putchar(10);
-                format(
-                    0,
-                    i + 1,
-                    (*e).current.wrapping_add(1),
-                    (*e).name,
-                    (*e).mark.position.line,
-                    if i == index { 62 } else { 32 },
-                );
-                crate::message::reovim_msg_outtrans(io, 0, false);
-                let number = *(*super::retired::curbuf_ptr())
-                    .cast::<u8>()
-                    .add(BUFFER_NUMBER)
-                    .cast::<i32>();
-                crate::message::reovim_msg_outtrans(
-                    name,
-                    if (*e).mark.number == number { 5 } else { 0 },
-                    false,
-                );
-                crate::allocation::xfree(name.cast());
-            }
-        }
-        if index == len {
-            crate::message::reovim_msg_puts(c"\n>".as_ptr().cast());
-        }
+    let Some(window) = super::current_window() else {
+        return;
+    };
+    let (count, index) = window.with_tags(|tags| (tags.len(), tags.index()));
+    crate::message::msg_puts_title_bytes(b"\n  # TO tag         FROM line  in file/text");
+    for i in 0..count {
+        let entry =
+            window.with_tags(|tags| tags.get(i).map(|(tag, slot)| (tag.name.clone(), *slot)));
+        let Some((tag, slot)) = entry else { break };
+        let Some(origin) = origin_name(&slot) else {
+            continue;
+        };
+        crate::message::msg_putchar_safe(10);
+        let row = row_text(TagDisplayRow::StackEntry {
+            marker: if i == index { b'>' } else { b' ' },
+            index: i as i32 + 1,
+            match_nr: slot.current.wrapping_add(1),
+            name: tag.to_bytes(),
+            line: slot.position.line,
+        });
+        crate::message::msg_outtrans_bytes(&row, 0, false);
+        let here = crate::value::window::host::curbuf_live().map(|buffer| buffer.number());
+        let highlight = if here == Some(slot.file) { 5 } else { 0 };
+        crate::message::msg_outtrans_bytes(origin.to_bytes(), highlight, false);
+    }
+    if index == count {
+        crate::message::msg_puts_hl_bytes(b"\n>", 0, false);
     }
 }
 use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as cells;
@@ -223,10 +197,16 @@ pub(crate) fn reovim_tag_print_matches(
     matches: *mut *mut u8,
 ) {
     unsafe {
-        let io = super::retired::iobuff_ptr();
-        let w = (*super::retired::curwin_ptr()).cast::<u8>();
-        let entries = w.add(super::function::WINDOW_STACK).cast::<Entry>();
-        let index = *w.add(super::function::WINDOW_INDEX).cast::<i32>();
+        let last_match = if new_tag {
+            None
+        } else if reovim_base::editor_globals::g_do_tagpreview() != 0 {
+            Some(super::retired::with_preview_tag(|tag| tag.current))
+        } else if use_stack {
+            super::current_window()
+                .and_then(|window| window.with_tags(|tags| Some(tags.get(tags.index())?.1.current)))
+        } else {
+            None
+        };
         let mut t = Pointers::default();
         let t = &raw mut t;
         super::parse_match(*matches, t);
@@ -255,15 +235,12 @@ pub(crate) fn reovim_tag_print_matches(
         while i < count && !reovim_base::editor_globals::got_int() {
             let record = *matches.add(i as usize);
             super::parse_match(record, t);
-            let selected = !new_tag
-                && ((reovim_base::editor_globals::g_do_tagpreview() != 0
-                    && i == super::retired::ptag_current())
-                    || (use_stack && i == (*entries.add(index as usize)).current));
-            let priority = super::retired::MT_NAMES[usize::from(*record) & PRIORITY_MASK]
-                .as_ptr()
-                .cast();
-            format(1, i + 1, 0, priority, 0, if selected { 62 } else { 32 });
-            crate::message::reovim_msg_puts(io);
+            let row = row_text(TagDisplayRow::MatchChoice {
+                marker: if last_match == Some(i) { b'>' } else { b' ' },
+                index: i + 1,
+                name: super::retired::MT_NAMES[usize::from(*record) & PRIORITY_MASK].to_bytes(),
+            });
+            crate::message::msg_puts_hl_bytes(&row, 0, false);
             if !(*t).kind.is_null() {
                 crate::message::reovim_msg_outtrans_len(
                     (*t).kind,
@@ -498,12 +475,15 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
                 }
             }
         }
-        format(2, 0, 0, tag, 0, 0);
+        let mut title = row_text(TagDisplayRow::LocationTitle {
+            name: CStr::from_ptr(tag.cast()).to_bytes(),
+        });
+        title.push(0);
         crate::quickfix::lifecycle::reovim_qf_set_errors(
             *super::retired::curwin_ptr(),
             list,
             i32::from(b' '),
-            super::retired::iobuff_ptr(),
+            title.as_mut_ptr(),
             ptr::null_mut(),
         );
         value::reovim_tv_list_free(list);

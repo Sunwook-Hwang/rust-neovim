@@ -36,7 +36,6 @@ check_upcall_feat!(
 );
 check_upcall_feat!(reovim_upcall_feat_tag_get_tagfname, (*mut c_void, i32, *mut u8) -> i32);
 check_upcall_feat!(reovim_upcall_feat_tag_tagname_free, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_tag_tagstack_clear_entry, (*mut c_void));
 check_upcall_feat!(
     reovim_upcall_feat_tag_expand_tags,
     (bool, *mut u8, *mut i32, *mut *mut *mut u8) -> i32

@@ -64,6 +64,6 @@ pub(crate) fn reovim_tag_free_all() {
             super::controller::free_cache();
         }
         super::files::reovim_tag_free_match();
-        super::stack::reovim_tag_stack_free(super::retired::ptag_entry_ptr());
+        super::retired::with_preview_tag(|tag| tag.name = None);
     }
 }

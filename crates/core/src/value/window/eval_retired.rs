@@ -342,7 +342,6 @@ pub(crate) fn reovim_window_destroy_namespace_set(
 }
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as reovim_window_virtual_active;
 pub(crate) use qf_free_all as reovim_window_free_quickfix;
-pub(crate) use tagstack_clear_entry as reovim_window_clear_tag_entry;
 pub(crate) extern "C" fn reovim_window_clear_command_area() {
     let cmd_row = reovim_base::editor_globals::cmdline_row();
     let rows = super::host::rows_val();
@@ -724,7 +723,6 @@ pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
     reovim_window_init_namespace_set as *const c_void,
     reovim_window_unlink_alist as *const c_void,
     reovim_window_destroy_namespace_set as *const c_void,
-    reovim_window_clear_tag_entry as *const c_void,
     reovim_window_free_quickfix as *const c_void,
     reovim_window_virtual_active as *const c_void,
     reovim_window_clear_command_area as *const c_void,
@@ -776,7 +774,7 @@ pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
     reovim_write_store_file_info as *const c_void,
 ]);
 #[repr(transparent)]
-pub struct SyncCallbacks(pub [*const c_void; 71]);
+pub struct SyncCallbacks(pub [*const c_void; 70]);
 // SAFETY: Function pointers in `SyncCallbacks` are immutable static code addresses.
 unsafe impl Sync for SyncCallbacks {}
 
@@ -920,10 +918,7 @@ pub use crate::paths::retired::entry_fix_fname as fix_fname;
 pub use crate::paths::retired::{entry_path_fix_case as path_fix_case, entry_pathcmp as pathcmp};
 pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg;
 pub use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as hasFolding;
-pub use crate::upcalls_features::{
-    reovim_upcall_feat_qf_view_result as qf_view_result,
-    reovim_upcall_feat_tag_tagstack_clear_entry as tagstack_clear_entry,
-};
+pub use crate::upcalls_features::reovim_upcall_feat_qf_view_result as qf_view_result;
 pub use crate::upcalls_l2::{
     reovim_upcall_l2_add_quoted_fname as add_quoted_fname,
     reovim_upcall_l2_buf_check_timestamp as buf_check_timestamp,
