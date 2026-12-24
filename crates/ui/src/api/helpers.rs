@@ -546,7 +546,7 @@ fn check_string_item_kind(kind: i32, name: &[u8]) -> Result<(), Vec<u8>> {
 }
 
 fn check_string_item_bytes(bytes: &[u8], name: &[u8], no_newline: bool) -> Result<(), Vec<u8>> {
-    if no_newline && bytes.contains(&b'\n') {
+    if no_newline && memchr::memchr(b'\n', bytes).is_some() {
         return Err(format_newline_error(name));
     }
     Ok(())

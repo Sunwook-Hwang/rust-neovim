@@ -764,7 +764,7 @@ pub fn zero_block_magic_wrong(z: &ZeroBlock) -> i32 {
 /// Returns the byte length up to the first NUL byte in `bytes`, or `bytes.len()`.
 #[inline]
 pub(crate) fn bounded_cstr_len(bytes: &[u8]) -> usize {
-    bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())
+    memchr::memchr(0, bytes).unwrap_or(bytes.len())
 }
 
 /// Returns the initial free byte count of a freshly allocated `DataBlock` of `block_bytes` bytes.

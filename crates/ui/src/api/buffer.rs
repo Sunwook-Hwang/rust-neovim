@@ -7,23 +7,23 @@ use crate::value::abi_types::AutoCommandSave;
 /// Pure Safe Rust equivalent of `strchr(s, '\n')` bounded by `bytes.len()`:
 /// returns the index of the first `b'\n'` before any `0` byte, or `bytes.len()` if none.
 fn first_newline_before_nul(bytes: &[u8]) -> usize {
-    bytes
-        .iter()
-        .position(|&b| matches!(b, 0 | b'\n'))
-        .filter(|&i| bytes[i] == b'\n')
+    memchr::memchr(b'\n', bytes)
+        .filter(|&i| memchr::memchr(0, &bytes[..i]).is_none())
         .unwrap_or(bytes.len())
+}
+
+/// Replaces every `from` with `to`. Without a branch for each byte the compiler does many at once.
+fn replace_bytes(bytes: &mut [u8], from: u8, to: u8) {
+    for byte in bytes {
+        *byte = if *byte == from { to } else { *byte };
+    }
 }
 
 /// Pure Safe Rust replacement of `b'\n'` with `0` up to the first pre-existing `0` byte.
 fn replace_newlines_before_nul(bytes: &mut [u8]) {
-    for byte in bytes {
-        if *byte == 0 {
-            break;
-        }
-        if *byte == b'\n' {
-            *byte = 0;
-        }
-    }
+    let first = first_newline_before_nul(bytes);
+    let end = memchr::memchr(0, &bytes[first..]).map_or(bytes.len(), |i| first + i);
+    replace_bytes(&mut bytes[first..end], b'\n', 0);
 }
 use crate::value::operators::retired::get_region_bytecount;
 use crate::{
@@ -250,44 +250,40 @@ fn translate_nl_to_nul_into(src: &[u8], first: usize, dst: &mut [u8]) {
         dst.copy_from_slice(src);
         dst[first] = 0;
     } else {
-        let prefix = src.iter().position(|&b| b == 0).unwrap_or(src.len());
-        dst[..first].copy_from_slice(&src[..first]);
-        for (d, &b) in dst[first..prefix].iter_mut().zip(&src[first..prefix]) {
-            *d = if b == b'\n' { 0 } else { b };
+        let prefix = memchr::memchr(0, src).unwrap_or(src.len());
+        dst.copy_from_slice(src);
+        replace_bytes(&mut dst[first..prefix], b'\n', 0);
+    }
+}
+
+/// Stores the NULs of new text as `'\n'`, as Neovim's memline keeps them. Text rarely has one.
+fn replace_nuls(text: &mut [u8]) {
+    if let Some(first) = memchr::memchr(0, text) {
+        replace_bytes(&mut text[first..], 0, b'\n');
+    }
+}
+/// The lines an API call puts into a buffer: `texts`, the first one behind `prefix` and the last one
+/// before `suffix`, which are parts of old lines.
+struct NewLines<'a> {
+    texts: &'a [&'a [u8]],
+    prefix: &'a [u8],
+    suffix: &'a [u8],
+}
+impl NewLines<'_> {
+    /// Writes line `index` with its closing NUL to `line`. A NUL in a text is a `\n` in memory.
+    fn write(&self, index: usize, line: &mut Vec<u8>) {
+        line.clear();
+        if index == 0 {
+            line.extend_from_slice(self.prefix);
         }
-        dst[prefix..].copy_from_slice(&src[prefix..]);
+        let start = line.len();
+        line.extend_from_slice(self.texts[index]);
+        replace_nuls(&mut line[start..]);
+        if index + 1 == self.texts.len() {
+            line.extend_from_slice(self.suffix);
+        }
+        line.push(0);
     }
-}
-
-/// Pure Safe Rust line assembler for `nvim_buf_set_text`: concatenates `prefix`, `replacement`
-/// (translating embedded NUL bytes to `'\n'` per Neovim memline encoding), and `suffix` into `dst`.
-fn assemble_set_text_line(prefix: &[u8], replacement: &[u8], suffix: &[u8], dst: &mut [u8]) {
-    debug_assert_eq!(dst.len(), prefix.len() + replacement.len() + suffix.len());
-    let mid = prefix.len();
-    let tail = mid + replacement.len();
-    dst[..mid].copy_from_slice(prefix);
-    for (d, &b) in dst[mid..tail].iter_mut().zip(replacement) {
-        *d = if b == 0 { b'\n' } else { b };
-    }
-    dst[tail..].copy_from_slice(suffix);
-}
-
-/// Allocates a NUL-terminated memline buffer for `nvim_buf_set_text` from `prefix`,
-/// `replacement` (embedded NULs translated to `b'\n'`), and `suffix`.
-fn build_set_text_line(prefix: &[u8], replacement: &[u8], suffix: &[u8]) -> Vec<u8> {
-    let len = prefix.len() + replacement.len() + suffix.len();
-    let mut out = vec![0u8; len + 1];
-    assemble_set_text_line(prefix, replacement, suffix, &mut out[..len]);
-    out
-}
-
-/// Encodes raw line bytes into a NUL-terminated memline buffer, translating embedded
-/// NUL bytes to `b'\n'` per Neovim's memline convention.
-fn encode_memline_line(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + 1);
-    out.extend(bytes.iter().map(|&b| if b == 0 { b'\n' } else { b }));
-    out.push(0);
-    out
 }
 
 // Keep the replacement-only stack frame out of ordinary line reads.
@@ -681,13 +677,14 @@ fn mutate_after_undo(
     b: BufferRef,
     start: i64,
     end: i64,
-    lines: &[*mut u8],
+    lines: &NewLines<'_>,
     e: &mut Error,
 ) -> Option<i32> {
     let raw_b = b.as_ptr();
-    // SAFETY: `b` is a live buffer and every line pointer in `lines` is a live arena string.
+    let mut line = Vec::new();
+    // SAFETY: `b` is a live buffer, and memline has copied `line` when a call returns.
     unsafe {
-        let new_len = lines.len();
+        let new_len = lines.texts.len();
         let old_len = (end - start) as usize;
         let to_delete = old_len.saturating_sub(new_len);
         let mut extra = 0i32;
@@ -699,25 +696,30 @@ fn mutate_after_undo(
         }
         extra -= to_delete as i32;
         let replace = old_len.min(new_len);
-        for (i, &line) in lines[..replace].iter().enumerate() {
+        for i in 0..replace {
             let n = start + i as i64;
             if n >= crate::api::helpers::helpers_hf::max_line() {
                 invalid(e, b"Index out of bounds");
                 return None;
             }
-            if memline::reovim_ml_replace_buf(raw_b, n as i32, line, false, true) == 0 {
+            lines.write(i, &mut line);
+            let len = line.len() - 1;
+            if memline::reovim_ml_replace(raw_b, n as i32, line.as_mut_ptr(), len, false, true) == 0
+            {
                 error(e, b"Failed to replace line");
                 return None;
             }
         }
-        for (offset, &line) in lines[replace..].iter().enumerate() {
-            let i = replace + offset;
+        for i in replace..new_len {
             let n = start + i as i64 - 1;
             if n >= crate::api::helpers::helpers_hf::max_line() {
                 invalid(e, b"Index out of bounds");
                 return None;
             }
-            if memline::reovim_ml_append_buffer(raw_b, n as i32, line, 0, false) == 0 {
+            lines.write(i, &mut line);
+            let len = line.len() as i32;
+            if memline::reovim_ml_append_buffer(raw_b, n as i32, line.as_mut_ptr(), len, false) == 0
+            {
                 error(e, b"Failed to insert line");
                 return None;
             }
@@ -775,21 +777,22 @@ pub(crate) fn set_lines(
         let n = replacement.size;
         // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` is caller-owned.
         unsafe {
-            let mut encoded_lines = Vec::with_capacity(n);
-            let mut line_ptrs = Vec::with_capacity(n);
-            let mut inserted = 0isize;
-            for text in helpers::string_contents(helpers::array_items(&replacement)) {
-                encoded_lines.push(encode_memline_line(text));
-                inserted += text.len() as isize + 1;
-            }
-            for line in &mut encoded_lines {
-                line_ptrs.push(line.as_mut_ptr());
-            }
+            let mut texts = Vec::with_capacity(n);
+            texts.extend(helpers::string_contents(helpers::array_items(&replacement)));
+            let inserted = texts
+                .iter()
+                .map(|text| text.len() as isize + 1)
+                .sum::<isize>();
+            let lines = NewLines {
+                texts: &texts,
+                prefix: &[],
+                suffix: &[],
+            };
             if undo::reovim_undo_save(raw_b, start as i32 - 1, end as i32) == 0 {
                 error(e, b"Failed to save undo information");
             } else {
                 let deleted = get_region_bytecount(raw_b, start as i32, end as i32, 0, 0);
-                if let Some(extra) = mutate_after_undo(b.raw(), start, end, &line_ptrs, e) {
+                if let Some(extra) = mutate_after_undo(b.raw(), start, end, &lines, e) {
                     value::marks::reovim_mark_adjust_buf(
                         raw_b,
                         start as i32,
@@ -922,30 +925,24 @@ fn set_text(
             total
         };
         let texts: Vec<&[u8]> = helpers::string_contents(rep_items).collect();
-        let mut owned_lines = Vec::with_capacity(n);
-        owned_lines.push(build_set_text_line(
-            &prefix,
-            texts[0],
-            if n == 1 { &suffix } else { &[] },
-        ));
-        let mut new_byte = texts[0].len() as isize;
+        let new_byte = texts
+            .iter()
+            .map(|text| text.len() as isize + 1)
+            .sum::<isize>()
+            - 1;
         let last_len = texts[n - 1].len() as i32;
-        if let [_, middle @ .., last] = texts.as_slice() {
-            for text in middle {
-                owned_lines.push(encode_memline_line(text));
-                new_byte += text.len() as isize + 1;
-            }
-            owned_lines.push(build_set_text_line(&[], last, &suffix));
-            new_byte += last.len() as isize + 1;
-        }
-        let line_ptrs: Vec<*mut u8> = owned_lines.iter_mut().map(Vec::as_mut_ptr).collect();
+        let lines = NewLines {
+            texts: &texts,
+            prefix: &prefix,
+            suffix: &suffix,
+        };
         let mut saved = helpers::TryState::default();
         helpers::try_enter(&mut saved);
         if b.modifiable() == 0 {
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(raw_b, sr as i32 - 1, er as i32 + 1) == 0 {
             error(e, b"Failed to save undo information");
-        } else if let Some(extra) = mutate_after_undo(b.raw(), sr, er + 1, &line_ptrs, e) {
+        } else if let Some(extra) = mutate_after_undo(b.raw(), sr, er + 1, &lines, e) {
             let extent = (ec - if er == sr { sc } else { 0 }) as i32;
             value::marks::reovim_mark_adjust_buf(
                 raw_b,
@@ -1523,10 +1520,7 @@ pub fn buf_call_fn(
 
 #[cfg(test)]
 mod buffer_newline_safe_tests {
-    use super::{
-        assemble_set_text_line, first_newline_before_nul, replace_newlines_before_nul,
-        translate_nl_to_nul_into,
-    };
+    use super::{first_newline_before_nul, replace_newlines_before_nul, translate_nl_to_nul_into};
 
     #[test]
     fn first_newline_before_nul_stops_at_nul_and_handles_raw_bytes() {
@@ -1544,7 +1538,7 @@ mod buffer_newline_safe_tests {
     }
 
     #[test]
-    fn translate_nl_to_nul_and_assemble_set_text_line_are_pure_safe_rust() {
+    fn translate_nl_to_nul_stops_at_existing_nul() {
         let mut dst = [0xFFu8; 9];
         translate_nl_to_nul_into(b"a\nb\nc\0d\ne", 1, &mut dst);
         assert_eq!(&dst, b"a\0b\0c\0d\ne");
@@ -1552,10 +1546,6 @@ mod buffer_newline_safe_tests {
         let mut single = [0xFFu8; 4];
         translate_nl_to_nul_into(b"abc\n", 3, &mut single);
         assert_eq!(&single, b"abc\0");
-
-        let mut line = [0u8; 10];
-        assemble_set_text_line(b"pre", b"a\0b\0", b"suf", &mut line);
-        assert_eq!(&line, b"prea\nb\nsuf");
     }
 
     #[test]
@@ -1675,15 +1665,24 @@ mod buffer_newline_safe_tests {
     }
 
     #[test]
-    fn encode_memline_line_and_build_set_text_line_are_pure_safe_rust() {
-        assert_eq!(super::encode_memline_line(b""), b"\0");
-        assert_eq!(super::encode_memline_line(b"a\0b\nc"), b"a\nb\nc\0");
-
-        assert_eq!(
-            super::build_set_text_line(b"pre", b"x\0y", b"suf"),
-            b"prex\nysuf\0"
-        );
-        assert_eq!(super::build_set_text_line(b"", b"", b""), b"\0");
+    fn new_lines_join_the_old_parts_and_store_a_nul_as_newline() {
+        let mut line = b"longer than any line here".to_vec();
+        let mut lines = |texts: &[&[u8]], prefix: &[u8], suffix: &[u8]| {
+            let new = super::NewLines {
+                texts,
+                prefix,
+                suffix,
+            };
+            let mut all = Vec::new();
+            for index in 0..texts.len() {
+                new.write(index, &mut line);
+                all.extend_from_slice(&line);
+            }
+            all
+        };
+        assert_eq!(lines(&[b""], b"", b""), b"\0");
+        assert_eq!(lines(&[b"x\0y"], b"pre", b"suf"), b"prex\nysuf\0");
+        assert_eq!(lines(&[b"a", b"b\0", b"c"], b"<", b">"), b"<a\0b\n\0c>\0");
     }
 
     #[test]
