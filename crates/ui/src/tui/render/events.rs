@@ -116,10 +116,10 @@ impl Tui {
             let cell = line[col as usize];
             let len = scan_ascii_run(line, col, safe_right, right, cell.attr, &mut run);
             if len > 0 {
-                self.cursor_goto(row, col);
+                self.goto_to_print(row, col);
                 self.update_attrs(cell.attr);
                 self.out(&run[..len]);
-                self.grid.col += len as i32;
+                self.printed(len as i32);
                 col += len as i32;
                 continue;
             }

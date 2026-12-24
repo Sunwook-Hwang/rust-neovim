@@ -21,6 +21,7 @@ impl Tui {
             if self.grid.row < self.height.min(self.grid.height - 1) {
                 self.grid.row += 1;
             }
+            self.wrap_deferred = !self.immediate_wrap_after_last_column;
         }
     }
 
@@ -31,7 +32,7 @@ impl Tui {
         }
         self.update_attrs(attr);
         self.out(bytes);
-        self.grid.col += 1;
+        self.printed(1);
         if immediate {
             self.final_column_wrap();
         }
@@ -52,7 +53,26 @@ impl Tui {
             })
     }
 
+    /// Characters of `width` columns went out: a deferred wrap has happened.
+    pub(super) fn printed(&mut self, width: i32) {
+        self.grid.col += width;
+        self.wrap_deferred = false;
+    }
+
+    /// Moves to where a character is printed next. That character also wraps the cursor to the
+    /// position after a deferred wrap, so none is needed there.
+    pub(super) fn goto_to_print(&mut self, row: i32, col: i32) {
+        if !(self.wrap_deferred && row == self.grid.row && col == self.grid.col) {
+            self.cursor_goto(row, col);
+        }
+    }
+
     pub(super) fn cursor_goto(&mut self, row: i32, col: i32) {
+        if self.wrap_deferred {
+            // The terminal's cursor is still on the row above: only an absolute move is right.
+            self.wrap_deferred = false;
+            self.grid.row = -1;
+        }
         if row == self.grid.row && col == self.grid.col {
             return;
         }
@@ -120,7 +140,7 @@ impl Tui {
 
     pub(super) fn print_spaces(&mut self, width: i32) {
         self.spaces(width as usize);
-        self.grid.col += width;
+        self.printed(width);
         if self.immediate_wrap_after_last_column {
             self.final_column_wrap();
         }
@@ -131,7 +151,7 @@ impl Tui {
         if self.grid.row == -1 && data == 0 {
             return;
         }
-        self.cursor_goto(row, col);
+        self.goto_to_print(row, col);
         let ascii = controller::schar_get_ascii(data);
         if !double && ascii != 0 {
             self.print_cell_bytes(&[ascii as u8], cell.attr);

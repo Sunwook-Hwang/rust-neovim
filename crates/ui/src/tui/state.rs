@@ -41,6 +41,9 @@ pub(crate) struct Tui {
     pub(super) can_scroll: bool,
     pub(super) can_erase_chars: bool,
     pub(super) immediate_wrap_after_last_column: bool,
+    /// The grid cursor went to the start of the next row, the terminal's did not: it waits at the
+    /// right edge and moves with the next character. See `final_column_wrap`.
+    pub(super) wrap_deferred: bool,
     pub(super) bce: bool,
     pub(super) can_clear_attr: bool,
     pub(super) can_resize_screen: bool,
@@ -121,6 +124,7 @@ impl Tui {
             can_scroll: false,
             can_erase_chars: false,
             immediate_wrap_after_last_column: false,
+            wrap_deferred: false,
             bce: false,
             can_clear_attr: false,
             can_resize_screen: false,
