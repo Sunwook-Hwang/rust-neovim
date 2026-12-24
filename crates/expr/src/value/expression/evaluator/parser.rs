@@ -407,7 +407,7 @@ fn fresh_frame() -> EvaluatorFrame {
 
 macro_rules! parser {
     ($name:ident, ($e:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments, unused_variables)]
+        #[allow(unused_variables)]
         pub(super) unsafe fn $name($e: &EvaluatorFrame, $($arg: $ty),*) -> $ret $body
     };
 }
@@ -3254,127 +3254,6 @@ pub fn parse_foldexpr_string_bytes(bytes: &[u8]) -> (Option<u8>, i64) {
     }
 }
 
-/// Pure Safe Rust copy up to the first NUL byte in `src` (bounded by `dst.len() - 1`),
-/// NUL-padding the remainder of `dst`.
-#[inline]
-fn copy_nul_padded(src: &[u8], dst: &mut [u8]) {
-    debug_assert!(!dst.is_empty());
-    let cap = dst.len() - 1;
-    let prefix = src
-        .iter()
-        .position(|&b| b == 0)
-        .unwrap_or(src.len())
-        .min(cap);
-    dst[..prefix].copy_from_slice(&src[..prefix]);
-    dst[prefix..].fill(0);
-}
-
-parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replacement:*mut u8, expression:*mut Value, flags:*const u8, result_len:*mut usize)->*mut u8, {
-    // SAFETY: `source` (length `length`), `pattern`, `replacement`, `flags` are valid C strings; `expression`/`result_len` are NULL or live.
-    unsafe {
-        let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
-        let mut array = OwnedByteGArray::new(200);
-        let mut reg = RegMatch {
-            ignorecase: super::userfunc::host_ignorecase(),
-            program: crate::regex::reovim_vim_regcomp(pattern, 3).cast(),
-            ..RegMatch::default()
-        };
-        if !reg.program.is_null() {
-            let mut tail = source;
-            let end = source.add(length);
-            let all = *flags == b'g';
-            let mut zero = ptr::null_mut();
-            let mut new_text = Vec::new();
-            let new = if expression.is_null() {
-                crate::regex::Replacement::Source(CStr::from_ptr(replacement.cast()))
-            } else {
-                crate::regex::Replacement::Callback(expression.cast())
-            };
-            while crate::regex::boundaries::reovim_regex_exec_newlines(
-                ptr::addr_of_mut!(reg).cast(),
-                source,
-                tail.offset_from(source) as i32,
-            ) {
-                if reg.start[0] == reg.end[0] {
-                    if zero == reg.start[0] {
-                        let n = cluster(&e.expression, tail);
-                        ptr::copy(tail, array.0.data.add(array.0.len as usize), n);
-                        array.0.len += n as i32;
-                        tail = tail.add(n);
-                        continue;
-                    }
-                    zero = reg.start[0];
-                }
-                new_text.clear();
-                if !crate::regex::append_replacement(
-                    crate::regex::Matched::Text(&mut *ptr::addr_of_mut!(reg).cast()),
-                    new,
-                    crate::regex::SubOptions {
-                        magic: true,
-                        escape: false,
-                    },
-                    &mut new_text,
-                ) {
-                    array.clear();
-                    break;
-                }
-                let sublen = new_text.len() as i32 + 1;
-                let space =
-                    end.offset_from(tail) + sublen as isize - reg.end[0].offset_from(reg.start[0]);
-                garray::grow(array.as_mut_ptr(), space as i32);
-                let prefix = reg.start[0].offset_from(tail) as i32;
-                ptr::copy(tail, array.0.data.add(array.0.len as usize), prefix as usize);
-                let at = array.0.data.add((array.0.len + prefix) as usize);
-                ptr::copy_nonoverlapping(new_text.as_ptr(), at, new_text.len());
-                *at.add(new_text.len()) = 0;
-                array.0.len += prefix + sublen - 1;
-                tail = reg.end[0];
-                if *tail == 0 || !all {
-                    break;
-                }
-            }
-            if !array.0.data.is_null() {
-                ptr::copy(
-                    tail,
-                    array.0.data.add(array.0.len as usize),
-                    garray::string_len(tail) + 1,
-                );
-                array.0.len += end.offset_from(tail) as i32;
-            }
-            crate::regex::boundaries::reovim_regex_free_program(reg.program.cast());
-        }
-        let (copy, len) = if array.0.data.is_null() {
-            (source, length)
-        } else {
-            (array.0.data, array.0.len as usize)
-        };
-        // xstrnsave pads after the first embedded NUL; the caller can still request the logical length.
-        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        let prefix = garray::string_len(copy).min(len);
-        let out_slice = core::slice::from_raw_parts_mut(out, len + 1);
-        copy_nul_padded(core::slice::from_raw_parts(copy, prefix), out_slice);
-        drop(array);
-        if let Some(saved) = blank_cpo.restore_unless_set()
- && reovim_base::option_values::CPOPTIONS.first_byte() == 0 { let opt_val = OptionValue {
-                    kind: 2,
-                    data: OptionData {
-                        string: OptionString {
-                            data: saved.as_ptr().cast_mut().cast(), size: saved.count_bytes(),
-                        },
-                    },
-                };
-                crate::options::reovim_set_option_value_give_err(
-                    crate::options::lookup::reovim_find_option(c"cpoptions".as_ptr().cast()),
-                    opt_val,
-                    0,
-                );}
-        if !result_len.is_null() {
-            *result_len = len;
-        }
-        out
-    }
-});
-
 macro_rules! parser_export {
     ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -3428,7 +3307,6 @@ parser_export!(convert_to_json_string, reovim_convert_to_json_string, (array:*mu
 parser_export!(eval_to_string_safe, reovim_eval_to_string_safe, (source:*mut u8, sandbox:bool, simple:bool) -> *mut u8);
 parser_export!(eval_foldexpr, reovim_eval_foldexpr, (window:*const c_void, prefix:*mut i32) -> i32);
 parser_export!(eval_foldtext, reovim_eval_foldtext, (window:*const c_void, output:*mut c_void) -> ());
-parser_export!(do_string_sub, reovim_do_string_sub, (source:*mut u8, length:usize, pattern:*mut u8, replacement:*mut u8, expression:*mut Value, flags:*const u8, result_len:*mut usize) -> *mut u8);
 
 /// # Safety
 /// `args` is a live `Value` and `ret` is writable.
@@ -4089,14 +3967,6 @@ mod fold_option_index_tests {
             super::partial_conv_label_key(2),
             Some(c"partial self dictionary")
         );
-
-        let mut padded = [0xffu8; 6];
-        super::copy_nul_padded(b"ab\0cd", &mut padded);
-        assert_eq!(&padded, b"ab\0\0\0\0");
-
-        let mut exact = [0xffu8; 4];
-        super::copy_nul_padded(b"abcdef", &mut exact);
-        assert_eq!(&exact, b"abc\0");
     }
 
     #[test]

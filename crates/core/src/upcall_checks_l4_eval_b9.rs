@@ -122,7 +122,6 @@ c!(
 );
 c!(reovim_upcall_l4e_p_tv_tostring, (*mut crate::value::Value, B) -> *mut u8);
 c!(reovim_upcall_l4e_p_encode_list_write, (V, U, usize));
-c!(reovim_upcall_l4e_p_do_string_sub, (*mut u8, usize, *mut u8, *mut u8, *mut crate::value::Value, U, *mut usize) -> *mut u8);
 c!(reovim_upcall_l4e_p_get_v_event, (*mut SavedEvent) -> *mut crate::value::Dict);
 c!(
     reovim_upcall_l4e_p_restore_v_event,

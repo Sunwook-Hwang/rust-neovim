@@ -212,7 +212,6 @@ mod c6b {
     e!(reovim_upcall_l4e_p_f_string, (a: *mut crate::value::Value, b: *mut crate::value::Value), ep2::reovim_f_string(a, b));
     e!(reovim_upcall_l4e_p_tv_tostring, (a: *mut crate::value::Value, b: B) -> *mut u8, ep2::reovim_typval_tostring(a, b));
     e!(reovim_upcall_l4e_p_encode_list_write, (a: V, b: U, c: usize), ep2::reovim_encode_list_write(a, b, c));
-    e!(reovim_upcall_l4e_p_do_string_sub, (a: *mut u8, b: usize, c: *mut u8, d: *mut u8, e: *mut crate::value::Value, f: U, g: *mut usize) -> *mut u8, ep2::reovim_do_string_sub(a, b, c, d, e, f, g));
     e!(reovim_upcall_l4e_p_get_v_event, (a: *mut SavedEvent) -> *mut crate::value::Dict, ep2::reovim_get_v_event(a));
     e!(reovim_upcall_l4e_p_restore_v_event, (a: *mut crate::value::Dict, b: *mut SavedEvent), ep2::reovim_restore_v_event(a, b));
     e!(reovim_upcall_l4e_p_var_item_copy, (a: CV, b: *const crate::value::Value, c: *mut crate::value::Value, d: B, e: N) -> N, ep2::reovim_var_item_copy(a, b, c, d, e));

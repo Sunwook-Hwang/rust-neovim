@@ -28,7 +28,7 @@ pub mod retired;
 pub mod startup;
 pub mod strings;
 
-pub use reovim_state::options_facade::ids;
+pub use reovim_state::options_facade::{ids, restore_cpoptions};
 
 pub use reovim_base::SyncCell;
 

@@ -251,15 +251,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_p_f_string(a: *mut crate::value::Value, b: *mut crate::value::Value);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_p_encode_list_write(a: V, b: U, c: usize);
-    pub fn reovim_upcall_l4e_p_do_string_sub(
-        a: *mut u8,
-        b: usize,
-        c: *mut u8,
-        d: *mut u8,
-        e: *mut crate::value::Value,
-        f: U,
-        g: *mut usize,
-    ) -> *mut u8;
     pub fn reovim_upcall_l4e_p_get_v_event(a: *mut SavedEvent) -> *mut crate::value::Dict;
     pub fn reovim_upcall_l4e_p_restore_v_event(a: *mut crate::value::Dict, b: *mut SavedEvent);
     pub fn reovim_upcall_l4e_p_var_item_copy(
@@ -487,7 +478,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_tv_dict_watcher_free(V);
         reovim_upcall_l4e_e_tv_dict_watcher_notify(*mut crate::value::Dict, U, *mut Tv, *mut Tv);
         reovim_upcall_l4e_e_user_get_scriptlocal_funcname(*mut u8) -> *mut u8;
-        reovim_upcall_l4e_p_do_string_sub(*mut u8, usize, *mut u8, *mut u8, *mut crate::value::Value, U, *mut usize) -> *mut u8;
         reovim_upcall_l4e_p_do_unlet(U, usize, B) -> N;
         reovim_upcall_l4e_p_encode_list_write(V, U, usize);
         reovim_upcall_l4e_p_get_v_event(*mut SavedEvent) -> *mut crate::value::Dict;

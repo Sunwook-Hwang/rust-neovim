@@ -671,11 +671,7 @@ pub(crate) fn reovim_search_pair(
         if flags & NOMOVE != 0 || returned == 0 {
             write_cursor(saved_cursor);
         }
-        if let Some(saved) = blank_cpo.restore_unless_set()
-            && reovim_base::option_values::CPOPTIONS.first_byte() == 0
-        {
-            search_builtins_funcs_retired::reovim_search_restore_option(Some(&saved));
-        }
+        crate::options::restore_cpoptions(blank_cpo);
         returned
     }
 }

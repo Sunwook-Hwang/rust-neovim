@@ -7,7 +7,7 @@ use super::{
 use crate::{
     autocmd::dispatch,
     garray::string_len,
-    options::{self, OptionData, OptionString, OptionValue, PATH_CAPACITY},
+    options::{self, PATH_CAPACITY},
     paths::native::is_after_pathsep_slice,
     regex::{self, Match},
     value::abi_types::Exarg,
@@ -18,7 +18,6 @@ use reovim_state::typed_refs::{BufferRef, LiveBuffer, WindowRef, buf, win};
 use std::ffi::CString;
 const IDS: [i32; 2] = [178, 241];
 const FLAGS: [i32; 2] = [34, 3];
-const CPO_OPTION: i32 = crate::options::ids::K_OPT_CPOPTIONS;
 const HELP_GLOB_SUFFIX: &[u8] = b"doc/*.\\(txt\\|??x\\)";
 use crate::options::field;
 
@@ -219,23 +218,7 @@ pub(crate) fn reovim_qf_help(e: *mut Exarg) {
             (*list).index = 1;
             (*list).bump_changed();
         }
-        if let Some(saved) = blank_cpo.restore_unless_set()
-            && reovim_base::option_values::CPOPTIONS.first_byte() == 0
-        {
-            options::reovim_set_option_value_give_err(
-                CPO_OPTION,
-                OptionValue {
-                    kind: 2,
-                    data: OptionData {
-                        string: OptionString {
-                            data: saved.as_ptr().cast_mut().cast(),
-                            size: saved.count_bytes(),
-                        },
-                    },
-                },
-                0,
-            );
-        }
+        options::restore_cpoptions(blank_cpo);
         if updated {
             buffer::reovim_qf_buffer_update(s, ptr::null_mut());
         }

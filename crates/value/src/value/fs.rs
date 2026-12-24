@@ -1571,34 +1571,18 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
         }
         let mod_tail = core::ffi::CStr::from_ptr(source.add(*used).cast()).to_bytes();
         if let Some(sub) = parse_fnamemodify_sub(mod_tail) {
-            let pattern = crate::allocation::xmemdupz(sub.pattern.as_ptr().cast(), sub.pattern.len())
-                .cast::<u8>();
-            let replacement =
-                crate::allocation::xmemdupz(sub.replacement.as_ptr().cast(), sub.replacement.len())
-                    .cast::<u8>();
-            let input = crate::allocation::xmemdupz((*filename).cast(), *length).cast::<u8>();
+            let pattern = std::ffi::CString::new(sub.pattern).unwrap_or_default();
+            let replacement = std::ffi::CString::new(sub.replacement).unwrap_or_default();
+            let input = core::slice::from_raw_parts(*filename, *length);
+            let input = std::ffi::CString::new(input).unwrap_or_default();
             *used += sub.consumed;
-            let mut output_length = 0;
-            let output = crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_string_sub(
-                input,
-                *length,
-                pattern,
-                replacement,
-                ptr::null_mut(),
-                if sub.global {
-                    c"g".as_ptr().cast()
-                } else {
-                    c"".as_ptr().cast()
-                },
-                &mut output_length,
-            );
+            let new = crate::regex::Replacement::Source(&replacement);
+            let output = super::string_sub::do_string_sub(&input, &pattern, new, sub.global);
+            *length = output.len();
+            let output = crate::allocation::xmemdupz(output.as_ptr().cast(), output.len()).cast();
             *filename = output;
-            *length = output_length;
             crate::allocation::xfree((*buffer).cast());
             *buffer = output;
-            crate::allocation::xfree(replacement.cast());
-            crate::allocation::xfree(input.cast());
-            crate::allocation::xfree(pattern.cast());
             continue;
         }
         if *source.add(*used) == b':' && *source.add(*used + 1) == b'S' {

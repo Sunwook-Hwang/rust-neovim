@@ -2,7 +2,6 @@
 //! callbacks, `do_searchpair()` and the `search*()` table wrappers.
 #![allow(non_upper_case_globals)]
 pub(super) use super::*;
-pub(super) use crate::options::{OptionData, OptionString, OptionValue};
 pub(super) use core::ffi::CStr;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
@@ -10,24 +9,6 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 /// `kOptCpoptions`, `kOptValTypeString`.
 pub(crate) use crate::options::ids::K_OPT_CPOPTIONS;
 pub(crate) const K_OPT_VAL_TYPE_STRING: i32 = 2;
-
-/// `set_option_value_give_err(kOptCpoptions, CSTR_AS_OPTVAL(value), 0)`.
-pub(super) fn reovim_search_restore_option(value: Option<&CStr>) {
-    let (data, size) = match value {
-        Some(s) => (s.as_ptr().cast_mut().cast(), s.count_bytes()),
-        None => (ptr::null_mut(), 0),
-    };
-    let opt = OptionValue {
-        kind: K_OPT_VAL_TYPE_STRING,
-        data: OptionData {
-            string: OptionString { data, size },
-        },
-    };
-    // SAFETY: `K_OPT_CPOPTIONS` is a valid string option id and `opt` holds a valid C string or null.
-    unsafe {
-        set_option_value_give_err(K_OPT_CPOPTIONS, opt, 0);
-    }
-}
 
 /// # Safety
 /// As the C function.

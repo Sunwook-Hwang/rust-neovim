@@ -66,7 +66,7 @@ pub struct SubOptions {
 
 /// The match the engine state points at, whose groups a replacement quotes.
 enum Quoted<'m> {
-    Text(&'m Match),
+    Text(&'m Match, &'m CStr),
     Lines(&'m MultiMatch),
 }
 
@@ -140,7 +140,7 @@ impl Quoted<'_> {
     /// Appends group `n`. The lines of a match in a buffer are joined with CR.
     fn append(&self, n: usize, writer: &mut Writer<'_>) -> Result<(), Damaged> {
         match self {
-            Self::Text(m) => {
+            Self::Text(m, text) => {
                 let (start, end) = (m.start[n], m.end[n]);
                 if start.is_null() || end.is_null() {
                     return Ok(());
@@ -149,13 +149,11 @@ impl Quoted<'_> {
                 let len = group_len(start.addr(), end.addr(), || usize::MAX);
                 // So does one that ends inside a character: `k` matches the first byte of U+212A with
                 // 'ignorecase' and regexpengine=1. The rest of the text is measured only then.
-                // SAFETY: The group lies in the NUL-terminated text that was searched.
-                let text = unsafe {
-                    if len == usize::MAX || *end & 0xc0 == 0x80 {
-                        CStr::from_ptr(start.cast()).to_bytes()
-                    } else {
-                        core::slice::from_raw_parts(start, len)
-                    }
+                let from = start.addr() - text.as_ptr().addr();
+                let rest = text.to_bytes().get(from..).unwrap_or_default();
+                let text = match rest.get(len) {
+                    Some(byte) if byte & 0xc0 != 0x80 => &rest[..len],
+                    _ => rest,
                 };
                 writer.group(text, len)
             }
@@ -328,8 +326,8 @@ fn may_substitute() -> bool {
 
 /// The match a replacement is for.
 pub enum Matched<'m> {
-    /// In a string.
-    Text(&'m mut Match),
+    /// In this string.
+    Text(&'m mut Match, &'m CStr),
     /// In the current buffer of `count` lines, searched from line `first`.
     Lines {
         found: &'m mut MultiMatch,
@@ -365,14 +363,14 @@ pub unsafe fn append_replacement(
         ..super::rex_get()
     };
     let quoted = match matched {
-        Matched::Text(found) => {
+        Matched::Text(found, text) => {
             super::rex_set(super::Rex {
                 single: found,
                 maxline: 0,
                 linebreak: true,
                 ..state
             });
-            Quoted::Text(found)
+            Quoted::Text(found, text)
         }
         Matched::Lines {
             found,

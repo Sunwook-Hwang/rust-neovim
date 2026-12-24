@@ -17,6 +17,26 @@ pub mod ids {
     include!(concat!(env!("OUT_DIR"), "/option_ids.rs"));
 }
 
+/// Ends the time of an empty 'cpoptions'. The code that ran may have set the option: a new value
+/// stays, and an empty one counts as not set, so the old value is set again as an option.
+pub fn restore_cpoptions(blank: reovim_base::option_text::OverriddenOption) {
+    use crate::value::abi_types::{OptionData, OptionString, OptionValue};
+    if let Some(saved) = blank.restore_unless_set()
+        && reovim_base::option_values::CPOPTIONS.first_byte() == 0
+    {
+        let string = OptionString {
+            data: saved.as_ptr().cast_mut().cast(),
+            size: saved.count_bytes(),
+        };
+        let value = OptionValue {
+            kind: 2,
+            data: OptionData { string },
+        };
+        // SAFETY: the id is a string option's and `value` a String that lives until the call returns.
+        unsafe { reovim_set_option_value_give_err(ids::K_OPT_CPOPTIONS, value, 0) };
+    }
+}
+
 pub mod host {
     use super::*;
     #[inline(always)]

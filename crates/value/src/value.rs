@@ -11,3 +11,4 @@ use core::ptr;
 pub mod buffer;
 pub mod decode;
 pub mod fs;
+pub mod string_sub;

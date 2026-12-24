@@ -1,5 +1,8 @@
 //! A compiled Vim regexp owned by Rust code.
-use super::{Match, cache, recursive_error, vim_regcomp, vim_regexec_string};
+use super::{
+    Match, Matched, Replacement, SubOptions, append_replacement, arabic_enabled, cache,
+    cluster_slice, recursive_error, vim_regcomp, vim_regexec_string,
+};
 use core::{cell::RefCell, ffi::CStr};
 use std::{ffi::CString, rc::Rc};
 
@@ -26,6 +29,52 @@ impl CompiledRegex {
     /// Vim's `vim_regexec(&regmatch, line, 0)`: true when the pattern matches in `line`.
     pub fn is_match(&mut self, line: &CStr) -> bool {
         !self.m.prog.is_null() && vim_regexec_string(&mut self.m, line.as_ptr().cast(), 0, false)
+    }
+
+    /// Vim's `do_string_sub()`: `text` with the first match, or every match when `all`, replaced by
+    /// `new`. `None` when nothing matches or a replacement gives an error.
+    pub fn substitute(&mut self, text: &CStr, new: Replacement<'_>, all: bool) -> Option<Vec<u8>> {
+        let bytes = text.to_bytes_with_nul();
+        let base = text.as_ptr().cast::<u8>();
+        let mut out = Vec::new();
+        let mut tail = 0;
+        let mut empty_at = None;
+        let mut found = false;
+        while !self.m.prog.is_null() && vim_regexec_string(&mut self.m, base, tail as i32, true) {
+            let start = self.m.start[0].addr() - base.addr();
+            let end = self.m.end[0].addr() - base.addr();
+            if start == end {
+                // Once at a place: the empty match there comes back until a character is skipped.
+                if empty_at == Some(start) {
+                    let len = cluster_slice(&bytes[tail..], arabic_enabled());
+                    out.extend_from_slice(&bytes[tail..tail + len]);
+                    tail += len;
+                    continue;
+                }
+                empty_at = Some(start);
+            }
+            out.reserve(bytes.len() - tail);
+            out.extend_from_slice(bytes.get(tail..start).unwrap_or_default());
+            let options = SubOptions {
+                magic: true,
+                escape: false,
+            };
+            // SAFETY: the match was just made in `text`, which is borrowed here, with its live program.
+            if !unsafe {
+                append_replacement(Matched::Text(&mut self.m, text), new, options, &mut out)
+            } {
+                return None;
+            }
+            found = true;
+            tail = end;
+            if bytes[tail] == 0 || !all {
+                break;
+            }
+        }
+        found.then(|| {
+            out.extend_from_slice(&bytes[tail..bytes.len() - 1]);
+            out
+        })
     }
 }
 

@@ -3707,42 +3707,19 @@ pub(crate) fn reovim_f_substitute(args: &mut [Value], ret: &mut Value) {
     let flags = flag_slice
         .first()
         .and_then(|v| safe_tv::get_string_buf(v, &mut flagbuf));
-    let function = sub_slice
-        .first()
-        .is_some_and(|v| matches!(v.kind, FUNC | PARTIAL));
-    let out = if let (Some(text), Some(pat), Some(flags)) = (text, pat, flags) {
-        let (sub_ptr, expr_ptr) = if function {
-            (ptr::null(), &mut sub_slice[0] as *mut Value)
-        } else if let Some(sub) = sub_slice
-            .first()
-            .and_then(|v| safe_tv::get_string_buf(v, &mut subbuf))
-        {
-            (sub.as_ptr().cast::<u8>(), ptr::null_mut())
-        } else {
-            (ptr::null(), ptr::null_mut())
-        };
-        if function || !sub_ptr.is_null() {
-            let frame = EvaluatorFrame::new();
-            // SAFETY: `text`, `pat`, `flags`, and `sub_ptr` (or `expr_ptr`) stay live for `do_string_sub`.
-            unsafe {
-                parser::do_string_sub(
-                    &frame,
-                    text.as_ptr().cast::<u8>().cast_mut(),
-                    text.to_bytes().len(),
-                    pat.as_ptr().cast::<u8>().cast_mut(),
-                    sub_ptr.cast_mut(),
-                    expr_ptr,
-                    flags.as_ptr().cast::<u8>().cast_mut(),
-                    ptr::null_mut(),
-                )
-            }
-        } else {
-            ptr::null_mut()
-        }
+    let new = sub_slice.first_mut().and_then(|v| match v.kind {
+        FUNC | PARTIAL => Some(crate::regex::Replacement::Callback(ptr::from_mut(v).cast())),
+        _ => safe_tv::get_string_buf(v, &mut subbuf).map(crate::regex::Replacement::Source),
+    });
+    let mut out = ValueMut::from_value(ret);
+    if let (Some(text), Some(pat), Some(new), Some(flags)) = (text, pat, new, flags) {
+        let all = flags.to_bytes().first() == Some(&b'g');
+        out.set_bytes(&crate::value::string_sub::do_string_sub(
+            text, pat, new, all,
+        ));
     } else {
-        ptr::null_mut()
-    };
-    ValueMut::from_value(ret).set_owned_string(out);
+        out.set_owned_string(ptr::null_mut());
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
