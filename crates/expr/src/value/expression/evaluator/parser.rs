@@ -1071,7 +1071,6 @@ fn replace_with_copy(ret: &mut Value, src: &Value) {
 }
 
 /// Replaces `ret` by its item at `first` or `key`, or by its slice from `first` to `second`.
-#[allow(clippy::too_many_arguments)]
 fn eval_index_inner(
     ret: &mut Value,
     range: bool,
@@ -3380,7 +3379,6 @@ macro_rules! parser_export {
     ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// C-owned storage and arguments obey the original function's contract.
-        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C-unwind" fn $export($($arg:$ty),*) -> $ret {
             // SAFETY: tables are immutable; callbacks retain no Rust references to mutable C state.
             unsafe {
