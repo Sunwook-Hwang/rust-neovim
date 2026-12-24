@@ -1856,18 +1856,6 @@ pub(crate) fn end_position_get() -> *mut SaveExpr {
 pub(crate) fn end_position_set(p: *mut SaveExpr) {
     NFA_ENDP.store(p, Ordering::Relaxed);
 }
-#[inline(always)]
-pub(crate) fn add_depth_get() -> i32 {
-    REOVIM_ADDSTATE_DEPTH.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn add_depth_inc() -> i32 {
-    step(&REOVIM_ADDSTATE_DEPTH, 1)
-}
-#[inline(always)]
-pub(crate) fn add_depth_sub(delta: i32) {
-    step(&REOVIM_ADDSTATE_DEPTH, -delta);
-}
 /// Sets the `\z(...\)` groups that `\z1`..`\z9` match against.
 pub fn set_ext_in(groups: Option<Rc<ExtMatch>>) {
     RE_EXTMATCH_IN.with(|slot| *slot.borrow_mut() = groups);
@@ -4387,11 +4375,6 @@ mod indent_host_tests {
         fstack.push(Frag::zeroed());
         assert_eq!(fstack.len(), 1);
         frag_stack_return(fstack);
-
-        let before = add_depth_get();
-        assert_eq!(add_depth_inc(), before + 1);
-        add_depth_sub(1);
-        assert_eq!(add_depth_get(), before);
     }
 
     #[test]
@@ -6144,7 +6127,6 @@ static NFA_TIME_LIMIT: AtomicPtr<u64> = AtomicPtr::new(ptr::null_mut());
 static NFA_TIMED_OUT: AtomicPtr<i32> = AtomicPtr::new(ptr::null_mut());
 static REOVIM_BREAKCHECK_COUNT: AtomicI32 = AtomicI32::new(0);
 static NFA_ENDP: AtomicPtr<SaveExpr> = AtomicPtr::new(ptr::null_mut());
-static REOVIM_ADDSTATE_DEPTH: AtomicI32 = AtomicI32::new(0);
 static NFA_TIME_COUNT: AtomicI32 = AtomicI32::new(0);
 static REOVIM_NFA_MATCH: AtomicI32 = AtomicI32::new(0);
 static REGEXP_ENGINE: AtomicI32 = AtomicI32::new(0);
