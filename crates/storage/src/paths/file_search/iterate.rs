@@ -237,7 +237,7 @@ fn check_names(
         };
         for (i, dir) in names.iter().enumerate().skip(stack.index) {
             if with_url_bytes(dir.as_bytes()) == 0
-                && !crate::upcalls::reovim_upcall_l3_os_isdir(dir.as_ptr())
+                && !crate::upcalls::reovim_upcall_l3_os_isdir(dir.as_c_str())
             {
                 continue;
             }
@@ -264,7 +264,7 @@ fn check_names(
                     || ((h.exists)(file.as_ptr())
                         && (ctx.what == 2
                             || ((ctx.what == 1)
-                                == crate::upcalls::reovim_upcall_l3_os_isdir(file.as_ptr()))))
+                                == crate::upcalls::reovim_upcall_l3_os_isdir(file.as_c_str()))))
                 {
                     let visited = visit_entry(
                         &mut ctx.file_lists[files_idx].visited,
@@ -330,7 +330,7 @@ fn push_dirs(stack: &StackFrame, ctx: &mut Context, wild: &[u8], star: bool) {
             if star && (state.compare)(dir.as_ptr(), stack.fixed.as_ptr()) == 0 {
                 continue;
             }
-            if crate::upcalls::reovim_upcall_l3_os_isdir(dir.as_ptr()) {
+            if crate::upcalls::reovim_upcall_l3_os_isdir(dir.as_c_str()) {
                 ctx.stack.push(StackFrame::new(
                     dir.as_bytes(),
                     wild,

@@ -190,7 +190,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 retired::os_getperm(original)
             };
             let perm = sanitize_undo_perm(raw_perm);
-            if crate::upcalls::reovim_upcall_l3_os_path_exists(filename) {
+            if crate::upcalls::reovim_upcall_l3_os_path_exists(CStr::from_ptr(filename.cast())) {
                 if name.is_null() || !force {
                     let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
                     if fd < 0 {
@@ -215,7 +215,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                         break 'write;
                     }
                 }
-                retired::os_remove(filename);
+                retired::os_remove(CStr::from_ptr(filename.cast()));
             }
             if buf.read(buf::U_NUMHEAD) == 0 && buf.read(buf::U_LINE_PTR).is_null() {
                 if reovim_base::live_state::verbose() > 0 {
@@ -242,7 +242,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
             if fp.is_null() {
                 message(4, filename, false);
                 retired::close(fd);
-                retired::os_remove(filename);
+                retired::os_remove(CStr::from_ptr(filename.cast()));
                 break 'write;
             }
             undo_sync(true);

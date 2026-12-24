@@ -88,11 +88,11 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
         } else {
             let incount = incount as usize;
             // Check for overwriting before doing things that may take a lot of time.
-            if !over_write && os_path_exists(wf) {
+            if !over_write && os_path_exists(CStr::from_ptr(wf.cast())) {
                 emsg_cstr(c"E13: File exists (add ! to override)");
                 return;
             }
-            if os_isdir(wf) {
+            if os_isdir(CStr::from_ptr(wf.cast())) {
                 crate::spell_affix::semsg_fmt(
                     b"E17: \"%s\" is a directory",
                     &[crate::spell_affix::FormatArg::Bytes(
@@ -147,7 +147,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                 let input_cstr = fnames[first_in + i];
                 let input = input_cstr.to_bytes();
                 let fname = name(&[input, b".aff"]);
-                if os_path_exists(fname.as_ptr()) {
+                if CStr::from_bytes_until_nul(&fname).is_ok_and(os_path_exists) {
                     // Read the .aff file. Will init "spin->si_conv" based on the "SET" line.
                     let aff_cstr = CStr::from_bytes_until_nul(&fname)
                         .expect("name() always terminates with NUL");

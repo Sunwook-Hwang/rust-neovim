@@ -121,7 +121,8 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                 strip_trailing_path_seps(&mut directory, len, |b| {
                     reovim_base::paths::is_pathsep(i32::from(b))
                 });
-                let mut exists = retired::os_isdir(directory.as_ptr());
+                let mut exists =
+                    CStr::from_bytes_until_nul(&directory).is_ok_and(retired::os_isdir);
                 if !exists && rest.is_empty() && !reading {
                     exists = CStr::from_bytes_until_nul(&directory)
                         .is_ok_and(retired::reovim_undo_native_make_directory);
@@ -142,7 +143,10 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                 }
             }
             if !result.is_null()
-                && (!reading || crate::upcalls::reovim_upcall_l3_os_path_exists(result))
+                && (!reading
+                    || crate::upcalls::reovim_upcall_l3_os_path_exists(CStr::from_ptr(
+                        result.cast(),
+                    )))
             {
                 break;
             }

@@ -108,13 +108,13 @@ pub unsafe extern "C" fn reovim_path_add_file(
             let exists = if expand & EW_ALLLINKS != 0 {
                 path_link_exists(name)
             } else {
-                os_path_exists(name)
+                os_path_exists(CStr::from_ptr(name.cast()))
             };
             if !exists {
                 return;
             }
         }
-        let dir = os_isdir(name);
+        let dir = os_isdir(CStr::from_ptr(name.cast()));
         reovim_path_add_file_known(
             &mut *gap,
             CStr::from_ptr(name.cast()),

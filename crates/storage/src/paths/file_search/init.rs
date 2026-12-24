@@ -229,7 +229,9 @@ fn prepare(
         candidate.extend_from_slice(&fixed_buf);
         candidate.extend_from_slice(ctx.fixed.as_bytes());
         candidate.push(0);
-        if crate::upcalls::reovim_upcall_l3_os_isdir(candidate.as_ptr()) {
+        if CStr::from_bytes_until_nul(&candidate)
+            .is_ok_and(crate::upcalls::reovim_upcall_l3_os_isdir)
+        {
             if !ctx.fixed.is_empty() {
                 fixed_buf.extend_from_slice(ctx.fixed.as_bytes());
                 if needs_separator(ctx.fixed.as_bytes(), flags) {

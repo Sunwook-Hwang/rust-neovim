@@ -382,10 +382,10 @@ impl Expansion<'_> {
                         let exists = if self.flags & ALLLINKS != 0 {
                             path_link_exists(buf)
                         } else {
-                            os_path_exists(buf)
+                            os_path_exists(CStr::from_ptr(buf.cast()))
                         };
                         if exists {
-                            let dir = os_isdir(buf);
+                            let dir = os_isdir(CStr::from_ptr(buf.cast()));
                             reovim_path_add_file_known(
                                 self.gap,
                                 CStr::from_ptr(buf.cast()),
@@ -402,10 +402,10 @@ impl Expansion<'_> {
                     let exists = if self.flags & ALLLINKS != 0 {
                         path_link_exists(buf)
                     } else {
-                        os_path_exists(buf)
+                        os_path_exists(CStr::from_ptr(buf.cast()))
                     };
                     if exists {
-                        let dir = os_isdir(buf);
+                        let dir = os_isdir(CStr::from_ptr(buf.cast()));
                         reovim_path_add_file_known(
                             self.gap,
                             CStr::from_ptr(buf.cast()),

@@ -418,7 +418,7 @@ impl<'a> Stream<'a> {
                     s.encoding = reovim_fileio_next_encoding(&mut self.next, &mut s.owned);
                 }
                 if !s.temp.is_null() {
-                    reovim_os_remove(s.temp);
+                    reovim_os_remove(CStr::from_ptr(s.temp.cast()));
                     reovim_xfree(s.temp.cast());
                     s.temp = ptr::null_mut();
                 }

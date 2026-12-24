@@ -15,7 +15,10 @@ use crate::{
         reovim_upcall_l3_regex_free_program as regex_free_program,
     },
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf};
 use reovim_base::{allocation, live_state};
 use reovim_base::{grapheme, render, utf8proc};
@@ -502,10 +505,10 @@ pub(crate) fn delete_wordlist() {
     };
     let mut file = [0u8; 4096];
     wordlist_filename(&mut file);
-    // SAFETY: `wl` and `file` are NUL-terminated paths on the main editor thread.
-    unsafe {
-        os_remove(wl.as_ptr());
-        os_remove(file.as_ptr());
+    for path in [wl.as_slice(), &file] {
+        if let Ok(path) = CStr::from_bytes_until_nul(path) {
+            os_remove(path);
+        }
     }
     let _ = take_int_wordlist();
 }

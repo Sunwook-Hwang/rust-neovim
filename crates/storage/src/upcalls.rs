@@ -11,6 +11,9 @@ use reovim_base::array_host::GArray;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l2_fs_os_file_mkdir(path: &core::ffi::CStr, mode: i32) -> i32;
+    pub safe fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32;
+    pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l2_undo_native_make_directory(directory: &core::ffi::CStr) -> bool;
 }
 
@@ -25,7 +28,6 @@ unsafe extern "C-unwind" {
     /// `os_fsync` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32;
     /// `os_remove` callback for `memfile`.
-    pub fn reovim_upcall_l3_os_remove(path: *const u8) -> i32;
     /// `block_size` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64;
     /// `link_exists` callback for `memfile`.
@@ -148,8 +150,6 @@ unsafe extern "C-unwind" {
     ) -> bool;
     pub fn reovim_upcall_l2_path_os_dirname(buf: *mut u8, len: usize) -> i32;
     pub fn reovim_upcall_l2_path_os_realpath(name: *const u8, buf: *mut u8, len: usize) -> *mut u8;
-    pub fn reovim_upcall_l3_os_isdir(name: *const u8) -> bool;
-    pub fn reovim_upcall_l3_os_path_exists(name: *const u8) -> bool;
     pub fn reovim_upcall_l2_path_os_file_is_readable(name: *const u8) -> bool;
     pub fn reovim_upcall_l2_path_os_fileid(path: *const u8, id: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_path_os_scandir(dir: *mut c_void, path: *const u8) -> bool;

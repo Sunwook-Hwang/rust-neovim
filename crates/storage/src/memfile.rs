@@ -5,7 +5,10 @@ use crate::{
         Map, reovim_map_del, reovim_map_destroy, reovim_map_get, reovim_map_put_ref, reovim_mh_get,
     },
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
 use reovim_base::typed_refs::{BufferIter, BufferRef, buf};
 const DIRTY: u32 = 1;
 const LOCKED: u32 = 2;
@@ -293,7 +296,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_close(m: *mut MemFile, delete: bool) {
             error(0);
         }
         if delete && !(*m).name.is_null() {
-            os_remove((*m).name);
+            os_remove(CStr::from_ptr((*m).name.cast()));
         }
         let count = (*m).blocks.set.hash.keys as usize;
         if count > 0 {
@@ -334,7 +337,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_close_file(buf: *mut c_void, getlines:
         }
         (*m).fd = -1;
         if !(*m).name.is_null() {
-            os_remove((*m).name);
+            os_remove(CStr::from_ptr((*m).name.cast()));
             reovim_mf_free_names(m);
         }
     }

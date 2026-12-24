@@ -71,12 +71,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_fopen(
     unsafe { crate::filesystem::reovim_os_fopen(path, flags) }
 }
 
-/// # Safety
-/// Forwards `reovim_os_remove` for `reovim-text::spell_dictionary`.
+/// Removes the file `path`; 0 or a negative libuv code.
 #[unsafe(export_name = "reovim_upcall_l3_os_remove")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_remove(path: *const u8) -> i32 {
-    // SAFETY: caller guarantees NUL-terminated `path`.
-    unsafe { crate::filesystem::operations::reovim_os_remove(path) }
+pub fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32 {
+    crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::unlink(path))
 }
 
 #[unsafe(export_name = "reovim_upcall_l3_log_open_memline_err")]
@@ -170,20 +168,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_verbose_leave() {
     unsafe { crate::spell::retired::verbose_leave() }
 }
 
-/// # Safety
-/// Forwards `filesystem::reovim_os_path_exists` for `reovim-text::spell_builder`.
+/// Whether `path` names something, links followed.
 #[unsafe(export_name = "reovim_upcall_l3_os_path_exists")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_path_exists(path: *const u8) -> bool {
-    // SAFETY: caller guarantees NUL-terminated `path`.
-    unsafe { crate::filesystem::reovim_os_path_exists(path) }
+pub fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool {
+    crate::runtime_rs::uv::fs::stat(path).is_ok()
 }
 
-/// # Safety
-/// Forwards `filesystem::reovim_os_isdir` for `reovim-text::spell_builder`.
+/// Whether `path` is a directory, links followed.
 #[unsafe(export_name = "reovim_upcall_l3_os_isdir")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_isdir(path: *const u8) -> bool {
-    // SAFETY: caller guarantees NUL-terminated `path`.
-    unsafe { crate::filesystem::reovim_os_isdir(path) }
+pub fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool {
+    crate::runtime_rs::uv::fs::stat(path).is_ok_and(|stat| stat.is_dir())
 }
 
 /// # Safety

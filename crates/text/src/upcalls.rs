@@ -2,8 +2,11 @@
 
 use core::ffi::c_void;
 
-// Rust values are lent here, so the Rust ABI is used; the definition is in `reovim-core`.
+// Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32;
+    pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> bool;
 }
 
@@ -25,7 +28,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     pub fn reovim_upcall_l3_text_fname(c: i32) -> bool;
     pub fn reovim_upcall_l3_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
-    pub fn reovim_upcall_l3_os_remove(path: *const u8) -> i32;
     pub fn reovim_upcall_l2s_ml_open(b: *mut c_void) -> i32;
     pub fn reovim_upcall_l2s_storage_open_file(b: *mut c_void);
     pub fn reovim_upcall_l2s_storage_close(b: *mut c_void, del: i32);
@@ -45,8 +47,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_rt_estack_pop();
     pub fn reovim_upcall_l3_verbose_enter();
     pub fn reovim_upcall_l3_verbose_leave();
-    pub fn reovim_upcall_l3_os_path_exists(path: *const u8) -> bool;
-    pub fn reovim_upcall_l3_os_isdir(path: *const u8) -> bool;
     pub fn reovim_upcall_l3_spell_sugfile_show(text: *const u8);
     pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;

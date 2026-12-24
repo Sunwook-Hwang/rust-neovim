@@ -525,10 +525,8 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_os_fopen;
     let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> *mut c_void =
         crate::upcall_exports_l3::reovim_upcall_l3_os_fopen;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l3_os_remove;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_os_remove;
+    let _: fn(&core::ffi::CStr) -> i32 = reovim_text::upcalls::reovim_upcall_l3_os_remove;
+    let _: fn(&core::ffi::CStr) -> i32 = crate::upcall_exports_l3::reovim_upcall_l3_os_remove;
     let _: unsafe extern "C-unwind" fn(*mut c_void) -> i32 =
         reovim_text::upcalls::reovim_upcall_l2s_ml_open;
     let _: unsafe extern "C-unwind" fn(*mut reovim_text::regex_types::Prog) =
@@ -570,14 +568,10 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn() = crate::upcall_exports_l3::reovim_upcall_l3_verbose_enter;
     let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_l3_verbose_leave;
     let _: unsafe extern "C-unwind" fn() = crate::upcall_exports_l3::reovim_upcall_l3_verbose_leave;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_os_path_exists;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_os_path_exists;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_os_isdir;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_os_isdir;
+    let _: fn(&core::ffi::CStr) -> bool = reovim_text::upcalls::reovim_upcall_l3_os_path_exists;
+    let _: fn(&core::ffi::CStr) -> bool = crate::upcall_exports_l3::reovim_upcall_l3_os_path_exists;
+    let _: fn(&core::ffi::CStr) -> bool = reovim_text::upcalls::reovim_upcall_l3_os_isdir;
+    let _: fn(&core::ffi::CStr) -> bool = crate::upcall_exports_l3::reovim_upcall_l3_os_isdir;
     let _: unsafe extern "C-unwind" fn(*const u8) =
         reovim_text::upcalls::reovim_upcall_l3_spell_sugfile_show;
     let _: unsafe extern "C-unwind" fn(*const u8) =
