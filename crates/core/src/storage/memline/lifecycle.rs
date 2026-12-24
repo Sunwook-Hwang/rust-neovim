@@ -369,6 +369,9 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
         0
     }
 }
+/// How many names another editor may take from under one buffer before the next directory is tried.
+const SWAP_RACES: u32 = 100;
+
 fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
     let b = buf_mut.as_ptr();
     // SAFETY: `buf_mut` guarantees a live writable `buf_T` owning a memfile on the main thread.
@@ -393,12 +396,22 @@ fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
         let directory = reovim_base::option_values::DIRECTORY.read();
         let mut directories = option_parts(directory.to_bytes());
         let mut found = false;
+        let mut lost_races = 0;
         while !directories.rest().is_empty() {
+            let same_directory = directories.clone();
             let name = super::native::find_swap_name(buf_mut, &mut directories, None, &mut found);
             if name.is_null() {
                 continue;
             }
-            if memfile::reovim_mf_open_file(m, name) == 1 {
+            let created = memfile::reovim_mf_open_file(m, name) == 1;
+            if !created && memfile::swap_name_taken(&*m) && lost_races < SWAP_RACES {
+                // Another editor was quicker with this name. nvim goes on to the next directory and
+                // stays without a swap file when there is none; the next name here is as good.
+                lost_races += 1;
+                directories = same_directory;
+                continue;
+            }
+            if created {
                 reovim_storage::large_file::reset_swap(buf_mut.as_ref());
                 (*m).dirty = 2;
                 reovim_storage_update_header(b, 1);

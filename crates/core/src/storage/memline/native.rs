@@ -574,16 +574,18 @@ pub(super) fn flush_input() {
     flush_buffers(FLUSH_TYPEAHEAD)
 }
 pub(super) fn make_directory(name: &core::ffi::CStr) {
-    if let Err(err) = std::fs::create_dir_all(cstr_to_path(name)) {
-        let mut msg = Vec::with_capacity(name.to_bytes().len() + 96);
-        msg.extend_from_slice(b"E303: Unable to create directory \"");
-        msg.extend_from_slice(name.to_bytes());
-        msg.extend_from_slice(b"\" for swap file, recovery impossible: ");
-        msg.extend_from_slice(err.to_string().as_bytes());
-        msg.push(0);
-        if let Ok(cstr) = core::ffi::CStr::from_bytes_until_nul(&msg) {
-            crate::message::emsg_cstr(cstr);
-        }
+    if let Err(error) = crate::filesystem::operations::mkdir_recurse(name, 0o755) {
+        message::semsg_bytes(
+            &[
+                b"E303: Unable to create directory \"",
+                error.failed.to_bytes(),
+                b"\" for swap file, recovery impossible: ",
+                crate::runtime_rs::uv::error::UvError(error.status)
+                    .message()
+                    .as_bytes(),
+            ]
+            .concat(),
+        );
     }
 }
 pub(super) fn selection_message(notice: SelectionNotice) {

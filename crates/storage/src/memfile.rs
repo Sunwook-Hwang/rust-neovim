@@ -271,6 +271,17 @@ pub unsafe extern "C-unwind" fn reovim_mf_open(name: *mut u8, flags: i32) -> *mu
         m
     }
 }
+#[cfg(not(windows))]
+const UV_EEXIST: i32 = -17;
+#[cfg(windows)]
+const UV_EEXIST: i32 = -4075;
+/// Whether opening the file of `m` failed because the name is in use: another editor made the file
+/// after this one had found the name free.
+pub fn swap_name_taken(m: &MemFile) -> bool {
+    m.fd == UV_EEXIST
+}
+/// Creates the file `name` for `m`. Only a name that nobody uses is taken, not even a symbolic link:
+/// `O_EXCL` leaves that to the system, so no other editor can come in between.
 /// # Safety
 /// m is live and name is an allocated filename consumed by open.
 pub unsafe extern "C-unwind" fn reovim_mf_open_file(m: *mut MemFile, name: *mut u8) -> i32 {
@@ -840,14 +851,9 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
     unsafe {
         reovim_mf_set_names(m, name);
         assert!(!(*m).name.is_null());
-        if flags & OPEN_FLAGS[3] != 0 && link_exists(CStr::from_ptr((*m).name.cast())) {
-            (*m).fd = -1;
-            error(6);
-        } else {
-            flags |= OPEN_FLAGS[4];
-            (*m).open_flags = flags;
-            (*m).fd = os_open((*m).name, flags, 0o600);
-        }
+        flags |= OPEN_FLAGS[4];
+        (*m).open_flags = flags;
+        (*m).fd = os_open((*m).name, flags, 0o600);
         if (*m).fd < 0 {
             reovim_mf_free_names(m);
             return false;
@@ -864,7 +870,7 @@ use crate::filesystem_descriptors::reovim_os_open as os_open;
 use crate::upcalls::{
     reovim_upcall_l2_mf_block_size as block_size,
     reovim_upcall_l2_mf_full_name_save as FullName_save, reovim_upcall_l2_mf_os_fsync as os_fsync,
-    reovim_upcall_l2_path_link_exists as link_exists, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
+    reovim_upcall_l2s_ml_get_buf as ml_get_buf,
     reovim_upcall_l2s_storage_open_file as ml_open_file, reovim_upcall_l3_os_remove as os_remove,
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
     reovim_upcall_l5i_os_char_avail as os_char_avail,
@@ -891,7 +897,6 @@ fn error(kind: i32) {
         3 => perror("E295: Read error in swap file"),
         4 => perror("E296: Seek error in swap file write"),
         5 => emit_err(b"E297: Write error in swap file"),
-        6 => emit_err(b"E300: Swap file already exists (symlink attack?)"),
         _ => {}
     }
 }
