@@ -187,10 +187,13 @@ pub(crate) unsafe fn reovim_add_menu_path(
                 failed = true;
                 break;
             }
+            let shown = crate::options::bytes(displayed);
+            let wanted = [name, shown].map(MenuPart::new);
+            let wanted = &wanted[usize::from(shown == name)..];
             let mut lower = link;
             menu = *link;
             while !menu.is_null() {
-                if (*menu).matches(name) || (*menu).matches(crate::options::bytes(displayed)) {
+                if wanted.iter().any(|part| (*menu).matches(part)) {
                     if last && !(*menu).children.is_null() {
                         if !*(&raw const crate::startup::globals_retired::sys_menu).cast::<bool>() {
                             retired::reovim_menu_native_registry_error(1, ptr::null());
@@ -243,6 +246,7 @@ pub(crate) unsafe fn reovim_add_menu_path(
                         reovim_xmemdupz(english.as_ptr().cast(), english.len()).cast();
                     (*menu).english_displayed = reovim_menu_text(english, None, None);
                 }
+                (*menu).set_keys();
                 (*menu).priority = *priorities.add(priority);
                 (*menu).parent = parent;
                 (*menu).next = *lower;

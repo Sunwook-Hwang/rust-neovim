@@ -1,5 +1,5 @@
 //! Menu completion preserves the two independent Native iteration cursors.
-use super::ownership::{Menu, Siblings, menu_path_parts, with_root_menus};
+use super::ownership::{Menu, Siblings, menu_path_parts, named, with_root_menus};
 use super::retired;
 use crate::options::bytes;
 use core::{cell::RefCell, ptr};
@@ -133,7 +133,7 @@ fn completion_level(path: &[u8], modes: i32) -> Option<*mut Menu> {
     with_root_menus(|mut roots| {
         let mut menu = roots.next();
         for (index, part) in parts.iter().enumerate() {
-            let found = Siblings::from_first(menu).find(|menu| menu.matches(part))?;
+            let found = Siblings::from_first(menu).find(named(part))?;
             if (index + 1 < parts.len() && !found.has_children()) || found.modes & modes == 0 {
                 return None;
             }

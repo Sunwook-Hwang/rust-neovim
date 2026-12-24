@@ -1,7 +1,7 @@
 //! Menu string allocation, translations and alias-aware destruction.
 use super::{retired, translation};
 use crate::allocation::reovim_xmemdupz;
-use core::ptr;
+use core::{ffi::CStr, ptr};
 #[repr(C)]
 pub struct Menu {
     pub modes: i32,
@@ -19,6 +19,8 @@ pub struct Menu {
     pub children: *mut Menu,
     pub parent: *mut Menu,
     pub next: *mut Menu,
+    /// [`MenuPart::key`] of the name, the displayed text and their English forms.
+    pub keys: [u32; 4],
 }
 impl Default for Menu {
     fn default() -> Self {
@@ -38,8 +40,31 @@ impl Default for Menu {
             children: ptr::null_mut(),
             parent: ptr::null_mut(),
             next: ptr::null_mut(),
+            keys: [0; 4],
         }
     }
+}
+/// A component of a menu path to look for among sibling menus.
+pub(crate) struct MenuPart<'a> {
+    text: &'a [u8],
+    key: u32,
+}
+impl<'a> MenuPart<'a> {
+    pub(crate) fn new(text: &'a [u8]) -> Self {
+        // FNV-1a over what `menu_namecmp_bytes` compares: the text in front of a TAB.
+        let key = text
+            .iter()
+            .take_while(|&&byte| byte != b'\t')
+            .fold(0x811c_9dc5_u32, |key, &byte| {
+                (key ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+            });
+        Self { text, key }
+    }
+}
+/// Whether a menu is the one that `part` of a menu path names, for a search in a sibling list.
+pub(crate) fn named(part: &[u8]) -> impl Fn(&&Menu) -> bool + '_ {
+    let part = MenuPart::new(part);
+    move |menu| menu.matches(&part)
 }
 /// The menus of one sibling list, following `next` from its first node.
 pub(crate) struct Siblings<'a> {
@@ -98,13 +123,12 @@ impl Menu {
     /// The menu path component (`name` is always set on a tree node).
     pub(crate) fn name_bytes(&self) -> &[u8] {
         // SAFETY: Tree nodes own a NUL-terminated `name` for their whole life.
-        unsafe { core::ffi::CStr::from_ptr(self.name.cast()) }.to_bytes()
+        unsafe { CStr::from_ptr(self.name.cast()) }.to_bytes()
     }
     /// The displayed text, when the node has one.
-    pub(crate) fn displayed_cstr(&self) -> Option<&core::ffi::CStr> {
+    pub(crate) fn displayed_cstr(&self) -> Option<&CStr> {
         // SAFETY: A non-null `displayed` is a NUL-terminated string owned by the node.
-        (!self.displayed.is_null())
-            .then(|| unsafe { core::ffi::CStr::from_ptr(self.displayed.cast()) })
+        (!self.displayed.is_null()).then(|| unsafe { CStr::from_ptr(self.displayed.cast()) })
     }
 }
 impl Menu {
@@ -117,21 +141,34 @@ impl Menu {
     }
     /// Whether one menu path component names this menu (translated, displayed or English
     /// spelling, ignoring any `<Tab>` accelerator text).
-    pub(crate) fn matches(&self, part: &[u8]) -> bool {
-        let english = (!self.english.is_null()).then(|| {
+    pub(crate) fn matches(&self, part: &MenuPart<'_>) -> bool {
+        self.keys.contains(&part.key) && self.has_name(part.text)
+    }
+    /// Notes the keys of the names, which stay the same for the life of the menu.
+    pub(crate) fn set_keys(&mut self) {
+        let key = |text: &[u8]| MenuPart::new(text).key;
+        let displayed = self.displayed_cstr().map_or(&[][..], CStr::to_bytes);
+        let mut keys = [key(self.name_bytes()), key(displayed), 0, 0];
+        if let Some((english, displayed)) = self.english_bytes() {
+            (keys[2], keys[3]) = (key(english), key(displayed));
+        }
+        self.keys = keys;
+    }
+    fn english_bytes(&self) -> Option<(&[u8], &[u8])> {
+        (!self.english.is_null()).then(|| {
             // SAFETY: A non-null `english` and its `english_displayed` are NUL-terminated
             // strings owned by the node.
             unsafe {
                 (
-                    core::ffi::CStr::from_ptr(self.english.cast()).to_bytes(),
-                    core::ffi::CStr::from_ptr(self.english_displayed.cast()).to_bytes(),
+                    CStr::from_ptr(self.english.cast()).to_bytes(),
+                    CStr::from_ptr(self.english_displayed.cast()).to_bytes(),
                 )
             }
-        });
-        let displayed = self
-            .displayed_cstr()
-            .map_or(&[][..], core::ffi::CStr::to_bytes);
-        super::menu_name_equal_bytes(part, self.name_bytes(), displayed, english)
+        })
+    }
+    fn has_name(&self, part: &[u8]) -> bool {
+        let displayed = self.displayed_cstr().map_or(&[][..], CStr::to_bytes);
+        super::menu_name_equal_bytes(part, self.name_bytes(), displayed, self.english_bytes())
     }
 }
 /// Splits a menu path at its unescaped dots and drops the backslash and CTRL-V escapes, as

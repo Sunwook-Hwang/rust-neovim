@@ -1,7 +1,7 @@
 //! Menu tree navigation and recursive mode changes keep Native error services.
 use super::ownership::{
-    Menu, Siblings, SiblingsMut, menu_path_parts, reovim_free_menu, reovim_free_menu_string,
-    with_root_menus,
+    Menu, MenuPart, Siblings, SiblingsMut, menu_path_parts, named, reovim_free_menu,
+    reovim_free_menu_string, with_root_menus,
 };
 use super::retired::MenuTreeError;
 use core::{cell::Cell, ffi::CStr, ptr};
@@ -54,9 +54,10 @@ pub(crate) fn menu_enable_recurse(
     let (part, rest) = parts
         .split_first()
         .map_or((&[][..], &[][..]), |(part, rest)| (part.as_slice(), rest));
+    let wanted = MenuPart::new(part);
     let every = part.first().is_none_or(|&byte| byte == b'*');
     for menu in SiblingsMut::from_first(Some(first)) {
-        if !every && !menu.matches(part) {
+        if !every && !menu.matches(&wanted) {
             continue;
         }
         if !rest.is_empty() {
@@ -93,6 +94,7 @@ pub(crate) unsafe fn reovim_remove_menu(
     let (part, rest) = parts
         .split_first()
         .map_or((&[][..], &[][..]), |(part, rest)| (part.as_slice(), rest));
+    let wanted = MenuPart::new(part);
     unsafe {
         if (*link).is_null() {
             return 1;
@@ -103,7 +105,7 @@ pub(crate) unsafe fn reovim_remove_menu(
             if menu.is_null() {
                 break;
             }
-            if part.is_empty() || (*menu).matches(part) {
+            if part.is_empty() || (*menu).matches(&wanted) {
                 if !rest.is_empty() && (*menu).children.is_null() {
                     if !silent {
                         MenuTreeError::NotSubmenu.report();
@@ -171,7 +173,7 @@ pub(crate) fn reovim_find_menu<'a>(
     let mut menu = first;
     for (index, part) in parts.iter().enumerate() {
         let last = index + 1 == parts.len();
-        let Some(found) = Siblings::from_first(menu).find(|menu| menu.matches(part)) else {
+        let Some(found) = Siblings::from_first(menu).find(named(part)) else {
             MenuTreeError::NoMenu(part).report();
             return None;
         };
@@ -202,7 +204,7 @@ pub(crate) fn reovim_menu_getbyname(path: &CStr) -> *mut Menu {
         let mut menu = roots.next();
         for (index, part) in parts.iter().enumerate() {
             let last = index + 1 == parts.len();
-            let Some(found) = Siblings::from_first(menu).find(|menu| menu.matches(part)) else {
+            let Some(found) = Siblings::from_first(menu).find(named(part)) else {
                 return Ok(None);
             };
             if last && found.has_children() {
@@ -237,7 +239,7 @@ pub fn reovim_menu_find(path: &CStr) -> *mut Menu {
         let mut menu = roots.next();
         for (index, part) in parts.iter().enumerate() {
             let last = index + 1 == parts.len();
-            let Some(found) = Siblings::from_first(menu).find(|menu| menu.matches(part)) else {
+            let Some(found) = Siblings::from_first(menu).find(named(part)) else {
                 return Ok(None);
             };
             if !found.has_children() {

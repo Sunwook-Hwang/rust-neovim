@@ -1,5 +1,5 @@
 //! Menu metadata traversal composes the existing Rust Vimscript containers.
-use super::ownership::{Menu, Siblings};
+use super::ownership::{Menu, Siblings, named};
 use super::retired;
 use super::tree::reovim_find_menu;
 use crate::allocation::reovim_xstrdup;
@@ -221,7 +221,7 @@ pub(crate) fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
         super::ownership::with_root_menus(|mut roots| {
             let mut menu = roots.next();
             for (index, part) in parts.iter().enumerate() {
-                menu = Siblings::from_first(menu).find(|menu| menu.matches(part));
+                menu = Siblings::from_first(menu).find(named(part));
                 match menu {
                     Some(found) if index + 1 < parts.len() => menu = found.first_child(),
                     _ => break,
