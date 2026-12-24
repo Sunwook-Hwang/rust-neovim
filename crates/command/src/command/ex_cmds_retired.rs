@@ -124,8 +124,6 @@ pub(super) use crate::autocmd::retired::augroup_exists;
 pub(super) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
 #[cfg(any(target_os = "macos", windows))]
 use crate::paths::retired::entry_path_fix_case as path_fix_case;
-pub(super) use crate::search::patterns::retired::entry_get_search_pat as get_search_pat;
-pub(super) use crate::search::patterns::retired::entry_last_search_pat as last_search_pat;
 pub(super) use crate::search::patterns::retired::entry_save_re_pat as save_re_pat;
 pub(super) use crate::storage::buffer_retired::bt_help;
 pub(super) use crate::storage::memline::native::makeswapname;
@@ -143,7 +141,6 @@ pub(super) use crate::arglist::retired::set_arglist;
 use crate::autocmd::retired::apply_autocmds_retval;
 pub(super) use crate::autocmd::retired::do_doautocmd;
 pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
-pub(super) use crate::search::patterns::retired::entry_search_regcomp as search_regcomp;
 pub(super) use crate::spell::retired::entry_parse_spelllang as parse_spelllang;
 pub(super) use crate::storage::buffer_retired::buf_ensure_loaded;
 pub(super) use crate::storage::buffer_retired::buf_freeall;

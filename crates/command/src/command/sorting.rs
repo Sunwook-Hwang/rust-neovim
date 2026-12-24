@@ -134,7 +134,8 @@ std::thread_local! {
     static COMPARED: RefCell<[Vec<u8>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
 }
 
-use super::ex_cmds_retired::{fast_breakcheck, last_search_pat, mark_adjust, strtod, vim_regfree};
+use super::ex_cmds_retired::{fast_breakcheck, mark_adjust, strtod, vim_regfree};
+use crate::search::patterns::state::last_used_pattern;
 
 /// The compiled pattern of `:sort /pat/` or `:uniq /pat/`.
 struct KeyPattern(Match);
@@ -204,17 +205,11 @@ fn read_key_pattern(text: &[u8]) -> Option<(KeyPattern, usize)> {
         return None;
     }
     let pattern = if len == 0 {
-        // SAFETY: The last search pattern is null or NUL-terminated, and compiling it does not
-        // replace it.
-        let last = unsafe {
-            let last = last_search_pat();
-            (!last.is_null()).then(|| CStr::from_ptr(last.cast()))
-        };
-        let Some(last) = last else {
+        let Some(last) = last_used_pattern() else {
             sort_error(c"E35: No previous regular expression");
             return None;
         };
-        KeyPattern::compile(last)
+        KeyPattern::compile(last.as_cstr())
     } else {
         KeyPattern::compile(&CString::new(&rest[..len]).ok()?)
     };

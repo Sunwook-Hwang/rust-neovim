@@ -1,6 +1,6 @@
 //! The compiled pattern of a command that works on whole lines: `:global` and `:substitute`.
 use super::{
-    ex_cmds_retired::{re_multiline, search_regcomp, vim_regfree},
+    ex_cmds_retired::{re_multiline, vim_regfree},
     ranges::{cur_buffer, cur_window, live_buffer},
 };
 use crate::{
@@ -8,10 +8,10 @@ use crate::{
         Matched, MultiMatch, Pos, Replacement, SubOptions, append_replacement,
         reovim_vim_regexec_multi,
     },
+    search::patterns::{SharedText, compile_line_pattern},
     storage::parallel_search::{ScanOutcome, parse_simple_pattern, scan_matching_lines},
 };
-use core::{ffi::CStr, ptr};
-use std::ffi::CString;
+use core::ffi::CStr;
 
 /// The remembered pattern an empty pattern stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +89,7 @@ impl Deadline {
 /// A compiled pattern and the match it found last. It owns the program.
 pub(crate) struct LinePattern {
     state: MultiMatch,
-    text: CString,
+    text: SharedText,
     multiline: bool,
 }
 
@@ -98,28 +98,15 @@ impl LinePattern {
     /// says. `None` after the engine reported why it can not.
     pub(crate) fn compile(pattern: &CStr, last: LastPattern, purpose: Purpose) -> Option<Self> {
         let mut state = super::ex_docmd_retired::empty_multi_match();
-        let mut used = ptr::null_mut();
-        // SAFETY: `pattern` is NUL-terminated and only read. After a success `used` is `pattern` or
-        // the remembered pattern, copied before anything can replace it, and `prog` is live.
-        let (text, multiline) = unsafe {
-            let source = pattern.as_ptr().cast_mut().cast();
-            if search_regcomp(
-                source,
-                pattern.count_bytes(),
-                &mut used,
-                purpose.saved_as(),
-                last as i32,
-                purpose.options(),
-                &raw mut state,
-            ) == 0
-            {
-                return None;
-            }
-            (
-                CStr::from_ptr(used.cast()).to_owned(),
-                re_multiline(state.prog.cast()) != 0,
-            )
-        };
+        let text = compile_line_pattern(
+            pattern,
+            purpose.saved_as(),
+            last as i32,
+            purpose.options(),
+            &mut state,
+        )?;
+        // SAFETY: Compiling succeeded, so `prog` is live.
+        let multiline = unsafe { re_multiline(state.prog.cast()) } != 0;
         Some(Self {
             state,
             text,
@@ -129,7 +116,7 @@ impl LinePattern {
 
     /// The pattern as it was compiled: the remembered one for an empty pattern.
     pub(crate) fn text(&self) -> &CStr {
-        &self.text
+        self.text.as_cstr()
     }
 
     pub(crate) fn set_ignore_case(&mut self, ignore: bool) {
@@ -235,7 +222,7 @@ impl LinePattern {
     fn scan_text(&mut self, first: i32, last: i32) -> ScanOutcome<Vec<i32>> {
         let text = self.text.clone();
         let simple = (!self.multiline)
-            .then(|| parse_simple_pattern(text.to_bytes(), self.state.ic != 0))
+            .then(|| parse_simple_pattern(text.as_cstr().to_bytes(), self.state.ic != 0))
             .flatten();
         let Some(simple) = simple else {
             return ScanOutcome::Fallback;

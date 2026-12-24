@@ -583,14 +583,14 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
                 super::reovim_dis_msg(name, false);
             }
         }
-        let search = super::retired::last_search_pat();
-        if !search.is_null()
+        if let Some(search) = crate::search::patterns::state::last_used_pattern()
+            && let search = search.as_cstr().as_ptr().cast_mut().cast()
             && (argument.is_null() || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'/'))
             && !reovim_base::editor_globals::got_int()
             && !filter(search)
         {
             put_string(c"\n  c  \"/   ".as_ptr().cast());
-            super::reovim_dis_msg(super::retired::last_search_pat(), false);
+            super::reovim_dis_msg(search, false);
         }
         super::with_expr_line_cstr(|expr| {
             if let Some(expression) = expr

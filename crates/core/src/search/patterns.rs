@@ -108,7 +108,12 @@ fn write_cursor(pos: crate::value::mbyte::Position) {
         .write(reovim_base::typed_refs::win::CURSOR, pos);
 }
 /// Remembers `text` in the slot. Returns whether matches shown on the screen are now stale.
-fn store_re_pat(slot: retired::PatternSlot, text: &SharedText, magic: bool, timestamp: u64) -> bool {
+fn store_re_pat(
+    slot: retired::PatternSlot,
+    text: &SharedText,
+    magic: bool,
+    timestamp: u64,
+) -> bool {
     retired::update_slot(slot, |pat| {
         *pat = Pattern {
             text: Some(text.clone()),
@@ -126,9 +131,7 @@ fn store_re_pat(slot: retired::PatternSlot, text: &SharedText, magic: bool, time
 /// `save_re_pat()`: remembers a pattern that was given, not one that the slot already holds.
 fn save_re_pat(slot: retired::PatternSlot, text: &SharedText, magic: bool) {
     if store_re_pat(slot, text, magic, time()) {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
-            self::retired::UPD_SOME_VALID,
-        );
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(self::retired::UPD_SOME_VALID);
     }
     crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
 }
@@ -170,7 +173,9 @@ fn restore_search_patterns() {
         retired::saved_index().load(core::sync::atomic::Ordering::Relaxed),
         core::sync::atomic::Ordering::Relaxed,
     );
-    crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(retired::saved_highlight().load(core::sync::atomic::Ordering::Relaxed));
+    crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(
+        retired::saved_highlight().load(core::sync::atomic::Ordering::Relaxed),
+    );
 }
 export_safe_abi!(reovim_restore_search_patterns,restore_search_patterns,() -> ());
 fn save_last_search_pattern() {
@@ -660,6 +665,17 @@ fn search_regcomp(
     matched.prog = unsafe { crate::regex::reovim_vim_regcomp(text.as_c_ptr(), i32::from(magic)) };
     (!matched.prog.is_null()).then_some(text)
 }
+/// Compiles the pattern of a command on lines, as [`search_regcomp`] does.
+pub fn compile_line_pattern(
+    pattern: &core::ffi::CStr,
+    save: i32,
+    which: i32,
+    options: i32,
+    matched: &mut crate::regex::MultiMatch,
+) -> Option<SharedText> {
+    let pattern = PatternText::whole(pattern.to_bytes());
+    search_regcomp(pattern, save, which, options, matched)
+}
 /// # Safety
 /// Arguments and C-owned pattern slots satisfy the pinned search compilation contract.
 pub unsafe fn reovim_search_regcomp(
@@ -1062,15 +1078,7 @@ fn is_zero_width(
         }
     };
     let mut matched = empty_multi_match();
-    if search_regcomp(
-        PatternText::whole(pat_bytes),
-        0,
-        0,
-        0x400,
-        &mut matched,
-    )
-    .is_none()
-    {
+    if search_regcomp(PatternText::whole(pat_bytes), 0, 0, 0x400, &mut matched).is_none() {
         return -1;
     }
     matched.start[0].col = -1;
@@ -2287,7 +2295,9 @@ fn searchit_impl<const COUNT_ONLY: bool>(
             .is_none()
         {
             if options & 0x0c != 0 && !crate::regex::rc_did_emsg() {
-                search_error(SearchErrorKind::InvalidString(compiled_cstr(&retired::compiled())));
+                search_error(SearchErrorKind::InvalidString(compiled_cstr(
+                    &retired::compiled(),
+                )));
             }
             if !COUNT_ONLY && let Some(r) = reusable {
                 *r = clone_multi_match(&local);

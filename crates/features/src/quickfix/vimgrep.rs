@@ -210,14 +210,17 @@ fn initialize(m: &mut MultiMatch, s: *mut u8) {
     m.maxcol = 0;
     // SAFETY: `m` is a valid writable `MultiMatch` and `s` is null or NUL-terminated.
     unsafe {
-        let mut pattern = s;
-        if pattern.is_null() || *pattern == 0 {
-            pattern = state::reovim_search_last_used_pattern();
-            if pattern.is_null() {
+        let last;
+        let pattern = if s.is_null() || *s == 0 {
+            last = state::last_used_pattern();
+            let Some(last) = &last else {
                 VimgrepError::NoPreviousRegex.emit();
                 return;
-            }
-        }
+            };
+            last.as_cstr().as_ptr().cast_mut().cast()
+        } else {
+            s
+        };
         m.prog = regex::reovim_vim_regcomp(pattern, RE_MAGIC);
         m.ic = i32::from(reovim_base::option_values::IGNORECASE.get());
     }

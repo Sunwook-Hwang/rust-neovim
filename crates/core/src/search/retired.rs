@@ -84,7 +84,6 @@ thread_local! {
 static saved_spats_last_idx: AtomicI32 = AtomicI32::new(0);
 static saved_spats_no_hlsearch: AtomicBool = AtomicBool::new(false);
 
-
 static SAVE_LEVEL: AtomicI32 = AtomicI32::new(0);
 static did_save_last_search_spat: AtomicI32 = AtomicI32::new(0);
 static saved_last_idx: AtomicI32 = AtomicI32::new(0);

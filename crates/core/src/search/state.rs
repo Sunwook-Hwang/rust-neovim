@@ -81,9 +81,13 @@ pub fn reovim_search_set_character_direction(direction: i32) {
 pub fn reovim_search_set_character_until(until: i32) {
     super::retired::last_until().store(until != 0, Ordering::Relaxed);
 }
-pub fn reovim_search_last_used_pattern() -> *mut u8 {
+/// The pattern used last, for searching or for ":s".
+pub fn last_used_pattern() -> Option<SharedText> {
     let slot = PatternSlot::from_index(super::retired::last_index().load(Ordering::Relaxed));
-    super::retired::read_slot(slot, |pat| lent(pat.text.as_ref()))
+    super::retired::read_slot(slot, |pat| pat.text.clone())
+}
+pub fn reovim_search_last_used_pattern() -> *mut u8 {
+    lent(last_used_pattern().as_ref())
 }
 pub fn reovim_search_reset_direction() {
     reovim_search_set_direction(i32::from(b'/'));
@@ -134,7 +138,9 @@ pub fn remember_pattern(substitute: bool, mut pat: Pattern) {
     if substitute {
         pat.offset = Offset::NONE;
     }
-    super::retired::update_slot(PatternSlot::from_is_substitute(substitute), |slot| *slot = pat);
+    super::retired::update_slot(PatternSlot::from_is_substitute(substitute), |slot| {
+        *slot = pat
+    });
     if !substitute {
         reovim_search_set_forward();
     }
@@ -146,7 +152,9 @@ export!(reovim_search_get_substitute, (pat: *mut SearchPattern) -> (), {
     *pat = remembered_pattern(true).as_c_layout();
 });
 pub fn reovim_search_pattern_timestamp(substitute: bool) -> u64 {
-    super::retired::read_slot(PatternSlot::from_is_substitute(substitute), |pat| pat.timestamp)
+    super::retired::read_slot(PatternSlot::from_is_substitute(substitute), |pat| {
+        pat.timestamp
+    })
 }
 pub fn reovim_search_pattern_cleared(substitute: bool) -> bool {
     super::retired::read_slot(PatternSlot::from_is_substitute(substitute), |pat| {
