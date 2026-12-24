@@ -3440,8 +3440,8 @@ fn win_init_live(new_win: &mut LiveWindowMut<'_>, old_win: LiveWindow<'_>, flags
         }
         copy_live_string(new_win, old_win, win::LOCALDIR);
         copy_live_string(new_win, old_win, win::PREVDIR);
-        if **super::SPLIT_KEEP != b'c' {
-            if **super::SPLIT_KEEP == b't' {
+        if reovim_base::option_values::SPLITKEEP.first_byte() != b'c' {
+            if reovim_base::option_values::SPLITKEEP.first_byte() == b't' {
                 new_win.write(win::SKIPCOL, old_win.read(win::SKIPCOL));
             }
             new_win.write(win::BOTLINE, old_win.read(win::BOTLINE));

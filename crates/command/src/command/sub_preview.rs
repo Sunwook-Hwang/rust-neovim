@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     decoration::MarkPos,
-    startup::globals_retired::{p_icm, p_shm},
+    startup::globals_retired::p_shm,
     storage::memline::native::with_buf_line,
     value::{mbyte::Position, window::frame::direct::buflist_findnr},
 };
@@ -42,7 +42,7 @@ fn string_option(option: &SyncCell<Align8<8>>) -> CString {
 
 /// Whether 'inccommand' asks for a preview.
 pub(super) fn is_enabled() -> bool {
-    !string_option(&p_icm).is_empty()
+    reovim_base::option_values::INCCOMMAND.first_byte() != 0
 }
 
 /// Stops previews, because one took too long.
@@ -177,7 +177,7 @@ pub(super) fn show(
     update_topline();
     let highlight = highlight_group();
     let changed = live_buffer();
-    let split = string_option(&p_icm).to_bytes().starts_with(b"s")
+    let split = reovim_base::option_values::INCCOMMAND.first_byte() == b's'
         && (first, last) != (old_cursor.line, old_cursor.line);
     if split && !results.is_empty() {
         let buffer = preview_buffer(target.buffer);

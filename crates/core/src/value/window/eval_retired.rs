@@ -429,27 +429,24 @@ pub(crate) extern "C" fn reovim_window_send_external_position(grid: i32, win: i3
     ui_call_win_external_pos(i64::from(grid), win)
 }
 pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
-    // SAFETY: Reads main-thread langmap/input state globals; `langmap_mapchar` has 256 entries.
-    unsafe {
-        // LANGMAP_ADJUST(key, true)
-        if **p_langmap.get().cast_const().cast::<*mut u8>() != 0
-            && (reovim_base::option_values::LANGREMAP.get()
-                || if reovim_base::editor_globals::vgetc_busy() != 0 {
-                    typebuf_maplen() == 0
-                } else {
-                    reovim_base::editor_globals::key_typed()
-                })
-            && !reovim_base::editor_globals::key_stuffed()
-            && key >= 0
-        {
-            key = if let Some(idx) = langmap_key_in_ascii_table(key) {
-                i32::from(reovim_base::editor_globals::langmap_mapchar(idx as u8))
+    // LANGMAP_ADJUST(key, true)
+    if reovim_base::option_values::LANGMAP.first_byte() != 0
+        && (reovim_base::option_values::LANGREMAP.get()
+            || if reovim_base::editor_globals::vgetc_busy() != 0 {
+                typebuf_maplen() == 0
             } else {
-                langmap_adjust_mb(key)
-            };
-        }
-        key
+                reovim_base::editor_globals::key_typed()
+            })
+        && !reovim_base::editor_globals::key_stuffed()
+        && key >= 0
+    {
+        key = if let Some(idx) = langmap_key_in_ascii_table(key) {
+            i32::from(reovim_base::editor_globals::langmap_mapchar(idx as u8))
+        } else {
+            langmap_adjust_mb(key)
+        };
     }
+    key
 }
 pub(crate) extern "C" fn reovim_window_view_quickfix() {
     qf_view_result(true)
@@ -917,8 +914,6 @@ pub(crate) use crate::startup::globals_retired::lastbuf;
 use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::msg_grid_adj;
 pub(crate) use crate::startup::globals_retired::no_mapping;
-use crate::startup::globals_retired::p_langmap;
-pub(crate) use crate::startup::globals_retired::p_spk;
 use crate::startup::globals_retired::prevwin;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]

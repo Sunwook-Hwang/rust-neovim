@@ -52,7 +52,7 @@ fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
 pub fn language(character: i32, condition: bool) -> i32 {
     // SAFETY: Single-threaded editor runtime; input state and language tables are live.
     unsafe {
-        if **super::mapping::host::language_option() == 0
+        if reovim_base::option_values::LANGMAP.first_byte() == 0
             || !condition
             || (!reovim_base::option_values::LANGREMAP.get()
                 && if reovim_base::editor_globals::vgetc_busy() != 0 {

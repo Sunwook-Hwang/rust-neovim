@@ -778,7 +778,7 @@ pub(in crate::value::normal_mode) fn redo(count: i32, old_redo: bool) -> bool {
 pub(in crate::value::normal_mode) fn read_select_register() {
     let _no_mapping = NoMappingGuard::enter();
     let mut reg = crate::input::buffer::reovim_plain_vgetc();
-    let langmap_nonempty = with_option_bytes(&globals::p_langmap, |b| !b.is_empty());
+    let langmap_nonempty = reovim_base::option_values::LANGMAP.first_byte() != 0;
     let vgetc_busy = reovim_base::editor_globals::vgetc_busy() != 0;
     let typebuf_maplen_zero = vgetc_busy && crate::input::buffer::reovim_typebuf_maplen() == 0;
     if langmap_should_adjust(

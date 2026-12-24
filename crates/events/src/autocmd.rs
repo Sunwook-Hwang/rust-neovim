@@ -247,11 +247,11 @@ pub fn reovim_autocmd_event_name(event: i32, _h: *const core::ffi::c_void) -> *c
 }
 metadata!(reovim_autocmd_event_ignored, (event: i32, input: *mut u8) -> bool, {
     let bytes = CStr::from_ptr(input.cast()).to_bytes();
-    is_event_ignored(event, bytes, input == *IGNORED)
+    is_event_ignored(event, bytes, core::ptr::eq(input, reovim_base::option_values::EVENTIGNORE.read().as_ptr().cast()))
 });
 metadata!(reovim_autocmd_check_ignored, (input: *mut u8) -> i32, {
     let bytes = CStr::from_ptr(input.cast()).to_bytes();
-    i32::from(check_eventignore(bytes, input != *IGNORED))
+    i32::from(check_eventignore(bytes, !core::ptr::eq(input, reovim_base::option_values::EVENTIGNORE.read().as_ptr().cast())))
 });
 metadata!(reovim_autocmd_local_number, (pattern: *const u8, size: i32) -> i32, {
     let slice = if size > 0 {
@@ -286,11 +286,6 @@ crate::foundations::layout!(
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
-/// `&p_ei`
-pub(crate) const IGNORED: *const *mut u8 = crate::startup::globals_retired::p_ei
-    .get()
-    .cast_const()
-    .cast();
 /// `&curbuf`
 pub(crate) const CURRENT_BUFFER: *const *mut c_void = crate::startup::globals_retired::curbuf
     .get()

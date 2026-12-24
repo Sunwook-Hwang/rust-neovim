@@ -248,23 +248,24 @@ pub fn reovim_qf_open_quick_file(number: i32) {
 }
 
 /// Opens a split window for jumping to a quickfix/location-list entry.
-pub(crate) fn reovim_qf_open_file(reference: *mut Stack) -> i32 {
+/// Returns the emptied 'switchbuf', or `None` when no window could be opened.
+pub(crate) fn reovim_qf_open_file(
+    reference: *mut Stack,
+) -> Option<reovim_base::option_text::OverriddenOption> {
     let flags = 0x80 | if reference.is_null() { 0 } else { 0x100 };
-    // SAFETY: `p_swb` is a live main-thread global; `win_split` runs on the main thread.
-    unsafe {
-        if window::reovim_win_split(0, flags) == 0 {
-            return 0;
-        }
-        *retired::p_swb_ptr() = host::empty_option();
-        reovim_base::editor_globals::SWB_FLAGS.set(0);
+    // SAFETY: `win_split` runs on the main thread.
+    if unsafe { window::reovim_win_split(0, flags) } == 0 {
+        return None;
     }
+    let blanked = reovim_base::option_values::SWITCHBUF.blank();
+    reovim_base::editor_globals::SWB_FLAGS.set(0);
     reset();
     if !reference.is_null()
         && let Some(curwin) = host::curwin_live()
     {
         lifecycle::reovim_qf_set_location(curwin.as_ptr(), reference);
     }
-    1
+    Some(blanked)
 }
 
 fn build_local_option_value(text: Option<&'static CStr>) -> OptionValue {

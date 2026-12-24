@@ -303,13 +303,9 @@ extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
 }
 unsafe extern "C" fn reovim_term_theme(dark: *mut bool, _: Terminal) -> i32 {
     if !dark.is_null() {
-        // SAFETY: `p_bg` is a main-thread global `*mut u8` option pointer (null or NUL-terminated),
-        // and `dark` is a non-null writable `bool` out-pointer.
+        // SAFETY: `dark` is a non-null writable `bool` out-pointer.
         unsafe {
-            let p_bg_ptr = *crate::startup::globals_retired::p_bg
-                .get()
-                .cast::<*mut u8>();
-            *dark = !p_bg_ptr.is_null() && *p_bg_ptr == b'd';
+            *dark = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
         }
     }
     1

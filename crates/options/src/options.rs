@@ -409,9 +409,9 @@ option_cb!(reovim_did_set_iskeyword, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_keymodel, (args:*mut OptionSet) -> *const u8, {
     let error = reovim_did_set_str_generic(args);
     if !error.is_null() { return error; }
-    let value = bytes(*KEYMODEL);
-    reovim_base::editor_globals::set_km_stopsel(value.contains(&b'o'));
-    reovim_base::editor_globals::set_km_startsel(value.contains(&b'a'));
+    let value = reovim_base::option_values::KEYMODEL.read();
+    reovim_base::editor_globals::set_km_stopsel(value.to_bytes().contains(&b'o'));
+    reovim_base::editor_globals::set_km_startsel(value.to_bytes().contains(&b'a'));
     ptr::null()
 });
 option_cb!(reovim_did_set_lispoptions, (args:*mut OptionSet) -> *const u8, {
@@ -1162,7 +1162,7 @@ option_cb!(reovim_did_set_wrap, (args:*mut OptionSet) -> *const u8, {
 });
 
 option_cb!(reovim_did_set_mousescroll, (_args:*mut OptionSet) -> *const u8, {
-    match parse::parse_mousescroll(bytes(*MOUSE_SCROLL)) {
+    match parse::parse_mousescroll(reovim_base::option_values::MOUSESCROLL.read().to_bytes()) {
         Ok((vertical, horizontal)) => {
             *MOUSE_VERTICAL = vertical;
             *MOUSE_HORIZONTAL = horizontal;
@@ -2146,14 +2146,12 @@ option_cb!(reovim_did_set_keymap, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_background, (args:*mut OptionSet) -> *const u8, {
     let result = reovim_did_set_str_generic(args);
     if !result.is_null() { return result; }
-    if *(*args).old.string.data == **BACKGROUND { return ptr::null(); }
-    let dark = **BACKGROUND == b'd';
+    if *(*args).old.string.data == reovim_base::option_values::BACKGROUND.first_byte() { return ptr::null(); }
+    let dark = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
     crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
-    if dark != (**BACKGROUND == b'd') && !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(c"g:colors_name".as_ptr().cast()).is_null() {
+    if dark != (reovim_base::option_values::BACKGROUND.first_byte() == b'd') && !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(c"g:colors_name".as_ptr().cast()).is_null() {
         crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(c"g:colors_name".as_ptr().cast(),12,true);
-        free_option(*BACKGROUND);
-        *BACKGROUND = duplicate_option_text(if dark { b"dark" } else { b"light" });
-        if (*BACKGROUND).is_null() { *BACKGROUND = crate::options::host::empty(); }
+        reovim_base::option_values::BACKGROUND.set(if dark { b"dark" } else { b"light" });
         crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
     }
     for buffer in BufferIter::from_raw(*crate::value::window::host::first_buffer()) {

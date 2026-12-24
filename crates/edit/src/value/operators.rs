@@ -179,7 +179,7 @@ fn selection_first_byte() -> u8 {
 
 #[inline]
 fn opfunc_is_empty() -> bool {
-    with_option_bytes(&crate::startup::globals_retired::p_opfunc, <[u8]>::is_empty)
+    reovim_base::option_values::OPERATORFUNC.first_byte() == 0
 }
 
 #[inline]
@@ -1728,11 +1728,11 @@ export!(reovim_is_ex_cmdchar,(cap:*mut c_void) -> bool => is_ex_cmdchar(&*cap.ca
 
 /// Process the 'operatorfunc' option value.
 fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
-    let opfunc: *mut u8 = read_global(&crate::startup::globals_retired::p_opfunc);
-    // SAFETY: Main-thread editor runtime; `p_opfunc` and `opfunc_cb_ptr` are live globals.
+    let operatorfunc = reovim_base::option_values::OPERATORFUNC.read();
+    // SAFETY: Main-thread editor runtime; the option text is held by `operatorfunc`, `opfunc_cb_ptr` is a live global.
     unsafe {
         if crate::options::option_retired::c_option_set_callback_func(
-            opfunc,
+            operatorfunc.as_ptr().cast_mut().cast(),
             retired::opfunc_cb_ptr(),
         ) == 0
         {

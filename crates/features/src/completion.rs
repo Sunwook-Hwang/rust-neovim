@@ -3090,7 +3090,8 @@ safe_export!(reovim_ccheck_abbr, (character:i32) -> i32, {
     i32::from(crate::options::host::cmdline_check_abbreviation(character,text,command_load(line,3),start))
 });
 safe_export!(reovim_check_opt_wim, () -> i32, {
-    let text = bytes(*crate::options::host::cmdline_wildmode());
+    let wildmode = reovim_base::option_values::WILDMODE.read();
+    let text = wildmode.to_bytes();
     let values = core::slice::from_raw_parts(crate::options::host::cmdline_wildmode_values(), 5);
     let Some(flags) = parse_wildmode_flags(text, &[values[0], values[1], values[2], values[3], values[4]]) else {
         return 0;
@@ -3928,7 +3929,7 @@ safe_export!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
 safe_export!(reovim_command_line_changed, (state:*mut c_void) -> i32, {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     let previous_preview = *crate::options::host::preview_active();
-    if state_load::<i32>(state,2) == b':' as i32 && (*crate::options::host::current_context()).id == 0 && **crate::options::host::command_preview_option() != 0 && !reovim_base::editor_globals::exmode_active() && reovim_base::editor_globals::cmdline_star() == 0 && crate::options::host::command_peek_any() == 0 && reovim_cmdpreview_may_show(state) {
+    if state_load::<i32>(state,2) == b':' as i32 && (*crate::options::host::current_context()).id == 0 && reovim_base::option_values::INCCOMMAND.first_byte() != 0 && !reovim_base::editor_globals::exmode_active() && reovim_base::editor_globals::cmdline_star() == 0 && crate::options::host::command_peek_any() == 0 && reovim_cmdpreview_may_show(state) {
     } else {
         *crate::options::host::preview_active().cast_mut() = false;
         if previous_preview { crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen(); }
@@ -4788,7 +4789,7 @@ safe_export!(reovim_cmdpreview_may_show, (_state:*mut c_void) -> bool, {
     if flags & crate::options::CMDPREVIEW_RANGE_FLAG!=0 && *first>*last { ptr::swap(first,last); }
     let mut saved_storage=[0usize; 128];
     let saved=saved_storage.as_mut_ptr().cast::<c_void>();
-    let mut split = **crate::options::host::command_preview_option()==b's';
+    let mut split = reovim_base::option_values::INCCOMMAND.first_byte()==b's';
     let mut buffer=ptr::null_mut();let mut window=ptr::null_mut();
     reovim_base::editor_globals::adjust_emsg_silent(1);reovim_base::editor_globals::add_msg_silent(1);
     crate::options::host::cmdpreview_block_events();
@@ -6134,7 +6135,7 @@ safe_export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_li
     *state_field::<i32>(state,2)=first;*state_field::<i32>(state,9)=count;*state_field::<i32>(state,19)=indent;
     *state_field::<i32>(state,26) = reovim_base::editor_globals::msg_scroll();*state_field::<i32>(state,27) = *crate::options::host::state();
     *state_field::<i32>(state,0) = -1;*state_field::<bool>(state,10)=true;
-    *state_field::<*mut u8>(state,28)=copy_text(*crate::options::host::command_preview_option());
+    *state_field::<*mut u8>(state,28)=copy_text(reovim_base::option_values::INCCOMMAND.read().as_ptr().cast_mut().cast());
     crate::options::host::cmdline_init_search(state_field(state,8));
     let mut saved_storage=[0usize; 128];let saved=saved_storage.as_mut_ptr().cast::<c_void>();
     let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();let restore = !command_load::<*mut u8>(line,0).is_null();

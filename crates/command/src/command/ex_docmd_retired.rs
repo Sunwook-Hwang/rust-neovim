@@ -1727,13 +1727,6 @@ pub mod dispatch_native {
         reovim_dispatch_ids[i]
     }
     #[inline]
-    pub(crate) fn eventignore() -> *const *mut u8 {
-        crate::startup::globals_retired::p_ei
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
-    #[inline]
     pub(crate) fn exmode_plus() -> *mut u8 {
         super::exmode_plus_ptr()
     }

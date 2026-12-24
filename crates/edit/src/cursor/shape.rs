@@ -23,13 +23,6 @@ fn table_ptr() -> *mut Entry {
     super::shape_retired::shape_table.get().cast()
 }
 #[inline]
-fn option_ptr() -> *const *mut u8 {
-    crate::startup::globals_retired::p_guicursor
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 fn state_ptr() -> *const i32 {
     crate::startup::globals_retired::State
         .get()
@@ -249,12 +242,8 @@ fn parse_guicursor_into(
 pub fn reovim_parse_shape_opt(what: i32) -> *const u8 {
     // SAFETY: `p_guicursor` and `shape_table` are initialized NUL-terminated/fixed-size globals.
     unsafe {
-        let opt = *option_ptr();
-        let input = if opt.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(opt.cast()).to_bytes()
-        };
+        let guicursor = reovim_base::option_values::GUICURSOR.read();
+        let input = guicursor.to_bytes();
         let table = &mut *table_ptr().cast::<[Entry; 18]>();
         let names: [&[u8]; 18] = core::array::from_fn(|i| {
             let p = table[i].name;
@@ -397,7 +386,7 @@ pub fn reovim_cursor_mode_str2int(mode: &CStr) -> i32 {
 pub fn reovim_cursor_mode_uses_syn_id(id: i32) -> bool {
     // SAFETY: `p_guicursor` and `shape_table` are live globals.
     unsafe {
-        if **option_ptr() == 0 {
+        if reovim_base::option_values::GUICURSOR.first_byte() == 0 {
             return false;
         }
         for i in 0..18 {

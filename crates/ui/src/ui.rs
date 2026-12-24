@@ -1188,11 +1188,7 @@ pub fn reovim_ui_flush() {
                 core::ptr::from_mut(&mut arena).cast(),
             );
             retired::ui_call_mode_info_set(
-                **crate::startup::globals_retired::p_guicursor
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>()
-                    != 0,
+                reovim_base::option_values::GUICURSOR.first_byte() != 0,
                 style,
             );
             let memory =

@@ -165,12 +165,11 @@ pub fn reovim_autocmd_unblock() {
     }
 }
 export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
- let ignored=*super::IGNORED;
- let ignored_bytes=CStr::from_ptr(ignored.cast()).to_bytes();
+ let ignored=reovim_base::option_values::EVENTIGNORE.read(); let ignored_bytes=ignored.to_bytes();
  let what_bytes=CStr::from_ptr(what.cast()).to_bytes();
  let saved=super::execution::duplicate_bytes(ignored_bytes);
  let new=build_disabled_eventignore(ignored_bytes,what_bytes);
- super::retired::reovim_autocmd_set_ignore(CStr::from_bytes_with_nul(&new).ok());
+ drop(ignored); super::retired::reovim_autocmd_set_ignore(CStr::from_bytes_with_nul(&new).ok());
  saved
 });
 export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(Some(CStr::from_ptr(old.cast())));reovim_base::array_host::free(old.cast());}});

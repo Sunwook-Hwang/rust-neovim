@@ -139,13 +139,6 @@ pub(crate) mod host {
     pub fn colors() -> &'static [ColorName] {
         &retired::color_name_table
     }
-    #[inline(always)]
-    pub(crate) fn background() -> *const *mut u8 {
-        crate::startup::globals_retired::p_bg
-            .get()
-            .cast_const()
-            .cast()
-    }
 }
 fn set_background(dark: bool) {
     let name = if dark { c"dark" } else { c"light" };
@@ -1353,11 +1346,12 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool) {
         } else if !host::had_both() {
             return;
         }
-        let theme_defs: &[init_tables::InitDef] = if **host::background() == b'l' {
-            &init_tables::INIT_LIGHT
-        } else {
-            &init_tables::INIT_DARK
-        };
+        let theme_defs: &[init_tables::InitDef] =
+            if reovim_base::option_values::BACKGROUND.first_byte() == b'l' {
+                &init_tables::INIT_LIGHT
+            } else {
+                &init_tables::INIT_DARK
+            };
         for def in theme_defs {
             apply_init_def(def, reset, true);
         }
@@ -2522,7 +2516,10 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                                             color,
                                         );
                                         if let Some(dark) = dark
-                                            && dark != (**host::background() == b'd')
+                                            && dark
+                                                != (reovim_base::option_values::BACKGROUND
+                                                    .first_byte()
+                                                    == b'd')
                                             && !crate::options::lifecycle::reovim_option_was_set(
                                                 host::background_index(),
                                             )

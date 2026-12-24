@@ -4,11 +4,6 @@
 #![allow(unused_imports)]
 use super::*;
 
-/// `&p_spk`
-pub(crate) const SPLIT_KEEP: *const *mut u8 = crate::value::window::eval_retired::p_spk
-    .get()
-    .cast_const()
-    .cast();
 /// `&State`
 pub(crate) const STATE: *const i32 = crate::value::window::eval_retired::State
     .get()

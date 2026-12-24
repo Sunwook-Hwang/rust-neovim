@@ -983,14 +983,8 @@ pub extern "C" fn hl_combine_attr(low: i32, high: i32) -> i32 {
 pub fn get_colors_force_safe(mut attrs: HlAttrs) -> HlAttrs {
     let normal_fg = reovim_base::editor_globals::normal_fg();
     let normal_bg = reovim_base::editor_globals::normal_bg();
-    // SAFETY: Main-thread read of initialized global `p_bg` option.
-    let dark_bg = unsafe {
-        **crate::startup::globals_retired::p_bg
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-            == b'd'
-    };
+
+    let dark_bg = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
     // SAFETY: `attrs` is a valid mutable `HlAttrs` reference and colors are plain integers.
     unsafe {
         reovim_hl_force_colors(

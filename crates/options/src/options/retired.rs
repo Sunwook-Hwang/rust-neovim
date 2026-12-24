@@ -33,22 +33,17 @@ use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
-pub(crate) use crate::startup::globals_retired::p_bg;
 pub(crate) use crate::startup::globals_retired::p_breakat;
 pub(crate) use crate::startup::globals_retired::p_bs;
 pub(crate) use crate::startup::globals_retired::p_cot;
 pub(crate) use crate::startup::globals_retired::p_fcs;
-use crate::startup::globals_retired::p_icm;
-pub(crate) use crate::startup::globals_retired::p_km;
 pub(crate) use crate::startup::globals_retired::p_lcs;
 pub(crate) use crate::startup::globals_retired::p_mouse;
-pub(crate) use crate::startup::globals_retired::p_mousescroll;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
 pub(crate) use crate::startup::globals_retired::p_sbr;
 pub(crate) use crate::startup::globals_retired::p_shm;
 pub(crate) use crate::startup::globals_retired::p_ve;
-use crate::startup::globals_retired::p_wim;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 use crate::startup::globals_retired::textlock;
@@ -1597,10 +1592,6 @@ pub(super) mod host_fns {
         COMPLETION_SPECIAL_CONTEXTS.as_ptr()
     }
     #[inline(always)]
-    pub fn cmdline_wildmode() -> *const *mut u8 {
-        p_wim.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn cmdline_wildmode_flags() -> *mut u8 {
         wim_flags.get().cast()
     }
@@ -1635,10 +1626,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn command_mouse_release_keys() -> *const i32 {
         COMMAND_MOUSE_RELEASE_KEYS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn command_preview_option() -> *const *mut u8 {
-        p_icm.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_history_layout() -> *const usize {

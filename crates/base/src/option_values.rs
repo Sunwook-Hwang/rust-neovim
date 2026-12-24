@@ -431,6 +431,8 @@ pub static WRITEDELAY: NumberOption = NumberOption::new();
 
 /// Global `'ambiwidth'` (`p_ambw`).
 pub static AMBIWIDTH: StringOption = StringOption::new();
+/// Global `'background'` (`p_bg`).
+pub static BACKGROUND: StringOption = StringOption::new();
 /// Global `'backupcopy'` (`p_bkc`).
 pub static BACKUPCOPY: StringOption = StringOption::new();
 /// Global `'backupdir'` (`p_bdir`).
@@ -501,6 +503,8 @@ pub static EQUALPRG: StringOption = StringOption::new();
 pub static ERRORFILE: StringOption = StringOption::new();
 /// Global `'errorformat'` (`p_efm`).
 pub static ERRORFORMAT: StringOption = StringOption::new();
+/// Global `'eventignore'` (`p_ei`).
+pub static EVENTIGNORE: StringOption = StringOption::new();
 /// Global `'fileencoding'` (`p_fenc`).
 pub static FILEENCODING: StringOption = StringOption::new();
 /// Global `'fileencodings'` (`p_fencs`).
@@ -529,6 +533,8 @@ pub static FORMATPRG: StringOption = StringOption::new();
 pub static GREPFORMAT: StringOption = StringOption::new();
 /// Global `'grepprg'` (`p_gp`).
 pub static GREPPRG: StringOption = StringOption::new();
+/// Global `'guicursor'` (`p_guicursor`).
+pub static GUICURSOR: StringOption = StringOption::new();
 /// Global `'guifont'` (`p_guifont`).
 pub static GUIFONT: StringOption = StringOption::new();
 /// Global `'guifontwide'` (`p_guifontwide`).
@@ -541,6 +547,8 @@ pub static HELPLANG: StringOption = StringOption::new();
 pub static HIGHLIGHT: StringOption = StringOption::new();
 /// Global `'iconstring'` (`p_iconstring`).
 pub static ICONSTRING: StringOption = StringOption::new();
+/// Global `'inccommand'` (`p_icm`).
+pub static INCCOMMAND: StringOption = StringOption::new();
 /// Global `'include'` (`p_inc`).
 pub static INCLUDE: StringOption = StringOption::new();
 /// Global `'includeexpr'` (`p_inex`).
@@ -561,8 +569,12 @@ pub static ISPRINT: StringOption = StringOption::new();
 pub static JUMPOPTIONS: StringOption = StringOption::new();
 /// Global `'keymap'` (`p_keymap`).
 pub static KEYMAP: StringOption = StringOption::new();
+/// Global `'keymodel'` (`p_km`).
+pub static KEYMODEL: StringOption = StringOption::new();
 /// Global `'keywordprg'` (`p_kp`).
 pub static KEYWORDPRG: StringOption = StringOption::new();
+/// Global `'langmap'` (`p_langmap`).
+pub static LANGMAP: StringOption = StringOption::new();
 /// Global `'langmenu'` (`p_lm`).
 pub static LANGMENU: StringOption = StringOption::new();
 /// Global `'lispoptions'` (`p_lop`).
@@ -583,12 +595,18 @@ pub static MESSAGESOPT: StringOption = StringOption::new();
 pub static MKSPELLMEM: StringOption = StringOption::new();
 /// Global `'mousemodel'` (`p_mousem`).
 pub static MOUSEMODEL: StringOption = StringOption::new();
+/// Global `'mousescroll'` (`p_mousescroll`).
+pub static MOUSESCROLL: StringOption = StringOption::new();
 /// Global `'nrformats'` (`p_nf`).
 pub static NRFORMATS: StringOption = StringOption::new();
 /// Global `'omnifunc'` (`p_ofu`).
 pub static OMNIFUNC: StringOption = StringOption::new();
+/// Global `'operatorfunc'` (`p_opfunc`).
+pub static OPERATORFUNC: StringOption = StringOption::new();
 /// Global `'packpath'` (`p_pp`).
 pub static PACKPATH: StringOption = StringOption::new();
+/// Global `'paragraphs'` (`p_para`).
+pub static PARAGRAPHS: StringOption = StringOption::new();
 /// Global `'patchexpr'` (`p_pex`).
 pub static PATCHEXPR: StringOption = StringOption::new();
 /// Global `'patchmode'` (`p_pm`).
@@ -609,6 +627,8 @@ pub static RULERFORMAT: StringOption = StringOption::new();
 pub static RUNTIMEPATH: StringOption = StringOption::new();
 /// Global `'scrollopt'` (`p_sbo`).
 pub static SCROLLOPT: StringOption = StringOption::new();
+/// Global `'sections'` (`p_sections`).
+pub static SECTIONS: StringOption = StringOption::new();
 /// Global `'selection'` (`p_sel`).
 pub static SELECTION: StringOption = StringOption::new();
 /// Global `'selectmode'` (`p_slm`).
@@ -645,12 +665,16 @@ pub static SPELLLANG: StringOption = StringOption::new();
 pub static SPELLOPTIONS: StringOption = StringOption::new();
 /// Global `'spellsuggest'` (`p_sps`).
 pub static SPELLSUGGEST: StringOption = StringOption::new();
+/// Global `'splitkeep'` (`p_spk`).
+pub static SPLITKEEP: StringOption = StringOption::new();
 /// Global `'statusline'` (`p_stl`).
 pub static STATUSLINE: StringOption = StringOption::new();
 /// Global `'suffixes'` (`p_su`).
 pub static SUFFIXES: StringOption = StringOption::new();
 /// Global `'suffixesadd'` (`p_sua`).
 pub static SUFFIXESADD: StringOption = StringOption::new();
+/// Global `'switchbuf'` (`p_swb`).
+pub static SWITCHBUF: StringOption = StringOption::new();
 /// Global `'syntax'` (`p_syn`).
 pub static SYNTAX: StringOption = StringOption::new();
 /// Global `'tabclose'` (`p_tcl`).
@@ -687,6 +711,8 @@ pub static VIEWDIR: StringOption = StringOption::new();
 pub static VIEWOPTIONS: StringOption = StringOption::new();
 /// Global `'wildignore'` (`p_wig`).
 pub static WILDIGNORE: StringOption = StringOption::new();
+/// Global `'wildmode'` (`p_wim`).
+pub static WILDMODE: StringOption = StringOption::new();
 /// Global `'wildoptions'` (`p_wop`).
 pub static WILDOPTIONS: StringOption = StringOption::new();
 /// Global `'winaltkeys'` (`p_wak`).

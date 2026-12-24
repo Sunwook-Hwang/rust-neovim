@@ -638,14 +638,7 @@ fn grid_scroll(
 
 fn colors(ui: &mut RemoteUi, mut fg: i64, mut bg: i64, mut sp: i64, cterm_fg: i64, cterm_bg: i64) {
     if !ui.extensions[8] {
-        // SAFETY: `p_bg` is a main-thread NUL-terminated global option string ("dark"/"light").
-        let dark = unsafe {
-            let p_bg_ptr = *crate::startup::globals_retired::p_bg
-                .get()
-                .cast_const()
-                .cast::<*const u8>();
-            !p_bg_ptr.is_null() && *p_bg_ptr == b'd'
-        };
+        let dark = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
         if fg == -1 {
             fg = if dark { 0xffffff } else { 0 };
         }

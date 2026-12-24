@@ -49,7 +49,7 @@ option_cb!(reovim_did_set_winbar,(args:*mut OptionSet)->*const u8,{reovim_did_se
 
 option_cb!(reovim_expand_set_encoding,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),crate::value::mbyte::retired::get_encoding_name,count,matches)});
 option_cb!(reovim_expand_set_winhighlight,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name,count,matches)});
-option_cb!(reovim_expand_set_eventignore,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();*super::EXPAND_EIW=(*args).variable.cast::<c_void>()!=crate::startup::globals_retired::p_ei.get().cast();reovim_expand_set_opt_generic(args,super::retired::get_eventignore_name,count,matches)});
+option_cb!(reovim_expand_set_eventignore,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();*super::EXPAND_EIW=(*args).variable.cast::<c_void>()!=reovim_base::option_values::EVENTIGNORE.as_ptr().cast();reovim_expand_set_opt_generic(args,super::retired::get_eventignore_name,count,matches)});
 option_cb!(reovim_expand_set_str_generic,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();let values=(*super::lifecycle::reovim_get_option(super::values_option_index((*args).index)).cast::<super::option_retired::VimOption>()).values();reovim_expand_set_opt_string(args,values.as_ptr(),values.len(),count,matches)});
 /// `get_fileformat_name`: the `index`th 'fileformat' value for command-line completion,
 /// NULL past the end.

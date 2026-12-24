@@ -115,7 +115,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::lastbuf;
     pub(crate) use crate::startup::globals_retired::main_loop;
     pub(crate) use crate::startup::globals_retired::on_print;
-    pub(crate) use crate::startup::globals_retired::p_spk;
     pub(crate) use crate::startup::globals_retired::windowsVersion;
     pub(crate) use crate::storage::buffer_retired::buflist_findnr;
     pub(crate) use crate::storage::buffer_retired::buflist_findpat;

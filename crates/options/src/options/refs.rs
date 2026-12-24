@@ -23,8 +23,6 @@ pub(crate) const STRING_OPTION_INDICES: *const i32 =
 pub(crate) const BACKSPACE: *mut *mut u8 = crate::options::retired::p_bs.get().cast();
 /// `&p_breakat`
 pub(crate) const BREAKAT: *mut *mut u8 = crate::options::retired::p_breakat.get().cast();
-/// `&p_km`
-pub(crate) const KEYMODEL: *mut *mut u8 = crate::options::retired::p_km.get().cast();
 /// `&p_cot`
 pub(crate) const COMPLETE_OPTIONS: *mut *mut u8 = crate::options::retired::p_cot.get().cast();
 /// `e_backupext_and_patchmode_are_equal`
@@ -57,8 +55,6 @@ pub(crate) const SESSION_VALUES: &[&CStr] = crate::options::retired::OPT_SSOP_VA
 pub(crate) const SPELL_VALUES: &[&CStr] = crate::options::retired::OPT_SPO_VALUES;
 /// `&Rows`
 pub(crate) const SCREEN_ROWS: *const i32 = crate::options::retired::Rows.get().cast_const().cast();
-/// `&p_mousescroll`
-pub(crate) const MOUSE_SCROLL: *mut *mut u8 = crate::options::retired::p_mousescroll.get().cast();
 /// `&p_lcs`
 pub(crate) const LISTCHARS: *mut *mut u8 = crate::options::retired::p_lcs.get().cast();
 /// `&p_fcs`
@@ -103,8 +99,6 @@ pub(crate) const BUFFER_STRINGS_BEFORE_CINO: *const usize =
 /// `reovim_buffer_strings_after_cino`
 pub(crate) const BUFFER_STRINGS_AFTER_CINO: *const usize =
     crate::options::retired::BUFFER_STRINGS_AFTER_CINO.as_ptr();
-/// `&p_bg`
-pub(crate) const BACKGROUND: *mut *mut u8 = crate::options::retired::p_bg.get().cast();
 /// `opt_bt_values`
 pub(crate) const BUFFER_TYPE_VALUES: &[&CStr] = crate::options::retired::OPT_BT_VALUES;
 /// `&set_opt_callback_orig_option`

@@ -3297,7 +3297,7 @@ pub mod host {
 
     #[inline]
     pub(crate) fn split_keep_byte() -> u8 {
-        read_global(read_global(super::SPLIT_KEEP).cast_const())
+        reovim_base::option_values::SPLITKEEP.first_byte()
     }
 
     #[inline]

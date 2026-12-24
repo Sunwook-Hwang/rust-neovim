@@ -15,11 +15,6 @@ const VALID_VIRTCOL: i32 = 4;
 const BUFFER_VISUAL_MODE_EVAL: usize = 1456;
 const VISUAL_MODE_EVAL: FieldOffset<BufferTag, i32> = FieldOffset::new(BUFFER_VISUAL_MODE_EVAL);
 
-#[inline(always)]
-fn split_keep() -> *const *const u8 {
-    funcs_retired::native::p_spk.get().cast_const().cast()
-}
-
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant as update_wanted;
 
@@ -540,8 +535,7 @@ pub(crate) fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
     let mut number = 0;
     let line = if let Some(id) = win_id {
         if let Some(win) = win_by_id_live(id) {
-            // SAFETY: `p_spk` is a live NUL-terminated option string on the editor main thread.
-            let split_keep_not_cursor = unsafe { **split_keep() != b'c' };
+            let split_keep_not_cursor = reovim_base::option_values::SPLITKEEP.first_byte() != b'c';
             if split_keep_not_cursor
                 || (win.read(win::DIFF) != 0 && curwin.is_some_and(|cw| cw.read(win::DIFF) != 0))
             {

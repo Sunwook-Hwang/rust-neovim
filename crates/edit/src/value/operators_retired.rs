@@ -1450,6 +1450,7 @@ pub(crate) mod ops_hf {
         BUF_P_NF
     }
     pub(crate) use super::beep_flush;
+    pub(crate) use super::decl;
     pub(crate) use super::do_addsub;
     pub(crate) use super::fix_indent;
     pub(crate) use super::inc_cursor;
@@ -1459,18 +1460,10 @@ pub(crate) mod ops_hf {
     pub(crate) use super::reovim_ops_block_scan_end as block_scan_end;
     pub(crate) use super::reovim_ops_block_scan_start as block_scan_start;
     pub(crate) use super::reovim_ops_op_delete as op_delete;
+    pub(crate) use super::reovim_ops_opfunc_call as opfunc_call;
     pub(crate) use super::reovim_ops_str2nr as str2nr;
     pub(crate) use super::u_save_cursor;
     pub(crate) use super::xfree;
-    #[inline(always)]
-    pub(crate) fn operatorfunc() -> *const *const u8 {
-        crate::startup::globals_retired::p_opfunc
-            .get()
-            .cast_const()
-            .cast::<*const u8>()
-    }
-    pub(crate) use super::decl;
-    pub(crate) use super::reovim_ops_opfunc_call as opfunc_call;
     #[inline(always)]
     pub(crate) fn win_view_width() -> usize {
         WIN_VIEW_WIDTH

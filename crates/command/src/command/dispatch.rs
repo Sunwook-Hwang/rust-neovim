@@ -76,7 +76,12 @@ pub unsafe extern "C" fn reovim_apply_cmdmod(mods: *mut NativeModifiers) {
             (*mods).error_silent += 1;
         }
         if (*mods).flags & id(4) != 0 && (*mods).saved_eventignore.is_null() {
-            (*mods).saved_eventignore = reovim_xstrdup(*native::eventignore());
+            (*mods).saved_eventignore = reovim_xstrdup(
+                reovim_base::option_values::EVENTIGNORE
+                    .read()
+                    .as_ptr()
+                    .cast(),
+            );
             super::ex_docmd_retired::reovim_dispatch_eventignore(c"all".as_ptr().cast());
         }
     }

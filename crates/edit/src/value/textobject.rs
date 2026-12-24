@@ -595,15 +595,14 @@ fn start_ps(lnum: i32, para: i32, both: bool) -> bool {
             return false;
         }
         let tail = &s[1..];
-        if with_option_bytes(&crate::startup::globals_retired::p_sections, |sections| {
-            inmacro_bytes(sections, tail)
-        }) {
+        if inmacro_bytes(reovim_base::option_values::SECTIONS.read().to_bytes(), tail) {
             return true;
         }
         para == 0
-            && with_option_bytes(&crate::startup::globals_retired::p_para, |para_opt| {
-                inmacro_bytes(para_opt, tail)
-            })
+            && inmacro_bytes(
+                reovim_base::option_values::PARAGRAPHS.read().to_bytes(),
+                tail,
+            )
     })
 }
 export!(safe reovim_start_ps,start_ps,(lnum:i32,para:i32,both:bool) -> bool);

@@ -8,6 +8,7 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 use open::BufType;
+use reovim_base::option_text::OverriddenOption;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 
 pub(super) const BUFFER_WINDOWS: usize = 136;
@@ -191,15 +192,6 @@ const fn help_split_flags(
     flags
 }
 
-#[inline]
-fn should_restore_switchbuf(
-    current_swb: *mut u8,
-    old_switch: *mut u8,
-    empty_option: *mut u8,
-) -> bool {
-    current_swb != old_switch && current_swb == empty_option
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct JumpListResolution {
     restore_old_entry: bool,
@@ -290,7 +282,12 @@ fn help_window(stack: StackHandle, new: bool, opened: &mut bool) -> bool {
     true
 }
 
-fn usable_window(number: i32, new: bool, opened: &mut bool) -> bool {
+fn usable_window(
+    number: i32,
+    new: bool,
+    opened: &mut bool,
+    switchbuf: &mut Option<OverriddenOption>,
+) -> bool {
     let reference: *mut Stack = if new {
         ptr::null_mut()
     } else {
@@ -313,9 +310,10 @@ fn usable_window(number: i32, new: bool, opened: &mut bool) -> bool {
         == window::host::lastwin_live().map(LiveWindow::raw)
         && window::host::curbuf_live().is_some_and(|b| open::is_type(b, BufType::Quickfix));
     if single_qf_win || !usable || new {
-        if open::reovim_qf_open_file(reference) != 1 {
+        let Some(blanked) = open::reovim_qf_open_file(reference) else {
             return false;
-        }
+        };
+        *switchbuf = Some(blanked);
         *opened = true;
     } else if window::host::curwin_live().is_some_and(|w| !w.read(win::LLIST_REF).is_null()) {
         open::reovim_qf_open_location_file(selected, number, reference);
@@ -553,6 +551,7 @@ fn open_window(
     entry: EntryTarget,
     new: bool,
     opened: &mut bool,
+    switchbuf: &mut Option<OverriddenOption>,
 ) -> OpenWindowStatus {
     let Some(snapshot) = ListSnapshot::capture(stack) else {
         return OpenWindowStatus::Failed;
@@ -574,7 +573,7 @@ fn open_window(
         if entry.buffer == 0 {
             return OpenWindowStatus::SkipBuffer;
         }
-        if !usable_window(entry.buffer, new, opened) {
+        if !usable_window(entry.buffer, new, opened, switchbuf) {
             return OpenWindowStatus::Failed;
         }
     }
@@ -610,20 +609,14 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
         super::reovim_qf_decrement_busy();
         return;
     };
-    // SAFETY: `p_swb` is an initialized main-thread global, and `e` is a
-    // non-null `Entry*` returned by `reovim_qf_get_entry` for `list`.
-    let (old_switch, key, target) = unsafe {
-        (
-            *retired::p_swb_ptr(),
-            reovim_base::editor_globals::key_typed(),
-            EntryTarget::from_entry(&*e),
-        )
-    };
+    let key = reovim_base::editor_globals::key_typed();
+    // SAFETY: `e` is a non-null `Entry*` returned by `reovim_qf_get_entry` for `list`.
+    let target = unsafe { EntryTarget::from_entry(&*e) };
     let print = !buffer::reovim_qf_buffer_position(stack.as_ptr(), old_index);
     let previous_win_handle = window::host::curwin_live().map_or(0, LiveWindow::handle);
     let mut opened = false;
-
-    let resolution = match open_window(stack, target, new, &mut opened) {
+    let mut switchbuf = None;
+    let resolution = match open_window(stack, target, new, &mut opened, &mut switchbuf) {
         OpenWindowStatus::Failed => resolve_open_failure(),
         OpenWindowStatus::ListChanged => resolve_list_changed(false),
         OpenWindowStatus::SkipBuffer => JumpListResolution {
@@ -668,15 +661,8 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
         });
     }
     // SAFETY: `p_swb` is an initialized main-thread global.
-    unsafe {
-        if should_restore_switchbuf(
-            *retired::p_swb_ptr(),
-            old_switch,
-            window::host::empty_option(),
-        ) {
-            *retired::p_swb_ptr() = old_switch;
-            reovim_base::editor_globals::SWB_FLAGS.set(old_flags);
-        }
+    if switchbuf.is_some_and(|blanked: OverriddenOption| blanked.restore_unless_set().is_none()) {
+        reovim_base::editor_globals::SWB_FLAGS.set(old_flags);
     }
     super::reovim_qf_decrement_busy();
 }
@@ -791,20 +777,5 @@ mod tests {
                 close_opened: false,
             }
         );
-    }
-
-    #[test]
-    fn should_restore_switchbuf_only_when_cleared_to_empty_option() {
-        let mut old_buf = [1u8];
-        let mut other_buf = [2u8];
-        let mut empty_buf = [0u8];
-        let old = old_buf.as_mut_ptr();
-        let other = other_buf.as_mut_ptr();
-        let empty = empty_buf.as_mut_ptr();
-
-        assert!(!should_restore_switchbuf(old, old, empty));
-        assert!(!should_restore_switchbuf(other, old, empty));
-        assert!(should_restore_switchbuf(empty, old, empty));
-        assert!(!should_restore_switchbuf(empty, empty, empty));
     }
 }

@@ -69,7 +69,15 @@ pub(super) fn apply(
             if super::retired::shell_busy() && flags & (SHELL | SHELL_POST) != 0 {
                 break 'run;
             }
-            if super::reovim_autocmd_event_ignored(event, *super::IGNORED, ptr::null()) {
+            if super::reovim_autocmd_event_ignored(
+                event,
+                reovim_base::option_values::EVENTIGNORE
+                    .read()
+                    .as_ptr()
+                    .cast_mut()
+                    .cast(),
+                ptr::null(),
+            ) {
                 break 'run;
             }
             let mut win_ignore = false;

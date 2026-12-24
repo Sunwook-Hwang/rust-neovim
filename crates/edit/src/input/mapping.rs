@@ -1462,7 +1462,7 @@ fn parse_langmap_bytes<'a>(
 
 export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*const u8,h,{
     reovim_langmap_init();
-    let input = CStr::from_ptr((*host::language_option()).cast()).to_bytes();
+    let langmap = reovim_base::option_values::LANGMAP.read(); let input = langmap.to_bytes();
     let arabic = reovim_base::live_state::arabic_shaping();
     let res = parse_langmap_bytes(
         input,
