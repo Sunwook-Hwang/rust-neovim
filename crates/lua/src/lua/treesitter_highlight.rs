@@ -19,9 +19,10 @@ use crate::ffi::treesitter::{
 use crate::lua::stack::LuaStack;
 use core::{
     ffi::{CStr, c_void},
+    ops::RangeInclusive,
     ptr,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
 const PLAN_META: &CStr = c"reovim_ts_hl_plan";
@@ -158,7 +159,8 @@ struct TsHlCacheKey {
 
 #[derive(Default)]
 struct TsHlBufCache {
-    rows: HashMap<u32, Vec<CachedTsSpan>>,
+    /// Ordered, so that a change drops the cached rows it covers without a look at every row.
+    rows: BTreeMap<u32, Vec<CachedTsSpan>>,
     multiline: Vec<CachedTsSpan>,
     /// Rows whose text decided, through a predicate, what other rows show.
     depends: Vec<(u32, u32)>,
@@ -166,6 +168,13 @@ struct TsHlBufCache {
 }
 
 impl TsHlBufCache {
+    /// Costs what it drops: a range can be the whole buffer, and only seen rows are cached.
+    fn drop_rows(&mut self, changed: RangeInclusive<u32>) {
+        while let Some((&row, _)) = self.rows.range(changed.clone()).next() {
+            self.rows.remove(&row);
+        }
+    }
+
     /// Stores `spans`, everything the query gives for `rows`, in the order it gave them.
     fn record(
         &mut self,
@@ -298,9 +307,7 @@ fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
             if multi_hit || depend_hit {
                 return false;
             }
-            for r in sr..=er {
-                v.rows.remove(&(r as u32));
-            }
+            v.drop_rows(sr as u32..=er as u32);
             true
         });
     });
