@@ -9,10 +9,10 @@ pub(crate) fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
             .cast::<u8>()
             .add(super::function::BUFFER_CALLBACK)
             .cast::<Callback>();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb);
-        if (*global).kind != 0 {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(cb, global);
-        }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *cb);
+        cb.write(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
+            &*global,
+        ));
     }
 }
 pub(crate) fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {

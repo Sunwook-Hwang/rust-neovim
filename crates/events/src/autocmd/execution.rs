@@ -162,13 +162,32 @@ pub(crate) fn callback_group_action(group: i32) -> CallbackGroupAction {
 struct CallbackSnapshot {
     pattern: *mut crate::value::abi_types::Pattern,
     id: i64,
-    callback: Callback,
+    call: SnapshotCall,
+}
+/// What the autocommand calls. A function is held by a reference of its own, because the
+/// autocommand can delete itself; a script reference is looked up by its number.
+enum SnapshotCall {
+    Script(crate::script::ScriptEngine, i32),
+    Function(Callback),
+}
+impl Drop for CallbackSnapshot {
+    fn drop(&mut self) {
+        if let SnapshotCall::Function(held) = &mut self.call {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(held);
+        }
+    }
 }
 fn callback_snapshot(ac: &Command) -> CallbackSnapshot {
+    let call = match ac.callback.script() {
+        Some((engine, id)) => SnapshotCall::Script(engine, id),
+        None => SnapshotCall::Function(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
+            &ac.callback,
+        )),
+    };
     CallbackSnapshot {
         pattern: ac.pattern,
         id: ac.id,
-        callback: ac.callback,
+        call,
     }
 }
 fn integer(value: i64) -> ApiObject {
@@ -354,11 +373,10 @@ pub(super) fn next(apc: &mut ActiveCommand) {
         apc.index = usize::MAX;
     }
 }
-fn callback(ac: &CallbackSnapshot, apc: &ActiveCommand) -> bool {
+fn callback(ac: &mut CallbackSnapshot, apc: &ActiveCommand) -> bool {
     // SAFETY: `ac.pattern` and `apc` are live on the main editor thread.
     unsafe {
-        let mut cb = ac.callback;
-        if (3..=5).contains(&cb.kind) {
+        if let SnapshotCall::Script(engine, id) = ac.call {
             const EMPTY_PAIR: ApiPair = ApiPair {
                 key: ApiString {
                     data: ptr::null_mut(),
@@ -418,12 +436,12 @@ fn callback(ac: &CallbackSnapshot, apc: &ActiveCommand) -> bool {
                     },
                 },
             };
-            if cb.kind != 3 {
+            if engine != crate::script::ScriptEngine::Lua {
                 let table = crate::script::api_object::from_api(&arg);
-                return script_callback(cb.data.lua_ref, table);
+                return script_callback(id, table);
             }
             let result = super::retired::nlua_call_ref(
-                cb.data.lua_ref,
+                id,
                 ptr::null(),
                 ApiArray {
                     size: 1,
@@ -435,14 +453,16 @@ fn callback(ac: &CallbackSnapshot, apc: &ActiveCommand) -> bool {
                 ptr::null_mut(),
             );
             result.kind == 1 && result.data.boolean
-        } else {
+        } else if let SnapshotCall::Function(cb) = &mut ac.call {
             let mut args = Value {
                 kind: 0,
                 lock: 0,
                 data: Payload { number: 0 },
             };
             let mut ret = args;
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&mut cb, 0, &mut args, &mut ret);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(cb, 0, &mut args, &mut ret);
+            false
+        } else {
             false
         }
     }
@@ -529,9 +549,9 @@ fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
         Action::Command(cmd) => cmd,
         Action::Callback {
             initial_oneshot,
-            copy,
+            mut copy,
         } => {
-            let remove = callback(&copy, apc);
+            let remove = callback(&mut copy, apc);
             if initial_oneshot || remove {
                 registry::with_event_commands_mut(apc.event, |commands| {
                     let ac = &mut commands[apc.index];
@@ -597,7 +617,7 @@ pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{$body}}
  };
 }
 export!(reovim_autocmd_next,(apc:*mut ActiveCommand)->(),{next(&mut *apc)});
-export!(reovim_autocmd_callback,(ac:*const Command,apc:*const ActiveCommand)->bool,{callback(&callback_snapshot(&*ac),&*apc)});
+export!(reovim_autocmd_callback,(ac:*const Command,apc:*const ActiveCommand)->bool,{callback(&mut callback_snapshot(&*ac),&*apc)});
 export!(reovim_autocmd_getnext,(_c:i32,cookie:*mut c_void,_indent:i32,_concat:bool)->*mut u8,{getnext(&mut *cookie.cast())});
 pub fn reovim_autocmd_has_match(
     event: i32,

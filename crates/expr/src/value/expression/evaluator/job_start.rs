@@ -105,12 +105,7 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         let mut stdin = 0;
         let mut stdout = empty_callback_reader();
         let mut stderr = empty_callback_reader();
-        let mut exit = Callback {
-            data: CallbackPayload {
-                pointer: ptr::null_mut(),
-            },
-            kind: 0,
-        };
+        let mut exit = Callback::None;
         let mut cwd: *const u8 = ptr::null();
         let mut environment = ptr::null_mut();
         if let Some(arg1) = args.get(1)

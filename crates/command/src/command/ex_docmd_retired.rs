@@ -27,7 +27,7 @@ pub(super) use crate::{
     options::{OptionData, OptionString, OptionValue},
     regex::Prog,
     value::{
-        Callback, CallbackPayload, List, Value, abi_types::CallbackReader,
+        Callback, List, Value, abi_types::CallbackReader,
         expression::evaluator::parser::ScriptContext, mbyte::Position,
     },
 };
@@ -52,12 +52,7 @@ const fn string_optval(data: ApiString) -> OptionValue {
 
 #[inline(always)]
 pub(super) const fn empty_callback() -> Callback {
-    Callback {
-        data: CallbackPayload {
-            pointer: ptr::null_mut(),
-        },
-        kind: 0,
-    }
+    Callback::None
 }
 
 #[inline(always)]

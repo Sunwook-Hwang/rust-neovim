@@ -406,12 +406,7 @@ pub(super) fn emit_list_entry(number: i32, kind: BreakKind, name: &CStr, line: i
 
 /// Safe Rust debugger prompt reader returning an RAII `OwnedCStr`.
 pub(super) fn prompt_line() -> Option<OwnedCStr> {
-    let empty_cb = crate::value::Callback {
-        data: crate::value::CallbackPayload {
-            pointer: ptr::null_mut(),
-        },
-        kind: 0,
-    };
+    let empty_cb = crate::value::Callback::None;
     // SAFETY: Main-thread debugger prompt invocation with `CALLBACK_NONE`.
     OwnedCStr::from_raw(unsafe {
         getcmdline_prompt(

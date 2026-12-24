@@ -697,7 +697,6 @@ pub const COPY_OPTIONS_ALWAYS_FLAG: i32 = 2;
 /// `EVENT_BUFNEW`
 pub const EVENT_BUFNEW: i32 = 9;
 /// `kCallbackNone`
-pub const CALLBACK_NONE_KIND: i32 = 0;
 /// `EVENT_BUFWINLEAVE`
 pub const EVENT_BUFWINLEAVE: i32 = 17;
 /// `EVENT_BUFHIDDEN`

@@ -417,18 +417,13 @@ impl MatchKind {
 
 #[inline]
 const fn empty_callback() -> Callback {
-    Callback {
-        data: crate::value::CallbackPayload {
-            pointer: ptr::null_mut(),
-        },
-        kind: CallbackKind::None as i32,
-    }
+    Callback::None
 }
 
 #[inline]
 const fn empty_partial(name: *mut u8) -> Partial {
     Partial {
-        refs: 0,
+        refs: core::cell::Cell::new(0),
         copy_id: 0,
         name,
         func: ptr::null_mut(),
@@ -1985,7 +1980,7 @@ unsafe fn partial_free(_e: &EvaluatorFrame, partial: *mut Partial) {
         crate::allocation::xfree((*partial).argv.cast());
         dict_unref((*partial).dict);
         if !(*partial).name.is_null() {
-            (crate::value::typval_retired::reovim_value_func_unref)((*partial).name);
+            userfunc::func_unref(CStr::from_ptr((*partial).name.cast()));
             crate::allocation::xfree((*partial).name.cast());
         } else {
             eval_host::function_unref((*partial).func.cast());
@@ -1997,8 +1992,8 @@ evaluation!(partial_unref, reovim_partial_unref, (e, partial: *mut Partial) -> (
     // SAFETY: nullable references free only after the final decrement.
     unsafe {
         if !partial.is_null() {
-            (*partial).refs -= 1;
-            if (*partial).refs <= 0 {
+            (*partial).refs.update(|refs| refs - 1);
+            if (*partial).refs.get() <= 0 {
                 partial_free(e, partial);
             }
         }
@@ -3154,60 +3149,49 @@ evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e, r
         }
     }
 });
-evaluation!(callback_from_typval, reovim_callback_from_typval, (e, callback: *mut Callback, arg: *const Value) -> bool, {
-    // SAFETY: callback union writes use the selected kind and retain existing C/Lua registration ownership.
-    unsafe {
-        let mut valid = true;
-        if (*arg).kind == PARTIAL && !(*arg).data.pointer.is_null() {
-            (*callback).data.pointer = (*arg).data.pointer;
-            (*(*arg).data.pointer.cast::<Partial>()).refs += 1;
-            (*callback).kind = CallbackKind::Partial as i32;
-        } else if (*arg).kind == STRING
-            && !(*arg).data.string.is_null()
-            && (*(*arg).data.string).is_ascii_digit()
-        {
-            valid = false;
-        } else if matches!((*arg).kind, FUNC | STRING) {
-            let name = (*arg).data.string;
-            if name.is_null() {
-                valid = false;
-            } else if *name == 0 {
-                (*callback).kind = CallbackKind::None as i32;
-                (*callback).data.pointer = ptr::null_mut();
-            } else {
-                (*callback).data.pointer = ptr::null_mut();
-                if (*arg).kind == STRING {
-                    (*callback).data.pointer =
-                        userfunc::reovim_user_get_scriptlocal_funcname(name).cast();
-                }
-                if (*callback).data.pointer.is_null() {
-                    (*callback).data.pointer =
-                        duplicate(name, garray::string_len(name)).cast();
-                }
-                (crate::value::typval_retired::reovim_value_func_ref)((*callback).data.pointer.cast());
-                (*callback).kind = CallbackKind::Func as i32;
-            }
-        } else if crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_table(arg) {
-            let name = crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_register_table(arg);
-            if !name.is_null() {
-                (*callback).data.pointer =
-                    duplicate(name, garray::string_len(name)).cast();
-                (*callback).kind = CallbackKind::Func as i32;
-            } else {
-                valid = false;
-            }
-        } else if (*arg).kind == SPECIAL || ((*arg).kind == NUMBER && (*arg).data.number == 0) {
-            (*callback).kind = CallbackKind::None as i32;
-            (*callback).data.pointer = ptr::null_mut();
-        } else {
-            valid = false;
-        }
-        if !valid {
-            safe_tv::emit_error(c"E921: Invalid callback argument");
-        }
-        valid
+/// The callback that a Funcref or a function name in a String stands for.
+fn callback_of_name(arg: &Value) -> Option<Callback> {
+    // SAFETY: a Funcref or String holds a null pointer or a NUL-terminated name.
+    let name = unsafe {
+        let name = arg.data.string;
+        (!name.is_null()).then(|| CStr::from_ptr(name.cast()))
+    }?;
+    match name.to_bytes().first() {
+        Some(first) if arg.kind == STRING && first.is_ascii_digit() => return None,
+        None => return Some(Callback::None),
+        Some(_) => {}
     }
-});
+    let script_local = userfunc::OwnedXString::from_raw(if arg.kind == STRING {
+        // SAFETY: the name is NUL-terminated; the answer is null or a new allocation of ours.
+        unsafe { userfunc::reovim_user_get_scriptlocal_funcname(name.as_ptr().cast_mut().cast()) }
+    } else {
+        ptr::null_mut()
+    });
+    let name = FuncName::new(script_local.as_cstr().unwrap_or(name));
+    Some(Callback::Func(name.referenced()))
+}
+/// The callback `arg` stands for, with a reference of its own; `None` after the error E921.
+pub(crate) fn callback_of_value(arg: &Value) -> Option<Callback> {
+    // SAFETY: the kind tells the active member; the partial and the Lua table of a live value are live.
+    let found = unsafe {
+        match arg.kind {
+            PARTIAL => PartialRef::retain(arg.data.pointer.cast()).map(Callback::Partial),
+            FUNC | STRING => callback_of_name(arg),
+            SPECIAL => Some(Callback::None),
+            NUMBER if arg.data.number == 0 => Some(Callback::None),
+            _ if vars::retired::reovim_evaluator_lua_table(arg) => {
+                let name = vars::retired::reovim_evaluator_lua_register_table(arg);
+                (!name.is_null())
+                    .then(|| Callback::Func(FuncName::new(CStr::from_ptr(name.cast()))))
+            }
+            _ => None,
+        }
+    };
+    if found.is_none() {
+        safe_tv::emit_error(c"E921: Invalid callback argument");
+    }
+    found
+}
 evaluation!(callback_call, reovim_callback_call, (e, callback: *mut Callback, argc: i32, argv: *mut Value, ret: *mut Value) -> bool, {
     // SAFETY: callback depth is balanced across C dispatch via RAII guard; Lua callbacks keep their separate truthiness service.
     unsafe {
@@ -3218,10 +3202,10 @@ evaluation!(callback_call, reovim_callback_call, (e, callback: *mut Callback, ar
         let partial;
         let mut name;
         let mut name_len = -1;
-        match CallbackKind::from_raw((*callback).kind) {
-            Some(CallbackKind::Func) => {
-                name = (*callback).data.pointer.cast::<u8>();
-                let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        match &*callback {
+            Callback::Func(function) => {
+                let bytes = function.as_cstr().to_bytes();
+                name = function.as_cstr().as_ptr().cast::<u8>();
                 if bytes.starts_with(b"v:lua.") {
                     name = name.add(6);
                     name_len = parser::check_luafunc_name_bytes(&bytes[6..], false);
@@ -3233,24 +3217,21 @@ evaluation!(callback_call, reovim_callback_call, (e, callback: *mut Callback, ar
                     partial = ptr::null_mut();
                 }
             }
-            Some(CallbackKind::Partial) => {
-                partial = (*callback).data.pointer.cast::<Partial>();
+            Callback::Partial(held) => {
+                partial = held.as_ptr();
                 name = partial_name(e, partial);
             }
-            Some(CallbackKind::Lua) => {
+            Callback::Lua(id) => {
                 return crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_callback(
-                    (*callback).data.lua_ref,
+                    *id,
                 );
             }
             // Like Lua callbacks: called without arguments, result is its truthiness.
-            Some(CallbackKind::Script5) => {
-                let engine = crate::script::ScriptEngine::from_callback_kind((*callback).kind)
-                    .expect("script kind");
-                return crate::script::call_scalar_reported(engine, (*callback).data.lua_ref, &[])
+            Callback::Native(id) => {
+                return crate::script::call_scalar_reported(crate::script::ScriptEngine::Native, *id, &[])
                     .is_some_and(|result| result.is_truthy());
             }
-            Some(CallbackKind::None) => return false,
-            _ => unreachable!(),
+            Callback::None => return false,
         }
         let line = eval_host::cursor_line();
         let mut call = FuncExec {
@@ -3784,13 +3765,12 @@ pub(crate) fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
     let Some(key) = safe_tv::get_string_buf(&args[1], &mut buf) else {
         return;
     };
-    let mut callback = empty_callback();
-    // SAFETY: `dict` is a non-null live `Dict`, `key` is NUL-terminated, and `&args[2]` is live.
+    let Some(callback) = callback_of_value(&args[2]) else {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"funcref");
+        return;
+    };
+    // SAFETY: `dict` is a non-null live `Dict` and `key` is NUL-terminated.
     unsafe {
-        if !callback_from_typval(&frame, &mut callback, &args[2]) {
-            safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"funcref");
-            return;
-        }
         tv_dict_watcher_add(
             &frame.expression,
             dict,
@@ -3818,12 +3798,11 @@ pub(crate) fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
         return;
     };
     let frame = EvaluatorFrame::new();
-    let mut callback = empty_callback();
+    let Some(mut callback) = callback_of_value(&args[2]) else {
+        return;
+    };
     // SAFETY: `args[0]` was validated as `DICT`, `key` is NUL-terminated, and `callback` is freed.
     let removed = unsafe {
-        if !callback_from_typval(&frame, &mut callback, &args[2]) {
-            return;
-        }
         let ok = tv_dict_watcher_remove(
             &frame.expression,
             TypvalRef::from_ref(&args[0])
@@ -3909,7 +3888,7 @@ pub(crate) fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
             parser::func_call(&frame, name, &args[1], partial, call_dict, ret);
         }
         if owned {
-            (crate::value::typval_retired::reovim_value_func_unref)(name);
+            userfunc::func_unref(CStr::from_ptr(name.cast()));
         }
         crate::allocation::xfree(free.cast());
     }
@@ -4755,7 +4734,9 @@ pub(crate) fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
                             let is_func = query == Some(PartialQuery::Func);
                             ret.kind = if is_func { FUNC } else { STRING };
                             if is_func {
-                                (crate::value::typval_retired::reovim_value_func_ref)(name);
+                                if !name.is_null() {
+                                    userfunc::func_ref(CStr::from_ptr(name.cast()));
+                                }
                             } else if (*partial).name.is_null() && !(*partial).func.is_null() {
                                 name = userfunc::reovim_user_printable_func_name(
                                     (*partial).func.cast(),
@@ -5029,7 +5010,7 @@ fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, func
                             (*(*partial).dict).refs += 1;
                         }
                     }
-                    (*partial).refs = 1;
+                    (*partial).refs.set(1);
                     if !arg_partial.is_null() && !(*arg_partial).func.is_null() {
                         (*partial).func = (*arg_partial).func;
                         userfunc::reovim_user_func_ptr_ref((*partial).func.cast());
@@ -5040,7 +5021,7 @@ fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, func
                     } else {
                         let raw_owned = owned.into_raw();
                         (*partial).name = raw_owned;
-                        (crate::value::typval_retired::reovim_value_func_ref)(raw_owned);
+                        userfunc::func_ref(CStr::from_ptr(raw_owned.cast()));
                     }
                     ret.kind = PARTIAL;
                     ret.data.pointer = partial.cast();
@@ -5048,7 +5029,7 @@ fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, func
                     let raw_owned = owned.into_raw();
                     ret.kind = FUNC;
                     ret.data.string = raw_owned;
-                    (crate::value::typval_retired::reovim_value_func_ref)(raw_owned);
+                    userfunc::func_ref(CStr::from_ptr(raw_owned.cast()));
                 }
             }
         }

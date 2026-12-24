@@ -4848,6 +4848,8 @@ safe_export!(reovim_getcmdline_prompt, (first:i32,prompt:*const u8,highlight:i32
     let result=reovim_command_line_enter(first,1,0,false);
     let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     *command_field::<i32>(line,22)=0;
+    // The prompt owns its callback: give the reference back before the outer line returns.
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *command_field::<crate::value::Callback>(line,16));
     if restore { ptr::copy_nonoverlapping(saved.cast::<u8>(),line.cast::<u8>(),crate::options::CMDLINE_STRUCTURE_SIZE); }
     reovim_base::editor_globals::set_msg_silent(message_silent);reovim_base::editor_globals::set_cmd_silent(silent);
     if !command_load::<*mut u8>(line,0).is_null() { reovim_base::editor_globals::set_msg_col(saved_column); }
@@ -4997,7 +4999,7 @@ fn command_color_error(
     }
 }
 safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
-    use crate::value::{Value,Payload,Callback,CallbackPayload};
+    use crate::value::{Value,Payload,Callback};
     let colored=command_field::<c_void>(line,17);
     let cache=field::<*mut u8>(colored,crate::options::CMDLINE_COLOR_CACHE_TEXT);
     let prompt=command_load::<u32>(line,15);
@@ -5009,8 +5011,8 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
     let mut arg=Value{kind:2,lock:0,data:Payload{string:text}};
     let mut value=Value{kind:0,lock:0,data:Payload{number:0}};
     let mut allocated=false;
-    let mut callback=Callback{data:CallbackPayload{pointer:ptr::null_mut()},kind:0};
-    let mut free_callback=false;
+    // From g:Nvim_color_cmdline: released below, unlike the callback of the prompt.
+    let mut global=Callback::None;
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     let mut error_kind=9;
     let mut failed=false;
@@ -5019,18 +5021,18 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
     'work: {
         if prompt!= *previous { *errors=0;*previous=prompt; }
         else if *errors>=crate::options::host::cmdline_color_error_limit() { break 'work; }
-        callback=command_load(line,16);
-        if callback.kind!=0 { assert!(command_load::<i32>(line,13)!=0); }
+        let mut callback=command_field::<Callback>(line,16);
+        if !(*callback).is_none() { assert!(command_load::<i32>(line,13)!=0); }
         else if command_load::<i32>(line,5)==58 {
             let mut tried=[0usize; 16];
             crate::options::host::command_try_enter(tried.as_mut_ptr().cast());
             error_kind=8;
-            let ok=crate::value::reovim_tv_dict_get_callback(crate::options::host::cmdline_color_global_dictionary(),c"Nvim_color_cmdline".as_ptr().cast(),18,&mut callback);
+            let ok=crate::value::reovim_tv_dict_get_callback(crate::options::host::cmdline_color_global_dictionary(),c"Nvim_color_cmdline".as_ptr().cast(),18,&mut global);
             crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);
-            free_callback=true;
+            callback=&raw mut global;
             if error.kind!= -1 || !ok { failed=true;break 'work; }
         } else if command_load::<i32>(line,5)==61 { reovim_color_expr_cmdline(line,colored); }
-        if callback.kind==0 { break 'work; }
+        if (*callback).is_none() { break 'work; }
         let text=command_load::<*mut u8>(line,0);
         let length=command_load::<i32>(line,2);
         if *text.add(length as usize)!=0 {
@@ -5044,7 +5046,7 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
         let column = reovim_base::editor_globals::msg_col();
         reovim_base::editor_globals::add_msg_silent(1);
         let ok = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-            &mut callback,
+            callback,
             1,
             &mut arg,
             &mut value,
@@ -5095,7 +5097,7 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
         reovim_redrawcmdline();
     }
     assert!(error.kind== -1);
-    if free_callback { crate::options::host::callback_free(&mut callback); }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut global);
     crate::allocation::xfree((*cache).cast());
     *field::<u32>(colored,crate::options::CMDLINE_COLOR_CACHE_PROMPT)=command_load(line,15);
     *cache=if allocated { arg.data.string } else {
@@ -5463,7 +5465,7 @@ safe_export!(reovim_getexline, (character:i32,_cookie:*mut c_void,indent:i32,_co
 
 safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result:*mut crate::value::Value,dialog:bool,secret:bool) -> (), {
 
-    use crate::value::{Value,Payload,Callback,CallbackPayload};
+    use crate::value::{Value,Payload,Callback};
     (*result).kind=2;(*result).data.string=ptr::null_mut();
     if *crate::options::host::preview_active() { return; }
     let prompt;
@@ -5471,7 +5473,7 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
     let mut cancel=ptr::null();
     let mut cancel_value=Value{kind:0,lock:0,data:Payload{number:0}};
     let mut completion=ptr::null();
-    let mut callback=Callback{data:CallbackPayload{pointer:ptr::null_mut()},kind:0};
+    let mut callback=Callback::None;
     let mut prompt_buffer=[0u8;65];let mut initial_buffer=[0u8;65];
     let mut cancel_buffer=[0u8;65];let mut completion_buffer=[0u8;65];let default=[0u8];
     let arg0 = TypvalRef::from_ref(&*arguments);
@@ -5522,7 +5524,6 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
     let busy = reovim_base::editor_globals::ex_normal_busy();reovim_base::editor_globals::set_ex_normal_busy(0);
     (*result).data.string=reovim_getcmdline_prompt(if secret { 0 } else { b'@' as i32 },tail,crate::options::retired::get_echo_hl_id(),kind,argument,callback,false,ptr::null_mut());
     reovim_base::editor_globals::set_ex_normal_busy(busy);
-    crate::options::host::callback_free(&mut callback);
     if (*result).data.string.is_null() && !cancel.is_null() { crate::value::reovim_tv_copy(cancel,result); }
     crate::allocation::xfree(argument.cast());
     reovim_base::editor_globals::set_need_wait_return(false);

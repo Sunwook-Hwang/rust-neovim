@@ -1823,7 +1823,7 @@ fn console_bytes(bytes: &[u8]) {
     };
     // SAFETY: Main-thread message subsystem state and print callback/stdio streams uphold Neovim invariants.
     unsafe {
-        if (*host::print_callback()).kind != 0 {
+        if !(*host::print_callback()).is_none() {
             let mut cstr_buf = Vec::with_capacity(bytes.len() + 1);
             cstr_buf.extend_from_slice(bytes);
             cstr_buf.push(0);

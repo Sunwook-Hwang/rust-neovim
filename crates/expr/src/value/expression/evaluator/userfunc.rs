@@ -698,42 +698,39 @@ function!(func_ptr_ref,reovim_user_func_ptr_ref,(fp:*mut Function)->(),{
     // SAFETY: `fp` is null or a live `Function` on the editor main thread.
     unsafe {if !fp.is_null() {(*fp).refs+=1;}}
 });
-function!(func_ref,reovim_user_func_ref,(key:*mut u8)->(),{
-    // SAFETY: `key` is null or a valid NUL-terminated function name on the main thread.
-    unsafe {
-        if key.is_null() {
-            return;
-        }
-        let bytes = CStr::from_ptr(key.cast()).to_bytes();
-        if !is_refcounted_func_name_bytes(bytes) {
-            return;
-        }
-        let fp = find_func(key);
-        if !fp.is_null() {
-            (*fp).refs += 1;
-        } else if bytes.first().is_some_and(u8::is_ascii_digit) {
-            safe_tv::emit_internal_error(c"func_ref()");
-        }
+/// Counts a reference to the numbered function or lambda `name`; other functions are not counted.
+pub(crate) fn func_ref(name: &CStr) {
+    let bytes = name.to_bytes();
+    if !is_refcounted_func_name_bytes(bytes) {
+        return;
     }
-});
-function!(func_unref,reovim_user_func_unref,(key:*mut u8)->(),{
-    // SAFETY: `key` is null or a valid NUL-terminated function name on the main thread.
+    // SAFETY: the function table lives on the main thread; an entry stays valid while it is listed.
+    let found = unsafe {
+        find_func(name.as_ptr().cast())
+            .as_mut()
+            .map(|function| function.refs += 1)
+    };
+    if found.is_none() && bytes.first().is_some_and(u8::is_ascii_digit) {
+        safe_tv::emit_internal_error(c"func_ref()");
+    }
+}
+
+/// Gives back a reference taken by [`func_ref`]; the last one frees the function.
+pub(crate) fn func_unref(name: &CStr) {
+    let bytes = name.to_bytes();
+    if !is_refcounted_func_name_bytes(bytes) {
+        return;
+    }
+    // SAFETY: the function table lives on the main thread; `func_ptr_unref` accepts null.
     unsafe {
-        if key.is_null() {
-            return;
-        }
-        let bytes = CStr::from_ptr(key.cast()).to_bytes();
-        if !is_refcounted_func_name_bytes(bytes) {
-            return;
-        }
-        let fp = find_func(key);
+        let fp = find_func(name.as_ptr().cast());
         if fp.is_null() && bytes.first().is_some_and(u8::is_ascii_digit) {
             safe_tv::emit_internal_error(c"func_unref()");
             std::process::abort();
         }
         func_ptr_unref(fp);
     }
-});
+}
 unsafe fn free_funccal(fc: *mut Call) {
     // SAFETY: `fc` is a valid heap-allocated `Call` frame being torn down on the main thread.
     unsafe {
@@ -1308,14 +1305,16 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
         }
         if !fp.is_null() && (*fp).flags & FC_DICT != 0 {
             let partial=crate::allocation::xcalloc(1,size_of::<Partial>()).cast::<Partial>();
-            (*partial).refs=1;(*partial).dict=selfdict;(*selfdict).refs+=1;(*partial).auto=true;
+            (*partial).refs.set(1);(*partial).dict=selfdict;(*selfdict).refs+=1;(*partial).auto=true;
             if matches!((*result).kind,FUNC|STRING) {(*partial).name=(*result).data.string;}
             else {
                 let previous=(*result).data.pointer.cast::<Partial>();
                 if !(*previous).name.is_null() {
                     let prev_name = CStr::from_ptr((*previous).name.cast()).to_bytes();
                     (*partial).name = OwnedXString::from_bytes(prev_name).into_raw();
-                    func_ref((*partial).name);
+                    if !(*partial).name.is_null() {
+                        func_ref(CStr::from_ptr((*partial).name.cast()));
+                    }
                 } else {
                     (*partial).func = (*previous).func;
                     func_ptr_ref((*partial).func.cast());
@@ -1329,7 +1328,7 @@ function!(make_partial,reovim_user_make_partial,(selfdict:*mut Dict,result:*mut 
                     let dst_argv = core::slice::from_raw_parts_mut((*partial).argv, argc);
                     let _ = copy_values_into(src_argv, dst_argv);
                 }
-                (crate::value::typval_retired::reovim_value_partial_unref)(previous.cast());
+                super::reovim_partial_unref(previous.cast());
             }
             (*result).kind=PARTIAL;(*result).data.pointer=partial.cast();
         }
@@ -3575,7 +3574,7 @@ fn new_lambda(args: OwnedStringGArray, body: &[u8], uses_locals: bool) -> *mut P
         fp.script.line += *retired::reovim_userfunc_source_line() - line_count;
         let partial = crate::allocation::xcalloc(1, size_of::<Partial>()).cast::<Partial>();
         (*partial).func = fp_ptr.cast();
-        (*partial).refs = 1;
+        (*partial).refs.set(1);
         partial
     }
 }

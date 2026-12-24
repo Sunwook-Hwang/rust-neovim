@@ -252,11 +252,8 @@ unsafe extern "C-unwind" {
         a: *mut crate::value::Value,
         b: *mut crate::value::Dict,
     );
-    pub fn reovim_upcall_l4e_e_cb_copy(a: *mut Cb, b: *mut Cb);
-    pub fn reovim_upcall_l4e_e_cb_free(a: *mut Cb);
     pub fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
     pub fn reovim_upcall_l4e_e_cb_call(a: *mut Cb, b: N, c: *mut Tv, d: *mut Tv) -> B;
-    pub fn reovim_upcall_l4e_e_cb_from_tv(a: *mut Cb, b: *const Tv) -> B;
     pub fn reovim_upcall_l4e_e_cb_set_ref(a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B;
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
     pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: *const Tv) -> B;
@@ -315,8 +312,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_user_add_defer(a: *mut u8, b: N, c: *mut Tv);
     pub fn reovim_upcall_l4e_e_user_can_add_defer() -> B;
     pub fn reovim_upcall_l4e_e_user_get_scriptlocal_funcname(a: *mut u8) -> *mut u8;
-    pub fn reovim_upcall_l4e_e_func_ref(a: *mut u8);
-    pub fn reovim_upcall_l4e_e_func_unref(a: *mut u8);
     pub fn reovim_upcall_l4e_e_get_buf_arg(a: *mut Tv) -> V;
     pub fn reovim_upcall_l4e_e_tv_get_buf(a: *mut Tv, b: N) -> V;
     pub fn reovim_upcall_l4e_e_tv_get_buf_from_arg(a: *mut Tv) -> V;
@@ -430,6 +425,15 @@ unsafe extern "C-unwind" {
     ) -> N;
 }
 
+// References of callbacks and functions: both sides are Rust, so the reference types say what each one needs.
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
+    pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
+    pub safe fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb);
+    pub safe fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr);
+    pub safe fn reovim_upcall_l4e_e_func_unref(name: &core::ffi::CStr);
+}
+
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
 mod link_test_stubs {
@@ -441,19 +445,28 @@ mod link_test_stubs {
         static CHARTAB: reovim_base::SyncCell<[u8; 256]> = reovim_base::SyncCell::new([0; 256]);
         CHARTAB.get().cast()
     }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_cb_from_tv(_: &Tv) -> Option<Cb> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_cb_copy(_: &Cb) -> Cb {
+        Cb::None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_cb_free(_: &mut Cb) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_func_ref(_: &core::ffi::CStr) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_func_unref(_: &core::ffi::CStr) {}
     crate::upcall_link_test_stubs! {
         reovim_upcall_l4e_e_call_func_retlist(CV, N, V) -> V;
         reovim_upcall_l4e_e_call_func_retstr(CV, N, V) -> V;
         reovim_upcall_l4e_e_cb_call(*mut Cb, N, *mut Tv, *mut Tv) -> B;
-        reovim_upcall_l4e_e_cb_copy(*mut Cb, *mut Cb);
-        reovim_upcall_l4e_e_cb_free(*mut Cb);
-        reovim_upcall_l4e_e_cb_from_tv(*mut Cb, *const Tv) -> B;
         reovim_upcall_l4e_e_dump_userfunc_stats();
         reovim_upcall_l4e_e_eval_expr(V, V) -> V;
         reovim_upcall_l4e_e_eval_foldexpr(CV, V) -> N;
         reovim_upcall_l4e_e_eval_to_string(V, B, B) -> V;
-        reovim_upcall_l4e_e_func_ref(*mut u8);
-        reovim_upcall_l4e_e_func_unref(*mut u8);
         reovim_upcall_l4e_e_gc_collect(B) -> B;
         reovim_upcall_l4e_e_init_var_dict(*mut crate::value::Dict, *mut crate::value::DictItem, N);
         reovim_upcall_l4e_e_invoke_all_defer();

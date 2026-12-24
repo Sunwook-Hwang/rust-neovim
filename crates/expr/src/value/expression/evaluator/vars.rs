@@ -696,7 +696,7 @@ variable!(reovim_vars_init,()->(),{
     );
     let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
     (*partial).name = crate::allocation::xcalloc(1, 1).cast();
-    (*partial).refs = 1;
+    (*partial).refs.set(1);
     (*slot(VV_LUA_INDEX)).data.pointer = partial.cast();
     parser::reovim_set_reg_var(0);
     let env = c"__NVIM_STARTREASON".as_ptr().cast();
@@ -726,9 +726,7 @@ variable!(reovim_vars_clear_all,()->(),{
             value.data.list = ptr::null_mut();
         }
     }
-    (crate::value::typval_retired::reovim_value_partial_unref)(
-        (*slot(VV_LUA_INDEX)).data.pointer,
-    );
+    super::reovim_partial_unref((*slot(VV_LUA_INDEX)).data.pointer.cast());
     (*slot(VV_LUA_INDEX)).data.pointer = ptr::null_mut();
     let vim_table = dict_table(super::eval_host::vim_dict());
     crate::hashtab::reovim_hash_clear(vim_table);

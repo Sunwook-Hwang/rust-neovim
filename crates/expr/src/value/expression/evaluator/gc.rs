@@ -1,7 +1,7 @@
 //! Iterative container marking shares the native GC stacks and allocation contract.
 use super::retired::hosts;
 use super::*;
-use crate::value::expression::{CallbackKind, DictWatcher, Partial};
+use crate::value::expression::{DictWatcher, Partial};
 use reovim_base::arena::TabpageId;
 use reovim_features::safe_facade::{TypvalKind, TypvalRef};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveRef, WindowRef, buf, win};
@@ -103,12 +103,12 @@ pub(super) fn callback(
     hash: Option<&mut *mut HashStack>,
     list: Option<&mut *mut ListStack>,
 ) -> bool {
-    match CallbackKind::from_raw(cb.kind) {
-        Some(CallbackKind::None | CallbackKind::Func) => false,
-        Some(CallbackKind::Partial) => super::super::callback_funcref(cb)
+    match cb {
+        Callback::None | Callback::Func(_) => false,
+        Callback::Partial(_) => super::super::callback_funcref(cb)
             .is_some_and(|partial| reovim_gc_item(&partial, id, hash, list)),
-        Some(CallbackKind::Lua) => std::process::abort(),
-        Some(CallbackKind::Script5) | None => unreachable!(),
+        Callback::Lua(_) => std::process::abort(),
+        Callback::Native(_) => unreachable!(),
     }
 }
 
@@ -428,8 +428,13 @@ fn gc_mark_scope_tv<Tag>(
 fn gc_mark_buffer_callbacks(live_buf: LiveBuffer<'_>, id: i32) -> bool {
     let mut abort = false;
     for offset in BUFFER_CALLBACK_OFFSETS {
-        let cb = live_buf.read(offset);
-        abort = abort || callback(&cb, id, None, None);
+        abort = abort
+            || callback(
+                super::super::buffer_callback(live_buf, offset),
+                id,
+                None,
+                None,
+            );
     }
     abort
 }
@@ -576,7 +581,7 @@ pub mod direct {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{CallbackPayload, ScalarSnapshot};
+    use crate::value::{FuncName, ScalarSnapshot};
 
     #[test]
     fn copy_id_reachability_ignores_lowest_bit() {
@@ -597,13 +602,7 @@ mod tests {
 
     #[test]
     fn callback_none_and_func_do_not_abort() {
-        for kind in [CallbackKind::None, CallbackKind::Func] {
-            let cb = Callback {
-                data: CallbackPayload {
-                    pointer: ptr::null_mut(),
-                },
-                kind: kind as i32,
-            };
+        for cb in [Callback::None, Callback::Func(FuncName::new(c"F"))] {
             assert!(!callback(&cb, 4, None, None));
         }
     }

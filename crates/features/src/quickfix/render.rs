@@ -284,12 +284,12 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
             return ptr::null_mut();
         };
         let mut result = ptr::null_mut();
-        let cb: *mut Callback = if (*l).callback.kind != 0 {
+        let cb: *mut Callback = if !(*l).callback.is_none() {
             &raw mut (*l).callback
         } else {
             retired::qftf_cb_ptr()
         };
-        if (*cb).kind != 0 {
+        if !(*cb).is_none() {
             let d = value::reovim_tv_dict_alloc_lock(2);
             for (key, n) in [
                 (c"quickfix", i64::from((*l).kind == 0)),

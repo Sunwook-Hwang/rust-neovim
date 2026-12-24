@@ -3333,7 +3333,7 @@ option_cb!(reovim_did_set_xhistory, (args:*mut OptionSet) -> *const u8, {
 });
 export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::value::Callback) -> i32, {
 
-    if value.is_null() || *value == 0 { crate::options::host::callback_free(callback); return 1; }
+    if value.is_null() || *value == 0 { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *callback); return 1; }
     let tv = if *value == b'{' || bytes(value).starts_with(b"function(") || bytes(value).starts_with(b"funcref(") {
         let tv = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(value.cast(), ptr::null_mut()).cast::<crate::value::Value>();
         if tv.is_null() { return 0; }
@@ -3344,13 +3344,12 @@ export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::va
         (*tv).data.string = duplicate_option_text(bytes(value));
         tv
     };
-    let mut parsed = core::mem::MaybeUninit::<crate::value::Callback>::uninit();
-    if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(parsed.as_mut_ptr(),tv) || (*parsed.as_ptr()).kind == 0 {
+    let Some(parsed) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&*tv).filter(|parsed| !parsed.is_none()) else {
         crate::value::reovim_tv_free(tv);
         return 0;
-    }
-    crate::options::host::callback_free(callback);
-    callback.write(parsed.assume_init());
+    };
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *callback);
+    callback.write(parsed);
     crate::value::reovim_tv_free(tv);
     1
 });

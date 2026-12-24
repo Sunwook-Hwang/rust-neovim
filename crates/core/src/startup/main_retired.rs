@@ -90,12 +90,7 @@ const _: () = assert!(
 /// `CALLBACK_READER_INIT` (`channel_defs.h`); `GA_EMPTY_INIT_VALUE` is `{0, 0, 0, 1, NULL}`.
 fn callback_reader_init() -> CallbackReader {
     CallbackReader {
-        callback: crate::value::Callback {
-            data: crate::value::CallbackPayload {
-                pointer: ptr::null_mut(),
-            },
-            kind: 0,
-        },
+        callback: crate::value::Callback::None,
         dict: ptr::null_mut(),
         buffer: crate::garray::GArray {
             len: 0,
@@ -845,7 +840,7 @@ mod tests {
     #[test]
     fn callback_reader_init_matches_empty_garray_layout() {
         let reader = callback_reader_init();
-        assert_eq!(reader.callback.kind, 0);
+        assert!(reader.callback.is_none());
         assert!(reader.dict.is_null());
         assert_eq!(reader.buffer.len, 0);
         assert_eq!(reader.buffer.maxlen, 0);

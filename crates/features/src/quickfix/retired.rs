@@ -25,7 +25,7 @@ use crate::{
     storage::buffer,
     upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
     value::{
-        Callback, CallbackPayload, Payload, Value,
+        Callback, Payload, Value,
         abi_types::{AutoCommandSave, EvalFuncData, ExCleanup, Exarg},
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
     },
@@ -402,12 +402,7 @@ pub(super) fn make_offset() -> i32 {
 
 #[inline]
 pub(super) const fn empty_callback() -> Callback {
-    Callback {
-        data: CallbackPayload {
-            pointer: ptr::null_mut(),
-        },
-        kind: 0,
-    }
+    Callback::None
 }
 
 #[inline]

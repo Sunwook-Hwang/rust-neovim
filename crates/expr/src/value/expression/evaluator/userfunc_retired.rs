@@ -430,9 +430,7 @@ ev_entry!(internal "eval_fname_script", entry_eval_fname_script, super::super::p
 uf_entry!(internal "translated_function_exists", entry_translated_function_exists, reovim_user_translated_function_exists, (key:*const u8) -> bool);
 uf_entry!(internal "get_user_func_name", entry_get_user_func_name, reovim_user_get_user_func_name, (context:&reovim_base::expand::Expand, index:i32) -> *mut u8);
 uf_entry!("ex_delfunction", entry_ex_delfunction, reovim_user_ex_delfunction, (command:*mut crate::value::abi_types::Exarg) -> ());
-uf_entry!(internal "func_unref", entry_func_unref, reovim_user_func_unref, (key:*mut u8) -> ());
 uf_entry!(internal "func_ptr_unref", entry_func_ptr_unref, reovim_user_func_ptr_unref, (fp:*mut Function) -> ());
-uf_entry!("func_ref", entry_func_ref, reovim_user_func_ref, (key:*mut u8) -> ());
 uf_entry!(internal "func_ptr_ref", entry_func_ptr_ref, reovim_user_func_ptr_ref, (fp:*mut Function) -> ());
 uf_entry!("ex_return", entry_ex_return, reovim_user_ex_return, (command:*mut crate::value::abi_types::Exarg) -> ());
 uf_entry!(safe "can_add_defer", entry_can_add_defer, reovim_user_can_add_defer, () -> bool);

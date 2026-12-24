@@ -315,7 +315,7 @@ pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
                 return;
             }
             reader.buffered = DictRef::from_ref(dict).get_number_def(c"data_buffered", 0) != 0;
-            if reader.buffered && reader.callback.kind == 0 {
+            if reader.buffered && reader.callback.is_none() {
                 reader.dict = opts_ptr;
             }
         }
@@ -366,7 +366,7 @@ pub(crate) fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
             return;
         }
         reader.buffered = dref.is_some_and(|d| d.get_number_def(c"stdin_buffered", 0) != 0);
-        if reader.buffered && reader.callback.kind == 0 {
+        if reader.buffered && reader.callback.is_none() {
             reader.dict = opts;
         }
         let mut error = ptr::null();

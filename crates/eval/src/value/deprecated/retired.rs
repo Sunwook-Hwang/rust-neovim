@@ -36,12 +36,7 @@ pub(super) const fn first_buffer() -> *mut *mut c_void {
 
 /// `CALLBACK_NONE` (typval_defs.h): only `type = kCallbackNone` (0) is set.
 pub(super) const fn callback_none() -> Callback {
-    Callback {
-        data: crate::value::CallbackPayload {
-            pointer: core::ptr::null_mut(),
-        },
-        kind: 0,
-    }
+    Callback::None
 }
 /// `CALLBACK_READER_INIT` (channel_defs.h); `GA_EMPTY_INIT_VALUE` is `{0, 0, 0, 1, NULL}`.
 pub(super) fn callback_reader_init() -> CallbackReader {

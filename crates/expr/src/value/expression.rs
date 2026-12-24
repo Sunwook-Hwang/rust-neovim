@@ -115,31 +115,6 @@ const fn empty_typed_garray<T>(growsize: i32) -> GArray {
     }
 }
 
-/// Typed `Callback` discriminator matching Neovim's `CallbackType`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-pub enum CallbackKind {
-    None = 0,
-    Func = 1,
-    Partial = 2,
-    Lua = 3,
-    Script5 = 5,
-}
-
-impl CallbackKind {
-    #[inline]
-    pub const fn from_raw(raw: i32) -> Option<Self> {
-        match raw {
-            0 => Some(Self::None),
-            1 => Some(Self::Func),
-            2 => Some(Self::Partial),
-            3 => Some(Self::Lua),
-            5 => Some(Self::Script5),
-            _ => None,
-        }
-    }
-}
-
 /// Pure Safe Rust dictionary watcher pattern matcher (`tv_dict_watcher_matches`).
 /// Patterns ending in `*` match any key with the leading prefix (respecting embedded NUL).
 #[inline]
@@ -1957,51 +1932,13 @@ struct JoinParts {
     spans: Vec<(usize, usize)>,
 }
 
-/// The reference a `Callback` holds.
-enum CallbackView<'a> {
-    None,
-    Func(&'a CStr),
-    /// A partial and, when it is not a lambda, its function's name.
-    Partial(&'a Partial, Option<&'a CStr>),
-    Script(crate::script::ScriptEngine, i32),
-}
-
-const NO_CALLBACK: Callback = Callback {
-    data: crate::value::CallbackPayload {
-        pointer: ptr::null_mut(),
-    },
-    kind: CallbackKind::None as i32,
-};
-
-#[inline]
-fn callback_view(cb: &Callback) -> CallbackView<'_> {
-    // SAFETY: `cb.kind` discriminates the active union member; names are NUL-terminated and
-    // a callback keeps its partial alive.
-    unsafe {
-        match CallbackKind::from_raw(cb.kind) {
-            Some(CallbackKind::None) => CallbackView::None,
-            Some(CallbackKind::Func) => CallbackView::Func(CStr::from_ptr(cb.data.pointer.cast())),
-            Some(CallbackKind::Partial) => {
-                let partial = &*cb.data.pointer.cast::<Partial>();
-                let name = (!partial.name.is_null()).then(|| CStr::from_ptr(partial.name.cast()));
-                CallbackView::Partial(partial, name)
-            }
-            Some(CallbackKind::Lua | CallbackKind::Script5) => CallbackView::Script(
-                crate::script::ScriptEngine::from_callback_kind(cb.kind).expect("script kind"),
-                cb.data.lua_ref,
-            ),
-            None => unreachable!(),
-        }
-    }
-}
-
-/// The Funcref or Partial value `cb` refers to, sharing its reference: clearing the value
-/// releases `cb`'s reference, cloning it takes a new one. `None` for other callback kinds.
+/// The Funcref or Partial value `cb` refers to, borrowed from it: to be cloned or, for a Partial
+/// whose callback is given up, cleared. `None` for other callback kinds.
 pub(crate) fn callback_funcref(cb: &Callback) -> Option<Value> {
-    let (kind, pointer) = match callback_view(cb) {
-        CallbackView::Func(name) => (FUNC, name.as_ptr().cast_mut().cast()),
-        CallbackView::Partial(p, _) => (PARTIAL, ptr::from_ref(p).cast_mut().cast()),
-        CallbackView::None | CallbackView::Script(..) => return None,
+    let (kind, pointer) = match cb {
+        Callback::Func(name) => (FUNC, name.as_cstr().as_ptr().cast_mut().cast()),
+        Callback::Partial(partial) => (PARTIAL, partial.as_ptr().cast()),
+        Callback::None | Callback::Lua(_) | Callback::Native(_) => return None,
     };
     Some(Value {
         kind,
@@ -2011,47 +1948,46 @@ pub(crate) fn callback_funcref(cb: &Callback) -> Option<Value> {
 }
 
 fn callback_equal(one: &Callback, two: &Callback) -> bool {
-    if one.kind != two.kind {
-        return false;
-    }
-    match (callback_view(one), callback_view(two)) {
-        (CallbackView::None, CallbackView::None) => true,
-        (CallbackView::Func(a), CallbackView::Func(b)) => a == b,
-        (CallbackView::Partial(a, _), CallbackView::Partial(b, _)) => ptr::eq(a, b),
-        (CallbackView::Script(_, a), CallbackView::Script(_, b)) => a == b,
+    match (one, two) {
+        (Callback::None, Callback::None) => true,
+        (Callback::Func(a), Callback::Func(b)) => a.as_cstr() == b.as_cstr(),
+        (Callback::Partial(a), Callback::Partial(b)) => a.as_ptr() == b.as_ptr(),
+        (Callback::Lua(a), Callback::Lua(b)) | (Callback::Native(a), Callback::Native(b)) => a == b,
         _ => false,
     }
 }
 
 /// Drops the reference `cb` holds and leaves it empty.
 pub fn callback_release(cb: &mut Callback) {
-    let old = core::mem::replace(cb, NO_CALLBACK);
-    if let Some(mut funcref) = callback_funcref(&old) {
-        clear_val(&mut funcref);
-    } else if let CallbackView::Script(engine, id) = callback_view(&old) {
+    let old = core::mem::take(cb);
+    if let Callback::Func(name) = old {
+        name.release();
+    } else if let Some(mut partial) = callback_funcref(&old) {
+        clear_val(&mut partial);
+    } else if let Some((engine, id)) = old.script() {
         crate::script::free_ref(engine, id);
     }
 }
 
 /// A second callback holding its own reference to what `src` refers to.
 pub fn callback_duplicate(src: &Callback) -> Callback {
-    let data = if let Some(funcref) = callback_funcref(src) {
-        let mut owned = empty_value();
-        funcref.clone_into(&mut owned);
-        // SAFETY: a Funcref's name and a Partial are both pointers in the value union.
-        let pointer = unsafe { owned.data.pointer };
-        crate::value::CallbackPayload { pointer }
-    } else if let CallbackView::Script(engine, id) = callback_view(src) {
-        crate::value::CallbackPayload {
-            lua_ref: crate::script::copy_ref(engine, id),
-        }
-    } else {
-        NO_CALLBACK.data
-    };
-    Callback {
-        data,
-        kind: src.kind,
+    use crate::script::{ScriptEngine, copy_ref};
+    match src {
+        Callback::None => Callback::None,
+        Callback::Func(name) => Callback::Func(name.retained()),
+        Callback::Partial(partial) => Callback::Partial(partial.retained()),
+        Callback::Lua(id) => Callback::Lua(copy_ref(ScriptEngine::Lua, *id)),
+        Callback::Native(id) => Callback::Native(copy_ref(ScriptEngine::Native, *id)),
     }
+}
+
+/// The callback that `buffer` keeps at `field`.
+pub(crate) fn buffer_callback(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    field: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, Callback>,
+) -> &Callback {
+    // SAFETY: a live buffer holds an initialized callback at each callback offset.
+    unsafe { &*buffer.field_ptr(field) }
 }
 
 /// Stores the callback in `tv` as a Funcref or Partial, or `v:null` for other kinds.
@@ -2072,16 +2008,16 @@ expression!(callback_to_string, reovim_callback_to_string, (_e, cb: *mut Callbac
     use crate::script::ScriptEngine;
     use crate::value::expression::evaluator::retired::hosts;
     // SAFETY: caller passes a valid `Callback` pointer.
-    let (format, name) = match callback_view(unsafe { &*cb }) {
-        CallbackView::None => return duplicate_bytes(b""),
-        CallbackView::Func(name) => (&b"<vim function: %s>"[..], Some(name)),
-        CallbackView::Partial(_, name) => (&b"<vim partial: %s>"[..], name),
+    let (format, name) = match unsafe { &*cb } {
+        Callback::None => return duplicate_bytes(b""),
+        Callback::Func(name) => (&b"<vim function: %s>"[..], Some(name.as_cstr())),
+        Callback::Partial(partial) => (&b"<vim partial: %s>"[..], partial.function_name()),
         // SAFETY: the callback owns a live Lua ref and the caller supplies the arena.
-        CallbackView::Script(ScriptEngine::Lua, id) => unsafe {
-            return hosts::nlua_funcref_str(id, arena);
+        Callback::Lua(id) => unsafe {
+            return hosts::nlua_funcref_str(*id, arena);
         },
-        CallbackView::Script(engine, id) => {
-            let label = engine.label(id);
+        Callback::Native(id) => {
+            let label = ScriptEngine::Native.label(*id);
             // SAFETY: the arena returns `label.len() + 1` writable bytes.
             let out = unsafe {
                 let out = crate::allocation::reovim_arena_alloc(arena.cast(), label.len() + 1, false);
@@ -3549,14 +3485,9 @@ mod safe_helper_tests {
     #[test]
     fn watcher_pattern_repeat_index_and_callback_kind_helpers() {
         use super::{
-            CallbackKind, dict_watcher_pattern_matches, fill_repeated_bytes,
-            is_valid_dict_extend_action, resolve_blob_start_index, resolve_list_start_index,
+            dict_watcher_pattern_matches, fill_repeated_bytes, is_valid_dict_extend_action,
+            resolve_blob_start_index, resolve_list_start_index,
         };
-        assert_eq!(CallbackKind::from_raw(0), Some(CallbackKind::None));
-        assert_eq!(CallbackKind::from_raw(1), Some(CallbackKind::Func));
-        assert_eq!(CallbackKind::from_raw(3), Some(CallbackKind::Lua));
-        assert_eq!(CallbackKind::from_raw(6), None);
-
         assert!(dict_watcher_pattern_matches(b"*", b"anything"));
         assert!(dict_watcher_pattern_matches(b"foo*", b"foobar"));
         assert!(!dict_watcher_pattern_matches(b"foo*", b"bar"));

@@ -1498,12 +1498,11 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn free_callback(
         buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-        field: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, c_void>,
+        field: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, Callback>,
     ) {
-        // SAFETY: `buf` is a live writable `buf_T` whose `field` points to an initialized `Callback`.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(buf.field_ptr(field).cast());
-        }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(
+            &mut buf.replace(field, Callback::None),
+        );
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear as clear_user_commands;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_clear_cpt as clear_complete_callbacks;

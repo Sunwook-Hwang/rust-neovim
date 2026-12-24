@@ -32,22 +32,6 @@ pub const CALLBACK_LUA: i32 = 3;
 pub const CALLBACK_NATIVE: i32 = 5;
 
 impl ScriptEngine {
-    /// The engine of a script `Callback` kind (3, 5).
-    pub fn from_callback_kind(kind: i32) -> Option<Self> {
-        match kind {
-            CALLBACK_LUA => Some(Self::Lua),
-            CALLBACK_NATIVE => Some(Self::Native),
-            _ => None,
-        }
-    }
-
-    pub fn callback_kind(self) -> i32 {
-        match self {
-            Self::Lua => CALLBACK_LUA,
-            Self::Native => CALLBACK_NATIVE,
-        }
-    }
-
     /// Message prefix for errors raised by callbacks of this engine.
     pub fn callback_prefix(self) -> &'static str {
         match self {

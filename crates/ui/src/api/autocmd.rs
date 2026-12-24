@@ -12,7 +12,7 @@ use crate::{
     },
     event_args::ApiValue,
     upcalls as executor,
-    value::{Callback, CallbackPayload, expression},
+    value::{Callback, FuncName, expression},
 };
 use core::{ffi::CStr, ptr};
 #[repr(C)]
@@ -201,12 +201,7 @@ fn obj_nil() -> Object {
 }
 
 fn empty_callback() -> Callback {
-    Callback {
-        data: CallbackPayload {
-            pointer: ptr::null_mut(),
-        },
-        kind: 0,
-    }
+    Callback::None
 }
 
 fn cstr_vec(bytes: &[u8]) -> Vec<u8> {
@@ -572,11 +567,6 @@ fn lua_ref_is_function(reference: i32) -> bool {
     unsafe { executor::reovim_lua_ref_is_function(reference) }
 }
 
-fn dup_api_cstr(s: String) -> *mut u8 {
-    // SAFETY: `s` is a valid `ApiString` whose bytes are readable for `s.size`.
-    unsafe { helpers::string_cstr(s) }
-}
-
 struct OwnedCreateResources {
     command: Option<Vec<u8>>,
     callback: Callback,
@@ -622,8 +612,7 @@ fn create(
                     helpers::invalid_cstr(e, c"callback", Some(b"<not a function>"), 0, true);
                     return -1;
                 }
-                res.callback.kind = 3;
-                res.callback.data.lua_ref = reference;
+                res.callback = Callback::Lua(reference);
                 o.callback = Object {
                     kind: 7,
                     data: ApiData { lua_ref: LUA_NOREF },
@@ -636,13 +625,13 @@ fn create(
                     helpers::invalid_cstr(e, c"callback", Some(b"<not a function>"), 0, true);
                     return -1;
                 };
-                res.callback.kind = engine.callback_kind();
-                res.callback.data.lua_ref = ref_id;
+                res.callback = Callback::from_script(engine, ref_id);
                 o.callback = obj_nil();
             }
             Some(ApiValue::String(s)) => {
-                res.callback.kind = 1;
-                res.callback.data.pointer = dup_api_cstr(*s).cast();
+                let name = helpers::string_bytes(s).split(|byte| *byte == 0).next();
+                let name = std::ffi::CString::new(name.unwrap_or_default()).unwrap_or_default();
+                res.callback = Callback::Func(FuncName::new(&name));
             }
             _ => {
                 expect(
@@ -1015,9 +1004,9 @@ fn collect_autocmds(
                 } else {
                     put(&mut info, c"command", obj_string(helpers::empty_string()));
                     let cb = ptr::addr_of!(ac.callback).cast_mut();
-                    match ac.callback.kind {
-                        3 => {
-                            if lua_ref_is_function(ac.callback.data.lua_ref) {
+                    match &ac.callback {
+                        Callback::Lua(id) => {
+                            if lua_ref_is_function(*id) {
                                 put(
                                     &mut info,
                                     c"callback",
@@ -1026,14 +1015,14 @@ fn collect_autocmds(
                                         data: ApiData {
                                             lua_ref: crate::script::copy_ref(
                                                 crate::script::ScriptEngine::Lua,
-                                                ac.callback.data.lua_ref,
+                                                *id,
                                             ),
                                         },
                                     },
                                 );
                             }
                         }
-                        1 | 2 => {
+                        Callback::Func(_) | Callback::Partial(_) => {
                             put(
                                 &mut info,
                                 c"callback",
@@ -1043,21 +1032,18 @@ fn collect_autocmds(
                                 ))),
                             );
                         }
-                        0 => std::process::abort(),
-                        5 => {
-                            let engine =
-                                crate::script::ScriptEngine::from_callback_kind(ac.callback.kind)
-                                    .expect("script kind");
+                        Callback::None => std::process::abort(),
+                        Callback::Native(id) => {
+                            let engine = crate::script::ScriptEngine::Native;
                             put(
                                 &mut info,
                                 c"callback",
                                 crate::script::api_object::script_ref_object(
                                     engine,
-                                    crate::script::copy_ref(engine, ac.callback.data.lua_ref),
+                                    crate::script::copy_ref(engine, *id),
                                 ),
                             );
                         }
-                        _ => {}
                     }
                 }
                 put(&mut info, c"pattern", obj_string(borrowed(ap.pattern)));
@@ -1120,7 +1106,7 @@ entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,(ev:Object,o:*mut ExecOptio
 
 /// Dispatches `DiagnosticChanged` for `buf` with `modeline = false` and `data = NULL` ONLY when
 /// every registered `DiagnosticChanged` autocmd is a pure Lua callback (`command == NULL` and
-/// `callback.kind == 3`).
+/// `Callback::Lua`).
 ///
 /// Returns `false` if any non-Lua autocmd (Vimscript command/funcref or native callback) is
 /// registered on `DiagnosticChanged`, or if `buf` is invalid, so the caller can fall back to
@@ -1137,7 +1123,7 @@ pub fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
             continue;
         }
         // Fall back to standard C-Object marshaling if ANY non-Lua autocmd is present.
-        if !ac.command.is_null() || ac.callback.kind != 3 {
+        if !ac.command.is_null() || !matches!(ac.callback, Callback::Lua(_)) {
             return false;
         }
     }

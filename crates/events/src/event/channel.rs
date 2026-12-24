@@ -511,7 +511,7 @@ fn string(p: Option<&CStr>) -> Object {
     obj_string(s)
 }
 fn set(r: &Reader) -> bool {
-    r.callback.kind != 0 || !r.dict.is_null()
+    !r.callback.is_none() || !r.dict.is_null()
 }
 pub(crate) fn instream_offset(kind: i32) -> Option<usize> {
     match StreamKind::from_raw(kind)? {
@@ -678,7 +678,7 @@ pub(crate) fn reader_free(r: *mut Reader) {
     }
     // SAFETY: `r` points to an initialized `CallbackReader`.
     unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut (*r).callback);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut (*r).callback);
         garray::reovim_ga_clear(&raw mut (*r).buffer);
     }
 }
@@ -715,7 +715,7 @@ fn destroy(ch: Channel) {
         }
         reader_free(data_reader);
         reader_free(err_reader);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(exit_cb);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *exit_cb);
         q::reovim_multiqueue_free(events);
         reovim_xfree(ch);
     }
@@ -875,7 +875,7 @@ pub(crate) fn free_all() {
     }
     // SAFETY: Runs under `exitfree` shutdown; frees the global print callback.
     unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(channel_hf::print_callback());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *channel_hf::print_callback());
     }
 }
 pub(crate) fn init() {
@@ -1152,7 +1152,7 @@ unsafe extern "C" fn proc_exit(_p: *mut c_void, status: i32, ch: Channel) {
         let exited = status >= 0;
         if exited {
             let ch_ref = &mut *ch.cast::<ChannelRepr>();
-            if ch_ref.exit_callback.kind != 0 {
+            if !ch_ref.exit_callback.is_none() {
                 schedule(ch_ref);
             }
             ch_ref.exit_status = status;

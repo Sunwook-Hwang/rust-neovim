@@ -3,7 +3,7 @@ use super::*;
 use crate::storage::buffer::{BufferTypeKind, buffer_type_live};
 use crate::storage::memline::native::with_buf_line;
 use crate::value::ValueMut;
-use crate::value::expression::safe_tv;
+use crate::value::expression::{buffer_callback, callback_duplicate, callback_release, safe_tv};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf, win};
 
 pub type PromptHost = u8;
@@ -79,8 +79,9 @@ pub(crate) fn prompt_invoke_callback() {
     cursor.col = 0;
     cw.write(win::CURSOR, cursor);
     cb_buf.write(buf::PROMPT_START_LINE, line + 1);
-    let mut cb = cb_buf.as_ref().read(PROMPT_CALLBACK_FIELD);
-    let has_callback = cb.kind != 0;
+    // The callback can install another one for this buffer while it runs.
+    let mut cb = callback_duplicate(buffer_callback(cb_buf.as_ref(), PROMPT_CALLBACK_FIELD));
+    let has_callback = !cb.is_none();
     let mut argv = [userfunc::empty_value(), userfunc::empty_value()];
     let mut ret = userfunc::empty_value();
     if has_callback {
@@ -94,6 +95,7 @@ pub(crate) fn prompt_invoke_callback() {
         crate::storage::undo::retired::entry_u_clearallandblockfree(cb_buf.as_ptr());
     }
     if has_callback {
+        callback_release(&mut cb);
         safe_tv::clear_val(&mut argv[0]);
         safe_tv::clear_val(&mut ret);
     }
@@ -110,8 +112,8 @@ pub(crate) fn invoke_prompt_interrupt() -> bool {
     let Some(cb_buf) = crate::value::window::host::curbuf_live() else {
         return false;
     };
-    let mut cb = cb_buf.read(PROMPT_INTERRUPT_FIELD);
-    if cb.kind == 0 {
+    let mut cb = callback_duplicate(buffer_callback(cb_buf, PROMPT_INTERRUPT_FIELD));
+    if cb.is_none() {
         return false;
     }
     let mut argv = userfunc::empty_value();
@@ -121,6 +123,7 @@ pub(crate) fn invoke_prompt_interrupt() -> bool {
         reovim_base::editor_globals::set_got_int(false);
         reovim_callback_call(&mut cb, 0, &mut argv, &mut ret)
     };
+    callback_release(&mut cb);
     safe_tv::clear_val(&mut ret);
     result
 }

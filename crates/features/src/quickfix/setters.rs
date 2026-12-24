@@ -118,19 +118,14 @@ fn resolve_set_index(
 }
 
 fn set_callback(l: &mut List, di: &DictItem) -> i32 {
-    // SAFETY: `l` and `di` are valid main-thread refs; `cb` is initialized only when `cb_from_tv` returns true.
-    unsafe {
-        if retired::check_secure() {
-            return 0;
-        }
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut l.callback);
-        let mut cb = retired::empty_callback();
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&raw mut cb, &raw const di.value)
-        {
-            l.callback = cb;
-        }
-        1
+    if retired::check_secure() {
+        return 0;
     }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut l.callback);
+    if let Some(callback) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&di.value) {
+        l.callback = callback;
+    }
+    1
 }
 
 fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mut bool) -> i32 {

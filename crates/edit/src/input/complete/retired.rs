@@ -13,7 +13,7 @@ use crate::value::typval_retired::reovim_dictionary_number_buffer;
 use crate::{
     decoration::ApiString,
     input::HistoryFunctionData,
-    value::{Callback, CallbackPayload, Value, mbyte::Position},
+    value::{Callback, Value, mbyte::Position},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -43,12 +43,7 @@ pub(super) const EMPTY_STRING: ApiString = ApiString {
     size: 0,
 };
 
-pub(super) const EMPTY_CALLBACK: Callback = Callback {
-    data: CallbackPayload {
-        pointer: ptr::null_mut(),
-    },
-    kind: 0,
-};
+pub(super) const EMPTY_CALLBACK: Callback = Callback::None;
 
 pub(super) const EMPTY_POS: Position = Position {
     line: 0,

@@ -10,6 +10,12 @@ type V = *mut c_void;
 type CV = *const c_void;
 type U = *const u8;
 
+macro_rules! r {
+    ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: fn($($t),*) $(-> $r)? = reovim_expr::upcall_exports::$n;
+    };
+}
 macro_rules! c {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
@@ -126,11 +132,11 @@ c!(
     reovim_upcall_l4e_p_set_selfdict,
     (*mut crate::value::Value, *mut crate::value::Dict)
 );
-c!(reovim_upcall_l4e_e_cb_copy, (*mut Cb, *mut Cb));
-c!(reovim_upcall_l4e_e_cb_free, (*mut Cb));
+r!(reovim_upcall_l4e_e_cb_copy, (&Cb) -> Cb);
+r!(reovim_upcall_l4e_e_cb_free, (&mut Cb));
 c!(reovim_upcall_l4e_e_cb_put, (*mut Cb, *mut Tv));
 c!(reovim_upcall_l4e_e_cb_call, (*mut Cb, N, *mut Tv, *mut Tv) -> B);
-c!(reovim_upcall_l4e_e_cb_from_tv, (*mut Cb, *const Tv) -> B);
+r!(reovim_upcall_l4e_e_cb_from_tv, (&Tv) -> Option<Cb>);
 c!(reovim_upcall_l4e_e_cb_set_ref, (*mut Cb, N, *mut V, *mut V) -> B);
 c!(reovim_upcall_l4e_e_string2float, (U, *mut f64) -> usize);
 c!(reovim_upcall_l4e_e_tv_check_str_or_nr, (*const Tv) -> B);
@@ -183,8 +189,8 @@ c!(reovim_upcall_l4e_e_invoke_all_defer, ());
 c!(reovim_upcall_l4e_e_user_add_defer, (*mut u8, N, *mut Tv));
 c!(reovim_upcall_l4e_e_user_can_add_defer, () -> B);
 c!(reovim_upcall_l4e_e_user_get_scriptlocal_funcname, (*mut u8) -> *mut u8);
-c!(reovim_upcall_l4e_e_func_ref, (*mut u8));
-c!(reovim_upcall_l4e_e_func_unref, (*mut u8));
+r!(reovim_upcall_l4e_e_func_ref, (&core::ffi::CStr));
+r!(reovim_upcall_l4e_e_func_unref, (&core::ffi::CStr));
 c!(reovim_upcall_l4e_e_get_buf_arg, (*mut Tv) -> V);
 c!(reovim_upcall_l4e_e_tv_get_buf, (*mut Tv, N) -> V);
 c!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (*mut Tv) -> V);

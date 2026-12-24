@@ -15,10 +15,7 @@ pub(super) use crate::paths::retired::{
 use crate::{
     options::OptionSet,
     startup::globals_retired,
-    value::{
-        Callback, CallbackPayload, List,
-        typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
-    },
+    value::{Callback, List, typval_retired::reovim_dictionary_number_buffer as dict_num_buf},
 };
 use core::{
     cell::{Cell, RefCell},
@@ -83,12 +80,7 @@ impl TagRuntimeState {
                 number: 0,
             }),
             tfu_in_use: Cell::new(false),
-            tfu_cb: Cell::new(Callback {
-                data: CallbackPayload {
-                    pointer: ptr::null_mut(),
-                },
-                kind: 0,
-            }),
+            tfu_cb: Cell::new(Callback::None),
         }
     }
 }
@@ -221,7 +213,7 @@ pub extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const u8 {
 #[cfg(feature = "exitfree")]
 pub(crate) extern "C" fn free_tagfunc_option() {
     // SAFETY: `tfu_cb_ptr()` points to the thread-local global `tagfunc` callback.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(tfu_cb_ptr().cast()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *tfu_cb_ptr().cast()) }
 }
 
 /// `void do_tag(char *tag, int type, int count, int forceit, bool verbose)`

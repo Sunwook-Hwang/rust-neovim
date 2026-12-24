@@ -1032,7 +1032,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
             let mut allocated = false;
             if (*value).kind == 2 {
                 text = (*value).data.string;
-            } else if (*value).kind == 5 && (!key.is_null() || (*callback).kind != 0) {
+            } else if (*value).kind == 5 && (!key.is_null() || !(*callback).is_none()) {
                 if !key.is_null() {
                     text = crate::value::typval_retired::entry_tv_dict_get_string(
                         (*value).data.dict,
@@ -1173,12 +1173,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
             );
             return;
         }
-        let mut callback = Callback {
-            kind: 0,
-            data: CallbackPayload {
-                pointer: ptr::null_mut(),
-            },
-        };
+        let mut callback = Callback::None;
         let mut key = ptr::null();
         let mut sequence = false;
         let mut maximum_matches = 0;

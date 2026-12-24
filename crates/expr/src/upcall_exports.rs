@@ -211,11 +211,20 @@ mod c6b {
     e!(reovim_upcall_l4e_p_var_item_copy, (a: CV, b: *const crate::value::Value, c: *mut crate::value::Value, d: B, e: N) -> N, ep2::reovim_var_item_copy(a, b, c, d, e));
     e!(reovim_upcall_l4e_p_set_selfdict, (a: *mut crate::value::Value, b: *mut crate::value::Dict), ep2::reovim_set_selfdict(a, b));
     use crate::value::expression::{self as ex, evaluator as ee};
-    e!(reovim_upcall_l4e_e_cb_copy, (a: *mut Cb, b: *mut Cb), a.write(ex::callback_duplicate(&*b)));
-    e!(reovim_upcall_l4e_e_cb_free, (a: *mut Cb), ex::callback_release(&mut *a));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb {
+        ex::callback_duplicate(from)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb) {
+        ex::callback_release(callback);
+    }
     e!(reovim_upcall_l4e_e_cb_put, (a: *mut Cb, b: *mut Tv), ex::callback_store(&*a, &mut *b));
     e!(reovim_upcall_l4e_e_cb_call, (a: *mut Cb, b: N, c: *mut Tv, d: *mut Tv) -> B, ee::reovim_callback_call(a, b, c, d));
-    e!(reovim_upcall_l4e_e_cb_from_tv, (a: *mut Cb, b: *const Tv) -> B, ee::reovim_callback_from_typval(a, b));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb> {
+        ee::callback_of_value(value)
+    }
     e!(reovim_upcall_l4e_e_cb_set_ref, (a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B, ee::reovim_set_ref_in_callback(a, b, c, d));
     e!(reovim_upcall_l4e_e_string2float, (a: U, b: *mut f64) -> usize, ex::reovim_string2float(a, b));
     e!(reovim_upcall_l4e_e_tv_check_str_or_nr, (a: *const Tv) -> B, ex::check_str_or_nr_val(&*a));
@@ -275,8 +284,14 @@ mod c6b {
     e!(reovim_upcall_l4e_e_user_add_defer, (a: *mut u8, b: N, c: *mut Tv), ee::userfunc::reovim_user_add_defer(a, b, c));
     e!(reovim_upcall_l4e_e_user_can_add_defer, () -> B, ee::userfunc::reovim_user_can_add_defer());
     e!(reovim_upcall_l4e_e_user_get_scriptlocal_funcname, (a: *mut u8) -> *mut u8, ee::userfunc::reovim_user_get_scriptlocal_funcname(a));
-    e!(reovim_upcall_l4e_e_func_ref, (a: *mut u8), ee::userfunc::retired::entry_func_ref(a));
-    e!(reovim_upcall_l4e_e_func_unref, (a: *mut u8), ee::userfunc::retired::entry_func_unref(a));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr) {
+        ee::userfunc::func_ref(name);
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_func_unref(name: &core::ffi::CStr) {
+        ee::userfunc::func_unref(name);
+    }
     e!(reovim_upcall_l4e_e_get_buf_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::get_buf_arg(&*a).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
     e!(reovim_upcall_l4e_e_tv_get_buf, (a: *mut Tv, b: N) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf(&*a, b).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
     e!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf_from_arg(&*a).map_or(core::ptr::null_mut(), |b| b.as_ptr()));

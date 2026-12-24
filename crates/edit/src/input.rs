@@ -52,12 +52,7 @@ pub(crate) fn empty_regex_match(prog: *mut Prog) -> Match {
 
 /// Safe Rust constructor for an empty `Callback` (`Callback`) without `mem::zeroed()`.
 pub(crate) const fn empty_callback() -> crate::value::Callback {
-    crate::value::Callback {
-        data: crate::value::CallbackPayload {
-            pointer: ptr::null_mut(),
-        },
-        kind: 0,
-    }
+    crate::value::Callback::None
 }
 
 /// Safe Rust constructor for a zero-initialized `CharacterSizeContext` (`CharsizeArg`) without `mem::zeroed()`.
@@ -1497,7 +1492,7 @@ mod input_history_safe_tests {
         assert!(m.end.iter().all(|p| p.is_null()));
 
         let cb = super::empty_callback();
-        assert_eq!(cb.kind, 0);
+        assert!(cb.is_none());
 
         let ctx = super::empty_character_size_context();
         assert!(ctx.window.is_null());

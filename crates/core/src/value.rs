@@ -283,7 +283,9 @@ impl Value {
                     if !s.is_null() {
                         self.data.string = duplicate(s, garray::string_len(s));
                         if self.kind == FUNC {
-                            (crate::value::typval_retired::reovim_value_func_ref)(self.data.string);
+                            crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(
+                                core::ffi::CStr::from_ptr(self.data.string.cast()),
+                            );
                         }
                     }
                 }
@@ -2600,7 +2602,7 @@ kernel!(dict_add_func, reovim_tv_dict_add_func, (d: *mut Dict, key: *const u8, k
         let string = duplicate(name, name_len);
         let item = dict_item_alloc(key, key_len); (*item).value.kind = FUNC; (*item).value.data.string = string;
         if dict_add(d, item) == 0 { dict_item_free(item); return 0; }
-        (crate::value::typval_retired::reovim_value_func_ref)(string); 1
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(core::ffi::CStr::from_ptr(string.cast())); 1
     }
 });
 kernel!(dict_clear, reovim_tv_dict_clear, (d: *mut Dict) -> (), {
@@ -2923,22 +2925,129 @@ kernel!(list_to_blob, reovim_f_list2blob, (args: *mut Value, tv: *mut Value) -> 
     }
 });
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union CallbackPayload {
-    pub pointer: *mut c_void,
-    pub lua_ref: i32,
+/// A function name held by a [`Callback`]. Copies share the name and its one reference on a numbered
+/// function; `release` of the last copy gives both back. Dropping a copy releases nothing.
+/// The pointer is one count of an `Rc<CString>`, kept raw because a callback is a field of structs
+/// that the `extern "C-unwind"` upcalls name.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct FuncName(*const c_void);
+
+impl FuncName {
+    /// Holds `name` without taking a reference on the function.
+    pub fn new(name: &core::ffi::CStr) -> Self {
+        Self(std::rc::Rc::into_raw(std::rc::Rc::new(name.to_owned())).cast())
+    }
+
+    pub fn as_cstr(&self) -> &core::ffi::CStr {
+        // SAFETY: `self` holds one count of the `Rc<CString>`, so the name is live.
+        unsafe { &*self.0.cast::<std::ffi::CString>() }
+    }
+
+    /// Takes the reference on the function that `release` gives back.
+    pub fn referenced(self) -> Self {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(self.as_cstr());
+        self
+    }
+
+    /// The `Rc` whose count `self` holds; giving that count back is up to `release`.
+    fn shared(&self) -> core::mem::ManuallyDrop<std::rc::Rc<std::ffi::CString>> {
+        // SAFETY: the pointer is from `Rc::into_raw` and `self` holds one count.
+        core::mem::ManuallyDrop::new(unsafe { std::rc::Rc::from_raw(self.0.cast()) })
+    }
+
+    pub fn retained(&self) -> Self {
+        Self(std::rc::Rc::into_raw(std::rc::Rc::clone(&self.shared())).cast())
+    }
+
+    pub fn release(self) {
+        let name = core::mem::ManuallyDrop::into_inner(self.shared());
+        if let Some(name) = std::rc::Rc::into_inner(name) {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(&name);
+        }
+    }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Callback {
-    pub data: CallbackPayload,
-    pub kind: i32,
+
+/// One counted reference to a live partial.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct PartialRef(ptr::NonNull<expr_types::Partial>);
+
+impl PartialRef {
+    /// Takes a new reference to `partial`; `None` for a null pointer.
+    ///
+    /// # Safety
+    /// A non-null `partial` is live.
+    pub unsafe fn retain(partial: *mut expr_types::Partial) -> Option<Self> {
+        // The count this borrowed handle does not hold is taken by `retained`.
+        ptr::NonNull::new(partial).map(|partial| Self(partial).retained())
+    }
+
+    fn partial(&self) -> &expr_types::Partial {
+        // SAFETY: the partial is live while `self` is (`retain`).
+        unsafe { self.0.as_ref() }
+    }
+
+    pub fn retained(&self) -> Self {
+        let refs = &self.partial().refs;
+        refs.update(|refs| refs + 1);
+        Self(self.0)
+    }
+
+    pub fn as_ptr(&self) -> *mut expr_types::Partial {
+        self.0.as_ptr()
+    }
+
+    /// The name of the function, when the partial is not a lambda.
+    pub fn function_name(&self) -> Option<&core::ffi::CStr> {
+        let name = self.partial().name;
+        // SAFETY: a partial's name is null or NUL-terminated and lives as long as the partial.
+        (!name.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(name.cast()) })
+    }
+}
+
+/// What an option, timer, autocommand, channel or watcher calls, with the reference it holds.
+/// The numbers are Neovim's `CallbackType`: zeroed memory is `None`. Dropping one does not give
+/// the reference back; the owner releases it (`callback_release`).
+#[repr(C, i32)]
+#[derive(Debug, Default)]
+pub enum Callback {
+    #[default]
+    None = 0,
+    Func(FuncName) = 1,
+    Partial(PartialRef) = 2,
+    Lua(i32) = crate::script::CALLBACK_LUA,
+    Native(i32) = crate::script::CALLBACK_NATIVE,
+}
+
+// Buffers keep callbacks at fixed offsets.
+const _: () = assert!(size_of::<Callback>() == 16 && align_of::<Callback>() == 8);
+
+impl Callback {
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    pub const fn from_script(engine: crate::script::ScriptEngine, id: i32) -> Self {
+        match engine {
+            crate::script::ScriptEngine::Lua => Self::Lua(id),
+            crate::script::ScriptEngine::Native => Self::Native(id),
+        }
+    }
+
+    /// The engine and the reference of a script callback.
+    pub const fn script(&self) -> Option<(crate::script::ScriptEngine, i32)> {
+        match self {
+            Self::Lua(id) => Some((crate::script::ScriptEngine::Lua, *id)),
+            Self::Native(id) => Some((crate::script::ScriptEngine::Native, *id)),
+            Self::None | Self::Func(_) | Self::Partial(_) => None,
+        }
+    }
 }
 kernel!(dict_get_callback, reovim_tv_dict_get_callback, (d: *mut Dict, key: *const u8, len: isize, result: *mut Callback) -> bool, {
     // SAFETY: temporary copied value is cleared after callback conversion, including failure.
     unsafe {
-        (*result).kind = 0;
+        result.write(Callback::None);
         let di = dict_find(d, key, len); if di.is_null() { return true; }
         if !matches!((*di).value.kind, FUNC | PARTIAL | STRING) {
             (crate::value::typval_retired::reovim_value_message)(c"E6000: Argument is not a function or function name".as_ptr().cast()); return false;
@@ -2946,7 +3055,10 @@ kernel!(dict_get_callback, reovim_tv_dict_get_callback, (d: *mut Dict, key: *con
         let mut value = OwnedValue::default();
         (*di).value.clone_into(&mut value.0);
         host::set_selfdict(value.as_mut_ptr(), d);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(result.cast(), value.as_mut_ptr().cast_const())
+        match crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&value.0) {
+            Some(callback) => { result.write(callback); true }
+            None => false,
+        }
     }
 });
 /// Formats a `KEY=VALUE` environment entry (without trailing NUL) in Safe Rust.
@@ -3150,8 +3262,12 @@ kernel!(value_free, reovim_tv_free, (tv: *mut Value) -> (), {
     unsafe {
         if tv.is_null() { return; }
         match (*tv).kind {
-            PARTIAL => { (crate::value::typval_retired::reovim_value_partial_unref)((*tv).data.pointer); }
-            FUNC => { (crate::value::typval_retired::reovim_value_func_unref)((*tv).data.string); crate::allocation::xfree((*tv).data.string.cast()); }
+            PARTIAL => { crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref((*tv).data.pointer); }
+            FUNC => {
+                let name = (*tv).data.string;
+                if !name.is_null() { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(core::ffi::CStr::from_ptr(name.cast())); }
+                crate::allocation::xfree(name.cast());
+            }
             STRING => { crate::allocation::xfree((*tv).data.string.cast()); }
             BLOB => blob_unref((*tv).data.blob),
             LIST => list_unref((*tv).data.list),
@@ -3227,7 +3343,6 @@ mod layout_tests {
         assert_eq!(offset_of!(ListItem, next), 0);
         assert_eq!(offset_of!(DictItem, value), 0);
         assert_eq!(offset_of!(Blob, array), 0);
-        assert_eq!(offset_of!(Callback, data), 0);
     }
 
     #[test]

@@ -681,21 +681,15 @@ const BUF_PROMPT_MARK_FIELD: reovim_base::typed_refs::FieldOffset<
     crate::value::abi_types::Mark,
 > = reovim_base::typed_refs::FieldOffset::new(reovim_base::typed_refs::buf::PROMPT_MARK.offset());
 
-const BUF_PROMPT_CB_KIND_FIELD: reovim_base::typed_refs::FieldOffset<
+const BUF_PROMPT_CB_FIELD: reovim_base::typed_refs::FieldOffset<
     reovim_base::typed_refs::BufferTag,
-    i32,
-> = reovim_base::typed_refs::FieldOffset::new(
-    reovim_base::typed_refs::buf::PROMPT_CALLBACK.offset()
-        + core::mem::offset_of!(Callback, kind),
-);
+    Callback,
+> = reovim_base::typed_refs::FieldOffset::new(reovim_base::typed_refs::buf::PROMPT_CALLBACK.offset());
 
-const BUF_PROMPT_INT_KIND_FIELD: reovim_base::typed_refs::FieldOffset<
+const BUF_PROMPT_INT_FIELD: reovim_base::typed_refs::FieldOffset<
     reovim_base::typed_refs::BufferTag,
-    i32,
-> = reovim_base::typed_refs::FieldOffset::new(
-    reovim_base::typed_refs::buf::PROMPT_INTERRUPT.offset()
-        + core::mem::offset_of!(Callback, kind),
-);
+    Callback,
+> = reovim_base::typed_refs::FieldOffset::new(reovim_base::typed_refs::buf::PROMPT_INTERRUPT.offset());
 
 /// Pure Safe Rust file-identity query returning `(inode, device)` when `path` exists.
 fn stat_file_id(path: &CStr) -> Option<BufferFileId> {
@@ -1265,7 +1259,7 @@ fn free_buf_options_live(
     const B_P_UL: FieldOffset<BufferTag, i64> = FieldOffset::new(super::CLEANUP_B_P_UL);
     type CallbackOptionPair = (
         FieldOffset<BufferTag, *mut u8>,
-        FieldOffset<BufferTag, c_void>,
+        FieldOffset<BufferTag, Callback>,
     );
     const CALLBACK_PAIRS: &[CallbackOptionPair] = &[
         (
@@ -2203,7 +2197,7 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
         live_buf.write(buf::INFOS_ITEMS, ptr::null_mut());
         live_buf.write(buf::INFOS_SIZE, 0);
         live_buf.write(buf::INFOS_CAPACITY, 0);
-        for cb_field in [buf::PROMPT_CALLBACK, buf::PROMPT_INTERRUPT] {
+        for cb_field in [BUF_PROMPT_CB_FIELD, BUF_PROMPT_INT_FIELD] {
             super::host::free_callback(&mut live_buf, cb_field);
         }
         for mark_field in [
@@ -3322,8 +3316,8 @@ fn buflist_new_live<'a>(
                 return None;
             }
         }
-        live_buf.write(BUF_PROMPT_CB_KIND_FIELD, super::CALLBACK_NONE_KIND);
-        live_buf.write(BUF_PROMPT_INT_KIND_FIELD, super::CALLBACK_NONE_KIND);
+        live_buf.write(BUF_PROMPT_CB_FIELD, super::super::Callback::None);
+        live_buf.write(BUF_PROMPT_INT_FIELD, super::super::Callback::None);
         live_buf.write(buf::PROMPT_TEXT, ptr::null_mut());
         let mut prompt_mark = super::host::default_fmark_value();
         prompt_mark.position.line = 0;
@@ -4883,7 +4877,7 @@ mod buffer_layout_tests {
         extract_modeline_commands, find_modeline_start, reorder_buffer_completions,
         resolve_close_buffer_actions, should_append_line_newline, sorted_fuzzy_buffer_names,
     };
-    use core::mem::{offset_of, size_of};
+    use core::mem::size_of;
 
     #[test]
     fn fuzzy_buffer_names_sort_by_score_then_buffer_order() {
@@ -5227,12 +5221,12 @@ mod buffer_layout_tests {
             buf::PROMPT_MARK.offset()
         );
         assert_eq!(
-            super::BUF_PROMPT_CB_KIND_FIELD.offset(),
-            buf::PROMPT_CALLBACK.offset() + offset_of!(super::super::Callback, kind)
+            super::BUF_PROMPT_CB_FIELD.offset(),
+            buf::PROMPT_CALLBACK.offset()
         );
         assert_eq!(
-            super::BUF_PROMPT_INT_KIND_FIELD.offset(),
-            buf::PROMPT_INTERRUPT.offset() + offset_of!(super::super::Callback, kind)
+            super::BUF_PROMPT_INT_FIELD.offset(),
+            buf::PROMPT_INTERRUPT.offset()
         );
         assert_eq!(
             super::stat_file_id(c"/nonexistent_rvim_buffer_test_path_xyz"),

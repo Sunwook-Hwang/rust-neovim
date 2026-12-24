@@ -21,7 +21,7 @@ pub mod retired;
 pub mod setters;
 pub mod vimgrep;
 pub mod window_state;
-use crate::value::{self, Callback, CallbackPayload, Value};
+use crate::value::{self, Callback, Value};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -83,12 +83,7 @@ impl Default for List {
             has_user: false,
             title: ptr::null_mut(),
             context: ptr::null_mut(),
-            callback: Callback {
-                data: CallbackPayload {
-                    pointer: ptr::null_mut(),
-                },
-                kind: 0,
-            },
+            callback: Callback::None,
             directories: Vec::new(),
             files: Vec::new(),
             multiline: false,
@@ -179,7 +174,7 @@ impl List {
             reovim_qf_free_items(&raw mut *self);
             crate::allocation::xfree(self.title.cast());
             value::reovim_tv_free(self.context);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut self.callback);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut self.callback);
         }
         self.title = ptr::null_mut();
         self.context = ptr::null_mut();

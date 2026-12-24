@@ -235,12 +235,7 @@ const fn empty_key_highlight() -> KeyHighlight {
 }
 
 pub(crate) const fn empty_callback() -> crate::value::Callback {
-    crate::value::Callback {
-        data: crate::value::CallbackPayload {
-            pointer: ptr::null_mut(),
-        },
-        kind: 0,
-    }
+    crate::value::Callback::None
 }
 
 pub(crate) const fn empty_callback_reader() -> crate::value::expression::evaluator::CallbackReader {
@@ -688,7 +683,7 @@ mod tests {
         assert!(key.url.data.is_null());
 
         let reader = super::empty_callback_reader();
-        assert_eq!(reader.callback.kind, 0);
+        assert!(reader.callback.is_none());
         assert!(reader.dict.is_null());
         assert!(!reader.eof);
     }

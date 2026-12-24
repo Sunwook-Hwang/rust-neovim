@@ -11,7 +11,7 @@ use super::{BlockDef, reovim_did_set_operatorfunc};
 use crate::cursor::mouse::control::Command;
 use crate::input::buffer::OperatorArguments;
 use crate::options::OptionSet;
-use crate::value::{Callback, CallbackPayload, mbyte::Position};
+use crate::value::{Callback, mbyte::Position};
 use core::{
     cell::UnsafeCell,
     ffi::{CStr, c_void},
@@ -381,12 +381,7 @@ static opchars: [[u8; 3]; 30] = [
 
 /// Pure Safe Rust default empty `'operatorfunc'` callback.
 pub(super) const fn empty_opfunc_callback() -> Callback {
-    Callback {
-        data: CallbackPayload {
-            pointer: ptr::null_mut(),
-        },
-        kind: 0,
-    }
+    Callback::None
 }
 
 // Thread-local `'operatorfunc'` callback storage (0 `SyncCell`s in `operators_retired.rs`).
@@ -1539,7 +1534,7 @@ mod operators_retired_safe_tests {
     #[test]
     fn opfunc_callback_defaults_empty_and_thread_local_slot_is_stable() {
         let cb = empty_opfunc_callback();
-        assert_eq!(cb.kind, 0);
+        assert!(cb.is_none());
         let p1 = opfunc_cb_ptr();
         let p2 = opfunc_cb_ptr();
         assert!(!p1.is_null());

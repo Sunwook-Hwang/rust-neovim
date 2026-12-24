@@ -232,7 +232,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(value: *mut Value) -> i32 {
             let partial = (*value).data.pointer.cast::<Partial>();
             // A stored name is a pure borrow. A function-name callback may
             // reenter, so that case retains the complete dispatch below.
-            if !partial.is_null() && (*partial).refs > 1 && !(*partial).name.is_null() {
+            if !partial.is_null() && (*partial).refs.get() > 1 && !(*partial).name.is_null() {
                 return reovim_value_clear_func_start(value, (*partial).name);
             }
         }

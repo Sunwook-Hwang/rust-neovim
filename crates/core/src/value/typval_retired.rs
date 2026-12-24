@@ -100,21 +100,6 @@ unsafe extern "C" fn reovim_sort_array(
     }
 }
 
-pub unsafe extern "C" fn reovim_value_func_ref(s: *const u8) {
-    // SAFETY: Caller guarantees `s` is a valid NUL-terminated function name string.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(s.cast_mut()) }
-}
-
-pub unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
-    // SAFETY: Caller guarantees `s` is a valid NUL-terminated function name string.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(s.cast_mut()) }
-}
-
-pub unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
-    // SAFETY: Caller guarantees `p` is a valid `Partial` pointer or null.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref(p.cast()) }
-}
-
 pub unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
     // SAFETY: Caller guarantees `ref_ptr` is a valid aligned pointer to a Lua ref slot.
     unsafe {

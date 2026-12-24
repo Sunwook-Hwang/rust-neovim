@@ -864,8 +864,14 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     /// Safely writes a value to the field described by `offset`.
     #[inline(always)]
     pub fn write<T>(&mut self, offset: FieldOffset<Tag, T>, value: T) {
+        core::mem::forget(self.replace(offset, value));
+    }
+
+    /// Stores `value` and hands the previous one, with what it owns, to the caller.
+    #[inline(always)]
+    pub fn replace<T>(&mut self, offset: FieldOffset<Tag, T>, value: T) -> T {
         // SAFETY: `LiveRefMut<'a, Tag>` guarantees `self.raw` points to a live writable `Tag`.
-        unsafe { self.raw.write(offset, value) }
+        unsafe { self.field_ptr(offset).replace(value) }
     }
 
     /// Changes a copy of the `Copy` field described by `offset` with `change`, then stores it.

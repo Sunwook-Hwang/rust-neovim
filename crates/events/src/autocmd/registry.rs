@@ -35,7 +35,7 @@ pub(super) fn release(ac: &mut Command) {
             reovim_base::array_host::free(ac.command.cast());
             ac.command = ptr::null_mut();
         } else {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut ac.callback);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut ac.callback);
         }
         reovim_base::array_host::free(ac.desc.cast());
     }

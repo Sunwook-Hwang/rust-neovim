@@ -5,7 +5,7 @@ use crate::{
     garray::GArray,
     script::api_object::ApiObject,
     value::abi_types::{Command, Pattern, PatternRegex},
-    value::{Callback, CallbackPayload, abi_types::ScriptContext, mbyte::Position},
+    value::{Callback, abi_types::ScriptContext, mbyte::Position},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -403,18 +403,10 @@ fn register_bytes(
                 ac.command = super::execution::duplicate_bytes(cmd_bytes);
                 // Repeated deletion can reach callback_free after clearing command.
                 // The inactive callback must carry a defined NONE value in Rust storage.
-                ac.callback = Callback {
-                    data: CallbackPayload {
-                        pointer: ptr::null_mut(),
-                    },
-                    kind: 0,
-                };
+                ac.callback = Callback::None;
             } else if let Some(cb) = callback {
                 ac.command = ptr::null_mut();
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
-                    ptr::addr_of_mut!(ac.callback),
-                    cb,
-                );
+                ac.callback = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(&*cb);
             }
             ac.script = *SCRIPT;
             let stack = &*STACK;

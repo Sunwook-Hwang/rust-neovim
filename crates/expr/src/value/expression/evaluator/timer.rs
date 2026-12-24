@@ -21,7 +21,7 @@ struct TimeWatcherStorage {
     _tail: [u8; 7],
 }
 
-/// `#[repr(C)]` layout matching Neovim's `timer_T` (240 bytes).
+/// Neovim's `timer_T`: the watcher comes first, so a watcher pointer is a timer pointer.
 /// Compile-time assertions below verify every field offset against the pinned ABI.
 #[repr(C)]
 pub(crate) struct TimerRecord {
@@ -34,14 +34,13 @@ pub(crate) struct TimerRecord {
     stopped: Cell<bool>,
     paused: Cell<bool>,
     _pad: [u8; 6],
-    callback: Cell<Callback>,
+    callback: RefCell<Callback>,
 }
 
 const _: () = {
     assert!(core::mem::size_of::<TimeWatcherStorage>() == 192);
     assert!(core::mem::offset_of!(TimeWatcherStorage, events) == WATCHER_OFF_EVENTS);
     assert!(core::mem::offset_of!(TimeWatcherStorage, blockable) == WATCHER_OFF_BLOCKABLE);
-    assert!(core::mem::size_of::<TimerRecord>() == 240);
     assert!(core::mem::offset_of!(TimerRecord, watcher) == 0);
     assert!(core::mem::offset_of!(TimerRecord, id) == 192);
     assert!(core::mem::offset_of!(TimerRecord, repeat) == 196);
@@ -97,7 +96,7 @@ impl TimerRecord {
             stopped: Cell::new(false),
             paused: Cell::new(false),
             _pad: [0; 6],
-            callback: Cell::new(callback),
+            callback: RefCell::new(callback),
         }
     }
 
@@ -146,11 +145,9 @@ fn for_each_timer(mut visit: impl FnMut(&TimerRecord)) {
     }
 }
 
-pub(super) fn for_each_timer_callback(mut visit: impl FnMut(&mut Callback)) {
+pub(super) fn for_each_timer_callback(mut visit: impl FnMut(&Callback)) {
     for_each_timer(|timer| {
-        let mut cb = timer.callback.get();
-        visit(&mut cb);
-        timer.callback.set(cb);
+        visit(&timer.callback.borrow());
     });
 }
 
@@ -171,7 +168,7 @@ fn append_timer_info(list: &mut ListMut<'_>, timer: &TimerRecord) {
         d.add_number(key, number);
     }
     let mut callback = empty_value();
-    super::super::callback_store(&timer.callback.get(), &mut callback);
+    super::super::callback_store(&timer.callback.borrow(), &mut callback);
     d.add_value(b"callback", callback);
     list.append_dict(d);
 }
@@ -212,9 +209,7 @@ pub(crate) unsafe fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_voi
         let timer = Rc::from_raw(raw.as_ptr());
         let events = (*timer.watcher.get()).events;
         crate::event::multiqueue::entry_multiqueue_free(events.cast());
-        let mut cb = timer.callback.get();
-        super::super::callback_release(&mut cb);
-        timer.callback.set(cb);
+        super::super::callback_release(&mut timer.callback.borrow_mut());
         timer
     };
     timer.refs.set(timer.refs.get() - 1);
@@ -224,10 +219,10 @@ pub(crate) unsafe fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_voi
     });
 }
 
-pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: &Callback) -> u64 {
+pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: Callback) -> u64 {
     let id = hosts::next_timer_id();
     let queue = hosts::reovim_timer_new_queue();
-    let timer = Rc::new(TimerRecord::new(id, timeout, repeat, *callback));
+    let timer = Rc::new(TimerRecord::new(id, timeout, repeat, callback));
     let key = id as u64;
     TIMERS.with(|timers| {
         timers.borrow_mut().insert(key, Rc::clone(&timer));
@@ -270,7 +265,8 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
     ValueMut::from_value(&mut argv[0]).set_number(i64::from(timer.id));
     let saved = reovim_base::editor_globals::did_emsg();
     let before = hosts::called_emsg();
-    let mut cb = timer.callback.get();
+    // The timer can be stopped and closed while its callback runs.
+    let mut cb = super::super::callback_duplicate(&timer.callback.borrow());
     // SAFETY: `cb`, `argv`, and `ret` are live on the editor main thread; restores `pressedreturn` after callback.
     unsafe {
         let pressed = hosts::get_pressedreturn();
@@ -283,6 +279,7 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
         }
         hosts::set_pressedreturn(pressed);
     }
+    super::super::callback_release(&mut cb);
     reovim_base::editor_globals::set_did_emsg(saved);
     if timer.errors.get() >= 3 {
         reovim_timer_stop(&timer);
@@ -355,13 +352,11 @@ pub(crate) fn reovim_f_timer_start(args: &mut [Value], ret: &mut Value) {
             repeat = normalize_repeat(val.number_or_zero() as i32);
         }
     }
-    let mut cb = empty_callback();
-    // SAFETY: `cb` is stack-allocated and `args[1]` is a live `Value` on the editor main thread.
-    if !unsafe { reovim_callback_from_typval(&mut cb, &args[1]) } {
+    let Some(cb) = callback_of_value(&args[1]) else {
         return;
-    }
+    };
     let timeout = TypvalRef::from_ref(&args[0]).get_number_or_zero();
-    safe_tv::set_number(ret, reovim_timer_start(timeout, repeat, &cb) as i64);
+    safe_tv::set_number(ret, reovim_timer_start(timeout, repeat, cb) as i64);
 }
 
 pub(crate) fn reovim_f_timer_stop(args: &mut [Value], _ret: &mut Value) {
@@ -431,7 +426,7 @@ mod tests {
         let mut callback_visits = 0usize;
         for_each_timer_callback(|cb| {
             callback_visits += 1;
-            assert_eq!(cb.kind, empty_callback().kind);
+            assert!(cb.is_none());
         });
         assert!(callback_visits >= 1);
 

@@ -53,6 +53,14 @@ impl<T> StateCell<T> {
         self.0.set(value);
     }
 
+    /// The value, leaving the default in its place.
+    fn take(&self) -> T
+    where
+        T: Default,
+    {
+        self.0.take()
+    }
+
     #[cfg(test)]
     pub(super) fn get_mut(&mut self) -> &mut T {
         self.0.get_mut()
@@ -3698,24 +3706,26 @@ fn copy_cpt_callbacks(buf_ref: BufferRef, source: &[Callback]) {
     lb.write(host::buf_cpt_cbs(), arr.as_mut_ptr());
     lb.write(host::buf_cpt_cb_count(), arr.len() as i32);
     for (dst, cb) in arr.iter_mut().zip(source.iter()) {
-        if cb.kind != 0 {
+        if !cb.is_none() {
             host::copy_cb(dst, cb);
         }
     }
 }
 
 fn copy_global_to_buflocal_cb(buffer: BufferRef, index: usize) {
-    let global = compl_state(|s| match index {
-        0 => s.cfu_cb.read(),
-        1 => s.ofu_cb.read(),
-        _ => s.tsrfu_cb.read(),
+    let mut copy = Callback::None;
+    compl_state(|s| {
+        let cell = match index {
+            0 => &s.cfu_cb,
+            1 => &s.ofu_cb,
+            _ => &s.tsrfu_cb,
+        };
+        let global = cell.take();
+        host::copy_cb(&mut copy, &global);
+        cell.write(global);
     });
-    let mut local = host::live_ref(buffer).read(host::buf_func_cb(index));
-    host::clear_callback(&mut local);
-    if global.kind != 0 {
-        host::copy_cb(&mut local, &global);
-    }
-    host::live_ref_mut(buffer).write(host::buf_func_cb(index), local);
+    let mut old = host::live_ref_mut(buffer).replace(host::buf_func_cb(index), copy);
+    host::clear_callback(&mut old);
 }
 
 /// # Safety
@@ -3822,9 +3832,8 @@ pub unsafe fn reovim_did_set_thesaurusfunc(args: *mut crate::options::OptionSet)
         let global = reovim_base::option_values::THESAURUSFUNC.read();
         let res = host::set_callback_func_bytes(global.to_bytes(), host::global_callbacks()[2]);
         if res == 1 && flags & 1 == 0 {
-            let mut local = host::live_ref(buffer).read(host::buf_func_cb(2));
-            host::clear_callback(&mut local);
-            host::live_ref_mut(buffer).write(host::buf_func_cb(2), local);
+            let mut old = host::live_ref_mut(buffer).replace(host::buf_func_cb(2), Callback::None);
+            host::clear_callback(&mut old);
         }
         res
     };
@@ -3869,7 +3878,7 @@ pub unsafe fn reovim_set_cpt_callbacks(args: *mut crate::options::OptionSet) -> 
             && index < new_arr.len()
             && host::set_callback_func(&text[1..=length], &mut new_arr[index]) != 1
         {
-            new_arr[index].kind = 0;
+            new_arr[index] = Callback::None;
         }
         index += 1;
     }
@@ -4803,7 +4812,7 @@ fn get_callback_if_cpt_func(bytes: &[u8], index: i32) -> *mut Callback {
         CptCallbackKind::Omni => local_callback(cur, 1),
         CptCallbackKind::BufferCallback => host::buf_cpt_callbacks_slice(cur)
             .get_mut(index.max(0) as usize)
-            .filter(|cb| cb.kind != 0)
+            .filter(|cb| !cb.is_none())
             .map_or(ptr::null_mut(), ptr::from_mut),
         CptCallbackKind::CompleteFunc => local_callback(cur, 0),
         CptCallbackKind::None => ptr::null_mut(),
@@ -9232,20 +9241,10 @@ fn replace_cached_cpt_callbacks(source: &[Callback]) {
         return;
     }
     clear_cached_cpt_callbacks();
-    let mut next = vec![
-        Callback {
-            data: crate::value::CallbackPayload {
-                pointer: ptr::null_mut(),
-            },
-            kind: 0,
-        };
-        source.len()
-    ];
-    for (src, dst) in source.iter().zip(next.iter_mut()) {
-        if src.kind != 0 {
-            host::copy_cb(dst, src);
-        }
-    }
+    let next = source
+        .iter()
+        .map(crate::value::expression::callback_duplicate)
+        .collect();
     compl_state(|s| *s.cached_cpt_callbacks.borrow_mut() = next);
 }
 
@@ -10235,9 +10234,9 @@ mod arena_tests {
         assert!(state.leader.get_mut().data.is_null());
         assert!(state.orig_text.get_mut().data.is_null());
         assert!(state.adjusted_leader.get_mut().data.is_null());
-        assert_eq!(state.cfu_cb.get_mut().kind, 0);
-        assert_eq!(state.ofu_cb.get_mut().kind, 0);
-        assert_eq!(state.tsrfu_cb.get_mut().kind, 0);
+        assert!(state.cfu_cb.get_mut().is_none());
+        assert!(state.ofu_cb.get_mut().is_none());
+        assert!(state.tsrfu_cb.get_mut().is_none());
         assert!(!state.next_state.get_mut().found_all);
 
         let ev = crate::input::empty_saved_event();

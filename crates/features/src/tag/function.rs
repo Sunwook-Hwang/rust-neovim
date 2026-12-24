@@ -105,7 +105,7 @@ pub(crate) fn reovim_tag_function(
     unsafe {
         let buffer = (*super::retired::curbuf_ptr()).cast::<u8>();
         if **buffer.add(BUFFER_OPTION).cast::<*mut u8>() == 0
-            || (*buffer.add(BUFFER_CALLBACK).cast::<Callback>()).kind == 0
+            || (*buffer.add(BUFFER_CALLBACK).cast::<Callback>()).is_none()
         {
             return 0;
         }

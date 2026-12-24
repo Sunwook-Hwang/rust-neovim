@@ -714,23 +714,21 @@ fn prompt_callback(
         if retired::check_secure() {
             return;
         }
-        let Some(live_buf) =
+        let Some(mut live_buf) =
             retired::native_get_buf(arg0, false).and_then(|b| LiveBufferMut::from_raw(b.as_ptr()))
         else {
             return;
         };
-        let mut callback = Callback {
-            kind: 0,
-            data: CallbackPayload {
-                pointer: ptr::null_mut(),
-            },
-        };
-        if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&mut callback, arg1.as_ptr()) {
+        let Some(callback) =
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&*arg1.as_ptr())
+        else {
             return;
-        }
-        let output = live_buf.field_ptr(offset).cast::<Callback>();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(output);
-        ptr::write(output, callback);
+        };
+        let mut old = live_buf.replace(
+            reovim_base::typed_refs::FieldOffset::new(offset.offset()),
+            callback,
+        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut old);
     }
 }
 fn f_prompt_setcallback(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {

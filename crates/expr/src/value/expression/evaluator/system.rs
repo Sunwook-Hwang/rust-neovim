@@ -325,10 +325,10 @@ pub(crate) fn reovim_system_job_callbacks(
     let dref = DictRef::from_ref(options);
     stdout.buffered = dref.get_number_def(c"stdout_buffered", 0) != 0;
     stderr.buffered = dref.get_number_def(c"stderr_buffered", 0) != 0;
-    if stdout.buffered && stdout.callback.kind == 0 {
+    if stdout.buffered && stdout.callback.is_none() {
         stdout.dict = options;
     }
-    if stderr.buffered && stderr.callback.kind == 0 {
+    if stderr.buffered && stderr.callback.is_none() {
         stderr.dict = options;
     }
     options.refs += 1;

@@ -200,10 +200,9 @@ pub(crate) fn reovim_qf_copy_list(from: *mut List, to: *mut List) -> i32 {
         } else {
             (*to).context = ptr::null_mut();
         }
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
-            &raw mut (*to).callback,
-            &raw mut (*from).callback,
-        );
+        (&raw mut (*to).callback).write(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
+            &(*from).callback,
+        ));
         if (*from).count != 0 && reovim_qf_copy_entries(from, to) == 0 {
             return 0;
         }
@@ -412,7 +411,7 @@ pub(crate) fn reovim_qf_get_entry(list: &List, n: i32, dir: i32, index: &mut i32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{Callback, CallbackPayload, Payload};
+    use crate::value::{Callback, Payload};
 
     fn make_entry(buffer: i32, line: i32, valid: i8) -> Entry {
         Entry {
@@ -459,12 +458,7 @@ mod tests {
             has_user: false,
             title: ptr::null_mut(),
             context: ptr::null_mut(),
-            callback: Callback {
-                data: CallbackPayload {
-                    pointer: ptr::null_mut(),
-                },
-                kind: 0,
-            },
+            callback: Callback::None,
             directories: Vec::new(),
             files: Vec::new(),
             multiline: false,

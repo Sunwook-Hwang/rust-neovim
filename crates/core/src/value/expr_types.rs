@@ -2,6 +2,7 @@
 //! The evaluator itself is in `reovim_expr::value::expression`.
 #![allow(non_upper_case_globals)]
 use crate::value::*;
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 
@@ -107,7 +108,7 @@ impl FuncExec {
 
 #[repr(C)]
 pub struct Partial {
-    pub refs: i32,
+    pub refs: Cell<i32>,
     pub copy_id: i32,
     pub name: *mut u8,
     pub func: *mut c_void,

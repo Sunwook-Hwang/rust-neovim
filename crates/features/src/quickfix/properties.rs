@@ -356,7 +356,7 @@ fn write_context(l: &List, out: &mut DictMut<'_>) -> i32 {
 }
 
 fn write_callback(l: &mut List, out: &mut DictMut<'_>) -> i32 {
-    if l.callback.kind == 0 {
+    if l.callback.is_none() {
         return i32::from(out.add_empty_str("quickfixtextfunc"));
     }
     // SAFETY: `l.callback` is active; `v` is initialized by `cb_put` before `add_tv` and `clear_value`.

@@ -507,7 +507,7 @@ fn lua_callable() -> Value {
     unsafe {
         let partial = super::vars::lua_partial();
         if !partial.is_null() {
-            (*partial).refs += 1;
+            (*partial).refs.update(|refs| refs + 1);
             value.kind = PARTIAL;
             value.data.pointer = partial.cast();
         }

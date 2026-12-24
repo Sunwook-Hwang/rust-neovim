@@ -554,13 +554,17 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
         (*value).lock = 0;
         if (*value).kind == PARTIAL {
             let partial = (*value).data.pointer.cast::<Partial>();
-            if !partial.is_null() && (*partial).refs > 1 {
-                (*partial).refs -= 1;
+            if !partial.is_null() && (*partial).refs.get() > 1 {
+                (*partial).refs.update(|refs| refs - 1);
                 (*value).data.pointer = ptr::null_mut();
                 return 1;
             }
         } else {
-            (crate::value::typval_retired::reovim_value_func_unref)(function);
+            if !function.is_null() {
+                crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(core::ffi::CStr::from_ptr(
+                    function.cast(),
+                ));
+            }
             if function.cast_const() != crate::value::typval_retired::ctrl_hf::empty_string() {
                 crate::allocation::xfree(function.cast());
             }
@@ -581,8 +585,8 @@ pub unsafe extern "C" fn reovim_value_clear_func_end(value: *mut Value, copy_id:
             assert!((*partial).dict.is_null() || (*(*partial).dict).copy_id == copy_id);
             (*partial).dict = ptr::null_mut();
             (*partial).argc = 0;
-            assert!((*partial).refs <= 1);
-            (crate::value::typval_retired::reovim_value_partial_unref)(partial.cast());
+            assert!((*partial).refs.get() <= 1);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref(partial.cast());
             (*value).data.pointer = ptr::null_mut();
             assert_eq!((*value).lock, 0);
         }
