@@ -2290,6 +2290,35 @@ const LOOKFOR_ENUM_OR_INIT: i32 = 10;
 const LOOKFOR_JS_KEY: i32 = 11;
 const LOOKFOR_COMMA: i32 = 12;
 
+/// The start, middle or end part of a comment in 'comments'.
+#[derive(Clone, Copy)]
+struct CommentPart {
+    /// Ends in a NUL.
+    text: [u8; COM_MAX_LEN],
+    /// The option has not given this part (yet).
+    len: Option<usize>,
+}
+
+impl CommentPart {
+    const MISSING: Self = Self {
+        text: [0; COM_MAX_LEN],
+        len: None,
+    };
+
+    /// Whether `line` starts with the part. A missing part is only found in an empty line: nvim
+    /// compares more bytes than its empty text has, so the end of the line counts.
+    fn starts(&self, line: &[u8]) -> bool {
+        match self.len {
+            Some(len) => line.starts_with(&self.text[..len]),
+            None => line.is_empty(),
+        }
+    }
+
+    fn screen_size(&self) -> i32 {
+        cstr_screen_size(&self.text)
+    }
+}
+
 fn indent_in_block_comment(
     cfg: &CinoConfig,
     cur_line: i32,
@@ -2297,11 +2326,8 @@ fn indent_in_block_comment(
     t0: u8,
     mut comment_pos: Position,
 ) -> i32 {
-    let mut lead_start_len = 2usize;
-    let mut lead_middle_len = 1usize;
-    let mut lead_start = [0u8; COM_MAX_LEN]; // start-comment string
-    let mut lead_middle = [0u8; COM_MAX_LEN]; // middle-comment string
-    let mut lead_end = [0u8; COM_MAX_LEN]; // end-comment string
+    let mut lead_start = CommentPart::MISSING;
+    let mut lead_middle = CommentPart::MISSING;
     let mut start_align = 0u8;
     let mut start_off = 0;
     let mut done = false;
@@ -2316,24 +2342,21 @@ fn indent_in_block_comment(
         let off = parsed.offset;
         let what = parsed.what;
         rest = &rest[parsed.consumed..];
-        let (lead_end_len, consumed) =
-            reovim_base::text::copy_option_part_bytes(rest, b",", &mut lead_end);
+        let mut part = CommentPart::MISSING;
+        let (len, consumed) = reovim_base::text::copy_option_part_bytes(rest, b",", &mut part.text);
+        part.len = Some(len);
         let skip = reovim_base::text::skip_to_option_part_offset(&rest[consumed..]);
         rest = &rest[consumed + skip..];
         if what == b's' {
-            lead_start = lead_end;
-            lead_start_len = lead_end_len;
+            lead_start = part;
             start_off = off;
             start_align = align;
         } else if what == b'm' {
-            lead_middle = lead_end;
-            lead_middle_len = lead_end_len;
+            lead_middle = part;
         } else if what == b'e' {
             // If our line starts with the middle comment string, line it
             // up with the comment opener per the 'comments' option.
-            if theline.starts_with(&lead_middle[..lead_middle_len])
-                && !theline.starts_with(&lead_end[..lead_end_len])
-            {
+            if lead_middle.starts(theline) && !part.starts(theline) {
                 done = true;
                 if cur_line > 1 {
                     // If the start comment string matches in the previous
@@ -2342,14 +2365,14 @@ fn indent_in_block_comment(
                     // line, use the indent of that line. XXX
                     let prev = line_bytes(cur_line - 1);
                     let look = skipwhite_bytes(&prev);
-                    if look.starts_with(&lead_start[..lead_start_len]) {
+                    if lead_start.starts(look) {
                         amount = crate::value::indent_options::get_indent_lnum(cur_line - 1);
-                    } else if look.starts_with(&lead_middle[..lead_middle_len]) {
+                    } else if lead_middle.starts(look) {
                         amount = crate::value::indent_options::get_indent_lnum(cur_line - 1);
                         break;
                     } else if !line_bytes(comment_pos.line)
                         .get(comment_pos.col as usize..)
-                        .is_some_and(|s| s.starts_with(&lead_start[..lead_start_len]))
+                        .is_some_and(|s| lead_start.starts(s))
                     {
                         // If the start comment string doesn't match with the
                         // start of the comment, skip this entry. XXX
@@ -2359,22 +2382,20 @@ fn indent_in_block_comment(
                 if start_off != 0 {
                     amount += start_off;
                 } else if start_align == b'r' {
-                    amount += cstr_screen_size(&lead_start) - cstr_screen_size(&lead_middle);
+                    amount += lead_start.screen_size() - lead_middle.screen_size();
                 }
                 break;
             }
 
             // If our line starts with the end comment string, line it up
             // with the middle comment
-            if !theline.starts_with(&lead_middle[..lead_middle_len])
-                && theline.starts_with(&lead_end[..lead_end_len])
-            {
+            if !lead_middle.starts(theline) && part.starts(theline) {
                 amount = crate::value::indent_options::get_indent_lnum(cur_line - 1);
                 // XXX
                 if off != 0 {
                     amount += off;
                 } else if align == b'r' {
-                    amount += cstr_screen_size(&lead_start) - cstr_screen_size(&lead_middle);
+                    amount += lead_start.screen_size() - lead_middle.screen_size();
                 }
                 done = true;
                 break;
