@@ -532,6 +532,19 @@ impl Lines {
         self.text = ptr::null_mut();
     }
 
+    /// The cache takes the new text of line `n` over, which it owns when `owned`. Every way to
+    /// replace a line ends here: a buffer whose line was replaced has a line, also when the old
+    /// and the new text are both empty, so the empty flag goes with the old cache flags.
+    fn take_replaced_line(&mut self, n: i32, text: *mut u8, len_with_nul: i32, owned: bool) {
+        self.text = text;
+        self.text_length = len_with_nul;
+        self.number = n;
+        self.flags &= !(1 | 2 | 16);
+        if owned {
+            self.flags |= 2;
+        }
+    }
+
     /// Whether the cache owns the text at `address`: an edited line, freed when it leaves the cache.
     fn owns_text_at(&self, address: usize) -> bool {
         let start = self.text as usize;
@@ -1640,10 +1653,7 @@ fn ml_replace_finish_owned(
     if l.flags & (2 | 16) != 0 {
         l.free_cached_text();
     }
-    l.text = text;
-    l.text_length = len_with_nul;
-    l.number = n;
-    l.flags = (l.flags | 2) & !1;
+    l.take_replaced_line(n, text, len_with_nul, true);
     bump_edit_generation();
     if noalloc {
         ml_flush_live(buf, true);
@@ -1689,11 +1699,8 @@ fn ml_replace_in_place_commit(
     buf.write(buf::FLUSH_COUNT, flush_count);
     let new_len = (new_bytes.len() as i32).wrapping_add(1);
     let l = lines_mut(buf);
-    l.text = dst;
-    l.text_length = new_len;
-    l.number = n;
+    l.take_replaced_line(n, dst, new_len, false);
     l.byte_offset = 0;
-    l.flags &= !(1 | 2 | 16);
     if extra != 0 {
         update_chunk(buf, n, extra, 3);
     }
@@ -2052,7 +2059,7 @@ fn replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
     buf.write(buf::FLUSH_COUNT, flush_count);
     bump_edit_generation();
     let l = lines_mut(&mut buf);
-    l.text = old;
+    l.take_replaced_line(n, old, expected_len, false);
     l.flags |= 4 | 8;
     true
 }
