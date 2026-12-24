@@ -7,6 +7,7 @@ use core::{
     ptr::{self, NonNull},
 };
 use reovim_base::arena::TabpageId;
+use reovim_base::tabpage_store;
 
 /// `VAR_SCOPE` of nvim: the dictionary belongs to a scope whose name must be written.
 const VAR_SCOPE: i32 = 1;
@@ -52,6 +53,33 @@ pub(super) fn create(tab: TabpageId) {
 pub fn dict(tab: TabpageId) -> *mut Dict {
     tab.with_scope(|scope: &TabScope| scope.dict.as_ptr())
         .unwrap_or(ptr::null_mut())
+}
+
+std::thread_local! {
+    /// The tab page whose dictionary [`current_dict`] found last. A tab page keeps its dictionary
+    /// until it is freed, and a freed one is not current, so this never has to be cleared.
+    static LAST_FOUND: Cell<Option<(TabpageId, *mut Dict)>> = const { Cell::new(None) };
+}
+
+/// The `t:` dictionary of the current tab page, null when there is none. Every use of a `t:`
+/// variable asks for it.
+pub fn current_dict() -> *mut Dict {
+    let Some(current) = tabpage_store::current() else {
+        return ptr::null_mut();
+    };
+    if let Some((tab, dict)) = LAST_FOUND.get()
+        && tab == current
+    {
+        return dict;
+    }
+    let dict = dict(current);
+    LAST_FOUND.set(Some((current, dict)));
+    dict
+}
+
+/// The `t:` scope of the current tab page as a variable, null when there is none.
+pub fn current_item() -> *mut DictItem {
+    tabpage_store::current().map_or(ptr::null_mut(), item)
 }
 
 /// The scope as a value: a Dictionary with the variables. `None` when the tab page is freed.

@@ -2369,9 +2369,7 @@ evaluation!(find_var_in_ht, reovim_find_var_in_ht, (e, table: *mut HashTable, sc
                     })
                 }
                 Some(VarScope::Tab) => {
-                    reovim_base::live_state::current_tab().map_or(ptr::null_mut(), |t| {
-                        crate::value::window::tab_scope::item(t)
-                    })
+                    crate::value::window::tab_scope::current_item()
                 }
                 Some(VarScope::Global) => vars::retired::var_runtime_host::global_scope(),
                 Some(VarScope::Vim) => vars::retired::var_runtime_host::vim_scope(),
@@ -5595,9 +5593,7 @@ pub mod eval_host {
             b'w' => crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| {
                 w.read(reovim_state::typed_refs::win::VARS).cast()
             }),
-            b't' => reovim_base::live_state::current_tab().map_or(ptr::null_mut(), |t| {
-                crate::value::window::tab_scope::dict(t)
-            }),
+            b't' => crate::value::window::tab_scope::current_dict(),
             b'a' => userfunc::reovim_user_get_funccal_args_dict(),
             b'l' => userfunc::reovim_user_get_funccal_local_dict(),
             _ => std::process::abort(),

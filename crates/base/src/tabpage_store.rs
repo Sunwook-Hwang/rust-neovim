@@ -149,8 +149,6 @@ impl Fields {
 struct TabStore {
     arena: SlotArena<TabpageTag, Tabpage>,
     order: TabOrder<TabpageId>,
-    /// The tab page that is shown (nvim's `curtab`), `None` before the first one is entered.
-    current: Option<TabpageId>,
     /// The tab page `g<Tab>` goes to (nvim's `lastused_tabpage`).
     last_used: Option<TabpageId>,
     last_handle: i32,
@@ -159,11 +157,14 @@ struct TabStore {
 }
 
 std::thread_local! {
+    /// The tab page that is shown (nvim's `curtab`), `None` before the first one is entered. It is
+    /// never a freed one, so that a question about the current tab page needs no look into the arena.
+    static CURRENT: Cell<Option<TabpageId>> = const { Cell::new(None) };
+
     static STORE: RefCell<TabStore> = const {
         RefCell::new(TabStore {
             arena: SlotArena::new(),
             order: TabOrder::new(),
-            current: None,
             last_used: None,
             last_handle: 0,
             handles: BTreeMap::new(),
@@ -183,11 +184,11 @@ pub fn first() -> Option<TabpageId> {
 
 /// The current tab page, `None` before the first one is entered and when it is freed.
 pub fn current() -> Option<TabpageId> {
-    STORE.with_borrow(|store| store.current.filter(|&tab| store.arena.contains(tab)))
+    CURRENT.get()
 }
 
 pub fn set_current(tab: Option<TabpageId>) {
-    STORE.with_borrow_mut(|store| store.current = tab);
+    CURRENT.set(tab.filter(|tab| tab.is_live()));
 }
 
 /// The last used tab page, `None` when it is closed.
@@ -208,10 +209,8 @@ pub fn by_handle(handle: i32) -> Option<TabpageId> {
 /// This is asked for every line that is drawn, so it looks the tab page up once. `body` must
 /// not use the tab pages.
 pub fn read_current_diff<R>(body: impl FnOnce(TabpageId, &TabDiff) -> R) -> Option<R> {
-    STORE.with_borrow(|store| {
-        let id = store.current?;
-        Some(body(id, &store.arena.get(id)?.diff))
-    })
+    let id = current()?;
+    STORE.with_borrow(|store| Some(body(id, &store.arena.get(id)?.diff)))
 }
 
 impl TabpageId {
@@ -240,6 +239,9 @@ impl TabpageId {
     /// Unlists and frees the tab page; every remaining copy of this ID is stale from here on.
     #[track_caller]
     pub fn free(self) {
+        if current() == Some(self) {
+            CURRENT.set(None);
+        }
         let removed = STORE.with_borrow_mut(|store| {
             store.order.remove(self);
             let tab = store.arena.remove(self)?;
@@ -712,6 +714,8 @@ mod tests {
         super::set_current(Some(right));
         assert_eq!(super::current(), Some(right));
         assert_eq!(slot_and_tab(), Some((right, 1)));
+        assert_eq!(right.unless_current(), None);
+        assert_eq!(left.unless_current(), Some(left));
 
         right.free();
         // The new tab page has the address of the freed one, but it is not the current one.
@@ -719,6 +723,8 @@ mod tests {
         assert_eq!(super::current(), None);
         assert_eq!(slot_and_tab(), None);
         assert!(reused.is_live());
+        super::set_current(Some(right));
+        assert_eq!(super::current(), None);
     }
 
     #[test]
