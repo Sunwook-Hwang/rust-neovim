@@ -8,6 +8,7 @@ use crate::value::List;
 use crate::value::abi_types::UpdateCallbacks;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveBufferMut;
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -71,6 +72,8 @@ unsafe extern "C-unwind" {
         noalloc: bool,
     ) -> i32;
     pub fn reovim_upcall_l2s_ml_recover(checkext: bool);
+    pub safe fn reovim_upcall_l2s_ml_forget_lines(buf: &mut LiveBufferMut<'_>);
+    pub safe fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBufferMut<'_>);
     pub fn reovim_upcall_l2s_ml_open(buf: *mut c_void) -> i32;
     pub fn reovim_upcall_l2s_recover_names(
         fname: *mut u8,

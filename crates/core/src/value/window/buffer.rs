@@ -876,7 +876,7 @@ fn buf_clear_file_live(live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>
     live_buf.write(buf::START_BOM, 0);
     live_buf.write(buf::EOL, 1);
     live_buf.write(buf::START_EOL, 1);
-    crate::storage::memline::ml_forget_lines(live_buf);
+    crate::upcalls_l2_storage::reovim_upcall_l2s_ml_forget_lines(live_buf);
 }
 fn buf_clear_file(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
     if let Some(mut live_buf) = live_buf {
@@ -2152,7 +2152,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         }
         let count = buf_mut.read(buf::LINES);
         super::host::close_memline(buf_mut.as_ref());
-        crate::storage::memline::ml_unloaded(buf_mut);
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_unloaded(buf_mut);
         if bt_nofilename_live(buf_mut.as_ref()) && !reovim_base::editor_globals::exiting() {
             super::host::adjust_cleared_marks(buf_mut.as_ref(), count);
         }

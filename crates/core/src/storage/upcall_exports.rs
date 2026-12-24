@@ -4,6 +4,7 @@ use crate::value::List;
 use crate::value::abi_types::UpdateCallbacks;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveBufferMut;
 
 macro_rules! upcall_export {
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
@@ -82,6 +83,17 @@ upcall_export!(reovim_upcall_l2s_ml_append_current, (n: i32, text: *mut u8, len:
 upcall_export!(reovim_upcall_l2s_ml_replace_current, (n: i32, text: *mut u8, copy: bool) -> i32, super::memline::reovim_ml_replace_current(n, text, copy));
 upcall_export!(reovim_upcall_l2s_ml_replace_buf, (b: *mut c_void, n: i32, text: *mut u8, copy: bool, noalloc: bool) -> i32, super::memline::ml_replace_buf(b, n, text, copy, noalloc));
 upcall_export!(reovim_upcall_l2s_ml_recover, (checkext: bool), super::memline::native::ml_recover(checkext));
+
+#[unsafe(export_name = "reovim_upcall_l2s_ml_forget_lines")]
+pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_forget_lines(buf: &mut LiveBufferMut<'_>) {
+    super::memline::ml_forget_lines(buf);
+}
+
+#[unsafe(export_name = "reovim_upcall_l2s_ml_unloaded")]
+pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBufferMut<'_>) {
+    super::memline::ml_unloaded(buf);
+}
+
 upcall_export!(reovim_upcall_l2s_ml_open, (buf: *mut c_void) -> i32, super::memline::native::ml_open(buf));
 upcall_export!(reovim_upcall_l2s_recover_names, (fname: *mut u8, do_list: bool, ret_list: *mut List, nr: i32, fname_out: *mut *mut u8) -> i32, super::memline::native::recover_names(fname, do_list, ret_list, nr, fname_out));
 upcall_export!(reovim_upcall_l2s_storage_open_file, (b: *mut c_void), super::memline::lifecycle::reovim_storage_open_file(b));

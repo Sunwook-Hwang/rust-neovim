@@ -6,6 +6,7 @@ use crate::value::List;
 use crate::value::abi_types::UpdateCallbacks;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveBufferMut;
 
 macro_rules! check_upcall_l2s {
     ($name:ident, $ty:ty) => {
@@ -166,6 +167,14 @@ check_upcall_l2s!(
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_open,
     unsafe extern "C-unwind" fn(*mut c_void) -> i32
+);
+check_upcall_l2s!(
+    reovim_upcall_l2s_ml_forget_lines,
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
+);
+check_upcall_l2s!(
+    reovim_upcall_l2s_ml_unloaded,
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_recover_names,
