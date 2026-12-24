@@ -3414,6 +3414,10 @@ fn detect_comment_marker_at(line: &[u8], col: usize) -> Option<(i32, bool, i32)>
 }
 
 fn scan_line_quotes(line: &[u8], target_col: usize) -> (i32, i32) {
+    if !line.contains(&b'"') {
+        // An even number of quotes: nobody asks whether the start is in a string.
+        return (1, 1);
+    }
     let mut quotes = -1i32;
     let mut at_start = quotes;
     let mut i = 0usize;
@@ -3460,6 +3464,68 @@ fn char_literal_skip(line: &[u8], col: usize, backward: bool) -> Option<i32> {
         }
     }
     None
+}
+
+/// The bytes a search for a bracket has to look at: the bracket, its partner and quotes. It passes
+/// over everything else, so a search that goes on to the end of the buffer reads a line without them
+/// once and does not step through its characters.
+#[derive(Clone, Copy)]
+struct BracketBytes {
+    init: u8,
+    find: u8,
+}
+
+/// What the search has to know of a line that it passes over.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PassedLine {
+    /// A string that is open goes on behind this line.
+    KeepsString,
+    EndsString,
+}
+
+impl BracketBytes {
+    /// None when one of the two is no ASCII character ('matchpairs').
+    fn new(init: i32, find: i32) -> Option<Self> {
+        let ascii = |c: i32| u8::try_from(c).ok().filter(|b| (1..128).contains(b));
+        Some(Self {
+            init: ascii(init)?,
+            find: ascii(find)?,
+        })
+    }
+
+    #[inline]
+    fn stop_at(self, byte: u8) -> bool {
+        byte == self.init || byte == self.find || byte == b'"' || byte == b'\''
+    }
+
+    /// The last byte in `line` to look at, or its start.
+    fn last(self, line: &[u8]) -> usize {
+        line.iter().rposition(|&b| self.stop_at(b)).unwrap_or(0)
+    }
+
+    /// The first byte in `line` to look at, or its end.
+    fn first(self, line: &[u8]) -> usize {
+        line.iter()
+            .position(|&b| self.stop_at(b))
+            .unwrap_or(line.len())
+    }
+
+    /// Whether the search passes over `line`. With `block_stop` a brace in column 0 ends the search.
+    fn passes_over(self, line: &[u8], lisp: bool, block_stop: bool) -> Option<PassedLine> {
+        if line.iter().any(|&b| self.stop_at(b))
+            || (block_stop && matches!(line.first(), Some(b'{' | b'}')))
+        {
+            return None;
+        }
+        // The end of the line ends a string, but a search in lisp code does not get there when the
+        // line has a comment. There is no quote, so nothing of the line is in a string.
+        let to_the_end = !lisp || find_linecomment_offset(line, true, |_| false) == i32::MAX;
+        Some(if to_the_end && line.last() != Some(&b'\\') {
+            PassedLine::EndsString
+        } else {
+            PassedLine::KeepsString
+        })
+    }
 }
 
 struct LineBuf(Vec<u8>);
@@ -3723,6 +3789,18 @@ fn findmatchlimit_pos(
             if lisp && comment_col != i32::MAX && pos.col > comment_col {
                 lisp_comment = true;
             }
+            // A search that starts in a lisp comment stays in it, and one for a comment looks at
+            // other bytes.
+            let brackets = (comment_dir == 0 && !lisp_comment)
+                .then(|| BracketBytes::new(init, find))
+                .flatten();
+            let passes_over = |line: i32| {
+                brackets.and_then(|brackets| {
+                    crate::storage::memline::native::with_buf_line(curbuf, line, |bytes| {
+                        brackets.passes_over(bytes, lisp, flags & 4 != 0)
+                    })
+                })
+            };
             'find: {
                 while !reovim_base::editor_globals::got_int() {
                     if backward {
@@ -3739,6 +3817,15 @@ fn findmatchlimit_pos(
                                 if i64::from(traveled) > maxtravel {
                                     break;
                                 }
+                            }
+                            if let Some(passed) = passes_over(pos.line) {
+                                start_in_quotes = start_in_quotes.max(0);
+                                if passed == PassedLine::EndsString {
+                                    in_quote = false;
+                                    start_in_quotes = 0;
+                                }
+                                line_breakcheck();
+                                continue;
                             }
                             line_buf.load(curbuf, pos.line);
                             pos.col = line_buf.bytes().len() as i32;
@@ -3757,6 +3844,10 @@ fn findmatchlimit_pos(
                             if lisp && comment_col != i32::MAX {
                                 pos.col = comment_col;
                             }
+                        } else if let Some(brackets) = brackets
+                            && quotes != -1
+                        {
+                            pos.col = brackets.last(&line_buf.bytes()[..pos.col as usize]) as i32;
                         } else {
                             pos.col -= 1;
                             pos.col -= crate::value::mbyte::utf_head_off_slice(
@@ -3778,6 +3869,17 @@ fn findmatchlimit_pos(
                                 break;
                             }
                         }
+                        if let Some(passed) = passes_over(pos.line) {
+                            start_in_quotes = start_in_quotes.max(0);
+                            if passed == PassedLine::EndsString {
+                                in_quote = false;
+                                start_in_quotes = 0;
+                            }
+                            line_breakcheck();
+                            // Behind the end of every line: the next one comes next.
+                            pos.col = i32::MAX;
+                            continue;
+                        }
                         line_buf.load(curbuf, pos.line);
                         pos.col = 0;
                         quotes = -1;
@@ -3788,6 +3890,18 @@ fn findmatchlimit_pos(
                     } else {
                         let col = (pos.col.max(0) as usize).min(line_buf.bytes().len());
                         pos.col += cluster_len(&line_buf.bytes()[col..]) as i32;
+                        // The quotes are counted at the first character of a line.
+                        if let Some(brackets) = brackets
+                            && quotes != -1
+                        {
+                            let line = line_buf.bytes();
+                            // A lisp comment ends the line.
+                            let end = usize::try_from(comment_col)
+                                .ok()
+                                .filter(|&end| lisp && end >= pos.col as usize)
+                                .map_or(line.len(), |end| end.min(line.len()));
+                            pos.col += brackets.first(&line[pos.col as usize..end]) as i32;
+                        }
                     }
                     let line_bytes = line_buf.bytes();
                     let col = (pos.col.max(0) as usize).min(line_bytes.len());
@@ -4865,6 +4979,28 @@ mod tests {
             amount: 0,
         };
         assert_eq!(format_search_offset_display(b'/', &off, &mut buf), 0);
+    }
+
+    #[test]
+    fn a_bracket_search_passes_over_lines_without_brackets_and_quotes() {
+        use super::{BracketBytes, PassedLine};
+        assert!(BracketBytes::new(0xab, 0xbb).is_none());
+        assert!(BracketBytes::new(i32::from(b'('), 0).is_none());
+        let parens = BracketBytes::new(i32::from(b'('), i32::from(b')')).unwrap();
+        let over = |line: &[u8], lisp| parens.passes_over(line, lisp, false);
+        for line in [&b"a(b"[..], b")", b"say \"x", b"it's"] {
+            assert_eq!(over(line, false), None);
+        }
+        assert_eq!(over(b"", false), Some(PassedLine::EndsString));
+        assert_eq!(over(b"a [b] {c}", false), Some(PassedLine::EndsString));
+        assert_eq!(over(b"goes on \\", false), Some(PassedLine::KeepsString));
+        assert_eq!(over(b"x ; note", false), Some(PassedLine::EndsString));
+        assert_eq!(over(b"x ; note", true), Some(PassedLine::KeepsString));
+        assert_eq!(over(b"#\\; no note", true), Some(PassedLine::EndsString));
+        assert_eq!(parens.passes_over(b"{", false, true), None);
+        assert!(parens.passes_over(b" {", false, true).is_some());
+        assert_eq!((parens.last(b"a(b)c"), parens.last(b"abc")), (3, 0));
+        assert_eq!((parens.first(b"a(b)c"), parens.first(b"abc")), (1, 3));
     }
 
     #[test]
