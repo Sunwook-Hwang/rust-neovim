@@ -667,6 +667,13 @@ fn command_load<T: Copy>(line: *mut c_void, index: usize) -> T {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe { command_field::<T>(line, index).read() }
 }
+/// The character shown at the cursor while CTRL-V, CTRL-K or CTRL-R waits for more keys, and whether
+/// the text after it is shifted. It is one byte (`char special_char`) directly followed by the
+/// `special_shift` flag, so it must never be read or written with a wider type.
+fn special_char(line: *mut c_void) -> Option<(i8, bool)> {
+    let character = command_load::<i8>(line, 20);
+    (character != 0).then(|| (character, command_load(line, 21)))
+}
 safe_export!(reovim_text_locked, () -> bool, {
     reovim_base::editor_globals::cmdwin_type() != 0 || crate::options::host::expression_map_locked() || *crate::options::host::text_lock() != 0
 });
@@ -827,7 +834,7 @@ safe_export!(reovim_draw_cmdline, (start:i32,length:i32) -> (), {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     if command_load::<*mut u8>(line,0).is_null() || !reovim_color_cmdline(line) { return; }
     if crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) {
-        *command_field::<u8>(line,20) = 0;
+        *command_field::<i8>(line,20) = 0;
         *command_field::<i32>(line,22) = 2;
         return;
     }
@@ -872,8 +879,7 @@ safe_export!(reovim_redrawcmd, () -> (), {
     crate::options::host::message_clear();
     reovim_base::editor_globals::set_msg_no_more(false);
     *command_field::<i32>(line,4) = reovim_cmd_screencol(command_load(line,3));
-    let special = command_load::<u8>(line,20);
-    if special != 0 { reovim_putcmdline(special as i8,command_load(line,21)); }
+    if let Some((character,shift)) = special_char(line) { reovim_putcmdline(character,shift); }
     reovim_base::editor_globals::set_msg_scroll(0);
     reovim_base::editor_globals::set_skip_redraw(false);
     reovim_base::editor_globals::set_cmdline_was_last_drawn(true);
@@ -2887,7 +2893,7 @@ safe_export!(reovim_putcmdline, (character:i8,shift:bool) -> (), {
         reovim_base::editor_globals::set_msg_no_more(false);
     } else if command_load::<i32>(line,22) != 2 { crate::completion::ex_getln_retired::c_reovim_cmdline_special_ui(character as i32,shift,command_load(line,18)); }
     reovim_cursorcmd();
-    *command_field::<u8>(line,20) = character as u8;
+    *command_field::<i8>(line,20) = character;
     *command_field::<bool>(line,21) = shift;
     crate::options::host::cursor_shape();
 });
@@ -2900,7 +2906,7 @@ safe_export!(reovim_unputcmdline, () -> (), {
     else { reovim_draw_cmdline(position,crate::options::host::cluster_length(command_load::<*mut u8>(line,0).add(position as usize))); }
     reovim_base::editor_globals::set_msg_no_more(false);
     reovim_cursorcmd();
-    *command_field::<u8>(line,20) = 0;
+    *command_field::<i8>(line,20) = 0;
     crate::options::host::cursor_shape();
 });
 safe_export!(reovim_put_on_cmdline, (text:*const u8,length:i32,redraw:bool) -> (), {
@@ -4008,8 +4014,7 @@ safe_export!(reovim_ui_ext_cmdline_show, (line:*mut c_void) -> (), {
     crate::options::retired::ui_call_cmdline_show(content,command_load::<i32>(line,3) as i64,
         command_api_string(first.as_mut_ptr()),command_api_string(command_load(line,7)),
         command_load::<i32>(line,6) as i64,command_load::<i32>(line,18) as i64,command_load::<i32>(line,8) as i64);
-    let special=command_load::<u8>(line,20);
-    if special!=0 { crate::completion::ex_getln_retired::c_reovim_cmdline_special_ui(special as i32,command_load(line,21),command_load(line,18)); }
+    if let Some((character,shift))=special_char(line) { crate::completion::ex_getln_retired::c_reovim_cmdline_special_ui(character as i32,shift,command_load(line,18)); }
     let memory=crate::options::host::cmdline_arena_finish(&mut arena);
     crate::options::host::cmdline_arena_free(memory);
 });
@@ -4209,7 +4214,7 @@ safe_export!(reovim_command_line_insert_reg, (state:*mut c_void) -> i32, {
         }
     }
     *new_position=saved;
-    *command_field::<u8>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),20)=0;
+    *command_field::<i8>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),20) = 0;
     reovim_redrawcmd();
     if literally { 2 } else { 1 }
 });
@@ -5944,8 +5949,7 @@ safe_export!(reovim_command_line_handle_key, (state:*mut c_void) -> i32, {
                     if position<=0 || !(key==keys[8] || key==keys[10] || reovim_base::editor_globals::mod_mask() & 6!=0) || *buffer.add(position as usize-1)==b' ' { break; }
                 }
                 let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();*command_field::<i32>(line,4)=reovim_cmd_screencol(command_load(line,3));
-                let special=command_load::<i32>(line,20);
-                if special!=0 { reovim_putcmdline(special as i8,command_load(line,21)); }
+                if let Some((character,shift))=special_char(line) { reovim_putcmdline(character,shift); }
                 return reovim_command_line_not_changed(state);
             }
             10 => { return reovim_command_line_not_changed(state); }
@@ -5986,7 +5990,7 @@ safe_export!(reovim_command_line_handle_key, (state:*mut c_void) -> i32, {
             22 => {
                 *state_field::<bool>(state,10)=true;reovim_putcmdline(b'^' as i8,true);
                 let character=crate::upcalls_l5_input::reovim_upcall_l5i_edit_get_literal(reovim_base::editor_globals::mod_mask() & 2!=0);*state_field::<i32>(state,3)=character;
-                *state_field::<bool>(state,25)=false;*command_field::<i32>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),20)=0;
+                *state_field::<bool>(state,25)=false;*command_field::<i8>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),20) = 0;
                 if crate::value::mbyte::retired::utf_iscomposing_first(character) && !reovim_base::editor_globals::cmd_silent() {
                     if crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) { reovim_unputcmdline(); }
                     else { let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();reovim_draw_cmdline(command_load(line,3),command_load::<i32>(line,2)-command_load::<i32>(line,3));crate::options::host::message_character(b' ' as i32);reovim_cursorcmd(); }
@@ -5994,7 +5998,7 @@ safe_export!(reovim_command_line_handle_key, (state:*mut c_void) -> i32, {
             }
             23 => {
                 *state_field::<bool>(state,10)=true;reovim_putcmdline(b'?' as i8,true);
-                let character=crate::options::host::cmdline_get_digraph(true);*state_field::<i32>(state,3)=character;*command_field::<i32>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),20)=0;
+                let character=crate::options::host::cmdline_get_digraph(true);*state_field::<i32>(state,3)=character;*command_field::<i8>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),20) = 0;
                 if character==0 { reovim_redrawcmd();return reovim_command_line_not_changed(state); }
             }
             24 => { if reovim_base::option_values::ALLOWREVINS.get() { return reovim_command_line_not_changed(state); } }

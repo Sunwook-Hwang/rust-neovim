@@ -36,7 +36,7 @@ pub(super) fn init_line(first: i32, indent: i32, line: *mut c_void) {
     // SAFETY: `line` is a valid `cmdline_info_T*` on the editor main thread.
     unsafe {
         assert!(indent >= 0);
-        *command_field::<i32>(line, 9) = 0;
+        *command_field::<bool>(line, 9) = false;
         *command_field::<i32>(line, 5) = if first == b'@' as i32 { 0 } else { first };
         *command_field::<i32>(line, 6) = if first > 0 { indent } else { 0 };
         reovim_alloc_cmdbuff(indent.wrapping_add(50));
@@ -65,7 +65,7 @@ pub(crate) fn reovim_init_ccline(first: i32, indent: i32) {
 safe_internal_boundary!(reovim_cmd_startcol,()->i32, {command_load::<i32>(ccline(),6)+i32::from(command_load::<i32>(ccline(),5)!=0)});
 safe_internal_boundary!(reovim_cmdline_at_end,()->bool, {command_load::<i32>(ccline(),3)>=command_load::<i32>(ccline(),2)});
 safe_internal_boundary!(reovim_cmdline_charsize,(index:i32)->i32, {if reovim_base::editor_globals::cmdline_star()>0 {1} else {crate::options::retired::ptr2cells(command_load::<*const u8>(ccline(),0).offset(index as isize))}});
-safe_internal_boundary!(reovim_cmdline_overstrike,()->bool, {command_load::<i32>(ccline(),9)!=0});
+safe_internal_boundary!(reovim_cmdline_overstrike,()->bool, {command_load(ccline(),9)});
 safe_internal_boundary!(reovim_cmdline_init,()->(), {ptr::write_bytes(ccline().cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE)});
 safe_internal_boundary!(reovim_get_cmdline_firstc,()->i32, {command_load(ccline(),5)});
 pub fn reovim_get_cmdline_info() -> *mut c_void {
