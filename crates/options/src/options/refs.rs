@@ -20,10 +20,6 @@ pub(crate) const SIGN_VALUES: &[&CStr] = crate::options::retired::OPT_SCL_VALUES
 pub(crate) const STRING_OPTION_INDICES: *const i32 =
     crate::options::retired::STRING_OPTION_INDICES.as_ptr();
 
-/// `&p_breakat`
-pub(crate) const BREAKAT: *mut *mut u8 = crate::options::retired::p_breakat.get().cast();
-/// `&p_cot`
-pub(crate) const COMPLETE_OPTIONS: *mut *mut u8 = crate::options::retired::p_cot.get().cast();
 /// `e_backupext_and_patchmode_are_equal`
 pub(crate) const BACKUP_EQUAL_ERROR: *const u8 =
     crate::options::retired::E_BACKUPEXT_AND_PATCHMODE_ARE_EQUAL
@@ -38,10 +34,7 @@ pub(crate) const SHOWBREAK_ERROR: *const u8 =
 pub(crate) const COMMA_ERROR: *const u8 = crate::options::retired::E_COMMA_REQUIRED.as_ptr().cast();
 /// `opt_cot_values`
 pub(crate) const COMPLETE_VALUES: &[&CStr] = crate::options::retired::OPT_COT_VALUES;
-/// `&p_sbr`
-pub(crate) const SHOWBREAK: *mut *mut u8 = crate::options::retired::p_sbr.get().cast();
-/// `&p_ve`
-pub(crate) const VIRTUALEDIT: *mut *mut u8 = crate::options::retired::p_ve.get().cast();
+
 /// `opt_bkc_values`
 pub(crate) const BACKUP_VALUES: &[&CStr] = crate::options::retired::OPT_BKC_VALUES;
 /// `opt_tc_values`

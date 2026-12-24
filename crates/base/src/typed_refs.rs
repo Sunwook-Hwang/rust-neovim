@@ -803,6 +803,17 @@ impl<'a, Tag> LiveRef<'a, Tag> {
         unsafe { self.raw.read(offset) }
     }
 
+    /// The first byte of a NUL-terminated string field, 0 if it is empty or null.
+    #[inline(always)]
+    pub fn first_byte(self, offset: FieldOffset<Tag, *mut u8>) -> u8 {
+        let ptr = self.read(offset);
+        if ptr.is_null() {
+            return 0;
+        }
+        // SAFETY: `LiveRef<'a, Tag>` guarantees that a string field that is not null has a NUL.
+        unsafe { *ptr }
+    }
+
     /// Safely reads a NUL-terminated `*mut u8` string field as a borrowed byte slice (`&[]` if null).
     #[inline(always)]
     pub fn read_cstr_bytes(self, offset: FieldOffset<Tag, *mut u8>) -> &'a [u8] {

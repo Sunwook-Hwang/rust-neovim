@@ -33,17 +33,13 @@ use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
-pub(crate) use crate::startup::globals_retired::p_breakat;
 
-pub(crate) use crate::startup::globals_retired::p_cot;
 pub(crate) use crate::startup::globals_retired::p_fcs;
 pub(crate) use crate::startup::globals_retired::p_lcs;
 
 pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
-pub(crate) use crate::startup::globals_retired::p_sbr;
 
-pub(crate) use crate::startup::globals_retired::p_ve;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 use crate::startup::globals_retired::textlock;

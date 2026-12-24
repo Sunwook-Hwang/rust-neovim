@@ -39,7 +39,6 @@ check_upcall_opt!(
 );
 check_upcall_opt!(reovim_upcall_opt_or_c_fish_like_shell, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_free_all_options, ());
-check_upcall_opt!(reovim_upcall_opt_or_c_get_flp_value, (*mut c_void) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option, (i32) -> *mut c_void);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option_sctx, (i32) -> *mut OptionContext);
 check_upcall_opt!(reovim_upcall_opt_or_c_is_option_hidden, (i32) -> bool);
@@ -90,7 +89,7 @@ check_upcall_opt!(reovim_upcall_opt_reovim_get_option_default, (i32, i32) -> Opt
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value, (i32, i32) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value_for, (i32, i32, i32, *mut c_void, *mut crate::script::api_object::ApiError) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_scrolloff_value, (*mut c_void) -> i64);
-check_upcall_opt!(reovim_upcall_opt_reovim_get_showbreak_value, (*mut c_void) -> *mut u8);
+
 check_upcall_opt!(reovim_upcall_opt_reovim_get_tty_option, (*const u8) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_vimoption, (OptionString, i32, *mut c_void, *mut c_void, *mut c_void, *mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_winbuf_options, (i32) -> *mut crate::value::Dict);

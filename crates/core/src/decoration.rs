@@ -119,6 +119,8 @@ pub struct CharacterSizeContext {
     pub window: *mut core::ffi::c_void,
     pub line: *mut u8,
     pub tabstop: bool,
+    /// Wrapped rows of the line start with 'showbreak' or 'breakindent' cells.
+    pub wrap_indent: bool,
     pub indent_width: i32,
     pub virtual_row: i32,
     pub left_width: i32,

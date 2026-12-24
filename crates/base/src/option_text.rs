@@ -172,6 +172,12 @@ impl StringOption {
         self.0.to_bytes().contains(&flag)
     }
 
+    /// Whether the value is `text`.
+    #[inline]
+    pub fn is(&self, text: &[u8]) -> bool {
+        self.0.to_bytes() == text
+    }
+
     /// First byte of the value, NUL when it is empty: C `*p_xx`.
     #[inline]
     pub fn first_byte(&self) -> u8 {

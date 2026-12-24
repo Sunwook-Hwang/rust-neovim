@@ -730,23 +730,22 @@ pub(crate) fn reovim_ops_extmark_splice(
 pub(crate) use update_screen as reovim_ops_update_screen;
 
 /// Unwind-safe RAII guard that temporarily clears `'showbreak'` globally and on `curwin`.
-struct ShowbreakGuard {
-    saved_global_sbr: *mut u8,
+pub(crate) struct ShowbreakGuard {
+    _global: reovim_base::option_values::OverriddenOption,
     saved_win_sbr: *mut u8,
 }
 
 impl ShowbreakGuard {
-    fn enter() -> Self {
-        // C `p_sbr = empty_string_option`: the address of the static "" array, not its bytes (#145).
+    pub(crate) fn enter() -> Self {
+        // C `empty_string_option`: the address of the static "" array, not its bytes (#145).
         let empty: *mut u8 = crate::startup::globals_retired::empty_string_option
             .get()
             .cast();
-        let saved_global_sbr = super::swap_global(&crate::startup::globals_retired::p_sbr, empty);
         let mut win = super::curwin_live_mut();
         let saved_win_sbr = win.as_ref().read(win::SHOWBREAK);
         win.write(win::SHOWBREAK, empty);
         Self {
-            saved_global_sbr,
+            _global: reovim_base::option_values::SHOWBREAK.blank(),
             saved_win_sbr,
         }
     }
@@ -754,10 +753,6 @@ impl ShowbreakGuard {
 
 impl Drop for ShowbreakGuard {
     fn drop(&mut self) {
-        super::write_global(
-            &crate::startup::globals_retired::p_sbr,
-            self.saved_global_sbr,
-        );
         super::curwin_live_mut().write(win::SHOWBREAK, self.saved_win_sbr);
     }
 }

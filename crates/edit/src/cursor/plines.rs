@@ -116,11 +116,12 @@ pub(crate) fn init(ctx: &mut Context, win: WindowRef, n: i32, text: *mut u8) -> 
     ctx.indent_width = i32::MIN;
     ctx.tabstop = win_use_tabstop(win);
     let buf = win_buffer(win);
-    let wrap_and_break = super::win_read(win, win::WRAP) != 0
-        && (super::win_read(win, win::LINEBREAK) != 0
-            || super::win_read(win, win::BREAKINDENT) != 0);
+    let wrap = super::win_read(win, win::WRAP) != 0;
     // SAFETY: `ctx` is a valid mutable `Context`, `win` is a live `WindowRef`, and `buf` is its live buffer.
     unsafe {
+        ctx.wrap_indent = wrap
+            && (super::win_read(win, win::BREAKINDENT) != 0
+                || reovim_base::option_values::has_showbreak(win.as_live()));
         if n > 0 {
             let tree = buf.field(buf::MARKTREE).cast::<crate::marktree::Tree>();
             if crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
@@ -136,9 +137,8 @@ pub(crate) fn init(ctx: &mut Context, win: WindowRef, n: i32, text: *mut u8) -> 
             }
         }
         !(ctx.virtual_row >= 0
-            || wrap_and_break
-            || (super::win_read(win, win::WRAP) != 0
-                && *self::retired::get_showbreak_value(w) != 0))
+            || ctx.wrap_indent
+            || (wrap && super::win_read(win, win::LINEBREAK) != 0))
     }
 }
 fn compute_wrap_widths(view_width: i32, col_off: i32, col_off2: i32) -> (i32, i32) {
@@ -296,14 +296,17 @@ fn cursor_off(ctx: &Context, nul: bool) -> i32 {
     let normal = unsafe { *state_ptr() & 1 != 0 };
     compute_cursor_off(ctx.left_width, ctx.right_width, nul, normal)
 }
-fn indent(ctx: &mut Context, sbr: &core::ffi::CStr) -> i32 {
+/// Cells in front of every wrapped row of the line, measured once per context.
+fn indent(ctx: &mut Context, win: WindowRef) -> i32 {
     if ctx.indent_width == i32::MIN {
-        let w = ctx.window;
-        // SAFETY: `ctx.window`/`ctx.line` are initialized by `init` and `sbr` is NUL-terminated.
-        unsafe {
-            let mut width = 0;
-            if !sbr.to_bytes().is_empty() {
-                width = crate::unicode::reovim_string_cells(
+        // SAFETY: `win` is the live window and `ctx.line` the text that `init` set, `sbr` is NUL-terminated and the width globals are live.
+        ctx.indent_width = unsafe {
+            let live = win.as_live();
+            let mut width = reovim_base::option_values::with_showbreak(live, |sbr| {
+                if sbr.is_empty() {
+                    return 0;
+                }
+                crate::unicode::reovim_string_cells(
                     sbr.as_ptr().cast(),
                     0,
                     false,
@@ -311,13 +314,13 @@ fn indent(ctx: &mut Context, sbr: &core::ffi::CStr) -> i32 {
                     crate::value::mbyte::retired::reovim_unicode_property,
                     crate::grapheme::utf8proc_grapheme_break_stateful,
                     crate::value::mbyte::arabic_shaping(),
-                ) as i32;
+                ) as i32
+            });
+            if live.read(win::BREAKINDENT) != 0 {
+                width += self::retired::get_breakindent_win(win.as_ptr(), ctx.line);
             }
-            if WindowRef::from_raw_unchecked(w).read(win::BREAKINDENT) != 0 {
-                width += self::retired::get_breakindent_win(w, ctx.line);
-            }
-            ctx.indent_width = width;
-        }
+            width
+        };
     }
     ctx.indent_width
 }
@@ -417,32 +420,29 @@ unsafe fn regular_impl<const DECODED: bool>(
             mb_added = 1;
         }
         let mut head = mb_added;
-        if size > 0 && win_wrap {
-            let sbr = self::retired::get_showbreak_value(w);
-            if *sbr != 0 || super::win_read(win, win::BREAKINDENT) != 0 {
-                let view_width = super::win_read(win, win::VIEW_WIDTH);
-                let (col_off, col_off2) = crate::cursor::viewport::col_offsets(win);
-                let cur_off = if ctx.maximum_head < 0 {
-                    cursor_off(ctx, *cur == 0)
-                } else {
-                    0
-                };
-                let adjusted = compute_breakindent_wrap_adjust(
-                    BreakindentWrapInput {
-                        vcol,
-                        size,
-                        mb_added,
-                        view_width,
-                        col_off,
-                        col_off2,
-                        max_head: ctx.maximum_head,
-                    },
-                    || indent(ctx, core::ffi::CStr::from_ptr(sbr.cast())),
-                    cur_off,
-                );
-                size = adjusted.width;
-                head = adjusted.head;
-            }
+        if size > 0 && ctx.wrap_indent {
+            let view_width = super::win_read(win, win::VIEW_WIDTH);
+            let (col_off, col_off2) = crate::cursor::viewport::col_offsets(win);
+            let cur_off = if ctx.maximum_head < 0 {
+                cursor_off(ctx, *cur == 0)
+            } else {
+                0
+            };
+            let adjusted = compute_breakindent_wrap_adjust(
+                BreakindentWrapInput {
+                    vcol,
+                    size,
+                    mb_added,
+                    view_width,
+                    col_off,
+                    col_off2,
+                    max_head: ctx.maximum_head,
+                },
+                || indent(ctx, win),
+                cur_off,
+            );
+            size = adjusted.width;
+            head = adjusted.head;
         }
         let isbreak = reovim_base::editor_globals::is_breakat;
         let view_width = super::win_read(win, win::VIEW_WIDTH);

@@ -25,7 +25,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_or_c_didset_window_options(window: *mut c_void, valid_cursor: bool);
     pub safe fn reovim_upcall_opt_or_c_fish_like_shell() -> bool;
     pub fn reovim_upcall_opt_or_c_free_all_options();
-    pub fn reovim_upcall_opt_or_c_get_flp_value(buffer: *mut c_void) -> *mut u8;
     pub safe fn reovim_upcall_opt_or_c_get_option(index: i32) -> *mut c_void;
     pub safe fn reovim_upcall_opt_or_c_get_option_sctx(index: i32) -> *mut OptionContext;
     pub safe fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool;
@@ -111,7 +110,7 @@ unsafe extern "C-unwind" {
         error: *mut crate::script::api_object::ApiError,
     ) -> OptionValue;
     pub fn reovim_upcall_opt_reovim_get_scrolloff_value(window: *mut c_void) -> i64;
-    pub fn reovim_upcall_opt_reovim_get_showbreak_value(window: *mut c_void) -> *mut u8;
+
     pub fn reovim_upcall_opt_reovim_get_tty_option(name: *const u8) -> OptionValue;
     pub fn reovim_upcall_opt_reovim_get_vimoption(
         name: OptionString,
