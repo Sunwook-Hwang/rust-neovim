@@ -338,10 +338,9 @@ expression!(value_check_lock, reovim_value_check_lock, (_e, lock: i32, name: *co
             } else if len == crate::value::TV_CSTRING {
                 len = garray::string_len(name);
             }
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
-                fmt.as_ptr().cast(),
-                len as i32,
-                name,
+            crate::value::expression::evaluator::retired::hosts::prefix_error(
+                fmt,
+                core::slice::from_raw_parts(name, len),
             );
         }
     }

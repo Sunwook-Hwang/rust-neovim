@@ -87,23 +87,24 @@ unsafe fn report(state: *mut State, message: *const u8) {
     // SAFETY: `state` is a live `lua_State*` and `message` is a valid format string with `%.*s`.
     unsafe {
         let lua = LuaStack::from_raw(state);
-        let (text, length) = match get_error_bytes(&lua) {
-            Some(bytes) => (bytes.as_ptr(), bytes.len()),
-            None => (ptr::null(), 0),
-        };
+        let text = get_error_bytes(&lua);
         if *crate::lua::converter::executor::retired::in_script
             .get()
             .cast::<bool>()
         {
-            retired::fprintf(retired::stderr, message, length as i32, text);
+            let (data, length) = text.map_or((ptr::null(), 0), |text| (text.as_ptr(), text.len()));
+            retired::fprintf(retired::stderr, message, length as i32, data);
             retired::fprintf(retired::stderr, retired::s(c"\n"));
         } else {
             crate::message::semsg_multiline_fmt(
                 c"lua_error",
                 core::ffi::CStr::from_ptr(message.cast()),
                 &[
-                    crate::message::FormatArg::Signed(length as i64),
-                    crate::message::FormatArg::from_ptr(text),
+                    crate::message::FormatArg::Signed(text.map_or(0, <[u8]>::len) as i64),
+                    text.map_or(
+                        crate::message::FormatArg::Null,
+                        crate::message::FormatArg::Bytes,
+                    ),
                 ],
             );
         }

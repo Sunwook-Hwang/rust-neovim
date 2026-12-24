@@ -218,21 +218,16 @@ pub(crate) unsafe extern "C" fn reovim_expression_argument_error(fmt: *const u8,
         );
     }
 }
-pub(crate) unsafe extern "C" fn reovim_expression_prefix_error(
-    fmt: *const u8,
-    n: i32,
-    s: *const u8,
-) {
-    // SAFETY: Caller passes valid NUL-terminated `fmt` and `s` strings on the editor main thread.
-    unsafe {
-        crate::message::semsg_fmt(
-            core::ffi::CStr::from_ptr(fmt.cast()),
-            &[
-                crate::message::FormatArg::Signed(i64::from(n)),
-                crate::message::FormatArg::from_ptr(s),
-            ],
-        );
-    }
+/// Reports `format`, whose `%.*s` is `text`: a part of a longer string, so its length counts and
+/// no NUL need follow it.
+pub(crate) fn prefix_error(format: &core::ffi::CStr, text: &[u8]) {
+    crate::message::semsg_fmt(
+        format,
+        &[
+            crate::message::FormatArg::Signed(text.len() as i64),
+            crate::message::FormatArg::Bytes(text),
+        ],
+    );
 }
 pub(crate) unsafe extern "C" fn reovim_expression_line_count(buf: *const c_void) -> i64 {
     // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.

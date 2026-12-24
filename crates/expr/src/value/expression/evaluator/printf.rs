@@ -62,8 +62,15 @@ thread_local! {
 fn printf_into(ret: &mut Value, format: &CStr, values: &mut [Value]) {
     let mut text = BUFFER.take();
     text.clear();
+    let errors = reovim_base::editor_globals::called_emsg();
     append_printf(&mut text, format, values);
     if reovim_base::editor_globals::did_emsg() == 0 {
+        if reovim_base::editor_globals::called_emsg() != errors {
+            // The error did not end the command (":silent!"). nvim measures the text and then
+            // writes it, so it reports the error a second time.
+            text.clear();
+            append_printf(&mut text, format, values);
+        }
         ValueMut::from_value(ret).set_bytes(&text);
     }
     if text.capacity() <= KEPT_BUFFER {

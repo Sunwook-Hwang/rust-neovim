@@ -956,8 +956,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                                 if let Err(err) = append_json_string(array, slice) {
                                     retired::reovim_codec_json_error(
                                         err.kind,
-                                        (slice.len() - err.offset) as i32,
-                                        slice.as_ptr().add(err.offset),
+                                        &slice[err.offset..],
                                     );
                                     return false;
                                 }

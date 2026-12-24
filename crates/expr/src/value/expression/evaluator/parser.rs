@@ -2970,8 +2970,7 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
             Err(err) => {
                 encoding::retired::reovim_codec_json_error(
                     err.kind,
-                    (len - err.offset) as i32,
-                    source.add(err.offset),
+                    &slice[err.offset..],
                 );
                 0
             }

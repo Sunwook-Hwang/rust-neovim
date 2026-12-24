@@ -2438,10 +2438,9 @@ evaluation!(eval_variable, reovim_eval_variable, (e, name: *const u8, len: i32, 
         );
         if item.is_null() {
             if !ret.is_null() && verbose {
-                crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
-                    c"E121: Undefined variable: %.*s".as_ptr().cast(),
-                    len,
-                    name,
+                crate::value::expression::evaluator::retired::hosts::prefix_error(
+                    c"E121: Undefined variable: %.*s",
+                    core::slice::from_raw_parts(name, len as usize),
                 );
             }
             return 0;
@@ -2486,23 +2485,18 @@ enum VarErrName<'a> {
 
 #[inline]
 fn variable_error(message: &CStr, name: VarErrName<'_>) {
-    // SAFETY: `message` and `name` pointers are valid NUL-terminated or length-bounded strings on the main thread.
-    unsafe {
-        let (ptr, len) = match name {
-            VarErrName::Bytes(bytes) => (bytes.as_ptr(), bytes.len()),
-            VarErrName::CStr(cstr) => (cstr.as_ptr().cast(), cstr.to_bytes().len()),
-            VarErrName::Translate(label) => {
-                let translated =
-                    crate::value::typval_retired::reovim_value_translate(label.as_ptr().cast());
-                (translated, garray::string_len(translated))
-            }
-        };
-        crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
-            message.as_ptr().cast(),
-            len as i32,
-            ptr,
-        );
-    }
+    let name = match name {
+        VarErrName::Bytes(bytes) => bytes,
+        VarErrName::CStr(text) => text.to_bytes(),
+        // SAFETY: `label` is NUL-terminated, and so is its translation, which is static.
+        VarErrName::Translate(label) => unsafe {
+            CStr::from_ptr(
+                crate::value::typval_retired::reovim_value_translate(label.as_ptr().cast()).cast(),
+            )
+        }
+        .to_bytes(),
+    };
+    crate::value::expression::evaluator::retired::hosts::prefix_error(message, name);
 }
 
 #[inline]
@@ -4340,23 +4334,22 @@ pub(crate) fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
         };
         s.to_bytes()
     };
-    // SAFETY: `text_bytes` is valid for `text_bytes.len()` bytes across `reovim_evaluator_json_decode` and `%.*s`.
-    unsafe {
-        if crate::value::expression::evaluator::vars::retired::reovim_evaluator_json_decode(
+    // SAFETY: `text_bytes` is valid for `text_bytes.len()` bytes across the call.
+    let decoded = unsafe {
+        crate::value::expression::evaluator::vars::retired::reovim_evaluator_json_decode(
             text_bytes.as_ptr(),
             text_bytes.len(),
             ret,
-        ) == 0
-        {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
-                c"E474: Failed to parse %.*s".as_ptr().cast(),
-                text_bytes.len() as i32,
-                text_bytes.as_ptr(),
-            );
-            ValueMut::from_value(ret).set_number(0);
-        }
-        debug_assert_ne!(ret.kind, UNKNOWN);
+        )
+    };
+    if decoded == 0 {
+        crate::value::expression::evaluator::retired::hosts::prefix_error(
+            c"E474: Failed to parse %.*s",
+            text_bytes,
+        );
+        ValueMut::from_value(ret).set_number(0);
     }
+    debug_assert_ne!(ret.kind, UNKNOWN);
 }
 #[repr(C)]
 pub struct PackerBuffer {

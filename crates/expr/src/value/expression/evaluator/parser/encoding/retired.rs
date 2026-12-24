@@ -41,22 +41,13 @@ pub(crate) unsafe extern "C" fn reovim_codec_msgpack_string() -> *const List {
     // SAFETY: `eval_msgpack_type_lists` is initialized on the editor main thread.
     unsafe { (*eval_msgpack_type_lists.get())[MP_STRING] }
 }
-pub(crate) unsafe extern "C" fn reovim_codec_json_error(kind: i32, length: i32, text: *const u8) {
+pub(crate) fn reovim_codec_json_error(kind: i32, text: &[u8]) {
     let fmt = if kind == 0 {
         c"E474: String \"%.*s\" contains byte that does not start any UTF-8 character"
     } else {
         c"E474: UTF-8 string contains code point which belongs to a surrogate pair: %.*s"
     };
-    // SAFETY: `fmt` is a static NUL-terminated format string and `text` is valid for `length` bytes.
-    unsafe {
-        crate::message::semsg_fmt(
-            fmt,
-            &[
-                crate::message::FormatArg::Signed(i64::from(length)),
-                crate::message::FormatArg::from_ptr(text),
-            ],
-        );
-    }
+    super::super::super::retired::hosts::prefix_error(fmt, text);
 }
 /// Leading `size`, `capacity`, `items` of `kvec_withinit_t(MPConvStackVal, 8)`.
 #[repr(C)]
@@ -102,23 +93,6 @@ pub(crate) unsafe extern "C" fn reovim_codec_path(
         buffer
     }
 }
-/// The ported static callbacks, in this order, for the verify test.
-#[repr(C)]
-pub struct RetiredCodecCallbacks {
-    msgpack_string: unsafe extern "C" fn() -> *const List,
-    json_error: unsafe extern "C" fn(i32, i32, *const u8),
-    stack: unsafe extern "C" fn(*const c_void, *mut usize) -> *const ConversionValue,
-    path: unsafe extern "C" fn(i32, i32, *const u8) -> *const u8,
-}
-// SAFETY: immutable table of function pointers.
-unsafe impl Sync for RetiredCodecCallbacks {}
-pub static reovim_codec_native_callbacks: RetiredCodecCallbacks = RetiredCodecCallbacks {
-    msgpack_string: reovim_codec_msgpack_string,
-    json_error: reovim_codec_json_error,
-    stack: reovim_codec_stack,
-    path: reovim_codec_path,
-};
-
 pub use super::super::{
     reovim_encode_blob_write as retired_encode_blob_write,
     reovim_encode_check_json_key as retired_encode_check_json_key,
