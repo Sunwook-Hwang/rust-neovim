@@ -54,8 +54,6 @@ use reovim_state::typed_refs::{
 
 const ML_NUMBER: FieldOffset<BufferTag, i32> =
     FieldOffset::new(memline::LINES_OFFSET + mem::offset_of!(memline::Lines, number));
-const ML_FLAGS: FieldOffset<BufferTag, i32> =
-    FieldOffset::new(memline::LINES_OFFSET + mem::offset_of!(memline::Lines, flags));
 
 const fn empty_error() -> Error {
     Error {
@@ -1316,7 +1314,7 @@ fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
     };
     let flush_count = b.read(buf_fields::FLUSH_COUNT);
     let current_lnum = b.read(ML_NUMBER);
-    let line_dirty = b.read(ML_FLAGS) & 2i32 != 0;
+    let line_dirty = b.cached_line_changed();
     let [dirty_bytes, dirty_bytes2] = [DeletedText::Lines, DeletedText::Extmarks].map(|text| {
         let (bytes, uncounted) = memline::deleted_bytes(b, text);
         bytes + large_file::old_sizes(b, uncounted)

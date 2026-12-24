@@ -134,18 +134,8 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         );
                         let length = crate::storage::memline::reovim_ml_length(cursor().line);
                         if length > 0 && *line.add((length - 1) as usize) == 32 {
-                            let new = crate::allocation::reovim_xmemdupz(
-                                line.cast(),
-                                (length - 1) as usize,
-                            )
-                            .cast();
-                            let cached = spacing::lines();
-                            if (*cached).flags & 0x12 != 0 {
-                                crate::allocation::reovim_xfree((*cached).text.cast());
-                            }
-                            (*cached).text = new;
-                            (*cached).text_length -= 1;
-                            (*cached).flags |= 2;
+                            let last = length as usize - 1;
+                            (*spacing::lines()).remove_cached(last..last + 1);
                         }
                     }
                     crate::input::edit::controller::join(2, false, false, false, false);

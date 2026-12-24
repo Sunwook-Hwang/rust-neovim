@@ -26,12 +26,12 @@ use crate::{
     },
 };
 use core::ffi::CStr;
+use reovim_base::typed_refs::LiveBuffer;
 
 #[repr(C)]
 pub(super) struct Owner {
     pub(super) handle: usize,
     pub(super) buf_vars: usize,
-    pub(super) buf_flags: usize,
     pub(super) buf_lines: usize,
     pub(super) locked: usize,
     pub(super) ffname: usize,
@@ -53,7 +53,6 @@ pub(super) struct Owner {
     pub(super) opt_idx: i32,
     pub(super) local: i32,
     pub(super) string_kind: i32,
-    pub(super) empty: i32,
     pub(super) block: i32,
     pub(super) hor: i32,
     pub(super) ver: i32,
@@ -96,9 +95,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_alloc(
             h.pending,
             q::reovim_multiqueue_new(None, ptr::null_mut()),
         );
-        if read::<i32>(buf, h.buf_flags) & h.empty == 0 {
-            let lines = read::<i32>(buf, h.buf_lines);
-            while read::<i32>(buf, h.buf_flags) & h.empty == 0 {
+        let live_buf = LiveBuffer::from_raw(buf).expect("a live buffer");
+        if !live_buf.has_no_lines() {
+            let lines = live_buf.line_count();
+            while !live_buf.has_no_lines() {
                 ml_delete_buf(buf, 1, false);
             }
             deleted_lines_buf(buf, 1, lines);

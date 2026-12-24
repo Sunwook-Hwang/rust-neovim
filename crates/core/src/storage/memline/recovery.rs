@@ -130,7 +130,6 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             (*state).number = 0;
             (*state).byte_offset = 0;
             (*state).locked = ptr::null_mut();
-            (*state).flags = 0;
             let copy = allocation::reovim_xstrdup(used);
             file = memfile::reovim_mf_open(used, 0i32);
             used = copy;
@@ -259,7 +258,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             });
             memfile::reovim_mf_put(file, block, false, false);
             block = ptr::null_mut();
-            while (*lines(reovim_base::live_state::current_buffer_ptr())).flags & 1 == 0 {
+            while !(*lines(reovim_base::live_state::current_buffer_ptr())).has_no_lines() {
                 reovim_ml_delete_current(1, 0);
             }
             let full = crate::value::window::host::curbuf_live()
@@ -482,9 +481,9 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 native::line_breakcheck();
             }
             if original_status != 1
-                || (*lines(reovim_base::live_state::current_buffer_ptr())).count != line * 2 + 1
+                || (*lines(reovim_base::live_state::current_buffer_ptr())).count() != line * 2 + 1
             {
-                if !((*lines(reovim_base::live_state::current_buffer_ptr())).count == 2
+                if !((*lines(reovim_base::live_state::current_buffer_ptr())).count() == 2
                     && *reovim_ml_get(1) == 0)
                 {
                     changed();
@@ -511,11 +510,11 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                     }
                 }
             }
-            while (*lines(reovim_base::live_state::current_buffer_ptr())).count > line
-                && (*lines(reovim_base::live_state::current_buffer_ptr())).flags & 1 == 0
+            while (*lines(reovim_base::live_state::current_buffer_ptr())).count() > line
+                && !(*lines(reovim_base::live_state::current_buffer_ptr())).has_no_lines()
             {
                 reovim_ml_delete_current(
-                    (*lines(reovim_base::live_state::current_buffer_ptr())).count,
+                    (*lines(reovim_base::live_state::current_buffer_ptr())).count(),
                     0,
                 );
             }

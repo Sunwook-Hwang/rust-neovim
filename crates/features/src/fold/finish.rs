@@ -59,9 +59,7 @@ pub fn closed_fold(line: i32) -> Option<(i32, i32)> {
         let buf = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::BUFFER);
         if line < 1
-            || line
-                > *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                    .field(reovim_state::typed_refs::buf::LINES)
+            || line > reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf).line_count()
         {
             return None;
         }
@@ -77,9 +75,7 @@ pub(super) fn reovim_fold_script_level(args: *mut c_void, result: *mut c_void) {
         let buf = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::BUFFER);
         if line >= 1
-            && line
-                <= *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                    .field(reovim_state::typed_refs::buf::LINES)
+            && line <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf).line_count()
         {
             field::<i64>(result, retired::TV_NUMBER).write(fold_level(line) as i64);
         }

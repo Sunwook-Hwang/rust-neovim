@@ -1368,7 +1368,7 @@ fn buf_write(
                 super::host::status_redraw_all();
             }
             end = end.min(live_buf.read(buf::LINES));
-            if live_buf.read(buf::MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
+            if live_buf.as_ref().has_no_lines() {
                 start = end + 1;
             }
             if reset_changed && !new_file && overwriting && !(reovim_base::editor_globals::exiting() && !backup.is_null())

@@ -571,7 +571,7 @@ fn build_index(
         if (*l).file.is_null() {
             return None;
         }
-        let line_count = (*l).count;
+        let line_count = (*l).count();
         memline::reovim_ml_flush(buf, false);
 
         let mut builder = IndexBuilder::new(line_count);

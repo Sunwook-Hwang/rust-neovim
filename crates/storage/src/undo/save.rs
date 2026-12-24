@@ -154,11 +154,7 @@ pub(crate) fn save_common(
                 -1
             };
             (*header).flags = i32::from(buf.as_ref().read(buf::CHANGED) != 0)
-                + if buf.as_ref().read(buf::MLFLAGS) & 1 != 0 {
-                    2
-                } else {
-                    0
-                };
+                + if buf.as_ref().has_no_lines() { 2 } else { 0 };
             let marks = buf.field_ptr(buf::NAMED_MARKS).cast::<Mark>();
             clear_mark_data(&mut *marks.cast::<[Mark; 26]>());
             ptr::copy(marks, ptr::addr_of_mut!((*header).marks).cast(), 26);

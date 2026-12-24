@@ -2247,8 +2247,6 @@ fn block_prep(oap: &mut OperatorArguments, bdp: &mut BlockDef, lnum: i32, is_del
 }
 export!(reovim_block_prep,(oap:*mut c_void,bdp:*mut BlockDef,lnum:i32,is_del:bool) -> () => block_prep(&mut *oap.cast(),&mut *bdp,lnum,is_del));
 
-const ML_EMPTY: i32 = 1;
-
 /// Handle a change operation
 ///
 /// @return  true if edit() returns because of a CTRL-O command
@@ -2267,7 +2265,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
 
     // First delete the text in the region.  In an empty buffer only need to
     // save for undo
-    if (curbuf_live().read(buf::MLFLAGS) & ML_EMPTY) != 0 {
+    if curbuf_live().has_no_lines() {
         if !u_save_cursor() {
             return 0;
         }
@@ -3247,7 +3245,7 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
     // SAFETY: `dict` is an optional live `Dict` ref; `getvcols_no_showbreak`, `pos_info_message`,
     // `pos_info_dict`, and `msg` read initialized local slices/structs on the main editor thread.
     unsafe {
-        if (curbuf_live().read(buf::MLFLAGS) & ML_EMPTY) != 0 {
+        if curbuf_live().has_no_lines() {
             if dict.is_null() {
                 crate::message::msg_cstr(reovim_base::errors::NO_LINES_MSG, 0);
                 return;
@@ -3441,7 +3439,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
     let mut bd = BlockDef::default();
     let mut had_ctrl_v_cr = false;
 
-    if (curbuf_live().read(buf::MLFLAGS) & ML_EMPTY) != 0 || oap.empty {
+    if curbuf_live().has_no_lines() || oap.empty {
         return 1; // nothing to do
     }
     if c == -1 {
@@ -3913,7 +3911,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
     let mut bd = BlockDef::default();
     let old_lcount = curbuf_live().line_count();
 
-    if (curbuf_live().read(buf::MLFLAGS) & ML_EMPTY) != 0 {
+    if curbuf_live().has_no_lines() {
         // nothing to do
         return 1;
     }

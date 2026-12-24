@@ -836,7 +836,7 @@ pub(crate) fn reovim_ex_change(e: &mut ExCommand<'_>) {
         }
         let mut line = e.line2;
         while line >= e.line1 {
-            if buf_ref.read(buf::MLFLAGS) & id(15) != 0 {
+            if buf_ref.has_no_lines() {
                 break;
             }
             crate::storage::memline::reovim_ml_delete_current(e.line1, 0);

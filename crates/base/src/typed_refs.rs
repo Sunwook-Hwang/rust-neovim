@@ -479,6 +479,53 @@ impl<Tag, T> FieldOffset<Tag, T> {
     }
 }
 
+/// Descriptor of a field that code outside its owner may read, but not write.
+pub struct ReadOnlyField<Tag, T>(FieldOffset<Tag, T>);
+
+impl<Tag, T> ReadOnlyField<Tag, T> {
+    const fn new(offset: usize) -> Self {
+        Self(FieldOffset::new(offset))
+    }
+
+    /// Returns the raw byte offset within the native struct.
+    #[inline(always)]
+    pub const fn offset(self) -> usize {
+        self.0.offset
+    }
+}
+
+impl<Tag, T> Clone for ReadOnlyField<Tag, T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Tag, T> Copy for ReadOnlyField<Tag, T> {}
+
+/// A field descriptor that a typed reference can read.
+pub trait ReadableField<Tag> {
+    type Value;
+    /// Returns the raw byte offset within the native struct.
+    fn byte_offset(self) -> usize;
+}
+
+impl<Tag, T> ReadableField<Tag> for FieldOffset<Tag, T> {
+    type Value = T;
+    #[inline(always)]
+    fn byte_offset(self) -> usize {
+        self.offset
+    }
+}
+
+impl<Tag, T> ReadableField<Tag> for ReadOnlyField<Tag, T> {
+    type Value = T;
+    #[inline(always)]
+    fn byte_offset(self) -> usize {
+        self.0.offset
+    }
+}
+
 impl<Tag> TypedRef<Tag> {
     /// Wraps a raw pointer, returning `None` if null.
     #[inline(always)]
@@ -549,14 +596,14 @@ impl<Tag> TypedRef<Tag> {
     /// # Safety
     /// `self` must point to a live struct with an initialized `T` at `offset`.
     #[inline(always)]
-    pub unsafe fn read<T: Copy>(self, offset: FieldOffset<Tag, T>) -> T {
-        // SAFETY: `offset` is a verified field offset for `Tag` and caller guarantees `self` is live.
+    pub unsafe fn read<F: ReadableField<Tag, Value: Copy>>(self, field: F) -> F::Value {
+        // SAFETY: `field` is a verified field offset for `Tag` and caller guarantees `self` is live.
         unsafe {
             self.ptr
                 .as_ptr()
                 .cast::<u8>()
-                .add(offset.offset)
-                .cast::<T>()
+                .add(field.byte_offset())
+                .cast::<F::Value>()
                 .read()
         }
     }
@@ -751,7 +798,7 @@ impl<'a, Tag> LiveRef<'a, Tag> {
 
     /// Safely reads a `Copy` field described by `offset`.
     #[inline(always)]
-    pub fn read<T: Copy>(self, offset: FieldOffset<Tag, T>) -> T {
+    pub fn read<F: ReadableField<Tag, Value: Copy>>(self, offset: F) -> F::Value {
         // SAFETY: `LiveRef<'a, Tag>` guarantees `self.raw` points to a live `Tag` for `'a`.
         unsafe { self.raw.read(offset) }
     }
@@ -845,7 +892,7 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
 
     /// Safely reads a `Copy` field described by `offset`.
     #[inline(always)]
-    pub fn read<T: Copy>(&self, offset: FieldOffset<Tag, T>) -> T {
+    pub fn read<F: ReadableField<Tag, Value: Copy>>(&self, offset: F) -> F::Value {
         self.as_ref().read(offset)
     }
 
@@ -923,6 +970,18 @@ impl<'a> LiveBuffer<'a> {
     #[inline(always)]
     pub fn line_count(self) -> i32 {
         self.read(buf::LINES)
+    }
+
+    /// Whether the buffer has no lines: the one empty line it holds only stands in for them.
+    #[inline(always)]
+    pub fn has_no_lines(self) -> bool {
+        self.read(buf::MLFLAGS) & 1 != 0
+    }
+
+    /// Whether the cached line was changed and is not written to its block yet.
+    #[inline(always)]
+    pub fn cached_line_changed(self) -> bool {
+        self.read(buf::MLFLAGS) & 2 != 0
     }
 
     #[inline(always)]
@@ -1409,7 +1468,7 @@ impl WindowRef {
 
 /// Typed `buf_T` field offsets derived from the single-source-of-truth constants.
 pub mod buf {
-    use super::{BufferTag, FieldOffset};
+    use super::{BufferTag, FieldOffset, ReadOnlyField};
     use crate::deleted_text::DeletedCounts;
     use crate::options_consts as oc;
     use crate::window_consts as window;
@@ -1418,11 +1477,14 @@ pub mod buf {
     pub const NEXT: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(window::BUFFER_NEXT);
     pub const PREV: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(window::BUFFER_PREV);
     pub const NUMBER: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUF_NUMBER);
-    pub const LINES: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUF_LINES);
+    /// Written by `memline::Lines` only, together with the "no lines" flag.
+    pub const LINES: ReadOnlyField<BufferTag, i32> = ReadOnlyField::new(window::BUF_LINES);
     pub const SFNAME: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(window::BUF_SFNAME);
     pub const FNAME: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(window::BUF_FNAME);
     pub const WINDOWS: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUF_WINDOWS);
-    pub const MLFLAGS: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_MLFLAGS);
+    /// See `has_no_lines`; written by `memline::Lines` only.
+    pub(super) const MLFLAGS: ReadOnlyField<BufferTag, i32> =
+        ReadOnlyField::new(window::BUFFER_MLFLAGS);
     pub const BOM: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_BOM);
     pub const EOF: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_EOF);
     pub const EOL: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_EOL);
@@ -2172,13 +2234,13 @@ const _: () = {
 mod tests {
     use super::*;
 
-    fn assert_aligned<Tag, T>(field: FieldOffset<Tag, T>) {
-        let align = core::mem::align_of::<T>();
+    fn assert_aligned<Tag, F: ReadableField<Tag> + Copy>(field: F) {
+        let align = core::mem::align_of::<F::Value>();
         assert_eq!(
-            field.offset() % align,
+            field.byte_offset() % align,
             0,
             "field offset {} is not aligned to {} bytes",
-            field.offset(),
+            field.byte_offset(),
             align
         );
     }
@@ -2215,7 +2277,7 @@ mod tests {
             b1.write(buf::UNDOLEVELS, -123456);
             b1.write(buf::MODIFIABLE, 1);
             b1.write(buf::NUMBER, 7);
-            b1.write(buf::LINES, 420);
+            b1.write(FieldOffset::new(buf::LINES.offset()), 420);
             b1.write(buf::CHANGED, 1);
             b1.write(buf::NEXT, b2.as_ptr());
             b2.write(buf::PREV, b1.as_ptr());

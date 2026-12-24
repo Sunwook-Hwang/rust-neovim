@@ -392,7 +392,7 @@ pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
     let mut undo = false;
     let mut line = e.line2;
     let mut indent = 0;
-    let mut empty = super::ranges::live_buffer().read(buf::MLFLAGS) & IDS[4] != 0;
+    let mut empty = super::ranges::live_buffer().has_no_lines();
     if e.forceit != 0 {
         toggle_autoindent();
     }

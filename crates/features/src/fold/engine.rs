@@ -29,8 +29,7 @@ pub(super) fn indent_level(info: &mut FoldLine) {
         {
             info.level = if line == 1
                 || line
-                    == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                        .field(reovim_state::typed_refs::buf::LINES)
+                    == reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer).line_count()
             {
                 0
             } else {
@@ -111,13 +110,13 @@ pub(super) fn expr_level(info: &mut FoldLine) {
                 info.next_level = 0;
             }
             if line
-                == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                == reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *crate::startup::globals_retired::curbuf
                         .get()
                         .cast_const()
                         .cast::<*mut c_void>(),
                 )
-                .field(reovim_state::typed_refs::buf::LINES)
+                .line_count()
             {
                 info.next_level = 0;
             }
@@ -139,10 +138,7 @@ pub(super) fn syntax_level(info: &mut FoldLine) {
         info.start = 0;
         let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(info.window)
             .field(reovim_state::typed_refs::win::BUFFER);
-        if line
-            < *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                .field(reovim_state::typed_refs::buf::LINES)
-        {
+        if line < reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer).line_count() {
             let next = retired::syn_get_foldlevel(info.window, line + 1);
             if next > info.level {
                 info.start = next - info.level;
@@ -231,8 +227,8 @@ fn recurse(
         let mut finish = false;
         let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .field(reovim_state::typed_refs::win::BUFFER);
-        let line_count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-            .field(reovim_state::typed_refs::buf::LINES)
+        let line_count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+            .line_count()
             - info.offset;
         info.saved_line = info.line;
         while !reovim_base::editor_globals::got_int() {
@@ -563,13 +559,11 @@ pub(super) fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         let buf_lines = || {
             let b = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::BUFFER);
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                .field(reovim_state::typed_refs::buf::LINES)
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).line_count()
         };
         if *wref.field(reovim_state::typed_refs::win::FOLDINVALID) {
             top = 1;
-            bottom = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                .field(reovim_state::typed_refs::buf::LINES);
+            bottom = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer).line_count();
             *wref.field(reovim_state::typed_refs::win::FOLDINVALID) = false;
             let folds = &mut *wref
                 .field(reovim_state::typed_refs::win::FOLDS)

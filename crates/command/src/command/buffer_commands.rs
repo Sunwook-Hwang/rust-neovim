@@ -776,7 +776,7 @@ pub(crate) fn reovim_ex_drop(e: &mut ExCommand<'_>) {
                         reloaded_buf.write(buf::AUTOREAD, saved);
                     }
                 }
-                if host::curbuf_live().is_some_and(|b| b.read(buf::MLFLAGS) & id(21) != 0) {
+                if host::curbuf_live().is_some_and(|b| b.has_no_lines()) {
                     crate::arglist::retired::rewind(e);
                 }
             }

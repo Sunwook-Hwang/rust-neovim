@@ -358,7 +358,7 @@ fn collect_blocks<'a>(
         if (*(*l).file).fd >= 0 {
             return None;
         }
-        let max_line = (*l).count;
+        let max_line = (*l).count();
         let hi_limit = end_lnum.min(max_line);
         if start_lnum > hi_limit {
             return Some((Vec::new(), 0));

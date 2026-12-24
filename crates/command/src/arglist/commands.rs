@@ -123,11 +123,11 @@ const fn should_set_arg_had_last(arg: i32, count: i32, is_global: bool) -> bool 
 #[inline]
 const fn argedit_reuse_slot(
     cur_idx: i32,
-    mlflags: i32,
+    no_lines: bool,
     has_full_name: bool,
     reusable: bool,
 ) -> bool {
-    cur_idx == 0 && (mlflags & 1 != 0) && (!has_full_name || reusable)
+    cur_idx == 0 && no_lines && (!has_full_name || reusable)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,9 +359,9 @@ fn after(ex: &ExCommand<'_>) -> i32 {
 pub(crate) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
     let h = retired::state_host();
     let cur_idx = cur_arg_idx();
-    let (mlflags, has_full_name) = crate::value::window::host::curbuf_live()
-        .map_or((0, false), |b| {
-            (b.read(buf::MLFLAGS), !b.read(buf::FULL_NAME).is_null())
+    let (no_lines, has_full_name) = crate::value::window::host::curbuf_live()
+        .map_or((false, false), |b| {
+            (b.has_no_lines(), !b.read(buf::FULL_NAME).is_null())
         });
     let mut target = after(e);
     let reusable = crate::value::window::frame::curbuf_reusable();
@@ -369,7 +369,7 @@ pub(crate) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
         return;
     }
     update_title();
-    if argedit_reuse_slot(cur_idx, mlflags, has_full_name, reusable) {
+    if argedit_reuse_slot(cur_idx, no_lines, has_full_name, reusable) {
         target = 0;
     }
     if target < current_list_len() {
@@ -469,10 +469,10 @@ mod tests {
         assert!(should_set_arg_had_last(2, 3, true));
         assert!(!should_set_arg_had_last(2, 3, false));
         assert!(!should_set_arg_had_last(1, 3, true));
-        assert!(argedit_reuse_slot(0, 1, false, false));
-        assert!(argedit_reuse_slot(0, 1, true, true));
-        assert!(!argedit_reuse_slot(1, 1, false, true));
-        assert!(!argedit_reuse_slot(0, 0, false, true));
+        assert!(argedit_reuse_slot(0, true, false, false));
+        assert!(argedit_reuse_slot(0, true, true, true));
+        assert!(!argedit_reuse_slot(1, true, false, true));
+        assert!(!argedit_reuse_slot(0, false, false, true));
     }
 
     #[test]

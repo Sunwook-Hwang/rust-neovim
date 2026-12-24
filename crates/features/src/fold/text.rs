@@ -368,13 +368,13 @@ pub(super) fn builtin(result: *mut Value) {
         let dashes = retired::reovim_fold_native_text_string(retired::VV_FOLDDASHES);
         if first > 0
             && last
-                <= *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *crate::startup::globals_retired::curbuf
                         .get()
                         .cast_const()
                         .cast::<*mut c_void>(),
                 )
-                .field(reovim_state::typed_refs::buf::LINES)
+                .line_count()
         {
             let mut n = first;
             while n < last {

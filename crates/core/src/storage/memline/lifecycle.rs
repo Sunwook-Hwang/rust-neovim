@@ -302,8 +302,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
             return 0;
         }
         l.file = m;
-        l.flags = 1;
-        l.count = 1;
+        l.open_without_lines();
         let mut block = memfile::reovim_mf_new(m, false, 1);
         let mut missing_block: u8 = 0;
         let mut failed = (*block).number != 0;
@@ -500,7 +499,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(b: *mut c_void, delete: i32
         }
         reovim_storage::large_file::detach(b);
         memfile::reovim_mf_close(l.file, delete != 0);
-        if l.number != 0 && l.flags & (2 | 16) != 0 {
+        if l.number != 0 && l.cache_is(CacheFlags::OWNED) {
             reovim_xfree(l.text.cast());
         }
         reovim_xfree(l.stack.cast());

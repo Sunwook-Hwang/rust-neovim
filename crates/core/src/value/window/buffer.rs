@@ -869,7 +869,6 @@ fn buf_close_terminal(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_
 export!(live_buf_mut reovim_buf_close_terminal,buf_close_terminal,()->());
 fn buf_clear_file_live(live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>) {
     use reovim_base::typed_refs::buf;
-    live_buf.write(buf::LINES, 1);
     super::host::unchanged_buffer(live_buf.as_ref());
     live_buf.write(buf::EOF, 0);
     live_buf.write(buf::START_EOF, 0);
@@ -877,8 +876,7 @@ fn buf_clear_file_live(live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>
     live_buf.write(buf::START_BOM, 0);
     live_buf.write(buf::EOL, 1);
     live_buf.write(buf::START_EOL, 1);
-    live_buf.write(buf::MEMFILE, ptr::null_mut());
-    live_buf.write(buf::MLFLAGS, crate::value::window::EMPTY_ML_FLAG);
+    crate::storage::memline::ml_forget_lines(live_buf);
 }
 fn buf_clear_file(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
     if let Some(mut live_buf) = live_buf {
@@ -887,7 +885,6 @@ fn buf_clear_file(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) 
 }
 export!(live_buf_mut reovim_buf_clear_file,buf_clear_file,()->());
 fn buf_clear() {
-    use reovim_base::typed_refs::buf;
     let Some(cur_buf) = super::host::curbuf_live() else {
         return;
     };
@@ -897,7 +894,7 @@ fn buf_clear() {
         super::host::free_extmarks(cur_buf.as_ptr());
     }
     while super::host::curbuf_live()
-        .is_some_and(|b| b.read(buf::MLFLAGS) & crate::value::window::EMPTY_ML_FLAG == 0)
+        .is_some_and(|b| !b.has_no_lines())
     {
         super::host::delete_first_line();
     }
@@ -1124,7 +1121,7 @@ fn read_buffer_into(
     let (Some(b), Some(builder)) = (live_buf, builder) else {
         return;
     };
-    if b.read(buf::MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
+    if b.has_no_lines() {
         return;
     }
     let is_binary = b.read(buf::BINARY) != 0;
@@ -2155,7 +2152,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         }
         let count = buf_mut.read(buf::LINES);
         super::host::close_memline(buf_mut.as_ref());
-        buf_mut.write(buf::LINES, 0);
+        crate::storage::memline::ml_unloaded(buf_mut);
         if bt_nofilename_live(buf_mut.as_ref()) && !reovim_base::editor_globals::exiting() {
             super::host::adjust_cleared_marks(buf_mut.as_ref(), count);
         }
@@ -3984,7 +3981,7 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
         if is_changed || bflags & super::BUFFER_WRITE_MASK != 0 || is_readonly {
             length += fileinfo_append(&mut out_slice[length..], b" ");
         }
-        if cur_buf.read(buf::MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
+        if cur_buf.has_no_lines() {
             let text = crate::value::typval_retired::reovim_value_translate(
                 reovim_base::errors::NO_LINES_MSG.as_ptr().cast(),
             );

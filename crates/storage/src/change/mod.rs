@@ -294,7 +294,7 @@ pub unsafe extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, 
     // SAFETY: Main-thread current buffer is live through mark/extmark adjustments and notifications.
     unsafe {
         if delete {
-            let empty = count > 0 && (*lines(curbuf())).flags & 1 != 0;
+            let empty = count > 0 && curbuf().has_no_lines();
             retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
             retired::extmark_adjust(
                 current(),

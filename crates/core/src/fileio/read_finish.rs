@@ -110,7 +110,7 @@ impl Reader {
                     && self.was_empty
                     && let Some(cur) =
                         LiveBuffer::from_raw(*crate::value::window::host::current_buf())
-                    && cur.read(buf::MLFLAGS) & crate::value::window::EMPTY_ML_FLAG == 0
+                    && !cur.has_no_lines()
                 {
                     reovim_ml_delete_current(cur.read(buf::LINES), 0);
                     before -= 1;

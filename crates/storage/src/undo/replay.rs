@@ -20,7 +20,7 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
             return;
         }
         retired::set_u_newcount(0);
-        retired::set_u_oldcount(if current_live_mut().as_ref().read(buf::MLFLAGS) & 1 != 0 {
+        retired::set_u_oldcount(if current_live_mut().as_ref().has_no_lines() {
             -1
         } else {
             0

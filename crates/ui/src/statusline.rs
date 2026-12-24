@@ -1175,7 +1175,7 @@ export!(reovim_redraw_ruler, () -> (), {
     }
     let empty_line = *s.state() & 16 == 0 && *crate::value::window::eval_retired::reovim_buffer_get_line(buf_live.as_ptr(), cursor.line) == 0;
     let mut buffer = [0u8; 70];
-    let line = if buf_live.read(buf::MLFLAGS) & 1 != 0 { 0 } else { cursor.line as i64 };
+    let line = if buf_live.has_no_lines() { 0 } else { cursor.line as i64 };
     let mut length = format_line(&mut buffer, line);
     length += crate::value::window::frame::col_print_slice(&mut buffer[length as usize..],
         if empty_line { 0 } else { cursor.col + 1 }, virtual_column + 1) as i32;
@@ -2441,7 +2441,7 @@ fn stl_basic_value(
                     ptr::null_mut(),
                     false,
                 );
-                v.number = if buf_live.read(buf::MLFLAGS) & 1 != 0 || offset < 0 {
+                v.number = if buf_live.has_no_lines() || offset < 0 {
                     0
                 } else {
                     offset
@@ -2575,7 +2575,7 @@ fn stl_special_value(
             }
         } else if column.is_none() {
             let buf_live = win.buffer().expect("window has buffer");
-            v.number = if buf_live.read(buf::MLFLAGS) & 1 != 0 {
+            v.number = if buf_live.has_no_lines() {
                 0
             } else {
                 win.read(win::CURSOR).line

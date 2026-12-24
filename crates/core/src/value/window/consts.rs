@@ -1034,8 +1034,6 @@ pub const BUFFER_START_EOL: usize = 11108;
 pub const BUFFER_BOM: usize = 10140;
 /// `offsetof(buf_T,b_start_bomb)`
 pub const BUFFER_START_BOM: usize = 11132;
-/// `ML_EMPTY`
-pub const EMPTY_ML_FLAG: i32 = 1;
 /// `offsetof(buf_T,b_p_bin)`
 pub const BUFFER_BINARY: usize = 10136;
 /// `offsetof(buf_T,b_no_eol_lnum)`

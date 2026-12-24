@@ -60,7 +60,6 @@ const SHAPE_CURSOR: i32 = 2;
 const DOBUF_WIPE: i32 = 4;
 const DOBUF_FIRST: i32 = 1;
 const FORWARD: i32 = 1;
-const ML_EMPTY: i32 = 1;
 const K_PASTE_START: i32 = -21328;
 const K_EVENT: i32 = -26365;
 const K_COMMAND: i32 = -26877;
@@ -406,7 +405,6 @@ pub(super) fn owner() -> &'static Owner {
         Owner {
             handle: crate::value::window::BUF_NUMBER,
             buf_vars: crate::value::window::BUFFER_VARS,
-            buf_flags: crate::value::window::BUFFER_MLFLAGS,
             buf_lines: crate::value::window::BUF_LINES,
             locked: crate::value::window::BUFFER_LOCKED,
             ffname: crate::value::window::BUFFER_FULL_NAME,
@@ -431,7 +429,6 @@ pub(super) fn owner() -> &'static Owner {
             opt_idx: K_OPT_BUFTYPE,
             local: OPT_LOCAL,
             string_kind: K_OPT_VAL_TYPE_STRING,
-            empty: ML_EMPTY,
             block: SHAPE_BLOCK,
             hor: SHAPE_HOR,
             ver: SHAPE_VER,

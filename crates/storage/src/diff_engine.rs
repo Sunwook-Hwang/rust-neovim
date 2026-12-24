@@ -1,6 +1,7 @@
 //! Shared ABI for the bundled xdiff engine and the editor buffer adapter.
 use crate::linematch::File;
 use core::ffi::{c_long, c_ulong, c_void};
+use reovim_base::typed_refs::LiveBuffer;
 #[repr(C)]
 pub struct Parameters {
     pub flags: c_ulong,
@@ -191,19 +192,15 @@ pub unsafe extern "C" fn reovim_diff_write_buffer(
 ) -> bool {
     // SAFETY: Caller guarantees `buffer` is a live editor buffer and `out` is writable.
     unsafe {
-        let mut line_count = 0i32;
-        let mut line_flags = 0i32;
-        crate::upcalls::reovim_upcall_l2_diff_ml_lines_info(
-            buffer,
-            &mut line_count,
-            &mut line_flags,
-        );
-        let end = if end < 0 { line_count } else { end };
+        let Some(live_buf) = LiveBuffer::from_raw(buffer) else {
+            return false;
+        };
+        let end = if end < 0 { live_buf.line_count() } else { end };
         out.write(File {
             data: ptr::null_mut(),
             size: 0,
         });
-        if line_flags & 1 != 0 || end < start {
+        if live_buf.has_no_lines() || end < start {
             return true;
         }
         let mut size = 0i32;

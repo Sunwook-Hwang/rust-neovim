@@ -456,7 +456,7 @@ impl Drop for CursorGuard {
 }
 
 fn current_buffer_is_empty() -> bool {
-    curbuf_live().read(buf::MLFLAGS) & id(17) != 0
+    curbuf_live().has_no_lines()
 }
 
 fn validate_mark_arg(arg: &[u8]) -> Result<i32, OperationError<'_>> {

@@ -62,7 +62,7 @@ pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_recoverymode(false);
 }
 pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
-    let empty = live_buffer().read(buf::MLFLAGS) & id(6) != 0;
+    let empty = live_buffer().has_no_lines();
     if e.usefilter != 0 {
         super::ex_docmd_retired::do_bang(1, e, false, false, true);
         return;

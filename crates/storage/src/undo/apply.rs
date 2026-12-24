@@ -35,7 +35,7 @@ pub fn undo_apply(undo: bool, event: bool) {
         let old_flags = (*header).flags;
         let new_flags = compute_header_flags(
             buf.as_ref().read(buf::CHANGED) != 0,
-            buf.as_ref().read(buf::MLFLAGS) & 1 != 0,
+            buf.as_ref().has_no_lines(),
             old_flags,
         );
         crate::upcalls::reovim_upcall_l5e_m_setpcmark();
@@ -179,9 +179,8 @@ pub fn undo_apply(undo: bool, event: bool) {
         retired::check_cursor_lnum(curwin);
         (*header).entry = new_list;
         (*header).flags = new_flags;
-        if old_flags & 2 != 0 && retired::buffer_empty(buf.as_ptr()) {
-            let ml_flags = buf.as_ref().read(buf::MLFLAGS);
-            buf.write(buf::MLFLAGS, ml_flags | 1);
+        if old_flags & 2 != 0 {
+            memline::ml_undone_to_no_lines(&mut buf);
         }
         if old_flags & 1 != 0 {
             retired::changed(buf.as_ptr());

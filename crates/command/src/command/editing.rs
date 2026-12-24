@@ -228,11 +228,7 @@ pub fn reovim_do_exmode() {
             if (line != (*cursor()).line || tick != live_buffer().changedtick())
                 && !reovim_base::editor_globals::ex_no_reprint()
             {
-                if crate::command::ranges::live_buffer()
-                    .read(reovim_state::typed_refs::buf::MLFLAGS)
-                    & id(8)
-                    != 0
-                {
+                if crate::command::ranges::live_buffer().has_no_lines() {
                     crate::message::emsg_cstr(editing_error_text(1));
                 } else {
                     if super::ex_docmd_retired::ex_pressedreturn() {
@@ -252,11 +248,7 @@ pub fn reovim_do_exmode() {
                 && !reovim_base::editor_globals::ex_no_reprint()
             {
                 crate::message::emsg_cstr(editing_error_text(
-                    if crate::command::ranges::live_buffer()
-                        .read(reovim_state::typed_refs::buf::MLFLAGS)
-                        & id(8)
-                        != 0
-                    {
+                    if crate::command::ranges::live_buffer().has_no_lines() {
                         1
                     } else {
                         2

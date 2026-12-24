@@ -88,7 +88,7 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
             return;
         }
         let cur_buf = current_live_mut();
-        if cur_buf.as_ref().read(buf::MLFLAGS) & 1 != 0 {
+        if cur_buf.as_ref().has_no_lines() {
             retired::add_u_newcount(-1);
         }
         let newcount = retired::get_u_newcount();

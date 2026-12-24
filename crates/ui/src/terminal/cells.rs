@@ -16,15 +16,12 @@ use crate::{
     },
     storage::{
         change::{appended_lines_buf, deleted_lines_buf, views::changed_lines},
-        memline::{
-            ml_append_buf, ml_delete_buf, ml_replace_buf,
-            native::{ml_get_buf, ml_get_buf_len},
-        },
-        updates::buf_updates_active,
+        memline::{ml_append_buf, ml_delete_buf, ml_mirror_line},
     },
     value::marks::direct::mark_adjust_buf,
 };
 use core::slice;
+use reovim_base::typed_refs::LiveBufferMut;
 use std::collections::VecDeque;
 
 const TEXTBUF_SIZE: usize = 0x1fff;
@@ -713,19 +710,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_screen(term: Terminal, b
         let (mut changed, mut added) = (0, 0);
         let mut line = reovim_terminal_row_to_linenr(term, row);
         let text = term.byte_add(h.text).cast::<u8>();
-        let attached = buf_updates_active(buf);
+        let mut live_buf = LiveBufferMut::from_raw(buf).expect("a live buffer");
         while row < read::<i32>(term, t.end) {
             let len = fetch_row(term, row, width);
             if line <= read::<i32>(buf, h.lines) {
-                // Replacement counts the old bytes and Unicode lengths for
-                // attached listeners even when damage only changed attributes.
-                let skip = !attached
-                    && usize::try_from(ml_get_buf_len(buf, line)) == Ok(len)
-                    && slice::from_raw_parts(ml_get_buf(buf, line), len)
-                        == slice::from_raw_parts(text, len);
-                if !skip {
-                    ml_replace_buf(buf, line, text, true, false);
-                }
+                ml_mirror_line(&mut live_buf, line, slice::from_raw_parts(text, len));
                 changed += 1;
             } else {
                 ml_append_buf(buf, line - 1, text, 0, false);

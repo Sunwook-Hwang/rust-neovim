@@ -29,23 +29,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_full_name_save(
 }
 
 /// # Safety
-/// `buffer` must be a valid buffer pointer and `count`/`flags` non-null writable pointers.
-#[unsafe(export_name = "reovim_upcall_l2_diff_ml_lines_info")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_lines_info(
-    buffer: *mut c_void,
-    count: *mut i32,
-    flags: *mut i32,
-) {
-    // SAFETY: reads `buf::LINES` and `buf::MLFLAGS` from the valid buffer pointer.
-    unsafe {
-        if let Some(live_b) = reovim_base::typed_refs::LiveBuffer::from_raw(buffer) {
-            *count = live_b.read(reovim_base::typed_refs::buf::LINES);
-            *flags = live_b.read(reovim_base::typed_refs::buf::MLFLAGS);
-        }
-    }
-}
-
-/// # Safety
 /// All output pointers must be non-null writable.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_iconv_step")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_step(

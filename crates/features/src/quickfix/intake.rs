@@ -232,11 +232,11 @@ fn buffer_args(e: &mut Exarg) -> Option<reovim_state::typed_refs::BufferRef> {
             intake_error(1);
             return None;
         }
-        let Some((l1, l2)) = validate_line_range(e.addr_count, e.line1, e.line2, lines.count)
+        let Some((l1, l2)) = validate_line_range(e.addr_count, e.line1, e.line2, lines.count())
         else {
             if e.addr_count == 0 {
                 e.line1 = 1;
-                e.line2 = lines.count;
+                e.line2 = lines.count();
             }
             intake_error(2);
             return None;

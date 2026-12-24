@@ -221,23 +221,8 @@ pub fn reovim_ins_tab() -> bool {
                 if removed > 0 {
                     if *crate::input::state::state_hf::mode() & 0x200 == 0 {
                         let cached = lines();
-                        let length = (*cached).text_length - removed;
-                        let new = crate::allocation::reovim_xmalloc(length as usize).cast::<u8>();
-                        let column = p.offset_from((*cached).text);
-                        if column > 0 {
-                            ptr::copy_nonoverlapping(p.offset(-column), new, column as usize);
-                        }
-                        ptr::copy_nonoverlapping(
-                            p.add(removed as usize),
-                            new.offset(column),
-                            (length as isize - column) as usize,
-                        );
-                        if (*cached).flags & 0x12 != 0 {
-                            crate::allocation::reovim_xfree((*cached).text.cast());
-                        }
-                        (*cached).text = new;
-                        (*cached).text_length = length;
-                        (*cached).flags = ((*cached).flags | 2) & !1;
+                        let column = p.offset_from((*cached).text) as usize;
+                        (*cached).remove_cached(column..column + removed as usize);
                         crate::storage::change::reovim_change_inserted(
                             first.line,
                             change_column,

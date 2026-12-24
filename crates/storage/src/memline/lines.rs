@@ -1,0 +1,186 @@
+//! `b_ml` of a buffer: the state of its lines (`memline_T`).
+use super::{ChunkIndex, Stack};
+use crate::memfile::{Block, MemFile};
+use core::ops::BitOr;
+
+/// The bits of `ml_flags` that describe the cached line and the locked block.
+#[derive(Clone, Copy)]
+pub struct CacheFlags(i32);
+
+impl CacheFlags {
+    /// `ML_LINE_DIRTY`: the cached line was changed and allocated.
+    pub const LINE_DIRTY: Self = Self(2);
+    /// `ML_LOCKED_DIRTY`: the locked block was changed.
+    pub const BLOCK_DIRTY: Self = Self(4);
+    /// `ML_LOCKED_POS`: the locked block needs a positive number.
+    pub const BLOCK_POSITIVE: Self = Self(8);
+    /// `ML_ALLOCATED`: the cached line is an allocated copy.
+    pub const ALLOCATED: Self = Self(16);
+    /// The cache owns its text.
+    pub const OWNED: Self = Self(2 | 16);
+    /// The locked block was changed and needs a positive number.
+    pub const BLOCK_CHANGED: Self = Self(4 | 8);
+}
+
+impl BitOr for CacheFlags {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+/// `ML_EMPTY`: the buffer has no lines, its one empty line only stands in for them.
+const NO_LINES: i32 = 1;
+
+/// The line count and the "no lines" flag are private: they change together, in the methods below,
+/// and a buffer without lines always has the count 1.
+#[repr(C)]
+pub struct Lines {
+    count: i32,
+    pub file: *mut MemFile,
+    pub stack: *mut Stack,
+    pub top: i32,
+    pub capacity: i32,
+    flags: i32,
+    pub text_length: i32,
+    pub number: i32,
+    pub text: *mut u8,
+    pub byte_offset: usize,
+    pub fileformat: i32,
+    pub locked: *mut Block,
+    pub low: i32,
+    pub high: i32,
+    pub added: i32,
+    /// Byte offsets of the lines; made by the first change and `None` again once `chunk_count`
+    /// is -1.
+    pub chunks: Option<Box<ChunkIndex>>,
+    pub chunk_capacity: i32,
+    /// -1 when byte offsets are not kept any more, otherwise 0.
+    pub chunk_count: i32,
+}
+
+impl Lines {
+    /// `ml_line_count`: 1 also for a buffer without lines, 0 for one that is not loaded.
+    #[inline]
+    pub fn count(&self) -> i32 {
+        self.count
+    }
+
+    /// Whether the buffer has no lines (`ML_EMPTY`).
+    #[inline]
+    pub fn has_no_lines(&self) -> bool {
+        self.flags & NO_LINES != 0
+    }
+
+    #[inline]
+    pub fn cache_is(&self, any: CacheFlags) -> bool {
+        self.flags & any.0 != 0
+    }
+
+    #[inline]
+    pub(super) fn set_cache(&mut self, flags: CacheFlags) {
+        self.flags |= flags.0;
+    }
+
+    #[inline]
+    pub(super) fn clear_cache(&mut self, flags: CacheFlags) {
+        self.flags &= !flags.0;
+    }
+
+    /// The buffer is opened, or loses its memfile without being unloaded: it has no lines, and
+    /// nothing is cached.
+    pub fn open_without_lines(&mut self) {
+        self.count = 1;
+        self.flags = NO_LINES;
+    }
+
+    /// The buffer is unloaded.
+    pub fn unload(&mut self) {
+        self.count = 0;
+    }
+
+    /// The last line was deleted: the empty line that took its place stands in for no lines.
+    #[inline]
+    pub(super) fn lost_last_line(&mut self) {
+        debug_assert!(self.count <= 1);
+        self.flags |= NO_LINES;
+    }
+
+    /// The line that is there is a line of the buffer: one was put in its place, or is about to
+    /// be added next to it.
+    #[inline]
+    pub(super) fn holds_line(&mut self) {
+        self.flags &= !NO_LINES;
+    }
+
+    #[inline]
+    pub(super) fn line_added(&mut self) {
+        self.count += 1;
+        self.holds_line();
+    }
+
+    /// `deleted` lines went away, at least one line is left.
+    #[inline]
+    pub(super) fn lines_deleted(&mut self, deleted: i32) {
+        self.count -= deleted;
+        debug_assert!(self.count >= 1);
+    }
+
+    /// The buffer is filled with `count` lines at once.
+    #[inline]
+    pub(super) fn filled(&mut self, count: i32) {
+        self.count = count;
+        self.holds_line();
+    }
+}
+
+#[cfg(test)]
+impl Lines {
+    /// A buffer of `count` lines with the empty line `number` in the cache.
+    pub(super) fn cached(count: i32, number: i32, file: *mut MemFile) -> Self {
+        Self {
+            count,
+            file,
+            stack: core::ptr::null_mut(),
+            top: 0,
+            capacity: 0,
+            flags: 0,
+            text_length: 1,
+            number,
+            text: core::ptr::null_mut(),
+            byte_offset: 0,
+            fileformat: 0,
+            locked: core::ptr::null_mut(),
+            low: 0,
+            high: 0,
+            added: 0,
+            chunks: None,
+            chunk_capacity: 0,
+            chunk_count: 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lines;
+
+    #[test]
+    fn the_flag_and_the_count_change_together() {
+        let mut lines = Lines::cached(1, 0, core::ptr::null_mut());
+        lines.open_without_lines();
+        assert_eq!((lines.count(), lines.has_no_lines()), (1, true));
+        lines.line_added();
+        assert_eq!((lines.count(), lines.has_no_lines()), (2, false));
+        lines.lines_deleted(1);
+        assert_eq!((lines.count(), lines.has_no_lines()), (1, false));
+        lines.lost_last_line();
+        assert_eq!((lines.count(), lines.has_no_lines()), (1, true));
+        lines.holds_line();
+        assert_eq!((lines.count(), lines.has_no_lines()), (1, false));
+        lines.lost_last_line();
+        lines.filled(7);
+        assert_eq!((lines.count(), lines.has_no_lines()), (7, false));
+    }
+}

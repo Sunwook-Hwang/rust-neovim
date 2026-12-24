@@ -68,7 +68,7 @@ pub(crate) fn reovim_qf_buffer_position(s: *mut Stack, old: i32) -> bool {
             .map_or(0, |l| l.index);
         let found = properties::find_window_live(s);
         if let Some(live) = found
-            && n <= (*lines(retired::win_buffer(live))).count
+            && n <= (*lines(retired::win_buffer(live))).count()
             && old != n
         {
             let w = live.as_ptr();
@@ -106,8 +106,8 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
                 retired::internal_error(c"qf_fill_buffer()".as_ptr().cast());
                 return;
             }
-            if (*lines(*crate::value::window::host::current_buf())).flags & 1 == 0 {
-                let total = (*lines(*crate::value::window::host::current_buf())).count;
+            if !(*lines(*crate::value::window::host::current_buf())).has_no_lines() {
+                let total = (*lines(*crate::value::window::host::current_buf())).count();
                 if crate::storage::memline::reovim_ml_delete_range(
                     *crate::value::window::host::current_buf(),
                     1,
@@ -139,7 +139,7 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
                     } else {
                         (*old).next
                     },
-                    (*lines(b)).count,
+                    (*lines(b)).count(),
                 )
             };
             let custom = render::reovim_qf_render_callback(l, win, n + 1, (*l).count);
@@ -223,7 +223,7 @@ pub(crate) fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry) {
         if b.is_null() {
             return;
         }
-        let old_count = (*lines(b)).count;
+        let old_count = (*lines(b)).count();
         let old_end = crate::storage::memline::reovim_ml_get_length(b, old_count);
         let old_bytes = retired::get_region_bytecount(b, 1, old_count, 0, old_end);
         let mut winid = 0;
@@ -244,7 +244,7 @@ pub(crate) fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry) {
         }
         reovim_qf_buffer_titles(s);
         reovim_qf_buffer_fill((*s).current_list_ptr(), b, old, winid);
-        let new_count = (*lines(b)).count;
+        let new_count = (*lines(b)).count();
         let new_end = crate::storage::memline::reovim_ml_get_length(b, new_count);
         let delta = new_count - old_count;
         if old.is_null() {
