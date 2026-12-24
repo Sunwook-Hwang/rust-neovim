@@ -525,8 +525,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_apply_replace(
         );
         crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_char_redobuff(27);
         crate::storage::memline::reovim_ml_replace_current(lnum, new_line, false);
-        crate::storage::change::reovim_change_inserted(lnum, col, orglen, wordlen);
     }
+    crate::storage::change::inserted_bytes(lnum, col, orglen, wordlen);
 }
 
 #[unsafe(export_name = "reovim_upcall_l3_regex_mb_tolower")]

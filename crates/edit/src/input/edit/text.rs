@@ -1,9 +1,8 @@
 //! Literal and replay insertion connect key encoding, digraphs and redo storage in Rust.
 use super::{arrow, lifecycle, movement, ui, with_edit_state};
-use crate::cursor::{
-    curbuf, curwin, insert_bytes, insert_char, insert_text, with_buf_line, with_line_walker,
-};
+use crate::cursor::{cluster_len_in_cstr, curbuf, curwin, with_buf_line, with_line_walker};
 use crate::input::{buffer, digraph};
+use crate::storage::change::{insert_bytes, insert_char, insert_text};
 use crate::storage::memline;
 use crate::value::expression::evaluator::vars::{
     StringVariable, set_string_variable, string_variable,
@@ -385,7 +384,7 @@ pub fn reovim_init_prompt(pending_command: i32) {
     if start.line == cursor().line && !has_prompt {
         if empty {
             memline::replace_current_line(start.line, &prompt);
-            crate::storage::change::reovim_change_inserted(start.line, 0, 0, prompt_length);
+            crate::storage::change::inserted_bytes(start.line, 0, 0, prompt_length);
         } else {
             memline::append_current_line(lines, &prompt);
             crate::storage::change::reovim_change_line_marks(lines, 1, false);

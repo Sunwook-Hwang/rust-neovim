@@ -173,7 +173,7 @@ fn normal(s: &mut InsertState) {
                         {
                             super::lifecycle::reovim_ins_eol((*s).character);
                         } else {
-                            crate::storage::change::reovim_change_insert_character((*s).character);
+                            crate::storage::change::insert_char((*s).character);
                         }
                     }
                     buffer::append_to_redobuff_literally(&text);

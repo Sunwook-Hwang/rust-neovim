@@ -31,10 +31,6 @@ pub(super) fn shift() -> i32 {
 pub(super) fn soft() -> i32 {
     crate::value::indent_options::get_sts_value()
 }
-pub(super) fn lines() -> *mut crate::storage::memline::Lines {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `LINES_OFFSET` is `b_ml`.
-    unsafe { buffer().add(crate::storage::memline::LINES_OFFSET).cast() }
-}
 /// Handle `<Tab>` insertion in Insert/Replace mode.
 pub fn reovim_ins_tab() -> bool {
     // SAFETY: Single-threaded editor runtime; current buffer/window and insert services are live.
@@ -96,19 +92,16 @@ pub fn reovim_ins_tab() -> bool {
                 variable(crate::value::indent::retired::B_P_VTS_ARRAY),
             )
         };
-        crate::storage::change::reovim_change_insert_character(32);
+        crate::storage::change::insert_char(32);
         loop {
             padding -= 1;
             if padding <= 0 {
                 break;
             }
             if *crate::input::state::state_hf::mode() & 0x200 != 0 {
-                crate::storage::change::reovim_change_insert_character(32);
+                crate::storage::change::insert_char(32);
             } else {
-                crate::storage::change::reovim_change_insert_string(
-                    c" ".as_ptr().cast_mut().cast(),
-                    1,
-                );
+                crate::storage::change::insert_text(b" ");
                 if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                     super::reovim_replace_push_nul();
                 }
@@ -221,10 +214,14 @@ pub fn reovim_ins_tab() -> bool {
                 let removed = target.col - first.col;
                 if removed > 0 {
                     if *crate::input::state::state_hf::mode() & 0x200 == 0 {
-                        let cached = lines();
-                        let column = p.offset_from((*cached).text) as usize;
-                        (*cached).remove_cached(column..column + removed as usize);
-                        crate::storage::change::reovim_change_inserted(
+                        // `p` is at column `first.col` of the line, and points into it no longer.
+                        crate::storage::memline::replace_in_line(
+                            &mut crate::value::indent::current_buffer_mut(),
+                            first.line,
+                            first.col as usize..target.col as usize,
+                            b"",
+                        );
+                        crate::storage::change::inserted_bytes(
                             first.line,
                             change_column,
                             target.col - change_column,
@@ -250,10 +247,10 @@ pub fn reovim_ins_tab() -> bool {
                     set_cursor_col(target.col);
                 } else {
                     super::lifecycle::reovim_backspace_until_column(change_column);
-                    crate::storage::change::reovim_change_insert_bytes(
+                    crate::storage::change::insert_bytes(core::slice::from_raw_parts(
                         saved_line.add(change_column as usize),
                         (target.col - change_column) as usize,
-                    );
+                    ));
                 }
             }
             if *crate::input::state::state_hf::mode() & 0x200 != 0 {

@@ -2215,66 +2215,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn change_insert_bytes(bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        // SAFETY: `bytes` is readable for `bytes.len()` bytes on the main editor thread.
-        unsafe {
-            crate::storage::change::reovim_change_insert_bytes(
-                bytes.as_ptr().cast_mut(),
-                bytes.len(),
-            );
-        }
-    }
-
-    #[inline]
-    pub(super) fn change_insert_character_bytes(bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        // SAFETY: `bytes` is readable for `bytes.len()` bytes on the main editor thread.
-        unsafe {
-            crate::storage::change::reovim_change_insert_character_bytes(
-                bytes.as_ptr().cast_mut(),
-                bytes.len(),
-            );
-        }
-    }
-
-    #[inline]
-    pub(super) fn change_insert_character(ch: i32) {
-        crate::storage::change::reovim_change_insert_character(ch)
-    }
-
-    #[inline]
-    pub(super) fn change_insert_string(bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        // SAFETY: `bytes` is readable for `bytes.len()` bytes on the main editor thread.
-        unsafe {
-            crate::storage::change::reovim_change_insert_string(
-                bytes.as_ptr().cast_mut(),
-                bytes.len(),
-            );
-        }
-    }
-
-    #[inline]
-    pub(super) fn change_open_line(dir: i32, flags: i32, indent: i32) {
-        // SAFETY: Main-thread change/memline state is live.
-        unsafe {
-            crate::storage::change::open::reovim_change_open_line(
-                dir,
-                flags,
-                indent,
-                ptr::null_mut(),
-            );
-        }
-    }
-
-    #[inline]
     pub(super) fn change_line_marks(line: i32, count: i32, delete: bool) {
         crate::storage::change::reovim_change_line_marks(line, count, delete)
     }
@@ -4892,9 +4832,9 @@ pub fn reovim_ins_compl_addleader(character: i32) {
     let mut bytes = [0u8; 7];
     let length = crate::unicode::char2bytes_slice(character, &mut bytes);
     if length > 1 {
-        host::change_insert_character_bytes(&bytes[..length]);
+        crate::storage::change::insert_char_bytes(&bytes[..length]);
     } else {
-        host::change_insert_character(character);
+        crate::storage::change::insert_char(character);
     }
     if compl_state(|s| {
         s.was_interrupted.get() || (matches!(s.mode.get(), 12 | 13) && s.refresh_always.get())
@@ -5080,17 +5020,17 @@ fn ins_compl_expand_multiple(text: &[u8]) {
     let indent = host::indentation();
     for (idx, chunk) in text.split(|&b| b == b'\n').enumerate() {
         if idx > 0 {
-            host::change_open_line(1, host::open_line_flags(), indent);
+            crate::storage::change::open::open_line(1, host::open_line_flags(), indent, None);
         }
         if !chunk.is_empty() {
-            host::change_insert_character_bytes(chunk);
+            crate::storage::change::insert_char_bytes(chunk);
         }
     }
     compl_state(|s| s.insertion_end.set(cursor_pos(curwin()).col));
 }
 
 fn ins_compl_insert_bytes(text: &[u8]) {
-    host::change_insert_bytes(text);
+    crate::storage::change::insert_bytes(text);
     compl_state(|s| s.insertion_end.set(cursor_pos(curwin()).col));
 }
 
@@ -5931,7 +5871,7 @@ fn ins_compl_delete(new_leader: bool) {
     }
     if let Some(rem) = remaining {
         let saved_col = cursor_pos(curwin()).col;
-        host::change_insert_string(&rem);
+        crate::storage::change::insert_text(&rem);
         with_cursor_mut(curwin(), |c| c.col = saved_col);
     }
     host::changed_line(curwin());

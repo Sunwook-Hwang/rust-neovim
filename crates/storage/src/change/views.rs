@@ -242,23 +242,25 @@ pub unsafe extern "C-unwind" fn reovim_change_lines(
     }
 }
 
-/// # Safety
-/// Current buffer/window globals remain live; each callback reentry is followed by fresh global reads.
-pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32) {
-    // SAFETY: Main-thread current buffer and window globals are live across notification callbacks.
+/// Marks line `line` of the current buffer as changed from column `col` on: windows, diffs, the
+/// change list and listeners.
+pub fn changed_bytes(line: i32, col: i32) {
+    // SAFETY: The current buffer is live.
+    unsafe { reovim_change_redraw_range(current(), line, line + 1, 0) };
+    common::change_common(super::curbuf(), line, col, line + 1, 0);
+    let window = reovim_base::live_state::current_window_ptr();
+    // SAFETY: The current window and its buffer are live. The upcalls get nothing else but numbers.
     unsafe {
-        reovim_change_redraw_range(current(), line, line + 1, 0);
-        common::change_common(super::curbuf(), line, col, line + 1, 0);
-        if retired::spell_check_window(reovim_base::live_state::current_window_ptr())
+        if retired::spell_check_window(window)
             && line < super::curbuf().line_count()
             && !reovim_base::option_values::CPOPTIONS.has_flag(b'$')
         {
-            retired::window_redraw_line(reovim_base::live_state::current_window_ptr(), line + 1);
+            retired::window_redraw_line(window, line + 1);
         }
         retired::update_changes(current(), line, 1, 1);
-        if super::curwin().read(win::DIFF) != 0 {
-            diff_redraw(line, line + 1);
-        }
+    }
+    if super::curwin().read(win::DIFF) != 0 {
+        diff_redraw(line, line + 1);
     }
 }
 

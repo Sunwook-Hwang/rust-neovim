@@ -135,7 +135,12 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         let length = crate::storage::memline::reovim_ml_length(cursor().line);
                         if length > 0 && *line.add((length - 1) as usize) == 32 {
                             let last = length as usize - 1;
-                            (*spacing::lines()).remove_cached(last..last + 1);
+                            crate::storage::memline::replace_in_line(
+                                &mut crate::value::indent::current_buffer_mut(),
+                                cursor().line,
+                                last..last + 1,
+                                b"",
+                            );
                         }
                     }
                     crate::input::edit::controller::join(2, false, false, false, false);
@@ -260,12 +265,9 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         reovim_base::editor_globals::INSSTART_ORIG.update(|p| p.col = cursor().col);
                     }
                     if *crate::input::state::state_hf::mode() & 0x200 != 0 {
-                        crate::storage::change::reovim_change_insert_character(32);
+                        crate::storage::change::insert_char(32);
                     } else {
-                        crate::storage::change::reovim_change_insert_string(
-                            c" ".as_ptr().cast_mut().cast(),
-                            1,
-                        );
+                        crate::storage::change::insert_text(b" ");
                         if *crate::input::state::state_hf::mode() & 0x100 != 0 {
                             super::reovim_replace_push_nul();
                         }

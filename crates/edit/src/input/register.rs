@@ -331,7 +331,7 @@ pub(crate) mod host {
             crate::storage::memline::reovim_ml_get_buf(buffer, (*position).line)
         }
     }
-    pub(crate) use crate::storage::change::reovim_change_delete_characters as delete_characters;
+    pub(crate) use crate::storage::change::delete_characters;
     pub(crate) use crate::storage::undo::reovim_undo_save_cursor as save_cursor;
     #[inline]
     pub(crate) fn character_count(text: &CStr) -> i32 {
@@ -1056,7 +1056,7 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
             let mut direction= -1;
             if *crate::options::host::state() & 0x100!=0 {
                 if host::save_cursor()==0 {return 0;}
-                host::delete_characters(host::character_count(CStr::from_ptr((*(*register).lines).data.cast())),1);
+                host::delete_characters(host::character_count(CStr::from_ptr((*(*register).lines).data.cast())),true);
                 let position= *(*reg_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();
                 if !super::edit::motion::reovim_oneright() {direction=1;}
                 *(*reg_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>()=position;

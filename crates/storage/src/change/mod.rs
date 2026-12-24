@@ -1,7 +1,8 @@
 //! Text mutation and file-format state share Rust line storage and header controllers.
-use crate::memline::{self, Lines};
+use crate::memline;
 use core::{
     ffi::{CStr, c_void},
+    ops::Range,
     ptr,
 };
 use reovim_base::{
@@ -12,6 +13,7 @@ use reovim_base::{
         BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
         WindowIter, buf, win,
     },
+    window_cursor,
 };
 
 pub(super) mod abi_types {
@@ -48,20 +50,13 @@ fn cursor() -> *mut Position {
     curwin().field_ptr(win::CURSOR)
 }
 
-const BUF_LINES_STRUCT: FieldOffset<BufferTag, Lines> = FieldOffset::new(memline::LINES_OFFSET);
-
-fn lines(b: LiveBuffer<'_>) -> *mut Lines {
-    b.field_ptr(BUF_LINES_STRUCT)
-}
-
+/// Puts spaces up to a cursor that is behind the end of the line, or inside a <Tab>.
 fn visual() {
-    // SAFETY: Main-thread current window and cursor are live across virtual-column expansion.
-    unsafe {
-        if retired::virtual_active(reovim_base::live_state::current_window_ptr())
-            && (*cursor()).extra > 0
-        {
-            retired::coladvance_force(retired::getviscol());
-        }
+    if window_cursor::cursor().extra > 0
+        // SAFETY: The current window is live.
+        && unsafe { retired::virtual_active(reovim_base::live_state::current_window_ptr()) }
+    {
+        retired::coladvance_force(retired::getviscol());
     }
 }
 
@@ -96,14 +91,11 @@ fn format_differs_pure(
     }
 }
 
-/// Computes `(effective_count, moved_bytes, reached_eol)` for deleting `count` bytes at `col`.
-fn compute_delete_plan(old_len: i32, col: i32, count: i32) -> (i32, i32, bool) {
-    let moved = old_len - col - count + 1;
-    if moved <= 1 {
-        (old_len - col, 1, true)
-    } else {
-        (count, moved, false)
-    }
+/// How many of the `count` bytes to delete at `col` a line of `old_len` bytes has, and whether that
+/// is all of its rest.
+fn compute_delete_plan(old_len: i32, col: i32, count: i32) -> (i32, bool) {
+    let rest = old_len - col;
+    (count.min(rest), count >= rest)
 }
 
 /// The byte offset of cursor column `col` in a line of `len` bytes: the end of the line when the
@@ -111,45 +103,6 @@ fn compute_delete_plan(old_len: i32, col: i32, count: i32) -> (i32, i32, bool) {
 /// to a line that is gone (E315, E322), so the column was computed on text this line does not have.
 pub(super) fn column_in(len: usize, col: i32) -> usize {
     (col.max(0) as usize).min(len)
-}
-
-/// Copies `old[..col]` and the retained tail `old[col + count..col + count + moved]` into `dst`.
-fn splice_delete_bytes(old: &[u8], col: usize, count: usize, moved: usize, dst: &mut [u8]) {
-    dst[..col].copy_from_slice(&old[..col]);
-    dst[col..col + moved].copy_from_slice(&old[col + count..col + count + moved]);
-}
-
-/// Shifts `buf[col + count..col + count + moved]` left to `col` in place.
-fn splice_delete_in_place(buf: &mut [u8], col: usize, count: usize, moved: usize) {
-    buf.copy_within(col + count..col + count + moved, col);
-}
-/// Splices `text` into `old_with_nul` at byte offset `col` into `dst`, returning the NUL-terminated length.
-fn splice_insert_bytes(old_with_nul: &[u8], col: usize, text: &[u8], dst: &mut [u8]) -> usize {
-    dst[..col].copy_from_slice(&old_with_nul[..col]);
-    dst[col..col + text.len()].copy_from_slice(text);
-    let tail_with_nul = &old_with_nul[col..];
-    dst[col + text.len()..col + text.len() + tail_with_nul.len()].copy_from_slice(tail_with_nul);
-    memline::line_text(dst).len()
-}
-
-/// Splices `text` (padded with spaces to `new_len`) replacing `old_len` bytes at `col` in `old_with_nul`,
-/// returning the resulting NUL-terminated length.
-fn splice_replace_bytes(
-    old_with_nul: &[u8],
-    col: usize,
-    old_len: usize,
-    text: &[u8],
-    new_len: usize,
-    dst: &mut [u8],
-) -> usize {
-    dst[..col].copy_from_slice(&old_with_nul[..col]);
-    if old_with_nul.len() > col + old_len {
-        let tail = &old_with_nul[col + old_len..];
-        dst[col + new_len..col + new_len + tail.len()].copy_from_slice(tail);
-    }
-    dst[col..col + text.len()].copy_from_slice(text);
-    dst[col + text.len()..col + new_len].fill(b' ');
-    memline::line_text(dst).len()
 }
 
 /// # Safety
@@ -257,15 +210,14 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
     }
 }
 
-/// Current buffer and extmark notification state survive the Native change callback.
-pub extern "C-unwind" fn reovim_change_inserted(line: i32, col: i32, old: i32, new: i32) {
-    // SAFETY: Main-thread current buffer and extmark state are live across the notification.
-    unsafe {
-        if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
-            retired::extmark_splice_cols(current(), line - 1, col, old, new, 1);
-        }
-        views::reovim_change_bytes(line, col);
+/// Tells marks, extmarks, windows and listeners that `new` bytes took the place of `old` bytes at
+/// column `col` of line `line` of the current buffer.
+pub fn inserted_bytes(line: i32, col: i32, old: i32, new: i32) {
+    if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
+        // SAFETY: The current buffer is live, and the splice takes nothing else but numbers.
+        unsafe { retired::extmark_splice_cols(current(), line - 1, col, old, new, 1) };
     }
+    views::changed_bytes(line, col);
 }
 
 /// # Safety
@@ -309,335 +261,314 @@ pub extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, delete:
     }
 }
 
-/// # Safety
-/// Input includes length readable bytes; insertion callbacks may throw but do not retain the stack state.
-pub unsafe extern "C-unwind" fn reovim_change_insert_bytes(text: *mut u8, len: usize) {
-    // SAFETY: Caller guarantees `text` is readable for `len` bytes across synchronous insertion calls.
-    unsafe {
-        let bytes = if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text, len)
-        };
-        let mut i = 0usize;
-        while i < bytes.len() {
-            let tail = &bytes[i..];
-            let n = crate::grapheme::reovim_utfc_ptr2len_len(
-                tail.as_ptr(),
-                tail.len() as i32,
-                retired::utf_composinglike,
-            ) as usize;
-            reovim_change_insert_character_bytes(tail.as_ptr().cast_mut(), n);
-            i += n;
-        }
+/// Length in bytes of the character at the start of `text`, with its composing characters.
+fn cluster_len(text: &[u8]) -> usize {
+    reovim_base::grapheme::cluster_len_slice::<false>(
+        text,
+        reovim_base::live_state::arabic_shaping(),
+        |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+    )
+}
+
+/// Whether the character at byte `next` of `line` composes with the one at byte `at`.
+fn composes(line: &[u8], at: usize, next: usize, state: &mut i32) -> bool {
+    line[next] >= 128
+        && reovim_base::grapheme::composes_with(
+            crate::utf8::decode_with_length_slice(&line[at..]).1,
+            crate::utf8::decode_with_length_slice(&line[next..]).1,
+            state,
+            reovim_base::live_state::arabic_shaping(),
+            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+        )
+}
+
+/// Puts `with` and `padding` spaces in place of the bytes `range` of line `line`. The line ends at a
+/// NUL in `with`, as every line does.
+fn put_in_line(line: i32, range: Range<usize>, with: &[u8], padding: usize) {
+    let mut buffer = curbuf_mut();
+    if let Some(end) = with.iter().position(|&byte| byte == 0) {
+        memline::splice_line(&mut buffer, line, range.start..usize::MAX, &with[..end]);
+    } else if padding == 0 {
+        memline::splice_line(&mut buffer, line, range, with);
+    } else {
+        let mut padded = with.to_vec();
+        padded.resize(with.len() + padding, b' ');
+        memline::splice_line(&mut buffer, line, range, &padded);
     }
 }
 
-/// # Safety
-/// Input is a terminated string valid across the ordered character insertion callbacks.
-pub unsafe extern "C-unwind" fn reovim_change_insert_string_bytes(text: *mut u8) {
-    // SAFETY: Caller guarantees `text` is NUL-terminated and live across insertion.
-    unsafe {
-        reovim_change_insert_bytes(text, string_len(text));
+/// Types `text` in front of the cursor, one character after the other: Replace mode overwrites with
+/// them (`ins_bytes_len()`).
+pub fn insert_bytes(text: &[u8]) {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let len = reovim_base::grapheme::cluster_len_slice::<true>(
+            rest,
+            reovim_base::live_state::arabic_shaping(),
+            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+        );
+        let (character, behind) = rest.split_at(len.max(1));
+        insert_char_bytes(character);
+        rest = behind;
     }
 }
 
-/// Character follows Native UTF encoding rules; insertion consumes the local encoded byte array synchronously.
-pub extern "C-unwind" fn reovim_change_insert_character(character: i32) {
+/// Types the character `character` in front of the cursor (`ins_char()`).
+pub fn insert_char(character: i32) {
     let mut text = [0u8; 7];
     let len = crate::unicode::char2bytes_slice(character, &mut text);
     if text[0] == 0 {
         text[0] = b'\n';
     }
-    // SAFETY: `text[..len]` is a valid local encoded character consumed synchronously.
-    unsafe {
-        reovim_change_insert_character_bytes(text.as_mut_ptr(), len);
-    }
+    insert_char_bytes(&text[..len]);
 }
 
-/// # Safety
-/// Input span survives allocation/virtual-column expansion and the current buffer owns inserted text thereafter.
-pub unsafe extern "C-unwind" fn reovim_change_insert_string(text: *mut u8, len: usize) {
-    // SAFETY: Caller guarantees `text` is readable for `len` bytes and current buffer/cursor are live.
-    unsafe {
-        let line = (*cursor()).line;
-        visual();
-        let col = (*cursor()).col;
-        let (old, old_len) = memline::ml_get_with_length(current(), line);
-        let at = column_in(old_len as usize, col);
-        let total = old_len as usize + len + 1;
-        let new = allocation::reovim_xmalloc(total).cast::<u8>();
-        let old_slice = core::slice::from_raw_parts(old, old_len as usize + 1);
-        let inserted = if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text, len)
-        };
-        let dst = core::slice::from_raw_parts_mut(new, total);
-        let new_len = splice_insert_bytes(old_slice, at, inserted, dst);
-        memline::reovim_ml_replace_current_len(line, new, new_len, false);
-        reovim_change_inserted(line, col, 0, len as i32);
-        (*cursor()).col += len as i32;
-    }
+/// Inserts `text` in front of the cursor in every mode and moves the cursor behind it
+/// (`ins_str()`). Bound: that of [`memline::splice_line`].
+pub fn insert_text(text: &[u8]) {
+    let line = window_cursor::cursor().line;
+    visual();
+    let col = window_cursor::cursor().col;
+    let len = memline::ml_get_line_bytes(&mut curbuf_mut(), line).len();
+    let at = column_in(len, col);
+    put_in_line(line, at..at, text, 0);
+    inserted_bytes(line, col, 0, text.len() as i32);
+    window_cursor::update_cursor(|pos| pos.col += text.len() as i32);
 }
 
-/// # Safety
-/// Current cached line and byte count satisfy Native deletion bounds; callback reentry sees completed replacement.
-pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
-    mut count: i32,
-    fix: bool,
-    combine: bool,
-) -> i32 {
-    // SAFETY: Main-thread current buffer, cursor, and cached line satisfy Native deletion bounds.
-    unsafe {
-        let line = (*cursor()).line;
-        let mut col = (*cursor()).col;
-        let mut fix = fix;
-        let old = memline::reovim_ml_get_impl(current(), line, false);
-        let old_len = memline::reovim_ml_get_length(current(), line);
-        if col >= old_len {
-            return 0;
-        }
-        if count == 0 {
-            return 1;
-        }
-        if count < 1 {
-            let msg = format!("E292: Invalid count for del_bytes(): {}", i64::from(count));
-            reovim_base::upcalls::siemsg(msg.as_bytes());
-            return 0;
-        }
-        if reovim_base::live_state::delcombine()
-            && combine
-            && crate::grapheme::reovim_utfc_ptr2len(
-                old.add(col as usize),
-                retired::utf_composinglike,
-            ) >= count
-        {
-            let first = old.add(col as usize);
-            let mut state = 0;
-            if retired::utf_composinglike(
-                first,
-                first.add(crate::utf8::reovim_utf_ptr2len(first) as usize),
-                &mut state,
-            ) {
-                let mut n = col;
-                loop {
-                    col = n;
-                    count = crate::utf8::reovim_utf_ptr2len(old.add(n as usize));
-                    n += count;
-                    if !retired::utf_composinglike(
-                        old.add(col as usize),
-                        old.add(n as usize),
-                        &mut state,
-                    ) {
-                        break;
-                    }
+/// Deletes `count` bytes under and behind the cursor (`del_bytes()`). At the end of the line the
+/// cursor moves back onto the last character when `fix` is set. With 'delcombine' and `combine`
+/// only the last composing character goes away. False when the cursor is behind the line, or `count`
+/// is negative. Bound: that of [`memline::replace_in_line`].
+pub fn delete_bytes(mut count: i32, mut fix: bool, combine: bool) -> bool {
+    let Position { line, mut col, .. } = window_cursor::cursor();
+    let mut buffer = curbuf_mut();
+    let old = memline::ml_get_line_with_nul(&mut buffer, line);
+    let old_len = old.len() as i32 - 1;
+    if col >= old_len {
+        return false;
+    }
+    if count == 0 {
+        return true;
+    }
+    if count < 1 {
+        let msg = format!("E292: Invalid count for del_bytes(): {}", i64::from(count));
+        reovim_base::upcalls::siemsg(msg.as_bytes());
+        return false;
+    }
+    let char_len = |at: usize| crate::utf8::decode_with_length_slice(&old[at..]).0;
+    let first = col as usize;
+    if reovim_base::live_state::delcombine()
+        && combine
+        && cluster_len(&old[first..]) as i32 >= count
+    {
+        let mut state = 0;
+        if composes(old, first, first + char_len(first), &mut state) {
+            // The first pair is asked about a second time, with the state it left: as in nvim, that
+            // decides which character of a flag or of a joined emoji goes away.
+            let mut next = first;
+            loop {
+                let last = next;
+                next += char_len(last);
+                col = last as i32;
+                count = (next - last) as i32;
+                if !composes(old, last, next, &mut state) {
+                    break;
                 }
-                fix = false;
             }
+            fix = false;
         }
-        let (eff_count, moved, reached_eol) = compute_delete_plan(old_len, col, count);
-        if reached_eol
-            && col > 0
-            && fix
-            && reovim_base::editor_globals::restart_edit() == 0
-            && retired::get_ve_flags(reovim_base::live_state::current_window_ptr()) & VE_ONEMORE
-                == 0
-        {
-            (*cursor()).col -= 1;
-            (*cursor()).extra = 0;
-            (*cursor()).col -= retired::utf_head_off(old, old.add((*cursor()).col as usize));
+    }
+    let (count, reached_eol) = compute_delete_plan(old_len, col, count);
+    if reached_eol
+        && col > 0
+        && fix
+        && reovim_base::editor_globals::restart_edit() == 0
+        && window_cursor::current().virtual_edit_flags() & VE_ONEMORE == 0
+    {
+        window_cursor::update_cursor(|pos| {
+            pos.col -= 1;
+            pos.extra = 0;
+            pos.col -= memline::head_offset(old, pos.col as usize);
+        });
+    }
+    let range = col as usize..(col + count) as usize;
+    if memline::count_edited_line(&mut buffer) {
+        memline::replace_in_line(&mut buffer, line, range, b"");
+    } else {
+        memline::splice_line(&mut buffer, line, range, b"");
+    }
+    inserted_bytes(line, col, count, 0);
+    true
+}
+
+/// Deletes `count` characters under and behind the cursor (`del_chars()`), as [`delete_bytes`].
+pub fn delete_characters(count: i32, fix: bool) -> bool {
+    let Position { line, col, .. } = window_cursor::cursor();
+    let mut buffer = curbuf_mut();
+    let text = memline::ml_get_line_bytes(&mut buffer, line);
+    let mut rest = text.get(col as usize..).unwrap_or_default();
+    let mut bytes = 0;
+    for _ in 0..count {
+        if rest.is_empty() {
+            break;
         }
-        count = eff_count;
-        let new_len = old_len - count;
-        let allocate = memline::reovim_ml_allocated() == 0;
-        let col_u = col as usize;
-        let count_u = count as usize;
-        let moved_u = moved as usize;
-        if !allocate {
-            memline::reovim_ml_current_deleted((*lines(curbuf())).text, old_len as isize);
-            let buf = core::slice::from_raw_parts_mut(old, old_len as usize + 1);
-            splice_delete_in_place(buf, col_u, count_u, moved_u);
-            (*lines(curbuf())).text_length = new_len + 1;
-        } else {
-            let new = allocation::reovim_xmallocz(new_len as usize).cast::<u8>();
-            let old_slice = core::slice::from_raw_parts(old, old_len as usize + 1);
-            let dst = core::slice::from_raw_parts_mut(new, new_len as usize + 1);
-            splice_delete_bytes(old_slice, col_u, count_u, moved_u, dst);
-            memline::reovim_ml_replace_current(line, new, false);
-        }
-        reovim_change_inserted(line, col, count, 0);
-        1
+        let len = cluster_len(rest);
+        bytes += len;
+        rest = &rest[len..];
+    }
+    delete_bytes(bytes as i32, fix, true)
+}
+
+/// Deletes the character under the cursor (`del_char()`). False at the end of the line.
+pub fn delete_character(fix: bool) -> bool {
+    // SAFETY: The current window, its buffer and the cursor are live.
+    unsafe { retired::mb_adjust_cursor() };
+    let Position { line, col, .. } = window_cursor::cursor();
+    // A NUL in the line ends the text: bytes that a conversion dropped are behind it.
+    let under_cursor = memline::ml_get_line_bytes(&mut curbuf_mut(), line)
+        .get(col as usize)
+        .copied();
+    under_cursor.is_some_and(|byte| byte != 0) && delete_characters(1, fix)
+}
+
+/// Deletes the text under and behind the cursor (`truncate_line()`); `fix` moves the cursor back
+/// onto the text.
+pub fn truncate_line(fix: bool) {
+    let Position { line, col, .. } = window_cursor::cursor();
+    let mut buffer = curbuf_mut();
+    let text = memline::ml_get_line_bytes(&mut buffer, line);
+    let deleted = text.len() as i32 - col;
+    // What is kept ends at its first NUL.
+    let kept = memchr::memchr(0, &text[..text.len().min(col as usize)]);
+    let end = kept.unwrap_or(col as usize);
+    memline::splice_line(&mut buffer, line, end..usize::MAX, b"");
+    inserted_bytes(line, col, deleted, 0);
+    if fix {
+        window_cursor::update_cursor(|pos| {
+            if pos.col > 0 {
+                pos.col -= 1;
+            }
+        });
     }
 }
 
-/// # Safety
-/// Current cursor points to a valid cluster or terminated end of line.
-pub unsafe extern "C-unwind" fn reovim_change_delete_characters(count: i32, fix: i32) -> i32 {
-    // SAFETY: Current cursor points into the NUL-terminated cached line.
-    unsafe {
-        let mut bytes = 0;
-        let mut tail = CStr::from_ptr(
-            memline::reovim_ml_position(&reovim_base::window_cursor::cursor()).cast(),
-        )
-        .to_bytes();
-        let mut i = 0;
-        while i < count && !tail.is_empty() {
-            let len =
-                crate::grapheme::reovim_utfc_ptr2len(tail.as_ptr(), retired::utf_composinglike);
-            bytes += len;
-            tail = &tail[len as usize..];
-            i += 1;
-        }
-        reovim_change_delete_bytes(bytes, fix != 0, true)
+/// Deletes `count` lines from the cursor line on (`del_lines()`), and saves them for undo first when
+/// `undo` is set.
+pub fn delete_lines(count: i32, undo: bool) {
+    let first = window_cursor::cursor().line;
+    if count <= 0 {
+        return;
     }
-}
-
-/// # Safety
-/// Native multibyte adjustment and current cursor state are live.
-pub unsafe extern "C-unwind" fn reovim_change_delete_character(fix: bool) -> i32 {
-    // SAFETY: Main-thread current cursor and line buffer are live.
+    // SAFETY: The current buffer and window are live, and the lines are looked up by number again
+    // after each step.
     unsafe {
-        retired::mb_adjust_cursor();
-        if *memline::reovim_ml_position(&reovim_base::window_cursor::cursor()) == 0 {
-            0
-        } else {
-            reovim_change_delete_characters(1, i32::from(fix))
-        }
-    }
-}
-
-/// # Safety
-/// Current cursor column is valid; replacement transfers the newly allocated line to memline ownership.
-pub unsafe extern "C-unwind" fn reovim_change_truncate(fix: i32) {
-    // SAFETY: Main-thread current cursor and buffer are live; `new` is owned by memline after replace.
-    unsafe {
-        let line = (*cursor()).line;
-        let col = (*cursor()).col;
-        let old = memline::reovim_ml_get_impl(current(), line, false);
-        let new = if col == 0 {
-            allocation::reovim_xstrdup(c"".as_ptr().cast())
-        } else {
-            allocation::reovim_xstrnsave(old, col as usize)
-        };
-        let deleted = memline::reovim_ml_get_length(current(), line) - col;
-        memline::reovim_ml_replace_current(line, new, false);
-        reovim_change_inserted(line, (*cursor()).col, deleted, 0);
-        if fix != 0 && (*cursor()).col > 0 {
-            (*cursor()).col -= 1;
-        }
-    }
-}
-
-/// # Safety
-/// Undo/save and deletion callbacks retain Native buffer lifetime; cursor is corrected before marks notify Lua.
-pub unsafe extern "C-unwind" fn reovim_change_delete_lines(count: i32, undo: bool) {
-    // SAFETY: Main-thread current buffer and cursor remain live across undo/delete/mark callbacks.
-    unsafe {
-        let first = (*cursor()).line;
-        if count <= 0 {
-            return;
-        }
         if undo && crate::undo::reovim_undo_save_range(first, count, 2) == 0 {
             return;
         }
         let n = memline::reovim_ml_delete_range(current(), first, count, 1);
-        (*cursor()).col = 0;
+        window_cursor::set_cursor_col(0);
         retired::check_cursor_lnum(reovim_base::live_state::current_window_ptr());
         reovim_change_line_marks(first, n, true);
     }
 }
 
-/// # Safety
-/// Insert/replace text and current window/buffer stay live; ownership transfers to memline before notifications.
-pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
-    text: *mut u8,
-    char_len: usize,
-) {
-    // SAFETY: Caller guarantees `text` is readable for `char_len` bytes and current window/buffer are live.
+/// Screen cells of the character at the start of `text`, which ends with a NUL, at column `column`.
+fn cells_at(text: &[u8], column: i32) -> i32 {
+    assert_eq!(text.last(), Some(&0));
+    // SAFETY: `text` is a C string that is only read, and the current window is live.
     unsafe {
-        visual();
-        let col = (*cursor()).col as usize;
-        let line = (*cursor()).line;
-        let (old, line_len) = memline::ml_get_with_length(current(), line);
-        let line_len = line_len as usize + 1;
-        let old_slice = core::slice::from_raw_parts(old, line_len);
-        let text_len = line_len - 1;
-        let at = column_in(text_len, (*cursor()).col);
-        let mut old_len = 0usize;
-        let mut new_len = char_len;
-        if reovim_base::live_state::mode_state() & MODE_REPLACE_FLAG != 0 {
-            if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
-                let mut curwin = curwin_mut();
-                let old_list = curwin.read(win::LIST);
-                if old_list != 0 && !reovim_base::option_values::CPOPTIONS.has_flag(b'L') {
-                    curwin.write(win::LIST, 0);
-                }
-                let mut column = 0;
-                retired::getvcol(
-                    reovim_base::live_state::current_window_ptr(),
-                    cursor(),
-                    ptr::null_mut(),
-                    &mut column,
-                    ptr::null_mut(),
-                );
-                let target = column
-                    + retired::win_chartabsize(
-                        reovim_base::live_state::current_window_ptr(),
-                        text,
-                        column,
-                    );
-                while at + old_len < text_len && column < target {
-                    let cur = &old_slice[at + old_len..];
-                    column += retired::win_chartabsize(
-                        reovim_base::live_state::current_window_ptr(),
-                        cur.as_ptr().cast_mut(),
-                        column,
-                    );
-                    if column > target && cur[0] == b'\t' {
-                        break;
-                    }
-                    old_len += crate::grapheme::reovim_utfc_ptr2len(
-                        cur.as_ptr(),
-                        retired::utf_composinglike,
-                    ) as usize;
-                    if column > target {
-                        new_len += (column - target) as usize;
-                    }
-                }
-                curwin_mut().write(win::LIST, old_list);
-            } else if at < text_len {
-                old_len = crate::grapheme::reovim_utfc_ptr2len(
-                    old_slice[at..].as_ptr(),
-                    retired::utf_composinglike,
-                ) as usize;
-            }
-            retired::replace_push_nul();
-            retired::replace_push(old_slice[at..].as_ptr().cast_mut(), old_len);
+        retired::win_chartabsize(
+            reovim_base::live_state::current_window_ptr(),
+            text.as_ptr().cast_mut(),
+            column,
+        )
+    }
+}
+
+/// What `text`, typed in Virtual Replace mode, replaces from byte `at` of the cursor line on: the
+/// number of bytes, and of the spaces that fill the rest of their screen cells.
+fn virtually_replaced(at: usize, text: &[u8]) -> (usize, usize) {
+    let mut window = curwin_mut();
+    let old_list = window.read(win::LIST);
+    if old_list != 0 && !reovim_base::option_values::CPOPTIONS.has_flag(b'L') {
+        window.write(win::LIST, 0);
+    }
+    let mut column = 0;
+    let mut pos = window_cursor::cursor();
+    // SAFETY: The current window is live; the position and the column are locals.
+    unsafe {
+        retired::getvcol(
+            reovim_base::live_state::current_window_ptr(),
+            &mut pos,
+            ptr::null_mut(),
+            &mut column,
+            ptr::null_mut(),
+        );
+    }
+    let target = column + cells_at(&[text, b"\0"].concat(), column);
+    let (mut bytes, mut padding) = (0, 0);
+    let mut buffer = curbuf_mut();
+    let tail = &memline::ml_line_again(&mut buffer, pos.line)[at..];
+    while bytes + 1 < tail.len() && column < target {
+        let rest = &tail[bytes..];
+        column += cells_at(rest, column);
+        // A <Tab> that reaches further than the new character stays.
+        if column > target && rest[0] == b'\t' {
+            break;
         }
-        let total = line_len + new_len - old_len;
-        let new = allocation::reovim_xmalloc(total).cast::<u8>();
-        let inserted = if char_len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text, char_len)
-        };
-        let dst = core::slice::from_raw_parts_mut(new, total);
-        let spliced = splice_replace_bytes(old_slice, at, old_len, inserted, new_len, dst);
-        memline::reovim_ml_replace_current_len(line, new, spliced, false);
-        reovim_change_inserted(line, col as i32, old_len as i32, new_len as i32);
-        if reovim_base::live_state::showmatch()
-            && reovim_base::live_state::mode_state() & MODE_INSERT != 0
-            && reovim_base::editor_globals::msg_silent() == 0
-            && !retired::ins_compl_active()
-        {
-            retired::showmatch(crate::utf8::reovim_utf_ptr2char(text));
+        bytes += cluster_len(rest);
+        if column > target {
+            padding += (column - target) as usize;
         }
-        if !reovim_base::live_state::revins()
-            || reovim_base::live_state::mode_state() & MODE_REPLACE_FLAG != 0
-        {
-            (*cursor()).col += char_len as i32;
+    }
+    curwin_mut().write(win::LIST, old_list);
+    (bytes, padding)
+}
+
+/// Keeps the bytes that a character replaces on the replace stack, for <BS>.
+fn save_replaced(bytes: &[u8]) {
+    retired::replace_push_nul();
+    // SAFETY: The stack copies the bytes.
+    unsafe { retired::replace_push(bytes.as_ptr().cast_mut(), bytes.len()) };
+}
+
+/// Types `text`, one character with its composing characters, in front of the cursor: Replace mode
+/// overwrites what is there and keeps that for <BS> (`ins_char_bytes()`). Bound: that of
+/// [`memline::splice_line`].
+pub fn insert_char_bytes(text: &[u8]) {
+    visual();
+    let mode = reovim_base::live_state::mode_state();
+    let Position { line, col, .. } = window_cursor::cursor();
+    let mut buffer = curbuf_mut();
+    let len = memline::ml_get_line_bytes(&mut buffer, line).len();
+    let at = column_in(len, col);
+    let (mut replaced, mut padding) = (0, 0);
+    if mode & MODE_REPLACE_FLAG != 0 {
+        if mode & MODE_VREPLACE_FLAG != 0 {
+            (replaced, padding) = virtually_replaced(at, text);
         }
+        let old = &memline::ml_line_again(&mut buffer, line)[at..];
+        if mode & MODE_VREPLACE_FLAG == 0 {
+            replaced = cluster_len(old);
+        }
+        save_replaced(&old[..replaced]);
+    }
+    put_in_line(line, at..at + replaced, text, padding);
+    inserted_bytes(line, col, replaced as i32, (text.len() + padding) as i32);
+    if reovim_base::live_state::showmatch()
+        && reovim_base::live_state::mode_state() & MODE_INSERT != 0
+        && reovim_base::editor_globals::msg_silent() == 0
+        && !retired::ins_compl_active()
+    {
+        let (_, character) = crate::utf8::decode_with_length_slice(text);
+        // SAFETY: Showing the match takes a character and works on the current window, which is live.
+        unsafe { retired::showmatch(character) };
+    }
+    if !reovim_base::live_state::revins()
+        || reovim_base::live_state::mode_state() & MODE_REPLACE_FLAG != 0
+    {
+        window_cursor::update_cursor(|pos| pos.col += text.len() as i32);
     }
 }
 
@@ -659,51 +590,7 @@ pub use reovim_change_deleted as deleted_lines_buf;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        column_in, compute_delete_plan, format_differs_pure, splice_delete_bytes,
-        splice_delete_in_place, splice_insert_bytes, splice_replace_bytes,
-    };
-    use core::ffi::CStr;
-
-    /// Splices `text` between `head` and `tail` and checks that the new line ends at its first NUL.
-    fn check(head: &[u8], text: &[u8], tail: &[u8]) {
-        let mut line = Vec::new();
-        line.extend_from_slice(head);
-        line.extend_from_slice(text);
-        line.extend_from_slice(tail);
-        line.push(0);
-        let old = [head, tail, b"\0"].concat();
-        let mut new = vec![1; line.len()];
-        let got = splice_insert_bytes(&old, head.len(), text, &mut new);
-        assert_eq!(new, line);
-        let want = CStr::from_bytes_until_nul(&line).unwrap().count_bytes();
-        assert_eq!(got, want, "head={head:?} text={text:?} tail={tail:?}");
-    }
-
-    #[test]
-    fn a_spliced_line_ends_at_its_first_nul() {
-        let long_1k = vec![b'a'; 1_000];
-        let long_10k = "日本語x".repeat(2_500).into_bytes();
-        let heads: [&[u8]; 4] = [b"", b"ab", &long_1k, &long_10k];
-        let texts: [&[u8]; 8] = [
-            b"",
-            b"x",
-            "é".as_bytes(),
-            "😀".as_bytes(),
-            b"\t",
-            b"\0",
-            b"ab\0cd",
-            b"abc\0",
-        ];
-        let tails: [&[u8]; 5] = [b"", b"  ", b"tail", b"dropped\0\xc8", &long_1k];
-        for head in heads {
-            for text in texts {
-                for tail in tails {
-                    check(head, text, tail);
-                }
-            }
-        }
-    }
+    use super::{cluster_len, column_in, composes, compute_delete_plan, format_differs_pure};
 
     #[test]
     fn column_in_stays_inside_the_line() {
@@ -774,26 +661,23 @@ mod tests {
     }
 
     #[test]
-    fn delete_plan_and_slice_splicers() {
-        assert_eq!(compute_delete_plan(10, 2, 3), (3, 6, false));
-        assert_eq!(compute_delete_plan(10, 8, 5), (2, 1, true));
+    fn a_delete_stops_at_the_end_of_the_line() {
+        assert_eq!(compute_delete_plan(10, 2, 3), (3, false));
+        assert_eq!(compute_delete_plan(10, 7, 2), (2, false));
+        assert_eq!(compute_delete_plan(10, 7, 3), (3, true));
+        assert_eq!(compute_delete_plan(10, 8, 5), (2, true));
+        assert_eq!(compute_delete_plan(10, 0, i32::MAX), (10, true));
+    }
 
-        let mut dst = vec![0u8; 9];
-        let n = splice_insert_bytes(b"hello\0", 2, b"XYZ", &mut dst);
-        assert_eq!(n, 8);
-        assert_eq!(&dst, b"heXYZllo\0");
-
-        let mut rep = vec![0u8; 8];
-        let m = splice_replace_bytes(b"hello\0", 1, 2, b"Q", 4, &mut rep);
-        assert_eq!(m, 7);
-        assert_eq!(&rep, b"hQ   lo\0");
-
-        let mut del_dst = vec![0u8; 4];
-        splice_delete_bytes(b"hello\0", 1, 2, 3, &mut del_dst);
-        assert_eq!(&del_dst, b"hlo\0");
-
-        let mut inplace = b"hello\0".to_vec();
-        splice_delete_in_place(&mut inplace, 1, 2, 3);
-        assert_eq!(&inplace[..4], b"hlo\0");
+    #[test]
+    fn composing_characters_belong_to_the_one_in_front() {
+        let line = "e\u{0301}\u{0302}x\0".as_bytes();
+        assert_eq!(cluster_len(line), 5);
+        assert_eq!(cluster_len(&line[5..]), 1);
+        assert_eq!(cluster_len(b"\0"), 0);
+        let mut state = 0;
+        assert!(composes(line, 0, 1, &mut state));
+        assert!(composes(line, 1, 3, &mut state));
+        assert!(!composes(line, 3, 5, &mut state));
     }
 }

@@ -11,7 +11,6 @@ pub(crate) mod edit_hf {
     pub(crate) fn keycodes() -> [i32; 3] {
         [128, 254, 88]
     }
-    pub(crate) use crate::storage::change::reovim_change_insert_bytes as insert_bytes;
     pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd as show_command;
     #[inline(always)]
     pub(crate) fn decrement() -> i32 {
@@ -459,7 +458,7 @@ export!(safe reovim_mb_replace_pop_ins,()->(),h,{
                 as usize
         })
     });
-    edit_hf::insert_bytes(popped.as_ptr().cast_mut(), popped.len());
+    crate::storage::change::insert_bytes(&popped);
 });
 export!(safe reovim_replace_pop_ins,()->(),h,{let mode=crate::input::state::state_hf::mode().cast_mut();let old=*mode;*mode=1;while reovim_replace_pop_if_nul()>0{reovim_mb_replace_pop_ins();edit_hf::decrement();}*mode=old;});
 pub fn reovim_free_last_insert() {

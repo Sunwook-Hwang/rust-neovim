@@ -92,7 +92,7 @@ const CMOD_LOCKMARKS: i32 = 0x800;
 fn current_buffer() -> LiveBuffer<'static> {
     reovim_base::live_state::current_buffer().expect("the editor has a current buffer")
 }
-fn current_buffer_mut() -> LiveBufferMut<'static> {
+pub(crate) fn current_buffer_mut() -> LiveBufferMut<'static> {
     reovim_base::live_state::current_buffer_mut().expect("the editor has a current buffer")
 }
 
@@ -1496,7 +1496,7 @@ pub(crate) fn change_indent(typ: i32, amount: i32, round: i32, changed: bool) {
             set_cursor_col(new_col);
             let spaces = vec![b' '; (end - vcol) as usize];
             new_col += spaces.len() as i32;
-            crate::cursor::insert_text(&spaces);
+            crate::storage::change::insert_text(&spaces);
         }
         less = i32::MAX;
     }
@@ -1532,7 +1532,7 @@ pub(crate) fn change_indent(typ: i32, amount: i32, round: i32, changed: bool) {
         set_cursor_col(original_col);
         globals::set_curbuf_splice_pending(globals::curbuf_splice_pending() + 1);
         retired::backspace_until_column(0);
-        crate::cursor::insert_bytes(&new_indent);
+        crate::storage::change::insert_bytes(&new_indent);
         globals::set_curbuf_splice_pending(globals::curbuf_splice_pending() - 1);
         let delta = original_col - col;
         retired::native_edit_splice(cursor().line - 1, col, (-delta).max(0), delta.max(0));
