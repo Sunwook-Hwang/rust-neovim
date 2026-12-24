@@ -78,31 +78,39 @@ fn character_class(state: i32, c: i32) -> bool {
             NFA_SFNAME => !digit && crate::regex_engine::reovim_regex_is_file(c),
             NFA_PRINT => is_print(c),
             NFA_SPRINT => !digit && is_print(c),
-            NFA_WHITE => matches!(c, 9 | 32),
-            NFA_NWHITE => c != 0 && !matches!(c, 9 | 32),
-            NFA_DIGIT => ri(c, 1),
-            NFA_NDIGIT => c != 0 && !ri(c, 1),
-            NFA_HEX => ri(c, 2),
-            NFA_NHEX => c != 0 && !ri(c, 2),
-            NFA_OCTAL => ri(c, 4),
-            NFA_NOCTAL => c != 0 && !ri(c, 4),
-            NFA_WORD => ri(c, 8),
-            NFA_NWORD => c != 0 && !ri(c, 8),
-            NFA_HEAD => ri(c, 16),
-            NFA_NHEAD => c != 0 && !ri(c, 16),
-            NFA_ALPHA => ri(c, 32),
-            NFA_NALPHA => c != 0 && !ri(c, 32),
-            NFA_LOWER => ri(c, 64),
-            NFA_NLOWER => c != 0 && !ri(c, 64),
-            NFA_UPPER => ri(c, 128),
-            NFA_NUPPER => c != 0 && !ri(c, 128),
-            NFA_LOWER_IC => ri(c, 64) || ((*rex()).ic && ri(c, 128)),
-            NFA_NLOWER_IC => c != 0 && !(ri(c, 64) || ((*rex()).ic && ri(c, 128))),
-            NFA_UPPER_IC => ri(c, 128) || ((*rex()).ic && ri(c, 64)),
-            NFA_NUPPER_IC => c != 0 && !(ri(c, 128) || ((*rex()).ic && ri(c, 64))),
-            _ => false,
+            _ => atom_matches(state, c, (*rex()).ic),
         }
     }
+}
+/// Whether an atom like `\d` matches `c`.
+#[inline]
+fn atom_matches(atom: i32, c: i32, ignore_case: bool) -> bool {
+    atom_class(atom).is_some_and(|(class, negated)| {
+        let either_case = ignore_case && atom >= NFA_LOWER_IC;
+        let class = if either_case { 64 | 128 } else { class };
+        c != 0 && class_tab_has(c, class) != negated
+    })
+}
+/// Whether a thread in `state` is certain to end at the ASCII character `at`, 0 at the end of the
+/// line. Such a thread changes nothing, so it need not be added. False for `at` below 0, a
+/// character that is not known yet.
+#[inline(always)]
+pub(super) fn ends_at(state: &State, at: i32, ignore_case: bool) -> bool {
+    let c = state.c;
+    if at < 0 {
+        false
+    } else if c > 0 {
+        c != at && (!ignore_case || (c < 128 && !(c as u8).eq_ignore_ascii_case(&(at as u8))))
+    } else if c == NFA_ANY {
+        at == 0
+    } else {
+        (NFA_WHITE..=NFA_NUPPER_IC).contains(&c) && !atom_matches(c, at, ignore_case)
+    }
+}
+/// What [`ends_at`] is told about the character that starts with `byte`.
+#[inline(always)]
+fn ascii_or_unknown(byte: u8) -> i32 {
+    if byte < 128 { i32::from(byte) } else { -1 }
 }
 fn interrupted() -> bool {
     reg_breakcheck();
@@ -194,14 +202,28 @@ pub(super) fn nfa_regmatch(
             let mut pool = cell.borrow_mut();
             let mut copies = pool.copies.pop().unwrap_or_default();
             copies.clear();
-            (pool.take_threads(), pool.take_threads(), pool.take_ids(), copies)
+            (
+                pool.take_threads(),
+                pool.take_threads(),
+                pool.take_ids(),
+                copies,
+            )
         });
+        let known_at = |input: *const u8| {
+            if (*prog).independent {
+                ascii_or_unknown(*input)
+            } else {
+                -1
+            }
+        };
         let mut lists = [
             StateList {
                 threads: threads0,
                 len,
                 id: (*rex()).listid + 1,
                 has_pim: 0,
+                at: known_at((*rex()).input),
+                left_out: false,
                 current: None,
             },
             StateList {
@@ -209,11 +231,15 @@ pub(super) fn nfa_regmatch(
                 len,
                 id: 0,
                 has_pim: 0,
+                at: -1,
+                left_out: false,
                 current: None,
             },
         ];
         let copy = copies.add(ptr::null_mut());
         let top = (*start).c == NFA_MOPEN;
+        let first_bytes =
+            Some(&(*prog).first_bytes).filter(|set| top && set.known() && !(*rex()).icombine);
         let mut flag = 0;
         let mut next_line = false;
         'execute: {
@@ -245,6 +271,7 @@ pub(super) fn nfa_regmatch(
                 flag ^= 1;
                 next.threads.clear();
                 next.has_pim = 0;
+                next.left_out = false;
                 (*rex()).listid += 1;
                 if (*prog).engine_number == 0 && (*rex()).listid - (*prog).used_lists >= 100000 {
                     matched_set(-1);
@@ -252,23 +279,20 @@ pub(super) fn nfa_regmatch(
                 }
                 this.id = (*rex()).listid;
                 next.id = (*rex()).listid + 1;
-                if this.threads.is_empty() {
+                if this.threads.is_empty() && !this.left_out {
                     break;
                 }
                 let (char_len, current) = utf8::decode_with_length((*rex()).input);
                 let mut clen = if current == 0 {
                     0
-                } else if *(*rex()).input.add(char_len) < 128 {
-                    // No non-ASCII suffix means the decoded character ends this cluster.
-                    char_len as i32
                 } else {
-                    reovim_base::grapheme::decoded_cluster::<false>(
-                        (*rex()).input,
-                        usize::MAX,
-                        (char_len, current),
-                        crate::regex_engine::utf8proc_grapheme_break_stateful,
-                        arabic_enabled(),
-                    ) as i32
+                    cluster_len((*rex()).input, char_len, current) as i32
+                };
+                // Where a character with others combined with it ends depends on the state.
+                next.at = if clen > 0 && clen as usize == char_len {
+                    known_at((*rex()).input.add(char_len))
+                } else {
+                    -1
                 };
                 if current == 0 {
                     clen = 0;
@@ -911,8 +935,29 @@ pub(super) fn nfa_regmatch(
                                         add = false;
                                     }
                                 }
+                            } else if let Some(set) = first_bytes
+                                && clen != 0
+                            {
+                                if next.threads.is_empty() {
+                                    let Some(start) = next_start(set, col + clen) else {
+                                        break;
+                                    };
+                                    (*rex()).input = (*rex()).line.offset((start - clen) as isize);
+                                } else if (*prog).independent {
+                                    let byte = *(*rex()).input.offset(clen as isize);
+                                    add = set.contains(byte, (*rex()).ic);
+                                }
                             }
                             if add {
+                                if next.left_out && next.threads.is_empty() {
+                                    // The start may have moved on: what was marked in this list
+                                    // was marked for another character.
+                                    (*rex()).listid += 1;
+                                    next.id = (*rex()).listid + 1;
+                                }
+                                if clen != 0 {
+                                    next.at = known_at((*rex()).input.offset(clen as isize));
+                                }
                                 if (*rex()).single.is_null() {
                                     (*m).normal.positions.multi[0].start_col =
                                         (*rex()).input.offset_from((*rex()).line) as i32 + clen;

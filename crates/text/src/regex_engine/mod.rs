@@ -490,6 +490,18 @@ pub struct State {
     pub last: [i32; 2],
     pub val: i32,
 }
+impl State {
+    #[inline(always)]
+    pub(crate) fn next(&self) -> Option<&Self> {
+        // SAFETY: `out` is null or a state of the program this state is in.
+        unsafe { self.out.as_ref() }
+    }
+    #[inline(always)]
+    pub(crate) fn other(&self) -> Option<&Self> {
+        // SAFETY: `out1` is null or a state of the program this state is in.
+        unsafe { self.out1.as_ref() }
+    }
+}
 #[repr(C)]
 pub union PtrList {
     pub next: *mut PtrList,
@@ -722,6 +734,10 @@ pub struct StateList {
     pub len: i32,
     pub id: i32,
     pub has_pim: i32,
+    /// The ASCII character the threads are tried at, -1 when it is not known.
+    pub at: i32,
+    /// A thread that is certain to end at `at` was left out.
+    pub left_out: bool,
     /// Thread being replaced by `addstate_here`. nvim updates the captures of that thread in
     /// place while it adds the new states, so it always holds the positions being added.
     pub current: Option<usize>,
@@ -733,115 +749,12 @@ impl StateList {
             len: 0,
             id: 0,
             has_pim: 0,
+            at: -1,
+            left_out: false,
             current: None,
         }
     }
 }
-#[repr(C)]
-#[derive(Copy, Clone, Default)]
-pub struct FirstByteSet {
-    pub exact_mask: u128,
-    pub ic_mask: u128,
-    pub exact_bytes: [u8; 3],
-    pub ic_bytes: [u8; 3],
-    pub exact_len: u8,
-    pub ic_len: u8,
-    pub ic_stop_non_ascii: bool,
-}
-
-impl FirstByteSet {
-    pub(crate) fn from_exact_mask(exact_mask: u128) -> Self {
-        if exact_mask == 0 {
-            return Self::default();
-        }
-        let mut ic_mask = exact_mask;
-        for b in b'A'..=b'Z' {
-            if (exact_mask & (1u128 << b)) != 0 {
-                ic_mask |= 1u128 << (b + 32);
-            }
-        }
-        for b in b'a'..=b'z' {
-            if (exact_mask & (1u128 << b)) != 0 {
-                ic_mask |= 1u128 << (b - 32);
-            }
-        }
-        let ic_stop_non_ascii = (ic_mask & ((1u128 << b'k') | (1u128 << b's'))) != 0;
-
-        let extract = |mask: u128| -> ([u8; 3], u8) {
-            let pop = mask.count_ones();
-            if pop == 0 {
-                return ([0; 3], 0);
-            }
-            if pop > 3 {
-                return ([0; 3], 4);
-            }
-            let mut bytes = [0u8; 3];
-            let mut m = mask;
-            for slot in bytes.iter_mut().take(pop as usize) {
-                let tz = m.trailing_zeros() as u8;
-                *slot = tz;
-                m &= m - 1;
-            }
-            (bytes, pop as u8)
-        };
-        let (exact_bytes, exact_len) = extract(exact_mask);
-        let (ic_bytes, ic_len) = extract(ic_mask);
-        Self {
-            exact_mask,
-            ic_mask,
-            exact_bytes,
-            ic_bytes,
-            exact_len,
-            ic_len,
-            ic_stop_non_ascii,
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_enabled(&self, ic: bool) -> bool {
-        if ic {
-            self.ic_len != 0
-        } else {
-            self.exact_len != 0
-        }
-    }
-
-    #[inline]
-    pub(crate) fn find_in_slice(&self, slice: &[u8], ic: bool) -> Option<usize> {
-        let (mask, bytes, len, stop_non_ascii) = if ic {
-            (
-                self.ic_mask,
-                self.ic_bytes,
-                self.ic_len,
-                self.ic_stop_non_ascii,
-            )
-        } else {
-            (self.exact_mask, self.exact_bytes, self.exact_len, false)
-        };
-        if !stop_non_ascii && len == 1 {
-            return memchr::memchr(bytes[0], slice);
-        }
-        if !stop_non_ascii {
-            if len == 2 {
-                return memchr::memchr2(bytes[0], bytes[1], slice);
-            }
-            if len == 3 {
-                return memchr::memchr3(bytes[0], bytes[1], bytes[2], slice);
-            }
-        }
-        for (i, &b) in slice.iter().enumerate() {
-            if b < 128 {
-                if (mask & (1u128 << b)) != 0 {
-                    return Some(i);
-                }
-            } else if stop_non_ascii {
-                return Some(i);
-            }
-        }
-        None
-    }
-}
-
 #[repr(C)]
 pub struct NfaProg {
     pub engine: *mut c_void,
@@ -861,7 +774,10 @@ pub struct NfaProg {
     pub states: i32,
     /// Every list id a state was marked with in earlier executions is at most this.
     pub used_lists: i32,
-    pub first_bytes: FirstByteSet,
+    pub first_bytes: nfa::FirstBytes,
+    /// Whether what a thread does depends only on that thread, so that one that is certain to end
+    /// can be left out. Back-references and look-arounds look at which threads there are.
+    pub independent: bool,
     pub state: [State; 0],
 }
 #[repr(C)]
@@ -5039,6 +4955,61 @@ fn find_literal(
     }
 }
 
+/// The length of the character at `input` with what is combined with it. The character is
+/// `current`, `char_len` bytes long.
+#[inline(always)]
+fn cluster_len(input: *const u8, char_len: usize, current: i32) -> usize {
+    // SAFETY: `input` is in the NUL-terminated line being matched.
+    unsafe {
+        if *input.add(char_len) < 128 {
+            // No non-ASCII suffix means the decoded character ends this cluster.
+            return char_len;
+        }
+        reovim_base::grapheme::decoded_cluster::<false>(
+            input,
+            usize::MAX,
+            (char_len, current),
+            crate::regex_engine::utf8proc_grapheme_break_stateful,
+            arabic_enabled(),
+        )
+    }
+}
+
+safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
+    let r = &*rex();
+    let from_text = r.line.offset(from as isize);
+    let mut found = if r.single.is_null() {
+        let len = usize::try_from(line_len(r.line_number) - from).ok()?;
+        set.find(core::slice::from_raw_parts(from_text, len), r.ic)?
+    } else {
+        terminated::settle(from_text, |text| set.find(text, r.ic).map(|at| (at, at)))?
+    };
+    let step = |at: usize| {
+        let (len, c) = utf8::decode_with_length(from_text.add(at));
+        cluster_len(from_text.add(at), len, c)
+    };
+    if found > 0 && *from_text.add(found) >= 128 && step(found - 1) > 1 {
+        // It is combined with the character before it, so a match starts there or after it.
+        found -= 1;
+    }
+    if r.maxcol > 0 {
+        // The last start is where the character that reaches the column ends.
+        let limit = usize::try_from(r.maxcol - from).unwrap_or(0);
+        if found > limit {
+            let mut last = limit;
+            while last > 0 && *from_text.add(last) >= 128 {
+                last -= 1;
+            }
+            while last < limit {
+                last += step(last);
+            }
+            if found > last {
+                return None;
+            }
+        }
+    }
+    Some(from + found as i32)
+});
 safe_kernel!(find_match_text,(start:&mut i32,first:i32,text:&core::ffi::CStr)->i32, {
     let r = rex();
     let ic = (*r).ic;
@@ -5117,6 +5088,7 @@ kernel!(nfa_regexec_both,(input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i
     (*r).clear = 1;
     (*r).zgroups = i32::from((*p).zgroups == 1);
     (*r).clear_z = (*r).zgroups;
+    let past_maxcol = |col| (*r).maxcol > 0 && col >= (*r).maxcol;
     if (*p).first != 0 {
         if skip_to_start((*p).first, &mut col) == 0 {
             return 0;
@@ -5134,31 +5106,22 @@ kernel!(nfa_regexec_both,(input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i
             }
             return result;
         }
-    } else if !(*r).icombine && (*p).anchored == 0 && (*p).first_bytes.is_enabled((*r).ic) {
-        if col < 0 {
+        if past_maxcol(col) {
             return 0;
         }
-        let from = (*r).line.offset(col as isize);
-        let first_bytes = &(*p).first_bytes;
-        let ic = (*r).ic;
-        let found = if (*r).single.is_null() {
-            let len = line_len((*r).line_number) - col;
-            if len <= 0 {
-                return 0;
-            }
-            first_bytes.find_in_slice(core::slice::from_raw_parts(from, len as usize), ic)
+    } else if past_maxcol(col) {
+        return 0;
+    } else if !(*r).icombine && (*p).first_bytes.known() {
+        let first = if (*p).anchored != 0 {
+            let byte = *(*r).line.offset(col as isize);
+            (*p).first_bytes.contains(byte, (*r).ic).then_some(col)
         } else {
-            terminated::settle(from, |text| {
-                first_bytes.find_in_slice(text, ic).map(|off| (off, off))
-            })
+            next_start(&(*p).first_bytes, col)
         };
-        match found {
-            Some(off) => col += off as i32,
+        match first {
+            Some(first) => col = first,
             None => return 0,
         }
-    }
-    if (*r).maxcol > 0 && col >= (*r).maxcol {
-        return 0;
     }
     nstate_set(0);
     // List ids go on from the last execution, so its marks in the states mean nothing now and
@@ -7206,6 +7169,8 @@ mod posix_char_class_tests {
             len: 0,
             id: 7,
             has_pim: 0,
+            at: -1,
+            left_out: false,
             current: None,
         };
         let subs = super::Subs::default();

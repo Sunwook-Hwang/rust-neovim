@@ -101,25 +101,18 @@ fn match_follows(mut state: Option<&State>, depth: i32) -> bool {
     if depth > 10 {
         return false;
     }
-    // SAFETY: `State` links (`out`, `out1`) belong to the live `NfaProg`.
-    unsafe {
-        while let Some(st) = state {
-            match classify_match_follows_op(st.c) {
-                MatchFollowsAction::Accept => return true,
-                MatchFollowsAction::Split => {
-                    return match_follows(st.out.as_ref(), depth + 1)
-                        || match_follows(st.out1.as_ref(), depth + 1);
-                }
-                MatchFollowsAction::SkipInvisible => {
-                    state = (*st.out1).out.as_ref();
-                    continue;
-                }
-                MatchFollowsAction::Reject => return false,
-                MatchFollowsAction::FollowOut => state = st.out.as_ref(),
+    while let Some(st) = state {
+        match classify_match_follows_op(st.c) {
+            MatchFollowsAction::Accept => return true,
+            MatchFollowsAction::Split => {
+                return match_follows(st.next(), depth + 1) || match_follows(st.other(), depth + 1);
             }
+            MatchFollowsAction::SkipInvisible => state = st.other().and_then(State::next),
+            MatchFollowsAction::Reject => return false,
+            MatchFollowsAction::FollowOut => state = st.next(),
         }
-        false
     }
+    false
 }
 
 #[cold]
@@ -201,6 +194,12 @@ fn expand_state(
                         || !(*rex).single.is_null()
                         || (*rex).line_number == (*end_position_get()).location.pos.line)
                 {
+                    return true;
+                }
+                if off_arg != -1 && execution::ends_at(&*state, l.at, (*rex).ic) {
+                    // Only the thread is missing, its marks are there.
+                    (*state).last[list_index] = l.id;
+                    l.left_out = true;
                     return true;
                 }
                 if (*state).last[list_index] == l.id && c != NFA_SKIP {
@@ -726,45 +725,36 @@ fn nfa_max_width(mut state: Option<&State>, depth: i32) -> i32 {
     if depth > 4 {
         return -1;
     }
-    // SAFETY: `State` links (`out`, `out1`) belong to the live `NfaProg`.
-    unsafe {
-        let mut len = 0i32;
-        while let Some(st) = state {
-            match classify_nfa_width_op(st.c) {
-                NfaWidthAction::EndInvisible => return len,
-                NfaWidthAction::Split => {
-                    let a = nfa_max_width(st.out.as_ref(), depth + 1);
-                    let b = nfa_max_width(st.out1.as_ref(), depth + 1);
-                    return if a < 0 || b < 0 {
-                        -1
-                    } else {
-                        len.wrapping_add(a.max(b))
-                    };
-                }
-                NfaWidthAction::Add(delta) => len = len.wrapping_add(delta),
-                NfaWidthAction::AddAndSkipCollection(delta) => {
-                    len = len.wrapping_add(delta);
-                    let Some(out1) = st.out1.as_ref() else {
-                        return -1;
-                    };
-                    if out1.out.is_null() {
-                        return -1;
-                    }
-                    state = out1.out.as_ref();
-                    continue;
-                }
-                NfaWidthAction::SkipInvisible => {
-                    state = (*st.out1).out.as_ref();
-                    continue;
-                }
-                NfaWidthAction::Zero => {}
-                NfaWidthAction::Unknown => return -1,
-                NfaWidthAction::Literal(c) => len = len.wrapping_add(char_bytes(c) as i32),
+    let mut len = 0i32;
+    while let Some(st) = state {
+        match classify_nfa_width_op(st.c) {
+            NfaWidthAction::EndInvisible => return len,
+            NfaWidthAction::Split => {
+                let a = nfa_max_width(st.next(), depth + 1);
+                let b = nfa_max_width(st.other(), depth + 1);
+                return if a < 0 || b < 0 {
+                    -1
+                } else {
+                    len.wrapping_add(a.max(b))
+                };
             }
-            state = st.out.as_ref();
+            NfaWidthAction::Add(delta) => len = len.wrapping_add(delta),
+            NfaWidthAction::AddAndSkipCollection(delta) => {
+                len = len.wrapping_add(delta);
+                state = st.other().and_then(State::next);
+                continue;
+            }
+            NfaWidthAction::SkipInvisible => {
+                state = st.other().and_then(State::next);
+                continue;
+            }
+            NfaWidthAction::Zero => {}
+            NfaWidthAction::Unknown => return -1,
+            NfaWidthAction::Literal(c) => len = len.wrapping_add(char_bytes(c) as i32),
         }
-        -1
+        state = st.next();
     }
+    -1
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FailureChanceAction {
@@ -800,22 +790,19 @@ fn failure_chance(state: Option<&State>, depth: i32) -> i32 {
     if depth > 4 {
         return 1;
     }
-    // SAFETY: `State` links (`out`, `out1`) belong to the live `NfaProg`.
-    unsafe {
-        match classify_failure_chance_op(state.c) {
-            FailureChanceAction::Split => {
-                if state.out.as_ref().is_some_and(|s| s.c == NFA_SPLIT)
-                    || state.out1.as_ref().is_some_and(|s| s.c == NFA_SPLIT)
-                {
-                    1
-                } else {
-                    failure_chance(state.out.as_ref(), depth + 1)
-                        .min(failure_chance(state.out1.as_ref(), depth + 1))
-                }
+    match classify_failure_chance_op(state.c) {
+        FailureChanceAction::Split => {
+            if state.next().is_some_and(|s| s.c == NFA_SPLIT)
+                || state.other().is_some_and(|s| s.c == NFA_SPLIT)
+            {
+                1
+            } else {
+                failure_chance(state.next(), depth + 1)
+                    .min(failure_chance(state.other(), depth + 1))
             }
-            FailureChanceAction::FollowOut => failure_chance(state.out.as_ref(), depth + 1),
-            FailureChanceAction::Score(score) => score,
         }
+        FailureChanceAction::FollowOut => failure_chance(state.next(), depth + 1),
+        FailureChanceAction::Score(score) => score,
     }
 }
 
@@ -1031,6 +1018,9 @@ fn check_char_class(cls: i32, c: i32) -> i32 {
     }
 }
 mod execution;
+mod first_bytes;
+pub use first_bytes::FirstBytes;
+use first_bytes::atom_class;
 /// Pure Safe Rust recognizer for Vim NFA bracket character-class shorthands
 /// (e.g., `[0-9]`, `[^0-9]`, `[0-9a-fA-F]`, `[0-9a-zA-Z_]`, with optional `\n`).
 pub fn recognize_nfa_char_class_bytes(body: &[u8], extra: i32) -> i32 {
@@ -1267,15 +1257,15 @@ pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             nfa_postprocess(prog);
             (*prog).anchored = nfa_get_reganch((*prog).start.as_ref(), 0);
             (*prog).first = nfa_get_regstart((*prog).start.as_ref(), 0);
-            (*prog).first_bytes = if (*prog).first == 0 && (*prog).anchored == 0 {
-                let mut mask = 0u128;
-                if collect_first_bytes((*prog).start.as_ref(), 0, &mut mask) && mask != 0 {
-                    super::FirstByteSet::from_exact_mask(mask)
-                } else {
-                    super::FirstByteSet::default()
-                }
+            let states = &raw const (*prog).state;
+            (*prog).independent = (*prog).backref == 0
+                && !core::slice::from_raw_parts(states.cast::<State>(), nstate_get() as usize)
+                    .iter()
+                    .any(|state| (NFA_START_INVISIBLE..=NFA_START_PATTERN).contains(&state.c));
+            (*prog).first_bytes = if (*prog).first == 0 {
+                FirstBytes::of((*prog).start.as_ref())
             } else {
-                super::FirstByteSet::default()
+                FirstBytes::default()
             };
             (*prog).text = nfa_get_match_text(&*(*prog).start);
             (*prog).zgroups = re_has_z_get();
@@ -1287,76 +1277,6 @@ pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
         prog.cast()
     }
 }
-/// Collect the exact ASCII first-byte bitmask required by every non-empty path
-/// from `start`. Returns `false` if any branch can match empty, newline, non-ASCII,
-/// negated/special classes, or exceeds recursion depth.
-fn collect_first_bytes(start: Option<&State>, depth: i32, mask: &mut u128) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    // SAFETY: `start` and its reachable `out`/`out1` pointers belong to the live `NfaProg`.
-    unsafe {
-        let mut p = start;
-        while let Some(st) = p {
-            let c = st.c;
-            if super::zero_width(c, false) {
-                p = st.out.as_ref();
-            } else if c == NFA_SPLIT {
-                return collect_first_bytes(st.out.as_ref(), depth + 1, mask)
-                    && collect_first_bytes(st.out1.as_ref(), depth + 1, mask);
-            } else if c > 0 && c < 128 && c != i32::from(b'\n') {
-                *mask |= 1u128 << (c as u32);
-                return true;
-            } else if c == NFA_START_COLL {
-                let mut item = st.out.as_ref();
-                let mut any = false;
-                while let Some(it) = item {
-                    if it.c == NFA_END_COLL {
-                        break;
-                    }
-                    let ic = it.c;
-                    if ic == NFA_RANGE_MIN {
-                        let low = it.val;
-                        item = it.out.as_ref();
-                        let Some(hi_item) = item else {
-                            return false;
-                        };
-                        let high = hi_item.val;
-                        if !add_ascii_range_to_mask(low, high, mask) {
-                            return false;
-                        }
-                        any = true;
-                        item = hi_item.out.as_ref();
-                    } else if ic > 0 && ic < 128 && ic != i32::from(b'\n') {
-                        *mask |= 1u128 << (ic as u32);
-                        any = true;
-                        item = it.out.as_ref();
-                    } else {
-                        return false;
-                    }
-                }
-                return any && item.is_some();
-            } else {
-                return false;
-            }
-        }
-        false
-    }
-}
-
-/// Pure Safe Rust helper adding an ASCII range `low..=high` (excluding `\n`) into a 128-bit
-/// first-byte bitmask. Returns `false` if the range is invalid or includes `\n` or non-ASCII.
-#[inline]
-fn add_ascii_range_to_mask(low: i32, high: i32, mask: &mut u128) -> bool {
-    if low <= 0 || high >= 128 || low > high || (low..=high).contains(&i32::from(b'\n')) {
-        return false;
-    }
-    for ch in low..=high {
-        *mask |= 1u128 << (ch as u32);
-    }
-    true
-}
-
 /// Pure Safe Rust size pass for `post2nfa`: counts the exact number of NFA states needed
 /// for a compiled postfix opcode stream (including the terminating match state).
 fn count_nfa_states(postfix: &[i32]) -> i32 {
@@ -2294,7 +2214,7 @@ mod nfa_char_class_tests {
     }
 
     #[test]
-    fn count_nfa_states_and_ascii_range_mask_match_post2nfa_contract() {
+    fn count_nfa_states_matches_post2nfa_contract() {
         assert_eq!(count_nfa_states(&[]), 1);
         assert_eq!(
             count_nfa_states(&[i32::from(b'a'), i32::from(b'b'), NFA_CONCAT]),
@@ -2304,21 +2224,6 @@ mod nfa_char_class_tests {
         assert_eq!(count_nfa_states(&[NFA_PREV_ATOM_JUST_BEFORE, 12]), 3);
         assert_eq!(count_nfa_states(&[NFA_PREV_ATOM_LIKE_PATTERN]), 5);
         assert_eq!(count_nfa_states(&[NFA_LNUM, 42]), 2);
-
-        let mut mask = 0u128;
-        assert!(add_ascii_range_to_mask(
-            i32::from(b'a'),
-            i32::from(b'c'),
-            &mut mask
-        ));
-        assert_eq!(mask, (1u128 << b'a') | (1u128 << b'b') | (1u128 << b'c'));
-        assert!(!add_ascii_range_to_mask(1, 20, &mut mask));
-        assert!(!add_ascii_range_to_mask(0, 5, &mut mask));
-        assert!(!add_ascii_range_to_mask(
-            b'z' as i32,
-            b'a' as i32,
-            &mut mask
-        ));
     }
 
     #[test]
