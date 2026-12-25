@@ -4,7 +4,7 @@ use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xstrdup},
     environment::{
-        access::{env_exists, getenv_bytes, os_unsetenv},
+        access::{env_exists, getenv_bytes, unsetenv_cstr},
         identity::os_get_pid,
         stdpaths,
     },
@@ -314,10 +314,7 @@ fn init(endpoint: Option<&CStr>) -> bool {
         );
     }
     if env_exists(c"NVIM_LISTEN_ADDRESS", false) {
-        // SAFETY: Static NUL-terminated env key on the main thread.
-        unsafe {
-            os_unsetenv(c"NVIM_LISTEN_ADDRESS".as_ptr().cast());
-        }
+        let _ = unsetenv_cstr(c"NVIM_LISTEN_ADDRESS");
     }
     ok
 }

@@ -111,26 +111,24 @@ pub fn reovim_env_init() {
     reovim_base::editor_globals::set_nvim_testing(is_testing);
 }
 
+/// Safe Rust environment variable unset helper.
+pub(crate) fn unsetenv_cstr(name: &CStr) -> bool {
+    if name.to_bytes().is_empty() {
+        return false;
+    }
+    // SAFETY: `name` is a valid NUL-terminated CStr on the main thread.
+    let status = unsafe { os::unsetenv(name.as_ptr().cast()) };
+    if status != 0 {
+        log_failure(c"os_unsetenv", c"uv_os_unsetenv", name, status, line!());
+        return false;
+    }
+    true
+}
+
 pub unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated `name` pointer.
-    unsafe {
-        let name_cstr = CStr::from_ptr(name.cast());
-        if name_cstr.to_bytes().is_empty() {
-            return -1;
-        }
-        let status = os::unsetenv(name);
-        if status != 0 {
-            log_failure(
-                c"os_unsetenv",
-                c"uv_os_unsetenv",
-                name_cstr,
-                status,
-                line!(),
-            );
-            return -1;
-        }
-        0
-    }
+    let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
+    if unsetenv_cstr(name_cstr) { 0 } else { -1 }
 }
 
 /// Sets the environment variable `name`, one that is there only with `overwrite`. The log says why when

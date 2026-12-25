@@ -181,7 +181,7 @@ fn alloc_cstr(bytes: &[u8]) -> *mut u8 {
     unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
 }
 
-pub unsafe fn store_display_name(name: &[u8]) {
+pub fn store_display_name(name: &[u8]) {
     // SAFETY: Main-thread write into static `IObuff` bounded by `IO_BUFF_SIZE`.
     unsafe {
         if name.len() < IO_BUFF_SIZE {
