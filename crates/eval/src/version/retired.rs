@@ -106,7 +106,7 @@ fn lua_version() -> CString {
     }
 }
 
-unsafe extern "C" fn reovim_intro_grid_start(window_grid: bool, row: i32) {
+fn reovim_intro_grid_start(window_grid: bool, row: i32) {
     let grid = if window_grid {
         crate::value::window::host::firstwin_live()
             .map_or(ptr::null_mut(), |w| w.field_ptr(win::GRIDVIEW))
@@ -119,7 +119,7 @@ unsafe extern "C" fn reovim_intro_grid_start(window_grid: bool, row: i32) {
     }
 }
 
-unsafe extern "C" fn reovim_intro_special_key() -> i32 {
+fn reovim_intro_special_key() -> i32 {
     // SAFETY: `hl_attr_active` points to the live highlight attribute table on the main thread.
     unsafe {
         let hl_attr_active = *globals_retired::hl_attr_active

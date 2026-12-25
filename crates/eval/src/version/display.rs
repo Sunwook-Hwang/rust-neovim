@@ -8,7 +8,7 @@ use crate::{
     },
     upcalls_l6_grid::{
         reovim_upcall_l6g_grid_line_flush as grid_line_flush,
-        reovim_upcall_l6g_grid_line_puts as grid_line_puts,
+        reovim_upcall_l6g_grid_line_text as grid_line_text,
     },
     upcalls_l6_ui::reovim_upcall_l6u_has as ui_has,
 };
@@ -36,27 +36,25 @@ fn should_wrap_message(
 fn version_msg_wrap(s: &CStr, wrap: bool) {
     let columns = crate::value::window::host::columns_val();
     let first_byte = s.to_bytes().first().copied();
-    // SAFETY: `s` is a valid NUL-terminated `&CStr` and editor message/interrupt globals are live.
-    unsafe {
-        let width = vim_strsize(text(s)) + if wrap { 2 } else { 0 };
-        let got_int = reovim_base::editor_globals::got_int();
-        if should_wrap_message(
-            got_int,
-            width,
-            columns,
-            reovim_base::editor_globals::msg_col(),
-            first_byte,
-        ) {
-            msg_putchar(10);
+    // SAFETY: `s` is a valid NUL-terminated `&CStr` and editor option/width statics are live.
+    let width = unsafe { vim_strsize(text(s)) } + if wrap { 2 } else { 0 };
+    let got_int = reovim_base::editor_globals::got_int();
+    if should_wrap_message(
+        got_int,
+        width,
+        columns,
+        reovim_base::editor_globals::msg_col(),
+        first_byte,
+    ) {
+        msg_putchar(10);
+    }
+    if !reovim_base::editor_globals::got_int() {
+        if wrap {
+            crate::message::msg_puts_bytes(b"[");
         }
-        if !reovim_base::editor_globals::got_int() {
-            if wrap {
-                crate::message::msg_puts_bytes(b"[");
-            }
-            crate::message::msg_puts_bytes(s.to_bytes());
-            if wrap {
-                crate::message::msg_puts_bytes(b"]");
-            }
+        crate::message::msg_puts_bytes(s.to_bytes());
+        if wrap {
+            crate::message::msg_puts_bytes(b"]");
         }
     }
 }
@@ -399,32 +397,35 @@ pub(super) fn reovim_do_intro_line(
     colon: bool,
     logo: bool,
     multigrid: i32,
-    start: unsafe extern "C" fn(bool, i32),
-    special_key: unsafe extern "C" fn() -> i32,
+    start: fn(bool, i32),
+    special_key: fn() -> i32,
 ) {
     let columns = crate::value::window::host::columns_val();
     let spans = plan_intro_spans(msg.to_bytes(), logo, crate::value::mbyte::arabic_shaping());
-    // SAFETY: Caller supplies a live screen grid and valid `start`/`special_key` callbacks; `msg` is a `&CStr`.
-    unsafe {
-        let mut col = ((columns - vim_strsize(text(msg))) / 2).max(0);
-        start(!colon && ui_has(multigrid), row);
-        let identifier = syn_id2attr(syn_name2id(text(c"Identifier")));
-        let nontext = syn_id2attr(syn_name2id(text(c"NonText")));
-        let special = syn_id2attr(syn_name2id(text(c"Special")));
-        let string = syn_id2attr(syn_name2id(text(c"String")));
-        for span in spans {
-            let color = match span.color {
-                IntroSpanColor::Default => 0,
-                IntroSpanColor::Identifier => identifier,
-                IntroSpanColor::NonText => nontext,
-                IntroSpanColor::Special => special,
-                IntroSpanColor::SpecialKey => special_key(),
-                IntroSpanColor::String => string,
-            };
-            col += grid_line_puts(col, span.bytes.as_ptr(), span.bytes.len() as i32, color);
-        }
-        grid_line_flush();
+    // SAFETY: `msg` and the highlight group literals are valid NUL-terminated `&CStr`s on the main thread.
+    let (msg_width, identifier, nontext, special, string) = unsafe {
+        (
+            vim_strsize(text(msg)),
+            syn_id2attr(syn_name2id(text(c"Identifier"))),
+            syn_id2attr(syn_name2id(text(c"NonText"))),
+            syn_id2attr(syn_name2id(text(c"Special"))),
+            syn_id2attr(syn_name2id(text(c"String"))),
+        )
+    };
+    let mut col = ((columns - msg_width) / 2).max(0);
+    start(!colon && ui_has(multigrid), row);
+    for span in spans {
+        let color = match span.color {
+            IntroSpanColor::Default => 0,
+            IntroSpanColor::Identifier => identifier,
+            IntroSpanColor::NonText => nontext,
+            IntroSpanColor::Special => special,
+            IntroSpanColor::SpecialKey => special_key(),
+            IntroSpanColor::String => string,
+        };
+        col += grid_line_text(col, span.bytes, color);
     }
+    grid_line_flush();
 }
 
 #[cfg(test)]
