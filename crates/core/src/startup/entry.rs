@@ -214,18 +214,14 @@ unsafe fn initialize(argc: i32, argv: Argv, params: &mut Params) {
     }
 }
 
-unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> *mut c_char {
+unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> bool {
     // SAFETY: Caller passes valid OS `argc`/`argv` and scanned `StartupParams` on the main thread.
     unsafe {
         if reovim_base::editor_globals::embedded_mode() && !host::entry_stdio_channel() {
             std::process::abort();
         }
-        let fname = if host::entry_has_files() {
-            early::get_fname()
-        } else {
-            ptr::null_mut()
-        };
-        if reovim_base::editor_globals::recoverymode() && fname.is_null() {
+        let has_fname = host::entry_has_files() && !early::get_fname().is_null();
+        if reovim_base::editor_globals::recoverymode() && !has_fname {
             reovim_base::editor_globals::set_headless_mode(true);
         }
         let builtin = host::entry_has_terminal()
@@ -260,7 +256,7 @@ unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> *mut c_char {
             host::entry_server_error();
         }
         host::startup_time_msg(c"expanding arguments");
-        fname
+        has_fname
     }
 }
 
@@ -310,8 +306,8 @@ fn prepare_screen(params: &mut Params) -> bool {
     }
 }
 
-unsafe fn configure(params: &mut Params, fname: *mut c_char) {
-    // SAFETY: Caller passes scanned `StartupParams` and optional first filename on the main thread.
+unsafe fn configure(params: &mut Params, has_fname: bool) {
+    // SAFETY: Caller passes scanned `StartupParams` on the main thread.
     unsafe {
         if super::edit_stdin_params(params) {
             params.edit_type = EDIT_STDIN;
@@ -346,7 +342,7 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
         load_plugins();
         params.window_layout =
             super::set_window_layout(params.diff_mode != 0, params.window_layout);
-        if reovim_base::editor_globals::recoverymode() && fname.is_null() {
+        if reovim_base::editor_globals::recoverymode() && !has_fname {
             host::entry_list_swap_files();
             host::os_exit(0);
         }
@@ -372,8 +368,8 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
     }
 }
 
-fn open_buffers(params: &mut Params) {
-    // SAFETY: Caller passes scanned `StartupParams` on the main thread during startup buffer open.
+fn open_buffers(params: &mut Params, tag: Option<&CStr>) {
+    // SAFETY: Runs on the main thread during startup buffer open with a live window list.
     unsafe {
         reovim_base::editor_globals::set_starting(NO_BUFFERS);
         reovim_base::editor_globals::set_no_wait_return(0);
@@ -411,15 +407,15 @@ fn open_buffers(params: &mut Params) {
             }
         }
         shorten_fnames(0);
-        buffers::handle_tag((!params.tagname.is_null()).then(|| CStr::from_ptr(params.tagname)));
+        buffers::handle_tag(tag);
         if params.n_commands > 0 {
             commands::exe_commands(params);
         }
     }
 }
 
-fn enter(params: &Params, remote: bool) {
-    // SAFETY: Caller passes scanned `StartupParams` on the main thread entering the main loop.
+fn enter(luaf: Option<&CStr>, remote: bool) {
+    // SAFETY: Runs on the main thread entering the editor main loop.
     unsafe {
         reovim_base::editor_globals::set_starting(0);
         reovim_base::editor_globals::set_redrawing_disabled(0);
@@ -447,9 +443,9 @@ fn enter(params: &Params, remote: bool) {
         if host::entry_unnamed_clipboard() {
             eval_has_provider(c"clipboard".as_ptr().cast(), false);
         }
-        if !params.luaf.is_null() {
+        if let Some(luaf) = luaf {
             reovim_base::editor_globals::set_msg_scroll(1);
-            let ok = nlua_exec_file(params.luaf.cast());
+            let ok = nlua_exec_file(luaf.as_ptr().cast());
             host::startup_time_msg(c"executing Lua -l script");
             if reovim_base::editor_globals::msg_didout() {
                 crate::message::msg_putchar(i32::from(b'\n'));
@@ -465,11 +461,13 @@ pub(super) unsafe fn main_entry(argc: i32, argv: Argv, params: &mut Params) {
     // SAFETY: Caller passes valid OS `argc`/`argv` on the main thread.
     unsafe {
         initialize(argc, argv, params);
-        let fname = connect(argc, argv, params);
+        let has_fname = connect(argc, argv, params);
         let remote = prepare_screen(params);
-        configure(params, fname);
-        open_buffers(params);
-        enter(params, remote);
+        configure(params, has_fname);
+        let tag = (!params.tagname.is_null()).then(|| CStr::from_ptr(params.tagname));
+        let luaf = (!params.luaf.is_null()).then(|| CStr::from_ptr(params.luaf));
+        open_buffers(params, tag);
+        enter(luaf, remote);
     }
 }
 
