@@ -74,38 +74,28 @@ fn parse_ex_trust_args(arg: &CStr) -> Result<(TrustAction, Option<&CStr>), &[u8]
 }
 
 fn lua_trust(action: TrustAction, path: Option<&CStr>) -> bool {
-    // SAFETY: `:trust` runs on the main thread after Lua initialization, so
-    // `reovim_lua_get_global` returns the live main `lua_State*`.
-    let (lua, top, failed) = unsafe {
-        let state = executor::reovim_lua_get_global();
-        let lua = LuaStack::from_raw(state);
-        let top = lua.get_top();
-        lua.get_field(-10002, c"vim");
-        lua.get_field(-1, c"secure");
-        lua.get_field(-1, c"trust");
-        lua.create_table(0, 2);
-        lua.push_cstr(action.as_cstr());
-        lua.set_field(-2, c"action");
-        match path {
-            Some(path) => {
-                lua.push_cstr(path);
-                lua.set_field(-2, c"path");
-            }
-            None => {
-                lua.push_number(0.0);
-                lua.set_field(-2, c"bufnr");
-            }
-        }
-        let failed = executor::reovim_lua_pcall(state, 1, 2) != 0;
-        if failed {
-            executor::reovim_lua_error(
-                state,
-                crate::os_shell::reovim_text_gettext(c"vim.secure.trust: %.*s".as_ptr().cast()),
-            );
-        }
-        (lua, top, failed)
+    let Some(lua) = executor::global_lua_stack() else {
+        return false;
     };
-    if failed {
+    let top = lua.get_top();
+    lua.get_field(-10002, c"vim");
+    lua.get_field(-1, c"secure");
+    lua.get_field(-1, c"trust");
+    lua.create_table(0, 2);
+    lua.push_cstr(action.as_cstr());
+    lua.set_field(-2, c"action");
+    match path {
+        Some(path) => {
+            lua.push_cstr(path);
+            lua.set_field(-2, c"path");
+        }
+        None => {
+            lua.push_number(0.0);
+            lua.set_field(-2, c"bufnr");
+        }
+    }
+    if executor::pcall_lua(lua, 1, 2) != 0 {
+        executor::report(lua, c"vim.secure.trust: %.*s");
         lua.set_top(top);
         return false;
     }

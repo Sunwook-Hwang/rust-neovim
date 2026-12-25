@@ -17,14 +17,21 @@ use std::{ffi::CString, io::Write as _};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
 
+/// Returns the live main-thread `LuaStack` if Lua has been initialized.
+pub(super) fn global_lua_stack() -> Option<LuaStack> {
+    // SAFETY: Lua entry points run on the main thread, where `global_lstate` is owned;
+    // a non-null `global_lstate` is always a live main-thread `lua_State*`.
+    unsafe {
+        let state = *crate::lua::converter::executor::retired::global_lstate
+            .get()
+            .cast::<*mut crate::lua::converter::State>();
+        (!state.is_null()).then(|| LuaStack::from_raw(state))
+    }
+}
+
 /// Returns the global Lua state.
 fn ensure_global_lstate() -> *mut State {
-    // SAFETY: Lua entry points run on the main thread, where `global_lstate` is owned.
-    unsafe {
-        *crate::lua::converter::executor::retired::global_lstate
-            .get()
-            .cast::<*mut crate::lua::converter::State>()
-    }
+    global_lua_stack().map_or(ptr::null_mut(), LuaStack::as_ptr)
 }
 #[repr(C)]
 pub struct RefState {
@@ -86,33 +93,51 @@ fn get_error_bytes(lua: &LuaStack) -> Option<&[u8]> {
     }
 }
 
-unsafe fn report(state: *mut State, message: *const u8) {
-    // SAFETY: `state` is a live `lua_State*` and `message` is a valid format string with `%.*s`.
-    unsafe {
-        let lua = LuaStack::from_raw(state);
-        let text = get_error_bytes(&lua);
-        if *crate::lua::converter::executor::retired::in_script
+/// Formats a Lua error template (substituting the first `%.*s` placeholder with `text`, which
+/// ends at a NUL as in C) and appends a trailing newline for `-l` script stderr output.
+fn format_lua_error_line(fmt: &[u8], text: &[u8]) -> Vec<u8> {
+    const PLACEHOLDER: &[u8] = b"%.*s";
+    let text = text.split(|&byte| byte == 0).next().unwrap_or(text);
+    let mut out = Vec::with_capacity(fmt.len() + text.len() + 1);
+    if let Some(pos) = fmt
+        .windows(PLACEHOLDER.len())
+        .position(|window| window == PLACEHOLDER)
+    {
+        out.extend_from_slice(&fmt[..pos]);
+        out.extend_from_slice(text);
+        out.extend_from_slice(&fmt[pos + PLACEHOLDER.len()..]);
+    } else {
+        out.extend_from_slice(fmt);
+    }
+    out.push(b'\n');
+    out
+}
+
+pub(super) fn report(lua: LuaStack, message: &CStr) {
+    let text = get_error_bytes(&lua);
+    // SAFETY: `in_script` is a main-thread `SyncCell<bool>` initialized before Lua execution.
+    let in_script = unsafe {
+        *crate::lua::converter::executor::retired::in_script
             .get()
             .cast::<bool>()
-        {
-            let (data, length) = text.map_or((ptr::null(), 0), |text| (text.as_ptr(), text.len()));
-            retired::fprintf(retired::stderr, message, length as i32, data);
-            retired::fprintf(retired::stderr, retired::s(c"\n"));
-        } else {
-            crate::message::semsg_multiline_fmt(
-                reovim_base::message_kind::MessageKind::LuaError,
-                core::ffi::CStr::from_ptr(message.cast()),
-                &[
-                    crate::message::FormatArg::Signed(text.map_or(0, <[u8]>::len) as i64),
-                    text.map_or(
-                        crate::message::FormatArg::Null,
-                        crate::message::FormatArg::Bytes,
-                    ),
-                ],
-            );
-        }
-        lua.pop(1);
+    };
+    if in_script {
+        let line = format_lua_error_line(message.to_bytes(), text.unwrap_or(&[]));
+        let _ = std::io::stderr().write_all(&line);
+    } else {
+        crate::message::semsg_multiline_fmt(
+            reovim_base::message_kind::MessageKind::LuaError,
+            message,
+            &[
+                crate::message::FormatArg::Signed(text.map_or(0, <[u8]>::len) as i64),
+                text.map_or(
+                    crate::message::FormatArg::Null,
+                    crate::message::FormatArg::Bytes,
+                ),
+            ],
+        );
     }
+    lua.pop(1);
 }
 use crate::script::lua_abi::ON_KEY_LUA_ROUNDTRIPS;
 pub use crate::script::lua_abi::dump_lua_hotpath_stats;
@@ -147,7 +172,7 @@ fn push_cached_cfunc(
     }
 }
 
-fn pcall_lua(lua: LuaStack, nargs: i32, mut nresults: i32) -> i32 {
+pub(super) fn pcall_lua(lua: LuaStack, nargs: i32, mut nresults: i32) -> i32 {
     // Match upstream `nlua_pcall`: look up `debug.traceback` at entry directly so
     // non-table `_G.debug` or a throwing `__index` metamethod raises the exact Lua error.
     lua.get_field(GLOBALS, c"debug");
@@ -312,10 +337,7 @@ unsafe fn exec_values(
             Some(core::ffi::CStr::from_ptr(name.cast()))
         };
         if lua.load_buffer_opt(text_bytes, chunk_name) != 0 {
-            report(
-                state,
-                retired::reovim_lua_translate(c"E5107: Lua: %.*s".as_ptr().cast()),
-            );
+            report(lua, c"E5107: Lua: %.*s");
             return;
         }
         let args_slice = if args.is_null() || count <= 0 {
@@ -326,10 +348,7 @@ unsafe fn exec_values(
         push_values(lua, args_slice, special);
         let status = pcall_lua(lua, count, i32::from(!result.is_null()));
         if status != 0 {
-            report(
-                state,
-                retired::reovim_lua_translate(c"E5108: Lua: %.*s".as_ptr().cast()),
-            );
+            report(lua, c"E5108: Lua: %.*s");
             return;
         }
         if !result.is_null() {
@@ -439,7 +458,7 @@ runtime!(reovim_lua_get_error,(h,state:*mut State,length:*mut usize)->*const u8,
     }
 });
 runtime!(reovim_lua_error,(_h,state:*mut State,message:*const u8)->(),{
-    report(state, message)
+    report(LuaStack::from_raw(state), CStr::from_ptr(message.cast()))
 });
 runtime!(reovim_lua_pcall,(h,state:*mut State,nargs:i32,nresults:i32)->i32,{
     entry_trace::record("nlua_pcall", None);
@@ -684,10 +703,7 @@ runtime!(reovim_lua_typval_callable,(_h,ref_:i32,count:i32,args:*mut Value,resul
     };
     push_values(lua, args_slice, false);
     if pcall_lua(lua, count, 1) != 0 {
-        report(
-            state,
-            retired::reovim_lua_translate(c"Lua callback: %.*s".as_ptr().cast()),
-        );
+        report(lua, c"Lua callback: %.*s");
         return crate::lua::converter::executor::retired::FCERR_OTHER;
     }
     reovim_lua_pop_value(lua, result);
@@ -762,10 +778,7 @@ runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiA
             let err = lua.bytes_at(-1);
             reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_EXCEPTION, err.len(), err.as_ptr());
         } else {
-            report(
-                state,
-                retired::reovim_lua_translate(c"Lua callback: %.*s".as_ptr().cast()),
-            );
+            report(lua, c"Lua callback: %.*s");
         }
         return nil_object();
     }
@@ -804,10 +817,7 @@ runtime!(reovim_lua_schedule_event,(_h,args:*mut *mut c_void)->(),{
         *crate::startup::globals_retired::textlock.get().cast::<i32>() = 0;
     }
     if pcall_lua(lua, 0, 0) != 0 {
-        report(
-            state,
-            retired::reovim_lua_translate(c"vim.schedule callback: %.*s".as_ptr().cast()),
-        );
+        report(lua, c"vim.schedule callback: %.*s");
         retired::ui_remove_cb(namespace, true);
     }
     reovim_base::editor_globals::set_expr_map_lock(expression);
@@ -1621,7 +1631,7 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
         on_key_lookup,
     );
     if lua.pcall(0, 1, 0) != 0 {
-        report(state, c"E5108: Lua: %.*s".as_ptr().cast());
+        report(lua, c"E5108: Lua: %.*s");
         return false;
     }
     lua.push_bytes(&buffer[..length]);
@@ -2672,5 +2682,25 @@ mod tests {
         lua.create_table(0, 0);
         assert_eq!(get_error_bytes(&lua), None);
         lua.pop(1);
+    }
+
+    #[test]
+    fn format_lua_error_line_substitutes_placeholder_and_appends_newline() {
+        assert_eq!(
+            format_lua_error_line(b"E5108: Lua: %.*s", b"bad arg"),
+            b"E5108: Lua: bad arg\n"
+        );
+        assert_eq!(
+            format_lua_error_line(b"E5108: Lua: %.*s", b"a\0b"),
+            b"E5108: Lua: a\n"
+        );
+        assert_eq!(
+            format_lua_error_line(b"prefix %.*s suffix", b""),
+            b"prefix  suffix\n"
+        );
+        assert_eq!(
+            format_lua_error_line(b"plain message", b"ignored"),
+            b"plain message\n"
+        );
     }
 }
