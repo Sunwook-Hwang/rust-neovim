@@ -705,8 +705,10 @@ fn down(win: WindowRef, count: i32, byfold: bool) -> bool {
                 );
                 with_cursor_mut(win, |pos| pos.line = (first - 1).max(1));
             } else {
-                row -= plines::reovim_plines_win(w, n, true);
+                // The cursor leaves the line first: 'concealcursor' keeps its line visible, so a
+                // concealed line has no rows only once the cursor is off it.
                 with_cursor_mut(win, |pos| pos.line -= 1);
+                row -= plines::reovim_plines_win(w, n, true);
             }
             win_flags_and_not(
                 win,
