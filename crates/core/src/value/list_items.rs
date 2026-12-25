@@ -50,9 +50,10 @@ impl Drop for HeldValues {
     }
 }
 
-/// What only a list that is being walked has. Most lists never are, and do not pay for it.
+/// What a list seldom has. Most lists never do, and do not pay for it.
 #[derive(Default)]
 struct Walks {
+    /// The walks that began while the list had [`ListItems::watcher`].
     watchers: Vec<Rc<Watcher>>,
     held: Vec<Rc<HeldValues>>,
     /// The values that follow [`ListItems::values`]. Empty but for the time of a walk that takes
@@ -62,35 +63,6 @@ struct Walks {
 }
 
 impl Walks {
-    /// The value at index `n` goes to `to(n)`, and a walk that would go on with it goes on at
-    /// `next(n)`. `copy` gives an owned copy of the value at an index, for one that goes nowhere.
-    fn moved(
-        &self,
-        to: impl Fn(usize) -> usize,
-        next: impl Fn(usize) -> usize,
-        copy: impl Fn(usize) -> Option<Value>,
-    ) {
-        fn go(place: &Cell<usize>, to: impl Fn(usize) -> usize) {
-            if place.get() != NOWHERE {
-                place.set(to(place.get()));
-            }
-        }
-        for watcher in &self.watchers {
-            go(&watcher.on, &to);
-            go(&watcher.at, &next);
-        }
-        for held in &self.held {
-            for value in held.0.borrow_mut().iter_mut() {
-                if let HeldValue::At(at) = *value {
-                    *value = match to(at) {
-                        NOWHERE => HeldValue::Gone(copy(at).unwrap_or_default()),
-                        to => HeldValue::At(to),
-                    };
-                }
-            }
-        }
-    }
-
     fn is_idle(&self) -> bool {
         self.watchers.is_empty() && self.held.is_empty() && self.rest.is_empty()
     }
@@ -100,6 +72,8 @@ impl Walks {
 #[derive(Default)]
 pub struct ListItems {
     values: VecDeque<Value>,
+    /// The walk under way, if any: a loop costs one allocation.
+    watcher: Option<Rc<Watcher>>,
     walks: Option<Box<Walks>>,
 }
 
@@ -356,8 +330,8 @@ impl ListItems {
         mut replace: impl FnMut(Value, &mut VecDeque<Value>, &VecDeque<Value>) -> bool,
     ) {
         self.join();
-        let walks = self.walks.as_deref();
-        let is_held = walks.is_some_and(|walks| !walks.held.is_empty());
+        let is_walked = self.is_walked();
+        let is_held = self.walks.as_ref().is_some_and(|w| !w.held.is_empty());
         let mut copies = VecDeque::new();
         if is_held {
             copies.extend(self.values.iter().map(Value::duplicate));
@@ -369,20 +343,20 @@ impl ListItems {
         while let Some(value) = old.pop_front() {
             let start = new.len();
             let kept = replace(value, &mut new, &old);
-            if walks.is_some() {
+            if is_walked {
                 places.push(if kept { start } else { NOWHERE });
             }
         }
-        if let Some(walks) = walks {
+        self.values = new;
+        if is_walked {
             let next = |at: usize| places[at..].iter().find(|&&to| to != NOWHERE);
-            walks.moved(
+            self.moved_by(
                 |at| places[at],
                 |at| next(at).copied().unwrap_or(NOWHERE),
                 |at| copies.get(at).map(Value::duplicate),
             );
         }
         copies.iter_mut().for_each(Value::clear);
-        self.values = new;
     }
 
     /// Turns the order around. A walk stays on its value and goes on with the one now behind it.
@@ -398,7 +372,7 @@ impl ListItems {
     pub fn reorder(&mut self, order: &[usize]) {
         self.join();
         debug_assert_eq!(order.len(), self.values.len());
-        if self.walks.is_some() {
+        if self.is_walked() {
             let mut places = vec![NOWHERE; order.len()];
             for (to, &from) in order.iter().enumerate() {
                 places[from] = to;
@@ -434,10 +408,8 @@ impl ListItems {
     pub fn unhold(&mut self, held: &Held) {
         if let Some(walks) = &mut self.walks {
             walks.held.retain(|other| !Rc::ptr_eq(other, &held.0));
-            if walks.is_idle() {
-                self.walks = None;
-            }
         }
+        self.drop_idle();
     }
 
     /// Ends a hold: the list has the held values and no others, in the order of `order`, which
@@ -481,8 +453,12 @@ impl ListItems {
             on: Cell::new(NOWHERE),
             at: Cell::new(at),
         });
-        let walks = self.walks.get_or_insert_default();
-        walks.watchers.push(Rc::clone(&watcher));
+        if self.watcher.is_none() {
+            self.watcher = Some(Rc::clone(&watcher));
+        } else {
+            let walks = self.walks.get_or_insert_default();
+            walks.watchers.push(Rc::clone(&watcher));
+        }
         Watch(watcher)
     }
 
@@ -524,27 +500,72 @@ impl ListItems {
 
     /// Ends a walk.
     pub fn unwatch(&mut self, Watch(watcher): &Watch) {
-        if let Some(walks) = &mut self.walks {
-            walks.watchers.retain(|other| !Rc::ptr_eq(other, watcher));
-            if walks.is_idle() {
-                self.walks = None;
-            }
+        let is_it = |other: &Rc<Watcher>| Rc::ptr_eq(other, watcher);
+        if self.watcher.as_ref().is_some_and(is_it) {
+            self.watcher = None;
+        } else if let Some(walks) = &mut self.walks {
+            walks.watchers.retain(|other| !is_it(other));
+        }
+        self.drop_idle();
+    }
+
+    #[inline]
+    fn drop_idle(&mut self) {
+        if self.walks.as_ref().is_some_and(|walks| walks.is_idle()) {
+            self.walks = None;
         }
     }
 
     /// Whether a registered walk or a hold is under way.
     #[inline]
     pub fn is_watched(&self) -> bool {
-        self.walks
-            .as_ref()
-            .is_some_and(|walks| !walks.watchers.is_empty() || !walks.held.is_empty())
+        self.watchers().next().is_some() || self.walks.as_ref().is_some_and(|w| !w.held.is_empty())
+    }
+
+    #[inline]
+    fn is_walked(&self) -> bool {
+        self.watcher.is_some() || self.walks.is_some()
+    }
+
+    fn watchers(&self) -> impl Iterator<Item = &Rc<Watcher>> {
+        let more = self.walks.iter().flat_map(|walks| &walks.watchers);
+        self.watcher.iter().chain(more)
+    }
+
+    /// The value at index `n` goes to `to(n)`, and a walk that would go on with it goes on at
+    /// `next(n)`. `copy` gives an owned copy of the value at an index, for one that goes nowhere.
+    fn moved_by(
+        &self,
+        to: impl Fn(usize) -> usize,
+        next: impl Fn(usize) -> usize,
+        copy: impl Fn(usize) -> Option<Value>,
+    ) {
+        fn go(place: &Cell<usize>, to: impl Fn(usize) -> usize) {
+            if place.get() != NOWHERE {
+                place.set(to(place.get()));
+            }
+        }
+        for watcher in self.watchers() {
+            go(&watcher.on, &to);
+            go(&watcher.at, &next);
+        }
+        for held in self.walks.iter().flat_map(|walks| &walks.held) {
+            for value in held.0.borrow_mut().iter_mut() {
+                if let HeldValue::At(at) = *value {
+                    *value = match to(at) {
+                        NOWHERE => HeldValue::Gone(copy(at).unwrap_or_default()),
+                        to => HeldValue::At(to),
+                    };
+                }
+            }
+        }
     }
 
     /// The value at index `n` goes to `to(n)`. Must be told before it goes.
     #[inline]
     fn moved(&self, to: impl Fn(usize) -> usize) {
-        if let Some(walks) = &self.walks {
-            walks.moved(&to, &to, |at| self.get(at).map(Value::duplicate));
+        if self.is_walked() {
+            self.moved_by(&to, &to, |at| self.get(at).map(Value::duplicate));
         }
     }
 
@@ -557,9 +578,9 @@ impl ListItems {
     /// The `count` values from `at` on go. A walk goes on with the value behind them.
     #[inline]
     fn leaves(&self, at: usize, count: usize) {
-        let Some(walks) = &self.walks else {
+        if !self.is_walked() {
             return;
-        };
+        }
         let end = at + count;
         let to = |n: usize| match n {
             _ if n < at => n,
@@ -571,7 +592,7 @@ impl ListItems {
             _ if n.max(end) < self.len() => n.max(end) - count,
             _ => NOWHERE,
         };
-        walks.moved(to, next, |at| self.get(at).map(Value::duplicate));
+        self.moved_by(to, next, |at| self.get(at).map(Value::duplicate));
     }
 }
 
