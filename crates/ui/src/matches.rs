@@ -356,14 +356,18 @@ impl<'a> SearchTarget<'a> {
     }
 }
 
-/// Line `n` of the buffer of `win`. Its length is known, so a call for each column of a row costs
-/// the same in a line of any length.
-unsafe fn line<'a>(win: LiveWindow<'_>, n: i32) -> &'a [u8] {
-    // SAFETY: `win` has a valid `w_buffer`, `n` is a valid line number, and the line has `len` bytes.
-    unsafe {
-        let (text, len) = memline::ml_get_with_length(win.read(win::BUFFER), n);
+/// Calls `f` with line `n` of the buffer that `win` shows now. The length of the line is known, so
+/// a call for each column of a row costs the same in a line of any length.
+#[inline]
+fn with_line<R>(win: LiveWindow<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+    let buf = win.buffer().expect("live window buffer");
+    // SAFETY: `buf` is a live `buf_T` on the main editor thread; the line has `len.max(0)` bytes
+    // that stay valid across `f` (no closure of this file calls memline).
+    let line_bytes = unsafe {
+        let (text, len) = memline::ml_get_with_length(buf.as_ptr(), n);
         core::slice::from_raw_parts(text, len.max(0) as usize)
-    }
+    };
+    f(line_bytes)
 }
 
 fn cluster_len(bytes: &[u8]) -> i32 {
@@ -864,18 +868,15 @@ pub(crate) fn prepare_search_hl_line(
     attr: &mut i32,
     from_match: &mut bool,
 ) -> bool {
-    // SAFETY: `win` is live, and buffer lines are
-    // NUL-terminated on the main editor thread.
-    unsafe {
-        let mut area = false;
-        let mut prepare_line_target = |mut target: SearchTarget<'_>| {
-            let is_global = target.is_global();
-            reset_search_for_line(target.search_mut());
-            if let Some(item_ref) = target.item_mut() {
-                item_ref.position = 0;
-            }
-            next_search_hl(win, target.reborrow(), n, min);
-            let line_bytes = line(win, n);
+    let mut area = false;
+    let mut prepare_line_target = |mut target: SearchTarget<'_>| {
+        let is_global = target.is_global();
+        reset_search_for_line(target.search_mut());
+        if let Some(item_ref) = target.item_mut() {
+            item_ref.position = 0;
+        }
+        next_search_hl(win, target.reborrow(), n, min);
+        with_line(win, n, |line_bytes| {
             *text = line_bytes.as_ptr().cast_mut();
             let s = target.search_mut();
             if s.line != 0 && s.line <= n {
@@ -888,14 +889,14 @@ pub(crate) fn prepare_search_hl_line(
                 }
                 area = true;
             }
-        };
+        });
+    };
 
-        prepare_line_target(SearchTarget::Global(global));
-        for item in &mut matches.list {
-            prepare_line_target(SearchTarget::Match(item));
-        }
-        area
+    prepare_line_target(SearchTarget::Global(global));
+    for item in &mut matches.list {
+        prepare_line_target(SearchTarget::Match(item));
     }
+    area
 }
 
 pub(crate) fn update_search_hl(
@@ -911,60 +912,56 @@ pub(crate) fn update_search_hl(
     last: &mut bool,
     from_match: &mut bool,
 ) -> i32 {
-    // SAFETY: `win` is live, and `*text` is a
-    // NUL-terminated buffer line on the main editor thread.
-    unsafe {
-        // These calculations are pure until a search step may run external services.
-        // Invalidate both caches at that boundary, even for a positional search.
-        let mut char_length = None;
-        let mut conceal_group = None;
+    // These calculations are pure until a search step may run external services.
+    // Invalidate both caches at that boundary, even for a positional search.
+    let mut char_length = None;
+    let mut conceal_group = None;
 
-        {
-            let mut update_target = |mut target: SearchTarget<'_>| {
-                if let Some(item_ref) = target.item_mut() {
-                    item_ref.position = 0;
-                }
-                let mut progressing = true;
-                while (!target.is_global() && progressing) || target.has_program() {
-                    let (start, end) = {
-                        let s = target.search();
-                        (s.start, s.end)
-                    };
-                    if start != MAXCOL && col >= start && col < end {
-                        let next = col.wrapping_add(
-                            *char_length
-                                .get_or_insert_with(|| cluster_len(line_tail(line(win, n), col))),
-                        );
-                        let is_global = target.is_global();
-                        {
-                            let s = target.search_mut();
-                            if s.end < next {
-                                s.end = next;
-                            }
-                            if is_global && s.cursor {
-                                s.current = window_attr(win, HLF_LC);
-                                if s.current != s.attr {
-                                    reovim_base::editor_globals::set_search_hl_has_cursor_lnum(n);
-                                }
-                            } else {
-                                s.current = s.attr;
-                            }
+    {
+        let mut update_target = |mut target: SearchTarget<'_>| {
+            if let Some(item_ref) = target.item_mut() {
+                item_ref.position = 0;
+            }
+            let mut progressing = true;
+            while (!target.is_global() && progressing) || target.has_program() {
+                let (start, end) = {
+                    let s = target.search();
+                    (s.start, s.end)
+                };
+                if start != MAXCOL && col >= start && col < end {
+                    let next = col.wrapping_add(*char_length.get_or_insert_with(|| {
+                        with_line(win, n, |line_bytes| cluster_len(line_tail(line_bytes, col)))
+                    }));
+                    let is_global = target.is_global();
+                    {
+                        let s = target.search_mut();
+                        if s.end < next {
+                            s.end = next;
                         }
-                        if let Some(item_ref) = target.item()
-                            && *conceal_group.get_or_insert_with(|| {
-                                boundary::reovim_group_syn_name2id(c"Conceal".as_ptr().cast())
-                            }) == item_ref.of.group
-                        {
-                            *concealed = if col == start { 2 } else { 1 };
-                            *conceal = item_ref.of.conceal;
+                        if is_global && s.cursor {
+                            s.current = window_attr(win, HLF_LC);
+                            if s.current != s.attr {
+                                reovim_base::editor_globals::set_search_hl_has_cursor_lnum(n);
+                            }
                         } else {
-                            *concealed = 0;
+                            s.current = s.attr;
                         }
-                    } else if col == end {
-                        target.search_mut().current = 0;
-                        next_search_hl(win, target.reborrow(), n, col);
-                        progressing = target.item().is_some_and(|item_ref| item_ref.position != 0);
-                        let line_bytes = line(win, n);
+                    }
+                    if let Some(item_ref) = target.item()
+                        && *conceal_group
+                            .get_or_insert_with(|| highlight_group::lookup_slice(b"Conceal"))
+                            == item_ref.of.group
+                    {
+                        *concealed = if col == start { 2 } else { 1 };
+                        *conceal = item_ref.of.conceal;
+                    } else {
+                        *concealed = 0;
+                    }
+                } else if col == end {
+                    target.search_mut().current = 0;
+                    next_search_hl(win, target.reborrow(), n, col);
+                    progressing = target.item().is_some_and(|item_ref| item_ref.position != 0);
+                    let continued = with_line(win, n, |line_bytes| {
                         *text = line_bytes.as_ptr().cast_mut();
                         char_length = None;
                         conceal_group = None;
@@ -981,51 +978,59 @@ pub(crate) fn update_search_hl(
                                 check_cur_search_hl(win, s);
                             }
                             advance_empty_match(s, line_bytes);
-                            continue;
+                            true
+                        } else {
+                            false
                         }
+                    });
+                    if continued {
+                        continue;
                     }
-                    break;
                 }
-            };
+                break;
+            }
+        };
 
-            let (below, above) = matches.list.split_at_mut(matches.below);
-            for item in below {
-                update_target(SearchTarget::Match(item));
-            }
-            if !global.regexp.prog.is_null() {
-                update_target(SearchTarget::Global(global));
-            }
-            for item in above {
-                update_target(SearchTarget::Match(item));
-            }
+        let (below, above) = matches.list.split_at_mut(matches.below);
+        for item in below {
+            update_target(SearchTarget::Match(item));
         }
-
-        *from_match = false;
-        let mut attr = global.current;
-        {
-            let mut collect_attr = |s: &Search, is_global: bool| {
-                if s.current != 0 {
-                    attr = s.current;
-                    *last = col.wrapping_add(1) >= s.end;
-                    *from_match = !is_global;
-                }
-            };
-
-            let (below, above) = matches.split();
-            for item in below {
-                collect_attr(&item.search, false);
-            }
-            collect_attr(global, true);
-            for item in above {
-                collect_attr(&item.search, false);
-            }
+        if !global.regexp.prog.is_null() {
+            update_target(SearchTarget::Global(global));
         }
-
-        if win.read(win::LIST) != 0 && !eol && line_tail(line(win, n), col).is_empty() {
-            attr = 0;
+        for item in above {
+            update_target(SearchTarget::Match(item));
         }
-        attr
     }
+
+    *from_match = false;
+    let mut attr = global.current;
+    {
+        let mut collect_attr = |s: &Search, is_global: bool| {
+            if s.current != 0 {
+                attr = s.current;
+                *last = col.wrapping_add(1) >= s.end;
+                *from_match = !is_global;
+            }
+        };
+
+        let (below, above) = matches.split();
+        for item in below {
+            collect_attr(&item.search, false);
+        }
+        collect_attr(global, true);
+        for item in above {
+            collect_attr(&item.search, false);
+        }
+    }
+
+    if win.read(win::LIST) != 0
+        && !eol
+        && with_line(win, n, |line_bytes| line_tail(line_bytes, col).is_empty())
+    {
+        attr = 0;
+    }
+    attr
 }
 
 /// Pure Safe Rust adjustment of `col` against wrap/skipcol/leftcol thresholds.
