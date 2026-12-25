@@ -1,11 +1,9 @@
-//! Pure Rust IPv4/IPv6 address conversion (`uv_ip4_addr`, `uv_ip4_name`, `uv_ip6_addr`, `uv_ip6_name`).
+//! Pure Rust IPv4/IPv6 address conversion (`uv_ip4_addr`, `uv_ip6_addr`).
 
 use core::ffi::{CStr, c_char, c_void};
 use core::net::{Ipv4Addr, Ipv6Addr};
-use std::io::Write;
 
 const EINVAL: i32 = 22;
-const ENOSPC: i32 = 28;
 const AF_INET: u8 = 2;
 #[cfg(target_os = "macos")]
 const AF_INET6: u8 = 30;
@@ -57,22 +55,6 @@ struct SockaddrIn6 {
 }
 
 use crate::ffi::libc_ext::if_nametoindex;
-
-fn format_ip_into(ip: impl core::fmt::Display, dst: &mut [u8]) -> i32 {
-    let mut tmp = [0u8; 64];
-    let mut cur = &mut tmp[..];
-    if write!(cur, "{ip}").is_err() {
-        return -ENOSPC;
-    }
-    let rem = cur.len();
-    let written = tmp.len() - rem;
-    if written + 1 > dst.len() {
-        return -ENOSPC;
-    }
-    dst[..written].copy_from_slice(&tmp[..written]);
-    dst[written] = 0;
-    0
-}
 
 fn parse_ip4_addr(text: &str, port: i32) -> Option<SockaddrIn> {
     let parsed = text.parse::<Ipv4Addr>().ok()?;
@@ -157,93 +139,36 @@ pub unsafe fn uv_ip6_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i3
     0
 }
 
-/// # Safety
-/// `src` must point to a readable `sockaddr_in`; `dst` must be writable for `size` bytes.
-pub unsafe fn uv_ip4_name(src: *const c_void, dst: *mut c_char, size: usize) -> i32 {
-    if src.is_null() || dst.is_null() || size == 0 {
-        return -ENOSPC;
-    }
-    // SAFETY: Caller guarantees `src` is a valid `sockaddr_in` and `dst` is writable for `size` bytes.
-    let (sin, out) = unsafe {
-        (
-            &*src.cast::<SockaddrIn>(),
-            core::slice::from_raw_parts_mut(dst.cast::<u8>(), size),
-        )
-    };
-    format_ip_into(Ipv4Addr::from(sin.sin_addr.to_ne_bytes()), out)
-}
-
-/// # Safety
-/// `src` must point to a readable `sockaddr_in6`; `dst` must be writable for `size` bytes.
-pub unsafe fn uv_ip6_name(src: *const c_void, dst: *mut c_char, size: usize) -> i32 {
-    if src.is_null() || dst.is_null() || size == 0 {
-        return -ENOSPC;
-    }
-    // SAFETY: Caller guarantees `src` is a valid `sockaddr_in6` and `dst` is writable for `size` bytes.
-    let (sin6, out) = unsafe {
-        (
-            &*src.cast::<SockaddrIn6>(),
-            core::slice::from_raw_parts_mut(dst.cast::<u8>(), size),
-        )
-    };
-    format_ip_into(Ipv6Addr::from(sin6.sin6_addr), out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn ip4_and_ip6_roundtrip() {
-        let mut s4 = SockaddrIn::default();
-        let mut s6 = SockaddrIn6::default();
-        let mut buf = [0 as c_char; 64];
-        // SAFETY: Buffers are properly sized and aligned.
-        unsafe {
-            assert_eq!(
-                uv_ip4_addr(c"127.0.0.1".as_ptr(), 8080, (&raw mut s4).cast()),
-                0
-            );
-            assert_eq!(u16::from_be(s4.sin_port), 8080);
-            assert_eq!(
-                uv_ip4_name((&raw const s4).cast(), buf.as_mut_ptr(), buf.len()),
-                0
-            );
-            assert_eq!(CStr::from_ptr(buf.as_ptr()), c"127.0.0.1");
+    fn ip4_and_ip6_parse() {
+        let s4 = parse_ip4_addr("127.0.0.1", 8080).unwrap();
+        assert_eq!(u16::from_be(s4.sin_port), 8080);
+        assert_eq!(
+            Ipv4Addr::from(s4.sin_addr.to_ne_bytes()),
+            Ipv4Addr::LOCALHOST
+        );
 
-            assert_eq!(uv_ip6_addr(c"::1".as_ptr(), 443, (&raw mut s6).cast()), 0);
-            assert_eq!(u16::from_be(s6.sin6_port), 443);
-            assert_eq!(
-                uv_ip6_name((&raw const s6).cast(), buf.as_mut_ptr(), buf.len()),
-                0
-            );
-            assert_eq!(CStr::from_ptr(buf.as_ptr()), c"::1");
+        let s6 = parse_ip6_addr("::1", 443).unwrap();
+        assert_eq!(u16::from_be(s6.sin6_port), 443);
+        assert_eq!(Ipv6Addr::from(s6.sin6_addr), Ipv6Addr::LOCALHOST);
 
-            assert_eq!(
-                uv_ip4_addr(c"999.0.0.1".as_ptr(), 80, (&raw mut s4).cast()),
-                -EINVAL
-            );
-            // Match libuv C: out-of-range ports wrap via `htons((uint16_t)port)`.
-            assert_eq!(
-                uv_ip4_addr(c"127.0.0.1".as_ptr(), 70000, (&raw mut s4).cast()),
-                0
-            );
-            assert_eq!(u16::from_be(s4.sin_port), 70000u32 as u16);
-            assert_eq!(
-                uv_ip4_addr(c"127.0.0.1".as_ptr(), -1, (&raw mut s4).cast()),
-                0
-            );
-            assert_eq!(u16::from_be(s4.sin_port), u16::MAX);
-            assert_eq!(
-                uv_ip6_addr(c"fe80::1%1".as_ptr(), 80, (&raw mut s6).cast()),
-                0
-            );
-            assert_eq!(s6.sin6_scope_id, 0);
-            assert_eq!(
-                uv_ip6_addr(c"fe80::1%".as_ptr(), 80, (&raw mut s6).cast()),
-                0
-            );
-            assert_eq!(s6.sin6_scope_id, 0);
-        }
+        assert!(parse_ip4_addr("999.0.0.1", 80).is_none());
+
+        // Match libuv C: out-of-range ports wrap via `htons((uint16_t)port)`.
+        let s4_hi = parse_ip4_addr("127.0.0.1", 70000).unwrap();
+        assert_eq!(u16::from_be(s4_hi.sin_port), 70000u32 as u16);
+
+        let s4_neg = parse_ip4_addr("127.0.0.1", -1).unwrap();
+        assert_eq!(u16::from_be(s4_neg.sin_port), u16::MAX);
+
+        let s6_num_zone = parse_ip6_addr("fe80::1%1", 80).unwrap();
+        assert_eq!(s6_num_zone.sin6_scope_id, 0);
+
+        let s6_empty_zone = parse_ip6_addr("fe80::1%", 80).unwrap();
+        assert_eq!(s6_empty_zone.sin6_scope_id, 0);
     }
 }
