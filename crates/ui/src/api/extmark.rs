@@ -6,7 +6,7 @@ use crate::{
     allocation::{self, Arena},
     decoration::{
         self, ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
-        ApiString as String, InlineData, InlineDecoration, NativeVec, Provider, VirtChunk,
+        ApiString as String, InlineData, InlineDecoration, NativeVec, VirtChunk,
     },
     decoration_lifecycle,
     event_args::ApiValue,
@@ -483,11 +483,6 @@ fn buf_line_len(buf: LiveBuffer<'_>, line_count: i32, row: i32) -> i32 {
     with_buf_line_bytes(buf, line_count, row, |bytes| bytes.len() as i32)
 }
 
-fn decor_put_sh(item: decoration::SignHighlight) -> u32 {
-    // SAFETY: Decoration pool mutation runs on the main editor thread.
-    unsafe { decoration::reovim_decor_put_sh(item) }
-}
-
 /// Whether the editor's decoration redraw state is drawing a window of `buf`, i.e. a
 /// decoration provider runs for it and may add ephemeral marks.
 fn decor_state_draws_buf(buf: LiveBuffer<'_>) -> bool {
@@ -631,8 +626,7 @@ fn hl_name_or_id(id: i32, hl_name: bool) -> Object {
     if !hl_name {
         return integer(i64::from(id));
     }
-    // SAFETY: Highlight name lookup runs on the main editor thread.
-    unsafe { decoration_lifecycle::reovim_hl_group_name(id, true) }
+    decoration_lifecycle::hl_group_name(id, true)
 }
 
 pub(crate) fn virtual_to_array(
@@ -717,11 +711,7 @@ fn mark_to_array(
         }
         let mut dict = helpers::arena_dict_of(arena.as_deref_mut(), 36usize, &pairs);
         let decor = crate::extmark::decor(start);
-        let arena_raw = helpers::arena_ptr(arena.as_deref_mut());
-        // SAFETY: `dict` has capacity 36 and `arena_raw` is null or an exclusively borrowed `Arena`.
-        unsafe {
-            decoration::reovim_decor_to_dict_legacy(&mut dict, decor, hl_name, arena_raw.cast());
-        }
+        decoration::decor_to_dict_legacy(&mut dict, decor, hl_name, arena.as_deref_mut());
         out.push(dictionary(dict));
     }
     helpers::arena_array_of(arena, &out)
@@ -943,34 +933,8 @@ pub(crate) fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: &mut Error
 }
 
 fn provider(ns: i64, opts: &mut ProviderOptions, _err: &mut Error) {
-    // SAFETY: Decoration provider registry access runs on the main thread and returns a non-null `Provider`.
-    let p = unsafe {
-        let p = decoration::reovim_get_decor_provider(ns as i32, true);
-        assert!(!p.is_null());
-        decoration::reovim_decor_provider_clear(p);
-        &mut *p
-    };
+    decoration::reset_decor_provider(ns as i32, &mut opts.refs);
     crate::screen::reovim_redraw_all_later(40);
-    let targets = [
-        &mut p.start,
-        &mut p.buffer,
-        &mut p.window,
-        &mut p.line,
-        &mut p.range,
-        &mut p.end,
-        &mut p.highlight,
-        &mut p.spell,
-        &mut p.conceal,
-    ];
-    for (slot, target) in opts.refs.iter_mut().zip(targets) {
-        if *slot != 0 && *slot != -2 {
-            *target = *slot;
-            *slot = -2;
-        }
-    }
-    p.state = 1;
-    p.hl_valid += 1;
-    p.hl_cached = false;
 }
 
 /// Validated virt_text chunk waiting to be translated into a `NativeVec<VirtChunk>`.
@@ -1050,7 +1014,13 @@ fn materialize_virt_text(parsed: &[ParsedChunk], width: Option<&mut i32>) -> Nat
             }),
             Some(s) => {
                 let text = translate_api_str(s);
-                w = w.wrapping_add(text_width(text) as i32);
+                let bytes = if text.is_null() {
+                    b"".as_slice()
+                } else {
+                    // SAFETY: `reovim_transstr` returns a live NUL-terminated heap string.
+                    unsafe { CStr::from_ptr(text.cast()).to_bytes() }
+                };
+                w = w.wrapping_add(text_width(bytes) as i32);
                 chunks.push(VirtChunk {
                     text,
                     highlight: c.highlight,
@@ -1361,26 +1331,23 @@ fn commit_persistent_mark(
     if active_vl.is_some() {
         decor_flags |= DECOR_FLAG_VIRT_LINES;
     }
-    // SAFETY: Virtual text/lines and `url` allocation transfer ownership into `decor` on the main thread.
-    let (allocated, url) = unsafe {
-        let mut allocated = ptr::null_mut();
-        if let Some(vt) = active_vt {
-            allocated = decoration_lifecycle::reovim_decor_put_vt(vt, allocated);
-        }
-        if let Some(vl) = active_vl {
-            allocated = decoration_lifecycle::reovim_decor_put_vt(vl, allocated);
-        }
-        let url = match spec.url_str {
-            Some(u) => helpers::string_cstr(u),
-            None => ptr::null_mut(),
-        };
-        (allocated, url)
+    let mut allocated = ptr::null_mut();
+    if let Some(vt) = active_vt {
+        allocated = decoration_lifecycle::put_vt(vt, allocated);
+    }
+    if let Some(vl) = active_vl {
+        allocated = decoration_lifecycle::put_vt(vl, allocated);
+    }
+    let url = match spec.url_str {
+        // SAFETY: `u` is the `url` option string the parsed `opts` dict holds for this call.
+        Some(u) => unsafe { helpers::string_cstr(u) },
+        None => ptr::null_mut(),
     };
 
     let mut indexed = u32::MAX;
     if spec.sign.flags & SIGN_FLAG_HAS_SIGN != 0 {
         spec.sign.next = indexed;
-        indexed = decor_put_sh(spec.sign);
+        indexed = decoration::decor_put_sh(spec.sign);
         if spec.sign.text[0] != 0 {
             decor_flags |= DECOR_FLAG_SIGN_TEXT;
         }
@@ -1396,7 +1363,7 @@ fn commit_persistent_mark(
         sh.highlight = extra_id;
         sh.flags = if hl_eol { HL_FLAG_EOL } else { 0 };
         sh.next = indexed;
-        indexed = decor_put_sh(sh);
+        indexed = decoration::decor_put_sh(sh);
         decor_flags |= DECOR_FLAG_HL;
     }
     if spec.hl.flags & HL_FLAG_CONCEAL_LINES != 0 {
@@ -1417,7 +1384,7 @@ fn commit_persistent_mark(
             let mut sh = sign_from_inline(spec.hl);
             sh.url = url;
             sh.next = indexed;
-            indexed = decor_put_sh(sh);
+            indexed = decoration::decor_put_sh(sh);
         }
         decor.ext = true;
         decor.data.ext = decoration::ExtDecoration {
@@ -1828,21 +1795,21 @@ fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Er
     }
 }
 
-fn text_width(p: *const u8) -> usize {
-    // SAFETY: `p` is a NUL-terminated translated string and width query runs on the main thread.
+fn text_width(bytes: &[u8]) -> usize {
+    // Empty translated text has no cell or option-dependent width.
+    if bytes.is_empty() {
+        return 0;
+    }
+    // SAFETY: Width options and unicode property/grapheme callbacks are live on the main thread.
     unsafe {
-        // Empty translated text has no cell or option-dependent width.
-        if *p == 0 {
-            return 0;
-        }
         let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_string_cells(
-            p,
-            0,
-            false,
-            &widths,
-            crate::options::host::unicode_property(),
-            crate::grapheme::utf8proc_grapheme_break_stateful,
+        let table = widths.as_table();
+        let property = crate::options::host::unicode_property();
+        crate::unicode::string_cells_slice::<false>(
+            bytes,
+            &table,
+            |ch| property(ch),
+            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
             reovim_base::live_state::arabic_shaping(),
         )
     }
@@ -1853,13 +1820,6 @@ fn text_width(p: *const u8) -> usize {
 /// `reovim_api_extmark_host` from the retired `api/extmark.c`; every scalar is the
 /// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).
 macro_rules! entry {
-    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `api/extmark.c`.
-        pub unsafe extern "C" fn $name($($arg:$ty),*) -> $ret {
-            $body
-        }
-    };
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
         /// # Safety
         /// Retains the C entry point of the retired `api/extmark.c`.
@@ -1871,33 +1831,20 @@ macro_rules! entry {
 }
 macro_rules! entry_export {
     ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `api/extmark.c`.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg:$ty),*) -> $ret {
+        pub extern "C" fn $name($($arg:$ty),*) -> $ret {
             $body
         }
     };
 }
-entry!("api_extmark_free_all_mem",entry_api_extmark_free_all_mem,safe,()->(),free_all());
 entry_export!("nvim_create_namespace",entry_nvim_create_namespace,safe,(name:String)->i64,create_namespace(name));
 entry!("nvim_get_namespaces",entry_nvim_get_namespaces,(arena:*mut Arena)->Dict,namespaces(arena.as_mut()));
-/// # Safety
-/// Retains the C entry point of the retired `api/extmark.c`.
-pub unsafe extern "C" fn entry_describe_ns(ns: i32, unknown: *const u8) -> *const u8 {
-    describe(ns, unknown)
-}
-pub extern "C" fn entry_ns_initialized(ns: u32) -> bool {
-    valid(ns)
-}
-entry!("virt_text_to_array",entry_virt_text_to_array,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array,virtual_to_array(vt,hl_name,arena.as_mut()));
 entry!("nvim_buf_get_extmark_by_id",entry_nvim_buf_get_extmark_by_id,(buf:i32,ns:i64,id:i64,opts:*const GetOne,arena:*mut Arena,err:*mut Error)->Array,get_one(buf,ns,id,&*opts,arena.as_mut(),&mut *err));
 entry!("nvim_buf_get_extmarks",entry_nvim_buf_get_extmarks,(buf:i32,ns:i64,start:Object,end:Object,opts:*const GetMany,arena:*mut Arena,err:*mut Error)->Array,get_many(buf,ns,start,end,&*opts,arena.as_mut(),&mut *err));
 entry!("nvim_buf_set_extmark",entry_nvim_buf_set_extmark,(buf:i32,ns:i64,line:i64,col:i64,opts:*mut SetOptions,err:*mut Error)->i64,set_mark(buf,ns,line,col,&*opts,&mut *err));
 entry!("nvim_buf_del_extmark",entry_nvim_buf_del_extmark,(buf:i32,ns:i64,id:i64,err:*mut Error)->bool,del(buf,ns,id,&mut *err));
 entry!("nvim_buf_clear_namespace",entry_nvim_buf_clear_namespace,(buf:i32,ns:i64,start:i64,end:i64,err:*mut Error)->(),clear(buf,ns,start,end,&mut *err));
 entry!("nvim_set_decoration_provider",entry_nvim_set_decoration_provider,(ns:i64,opts:*mut ProviderOptions,err:*mut Error)->(),provider(ns,&mut *opts,&mut *err));
-entry!("parse_virt_text",entry_parse_virt_text,(chunks:Array,err:*mut Error,width:*mut i32)->NativeVec<VirtChunk>,parse_text(chunks,&mut *err,width.as_mut()));
 entry!("nvim__buf_debug_extmarks",entry_nvim_buf_debug_extmarks,(buf:i32,keys:bool,dot:bool,err:*mut Error)->String,debug(buf,keys,dot,&mut *err));
 entry!("nvim__ns_set",entry_nvim_ns_set,(ns:i64,opts:*const NamespaceOptions,err:*mut Error)->(),ns_set(ns,&*opts,&mut *err));
 entry!("nvim__ns_get",entry_nvim_ns_get,(ns:i64,arena:*mut Arena,err:*mut Error)->NamespaceOptions,ns_get(ns,arena.as_mut(),&mut *err));
@@ -2747,7 +2694,7 @@ pub fn apply_diag_show_batch(
             && let Some(mut sh) = sign_templates[sev_idx]
         {
             sh.next = u32::MAX;
-            let indexed = decor_put_sh(sh);
+            let indexed = decoration::decor_put_sh(sh);
             let mut decor_flags = 0u16;
             if sh.text[0] != 0 {
                 decor_flags |= DECOR_FLAG_SIGN_TEXT;

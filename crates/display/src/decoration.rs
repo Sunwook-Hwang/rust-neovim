@@ -337,7 +337,12 @@ fn invoke(
                 })
             && should_report
         {
-            crate::decoration_diagnostic::report(ns, name, error.message);
+            let message = if error.message.is_null() {
+                b"".as_slice()
+            } else {
+                core::ffi::CStr::from_ptr(error.message.cast()).to_bytes()
+            };
+            crate::decoration_diagnostic::report(ns, name, message);
         }
         clear_api_error(&mut error);
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(ret);
@@ -429,16 +434,6 @@ fn providers_invoke_conceal_line(win: LiveWindow<'_>, row: i32) -> bool {
         i += 1;
     }
     native || key_count(h, win) > keys
-}
-/// # Safety
-/// Window and host point to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
-    window: *mut c_void,
-    row: i32,
-) -> bool {
-    // SAFETY: Caller guarantees `window` points to a live `win_T`.
-    let win = unsafe { LiveWindow::from_raw(window) }.expect("non-null window");
-    providers_invoke_conceal_line(win, row)
 }
 fn providers_start() {
     let h = &DecorProviders;
@@ -737,15 +732,40 @@ pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl() {
 pub extern "C" fn reovim_get_decor_provider(namespace: i32, force: bool) -> *mut Provider {
     crate::decoration_provider::get_or_insert_provider_ptr(namespace, force)
 }
-/// # Safety
-/// Provider is null or native-owned storage; host points to the editor.
-pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider) {
-    if p.is_null() {
-        return;
-    }
-    // SAFETY: `p` is non-null and points to a live `Provider` on the main thread.
-    unsafe {
-        (*p).clear_lua_refs(|r| crate::upcalls::reovim_lua_free_ref(r));
+/// Resets (or creates) the decoration provider for `namespace`, freeing any prior Lua refs
+/// outside the provider lock and installing the new refs from `refs`.
+pub fn reset_decor_provider(namespace: i32, refs: &mut [i32; 9]) {
+    let mut old_refs = [LUA_NOREF; 8];
+    let mut old_len = 0usize;
+    crate::decoration_provider::with_or_insert_provider_mut(namespace, |p| {
+        p.clear_lua_refs(|r| {
+            old_refs[old_len] = r;
+            old_len += 1;
+        });
+        let targets = [
+            &mut p.start,
+            &mut p.buffer,
+            &mut p.window,
+            &mut p.line,
+            &mut p.range,
+            &mut p.end,
+            &mut p.highlight,
+            &mut p.spell,
+            &mut p.conceal,
+        ];
+        for (slot, target) in refs.iter_mut().zip(targets) {
+            if *slot != 0 && *slot != LUA_NOREF {
+                *target = *slot;
+                *slot = LUA_NOREF;
+            }
+        }
+        p.state = ACTIVE;
+        p.hl_valid += 1;
+        p.hl_cached = false;
+    });
+    for &r in &old_refs[..old_len] {
+        // SAFETY: Freed Lua refs were previously owned by the provider on the main thread.
+        unsafe { crate::upcalls::reovim_lua_free_ref(r) };
     }
 }
 /// # Safety
@@ -826,7 +846,10 @@ impl Decorations {
     #[inline(always)]
     pub unsafe fn meta_total(&self, buffer: *mut c_void, index: i32) -> u32 {
         // SAFETY: Caller guarantees `buffer` is a live `buf_T` pointer.
-        unsafe { crate::decoration_retired::meta_total(buffer, index) }
+        let Some(buf) = (unsafe { LiveBuffer::from_raw(buffer) }) else {
+            return 0;
+        };
+        crate::decoration_retired::meta_total(buf, index as usize)
     }
     #[inline(always)]
     pub fn grids(&self) -> *const c_void {
@@ -890,9 +913,8 @@ fn virt_text_iter<'a>(head: *const VirtText) -> VirtTextIter<'a> {
     }
 }
 
-/// # Safety
-/// Host points to native decoration storage.
-pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
+/// Inserts `item` into the main-thread `decor_items` pool (reusing a freelist slot if available).
+pub fn decor_put_sh(item: SignHighlight) -> u32 {
     let h = &Decorations;
     let index = h.freelist();
     if index != INVALID_DECOR {
@@ -907,6 +929,11 @@ pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
         index
     }
 }
+/// # Safety
+/// Host points to native decoration storage.
+pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
+    decor_put_sh(item)
+}
 fn free_owned_range(range: &mut DecorRange) {
     if !range.owned {
         return;
@@ -917,39 +944,38 @@ fn free_owned_range(range: &mut DecorRange) {
             crate::allocation::reovim_xfree(range.data.sign.url.cast_mut().cast());
         } else if range.kind == 2 {
             let vt = range.data.virtual_text;
-            reovim_clear_virttext(ptr::addr_of_mut!((*vt).data.text));
+            clear_virttext(&mut (*vt).data.text);
             crate::allocation::reovim_xfree(vt.cast());
         }
     }
+}
+pub(crate) fn clear_virttext(text: &mut NativeVec<VirtChunk>) {
+    clear_native_vec(text, |chunk| {
+        // SAFETY: `chunk.text` was allocated via `xmalloc`/string translation and is owned by `text`.
+        unsafe { crate::allocation::reovim_xfree(chunk.text.cast()) };
+    });
 }
 /// # Safety
 /// Text points to a native-owned vector of native-owned chunks.
 pub unsafe extern "C" fn reovim_clear_virttext(text: *mut NativeVec<VirtChunk>) {
     // SAFETY: `text` points to a valid `NativeVec<VirtChunk>` owning its chunk strings and array.
-    unsafe {
-        clear_native_vec(&mut *text, |chunk| {
-            crate::allocation::reovim_xfree(chunk.text.cast());
-        });
-    }
+    unsafe { clear_virttext(&mut *text) };
+}
+pub(crate) fn clear_virtlines(lines: &mut NativeVec<VirtLine>) {
+    clear_native_vec(lines, |vl| {
+        clear_virttext(&mut vl.line);
+    });
 }
 /// # Safety
-/// Lines points to a native-owned vector of native-owned virtual lines.
-pub unsafe extern "C" fn reovim_clear_virtlines(lines: *mut NativeVec<VirtLine>) {
-    // SAFETY: `lines` points to a valid `NativeVec<VirtLine>` owning its inner `VirtChunk` vectors.
-    unsafe {
-        clear_native_vec(&mut *lines, |vl| {
-            reovim_clear_virttext(&raw mut vl.line);
-        });
-    }
-}
-fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
-    // SAFETY: `vt` and `first` reference live decoration chains owned by the editor.
+/// `vt` must be null or a valid owned `VirtText` linked list; `first` must reference a live sign chain.
+unsafe fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
+    // SAFETY: Caller guarantees `vt` and `first` reference live decoration chains owned by the editor.
     unsafe {
         while !vt.is_null() {
             if (*vt).flags & 1 != 0 {
-                reovim_clear_virtlines(ptr::addr_of_mut!((*vt).data.lines));
+                clear_virtlines(&mut (*vt).data.lines);
             } else {
-                reovim_clear_virttext(ptr::addr_of_mut!((*vt).data.text));
+                clear_virttext(&mut (*vt).data.text);
             }
             let old = vt;
             vt = (*vt).next;
@@ -1015,7 +1041,8 @@ fn decor_free(decor: InlineDecoration) {
             index = sh.next;
         }
     } else {
-        free_inner(h, ext.virtual_text, ext.sign_index);
+        // SAFETY: `ext` owns `virtual_text` and `sign_index` on the main editor thread.
+        unsafe { free_inner(h, ext.virtual_text, ext.sign_index) };
     }
 }
 /// # Safety
@@ -1027,7 +1054,8 @@ fn decor_check_to_be_deleted() {
     debug_assert!(!with_decor_state(|state| state.running_provider));
     let pending_virt = crate::decoration_retired::take_pending_virt();
     let pending_sign = crate::decoration_retired::take_pending_sign();
-    free_inner(&Decorations, pending_virt, pending_sign);
+    // SAFETY: Deferred decoration chains were detached for cleanup on the main editor thread.
+    unsafe { free_inner(&Decorations, pending_virt, pending_sign) };
     with_decor_state(|state| state.window = ptr::null_mut());
 }
 pub extern "C" fn reovim_decor_check_to_be_deleted() {
@@ -1150,7 +1178,13 @@ fn inline_sign(item: InlineHighlight) -> SignHighlight {
 pub extern "C" fn reovim_decor_sh_from_inline(item: InlineHighlight) -> SignHighlight {
     inline_sign(item)
 }
-fn redraw_sign(_h: &Decorations, buffer: LiveBuffer<'_>, row1: i32, row2: i32, sh: SignHighlight) {
+pub(crate) fn redraw_sign(
+    _h: &Decorations,
+    buffer: LiveBuffer<'_>,
+    row1: i32,
+    row2: i32,
+    sh: SignHighlight,
+) {
     // SAFETY: `buffer` is a live `buf_T` and window/screen redraw hooks run on the main thread.
     unsafe {
         if (sh.highlight != 0 || !sh.url.is_null() || sh.flags & (1 | 16 | 32 | 64) != 0)
@@ -1181,18 +1215,6 @@ fn redraw_sign(_h: &Decorations, buffer: LiveBuffer<'_>, row1: i32, row2: i32, s
             );
         }
     }
-}
-/// # Safety
-/// Buffer and host belong to the active editor.
-pub unsafe extern "C" fn reovim_decor_redraw_sh(
-    buffer: *mut c_void,
-    row1: i32,
-    row2: i32,
-    sh: SignHighlight,
-) {
-    // SAFETY: Caller passes a live buffer pointer.
-    let buf = unsafe { LiveBuffer::from_raw(buffer) }.expect("non-null buffer");
-    redraw_sign(&Decorations, buf, row1, row2, sh);
 }
 #[inline]
 fn redraw_virt_target_line(row1: i32, flags: u8) -> (bool, i32) {
@@ -1283,7 +1305,7 @@ fn recompute_number_width(_h: &Decorations, buffer: LiveBuffer<'_>, unplace: boo
         }
     }
 }
-fn put_sign(
+pub(crate) fn put_sign(
     h: &Decorations,
     buffer: &mut LiveBufferMut<'_>,
     sh: &mut SignHighlight,
@@ -1297,23 +1319,6 @@ fn put_sign(
             recompute_number_width(h, buffer.as_ref(), false);
         }
     }
-}
-/// # Safety
-/// Buffer, sign and host belong to the active editor.
-pub unsafe extern "C" fn reovim_buf_put_decor_sh(
-    buffer: *mut c_void,
-    sh: *mut SignHighlight,
-    row1: i32,
-    row2: i32,
-) {
-    // SAFETY: Caller passes a live writable `buf_T` and writable `SignHighlight`.
-    let (mut buf, sh_ref) = unsafe {
-        (
-            LiveBufferMut::from_raw(buffer).expect("non-null buffer"),
-            &mut *sh,
-        )
-    };
-    put_sign(&Decorations, &mut buf, sh_ref, row1, row2);
 }
 /// # Safety
 /// Buffer, decoration and host belong to the active editor.
@@ -1341,7 +1346,7 @@ pub unsafe extern "C" fn reovim_buf_put_decor(
         }
     }
 }
-fn remove_sign(
+pub(crate) fn remove_sign(
     h: &Decorations,
     buffer: &mut LiveBufferMut<'_>,
     row1: i32,
@@ -1357,23 +1362,6 @@ fn remove_sign(
             buffer.write(BUF_SIGN_MAX, 0);
         }
     }
-}
-/// # Safety
-/// Buffer, sign and host belong to the active editor.
-pub unsafe extern "C" fn reovim_buf_remove_decor_sh(
-    buffer: *mut c_void,
-    row1: i32,
-    row2: i32,
-    sh: *mut SignHighlight,
-) {
-    // SAFETY: Caller passes a live writable `buf_T` and readable `SignHighlight`.
-    let (mut buf, sh_ref) = unsafe {
-        (
-            LiveBufferMut::from_raw(buffer).expect("non-null buffer"),
-            &*sh,
-        )
-    };
-    remove_sign(&Decorations, &mut buf, row1, row2, sh_ref);
 }
 /// # Safety
 /// Buffer, decoration and host belong to the active editor.
@@ -1833,9 +1821,7 @@ pub(crate) fn add_virtual_ptr(
 /// Adds `vt` to the editor's redraw state as a range that owns it: the text moves to the
 /// decoration heap and is freed with the range.
 pub fn decor_range_add_owned_virt(start: MarkPos, end: MarkPos, vt: VirtText) {
-    // SAFETY: `reovim_decor_put_vt` copies `vt` into a fresh heap `VirtText`; the range takes
-    // ownership of it (and of the chunks `vt` owns) and frees both in `free_owned_range`.
-    let text = unsafe { crate::decoration_lifecycle::reovim_decor_put_vt(vt, ptr::null_mut()) };
+    let text = crate::decoration_lifecycle::put_vt(vt, ptr::null_mut());
     with_decor_state(|state| {
         add_virtual_ptr(
             &Decorations,
@@ -2035,15 +2021,6 @@ fn pack_state_inner(state: &mut DecorState) {
     state.indices.size = new_count;
     state.future_begin = new_future as i32;
 }
-
-pub unsafe extern "C" fn pack_state(state: *mut DecorState) {
-    // SAFETY: Caller passes a writable `DecorState`.
-    let state_ref = unsafe { &mut *state };
-    pack_state_inner(state_ref);
-}
-/// # Safety
-/// State references a native decoration range index vector.
-pub use pack_state as reovim_decor_state_pack;
 pub(crate) fn redraw_start(
     h: &Decorations,
     window: LiveWindow<'_>,
@@ -2643,7 +2620,7 @@ fn sign_sort_order(
     (b_priority, b_id, b_add_id).cmp(&(a_priority, a_id, a_add_id))
 }
 
-fn compare_sign_keys(
+pub(crate) fn compare_sign_keys(
     a_priority: u16,
     a_id: u32,
     a_add_id: i32,
@@ -2656,24 +2633,6 @@ fn compare_sign_keys(
         core::cmp::Ordering::Equal => 0,
         core::cmp::Ordering::Greater => 1,
     }
-}
-/// # Safety
-/// Inputs reference live native SignItem values and their sign decorations.
-pub unsafe extern "C" fn reovim_sign_item_cmp(first: *const c_void, second: *const c_void) -> i32 {
-    // SAFETY: Caller passes valid `SignItem` pointers with non-null `sign` payloads.
-    let (a, b, sa, sb) = unsafe {
-        let a = &*first.cast::<SignItem>();
-        let b = &*second.cast::<SignItem>();
-        (a, b, &*a.sign, &*b.sign)
-    };
-    compare_sign_keys(
-        sa.priority,
-        a.id,
-        sa.sign_add_id,
-        sb.priority,
-        b.id,
-        sb.sign_add_id,
-    )
 }
 
 /// Runs `f` over the live sign items of the decoration table.
@@ -2689,9 +2648,7 @@ pub fn decor_sign(decor: InlineDecoration) -> Option<SignHighlight> {
     find_sign_index(items, ext.sign_index).map(|idx| items[idx])
 }
 
-/// # Safety
-/// Decoration and host reference live native sign chains.
-pub unsafe extern "C" fn reovim_decor_find_sign(decor: InlineDecoration) -> *mut SignHighlight {
+pub(crate) fn decor_find_sign(decor: InlineDecoration) -> *mut SignHighlight {
     let Ok(ext) = decode_inline_decoration(decor) else {
         return ptr::null_mut();
     };
@@ -2961,25 +2918,6 @@ pub fn buf_signcols_count_range(
     buffer.write(BUF_SIGN_COUNT, histogram);
     buffer.write(BUF_SIGN_MAX, maximum);
 }
-
-/// # Safety
-/// Buffer and host reference native sign counters and marktree storage.
-pub unsafe extern "C" fn reovim_buf_signcols_count_range(
-    buffer: *mut c_void,
-    row1: i32,
-    row2: i32,
-    add: i32,
-    clear: i32,
-) {
-    // SAFETY: Caller passes a live writable `buf_T` pointer.
-    let mut buf = unsafe { LiveBufferMut::from_raw(buffer) }.expect("non-null buffer");
-    let recount = match clear {
-        -1 => SignRecount::Enter,
-        0 => SignRecount::Added(add),
-        _ => SignRecount::Leave,
-    };
-    buf_signcols_count_range(&mut buf, row1, row2, recount);
-}
 /// # Safety
 /// Window, line vector and host reference live native decoration and fold storage.
 pub unsafe extern "C" fn reovim_decor_virt_lines(
@@ -3150,13 +3088,12 @@ const VIRT_TEXT_POS_CSTRS: [&core::ffi::CStr; 6] = [
     c"win_col",
 ];
 
-/// # Safety
-/// Caller has provided enough native dictionary capacity; arena and decorations remain live.
-pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
-    dict: *mut ApiDict,
+/// Populates `dict` with legacy decoration fields for `decor` (caller must provide enough capacity).
+pub fn decor_to_dict_legacy(
+    dict: &mut ApiDict,
     decor: InlineDecoration,
     highlight_name: bool,
-    arena: *mut c_void,
+    arena: Option<&mut reovim_base::allocation::Arena>,
 ) {
     let h = &Decorations;
     let default_sign = inline_sign(InlineHighlight {
@@ -3197,15 +3134,15 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
             hl = inline_sign(inline_hl);
         }
     }
-    // SAFETY: Caller passes a writable `ApiDict`, live `Arena`, and valid union payloads in `text`/`lines`.
+    let arena_ptr: *mut c_void = arena.map_or(ptr::null_mut(), |a| ptr::from_mut(a).cast());
+    // SAFETY: `arena_ptr` is null or exclusively borrowed for this call, and `text`/`lines` union tags match `flags`.
     unsafe {
-        let dict = &mut *dict;
         if hl.highlight != 0 {
             put(
                 h,
                 dict,
                 c"hl_group",
-                crate::decoration_lifecycle::reovim_hl_group_name(hl.highlight, highlight_name),
+                crate::decoration_lifecycle::hl_group_name(hl.highlight, highlight_name),
             );
             put(h, dict, c"hl_eol", boolean(hl.flags & 2 != 0));
             priority = hl.priority as i32;
@@ -3217,7 +3154,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                 h,
                 dict,
                 c"conceal",
-                crate::decoration_retired::arena_text(arena, buf.as_ptr()),
+                crate::decoration_retired::arena_text(arena_ptr, buf.as_ptr()),
             );
         }
         if hl.flags & 128 != 0 {
@@ -3253,7 +3190,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
                         text.data.text,
                         highlight_name,
-                        arena.cast(),
+                        arena_ptr.cast(),
                     ),
                 ),
             );
@@ -3275,7 +3212,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
         if let Some(lines) = lines {
             let virt_lines = native_vec_slice(&lines.data.lines);
             let mut chunks = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
-                arena.cast(),
+                arena_ptr.cast(),
                 virt_lines.len(),
             );
             let mut flags = 0;
@@ -3287,7 +3224,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
                             line.line,
                             highlight_name,
-                            arena.cast(),
+                            arena_ptr.cast(),
                         );
                     *slot = array_object(value);
                     chunks.size += 1;
@@ -3315,7 +3252,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                     h,
                     dict,
                     c"sign_text",
-                    crate::decoration_retired::arena_text(arena, buf.as_ptr()),
+                    crate::decoration_retired::arena_text(arena_ptr, buf.as_ptr()),
                 );
             }
             if !sign.sign_name.is_null() {
@@ -3337,7 +3274,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                         h,
                         dict,
                         name,
-                        crate::decoration_lifecycle::reovim_hl_group_name(value, highlight_name),
+                        crate::decoration_lifecycle::hl_group_name(value, highlight_name),
                     );
                 }
             }

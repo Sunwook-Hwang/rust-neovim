@@ -3,12 +3,9 @@ use crate::allocation;
 use crate::decoration::{self, ApiObject, DecorRange, DecorState, VirtText};
 use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::{LiveWindow, win};
-/// # Safety
-/// Text payload is transferred into Native-owned allocated decoration storage.
-pub unsafe extern "C" fn reovim_decor_put_vt(
-    mut text: VirtText,
-    next: *mut VirtText,
-) -> *mut VirtText {
+/// Allocates a `VirtText` node in native editor storage and links `next` as its successor.
+pub fn put_vt(mut text: VirtText, next: *mut VirtText) -> *mut VirtText {
+    // SAFETY: `reovim_xmalloc` allocates writable storage sized for `VirtText`.
     unsafe {
         let data = allocation::reovim_xmalloc(core::mem::size_of::<VirtText>()).cast::<VirtText>();
         text.next = next;
@@ -16,12 +13,9 @@ pub unsafe extern "C" fn reovim_decor_put_vt(
         data
     }
 }
-/// # Safety
-/// State is exclusively mutable and its window may be cleared.
-pub unsafe extern "C" fn reovim_decor_redraw_end(state: *mut DecorState) {
-    unsafe {
-        (*state).window = ptr::null_mut();
-    }
+/// Clears the active redraw window on `state`.
+pub(crate) fn redraw_end(state: &mut DecorState) {
+    state.window = ptr::null_mut();
 }
 /// # Safety
 /// State vectors exclusively own their Native allocations.
@@ -53,27 +47,19 @@ pub unsafe extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void) {
         }
     }
 }
-/// # Safety
-/// Range points at a live Native-compatible decoration range.
-pub unsafe extern "C" fn reovim_decor_virt_pos(range: *const DecorRange) -> bool {
-    unsafe { (*range).kind == 2 || (*range).kind == 4 }
+/// Whether `range` has a virtual-text or UI-watched position.
+pub(crate) fn virt_pos(range: &DecorRange) -> bool {
+    range.kind == 2 || range.kind == 4
 }
-/// # Safety
-/// Range payload agrees with its kind; virtual text remains live.
-pub unsafe extern "C" fn reovim_decor_virt_pos_kind(range: *const DecorRange) -> i32 {
-    unsafe {
-        match (*range).kind {
-            2 => (*(*range).data.virtual_text).position,
-            4 => (*range).data.watched.position,
-            _ => 0,
-        }
-    }
+/// Virtual-text position kind of `range`.
+pub(crate) fn virt_pos_kind(range: &DecorRange) -> i32 {
+    decoration::position_kind(range)
 }
-/// # Safety
-/// Highlight-name service returns a borrowed Native NUL-terminated name.
-pub unsafe extern "C" fn reovim_hl_group_name(id: i32, name: bool) -> ApiObject {
-    unsafe {
-        if name {
+/// Returns the highlight group name (when `name` is true) or numeric ID as an `ApiObject`.
+pub fn hl_group_name(id: i32, name: bool) -> ApiObject {
+    if name {
+        // SAFETY: Highlight-name service returns a borrowed NUL-terminated name on the main thread.
+        unsafe {
             let text = crate::highlight_group::boundary::reovim_group_syn_id2name(id);
             ApiObject {
                 kind: 4,
@@ -84,11 +70,11 @@ pub unsafe extern "C" fn reovim_hl_group_name(id: i32, name: bool) -> ApiObject 
                     },
                 },
             }
-        } else {
-            ApiObject {
-                kind: 2,
-                data: decoration::ApiData { integer: id as i64 },
-            }
+        }
+    } else {
+        ApiObject {
+            kind: 2,
+            data: decoration::ApiData { integer: id as i64 },
         }
     }
 }

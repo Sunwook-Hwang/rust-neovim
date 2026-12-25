@@ -29,20 +29,17 @@ pub(crate) fn format_provider_diagnostics(
     (log_msg, scheduled_msg)
 }
 
-pub(crate) fn report(namespace: i32, name: &CStr, message: *const u8) {
-    // SAFETY: Caller passes a live NUL-terminated `message` and `describe_ns` returns a live C string on the main thread.
-    let (ns_bytes, message_bytes) = unsafe {
+pub(crate) fn report(namespace: i32, name: &CStr, message: &[u8]) {
+    // SAFETY: `describe_ns` returns a live NUL-terminated C string on the main thread.
+    let ns_bytes = unsafe {
         let ns = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_describe_ns_native(
             namespace,
             c"(UNKNOWN PLUGIN)".as_ptr().cast(),
         );
-        (
-            CStr::from_ptr(ns.cast()).to_bytes(),
-            CStr::from_ptr(message.cast()).to_bytes(),
-        )
+        CStr::from_ptr(ns.cast()).to_bytes()
     };
     let (log_msg, mut scheduled_msg) =
-        format_provider_diagnostics(name.to_bytes(), ns_bytes, message_bytes);
+        format_provider_diagnostics(name.to_bytes(), ns_bytes, message);
     let log_text = CStr::from_bytes_until_nul(&log_msg).unwrap_or(c"");
     // LOGLVL_ERR
     crate::logging::log_bytes(4, c"reovim_provider_log", 40, log_text.to_bytes());

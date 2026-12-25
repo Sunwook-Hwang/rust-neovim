@@ -302,6 +302,18 @@ impl ProviderRegistry {
         self.items.get_mut(index).map(OwnedProvider::as_mut)
     }
 
+    pub(crate) fn get_or_insert_mut(&mut self, namespace: i32) -> &mut Provider {
+        if let Some(pos) = self
+            .items
+            .iter()
+            .position(|item| item.as_ref().namespace == namespace)
+        {
+            return self.items[pos].as_mut();
+        }
+        self.items.push(OwnedProvider::new(namespace));
+        self.items.last_mut().expect("just pushed").as_mut()
+    }
+
     pub(crate) fn get_or_insert_ptr(&mut self, namespace: i32, force: bool) -> *mut Provider {
         for item in &mut self.items {
             if item.as_ref().namespace == namespace {
@@ -358,6 +370,13 @@ pub(crate) fn with_provider_mut<R>(index: usize, f: impl FnOnce(&mut Provider) -
     lock_providers().get_mut(index).map(f)
 }
 
+pub(crate) fn with_or_insert_provider_mut<R>(
+    namespace: i32,
+    f: impl FnOnce(&mut Provider) -> R,
+) -> R {
+    f(lock_providers().get_or_insert_mut(namespace))
+}
+
 pub(crate) fn get_or_insert_provider_ptr(namespace: i32, force: bool) -> *mut Provider {
     lock_providers().get_or_insert_ptr(namespace, force)
 }
@@ -380,17 +399,15 @@ pub(crate) fn drain_all_providers() -> Vec<OwnedProvider> {
 
 pub use crate::decoration::{
     reovim_decor_free_all_mem as decor_free_all_mem,
-    reovim_decor_provider_clear as decor_provider_clear,
     reovim_decor_provider_invalidate_hl as decor_provider_invalidate_hl,
     reovim_decor_providers_invoke_buf as decor_providers_invoke_buf,
-    reovim_decor_providers_invoke_conceal_line as decor_providers_invoke_conceal_line,
     reovim_decor_providers_invoke_end as decor_providers_invoke_end,
     reovim_decor_providers_invoke_line as decor_providers_invoke_line,
     reovim_decor_providers_invoke_range as decor_providers_invoke_range,
     reovim_decor_providers_invoke_spell as decor_providers_invoke_spell,
     reovim_decor_providers_invoke_win as decor_providers_invoke_win,
     reovim_decor_providers_start as decor_providers_start,
-    reovim_get_decor_provider as get_decor_provider,
+    reovim_get_decor_provider as get_decor_provider, reset_decor_provider,
 };
 
 #[cfg(test)]
