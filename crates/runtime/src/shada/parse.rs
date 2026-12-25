@@ -781,6 +781,7 @@ pub(super) fn reovim_shada_read_next_item(
             owned_buf = None;
             buffered
         } else {
+            reovim_base::allocation::check_size(len);
             let mut v = vec![0u8; len];
             let result = reovim_shada_fread_len(fp, &mut v);
             if result != Status::Success {

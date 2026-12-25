@@ -401,7 +401,7 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
             let mut out: Vec<u8> = Vec::new();
             let diff_res = ::xdiff::diff_unified(a_bytes, b_bytes, &params, &cfg, |segs| {
                 for seg in segs {
-                    if out.try_reserve(seg.len()).is_err() {
+                    if reovim_base::allocation::fallible(|| out.try_reserve(seg.len())).is_err() {
                         return -1;
                     }
                     out.extend_from_slice(seg);

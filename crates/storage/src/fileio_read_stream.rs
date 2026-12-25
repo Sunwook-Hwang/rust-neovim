@@ -1111,7 +1111,7 @@ const MAX_BULK_BYTES: i64 = (i32::MAX / 2) as i64;
 fn read_plain_utf8(fd: i32, expected: usize) -> Option<Vec<u8>> {
     const CHUNK: usize = 1024 * 1024;
     let mut text = Vec::new();
-    text.try_reserve_exact(expected + CHUNK).ok()?;
+    reovim_base::allocation::fallible(|| text.try_reserve_exact(expected + CHUNK)).ok()?;
     let mut checked = 0;
     loop {
         let before = text.len();

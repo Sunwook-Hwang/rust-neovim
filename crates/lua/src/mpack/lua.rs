@@ -309,12 +309,18 @@ fn unpacker_enter<'a>(
                 *direct_chunk = Some(chunk);
             } else {
                 if let Some(prev) = direct_chunk.take() {
-                    if u.string_buf.try_reserve(prev.len() + chunk.len()).is_err() {
+                    if reovim_base::allocation::fallible(|| {
+                        u.string_buf.try_reserve(prev.len() + chunk.len())
+                    })
+                    .is_err()
+                    {
                         lua.raise_error("out of memory");
                     }
                     u.string_buf.extend_from_slice(prev);
                 }
-                if u.string_buf.try_reserve(chunk.len()).is_err() {
+                if reovim_base::allocation::fallible(|| u.string_buf.try_reserve(chunk.len()))
+                    .is_err()
+                {
                     lua.raise_error("out of memory");
                 }
                 u.string_buf.extend_from_slice(chunk);
@@ -588,6 +594,16 @@ fn unpacker_unpack_str(lua: LuaStack, u: &mut UnpackerState, buf: &[u8]) -> (i32
 // Packer core (enter / exit / unparse into Vec<u8>)
 // ---------------------------------------------------------------------------
 
+/// Adds the bytes of a string to the message. nvim keeps the message in the memory of Lua, so a string
+/// that does not fit is a Lua error.
+fn append(lua: LuaStack, out: &mut Vec<u8>, bytes: &[u8]) {
+    let fits = bytes.len() <= out.capacity() - out.len();
+    if !fits && reovim_base::allocation::fallible(|| out.try_reserve(bytes.len())).is_err() {
+        lua.raise_error("not enough memory");
+    }
+    out.extend_from_slice(bytes);
+}
+
 fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut Vec<u8>) -> i32 {
     lua.check_stack(16);
     let base_top = lua.get_top();
@@ -746,7 +762,7 @@ fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut V
                 let tok = if is_bin { pack_bin(len) } else { pack_str(len) };
                 let _ = write_token(&tok, out);
                 if len > 0 {
-                    out.extend_from_slice(&bytes[..len as usize]);
+                    append(lua, out, &bytes[..len as usize]);
                 }
                 lua.pop(1);
             }
@@ -789,7 +805,7 @@ fn packer_unparse(lua: LuaStack, p: &mut PackerState, root_idx: i32, out: &mut V
                         let tok = pack_ext(ext as i32, len);
                         let _ = write_token(&tok, out);
                         if len > 0 {
-                            out.extend_from_slice(&bytes[..len as usize]);
+                            append(lua, out, &bytes[..len as usize]);
                         }
                         // Pop: ext_str, ext_type, ext_table, metatable, table.
                         lua.pop(5);

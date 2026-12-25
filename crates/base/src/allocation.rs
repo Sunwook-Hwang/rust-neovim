@@ -1,5 +1,6 @@
 //! Allocation recovery, arena ownership and linked-list merging on native memory.
 use core::{
+    cell::Cell,
     ffi::{CStr, c_void},
     ptr,
 };
@@ -1258,8 +1259,77 @@ const MI_OPTION_PURGE_DELAY: i32 = 15;
 /// `mi_option_arena_reserve` in mimalloc v2's `mi_option_t`, in KiB.
 const MI_OPTION_ARENA_RESERVE: i32 = 23;
 
-/// Configures mimalloc before the editor's first Rust allocations.
+const ENOMEM: i32 = 12;
+const EOVERFLOW: i32 = if cfg!(windows) {
+    132
+} else if cfg!(any(target_os = "linux", target_os = "android")) {
+    75
+} else {
+    84
+};
+
+/// What a failed allocation of the Rust heap does on this thread.
+#[derive(Clone, Copy, PartialEq)]
+enum OnFailure {
+    /// The runtime aborts the process: only the editor thread can preserve the files.
+    Abort,
+    /// The editor ends as it does when `xmalloc()` fails: E41, and the files are preserved.
+    PreserveExit,
+    /// The caller handles it.
+    Return,
+}
+
+std::thread_local! {
+    static ON_FAILURE: Cell<OnFailure> = const { Cell::new(OnFailure::Abort) };
+}
+
+fn exit_if_editor_thread() {
+    if ON_FAILURE.get() == OnFailure::PreserveExit {
+        ops::exit(ops::out_of_memory());
+    }
+}
+
+/// mimalloc calls this just before it returns NULL, and for the misuse it detects.
+extern "C" fn allocation_failed(error: i32, _: *mut c_void) {
+    if matches!(error, ENOMEM | EOVERFLOW) {
+        exit_if_editor_thread();
+    }
+}
+
+/// More than any address space holds. mimalloc refuses such a size without calling
+/// `allocation_failed`.
+const UNADDRESSABLE: usize = 1 << 47;
+
+/// To call before an allocation whose size comes from a number of the user or of a file.
+pub fn check_size(size: usize) {
+    if size >= UNADDRESSABLE {
+        exit_if_editor_thread();
+    }
+}
+
+/// Runs `attempt`, whose failed allocations are its own to handle (`Vec::try_reserve`).
+pub fn fallible<R>(attempt: impl FnOnce() -> R) -> R {
+    let before = ON_FAILURE.replace(OnFailure::Return);
+    let result = attempt();
+    ON_FAILURE.set(before);
+    result
+}
+
+/// A size no address space holds never reaches the allocator: `Vec` panics.
+fn exit_on_capacity_overflow() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info.payload_as_str() == Some("capacity overflow") {
+            exit_if_editor_thread();
+        }
+        previous(info);
+    }));
+}
+
+/// Configures mimalloc before the editor's first Rust allocations; the caller is the editor thread.
 pub fn configure_startup_allocator() {
+    ON_FAILURE.set(OnFailure::PreserveExit);
+    exit_on_capacity_overflow();
     // SAFETY: Sets mimalloc integer options at startup before worker threads spawn.
     unsafe {
         if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
@@ -1269,6 +1339,7 @@ pub fn configure_startup_allocator() {
         }
         // Return freed pages immediately rather than after the default 10 ms.
         crate::ffi::libc_ext::mi_option_set(MI_OPTION_PURGE_DELAY, 0);
+        crate::ffi::libc_ext::mi_register_error(Some(allocation_failed), ptr::null_mut());
     }
 }
 

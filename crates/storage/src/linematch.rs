@@ -388,10 +388,11 @@ impl Tensor {
         // Ensure the path-cost cache (`cells * 2^n`) also fits in `usize`.
         cells.checked_mul(width)?;
         let mut cell_vec = Vec::new();
-        cell_vec.try_reserve_exact(cells).ok()?;
+        reovim_base::allocation::fallible(|| cell_vec.try_reserve_exact(cells)).ok()?;
         cell_vec.resize(cells, Cell::default());
         let mut choice_pool = Vec::new();
-        let _ = choice_pool.try_reserve(cells.saturating_mul(2));
+        let _ =
+            reovim_base::allocation::fallible(|| choice_pool.try_reserve(cells.saturating_mul(2)));
         let mut offsets = vec![0; width];
         for mask in 1..offsets.len() {
             offsets[mask] = offsets[mask & (mask - 1)] + strides[mask.trailing_zeros() as usize];
@@ -613,7 +614,7 @@ impl Tensor {
             return false;
         };
         let mut costs = Vec::new();
-        if costs.try_reserve_exact(costs_len).is_err() {
+        if reovim_base::allocation::fallible(|| costs.try_reserve_exact(costs_len)).is_err() {
             return false;
         }
         costs.resize(costs_len, u32::MAX);

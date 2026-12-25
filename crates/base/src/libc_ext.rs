@@ -336,6 +336,10 @@ unsafe extern "C-unwind" {
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C" {
     pub fn mi_collect(force: bool);
+    pub fn mi_register_error(
+        handler: Option<extern "C" fn(error: i32, argument: *mut c_void)>,
+        argument: *mut c_void,
+    );
     pub fn mi_option_set(option: i32, value: core::ffi::c_long);
     pub fn mi_option_set_default(option: i32, value: core::ffi::c_long);
     pub fn mi_option_get(option: i32) -> core::ffi::c_long;

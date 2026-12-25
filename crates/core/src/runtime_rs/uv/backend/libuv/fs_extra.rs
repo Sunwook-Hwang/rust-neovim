@@ -122,7 +122,7 @@ fn read_buffer(len: usize) -> UvResult<Vec<u8>> {
     #[cfg(windows)]
     const ENOMEM: UvError = UvError(-4057);
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(len).map_err(|_| ENOMEM)?;
+    reovim_base::allocation::fallible(|| bytes.try_reserve_exact(len)).map_err(|_| ENOMEM)?;
     bytes.resize(len, 0);
     Ok(bytes)
 }

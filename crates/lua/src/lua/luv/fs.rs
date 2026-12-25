@@ -569,7 +569,7 @@ fn read(s: LuvStack) -> i32 {
         s.raise_error("Length must be non-negative");
     }
     let mut buf = Vec::new();
-    if buf.try_reserve_exact(count as usize).is_err() {
+    if reovim_base::allocation::fallible(|| buf.try_reserve_exact(count as usize)).is_err() {
         s.raise_error("Failure to allocate buffer");
     }
     buf.resize(count as usize, 0);

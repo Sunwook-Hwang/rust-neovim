@@ -1595,6 +1595,7 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
             let Some(len) = src_bytes.len().checked_mul(count) else {
                 return;
             };
+            reovim_base::allocation::check_size(len);
             let mut out = vec![0u8; len];
             fill_repeated_bytes(src_bytes, count, &mut out);
             safe_tv::set_string_bytes(ret, &out);
