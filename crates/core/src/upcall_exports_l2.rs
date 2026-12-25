@@ -7,8 +7,7 @@ use reovim_storage::paths::identity::FileId;
 /// Forwards `os_fsync` for `reovim-storage::memfile`.
 #[unsafe(export_name = "reovim_upcall_l2_mf_os_fsync")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32 {
-    // SAFETY: caller supplies an open file descriptor.
-    unsafe { crate::filesystem::operations::os_fsync(fd) }
+    crate::filesystem::operations::os_fsync(fd)
 }
 
 /// The block size of the file system the open descriptor `fd` is on.

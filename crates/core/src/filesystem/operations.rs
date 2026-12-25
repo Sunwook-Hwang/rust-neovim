@@ -38,10 +38,12 @@ pub(crate) fn reovim_os_fsync(fd: i32, calls: &mut i64) -> i32 {
     *calls += 1;
     status
 }
-pub unsafe extern "C" fn os_fsync(fd: i32) -> i32 {
-    // SAFETY: Main-thread mutable access to `g_stats.fsync` counter.
-    let calls = unsafe { &mut *crate::startup::globals_retired::g_stats.get().cast::<i64>() };
-    reovim_os_fsync(fd, calls)
+pub extern "C" fn os_fsync(fd: i32) -> i32 {
+    let stats = &crate::startup::globals_retired::g_stats;
+    let mut calls = stats.long(0);
+    let status = reovim_os_fsync(fd, &mut calls);
+    stats.set_long(0, calls);
+    status
 }
 pub extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
     UvError::status(fs::fchown(fd, uid, gid))
