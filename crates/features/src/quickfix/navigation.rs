@@ -291,31 +291,28 @@ pub fn reovim_qf_nearby(e: &mut ExCommand<'_>) {
 
 /// Opens the current quickfix/location-list entry in the current window or a split.
 pub extern "C-unwind" fn reovim_qf_view(split: bool) {
-    // SAFETY: Global quickfix stack and `curwin` are live on the editor main thread.
-    unsafe {
-        let mut s = super::retired::global_stack_ptr();
-        assert!(!s.is_null());
-        let curwin = crate::value::window::host::curwin_live();
-        let is_ll = curwin.is_some_and(properties::ll_window);
-        if let Some(curwin) = curwin.filter(|_| is_ll) {
-            s = super::retired::win_ll_ref(curwin);
-        }
-        if s.is_null() || (*s).current_list().is_none_or(super::List::is_empty) {
-            NavigationError::NoErrors.emit();
-            return;
-        }
-        let curwin_line = host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line);
-        if split {
-            jump::reovim_qf_jump_new(s, 0, curwin_line, 0, true);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"clearjumps");
-            return;
-        }
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(if is_ll {
-            c".ll"
-        } else {
-            c".cc"
-        });
+    let mut s = super::retired::global_stack_ptr();
+    assert!(!s.is_null());
+    let curwin = crate::value::window::host::curwin_live();
+    let is_ll = curwin.is_some_and(properties::ll_window);
+    if let Some(curwin) = curwin.filter(|_| is_ll) {
+        s = super::retired::win_ll_ref(curwin);
     }
+    let Some(stack) = StackHandle::new(s) else {
+        NavigationError::NoErrors.emit();
+        return;
+    };
+    if stack.with(|s| s.current_list().is_none_or(super::List::is_empty)) {
+        NavigationError::NoErrors.emit();
+        return;
+    }
+    let curwin_line = host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line);
+    if split {
+        jump::reovim_qf_jump_new(stack.as_ptr(), 0, curwin_line, 0, true);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"clearjumps");
+        return;
+    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(if is_ll { c".ll" } else { c".cc" });
 }
 
 #[cfg(test)]

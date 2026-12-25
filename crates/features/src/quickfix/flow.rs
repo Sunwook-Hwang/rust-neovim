@@ -213,39 +213,32 @@ fn fnum(list: *mut List, directory: *mut u8, name: *mut u8) -> i32 {
         b.read(buf::NUMBER)
     }
 }
-fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> bool {
-    // SAFETY: `list` is a valid pointer on the editor main thread.
-    unsafe {
-        if code == b'D' as i32 {
-            if !f.has_filename() {
-                crate::message::emsg_cstr(c"E379: Missing or empty directory name");
-                return false;
-            }
-            push_path(f.filename(), &mut (*list).directories, false);
-        } else if code == b'X' as i32 {
-            (*list).directories.pop();
+fn directory_prefix(code: i32, f: &mut Fields, list: &mut List) -> bool {
+    if code == b'D' as i32 {
+        if !f.has_filename() {
+            return false;
         }
-        true
+        push_path(f.filename(), &mut list.directories, false);
+    } else if code == b'X' as i32 {
+        list.directories.pop();
     }
+    true
 }
-fn file_prefix(code: i32, f: &mut Fields, list: *mut List, tail: *const u8) -> FilePrefix {
-    // SAFETY: `list` and optional `tail` are valid pointers on the editor main thread.
-    unsafe {
-        f.valid = false;
-        if !f.has_filename() || os_path_exists(f.filename()) {
-            if f.has_filename() && code == b'P' as i32 {
-                push_path(f.filename(), &mut (*list).files, true);
-            } else if code == b'Q' as i32 {
-                (*list).files.pop();
-            }
-            f.clear_filename();
-            if !tail.is_null() && *tail != 0 {
-                (*list).scan = true;
-                return FilePrefix::RescanTail;
-            }
+fn file_prefix(code: i32, f: &mut Fields, list: &mut List, has_tail: bool) -> FilePrefix {
+    f.valid = false;
+    if !f.has_filename() || os_path_exists(f.filename()) {
+        if f.has_filename() && code == b'P' as i32 {
+            push_path(f.filename(), &mut list.files, true);
+        } else if code == b'Q' as i32 {
+            list.files.pop();
         }
-        FilePrefix::Done
+        f.clear_filename();
+        if has_tail {
+            list.scan = true;
+            return FilePrefix::RescanTail;
+        }
     }
+    FilePrefix::Done
 }
 fn filename(list: &List, f: &mut Fields) -> *mut u8 {
     let cur_file = list.current_filename_ptr();
@@ -328,7 +321,8 @@ fn line(
                     FormatPrefix::DirectoryEnter | FormatPrefix::DirectoryLeave
                 )
             {
-                if matched_idx.is_some() && !directory_prefix(code, f, list) {
+                if matched_idx.is_some() && !directory_prefix(code, f, &mut *list) {
+                    crate::message::emsg_cstr(c"E379: Missing or empty directory name");
                     return ParsedLine::Failed;
                 }
                 let text_slice = if len == 0 || text.is_null() {
@@ -354,7 +348,8 @@ fn line(
                         return multiline(code, list, f);
                     }
                     FormatPrefix::FileOpen | FormatPrefix::FilePush | FormatPrefix::FilePop
-                        if file_prefix(code, f, list, tail) == FilePrefix::RescanTail =>
+                        if file_prefix(code, f, &mut *list, !tail.is_null() && *tail != 0)
+                            == FilePrefix::RescanTail =>
                     {
                         let p = crate::text::reovim_text_skipwhite(tail);
                         let n = crate::text::length(p);
