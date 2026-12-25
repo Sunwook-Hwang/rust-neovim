@@ -57,9 +57,8 @@ use crate::compositor::retired::{
 use crate::api::ui as remote_ui;
 pub(super) use crate::api::ui::remote_ui_option_set;
 use crate::api::ui::{
-    remote_ui_chdir, remote_ui_hl_attr_define, remote_ui_hl_group_set, remote_ui_mode_change,
-    remote_ui_mode_info_set, remote_ui_msg_set_pos, remote_ui_raw_line, remote_ui_screenshot,
-    remote_ui_set_icon, remote_ui_set_title,
+    remote_ui_chdir, remote_ui_hl_attr_define, remote_ui_hl_group_set, remote_ui_msg_set_pos,
+    remote_ui_raw_line,
 };
 
 // File-scope state of retired `ui.c` (main-thread-owned thread-local storage).
@@ -565,45 +564,47 @@ impl RemoteUiScalarEvent {
     }
 }
 
+/// Broadcasts a UI event to all attached remote UIs matching `target`.
+fn broadcast_remote_ui(
+    target: UiBroadcastTarget,
+    name: &'static core::ffi::CStr,
+    mut f: impl FnMut(&mut remote_ui::RemoteUi),
+) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: Every pointer returned by `attached_ui_at` is a live attached `RemoteUi`
+        // on the main thread.
+        let ui = unsafe { &mut *ui.cast::<remote_ui::RemoteUi>() };
+        if target.matches_ui(ui.composed) {
+            f(ui);
+            any_call = true;
+        }
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(name);
+    }
+}
+
 /// Broadcasts a scalar-only UI event to all attached remote UIs matching `target`,
 /// forwarding through the compositor first when `target` is `UiBroadcastTarget::Uncomposed`.
 fn broadcast_remote_ui_scalar(target: UiBroadcastTarget, event: RemoteUiScalarEvent) {
     if target == UiBroadcastTarget::Uncomposed {
         event.dispatch_compositor();
     }
-    let mut any_call = false;
-    let mut i = 0usize;
-    // SAFETY: Every pointer returned by `attached_ui_at` is a live attached `RemoteUi`
-    // on the main thread, and `event.name()` is a static NUL-terminated C string.
-    unsafe {
-        while let Some(ui) = super::attached_ui_at(i) {
-            if target.matches_ui((*ui).composed) {
-                event.dispatch_to_ui(&mut *ui.cast::<remote_ui::RemoteUi>());
-                any_call = true;
-            }
-            i += 1;
-        }
-    }
-    if any_call {
-        reovim_ui_log_cstr(event.name());
-    }
+    broadcast_remote_ui(target, event.name(), |ui| event.dispatch_to_ui(ui));
 }
 
 // 74 generated `ui_call_*` / `ui_composed_call_*` dispatchers from `ui_events_call.generated.h`.
 pub fn ui_call_mode_info_set(enabled: bool, cursor_styles: ApiArray) {
-    let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
-        unsafe {
-            remote_ui_mode_info_set(ui.cast(), enabled, cursor_styles);
-        }
-        any_call = true;
-        i += 1;
-    }
-    if any_call {
-        reovim_ui_log_cstr(c"mode_info_set");
-    }
+    broadcast_remote_ui(UiBroadcastTarget::All, c"mode_info_set", |ui| {
+        remote_ui::push_event(
+            ui,
+            c"mode_info_set",
+            &mut [api_bool(enabled), api_array(cursor_styles)],
+        );
+    });
 }
 
 pub fn ui_call_update_menu() {
@@ -627,19 +628,9 @@ pub fn ui_call_mouse_off() {
 }
 
 pub fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
-    let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
-        unsafe {
-            remote_ui_mode_change(ui.cast(), mode, mode_idx);
-        }
-        any_call = true;
-        i += 1;
-    }
-    if any_call {
-        reovim_ui_log_cstr(c"mode_change");
-    }
+    broadcast_remote_ui(UiBroadcastTarget::All, c"mode_change", |ui| {
+        remote_ui::push_event(ui, c"mode_change", &mut [api_str(mode), api_int(mode_idx)]);
+    });
 }
 
 pub fn ui_call_bell() {
@@ -664,51 +655,21 @@ pub fn ui_call_suspend() {
 }
 
 pub fn ui_call_set_title(title: ApiString) {
-    let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
-        unsafe {
-            remote_ui_set_title(ui.cast(), title);
-        }
-        any_call = true;
-        i += 1;
-    }
-    if any_call {
-        reovim_ui_log_cstr(c"set_title");
-    }
+    broadcast_remote_ui(UiBroadcastTarget::All, c"set_title", |ui| {
+        remote_ui::push_event(ui, c"set_title", &mut [api_str(title)]);
+    });
 }
 
 pub fn ui_call_set_icon(icon: ApiString) {
-    let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
-        unsafe {
-            remote_ui_set_icon(ui.cast(), icon);
-        }
-        any_call = true;
-        i += 1;
-    }
-    if any_call {
-        reovim_ui_log_cstr(c"set_icon");
-    }
+    broadcast_remote_ui(UiBroadcastTarget::All, c"set_icon", |ui| {
+        remote_ui::push_event(ui, c"set_icon", &mut [api_str(icon)]);
+    });
 }
 
 pub fn ui_call_screenshot(path: ApiString) {
-    let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
-        unsafe {
-            remote_ui_screenshot(ui.cast(), path);
-        }
-        any_call = true;
-        i += 1;
-    }
-    if any_call {
-        reovim_ui_log_cstr(c"screenshot");
-    }
+    broadcast_remote_ui(UiBroadcastTarget::All, c"screenshot", |ui| {
+        remote_ui::push_event(ui, c"screenshot", &mut [api_str(path)]);
+    });
 }
 
 pub fn ui_call_option_set(name: ApiString, value: ApiObject) {
