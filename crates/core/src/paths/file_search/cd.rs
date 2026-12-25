@@ -1,6 +1,4 @@
 //! Change directories and publish the matching DirChanged event payload.
-use super::state::reovim_file_search_cleanup;
-use crate::allocation::reovim_xfree;
 use crate::filesystem::executable::os_chdir;
 #[cfg(windows)]
 use crate::paths::wildcard::reovim_path_adjust_slashes;
@@ -12,7 +10,6 @@ use crate::value::{
 use core::{
     ffi::CStr,
     mem::MaybeUninit,
-    ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
@@ -127,16 +124,17 @@ pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pr
         #[cfg(windows)]
         let mut adjusted = dir.to_bytes_with_nul().to_vec();
         #[cfg(windows)]
-        let dir_ptr = {
+        let dir_cstr = {
             reovim_path_adjust_slashes(
                 adjusted.as_mut_ptr(),
                 *super::psepc.get(),
                 *super::psepcN.get(),
             );
-            adjusted.as_mut_ptr()
+            CStr::from_bytes_until_nul(&adjusted).expect("adjusted path is NUL-terminated")
         };
         #[cfg(not(windows))]
-        let dir_ptr = dir.as_ptr().cast_mut().cast::<u8>();
+        let dir_cstr = dir;
+        let dir_ptr = dir_cstr.as_ptr().cast_mut().cast::<u8>();
         let key = cd_event_key(pre);
         reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), dir_ptr, -1);
         reovim_tv_dict_add_str_len(
@@ -153,8 +151,10 @@ pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pr
             i32::from(cause.changed_window()),
         );
         reovim_tv_dict_set_keys_readonly(dict);
-        let mut pattern = build_matcher_pattern(cause.matcher_cstr(scope));
-        super::fs_apply_cd(event, pattern.as_mut_ptr(), dir_ptr);
+        let pattern = build_matcher_pattern(cause.matcher_cstr(scope));
+        let pattern_cstr =
+            CStr::from_bytes_until_nul(&pattern).expect("matcher pattern is NUL-terminated");
+        super::fs_apply_cd(event, pattern_cstr, dir_cstr);
         crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dict, saved.as_mut_ptr());
     }
 }
@@ -190,28 +190,10 @@ pub(super) fn reovim_file_search_cd_file(file: &CStr, cause: i32, platform: u32)
 }
 
 pub(super) fn reovim_file_search_cd(name: &CStr) -> i32 {
-    // SAFETY: `name` is a valid NUL-terminated `CStr` on the editor main thread.
-    unsafe {
-        let (mut searched, mut ctx) = (ptr::null_mut(), ptr::null_mut());
-        // The search writes a NUL behind the name.
-        let mut name = name.to_bytes_with_nul().to_vec();
-        let dir = super::find_directory_in_path(
-            name.as_mut_ptr(),
-            name.len() - 1,
-            1,
-            super::fs_buffer_name(),
-            &mut searched,
-            &mut ctx,
-        );
-        reovim_xfree(searched.cast());
-        reovim_file_search_cleanup(ctx, &super::STATE_HOST);
-        if dir.is_null() {
-            return -1;
-        }
-        let changed = os_chdir(CStr::from_ptr(dir.cast()));
-        reovim_xfree(dir.cast());
-        UvError::status(changed.map(|()| 0))
-    }
+    let Some(dir) = super::find_directory_in_path(name, 1) else {
+        return -1;
+    };
+    UvError::status(os_chdir(&dir).map(|()| 0))
 }
 
 #[cfg(test)]

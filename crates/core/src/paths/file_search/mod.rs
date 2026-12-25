@@ -136,12 +136,18 @@ unsafe extern "C-unwind" fn fs_name_error(name: *const u8) {
     }
 }
 
-unsafe extern "C-unwind" fn fs_apply_cd(event: i32, pattern: *mut u8, directory: *mut u8) {
+pub(super) fn fs_apply_cd(event: i32, pattern: &core::ffi::CStr, directory: &core::ffi::CStr) {
     let cur_buf =
         crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), |b| b.as_ptr());
     // SAFETY: Called on the main thread with valid NUL-terminated `pattern` and `directory`.
     unsafe {
-        apply_autocmds(event, pattern.cast(), directory.cast(), false, cur_buf);
+        apply_autocmds(
+            event,
+            pattern.as_ptr().cast(),
+            directory.as_ptr().cast(),
+            false,
+            cur_buf,
+        );
     }
 }
 
@@ -300,26 +306,33 @@ pub unsafe extern "C-unwind" fn find_file_in_path(
     }
 }
 
-pub unsafe extern "C-unwind" fn find_directory_in_path(
-    ptr: *mut u8,
-    len: usize,
+pub(super) fn find_directory_in_path(
+    name: &core::ffi::CStr,
     options: i32,
-    rel_fname: *mut u8,
-    file_to_find: *mut *mut u8,
-    search_ctx: *mut *mut Context,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid `ptr[..len]` and out-pointers on the main thread.
+) -> Option<std::ffi::CString> {
+    // The search temporarily writes a NUL behind the name slice.
+    let mut buf = name.to_bytes_with_nul().to_vec();
+    let (mut searched, mut ctx) = (core::ptr::null_mut(), core::ptr::null_mut());
+    // SAFETY: `buf` owns a writable NUL-terminated path; `searched`/`ctx` are freed before return.
     unsafe {
-        find::reovim_file_search_find_dir(
-            ptr,
-            len,
+        let dir = find::reovim_file_search_find_dir(
+            buf.as_mut_ptr(),
+            buf.len() - 1,
             options,
-            rel_fname,
-            file_to_find,
-            search_ctx,
+            fs_buffer_name(),
+            &mut searched,
+            &mut ctx,
             PLATFORM_FLAGS,
             &FIND_HOST,
-        )
+        );
+        crate::allocation::reovim_xfree(searched.cast());
+        state::reovim_file_search_cleanup(ctx, &STATE_HOST);
+        if dir.is_null() {
+            return None;
+        }
+        let owned = core::ffi::CStr::from_ptr(dir.cast()).to_owned();
+        crate::allocation::reovim_xfree(dir.cast());
+        Some(owned)
     }
 }
 
