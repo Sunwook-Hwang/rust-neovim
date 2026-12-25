@@ -10,7 +10,7 @@ use crate::api::incoming::{
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::ffi::luajit::{lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunction};
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
-use crate::lua::stack::{LuaStack, OwnedLuaState, SafeLuaFn};
+use crate::lua::stack::{LuaStack, OwnedLuaState};
 use crate::value::TypedPayload;
 use crate::value::expression::evaluator::builtin_table::call_function;
 use crate::value::expression::evaluator::userfunc::FuncCallError;
@@ -144,12 +144,13 @@ static ON_KEY_LOOKUP_STATE: std::sync::atomic::AtomicPtr<State> =
     std::sync::atomic::AtomicPtr::new(ptr::null_mut());
 static ON_KEY_LOOKUP_REF: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
+/// Pushes the value that `push` made for this Lua state the first time.
 #[inline]
-fn push_cached_cfunc(
+fn push_cached(
     lua: LuaStack,
     cached_state: &std::sync::atomic::AtomicPtr<State>,
     cached_ref: &std::sync::atomic::AtomicI32,
-    func: SafeLuaFn,
+    push: impl FnOnce(LuaStack),
 ) {
     let state = lua.as_ptr();
     let owner = cached_state.load(Ordering::Acquire);
@@ -160,7 +161,7 @@ fn push_cached_cfunc(
             return;
         }
     }
-    lua.push_cclosure(func, 0);
+    push(lua);
     if owner.is_null() {
         lua.push_value(-1);
         let ref_id = lua.ref_registry(REGISTRY);
@@ -1608,15 +1609,81 @@ runtime!(reovim_lua_rpcrequest,(h,state:*mut State)->i32,{
     }
     reovim_lua_rpc(state, true)
 });
-/// Pushes `vim._on_key`; raises a Lua error if it is missing or not a function.
+/// Pushes `vim._on_key`, or nil when it is the one of the runtime and has no callback to call; raises a Lua error if it
+/// is missing or not a function.
+///
+/// Its upvalue holds, weakly, the last function that was found there, and the table of callbacks if it is the runtime's.
 ///
 /// # Safety
 /// Only called by `lua_pcall`, which passes a valid `LuaStack`.
 extern "C-unwind" fn on_key_lookup(lua: LuaStack) -> i32 {
+    const SEEN: i32 = GLOBALS - 1;
+    const FUNCTION: i32 = 2;
     lua.get_field(GLOBALS, c"vim");
     lua.get_field(-1, c"_on_key");
     lua.check_type(-1, 6);
+    lua.raw_geti(SEEN, 1);
+    if !lua.raw_equal(-1, FUNCTION) {
+        push_on_key_callbacks(lua, FUNCTION);
+        lua.raw_seti(SEEN, 2);
+        lua.push_value(FUNCTION);
+        lua.raw_seti(SEEN, 1);
+    }
+    lua.raw_geti(SEEN, 2);
+    if lua.type_at(-1) == LUA_TABLE {
+        lua.push_nil();
+        if !lua.next(-2) {
+            lua.push_nil();
+            return 1;
+        }
+    }
+    lua.push_value(FUNCTION);
     1
+}
+
+/// Pushes the table of callbacks of the function at `function` if that is `vim._on_key` of the runtime, else false.
+fn push_on_key_callbacks(lua: LuaStack, function: i32) {
+    let top = lua.get_top();
+    lua.get_field(GLOBALS, c"debug");
+    if lua.type_at(-1) == LUA_TABLE {
+        lua.get_field(top + 1, c"getinfo");
+        lua.get_field(top + 1, c"getupvalue");
+        if lua.type_at(-1) == 6 && lua.type_at(-2) == 6 {
+            lua.push_value(top + 2);
+            lua.push_value(function);
+            lua.push_cstr(c"S");
+            lua.call(2, 1);
+            lua.get_field(-1, c"source");
+            let is_runtime = lua.bytes_at(-1) == b"vim/_core/editor";
+            for index in 1..=if is_runtime { 60 } else { 0 } {
+                lua.set_top(top + 3);
+                lua.push_value(-1);
+                lua.push_value(function);
+                lua.push_integer(index);
+                lua.call(2, 2);
+                if lua.type_at(-2) != 4 {
+                    break;
+                }
+                if lua.bytes_at(-2) == b"on_key_cbs" && lua.type_at(-1) == LUA_TABLE {
+                    lua.replace(top + 1);
+                    lua.set_top(top + 1);
+                    return;
+                }
+            }
+        }
+    }
+    lua.set_top(top);
+    lua.push_bool(false);
+}
+
+/// Pushes a new closure of `on_key_lookup`.
+fn push_on_key_lookup(lua: LuaStack) {
+    lua.create_table(2, 0);
+    lua.create_table(0, 1);
+    lua.push_cstr(c"v");
+    lua.set_field(-2, c"__mode");
+    lua.set_metatable(-2);
+    lua.push_cclosure(on_key_lookup, 1);
 }
 runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     if crate::lua::converter::executor::retired::reovim_lua_key_recursive.load(Ordering::Relaxed) {
@@ -1632,14 +1699,19 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     let lua = LuaStack::from_raw(state);
     // Look `_G.vim` up on every key, as upstream: a plugin may replace `_G.vim`.
     // Cache the static lookup closure in the registry to avoid a GC closure alloc per key.
-    push_cached_cfunc(
+    push_cached(
         lua,
         &ON_KEY_LOOKUP_STATE,
         &ON_KEY_LOOKUP_REF,
-        on_key_lookup,
+        push_on_key_lookup,
     );
     if lua.pcall(0, 1, 0) != 0 {
         report(lua, c"E5108: Lua: %.*s");
+        return false;
+    }
+    if lua.type_at(-1) == 0 {
+        lua.pop(1);
+        crate::lua::converter::executor::retired::reovim_lua_key_recursive.store(false, Ordering::Relaxed);
         return false;
     }
     lua.push_bytes(&buffer[..length]);
