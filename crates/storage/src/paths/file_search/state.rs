@@ -83,8 +83,9 @@ fn wild_equal(a: Option<&CStr>, b: Option<&CStr>, h: &StateCfg) -> bool {
         h.ignore_case.get(),
         crate::upcalls::arabic_shaping(),
         |c| crate::upcalls::reovim_upcall_l3_regex_mb_tolower(c),
-        // SAFETY: `h.breaks` is a live `StateCfg` grapheme-break callback.
-        |first, second, state| unsafe { (h.breaks)(first, second, state) },
+        |first, second, state| {
+            reovim_base::utf8proc::grapheme_break_stateful(first, second, Some(state))
+        },
     )
 }
 
