@@ -235,109 +235,111 @@ pub extern "C" fn reovim_highlight_clear(index: i32) {
         g.script_context = g.default_context;
     });
 }
-pub unsafe extern "C" fn add_group(name: *const u8, len: usize) -> i32 {
-    // SAFETY: Caller provides `name[..len]` readable bytes.
-    unsafe {
-        let bytes = if len == 0 {
-            b"".as_slice()
-        } else {
-            core::slice::from_raw_parts(name, len)
-        };
-        for &c in bytes {
-            if !crate::unicode::reovim_isprint(
+fn add_group_bytes(bytes: &[u8]) -> i32 {
+    for &c in bytes {
+        // SAFETY: `reovim_upcall_l4e_t_chartab` returns the live 256-byte chartab table.
+        let printable = unsafe {
+            crate::unicode::reovim_isprint(
                 c as i32,
                 crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-            ) {
-                group_error(0);
-                return 0;
-            } else if !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'.' | b'@' | b'-') {
-                group_error(1);
-                return 0;
-            }
-        }
-        let mut parent = 0;
-        if bytes.len() > 1
-            && bytes[0] == b'@'
-            && let Some(i) = bytes.iter().rposition(|&b| b == b'.')
-        {
-            parent = check_group(name, i);
-        }
-        if host::groups_len() >= 20000 {
-            group_error(2);
+            )
+        };
+        if !printable {
+            group_error(0);
+            return 0;
+        } else if !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'.' | b'@' | b'-') {
+            group_error(1);
             return 0;
         }
-        let mut g = Group::zeroed();
-        g.name = host::alloc_name_bytes(bytes);
-        g.rgb_fg = -1;
-        g.rgb_bg = -1;
-        g.rgb_sp = -1;
-        g.rgb_fg_index = -1;
-        g.rgb_bg_index = -1;
-        g.rgb_sp_index = -1;
-        g.blend = -1;
-        let upper_bytes = bytes.to_ascii_uppercase();
-        g.uppercase_name = host::alloc_name_bytes(&upper_bytes);
-        g.parent = parent;
-        g.cleared = true;
-        let id = host::push_group_with_name_len(g, bytes.len());
-        host::put_name(upper_bytes, id);
-        id
     }
+    let mut parent = 0;
+    if bytes.len() > 1
+        && bytes[0] == b'@'
+        && let Some(i) = bytes.iter().rposition(|&b| b == b'.')
+    {
+        parent = check_group_bytes(&bytes[..i]);
+    }
+    if host::groups_len() >= 20000 {
+        group_error(2);
+        return 0;
+    }
+    let mut g = Group::zeroed();
+    g.name = host::alloc_name_bytes(bytes);
+    g.rgb_fg = -1;
+    g.rgb_bg = -1;
+    g.rgb_sp = -1;
+    g.rgb_fg_index = -1;
+    g.rgb_bg_index = -1;
+    g.rgb_sp_index = -1;
+    g.blend = -1;
+    let upper_bytes = bytes.to_ascii_uppercase();
+    g.uppercase_name = host::alloc_name_bytes(&upper_bytes);
+    g.parent = parent;
+    g.cleared = true;
+    let id = host::push_group_with_name_len(g, bytes.len());
+    host::put_name(upper_bytes, id);
+    id
 }
-/// # Safety
-/// Name has len readable bytes and host points to native highlight storage.
-pub use self::add_group as reovim_syn_add_group;
+
+fn check_group_bytes(bytes: &[u8]) -> i32 {
+    if bytes.len() > 200 {
+        group_error(3);
+        return 0;
+    }
+    let id = lookup_slice(bytes);
+    if id == 0 { add_group_bytes(bytes) } else { id }
+}
+
 pub unsafe extern "C" fn check_group(name: *const u8, len: usize) -> i32 {
     if len > 200 {
         group_error(3);
         return 0;
     }
-    // SAFETY: Caller provides `name[..len]` readable bytes and live highlight tables.
-    unsafe {
-        let id = lookup(name, len);
-        if id == 0 { add_group(name, len) } else { id }
-    }
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        // SAFETY: Caller provides `name[..len]` readable bytes.
+        unsafe { core::slice::from_raw_parts(name, len) }
+    };
+    check_group_bytes(bytes)
 }
 /// # Safety
 /// Name has len readable bytes and host points to native highlight storage.
 pub use self::check_group as reovim_syn_check_group;
-pub unsafe extern "C" fn final_id(namespace: *mut i32, id: *mut i32) -> bool {
-    // SAFETY: Caller supplies writable `namespace` and `id` pointers; namespace table is live.
-    unsafe {
-        let mut current = *id;
-        let mut used = false;
-        let total = host::groups_len();
-        if current > total || current < 1 {
-            *id = 0;
-            return false;
-        }
-        for _ in 0..100 {
-            let g = host::get_group(current - 1);
-            let check =
-                crate::highlight::core::namespace::ns_get_hl(namespace, current, true, g.set != 0);
-            if check == 0 {
-                *id = current;
-                return true;
-            } else if check > 0 {
-                used = true;
-                current = check;
-                continue;
-            }
-            if g.link > 0 && g.link <= total {
-                current = g.link;
-            } else if g.cleared && g.parent > 0 {
-                current = g.parent;
-            } else {
-                break;
-            }
-        }
-        *id = current;
-        used
+
+fn final_id(namespace: &mut i32, id: &mut i32) -> bool {
+    let mut current = *id;
+    let mut used = false;
+    let total = host::groups_len();
+    if current > total || current < 1 {
+        *id = 0;
+        return false;
     }
+    for _ in 0..100 {
+        let g = host::get_group(current - 1);
+        // SAFETY: `namespace` is a live writable pointer and namespace tables are initialized.
+        let check = unsafe {
+            crate::highlight::core::namespace::ns_get_hl(namespace, current, true, g.set != 0)
+        };
+        if check == 0 {
+            *id = current;
+            return true;
+        } else if check > 0 {
+            used = true;
+            current = check;
+            continue;
+        }
+        if g.link > 0 && g.link <= total {
+            current = g.link;
+        } else if g.cleared && g.parent > 0 {
+            current = g.parent;
+        } else {
+            break;
+        }
+    }
+    *id = current;
+    used
 }
-/// # Safety
-/// Output pointers are writable; host references the active namespace state.
-pub use self::final_id as reovim_syn_ns_get_final_id;
 /// # Safety
 /// ID resolves to a native group; optional and host reference live editor storage.
 pub unsafe extern "C" fn reovim_syn_ns_id2attr(
@@ -1347,22 +1349,22 @@ pub extern "C" fn reovim_highlight_changed() {
             let Some(name) = crate::highlight_core::HLF_NAMES[builtin as usize] else {
                 continue;
             };
-            let id = check_group(name.as_ptr().cast(), name.count_bytes());
+            let id = check_group_bytes(name.to_bytes());
             if id == 0 {
                 std::process::abort();
             }
             let mut namespace = -1;
-            let mut final_id = id;
-            reovim_syn_ns_get_final_id(&mut namespace, &mut final_id);
+            let mut resolved_id = id;
+            final_id(&mut namespace, &mut resolved_id);
             if builtin == host::inactive_status_group() {
-                inactive_status = final_id;
+                inactive_status = resolved_id;
             } else if builtin == host::status_group() {
-                status = final_id;
+                status = resolved_id;
             }
             *attributes.add(builtin as usize) = crate::highlight::core::hl_get_ui_attr(
                 namespace,
                 builtin,
-                final_id,
+                resolved_id,
                 builtin == host::inactive_group(),
             );
             if *attributes.add(builtin as usize)
