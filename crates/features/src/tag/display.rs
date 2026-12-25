@@ -420,6 +420,9 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
         let mut name = [0u8; 129];
         let mut fname = Vec::with_capacity(super::files::MAX_PATH + 1);
         let list = value::reovim_tv_list_alloc(0);
+        // The pattern of the last match that had one, NUL-terminated. An entry at line 0 gets it
+        // too: with a pattern, even an empty one, the entry is valid and :lnext goes there.
+        let mut pattern = vec![0];
         let mut t = Pointers::default();
         for i in 0..count {
             super::parse_match(*matches.add(i as usize), &mut t);
@@ -453,20 +456,22 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
                 fname.as_ptr(),
                 -1,
             );
-            match target {
-                TagLocationTarget::Line(line) => {
-                    value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, i64::from(line));
-                }
+            let line = match target {
+                TagLocationTarget::Line(line) => line,
                 TagLocationTarget::Pattern(cmd) => {
-                    value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, 0);
-                    value::reovim_tv_dict_add_str_len(
-                        d,
-                        c"pattern".as_ptr().cast(),
-                        7,
-                        cmd.as_ptr(),
-                        -1,
-                    );
+                    pattern = cmd;
+                    0
                 }
+            };
+            value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, i64::from(line));
+            if line == 0 {
+                value::reovim_tv_dict_add_str_len(
+                    d,
+                    c"pattern".as_ptr().cast(),
+                    7,
+                    pattern.as_ptr(),
+                    -1,
+                );
             }
         }
         let mut title = row_text(TagDisplayRow::LocationTitle {
