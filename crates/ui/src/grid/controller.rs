@@ -2,6 +2,7 @@
 use crate::compositor::Grid;
 pub use crate::value::abi_types::GridView as View;
 use core::{cell::RefCell, ffi::c_void, ptr};
+use reovim_base::float_config::{BorderChunk, BorderText, FloatConfig, TextAlign};
 use reovim_state::typed_refs::{FieldOffset, WindowRef, WindowTag, win as win_fields};
 const DEFAULT_GRID_HANDLE: i32 = 1;
 const RDB_INVALID: u32 = 4;
@@ -12,7 +13,6 @@ const SLF_INC_VCOL: i32 = 4;
 const WIN_GRIDVIEW: FieldOffset<WindowTag, View> = FieldOffset::new(win_fields::GRIDVIEW.offset());
 const WIN_GRID: FieldOffset<WindowTag, Grid> = FieldOffset::new(win_fields::GRID.offset());
 const WIN_LINES_SIZE: FieldOffset<WindowTag, i32> = FieldOffset::new(632);
-const WIN_CONFIG_BORDER: FieldOffset<WindowTag, bool> = FieldOffset::new(10488);
 const LINE_SIZE: usize = 16;
 const BORDER_HL: [usize; 2] = [68, 69];
 
@@ -1887,7 +1887,7 @@ pub unsafe extern "C" fn win_grid_alloc(w: *mut c_void) {
     }
     let v_ptr = live_win.field_ptr(WIN_GRIDVIEW);
     let g_ptr = live_win.field_ptr(WIN_GRID);
-    let has_border = live_win.read(WIN_CONFIG_BORDER);
+    let has_border = live_win.as_ref().float_facts().bordered;
     let row_off = live_win.read(win_fields::ROW_OFFSET);
     let col_off = live_win.read(win_fields::COL_OFFSET);
     let win_row = live_win.as_ref().row();
@@ -1957,12 +1957,11 @@ pub fn grid_free_all_mem() {
     with_grid_line(GridLineState::reset_linebuf);
     super::retired::glyph_destroy();
 }
-fn get_bordertext_col(total: i32, width: i32, align: i32) -> i32 {
+fn get_bordertext_col(total: i32, width: i32, align: TextAlign) -> i32 {
     match align {
-        0 => 1,
-        1 => ((total - width) / 2 + 1).max(1),
-        2 => (total - width + 1).max(1),
-        _ => unreachable!(),
+        TextAlign::Left => 1,
+        TextAlign::Center => ((total - width) / 2 + 1).max(1),
+        TextAlign::Right => (total - width + 1).max(1),
     }
 }
 fn decode_border_chars(raw_chars: &[[u8; 32]; 8]) -> [u32; 8] {
@@ -1973,20 +1972,16 @@ fn decode_border_chars(raw_chars: &[[u8; 32]; 8]) -> [u32; 8] {
     }
     chars
 }
-/// Text and attribute of every chunk of a float title/footer.
-fn collect_virt_chunks(
-    text: &crate::decoration::NativeVec<crate::decoration::VirtChunk>,
-) -> Vec<(&[u8], i32)> {
-    let mut i = 0;
-    let mut chunks = Vec::with_capacity(text.size);
-    while i < text.size {
-        let mut attr = -1;
-        let Some(chunk) = crate::decoration::next_virt_chunk(text, &mut i, &mut attr) else {
-            break;
-        };
-        chunks.push((chunk.to_bytes(), attr));
-    }
-    chunks
+/// Attribute of a chunk of a float title or footer, -1 when it names no highlight.
+fn chunk_attr(chunk: &BorderChunk) -> i32 {
+    let named = chunk.highlights.iter().filter(|&&id| id >= 0);
+    named.fold(-1, |attr, &id| match id {
+        0 => attr.max(0),
+        // SAFETY: Highlight group tables are live on the main editor thread.
+        _ => crate::highlight::core::hl_combine_attr_safe(attr.max(0), unsafe {
+            crate::highlight_group::boundary::reovim_group_syn_id2attr(id)
+        }),
+    })
 }
 struct BorderTextParams<'a> {
     col: i32,
@@ -1995,8 +1990,8 @@ struct BorderTextParams<'a> {
     arabic: bool,
     table: &'a crate::unicode::WidthTable<'a>,
 }
-fn grid_draw_bordertext(
-    chunks: &[(&[u8], i32)],
+fn grid_draw_bordertext<'a>(
+    chunks: impl Iterator<Item = (&'a [u8], i32)>,
     params: BorderTextParams<'_>,
     mut apply_winblend: impl FnMut(i32) -> i32,
     mut put_str: impl FnMut(i32, &[u8], i32) -> i32,
@@ -2009,7 +2004,7 @@ fn grid_draw_bordertext(
         col += 1;
         overflow += 1;
     }
-    for &(mut bytes, mut attr) in chunks {
+    for (mut bytes, mut attr) in chunks {
         if attr == -1 {
             attr = params.default_hl;
         }
@@ -2030,11 +2025,10 @@ fn grid_draw_bordertext(
     }
 }
 struct BorderDrawContext<'a> {
-    cfg: &'a crate::value::abi_types::Config,
+    cfg: &'a FloatConfig,
+    attrs: &'a [i32; 8],
     adj: [i32; 4],
     debug_invalid: bool,
-    title_chunks: &'a [(&'a [u8], i32)],
-    footer_chunks: &'a [(&'a [u8], i32)],
     default_hls: [i32; 2],
 }
 fn grid_draw_border_safe(
@@ -2043,16 +2037,20 @@ fn grid_draw_border_safe(
     mut apply_winblend: impl FnMut(i32) -> i32,
 ) {
     let cfg = ctx.cfg;
+    let Some(border) = &cfg.border else { return };
     let a = ctx.adj;
-    let attrs = &cfg.border_attr;
-    let chars = decode_border_chars(&cfg.border_chars);
+    let attrs = ctx.attrs;
+    let chars = decode_border_chars(&border.chars);
     let (rows, cols) = border_inner_dims(grid.rows, grid.cols, a);
-    let mut draw_text = |chunks: &[(&[u8], i32)], width: i32, pos: i32, default_hl: i32| {
+    let mut draw_text = |text: &BorderText, pos: TextAlign, default_hl: i32| {
+        let width = text.width;
         let col = get_bordertext_col(cols, width, pos);
         let arabic = crate::value::mbyte::arabic_shaping();
         with_width_table(|table| {
             grid_draw_bordertext(
-                chunks,
+                text.chunks
+                    .iter()
+                    .map(|chunk| (chunk.text.to_bytes(), chunk_attr(chunk))),
                 BorderTextParams {
                     col,
                     default_hl,
@@ -2070,16 +2068,9 @@ fn grid_draw_border_safe(
         if a[3] != 0 {
             grid_line_put_schar(0, chars[0], attrs[0]);
         }
-        for i in 0..cols {
-            grid_line_put_schar(i + a[3], chars[1], attrs[1]);
-        }
-        if cfg.title {
-            draw_text(
-                ctx.title_chunks,
-                cfg.title_width,
-                cfg.title_pos,
-                ctx.default_hls[0],
-            );
+        grid_line_fill(a[3], cols + a[3], chars[1], attrs[1]);
+        if let Some(title) = &cfg.title {
+            draw_text(title, cfg.title_pos, ctx.default_hls[0]);
         }
         if a[1] != 0 {
             grid_line_put_schar(cols + a[3], chars[2], attrs[2]);
@@ -2104,17 +2095,11 @@ fn grid_draw_border_safe(
         if a[3] != 0 {
             grid_line_put_schar(0, chars[6], attrs[6]);
         }
-        for i in 0..cols {
-            let ic = bottom_border_char_index(i, a[3], chars[6]);
-            grid_line_put_schar(i + a[3], chars[ic], attrs[ic]);
-        }
-        if cfg.footer {
-            draw_text(
-                ctx.footer_chunks,
-                cfg.footer_width,
-                cfg.footer_pos,
-                ctx.default_hls[1],
-            );
+        let first = bottom_border_char_index(0, a[3], chars[6]);
+        grid_line_fill(a[3], cols.min(1) + a[3], chars[first], attrs[first]);
+        grid_line_fill(1 + a[3], cols + a[3], chars[5], attrs[5]);
+        if let Some(footer) = &cfg.footer {
+            draw_text(footer, cfg.footer_pos, ctx.default_hls[1]);
         }
         if a[1] != 0 {
             grid_line_put_schar(cols + a[3], chars[4], attrs[4]);
@@ -2122,73 +2107,38 @@ fn grid_draw_border_safe(
         grid_line_flush();
     }
 }
+/// Draws the border of a float, with its title and footer, on the outer cells of `grid`.
+/// `attrs` has the attribute of each border cell, `adjust` counts the cells of the top, right, bottom
+/// and left side.
+///
 /// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_draw_border(
-    g: *mut Grid,
-    config: *mut c_void,
-    adj: *mut i32,
+/// `hl` is null or the highlight table of a window.
+pub unsafe fn grid_draw_border(
+    grid: &mut Grid,
+    cfg: &FloatConfig,
+    attrs: &[i32; 8],
+    adjust: [i32; 4],
     winbl: i32,
     hl: *mut i32,
 ) {
-    // SAFETY: Caller passes valid `Grid`, `Config`, optional `adj` (4 ints), optional `hl` table,
-    // and initialized `hl_attr_active`/`rdb_flags` globals on the main editor thread.
-    let (grid, cfg, adj_arr, default_hls, debug_invalid, title_chunks, footer_chunks) = unsafe {
-        let grid = &mut *g;
-        let cfg = &*config.cast::<crate::value::abi_types::Config>();
-        let adj_arr = if adj.is_null() {
-            [1; 4]
-        } else {
-            let s = core::slice::from_raw_parts(adj, 4);
-            [s[0], s[1], s[2], s[3]]
-        };
+    // SAFETY: Caller passes a highlight table or null, which stands for the active one.
+    let default_hls = unsafe {
         let hl_tbl = if hl.is_null() {
             *GridCtl.default_hl()
         } else {
             hl
         };
-        let default_hls = [
-            if cfg.title {
-                *hl_tbl.add(BORDER_HL[0])
-            } else {
-                0
-            },
-            if cfg.footer {
-                *hl_tbl.add(BORDER_HL[1])
-            } else {
-                0
-            },
-        ];
-        let debug_invalid = reovim_base::editor_globals::full_screen()
-            && reovim_base::editor_globals::RDB_FLAGS.intersects(RDB_INVALID);
-        let title_chunks = if cfg.title {
-            collect_virt_chunks(&cfg.title_chunks)
-        } else {
-            Vec::new()
-        };
-        let footer_chunks = if cfg.footer {
-            collect_virt_chunks(&cfg.footer_chunks)
-        } else {
-            Vec::new()
-        };
-        (
-            grid,
-            cfg,
-            adj_arr,
-            default_hls,
-            debug_invalid,
-            title_chunks,
-            footer_chunks,
-        )
+        [*hl_tbl.add(BORDER_HL[0]), *hl_tbl.add(BORDER_HL[1])]
     };
+    let debug_invalid = reovim_base::editor_globals::full_screen()
+        && reovim_base::editor_globals::RDB_FLAGS.intersects(RDB_INVALID);
     grid_draw_border_safe(
         grid,
         BorderDrawContext {
             cfg,
-            adj: adj_arr,
+            attrs,
+            adj: adjust,
             debug_invalid,
-            title_chunks: &title_chunks,
-            footer_chunks: &footer_chunks,
             default_hls,
         },
         |attr| crate::highlight::core::hl_apply_winblend_safe(winbl, attr),
@@ -2297,10 +2247,10 @@ mod tests {
 
     #[test]
     fn border_geometry_and_alignment() {
-        assert_eq!(get_bordertext_col(20, 6, 0), 1);
-        assert_eq!(get_bordertext_col(20, 6, 1), 8);
-        assert_eq!(get_bordertext_col(20, 6, 2), 15);
-        assert_eq!(get_bordertext_col(4, 10, 1), 1);
+        assert_eq!(get_bordertext_col(20, 6, TextAlign::Left), 1);
+        assert_eq!(get_bordertext_col(20, 6, TextAlign::Center), 8);
+        assert_eq!(get_bordertext_col(20, 6, TextAlign::Right), 15);
+        assert_eq!(get_bordertext_col(4, 10, TextAlign::Center), 1);
         assert_eq!(border_inner_dims(10, 20, [1, 1, 1, 1]), (8, 18));
         assert_eq!(right_border_char_index(0, 0, 1), 2);
         assert_eq!(right_border_char_index(0, 1, 1), 3);
@@ -2665,7 +2615,7 @@ mod tests {
         let mut emitted: Vec<(i32, Vec<u8>, i32)> = Vec::new();
         let chunks: [(&[u8], i32); 2] = [(b"abc", -1), (b"def", 12)];
         grid_draw_bordertext(
-            &chunks,
+            chunks.into_iter(),
             BorderTextParams {
                 col: 2,
                 default_hl: 7,

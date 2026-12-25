@@ -250,9 +250,7 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                     break;
                 }
                 let w = win_ref.as_ptr();
-                if !win_ref.read(reovim_state::typed_refs::win::FOCUSABLE)
-                    || win_ref.read(reovim_state::typed_refs::win::HIDE)
-                {
+                if !win_ref.is_focusable() || win_ref.is_hidden() {
                     continue;
                 }
                 msg_putchar(10);

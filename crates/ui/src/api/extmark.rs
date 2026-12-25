@@ -24,8 +24,10 @@ use core::{
     mem, ptr,
 };
 use reovim_base::arena::TabpageId;
+use reovim_base::float_config::{BorderChunk, BorderText};
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf as buf_fields, win as win_fields};
 use std::collections::{HashMap, HashSet};
+use std::ffi::CString;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1043,6 +1045,58 @@ pub(crate) fn parse_text(
         return empty_native_vec();
     };
     materialize_virt_text(&parsed, width)
+}
+
+/// The title or footer that the chunks of an API call describe.
+pub(crate) fn parse_border_text(chunks: Array, err: &mut Error) -> Option<BorderText> {
+    let mut width = 0i32;
+    let mut below = Vec::new();
+    let mut texts = Vec::new();
+    for chunk in parse_chunks(chunks, err)? {
+        below.push(chunk.highlight);
+        let Some(text) = chunk.text else { continue };
+        let bytes = helpers::text_bytes(&text);
+        let shown = crate::value::expression::text::transstr_vec(bytes, false);
+        width = width.wrapping_add(crate::value::mbyte::with_width_table(|table| {
+            crate::grid::controller::string_cells_slice(
+                &shown,
+                table,
+                reovim_base::live_state::arabic_shaping(),
+            )
+        }));
+        texts.push(BorderChunk {
+            text: CString::new(shown).unwrap_or_default(),
+            highlights: core::mem::take(&mut below).into(),
+        });
+    }
+    Some(BorderText {
+        chunks: texts.into(),
+        width,
+    })
+}
+
+/// [`parse_border_text`] backwards: a chunk with several highlights lists them.
+pub(crate) fn border_text_to_array(chunks: &[BorderChunk], mut arena: Option<&mut Arena>) -> Array {
+    let mut out = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        let mut value = vec![string_object(String {
+            data: chunk.text.as_ptr().cast_mut().cast(),
+            size: chunk.text.as_bytes().len(),
+        })];
+        let named = |id: &i32| (*id >= 0).then(|| hl_name_or_id(*id, true));
+        if let [below @ .., top] = &*chunk.highlights {
+            let mut groups: Vec<_> = below.iter().filter_map(named).collect();
+            if groups.is_empty() {
+                value.extend(named(top));
+            } else {
+                groups.extend(named(top));
+                let list = helpers::arena_array_of(arena.as_deref_mut(), &groups);
+                value.push(array(list));
+            }
+        }
+        out.push(array(helpers::arena_array_of(arena.as_deref_mut(), &value)));
+    }
+    helpers::arena_array_of(arena, &out)
 }
 
 fn debug(buf: i32, keys: bool, dot: bool, err: &mut Error) -> String {

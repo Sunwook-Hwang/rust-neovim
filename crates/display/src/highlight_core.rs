@@ -493,7 +493,7 @@ pub(crate) fn current_window() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline(always)]
-pub fn window_offsets() -> [usize; 13] {
+pub fn window_offsets() -> [usize; 8] {
     retired::WINDOW_OFFSETS
 }
 #[inline(always)]

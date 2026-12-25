@@ -284,10 +284,6 @@ pub mod host_retired {
         [120, 7832, 10172, 16, 168]
     }
     #[inline(always)]
-    pub fn window_scan_offsets() -> [usize; 5] {
-        [112, 8, 10473, 600, 384]
-    }
-    #[inline(always)]
     pub fn open_line_flags() -> i32 {
         68
     }

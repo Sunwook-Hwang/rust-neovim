@@ -86,8 +86,6 @@ pub use super::schar_cells as reovim_grid_schar_cells;
 
 pub use super::get_win_by_grid_handle as reovim_grid_get_win_by_grid_handle;
 
-pub use super::grid_draw_border as reovim_grid_grid_draw_border;
-
 pub use super::win_grid_alloc as reovim_grid_win_grid_alloc;
 
 pub use super::grid_free_all_mem as reovim_grid_grid_free_all_mem;

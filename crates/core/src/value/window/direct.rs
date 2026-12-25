@@ -1374,7 +1374,6 @@ pub mod host_fns {
     pub(crate) fn close_current_tab() {
         crate::upcalls_l4_eval::reovim_upcall_l4e_ex_close_tab(1);
     }
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_decor_clear_virttext as clear_virttext;
     #[inline]
     pub(crate) fn assign_grid(g: reovim_base::typed_refs::LiveScreenGridMut<'_>) {
         // SAFETY: `g` is a live writable `ScreenGrid` on the editor main thread.

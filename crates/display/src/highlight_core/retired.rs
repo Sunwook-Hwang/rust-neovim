@@ -22,11 +22,8 @@ pub(super) const HLF_PST: i32 = 50;
 pub(super) const HLF_BORDER: i32 = 64;
 /// `win_T` field offsets of the original initializer, in `window_offsets[]` order:
 /// w_ns_hl, w_ns_hl_active, w_ns_hl_attr, w_hl_needs_update, w_floating,
-/// w_config.external, w_hl_attr_normal, w_p_winbl, w_config.border,
-/// w_config.border_hl_ids, w_config.border_attr, w_config.shadow, w_hl_attr_normalnc.
-pub(super) const WINDOW_OFFSETS: [usize; 13] = [
-    24, 32, 40, 100, 10417, 10472, 92, 1192, 10488, 10748, 10780, 10489, 96,
-];
+/// w_hl_attr_normal, w_p_winbl, w_hl_attr_normalnc.
+pub(super) const WINDOW_OFFSETS: [usize; 8] = [24, 32, 40, 100, 10417, 92, 1192, 96];
 /// `KEYSET_OPTIDX_highlight__*` (generated keysets_defs.h), in the C `masks[]` order:
 /// reverse bold italic underline undercurl underdouble underdotted underdashed standout
 /// strikethrough altfont dim blink conceal overline fg_indexed bg_indexed nocombine default

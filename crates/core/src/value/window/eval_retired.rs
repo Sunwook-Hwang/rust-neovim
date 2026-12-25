@@ -26,7 +26,7 @@ use core::{
 };
 use reovim_base::typed_refs::{
     LiveBufferMut, LiveFMark, LiveScreenGrid, LiveWindow, WindowRef, buf, fmark, screen_grid, win,
-    win_config, wininfo,
+    wininfo,
 };
 
 /// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
@@ -145,17 +145,6 @@ fn langmap_key_in_ascii_table(key: i32) -> Option<usize> {
     (0..256).contains(&key).then_some(key as usize)
 }
 
-#[inline]
-fn float_anchor_cstr(anchor_idx: i32) -> &'static core::ffi::CStr {
-    match anchor_idx {
-        0 => c"NW",
-        1 => c"NE",
-        2 => c"SW",
-        3 => c"SE",
-        _ => c"NW",
-    }
-}
-
 // The 72 static callbacks of eval/window.c, in source order.
 
 pub use crate::autocmd::retired::is_aucmd_win as reovim_window_aucmd;
@@ -229,13 +218,6 @@ pub(crate) extern "C" fn reovim_window_destroy_aucmd_vec() {
         vec.size = 0;
         vec.capacity = 0;
         vec.items = ptr::null_mut();
-    }
-}
-pub unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
-    // SAFETY: Caller passes a writable `Config*` (`WinConfig*`).
-    unsafe {
-        p.cast::<crate::value::abi_types::Config>()
-            .write(crate::value::abi_types::Config::default());
     }
 }
 const WIN_NS_SET_FIELD: reovim_base::typed_refs::FieldOffset<
@@ -322,13 +304,13 @@ pub(crate) fn reovim_window_send_position(live_win: LiveWindow<'_>) {
 }
 pub(crate) fn reovim_window_send_float_position(
     live_win: LiveWindow<'_>,
-    config: reovim_base::typed_refs::LiveWinConfig<'_>,
+    config: &reovim_base::float_config::FloatConfig,
     grid_ref: reovim_base::typed_refs::LiveScreenGrid<'_>,
     row: f64,
     col: f64,
 ) {
-    let anchor = cstr_as_string(float_anchor_cstr(config.read(win_config::ANCHOR)));
-    let mouse = config.read(win_config::MOUSE);
+    let anchor = cstr_as_string(config.anchor.as_cstr());
+    let mouse = config.mouse;
     let grid_handle = live_win.read(win::GRID_HANDLE);
     let win_handle = live_win.read(win::HANDLE);
     let win_row = live_win.read(win::ROW);
@@ -935,16 +917,6 @@ mod tests {
             assert_eq!(api.size, sample.to_bytes().len());
             assert_eq!(api.data.cast_const(), sample.as_ptr().cast());
         }
-    }
-
-    #[test]
-    fn float_anchor_cstr_maps_indices_and_clamps_unknown() {
-        assert_eq!(float_anchor_cstr(0), c"NW");
-        assert_eq!(float_anchor_cstr(1), c"NE");
-        assert_eq!(float_anchor_cstr(2), c"SW");
-        assert_eq!(float_anchor_cstr(3), c"SE");
-        assert_eq!(float_anchor_cstr(-1), c"NW");
-        assert_eq!(float_anchor_cstr(99), c"NW");
     }
 
     #[test]

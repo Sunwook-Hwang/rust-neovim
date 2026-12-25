@@ -40,6 +40,7 @@ pub mod errors;
 pub mod ex_scan;
 pub mod expand;
 pub mod filesystem_attributes;
+pub mod float_config;
 pub mod format;
 pub mod frame_store;
 pub mod garray;

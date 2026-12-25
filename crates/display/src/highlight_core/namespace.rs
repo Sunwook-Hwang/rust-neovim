@@ -1,6 +1,7 @@
 //! Namespace/provider caches and per-window attribute state.
 use super::*;
 use crate::decoration;
+use reovim_base::typed_refs::{LiveWindowMut, win};
 fn provider(id: i32) -> *mut decoration::Provider {
     decoration::reovim_get_decor_provider(id, true)
 }
@@ -329,7 +330,11 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
         }
         *field::<bool>(window, o[3]) = false;
         let floating = *field::<bool>(window, o[4]);
-        let internal_float = floating && !*field::<bool>(window, o[5]);
+        let Some(mut live) = LiveWindowMut::from_raw(window) else {
+            return;
+        };
+        let facts = live.as_ref().float_facts();
+        let internal_float = floating && !facts.external;
         let float_idx = super::constants()[1] as usize;
         let active_slice = core::slice::from_raw_parts(*super::active_attributes(), hlf_count);
         let base_slice = core::slice::from_raw_parts(super::attributes(), hlf_count);
@@ -341,22 +346,32 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
             active_slice[float_idx],
             base_slice[float_idx],
         );
-        *field::<i32>(window, o[6]) = normal;
+        *field::<i32>(window, o[5]) = normal;
         if floating {
             let blended = super::hl_apply_winblend_safe(
-                *field::<i64>(window, o[7]) as i32,
-                *field::<i32>(window, o[6]),
+                *field::<i64>(window, o[6]) as i32,
+                *field::<i32>(window, o[5]),
             );
-            *field::<i32>(window, o[6]) = blended;
+            *field::<i32>(window, o[5]) = blended;
         }
-        *field::<bool>(window, o[11]) = false;
-        if floating && *field::<bool>(window, o[8]) {
-            let border_hl_ids = *field::<[i32; 8]>(window, o[9]);
-            let winblend = *field::<i64>(window, o[7]) as i32;
+        let mut look = live.read(win::BORDER_LOOK);
+        look.shadow = false;
+        if floating
+            && facts.bordered
+            && let Some(border) = &live.as_ref().config().border
+        {
+            let winblend = *field::<i64>(window, o[6]) as i32;
             let border_idx = super::constants()[4];
             let default_border = attrs_slice[border_idx as usize];
-            let mut computed = [0i32; 8];
-            for (dst, &id) in computed.iter_mut().zip(&border_hl_ids) {
+            // Neighbours mostly have the same group.
+            let mut before = None;
+            for (dst, &id) in look.attrs.iter_mut().zip(&border.hl_ids) {
+                if let Some((same, attr)) = before
+                    && same == id
+                {
+                    *dst = attr;
+                    continue;
+                }
                 let base_attr = if id != 0 {
                     hl_get_ui_attr(ns, border_idx, id, false)
                 } else {
@@ -364,29 +379,30 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
                 };
                 let blended = super::hl_apply_winblend_safe(winblend, base_attr);
                 if super::syn_attr2entry_safe(blended).hl_blend > 0 {
-                    *field::<bool>(window, o[11]) = true;
+                    look.shadow = true;
                 }
+                before = Some((id, blended));
                 *dst = blended;
             }
-            *field::<[i32; 8]>(window, o[10]) = computed;
         }
+        live.write(win::BORDER_LOOK, look);
         crate::options::lifecycle::reovim_check_blending(window);
         let inactive_idx = super::constants()[0] as usize;
         let inactive = attrs_slice[inactive_idx];
         let normal_nc = if inactive == 0 {
             let active_inactive =
                 core::slice::from_raw_parts(*super::active_attributes(), hlf_count)[inactive_idx];
-            super::hl_combine_attr_safe(active_inactive, *field::<i32>(window, o[6]))
+            super::hl_combine_attr_safe(active_inactive, *field::<i32>(window, o[5]))
         } else {
             inactive
         };
-        *field::<i32>(window, o[12]) = normal_nc;
+        *field::<i32>(window, o[7]) = normal_nc;
         if floating {
             let blended = super::hl_apply_winblend_safe(
-                *field::<i64>(window, o[7]) as i32,
-                *field::<i32>(window, o[12]),
+                *field::<i64>(window, o[6]) as i32,
+                *field::<i32>(window, o[7]),
             );
-            *field::<i32>(window, o[12]) = blended;
+            *field::<i32>(window, o[7]) = blended;
         }
     }
 }
@@ -399,9 +415,9 @@ pub unsafe extern "C" fn win_bg_attr(window: *mut c_void) -> i32 {
         let is_current = window == *super::current_window();
         let local = if ns_fast < 0 {
             let offset = if is_current {
-                super::window_offsets()[6]
+                super::window_offsets()[5]
             } else {
-                super::window_offsets()[12]
+                super::window_offsets()[7]
             };
             *field::<i32>(window, offset)
         } else {

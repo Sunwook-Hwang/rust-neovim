@@ -5,9 +5,12 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::arena::WindowId;
+use reovim_base::float_config::{Anchor, BorderLook, FloatConfig};
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
+use std::rc::Rc;
 
 /// Zero-initialized stack storage with the size and alignment (8) of a C local (`exarg_T`,
 /// `save_state_T`, `WinConfig`).
@@ -27,10 +30,6 @@ impl<const N: usize> Scratch<N> {
 /// Typed offset for `win_T.w_grid_view` (`GridView`).
 const WIN_GRIDVIEW: FieldOffset<WindowTag, crate::grid::controller::View> =
     FieldOffset::new(win::GRIDVIEW.offset());
-
-/// Typed offset for `win_T.w_config` (`WinConfig`).
-const WIN_CONFIG: FieldOffset<WindowTag, crate::value::abi_types::Config> =
-    FieldOffset::new(win::CONFIG.offset());
 
 /// Safe Rust thread-local popup menu runtime state, replacing the zeroed
 /// `SyncCell<PumState>` global in `popupmenu/retired.rs`.
@@ -1535,7 +1534,7 @@ pub unsafe fn reovim_pum_display(
                         cmdline_row
                     };
                     col = (if let Some(cw) = command_window {
-                        cw.read(WIN_CONFIG).cmdline_offset
+                        cw.config().cmdline_offset.unwrap_or(i32::MAX)
                     } else {
                         0
                     }) + start;
@@ -2198,10 +2197,11 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
             if floating && selected_info_null {
                 let window = crate::value::window::reovim_win_float_find_preview();
                 if let Some(mut live_win) = LiveWindowMut::from_raw(window) {
-                    let mut copy = live_win.read(WIN_CONFIG);
-                    copy.hide = true;
-                    live_win.write(WIN_CONFIG, copy);
-                    crate::value::window::reovim_win_config_float(window, (&raw mut copy).cast());
+                    let config = FloatConfig {
+                        hide: true,
+                        ..FloatConfig::clone(&live_win.as_ref().config())
+                    };
+                    crate::value::window::win_config_float(&mut live_win, config);
                 }
             }
             let selected = s.selected.get();
@@ -2686,7 +2686,8 @@ fn redraw() {
         let border = border_width();
         let fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
         let has_border = border > 0;
-        let mut config = crate::value::abi_types::Config::default();
+        let mut config = FloatConfig::default();
+        let mut look = BorderLook::default();
         // SAFETY: Runs on the main editor thread with live `pum_grid()` and highlight/grid globals.
         unsafe {
             let mut border_attr = 0;
@@ -2696,13 +2697,9 @@ fn redraw() {
                     kind: -1,
                     message: ptr::null_mut(),
                 };
-                if !crate::api::win_config::parse_winborder(
-                    Some(&mut config),
-                    reovim_base::option_values::PUMBORDER
-                        .read()
-                        .as_ptr()
-                        .cast_mut()
-                        .cast(),
+                if !crate::api::win_config::apply_winborder(
+                    &mut config,
+                    reovim_base::option_values::PUMBORDER.read().to_bytes(),
                     &mut error,
                 ) {
                     if error.kind != -1 {
@@ -2711,8 +2708,9 @@ fn redraw() {
                     crate::api::helpers::clear_error_ref(&mut error);
                     return;
                 }
+                let border = Rc::make_mut(config.border.get_or_insert_default());
                 if reovim_base::option_values::PUMBORDER.read().to_bytes() == b"shadow" {
-                    config.shadow = true;
+                    look.shadow = true;
                     let blend = crate::highlight_group::reovim_syn_check_group(
                         c"PmenuShadow".as_ptr().cast(),
                         11,
@@ -2721,16 +2719,12 @@ fn redraw() {
                         c"PmenuShadowThrough".as_ptr().cast(),
                         18,
                     );
-                    apply_shadow_border_hl_ids(&mut config.border_hl_ids, through, blend);
+                    apply_shadow_border_hl_ids(&mut border.hl_ids, through, blend);
                 }
                 let base_border_attr = (*crate::highlight::core::active_attributes())
                     .add(highlights[8] as usize)
                     .read();
-                for (&id, attr_slot) in config
-                    .border_hl_ids
-                    .iter()
-                    .zip(config.border_attr.iter_mut())
-                {
+                for (&id, attr_slot) in border.hl_ids.iter().zip(&mut look.attrs) {
                     *attr_slot = if id != 0 {
                         crate::highlight::core::hl_get_ui_attr(-1, highlights[8], id, false)
                     } else {
@@ -2739,14 +2733,14 @@ fn redraw() {
                 }
                 crate::api::helpers::clear_error_ref(&mut error);
                 if s.scrollbar.get() != 0 {
-                    let raw = &config.border_chars[3];
+                    let raw = &border.chars[3];
                     let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
                     border_char = crate::grid::controller::schar_from_slice(&raw[..nul]);
-                    border_attr = config.border_attr[3];
+                    border_attr = look.attrs[3];
                 }
             }
-            let shadow = config.shadow;
-            let bordered = config.border;
+            let shadow = look.shadow;
+            let bordered = config.border.is_some();
             if s.scrollbar.get() > 0 && (!bordered || shadow) {
                 grid_width += 1;
                 if s.rightleft.get() {
@@ -2793,10 +2787,11 @@ fn redraw() {
             }
             let range = s.size.get() - s.height.get();
             if bordered {
-                grid::reovim_grid_grid_draw_border(
-                    pum_grid(),
-                    (&raw mut config).cast(),
-                    ptr::null_mut(),
+                crate::grid::controller::grid_draw_border(
+                    &mut *pum_grid(),
+                    &config,
+                    &look.attrs,
+                    [1; 4],
                     0,
                     ptr::null_mut(),
                 );
@@ -3023,7 +3018,7 @@ fn adjust_info(window: WindowRef, width: i32) -> bool {
     // SAFETY: `window` is a live preview `WindowRef` on the main editor thread.
     unsafe {
         let mut live_win = window.as_live_mut();
-        let mut config = live_win.read(WIN_CONFIG);
+        let mut config = FloatConfig::clone(&live_win.as_ref().config());
         pum_state(|state| {
             let Some((new_width, new_col)) = compute_info_popup_placement(
                 state.col.get(),
@@ -3032,13 +3027,14 @@ fn adjust_info(window: WindowRef, width: i32) -> bool {
                 crate::value::window::host::columns_val(),
                 width,
             ) else {
-                config.hide = true;
-                live_win.write(WIN_CONFIG, config);
+                if let Some(id) = WindowId::from_ptr(win_ptr) {
+                    id.change_config(|config| config.hide = true);
+                }
                 return false;
             };
             config.width = new_width;
             config.col = new_col as f64;
-            config.anchor = 0;
+            config.anchor = Anchor::Nw;
             let count = live_win.as_ref().buffer().map_or(0, LiveBuffer::line_count);
             live_win.write(win::VIEW_WIDTH, new_width);
             let height = line_height(
@@ -3050,8 +3046,7 @@ fn adjust_info(window: WindowRef, width: i32) -> bool {
             config.height = height;
             config.row = state.row.get() as f64;
             config.hide = false;
-            live_win.write(WIN_CONFIG, config);
-            crate::value::window::reovim_win_config_float(win_ptr, (&raw mut config).cast());
+            crate::value::window::win_config_float(&mut live_win, config);
             true
         })
     }
@@ -3565,16 +3560,7 @@ mod tests {
     }
 
     #[test]
-    fn stage3_config_defaults_and_rtl_cluster_reversal() {
-        let cfg = crate::value::abi_types::Config::default();
-        assert_eq!(cfg.bufpos.line, -1);
-        assert!(cfg.focusable);
-        assert!(cfg.mouse);
-        assert_eq!(cfg.zindex, 50);
-        assert_eq!(cfg.cmdline_offset, i32::MAX);
-        assert!(!cfg.border);
-        assert!(!cfg.shadow);
-
+    fn stage3_rtl_cluster_reversal() {
         let src = "ae\u{0301}z".as_bytes();
         let mut dst = vec![0u8; src.len() + 1];
         crate::text_unicode::reverse_clusters_into(src, &mut dst, false, |a, b, state| {

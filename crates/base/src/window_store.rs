@@ -10,13 +10,15 @@
 
 use core::ffi::c_void;
 use std::cell::{RefCell, UnsafeCell};
+use std::rc::Rc;
 
 use crate::arena::{SlotArena, WindowId, WindowTag, report_stale};
 use crate::click_table::{ClickAction, ClickArea, ClickTable, WindowClicks};
+use crate::float_config::{FloatConfig, FloatFacts};
 use crate::handle_index::HandleIndex;
 use crate::jump_list::JumpList;
 use crate::tag_stack::TagStack;
-use crate::typed_refs::{self, LiveWindow, LiveWindowMut, WindowRef};
+use crate::typed_refs::{self, LiveWindow, LiveWindowMut, WindowRef, win};
 
 /// Bytes of `win_T` in nvim's layout.
 const C_SIZE: usize = 10_992;
@@ -31,6 +33,8 @@ struct Window {
     clicks: WindowClicks,
     tags: TagStack,
     jumps: JumpList,
+    /// Shared with the readers that keep what they read, and between windows that have the default.
+    config: Rc<FloatConfig>,
 }
 
 /// The IDs `matchadd()` hands out in one window (`w_next_match_id`).
@@ -56,6 +60,7 @@ impl MatchIds {
 }
 
 std::thread_local! {
+    static DEFAULT_CONFIG: Rc<FloatConfig> = Rc::new(FloatConfig::default());
     static STORE: RefCell<SlotArena<WindowTag, Window>> = const { RefCell::new(SlotArena::new()) };
     /// Windows closed while an autocommand runs that may still read them.
     static FREE_LATER: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
@@ -90,18 +95,53 @@ pub fn unlist_handle(handle: i32) {
     BY_HANDLE.unlist(handle);
 }
 
+/// What [`WindowId::config`] says for `window`, found in one step.
+pub fn config_of(window: LiveWindow<'_>) -> Rc<FloatConfig> {
+    let address = window.as_ptr().addr();
+    STORE
+        .with_borrow(|windows| Some(Rc::clone(&windows.get_at_addr(address)?.config)))
+        .unwrap_or_else(|| DEFAULT_CONFIG.with(Rc::clone))
+}
+
+/// `window` takes `config`. Returns the one it had.
+pub fn replace_config(window: &mut LiveWindowMut<'_>, config: FloatConfig) -> FloatConfig {
+    window.write(win::FLOAT_FACTS, config.facts());
+    let address = window.as_ptr().addr();
+    let before = STORE.with_borrow_mut(|windows| {
+        let slot = &mut windows.get_mut_at_addr(address)?.config;
+        Some(match Rc::get_mut(slot) {
+            // Nobody else reads the old one: the new one takes its place in memory.
+            Some(own) => core::mem::replace(own, config),
+            None => Rc::unwrap_or_clone(core::mem::replace(slot, Rc::new(config))),
+        })
+    });
+    before.unwrap_or_default()
+}
+
 impl WindowId {
     /// Makes a window whose C layout fields are all zero.
     pub fn alloc() -> Self {
-        STORE.with_borrow_mut(|windows| {
+        let config = DEFAULT_CONFIG.with(Rc::clone);
+        let facts = config.facts();
+        let id = STORE.with_borrow_mut(|windows| {
             windows.insert_with_id(|_| Window {
                 c_fields: UnsafeCell::new([0; C_SIZE / 8]),
                 match_ids: MatchIds::NEW,
                 clicks: WindowClicks::default(),
                 tags: TagStack::default(),
                 jumps: JumpList::new(),
+                config,
             })
-        })
+        });
+        id.publish(facts);
+        id
+    }
+
+    /// Puts the facts of the configuration where [`LiveWindow::float_facts`] reads them.
+    fn publish(self, facts: FloatFacts) {
+        if let Some(mut window) = self.live_mut() {
+            window.write(win::FLOAT_FACTS, facts);
+        }
     }
 
     /// Drops the window and everything it still owns.
@@ -241,11 +281,80 @@ impl WindowId {
             }
         })
     }
+
+    /// The configuration of the window as it is now. It does not follow later changes.
+    #[track_caller]
+    pub fn config(self) -> Rc<FloatConfig> {
+        STORE.with_borrow(|windows| match windows.get(self) {
+            Some(window) => Rc::clone(&window.config),
+            None => {
+                report_stale("window configuration read", self);
+                DEFAULT_CONFIG.with(Rc::clone)
+            }
+        })
+    }
+
+    /// The window takes `config`. Returns the one it had.
+    #[track_caller]
+    pub fn set_config(self, config: FloatConfig) -> FloatConfig {
+        if let Some(mut window) = self.live_mut() {
+            replace_config(&mut window, config)
+        } else {
+            report_stale("window configuration change", self);
+            config
+        }
+    }
+
+    /// Changes the configuration in place. The store is borrowed until `change` returns, so
+    /// `change` must not call anything that asks for a window.
+    #[track_caller]
+    pub fn change_config(self, change: impl FnOnce(&mut FloatConfig)) {
+        let facts = STORE.with_borrow_mut(|windows| {
+            let config = Rc::make_mut(&mut windows.get_mut(self)?.config);
+            change(config);
+            Some(config.facts())
+        });
+        match facts {
+            Some(facts) => self.publish(facts),
+            None => report_stale("window configuration change", self),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_configuration_leaves_other_windows_and_earlier_readers_alone() {
+        let [first, second] = [WindowId::alloc(), WindowId::alloc()];
+        first.change_config(|config| config.zindex = 60);
+        let before = first.config();
+        first.change_config(|config| config.zindex = 70);
+        let seen = [before.zindex, first.config().zindex, second.config().zindex];
+        assert_eq!(seen, [60, 70, 50]);
+        first.free();
+        second.free();
+        assert_eq!(before.zindex, 60);
+    }
+
+    #[test]
+    fn the_facts_of_a_window_follow_its_configuration() {
+        let id = WindowId::alloc();
+        let window = id.live().expect("a new window");
+        let same = |window: LiveWindow<'_>| window.float_facts() == window.config().facts();
+        assert!(same(window) && window.is_focusable() && !window.is_hidden());
+        id.change_config(|config| config.hide = true);
+        assert!(same(window) && window.is_hidden());
+        let old = id.set_config(FloatConfig {
+            zindex: 7,
+            relative: crate::float_config::RelativeTo::Win,
+            ..FloatConfig::default()
+        });
+        assert!(same(window) && old.hide && !window.is_hidden());
+        assert_eq!(window.float_facts().zindex, 7);
+        id.free();
+    }
 
     #[test]
     fn the_next_window_takes_the_place_of_the_one_closed_first() {

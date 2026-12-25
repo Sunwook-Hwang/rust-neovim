@@ -350,11 +350,7 @@ fn grid_window(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
                     .cast::<crate::value::abi_types::ScreenGrid>())
                 .chars
                 .is_null()
-                && !(win.read(reovim_state::typed_refs::win::FLOATING)
-                    && !load::<bool>(
-                        w,
-                        crate::value::window::WIN_CONFIG + crate::value::window::CONFIG_MOUSE,
-                    ))
+                && !(win.read(reovim_state::typed_refs::win::FLOATING) && !win.float_facts().mouse)
             {
                 *rowp = (*rowp
                     - load::<i32>(

@@ -10,10 +10,6 @@ pub const WIN_FRACTION: usize = 10904;
 pub const FRACTION_MULT: i32 = 16384;
 /// `offsetof(win_T,w_pos_changed)`
 pub const WIN_POS_CHANGED: usize = 10416;
-/// `offsetof(win_T,w_config.relative)`
-pub const WIN_RELATIVE: usize = 10468;
-/// `kFloatRelativeWindow`
-pub const RELATIVE_WINDOW: i32 = 1;
 /// `offsetof(win_T,w_prev_height)`
 pub const WIN_PREV_HEIGHT: usize = 428;
 /// `UPD_VALID`
@@ -68,8 +64,6 @@ pub const VALID_WCOL: i32 = 2;
 pub const VALID_CROW: i32 = 16;
 /// `MODE_NORMAL|MODE_CMDLINE|MODE_TERMINAL`
 pub const NORMAL_MODES: i32 = 137;
-/// `offsetof(win_T,w_config.external)`
-pub const WIN_EXTERNAL: usize = 10472;
 /// `MODE_INSERT`
 pub const INSERT_MODE: i32 = 16;
 /// `WEE_CURWIN_INVALID`
@@ -158,12 +152,6 @@ pub const EVENT_WINENTER: i32 = 139;
 pub const AUCMD_SIZE: usize = 16;
 /// `offsetof(aucmdwin_T,auc_win)`
 pub const AUCMD_WINDOW: usize = 0;
-/// `offsetof(WinConfig,title_chunks)`
-pub const CONFIG_TITLE: usize = 400;
-/// `offsetof(WinConfig,footer_chunks)`
-pub const CONFIG_FOOTER: usize = 440;
-/// `offsetof(WinConfig,style)`
-pub const CONFIG_STYLE: usize = 60;
 /// `offsetof(VirtText,items)`
 pub const TEXT_ITEMS: usize = 16;
 /// `offsetof(win_T,w_grid_alloc.mouse_enabled)`
@@ -180,8 +168,6 @@ pub const WIN_ALL_SIDESCROLLOFF: usize = 2792;
 pub const WIN_ALLBUF_OPTIONS: usize = 2448;
 /// `offsetof(WinInfo,wi_win)`
 pub const INFO_WINDOW: usize = 0;
-/// `kWinStyleMinimal`
-pub const MINIMAL_STYLE: i32 = 1;
 /// `0x04`
 pub const ENTER_NEW: i32 = 4;
 /// `EVENT_TABNEW`
@@ -192,8 +178,6 @@ pub const WIN_NORMAL_ATTR: usize = 92;
 pub const WIN_NORMALNC_ATTR: usize = 96;
 /// `CMOD_CONFIRM`
 pub const CONFIRM_FLAG: i32 = 128;
-/// `offsetof(WinConfig,focusable)`
-pub const CONFIG_FOCUSABLE: usize = 49;
 /// `offsetof(win_T,w_viewport_last_botline)`
 pub const WIN_VIEWPORT_BOTLINE: usize = 572;
 /// `offsetof(win_T,w_viewport_last_topfill)`
@@ -210,18 +194,6 @@ pub const COMMAND_CLOSE: i32 = 79;
 pub const UNLOAD_BUFFER: i32 = 2;
 /// `EVENT_TABCLOSED`
 pub const EVENT_TABCLOSED: i32 = 111;
-/// `offsetof(WinConfig,window)`
-pub const CONFIG_WINDOW: usize = 0;
-/// `offsetof(WinConfig,bufpos)`
-pub const CONFIG_BUFPOS: usize = 4;
-/// `offsetof(WinConfig,fixed)`
-pub const CONFIG_FIXED: usize = 469;
-/// `offsetof(WinConfig,external)`
-pub const CONFIG_EXTERNAL: usize = 48;
-/// `offsetof(WinConfig,relative)`
-pub const CONFIG_RELATIVE: usize = 44;
-/// `offsetof(WinConfig,zindex)`
-pub const CONFIG_ZINDEX: usize = 56;
 /// `offsetof(ScreenGrid,comp_row)`
 pub const GRID_COMP_ROW: usize = 64;
 /// `offsetof(ScreenGrid,comp_col)`
@@ -232,14 +204,6 @@ pub const GRID_COMP_INDEX: usize = 80;
 pub const GRID_ZINDEX: usize = 60;
 /// `offsetof(ScreenGrid,valid)`
 pub const GRID_VALID: usize = 56;
-/// `kFloatRelativeLaststatus`
-pub const RELATIVE_LASTSTATUS: i32 = 5;
-/// `kFloatRelativeTabline`
-pub const RELATIVE_TABLINE: i32 = 4;
-/// `kFloatAnchorEast`
-pub const ANCHOR_EAST: i32 = 1;
-/// `kFloatAnchorSouth`
-pub const ANCHOR_SOUTH: i32 = 2;
 /// `kZIndexMessages`
 pub const MESSAGES_ZINDEX: i32 = 200;
 /// `WSP_ROOM`
@@ -278,16 +242,6 @@ pub const WIN_HIGHLIGHTS: usize = 1168;
 pub const WIN_SIGNCOLUMN: usize = 1144;
 /// `offsetof(win_T,w_hl_needs_update)`
 pub const WIN_HIGHLIGHT_UPDATE: usize = 100;
-/// `offsetof(WinConfig,noautocmd)`
-pub const CONFIG_NOAUTOCMD: usize = 468;
-/// `sizeof(((WinConfig *)0)->border_hl_ids)`
-pub const CONFIG_BORDER_HL_SIZE: usize = 32;
-/// `kFloatRelativeCursor`
-pub const RELATIVE_CURSOR: i32 = 2;
-/// `kFloatRelativeMouse`
-pub const RELATIVE_MOUSE: i32 = 3;
-/// `kFloatRelativeEditor`
-pub const RELATIVE_EDITOR: i32 = 0;
 /// `offsetof(buf_T,b_prev)`
 pub const BUFFER_PREV: usize = 128;
 /// `offsetof(WinInfo,wi_opt.wo_diff)`
@@ -765,10 +719,6 @@ pub const WIN_BORDER_REDRAW: usize = 701;
 pub const NO_LOCAL_UNDO: i64 = -123456;
 /// `KEYMAP_INIT`
 pub const KEYMAP_INIT_FLAG: i16 = 1;
-/// `offsetof(win_T,w_config.height)`
-pub const WIN_CONFIG_HEIGHT: usize = 10436;
-/// `offsetof(win_T,w_config.width)`
-pub const WIN_CONFIG_WIDTH: usize = 10440;
 /// `offsetof(win_T,w_width_request)`
 pub const WIN_WIDTH_REQUEST: usize = 512;
 /// `offsetof(win_T,w_height_request)`
@@ -779,10 +729,6 @@ pub const WIN_NEXT: usize = 112;
 pub const WIN_HANDLE: usize = 0;
 /// `offsetof(win_T, w_buffer)`
 pub const WIN_BUFFER: usize = 8;
-/// `offsetof(win_T, w_config.hide)`
-pub const WIN_HIDE: usize = 10894;
-/// `offsetof(win_T, w_config.focusable)`
-pub const WIN_FOCUSABLE: usize = 10473;
 /// `offsetof(win_T, w_floating)`
 pub const WIN_FLOATING: usize = 10417;
 /// `offsetof(win_T, w_p_pvw)`
@@ -902,18 +848,12 @@ pub const SWITCHBUF_USETAB: u32 = 2;
 pub const BUFFER_LOCKED: usize = 144;
 /// `CMD_SIZE`
 pub const COMMAND_SIZE: i32 = crate::EX_COMMAND_COUNT;
-/// `sizeof(WinConfig)`
-pub const CONFIG_SIZE: usize = 480;
-/// `offsetof(WinConfig,_cmdline_offset)`
-pub const CONFIG_CMDLINE_OFFSET: usize = 472;
 /// `offsetof(win_T,w_winvar)`
 pub const WIN_WINVAR: usize = 4128;
 /// `offsetof(tabpage_T,tp_winvar)`
 /// `offsetof(tabpage_T,tp_diff_invalid)`
 /// `offsetof(win_T,w_scbind_pos)`
 pub const WIN_SCBIND_POS: usize = 4120;
-/// `offsetof(win_T,w_config)`
-pub const WIN_CONFIG: usize = 10424;
 /// `offsetof(win_T,w_ns_hl)`
 pub const WIN_NS_HL: usize = 24;
 /// `offsetof(win_T,w_p_so)`
@@ -934,24 +874,10 @@ pub const BUFFER_INFOS_ITEMS: usize = 304;
 pub const ENTER_UNDO: i32 = 1;
 /// `EVENT_WINNEW`
 pub const EVENT_WINNEW: i32 = 141;
-/// `offsetof(WinConfig,width)`
-pub const CONFIG_WIDTH: usize = 16;
-/// `offsetof(WinConfig,height)`
-pub const CONFIG_HEIGHT: usize = 12;
-/// `offsetof(WinConfig,mouse)`
-pub const CONFIG_MOUSE: usize = 50;
 /// `offsetof(win_T,w_redr_type)`
 pub const WIN_REDRAW_TYPE: usize = 684;
 /// `offsetof(win_T,w_p_diff)`
 pub const WIN_DIFF: usize = 824;
-/// `offsetof(WinConfig,row)`
-pub const CONFIG_ROW: usize = 24;
-/// `offsetof(WinConfig,col)`
-pub const CONFIG_COL: usize = 32;
-/// `offsetof(WinConfig,anchor)`
-pub const CONFIG_ANCHOR: usize = 40;
-/// `offsetof(WinConfig,hide)`
-pub const CONFIG_HIDE: usize = 470;
 /// `offsetof(win_T,w_grid)`
 pub const WIN_GRIDVIEW: usize = 10304;
 /// `offsetof(win_T,w_p_stl)`
@@ -972,14 +898,6 @@ pub const WIN_STATUSCOLUMN: usize = 1072;
 pub const WIN_FLOAT_INFO: usize = 10418;
 /// `offsetof(win_T,w_p_wrap)`
 pub const WIN_WRAP: usize = 1108;
-/// `offsetof(WinConfig,border)`
-pub const CONFIG_BORDER: usize = 64;
-/// `offsetof(WinConfig,border_hl_ids)`
-pub const CONFIG_BORDER_HL: usize = 324;
-/// `offsetof(WinConfig,border_chars)`
-pub const CONFIG_BORDER_CHARS: usize = 66;
-/// `sizeof(((WinConfig *)0)->border_chars[0])`
-pub const CONFIG_BORDER_CHAR_SIZE: usize = 32;
 /// `offsetof(buf_T,b_ml.ml_mfp)`
 pub const BUFFER_MEMFILE: usize = 16;
 /// `offsetof(buf_T,b_p_bh)`

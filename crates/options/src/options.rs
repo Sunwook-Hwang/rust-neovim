@@ -2406,9 +2406,10 @@ export!(reovim_did_set_statustabline_rulerformat, (args:&mut OptionSet<'_>, rule
         let default = reovim_get_option_default(args.index,args.flags);
         option.set(bytes(default.data.string.data));
     }
-    if statusline && !window.is_null() && WindowRef::from_raw_unchecked(window).read(win::FLOATING_WIN) {
-        let win = WindowRef::from_raw_unchecked(window);
-        crate::value::window::reovim_win_config_float(win.as_ptr(), win.field(win::CONFIG));
+    if statusline
+        && let Some(mut win) = reovim_base::typed_refs::LiveWindowMut::from_raw(window).filter(|win| win.read(win::FLOATING_WIN))
+    {
+        crate::value::window::win_place_float_again(&mut win);
     }
     let value = option.read();
     let val_bytes = value.to_bytes();
@@ -2423,10 +2424,8 @@ export!(reovim_did_set_statustabline_rulerformat, (args:&mut OptionSet<'_>, rule
     result
 });
 export!(reovim_parse_border_opt, (value:*mut u8) -> bool, {
-    let mut config = core::mem::MaybeUninit::<crate::value::abi_types::Config>::uninit();
-    crate::options::retired::init_window_config(config.as_mut_ptr().cast());
     let mut error = crate::script::api_object::ApiError{kind:-1,message:ptr::null_mut()};
-    let result = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_win_config_winborder(config.as_mut_ptr(),value,&mut error);
+    let result = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_win_config_winborder(value,&mut error);
     crate::options::host::clear_error(&mut error);
     result
 });

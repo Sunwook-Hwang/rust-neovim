@@ -13,7 +13,7 @@ use super::{
 use crate::{
     message::{emsg_cstr, msg_putchar},
     script::api_object::{ApiObject, ApiString},
-    value::abi_types::{Commands, Config},
+    value::abi_types::Commands,
     value::{Callback, abi_types::AutoCommandSave},
 };
 use core::{
@@ -118,13 +118,11 @@ pub(super) use reovim_expr::value::expression::evaluator::vars::reovim_vars_cmda
 
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event as get_v_event;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event as restore_v_event;
-pub(super) use crate::value::window::frame::entry_win_config_float as win_config_float;
 
 /// `NUM_EVENTS` of `auevents_enum.generated.h`.
 pub(crate) const NUM_EVENTS: usize = 145;
-// offsetof(Loop, events), offsetof(typebuf_T, tb_len), offsetof(win_T, w_config)
+// offsetof(Loop, events)
 pub(crate) const LOOP_EVENTS: usize = 1072;
-pub(super) const WINDOW_CONFIG: usize = reovim_base::typed_refs::win::CONFIG.offset();
 // VV_CMDBANG, VV_TERMRESPONSE, kOptEventignore, kOptValTypeString, SID_NONE
 pub(super) const VV_CMDBANG: i32 = 33;
 pub(super) const VV_TERMRESPONSE: i32 = 11;
@@ -507,16 +505,6 @@ pub(super) fn reovim_autocmd_command_message(kind: i32, text: Option<&CStr>, num
         _ => {}
     }
 }
-pub(super) fn reovim_autocmd_configure_window(window: *mut c_void) {
-    // SAFETY: Caller passes a live `win_T` pointer whose `w_config` field is initialized.
-    unsafe {
-        win_config_float(
-            window,
-            window.byte_add(WINDOW_CONFIG).cast::<Config>().read(),
-        )
-    }
-}
-
 pub(super) fn reovim_autocmd_get_bang() -> i64 {
     // SAFETY: Editor main thread with initialized v: variables.
     unsafe { get_vim_var_nr(VV_CMDBANG) }

@@ -934,7 +934,7 @@ internal!(safe_unsafe reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> 
         let win_ref = WindowRef::from_raw_unchecked(win);
         let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
         let rect = GridRect::from_grid(&*grid);
-        if rect.contains(row, col) && !win_ref.read(win_fields::HIDE) { return grid; }
+        if rect.contains(row, col) && !win_ref.as_live().is_hidden() { return grid; }
         win = win_ref.read(win_fields::NEXT).cast();
     }
     h.default_grid()

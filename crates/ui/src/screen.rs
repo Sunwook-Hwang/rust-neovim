@@ -1726,11 +1726,14 @@ pub fn reovim_update_screen() -> i32 {
             }
             crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(win_ptr);
             crate::grid::controller::abi::reovim_grid_win_grid_alloc(win_ptr);
-            if w.read(win::BORDER_REDRAW) || w.read(win::REDRAW_TYPE) >= 40 {
-                crate::grid::controller::abi::reovim_grid_grid_draw_border(
-                    w.field_ptr(WIN_GRID).cast(),
-                    w.field_ptr(win::CONFIG).cast(),
-                    w.field_ptr(win::BORDER_ADJ).cast::<i32>(),
+            if w.as_ref().float_facts().bordered
+                && (w.read(win::BORDER_REDRAW) || w.read(win::REDRAW_TYPE) >= 40)
+            {
+                crate::grid::controller::grid_draw_border(
+                    &mut *w.field_ptr(WIN_GRID),
+                    &w.as_ref().config(),
+                    &w.read(win::BORDER_LOOK).attrs,
+                    w.read(win::BORDER_ADJ),
                     w.read(win::BLEND) as i32,
                     w.read(win::NS_HL_ATTR),
                 );

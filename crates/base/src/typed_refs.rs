@@ -344,36 +344,6 @@ pub mod screen_grid {
     pub const VALID: FieldOffset<ScreenGridTag, bool> = FieldOffset::new(window::GRID_VALID);
 }
 
-/// Marker tag for Neovim `WinConfig` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WinConfigTag;
-/// Borrowed live read-only view of a `WinConfig`.
-pub type LiveWinConfig<'a> = LiveRef<'a, WinConfigTag>;
-/// Borrowed live mutable view of a `WinConfig`.
-pub type LiveWinConfigMut<'a> = LiveRefMut<'a, WinConfigTag>;
-
-/// Typed `WinConfig` field offsets.
-pub mod win_config {
-    use super::{FieldOffset, WinConfigTag};
-    use crate::window_consts as window;
-
-    pub const WINDOW: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_WINDOW);
-    pub const ROW: FieldOffset<WinConfigTag, f64> = FieldOffset::new(window::CONFIG_ROW);
-    pub const COL: FieldOffset<WinConfigTag, f64> = FieldOffset::new(window::CONFIG_COL);
-    pub const WIDTH: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_WIDTH);
-    pub const HEIGHT: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_HEIGHT);
-    pub const RELATIVE: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_RELATIVE);
-    pub const BUFPOS: FieldOffset<WinConfigTag, [i32; 2]> = FieldOffset::new(window::CONFIG_BUFPOS);
-    pub const ANCHOR: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_ANCHOR);
-    pub const ZINDEX: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_ZINDEX);
-    pub const EXTERNAL: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_EXTERNAL);
-    pub const FIXED: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_FIXED);
-    pub const FOCUSABLE: FieldOffset<WinConfigTag, bool> =
-        FieldOffset::new(window::CONFIG_FOCUSABLE);
-    pub const HIDE: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_HIDE);
-    pub const MOUSE: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_MOUSE);
-}
-
 /// Marker tag for Neovim `aucmd_win_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AucmdWinTag;
@@ -1123,12 +1093,12 @@ impl<'a> LiveWindow<'a> {
 
     #[inline(always)]
     pub fn is_focusable(self) -> bool {
-        self.read(win::FOCUSABLE)
+        self.float_facts().focusable
     }
 
     #[inline(always)]
     pub fn is_hidden(self) -> bool {
-        self.read(win::HIDE)
+        self.float_facts().hide
     }
 
     #[inline(always)]
@@ -1143,14 +1113,15 @@ impl<'a> LiveWindow<'a> {
         adj[1] + adj[3]
     }
 
-    #[inline(always)]
-    pub fn config_relative(self) -> i32 {
-        self.read(win::RELATIVE)
+    /// What [`WindowId::config`](crate::arena::WindowId::config) says for this window.
+    pub fn config(self) -> std::rc::Rc<crate::float_config::FloatConfig> {
+        crate::window_store::config_of(self)
     }
 
+    /// The plain part of [`Self::config`], at the cost of a field.
     #[inline(always)]
-    pub fn config_window(self) -> i32 {
-        self.read(win::CONFIG_WINDOW)
+    pub fn float_facts(self) -> crate::float_config::FloatFacts {
+        self.read(win::FLOAT_FACTS)
     }
 
     #[inline(always)]
@@ -1862,6 +1833,12 @@ pub mod win {
     use core::ffi::c_void;
     use core::mem::offset_of;
 
+    /// Lies where nvim has `w_config`; only the window store writes it.
+    pub(crate) const FLOAT_FACTS: FieldOffset<WindowTag, crate::float_config::FloatFacts> =
+        FieldOffset::new(10_424);
+    /// Behind the facts, still inside nvim's `w_config`.
+    pub const BORDER_LOOK: FieldOffset<WindowTag, crate::float_config::BorderLook> =
+        FieldOffset::new(10_440);
     pub const NEXT: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_NEXT);
     pub const PREV: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_PREV);
     pub const HANDLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HANDLE);
@@ -1911,7 +1888,6 @@ pub mod win {
     pub const FOLDLEVEL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WINDOW_FOLDLEVEL);
     pub const STATUSLINE: FieldOffset<WindowTag, *mut u8> =
         FieldOffset::new(window::WIN_STATUSLINE);
-    pub const CONFIG: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_CONFIG);
     pub const CURSWANT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSWANT);
     pub const FLOATING_WIN: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOATING);
     pub const HEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HEIGHT);
@@ -2004,8 +1980,6 @@ pub mod win {
     pub const SCROLLBIND_POS: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_SCROLLBIND_POS);
     pub const SCROLLOFF: FieldOffset<WindowTag, i64> = FieldOffset::new(oc::WINDOW_SCROLLOFF);
-    /// `offsetof(win_T, w_config.shadow)`
-    pub const SHADOW: FieldOffset<WindowTag, bool> = FieldOffset::new(10489);
     pub const SHOWBREAK: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_SHOWBREAK);
     pub const SIDE_SCROLL: FieldOffset<WindowTag, i64> =
         FieldOffset::new(window::WIN_SIDESCROLLOFF);
@@ -2030,24 +2004,14 @@ pub mod win {
         FieldOffset::new(window::WIN_BORDER_REDRAW);
     pub const COL_OFFSET: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_COL_OFFSET);
     pub const CONCEAL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WIN_CONCEAL);
-    pub const CONFIG_HEIGHT: FieldOffset<WindowTag, i32> =
-        FieldOffset::new(window::WIN_CONFIG_HEIGHT);
-    pub const CONFIG_WIDTH: FieldOffset<WindowTag, i32> =
-        FieldOffset::new(window::WIN_CONFIG_WIDTH);
-    /// `win_T.w_config.window` (`CONFIG_WINDOW == 0`, so offset equals `WIN_CONFIG`).
-    pub const CONFIG_WINDOW: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CONFIG);
-    /// `win_T.w_config.style` (`CONFIG_STYLE == 60`).
-    pub const CONFIG_STYLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CONFIG + 60);
     pub const CURSORBIND: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORBIND);
     pub const FILL_EOB: FieldOffset<WindowTag, u32> = FieldOffset::new(window::WIN_FILL_EOB);
     pub const FLOAT_INFO: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOAT_INFO);
-    pub const FOCUSABLE: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FOCUSABLE);
     pub const FOLDCOLUMN: FieldOffset<WindowTag, *mut u8> =
         FieldOffset::new(window::WIN_FOLDCOLUMN);
     pub const FRAME: FieldOffset<WindowTag, Option<FrameId>> = FieldOffset::new(window::WIN_FRAME);
     pub const HEIGHT_REQUEST: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_HEIGHT_REQUEST);
-    pub const HIDE: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_HIDE);
     pub const HSEP: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HSEP);
     pub const LINES: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_LINES);
     pub const LOCKED: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_LOCKED);
@@ -2073,7 +2037,6 @@ pub mod win {
         FieldOffset::new(window::WIN_CORRECTED_CURSOR);
     pub const CORRECTED_TOPLINE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_CORRECTED_TOPLINE);
-    pub const EXTERNAL: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_EXTERNAL);
     pub const FIXBUF: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_FIXBUF);
     pub const FIXHEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_FIXHEIGHT);
     pub const FIXWIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_FIXWIDTH);
@@ -2109,7 +2072,6 @@ pub mod win {
     pub const PREV_PCMARK: FieldOffset<WindowTag, crate::Position> =
         FieldOffset::new(window::WIN_PREV_PCMARK);
     pub const PREV_ROW: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_PREV_ROW);
-    pub const RELATIVE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_RELATIVE);
     pub const SAVED_CURSOR: FieldOffset<WindowTag, crate::Position> =
         FieldOffset::new(window::WIN_SAVED_CURSOR);
     pub const SAVED_TOPLINE: FieldOffset<WindowTag, i32> =
@@ -2341,7 +2303,7 @@ mod tests {
 
             w1.write(win::BLEND, 42);
             w1.write(win::FLOATING, true);
-            w1.write(win::SHADOW, true);
+            w1.write(win::POS_CHANGED, true);
             w1.write(win::BLENDING, true);
             w1.write(win::HANDLE, 1001);
             w1.write(win::TOPLINE, 12);
@@ -2354,7 +2316,7 @@ mod tests {
 
             assert_eq!(w1.read(win::BLEND), 42);
             assert!(w1.is_floating());
-            assert!(w1.read(win::SHADOW));
+            assert!(w1.read(win::POS_CHANGED));
             assert!(w1.read(win::BLENDING));
             assert_eq!(w1.handle(), 1001);
             assert_eq!(w1.topline(), 12);
@@ -2477,7 +2439,6 @@ mod tests {
             win::OPTIONS.offset(),
             crate::window_consts::WIN_ONEBUF_OPTIONS
         );
-        assert_eq!(win::CONFIG.offset(), crate::window_consts::WIN_CONFIG);
         assert_eq!(win::BLEND.offset(), crate::options_consts::WINDOW_BLEND);
 
         // Wave 2 edit/ui/display buffer & window descriptors: alignment + single-source parity.
@@ -2534,16 +2495,12 @@ mod tests {
         assert_aligned(win::BORDER_REDRAW);
         assert_aligned(win::COL_OFFSET);
         assert_aligned(win::CONCEAL);
-        assert_aligned(win::CONFIG_HEIGHT);
-        assert_aligned(win::CONFIG_WIDTH);
         assert_aligned(win::CURSORBIND);
         assert_aligned(win::FILL_EOB);
         assert_aligned(win::FLOAT_INFO);
-        assert_aligned(win::FOCUSABLE);
         assert_aligned(win::FOLDCOLUMN);
         assert_aligned(win::FRAME);
         assert_aligned(win::HEIGHT_REQUEST);
-        assert_aligned(win::HIDE);
         assert_aligned(win::HSEP);
         assert_aligned(win::LINES);
         assert_aligned(win::LOCKED);
@@ -2565,14 +2522,6 @@ mod tests {
             crate::window_consts::WIN_COL_OFFSET
         );
         assert_eq!(win::CONCEAL.offset(), crate::window_consts::WIN_CONCEAL);
-        assert_eq!(
-            win::CONFIG_HEIGHT.offset(),
-            crate::window_consts::WIN_CONFIG_HEIGHT
-        );
-        assert_eq!(
-            win::CONFIG_WIDTH.offset(),
-            crate::window_consts::WIN_CONFIG_WIDTH
-        );
         assert_eq!(
             win::CURSORBIND.offset(),
             crate::window_consts::WIN_CURSORBIND
@@ -2606,7 +2555,6 @@ mod tests {
             win::FLOAT_INFO.offset(),
             crate::window_consts::WIN_FLOAT_INFO
         );
-        assert_eq!(win::FOCUSABLE.offset(), crate::window_consts::WIN_FOCUSABLE);
         assert_eq!(
             win::FOLDCOLUMN.offset(),
             crate::window_consts::WIN_FOLDCOLUMN
@@ -2616,7 +2564,6 @@ mod tests {
             win::HEIGHT_REQUEST.offset(),
             crate::window_consts::WIN_HEIGHT_REQUEST
         );
-        assert_eq!(win::HIDE.offset(), crate::window_consts::WIN_HIDE);
         assert_eq!(win::HSEP.offset(), crate::window_consts::WIN_HSEP);
         assert_eq!(win::LINES.offset(), crate::window_consts::WIN_LINES);
         assert_eq!(win::LOCKED.offset(), crate::window_consts::WIN_LOCKED);
@@ -2806,7 +2753,6 @@ mod tests {
         assert_aligned(win::COLORCOLUMNS);
         assert_aligned(win::CORRECTED_CURSOR);
         assert_aligned(win::CORRECTED_TOPLINE);
-        assert_aligned(win::EXTERNAL);
         assert_aligned(win::FIXBUF);
         assert_aligned(win::FIXHEIGHT);
         assert_aligned(win::FIXWIDTH);
@@ -2831,7 +2777,6 @@ mod tests {
         assert_aligned(win::PREV_HEIGHT);
         assert_aligned(win::PREV_PCMARK);
         assert_aligned(win::PREV_ROW);
-        assert_aligned(win::RELATIVE);
         assert_aligned(win::SAVED_CURSOR);
         assert_aligned(win::SAVED_TOPLINE);
         assert_aligned(win::SCROLL_LNUM);
@@ -2870,7 +2815,6 @@ mod tests {
             win::CORRECTED_TOPLINE.offset(),
             crate::window_consts::WIN_CORRECTED_TOPLINE
         );
-        assert_eq!(win::EXTERNAL.offset(), crate::window_consts::WIN_EXTERNAL);
         assert_eq!(win::FIXBUF.offset(), crate::window_consts::WIN_FIXBUF);
         assert_eq!(win::FIXHEIGHT.offset(), crate::window_consts::WIN_FIXHEIGHT);
         assert_eq!(win::FIXWIDTH.offset(), crate::window_consts::WIN_FIXWIDTH);
@@ -2943,7 +2887,6 @@ mod tests {
             crate::window_consts::WIN_PREV_PCMARK
         );
         assert_eq!(win::PREV_ROW.offset(), crate::window_consts::WIN_PREV_ROW);
-        assert_eq!(win::RELATIVE.offset(), crate::window_consts::WIN_RELATIVE);
         assert_eq!(
             win::SAVED_CURSOR.offset(),
             crate::window_consts::WIN_SAVED_CURSOR
@@ -3129,10 +3072,7 @@ mod tests {
     }
 
     #[test]
-    fn win_config_window_offset_and_alignment() {
-        assert_aligned(win::CONFIG_WINDOW);
-        assert_aligned(win_config::WIDTH);
-        assert_aligned(win_config::FOCUSABLE);
+    fn file_info_and_command_argument_alignment() {
         assert_aligned(aucmd_win::WINDOW);
         assert_aligned(file_info::MODE);
         assert_aligned(file_info::UID);
@@ -3144,17 +3084,5 @@ mod tests {
         assert_aligned(buf::UNDOFILE);
         assert_aligned(exarg::FORCE_ENCODING);
         assert_aligned(exarg::FORCE_BINARY);
-        assert_eq!(
-            win::CONFIG_WINDOW.offset(),
-            crate::window_consts::WIN_CONFIG
-        );
-        assert_eq!(
-            win_config::WIDTH.offset(),
-            crate::window_consts::CONFIG_WIDTH
-        );
-        assert_eq!(
-            win_config::FOCUSABLE.offset(),
-            crate::window_consts::CONFIG_FOCUSABLE
-        );
     }
 }

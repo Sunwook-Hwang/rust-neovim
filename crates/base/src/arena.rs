@@ -383,12 +383,30 @@ impl<Tag, T> SlotArena<Tag, T> {
     ///
     /// Costs O(log n): one range check per chunk.
     pub fn id_at_addr(&self, addr: usize) -> Option<SlotId<Tag>> {
+        self.find_at_addr(addr).map(|(id, _)| id)
+    }
+
+    /// The value at the address `addr`.
+    pub fn get_at_addr(&self, addr: usize) -> Option<&T> {
+        self.find_at_addr(addr).map(|(_, value)| value)
+    }
+
+    /// [`Self::get_at_addr`] with write access.
+    pub fn get_mut_at_addr(&mut self, addr: usize) -> Option<&mut T> {
+        let id = self.id_at_addr(addr)?;
+        self.get_mut(id)
+    }
+
+    #[inline]
+    fn find_at_addr(&self, addr: usize) -> Option<(SlotId<Tag>, &T)> {
         self.chunks.iter().enumerate().find_map(|(chunk, slots)| {
             let offset = addr.checked_sub(slots.as_ptr().addr())? / size_of::<Slot<T>>();
             let slot = slots.get(offset)?;
             let value = slot.value.as_ref()?;
-            (core::ptr::from_ref(value).addr() == addr)
-                .then(|| SlotId::from_parts((chunk_start(chunk) + offset) as u32, slot.generation))
+            (core::ptr::from_ref(value).addr() == addr).then(|| {
+                let index = (chunk_start(chunk) + offset) as u32;
+                (SlotId::from_parts(index, slot.generation), value)
+            })
         })
     }
 

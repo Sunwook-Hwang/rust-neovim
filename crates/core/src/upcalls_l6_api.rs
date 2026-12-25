@@ -17,7 +17,6 @@ use crate::script::api_object::ApiString as String;
 use crate::script::api_object::HlAttrs;
 use crate::value::Dict as VimDict;
 use crate::value::Value;
-use crate::value::abi_types::Config;
 use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
@@ -267,11 +266,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave(state: V, error: E);
     pub fn reovim_upcall_l6a_remote_ui_hl_group_set(ui: V, name: String, id: i64);
     pub fn reovim_upcall_l6a_remote_ui_wait_for_attach();
-    pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(
-        c: *mut Config,
-        value: *mut u8,
-        e: E,
-    ) -> bool;
+    pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(value: *mut u8, e: E) -> bool;
     pub fn reovim_upcall_l6a_dump_dispatch_stats();
 }
 
@@ -341,6 +336,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_parse_virt_text(Array, E, *mut i32) -> NativeVec<VirtChunk>;
         reovim_upcall_l6a_reovim_api_string_to_array_native(String, bool, A) -> Array;
         reovim_upcall_l6a_reovim_api_vim_to_object_native(T, A, bool) -> Object;
-        reovim_upcall_l6a_reovim_api_win_config_winborder(*mut Config, *mut u8, E) -> bool;
+        reovim_upcall_l6a_reovim_api_win_config_winborder(*mut u8, E) -> bool;
     }
 }

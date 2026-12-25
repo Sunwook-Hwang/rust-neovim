@@ -3,11 +3,7 @@ use super::*;
 use core::ffi::CStr;
 use reovim_base::arena::TabpageId;
 pub(crate) const WIN_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
-#[repr(C)]
-pub struct ApiError {
-    kind: i32,
-    message: *mut u8,
-}
+pub use crate::script::api_object::ApiError;
 macro_rules! export {
     // `$kernel` is a safe function over plain values, so its C name is one too.
     (safe $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -488,15 +484,14 @@ fn first_win_live_mut<'a>(tp: TabpageId) -> Option<reovim_base::typed_refs::Live
 
 /// Pure Safe Rust check whether `wp` has a window number in `tp`.
 pub fn win_has_winnr_live(wp: reovim_base::typed_refs::LiveWindow<'_>, tp: TabpageId) -> bool {
-    use reovim_base::typed_refs::win;
     let current = if reovim_base::live_state::current_tab() == Some(tp) {
         host::curwin_live()
     } else {
         tp.current_win()
     };
     let is_current = Some(wp) == current;
-    let hidden = !is_current && wp.read(win::HIDE);
-    let focusable = !is_current && !hidden && wp.read(win::FOCUSABLE);
+    let hidden = !is_current && wp.is_hidden();
+    let focusable = !is_current && !hidden && wp.is_focusable();
     is_window_numbered(is_current, hidden, focusable)
 }
 
@@ -2637,7 +2632,7 @@ fn win_comp_pos() -> i32 {
         if !win.as_ref().is_floating() {
             break;
         }
-        if win.read(reovim_base::typed_refs::win::RELATIVE) == RELATIVE_WINDOW {
+        if win.as_ref().float_facts().relative == reovim_base::float_config::RelativeTo::Win {
             win.write(reovim_base::typed_refs::win::POS_CHANGED, true);
         }
         wp = win.into_prev();
@@ -2758,7 +2753,7 @@ pub use frame::reovim_win_comp_scroll;
 
 pub use frame::reovim_win_fdccol_count;
 
-pub use frame::{configure_float_copy, reovim_win_set_inner_size};
+pub use frame::reovim_win_set_inner_size;
 
 pub use frame::{reovim_append_arg_number, reovim_calc_percentage};
 
@@ -2796,7 +2791,7 @@ pub(crate) use reovim_buf_valid as buf_valid_native;
 
 pub use frame::{buflist_findname_exp, reovim_buflist_findname_exp};
 
-pub use frame::reovim_win_config_float;
+pub use frame::{win_config_float, win_new_float, win_place_float_again};
 
 pub use frame::{reovim_win_float_create_preview, reovim_win_float_find_preview};
 
@@ -3306,8 +3301,7 @@ pub use frame::reovim_buf_ensure_loaded;
 pub use frame::{reovim_can_close_in_cmdwin, reovim_win_set_buf, win_new_tabpage};
 
 pub use frame::{
-    reovim_check_split_disallowed_err, reovim_clear_float_config, reovim_merge_win_config,
-    reovim_win_new_float, reovim_win_set_minimal_style, reovim_win_valid_any_tab,
+    reovim_check_split_disallowed_err, reovim_win_set_minimal_style, reovim_win_valid_any_tab,
     reovim_window_layout_locked_err, win_append, win_float_find_altwin, win_goto, win_remove,
     win_split_ins, winframe_find_altwin, winframe_remove, winframe_restore,
 };

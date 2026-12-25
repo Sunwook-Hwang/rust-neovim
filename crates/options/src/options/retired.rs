@@ -720,19 +720,6 @@ pub(crate) static E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR: &CStr =
 // Former `static` helpers the host names.
 
 retired_shim!(
-    /// `*(WinConfig *)config = WIN_CONFIG_INIT;`: zero except `bufpos.lnum = -1`, `focusable`,
-    /// `mouse`, `zindex = kZIndexFloatDefault` and `_cmdline_offset = INT_MAX`.
-    init_window_config(config: *mut c_void) => {
-        let base = config.cast::<u8>();
-        ptr::write_bytes(base, 0, 480);
-        base.add(4).cast::<i32>().write(-1);
-        base.add(49).cast::<bool>().write(true);
-        base.add(50).cast::<bool>().write(true);
-        base.add(56).cast::<i32>().write(50);
-        base.add(472).cast::<i32>().write(i32::MAX);
-    }
-);
-retired_shim!(
     /// `expand_env_esc(source, out, (int)capacity, escape, one, (char *)start)`
     expand_environment(source: *const u8, out: *mut u8, capacity: usize, escape: bool, one: bool, start: *const u8) => { crate::environment::expand::reovim_expand_env_esc(source, out, capacity as i32, escape, one, start); }
 );

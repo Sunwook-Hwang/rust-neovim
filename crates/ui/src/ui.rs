@@ -1351,12 +1351,12 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
             // SAFETY: `win` is a live mutable `win_T` on the main editor thread.
             unsafe {
                 let mut win_mut = win.raw().as_live_mut();
-                win_mut.write(reovim_state::typed_refs::win::CONFIG_WIDTH, width.max(1));
-                win_mut.write(reovim_state::typed_refs::win::CONFIG_HEIGHT, height.max(1));
-                crate::value::window::configure_float_copy(
-                    win.as_ptr(),
-                    win.field_ptr(reovim_state::typed_refs::win::CONFIG).cast(),
-                );
+                let config = reovim_base::float_config::FloatConfig {
+                    width: width.max(1),
+                    height: height.max(1),
+                    ..(*win.config()).clone()
+                };
+                crate::value::window::win_config_float(&mut win_mut, config);
             }
         }
     } else {

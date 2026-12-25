@@ -1,13 +1,11 @@
 //! Window configuration parsing and layout ownership stay in one Rust boundary.
 #![allow(clippy::too_many_arguments)]
 use super::{extmark, helpers};
-pub use crate::value::abi_types::{Config, LinePosition};
 use crate::{
     allocation::Arena,
     compositor,
     decoration::{
         ApiArray as Array, ApiData, ApiError as Error, ApiObject as Object, ApiString as String,
-        NativeVec, VirtChunk,
     },
     event_args::ApiValue,
     grid::controller::GridCtl,
@@ -17,8 +15,14 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr, slice,
 };
-use reovim_base::arena::TabpageId;
+use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::float_config::{
+    Anchor, Border, BorderChunk, BorderText, FloatConfig, RelativeTo, SplitDir, TextAlign,
+    TextPlace, WinStyle,
+};
+use std::ffi::CString;
+use std::rc::Rc;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -197,306 +201,9 @@ impl Options {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-enum FloatAnchor {
-    Nw = 0,
-    Ne = 1,
-    Sw = 2,
-    Se = 3,
-}
-
-impl FloatAnchor {
-    fn from_bytes(value: &[u8]) -> Option<Self> {
-        if value.eq_ignore_ascii_case(b"NW") {
-            Some(Self::Nw)
-        } else if value.eq_ignore_ascii_case(b"NE") {
-            Some(Self::Ne)
-        } else if value.eq_ignore_ascii_case(b"SW") {
-            Some(Self::Sw)
-        } else if value.eq_ignore_ascii_case(b"SE") {
-            Some(Self::Se)
-        } else {
-            None
-        }
-    }
-
-    const fn from_raw(raw: i32) -> Self {
-        match raw {
-            1 => Self::Ne,
-            2 => Self::Sw,
-            3 => Self::Se,
-            _ => Self::Nw,
-        }
-    }
-
-    const fn as_cstr(self) -> &'static CStr {
-        match self {
-            Self::Nw => c"NW",
-            Self::Ne => c"NE",
-            Self::Sw => c"SW",
-            Self::Se => c"SE",
-        }
-    }
-
-    const fn default_bufpos_row(self) -> f64 {
-        match self {
-            Self::Sw | Self::Se => 0.0,
-            Self::Nw | Self::Ne => 1.0,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-enum FloatRelative {
-    Editor = 0,
-    Win = 1,
-    Cursor = 2,
-    Mouse = 3,
-    Tabline = 4,
-    Laststatus = 5,
-}
-
-impl FloatRelative {
-    fn from_bytes(value: &[u8]) -> Option<Self> {
-        if value.eq_ignore_ascii_case(b"editor") {
-            Some(Self::Editor)
-        } else if value.eq_ignore_ascii_case(b"win") {
-            Some(Self::Win)
-        } else if value.eq_ignore_ascii_case(b"cursor") {
-            Some(Self::Cursor)
-        } else if value.eq_ignore_ascii_case(b"mouse") {
-            Some(Self::Mouse)
-        } else if value.eq_ignore_ascii_case(b"tabline") {
-            Some(Self::Tabline)
-        } else if value.eq_ignore_ascii_case(b"laststatus") {
-            Some(Self::Laststatus)
-        } else {
-            None
-        }
-    }
-
-    const fn from_raw(raw: i32) -> Self {
-        match raw {
-            1 => Self::Win,
-            2 => Self::Cursor,
-            3 => Self::Mouse,
-            4 => Self::Tabline,
-            5 => Self::Laststatus,
-            _ => Self::Editor,
-        }
-    }
-
-    const fn as_cstr(self) -> &'static CStr {
-        match self {
-            Self::Editor => c"editor",
-            Self::Win => c"win",
-            Self::Cursor => c"cursor",
-            Self::Mouse => c"mouse",
-            Self::Tabline => c"tabline",
-            Self::Laststatus => c"laststatus",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-enum SplitDir {
-    Left = 0,
-    Right = 1,
-    Above = 2,
-    Below = 3,
-}
-
-impl SplitDir {
-    fn from_bytes(value: &[u8]) -> Option<Self> {
-        if value.eq_ignore_ascii_case(b"left") {
-            Some(Self::Left)
-        } else if value.eq_ignore_ascii_case(b"right") {
-            Some(Self::Right)
-        } else if value.eq_ignore_ascii_case(b"above") {
-            Some(Self::Above)
-        } else if value.eq_ignore_ascii_case(b"below") {
-            Some(Self::Below)
-        } else {
-            None
-        }
-    }
-
-    const fn from_raw(raw: i32) -> Self {
-        match raw {
-            1 => Self::Right,
-            2 => Self::Above,
-            3 => Self::Below,
-            _ => Self::Left,
-        }
-    }
-
-    const fn as_cstr(self) -> &'static CStr {
-        match self {
-            Self::Left => c"left",
-            Self::Right => c"right",
-            Self::Above => c"above",
-            Self::Below => c"below",
-        }
-    }
-
-    const fn split_flags(self, toplevel: bool) -> i32 {
-        const WSP_VERT: i32 = 2;
-        const WSP_HOR: i32 = 4;
-        const WSP_TOP: i32 = 8;
-        const WSP_BOT: i32 = 16;
-        const WSP_BELOW: i32 = 64;
-        const WSP_ABOVE: i32 = 128;
-        let orient = match self {
-            Self::Above | Self::Below => WSP_HOR,
-            Self::Left | Self::Right => WSP_VERT,
-        };
-        let pos = match (toplevel, self) {
-            (true, Self::Above | Self::Left) => WSP_TOP,
-            (true, Self::Below | Self::Right) => WSP_BOT,
-            (false, Self::Above | Self::Left) => WSP_ABOVE,
-            (false, Self::Below | Self::Right) => WSP_BELOW,
-        };
-        orient | pos
-    }
-
-    const fn resolve_vertical(
-        vertical: bool,
-        old: Option<Self>,
-        split_right: bool,
-        split_below: bool,
-    ) -> Self {
-        if vertical {
-            if matches!(old, Some(Self::Right)) || split_right {
-                Self::Right
-            } else {
-                Self::Left
-            }
-        } else if matches!(old, Some(Self::Below)) || split_below {
-            Self::Below
-        } else {
-            Self::Above
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-enum WinStyle {
-    Default = 0,
-    Minimal = 1,
-}
-
-impl WinStyle {
-    fn from_bytes(value: &[u8]) -> Option<Self> {
-        if value.is_empty() {
-            Some(Self::Default)
-        } else if value.eq_ignore_ascii_case(b"minimal") {
-            Some(Self::Minimal)
-        } else {
-            None
-        }
-    }
-
-    const fn from_raw(raw: i32) -> Self {
-        match raw {
-            1 => Self::Minimal,
-            _ => Self::Default,
-        }
-    }
-
-    const fn as_cstr(self) -> &'static CStr {
-        match self {
-            Self::Default => c"",
-            Self::Minimal => c"minimal",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BorderTextKind {
     Title,
     Footer,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-enum BorderTextAlign {
-    Left = 0,
-    Center = 1,
-    Right = 2,
-}
-
-impl BorderTextAlign {
-    fn from_bytes(value: &[u8]) -> Option<Self> {
-        match value {
-            b"left" => Some(Self::Left),
-            b"center" => Some(Self::Center),
-            b"right" => Some(Self::Right),
-            _ => None,
-        }
-    }
-
-    const fn from_raw(raw: i32) -> Self {
-        match raw {
-            1 => Self::Center,
-            2 => Self::Right,
-            _ => Self::Left,
-        }
-    }
-
-    const fn as_cstr(self) -> &'static CStr {
-        match self {
-            Self::Left => c"left",
-            Self::Center => c"center",
-            Self::Right => c"right",
-        }
-    }
-}
-
-const fn empty_config() -> Config {
-    Config {
-        window: 0,
-        bufpos: LinePosition { line: 0, col: 0 },
-        height: 0,
-        width: 0,
-        row: 0.0,
-        col: 0.0,
-        anchor: 0,
-        relative: 0,
-        external: false,
-        focusable: false,
-        mouse: false,
-        split: 0,
-        zindex: 0,
-        style: 0,
-        border: false,
-        shadow: false,
-        border_chars: [[0u8; 32]; 8],
-        border_hl_ids: [0i32; 8],
-        border_attr: [0i32; 8],
-        title: false,
-        title_pos: 0,
-        title_chunks: NativeVec {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        },
-        title_width: 0,
-        footer: false,
-        footer_pos: 0,
-        footer_chunks: NativeVec {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        },
-        footer_width: 0,
-        noautocmd: false,
-        fixed: false,
-        hide: false,
-        cmdline_offset: 0,
-    }
 }
 
 /// Unwind-safe RAII guard for `reovim_window_block(true)` / `reovim_window_block(false)`.
@@ -517,8 +224,6 @@ use reovim_state::typed_refs::{
     FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
 
-const WIN_CONFIG: FieldOffset<WindowTag, Config> = FieldOffset::new(win::CONFIG.offset());
-
 fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
     if p.is_null() {
         return &[];
@@ -533,14 +238,6 @@ fn borrowed_cstrn(bytes: &[u8]) -> String {
         data: bytes.as_ptr().cast_mut(),
         size,
     }
-}
-
-fn clear_float_config_fields(cfg: &mut Config) {
-    let style = cfg.style;
-    let cmdline_offset = cfg.cmdline_offset;
-    *cfg = Config::default();
-    cfg.style = style;
-    cfg.cmdline_offset = cmdline_offset;
 }
 
 fn invalid(e: &mut Error, name: &CStr, value: &[u8]) {
@@ -567,9 +264,6 @@ fn required(e: &mut Error, name: &CStr) {
 fn conflict(e: &mut Error, name: &CStr, other: &CStr) {
     helpers::set_conflict(e, name, other);
 }
-fn defaults() -> Config {
-    Config::default()
-}
 fn cells(s: &String, bounded: bool) -> i32 {
     if s.data.is_null() || (bounded && s.size == 0) {
         return 0;
@@ -587,18 +281,6 @@ fn cells(s: &String, bounded: bool) -> i32 {
             reovim_base::live_state::arabic_shaping(),
         ) as i32
     }
-}
-fn parse_anchor(value: &[u8]) -> Option<i32> {
-    FloatAnchor::from_bytes(value).map(|a| a as i32)
-}
-fn parse_relative(value: &[u8]) -> Option<i32> {
-    FloatRelative::from_bytes(value).map(|r| r as i32)
-}
-fn parse_split(value: &[u8]) -> Option<i32> {
-    SplitDir::from_bytes(value).map(|d| d as i32)
-}
-fn parse_bordertext_align(value: &[u8]) -> Option<i32> {
-    BorderTextAlign::from_bytes(value).map(|a| a as i32)
 }
 fn expand_border_pattern(chars: &mut [[u8; 32]; 8], hl_ids: &mut [i32; 8], mut n: usize) {
     while n < 8 {
@@ -675,7 +357,7 @@ fn border_preset_chars(name: &[u8]) -> Option<[&'static [u8]; 8]> {
         .find(|(preset, _)| *preset == name)
         .map(|(_, chars)| *chars)
 }
-fn parse_bufpos_items(items: &[Object]) -> Option<LinePosition> {
+fn parse_bufpos_items(items: &[Object]) -> Option<TextPlace> {
     let [first, second] = items else {
         return None;
     };
@@ -684,40 +366,34 @@ fn parse_bufpos_items(items: &[Object]) -> Option<LinePosition> {
     else {
         return None;
     };
-    Some(LinePosition {
+    Some(TextPlace {
         line: line as i32,
         col: col as i32,
     })
 }
-fn alloc_single_virt_chunk(text: &[u8]) -> NativeVec<VirtChunk> {
-    extmark::vec_into_native_vec(vec![VirtChunk {
-        text: helpers::alloc_nul_bytes(text),
-        highlight: -1,
-    }])
-}
-fn parse_bordertext(text: Object, kind: BorderTextKind, c: &mut Config, e: &mut Error) {
-    let (present, chunks, width) = match kind {
-        BorderTextKind::Title => (&mut c.title, &mut c.title_chunks, &mut c.title_width),
-        BorderTextKind::Footer => (&mut c.footer, &mut c.footer_chunks, &mut c.footer_width),
-    };
+/// The title or footer that `text` asks for: `None` for an empty one.
+fn parse_bordertext(text: Object, e: &mut Error) -> Option<BorderText> {
     match ApiValue::decode(&text) {
         Some(ApiValue::Array(arr)) => {
             if arr.size == 0 {
                 expect_bytes(e, c"title/footer", c"non-empty Array", None);
-                return;
+                return None;
             }
-            *width = 0;
-            *chunks = extmark::parse_text(*arr, e, Some(width));
-            *present = true;
+            extmark::parse_border_text(*arr, e)
         }
         Some(ApiValue::String(s)) => {
             if s.size == 0 {
-                *present = false;
-                return;
+                return None;
             }
-            *chunks = alloc_single_virt_chunk(helpers::text_bytes(s));
-            *width = cells(s, false);
-            *present = true;
+            let bytes = helpers::text_bytes(s);
+            Some(BorderText {
+                chunks: [BorderChunk {
+                    text: CString::new(bytes).unwrap_or_default(),
+                    highlights: Box::default(),
+                }]
+                .into(),
+                width: cells(s, false),
+            })
         }
         _ => {
             expect_bytes(
@@ -726,31 +402,33 @@ fn parse_bordertext(text: Object, kind: BorderTextKind, c: &mut Config, e: &mut 
                 c"String or Array",
                 Some(object_type_name(text.kind)),
             );
+            None
         }
     }
 }
-fn resolve_bordertext_pos(is_new_window: bool, value: &[u8]) -> Result<Option<i32>, ()> {
+fn resolve_bordertext_pos(is_new_window: bool, value: &[u8]) -> Result<Option<TextAlign>, ()> {
     if value.is_empty() {
-        return Ok(is_new_window.then_some(0));
+        return Ok(is_new_window.then_some(TextAlign::Left));
     }
-    parse_bordertext_align(value).map(Some).ok_or(())
+    TextAlign::from_bytes(value).map(Some).ok_or(())
 }
-fn apply_border_preset(text: &[u8], c: &mut Config, e: &mut Error) {
+fn apply_border_preset(text: &[u8], c: &mut FloatConfig, e: &mut Error) {
     if text.is_empty() || text == b"none" {
-        c.border = false;
-        c.title = false;
-        c.footer = false;
+        c.border = None;
+        c.title = None;
+        c.footer = None;
         return;
     }
     let Some(chars) = border_preset_chars(text) else {
         invalid(e, c"border", text);
         return;
     };
-    for (dst, ch) in c.border_chars.iter_mut().zip(chars.iter()) {
+    let border = Rc::make_mut(c.border.get_or_insert_default());
+    for (dst, ch) in border.chars.iter_mut().zip(chars.iter()) {
         *dst = [0; 32];
         dst[..ch.len()].copy_from_slice(ch);
     }
-    c.border_hl_ids = [0; 8];
+    border.hl_ids = [0; 8];
     if text == b"shadow" {
         let mut hl_err = Error {
             kind: -1,
@@ -774,21 +452,21 @@ fn apply_border_preset(text: &[u8], c: &mut Config, e: &mut Error) {
             (5, blend),
             (6, through),
         ] {
-            c.border_hl_ids[i] = id;
+            border.hl_ids[i] = id;
         }
     }
 }
-fn set_border_cell(c: &mut Config, idx: usize, s: &String, hl: i32, e: &mut Error) -> bool {
+fn set_border_cell(border: &mut Border, idx: usize, s: &String, hl: i32, e: &mut Error) -> bool {
     if s.size > 0 && cells(s, true) > 1 {
         expect_bytes(e, c"border", c"only one-cell chars", None);
         return false;
     }
-    copy_border_char_bytes(&mut c.border_chars[idx], helpers::text_bytes(s));
-    c.border_hl_ids[idx] = hl;
+    copy_border_char_bytes(&mut border.chars[idx], helpers::text_bytes(s));
+    border.hl_ids[idx] = hl;
     true
 }
-fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
-    c.border = true;
+fn parse_border(style: Object, c: &mut FloatConfig, e: &mut Error) {
+    let border = Rc::make_mut(c.border.get_or_insert_default());
     match ApiValue::decode(&style) {
         Some(ApiValue::Array(a)) => {
             let n = a.size;
@@ -828,12 +506,12 @@ fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
                         return;
                     }
                 };
-                if !set_border_cell(c, i, s, hl, e) {
+                if !set_border_cell(border, i, s, hl, e) {
                     return;
                 }
             }
-            expand_border_pattern(&mut c.border_chars, &mut c.border_hl_ids, n);
-            if border_has_missing_corner(&c.border_chars) {
+            expand_border_pattern(&mut border.chars, &mut border.hl_ids, n);
+            if border_has_missing_corner(&border.chars) {
                 expect_bytes(e, c"border", c"corner char between edge chars", None);
             }
         }
@@ -880,59 +558,39 @@ fn parse_winborder_parts(value: &[u8]) -> Option<[[u8; 32]; 8]> {
     (count == 8).then_some(parts)
 }
 
-fn apply_winborder_bytes(c: &mut Config, value_bytes: &[u8], e: &mut Error) -> bool {
+pub(crate) fn apply_winborder(c: &mut FloatConfig, value_bytes: &[u8], e: &mut Error) -> bool {
     if value_bytes.contains(&b',') {
         let Some(parts) = parse_winborder_parts(value_bytes) else {
             return false;
         };
-        c.border = true;
+        let border = Rc::make_mut(c.border.get_or_insert_default());
         for (i, part) in parts.iter().enumerate() {
             let part_bytes = helpers::truncate_at_nul(part);
             let part_str = String {
                 data: part.as_ptr().cast_mut(),
                 size: part_bytes.len(),
             };
-            if !set_border_cell(c, i, &part_str, 0, e) {
+            if !set_border_cell(border, i, &part_str, 0, e) {
                 return false;
             }
         }
-        if border_has_missing_corner(&c.border_chars) {
+        if border_has_missing_corner(&border.chars) {
             expect_bytes(e, c"border", c"corner char between edge chars", None);
         }
     } else {
-        c.border = true;
         apply_border_preset(value_bytes, c, e);
     }
     e.kind == -1
 }
 
-pub(crate) fn parse_winborder(c: Option<&mut Config>, value: *mut u8, e: &mut Error) -> bool {
-    let Some(c) = c else {
-        return false;
-    };
-    apply_winborder_bytes(c, cstr_bytes(value), e)
+/// Whether `value` is a border that 'winborder' and 'pumborder' take.
+pub(crate) fn is_winborder(value: &[u8], e: &mut Error) -> bool {
+    apply_winborder(&mut FloatConfig::default(), value, e)
 }
 fn parse_config(
     wp: Option<LiveWindow<'_>>,
     o: &Options,
-    c: &mut Config,
-    reconf: bool,
-    e: &mut Error,
-) -> bool {
-    if parse_config_inner(wp, o, c, reconf, e) {
-        return true;
-    }
-    let mut source = wp.map_or_else(defaults, |wref| wref.read(WIN_CONFIG));
-    // SAFETY: `c` and `source` are initialized non-aliasing `Config` structs on the main thread.
-    unsafe {
-        window::reovim_merge_win_config(ptr::from_mut(c).cast(), ptr::addr_of_mut!(source).cast());
-    }
-    false
-}
-fn parse_config_inner(
-    wp: Option<LiveWindow<'_>>,
-    o: &Options,
-    c: &mut Config,
+    c: &mut FloatConfig,
     reconf: bool,
     e: &mut Error,
 ) -> bool {
@@ -941,7 +599,7 @@ fn parse_config_inner(
     let mut split = false;
     if o.relative.size > 0 {
         let rel_bytes = helpers::text_bytes(&o.relative);
-        if let Some(rel) = parse_relative(rel_bytes) {
+        if let Some(rel) = RelativeTo::from_bytes(rel_bytes) {
             c.relative = rel;
         } else {
             invalid(e, c"relative", rel_bytes);
@@ -953,9 +611,9 @@ fn parse_config_inner(
         }
         relative = true;
         c.external = false;
-        if c.relative == FloatRelative::Win as i32 {
+        if c.relative == RelativeTo::Win {
             relative_win = true;
-            c.bufpos.line = -1;
+            c.bufpos = None;
         }
     } else if !o.external {
         if o.has(OptionKey::Vertical) || o.has(OptionKey::Split) {
@@ -976,7 +634,7 @@ fn parse_config_inner(
     }
     if o.has(OptionKey::Split) {
         let split_bytes = helpers::text_bytes(&o.split);
-        if let Some(dir) = parse_split(split_bytes) {
+        if let Some(dir) = SplitDir::from_bytes(split_bytes) {
             c.split = dir;
         } else {
             invalid(e, c"split", split_bytes);
@@ -985,10 +643,10 @@ fn parse_config_inner(
     }
     if o.has(OptionKey::Anchor) {
         if o.anchor.size == 0 {
-            c.anchor = 0;
+            c.anchor = Anchor::Nw;
         }
         let anchor_bytes = helpers::text_bytes(&o.anchor);
-        if let Some(anchor) = parse_anchor(anchor_bytes) {
+        if let Some(anchor) = Anchor::from_bytes(anchor_bytes) {
             c.anchor = anchor;
         } else {
             invalid(e, c"anchor", anchor_bytes);
@@ -1018,9 +676,9 @@ fn parse_config_inner(
             expect_bytes(e, c"bufpos", c"[row, col] array", None);
             return false;
         };
-        c.bufpos = pos;
+        c.bufpos = Some(pos).filter(|place| place.line >= 0);
         if !o.has(OptionKey::Row) {
-            c.row = FloatAnchor::from_raw(c.anchor).default_bufpos_row();
+            c.row = c.anchor.default_bufpos_row();
         }
         if !o.has(OptionKey::Col) {
             c.col = 0.0;
@@ -1065,7 +723,7 @@ fn parse_config_inner(
         || (o.has(OptionKey::Win)
             && !split
             && wp.is_some_and(LiveWindow::is_floating)
-            && c.relative == FloatRelative::Win as i32)
+            && c.relative == RelativeTo::Win)
     {
         let Some(target) = helpers::find_window_live(o.win, e) else {
             return false;
@@ -1110,7 +768,7 @@ fn parse_config_inner(
             conflict(e, c"title", c"non-float window");
             return false;
         }
-        parse_bordertext(o.title, BorderTextKind::Title, c, e);
+        c.title = parse_bordertext(o.title, e);
         if e.kind != -1 {
             return false;
         }
@@ -1132,7 +790,7 @@ fn parse_config_inner(
             conflict(e, c"footer", c"non-float window");
             return false;
         }
-        parse_bordertext(o.footer, BorderTextKind::Footer, c, e);
+        c.footer = parse_bordertext(o.footer, e);
         if e.kind != -1 {
             return false;
         }
@@ -1164,7 +822,7 @@ fn parse_config_inner(
         let border = reovim_base::option_values::WINBORDER.read();
         if !border.is_empty()
             && wp.is_none_or(|wref| !wref.is_floating())
-            && !apply_winborder_bytes(c, border.to_bytes(), e)
+            && !apply_winborder(c, border.to_bytes(), e)
         {
             return false;
         }
@@ -1172,7 +830,7 @@ fn parse_config_inner(
     if o.has(OptionKey::Style) {
         let style_bytes = helpers::text_bytes(&o.style);
         if let Some(style) = WinStyle::from_bytes(style_bytes) {
-            c.style = style as i32;
+            c.style = style;
         } else {
             invalid(e, c"style", style_bytes);
             return false;
@@ -1192,36 +850,39 @@ fn parse_config_inner(
         c.hide = o.hide;
     }
     if o.has(OptionKey::CmdlineOffset) {
-        c.cmdline_offset = o.cmdline_offset as i32;
+        c.cmdline_offset = Some(o.cmdline_offset as i32).filter(|&offset| offset < i32::MAX);
     }
     true
 }
-fn split_dir(wref: LiveWindow<'_>) -> i32 {
+fn split_dir(wref: LiveWindow<'_>) -> SplitDir {
     let Some(frame) = wref.frame() else {
-        return 0;
+        return SplitDir::Left;
     };
     let Some(parent) = frame.parent() else {
-        return 0;
+        return SplitDir::Left;
     };
     let next = frame.next().is_some();
     if parent.layout() == reovim_base::typed_refs::FrameLayout::Col {
-        if next { 2 } else { 3 }
+        if next {
+            SplitDir::Above
+        } else {
+            SplitDir::Below
+        }
     } else if next {
-        0
+        SplitDir::Left
     } else {
-        1
+        SplitDir::Right
     }
 }
-fn split_flags(split: i32, toplevel: bool) -> i32 {
-    SplitDir::from_raw(split).split_flags(toplevel)
-}
-fn output_bordertext(out: &mut Options, c: &Config, kind: BorderTextKind, a: Option<&mut Arena>) {
-    let (chunks, align) = match kind {
-        BorderTextKind::Title => (c.title_chunks, c.title_pos),
-        BorderTextKind::Footer => (c.footer_chunks, c.footer_pos),
-    };
-    let text = array_object(extmark::virtual_to_array(chunks, true, a));
-    let pos = cstr_api_string(BorderTextAlign::from_raw(align).as_cstr());
+fn output_bordertext(
+    out: &mut Options,
+    text: &BorderText,
+    align: TextAlign,
+    kind: BorderTextKind,
+    a: Option<&mut Arena>,
+) {
+    let text = array_object(extmark::border_text_to_array(&text.chunks, a));
+    let pos = cstr_api_string(align.as_cstr());
     match kind {
         BorderTextKind::Title => {
             out.title = text;
@@ -1246,12 +907,12 @@ fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
     let Some(wref) = helpers::find_window_live(id, e) else {
         return out;
     };
-    let cfg = wref.read(WIN_CONFIG);
+    let cfg = wref.config();
     out.focusable = cfg.focusable;
     out.external = cfg.external;
     out.hide = cfg.hide;
     out.mouse = cfg.mouse;
-    out.style = cstr_api_string(WinStyle::from_raw(cfg.style).as_cstr());
+    out.style = cstr_api_string(cfg.style.as_cstr());
     out.mark_all(&[
         OptionKey::Focusable,
         OptionKey::External,
@@ -1265,11 +926,11 @@ fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
         out.height = cfg.height as i64;
         out.mark_all(&[OptionKey::Width, OptionKey::Height]);
         if !cfg.external {
-            if cfg.relative == FloatRelative::Win as i32 {
+            if cfg.relative == RelativeTo::Win {
                 out.win = cfg.window;
                 out.mark(OptionKey::Win);
             }
-            out.anchor = cstr_api_string(FloatAnchor::from_raw(cfg.anchor).as_cstr());
+            out.anchor = cstr_api_string(cfg.anchor.as_cstr());
             out.row = cfg.row;
             out.col = cfg.col;
             out.zindex = cfg.zindex as i64;
@@ -1280,54 +941,34 @@ fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
                 OptionKey::Zindex,
             ]);
         }
-        let needs_bufpos =
-            !cfg.external && cfg.relative == FloatRelative::Win as i32 && cfg.bufpos.line >= 0;
-        if needs_bufpos || cfg.border {
-            // SAFETY: `wref` is a live `WindowRef` whose embedded `border_chars` outlives the call.
-            unsafe {
-                if needs_bufpos {
-                    out.bufpos = helpers::arena_array_of(
-                        a.as_deref_mut(),
-                        &[
-                            integer(cfg.bufpos.line as i64),
-                            integer(cfg.bufpos.col as i64),
-                        ],
-                    );
-                    out.mark(OptionKey::Bufpos);
-                }
-                if cfg.border {
-                    let c = wref.field_ptr(win::CONFIG).cast::<Config>();
-                    let border_items: [Object; 8] = core::array::from_fn(|i| {
-                        let s = borrowed_cstrn(&(*c).border_chars[i]);
-                        let name = crate::highlight_group::boundary::reovim_group_syn_id2name(
-                            cfg.border_hl_ids[i],
-                        );
-                        let name_bytes = cstr_bytes(name);
-                        if !name_bytes.is_empty() {
-                            let hl_str = String {
-                                data: name_bytes.as_ptr().cast_mut(),
-                                size: name_bytes.len(),
-                            };
-                            let pair = helpers::arena_array_of(
-                                a.as_deref_mut(),
-                                &[string_object(s), string_object(hl_str)],
-                            );
-                            array_object(pair)
-                        } else {
-                            string_object(s)
-                        }
-                    });
-                    out.border =
-                        array_object(helpers::arena_array_of(a.as_deref_mut(), &border_items));
-                }
-            }
+        if !cfg.external
+            && cfg.relative == RelativeTo::Win
+            && let Some(place) = cfg.bufpos
+        {
+            let items = [integer(place.line.into()), integer(place.col.into())];
+            out.bufpos = helpers::arena_array_of(a.as_deref_mut(), &items);
+            out.mark(OptionKey::Bufpos);
         }
-        if cfg.border {
-            if cfg.title {
-                output_bordertext(&mut out, &cfg, BorderTextKind::Title, a.as_deref_mut());
+        if let Some(border) = &cfg.border {
+            let border_items: [Object; 8] = core::array::from_fn(|i| {
+                // The window keeps the bytes after `cfg` is gone.
+                let s = borrowed_cstrn(&border.chars[i]);
+                let name = cstr_bytes(crate::highlight_group::boundary::reovim_group_syn_id2name(
+                    border.hl_ids[i],
+                ));
+                if name.is_empty() {
+                    return string_object(s);
+                }
+                let pair = [string_object(s), string_object(borrowed_cstrn(name))];
+                array_object(helpers::arena_array_of(a.as_deref_mut(), &pair))
+            });
+            out.border = array_object(helpers::arena_array_of(a.as_deref_mut(), &border_items));
+            if let Some(title) = &cfg.title {
+                let kind = BorderTextKind::Title;
+                output_bordertext(&mut out, title, cfg.title_pos, kind, a.as_deref_mut());
             }
-            if cfg.footer {
-                output_bordertext(&mut out, &cfg, BorderTextKind::Footer, a);
+            if let Some(footer) = &cfg.footer {
+                output_bordertext(&mut out, footer, cfg.footer_pos, BorderTextKind::Footer, a);
             }
         } else {
             out.border = string_object(cstr_api_string(c"none"));
@@ -1336,17 +977,17 @@ fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
     } else if !cfg.external {
         out.width = wref.width() as i64;
         out.height = wref.height() as i64;
-        out.split = cstr_api_string(SplitDir::from_raw(split_dir(wref)).as_cstr());
+        out.split = cstr_api_string(split_dir(wref).as_cstr());
         out.mark_all(&[OptionKey::Width, OptionKey::Height, OptionKey::Split]);
     }
     out.relative = cstr_api_string(if floating && !cfg.external {
-        FloatRelative::from_raw(cfg.relative).as_cstr()
+        cfg.relative.as_cstr()
     } else {
         c""
     });
     out.mark(OptionKey::Relative);
-    if cfg.cmdline_offset < i32::MAX {
-        out.cmdline_offset = cfg.cmdline_offset as i64;
+    if let Some(offset) = cfg.cmdline_offset {
+        out.cmdline_offset = offset.into();
         out.mark(OptionKey::CmdlineOffset);
     }
     out
@@ -1401,18 +1042,6 @@ fn find_altwin(wref: LiveWindow<'_>, tab: Option<TabpageId>) -> Option<WindowRef
         WindowRef::from_raw(window::winframe_find_altwin(Some(wref), None, tab, None))
     }
 }
-fn new_float(win: *mut c_void, c: &Config, e: &mut Error) -> *mut c_void {
-    let mut snapshot = *c;
-    // SAFETY: `win` is null or a live window pointer on the main thread.
-    unsafe {
-        window::reovim_win_new_float(
-            win,
-            false,
-            ptr::addr_of_mut!(snapshot).cast(),
-            ptr::from_mut(e).cast(),
-        )
-    }
-}
 fn minimal_style(wref: LiveWindow<'_>) {
     let win = wref.as_ptr();
     // SAFETY: `wref` is a live `WindowRef` on the main thread.
@@ -1432,7 +1061,7 @@ fn open_window(bid: i32, enter: bool, o: &Options, e: &mut Error) -> i32 {
         fail(e, 0, reovim_base::errors::E_CMDWIN.to_bytes());
         return 0;
     }
-    let mut c = defaults();
+    let mut c = FloatConfig::default();
     if !parse_config(None, o, &mut c, false, e) {
         return 0;
     }
@@ -1448,7 +1077,7 @@ fn open_window_inner(
     b: LiveBuffer<'_>,
     enter: bool,
     o: &Options,
-    c: &mut Config,
+    c: &mut FloatConfig,
     e: &mut Error,
 ) -> i32 {
     let split = o.has(OptionKey::Split) || o.has(OptionKey::Vertical);
@@ -1494,9 +1123,9 @@ fn open_window_inner(
                     None,
                     crate::value::window::host::split_right_val(),
                     crate::value::window::host::split_below_val(),
-                ) as i32;
+                );
             }
-            let flags = split_flags(c.split, parent.is_null()) | 512i32;
+            let flags = c.split.split_flags(parent.is_null()) | 512i32;
             let vertical = flags & 2 != 0;
             let size = if vertical { c.width } else { c.height };
             let mut saved = helpers::TryState::default();
@@ -1514,7 +1143,9 @@ fn open_window_inner(
             };
             helpers::try_leave(&saved, e);
             if let Some(created_ref) = LiveWindow::from_raw(created) {
-                *created_ref.field_ptr(win::CONFIG).cast::<Config>() = *c;
+                if let Some(id) = WindowId::from_ptr(created) {
+                    id.set_config(c.clone());
+                }
                 if size > 0 {
                     if vertical && created_ref.width() != size {
                         window::reovim_win_setwidth_win(size, created);
@@ -1525,7 +1156,7 @@ fn open_window_inner(
             }
             created
         } else {
-            new_float(ptr::null_mut(), c, e)
+            window::win_new_float(None, false, c, e).map_or(ptr::null_mut(), |w| w.as_ptr())
         };
         let Some(wref) = LiveWindow::from_raw(win) else {
             if e.kind == -1 {
@@ -1533,7 +1164,7 @@ fn open_window_inner(
             }
             return 0;
         };
-        if c.cmdline_offset < i32::MAX {
+        if c.cmdline_offset.is_some() {
             *crate::startup::globals_retired::cmdline_win
                 .get()
                 .cast::<*mut c_void>() = win;
@@ -1575,7 +1206,7 @@ fn open_window_inner(
         fail(e, 0, b"Window was closed immediately");
         return 0;
     }
-    if c.style == WinStyle::Minimal as i32 {
+    if c.style == WinStyle::Minimal {
         minimal_style(wref);
     }
     wref.handle()
@@ -1586,7 +1217,7 @@ fn set_config(id: i32, o: &Options, e: &mut Error) {
     };
     let win = wref.as_ptr();
     let was_split = !wref.is_floating();
-    let mut c = wref.read(WIN_CONFIG);
+    let mut c = FloatConfig::clone(&wref.config());
     let old_style = c.style;
     let split = o.relative.size == 0
         && !(o.has(OptionKey::External) && o.external)
@@ -1594,19 +1225,20 @@ fn set_config(id: i32, o: &Options, e: &mut Error) {
     if !parse_config(Some(wref), o, &mut c, !was_split || split, e) {
         return;
     }
+    let (style, cmdline_offset) = (c.style, c.cmdline_offset);
     if split {
         if !config_split(wref, o, &mut c, e) {
             return;
         }
-    } else if !config_float(wref, o, &c, e) {
+    } else if !config_float(wref, o, c, e) {
         return;
     }
-    if c.style == WinStyle::Minimal as i32 && old_style != c.style {
+    if style == WinStyle::Minimal && old_style != style {
         minimal_style(wref);
     }
     // SAFETY: `cmdline_win` global slot access runs on the editor main thread.
     unsafe {
-        if c.cmdline_offset < i32::MAX {
+        if cmdline_offset.is_some() {
             *crate::startup::globals_retired::cmdline_win
                 .get()
                 .cast::<*mut c_void>() = win;
@@ -1615,7 +1247,6 @@ fn set_config(id: i32, o: &Options, e: &mut Error) {
                 .get()
                 .cast_const()
                 .cast::<*mut c_void>()
-            && c.cmdline_offset == i32::MAX
         {
             *crate::startup::globals_retired::cmdline_win
                 .get()
@@ -1631,7 +1262,7 @@ fn restore_current(wref: LiveWindow<'_>, moving: bool) {
         window::win_goto(Some(wref));
     }
 }
-fn config_float(wref: LiveWindow<'_>, o: &Options, c: &Config, e: &mut Error) -> bool {
+fn config_float(wref: LiveWindow<'_>, o: &Options, c: FloatConfig, e: &mut Error) -> bool {
     let win = wref.as_ptr();
     let mut tab = window::win_find_tabpage(wref.raw());
     let mut parent = wref.raw();
@@ -1679,7 +1310,7 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: &Config, e: &mut Error) ->
             }
         }
         if !wref.is_floating() {
-            if new_float(win, c, e).is_null() {
+            if window::win_new_float(LiveWindowMut::from_raw(win), false, &c, e).is_none() {
                 restore_current(wref, moving);
                 return false;
             }
@@ -1703,12 +1334,13 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: &Config, e: &mut Error) ->
             crate::screen::reovim_redraw_later(win, 40i32);
             crate::screen::reovim_set_must_redraw(40i32);
         }
-        let mut snapshot = *c;
-        window::reovim_win_config_float(win, ptr::addr_of_mut!(snapshot).cast());
+        if let Some(mut float) = LiveWindowMut::from_raw(win) {
+            window::win_config_float(&mut float, c);
+        }
         true
     }
 }
-fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, was_split: bool) -> bool {
+fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &FloatConfig, was_split: bool) -> bool {
     let win = wref.as_ptr();
     // SAFETY: `wref` is a live `WindowRef` on the main thread.
     unsafe {
@@ -1718,18 +1350,15 @@ fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, was_split: bo
         if o.has(OptionKey::Height) {
             window::reovim_win_setheight_win(c.height, win);
         }
-        // `width` and `height` are fields of a float too: they are used before being cleared.
-        if !was_split {
-            clear_float_config_fields(c);
-        }
-        window::reovim_merge_win_config(
-            wref.field_ptr(win::CONFIG).cast(),
-            ptr::from_mut(c).cast(),
-        );
+    }
+    // `width` and `height` are fields of a float too: they are used before being cleared.
+    let config = if was_split { c.clone() } else { c.as_split() };
+    if let Some(id) = WindowId::from_ptr(win) {
+        id.set_config(config);
     }
     true
 }
-fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error) -> bool {
+fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut Error) -> bool {
     let win = wref.as_ptr();
     let was_split = !wref.is_floating();
     let has_split = o.has(OptionKey::Split);
@@ -1738,10 +1367,10 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
     if vertical && !has_split {
         c.split = SplitDir::resolve_vertical(
             o.vertical,
-            Some(SplitDir::from_raw(old)),
+            Some(old),
             crate::value::window::host::split_right_val(),
             crate::value::window::host::split_below_val(),
-        ) as i32;
+        );
     }
     if (!vertical && !has_split) || (was_split && !o.has(OptionKey::Win) && old == c.split) {
         return resize_split(wref, o, c, was_split);
@@ -1828,7 +1457,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
                 let mut neighbor = None;
                 if frames > 2 {
                     if frame_parent.parent().is_some() {
-                        let adj = if c.split == 2 || c.split == 0 {
+                        let adj = if matches!(c.split, SplitDir::Above | SplitDir::Left) {
                             wref.next()
                         } else {
                             wref.prev()
@@ -1856,7 +1485,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
             window::reovim_last_status(false);
             window::reovim_win_comp_pos();
         }
-        let flags = split_flags(c.split, parent.is_none()) | 512i32;
+        let flags = c.split.split_flags(parent.is_none()) | 512i32;
         parent_tab = parent.map_or_else(
             reovim_base::live_state::current_tab,
             window::win_find_tabpage,
@@ -1919,8 +1548,6 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 entry!("nvim_open_win",entry_nvim_open_win,(bid:i32,enter:bool,o:*const Options,e:*mut Error)->i32,open_window(bid,enter,&*o,&mut *e));
 entry!("nvim_win_set_config",entry_nvim_win_set_config,(id:i32,o:*const Options,e:*mut Error)->(),set_config(id,&*o,&mut *e));
 entry!("nvim_win_get_config",entry_nvim_win_get_config,(id:i32,a:*mut Arena,e:*mut Error)->Options,get_config(id,a.as_mut(),&mut *e));
-entry!("parse_border_style",entry_parse_border_style,(style:Object,c:*mut Config,e:*mut Error)->(),parse_border(style,&mut *c,&mut *e));
-entry!("parse_winborder",entry_parse_winborder,(c:*mut Config,value:*mut u8,e:*mut Error)->bool,parse_winborder(c.as_mut(),value,&mut *e));
 
 #[allow(non_upper_case_globals)]
 pub static reovim_api_win_config_host: u8 = 0;
@@ -1934,45 +1561,6 @@ fn copy_border_char_bytes(dst: &mut [u8; 32], src: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_anchor_case_insensitive_and_rejects_unknown() {
-        assert_eq!(parse_anchor(b"NW"), Some(0));
-        assert_eq!(parse_anchor(b"ne"), Some(1));
-        assert_eq!(parse_anchor(b"Sw"), Some(2));
-        assert_eq!(parse_anchor(b"SE"), Some(3));
-        assert_eq!(parse_anchor(b""), None);
-        assert_eq!(parse_anchor(b"center"), None);
-    }
-
-    #[test]
-    fn parse_relative_all_variants() {
-        assert_eq!(parse_relative(b"editor"), Some(0));
-        assert_eq!(parse_relative(b"WIN"), Some(1));
-        assert_eq!(parse_relative(b"cursor"), Some(2));
-        assert_eq!(parse_relative(b"mouse"), Some(3));
-        assert_eq!(parse_relative(b"tabline"), Some(4));
-        assert_eq!(parse_relative(b"laststatus"), Some(5));
-        assert_eq!(parse_relative(b"unknown"), None);
-    }
-
-    #[test]
-    fn parse_split_directions() {
-        assert_eq!(parse_split(b"left"), Some(0));
-        assert_eq!(parse_split(b"RIGHT"), Some(1));
-        assert_eq!(parse_split(b"above"), Some(2));
-        assert_eq!(parse_split(b"below"), Some(3));
-        assert_eq!(parse_split(b"top"), None);
-    }
-
-    #[test]
-    fn parse_bordertext_align_exact_match() {
-        assert_eq!(parse_bordertext_align(b"left"), Some(0));
-        assert_eq!(parse_bordertext_align(b"center"), Some(1));
-        assert_eq!(parse_bordertext_align(b"right"), Some(2));
-        assert_eq!(parse_bordertext_align(b"LEFT"), None);
-        assert_eq!(parse_bordertext_align(b""), None);
-    }
 
     #[test]
     fn border_preset_lookup_and_missing_corner_check() {
@@ -2010,14 +1598,6 @@ mod tests {
     }
 
     #[test]
-    fn split_flags_combines_orientation_and_position() {
-        assert_eq!(split_flags(0, false), 2 | 128);
-        assert_eq!(split_flags(1, false), 2 | 64);
-        assert_eq!(split_flags(2, true), 4 | 8);
-        assert_eq!(split_flags(3, true), 4 | 16);
-    }
-
-    #[test]
     fn parse_winborder_parts_validates_exact_eight_nonempty_parts() {
         let parts = parse_winborder_parts(b"a,b,c,d,e,f,g,h").expect("8 parts");
         assert_eq!(parts.map(|p| p[0]), *b"abcdefgh");
@@ -2028,11 +1608,20 @@ mod tests {
 
     #[test]
     fn resolve_bordertext_pos_defaults_and_validates_alignment() {
-        assert_eq!(resolve_bordertext_pos(true, b""), Ok(Some(0)));
+        assert_eq!(resolve_bordertext_pos(true, b""), Ok(Some(TextAlign::Left)));
         assert_eq!(resolve_bordertext_pos(false, b""), Ok(None));
-        assert_eq!(resolve_bordertext_pos(false, b"left"), Ok(Some(0)));
-        assert_eq!(resolve_bordertext_pos(false, b"center"), Ok(Some(1)));
-        assert_eq!(resolve_bordertext_pos(false, b"right"), Ok(Some(2)));
+        assert_eq!(
+            resolve_bordertext_pos(false, b"left"),
+            Ok(Some(TextAlign::Left))
+        );
+        assert_eq!(
+            resolve_bordertext_pos(false, b"center"),
+            Ok(Some(TextAlign::Center))
+        );
+        assert_eq!(
+            resolve_bordertext_pos(false, b"right"),
+            Ok(Some(TextAlign::Right))
+        );
         assert_eq!(resolve_bordertext_pos(true, b"top"), Err(()));
     }
 
@@ -2063,46 +1652,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_enums_roundtrip_and_resolve_vertical_split() {
-        assert_eq!(FloatAnchor::from_raw(0).default_bufpos_row(), 1.0);
-        assert_eq!(FloatAnchor::from_raw(1).default_bufpos_row(), 1.0);
-        assert_eq!(FloatAnchor::from_raw(2).default_bufpos_row(), 0.0);
-        assert_eq!(FloatAnchor::from_raw(3).default_bufpos_row(), 0.0);
-        assert_eq!(FloatAnchor::from_raw(99), FloatAnchor::Nw);
-
-        assert_eq!(FloatRelative::from_raw(1).as_cstr(), c"win");
-        assert_eq!(FloatRelative::from_raw(5).as_cstr(), c"laststatus");
-        assert_eq!(WinStyle::from_bytes(b""), Some(WinStyle::Default));
-        assert_eq!(WinStyle::from_bytes(b"MINIMAL"), Some(WinStyle::Minimal));
-        assert_eq!(WinStyle::from_bytes(b"other"), None);
-
-        assert_eq!(
-            SplitDir::resolve_vertical(true, None, false, false),
-            SplitDir::Left
-        );
-        assert_eq!(
-            SplitDir::resolve_vertical(true, None, true, false),
-            SplitDir::Right
-        );
-        assert_eq!(
-            SplitDir::resolve_vertical(true, Some(SplitDir::Right), false, false),
-            SplitDir::Right
-        );
-        assert_eq!(
-            SplitDir::resolve_vertical(false, None, false, true),
-            SplitDir::Below
-        );
-        assert_eq!(
-            SplitDir::resolve_vertical(false, Some(SplitDir::Below), false, false),
-            SplitDir::Below
-        );
-        assert_eq!(
-            SplitDir::resolve_vertical(false, Some(SplitDir::Above), false, false),
-            SplitDir::Above
-        );
-    }
-
-    #[test]
     fn parse_bufpos_items_validates_two_integers() {
         let valid = [integer(12), integer(34)];
         let parsed = parse_bufpos_items(&valid).expect("two integers");
@@ -2112,82 +1661,35 @@ mod tests {
         assert!(parse_bufpos_items(&[integer(12)]).is_none());
         assert!(parse_bufpos_items(&[integer(12), empty_object()]).is_none());
         assert!(parse_bufpos_items(&[integer(1), integer(2), integer(3)]).is_none());
-
-        let cfg = empty_config();
-        assert_eq!(cfg.width, 0);
-        assert!(!cfg.border);
-        assert!(cfg.title_chunks.items.is_null());
-    }
-
-    #[test]
-    fn split_dir_and_float_enum_roundtrips_without_unsafe() {
-        assert_eq!(SplitDir::from_raw(0).as_cstr(), c"left");
-        assert_eq!(SplitDir::from_raw(1).as_cstr(), c"right");
-        assert_eq!(SplitDir::from_raw(2).as_cstr(), c"above");
-        assert_eq!(SplitDir::from_raw(3).as_cstr(), c"below");
-        assert_eq!(SplitDir::from_raw(99).as_cstr(), c"left");
-
-        assert_eq!(FloatRelative::from_raw(0).as_cstr(), c"editor");
-        assert_eq!(FloatRelative::from_raw(1).as_cstr(), c"win");
-        assert_eq!(FloatRelative::from_raw(2).as_cstr(), c"cursor");
-        assert_eq!(FloatRelative::from_raw(3).as_cstr(), c"mouse");
-        assert_eq!(FloatRelative::from_raw(4).as_cstr(), c"tabline");
-        assert_eq!(FloatRelative::from_raw(5).as_cstr(), c"laststatus");
-
-        assert_eq!(WinStyle::from_raw(0).as_cstr(), c"");
-        assert_eq!(WinStyle::from_raw(1).as_cstr(), c"minimal");
-        assert_eq!(WinStyle::from_bytes(b"minimal"), Some(WinStyle::Minimal));
-        assert_eq!(WinStyle::from_bytes(b""), Some(WinStyle::Default));
-        assert_eq!(WinStyle::from_bytes(b"other"), None);
-    }
-
-    #[test]
-    fn clear_float_config_fields_resets_float_state_preserving_style_and_offset() {
-        let mut cfg = Config {
-            width: 40,
-            height: 12,
-            border: true,
-            title: true,
-            footer: true,
-            zindex: 99,
-            style: WinStyle::Minimal as i32,
-            cmdline_offset: 7,
-            ..Config::default()
-        };
-        clear_float_config_fields(&mut cfg);
-        assert_eq!(cfg.width, 0);
-        assert_eq!(cfg.height, 0);
-        assert!(!cfg.border);
-        assert!(!cfg.title);
-        assert!(!cfg.footer);
-        assert_eq!(cfg.zindex, 50);
-        assert_eq!(cfg.style, WinStyle::Minimal as i32);
-        assert_eq!(cfg.cmdline_offset, 7);
     }
 
     #[test]
     fn apply_border_preset_and_borrowed_cstrn_work_without_unsafe() {
-        let mut cfg = Config {
-            border: true,
-            title: true,
-            footer: true,
-            ..Config::default()
+        let text = BorderText {
+            chunks: [].into(),
+            width: 0,
+        };
+        let mut cfg = FloatConfig {
+            border: Some(Rc::default()),
+            title: Some(text.clone()),
+            footer: Some(text),
+            ..FloatConfig::default()
         };
         let mut err = Error {
             kind: -1,
             message: ptr::null_mut(),
         };
         apply_border_preset(b"none", &mut cfg, &mut err);
-        assert!(!cfg.border);
-        assert!(!cfg.title);
-        assert!(!cfg.footer);
+        assert!(cfg.border.is_none());
+        assert!(cfg.title.is_none());
+        assert!(cfg.footer.is_none());
         assert_eq!(err.kind, -1);
 
-        cfg.border = true;
         apply_border_preset(b"rounded", &mut cfg, &mut err);
-        assert_eq!(borrowed_cstrn(&cfg.border_chars[0]).size, "╭".len());
-        assert_eq!(borrowed_cstrn(&cfg.border_chars[1]).size, "─".len());
-        assert_eq!(cfg.border_hl_ids, [0; 8]);
+        let border = cfg.border.expect("a border");
+        assert_eq!(borrowed_cstrn(&border.chars[0]).size, "╭".len());
+        assert_eq!(borrowed_cstrn(&border.chars[1]).size, "─".len());
+        assert_eq!(border.hl_ids, [0; 8]);
         assert_eq!(borrowed_cstrn(&[0u8; 32]).size, 0);
     }
 
@@ -2202,13 +1704,13 @@ mod tests {
             Some(ApiValue::Integer(42))
         ));
 
-        let mut cfg = Config::default();
+        let mut cfg = FloatConfig::default();
         let mut err = Error {
             kind: -1,
             message: ptr::null_mut(),
         };
-        assert!(!apply_winborder_bytes(&mut cfg, b"a,b,c", &mut err));
-        assert!(!cfg.border);
+        assert!(!apply_winborder(&mut cfg, b"a,b,c", &mut err));
+        assert!(cfg.border.is_none());
         assert_eq!(err.kind, -1);
     }
 }

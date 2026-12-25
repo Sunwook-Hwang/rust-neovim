@@ -13,7 +13,6 @@ use crate::script::api_object::ApiString as String;
 use crate::script::api_object::HlAttrs;
 use crate::value::Dict as VimDict;
 use crate::value::Value;
-use crate::value::abi_types::Config;
 use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
@@ -148,7 +147,7 @@ upcall_export!(
     (),
     super::ui::remote_ui_wait_for_attach()
 );
-upcall_export!(reovim_upcall_l6a_reovim_api_win_config_winborder, (c: *mut Config, value: *mut u8, e: *mut Error) -> bool, super::win_config::parse_winborder(c.as_mut(), value, &mut *e));
+upcall_export!(reovim_upcall_l6a_reovim_api_win_config_winborder, (value: *mut u8, e: *mut Error) -> bool, super::win_config::is_winborder(core::ffi::CStr::from_ptr(value.cast()).to_bytes(), &mut *e));
 upcall_export!(
     reovim_upcall_l6a_dump_dispatch_stats,
     (),

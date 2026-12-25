@@ -203,7 +203,9 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
                 if let Some(window) = reovim_base::typed_refs::WindowRef::from_raw(temporary) {
                     reovim_base::window_store::list_handle(key, window);
                 }
-                super::retired::reovim_autocmd_configure_window(temporary);
+                if let Some(mut window) = LiveWindowMut::from_raw(temporary) {
+                    crate::value::window::win_place_float_again(&mut window);
+                }
             }
             let acd = reovim_base::option_values::AUTOCHDIR.get();
             reovim_base::option_values::AUTOCHDIR.set(false);

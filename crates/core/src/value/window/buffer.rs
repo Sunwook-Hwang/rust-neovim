@@ -491,7 +491,7 @@ fn get_winopts(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
     let mut live_win = super::host::curwin_live_mut().expect("live curwin");
     let info = find_wininfo_live(live_buf, true, true);
     let other = info.and_then(reovim_base::typed_refs::LiveWinInfo::window);
-    let other_minimal = other.is_some_and(|w| w.read(win::CONFIG_STYLE) == super::MINIMAL_STYLE);
+    let other_minimal = other.is_some_and(|w| w.float_facts().style == WinStyle::Minimal);
     let options = live_win.field_ptr(win::OPTIONS);
     // SAFETY: `live_win` and `live_buf` are live editor structs on the main thread.
     unsafe {
@@ -522,7 +522,7 @@ fn get_winopts(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
         if let Some(wi) = info {
             live_win.write(win::CHANGELIST_INDEX, wi.read(wininfo::CHANGE));
         }
-        if live_win.read(win::CONFIG_STYLE) == super::MINIMAL_STYLE {
+        if live_win.as_ref().float_facts().style == WinStyle::Minimal {
             crate::value::window::eval_retired::reovim_buffer_didset_options(
                 live_win.as_ptr(),
                 false,
@@ -4856,18 +4856,7 @@ mod buffer_layout_tests {
     }
 
     #[test]
-    fn window_config_and_ref_defaults_match_abi_invariants() {
-        let cfg = crate::value::abi_types::Config::default();
-        assert_eq!(size_of::<crate::value::abi_types::Config>(), 480);
-        assert_eq!(cfg.bufpos.line, -1);
-        assert_eq!(cfg.bufpos.col, 0);
-        assert!(cfg.focusable);
-        assert!(cfg.mouse);
-        assert_eq!(cfg.zindex, 50);
-        assert_eq!(cfg.cmdline_offset, i32::MAX);
-        assert!(!cfg.external);
-        assert!(!cfg.border);
-
+    fn window_ref_defaults_match_abi_invariants() {
         let sw = super::SwitchWin::default();
         assert!(sw.window.is_none());
         assert!(sw.tab.is_none());

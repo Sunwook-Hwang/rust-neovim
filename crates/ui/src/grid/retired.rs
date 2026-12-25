@@ -203,8 +203,6 @@ entry!("grid_ins_lines",entry_grid_ins_lines,(grid:*mut Grid,row:i32,line_count:
     abi::reovim_grid_grid_ins_lines(grid,row,line_count,end,col,width));
 entry!("grid_del_lines",entry_grid_del_lines,(grid:*mut Grid,row:i32,line_count:i32,end:i32,col:i32,width:i32)->(),
     abi::reovim_grid_grid_del_lines(grid,row,line_count,end,col,width));
-entry!("grid_draw_border",entry_grid_draw_border,(grid:*mut Grid,config:*mut c_void,adj:*mut i32,winbl:i32,hl_attr:*mut i32)->(),
-    abi::reovim_grid_grid_draw_border(grid,config,adj,winbl,hl_attr));
 entry!(safe "get_win_by_grid_handle",entry_get_win_by_grid_handle,(handle:i32)->Window,
     abi::reovim_grid_get_win_by_grid_handle(handle));
 entry!(safe "schar_from_char",entry_schar_from_char,(c:i32)->u32,abi::reovim_grid_schar_from_char(c));

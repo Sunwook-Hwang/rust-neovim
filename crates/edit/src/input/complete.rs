@@ -1385,18 +1385,13 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn win_preview_scan() -> FieldOffset<WindowTag, bool> {
-        FieldOffset::new(window_scan_offsets()[2])
-    }
-
-    #[inline]
     pub(super) fn win_row_scan() -> FieldOffset<WindowTag, i32> {
-        FieldOffset::new(window_scan_offsets()[3])
+        reovim_state::typed_refs::win::WROW
     }
 
     #[inline]
     pub(super) fn win_col_scan() -> FieldOffset<WindowTag, i32> {
-        FieldOffset::new(window_scan_offsets()[4])
+        reovim_state::typed_refs::win::LEFTCOL
     }
 
     #[inline]
@@ -4949,7 +4944,7 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> Option<BufferRef> {
             let lw = host::live_ref(next_win);
             let win_buf = lw.buffer();
             let scanned = win_buf.is_some_and(|b| b.read(host::buf_scanned()));
-            if next_win == cur_win || (!scanned && lw.read(host::win_preview_scan())) {
+            if next_win == cur_win || (!scanned && lw.is_focusable()) {
                 return win_buf.map(|b| b.raw());
             }
         }

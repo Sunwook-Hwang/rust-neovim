@@ -13,7 +13,6 @@ use crate::script::api_object::HlAttrs;
 use crate::upcalls_l6_api as decls;
 use crate::value::Dict as VimDict;
 use crate::value::Value;
-use crate::value::abi_types::Config;
 use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
@@ -243,5 +242,5 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_hl_group_set, (V, String, i64));
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_wait_for_attach, ());
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_win_config_winborder, (*mut Config, *mut u8, E) -> bool);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_win_config_winborder, (*mut u8, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_dump_dispatch_stats, ());
