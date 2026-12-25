@@ -6,17 +6,6 @@ mod retired;
 
 const EQUALFILE_ERROR_MAX_BYTES: usize = 1024;
 
-#[inline]
-fn msg_garray(msg: &mut Vec<u8>) -> GArray {
-    GArray {
-        len: msg.len() as i32,
-        maxlen: msg.len() as i32,
-        itemsize: 1,
-        growsize: 100,
-        data: msg.as_mut_ptr(),
-    }
-}
-
 fn matches_expected_bool(arg: ValueRef<'_>, truth: bool) -> bool {
     match arg.scalar_snapshot() {
         Some(ScalarSnapshot::Number(n)) => (n != 0) == truth,
@@ -41,7 +30,7 @@ unsafe fn fail(
         let mut msg = Vec::with_capacity(100);
         reovim_testing_prepare(&mut msg);
         reovim_testing_fill(&mut msg, args, message, expected, actual, kind);
-        retired::assert_error(&msg_garray(&mut msg));
+        retired::assert_error(&msg);
         1
     }
 }
@@ -110,7 +99,7 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
             if !command.is_null() {
                 msg.extend_from_slice(core::ffi::CStr::from_ptr(command.cast()).to_bytes());
             }
-            retired::assert_error(&msg_garray(&mut msg));
+            retired::assert_error(&msg);
             result = 1;
         }
         reovim_base::editor_globals::set_suppress_errthrow(false);
@@ -267,7 +256,7 @@ builtin!(reovim_testing_assert_report, (h, args, ret), {
     if !text.is_null() {
         msg.extend_from_slice(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
     }
-    retired::assert_error(&msg_garray(&mut msg));
+    retired::assert_error(&msg);
     (*ret).set_number(1);
 });
 /// `test_garbagecollect_now()`.
@@ -678,7 +667,7 @@ builtin!(reovim_testing_assert_equalfile, (h, args, ret), {
             msg.extend_from_slice(b": ");
         }
         format_equalfile_diff(&diff, &mut msg);
-        retired::assert_error(&msg_garray(&mut msg));
+        retired::assert_error(&msg);
         (*ret).set_number(1);
     }
 });
@@ -690,7 +679,7 @@ builtin!(reovim_testing_assert_exception, (h, args, ret), {
         let mut msg = Vec::with_capacity(100);
         reovim_testing_prepare(&mut msg);
         msg.extend_from_slice(b"v:exception is not set");
-        retired::assert_error(&msg_garray(&mut msg));
+        retired::assert_error(&msg);
         (*ret).set_number(1);
     } else if !error.is_null() {
         let text = core::ffi::CStr::from_ptr(exception.cast()).to_bytes();
@@ -706,7 +695,7 @@ builtin!(reovim_testing_assert_exception, (h, args, ret), {
                 retired::get_vim_var_tv(retired::VV_EXCEPTION),
                 5,
             );
-            retired::assert_error(&msg_garray(&mut msg));
+            retired::assert_error(&msg);
             (*ret).set_number(1);
         }
     }
@@ -751,7 +740,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                 reovim_testing_prepare(&mut msg);
                 msg.extend_from_slice(b"command did not fail: ");
                 reovim_testing_append(&mut msg, args, command);
-                retired::assert_error(&msg_garray(&mut msg));
+                retired::assert_error(&msg);
                 (*result).set_number(1);
             } else if (*args.add(1)).kind != UNKNOWN {
                 let mut buffer = [0u8; 65];
@@ -858,7 +847,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                     );
                     msg.extend_from_slice(b": ");
                     reovim_testing_append(&mut msg, args, command);
-                    retired::assert_error(&msg_garray(&mut msg));
+                    retired::assert_error(&msg);
                     (*result).set_number(1);
                 }
             }

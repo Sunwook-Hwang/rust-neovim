@@ -118,18 +118,37 @@ thread_local! {
             initialized: false,
         })
     };
-    static REOVIM_VARS_COMPLETION: core::cell::UnsafeCell<VarCompletion> = const {
-        core::cell::UnsafeCell::new(VarCompletion {
-            done: [0; 5],
-            item: ptr::null_mut(),
-        })
-    };
-    static VARNAMEBUF: core::cell::UnsafeCell<*mut u8> =
-        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
-    static VARNAMEBUFLEN: core::cell::UnsafeCell<usize> = const { core::cell::UnsafeCell::new(0) };
+    static REOVIM_VARS_COMPLETION: core::cell::Cell<VarCompletion> =
+        core::cell::Cell::new(VarCompletion::default());
+    /// The last name that [`prefixed_name`] made.
+    static PREFIXED_NAME: core::cell::Cell<Vec<u8>> = const { core::cell::Cell::new(Vec::new()) };
 }
 
-pub(super) const VIMVAR_COUNT: usize = 107;
+pub(super) fn completion_state() -> VarCompletion {
+    REOVIM_VARS_COMPLETION.get()
+}
+pub(super) fn set_completion_state(state: VarCompletion) {
+    REOVIM_VARS_COMPLETION.set(state);
+}
+/// `cat_prefix_varname()`: `name` in the scope `prefix`, valid until the next call.
+pub(in crate::value::expression) fn prefixed_name(prefix: u8, name: &CStr) -> *mut u8 {
+    let mut text = PREFIXED_NAME.take();
+    text.resize(name.count_bytes() + 3, 0);
+    parser::write_prefixed_varname(prefix, name.to_bytes(), &mut text);
+    let start = text.as_mut_ptr();
+    PREFIXED_NAME.set(text);
+    start
+}
+pub(super) fn drop_prefixed_name() {
+    PREFIXED_NAME.take();
+}
+/// The name of the `v:` variable at `index`.
+pub(super) fn vim_name(index: usize) -> &'static CStr {
+    // SAFETY: the names in the table are literals that never change, and the index is checked.
+    VIMVARS.with(|table| unsafe { CStr::from_ptr((&*table.get())[index].name.cast()) })
+}
+
+pub(in crate::value::expression) const VIMVAR_COUNT: usize = 107;
 thread_local! {
     static VIMVARS: core::cell::UnsafeCell<[VimVar; VIMVAR_COUNT]> = const {
         core::cell::UnsafeCell::new([
@@ -244,15 +263,8 @@ thread_local! {
     };
 }
 
-static msgpack_type_names: [SyncConstU8; 8] = [
-    SyncConstU8(c"nil".as_ptr().cast()),
-    SyncConstU8(c"boolean".as_ptr().cast()),
-    SyncConstU8(c"integer".as_ptr().cast()),
-    SyncConstU8(c"float".as_ptr().cast()),
-    SyncConstU8(c"string".as_ptr().cast()),
-    SyncConstU8(c"array".as_ptr().cast()),
-    SyncConstU8(c"map".as_ptr().cast()),
-    SyncConstU8(c"ext".as_ptr().cast()),
+pub(super) static msgpack_type_names: [&CStr; 8] = [
+    c"nil", c"boolean", c"integer", c"float", c"string", c"array", c"map", c"ext",
 ];
 
 pub use crate::value::abi_types::eval_msgpack_type_lists;
@@ -260,8 +272,9 @@ pub use crate::value::abi_types::eval_msgpack_type_lists;
 static reovim_variable_indices: [i32; 6] = [32, 30, 31, 2, 0, 1];
 /// `v:option_new` to `v:option_type`.
 pub(super) const OPTION_VARIABLES: [i32; 6] = [62, 63, 64, 65, 66, 67];
-static reovim_vars_init_indices: [i32; 12] = [8, 86, 96, 61, 85, 68, 106, 72, 73, 74, 92, 87];
-static reovim_vars_init_seeds: [InitSeed; 16] = [
+pub(in crate::value::expression) static reovim_vars_init_indices: [i32; 12] =
+    [8, 86, 96, 61, 85, 68, 106, 72, 73, 74, 92, 87];
+pub(super) static reovim_vars_init_seeds: [InitSeed; 16] = [
     InitSeed {
         index: 95,
         kind: 1,
@@ -343,11 +356,13 @@ static reovim_vars_init_seeds: [InitSeed; 16] = [
         value: 0,
     },
 ];
-static reovim_vars_expr_indices: [i32; 7] = [16, 17, 18, 19, 20, 21, 35];
-static reovim_vars_expr_options: [i32; 4] = [36, 72, 215, 288];
+/// The `v:` variables that the file and spell expressions read.
+pub(super) const EXPR_VARIABLES: [i32; 7] = [16, 17, 18, 19, 20, 21, 35];
+/// 'charconvert', 'diffexpr', 'patchexpr' and 'spellsuggest'.
+pub(super) const EXPR_OPTIONS: [i32; 4] = [36, 72, 215, 288];
 
 #[inline]
-fn script_item_slot(id: i32) -> *mut *mut ScriptVars {
+pub(super) fn script_item_slot(id: i32) -> *mut *mut ScriptVars {
     // SAFETY: `id` is a valid 1-based script id in `script_items` on the editor main thread.
     unsafe {
         let items = (*script_items.get()).data.cast::<*mut *mut ScriptVars>();
@@ -362,8 +377,7 @@ pub(crate) fn reovim_evaluator_script_dict(id: i32) -> *mut Dict {
 
 /// The `s:` dictionary of the running script, null outside a script.
 pub(super) fn current_script_dict() -> *mut Dict {
-    // SAFETY: a global of the editor thread, read once.
-    let id = unsafe { (*var_runtime_host::script_context()).id };
+    let id = var_runtime_host::script_context().get().id;
     if id > 0 && id <= reovim_gc_script_count() {
         reovim_evaluator_script_dict(id)
     } else {
@@ -452,27 +466,12 @@ pub(crate) fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
 pub(crate) use crate::environment::expand::expand_env_save as reovim_evaluator_expand_env;
 pub(crate) use crate::search::patterns::retired::entry_set_search_direction as reovim_evaluator_search_direction;
 
-pub(super) unsafe extern "C" fn reovim_vars_store_script(id: i32, script: *mut ScriptVars) {
-    // SAFETY: `id` is a valid 1-based script id in `script_items` on the editor main thread.
-    unsafe {
-        *script_item_slot(id) = script;
-    }
-}
-
 pub mod var_host_fns {
     use super::*;
 
     #[inline(always)]
     pub(crate) fn indices() -> *const i32 {
         (&raw const reovim_variable_indices).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn prefix_buffer() -> *mut *mut u8 {
-        VARNAMEBUF.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn prefix_capacity() -> *mut usize {
-        VARNAMEBUFLEN.with(core::cell::UnsafeCell::get)
     }
 }
 
@@ -651,44 +650,10 @@ pub mod var_runtime_host {
         VIMVARS_VAR.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
-    pub(crate) fn msgpack_names() -> *const *const u8 {
-        (&raw const msgpack_type_names).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn msgpack_lists() -> *mut *const List {
-        eval_msgpack_type_lists.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn init_indices() -> *const i32 {
-        (&raw const reovim_vars_init_indices).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn seeds() -> *const InitSeed {
-        (&raw const reovim_vars_init_seeds).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn completion() -> *mut VarCompletion {
-        REOVIM_VARS_COMPLETION.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn prefix_buffer() -> *mut *mut u8 {
-        VARNAMEBUF.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn prefix_capacity() -> *mut usize {
-        VARNAMEBUFLEN.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn script_context() -> *mut parser::ScriptContext {
-        globals_retired::current_sctx.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn expr_indices() -> *const i32 {
-        (&raw const reovim_vars_expr_indices).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn expr_options() -> *const i32 {
-        (&raw const reovim_vars_expr_options).cast()
+    pub(crate) fn script_context() -> &'static core::cell::Cell<crate::options::OptionContext> {
+        // SAFETY: the storage has the size and alignment of the four fields, which are integers, and
+        // only the editor thread uses it.
+        unsafe { &*globals_retired::current_sctx.get().cast() }
     }
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {
@@ -718,16 +683,6 @@ pub fn reovim_gc_global_table() -> *mut HashTable {
 pub fn reovim_gc_vim_table() -> *mut HashTable {
     // SAFETY: `VIMVARDICT` is a live thread-local `Dict` on the editor main thread.
     unsafe { ptr::addr_of_mut!((*VIMVARDICT.with(core::cell::UnsafeCell::get)).table) }
-}
-
-/// `ex_let()`: `:let` and `:const`.
-///
-/// # Safety
-/// `command` is the live command record.
-#[unsafe(export_name = "ex_let")]
-pub unsafe extern "C-unwind" fn ex_let(command: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: the caller's contract is that of the callee.
-    unsafe { super::reovim_vars_ex_let(command) }
 }
 
 /// `set_vim_var_string()`: stores a copy of a text in a `v:` variable.

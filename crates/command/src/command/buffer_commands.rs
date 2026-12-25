@@ -560,21 +560,13 @@ fn variable_text(name: &CStr) -> Option<CString> {
     // SAFETY: `name` is NUL-terminated; the value is null or a NUL-terminated string that lives
     // until the next evaluation.
     unsafe {
-        let value = crate::value::expression::evaluator::vars::reovim_vars_get_var_value(
-            name.as_ptr().cast(),
-        );
+        let value = crate::value::expression::evaluator::vars::variable_text(name);
         (!value.is_null()).then(|| CStr::from_ptr(value.cast()).to_owned())
     }
 }
 
 fn set_variable_text(name: &CStr, value: &CStr) {
-    // SAFETY: Both strings are NUL-terminated and copied.
-    unsafe {
-        crate::value::expression::evaluator::vars::reovim_vars_internal_string(
-            name.as_ptr().cast(),
-            value.as_ptr().cast_mut().cast(),
-        );
-    }
+    crate::value::expression::evaluator::vars::set_variable_text(name, value);
 }
 
 fn unlet(name: &CStr) {

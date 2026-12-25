@@ -7,6 +7,7 @@ use super::{
         string_bytes,
     },
 };
+use crate::value::expression::evaluator::vars::VimStore;
 use crate::value::window::tab_scope;
 use crate::value::{
     self, Dict, DictItem, DictMut, FUNC, PARTIAL, Value,
@@ -251,9 +252,26 @@ impl Variables<'_> {
             if retval {
                 replaced = vim_to_object(&mut item.value, arena, false);
             }
-            if checks_type && !accepts_vim_variable(item, key, &mut new, watched, err) {
-                new.clear();
-                return replaced;
+            if checks_type {
+                if watched {
+                    old = item.value.duplicate();
+                }
+                let name = until_nul(string_bytes(key));
+                let outcome = evaluator::vars::store_vim_variable(item, name, &mut new, true);
+                if outcome != VimStore::Assignable {
+                    if outcome == VimStore::WrongType {
+                        set_error(err, 1, &format_vvar_type_error(key_text(key)));
+                    } else if watched {
+                        let mut stored = item.value.duplicate();
+                        self.notify(key, Some(&mut stored), Some(&mut old));
+                        stored.clear();
+                    }
+                    old.clear();
+                    new.clear();
+                    return replaced;
+                }
+                old.clear();
+                old = Value::unknown();
             }
             if !watched {
                 item.value.clear();
@@ -298,26 +316,6 @@ impl Variables<'_> {
     fn is_vim_scope(&self) -> bool {
         self.dict.as_ptr() == eval_host::vim_dict()
     }
-}
-
-/// Whether the `v:` entry `item` may take `new`: the types must agree, and a String or Number
-/// entry stores the value itself.
-fn accepts_vim_variable(
-    item: &mut DictItem,
-    key: &String,
-    new: &mut Value,
-    watched: bool,
-    err: &mut Error,
-) -> bool {
-    let mut type_error = false;
-    // SAFETY: `item` is the live entry that the NUL-terminated `key` names; `new` is a live value.
-    let accepted = unsafe {
-        evaluator::reovim_before_set_vvar(key.data, item, new, true, watched, &mut type_error)
-    };
-    if type_error {
-        set_error(err, 1, &format_vvar_type_error(key_text(key)));
-    }
-    accepted
 }
 
 #[cfg(test)]

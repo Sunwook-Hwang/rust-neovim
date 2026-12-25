@@ -1411,7 +1411,7 @@ parser!(get_v_event, (e, saved: *mut SavedEvent) -> *mut Dict, {
     // SAFETY: `saved` is a writable `SavedEvent`; `v:event` dict is initialized by runtime.
     unsafe {
         let _ = e;
-        let event = vars::vim_var_dict(*super::vars::retired::var_runtime_host::init_indices().add(4));
+        let event = vars::vim_var_dict(super::vars::retired::reovim_vars_init_indices[4]);
         let table = ptr::addr_of_mut!((*event).table);
         (*saved).saved = (*table).used > 0;
         if (*saved).saved {
@@ -1590,10 +1590,9 @@ pub unsafe extern "C-unwind" fn reovim_typval_tostring(tv: *mut Value, quotes: b
 }
 parser!(var_set_global, (e, name: *const u8, value: Value) -> (), {
     let mut value = value;
-    with_saved_funccal(|| {
-        // SAFETY: `name` is a NUL-terminated variable name; `value` is a valid `Value`.
-        unsafe { eval_host::set_var(name, garray::string_len(name), &mut value, false) };
-    });
+    // SAFETY: `name` is a NUL-terminated variable name.
+    let name = unsafe { CStr::from_ptr(name.cast()) };
+    with_saved_funccal(|| vars::set_variable(name, &mut value, false, false));
 });
 #[inline]
 pub(super) fn append_garray(array: &mut GArray, bytes: &[u8]) {
@@ -1983,7 +1982,9 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
                 if is_watched {
                     safe_tv::copy_temporary(&(*item).value, old.as_mut());
                 }
-                vars::reovim_vars_delete(table, slot);
+                crate::hashtab::reovim_hash_remove_full(table, slot);
+                (*item).value.clear();
+                crate::allocation::xfree(item.cast());
                 if is_watched {
                     tv_dict_watcher_notify(
                         &e.expression,
@@ -2106,7 +2107,7 @@ parser!(var_redir_str, (_e, source: *const u8, length: i32) -> (), {
 });
 /// Pure Safe Rust formatter writing `<prefix>:<name>\0` into `dst`.
 #[inline]
-fn write_prefixed_varname(prefix: u8, name: &[u8], dst: &mut [u8]) {
+pub(super) fn write_prefixed_varname(prefix: u8, name: &[u8], dst: &mut [u8]) {
     debug_assert_eq!(dst.len(), name.len() + 3);
     dst[0] = prefix;
     dst[1] = b':';
@@ -2114,22 +2115,6 @@ fn write_prefixed_varname(prefix: u8, name: &[u8], dst: &mut [u8]) {
     dst[2 + name.len()] = 0;
 }
 
-parser!(cat_prefix_varname, (e, prefix: i32, name: *const u8) -> *mut u8, {
-    // SAFETY: `name` is a NUL-terminated variable name; `prefix_buffer` is global scratch storage.
-    unsafe {
-        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let len = name_bytes.len() + 3;
-        if len > *var_host::prefix_capacity() {
-            crate::allocation::xfree((*var_host::prefix_buffer()).cast());
-            *var_host::prefix_capacity() = len + 10;
-            *var_host::prefix_buffer() = crate::allocation::xmalloc(len + 10).cast();
-        }
-        let out = *var_host::prefix_buffer();
-        let dst = core::slice::from_raw_parts_mut(out, len);
-        write_prefixed_varname(prefix as u8, name_bytes, dst);
-        out
-    }
-});
 /// Pure Safe Rust check for whether `name` can denote a Vimscript builtin function:
 /// starts with ASCII lowercase, does not have a `:` scope prefix at index 1, and contains no `#`.
 #[inline]
@@ -3200,7 +3185,6 @@ parser_export!(var_redir_str, reovim_var_redir_str, (source: *const u8, length: 
 pub extern "C-unwind" fn reovim_var_redir_stop() {
     redirection::stop();
 }
-parser_export!(cat_prefix_varname, reovim_cat_prefix_varname, (prefix: i32, name: *const u8) -> *mut u8);
 parser_export!(fname_trans_sid, reovim_fname_trans_sid, (name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8);
 parser_export!(deref_func_name, reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
 parser_export!(encode_list_write, reovim_encode_list_write, (data:*mut c_void, source:*const u8, len:usize) -> ());

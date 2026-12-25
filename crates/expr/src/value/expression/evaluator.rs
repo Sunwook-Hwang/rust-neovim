@@ -676,18 +676,18 @@ fn next_command(rest: &CStr) -> Option<&CStr> {
 fn next_pointer(next: Option<&CStr>) -> *mut u8 {
     next.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast())
 }
-/// [`eval0_text`] for a command: the second value, if any, is the `next` it gets.
-fn eval0_of_command(
+/// [`eval0_text`] for a command: the second value, if any, is the next command it gets.
+fn eval0_of_command<'t>(
     e: &EvaluatorFrame,
-    text: &CStr,
+    text: &'t CStr,
     ret: &mut Value,
     context: Option<&mut EvalArg>,
-) -> (bool, Option<*mut u8>) {
+) -> (bool, Option<Option<&'t CStr>>) {
     let (complete, end) = eval0_text(e, text, ret, context);
     let next = next_command(&text[end..]);
     // After an error in `a || b` the rest of the expression is not a command.
     let known = complete || next.is_some_and(|text| text.to_bytes_with_nul()[0] != b'|');
-    (complete, known.then(|| next_pointer(next)))
+    (complete, known.then_some(next))
 }
 /// Evaluates what `command` has from `start` of its argument on, or only parses it when the command
 /// is skipped, and notes where the next command starts.
@@ -701,7 +701,7 @@ fn eval_argument(
     let text = &command_argument(command)[start..];
     let (complete, next) = eval0_of_command(e, text, ret, Some(&mut context));
     if let Some(next) = next {
-        command.next = next;
+        command.next = next_pointer(next);
     }
     complete
 }
@@ -712,7 +712,7 @@ evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mu
             .unwrap_or_else(|| CStr::from_ptr(arg.cast()));
         let (complete, next) = eval0_of_command(e, text, &mut *ret, context.as_mut());
         if let (Some(next), Some(command)) = (next, command.cast::<userfunc::ExCommand>().as_mut()) {
-            command.next = next;
+            command.next = next_pointer(next);
         }
         i32::from(complete)
     }
@@ -2667,8 +2667,11 @@ evaluation!(set_vim_var_dict, reovim_set_vim_var_dict, (_e, index: i32, dict: *m
         }
     }
 });
-evaluation!(prepare_vimvar, reovim_prepare_vimvar, (e, index: i32, saved: *mut Value) -> (), {
-    // SAFETY: save value bytes without decrementing refs, then ensure UNKNOWN variables are discoverable.
+/// Moves the value of the `v:` variable at `index` to `saved`. The variable keeps its type, and is found
+/// by its name from now on.
+pub fn reovim_prepare_vimvar(index: i32, saved: &mut Value) {
+    assert!((0..vars::retired::VIMVAR_COUNT as i32).contains(&index));
+    // SAFETY: the table has this index; no other reference to the variable is used here.
     unsafe {
         let item = eval_host::variable_slot(index);
         ptr::copy_nonoverlapping(ptr::addr_of!((*item).value), saved, 1);
@@ -2682,8 +2685,10 @@ evaluation!(prepare_vimvar, reovim_prepare_vimvar, (e, index: i32, saved: *mut V
             );
         }
     }
-});
-evaluation!(restore_vimvar, reovim_restore_vimvar, (e, index: i32, saved: *const Value) -> (), {
+}
+/// Moves `saved` back into the `v:` variable at `index`; without a type it is no longer found.
+pub fn reovim_restore_vimvar(index: i32, saved: &Value) {
+    assert!((0..vars::retired::VIMVAR_COUNT as i32).contains(&index));
     // SAFETY: restored UNKNOWN removes its temporary slot; missing slot retains the original internal error.
     unsafe {
         let item = eval_host::variable_slot(index);
@@ -2700,7 +2705,7 @@ evaluation!(restore_vimvar, reovim_restore_vimvar, (e, index: i32, saved: *const
             crate::foundations::hashtab_retired::entry_hash_remove(table, slot);
         }
     }
-});
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VVarSideEffect {
     SearchForward(i32),
@@ -2719,57 +2724,6 @@ fn classify_vvar_side_effect(name: &[u8], number: i64) -> VVarSideEffect {
     }
 }
 
-evaluation!(before_set_vvar, reovim_before_set_vvar, (e, name: *const u8, item: *mut DictItem, tv: *mut Value, copy: bool, watched: bool, type_error: *mut bool) -> bool, {
-    // SAFETY: callback notifications retain old values; diagnostics may reentrantly replace v:errmsg.
-    unsafe {
-        let target = ptr::addr_of_mut!((*item).value);
-        if matches!((*target).kind, STRING | NUMBER) {
-            let mut old = empty_value();
-            if watched {
-                safe_tv::copy_temporary(&*target, &mut old);
-            }
-            if (*target).kind == STRING {
-                crate::allocation::xfree((*target).text_ptr().cast());
-                (*target).set_empty_string();
-                if copy || (*tv).kind != STRING {
-                    let mut buf = [0u8; 65];
-                    let s = safe_tv::get_string_buf(&*tv, &mut buf).unwrap_or(c"");
-                    if (*target).text_ptr().is_null() {
-                        (*target).set_bytes(s.to_bytes());
-                    }
-                } else {
-                    (*target).set_owned_string((*tv).text_ptr());
-                    (*tv).set_empty_string();
-                }
-            } else {
-                let num = safe_tv::number_or_zero(&*tv);
-                (*target).set_number(num);
-                let bytes = CStr::from_ptr(name.cast()).to_bytes();
-                match classify_vvar_side_effect(bytes, num) {
-                    VVarSideEffect::SearchForward(dir) => {
-                        crate::value::expression::evaluator::vars::retired::reovim_evaluator_search_direction(dir);
-                    }
-                    VVarSideEffect::HlSearch { no_hlsearch } => {
-                        reovim_base::editor_globals::set_no_hlsearch(no_hlsearch);
-                        crate::value::expression::evaluator::vars::retired::reovim_evaluator_redraw_some();
-                    }
-                    VVarSideEffect::None => {}
-                }
-            }
-            if watched {
-                tv_dict_watcher_notify(&e.expression, eval_host::vim_dict(), name, target, &mut old);
-                TypvalMut::from_mut(&mut old).clear();
-            }
-            return false;
-        }
-        if (*target).kind != (*tv).kind {
-            *type_error = true;
-            false
-        } else {
-            true
-        }
-    }
-});
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NameEndSpan {
     end: usize,
@@ -3926,8 +3880,7 @@ evaluation!(get_expr_name, reovim_get_expr_name, (e, expand: &reovim_base::expan
     }
     let next = VARIABLE_INDEX.get().wrapping_add(1);
     VARIABLE_INDEX.set(next);
-    // SAFETY: `expand` is valid and `e` is the active `EvaluatorHost`.
-    unsafe { eval_host::variable_completion(expand, next) }
+    vars::variable_completion(expand, next)
 });
 #[repr(C)]
 pub struct RandomState {
@@ -4120,14 +4073,14 @@ fn format_scoped_var_name<'a>(
     name_bytes: &[u8],
     stack: &'a mut [u8; 128],
     heap: &'a mut Vec<u8>,
-) -> &'a [u8] {
+) -> &'a CStr {
     let full_len = name_bytes.len() + 2;
     if full_len < stack.len() {
         stack[0] = scope;
         stack[1] = b':';
         stack[2..full_len].copy_from_slice(name_bytes);
         stack[full_len] = 0;
-        &stack[..full_len]
+        CStr::from_bytes_until_nul(&stack[..=full_len]).unwrap_or_default()
     } else {
         heap.clear();
         heap.reserve(full_len + 1);
@@ -4135,7 +4088,7 @@ fn format_scoped_var_name<'a>(
         heap.push(b':');
         heap.extend_from_slice(name_bytes);
         heap.push(0);
-        &heap[..full_len]
+        CStr::from_bytes_until_nul(heap).unwrap_or_default()
     }
 }
 
@@ -5415,8 +5368,6 @@ pub mod eval_host {
     };
     pub(crate) use userfunc::reovim_user_emsg_funcname as function_error;
     pub(crate) use userfunc::reovim_user_translated_function_exists as translated_exists;
-    pub(crate) use vars::reovim_vars_complete as variable_completion;
-    pub(crate) use vars::reovim_vars_set as set_var;
 }
 
 pub mod direct {
@@ -5897,13 +5848,14 @@ mod plain_name_tests {
         let mut heap = Vec::new();
         assert_eq!(
             format_scoped_var_name(b'b', b"foo", &mut stack, &mut heap),
-            b"b:foo"
+            c"b:foo"
         );
-        assert_eq!(stack[5], 0);
         let long_name = vec![b'x'; 140];
         let long_out = format_scoped_var_name(b'w', &long_name, &mut stack, &mut heap);
-        assert_eq!(&long_out[..2], b"w:");
-        assert_eq!(&long_out[2..], long_name.as_slice());
+        assert_eq!(
+            long_out.to_bytes().strip_prefix(b"w:"),
+            Some(long_name.as_slice())
+        );
 
         assert_eq!(get_blob_byte(b"\x10\x20\x30", 1), Some(0x20));
         assert_eq!(get_blob_byte(b"\x10\x20\x30", -1), Some(0x30));

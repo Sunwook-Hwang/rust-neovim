@@ -4219,7 +4219,8 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         let variables = live_win.read(win::VARS).cast::<Dict>();
         super::host::vars_clear(ptr::addr_of_mut!((*variables).table));
         crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));
-        super::host::unref_var_dict(variables);
+        (*variables).leave_scope();
+        crate::value::reovim_tv_dict_unref(variables);
         if *super::host::prev_win() == window {
             *super::host::prev_win() = ptr::null_mut();
         }

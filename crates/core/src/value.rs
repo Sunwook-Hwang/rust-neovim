@@ -1346,6 +1346,11 @@ impl Blob {
 }
 
 impl Dict {
+    /// Gives back the references that keep the dictionary of a scope alive, all but one, which the
+    /// caller releases with `tv_dict_unref()`.
+    pub(crate) fn leave_scope(&mut self) {
+        self.refs = self.refs.wrapping_sub(i32::MAX / 2 - 1);
+    }
     /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
     #[inline]
     pub fn alloc_new(refs: i32) -> Option<&'static mut Self> {

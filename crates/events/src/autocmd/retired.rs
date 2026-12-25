@@ -111,7 +111,7 @@ pub(super) use reovim_expr::value::expression::evaluator::userfunc::{
     reovim_user_restore_funccal as restore_funccal, reovim_user_save_funccal as save_funccal,
 };
 pub(super) use reovim_expr::value::expression::evaluator::vars::{
-    get_vim_var_str, reovim_vars_cmdarg as set_cmdarg, set_vim_number as set_vim_var_nr,
+    get_vim_var_str, restore_cmdarg, set_cmdarg, set_vim_number as set_vim_var_nr,
     vim_var_number as get_vim_var_nr,
 };
 

@@ -67,7 +67,7 @@ pub(crate) fn reovim_iteration_eval(
     let frame = EvaluatorFrame::new();
     let (complete, next) = eval0_of_command(&frame, cursor.rest(), &mut tv_val, Some(context));
     if let (Some(next), Some(command)) = (next, command) {
-        command.next = next;
+        command.next = super::next_pointer(next);
     }
     if !complete {
         return fi;

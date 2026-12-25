@@ -228,8 +228,7 @@ fn set_scoped_variable(scope: u8, name: &CStr, value: &mut Value) {
     let mut stack = [0u8; 128];
     let mut heap = Vec::new();
     let full = format_scoped_var_name(scope, name.to_bytes(), &mut stack, &mut heap);
-    // SAFETY: `full` is backed by a live NUL-terminated buffer of length `full.len()` across `set_var`.
-    unsafe { eval_host::set_var(full.as_ptr(), full.len(), value, true) };
+    vars::set_variable(full, value, true, false);
 }
 
 fn set_window_value(tab: Option<TabpageId>, args: &mut [Value]) {

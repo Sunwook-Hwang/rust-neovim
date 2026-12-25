@@ -245,7 +245,7 @@ fn reference_count(value: &Value) -> Option<&Cell<i32>> {
 }
 
 /// RAII wrapper around an owned `Value` that clears its payload on drop.
-pub(super) struct OwnedValue(Value);
+pub struct OwnedValue(Value);
 
 impl OwnedValue {
     #[inline]
@@ -256,6 +256,11 @@ impl OwnedValue {
     #[inline]
     pub(super) fn as_ref(&self) -> &Value {
         &self.0
+    }
+
+    /// Hands the value to the caller, who releases it.
+    pub(crate) fn into_value(mut self) -> Value {
+        core::mem::replace(&mut self.0, Value::unknown())
     }
 
     #[inline]
@@ -1027,9 +1032,7 @@ fn assign_variable(
     let len = name.to_bytes().len();
     let text = name.as_ptr().cast::<u8>();
     let Some(op) = compound else {
-        // SAFETY: `name` is NUL-terminated and `result` a value of the caller.
-        unsafe { retired::hosts::set_var_const(text, len, result, copy, constant) };
-        return;
+        return vars::set_variable(name, result, copy, constant);
     };
     if constant {
         safe_tv::emit_error(reovim_base::errors::E_CANNOT_MOD);
@@ -1057,7 +1060,7 @@ fn assign_variable(
                 op.as_ptr().cast(),
             ) == 1
         {
-            super::eval_host::set_var(text, len, value.as_mut_ptr(), false);
+            vars::set_variable(name, value.as_mut(), false, false);
         }
     }
 }

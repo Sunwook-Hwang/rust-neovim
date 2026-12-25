@@ -2182,7 +2182,8 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
             let copy = reovim_tv_dict_item_copy(live_buf.field_ptr(buf::TICK_VALUE).cast());
             reovim_tv_dict_add(dictionary, copy);
         }
-        super::host::unref_var_dict(dictionary);
+        (*dictionary).leave_scope();
+        crate::value::reovim_tv_dict_unref(dictionary);
         eval_retired::reovim_buffer_remove_local_autocommands(live_buf.as_ptr());
         crate::allocation::xfree(live_buf.read(B_ADDITIONAL_PTR));
         crate::allocation::xfree(live_buf.read(buf::PROMPT_TEXT).cast());

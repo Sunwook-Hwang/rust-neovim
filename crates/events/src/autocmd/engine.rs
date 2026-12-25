@@ -269,11 +269,11 @@ pub(super) fn apply(
                 apc.data = data;
                 let saved_bang = super::retired::reovim_autocmd_get_bang();
                 let saved_cmdarg = if !eap.is_null() {
-                    let s = super::retired::set_cmdarg(eap.cast(), ptr::null_mut());
+                    let s = super::retired::set_cmdarg(&*eap.cast());
                     super::retired::reovim_autocmd_set_bang(*field::<i32>(eap, FORCE_OFFSET) as i64);
-                    s
+                    Some(s)
                 } else {
-                    ptr::null_mut()
+                    None
                 };
                 result = true;
                 if super::retired::nesting() == 1 {
@@ -294,8 +294,8 @@ pub(super) fn apply(
                 if super::retired::nesting() == 1 {
                     super::retired::reset_lnums();
                 }
-                if !eap.is_null() {
-                    super::retired::set_cmdarg(ptr::null_mut(), saved_cmdarg);
+                if let Some(saved_cmdarg) = saved_cmdarg {
+                    super::retired::restore_cmdarg(saved_cmdarg);
                     super::retired::reovim_autocmd_set_bang(saved_bang);
                 }
                 if *active == ptr::addr_of_mut!(apc) {

@@ -289,7 +289,7 @@ pub(super) fn run(handler: Handler, command: &mut ExCommand<'_>) {
         Handler::Intro => outer().intro,
         Handler::Jumps => return (outer().jumps)(command),
         Handler::Language => reovim_state::environment::locale::ex_language,
-        Handler::Let => vars::retired::ex_let,
+        Handler::Let => return vars::ex_let(command.reborrow()),
         Handler::Loadkeymap => outer().loadkeymap,
         Handler::Loadview => outer().loadview,
         Handler::Lockvar => return vars::ex_lockvar(command.reborrow()),

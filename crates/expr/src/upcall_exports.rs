@@ -58,7 +58,7 @@ e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_u
 e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eu::reovim_user_do_return(cmd, reanimate, is_cmd, value));
 e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eu::reovim_user_get_user_func_name(ctx, idx));
 e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::set_vim_char(c));
-e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evv::reovim_vars_complete(expand, idx));
+e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evv::variable_completion(expand, idx));
 e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand),
     ee::debugger::ex_breakadd(reovim_features::ex_command::ExCommand::new(&mut *eap.cast())));
 e!(reovim_upcall_l4e_x_dbg_check_skipped, (eap: *mut ExCommand) -> B, ee::debugger::reovim_debug_check_skipped(&mut *eap));
@@ -113,7 +113,7 @@ pub use c6b::*;
 /// The C6b L4 shims into `value::expression`, moved from reovim-state's `upcall_exports_l4.rs`.
 mod c6b {
     use crate::value::abi_types::{OptionValue, SavedEvent, ScriptContext};
-    use core::ffi::c_void;
+    use core::ffi::{CStr, c_void};
     type Cb = crate::value::Callback;
     type Tv = crate::value::Value;
     type B = bool;
@@ -164,22 +164,31 @@ mod c6b {
     e!(reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::set_vim_type(a, b));
     e!(reovim_upcall_l4e_v_set_tv, (a: N, b: *mut crate::value::Value), ev::set_vim_value(a, &*b));
     e!(reovim_upcall_l4e_v_set_char, (a: N), ev::set_vim_char(a));
-    e!(reovim_upcall_l4e_v_clear, (a: *mut crate::hashtab::HashTable), ev::reovim_vars_clear(a));
-    e!(reovim_upcall_l4e_v_unref_dict, (a: *mut crate::value::Dict), ev::reovim_vars_unref_dict(a));
-    e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::reovim_vars_diff(a, b, c));
-    e!(reovim_upcall_l4e_v_patch, (a: U, b: U, c: U), ev::reovim_vars_patch(a, b, c));
-    e!(reovim_upcall_l4e_v_charconvert, (a: U, b: U, c: U, d: U) -> N, ev::reovim_vars_charconvert(a, b, c, d));
-    e!(reovim_upcall_l4e_v_get_var_value, (a: U) -> *mut u8, ev::reovim_vars_get_var_value(a));
+    e!(reovim_upcall_l4e_v_clear, (a: *mut crate::hashtab::HashTable), ee::reovim_vars_clear_ext(a, true));
+    e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), false));
+    e!(reovim_upcall_l4e_v_patch, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), true));
+    e!(reovim_upcall_l4e_v_charconvert, (a: U, b: U, c: U, d: U) -> N, i32::from(ev::charconvert(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast()), CStr::from_ptr(c.cast()), CStr::from_ptr(d.cast()))));
+    e!(reovim_upcall_l4e_v_get_var_value, (a: U) -> *mut u8, ev::variable_text(CStr::from_ptr(a.cast())));
     e!(
         reovim_upcall_l4e_v_reset_options,
         (),
         ev::reset_option_variables()
     );
-    e!("Rust" reovim_upcall_l4e_v_heredoc, (a: V, b: *mut u8, c: B) -> *mut crate::value::List, ev::reovim_vars_heredoc(a.cast(), b, c));
+    e!("Rust" reovim_upcall_l4e_v_heredoc, (a: V, b: *mut u8, c: B) -> *mut crate::value::List, {
+        let command = &mut reovim_features::ex_command::ExCommand::new(&mut *a.cast());
+        let at = b.offset_from(command.arg) as usize;
+        ev::heredoc(command, at, c).map_or(core::ptr::null_mut(), |lines| lines.into_value().list_ptr())
+    });
     e!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict, ev::reovim_vars_get_global_dict());
-    e!(reovim_upcall_l4e_v_internal_str, (a: U, b: *mut u8), ev::reovim_vars_internal_string(a, b));
-    e!("Rust" reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::reovim_vars_spell_expr(a, b));
-    e!("Rust" reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, ev::reovim_vars_spellword(a, b));
+    e!(reovim_upcall_l4e_v_internal_str, (a: U, b: *mut u8), ev::set_variable_text(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
+    e!("Rust" reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::spell_expr(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
+    e!("Rust" reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, match ev::spellword(a.as_ref()) {
+        Some((word, score)) => {
+            *b = word;
+            score
+        }
+        None => -1,
+    });
     e!(reovim_upcall_l4e_v_check_ro, (a: N, b: U, c: usize) -> B, ee::reovim_var_check_ro(a, b, c));
     e!(reovim_upcall_l4e_p_do_unlet, (a: U, b: usize, c: B) -> N, ep2::reovim_do_unlet(a, b, c));
     e!(reovim_upcall_l4e_p_var_redir_str, (a: U, b: N), ep2::reovim_var_redir_str(a, b));
@@ -222,8 +231,8 @@ mod c6b {
     e!(reovim_upcall_l4e_e_list2fpos, (a: *mut Tv, b: *mut crate::value::mbyte::Position, c: *mut N, d: *mut N, e: B) -> N, ee::reovim_list2fpos(a, b.cast(), c, d, e));
     e!(reovim_upcall_l4e_e_optval_as_tv, (a: OptionValue, b: B) -> Tv, ee::reovim_optval_as_tv(a, b));
     e!(reovim_upcall_l4e_e_partial_unref, (a: V), ee::reovim_partial_unref(a.cast()));
-    e!(reovim_upcall_l4e_e_prepare_vimvar, (a: N, b: *mut Tv), ee::reovim_prepare_vimvar(a, b));
-    e!(reovim_upcall_l4e_e_restore_vimvar, (a: N, b: *const Tv), ee::reovim_restore_vimvar(a, b));
+    e!(reovim_upcall_l4e_e_prepare_vimvar, (a: N, b: *mut Tv), ee::reovim_prepare_vimvar(a, &mut *b));
+    e!(reovim_upcall_l4e_e_restore_vimvar, (a: N, b: *const Tv), ee::reovim_restore_vimvar(a, &*b));
     e!("Rust" reovim_upcall_l4e_e_set_vim_var_list, (a: N, b: *mut crate::value::List), ee::direct::set_vim_var_list(a, b));
     e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
     e!(reovim_upcall_l4e_e_valid_varname, (a: U) -> B, ee::reovim_valid_varname(a));

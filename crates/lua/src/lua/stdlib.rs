@@ -1,6 +1,7 @@
 //! Lua standard-library string, regular-expression and scoped-value control.
 use super::*;
 use crate::value::TypedPayload;
+use crate::value::expression::evaluator::vars;
 use crate::value::{Dict, DictItem};
 use core::ffi::c_void;
 #[path = "stdlib_retired.rs"]
@@ -536,28 +537,32 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
             item = value::reovim_tv_dict_item_alloc_len(key, len);
             value::reovim_tv_dict_add(dict, item);
         } else {
-            let mut type_error = false;
-            if dict
-                == crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict()
-                && !crate::value::expression::evaluator::reovim_before_set_vvar(
-                    key,
-                    item,
-                    &mut input,
-                    true,
-                    watched,
-                    &mut type_error,
-                )
-            {
-                crate::value::typval_retired::entry_tv_clear(&mut input);
-                if type_error {
-                    lua.raise_error(
-                        [b"Setting v:", key_slice, b" to value with wrong type"].concat(),
-                    );
-                }
-                return 0;
-            }
             if watched {
                 value::reovim_tv_copy(ptr::addr_of!((*item).value), &mut old);
+            }
+            if dict == vars::reovim_vars_get_vim_dict() {
+                match vars::store_vim_variable(&mut *item, key_slice, &mut input, true) {
+                    vars::VimStore::Assignable => {}
+                    outcome => {
+                        input.clear();
+                        if outcome == vars::VimStore::WrongType {
+                            old.clear();
+                            lua.raise_error(
+                                [b"Setting v:", key_slice, b" to value with wrong type"].concat(),
+                            );
+                        }
+                        if watched {
+                            value::expression::reovim_tv_dict_watcher_notify(
+                                dict,
+                                key,
+                                ptr::addr_of_mut!((*item).value),
+                                &mut old,
+                            );
+                            old.clear();
+                        }
+                        return 0;
+                    }
+                }
             }
             crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).value));
         }

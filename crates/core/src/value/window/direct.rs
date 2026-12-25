@@ -1339,7 +1339,6 @@ pub mod host_fns {
         }
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear as vars_clear;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_unref_dict as unref_var_dict;
     #[inline]
     pub(crate) fn destroy_grid(handle: i32) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_destroy(handle.into());

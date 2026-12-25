@@ -324,6 +324,14 @@ fn check_lock_msg(lock: i32, msg: Option<&CStr>) -> bool {
     }
     true
 }
+/// Reports a value with this lock state that cannot change, by the `name` of its variable.
+fn check_value_lock(lock: i32, name: &[u8]) -> bool {
+    let Some(message) = classify_lock_error(lock, true) else {
+        return false;
+    };
+    evaluator::retired::hosts::prefix_error(message, name);
+    true
+}
 expression!(value_check_lock, reovim_value_check_lock, (_e, lock: i32, name: *const u8, name_len: usize) -> bool, {
     let Some(fmt) = classify_lock_error(lock, !name.is_null()) else {
         return false;

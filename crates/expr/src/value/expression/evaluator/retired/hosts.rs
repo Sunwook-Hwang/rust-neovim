@@ -65,7 +65,6 @@ use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
 pub(crate) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_list_write as encode_list_write;
 pub(crate) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_tv2echo as encode_tv2echo;
-pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_const as set_var_const;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_global_table;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_count;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_table;
@@ -250,14 +249,14 @@ pub(crate) unsafe extern "C" fn reovim_expression_prepare_var(
     saved: *mut crate::value::Value,
 ) {
     // SAFETY: Caller supplies writable `saved` `Value` storage on the editor main thread.
-    unsafe { prepare_vimvar(vv_key_or_val(which), saved.cast()) }
+    prepare_vimvar(vv_key_or_val(which), unsafe { &mut *saved })
 }
 pub(crate) unsafe extern "C" fn reovim_expression_restore_var(
     which: i32,
     saved: *mut crate::value::Value,
 ) {
     // SAFETY: Caller supplies `saved` initialized by `prepare_vimvar` on the editor main thread.
-    unsafe { restore_vimvar(vv_key_or_val(which), saved.cast()) }
+    restore_vimvar(vv_key_or_val(which), unsafe { &*saved })
 }
 
 /// `static inline void reovim_header_float_error(void)` (typval.h).

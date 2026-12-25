@@ -719,7 +719,10 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                             0
                         };
                         // SAFETY: `cmd` points to NUL-terminated `arg` and live stack `cstack`.
-                        unsafe { vars::retired::ex_let((&raw mut cmd).cast()) };
+                        unsafe {
+                            let cmd = &mut *(&raw mut cmd).cast();
+                            vars::ex_let(reovim_features::ex_command::ExCommand::new(cmd));
+                        }
                     })
                 })
             }

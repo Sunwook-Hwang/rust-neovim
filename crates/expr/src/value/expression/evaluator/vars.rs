@@ -29,12 +29,17 @@ pub struct ScriptVars {
     pub(super) item: ScopeItem,
     pub(super) dict: Dict,
 }
-#[repr(C)]
+/// How far the completion of variable names is.
+#[derive(Clone, Copy, Default)]
 pub struct VarCompletion {
+    /// The names given of `g:`, `b:`, `w:`, `t:` and `v:`.
     done: [usize; 5],
-    item: *mut HashItem,
+    /// The table slot of the last one.
+    slot: usize,
 }
 const VV_LUA_INDEX: i32 = 101;
+const VV_CMDARG_INDEX: i32 = 22;
+const E_ILLVAR: &CStr = c"E461: Illegal variable name: %s";
 /// Item flag of a variable with storage of its own, the only one that a plain variable has.
 const DI_FLAGS_ALLOC: u8 = 16;
 
@@ -185,22 +190,21 @@ fn format_filter_key(prefix: &[u8], key: &[u8], buf: &mut [u8; 1025]) -> usize {
 
 /// RAII guard that restores `current_sctx` on drop.
 struct ScriptContextGuard {
-    saved: parser::ScriptContext,
+    saved: crate::options::OptionContext,
 }
 
 impl ScriptContextGuard {
     #[inline]
-    const fn new(saved: parser::ScriptContext) -> Self {
-        Self { saved }
+    fn save() -> Self {
+        Self {
+            saved: retired::var_runtime_host::script_context().get(),
+        }
     }
 }
 
 impl Drop for ScriptContextGuard {
     fn drop(&mut self) {
-        // SAFETY: `script_context()` remains valid for the lifetime of this guard.
-        unsafe {
-            ptr::write(retired::var_runtime_host::script_context(), self.saved);
-        }
+        retired::var_runtime_host::script_context().set(self.saved);
     }
 }
 
@@ -248,18 +252,6 @@ impl Drop for EmsgOffGuard {
     }
 }
 
-/// RAII guard that unlocks a locked `HashTable` on drop.
-struct HashTableLockGuard(*mut HashTable);
-
-impl Drop for HashTableLockGuard {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` was locked before creating this guard and remains valid until drop.
-        unsafe {
-            crate::hashtab::reovim_hash_unlock_full(self.0);
-        }
-    }
-}
-
 #[inline]
 pub(super) const fn dict_table(dict: *mut Dict) -> *mut HashTable {
     dict.wrapping_byte_add(offset_of!(Dict, table)).cast()
@@ -292,166 +284,249 @@ fn slot(index: i32) -> *mut Value {
 #[path = "vars_retired.rs"]
 pub mod retired;
 
-macro_rules! variable {
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
-        pub unsafe extern "C" fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller upholds the native variable ABI and evaluator host contract.
-            unsafe { $body }
-        }
-    };
+/// The scope that a variable name leads to.
+struct VarPlace<'n> {
+    table: *mut HashTable,
+    /// The dictionary of `table`; null for the names that `v:` variables have without the `v:`.
+    dict: *mut Dict,
+    is_vim: bool,
+    watched: bool,
+    /// The name without its scope.
+    key: &'n CStr,
 }
-variable!(reovim_vars_set_const,(name:*const u8,length:usize,input:*mut Value,copy:bool,is_const:bool)->(),{
-    let frame = EvaluatorFrame {
-            expression: ExpressionFrame {
-                variables: [
-                    std::cell::Cell::new(ptr::null_mut()),
-                    std::cell::Cell::new(ptr::null_mut()),
-                ],
-            },
-        };
-        let e = &frame;
-        let mut key = ptr::null();
-        let mut dict = ptr::null_mut();
-        let table = find_var_ht_dict(e, name, length, &mut key, &mut dict);
+/// A variable that `find_place` found or `add_variable` made. The functions here drop it before
+/// they run anything that can remove the variable.
+#[derive(Clone, Copy)]
+struct Variable(ptr::NonNull<DictItem>);
+impl Variable {
+    /// Runs `f`, which runs no script code and shows no message, on the item of the variable.
+    #[inline]
+    fn with<R>(mut self, f: impl FnOnce(&mut DictItem) -> R) -> R {
+        // SAFETY: the item is live, see the type, and nothing else reaches it while `f` runs.
+        f(unsafe { self.0.as_mut() })
+    }
+}
+/// Finds the scope of `name` and the variable, if there is one. `None` when no variable can have
+/// this name.
+fn find_place(name: &CStr) -> Option<(VarPlace<'_>, Option<Variable>)> {
+    let (text, len) = (name.as_ptr().cast::<u8>(), name.count_bytes());
+    let (mut key, mut dict) = (ptr::null(), ptr::null_mut());
+    // SAFETY: `name` is NUL-terminated and `key` points into it when a table is found, which is that
+    // of a live scope.
+    unsafe {
+        let table = reovim_find_var_ht_dict(text, len, &mut key, &mut dict);
         if table.is_null() || *key == 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                super::eval_host::illvar(),
-                name,
-            );
-            return;
+            return None;
         }
-        let watched = dict
-            .as_ref()
-            .is_some_and(dict_is_watched);
-        let key_length = length - key.offset_from(name) as usize;
-        let mut item = find_var_in_ht(e, table, 0, key, key_length, 1);
+        let key = &name[key.offset_from(text) as usize..];
+        let mut item = reovim_find_var_in_ht(table, 0, key.as_ptr().cast(), key.count_bytes(), 1);
         if item.is_null() {
-            item = userfunc::reovim_user_find_var_in_scoped_ht(name, length, 1);
+            item = userfunc::reovim_user_find_var_in_scoped_ht(text, len, 1);
         }
-        if matches!((*input).kind, FUNC | PARTIAL) && var_wrong_func_name(e, name, item.is_null()) {
+        let place = VarPlace {
+            table,
+            dict,
+            is_vim: table == dict_table(super::eval_host::vim_dict()),
+            watched: dict.as_ref().is_some_and(dict_is_watched),
+            key,
+        };
+        Some((place, ptr::NonNull::new(item).map(Variable)))
+    }
+}
+/// Reports a variable that cannot get another value: it is read-only or locked.
+fn reports_fixed(item: Variable, name: &CStr) -> bool {
+    let (flags, lock) = item.with(|item| (i32::from(item.flags), item.value.lock));
+    let report = |message| variable_error(message, VarErrName::Bytes(name.to_bytes()));
+    if let Some(message) = read_only_error(flags) {
+        report(message);
+        return true;
+    }
+    if crate::value::expression::check_value_lock(lock, name.to_bytes()) {
+        return true;
+    }
+    locked_error(flags).map(report).is_some()
+}
+/// Adds a variable without a value to the scope; `None` when the scope has the name already.
+fn add_variable(place: &VarPlace<'_>, constant: bool) -> Option<Variable> {
+    let key = place.key.to_bytes_with_nul();
+    // SAFETY: the item has room for the key and its NUL, which the table refers to from now on.
+    unsafe {
+        let item: *mut DictItem =
+            crate::allocation::xmalloc(offset_of!(DictItem, key) + key.len()).cast();
+        let destination = ptr::addr_of_mut!((*item).key).cast::<u8>();
+        ptr::copy_nonoverlapping(key.as_ptr(), destination, key.len());
+        if crate::hashtab::reovim_hash_add(place.table, destination) == 0 {
+            crate::allocation::xfree(item.cast());
+            return None;
+        }
+        ptr::addr_of_mut!((*item).value).write(Value::unknown());
+        (*item).flags = DI_FLAGS_ALLOC | if constant { 8 } else { 0 };
+        ptr::NonNull::new(item).map(Variable)
+    }
+}
+/// What became of a value for a `v:` variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VimStore {
+    /// The variable is a String or a Number and holds the converted value.
+    Stored,
+    /// The value has the type of the variable: the caller stores it.
+    Assignable,
+    WrongType,
+}
+/// `before_set_vvar()`: stores `input` in the `v:` variable `name` when that is a String or a Number,
+/// which keeps its type. `input` is moved out unless `copy`.
+pub fn store_vim_variable(
+    item: &mut DictItem,
+    name: &[u8],
+    input: &mut Value,
+    copy: bool,
+) -> VimStore {
+    store_vim_item(Variable(ptr::NonNull::from(item)), name, input, copy)
+}
+fn store_vim_item(item: Variable, name: &[u8], input: &mut Value, copy: bool) -> VimStore {
+    let kind = item.with(|item| item.value.kind);
+    match kind {
+        STRING => store_vim_text(item, input, copy),
+        NUMBER => {
+            let number = safe_tv::number_or_zero(input);
+            item.with(|item| item.value.set_number(number));
+            match classify_vvar_side_effect(name, number) {
+                VVarSideEffect::SearchForward(dir) => {
+                    retired::reovim_evaluator_search_direction(dir);
+                }
+                VVarSideEffect::HlSearch { no_hlsearch } => {
+                    reovim_base::editor_globals::set_no_hlsearch(no_hlsearch);
+                    retired::reovim_evaluator_redraw_some();
+                }
+                VVarSideEffect::None => {}
+            }
+        }
+        _ if kind == input.kind => return VimStore::Assignable,
+        _ => return VimStore::WrongType,
+    }
+    VimStore::Stored
+}
+fn store_vim_text(item: Variable, input: &mut Value, copy: bool) {
+    item.with(|item| {
+        item.value.clear();
+        item.value.set_empty_string();
+    });
+    if !copy && input.kind == STRING {
+        let text = input.text_ptr();
+        input.set_empty_string();
+        return item.with(|item| item.value.set_owned_string(text));
+    }
+    let mut buffer = [0; 65];
+    let text = safe_tv::get_string_buf(input, &mut buffer).unwrap_or(c"");
+    item.with(|item| {
+        // The message about an `input` without a text may have set this very variable, v:errmsg.
+        if item.value.text_ptr().is_null() {
+            item.value.set_bytes(text.to_bytes());
+        }
+    });
+}
+/// `set_var_const()`: gives the variable `name` the value `input`, which is moved out unless `copy`.
+/// `constant` is for `:const`: the variable must be new and gets locked.
+pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) {
+    let illegal = || safe_tv::emit_string_error(E_ILLVAR, name);
+    let Some((place, found)) = find_place(name) else {
+        return illegal();
+    };
+    if matches!(input.kind, FUNC | PARTIAL) && wrong_func_name(name, found.is_none()) {
+        return;
+    }
+    let mut old = lvalue::OwnedValue::empty();
+    let mut stored = false;
+    let item = if let Some(item) = found {
+        if constant {
+            return safe_tv::emit_error(c"E995: Cannot modify existing variable");
+        }
+        if reports_fixed(item, name) {
             return;
         }
-        let mut old = lvalue::OwnedValue::empty();
-        if !item.is_null() {
-            if is_const {
-                safe_tv::emit_error(c"E995: Cannot modify existing variable");
-                return;
-            }
-            if var_check_ro(e, i32::from((*item).flags), name, length)
-                || (crate::value::typval_retired::reovim_value_lock)(
-                    (*item).value.lock,
-                    name,
-                    length,
-                )
-                || var_check_lock(i32::from((*item).flags), name, length)
-            {
-                return;
-            }
-            let mut type_error = false;
-            if table == dict_table(super::eval_host::vim_dict())
-                && !before_set_vvar(e, key, item, input, copy, watched, &mut type_error)
-            {
-                if type_error {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        c"E963: Setting v:%s to value with wrong type"
-                            .as_ptr()
-                            .cast(),
-                        key,
-                    );
+        if place.watched {
+            item.with(|item| item.value.clone_into(old.as_mut()));
+        }
+        if place.is_vim {
+            match store_vim_item(item, place.key.to_bytes(), input, copy) {
+                VimStore::Stored => stored = true,
+                VimStore::Assignable => {}
+                VimStore::WrongType => {
+                    let message = c"E963: Setting v:%s to value with wrong type";
+                    return safe_tv::emit_string_error(message, place.key);
                 }
-                return;
             }
-            if watched {
-                (*item).value.clone_into(&mut *old.as_mut_ptr());
+        }
+        if !stored {
+            item.with(|item| item.value.clear());
+        }
+        item
+    } else {
+        if place.is_vim || place.table == userfunc::reovim_user_get_funccal_args_ht() {
+            return illegal();
+        }
+        if !valid_varname_cstr(place.key) {
+            return;
+        }
+        let Some(item) = add_variable(&place, constant) else {
+            return;
+        };
+        item
+    };
+    if !stored {
+        item.with(|item| {
+            if copy || matches!(input.kind, NUMBER | FLOAT) {
+                input.clone_into(&mut item.value);
+            } else {
+                item.value = core::mem::replace(input, Value::unknown());
+                item.value.lock = 0;
             }
-            (*item).value.clear();
-        } else {
-            if table == dict_table(super::eval_host::vim_dict())
-                || table == userfunc::reovim_user_get_funccal_args_ht()
-            {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    super::eval_host::illvar(),
-                    name,
+        });
+    }
+    if place.watched || constant {
+        let item = item.0.as_ptr();
+        // SAFETY: the variable is live, and a watcher gets the live dictionary, key and value.
+        unsafe {
+            let value = ptr::addr_of_mut!((*item).value);
+            if place.watched {
+                crate::value::expression::reovim_tv_dict_watcher_notify(
+                    place.dict,
+                    ptr::addr_of!((*item).key).cast(),
+                    value,
+                    old.as_mut_ptr(),
                 );
-                return;
             }
-            if !valid_varname(e, key) {
-                return;
+            if constant {
+                crate::value::control::reovim_value_item_lock(value, 100, true, true);
             }
-            item = crate::allocation::xmalloc(offset_of!(DictItem, key) + key_length + 1).cast();
-            let destination = ptr::addr_of_mut!((*item).key).cast::<u8>();
-            ptr::copy_nonoverlapping(key, destination, key_length + 1);
-            if crate::hashtab::reovim_hash_add(table, destination) == 0 {
-                crate::allocation::xfree(item.cast());
-                return;
-            }
-            (*item).flags = 16 | if is_const { 8 } else { 0 };
         }
-        if copy || matches!((*input).kind, NUMBER | FLOAT) {
-            (*input).clone_into(&mut (*item).value);
-        } else {
-            (*item).value = *input;
-            (*item).value.lock = 0;
-            *input = Value::unknown();
-        }
-        if watched {
-            crate::value::expression::reovim_tv_dict_watcher_notify(
-                dict,
-                ptr::addr_of!((*item).key).cast(),
-                ptr::addr_of_mut!((*item).value),
-                old.as_mut_ptr(),
-            );
-        }
-        if is_const {
-            crate::value::control::reovim_value_item_lock(
-                ptr::addr_of_mut!((*item).value),
-                100,
-                true,
-                true,
-            );
-        }
-});
+    }
+}
+/// `set_internal_string_var()`: gives the variable `name` a copy of `text`.
+pub fn set_variable_text(name: &CStr, text: &CStr) {
+    let mut input = lvalue::OwnedValue::empty();
+    input.as_mut().set_bytes(text.to_bytes());
+    set_variable(name, input.as_mut(), false, false);
+}
 /// Applies the operator of `:let name op= right` to the variable itself. False, with nothing done,
 /// when that takes more than a store: `name` is no variable, is read-only, locked, a `v:` variable
 /// or watched, or the operator may report an error. The caller then works on a copy, which costs a
 /// walk over the whole text of a string.
 pub(super) fn modify_variable(name: &CStr, right: &Value, op: &CStr) -> bool {
-    let (text, len) = (name.as_ptr().cast::<u8>(), name.count_bytes());
-    let mut key = ptr::null();
-    let mut dict = ptr::null_mut();
-    // SAFETY: `name` is NUL-terminated and `key` points into it when a table is found. The item
-    // belongs to a live dictionary; `mod_op_in_place` runs no script, so nothing else reaches it
-    // while it is borrowed.
-    let item = unsafe {
-        let table = reovim_find_var_ht_dict(text, len, &mut key, &mut dict);
-        let Some(dict) = dict.as_ref() else {
-            return false;
-        };
-        if *key == 0 || ptr::eq(dict, super::eval_host::vim_dict()) || dict_is_watched(dict) {
-            return false;
-        }
-        let key_len = len - key.offset_from(text) as usize;
-        let mut item = reovim_find_var_in_ht(table, 0, key, key_len, 1);
-        if item.is_null() {
-            item = userfunc::reovim_user_find_var_in_scoped_ht(text, len, 1);
-        }
-        item.as_mut()
+    let Some((place, item)) = find_place(name) else {
+        return false;
     };
+    if place.dict.is_null() || place.is_vim || place.watched {
+        return false;
+    }
     item.is_some_and(|item| {
-        item.flags & !DI_FLAGS_ALLOC == 0
-            && item.value.lock == 0
-            && executor::mod_op_in_place(&mut item.value, right, op)
+        item.with(|item| {
+            item.flags & !DI_FLAGS_ALLOC == 0
+                && item.value.lock == 0
+                && executor::mod_op_in_place(&mut item.value, right, op)
+        })
     })
 }
-variable!(reovim_vars_set,(name:*const u8,length:usize,input:*mut Value,copy:bool)->(),{
-    reovim_vars_set_const(name, length, input, copy, false)
-});
-variable!(reovim_vars_internal_string,(name:*const u8,text:*mut u8)->(),{
-    let mut input = Value::new(TypedPayload::Text(text));
-    reovim_vars_set_const(name, garray::string_len(name), &mut input, true, false)
-});
 
 /// Returns `true` when `g:` is locked or watched, or when `g:actual_curbuf` / `g:actual_curwin`
 /// carries any lock/read-only flag, so deferred `do_unlet` in statusline evaluation must fall back
@@ -623,34 +698,16 @@ pub fn string_variable(variable: StringVariable) -> Vec<u8> {
 pub fn set_string_variable(variable: StringVariable, text: Option<&[u8]>) {
     set_vim_string(variable as i32, text);
 }
-variable!(reovim_vars_get_var_value,(name:*const u8)->*mut u8,{
-    let item = reovim_find_var(
-        name,
-        garray::string_len(name),
-        ptr::null_mut(),
-        0,
-    );
-    if item.is_null() {
-        ptr::null_mut()
-    } else {
-        crate::value::control::reovim_value_get_string(ptr::addr_of!((*item).value),
-        )
-        .cast_mut()
-    }
-});
-variable!(reovim_vars_clear,(table:*mut HashTable)->(),{
-    reovim_vars_clear_ext(table, true)
-});
-variable!(reovim_vars_unref_dict,(dict:*mut Dict)->(),{
-    (*dict).refs = (*dict).refs.wrapping_sub(i32::MAX / 2 - 1);
-    reovim_tv_dict_unref(dict);
-});
-variable!(reovim_vars_delete,(table:*mut HashTable,item:*mut HashItem)->(),{
-    let value = dict_item_from_key((*item).key);
-    crate::hashtab::reovim_hash_remove_full(table, item);
-    (*value).value.clear();
-    crate::allocation::xfree(value.cast());
-});
+/// `get_var_value()`: the text of the variable `name`, valid until the next text made from a value;
+/// null when there is no such variable.
+pub fn variable_text(name: &CStr) -> *mut u8 {
+    let (text, len) = (name.as_ptr().cast(), name.count_bytes());
+    // SAFETY: `name` is NUL-terminated, and the variable that was found is live.
+    unsafe { reovim_find_var(text, len, ptr::null_mut(), 0).as_ref() }
+        .map_or(ptr::null_mut(), |item| {
+            safe_tv::get_string(&item.value).as_ptr().cast_mut().cast()
+        })
+}
 /// Tells the lambda being parsed, if any, that its body names the variable or function in the first
 /// `length` bytes of `text`.
 pub(super) fn note_local_use(text: &CStr, length: usize) {
@@ -675,151 +732,139 @@ pub(super) fn note_local_use(text: &CStr, length: usize) {
         }
     }
 }
-variable!(reovim_vars_spellword,(list:*mut List,word:*mut *const u8)->i32,{
-    if list.is_null() || (*list).len() != 2 {
+/// `get_spellword()`: the word, valid until the next text made from a value, and the score of one item
+/// that 'spellsuggest' gave.
+pub fn spellword(pair: Option<&List>) -> Option<(*const u8, i32)> {
+    let Some((word, score)) = pair
+        .filter(|pair| pair.len() == 2)
+        .and_then(|pair| pair.front().zip(pair.find(1)))
+    else {
         safe_tv::emit_error(
             c"E5700: Expression from 'spellsuggest' must yield lists with exactly two values",
         );
-        return -1;
-    }
-    *word = reovim_tv_list_find_str(list, 0);
-    if (*word).is_null() {
-        return -1;
-    }
-    reovim_tv_list_find_nr(list, -1, ptr::null_mut()) as i32
-});
+        return None;
+    };
+    safe_tv::get_string_buf(word, &mut [0; 65])?;
+    let word = safe_tv::get_string(word).as_ptr().cast();
+    Some((word, score.get_number(None) as i32))
+}
 
-use self::set_vim_number as number;
-variable!(reovim_vars_init,()->(),{
-    reovim_init_var_dict(super::eval_host::global_dict(), retired::var_runtime_host::global_scope(), 2);
-    reovim_init_var_dict(super::eval_host::vim_dict(), retired::var_runtime_host::vim_scope(), 1);
-    (*super::eval_host::vim_dict()).lock = 2;
-    crate::hashtab::reovim_hash_init(super::eval_host::compat_table());
-    let vimvars = core::slice::from_raw_parts_mut(
-        retired::var_runtime_host::vimvars(),
-        retired::VIMVAR_COUNT,
-    );
-    let vim_table = dict_table(super::eval_host::vim_dict());
-    for variable in vimvars {
-        let name_bytes = core::ffi::CStr::from_ptr(variable.name.cast()).to_bytes_with_nul();
-        debug_assert!(name_bytes.len() <= variable.item.key.len());
-        variable.item.key[..name_bytes.len()].copy_from_slice(name_bytes);
-        let flags = variable.flags;
-        variable.item.flags = vimvar_item_flags(flags);
-        if variable.item.value.kind != UNKNOWN {
-            crate::hashtab::reovim_hash_add(vim_table, variable.item.key.as_mut_ptr());
-        }
-        if flags & 1 != 0 {
-            crate::hashtab::reovim_hash_add(super::eval_host::compat_table(), variable.item.key.as_mut_ptr());
+/// `evalvars_init()`: fills `g:` and `v:`.
+pub(super) fn init() {
+    let vim_dict = super::eval_host::vim_dict();
+    // SAFETY: the scopes and the table of `v:` variables are statics that nothing refers to yet; every
+    // name in the table is a NUL-terminated literal.
+    unsafe {
+        reovim_init_var_dict(
+            super::eval_host::global_dict(),
+            retired::var_runtime_host::global_scope(),
+            2,
+        );
+        reovim_init_var_dict(vim_dict, retired::var_runtime_host::vim_scope(), 1);
+        (*vim_dict).lock = 2;
+        let compat_table = super::eval_host::compat_table();
+        crate::hashtab::reovim_hash_init(compat_table);
+        let vimvars = core::slice::from_raw_parts_mut(
+            retired::var_runtime_host::vimvars(),
+            retired::VIMVAR_COUNT,
+        );
+        for variable in vimvars {
+            let name = CStr::from_ptr(variable.name.cast()).to_bytes_with_nul();
+            variable.item.key[..name.len()].copy_from_slice(name);
+            variable.item.flags = vimvar_item_flags(variable.flags);
+            let key = variable.item.key.as_mut_ptr();
+            if variable.item.value.kind != UNKNOWN {
+                crate::hashtab::reovim_hash_add(dict_table(vim_dict), key);
+            }
+            if variable.flags & 1 != 0 {
+                crate::hashtab::reovim_hash_add(compat_table, key);
+            }
         }
     }
-    let indices = core::slice::from_raw_parts(retired::var_runtime_host::init_indices(), 12);
+    let indices = &retired::reovim_vars_init_indices;
     let version = crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version();
-    number(indices[0], i64::from(version));
-    number(
-        indices[1],
-        i64::from(
-            version
-                .wrapping_mul(10000)
-                .wrapping_add(crate::upcalls_l4_eval::reovim_upcall_l4e_highest_patch()),
-        ),
-    );
-    let Some(types) = Dict::alloc_new(0) else {
+    let patch = crate::upcalls_l4_eval::reovim_upcall_l4e_highest_patch();
+    set_vim_number(indices[0], i64::from(version));
+    let long_version = version.wrapping_mul(10000).wrapping_add(patch);
+    set_vim_number(indices[1], i64::from(long_version));
+    init_msgpack_types(indices[2]);
+    for &index in &indices[3..=4] {
+        with_vim_value_mut(index, |value| {
+            value.clear();
+            let dict = Dict::alloc_with_lock(2).unwrap_or_else(|| std::process::abort());
+            dict.refs += 1;
+            value.set_payload(TypedPayload::Dict(dict));
+        });
+    }
+    with_vim_value_mut(indices[5], |value| {
+        value.clear();
+        value.alloc_list(-1);
+    });
+    set_vim_string(indices[6], Some(b"normal"));
+    for seed in &retired::reovim_vars_init_seeds {
+        with_vim_value_mut(seed.index, |value| {
+            value.clear();
+            value.set_payload(match seed.kind {
+                NUMBER => TypedPayload::Number(seed.value),
+                BOOL => TypedPayload::Bool(seed.value as i32),
+                SPECIAL => TypedPayload::Special(seed.value as i32),
+                kind => TypedPayload::empty(kind),
+            });
+        });
+    }
+    set_vim_number(indices[7], i64::MAX);
+    set_vim_number(indices[8], i64::MIN);
+    set_vim_number(indices[9], 64);
+    set_vim_number(indices[10], i64::from(i32::MAX));
+    let echo_space = reovim_base::editor_globals::sc_col().wrapping_sub(1);
+    set_vim_number(indices[11], i64::from(echo_space));
+    // SAFETY: a partial of zeros is one without a function; it gets its name and its owner, `v:lua`.
+    let partial = unsafe {
+        let partial: *mut Partial =
+            crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast();
+        (*partial).name = crate::allocation::xcalloc(1, 1).cast();
+        (*partial).refs.set(1);
+        partial
+    };
+    with_vim_value_mut(VV_LUA_INDEX, |value| {
+        value.set_payload(TypedPayload::Partial(partial))
+    });
+    parser::reovim_set_reg_var(0);
+    init_start_reason(indices[6]);
+}
+/// Sets `v:msgpack_types`, whose lists the decoder compares by address.
+fn init_msgpack_types(index: i32) {
+    let Some(types) = Dict::alloc_with_lock(2) else {
         std::process::abort();
     };
-    let msgpack_names =
-        core::slice::from_raw_parts(retired::var_runtime_host::msgpack_names(), 8);
-    let msgpack_lists =
-        core::slice::from_raw_parts_mut(retired::var_runtime_host::msgpack_lists(), 8);
-    for (&key, list_slot) in msgpack_names.iter().zip(msgpack_lists.iter_mut()) {
+    let lists = retired::msgpack_type_names.map(|name| {
         let Some(list) = List::alloc_new(0) else {
             std::process::abort();
         };
         list.lock = 2;
         list.refs += 1;
-        let item = reovim_tv_dict_item_alloc_len(key, garray::string_len(key));
-        (*item).flags |= 1 | 4;
-        (*item).value = Value::new(TypedPayload::List(list));
-        *list_slot = list;
-        if reovim_tv_dict_add(types, item) == 0 {
-            std::process::abort();
-        }
+        let list: *mut List = list;
+        types.add_owned(name.to_bytes(), Value::new(TypedPayload::List(list)));
+        list.cast_const()
+    });
+    // SAFETY: nothing reads the lists before the end of the start, and the dictionary is live.
+    unsafe {
+        retired::eval_msgpack_type_lists.get().write(lists);
+        reovim_set_vim_var_dict(index, types);
     }
-    types.lock = 2;
-    reovim_set_vim_var_dict(indices[2], types);
-    for &idx in &indices[3..=4] {
-        let Some(dict) = Dict::alloc_with_lock(2) else {
-            std::process::abort();
-        };
-        reovim_set_vim_var_dict(idx, dict);
+}
+/// Takes `v:startreason` from the environment when `:restart` started this process.
+fn init_start_reason(index: i32) {
+    let Some(reason) = std::env::var_os("__NVIM_STARTREASON") else {
+        return;
+    };
+    let reason = std::os::unix::ffi::OsStrExt::as_bytes(reason.as_os_str());
+    if is_restart_reason(reason) {
+        set_vim_string(index, Some(reason));
     }
-    reovim_set_vim_var_list(indices[5], reovim_tv_list_alloc(-1));
-    // Data-only seed descriptors retain the original initialization order and tags.
-    let seeds = core::slice::from_raw_parts(retired::var_runtime_host::seeds(), 16);
-    for (index, seed) in seeds.iter().enumerate() {
-        if index == 4 {
-            set_vim_string(indices[6], Some(b"normal"));
-        }
-        let output = &mut *slot(seed.index);
-        output.clear();
-        output.set_payload(match seed.kind {
-            NUMBER => TypedPayload::Number(seed.value),
-            BOOL => TypedPayload::Bool(seed.value as i32),
-            SPECIAL => TypedPayload::Special(seed.value as i32),
-            kind => TypedPayload::empty(kind),
-        });
-    }
-    number(indices[7], i64::MAX);
-    number(indices[8], i64::MIN);
-    number(indices[9], 64);
-    number(indices[10], i64::from(i32::MAX));
-    number(
-        indices[11],
-        i64::from((reovim_base::editor_globals::sc_col()).wrapping_sub(1)),
-    );
-    let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
-    (*partial).name = crate::allocation::xcalloc(1, 1).cast();
-    (*partial).refs.set(1);
-    (*slot(VV_LUA_INDEX)).set_payload(TypedPayload::Partial(partial));
-    parser::reovim_set_reg_var(0);
-    let env = c"__NVIM_STARTREASON".as_ptr().cast();
-    let reason = crate::environment::reovim_os_getenv_noalloc(env).cast_const();
-    if !reason.is_null() {
-        let reason_bytes = core::ffi::CStr::from_ptr(reason.cast()).to_bytes();
-        if is_restart_reason(reason_bytes) {
-            set_vim_string(indices[6], Some(reason_bytes));
-        }
-    }
-    if crate::environment::reovim_os_env_exists(env, false) {
-        crate::environment::reovim_os_unsetenv(env);
-    }
-});
-variable!(reovim_vars_clear_all,()->(),{
-    let vimvars = core::slice::from_raw_parts_mut(
-        retired::var_runtime_host::vimvars(),
-        retired::VIMVAR_COUNT,
-    );
-    for variable in vimvars {
-        let value = &mut variable.item.value;
-        match value.payload() {
-            TypedPayload::Text(text) => crate::allocation::xfree(text.cast()),
-            TypedPayload::List(list) => reovim_tv_list_unref(list),
-            _ => continue,
-        }
-        value.forget_payload();
-    }
-    super::reovim_partial_unref(lua_partial());
-    (*slot(VV_LUA_INDEX)).forget_payload();
-    let vim_table = dict_table(super::eval_host::vim_dict());
-    crate::hashtab::reovim_hash_clear(vim_table);
-    crate::hashtab::reovim_hash_init(vim_table);
-    crate::hashtab::reovim_hash_clear(super::eval_host::compat_table());
-    reovim_vars_clear_ext(dict_table(super::eval_host::global_dict()), true);
-    for id in 1..=*super::eval_host::script_count() {
-        let dict = crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(id);
-        reovim_vars_clear_ext(dict_table(dict), true);
-    }
-});
+    // SAFETY: the name is a literal, and no other thread runs yet.
+    unsafe { crate::environment::reovim_os_unsetenv(c"__NVIM_STARTREASON".as_ptr().cast()) };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CmdArgOpts<'a> {
@@ -831,7 +876,7 @@ struct CmdArgOpts<'a> {
     mkdir: bool,
 }
 
-/// Pure Safe Rust formatter for `v:cmdarg` (`reovim_vars_cmdarg`).
+/// Pure Safe Rust formatter for `v:cmdarg`.
 fn format_cmdarg_bytes(opts: CmdArgOpts<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     match opts.force_binary {
@@ -868,32 +913,39 @@ fn format_cmdarg_bytes(opts: CmdArgOpts<'_>) -> Vec<u8> {
     out
 }
 
-variable!(reovim_vars_cmdarg,(command:*mut userfunc::ExCommand,oldarg:*mut u8)->*mut u8,{
-    let value = slot(22_i32);
-    let old = (*value).text_ptr();
-    if command.is_null() {
-        crate::allocation::xfree(old.cast());
-        (*value).set_payload(TypedPayload::Text(oldarg));
-        return ptr::null_mut();
-    }
-    let encoding = if (*command).encoding != 0 {
-        let p = (*command).command.offset((*command).encoding as isize);
-        Some(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
-    } else {
-        None
-    };
-    let formatted = format_cmdarg_bytes(CmdArgOpts {
-        force_binary: (*command).force_binary,
-        read_edit: (*command).read_edit != 0,
-        file_format: (*command).file_format,
-        encoding,
-        bad_char: (*command).bad_char,
-        mkdir: (*command).mkdir != 0,
+/// The value that `v:cmdarg` had before `set_cmdarg`.
+pub struct SavedCmdarg(userfunc::OwnedXString);
+fn replace_cmdarg(text: userfunc::OwnedXString) -> SavedCmdarg {
+    let old = with_vim_value_mut(VV_CMDARG_INDEX, |value| {
+        let old = value.text_ptr();
+        value.set_payload(TypedPayload::Text(text.into_raw()));
+        old
     });
-    let output = crate::value::duplicate_bytes(&formatted);
-    (*value).set_payload(TypedPayload::Text(output));
-    old
-});
+    SavedCmdarg(userfunc::OwnedXString::from_raw(
+        old.unwrap_or(ptr::null_mut()),
+    ))
+}
+/// `set_cmdarg()`: `v:cmdarg` tells the `++opt` arguments of `command` from now on.
+pub fn set_cmdarg(command: &userfunc::ExCommand) -> SavedCmdarg {
+    let encoding = (command.encoding != 0).then(|| {
+        // SAFETY: the offset is that of a NUL-terminated name in the text of the live command.
+        unsafe { CStr::from_ptr(command.command.offset(command.encoding as isize).cast()) }
+            .to_bytes()
+    });
+    let text = format_cmdarg_bytes(CmdArgOpts {
+        force_binary: command.force_binary,
+        read_edit: command.read_edit != 0,
+        file_format: command.file_format,
+        encoding,
+        bad_char: command.bad_char,
+        mkdir: command.mkdir != 0,
+    });
+    replace_cmdarg(userfunc::OwnedXString::from_bytes(&text))
+}
+/// Gives `v:cmdarg` its value from before `set_cmdarg` again.
+pub fn restore_cmdarg(saved: SavedCmdarg) {
+    replace_cmdarg(saved.0);
+}
 
 /// What a `:let` command says about each of its targets.
 #[derive(Clone, Copy)]
@@ -1133,39 +1185,30 @@ fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<u
         }
     }
 }
-variable!(reovim_vars_ex_let,(command:*mut crate::value::abi_types::Exarg)->(),{
-    let command = command.cast::<userfunc::ExCommand>();
-    ex_let(&mut *command);
-});
-/// `:let` and `:const`.
-fn ex_let(command: &mut userfunc::ExCommand) {
-    let constant = command.index == retired::CMD_CONST;
+/// `ex_let()`: `:let` and `:const`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn ex_let(mut command: ExCommand<'_>) {
+    let constant = command.cmdidx == retired::CMD_CONST;
     let skip = command.skip != 0;
-    let text = command_argument(command);
+    let text = command.arg_cstr();
     let Some((count, end)) = skip_targets(text, false) else {
         return;
     };
     let mut cursor = Cursor::new(text);
     cursor.advance_white(end);
     let Some((assign_op, consumed)) = AssignOp::parse_ex_let(cursor.bytes()) else {
-        list_variables(command);
+        let next = list_variables(text, skip);
+        command.set_next_in_arg(next);
         return;
     };
     let mut value = lvalue::OwnedValue::empty();
     let mode = if assign_op == AssignOp::Heredoc {
         cursor.advance(consumed);
         let marker = cursor.pos();
-        // SAFETY: `marker` lies inside the argument of the live command. A new list has no owner yet.
-        unsafe {
-            let marker = command.arg.add(marker);
-            let list = reovim_vars_heredoc(command, marker, false);
-            if list.is_null() {
-                return;
-            }
-            (*list).refs += 1;
-            let mut list = Value::new(TypedPayload::List(list));
-            value = lvalue::OwnedValue::take(&mut list);
-        }
+        let Some(lines) = heredoc(&mut command, marker, false) else {
+            return;
+        };
+        value = lines;
         LetMode {
             constant,
             endchars: Some(b"="),
@@ -1173,9 +1216,16 @@ fn ex_let(command: &mut userfunc::ExCommand) {
         }
     } else {
         cursor.advance_white(consumed);
-        let start = cursor.pos();
         let _skip_guard = EmsgSkipGuard::new(skip);
-        if !eval_argument(&EvaluatorFrame::new(), command, start, value.as_mut()) {
+        let mut context = EvalArg::for_command(skip);
+        let frame = EvaluatorFrame::new();
+        let (complete, next) =
+            eval0_of_command(&frame, cursor.rest(), value.as_mut(), Some(&mut context));
+        if let Some(next) = next {
+            let next = next.map(|next| text.count_bytes() - next.count_bytes());
+            command.set_next_in_arg(next);
+        }
+        if !complete {
             return;
         }
         let op = assign_op.op_cstr();
@@ -1187,7 +1237,7 @@ fn ex_let(command: &mut userfunc::ExCommand) {
     };
     if !skip {
         let_vars(
-            command_argument(command),
+            command.arg_cstr(),
             value.as_mut(),
             None,
             false,
@@ -1197,27 +1247,22 @@ fn ex_let(command: &mut userfunc::ExCommand) {
     }
 }
 
-/// `:let` without an assignment lists the variables it names, or all of them.
-fn list_variables(command: &mut userfunc::ExCommand) {
+/// `:let` without an assignment lists the variables it names, or all of them. Returns where in `text`
+/// the next command starts.
+fn list_variables(text: &CStr, skip: bool) -> Option<usize> {
     let mut first = 1;
-    let text = command_argument(command);
+    let mut end = 0;
     let kind = text.to_bytes_with_nul()[0];
-    let mut end = text;
     if kind == b'[' {
         safe_tv::emit_error(c"E474: Invalid argument");
     } else if !super::eval_host::ends_command(i32::from(kind)) {
-        // SAFETY: the command and its argument are live; the end lies inside the argument.
-        end = unsafe {
-            let arg = command.arg;
-            let end = reovim_vars_list_arguments(command, arg, &mut first);
-            command_text(Some(command), end).unwrap_or_else(|| CStr::from_ptr(end.cast()))
-        };
-    } else if command.skip == 0 {
+        end = list_arguments(text, skip, &mut first);
+    } else if !skip {
         for scope in VarScope::ALL {
             list_scope_vars(scope, &mut first);
         }
     }
-    command.next = next_pointer(next_command(end));
+    next_offset(text, end)
 }
 
 /// Shows one line of `:let`: the name, a mark for the type and the text of the value.
@@ -1258,23 +1303,31 @@ fn echo_text(value: &Value) -> userfunc::OwnedXString {
         parser::reovim_encode_tv2echo(ptr::from_ref(value).cast_mut(), ptr::null_mut())
     })
 }
+/// The first used slot of `table` from `at` on, with its key and value.
+fn next_entry(table: &HashTable, at: usize) -> Option<(usize, &CStr, &Value)> {
+    let removed = crate::hashtab::removed();
+    // SAFETY: a table has `mask + 1` slots, and the key of a live one is the NUL-terminated `key` of
+    // an item of a Dict: the tables here are those of scopes.
+    unsafe {
+        let slots = core::slice::from_raw_parts(table.array, table.mask + 1);
+        let at = at
+            + slots
+                .get(at..)?
+                .iter()
+                .position(|slot| slot.is_live(removed))?;
+        let item = &*dict_item_from_key(slots[at].key);
+        Some((at, CStr::from_ptr(slots[at].key.cast()), &item.value))
+    }
+}
 /// Keys and values of `dict` in the order of its table.
 fn dict_entries(dict: &Dict) -> impl Iterator<Item = (&CStr, &Value)> {
-    let table = &dict.table;
-    let removed = crate::hashtab::removed();
-    // SAFETY: a table has `mask + 1` slots.
-    let slots = unsafe { core::slice::from_raw_parts(table.array, table.mask + 1) };
-    slots
-        .iter()
-        .filter(move |slot| slot.is_live(removed))
-        .take(table.used)
-        .map(|slot| {
-            // SAFETY: the key of a live slot is the NUL-terminated `key` of an item of the Dict.
-            unsafe {
-                let item = &*dict_item_from_key(slot.key);
-                (CStr::from_ptr(slot.key.cast()), &item.value)
-            }
-        })
+    let mut next = 0;
+    core::iter::from_fn(move || {
+        let (at, key, value) = next_entry(&dict.table, next)?;
+        next = at + 1;
+        Some((key, value))
+    })
+    .take(dict.table.used)
 }
 /// Lists the variables of `dict` that `:filter` lets through; a String that was never set only when
 /// `unset` is true.
@@ -1392,232 +1445,211 @@ fn parse_heredoc_header_bytes(
     })
 }
 
-variable!(reovim_vars_heredoc,(command:*mut userfunc::ExCommand,cmd:*mut u8,script:bool)->*mut List,{
-    let mut line_arg = ptr::null_mut();
-        let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
-        let inline = if let Some(nl_off) = cmd_bytes.iter().position(|&b| b == b'\n') {
-            line_arg = cmd.add(nl_off + 1);
-            *cmd.add(nl_off) = 0;
-            // The command ends here now.
-            (*command).line_end = ptr::null_mut();
-            true
-        } else if (*command).getline.is_none() {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E991: Cannot use =<< here".as_ptr().cast(),
-            );
-            return ptr::null_mut();
-        } else {
-            false
-        };
-        let header_slice = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
-        let header = match parse_heredoc_header_bytes(header_slice, script) {
-            Ok(h) => h,
-            Err(HeredocHeaderError::TrailingArg(off)) => {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    super::eval_host::trailing_arg(),
-                    cmd.add(off),
-                );
-                return ptr::null_mut();
-            }
-            Err(HeredocHeaderError::LowercaseMarker) => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E221: Marker cannot start with lower case letter"
-                        .as_ptr()
-                        .cast(),
-                );
-                return ptr::null_mut();
-            }
-            Err(HeredocHeaderError::MissingMarker) => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E172: Missing marker".as_ptr().cast(),
-                );
-                return ptr::null_mut();
-            }
-        };
-        let mut marker_cstr = Vec::with_capacity(header.marker.len() + 1);
-        marker_cstr.extend_from_slice(header.marker);
-        marker_cstr.push(0);
-        let cmdline_bytes = if header.trim {
-            core::ffi::CStr::from_ptr((*(*command).command_line).cast()).to_bytes()
-        } else {
-            &[]
-        };
-        let marker_indent = if header.trim {
-            leading_ws_len(cmdline_bytes)
-        } else {
-            0
-        };
-        let mut text_indent: Option<Vec<u8>> = None;
-        let mut need_text_indent = header.trim;
-        let mut failed = false;
-        let mut line = ptr::null_mut::<u8>();
-        let list = reovim_tv_list_alloc(0);
-        loop {
-            if inline {
-                if *line_arg == 0 {
-                    if !script {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            c"E990: Missing end marker '%s'".as_ptr().cast(),
-                            marker_cstr.as_ptr(),
-                        );
-                    }
-                    break;
+/// The next line of the script or the command line that `command` comes from.
+fn source_line(command: &mut ExCommand<'_>) -> userfunc::OwnedXString {
+    type Source = unsafe extern "C-unwind" fn(i32, *mut core::ffi::c_void, i32, bool) -> *mut u8;
+    // SAFETY: `ea_getline` is null or the line source of the live command, which takes its `cookie`
+    // and returns null or a text that the caller owns.
+    userfunc::OwnedXString::from_raw(unsafe {
+        core::mem::transmute::<*const core::ffi::c_void, Option<Source>>(command.ea_getline)
+            .map_or(ptr::null_mut(), |source| {
+                source(0, command.cookie, 0, false)
+            })
+    })
+}
+/// `heredoc_get()`: the lines after `=<<`, whose header starts at `at` of the argument of `command`.
+/// `None` after an error. `script` is for `:lua << marker`.
+pub fn heredoc(command: &mut ExCommand<'_>, at: usize, script: bool) -> Option<lvalue::OwnedValue> {
+    // With line breaks in the command itself, the lines come from there.
+    let inline = memchr::memchr(b'\n', &command.arg()[at..])
+        .map(|line_break| command.split_arg_at(at + line_break).to_vec());
+    if inline.is_none() && command.ea_getline.is_null() {
+        safe_tv::emit_error(c"E991: Cannot use =<< here");
+        return None;
+    }
+    let header = &command.arg_cstr()[at..];
+    let parsed = match parse_heredoc_header_bytes(header.to_bytes(), script) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            match error {
+                HeredocHeaderError::TrailingArg(offset) => safe_tv::emit_string_error(
+                    reovim_base::errors::E_TRAILING_ARG,
+                    &header[offset..],
+                ),
+                HeredocHeaderError::LowercaseMarker => {
+                    safe_tv::emit_error(c"E221: Marker cannot start with lower case letter")
                 }
-                line = line_arg;
-                let line_tail = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-                if let Some(nl_off) = line_tail.iter().position(|&b| b == b'\n') {
-                    *line.add(nl_off) = 0;
-                    line_arg = line.add(nl_off + 1);
-                } else {
-                    line_arg = line.add(line_tail.len());
-                }
-            } else {
-                crate::allocation::xfree(line.cast());
-                line = ((*command).getline.unwrap())(0, (*command).cookie, 0, false);
-                if line.is_null() {
-                    if !script {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            c"E990: Missing end marker '%s'".as_ptr().cast(),
-                            marker_cstr.as_ptr(),
-                        );
-                    }
-                    break;
+                HeredocHeaderError::MissingMarker => {
+                    safe_tv::emit_error(c"E172: Missing marker");
                 }
             }
-            let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-            let marker_offset =
-                if marker_indent > 0 && line_bytes.starts_with(&cmdline_bytes[..marker_indent]) {
-                    marker_indent
-                } else {
-                    0
-                };
-            if &line_bytes[marker_offset..] == header.marker {
+            return None;
+        }
+    };
+    let line = if parsed.trim { command.line() } else { b"" };
+    let mut reader = HeredocReader {
+        marker: parsed.marker.to_vec(),
+        marker_indent: line[..leading_ws_len(line)].to_vec(),
+        text_indent: (!parsed.trim).then(Vec::new),
+        evaluate: parsed.evaluate && command.skip == 0,
+        failed: false,
+        lines: lvalue::OwnedValue::empty(),
+    };
+    reader.lines.as_mut().alloc_list(0);
+    let mut ended = false;
+    if let Some(tail) = inline {
+        let mut next = 0;
+        while !ended && next < tail.len() {
+            let rest = &tail[next..];
+            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+            ended = reader.ends_at(&rest[..len]);
+            next = (next + len + 1).min(tail.len());
+        }
+        command.set_next_after_split(Some(next));
+    } else {
+        while !ended {
+            let line = source_line(command);
+            let Some(line) = line.as_cstr() else {
+                break;
+            };
+            ended = reader.ends_at(line.to_bytes());
+        }
+    }
+    if !ended && !script {
+        lvalue::with_terminated(&reader.marker, |marker| {
+            safe_tv::emit_string_error(c"E990: Missing end marker '%s'", marker);
+        });
+    }
+    (!reader.failed).then_some(reader.lines)
+}
+/// Collects the lines of a heredoc.
+struct HeredocReader {
+    marker: Vec<u8>,
+    /// What may stand before the marker: the indent of the command, with "trim".
+    marker_indent: Vec<u8>,
+    /// What is taken off every line; `None` until the first line with a text shows it.
+    text_indent: Option<Vec<u8>>,
+    evaluate: bool,
+    /// An expression failed; the lines up to the marker are only skipped.
+    failed: bool,
+    lines: lvalue::OwnedValue,
+}
+impl HeredocReader {
+    /// Takes one line; true when it is the marker.
+    fn ends_at(&mut self, line: &[u8]) -> bool {
+        let text = line.strip_prefix(&self.marker_indent[..]).unwrap_or(line);
+        if text == self.marker {
+            return true;
+        }
+        if self.failed {
+            return false;
+        }
+        if self.text_indent.is_none() && !line.is_empty() {
+            self.text_indent = Some(line[..leading_ws_len(line)].to_vec());
+        }
+        let indent = self.text_indent.as_deref().unwrap_or_default();
+        let text = &line[common_prefix_len(line, indent)..];
+        if self.evaluate {
+            match lvalue::with_terminated(text, parser::eval_all_expr_in_str) {
+                Some(text) => self.append(&text),
+                None => self.failed = true,
+            }
+        } else {
+            self.append(text);
+        }
+        false
+    }
+    fn append(&mut self, text: &[u8]) {
+        append_text(self.lines.as_mut(), text);
+    }
+}
+/// Adds a String to the List that `value` holds.
+fn append_text(value: &mut Value, text: &[u8]) {
+    // SAFETY: the list is live, and nothing else refers to its values while one is added.
+    if let Some(list) = unsafe { value.list_ptr().as_mut() } {
+        list.append_bytes(text);
+    }
+}
+
+/// `list_arg_vars()`: lists the variables that `text` names. Returns where in `text` it stopped.
+fn list_arguments(text: &CStr, skip: bool, first: &mut i32) -> usize {
+    let frame = EvaluatorFrame::new();
+    let mut cursor = Cursor::new(text);
+    let mut error = false;
+    while !super::eval_host::ends_command(i32::from(cursor.peek()))
+        && !reovim_base::editor_globals::got_int()
+    {
+        if error || skip {
+            let name = super::find_name_end_bytes(cursor.rest().to_bytes_with_nul(), 3);
+            cursor.advance(name.end);
+            if !is_ws_or_cmd_end(cursor.peek()) {
+                reovim_base::editor_globals::set_emsg_severe(1);
+                safe_tv::emit_string_error(reovim_base::errors::E_TRAILING_ARG, cursor.rest());
                 break;
             }
-            if failed {
-                continue;
-            }
-            if need_text_indent && !line_bytes.is_empty() {
-                let indent_len = leading_ws_len(line_bytes);
-                text_indent = Some(line_bytes[..indent_len].to_vec());
-                need_text_indent = false;
-            }
-            let trim = text_indent
-                .as_deref()
-                .map_or(0, |indent| common_prefix_len(line_bytes, indent));
-            let text = line.add(trim);
-            if header.evaluate && (*command).skip == 0 {
-                let text = core::ffi::CStr::from_ptr(text.cast());
-                let Some(expanded) = parser::eval_all_expr_in_str(text) else {
-                    failed = true;
-                    continue;
-                };
-                reovim_tv_list_append_allocated_string(
-                    list,
-                    crate::value::duplicate_bytes(&expanded),
-                );
-            } else {
-                reovim_tv_list_append_string(list, text, -1);
-            }
-        }
-        if inline {
-            (*command).next = line_arg;
         } else {
-            crate::allocation::xfree(line.cast());
-        }
-        if failed {
-            reovim_tv_list_free(list);
-            ptr::null_mut()
-        } else {
-            list
-        }
-});
-
-variable!(reovim_vars_list_arguments,(command:*mut userfunc::ExCommand,arg:*const u8,first:&mut i32)->*const u8,{
-    let mut arg = arg;
-        let mut error = false;
-        while !super::eval_host::ends_command(i32::from(*arg)) && !reovim_base::editor_globals::got_int() {
-            if error || (*command).skip != 0 {
-                arg = reovim_find_name_end(arg, ptr::null_mut(), ptr::null_mut(), 3);
-                if !is_ws_or_cmd_end(*arg) {
+            let start = cursor.pos();
+            match read_name(&frame, &mut cursor, true, true) {
+                Err(NameError::Expansion) if !retired::reovim_evaluator_aborting() => {
                     reovim_base::editor_globals::set_emsg_severe(1);
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        super::eval_host::trailing_arg(),
-                        arg,
-                    );
+                    safe_tv::emit_string_error(reovim_base::errors::E_INVARG2, cursor.rest());
                     break;
                 }
-            } else {
-                let start = arg;
-                let frame = super::EvaluatorFrame::new();
-                let mut cursor = Cursor::new(core::ffi::CStr::from_ptr(start.cast()));
-                let parsed = read_name(&frame, &mut cursor, true, true);
-                arg = start.add(cursor.pos());
-                if let Err(reason) = &parsed {
-                    if *reason == NameError::Expansion && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
-                        reovim_base::editor_globals::set_emsg_severe(1);
-                        (crate::value::typval_retired::reovim_value_string_error)(super::eval_host::invarg(), arg);
-                        break;
-                    }
-                    error = true;
-                }
-                if let Ok(found) = parsed {
-                    let expanded = found.is_expanded();
-                    let length = found.len() as i32;
-                    let name: *const u8 = found.as_cstr().as_ptr().cast();
-                    let mut value = lvalue::OwnedValue::empty();
-                    if reovim_eval_variable(
-                        name,
-                        length,
-                        value.as_mut_ptr(),
-                        ptr::null_mut(),
-                        true,
-                        false,
-                    ) == 0
-                    {
-                        error = true;
-                    } else {
-                        let subscript = arg;
-                        let read = super::with_evaluate_context(|context| {
-                            let value = &mut *value.as_mut_ptr();
-                            parser::handle_subscript(&frame, &mut cursor, value, Some(context), true)
-                        });
-                        arg = start.add(cursor.pos());
-                        if !read {
-                            error = true;
-                        } else if arg == subscript && length == 2 && *name.add(1) == b':' {
-                            let scope_bytes = core::slice::from_raw_parts(name, 2);
-                            if let Some(scope) = VarScope::from_scope_prefix(scope_bytes) {
-                                list_scope_vars(scope, first);
-                            } else {
-                                (crate::value::typval_retired::reovim_value_string_error)(
-                                    c"E738: Can't list variables for %s".as_ptr().cast(),
-                                    name,
-                                );
-                            }
-                        } else {
-                            let value = &*value.as_ptr();
-                            let used = if arg == subscript { name } else { start };
-                            let name_length = if expanded && used == name {
-                                garray::string_len(used)
-                            } else {
-                                arg.offset_from(used) as usize
-                            };
-                            list_value(
-                                c"",
-                                core::slice::from_raw_parts(used, name_length),
-                                value.kind,
-                                echo_text(value).as_cstr().unwrap_or(c""),
-                                first,
-                            );
-                        }
-                    }
+                Err(_) => error = true,
+                Ok(name) => {
+                    error = !list_argument(&frame, &mut cursor, (text, start), &name, first);
                 }
             }
-            arg = whitespace(arg.cast_mut());
         }
-        arg
-});
+        cursor.skip_white();
+    }
+    cursor.pos()
+}
+/// Lists the variable `found`, which `text` has at `start`, or the scope of that name, with the
+/// subscript at the cursor. False when it has no value.
+fn list_argument(
+    frame: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    (text, start): (&CStr, usize),
+    found: &Name<'_>,
+    first: &mut i32,
+) -> bool {
+    let (name, length) = (found.as_cstr(), found.len());
+    let mut value = lvalue::OwnedValue::empty();
+    if !parser::variable_value(frame, (name, length), value.as_mut(), true, false) {
+        return false;
+    }
+    let subscript = cursor.pos();
+    let read = super::with_evaluate_context(|context| {
+        parser::handle_subscript(frame, cursor, value.as_mut(), Some(context), true)
+    });
+    if !read {
+        return false;
+    }
+    let end = cursor.pos();
+    if end == subscript && length == 2 && name.to_bytes()[1] == b':' {
+        match VarScope::from_scope_prefix(&name.to_bytes()[..2]) {
+            Some(scope) => list_scope_vars(scope, first),
+            None => safe_tv::emit_string_error(c"E738: Can't list variables for %s", name),
+        }
+        return true;
+    }
+    let shown = if end == subscript && found.is_expanded() {
+        name.to_bytes()
+    } else {
+        &text.to_bytes()[start..end]
+    };
+    let value = value.as_ref();
+    let echoed = echo_text(value);
+    list_value(
+        c"",
+        shown,
+        value.kind,
+        echoed.as_cstr().unwrap_or(c""),
+        first,
+    );
+    true
+}
 
 /// `:let &option = value`, with the cursor at the `&`.
 pub(super) fn let_option(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>) -> bool {
@@ -1660,221 +1692,193 @@ pub(super) fn let_option(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<
 }
 
 fn adopt_option_context(which: usize) {
-    // SAFETY: `which` is a valid index into `expr_options()` on the editor main thread.
-    unsafe {
-        let option = retired::get_option(*retired::var_runtime_host::expr_options().add(which));
-        retired::var_runtime_host::script_context()
-            .cast::<crate::options::OptionContext>()
-            .write(option.context.get());
-    }
+    let option = retired::get_option(retired::EXPR_OPTIONS[which]);
+    retired::var_runtime_host::script_context().set(option.context.get());
 }
-variable!(reovim_vars_charconvert,(from:*const u8,to:*const u8,input:*const u8,output:*const u8)->i32,{
-    let _sctx_guard = ScriptContextGuard::new(ptr::read(retired::var_runtime_host::script_context()));
-    let expr_indices = core::slice::from_raw_parts(retired::var_runtime_host::expr_indices(), 7);
-    for (&idx, text) in expr_indices[..4].iter().zip([from, to, input, output]) {
-        retired::set_vim_var_string(idx, text, -1);
+/// Evaluates the text of an option; false after an error.
+fn evaluate_option(expression: &CStr, value: &mut Value) -> bool {
+    super::with_evaluate_context(|context| {
+        super::eval0_simple(&EvaluatorFrame::new(), expression, value, Some(context))
+    })
+}
+/// `eval_charconvert()`: whether 'charconvert' converted the file `input` to `output`.
+pub fn charconvert(from: &CStr, to: &CStr, input: &CStr, output: &CStr) -> bool {
+    let _sctx_guard = ScriptContextGuard::save();
+    let indices = &retired::EXPR_VARIABLES[..4];
+    for (&index, text) in indices.iter().zip([from, to, input, output]) {
+        set_vim_string(index, Some(text.to_bytes()));
     }
     adopt_option_context(0);
+    let expression = reovim_base::option_values::CHARCONVERT.read();
     let mut error = false;
-    if reovim_eval_to_bool(
-        reovim_base::option_values::CHARCONVERT.read().as_ptr().cast_mut().cast(),
-        &mut error,
-        ptr::null_mut(),
-        false,
-        true,
-    ) {
-        error = true;
+    let mut value = lvalue::OwnedValue::empty();
+    let failed = if evaluate_option(&expression, value.as_mut()) {
+        value.as_ref().get_number(Some(&mut error)) != 0
+    } else {
+        true
+    };
+    for &index in indices {
+        set_vim_string(index, None);
     }
-    for &idx in &expr_indices[..4] {
-        set_vim_string(idx, None);
-    }
-    i32::from(!error)
-});
-fn file_expression(
-    input: Option<&core::ffi::CStr>,
-    other: Option<&core::ffi::CStr>,
-    output: Option<&core::ffi::CStr>,
+    !(failed || error)
+}
+/// `eval_diff()`, or `eval_patch()` with `patch`: evaluates 'diffexpr' or 'patchexpr' for the files.
+pub fn file_expression(
+    input: Option<&CStr>,
+    other: Option<&CStr>,
+    output: Option<&CStr>,
     patch: bool,
 ) {
-    let raw = |s: Option<&core::ffi::CStr>| s.map_or(ptr::null(), |c| c.as_ptr().cast::<u8>());
-    // SAFETY: `input`, `other`, and `output` are null or valid NUL-terminated path strings on the main thread.
-    unsafe {
-        let _sctx_guard =
-            ScriptContextGuard::new(ptr::read(retired::var_runtime_host::script_context()));
-        let expr_indices =
-            core::slice::from_raw_parts(retired::var_runtime_host::expr_indices(), 7);
-        let indices = [
-            expr_indices[2],
-            expr_indices[if patch { 5 } else { 4 }],
-            expr_indices[3],
-        ];
-        for (idx, text) in indices
-            .into_iter()
-            .zip([raw(input), raw(other), raw(output)])
-        {
-            retired::set_vim_var_string(idx, text, -1);
-        }
-        adopt_option_context(if patch { 2 } else { 1 });
-        let expression = if patch {
-            &reovim_base::option_values::PATCHEXPR
-        } else {
-            &reovim_base::option_values::DIFFEXPR
-        }
-        .read();
-        let result = parser::reovim_eval_expr_ext(
-            expression.as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
-            true,
-        );
-        if !result.is_null() {
-            safe_tv::clear_val(&mut *result);
-            crate::allocation::xfree(result.cast());
-        }
-        for idx in indices {
-            set_vim_string(idx, None);
-        }
+    let _sctx_guard = ScriptContextGuard::save();
+    let variables = &retired::EXPR_VARIABLES;
+    let indices = [
+        variables[2],
+        variables[if patch { 5 } else { 4 }],
+        variables[3],
+    ];
+    for (index, text) in indices.into_iter().zip([input, other, output]) {
+        set_vim_string(index, text.map(CStr::to_bytes));
+    }
+    adopt_option_context(if patch { 2 } else { 1 });
+    let expression = if patch {
+        &reovim_base::option_values::PATCHEXPR
+    } else {
+        &reovim_base::option_values::DIFFEXPR
+    }
+    .read();
+    evaluate_option(&expression, lvalue::OwnedValue::empty().as_mut());
+    for index in indices {
+        set_vim_string(index, None);
     }
 }
-variable!(reovim_vars_diff,(input:*const u8,other:*const u8,output:*const u8)->(),{
-    let as_cstr = |p: *const u8| (!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast()));
-    file_expression(as_cstr(input), as_cstr(other), as_cstr(output), false)
-});
-variable!(reovim_vars_patch,(input:*const u8,other:*const u8,output:*const u8)->(),{
-    let as_cstr = |p: *const u8| (!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast()));
-    file_expression(as_cstr(input), as_cstr(other), as_cstr(output), true)
-});
-variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,{
-    let cursor = whitespace(expression);
-    let _sctx_guard = ScriptContextGuard::new(ptr::read(retired::var_runtime_host::script_context()));
-    let index = core::slice::from_raw_parts(retired::var_runtime_host::expr_indices(), 7)[6];
+/// `eval_spell_expr()`: the list, which the caller owns, that `expression` gives with `v:val` set to
+/// `word`; null when it gives none.
+pub fn spell_expr(word: &CStr, expression: &CStr) -> *mut List {
+    let _sctx_guard = ScriptContextGuard::save();
+    let index = retired::EXPR_VARIABLES[6];
     let mut old = Value::unknown();
     reovim_prepare_vimvar(index, &mut old);
-    retired::set_vim_var_string(index, word, -1);
-    let list = {
+    set_vim_string(index, Some(word.to_bytes()));
+    let mut result = Value::unknown();
+    let evaluated = {
         let _emsg_guard = EmsgOffGuard::new(reovim_base::option_values::VERBOSE.get() == 0);
         adopt_option_context(3);
-        let mut result = Value::unknown();
-        let frame = super::EvaluatorFrame::new();
-        let text = core::ffi::CStr::from_ptr(cursor.cast());
-        let evaluated = super::simple_func_call(&frame, text, &mut result).unwrap_or_else(|| {
+        let frame = EvaluatorFrame::new();
+        let mut cursor = Cursor::new(expression);
+        cursor.skip_white();
+        super::simple_func_call(&frame, cursor.rest(), &mut result).unwrap_or_else(|| {
             super::with_evaluate_context(|context| {
-                super::eval1(&frame, &mut Cursor::new(text), &mut result, Some(context))
+                super::eval1(&frame, &mut cursor, &mut result, Some(context))
             })
-        });
-        if evaluated {
-            if let TypedPayload::List(list) = result.payload() {
-                list
-            } else {
-                safe_tv::clear_val(&mut result);
-                ptr::null_mut()
-            }
-        } else {
+        })
+    };
+    let list = match result.payload() {
+        TypedPayload::List(list) if evaluated => list,
+        _ => {
+            result.clear();
             ptr::null_mut()
         }
     };
-    safe_tv::clear_val(&mut *slot(index));
+    set_vim_string(index, None);
     reovim_restore_vimvar(index, &old);
     list
-});
+}
 
-variable!(reovim_vars_complete,(expand:&reovim_base::expand::Expand,index:i32)->*mut u8,{
-    let state = &mut *retired::var_runtime_host::completion();
+/// `get_user_var_name()`: the name of the next variable to complete, null after the last one. It is
+/// valid until the next call.
+pub fn variable_completion(expand: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+    let mut state = retired::completion_state();
     if index == 0 {
-        state.done = [0; 5];
+        state = VarCompletion::default();
     }
-    let global = dict_table(crate::value::expression::evaluator::eval_host::global_dict());
-    let removed = crate::hashtab::removed();
     let context = reovim_features::completion::boundary::command_context_window();
+    let mut found = None;
     for scope in 0..4 {
         let table = if scope == 0 {
-            global
+            reovim_vars_get_global_table()
         } else {
             completion_table(scope as i32, context)
         };
-        if !table.is_null() && state.done[scope] < (*table).used {
-            let done = state.done[scope];
-            state.done[scope] = done + 1;
-            let mut item = if done == 0 {
-                (*table).array
+        // SAFETY: the table is null or that of a live scope, and no script runs here.
+        let Some(table) = (unsafe { table.as_ref() }) else {
+            continue;
+        };
+        if state.done[scope] < table.used {
+            let start = if state.done[scope] == 0 {
+                0
             } else {
-                state.item.add(1)
+                state.slot + 1
             };
-            while !(*item).is_live(removed) {
-                item = item.add(1);
-            }
-            state.item = item;
-            let key = (*item).key;
-            let prefix = VarScope::completion_prefix(scope);
-            if scope == 0
-                && !core::ffi::CStr::from_ptr(
-                    expand.pattern.get().cast(),
-                )
-                .to_bytes()
-                .starts_with(b"g:")
-            {
-                return key.cast_mut();
-            }
-            return parser::reovim_cat_prefix_varname(i32::from(prefix), key);
-        }
-    }
-    if state.done[4] < retired::VIMVAR_COUNT {
-        let vimvars = core::slice::from_raw_parts(
-            retired::var_runtime_host::vimvars(),
-            retired::VIMVAR_COUNT,
-        );
-        let idx = state.done[4];
-        state.done[4] = idx + 1;
-        return parser::reovim_cat_prefix_varname(i32::from(b'v'), vimvars[idx].name);
-    }
-    crate::allocation::xfree((*retired::var_runtime_host::prefix_buffer()).cast());
-    *retired::var_runtime_host::prefix_buffer() = ptr::null_mut();
-    *retired::var_runtime_host::prefix_capacity() = 0;
-    ptr::null_mut()
-});
-variable!(reovim_vars_delete_menutrans,()->(),{
-    let table = dict_table(crate::value::expression::evaluator::eval_host::global_dict());
-    crate::hashtab::reovim_hash_lock(table);
-    let _lock = HashTableLockGuard(table);
-    let mut remaining = (*table).used;
-    let removed = crate::hashtab::removed();
-    let len = (*table).mask + 1;
-    for idx in 0..len {
-        if remaining == 0 {
+            state.done[scope] += 1;
+            let Some((at, key, _)) = next_entry(table, start) else {
+                continue;
+            };
+            state.slot = at;
+            found = Some((VarScope::completion_prefix(scope), key));
             break;
         }
-        let item = (*table).array.add(idx);
-        if (*item).is_live(removed) {
-            remaining -= 1;
-            if core::ffi::CStr::from_ptr((*item).key.cast())
-                .to_bytes()
-                .starts_with(b"menutrans_")
-            {
-                reovim_vars_delete(table, item);
-            }
+    }
+    if found.is_none() && state.done[4] < retired::VIMVAR_COUNT {
+        found = Some((b'v', retired::vim_name(state.done[4])));
+        state.done[4] += 1;
+    }
+    retired::set_completion_state(state);
+    let Some((prefix, key)) = found else {
+        retired::drop_prefixed_name();
+        return ptr::null_mut();
+    };
+    // SAFETY: the pattern is null or a NUL-terminated part of the text being completed.
+    let pattern = unsafe {
+        let pattern = expand.pattern.get().cast::<core::ffi::c_char>();
+        (!pattern.is_null()).then(|| CStr::from_ptr(pattern))
+    };
+    if prefix == b'g' && !pattern.is_some_and(|text| text.to_bytes().starts_with(b"g:")) {
+        return key.as_ptr().cast_mut().cast();
+    }
+    retired::prefixed_name(prefix, key)
+}
+/// `del_menutrans_vars()`: removes the `g:menutrans_` variables.
+pub fn delete_menu_translations() {
+    let dict = super::eval_host::global_dict();
+    let found: Vec<*mut DictItem> = with_scope_dict(VarScope::Global, |dict| {
+        dict_entries(dict)
+            .filter(|(key, _)| key.to_bytes().starts_with(b"menutrans_"))
+            .map(|(key, _)| dict_item_from_key(key.as_ptr().cast()))
+            .collect()
+    })
+    .unwrap_or_default();
+    // SAFETY: the items are in the live dictionary, each once, and no script runs in between.
+    unsafe {
+        crate::hashtab::reovim_hash_lock(dict_table(dict));
+        for item in found {
+            reovim_tv_dict_item_remove(dict, item);
         }
+        crate::hashtab::reovim_hash_unlock_full(dict_table(dict));
     }
-});
+}
 
-variable!(reovim_vars_new_script,(index:i32)->(),{
-    let script = crate::allocation::xcalloc(1, core::mem::size_of::<ScriptVars>()).cast::<ScriptVars>();
-    reovim_init_var_dict(
-        ptr::addr_of_mut!((*script).dict),
-        ptr::addr_of_mut!((*script).item).cast(),
-        1,
-    );
-    retired::reovim_vars_store_script(index, script);
-});
-variable!(reovim_vars_assert_error,(array:*const GArray)->(),{
-    let index = core::slice::from_raw_parts(retired::var_runtime_host::init_indices(), 12)[5];
-    let value = slot(index);
-    if (*value).list_ptr().is_null() {
-        reovim_set_vim_var_list(index, reovim_tv_list_alloc(1));
+/// `new_script_vars()`: makes the `s:` scope of the script `index`, which has none yet.
+pub fn reovim_vars_new_script(index: i32) {
+    assert!((1..=retired::reovim_gc_script_count()).contains(&index));
+    // SAFETY: the script exists, and its scope is never released, like the script.
+    unsafe {
+        let script: *mut ScriptVars =
+            crate::allocation::xcalloc(1, core::mem::size_of::<ScriptVars>()).cast();
+        let item = ptr::addr_of_mut!((*script).item).cast();
+        reovim_init_var_dict(ptr::addr_of_mut!((*script).dict), item, 1);
+        *retired::script_item_slot(index) = script;
     }
-    reovim_tv_list_append_string((*slot(index)).list_ptr(),
-        (*array).data,
-        (*array).len as isize,
-    );
-});
+}
+/// `assert_error()`: adds `text` to `v:errors`, which becomes a List when it is none.
+pub fn assert_error(text: &[u8]) {
+    with_vim_value_mut(retired::reovim_vars_init_indices[5], |errors| {
+        if errors.list_ptr().is_null() {
+            errors.clear();
+            errors.alloc_list(1);
+        }
+        append_text(errors, text);
+    });
+}
 
 /// `ex_unlet()`: `:unlet`.
 #[unsafe(no_mangle)]
@@ -2143,5 +2147,46 @@ mod vars_safe_tests {
 
         let dict_ptr = &raw mut dict;
         assert_eq!(super::dict_table(dict_ptr), &raw mut dict.table);
+    }
+
+    fn heredoc_lines(
+        marker: &[u8],
+        indent: &[u8],
+        trim: bool,
+        text: &[&[u8]],
+    ) -> (Vec<Vec<u8>>, bool) {
+        let mut reader = super::HeredocReader {
+            marker: marker.to_vec(),
+            marker_indent: indent.to_vec(),
+            text_indent: (!trim).then(Vec::new),
+            evaluate: false,
+            failed: false,
+            lines: super::lvalue::OwnedValue::empty(),
+        };
+        reader.lines.as_mut().alloc_list(0);
+        let ended = text.iter().any(|line| reader.ends_at(line));
+        let list = reader.lines.as_ref().as_list().expect("a list");
+        let lines = list.iter().filter_map(|value| value.as_text());
+        (lines.map(|line| line.to_bytes().to_vec()).collect(), ended)
+    }
+
+    #[test]
+    fn a_heredoc_ends_at_its_marker() {
+        let (lines, ended) =
+            heredoc_lines(b"END", b"", false, &[b" a", b"", b" END", b"END", b"b"]);
+        assert_eq!(lines, [b" a".to_vec(), Vec::new(), b" END".to_vec()]);
+        assert!(ended);
+        assert!(!heredoc_lines(b"END", b"", false, &[b"a"]).1);
+    }
+
+    #[test]
+    fn trim_takes_the_indent_of_the_first_text_off_every_line() {
+        let text: [&[u8]; 6] = [b"", b"    a", b"      b", b"  c", b"  END", b"d"];
+        let (lines, ended) = heredoc_lines(b"END", b"  ", true, &text);
+        assert_eq!(
+            lines,
+            [b"".to_vec(), b"a".to_vec(), b"  b".to_vec(), b"c".to_vec()]
+        );
+        assert!(ended);
     }
 }

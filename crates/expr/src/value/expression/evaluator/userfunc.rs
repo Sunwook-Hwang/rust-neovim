@@ -757,8 +757,8 @@ unsafe fn free_funccal(fc: *mut Call) {
 unsafe fn free_funccal_contents(fc: *mut Call) {
     // SAFETY: `fc` is a valid `Call` frame whose `locals`, `args`, and `varargs` are owned.
     unsafe {
-        vars::reovim_vars_clear(ptr::addr_of_mut!((*fc).locals.table));
-        vars::reovim_vars_clear(ptr::addr_of_mut!((*fc).args.table));
+        reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).locals.table), true);
+        reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).args.table), true);
         while let Some(mut value) = (*fc).varargs.items.pop_front() {
             value.clear();
         }
@@ -790,7 +790,7 @@ unsafe fn cleanup_function_call(fc: *mut Call) {
             && (*fc).locals.refs
                 == crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
         {
-            vars::reovim_vars_clear(ptr::addr_of_mut!((*fc).locals.table));
+            reovim_vars_clear_ext(ptr::addr_of_mut!((*fc).locals.table), true);
         } else {
             free = false;
         }

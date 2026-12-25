@@ -104,7 +104,6 @@ c!(reovim_upcall_l4e_v_set_type, (N, N));
 c!(reovim_upcall_l4e_v_set_tv, (N, *mut crate::value::Value));
 c!(reovim_upcall_l4e_v_set_char, (N));
 c!(reovim_upcall_l4e_v_clear, (*mut crate::hashtab::HashTable));
-c!(reovim_upcall_l4e_v_unref_dict, (*mut crate::value::Dict));
 c!(reovim_upcall_l4e_v_diff, (U, U, U));
 c!(reovim_upcall_l4e_v_patch, (U, U, U));
 c!(reovim_upcall_l4e_v_charconvert, (U, U, U, U) -> N);

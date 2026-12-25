@@ -5,8 +5,7 @@ use super::*;
 const ARGV_INDEX: i32 = 89;
 
 pub(crate) fn eval_init() {
-    // SAFETY: Initializes global variable table on the main editor thread.
-    unsafe { vars::reovim_vars_init() };
+    vars::init();
     userfunc::reovim_user_func_init();
 }
 

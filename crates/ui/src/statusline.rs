@@ -2206,19 +2206,23 @@ fn stl_expression(
     }
     let mut temporary = [0u8; 70];
     format_count(&mut temporary, curbuf_live().map_or(0, |b| b.number()));
-    // SAFETY: `win` is live; the expression is NUL-terminated inside `out_buf`, the temporary
-    // number text is NUL-terminated, and the current window/buffer/Visual globals are restored
+    let count_text = |text: &[u8; 70]| {
+        CStr::from_bytes_until_nul(text)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    crate::value::expression::evaluator::vars::set_variable_text(
+        c"g:actual_curbuf",
+        &count_text(&temporary),
+    );
+    format_count(&mut temporary, curwin_live().map_or(0, |w| w.handle()));
+    crate::value::expression::evaluator::vars::set_variable_text(
+        c"g:actual_curwin",
+        &count_text(&temporary),
+    );
+    // SAFETY: `win` is live; the expression is NUL-terminated inside `out_buf`, and the current window/buffer/Visual globals are restored
     // before returning. `value.text` receives an owned `xmalloc` string or null.
     unsafe {
-        crate::value::expression::evaluator::vars::reovim_vars_internal_string(
-            c"g:actual_curbuf".as_ptr().cast(),
-            temporary.as_mut_ptr(),
-        );
-        format_count(&mut temporary, curwin_live().map_or(0, |w| w.handle()));
-        crate::value::expression::evaluator::vars::reovim_vars_internal_string(
-            c"g:actual_curwin".as_ptr().cast(),
-            temporary.as_mut_ptr(),
-        );
         let saved_buffer = *crate::value::window::host::current_buf();
         let saved_window = *crate::value::window::host::current_win();
         let saved_visual = reovim_base::editor_globals::visual_active();
@@ -2691,12 +2695,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     if *format == b'%' && *format.add(1) == b'!' {
         let win_id = WindowRef::from_raw_unchecked(win).as_live().handle() as i64;
         let name = c"g:statusline_winid";
-        crate::value::expression::evaluator::vars::reovim_vars_set(
-            name.as_ptr().cast(),
-            name.to_bytes().len(),
-            &mut number_value(win_id),
-            false,
-        );
+        crate::value::expression::evaluator::vars::set_variable(name, &mut number_value(win_id), false, false);
         used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(format.add(2), sandbox, false);
         if used_format.is_null() { used_format = format; }
         crate::value::expression::evaluator::parser::reovim_do_unlet(c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);

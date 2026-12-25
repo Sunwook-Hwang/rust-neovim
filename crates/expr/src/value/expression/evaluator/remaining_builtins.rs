@@ -129,7 +129,7 @@ pub(crate) unsafe fn reovim_remaining_function_name(
                     CStr::from_ptr(pattern.cast()).to_bytes()
                 };
                 if should_prefix_global_user_func(name_bytes, pattern_bytes) {
-                    return parser::reovim_cat_prefix_varname(i32::from(b'g'), name);
+                    return vars::retired::prefixed_name(b'g', CStr::from_ptr(name.cast()));
                 }
                 return name;
             }

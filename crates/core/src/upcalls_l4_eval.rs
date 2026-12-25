@@ -211,7 +211,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_set_tv(a: N, b: *mut crate::value::Value);
     pub fn reovim_upcall_l4e_v_set_char(a: N);
     pub fn reovim_upcall_l4e_v_clear(a: *mut crate::hashtab::HashTable);
-    pub fn reovim_upcall_l4e_v_unref_dict(a: *mut crate::value::Dict);
     pub fn reovim_upcall_l4e_v_diff(a: U, b: U, c: U);
     pub fn reovim_upcall_l4e_v_patch(a: U, b: U, c: U);
     pub fn reovim_upcall_l4e_v_charconvert(a: U, b: U, c: U, d: U) -> N;
@@ -505,7 +504,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_v_set_str(N, U, isize);
         reovim_upcall_l4e_v_set_tv(N, *mut crate::value::Value);
         reovim_upcall_l4e_v_set_type(N, N);
-        reovim_upcall_l4e_v_unref_dict(*mut crate::value::Dict);
         reovim_upcall_l3_text_fname(N) -> B;
         vim_isprintc(N) -> B;
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
