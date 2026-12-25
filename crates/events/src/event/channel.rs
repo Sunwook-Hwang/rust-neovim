@@ -431,6 +431,46 @@ impl ChannelRepr {
     }
 }
 
+mod handle {
+    use super::{Channel, ChannelRepr};
+    use core::cell::UnsafeCell;
+    use std::rc::Rc;
+
+    /// Owned, refcounted handle keeping a registered `ChannelRepr` allocation alive.
+    #[derive(Clone)]
+    pub(in super::super) struct ChannelHandle(Rc<UnsafeCell<ChannelRepr>>);
+
+    impl ChannelHandle {
+        #[inline]
+        pub(super) fn from_rc(rc: Rc<UnsafeCell<ChannelRepr>>) -> Self {
+            Self(rc)
+        }
+
+        #[inline]
+        pub(in super::super) fn raw_ptr(&self) -> Channel {
+            self.0.get().cast()
+        }
+
+        #[inline]
+        fn repr(&self) -> &ChannelRepr {
+            // SAFETY: `self.0` owns a strong `Rc` keeping the `ChannelRepr` allocation alive;
+            // all callers are non-re-entrant single-field accessors on the main thread.
+            unsafe { &*self.0.get() }
+        }
+
+        #[inline]
+        pub(in super::super) fn is_rpc(&self) -> bool {
+            self.repr().is_rpc
+        }
+
+        #[inline]
+        pub(in super::super) fn is_rpc_open(&self) -> bool {
+            self.repr().is_rpc_open()
+        }
+    }
+}
+pub(super) use handle::ChannelHandle;
+
 /// Borrowed typed handle over a live `ChannelRepr` allocation.
 #[derive(Clone, Copy)]
 pub(super) struct LiveChannel<'a> {
@@ -594,21 +634,17 @@ pub(crate) fn alloc_channel_id(kind: i32, next_id: u64) -> (u64, u64) {
         _ => (next_id, next_id.wrapping_add(1)),
     }
 }
+pub(super) fn find_handle(id: u64) -> Option<ChannelHandle> {
+    CHANNELS.with_borrow(|m| m.get(&id).cloned().map(ChannelHandle::from_rc))
+}
 pub(crate) fn find(id: u64) -> Channel {
-    CHANNELS.with_borrow(|m| {
-        m.get(&id)
-            .map_or(ptr::null_mut(), |ch| ch.get().cast::<c_void>())
-    })
+    find_handle(id).map_or(ptr::null_mut(), |h| h.raw_ptr())
+}
+pub(super) fn find_open_rpc_handle(id: u64) -> Option<ChannelHandle> {
+    find_handle(id).filter(ChannelHandle::is_rpc_open)
 }
 pub(super) fn find_open_rpc(id: u64) -> Channel {
-    let ch = find(id);
-    if ch.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: Main thread; `find` returned a live registered `Channel`.
-    let open = unsafe { LiveChannel::from_raw(ch) }
-        .is_some_and(|live| live.with(ChannelRepr::is_rpc_open));
-    if open { ch } else { ptr::null_mut() }
+    find_open_rpc_handle(id).map_or(ptr::null_mut(), |h| h.raw_ptr())
 }
 pub(crate) fn for_each(cb: extern "C" fn(*mut c_void, *mut c_void), ctx: *mut c_void) {
     let snapshot: Vec<Channel> =
@@ -630,11 +666,10 @@ fn remove(id: u64) {
 pub(super) fn snapshot_rpc() -> Vec<Channel> {
     CHANNELS.with_borrow(|m| {
         m.values()
-            .map(|ch| ch.get().cast::<c_void>())
-            .filter(|&ch| {
-                // SAFETY: Every pointer in `CHANNELS` is a live registered `Channel` on the main thread.
-                unsafe { LiveChannel::from_raw(ch) }.is_some_and(|live| live.with(|c| c.is_rpc))
-            })
+            .cloned()
+            .map(ChannelHandle::from_rc)
+            .filter(ChannelHandle::is_rpc)
+            .map(|h| h.raw_ptr())
             .collect()
     })
 }
@@ -1977,7 +2012,12 @@ mod tests {
         assert!(snap.contains(&pa) && snap.contains(&pb) && snap.contains(&pc));
         remove(9002);
         assert_eq!(find(9002), ptr::null_mut());
+        assert!(find_handle(9002).is_none());
+        let h1 = find_handle(9001).expect("9001 still registered");
+        assert_eq!(h1.raw_ptr(), pa);
+        assert!(!h1.is_rpc());
         remove(9001);
+        assert_eq!(h1.raw_ptr(), pa);
         remove(9003);
     }
 
