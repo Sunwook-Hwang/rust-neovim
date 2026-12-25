@@ -1101,13 +1101,11 @@ fn shift_block(oap: &OperatorArguments, amount: i32) {
         return;
     }
 
-    // total is number of screen columns to be inserted/removed
-    let total = (amount as u32).wrapping_mul(sw_val as u32) as i32;
-    // A zero "sw_val" divides to zero here, as the C division does on arm64
-    // (no trap), so the shift is skipped instead of panicking.
-    if total.checked_div(sw_val).unwrap_or(0) != amount {
-        return; // multiplication overflow
-    }
+    // total is number of screen columns to be inserted/removed. "sw_val" is zero for a left shift
+    // at the first column with 'vartabstop': the line stays, and the rest below still happens.
+    let Some(total) = amount.checked_mul(sw_val) else {
+        return;
+    };
 
     let shifted = crate::cursor::with_buf_line_cstr(crate::cursor::curbuf(), line, |text| {
         if left {
