@@ -1,7 +1,7 @@
 //! Native filesystem request layout and result access for Lua luv.
 
 use crate::ffi::libuv as ffi;
-use core::{ffi::c_void, mem::MaybeUninit};
+use core::{ffi::c_void, ptr};
 
 pub use ffi::{
     LuaFsCallback as Callback, fs_access_unwind as access, fs_chmod_unwind as chmod,
@@ -94,14 +94,16 @@ pub unsafe fn directory_entry(dir: *mut c_void, index: usize) -> Dirent {
 }
 
 pub unsafe fn scandir_next(req: *mut c_void) -> Result<Option<Dirent>, i32> {
-    let mut entry = MaybeUninit::<Dirent>::uninit();
-    // SAFETY: req is a live uv_fs_t. The stack slot meets uv_dirent_t's size and alignment.
-    let result = unsafe { ffi::uv_fs_scandir_next(req, entry.as_mut_ptr().cast()) };
+    let mut entry = Dirent {
+        name: ptr::null(),
+        kind: 0,
+    };
+    // SAFETY: req is a live uv_fs_t. `entry` meets uv_dirent_t's size and alignment.
+    let result = unsafe { ffi::uv_fs_scandir_next(req, (&raw mut entry).cast()) };
     match result {
         super::UV_EOF => Ok(None),
         ..0 => Err(result),
-        // SAFETY: libuv populated both public dirent fields on success.
-        _ => Ok(Some(unsafe { entry.assume_init() })),
+        _ => Ok(Some(entry)),
     }
 }
 
