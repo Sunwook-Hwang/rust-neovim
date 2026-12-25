@@ -467,18 +467,7 @@ fn with_buf_line_bytes<R>(
     if row < 0 || row >= line_count {
         return f(&[]);
     }
-    // SAFETY: `buf` is a live buffer on the main editor thread and `row` is within `0..line_count`;
-    // the slice does not outlive this call.
-    let bytes = unsafe {
-        let (line_ptr, line_len) =
-            crate::storage::memline::ml_get_with_length(buf.as_ptr(), row + 1);
-        if line_ptr.is_null() || line_len <= 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(line_ptr, line_len as usize)
-        }
-    };
-    f(bytes)
+    crate::storage::memline::native::with_buf_line(buf, row + 1, f)
 }
 
 fn buf_line_len(buf: LiveBuffer<'_>, line_count: i32, row: i32) -> i32 {
@@ -1844,19 +1833,15 @@ fn text_width(bytes: &[u8]) -> usize {
     if bytes.is_empty() {
         return 0;
     }
-    // SAFETY: Width options and unicode property/grapheme callbacks are live on the main thread.
-    unsafe {
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        let table = widths.as_table();
-        let property = crate::options::host::unicode_property();
+    crate::value::mbyte::with_width_table(|table| {
         crate::unicode::string_cells_slice::<false>(
             bytes,
-            &table,
-            |ch| property(ch),
+            table,
+            crate::utf8proc::unicode_property_bits,
             |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
             reovim_base::live_state::arabic_shaping(),
         )
-    }
+    })
 }
 
 // Retired `api/extmark.c`: the host table and the C entry points now live here.
