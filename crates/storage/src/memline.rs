@@ -24,6 +24,7 @@ use core::{
 };
 mod lines;
 pub use lines::{CacheFlags, Lines};
+pub(crate) mod text_blocks;
 
 static LOWEST_MARKED: AtomicI32 = AtomicI32::new(0);
 static RECURSIVE: AtomicI32 = AtomicI32::new(0);
@@ -1795,6 +1796,23 @@ fn find_other_block(
             None
         }
     }
+}
+
+/// Locks and returns the data block of line `n` as [`ml_find_live`] does, but says nothing when it
+/// cannot be read or the tree is wrong.
+fn find_block_quietly(buf: &mut LiveBufferMut<'_>, n: i32) -> Option<BlockId> {
+    if let Some(id) = lines_mut(buf).locked_block_of(n, 0) {
+        return Some(id);
+    }
+    if let Some(id) = lines_mut(buf).locked.take() {
+        unlock_block(buf, id);
+    }
+    let l = lines_mut(buf);
+    let found = l.lock_block_of(n, 0).ok();
+    if found.is_none() {
+        l.top = 0;
+    }
+    found
 }
 
 /// Unlocks the data block `id`, and counts the lines that it got while it was locked above it.

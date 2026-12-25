@@ -1,12 +1,14 @@
 //! Multi-threaded SIMD literal/anchored search over `memline` `DataBlock`s (`WS-M2`).
 //!
-//! Zero-copy: on the main thread we flush any dirty cached line and walk `memline`
-//! block headers (`ml_find_live`), collecting immutable read-only references to
-//! RAM-resident `DataBlock`s. Workers scan disjoint block ranges in parallel with
-//! `memchr`/`memmem` SIMD, merging results in deterministic ascending `(lnum, col)`
-//! order while honoring `<C-c>` cancellation via a shared `AtomicBool`.
+//! Zero-copy: the main thread takes the blocks of a buffer in batches, with or without a swap file
+//! (`memline::text_blocks` says what keeps them in place). Workers scan disjoint block ranges of a
+//! batch in parallel with `memchr`/`memmem` SIMD, merging results in deterministic ascending
+//! `(lnum, col)` order. Between two batches the main thread looks for `<C-c>`.
 
-use crate::memline::{self, DATA_HEADER_BYTES, DataHeader, MASK};
+use crate::memline::{
+    self,
+    text_blocks::{self, Batch, BlockCursor, BlockView, NoBatch},
+};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use memchr::memmem::Finder;
@@ -160,51 +162,8 @@ pub enum ScanOutcome<T> {
     Fallback,
 }
 
-/// Immutable, lifetime-bound view of a RAM-resident `memline` `DataBlock`.
-/// Automatically `Send + Sync` so worker threads can scan disjoint blocks in safe Rust.
-#[derive(Clone, Copy)]
-struct BlockView<'a> {
-    raw: &'a [u8],
-    text_start: usize,
-    indices: &'a [[u8; 4]],
-    low: i32,
-    scan_lo: i32,
-    scan_hi: i32,
-}
-
-impl<'a> BlockView<'a> {
-    #[inline]
-    fn byte_len(&self) -> usize {
-        self.raw.len() - self.text_start
-    }
-
-    #[inline]
-    fn block_text(&self) -> &'a [u8] {
-        &self.raw[self.text_start..]
-    }
-
-    /// Where the line `lnum` of this block is in `raw`, with its NUL. Later lines come before it.
-    #[inline]
-    fn line_span(&self, lnum: i32) -> core::ops::Range<usize> {
-        let index = (lnum - self.low) as usize;
-        let start_of = |index: usize| (u32::from_ne_bytes(self.indices[index]) & MASK) as usize;
-        let end = index.checked_sub(1).map_or(self.raw.len(), start_of);
-        start_of(index)..end.min(self.raw.len())
-    }
-
-    /// Extracts line slice (without trailing NUL) for `lnum` inside this block.
-    #[inline]
-    fn line_bytes(&self, lnum: i32) -> &'a [u8] {
-        let raw_line = self.raw.get(self.line_span(lnum)).unwrap_or_default();
-        if raw_line.first() == Some(&0) {
-            &[]
-        } else {
-            &raw_line[..raw_line.len().saturating_sub(1)]
-        }
-    }
-}
-
-/// Main-thread interrupt poller: reads the pending input, then `got_int`.
+/// Main-thread interrupt poller for the scan of a `LargeFileSearchSnapshot`, which owns its text:
+/// reads the pending input, then `got_int`.
 struct MainInterruptGuard;
 
 impl MainInterruptGuard {
@@ -334,70 +293,6 @@ fn worker_count(total_lines: i32, total_bytes: usize, num_blocks: usize) -> usiz
     } else {
         avail
     }
-}
-
-/// Collects immutable `BlockView` slices for `[start_lnum..=end_lnum]` on the main thread.
-fn collect_blocks<'a>(
-    buf: &'a mut LiveBufferMut<'_>,
-    start_lnum: i32,
-    end_lnum: i32,
-) -> Option<(Vec<BlockView<'a>>, usize)> {
-    if start_lnum > end_lnum || start_lnum < 1 {
-        return Some((Vec::new(), 0));
-    }
-    let l = memline::lines_mut(buf);
-    // Blocks that are not locked can leave memory once there is a swap file. Fall back to
-    // sequential search.
-    if l.file.as_ref()?.is_open() {
-        return None;
-    }
-    let hi_limit = end_lnum.min(l.count());
-    if start_lnum > hi_limit {
-        return Some((Vec::new(), 0));
-    }
-    // Commits a changed cached line into its block.
-    memline::ml_flush_live(buf, false);
-
-    let est_blocks = ((hi_limit - start_lnum) as usize / 64).max(16);
-    let mut found = Vec::with_capacity(est_blocks);
-    let mut cur = start_lnum;
-    while cur <= hi_limit {
-        let id = memline::ml_find_live(buf, cur, 0x13)?;
-        let l = memline::lines_mut(buf);
-        let (low, high) = (l.low, l.high);
-        if high < cur || low > cur {
-            return None;
-        }
-        found.push((id, low, high, cur));
-        cur = high.saturating_add(1);
-    }
-
-    // All blocks are loaded: from here on the file is only read, also by the worker threads.
-    let file = memline::lines_mut(buf).file.as_deref()?;
-    if file.is_open() {
-        return None;
-    }
-    let mut total_bytes: usize = 0;
-    let mut blocks = Vec::with_capacity(found.len());
-    for (id, low, high, cur) in found {
-        let data = file.block(id).data();
-        let header = DataHeader::read(data)?;
-        let raw = data.get(..header.end as usize)?;
-        let text_start = header.start as usize;
-        let byte_len = raw.len().checked_sub(text_start)?;
-        let line_count = (high - low + 1) as usize;
-        let indices = raw.get(DATA_HEADER_BYTES..)?.as_chunks().0;
-        total_bytes = total_bytes.saturating_add(byte_len);
-        blocks.push(BlockView {
-            raw,
-            text_start,
-            indices: indices.get(..line_count)?,
-            low,
-            scan_lo: cur.max(low),
-            scan_hi: hi_limit.min(high),
-        });
-    }
-    Some((blocks, total_bytes))
 }
 
 /// Case-insensitive ASCII substring search using `memchr2` SIMD on the first byte.
@@ -583,12 +478,11 @@ fn scan_block_chunk_all(
     matcher: &PreparedMatcher<'_>,
     cancel: &AtomicBool,
     fallback: &AtomicBool,
-    main_guard: Option<&MainInterruptGuard>,
     deadline: Option<std::time::Instant>,
 ) -> Vec<LineHit> {
     let mut hits = Vec::new();
     for (bi, blk) in blocks.iter().enumerate() {
-        if (bi & 63) == 0 && should_stop(main_guard, deadline, cancel, fallback) {
+        if (bi & 63) == 0 && should_stop(None, deadline, cancel, fallback) {
             break;
         }
         match matcher.block_may_match(blk.block_text()) {
@@ -991,27 +885,39 @@ pub fn scan_matching_lines(
         };
         return scan_large_file_all(&snap, pat, &main_guard, deadline);
     }
-    let Some((blocks, total_bytes)) = collect_blocks(buf, start_lnum, end_lnum) else {
-        return ScanOutcome::Fallback;
-    };
-    if blocks.is_empty() {
-        return ScanOutcome::Done(Vec::new());
-    }
-    let total_lines = end_lnum.saturating_sub(start_lnum).saturating_add(1);
-    let n_workers = worker_count(total_lines, total_bytes, blocks.len());
     let matcher = PreparedMatcher::new(pat);
+    let mut cursor = BlockCursor::all(start_lnum, end_lnum);
+    let mut all = Vec::new();
+    while !cursor.is_done() {
+        if text_blocks::interrupted(buf) {
+            return ScanOutcome::Interrupted;
+        }
+        let batch = match cursor.next_batch(buf) {
+            Ok(batch) => batch,
+            Err(NoBatch::End) => break,
+            Err(NoBatch::Lost) => return ScanOutcome::Fallback,
+        };
+        match scan_batch_all(&batch, &matcher, deadline) {
+            ScanOutcome::Done(hits) if all.is_empty() => all = hits,
+            ScanOutcome::Done(hits) => all.extend(hits),
+            outcome => return outcome,
+        }
+    }
+    ScanOutcome::Done(all)
+}
+
+fn scan_batch_all(
+    batch: &Batch<'_>,
+    matcher: &PreparedMatcher<'_>,
+    deadline: Option<std::time::Instant>,
+) -> ScanOutcome<Vec<LineHit>> {
+    let blocks = &batch.blocks;
+    let n_workers = worker_count(batch.lines, batch.bytes, blocks.len());
     let cancel = AtomicBool::new(false);
     let fallback = AtomicBool::new(false);
 
     if n_workers == 1 {
-        let hits = scan_block_chunk_all(
-            &blocks,
-            &matcher,
-            &cancel,
-            &fallback,
-            Some(&main_guard),
-            deadline,
-        );
+        let hits = scan_block_chunk_all(blocks, matcher, &cancel, &fallback, deadline);
         if cancel.load(Ordering::Relaxed) {
             return ScanOutcome::Interrupted;
         }
@@ -1021,24 +927,16 @@ pub fn scan_matching_lines(
         return ScanOutcome::Done(hits);
     }
 
-    let chunks = partition_by_weight(&blocks, n_workers, BlockView::byte_len);
+    let chunks = partition_by_weight(blocks, n_workers, BlockView::byte_len);
     let mut results: Vec<Vec<LineHit>> = Vec::with_capacity(chunks.len());
     std::thread::scope(|s| {
         let mut handles = Vec::with_capacity(chunks.len().saturating_sub(1));
         for chunk in &chunks[1..] {
-            let m = &matcher;
             let c = &cancel;
             let fb = &fallback;
-            handles.push(s.spawn(move || scan_block_chunk_all(chunk, m, c, fb, None, deadline)));
+            handles.push(s.spawn(move || scan_block_chunk_all(chunk, matcher, c, fb, deadline)));
         }
-        let first = scan_block_chunk_all(
-            chunks[0],
-            &matcher,
-            &cancel,
-            &fallback,
-            Some(&main_guard),
-            deadline,
-        );
+        let first = scan_block_chunk_all(chunks[0], matcher, &cancel, &fallback, deadline);
         results.push(first);
         for h in handles {
             match h.join() {
@@ -1062,7 +960,8 @@ pub fn scan_matching_lines(
     ScanOutcome::Done(merged)
 }
 
-/// Lines in the first window of [`find_first_matching_line`], and the factor each later one grows by.
+/// Lines of a large file in the first window of [`find_first_matching_line`], and the factor each
+/// later one grows by.
 const FIRST_WINDOW_LINES: i32 = 64;
 const WINDOW_GROWTH: i32 = 4;
 
@@ -1099,8 +998,35 @@ pub fn find_first_matching_line(
     pat: SimplePattern<'_>,
     deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Option<i32>> {
-    for (lo, hi) in search_windows(start_lnum, end_lnum, dir) {
-        match find_first_in_window(buf, lo, hi, dir, pat, deadline) {
+    let passed = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
+    if crate::large_file::is_active(buf.as_ref()) {
+        for (lo, hi) in search_windows(start_lnum, end_lnum, dir) {
+            if passed() {
+                return ScanOutcome::Interrupted;
+            }
+            let Some(snap) = take_large_file_snapshot(buf.as_ptr(), lo, hi) else {
+                return ScanOutcome::Fallback;
+            };
+            match find_large_file_first(&snap, dir, pat, &MainInterruptGuard, deadline) {
+                ScanOutcome::Done(None) => {}
+                outcome => return outcome,
+            }
+        }
+        return ScanOutcome::Done(None);
+    }
+    let forward = dir >= 0;
+    let matcher = PreparedMatcher::new(pat);
+    let mut cursor = BlockCursor::nearest_first(start_lnum, end_lnum, forward);
+    while !cursor.is_done() {
+        if passed() || text_blocks::interrupted(buf) {
+            return ScanOutcome::Interrupted;
+        }
+        let batch = match cursor.next_batch(buf) {
+            Ok(batch) => batch,
+            Err(NoBatch::End) => break,
+            Err(NoBatch::Lost) => return ScanOutcome::Fallback,
+        };
+        match find_first_in_batch(&batch, forward, &matcher, deadline) {
             ScanOutcome::Done(None) => {}
             outcome => return outcome,
         }
@@ -1108,38 +1034,18 @@ pub fn find_first_matching_line(
     ScanOutcome::Done(None)
 }
 
-/// Finds the first matching line of one window using parallel SIMD.
+/// Finds the first matching line of one batch using parallel SIMD.
 ///
-/// Uses an atomic `best_block_idx` bound so workers immediately prune blocks worse
-/// than an already-found match.
-fn find_first_in_window(
-    buf: &mut LiveBufferMut<'_>,
-    start_lnum: i32,
-    end_lnum: i32,
-    dir: i32,
-    pat: SimplePattern<'_>,
+/// Uses an atomic `best_block` bound so workers immediately prune blocks worse than an
+/// already-found match.
+fn find_first_in_batch(
+    batch: &Batch<'_>,
+    forward: bool,
+    matcher: &PreparedMatcher<'_>,
     deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Option<i32>> {
-    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-        return ScanOutcome::Interrupted;
-    }
-    let main_guard = MainInterruptGuard;
-    if crate::large_file::is_active(buf.as_ref()) {
-        let Some(snap) = take_large_file_snapshot(buf.as_ptr(), start_lnum, end_lnum) else {
-            return ScanOutcome::Fallback;
-        };
-        return find_large_file_first(&snap, dir, pat, &main_guard, deadline);
-    }
-    let Some((blocks, total_bytes)) = collect_blocks(buf, start_lnum, end_lnum) else {
-        return ScanOutcome::Fallback;
-    };
-    if blocks.is_empty() {
-        return ScanOutcome::Done(None);
-    }
-    let forward = dir >= 0;
-    let total_lines = end_lnum.saturating_sub(start_lnum).saturating_add(1);
-    let n_workers = worker_count(total_lines, total_bytes, blocks.len());
-    let matcher = PreparedMatcher::new(pat);
+    let blocks = &batch.blocks;
+    let n_workers = worker_count(batch.lines, batch.bytes, blocks.len());
     let cancel = AtomicBool::new(false);
     let fallback = AtomicBool::new(false);
 
@@ -1147,15 +1053,12 @@ fn find_first_in_window(
     // for backward search, larger is better (init = 0, stored as block_idx + 1).
     let best_block = AtomicUsize::new(if forward { usize::MAX } else { 0 });
 
-    let scan_range = |base_idx: usize,
-                      slice: &[BlockView<'_>],
-                      main_ctrl: Option<&MainInterruptGuard>|
-     -> Option<i32> {
+    let scan_range = |base_idx: usize, slice: &[BlockView<'_>]| -> Option<i32> {
         let len = slice.len();
         for step in 0..len {
             let local_i = if forward { step } else { len - 1 - step };
             let global_i = base_idx + local_i;
-            if (step & 63) == 0 && should_stop(main_ctrl, deadline, &cancel, &fallback) {
+            if (step & 63) == 0 && should_stop(None, deadline, &cancel, &fallback) {
                 return None;
             }
             let cur_best = best_block.load(Ordering::Relaxed);
@@ -1204,7 +1107,7 @@ fn find_first_in_window(
     };
 
     if n_workers == 1 {
-        let hit = scan_range(0, &blocks, Some(&main_guard));
+        let hit = scan_range(0, blocks);
         if cancel.load(Ordering::Relaxed) {
             return ScanOutcome::Interrupted;
         }
@@ -1214,7 +1117,7 @@ fn find_first_in_window(
         return ScanOutcome::Done(hit);
     }
 
-    let chunks = partition_by_weight(&blocks, n_workers, BlockView::byte_len);
+    let chunks = partition_by_weight(blocks, n_workers, BlockView::byte_len);
     let mut base_offsets = Vec::with_capacity(chunks.len());
     let mut off = 0usize;
     for ch in &chunks {
@@ -1225,7 +1128,7 @@ fn find_first_in_window(
     let mut chunk_hits: Vec<Option<i32>> = vec![None; chunks.len()];
     std::thread::scope(|s| {
         // Assign the highest-priority chunk (chunk 0 for forward, last chunk for backward)
-        // to the main thread so it can also poll `<C-c>` while finding early hits first.
+        // to the main thread, which finds early hits first.
         let main_idx = if forward { 0 } else { chunks.len() - 1 };
         let mut handles = Vec::with_capacity(chunks.len() - 1);
         for (ci, (&ch, &bo)) in chunks.iter().zip(base_offsets.iter()).enumerate() {
@@ -1233,10 +1136,9 @@ fn find_first_in_window(
                 continue;
             }
             let sr = &scan_range;
-            handles.push((ci, s.spawn(move || sr(bo, ch, None))));
+            handles.push((ci, s.spawn(move || sr(bo, ch))));
         }
-        chunk_hits[main_idx] =
-            scan_range(base_offsets[main_idx], chunks[main_idx], Some(&main_guard));
+        chunk_hits[main_idx] = scan_range(base_offsets[main_idx], chunks[main_idx]);
         for (ci, h) in handles {
             match h.join() {
                 Ok(res) => chunk_hits[ci] = res,

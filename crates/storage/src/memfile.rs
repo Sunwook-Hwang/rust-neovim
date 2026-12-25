@@ -717,6 +717,16 @@ impl MemFile {
         self.slab[id.slot()].as_ref().expect("live block")
     }
 
+    /// Block `id` if it still is block `number`: it may have been released since, and its place
+    /// taken.
+    #[inline]
+    pub(crate) fn resident(&self, id: BlockId, number: BlockNr) -> Option<&Block> {
+        self.slab
+            .get(id.slot())?
+            .as_ref()
+            .filter(|block| block.number == number)
+    }
+
     /// # Panics
     /// If the block was freed.
     #[inline]
@@ -1581,5 +1591,21 @@ mod tests {
         let runs: Vec<_> = m.free.iter().map(|run| (run.number, run.pages)).collect();
         assert_eq!(runs, [(1, 2), (3, 1)]);
         assert_eq!(m.dirty(), Dirty::Yes);
+    }
+
+    #[test]
+    fn a_released_block_is_not_taken_for_the_one_in_its_place() {
+        let path = TempPath::new();
+        let mut m = path.create();
+        let first = filled(&mut m, false, 1, b'a');
+        let number = m.block(first).number();
+        assert!(m.resident(first, number).is_some());
+        assert!(matches!(m.release(0), Some(Ok(true))));
+        assert!(m.resident(first, number).is_none());
+
+        let second = filled(&mut m, false, 1, b'b');
+        assert_eq!(second, first, "the place is used again");
+        assert!(m.resident(first, number).is_none());
+        assert!(m.resident(second, m.block(second).number()).is_some());
     }
 }
