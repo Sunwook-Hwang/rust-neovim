@@ -96,27 +96,6 @@ fn check_cursor_win(win: LiveWindow<'_>) {
     unsafe { check_cursor(win.as_ptr()) };
 }
 
-fn var2fpos_win(
-    arg: &Value,
-    lnum: bool,
-    number: &mut i32,
-    charcol: bool,
-    win: LiveWindow<'_>,
-) -> Option<(Position, bool)> {
-    // SAFETY: `arg` is a live `Value`, `win` is live, and non-null `fp` points to a live `Position`.
-    unsafe {
-        let fp = position::reovim_var2fpos(arg, lnum, number, charcol, win.as_ptr().cast());
-        if fp.is_null() {
-            None
-        } else {
-            Some((
-                *fp,
-                fp.cast::<reovim_base::Position>() == win.field_ptr(win::CURSOR),
-            ))
-        }
-    }
-}
-
 fn ml_find_line_or_offset_buf(buf: LiveBuffer<'_>, line: i32, offset: Option<&mut i32>) -> i32 {
     let off_ptr = offset.map_or(ptr::null_mut(), ptr::from_mut);
     // SAFETY: `buf` is a live `buf_T*` on the editor main thread.
@@ -154,39 +133,6 @@ fn buf_convert_idx(buf: LiveBuffer<'_>, line: i32, col: i32, conv: BufIndexConv)
         }
         BufIndexConv::CharToByte => {
             parser::charidx_to_byteidx_bytes(bytes, col, |rest| cluster_len_bytes(rest, arabic))
-        }
-    })
-}
-
-fn virtual_col_extra(win: LiveWindow<'_>, buf: LiveBuffer<'_>, pos: Position) -> i32 {
-    let arabic = crate::value::mbyte::arabic_shaping();
-    crate::storage::memline::native::with_buf_line(buf, pos.line, |line| {
-        let Some(tail) = line.get(pos.column as usize..) else {
-            return 0;
-        };
-        if tail.is_empty() {
-            return 0;
-        }
-        let virtcol = win.read(win::VIRTUAL_COLUMN);
-        // SAFETY: `win` is live and `tail` is within `ml_get_buf`'s NUL-terminated line buffer.
-        let tab_size = unsafe {
-            if !funcs_retired::native::virtual_active(win.as_ptr()) {
-                return 0;
-            }
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_win_chartabsize(
-                win.as_ptr(),
-                tail.as_ptr().cast_mut(),
-                virtcol - pos.added,
-            )
-        };
-        if pos.added < tab_size {
-            return 0;
-        }
-        let length = cluster_len_bytes(tail, arabic);
-        if tail.len() == length {
-            length as i32
-        } else {
-            0
         }
     })
 }
@@ -273,7 +219,12 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
             pos
         })
     } else {
-        curwin.and_then(|cw| var2fpos_win(&args[0], true, &mut number, charcol, cw).map(|(p, _)| p))
+        curwin
+            .and_then(|cw| position::var2fpos(&args[0], true, charcol, cw))
+            .map(|(position, file)| {
+                number = file.unwrap_or(number);
+                position
+            })
     };
 
     let (line, col, added) = match resolved_pos {
@@ -489,10 +440,9 @@ fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
         return;
     };
     let buf_num = buf.number();
-    let mut number = buf_num;
     let mut col = 0;
-    if let Some((pos, is_cursor)) = var2fpos_win(&args[0], false, &mut number, charcol, window)
-        && number == buf_num
+    if let Some((pos, file)) = position::var2fpos(&args[0], false, charcol, window)
+        && file.is_none_or(|file| file == buf_num)
     {
         if pos.column == i32::MAX {
             col = if pos.line <= buf.line_count() {
@@ -504,9 +454,6 @@ fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
             };
         } else {
             col = pos.column + 1;
-            if is_cursor {
-                col += virtual_col_extra(window, buf, pos);
-            }
         }
     }
     safe_tv::set_number(ret, i64::from(col));
@@ -531,7 +478,6 @@ pub unsafe extern "C" fn reovim_get_optional_window(args: *mut Value, index: i32
 pub fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
     let curwin = crate::value::window::host::curwin_live();
     let win_id = args.get(1).map(|arg1| safe_tv::number_or_zero(arg1) as i32);
-    let mut number = 0;
     let line = if let Some(id) = win_id {
         if let Some(win) = win_by_id_live(id) {
             let split_keep_not_cursor = reovim_base::option_values::SPLITKEEP.first_byte() != b'c';
@@ -541,8 +487,7 @@ pub fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
                 reovim_base::editor_globals::set_skip_update_topline(true);
             }
             check_cursor_win(win);
-            let lnum =
-                var2fpos_win(&args[0], true, &mut number, false, win).map_or(0, |(p, _)| p.line);
+            let lnum = position::var2fpos(&args[0], true, false, win).map_or(0, |(p, _)| p.line);
             reovim_base::editor_globals::set_skip_update_topline(false);
             lnum
         } else {
@@ -550,7 +495,7 @@ pub fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
         }
     } else {
         curwin.map_or(0, |cw| {
-            var2fpos_win(&args[0], true, &mut number, false, cw).map_or(0, |(p, _)| p.line)
+            position::var2fpos(&args[0], true, false, cw).map_or(0, |(p, _)| p.line)
         })
     };
     safe_tv::set_number(ret, i64::from(line));

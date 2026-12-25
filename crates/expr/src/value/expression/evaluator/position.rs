@@ -149,108 +149,77 @@ fn parse_name_target(name: &[u8], dollar: bool) -> Option<NamePosTarget> {
     }
 }
 
-pub(crate) unsafe fn reovim_var2fpos(
-    tv: *const Value,
+/// The position that a value names (`"."`, `"'a"`, `[lnum, col]`...) in the buffer of `window`, and
+/// the number of its file if it is a global mark. `dollar` as in `line()`: `"$"` is the last line.
+pub(crate) fn var2fpos(
+    tv: &Value,
     dollar: bool,
-    number: *mut i32,
     charcol: bool,
-    window: *mut u8,
-) -> *mut Position {
-    // SAFETY: Caller supplies valid `tv`, writable `number` (for uppercase/digit marks),
-    // and live `window` on the editor main thread.
-    unsafe {
-        let Some(tv_ref) = tv.as_ref() else {
-            return ptr::null_mut();
-        };
-        let Some(win_ref) = LiveWindow::from_raw(window.cast()) else {
-            return ptr::null_mut();
-        };
-        let Some(buf_ref) = win_ref.buffer() else {
-            return ptr::null_mut();
-        };
-        let mut fnum_out = None;
-        let resolved = if tv_ref.kind == LIST {
-            var2fpos_list(tv_ref, buf_ref, charcol)
-        } else {
-            let mut buf = [0u8; 65];
-            let Some(name_cstr) = safe_tv::get_string_buf(tv_ref, &mut buf) else {
-                return ptr::null_mut();
+    window: LiveWindow<'_>,
+) -> Option<(Position, Option<i32>)> {
+    let buffer = window.buffer()?;
+    if tv.kind == LIST {
+        return var2fpos_list(tv, buffer, charcol).map(|position| (position, None));
+    }
+    let mut number_text = [0u8; 65];
+    let name = safe_tv::get_string_buf(tv, &mut number_text)?;
+    let position = match parse_name_target(name.to_bytes(), dollar)? {
+        NamePosTarget::Cursor => named_position(window_cursor_pos(window), charcol, buffer)?,
+        NamePosTarget::Visual => {
+            let visual_here = reovim_base::editor_globals::visual_active()
+                && crate::value::window::host::curwin_live() == Some(window);
+            let position = if visual_here {
+                from_base_pos(reovim_base::editor_globals::VISUAL.get())
+            } else {
+                window_cursor_pos(window)
             };
-            match parse_name_target(name_cstr.to_bytes(), dollar) {
-                Some(NamePosTarget::Cursor) => {
-                    let pos = window_cursor_pos(win_ref);
-                    (pos.line != 0).then(|| finalize_charcol(pos, charcol, buf_ref))
-                }
-                Some(NamePosTarget::Visual) => {
-                    let visual_here = reovim_base::editor_globals::visual_active()
-                        && window == hosts::curwin().cast::<u8>();
-                    let pos = if visual_here {
-                        from_base_pos(reovim_base::editor_globals::VISUAL.get())
-                    } else {
-                        window_cursor_pos(win_ref)
-                    };
-                    (pos.line != 0).then(|| finalize_charcol(pos, charcol, buf_ref))
-                }
-                Some(NamePosTarget::Mark { name, write_fnum }) => {
-                    let place = reovim_upcall_l5e_m_place(buf_ref.raw(), win_ref.raw(), name);
-                    let Some((position, file)) = place else {
-                        return ptr::null_mut();
-                    };
-                    let pos = from_base_pos(position);
-                    if pos.line <= 0 {
-                        return ptr::null_mut();
-                    }
-                    if write_fnum {
-                        fnum_out = Some(file);
-                    }
-                    Some(finalize_charcol(pos, charcol, buf_ref))
-                }
-                Some(NamePosTarget::WindowTop) => {
-                    check_cursor(win_ref.as_ptr());
-                    update_top(win_ref.as_ptr());
-                    Some(Position {
-                        line: win_ref.topline().max(1),
-                        column: 0,
-                        added: 0,
-                    })
-                }
-                Some(NamePosTarget::WindowBottom) => {
-                    check_cursor(win_ref.as_ptr());
-                    validate_bottom(win_ref.as_ptr());
-                    let bottom = win_ref.botline();
-                    Some(Position {
-                        line: if bottom > 0 { bottom - 1 } else { 0 },
-                        column: 0,
-                        added: 0,
-                    })
-                }
-                Some(NamePosTarget::LastLine) => Some(Position {
-                    line: buf_ref.line_count(),
-                    column: 0,
-                    added: 0,
-                }),
-                Some(NamePosTarget::LineEnd) => {
-                    let cursor_line = win_ref.read(win::CURSOR).line;
-                    Some(Position {
-                        line: cursor_line,
-                        column: line_length(buf_ref, cursor_line, charcol),
-                        added: 0,
-                    })
-                }
-                None => None,
-            }
-        };
-        let Some(pos_val) = resolved else {
-            return ptr::null_mut();
-        };
-        if let Some(fnum) = fnum_out
-            && let Some(number_slot) = number.as_mut()
-        {
-            *number_slot = fnum;
+            named_position(position, charcol, buffer)?
         }
-        let pos_slot = hosts::position_result_ptr().cast::<Position>();
-        *pos_slot = pos_val;
-        pos_slot
+        NamePosTarget::Mark { name, write_fnum } => {
+            let (position, file) = reovim_upcall_l5e_m_place(buffer.raw(), window.raw(), name)?;
+            if position.line <= 0 {
+                return None;
+            }
+            let position = finalize_charcol(from_base_pos(position), charcol, buffer);
+            return Some((position, write_fnum.then_some(file)));
+        }
+        NamePosTarget::WindowTop => {
+            // SAFETY: `window` is live, on the editor main thread.
+            unsafe {
+                check_cursor(window.as_ptr());
+                update_top(window.as_ptr());
+            }
+            line_start(window.topline().max(1))
+        }
+        NamePosTarget::WindowBottom => {
+            // SAFETY: `window` is live, on the editor main thread.
+            unsafe {
+                check_cursor(window.as_ptr());
+                validate_bottom(window.as_ptr());
+            }
+            line_start((window.botline() - 1).max(0))
+        }
+        NamePosTarget::LastLine => line_start(buffer.line_count()),
+        NamePosTarget::LineEnd => {
+            let line = window.read(win::CURSOR).line;
+            Position {
+                column: line_length(buffer, line, charcol),
+                ..line_start(line)
+            }
+        }
+    };
+    Some((position, None))
+}
+
+fn named_position(position: Position, charcol: bool, buffer: LiveBuffer<'_>) -> Option<Position> {
+    (position.line != 0).then(|| finalize_charcol(position, charcol, buffer))
+}
+
+fn line_start(line: i32) -> Position {
+    Position {
+        line,
+        column: 0,
+        added: 0,
     }
 }
 

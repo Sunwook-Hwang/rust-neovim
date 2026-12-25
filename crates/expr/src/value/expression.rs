@@ -369,14 +369,9 @@ pub fn tv_get_lnum(tv: &Value) -> i32 {
     let before = reovim_base::editor_globals::did_emsg();
     let mut line = safe_tv::number_or_minus_one(tv) as i32;
     if line <= 0 && before == reovim_base::editor_globals::did_emsg() && tv.kind != NUMBER {
-        let window = evaluator::retired::hosts::curwin();
-        let mut file = 0;
-        // SAFETY: the current window is live; the answer is null or a position that stays until the
-        // next look at one.
-        let position = unsafe {
-            evaluator::position::reovim_var2fpos(tv, true, &mut file, false, window.cast()).as_ref()
-        };
-        if let Some(position) = position {
+        let named = crate::value::window::host::curwin_live()
+            .and_then(|window| evaluator::position::var2fpos(tv, true, false, window));
+        if let Some((position, _)) = named {
             line = position.line;
         }
     }

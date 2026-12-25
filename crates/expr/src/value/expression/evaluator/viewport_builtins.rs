@@ -34,22 +34,18 @@ fn resolve_virtcol_bounds(
 ) -> (i32, i32) {
     let mut first: i32 = 0;
     let mut last: i32 = 0;
-    let mut number = buf_ref.number();
     let buf_line_count = buf_ref.line_count();
     let buf_number = buf_ref.number();
 
-    // SAFETY: `window` and `buf_ref` are live editor handles on the main thread;
-    // `reovim_var2fpos` returns null or a valid `Position` pointer, and `getvvcol`
+    // SAFETY: `window` and `buf_ref` are live editor handles on the main thread; `getvvcol`
     // writes into stack locals `first` and `last`.
     let computed = unsafe {
         if check_win_cursor {
             funcs_retired::native::check_cursor(window.as_ptr().cast());
         }
-        let pos =
-            position::reovim_var2fpos(pos_arg, false, &mut number, false, window.as_ptr().cast());
-        if let Some(mut pos_val) = pos.as_ref().copied()
+        if let Some((mut pos_val, file)) = position::var2fpos(pos_arg, false, false, window)
             && pos_val.line <= buf_line_count
-            && number == buf_number
+            && file.is_none_or(|file| file == buf_number)
         {
             let len = if pos_val.column < 0 {
                 0
