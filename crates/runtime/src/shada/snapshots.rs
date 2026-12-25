@@ -194,27 +194,27 @@ pub(super) fn reovim_shada_add_search_pattern(
 pub(super) fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], limit: i32) {
     for slot in (0..Slot::OWN).filter_map(Slot::at) {
         let reg = registers::get(slot);
-        let lines = reg.lines();
-        if reg.is_empty() || (limit >= 0 && lines.len() > limit as usize) {
+        if reg.is_empty() || (limit >= 0 && reg.lines().len() > limit as usize) {
             continue;
         }
-        // The table keeps the text and the extra keys while the entry borrows them: nothing writes
-        // a register until the file is written. A line is laid out as an `ApiString`.
+        let timestamp = reg.timestamp;
+        let extra = reg.additional().cast_mut();
+        let kind = reg.motion;
+        let width = if reg.motion == 2 {
+            reg.width as usize
+        } else {
+            0
+        };
         regs[slot.index()] = Entry {
             owned: false,
-            timestamp: reg.timestamp,
-            extra: reg.additional().cast_mut(),
+            timestamp,
+            extra,
             data: EntryData::Register(Register {
                 name: slot.name(),
-                kind: reg.motion,
-                contents: lines.as_ptr().cast::<ApiString>().cast_mut(),
+                kind,
+                lines: RegisterLines::Borrowed(reg),
                 unnamed: registers::previous() == Some(slot),
-                count: lines.len(),
-                width: if reg.motion == 2 {
-                    reg.width as usize
-                } else {
-                    0
-                },
+                width,
             }),
         };
     }
@@ -233,13 +233,10 @@ pub(super) fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut ent
 }
 pub(super) fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: &mut [u8]) {
     for buf in crate::value::window::host::buffers_live_iter() {
-        let name = buf.read(buf::FULL_NAME);
-        if !name.is_null() {
-            // SAFETY: `LiveBuffer` guarantees non-null `FULL_NAME` is NUL-terminated.
-            let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
-            if reovim_shada_removable(name_cstr, part) {
-                set.insert(buf.as_ptr() as usize);
-            }
+        if let Some(name_cstr) = buf.read_cstr(buf::FULL_NAME)
+            && reovim_shada_removable(name_cstr, part)
+        {
+            set.insert(buf.as_ptr() as usize);
         }
     }
 }

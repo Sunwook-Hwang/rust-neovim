@@ -120,22 +120,6 @@ fn dup_api_string(bytes: &[u8]) -> ApiString {
         size: bytes.len(),
     }
 }
-fn alloc_api_strings(lines: &[&[u8]]) -> *mut ApiString {
-    if lines.is_empty() {
-        return ptr::null_mut();
-    }
-    // SAFETY: Allocates `lines.len()` `ApiString` slots via `xmalloc` (freed by `Entry::drop`).
-    unsafe {
-        let buf = xmalloc(lines.len() * size_of::<ApiString>()).cast::<ApiString>();
-        for (slot, line) in core::slice::from_raw_parts_mut(buf, lines.len())
-            .iter_mut()
-            .zip(lines)
-        {
-            *slot = dup_api_string(line);
-        }
-        buf
-    }
-}
 fn has(fields: u64, index: u32) -> bool {
     fields & (1u64 << index) != 0
 }
@@ -599,8 +583,12 @@ impl<'a> Reader<'a> {
                 if d.lines.is_empty() {
                     return Err(Error::RegLines);
                 }
-                r.count = d.lines.len();
-                r.contents = alloc_api_strings(&d.lines);
+                r.lines = RegisterLines::Owned(
+                    d.lines
+                        .iter()
+                        .map(|line| reovim_base::yank_register::RegisterLine::new(line))
+                        .collect(),
+                );
                 if let Some(unnamed) = d.unnamed {
                     r.unnamed = unnamed;
                 }

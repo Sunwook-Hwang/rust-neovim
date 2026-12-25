@@ -45,7 +45,7 @@ use crate::upcalls_l4_eval::reovim_upcall_l4e_sub_set_replacement as retired_sub
 use reovim_base::jump_list::{FromShada, Jump};
 use reovim_base::{
     registers::{self, Slot},
-    yank_register::{RegisterLine, YankRegister},
+    yank_register::YankRegister,
 };
 use reovim_edit::input::{
     register::op_reg_set, reovim_clr_history as clr_history,
@@ -126,7 +126,7 @@ fn replacement(mut e: Entry, force: bool) {
     }
 }
 fn register(mut e: Entry, force: bool) {
-    let EntryData::Register(r) = e.data else {
+    let EntryData::Register(r) = &mut e.data else {
         return;
     };
     let Some(slot) = Slot::of_name(i32::from(r.name)) else {
@@ -135,23 +135,12 @@ fn register(mut e: Entry, force: bool) {
     if !matches!(r.kind, 0..=2) || !(force || registers::get(slot).timestamp < e.timestamp) {
         return;
     }
-    // SAFETY: The entry owns `count` texts of `size` bytes and a NUL, their array and its extra keys.
-    // They move into the register, and `disarm` keeps the entry from freeing them.
-    let value = unsafe {
-        let lines = if r.contents.is_null() {
-            Vec::new()
-        } else {
-            core::slice::from_raw_parts(r.contents, r.count)
-                .iter()
-                .map(|line| RegisterLine::from_raw(line.data, line.size))
-                .collect()
-        };
-        let mut value = YankRegister::new(r.kind, r.width as i32, e.timestamp, lines);
-        value.set_additional(e.extra);
-        e.disarm();
-        xfree(r.contents.cast());
-        value
-    };
+    let lines = r.lines.take_owned();
+    let mut value = YankRegister::new(r.kind, r.width as i32, e.timestamp, lines);
+    // SAFETY: `e` owns its `extra` ShaDa keys allocation, which transfers into `value`.
+    unsafe {
+        value.set_additional(mem::replace(&mut e.extra, ptr::null_mut()));
+    }
     op_reg_set(r.name as i8, value, r.unnamed);
 }
 /// The number of the buffer `mark` is in, or 0 and the name of its file. The name is dropped when

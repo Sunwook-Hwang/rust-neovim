@@ -183,10 +183,10 @@ fn pack_history_payload(
     out.write_raw(extra_bytes);
 }
 
-fn pack_register_payload(
+fn pack_register_payload<'a>(
     out: &mut MsgPackVec,
     r: &Register,
-    lines: &[&[u8]],
+    lines: impl ExactSizeIterator<Item = &'a [u8]>,
     extra_count: u32,
     extra_bytes: &[u8],
 ) {
@@ -372,13 +372,16 @@ fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
                 pack_history_payload(out, h.kind, &h.bytes, h.separator, extra_count, extra_bytes);
             }
             EntryData::Register(r) => {
-                let contents = if r.count > 0 && !r.contents.is_null() {
-                    core::slice::from_raw_parts(r.contents, r.count)
-                } else {
-                    &[]
-                };
-                let lines: Vec<&[u8]> = contents.iter().map(|&s| api_bytes(s)).collect();
-                pack_register_payload(out, r, &lines, extra_count, extra_bytes);
+                pack_register_payload(
+                    out,
+                    r,
+                    r.lines
+                        .as_slice()
+                        .iter()
+                        .map(reovim_base::yank_register::RegisterLine::as_bytes),
+                    extra_count,
+                    extra_bytes,
+                );
             }
             EntryData::Variable(var) => {
                 let blob = var.value.kind == 10;
@@ -622,8 +625,7 @@ mod tests {
         let minimal = Register {
             name: b'a',
             kind: 0,
-            contents: ptr::null_mut(),
-            count: 1,
+            lines: RegisterLines::Owned(Vec::new()),
             unnamed: false,
             width: 0,
         };
@@ -632,12 +634,12 @@ mod tests {
             kind: 2,
             unnamed: true,
             width: 12,
-            ..minimal
+            ..minimal.clone()
         };
         assert_eq!(register_map_len(&full, 3), 8);
 
         let mut out = MsgPackVec::new();
-        pack_register_payload(&mut out, &minimal, &[b"x"], 0, &[]);
+        pack_register_payload(&mut out, &minimal, [b"x".as_slice()].into_iter(), 0, &[]);
         // fixmap(2): "rc" -> [bin("x")], "n" -> 'a'
         assert_eq!(
             out.as_slice(),

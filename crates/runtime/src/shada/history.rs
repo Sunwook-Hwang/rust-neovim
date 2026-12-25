@@ -10,6 +10,7 @@ use core::{
     hash::{BuildHasherDefault, Hasher},
     mem,
 };
+use reovim_base::yank_register::{RegisterLine, YankRegister};
 use reovim_ui::api::helpers::{api_free_dict, api_free_string};
 use std::{collections::HashMap, rc::Rc};
 
@@ -45,14 +46,34 @@ pub(super) struct History {
     pub bytes: Rc<[u8]>,
     pub separator: u8,
 }
-#[repr(C)]
-#[derive(Copy, Clone)]
+#[derive(Clone)]
+pub(super) enum RegisterLines {
+    Owned(Vec<RegisterLine>),
+    Borrowed(Rc<YankRegister>),
+}
+
+impl RegisterLines {
+    pub(super) fn as_slice(&self) -> &[RegisterLine] {
+        match self {
+            Self::Owned(lines) => lines,
+            Self::Borrowed(reg) => reg.lines(),
+        }
+    }
+
+    pub(super) fn take_owned(&mut self) -> Vec<RegisterLine> {
+        match mem::replace(self, Self::Owned(Vec::new())) {
+            Self::Owned(lines) => lines,
+            Self::Borrowed(reg) => reg.lines().to_vec(),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(super) struct Register {
     pub name: u8,
     pub kind: i32,
-    pub contents: *mut ApiString,
+    pub lines: RegisterLines,
     pub unnamed: bool,
-    pub count: usize,
     pub width: usize,
 }
 #[repr(C)]
@@ -120,9 +141,8 @@ impl EntryData {
             5 => Self::Register(Register {
                 name: 0,
                 kind: 0,
-                contents: ptr::null_mut(),
+                lines: RegisterLines::Owned(Vec::new()),
                 unnamed: false,
-                count: 0,
                 width: 0,
             }),
             6 => Self::Variable(Variable {
@@ -230,14 +250,7 @@ impl Drop for Entry {
                 EntryData::Search(s) => api_free_string(s.pattern),
                 EntryData::Substitution(p) => xfree(p.cast()),
                 EntryData::History(h) => xfree(h.text.cast()),
-                EntryData::Register(r) => {
-                    if r.count > 0 && !r.contents.is_null() {
-                        for &item in core::slice::from_raw_parts(r.contents, r.count) {
-                            api_free_string(item);
-                        }
-                    }
-                    xfree(r.contents.cast());
-                }
+                EntryData::Register(_) => {}
                 EntryData::Variable(v) => {
                     xfree(v.name.cast());
                     tv_clear(&raw mut v.value);
