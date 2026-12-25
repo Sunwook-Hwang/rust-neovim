@@ -201,7 +201,9 @@ pub unsafe extern "C" fn object_to_color(
                     let mut dummy = 0;
                     crate::highlight_group::retired::name_to_color(text.data, &mut dummy)
                 } else {
-                    crate::highlight_group::retired::name_to_ctermcolor(text.data)
+                    // Like the C string, the name ends at its first NUL.
+                    let name = text_bytes.split(|&b| b == 0).next().unwrap_or_default();
+                    crate::highlight_group::retired::name_to_ctermcolor_bytes(name)
                 };
                 if color < 0 {
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(

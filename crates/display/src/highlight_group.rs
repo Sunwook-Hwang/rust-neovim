@@ -395,11 +395,7 @@ fn find_cterm_color_index(name: &[u8]) -> Option<usize> {
         .rposition(|entry| entry.eq_ignore_ascii_case(name))
 }
 
-/// # Safety
-/// Name is NUL-terminated; host references native color names and terminal lookup.
-pub unsafe extern "C" fn reovim_name_to_ctermcolor(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated color name.
-    let name_bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
+pub fn name_to_ctermcolor_bytes(name_bytes: &[u8]) -> i32 {
     let Some(i) = find_cterm_color_index(name_bytes) else {
         return -1;
     };
