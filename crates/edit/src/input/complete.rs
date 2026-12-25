@@ -1811,15 +1811,9 @@ pub(crate) mod host {
 
     #[inline]
     fn has_chartab_flag(c: i32, mask: u32, multi: bool) -> bool {
-        // SAFETY: `chartab()` points to the initialized 256-byte `g_chartab` table.
-        unsafe {
-            crate::text::reovim_text_chartab(
-                c,
-                crate::value::expression::text::chartab(),
-                mask,
-                multi,
-            )
-        }
+        crate::value::mbyte::with_chartab(|table| {
+            crate::text::chartab_has_mask(c, table, mask, multi)
+        })
     }
 
     #[inline]

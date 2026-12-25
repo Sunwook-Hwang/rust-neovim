@@ -343,20 +343,6 @@ pub unsafe fn reovim_text_chartab(c: i32, table: *const u8, mask: u32, multi: bo
     let table = unsafe { &*table.cast::<[u8; 256]>() };
     chartab_has_mask(c, table, mask, multi)
 }
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe fn reovim_text_fname(c: i32, table: *const u8) -> bool {
-    if matches!(c, 44 | 32 | 64 | 58) || c >= 256 {
-        return true;
-    }
-    if c <= 0 {
-        return false;
-    }
-    // SAFETY: caller guarantees `table` has 256 readable bytes and `0 < c < 256`.
-    let table = unsafe { &*table.cast::<[u8; 256]>() };
-    is_fname_char(c, table)
-}
 #[inline]
 fn hexchar_bytes(out: &mut [u8], c: i32) -> usize {
     let digits = if c > 0xffff {

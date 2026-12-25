@@ -32,7 +32,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
-    pub fn reovim_upcall_l3_text_fname(c: i32) -> bool;
+    pub safe fn reovim_upcall_l3_text_fname(c: i32) -> bool;
     pub fn reovim_upcall_l3_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
     pub fn reovim_upcall_l2s_ml_open(b: *mut c_void) -> i32;
     pub safe fn reovim_upcall_l2s_storage_open_file(
@@ -161,8 +161,8 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_i_native_tabstop() -> i32;
     // L3 regex engine upcalls.
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
-    pub fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
-    pub fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
+    pub safe fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
+    pub safe fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
     pub fn reovim_upcall_l4e_t_vim_iswordp_buf(p: *const u8, buf: *const c_void) -> bool;
     pub fn reovim_upcall_l3_regex_mark_position(
         buf: *mut c_void,

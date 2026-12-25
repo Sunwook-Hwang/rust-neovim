@@ -1094,24 +1094,21 @@ fn collection_atom(flags: &mut i32, c: i32, extra: i32) -> Option<usize> {
                         }
                         for cu in 1..=last {
                             let byte = cu as u8;
-                            // SAFETY: Locale/buffer-dependent character class queries run on the editor thread.
-                            let matches = unsafe {
-                                match class {
-                                    0 => byte.is_ascii_alphanumeric(),
-                                    1 => byte.is_ascii_alphabetic(),
-                                    3 => byte.is_ascii_control(),
-                                    4 => byte.is_ascii_digit(),
-                                    5 => byte.is_ascii_graphic(),
-                                    6 => super::is_lower(cu) && cu != 170 && cu != 186,
-                                    7 => super::is_print(cu),
-                                    8 => byte.is_ascii_punctuation(),
-                                    10 => super::is_upper(cu),
-                                    11 => byte.is_ascii_hexdigit(),
-                                    16 => super::is_ident(cu),
-                                    17 => super::is_word(cu),
-                                    18 => super::reovim_regex_is_file(cu),
-                                    _ => false,
-                                }
+                            let matches = match class {
+                                0 => byte.is_ascii_alphanumeric(),
+                                1 => byte.is_ascii_alphabetic(),
+                                3 => byte.is_ascii_control(),
+                                4 => byte.is_ascii_digit(),
+                                5 => byte.is_ascii_graphic(),
+                                6 => super::is_lower(cu) && cu != 170 && cu != 186,
+                                7 => super::is_print(cu),
+                                8 => byte.is_ascii_punctuation(),
+                                10 => super::is_upper(cu),
+                                11 => byte.is_ascii_hexdigit(),
+                                16 => super::is_ident(cu),
+                                17 => super::is_word(cu),
+                                18 => super::reovim_regex_is_file(cu),
+                                _ => false,
                             };
                             if matches {
                                 regmbc(cu);

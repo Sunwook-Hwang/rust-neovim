@@ -99,11 +99,11 @@ table_callback!(
     ee::rpc_builtins::rpc_builtins_funcs_retired::f_windowsversion
 );
 
-e!(
-    reovim_upcall_l3_text_fname,
-    (c: i32) -> bool,
-    reovim_base::text::reovim_text_fname(c, crate::value::expression::text::chartab())
-);
+/// `vim_is_fname_char()` for the spell checker.
+#[unsafe(export_name = "reovim_upcall_l3_text_fname")]
+pub extern "C-unwind" fn reovim_upcall_l3_text_fname(c: i32) -> bool {
+    crate::value::expression::text::retired::vim_is_fname_char(c)
+}
 
 pub use c6b::*;
 
@@ -297,30 +297,16 @@ mod c6b {
 }
 
 // L3 regex shims into the expression text/evaluator code.
-/// # Safety
-/// Checks `is_ident` via `reovim_text_chartab`.
+/// `vim_isIDc()` for the regexp engine.
 #[unsafe(export_name = "reovim_upcall_l3_regex_is_ident")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool {
-    // SAFETY: uses process-lifetime `crate::value::expression::text::chartab()`.
-    unsafe {
-        crate::text::reovim_text_chartab(c, crate::value::expression::text::chartab(), 0x20, false)
-    }
+pub extern "C-unwind" fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool {
+    crate::value::expression::text::retired::is_id_char(c)
 }
 
-/// # Safety
-/// Checks `vim_isfilec` via `crate::value::expression::text::chartab()`.
+/// `vim_isfilec()` for the regexp engine.
 #[unsafe(export_name = "reovim_upcall_l3_regex_is_file")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_is_file(c: i32) -> bool {
-    // SAFETY: `c` in `1..0x100` indexes the 256-byte `chartab`.
-    unsafe {
-        if c >= 0x100 {
-            return true;
-        }
-        if c <= 0 {
-            return false;
-        }
-        (*crate::value::expression::text::chartab().add(c as usize) & 0x40) != 0
-    }
+pub extern "C-unwind" fn reovim_upcall_l3_regex_is_file(c: i32) -> bool {
+    crate::value::expression::text::retired::vim_isfilec(c)
 }
 
 /// # Safety

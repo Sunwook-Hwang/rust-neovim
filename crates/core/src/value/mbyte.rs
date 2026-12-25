@@ -5,7 +5,7 @@ pub mod retired;
 use super::*;
 use crate::{grapheme, unicode, utf8, utf8proc};
 #[inline]
-pub(crate) fn with_chartab<R>(f: impl FnOnce(&[u8; 256]) -> R) -> R {
+pub fn with_chartab<R>(f: impl FnOnce(&[u8; 256]) -> R) -> R {
     // SAFETY: only `init_chartab()` writes the table, on this thread, and no lookup calls it.
     let chartab = unsafe { &*abi_types::G_CHARTAB.get() };
     f(chartab)

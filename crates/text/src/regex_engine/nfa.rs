@@ -999,8 +999,7 @@ fn check_char_class(cls: i32, c: i32) -> i32 {
     if let Some(ok) = check_ascii_nfa_char_class(cls, c) {
         return i32::from(ok);
     }
-    // SAFETY: Locale/buffer-dependent character class queries run on the editor thread.
-    unsafe {
+    {
         let ok = match cls {
             NFA_CLASS_LOWER => is_lower(c) && c != 170 && c != 186,
             NFA_CLASS_PRINT => is_print(c),

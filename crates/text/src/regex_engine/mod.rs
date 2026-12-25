@@ -6199,11 +6199,9 @@ pub(crate) fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
         unicode::reovim_mb_class(p, chartab, prop_cb)
     }
 }
-/// # Safety
-/// Pure character-table filename check.
-pub unsafe extern "C" fn reovim_regex_is_file(c: i32) -> bool {
-    // SAFETY: pure character-table classification via L3 upcall.
-    unsafe { regex_is_file(c) }
+/// Whether `c` is a character of 'isfname'.
+pub extern "C" fn reovim_regex_is_file(c: i32) -> bool {
+    regex_is_file(c)
 }
 /// Pure Safe Rust lookup for whether a byte (`0..=255`) is set in a 256-bit `chartab`.
 #[inline]
