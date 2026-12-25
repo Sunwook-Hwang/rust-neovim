@@ -143,17 +143,16 @@ pub(crate) fn reovim_tag_expand(
         if result == 1 && !names {
             let mut scratch = Vec::with_capacity(100);
             for i in 0..*count {
-                let mut tag = Pointers::default();
-                let t = &raw mut tag;
+                let mut t = Pointers::default();
                 let record = *(*output).add(i as usize);
-                super::parse_match(record, t);
-                let name_len = (*t).name_end.offset_from((*t).name) as usize;
-                let name_bytes = core::slice::from_raw_parts((*t).name, name_len);
-                let kind_byte = (!(*t).kind.is_null()).then(|| *(*t).kind);
+                super::parse_match(record, &mut t);
+                let name_len = t.name_end.offset_from(t.name) as usize;
+                let name_bytes = core::slice::from_raw_parts(t.name, name_len);
+                let kind_byte = (!t.kind.is_null()).then(|| *t.kind);
                 build_expanded_tag_prefix(name_bytes, kind_byte, &mut scratch);
                 let prefix_len = scratch.len();
-                let filename_len = (*t).filename_end.offset_from((*t).filename) as usize;
-                ptr::copy((*t).filename, record.add(prefix_len), filename_len);
+                let filename_len = t.filename_end.offset_from(t.filename) as usize;
+                ptr::copy(t.filename, record.add(prefix_len), filename_len);
                 *record.add(prefix_len + filename_len) = 0;
                 ptr::copy_nonoverlapping(scratch.as_ptr(), record, prefix_len);
             }
@@ -206,16 +205,15 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
         if result != 1 || count <= 0 {
             return result;
         }
-        let mut tag = Pointers::default();
-        let t = &raw mut tag;
+        let mut t = Pointers::default();
         for i in 0..count {
             let record = *matches.add(i as usize);
-            if super::parse_match(record, t) == 0 {
+            if super::parse_match(record, &mut t) == 0 {
                 crate::regex::free(record.cast());
                 continue;
             }
-            let static_tag = super::static_tag(&*t);
-            if core::ffi::CStr::from_ptr((*t).name.cast())
+            let static_tag = super::static_tag(&t);
+            if core::ffi::CStr::from_ptr(t.name.cast())
                 .to_bytes()
                 .starts_with(b"!_TAG_")
             {
@@ -224,18 +222,18 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
             }
             let d = value::reovim_tv_dict_alloc();
             value::reovim_tv_list_append_dict(list, d);
-            let full = super::files::reovim_tag_full_filename(&*t);
-            if field(d, c"name".as_ptr().cast(), (*t).name, (*t).name_end) == 0
+            let full = super::files::reovim_tag_full_filename(&t);
+            if field(d, c"name".as_ptr().cast(), t.name, t.name_end) == 0
                 || field(d, c"filename".as_ptr().cast(), full, ptr::null()) == 0
-                || field(d, c"cmd".as_ptr().cast(), (*t).command, (*t).command_end) == 0
+                || field(d, c"cmd".as_ptr().cast(), t.command, t.command_end) == 0
                 || field(
                     d,
                     c"kind".as_ptr().cast(),
-                    (*t).kind,
-                    if (*t).kind.is_null() {
+                    t.kind,
+                    if t.kind.is_null() {
                         ptr::null()
                     } else {
-                        (*t).kind_end
+                        t.kind_end
                     },
                 ) == 0
                 || value::reovim_tv_dict_add_nr(
@@ -248,16 +246,13 @@ pub(crate) fn reovim_tag_get_results(list: *mut List, pat: *mut u8, filename: *m
                 result = 0;
             }
             crate::regex::free(full.cast());
-            if !(*t).command_end.is_null() {
-                let tail_ptr = (*t).command_end.add(3);
+            if !t.command_end.is_null() {
+                let tail_ptr = t.command_end.add(3);
                 let tail_len = crate::text::length(tail_ptr);
                 let tail = core::slice::from_raw_parts(tail_ptr, tail_len);
-                let kind_span = if !(*t).kind.is_null()
-                    && (*t).kind >= tail_ptr
-                    && (*t).kind_end >= (*t).kind
-                {
-                    let ks = (*t).kind.offset_from(tail_ptr) as usize;
-                    let ke = (*t).kind_end.offset_from(tail_ptr) as usize;
+                let kind_span = if !t.kind.is_null() && t.kind >= tail_ptr && t.kind_end >= t.kind {
+                    let ks = t.kind.offset_from(tail_ptr) as usize;
+                    let ke = t.kind_end.offset_from(tail_ptr) as usize;
                     Some((ks, ke))
                 } else {
                     None

@@ -220,22 +220,22 @@ fn parse_extra_fields(rest: &[u8]) -> TagExtraFields {
     fields
 }
 
-fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
-    // SAFETY: `line` is a packed tag match record and `t` is a writable `Pointers` struct.
+fn parse_match(mut line: *mut u8, t: &mut Pointers) -> i32 {
+    // SAFETY: `line` is a packed tag match record.
     unsafe {
-        (*t).tag_filename = line.add(1);
-        line = line.add(length((*t).tag_filename) + 2);
-        let result = parse_line(line, &mut *t);
-        (*t).kind = ptr::null_mut();
-        (*t).user_data = ptr::null_mut();
-        (*t).line = 0;
-        (*t).command_end = ptr::null_mut();
+        t.tag_filename = line.add(1);
+        line = line.add(length(t.tag_filename) + 2);
+        let result = parse_line(line, t);
+        t.kind = ptr::null_mut();
+        t.user_data = ptr::null_mut();
+        t.line = 0;
+        t.command_end = ptr::null_mut();
         if result != 1 {
             return result;
         }
-        let mut p = (*t).command;
+        let mut p = t.command;
         if extra(&mut p) == 1 {
-            (*t).command_end = if p > (*t).command && *p.sub(1) == b'|' {
+            t.command_end = if p > t.command && *p.sub(1) == b'|' {
                 p.sub(1)
             } else {
                 p
@@ -246,14 +246,14 @@ fn parse_match(mut line: *mut u8, t: *mut Pointers) -> i32 {
             if separator == b'\t' {
                 let rest = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
                 let parsed = parse_extra_fields(rest);
-                (*t).line = parsed.line;
+                t.line = parsed.line;
                 if let Some((start, end)) = parsed.kind {
-                    (*t).kind = p.add(start);
-                    (*t).kind_end = p.add(end);
+                    t.kind = p.add(start);
+                    t.kind_end = p.add(end);
                 }
                 if let Some((start, end)) = parsed.user_data {
-                    (*t).user_data = p.add(start);
-                    (*t).user_data_end = p.add(end);
+                    t.user_data = p.add(start);
+                    t.user_data_end = p.add(end);
                 }
             }
         }

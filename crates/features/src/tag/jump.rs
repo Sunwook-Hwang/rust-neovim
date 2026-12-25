@@ -68,15 +68,13 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
         let mut full = ptr::null_mut();
         let mut ret = 0;
         let mut t = Pointers::default();
-        let t = &raw mut t;
         'work: {
-            if super::parse_match(line, t) == 0 {
-                (*t).filename_end = ptr::null_mut();
+            if super::parse_match(line, &mut t) == 0 {
                 break 'work;
             }
-            *(*t).filename_end = 0;
+            *t.filename_end = 0;
             let mut end = pattern;
-            let mut text = (*t).command;
+            let mut text = t.command;
             while !matches!(*text, 0 | b'\r' | b'\n') {
                 *end = *text;
                 end = end.add(1);
@@ -92,8 +90,8 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                 *end = 0;
             }
             let mut filename = super::files::expand(
-                CStr::from_ptr((*t).filename.cast()),
-                CStr::from_ptr((*t).tag_filename.cast()),
+                CStr::from_ptr(t.filename.cast()),
+                CStr::from_ptr(t.tag_filename.cast()),
                 true,
             );
             owned_filename = filename;
@@ -242,7 +240,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                         *crate::value::window::host::current_win(),
                         super::function::WINDOW_CURSOR,
                     ))
-                    .line = if (*t).line > 0 { (*t).line - 1 } else { 0 };
+                    .line = if t.line > 0 { t.line - 1 } else { 0 };
                     if search(
                         i32::from(*pattern),
                         pattern.add(1),
@@ -262,9 +260,9 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                         ) == 0
                         {
                             found = 2;
-                            super::static_tag(&*t);
-                            let name_len = (*t).name_end.offset_from((*t).name).max(0) as usize;
-                            let name_bytes = core::slice::from_raw_parts((*t).name, name_len);
+                            super::static_tag(&t);
+                            let name_len = t.name_end.offset_from(t.name).max(0) as usize;
+                            let name_bytes = core::slice::from_raw_parts(t.name, name_len);
                             let pat_buf = core::slice::from_raw_parts_mut(pattern, LINE_SIZE);
                             len = format_tag_guess_pattern(pat_buf, name_bytes, false);
                             if search(47, pattern, len, flags) == 0 {

@@ -208,9 +208,8 @@ pub(crate) fn reovim_tag_print_matches(
             None
         };
         let mut t = Pointers::default();
-        let t = &raw mut t;
-        super::parse_match(*matches, t);
-        let mut taglen = ((*t).name_end.offset_from((*t).name).wrapping_add(2) as i32).max(18);
+        super::parse_match(*matches, &mut t);
+        let mut taglen = (t.name_end.offset_from(t.name).wrapping_add(2) as i32).max(18);
         if taglen > (*crate::message::host::columns()).wrapping_sub(25) {
             taglen = i32::MAX;
         }
@@ -226,32 +225,27 @@ pub(crate) fn reovim_tag_print_matches(
         let mut i = 0;
         while i < count && !reovim_base::editor_globals::got_int() {
             let record = *matches.add(i as usize);
-            super::parse_match(record, t);
+            super::parse_match(record, &mut t);
             let row = row_text(TagDisplayRow::MatchChoice {
                 marker: if last_match == Some(i) { b'>' } else { b' ' },
                 index: i + 1,
                 name: super::retired::MT_NAMES[usize::from(*record) & PRIORITY_MASK].to_bytes(),
             });
             crate::message::msg_puts_hl_bytes(&row, 0, false);
-            if !(*t).kind.is_null() {
-                let kind = core::slice::from_raw_parts(
-                    (*t).kind,
-                    (*t).kind_end.offset_from((*t).kind) as usize,
-                );
+            if !t.kind.is_null() {
+                let kind =
+                    core::slice::from_raw_parts(t.kind, t.kind_end.offset_from(t.kind) as usize);
                 // The kind is a part of the tag line: an empty one sends no "empty" message.
-                let line_ends = *(*t).kind == 0;
+                let line_ends = *t.kind == 0;
                 crate::message::msg_outtrans_part(kind, 0, false, kind.is_empty() && line_ends);
             }
             crate::message::reovim_msg_advance(13);
-            let name = core::slice::from_raw_parts(
-                (*t).name,
-                (*t).name_end.offset_from((*t).name) as usize,
-            );
+            let name = core::slice::from_raw_parts(t.name, t.name_end.offset_from(t.name) as usize);
             // A TAB follows the name, so an empty one is not an empty text either.
             crate::message::msg_outtrans_part(name, 23, false, false);
             crate::message::reovim_msg_putchar(32);
             super::results::reovim_tag_length_advance(taglen);
-            let full = super::files::reovim_tag_full_filename(&*t);
+            let full = super::files::reovim_tag_full_filename(&t);
             if !full.is_null() {
                 crate::message::msg_outtrans_bytes(
                     core::ffi::CStr::from_ptr(full.cast()).to_bytes(),
@@ -267,7 +261,7 @@ pub(crate) fn reovim_tag_print_matches(
                 break;
             }
             crate::message::reovim_msg_advance(15);
-            let mut end = (*t).command_end;
+            let mut end = t.command_end;
             if !end.is_null() {
                 let mut p = end.add(3);
                 while !matches!(*p, 0 | b'\r' | b'\n') {
@@ -281,11 +275,11 @@ pub(crate) fn reovim_tag_print_matches(
                         p = p.add(5);
                         continue;
                     }
-                    if p == (*t).kind
-                        || (p.wrapping_add(5) == (*t).kind
+                    if p == t.kind
+                        || (p.wrapping_add(5) == t.kind
                             && super::results::has_bounded_c_prefix(p_bytes, b"kind:", 5))
                     {
-                        p = (*t).kind_end;
+                        p = t.kind_end;
                         continue;
                     }
                     let mut hl = 11;
@@ -321,12 +315,12 @@ pub(crate) fn reovim_tag_print_matches(
                     crate::message::reovim_msg_advance(15);
                 }
             } else {
-                end = (*t).command;
+                end = t.command;
                 while !matches!(*end, 0 | b'\r' | b'\n') {
                     end = end.add(1);
                 }
             }
-            let mut p = (*t).command;
+            let mut p = t.command;
             if matches!(*p, b'/' | b'?') {
                 p = p.add(1);
                 if *p == b'^' {
@@ -347,7 +341,7 @@ pub(crate) fn reovim_tag_print_matches(
                     break;
                 }
                 crate::message::reovim_msg_advance(15);
-                if *p == b'\\' && (*p.add(1) == *(*t).command || *p.add(1) == b'\\') {
+                if *p == b'\\' && (*p.add(1) == *t.command || *p.add(1) == b'\\') {
                     p = p.add(1);
                 }
                 if *p == b'\t' {
@@ -360,10 +354,10 @@ pub(crate) fn reovim_tag_print_matches(
                         false,
                     ));
                 }
-                if p == end.wrapping_sub(2) && *p == b'$' && *p.add(1) == *(*t).command {
+                if p == end.wrapping_sub(2) && *p == b'$' && *p.add(1) == *t.command {
                     break;
                 }
-                if p == end.wrapping_sub(1) && *p == *(*t).command && matches!(*p, b'/' | b'?') {
+                if p == end.wrapping_sub(1) && *p == *t.command && matches!(*p, b'/' | b'?') {
                     break;
                 }
             }
@@ -427,13 +421,12 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
         let mut fname = Vec::with_capacity(super::files::MAX_PATH + 1);
         let list = value::reovim_tv_list_alloc(0);
         let mut t = Pointers::default();
-        let t = &raw mut t;
         for i in 0..count {
-            super::parse_match(*matches.add(i as usize), t);
-            let len = ((*t).name_end.offset_from((*t).name) as i32).min(128) as usize;
-            ptr::copy_nonoverlapping((*t).name, name.as_mut_ptr(), len);
+            super::parse_match(*matches.add(i as usize), &mut t);
+            let len = (t.name_end.offset_from(t.name) as i32).min(128) as usize;
+            ptr::copy_nonoverlapping(t.name, name.as_mut_ptr(), len);
             name[len] = 0;
-            let full = super::files::reovim_tag_full_filename(&*t);
+            let full = super::files::reovim_tag_full_filename(&t);
             if full.is_null() {
                 continue;
             }
@@ -443,11 +436,11 @@ pub(crate) fn reovim_tag_location_list(tag: *const u8, count: i32, matches: *mut
             fname.extend_from_slice(&full_bytes[..fname_len]);
             fname.push(0);
             crate::regex::free(full.cast());
-            let raw_cmd = if (*t).command_end.is_null() {
-                core::ffi::CStr::from_ptr((*t).command.cast()).to_bytes()
+            let raw_cmd = if t.command_end.is_null() {
+                core::ffi::CStr::from_ptr(t.command.cast()).to_bytes()
             } else {
-                let cmd_len = (*t).command_end.offset_from((*t).command).max(0) as usize;
-                core::slice::from_raw_parts((*t).command, cmd_len)
+                let cmd_len = t.command_end.offset_from(t.command).max(0) as usize;
+                core::slice::from_raw_parts(t.command, cmd_len)
             };
             let target = parse_tag_location_command(raw_cmd, COMMAND_SIZE as usize);
             let d = value::reovim_tv_dict_alloc();

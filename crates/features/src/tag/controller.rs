@@ -622,13 +622,13 @@ pub(crate) fn reovim_tag_control(
                     }
                     if use_stack {
                         let mut t = Pointers::default();
-                        let t = &raw mut t;
                         let user_data = (use_function
-                            && super::parse_match(*(*cache).matches.add(current as usize), t) == 1
-                            && !(*t).user_data.is_null())
+                            && super::parse_match(*(*cache).matches.add(current as usize), &mut t)
+                                == 1
+                            && !t.user_data.is_null())
                         .then(|| {
-                            let length = (*t).user_data_end.offset_from((*t).user_data) as usize;
-                            CString::new(core::slice::from_raw_parts((*t).user_data, length))
+                            let length = t.user_data_end.offset_from(t.user_data) as usize;
+                            CString::new(core::slice::from_raw_parts(t.user_data, length))
                                 .expect("a packed match has no NUL inside a field")
                         });
                         window.with_tags(|tags| {
