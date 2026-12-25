@@ -314,7 +314,7 @@ fn matching_chars_iwhite(a: &[u8], b: &[u8]) -> i32 {
 
 /// Computes the byte offset of 1-based `line` inside a newline-delimited byte buffer,
 /// returning `None` if fewer than `line` lines exist.
-fn fastforward_offset(bytes: &[u8], line: i32) -> Option<usize> {
+pub fn fastforward_offset(bytes: &[u8], line: i32) -> Option<usize> {
     let mut offset = 0usize;
     for _ in 1..line {
         let rest = &bytes[offset..];

@@ -1,6 +1,6 @@
 //! Pure Safe Rust `vim.diff` option parsing and hunk/unified diff emission via `xdiff`.
 use super::*;
-use crate::linematch::File;
+use crate::linematch::{File, fastforward_offset};
 use core::ffi::c_long;
 use reovim_state::diff_engine::{Configuration, Emit, Parameters};
 
@@ -333,20 +333,10 @@ fn push_linematch_hunks(
     span: HunkSpan,
     ignore_white: bool,
 ) {
-    let a_file = File {
-        data: a_bytes.as_ptr().cast_mut(),
-        size: a_bytes.len() as i32,
-    };
-    let b_file = File {
-        data: b_bytes.as_ptr().cast_mut(),
-        size: b_bytes.len() as i32,
-    };
-    // SAFETY: `a_file` and `b_file` borrow valid live byte slices for the synchronous linematch call.
-    let decisions = unsafe {
-        let a0 = a_file.fastforward_buf_to_lnum(span.start_a.wrapping_add(1));
-        let b0 = b_file.fastforward_buf_to_lnum(span.start_b.wrapping_add(1));
-        crate::linematch::linematch_nbuffers(&[a0, b0], &[span.count_a, span.count_b], ignore_white)
-    };
+    let a0 = fastforward_offset(a_bytes, span.start_a.wrapping_add(1)).map(|at| &a_bytes[at..]);
+    let b0 = fastforward_offset(b_bytes, span.start_b.wrapping_add(1)).map(|at| &b_bytes[at..]);
+    let decisions =
+        crate::linematch::linematch_slices(&[a0, b0], &[span.count_a, span.count_b], ignore_white);
     for hunk in group_linematch_decisions(
         span.start_a,
         span.count_a,
