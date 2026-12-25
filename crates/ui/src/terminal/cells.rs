@@ -633,24 +633,19 @@ pub unsafe extern "C" fn reovim_terminal_on_scrollback_option_changed(term: Term
         }
     }
 }
-unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Terminal) {
-    let h = retired::cells();
-    // SAFETY: `term` and `buf` are live pointers; `Scrollback` is accessed exclusively on the main thread.
+/// Deletes the first `count` lines of the terminal buffer: the rows its scrollback dropped.
+fn delete_dropped_rows(live_buf: &mut LiveBufferMut<'_>, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let buf = live_buf.as_ptr();
+    // SAFETY: `buf` is the live buffer behind `live_buf`, on the main thread.
     unsafe {
-        let mut live_buf = LiveBufferMut::from_raw(buf).expect("a live buffer");
-        let limit = option(&mut live_buf);
-        if read::<i32>(term, h.pending) > 0 {
-            std::process::abort();
+        for _ in 0..count {
+            ml_delete_buf(buf, 1, false);
         }
-        let sb = &mut *term.byte_add(h.scrollback).cast::<Scrollback>();
-        let diff = sb.set_capacity(limit);
-        if diff > 0 {
-            for _ in 0..diff {
-                ml_delete_buf(buf, 1, false);
-            }
-            adjust_marks(&mut live_buf, diff as i32);
-            deleted_lines_buf(buf, 1, diff as i32);
-        }
+        adjust_marks(live_buf, count as i32);
+        deleted_lines_buf(buf, 1, count as i32);
     }
 }
 pub(super) unsafe extern "C" fn reovim_terminal_refresh_scrollback(term: Terminal, buf: Terminal) {
@@ -692,7 +687,13 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_scrollback(term: Termina
             ml_delete_buf(buf, lines(), false);
             deleted_lines_buf(buf, lines(), 1);
         }
-        reovim_terminal_adjust_scrollback(term, buf);
+        let limit = option(&mut live_buf);
+        if read::<i32>(term, h.pending) > 0 {
+            std::process::abort();
+        }
+        let sb = &mut *term.byte_add(h.scrollback).cast::<Scrollback>();
+        let dropped = sb.set_capacity(limit);
+        delete_dropped_rows(&mut live_buf, dropped);
         pause(false);
     }
 }
