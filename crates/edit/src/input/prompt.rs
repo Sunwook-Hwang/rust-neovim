@@ -39,7 +39,10 @@ fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) 
     out[pos] = 0;
     pos
 }
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 pub(crate) mod retired;
 
 pub mod prompt_hf {
@@ -245,13 +248,15 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
         let keys_as_typed = reovim_base::live_state::UnmappedKeys::enter();
         let response = crate::completion::reovim_getcmdline_prompt(
             -1,
-            prompt,
+            (!prompt.is_null()).then(|| CStr::from_ptr(prompt.cast())),
             highlight,
             EXPAND_NOTHING,
-            ptr::null(),
+            None,
             crate::input::empty_callback(),
-            one_key,
-            mouse_used,
+            reovim_base::expand::PromptKeys {
+                one_key,
+                mouse_used: mouse_used.as_mut(),
+            },
         );
         drop(keys_as_typed);
         if !response.is_null() {

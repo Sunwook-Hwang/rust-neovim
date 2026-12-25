@@ -471,15 +471,7 @@ pub(crate) use crate::value::normal_mode::showcmd::reovim_pop_showcmd as pop_sho
 pub(crate) use crate::value::normal_mode::showcmd::reovim_push_showcmd as push_show;
 #[inline]
 pub(crate) fn command_active() -> bool {
-    // SAFETY: Single-threaded editor runtime; cmdline info pointer and offset are live.
-    unsafe {
-        let line = crate::completion::boundary::reovim_get_cmdline_info();
-        !(*(line
-            .cast::<u8>()
-            .add(*crate::options::host::cmdline_offsets())
-            .cast::<*mut u8>()))
-        .is_null()
-    }
+    crate::completion::boundary::reovim_cmdline_is_active()
 }
 pub(crate) use crate::completion::reovim_putcmdline as put_command;
 pub(crate) use crate::completion::reovim_unputcmdline as unput_command;

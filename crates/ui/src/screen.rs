@@ -18,10 +18,6 @@ const WIN_GRIDVIEW: FieldOffset<WindowTag, crate::grid::controller::View> =
 const WIN_GRID: FieldOffset<WindowTag, crate::compositor::Grid> =
     FieldOffset::new(win::GRID.offset());
 
-const CMDLINE_OFFSET_COUNT: usize = 25;
-const CMDLINE_ONE_KEY_INDEX: usize = 23;
-const CMDLINE_MOUSE_USED_INDEX: usize = 24;
-
 /// `offsetof(win_T, w_lines_size)` (`int`).
 /// `offsetof(win_T, w_old_visual_mode)` (`char` / `u8`).
 const WIN_OLD_VISUAL_MODE: FieldOffset<WindowTag, u8> = FieldOffset::new(OLD_VISUAL_FIELDS[0]);
@@ -1436,13 +1432,7 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
             crate::cursor::viewport::reovim_invalidate_botline_win(
                 host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
             );
-            let cmdline_offsets = core::slice::from_raw_parts(
-                crate::options::host::cmdline_offsets(),
-                CMDLINE_OFFSET_COUNT,
-            );
-            let cmdline_info = crate::completion::boundary::reovim_get_cmdline_info();
-            let one_key = !cmdline_info.is_null()
-                && *field::<bool>(cmdline_info, cmdline_offsets[CMDLINE_ONE_KEY_INDEX]);
+            let one_key = crate::completion::boundary::reovim_cmdline_one_key();
             if *h.state() == 0x3000
                 || *h.state() == 0x5000
                 || reovim_base::editor_globals::exmode_active()
@@ -3617,15 +3607,7 @@ pub fn reovim_cmdline_number_prompt(mode: i32) -> bool {
         if (*h.state() & mode) == 0 {
             return false;
         }
-        let cmdline_info = crate::completion::boundary::reovim_get_cmdline_info();
-        if cmdline_info.is_null() {
-            return false;
-        }
-        let offsets = core::slice::from_raw_parts(
-            crate::options::host::cmdline_offsets(),
-            CMDLINE_OFFSET_COUNT,
-        );
-        !(*field::<*mut bool>(cmdline_info, offsets[CMDLINE_MOUSE_USED_INDEX])).is_null()
+        crate::completion::boundary::reovim_cmdline_wants_mouse()
     }
 }
 /// Positions the message cursor at the start of the mode line.

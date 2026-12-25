@@ -40,7 +40,6 @@ unsafe extern "C-unwind" {
         d: N,
         e: B,
     );
-    pub safe fn reovim_upcall_l4e_cmdline_init();
     pub fn reovim_upcall_l4e_ex_comclear(a: V);
     pub fn reovim_upcall_l4e_uc_clear(a: V);
     pub safe fn reovim_upcall_l4e_should_abort(a: N) -> B;

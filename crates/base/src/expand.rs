@@ -270,3 +270,12 @@ mod tests {
         assert!(xp.pattern.get().is_null());
     }
 }
+
+/// How a prompt may be answered other than with a line that ends with <CR>.
+#[derive(Default)]
+pub struct PromptKeys<'a> {
+    /// The first key is the answer.
+    pub one_key: bool,
+    /// The caller takes mouse clicks; set when a click was the answer.
+    pub mouse_used: Option<&'a mut bool>,
+}

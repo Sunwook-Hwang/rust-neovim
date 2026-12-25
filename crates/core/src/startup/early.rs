@@ -24,7 +24,6 @@ use crate::{
     upcalls_features::reovim_upcall_feat_qf_init_stack as qf_init_stack,
     upcalls_l4_display::reovim_upcall_l4d_hl_init as highlight_init,
     upcalls_l4_eval::{
-        reovim_upcall_l4e_cmdline_init as cmdline_init,
         reovim_upcall_l4e_e_set_vim_var_list as set_vim_var_list,
         reovim_upcall_l4e_estack_init as estack_init,
         reovim_upcall_l4e_runtime_init as runtime_init,
@@ -51,7 +50,6 @@ pub(super) fn early_init(clean: bool, argv0: Option<&core::ffi::CStr>) {
     unsafe {
         os_hint_priority();
         estack_init();
-        cmdline_init();
         eval_init();
         set_vim_var_nr(host::VV_STARTTIME, os_realtime());
         init_path(argv0.unwrap_or(c"nvim"));

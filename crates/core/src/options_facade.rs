@@ -59,14 +59,6 @@ pub mod host {
             .cast()
     }
     #[inline(always)]
-    pub fn cmdline_offsets() -> *const usize {
-        static CMDLINE_OFFSETS: [usize; 25] = [
-            0, 8, 12, 16, 20, 24, 28, 32, 40, 44, 48, 56, 64, 72, 76, 80, 88, 104, 144, 152, 160,
-            161, 164, 168, 176,
-        ];
-        CMDLINE_OFFSETS.as_ptr()
-    }
-    #[inline(always)]
     pub unsafe fn cmdline_arena_free(memory: *mut c_void) {
         // SAFETY: Caller passes an arena allocation returned by `cmdline_arena_finish`.
         unsafe { crate::allocation::reovim_arena_mem_free(memory.cast()) }

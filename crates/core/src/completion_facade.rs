@@ -41,9 +41,11 @@ pub mod boundary {
     use super::uf;
 
     pub use uf::reovim_upcall_feat_cmp_cmdline_at_end as reovim_cmdline_at_end;
+    pub use uf::reovim_upcall_feat_cmp_cmdline_is_active as reovim_cmdline_is_active;
+    pub use uf::reovim_upcall_feat_cmp_cmdline_one_key as reovim_cmdline_one_key;
     pub use uf::reovim_upcall_feat_cmp_cmdline_overstrike as reovim_cmdline_overstrike;
+    pub use uf::reovim_upcall_feat_cmp_cmdline_wants_mouse as reovim_cmdline_wants_mouse;
     pub use uf::reovim_upcall_feat_cmp_get_cmdline_firstc as reovim_get_cmdline_firstc;
-    pub use uf::reovim_upcall_feat_cmp_get_cmdline_info as reovim_get_cmdline_info;
     pub use uf::reovim_upcall_feat_cmp_text_locked_msg as reovim_text_locked_msg;
     pub unsafe fn reovim_getcmdline(first: i32, count: i32, indent: i32) -> *mut u8 {
         uf::reovim_upcall_feat_cmp_getcmdline(first, count, indent, false)

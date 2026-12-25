@@ -26,7 +26,6 @@ cf!(
     reovim_upcall_l4e_globpath,
     (*mut u8, *mut u8, *mut crate::garray::GArray, N, B)
 );
-cf!(reovim_upcall_l4e_cmdline_init, ());
 cf!(reovim_upcall_l4e_ex_comclear, (V));
 cf!(reovim_upcall_l4e_uc_clear, (V));
 macro_rules! crt {

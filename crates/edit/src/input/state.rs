@@ -96,14 +96,7 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as upda
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;
 #[inline]
 pub(crate) fn command_one_key() -> bool {
-    // SAFETY: Single-threaded editor runtime; `cmdline_info` and `cmdline_offsets` are initialized.
-    unsafe {
-        let line = crate::completion::boundary::reovim_get_cmdline_info();
-        *(line
-            .cast::<u8>()
-            .add(*crate::options::host::cmdline_offsets().add(23))
-            .cast::<bool>())
-    }
+    crate::completion::boundary::reovim_cmdline_one_key()
 }
 pub(crate) use crate::completion::boundary::reovim_cmdline_overstrike as command_overstrike;
 

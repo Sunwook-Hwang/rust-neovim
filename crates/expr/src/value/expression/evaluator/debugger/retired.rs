@@ -396,20 +396,15 @@ pub(super) fn emit_list_entry(number: i32, kind: BreakKind, name: &CStr, line: i
 
 /// Safe Rust debugger prompt reader returning an RAII `OwnedCStr`.
 pub(super) fn prompt_line() -> Option<OwnedCStr> {
-    let empty_cb = crate::value::Callback::None;
-    // SAFETY: Main-thread debugger prompt invocation with `CALLBACK_NONE`.
-    OwnedCStr::from_raw(unsafe {
-        getcmdline_prompt(
-            b'>' as i32,
-            ptr::null(),
-            0,
-            0,
-            ptr::null(),
-            empty_cb,
-            false,
-            ptr::null_mut(),
-        )
-    })
+    OwnedCStr::from_raw(getcmdline_prompt(
+        b'>' as i32,
+        None,
+        0,
+        0,
+        None,
+        crate::value::Callback::None,
+        reovim_base::expand::PromptKeys::default(),
+    ))
 }
 
 /// Same address as `getexline`: `do_cmdline` recognizes typed Ex lines by getter identity.

@@ -27,6 +27,16 @@ unsafe extern "Rust" {
         options: i32,
         mode: i32,
     ) -> *mut u8;
+    /// Reads a command line behind `prompt`: allocated text, or null when it was left.
+    pub safe fn reovim_upcall_feat_cmp_getcmdline_prompt(
+        first: i32,
+        prompt: Option<&core::ffi::CStr>,
+        highlight: i32,
+        context: i32,
+        argument: Option<&core::ffi::CStr>,
+        callback: crate::value::Callback,
+        keys: reovim_base::expand::PromptKeys<'_>,
+    ) -> *mut u8;
     /// Calls `receive` once with everything `pattern` matches in a completion of its own.
     pub safe fn reovim_upcall_feat_cmp_expand_matches(
         context: i32,
@@ -229,17 +239,6 @@ unsafe extern "C-unwind" {
         do_concat: bool,
     ) -> *mut u8;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_getcmdline_prompt(
-        firstc: i32,
-        prompt: *const u8,
-        hl_id: i32,
-        xp_context: i32,
-        xp_arg: *const u8,
-        cb: crate::value::Callback,
-        one_key: bool,
-        mouse_used: *mut bool,
-    ) -> *mut u8;
-    #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_getexline(
         c: i32,
         cookie: *mut c_void,
@@ -268,7 +267,9 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_get_cmdline_firstc() -> i32;
     #[cfg(not(test))]
-    pub safe fn reovim_upcall_feat_cmp_get_cmdline_info() -> *mut c_void;
+    pub safe fn reovim_upcall_feat_cmp_cmdline_is_active() -> bool;
+    pub safe fn reovim_upcall_feat_cmp_cmdline_one_key() -> bool;
+    pub safe fn reovim_upcall_feat_cmp_cmdline_wants_mouse() -> bool;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_compl_pattern() -> *mut u8;
     #[cfg(not(test))]
@@ -561,6 +562,17 @@ pub use test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod test_stubs {
     use super::*;
+    pub fn reovim_upcall_feat_cmp_getcmdline_prompt(
+        _first: i32,
+        _prompt: Option<&core::ffi::CStr>,
+        _highlight: i32,
+        _context: i32,
+        _argument: Option<&core::ffi::CStr>,
+        _callback: crate::value::Callback,
+        _keys: reovim_base::expand::PromptKeys<'_>,
+    ) -> *mut u8 {
+        core::ptr::null_mut()
+    }
     pub fn reovim_upcall_feat_cmp_expand_text(
         _: i32,
         _: &core::ffi::CStr,
@@ -735,7 +747,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_addstar(*mut u8, usize, i32) -> *mut u8;
         reovim_upcall_feat_cmp_get_list_range(*mut *mut u8, *mut i32, *mut i32) -> i32;
         reovim_upcall_feat_cmp_script_get(*mut c_void, *mut usize) -> *mut u8;
-        reovim_upcall_feat_cmp_getcmdline_prompt(i32, *const u8, i32, i32, *const u8, crate::value::Callback, bool, *mut bool) -> *mut u8;
         reovim_upcall_feat_cmp_getexline(i32, *mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_feat_cmp_get_user_input(*const crate::value::Value, *mut crate::value::Value, bool, bool);
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(usize, *const u8);
@@ -791,7 +802,9 @@ mod test_stubs {
         reovim_upcall_feat_cmp_cmdline_overstrike() -> bool;
         reovim_upcall_feat_cmp_cmdline_at_end() -> bool;
         reovim_upcall_feat_cmp_get_cmdline_firstc() -> i32;
-        reovim_upcall_feat_cmp_get_cmdline_info() -> *mut c_void;
+        reovim_upcall_feat_cmp_cmdline_is_active() -> bool;
+        reovim_upcall_feat_cmp_cmdline_one_key() -> bool;
+        reovim_upcall_feat_cmp_cmdline_wants_mouse() -> bool;
         reovim_upcall_feat_cmp_cmdline_compl_pattern() -> *mut u8;
         reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() -> bool;
         reovim_upcall_feat_cmp_expand_user_command_name(i32) -> *mut u8;

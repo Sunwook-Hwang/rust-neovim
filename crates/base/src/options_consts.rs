@@ -398,8 +398,6 @@ pub const ARABIC_WINDOW: usize = 808;
 pub const KEYMAP_INDEX: i32 = 158;
 /// `offsetof(buf_T,b_p_vsts_nopaste)`
 pub const BUFFER_SOFT_TABSTOP_SAVED: usize = 10768;
-/// `offsetof(CmdlineInfo,last_colors.colors)`
-pub const CMDLINE_COLOR_VECTOR: usize = 120;
 /// `MODE_CMDLINE`
 pub const COMMAND_MODE: i32 = 8;
 /// `offsetof(expand_T,xp_arg)`
@@ -504,16 +502,8 @@ pub const CMDPREVIEW_OPTION_INDEX: i32 = 144;
 pub const CMDPREVIEW_PREVIEW_FLAG: u32 = 134217728;
 /// `EX_RANGE`
 pub const CMDPREVIEW_RANGE_FLAG: u32 = 1;
-/// `sizeof(CmdlineInfo)`
-pub const CMDLINE_STRUCTURE_SIZE: usize = 184;
-/// `offsetof(ColoredCmdline,colors)`
-pub const CMDLINE_COLORED_VECTOR: usize = 16;
 /// `kExprFlagsDisallowEOC`
 pub const CMDLINE_EXPRESSION_FLAGS: i32 = 2;
-/// `offsetof(ColoredCmdline,prompt_id)`
-pub const CMDLINE_COLOR_CACHE_PROMPT: usize = 0;
-/// `offsetof(ColoredCmdline,cmdbuff)`
-pub const CMDLINE_COLOR_CACHE_TEXT: usize = 8;
 /// `offsetof(exarg_T,argt)`
 pub const COMPLETION_EX_ARGUMENT_FLAGS: usize = 68;
 /// `MB_MAXBYTES`

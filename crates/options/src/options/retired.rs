@@ -242,22 +242,6 @@ static FUZZY_BLOCKED_CONTEXTS: [i32; FUZZY_BLOCKED_COUNT] = [
 ];
 /// `reovim_completion_commands`: CMD_breakadd, CMD_breakdel
 pub static COMPLETION_COMMANDS: [i32; 2] = [35, 36];
-/// `reovim_cmdline_offsets`: offsetof(CmdlineInfo,cmdbuff), offsetof(CmdlineInfo,cmdbufflen),
-/// offsetof(CmdlineInfo,cmdlen), offsetof(CmdlineInfo,cmdpos), offsetof(CmdlineInfo,cmdspos),
-/// offsetof(CmdlineInfo,cmdfirstc), offsetof(CmdlineInfo,cmdindent),
-/// offsetof(CmdlineInfo,cmdprompt), offsetof(CmdlineInfo,hl_id),
-/// offsetof(CmdlineInfo,overstrike), offsetof(CmdlineInfo,xpc),
-/// offsetof(CmdlineInfo,xp_context), offsetof(CmdlineInfo,xp_arg),
-/// offsetof(CmdlineInfo,input_fn), offsetof(CmdlineInfo,cmdbuff_replaced),
-/// offsetof(CmdlineInfo,prompt_id), offsetof(CmdlineInfo,highlight_callback),
-/// offsetof(CmdlineInfo,last_colors), offsetof(CmdlineInfo,level),
-/// offsetof(CmdlineInfo,prev_ccline), offsetof(CmdlineInfo,special_char),
-/// offsetof(CmdlineInfo,special_shift), offsetof(CmdlineInfo,redraw_state),
-/// offsetof(CmdlineInfo,one_key), offsetof(CmdlineInfo,mouse_used)
-static CMDLINE_OFFSETS: [usize; 25] = [
-    0, 8, 12, 16, 20, 24, 28, 32, 40, 44, 48, 56, 64, 72, 76, 80, 88, 104, 144, 152, 160, 161, 164,
-    168, 176,
-];
 /// `reovim_star_literal_contexts`: EXPAND_FINDFUNC, EXPAND_HELP, EXPAND_COLORS,
 /// EXPAND_COMPILER, EXPAND_OWNSYNTAX, EXPAND_FILETYPE, EXPAND_KEYMAP, EXPAND_PACKADD,
 /// EXPAND_RUNTIME, EXPAND_CHECKHEALTH, EXPAND_LSP, EXPAND_LUA
@@ -938,10 +922,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn fuzzy_blocked_contexts() -> *const i32 {
         FUZZY_BLOCKED_CONTEXTS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_offsets() -> *const usize {
-        CMDLINE_OFFSETS.as_ptr()
     }
     #[inline(always)]
     pub fn text_lock() -> *const i32 {

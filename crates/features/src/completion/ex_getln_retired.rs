@@ -49,7 +49,6 @@ use crate::upcalls_l6_ui::{
 };
 
 // Verified C struct sizes, offsets, and enum constants (probed against Neovim headers).
-const CMDLINE_INFO_SIZE: usize = 184;
 pub(super) const EXPAND_SIZE: usize = 392;
 const EXARG_SIZE: usize = 192;
 const EXARG_CMD_OFFSET: usize = 40;
@@ -64,9 +63,6 @@ const EVENT_CMDWINLEAVE: i32 = 31;
 const K_UI_POPUPMENU: i32 = 1;
 pub(super) const K_OPT_WOP_FLAG_PUM: u32 = 4;
 
-#[repr(C, align(8))]
-pub(super) struct CmdlineStorage([u8; CMDLINE_INFO_SIZE]);
-
 #[repr(C)]
 struct VimState {
     check: unsafe extern "C" fn(*mut c_void) -> i32,
@@ -76,7 +72,6 @@ struct VimState {
 // Editor-thread statics of retired `ex_getln.c`.
 struct ExGetlnState {
     last_prompt_id: Cell<u32>,
-    ccline: UnsafeCell<CmdlineStorage>,
     new_cmdpos: Cell<i32>,
     cmdline_block: UnsafeCell<ApiArray>,
     getln_interrupted_highlight: Cell<bool>,
@@ -89,7 +84,6 @@ thread_local! {
     static EX_GETLN_STATE: ExGetlnState = const {
         ExGetlnState {
             last_prompt_id: Cell::new(0),
-            ccline: UnsafeCell::new(CmdlineStorage([0; CMDLINE_INFO_SIZE])),
             new_cmdpos: Cell::new(0),
             cmdline_block: UnsafeCell::new(ApiArray {
                 size: 0,
@@ -205,11 +199,6 @@ pub extern "C" fn f_wildtrigger(argvars: *mut Value, rettv: *mut Value, _fptr: D
 }
 
 // Host helper accessors previously defined in `ex_getln.c` (referenced by `reovim_option_host`).
-
-/// Returns the editor-thread `CmdlineInfo` storage pointer.
-pub fn c_reovim_cmdline_current() -> *mut c_void {
-    EX_GETLN_STATE.with(|s| s.ccline.get().cast())
-}
 
 /// Returns the editor-thread `new_cmdpos` slot pointer.
 pub fn c_reovim_cmdline_new_position() -> *mut i32 {
@@ -369,7 +358,6 @@ mod state_tests {
         assert_eq!(cmdpreview_bufnr(), 0);
         assert_eq!(cmdpreview_ns(), 0);
         assert_eq!(c_reovim_cmdpreview_namespace(), 0);
-        assert!(!c_reovim_cmdline_current().is_null());
         assert!(!c_reovim_cmdline_edit_key().is_null());
         assert!(!c_reovim_cmdline_block().is_null());
         assert!(!c_reovim_search_incstate_fields().is_null());

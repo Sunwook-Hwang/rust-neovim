@@ -1,4 +1,5 @@
 //! Command-line storage helpers share existing Rust completion and entry kernels.
+use super::command_line::{self, CommandLine};
 use super::ex_getln_retired;
 use super::*;
 use crate::autocmd::retired::apply_autocmds;
@@ -8,8 +9,8 @@ use crate::upcalls_l6_ui::{
 };
 use crate::value::{Value, mbyte::Position};
 #[inline]
-fn ccline() -> *mut c_void {
-    ex_getln_retired::c_reovim_cmdline_current()
+fn ccline() -> std::rc::Rc<CommandLine> {
+    command_line::current()
 }
 macro_rules! safe_internal_boundary {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$body:block)=>{
@@ -20,45 +21,49 @@ macro_rules! safe_internal_boundary {
         }
     };
 }
-pub(super) fn init_line(first: i32, indent: i32, line: *mut c_void) {
+pub(super) fn init_line(first: i32, indent: i32, line: &CommandLine) {
     // SAFETY: `line` is a valid `cmdline_info_T*` on the editor main thread.
     unsafe {
         assert!(indent >= 0);
-        *command_field::<bool>(line, 9) = false;
-        *command_field::<i32>(line, 5) = if first == b'@' as i32 { 0 } else { first };
-        *command_field::<i32>(line, 6) = if first > 0 { indent } else { 0 };
+        line.overstrike.set(false);
+        line.first.set(if first == b'@' as i32 { 0 } else { first });
+        line.indent.set(if first > 0 { indent } else { 0 });
         reovim_alloc_cmdbuff(indent.wrapping_add(50));
-        *command_field::<i32>(line, 2) = 0;
-        *command_field::<i32>(line, 3) = 0;
-        *command_load::<*mut u8>(line, 0) = 0;
-        ptr::write_bytes(
-            command_field::<u8>(line, 17),
-            0,
-            *crate::completion::ex_getln_retired::c_reovim_cmdline_enter_layout().add(2),
-        );
+        line.length.set(0);
+        line.position.set(0);
+        *line.text_ptr() = 0;
+        line.colored.take();
         crate::message::reovim_sb_text_start_cmdline();
         if first <= 0 {
-            let buffer = command_load::<*mut u8>(line, 0);
+            let buffer = line.text_ptr();
             ptr::write_bytes(buffer, b' ', indent as usize);
             *buffer.add(indent as usize) = 0;
-            *command_field::<i32>(line, 3) = indent;
-            *command_field::<i32>(line, 4) = indent;
-            *command_field::<i32>(line, 2) = indent;
+            line.position.set(indent);
+            line.screen_column.set(indent);
+            line.length.set(indent);
         }
     }
 }
 pub(crate) fn reovim_cmdline_at_end() -> bool {
-    command_load::<i32>(ccline(), 3) >= command_load::<i32>(ccline(), 2)
+    ccline().position.get() >= ccline().length.get()
 }
 pub(crate) fn reovim_cmdline_overstrike() -> bool {
-    command_load(ccline(), 9)
+    ccline().overstrike.get()
 }
-safe_internal_boundary!(reovim_cmdline_init,()->(), {ptr::write_bytes(ccline().cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE)});
 pub(crate) fn reovim_get_cmdline_firstc() -> i32 {
-    command_load(ccline(), 5)
+    ccline().first.get()
 }
-pub fn reovim_get_cmdline_info() -> *mut c_void {
-    ccline()
+/// Whether a command line is being entered.
+pub fn reovim_cmdline_is_active() -> bool {
+    ccline().is_active()
+}
+/// Whether the prompt that is shown takes a single key.
+pub fn reovim_cmdline_one_key() -> bool {
+    ccline().one_key.get()
+}
+/// Whether the prompt that is shown asked for mouse clicks.
+pub fn reovim_cmdline_wants_mouse() -> bool {
+    ccline().mouse_used.get().is_some()
 }
 pub fn reovim_get_cmdline_last_prompt_id() -> u32 {
     ex_getln_retired::last_prompt_id()
@@ -114,19 +119,25 @@ safe_internal_boundary!(reovim_init_incsearch_state,(state:*mut c_void)->(), {
     save_view(window,field::<c_void>(state,*offsets.add(8)));save_view(window,field::<c_void>(state,*offsets.add(3)));
 });
 safe_internal_boundary!(reovim_trigger_cmd_autocmd,(character:i32,event:i32)->(), {let mut name=[character as u8,0];apply_autocmds(event,name.as_mut_ptr(),name.as_mut_ptr(),false,*crate::value::window::host::current_buf());});
-safe_internal_boundary!(reovim_ui_ext_cmdline_hide,(abort:bool)->(), {if crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) {reovim_base::editor_globals::set_cmdline_was_last_drawn(false);*command_field::<i32>(ccline(),22)=0;ui_call_cmdline_hide(command_load::<i32>(ccline(),18) as i64,abort);}});
+pub(crate) fn reovim_ui_ext_cmdline_hide(abort: bool) {
+    if crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) {
+        reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
+        ccline().redraw_state.set(0);
+        ui_call_cmdline_hide(ccline().level.get() as i64, abort);
+    }
+}
 safe_internal_boundary!(reovim_ui_ext_cmdline_block_leave,()->(), {let slot=ex_getln_retired::c_reovim_cmdline_block();crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(slot.read());slot.write(crate::decoration::ApiArray{size:0,capacity:0,items:ptr::null_mut()});ui_call_cmdline_block_hide();});
 safe_internal_boundary!(reovim_f_getcmdcomplpat,(ret:*mut Value)->(), {(*ret).set_owned_string(reovim_get_cmdline_completion_pattern())});
 safe_internal_boundary!(reovim_f_getcmdcompltype,(ret:*mut Value)->(), {(*ret).set_owned_string(reovim_get_cmdline_completion())});
 safe_internal_boundary!(reovim_f_getcmdline,(ret:*mut Value)->(), {(*ret).set_owned_string(reovim_get_cmdline_str())});
-safe_internal_boundary!(reovim_f_getcmdpos,(ret:*mut Value)->(), {let line=reovim_get_ccline_ptr();(*ret).set_number(if line.is_null() {0} else {command_load::<i32>(line,3).wrapping_add(1) as i64})});
-safe_internal_boundary!(reovim_f_getcmdscreenpos,(ret:*mut Value)->(), {let line=reovim_get_ccline_ptr();(*ret).set_number(if line.is_null() {0} else {command_load::<i32>(line,4).wrapping_add(1) as i64})});
+safe_internal_boundary!(reovim_f_getcmdpos,(ret:*mut Value)->(), {(*ret).set_number(active_command_line().map_or(0,|line| i64::from(line.position.get().wrapping_add(1))))});
+safe_internal_boundary!(reovim_f_getcmdscreenpos,(ret:*mut Value)->(), {(*ret).set_number(active_command_line().map_or(0,|line| i64::from(line.screen_column.get().wrapping_add(1))))});
 safe_internal_boundary!(reovim_f_getcmdtype,(ret:*mut Value)->(), {(*ret).kind=2;let value=crate::options::retired::xmalloc(2);*value=reovim_get_cmdline_type() as u8;*value.add(1)=0;(*ret).set_owned_string(value)});
 pub(crate) fn reovim_cmdline_compl_pattern() -> *mut u8 {
-    published_expansion(ccline()).map_or(ptr::null_mut(), |xp| xp.original.get())
+    published_expansion(&ccline()).map_or(ptr::null_mut(), |xp| xp.original.get())
 }
 pub(crate) fn reovim_cmdline_compl_is_fuzzy() -> bool {
-    published_expansion(ccline()).is_some_and(reovim_cmdline_fuzzy_completion_supported)
+    published_expansion(&ccline()).is_some_and(reovim_cmdline_fuzzy_completion_supported)
 }
 pub(crate) fn reovim_cmdline_compl_use_pum(need_menu: bool) -> bool {
     (need_menu
@@ -167,5 +178,3 @@ pub extern "C-unwind" fn reovim_get_retab_arg(
         ptr::null_mut()
     }
 }
-
-pub(crate) use reovim_cmdline_init as cmdline_init;

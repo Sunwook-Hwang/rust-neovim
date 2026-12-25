@@ -233,9 +233,19 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_cmdline_firstc
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_get_cmdline_info,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_cmdline_info,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_cmdline_info
+    reovim_upcall_feat_cmp_cmdline_is_active,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_is_active,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_is_active
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_one_key,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_one_key,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_one_key
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_wants_mouse,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_wants_mouse,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_wants_mouse
 );
 check_upcall_same!(
     reovim_upcall_feat_cmp_get_list_range,
@@ -693,11 +703,6 @@ check_upcall_same!(
     reovim_upcall_l4e_cmdline_edit_key,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cmdline_edit_key,
     reovim_features::upcall_exports::reovim_upcall_l4e_cmdline_edit_key
-);
-check_upcall_same!(
-    reovim_upcall_l4e_cmdline_init,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cmdline_init,
-    reovim_features::upcall_exports::reovim_upcall_l4e_cmdline_init
 );
 check_upcall_same!(
     reovim_upcall_l4e_cmdline_last_prompt_id,

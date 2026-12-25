@@ -134,18 +134,17 @@ impl Question<'_> {
             }
         }
         move_cursor(|cursor| cursor.col = self.start.col);
-        let mut prompt = build_confirm_caret_prompt(first, last);
-        // SAFETY: The prompt is NUL-terminated. The answer is null or a text that is freed here.
+        let prompt = build_confirm_caret_prompt(first, last);
+        // SAFETY: The answer is null or a text that is freed here.
         let key = unsafe {
             let answer = getcmdline_prompt(
                 -1,
-                prompt.as_mut_ptr(),
+                CStr::from_bytes_until_nul(&prompt).ok(),
                 0,
                 EXPAND_NOTHING,
-                ptr::null_mut(),
+                None,
                 empty_callback(),
-                false,
-                ptr::null_mut(),
+                reovim_base::expand::PromptKeys::default(),
             );
             if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
                 crate::message::msg_putchar(10);

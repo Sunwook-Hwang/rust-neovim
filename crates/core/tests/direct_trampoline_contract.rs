@@ -23,7 +23,6 @@ const RETIRED_TRAMPOLINES: &[&str] = &[
     "is_aucmd_win",
     "is_autocmd_blocked",
     // command / completion / compositor / cursor
-    "cmdline_init",
     "curs_columns",
     "do_cmdline",
     "do_cmdline_cmd",
