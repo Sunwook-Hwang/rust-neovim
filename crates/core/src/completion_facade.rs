@@ -48,7 +48,7 @@ pub mod boundary {
     pub use uf::reovim_upcall_feat_cmp_enter_command_line as enter_command_line;
     pub use uf::reovim_upcall_feat_cmp_get_cmdline_firstc as reovim_get_cmdline_firstc;
     pub use uf::reovim_upcall_feat_cmp_text_locked_msg as reovim_text_locked_msg;
-    pub unsafe fn reovim_getcmdline(first: i32, count: i32, indent: i32) -> *mut u8 {
+    pub fn reovim_getcmdline(first: i32, count: i32, indent: i32) -> *mut u8 {
         uf::reovim_upcall_feat_cmp_getcmdline(first, count, indent, false)
     }
     pub use uf::reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy as reovim_cmdline_compl_is_fuzzy;
