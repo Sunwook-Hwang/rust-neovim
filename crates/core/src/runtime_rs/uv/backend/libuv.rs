@@ -277,14 +277,22 @@ pub fn mkdtemp(template: &CStr, copy_path: impl FnOnce(&CStr)) -> UvResult<i32> 
 }
 
 pub fn realpath<T>(path: &CStr, copy_path: impl FnOnce(&CStr) -> T) -> UvResult<T> {
-    // SAFETY: path is NUL-terminated. On success the result is consumed before req cleanup.
-    unsafe {
-        with_request(|req| {
-            let status = ffi::uv_fs_realpath(ptr::null_mut(), req, path.as_ptr().cast(), None);
-            UvError::from_status(status)?;
-            Ok(copy_path(CStr::from_ptr(ffi::uv_fs_get_ptr(req).cast())))
-        })
-    }
+    let resolved = std::fs::canonicalize(cstr_to_path(path)?).map_err(io_to_uv_error)?;
+    #[cfg(windows)]
+    let bytes = {
+        let s = resolved.to_str().ok_or(UvError::INVALID)?;
+        if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}").into_bytes()
+        } else if let Some(local) = s.strip_prefix(r"\\?\") {
+            local.as_bytes().to_vec()
+        } else {
+            s.as_bytes().to_vec()
+        }
+    };
+    #[cfg(not(windows))]
+    let bytes = resolved.into_os_string().into_encoded_bytes();
+    let cstr = std::ffi::CString::new(bytes).map_err(|_| UvError::INVALID)?;
+    Ok(copy_path(cstr.as_c_str()))
 }
 
 #[repr(C)]
