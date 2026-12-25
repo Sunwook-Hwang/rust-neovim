@@ -1,6 +1,7 @@
 //! The list of spelling suggestions: adding, banning, rescoring with sound-alike scores,
 //! pruning, and combining the word-based and sound-based lists.
 use crate::spell_characters::{self as characters};
+use crate::spell_files;
 use crate::spell_lookup as lookup;
 use crate::spell_models::Slang;
 use crate::spell_phonetic as phonetic;
@@ -254,24 +255,24 @@ fn rescore_one(ctx: SalContext<'_>, stp: &mut Suggest) {
     if slang_ptr.is_null() || stp.had_bonus {
         return;
     }
-    // SAFETY: Non-null `stp.slang` points to a live dictionary `Slang` on the main thread.
-    let slang = unsafe { &*slang_ptr };
-    if !slang.sl_sal.has_rules() {
-        return;
-    }
-    let mut sal_badword = [0u8; MAXWLEN];
-    let p: &[u8] = if slang_ptr == ctx.sallang {
-        ctx.sal_badword
-    } else {
-        phonetic::fold(slang, ctx.fbadword, true, &mut sal_badword);
-        characters::cstr_slice(&sal_badword)
-    };
-    stp.altscore = sal_score(stp, ctx, slang, p);
-    if stp.altscore == SCORE_MAXMAX {
-        stp.altscore = SCORE_BIG;
-    }
-    stp.score = (3 * stp.score + stp.altscore) / 4;
-    stp.had_bonus = true;
+    spell_files::with_slang(slang_ptr, |slang| {
+        if !slang.sl_sal.has_rules() {
+            return;
+        }
+        let mut sal_badword = [0u8; MAXWLEN];
+        let p: &[u8] = if slang_ptr == ctx.sallang {
+            ctx.sal_badword
+        } else {
+            phonetic::fold(slang, ctx.fbadword, true, &mut sal_badword);
+            characters::cstr_slice(&sal_badword)
+        };
+        stp.altscore = sal_score(stp, ctx, slang, p);
+        if stp.altscore == SCORE_MAXMAX {
+            stp.altscore = SCORE_BIG;
+        }
+        stp.score = (3 * stp.score + stp.altscore) / 4;
+        stp.had_bonus = true;
+    });
 }
 
 /// Recompute the score for all suggestions if sound-folding is possible.

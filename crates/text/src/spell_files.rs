@@ -171,6 +171,16 @@ impl SpellFile {
     }
 }
 
+/// Calls `read` with the loaded spell file at `slang` (from a live `Language` or `Suggest`);
+/// returns `None` when `slang` is null or no longer in the store.
+pub(crate) fn with_slang<R>(slang: *mut Slang, read: impl FnOnce(&Slang) -> R) -> Option<R> {
+    let target = NonNull::new(slang)?;
+    STORE.with_borrow(|store| {
+        let file = store.find_by_ptr(target)?;
+        store.get(file).map(read)
+    })
+}
+
 /// Calls `change` on the loaded spell file at `slang` (from a live `Language`);
 /// returns `None` when `slang` is null or no longer in the store.
 pub(crate) fn with_slang_mut<R>(
@@ -334,6 +344,25 @@ mod tests {
         assert_eq!(take_all().count(), 1);
         assert_eq!(
             with_slang_mut(lang.lp_slang, |slang| slang.sl_nobreak),
+            None
+        );
+    }
+
+    #[test]
+    fn with_slang_validates_liveness() {
+        assert_eq!(
+            with_slang(ptr::null_mut(), |slang| slang.name_bytes().to_vec()),
+            None
+        );
+        let file = insert(b"de");
+        let lang = entries(&[(file, 255)])[0];
+        assert_eq!(
+            with_slang(lang.lp_slang, |slang| slang.name_bytes().to_vec()).as_deref(),
+            Some(&b"de"[..])
+        );
+        assert_eq!(take_all().count(), 1);
+        assert_eq!(
+            with_slang(lang.lp_slang, |slang| slang.name_bytes().to_vec()),
             None
         );
     }
