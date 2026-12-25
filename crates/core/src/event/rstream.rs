@@ -1,6 +1,5 @@
 //! Read buffer production, consumption and close lifetime stay in Rust.
 use super::{
-    loop_state::{read, write},
     multiqueue as q, rstream_host,
     stream::{self, LiveStream},
     stream_host,
@@ -51,20 +50,23 @@ impl<'a> LiveRStream<'a> {
     }
 
     #[inline(always)]
+    fn uv_ptr(self) -> *mut c_void {
+        self.as_live_stream().uv_ptr()
+    }
+
+    #[inline(always)]
     fn field_ptr(self, offset: usize) -> *mut c_void {
         self.ptr.as_ptr().cast::<u8>().wrapping_add(offset).cast()
     }
 
     #[inline(always)]
     fn read_field<T: Copy>(self, offset: usize) -> T {
-        // SAFETY: `LiveRStream<'a>` guarantees `self.ptr` is a live read `Stream`.
-        unsafe { read(self.ptr.as_ptr(), offset) }
+        self.as_live_stream().read_field(offset)
     }
 
     #[inline(always)]
     fn write_field<T>(self, offset: usize, value: T) {
-        // SAFETY: `LiveRStream<'a>` guarantees `self.ptr` is a live writable read `Stream`.
-        unsafe { write(self.ptr.as_ptr(), offset, value) }
+        self.as_live_stream().write_field(offset, value)
     }
 
     #[inline(always)]
@@ -235,7 +237,7 @@ fn start_inner_live(rs: LiveRStream<'_>) {
     // SAFETY: `rs` is an initialized read `Stream` on the event loop thread.
     unsafe {
         if uv.is_null() {
-            legacy::start_idle(rs.field_ptr(stream_host::UV), legacy::read_file_idle);
+            legacy::start_idle(rs.uv_ptr(), legacy::read_file_idle);
         } else {
             legacy::start_read(uv, legacy::read_buffer, legacy::read_complete);
         }
@@ -246,7 +248,7 @@ fn stop_inner_live(rs: LiveRStream<'_>) {
     // SAFETY: `rs` is an initialized read `Stream` on the event loop thread.
     unsafe {
         if uv.is_null() {
-            legacy::stop_idle(rs.field_ptr(stream_host::UV));
+            legacy::stop_idle(rs.uv_ptr());
         } else {
             legacy::stop_read(uv);
         }
@@ -344,7 +346,7 @@ pub(crate) unsafe fn handle_read_file_idle(handle: *mut c_void) {
             rs.read_field(stream_host::FPOS),
         );
         if result <= 0 {
-            legacy::stop_idle(rs.field_ptr(stream_host::UV));
+            legacy::stop_idle(rs.uv_ptr());
             invoke(rs, true);
             return;
         }
