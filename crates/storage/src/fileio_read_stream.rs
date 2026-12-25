@@ -224,8 +224,8 @@ impl PendingEncodings {
 }
 
 pub struct Stream<'a> {
-    pub input: &'a mut Input,
-    pub state: Output,
+    input: &'a mut Input,
+    state: Output,
     block: Block,
     buffer_line: i32,
     buffer_col: i32,
@@ -980,10 +980,11 @@ impl<'a> Stream<'a> {
         false
     }
 
-    /// # Safety
-    /// Caller runs `Stream` on the editor main thread with valid `Input` and live editor state.
-    pub unsafe fn run(mut self) -> Output {
-        // SAFETY: Upheld by caller; `Stream` owns valid fd/buffer invariants across the read loop.
+    /// Runs the stream read loop to completion.
+    ///
+    /// Main-thread and `Input` validity invariants are established by [`Stream::new`].
+    pub fn run(mut self) -> Output {
+        // SAFETY: `Stream::new` establishes valid fd/buffer/main-thread invariants across the read loop.
         unsafe {
             let mut tried_fast_path = false;
             'retry: loop {
