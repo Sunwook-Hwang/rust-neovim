@@ -864,6 +864,14 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                 }
             }
         };
+        if !returning && fc.state.finished.get() {
+            // `:return` in a command that this line ran, such as with `execute()`: no more lines
+            // are read, those of an open `:finally` included.
+            for left in tries.drain(..).rev() {
+                body.leave_try(left.pending, false);
+            }
+            break;
+        }
         // get_func_line: an `abort` function stops at its first error outside `:try`.
         let stop = stop || super::func_aborted(fp);
         if stop {
