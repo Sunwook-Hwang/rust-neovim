@@ -38,15 +38,15 @@ pub(crate) fn report(namespace: i32, name: &CStr, message: &[u8]) {
         );
         CStr::from_ptr(ns.cast()).to_bytes()
     };
-    let (log_msg, mut scheduled_msg) =
-        format_provider_diagnostics(name.to_bytes(), ns_bytes, message);
+    let (log_msg, scheduled_msg) = format_provider_diagnostics(name.to_bytes(), ns_bytes, message);
     let log_text = CStr::from_bytes_until_nul(&log_msg).unwrap_or(c"");
     // LOGLVL_ERR
     crate::logging::log_bytes(4, c"reovim_provider_log", 40, log_text.to_bytes());
-    // SAFETY: `scheduled_msg` is NUL-terminated; `schedule_text` copies the string before returning.
-    unsafe {
-        crate::message::schedule_text(scheduled_msg.as_mut_ptr(), true);
-    }
+    crate::message::schedule_semsg_fmt(
+        true,
+        c"%s",
+        &[crate::message::FormatArg::Bytes(&scheduled_msg)],
+    );
 }
 
 #[cfg(test)]

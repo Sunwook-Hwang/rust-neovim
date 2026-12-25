@@ -5341,14 +5341,6 @@ pub extern "C-unwind" fn reovim_msgmore(n: i32) {
     more_lines(n)
 }
 
-// The fixed "%s" scheduling bridge only copies bytes into IOSIZE before queueing.
-// Preserve its truncation and owned queue payload without mutating global `IObuff`.
-pub unsafe fn schedule_text(text: *const u8, multiple: bool) {
-    // SAFETY: Caller passes a valid NUL-terminated `text` C string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes() };
-    schedule_bytes(bytes, multiple);
-}
-
 pub mod host {
     pub use super::retired::host_fns::*;
 
@@ -5789,6 +5781,7 @@ pub fn swmsg_bytes(highlight: bool, text: &[u8]) {
     give_warning_cstr(cstr, highlight, true);
 }
 
+// Preserves nvim's truncation at IOSIZE and the owned queue payload without mutating global `IObuff`.
 fn schedule_bytes(text: &[u8], multiple: bool) {
     let slice = truncated_message_slice(text, retired::IOSIZE);
     retired::reovim_message_schedule(slice, multiple);
