@@ -214,7 +214,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     }
                     error = crate::command::ex_docmd_retired::filename_native::io();
                     reovim_base::editor_globals::set_did_emsg_syntax(true);
-                    reovim_verify_command(name);
+                    reovim_verify_command(core::ffi::CStr::from_ptr(name.cast()).to_bytes());
                 }
                 break 'command;
             }

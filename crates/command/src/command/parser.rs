@@ -922,19 +922,16 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
     }
 }
 
-/// # Safety
-/// Command is NUL terminated; message callbacks follow Native display ordering.
-pub unsafe extern "C-unwind" fn reovim_verify_command(cmd: *const u8) {
-    unsafe {
-        if core::ffi::CStr::from_ptr(cmd.cast()).to_bytes() != b"smile" {
-            return;
-        }
-        for text in SMILE {
-            crate::message::msg_cstr(
-                core::ffi::CStr::from_bytes_until_nul(text).unwrap_or_default(),
-                id(39),
-            );
-        }
+/// Emits the `:smile` banner when `cmd` is `"smile"`.
+pub fn reovim_verify_command(cmd: &[u8]) {
+    if cmd != b"smile" {
+        return;
+    }
+    for text in SMILE {
+        crate::message::msg_cstr(
+            core::ffi::CStr::from_bytes_until_nul(text).unwrap_or_default(),
+            id(39),
+        );
     }
 }
 const SMILE:&[&[u8]]=&[
