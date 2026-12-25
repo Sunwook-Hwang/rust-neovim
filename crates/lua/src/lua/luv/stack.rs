@@ -319,7 +319,7 @@ impl LuvStack {
     pub(super) fn push_status(self, status: i32) {
         if status < 0 {
             let (name, _) = super::constants::uv_error_name_and_desc(status);
-            self.push_bytes(name);
+            self.push_bytes(name.as_bytes());
         } else {
             self.push_nil();
         }

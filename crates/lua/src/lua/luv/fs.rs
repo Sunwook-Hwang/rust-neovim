@@ -63,7 +63,7 @@ unsafe fn finish_submission(
         if kind != uv::kind::ACCESS && status < 0 {
             s.push_nil();
             let err_name = push_error(s, raw, &*data, kind);
-            s.push_bytes(err_name);
+            s.push_bytes(err_name.as_bytes());
             if kind != uv::kind::SCANDIR {
                 release_request(s, raw, &mut *data, kind);
                 req::cleanup(s, data);
@@ -164,12 +164,17 @@ unsafe extern "C-unwind" fn complete(raw: RawReq) {
 }
 
 #[inline(never)]
-unsafe fn push_error(s: LuvStack, raw: RawReq, data: &req::ReqData, kind: i32) -> &'static [u8] {
+unsafe fn push_error(
+    s: LuvStack,
+    raw: RawReq,
+    data: &req::ReqData,
+    kind: i32,
+) -> std::borrow::Cow<'static, str> {
     // SAFETY: the completed request owns its path and the metadata roots any destination string.
     unsafe {
         use uv::kind::{COPYFILE, LINK, RENAME, SYMLINK};
-        let (name_bytes, msg_bytes) =
-            super::constants::uv_error_name_and_desc(uv::result(raw) as i32);
+        let (name, msg) = super::constants::uv_error_name_and_desc(uv::result(raw) as i32);
+        let (name_bytes, msg_bytes) = (name.as_bytes(), msg.as_bytes());
         let path = uv::path(raw);
         let path_bytes = if path.is_null() {
             None
@@ -188,7 +193,7 @@ unsafe fn push_error(s: LuvStack, raw: RawReq, data: &req::ReqData, kind: i32) -
             [name_bytes, b": ", msg_bytes].concat()
         };
         s.push_bytes(&formatted);
-        name_bytes
+        name
     }
 }
 

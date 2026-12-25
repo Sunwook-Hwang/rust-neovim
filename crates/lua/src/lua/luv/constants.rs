@@ -6,27 +6,13 @@
 
 use super::{LuvStack, posix as libc};
 use core::ffi::{CStr, c_int};
+use std::borrow::Cow;
 
 use crate::ffi::libuv;
 
-/// Return static `(name, description)` byte slices for a libuv error code.
-pub(super) fn uv_error_name_and_desc(status: c_int) -> (&'static [u8], &'static [u8]) {
-    // SAFETY: `uv_err_name` and `uv_strerror` return static NUL-terminated strings for any `c_int`.
-    unsafe {
-        let name_ptr = libuv::uv_err_name(status);
-        let desc_ptr = libuv::uv_strerror(status);
-        let name = if name_ptr.is_null() {
-            b"UNKNOWN".as_slice()
-        } else {
-            CStr::from_ptr(name_ptr.cast()).to_bytes()
-        };
-        let desc = if desc_ptr.is_null() {
-            b"unknown error".as_slice()
-        } else {
-            CStr::from_ptr(desc_ptr.cast()).to_bytes()
-        };
-        (name, desc)
-    }
+/// Return `(name, description)` strings for a libuv error code using the pure Safe Rust table.
+pub(super) fn uv_error_name_and_desc(status: c_int) -> (Cow<'static, str>, Cow<'static, str>) {
+    crate::runtime_rs::uv::native::error::error_text(status)
 }
 
 /// Format luv's canonical `"<NAME>: <desc>[: <source>]"` error message.
@@ -47,10 +33,10 @@ pub(super) fn format_uv_error_message(name: &[u8], desc: &[u8], source: Option<&
 /// `(nil, "<NAME>: <strerror>[: <source>]", "<NAME>")`.
 pub(super) fn push_uv_error(s: LuvStack, status: c_int, source: Option<&[u8]>) -> i32 {
     let (name, desc) = uv_error_name_and_desc(status);
-    let msg = format_uv_error_message(name, desc, source);
+    let msg = format_uv_error_message(name.as_bytes(), desc.as_bytes(), source);
     s.push_nil();
     s.push_bytes(&msg);
-    s.push_bytes(name);
+    s.push_bytes(name.as_bytes());
     3
 }
 
@@ -284,15 +270,15 @@ pub(super) fn luv_translate_sys_error(s: LuvStack) -> i32 {
         return 0;
     }
     let (name, desc) = uv_error_name_and_desc(code);
-    let msg = format_uv_error_message(name, desc, None);
+    let msg = format_uv_error_message(name.as_bytes(), desc.as_bytes(), None);
     s.push_bytes(&msg);
-    s.push_bytes(name);
+    s.push_bytes(name.as_bytes());
     2
 }
 
 #[cfg(test)]
 mod constants_safe_tests {
-    use super::format_uv_error_message;
+    use super::{format_uv_error_message, uv_error_name_and_desc};
 
     #[test]
     fn format_uv_error_message_with_and_without_source() {
@@ -304,5 +290,16 @@ mod constants_safe_tests {
             format_uv_error_message(b"EACCES", b"permission denied", Some(b"/tmp/foo")),
             b"EACCES: permission denied: /tmp/foo"
         );
+    }
+
+    #[test]
+    fn uv_error_name_and_desc_maps_known_and_unknown_codes() {
+        let (name, desc) = uv_error_name_and_desc(-4095);
+        assert_eq!(name.as_ref(), "EOF");
+        assert_eq!(desc.as_ref(), "end of file");
+
+        let (unknown_name, unknown_desc) = uv_error_name_and_desc(-9999);
+        assert_eq!(unknown_name.as_ref(), "Unknown system error -9999");
+        assert_eq!(unknown_desc.as_ref(), "Unknown system error -9999");
     }
 }
