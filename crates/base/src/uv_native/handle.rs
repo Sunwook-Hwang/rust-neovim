@@ -111,13 +111,6 @@ pub fn uv_handle_type_name(kind: i32) -> *const u8 {
 
 /// # Safety
 /// `h` must point to an initialized native handle.
-pub unsafe fn uv_handle_get_type(h: *const c_void) -> i32 {
-    // SAFETY: Caller supplies an initialized native handle.
-    unsafe { (*h.cast::<NativeHandleHeader>()).kind }
-}
-
-/// # Safety
-/// `h` must point to an initialized native handle.
 pub unsafe fn uv_handle_get_data(h: *const c_void) -> *mut c_void {
     // SAFETY: Caller supplies an initialized native handle.
     unsafe { (*h.cast::<NativeHandleHeader>()).data }
@@ -128,20 +121,6 @@ pub unsafe fn uv_handle_get_data(h: *const c_void) -> *mut c_void {
 pub unsafe fn uv_handle_set_data(h: *mut c_void, data: *mut c_void) {
     // SAFETY: Caller supplies an initialized native handle.
     unsafe { (*h.cast::<NativeHandleHeader>()).data = data };
-}
-
-/// # Safety
-/// `h` must point to an initialized native handle.
-pub unsafe fn uv_is_active(h: *const c_void) -> i32 {
-    // SAFETY: Caller supplies an initialized native handle.
-    unsafe { i32::from((*h.cast::<NativeHandleHeader>()).is_active()) }
-}
-
-/// # Safety
-/// `h` must point to an initialized native handle.
-pub unsafe fn uv_is_closing(h: *const c_void) -> i32 {
-    // SAFETY: Caller supplies an initialized native handle.
-    unsafe { i32::from((*h.cast::<NativeHandleHeader>()).is_closing()) }
 }
 
 /// # Safety

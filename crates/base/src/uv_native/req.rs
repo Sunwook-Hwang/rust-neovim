@@ -60,13 +60,6 @@ pub fn uv_req_type_name(kind: i32) -> *const u8 {
 
 /// # Safety
 /// `r` must point to an initialized native request.
-pub unsafe fn uv_req_get_type(r: *const c_void) -> i32 {
-    // SAFETY: Caller supplies an initialized native request.
-    unsafe { (*r.cast::<NativeReqHeader>()).kind }
-}
-
-/// # Safety
-/// `r` must point to an initialized native request.
 pub unsafe fn uv_req_get_data(r: *const c_void) -> *mut c_void {
     // SAFETY: Caller supplies an initialized native request.
     unsafe { (*r.cast::<NativeReqHeader>()).data }

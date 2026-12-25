@@ -1,4 +1,4 @@
-//! Native `uv_timer_t` handle (`uv_timer_{init,start,stop,again,set_repeat,get_repeat,get_due_in}`).
+//! Native `uv_timer_t` handle (`uv_timer_{init,start,stop,again,get_repeat,get_due_in}`).
 
 use core::ffi::c_void;
 
@@ -114,18 +114,6 @@ pub unsafe fn uv_timer_again(handle: *mut c_void) -> i32 {
         }
     }
     0
-}
-
-/// # Safety
-/// `handle` must point to an initialized `NativeTimer`.
-pub unsafe fn uv_timer_set_repeat(handle: *mut c_void, repeat: u64) {
-    if handle.is_null() {
-        return;
-    }
-    // SAFETY: Caller supplies an initialized `NativeTimer`.
-    unsafe {
-        (*handle.cast::<NativeTimer>()).repeat_ms = repeat;
-    }
 }
 
 /// # Safety
