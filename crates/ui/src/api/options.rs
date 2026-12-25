@@ -77,7 +77,7 @@ fn format_option_scope_mismatch(
 
 /// `EVENT_FILETYPE`
 const EVENT_FILETYPE: i32 = 58;
-use super::helpers::{bytes, set_error as fail};
+use super::helpers::set_error as fail;
 use crate::screen::field;
 use reovim_state::typed_refs::{BufferRef, buf as buf_fields};
 
@@ -89,78 +89,69 @@ struct ValidatedOption {
     ft: Option<*const u8>,
 }
 
-fn validate(o: &Options, name: *const u8, e: &mut Error) -> Option<ValidatedOption> {
+fn validate(o: &Options, name: &String, e: &mut Error) -> Option<ValidatedOption> {
     let mut flags = 0i32;
     let mut scope = 0i32;
     let mut from = ptr::null_mut();
     let mut ft = None;
-    // SAFETY: Option name/scope strings are NUL-terminated API strings; handle/option lookups run on the main thread.
-    unsafe {
-        if o.has_scope() {
-            let Some(parsed) = parse_option_scope(bytes(o.scope.data)) else {
-                helpers::expect_cstr_bytes(e, c"scope", b"'local' or 'global'", None);
-                return None;
-            };
-            flags = parsed;
-        }
-        if o.has_filetype() {
-            ft = Some(o.filetype.data.cast_const());
-        }
-        if o.has_win() {
-            scope = 1;
-            from = helpers::reovim_api_find_window_by_handle(o.win, e);
-            if e.kind != -1 {
-                return None;
-            }
-        }
-        if o.has_buf() {
-            if o.has_scope() && flags == 1 {
-                fail(e, 1, b"cannot use both global 'scope' and 'buf'");
-                return None;
-            }
-            flags = 2;
-            scope = 2;
-            from = helpers::reovim_api_find_buffer_by_handle(o.buf, e);
-            if e.kind != -1 {
-                return None;
-            }
-        }
-        if o.has_filetype() && (o.has_buf() || o.has_scope() || o.has_win()) {
-            fail(e, 1, b"cannot use 'filetype' with 'scope', 'buf' or 'win'");
+    if o.has_scope() {
+        let Some(parsed) = parse_option_scope(helpers::text_bytes(&o.scope)) else {
+            helpers::expect_cstr_bytes(e, c"scope", b"'local' or 'global'", None);
             return None;
-        }
-        if o.has_win() && o.has_buf() {
-            fail(e, 1, b"cannot use both 'buf' and 'win'");
-            return None;
-        }
-        let name_bytes = bytes(name);
-        let index = options::lookup::find(name_bytes);
-        if index == -1 {
-            let mut text = Vec::with_capacity(16 + name_bytes.len());
-            text.extend_from_slice(b"Unknown option '");
-            text.extend_from_slice(name_bytes);
-            text.push(b'\'');
-            fail(e, 1, &text);
-            return None;
-        } else if (scope == 1 || scope == 2) && !options::reovim_option_has_scope(index, scope) {
-            let text = format_option_scope_mismatch(
-                scope,
-                options::reovim_option_has_scope(index, 0),
-                options::reovim_option_has_scope(index, 2),
-                options::reovim_option_has_scope(index, 1),
-                name_bytes,
-            );
-            fail(e, 1, &text);
-            return None;
-        }
-        (e.kind == -1).then_some(ValidatedOption {
-            index,
-            flags,
-            scope,
-            from,
-            ft,
-        })
+        };
+        flags = parsed;
     }
+    if o.has_filetype() {
+        ft = Some(o.filetype.data.cast_const());
+    }
+    if o.has_win() {
+        scope = 1;
+        from = helpers::find_window_live(o.win, e)?.as_ptr();
+    }
+    if o.has_buf() {
+        if o.has_scope() && flags == 1 {
+            fail(e, 1, b"cannot use both global 'scope' and 'buf'");
+            return None;
+        }
+        flags = 2;
+        scope = 2;
+        from = helpers::find_buffer_live(o.buf, e)?.as_ptr();
+    }
+    if o.has_filetype() && (o.has_buf() || o.has_scope() || o.has_win()) {
+        fail(e, 1, b"cannot use 'filetype' with 'scope', 'buf' or 'win'");
+        return None;
+    }
+    if o.has_win() && o.has_buf() {
+        fail(e, 1, b"cannot use both 'buf' and 'win'");
+        return None;
+    }
+    let name_bytes = helpers::text_bytes(name);
+    let index = options::lookup::find(name_bytes);
+    if index == -1 {
+        let mut text = Vec::with_capacity(16 + name_bytes.len());
+        text.extend_from_slice(b"Unknown option '");
+        text.extend_from_slice(name_bytes);
+        text.push(b'\'');
+        fail(e, 1, &text);
+        return None;
+    } else if (scope == 1 || scope == 2) && !options::reovim_option_has_scope(index, scope) {
+        let text = format_option_scope_mismatch(
+            scope,
+            options::reovim_option_has_scope(index, 0),
+            options::reovim_option_has_scope(index, 2),
+            options::reovim_option_has_scope(index, 1),
+            name_bytes,
+        );
+        fail(e, 1, &text);
+        return None;
+    }
+    (e.kind == -1).then_some(ValidatedOption {
+        index,
+        flags,
+        scope,
+        from,
+        ft,
+    })
 }
 fn ft_buffer(
     ft: Option<*const u8>,
@@ -250,7 +241,7 @@ fn wipe(b: BufferRef) {
     }
 }
 fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> Object {
-    let Some(mut v) = validate(o, name.data, e) else {
+    let Some(mut v) = validate(o, &name, e) else {
         return helpers::nil();
     };
     let mut used = false;
@@ -293,7 +284,7 @@ fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> Object {
     }
 }
 fn set(id: u64, name: String, value: Object, o: &Options, e: &mut Error) {
-    let Some(mut v) = validate(o, name.data, e) else {
+    let Some(mut v) = validate(o, &name, e) else {
         return;
     };
     // SAFETY: Option scope lookup, value conversion, and option setter run on the main thread.
@@ -325,7 +316,7 @@ fn all(a: *mut Arena) -> Dict {
     unsafe { options::reovim_get_all_vimoptions(a.cast()) }
 }
 fn info(name: String, o: &Options, a: *mut Arena, e: &mut Error) -> Dict {
-    let Some(v) = validate(o, name.data, e) else {
+    let Some(v) = validate(o, &name, e) else {
         return helpers::empty_dict();
     };
     // SAFETY: Current buffer/window lookup and option info serialization run on the main thread.
