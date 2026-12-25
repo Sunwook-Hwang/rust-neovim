@@ -1,7 +1,7 @@
 //! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
-use super::{encoding, names, patterns, read, reload, stdio};
+use super::{encoding, names, patterns, read, reload};
 use crate::{
-    filesystem::{Stat, operations::reovim_os_rename as os_rename, reovim_fileio_read_eintr},
+    filesystem::{Stat, operations::reovim_os_rename as os_rename},
     startup::globals_retired,
     value::abi_types::Exarg,
 };
@@ -29,11 +29,6 @@ const UV_FS_COPYFILE_EXCL: i32 = 1;
 pub(super) const O_RDONLY: i32 = 0;
 #[cfg(windows)]
 pub(super) const O_RDONLY: i32 = 0;
-
-#[cfg(unix)]
-pub(super) const EINTR: i32 = 4;
-#[cfg(windows)]
-pub(super) const EINTR: i32 = 4;
 
 #[cfg(unix)]
 pub(super) const UV_ENOENT: i32 = -2;
@@ -114,8 +109,6 @@ use crate::runtime_rs::uv::error::UvError;
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, umask};
-
-use reovim_storage::filesystem_buffered::errno_ptr;
 
 pub(super) fn read_changed_error() {
     crate::message::emsg_cstr(c"E812: Autocommands changed buffer or buffer name");
@@ -654,10 +647,6 @@ pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
         encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin);
     }
 }
-pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize) -> isize {
-    // SAFETY: Caller passes valid writable buffer of at least `bufsize` bytes.
-    unsafe { reovim_fileio_read_eintr(fd, buf.cast(), bufsize, errno_ptr(), EINTR) }
-}
 pub use encoding::reovim_fileio_set_options as c_set_file_options;
 pub use read::reovim_fileio_read as c_readfile;
 pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
@@ -729,11 +718,6 @@ pub fn c_vim_deltempdir() {
     if let Ok(dir_cstr) = CStr::from_bytes_until_nul(&dir) {
         remove_recursive_cstr(dir_cstr);
     }
-}
-
-pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
-    // SAFETY: Caller passes valid output buffer and `FILE*` pointer.
-    unsafe { stdio::reovim_fileio_fgets(buf, size, fp, errno_ptr(), EINTR) }
 }
 
 fn path_tail_bytes(path: &[u8]) -> &[u8] {
