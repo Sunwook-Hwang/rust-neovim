@@ -12,10 +12,7 @@ use crate::{
         reovim_upcall_rt_estack_push as estack_push,
     },
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem,
-};
+use core::{ffi::CStr, mem};
 use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
 use reovim_base::{
     grapheme,
@@ -43,7 +40,8 @@ impl Reader {
             error: 0,
         }
     }
-    pub(crate) fn read_all(fd: *mut c_void) -> Self {
+    pub(crate) fn read_all(file: &CFileGuard) -> Self {
+        let fd = file.as_ptr();
         const CHUNK: usize = 1 << 16;
         let mut data = Vec::<u8>::new();
         loop {
@@ -1079,7 +1077,7 @@ pub(crate) fn read_into(name: &CStr, slang: &mut Slang, silent: bool) -> bool {
     verbose_msg(b"Reading spell file \"%s\"", name_bytes);
 
     let _estack = EStackGuard::push(name);
-    let mut reader = Reader::read_all(file.as_ptr());
+    let mut reader = Reader::read_all(&file);
     drop(file);
     contents(&mut reader, slang, name)
 }
