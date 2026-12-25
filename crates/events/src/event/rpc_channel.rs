@@ -29,6 +29,7 @@ use crate::{
     },
 };
 use core::{
+    cell::Cell,
     ffi::{CStr, c_void},
     fmt::{self, Write},
     mem, ptr,
@@ -46,21 +47,28 @@ const RPC_NOTIFICATION: i32 = 2;
 #[repr(C)]
 pub struct Frame {
     pub request: u32,
-    pub returned: bool,
-    pub errored: bool,
-    pub result: Object,
-    pub memory: *mut Block,
+    pub returned: Cell<bool>,
+    pub errored: Cell<bool>,
+    pub result: Cell<Object>,
+    pub memory: Cell<*mut Block>,
 }
 impl Frame {
     #[inline]
     const fn pending(request: u32) -> Self {
         Self {
             request,
-            returned: false,
-            errored: false,
-            result: EMPTY,
-            memory: ptr::null_mut(),
+            returned: Cell::new(false),
+            errored: Cell::new(false),
+            result: Cell::new(EMPTY),
+            memory: Cell::new(ptr::null_mut()),
         }
+    }
+    #[inline]
+    fn complete(&self, errored: bool, result: Object, memory: *mut Block) {
+        self.returned.set(true);
+        self.errored.set(errored);
+        self.result.set(result);
+        self.memory.set(memory);
     }
 }
 #[repr(C)]
@@ -501,7 +509,7 @@ pub(crate) fn send_call(
         });
         loop {
             let (closed, events) = live.with(|ch_ref| (ch_ref.rpc.closed, ch_ref.events));
-            if (*frame_ptr).returned || closed {
+            if (*frame_ptr).returned.get() || closed {
                 break;
             }
             if !events.is_null() && !q::reovim_multiqueue_empty(events) {
@@ -511,16 +519,18 @@ pub(crate) fn send_call(
             }
         }
         live.with_mut(|ch_ref| ch_ref.rpc.frames.pop_one());
-        if !frame.returned {
+        if !frame.returned.get() {
             invalid(&mut *err, channel_id);
             channel::decref(ch);
             return EMPTY;
         }
-        if frame.errored {
-            let payload = match frame.result.kind {
-                API_STRING => RpcErrorValue::String(frame.result.data.string),
+        let errored = frame.errored.get();
+        let result = frame.result.get();
+        if errored {
+            let payload = match result.kind {
+                API_STRING => RpcErrorValue::String(result.data.string),
                 API_ARRAY => {
-                    let a = frame.result.data.array;
+                    let a = result.data.array;
                     let items = if a.items.is_null() || a.size == 0 {
                         &[]
                     } else {
@@ -542,12 +552,11 @@ pub(crate) fn send_call(
             };
             let (kind, message) = resolve_rpc_error(payload);
             reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(err.cast(), kind, message);
-            reovim_arena_mem_free(frame.memory);
-            frame.memory = ptr::null_mut();
+            reovim_arena_mem_free(frame.memory.replace(ptr::null_mut()));
         }
         channel::decref(ch);
-        *memory = frame.memory;
-        if frame.errored { EMPTY } else { frame.result }
+        *memory = frame.memory.get();
+        if errored { EMPTY } else { result }
     }
 }
 unsafe extern "C" fn receive(
@@ -640,14 +649,9 @@ fn parse(live: LiveChannel<'_>) {
                         close_error(live, Some(msg.as_cstr()), 4);
                         return;
                     }
-                    (*frame).returned = true;
-                    (*frame).errored = (*p).error.kind != 0;
-                    (*frame).result = if (*frame).errored {
-                        (*p).error
-                    } else {
-                        (*p).result
-                    };
-                    (*frame).memory = reovim_arena_finish(ptr::addr_of_mut!((*p).arena));
+                    let errored = (*p).error.kind != 0;
+                    let result = if errored { (*p).error } else { (*p).result };
+                    (*frame).complete(errored, result, reovim_arena_finish(&raw mut (*p).arena));
                 }
                 UnpackedKind::RequestOrNotify => {
                     if (*p).result.kind != API_ARRAY {
@@ -922,20 +926,21 @@ fn close_error(live: LiveChannel<'_>, message: Option<&CStr>, level: i32) {
         unsafe {
             let arena = ptr::addr_of_mut!((*unpacker).arena);
             for &frame in core::slice::from_raw_parts(frames_items, frames_size) {
-                if (*frame).returned {
+                if (*frame).returned.get() {
                     continue;
                 }
-                (*frame).returned = true;
-                (*frame).errored = true;
                 let data = match message {
                     Some(s) if !s.is_empty() => reovim_arena_strdup(arena, s.as_ptr().cast()),
                     _ => c"".as_ptr().cast_mut().cast(),
                 };
-                (*frame).result = obj_string(String {
-                    data,
-                    size: value.size,
-                });
-                (*frame).memory = reovim_arena_finish(arena);
+                (*frame).complete(
+                    true,
+                    obj_string(String {
+                        data,
+                        size: value.size,
+                    }),
+                    reovim_arena_finish(arena),
+                );
             }
         }
     }
@@ -1191,9 +1196,9 @@ mod tests {
         assert!(frames.is_empty());
         let pending = Frame::pending(7);
         assert_eq!(pending.request, 7);
-        assert!(!pending.returned);
-        assert!(!pending.errored);
-        assert!(pending.memory.is_null());
+        assert!(!pending.returned.get());
+        assert!(!pending.errored.get());
+        assert!(pending.memory.get().is_null());
     }
 
     #[test]
