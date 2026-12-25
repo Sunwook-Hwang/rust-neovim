@@ -109,8 +109,7 @@ impl OwnedCStr {
     }
 
     pub(super) fn as_cstr(&self) -> &CStr {
-        // SAFETY: `self.0` is a non-null, NUL-terminated C string owned by `self`.
-        unsafe { CStr::from_ptr(self.0.as_ptr().cast()) }
+        self.0.as_cstr().unwrap_or(c"")
     }
 
     pub(super) fn as_bytes(&self) -> &[u8] {
@@ -1006,86 +1005,85 @@ pub fn reovim_debug_loop(cmd_cstr: &CStr) {
     let mut typeahead = None;
     let mut saved_ignore = false;
     let saved_error = reovim_base::editor_globals::take_did_emsg();
-    // SAFETY: Debugger loop runs on the main editor thread with live editor globals and valid `cmd_cstr`.
-    unsafe {
-        let saved_state = *retired::State();
-        let saved_silent_error = reovim_base::editor_globals::emsg_silent();
-        let saved_redirection = reovim_base::editor_globals::redir_off();
-        reovim_base::editor_globals::adjust_redrawing_disabled(1);
-        reovim_base::editor_globals::adjust_no_wait_return(1);
-        reovim_base::editor_globals::set_cmd_silent(false);
-        reovim_base::editor_globals::set_msg_silent(0);
-        reovim_base::editor_globals::set_emsg_silent(0);
-        reovim_base::editor_globals::set_redir_off(true);
-        (*retired::State()) = MODE_NORMAL;
-        reovim_base::editor_globals::set_debug_mode(true);
-        if reovim_base::editor_globals::debug_did_msg() == 0 {
-            retired::emit_message(DebugMsg::EnteringDebug);
-        }
-        if let Some(oldval) = retired::take_debug_oldval() {
-            retired::emit_message(DebugMsg::OldVal(oldval.as_cstr()));
-        }
-        if let Some(newval) = retired::take_debug_newval() {
-            retired::emit_message(DebugMsg::NewVal(newval.as_cstr()));
-        }
-        if let Some(name) = retired::stack_name() {
-            retired::emit_message(DebugMsg::Plain(name.as_cstr()));
-        }
-        emit_source_message(cmd_cstr);
-        loop {
-            reovim_base::editor_globals::set_msg_scroll(1);
-            reovim_base::editor_globals::set_need_wait_return(false);
-            let busy = reovim_base::editor_globals::ex_normal_busy();
-            reovim_base::editor_globals::set_ex_normal_busy(0);
-            if !retired::debug_greedy_get() {
-                typeahead = Some(reovim_base::key_input::save_typeahead());
-                saved_ignore = reovim_base::editor_globals::ignore_script();
-                reovim_base::editor_globals::set_ignore_script(true);
-            }
-            let level = reovim_base::editor_globals::debug_break_level();
-            reovim_base::editor_globals::set_debug_break_level(-1);
-            let line = retired::prompt_line();
-            reovim_base::editor_globals::set_debug_break_level(level);
-            if let Some(typeahead) = typeahead.take() {
-                reovim_base::key_input::restore_typeahead(typeahead);
-                reovim_base::editor_globals::set_ignore_script(saved_ignore);
-            }
-            reovim_base::editor_globals::set_ex_normal_busy(busy);
-            reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
-            retired::msg_starthere();
-            if let Some(ref line) = line {
-                let (action, new_last_cmd) =
-                    parse_debug_prompt_cmd(line.as_bytes(), retired::debug_last_command_get());
-                retired::debug_last_command_set(new_last_cmd);
-                let is_ex = matches!(action, DebugPromptAction::ExecuteEx);
-                if let Some(interrupt) =
-                    dispatch_debug_prompt_action(action, cmd_cstr, line.as_cstr())
-                {
-                    if interrupt {
-                        reovim_base::editor_globals::set_got_int(true);
-                    }
-                    break;
-                }
-                if !is_ex {
-                    continue;
-                }
-            }
-            reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));
-        }
-        reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-        reovim_base::editor_globals::adjust_no_wait_return(-1);
-        retired::reovim_debugger_native_redraw(UPD_NOT_VALID);
-        reovim_base::editor_globals::set_need_wait_return(false);
-        reovim_base::editor_globals::set_msg_scroll(saved_scroll);
-        reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));
-        (*retired::State()) = saved_state;
-        reovim_base::editor_globals::set_debug_mode(false);
-        reovim_base::editor_globals::set_cmd_silent(saved_silent_command);
-        reovim_base::editor_globals::set_msg_silent(saved_silent_message);
-        reovim_base::editor_globals::set_emsg_silent(saved_silent_error);
-        reovim_base::editor_globals::set_redir_off(saved_redirection);
-        reovim_base::editor_globals::set_debug_did_msg(1);
+    let saved_state = reovim_base::live_state::replace_mode_state(MODE_NORMAL);
+    let saved_silent_error = reovim_base::editor_globals::emsg_silent();
+    let saved_redirection = reovim_base::editor_globals::redir_off();
+    reovim_base::editor_globals::adjust_redrawing_disabled(1);
+    reovim_base::editor_globals::adjust_no_wait_return(1);
+    reovim_base::editor_globals::set_cmd_silent(false);
+    reovim_base::editor_globals::set_msg_silent(0);
+    reovim_base::editor_globals::set_emsg_silent(0);
+    reovim_base::editor_globals::set_redir_off(true);
+    reovim_base::editor_globals::set_debug_mode(true);
+    if reovim_base::editor_globals::debug_did_msg() == 0 {
+        retired::emit_message(DebugMsg::EnteringDebug);
     }
+    if let Some(oldval) = retired::take_debug_oldval() {
+        retired::emit_message(DebugMsg::OldVal(oldval.as_cstr()));
+    }
+    if let Some(newval) = retired::take_debug_newval() {
+        retired::emit_message(DebugMsg::NewVal(newval.as_cstr()));
+    }
+    if let Some(name) = retired::stack_name() {
+        retired::emit_message(DebugMsg::Plain(name.as_cstr()));
+    }
+    emit_source_message(cmd_cstr);
+    loop {
+        reovim_base::editor_globals::set_msg_scroll(1);
+        reovim_base::editor_globals::set_need_wait_return(false);
+        let busy = reovim_base::editor_globals::ex_normal_busy();
+        reovim_base::editor_globals::set_ex_normal_busy(0);
+        if !retired::debug_greedy_get() {
+            typeahead = Some(reovim_base::key_input::save_typeahead());
+            saved_ignore = reovim_base::editor_globals::ignore_script();
+            reovim_base::editor_globals::set_ignore_script(true);
+        }
+        let level = reovim_base::editor_globals::debug_break_level();
+        reovim_base::editor_globals::set_debug_break_level(-1);
+        let line = retired::prompt_line();
+        reovim_base::editor_globals::set_debug_break_level(level);
+        if let Some(typeahead) = typeahead.take() {
+            reovim_base::key_input::restore_typeahead(typeahead);
+            reovim_base::editor_globals::set_ignore_script(saved_ignore);
+        }
+        reovim_base::editor_globals::set_ex_normal_busy(busy);
+        reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+        retired::msg_starthere();
+        if let Some(ref line) = line {
+            let (action, new_last_cmd) =
+                parse_debug_prompt_cmd(line.as_bytes(), retired::debug_last_command_get());
+            retired::debug_last_command_set(new_last_cmd);
+            let is_ex = matches!(action, DebugPromptAction::ExecuteEx);
+            if let Some(interrupt) = dispatch_debug_prompt_action(action, cmd_cstr, line.as_cstr())
+            {
+                if interrupt {
+                    reovim_base::editor_globals::set_got_int(true);
+                }
+                break;
+            }
+            if !is_ex {
+                continue;
+            }
+        }
+        reovim_base::editor_globals::set_lines_left(
+            reovim_base::live_state::screen_rows().wrapping_sub(1),
+        );
+    }
+    reovim_base::editor_globals::adjust_redrawing_disabled(-1);
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
+    retired::reovim_debugger_native_redraw(UPD_NOT_VALID);
+    reovim_base::editor_globals::set_need_wait_return(false);
+    reovim_base::editor_globals::set_msg_scroll(saved_scroll);
+    reovim_base::editor_globals::set_lines_left(
+        reovim_base::live_state::screen_rows().wrapping_sub(1),
+    );
+    reovim_base::live_state::replace_mode_state(saved_state);
+    reovim_base::editor_globals::set_debug_mode(false);
+    reovim_base::editor_globals::set_cmd_silent(saved_silent_command);
+    reovim_base::editor_globals::set_msg_silent(saved_silent_message);
+    reovim_base::editor_globals::set_emsg_silent(saved_silent_error);
+    reovim_base::editor_globals::set_redir_off(saved_redirection);
+    reovim_base::editor_globals::set_debug_did_msg(1);
     reovim_base::editor_globals::set_did_emsg(saved_error);
 }
 
