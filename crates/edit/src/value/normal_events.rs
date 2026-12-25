@@ -2,7 +2,7 @@
 use super::{mbyte::Position, window};
 use crate::autocmd::dispatch;
 use core::{ffi::c_void, ptr};
-use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, WindowRef, win};
+use reovim_state::typed_refs::{BufferTag, FieldOffset, win};
 
 #[repr(C)]
 pub struct NormalEvents {
@@ -24,15 +24,12 @@ impl NormalEvents {
     }
 
     fn notify(&self, event: i32) {
-        // SAFETY: Main-thread editor runtime; `curbuf` is live when dispatching autocommands.
+        let curbuf = crate::value::window::host::curbuf_live()
+            .expect("live curbuf")
+            .as_ptr();
+        // SAFETY: the event takes no name, and `curbuf` is the live current buffer.
         unsafe {
-            dispatch::reovim_autocmd_apply(
-                event,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                *crate::value::normal_mode::host::current_buf(),
-            );
+            dispatch::reovim_autocmd_apply(event, ptr::null_mut(), ptr::null_mut(), false, curbuf);
         }
     }
 
@@ -40,25 +37,25 @@ impl NormalEvents {
         if !self.watching(self.cursor_moved) {
             return;
         }
-        // SAFETY: `NormalEvents` holds live static host pointers on the main thread.
-        unsafe {
-            let win = *crate::value::normal_mode::host::current_win();
-            let cursor = WindowRef::from_raw_unchecked(win).read(win::CURSOR);
-            let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
-            if win != *self.last_window
-                || (cursor.line, cursor.col, cursor.extra) != (last.line, last.col, last.extra)
-            {
-                self.notify(self.cursor_moved);
-                // The handler can switch windows or move the cursor again.
-                let win = *crate::value::normal_mode::host::current_win();
-                *self.last_window = win;
-                let pos = WindowRef::from_raw_unchecked(win).read(win::CURSOR);
-                reovim_base::editor_globals::LAST_CURSORMOVED.set(Position {
-                    line: pos.line,
-                    col: pos.col,
-                    extra: pos.extra,
-                });
-            }
+        let win = crate::value::window::host::curwin_live().expect("live curwin");
+        let cursor = win.read(win::CURSOR);
+        let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
+        // SAFETY: `NormalEvents.last_window` points to the live process-lifetime `last_cursormoved_win` slot.
+        let prev_win = unsafe { *self.last_window };
+        if win.as_ptr() != prev_win
+            || (cursor.line, cursor.col, cursor.extra) != (last.line, last.col, last.extra)
+        {
+            self.notify(self.cursor_moved);
+            // The handler can switch windows or move the cursor again.
+            let win = crate::value::window::host::curwin_live().expect("live curwin");
+            // SAFETY: `NormalEvents.last_window` points to the live process-lifetime `last_cursormoved_win` slot.
+            unsafe { *self.last_window = win.as_ptr() };
+            let pos = win.read(win::CURSOR);
+            reovim_base::editor_globals::LAST_CURSORMOVED.set(Position {
+                line: pos.line,
+                col: pos.col,
+                extra: pos.extra,
+            });
         }
     }
 
@@ -66,19 +63,14 @@ impl NormalEvents {
         if !self.watching(self.text_changed) {
             return;
         }
-        // SAFETY: `NormalEvents` holds valid `buf_T` changedtick offsets on the main thread.
-        unsafe {
-            let last_tick = FieldOffset::<BufferTag, i64>::new(self.last_tick);
-            let changedtick = FieldOffset::<BufferTag, i64>::new(self.changedtick);
-            let buf =
-                BufferRef::from_raw_unchecked(*crate::value::normal_mode::host::current_buf());
-            if buf.read(last_tick) != buf.read(changedtick) {
-                self.notify(self.text_changed);
-                let buf =
-                    BufferRef::from_raw_unchecked(*crate::value::normal_mode::host::current_buf());
-                let tick = buf.read(changedtick);
-                buf.write(last_tick, tick);
-            }
+        let last_tick = FieldOffset::<BufferTag, i64>::new(self.last_tick);
+        let changedtick = FieldOffset::<BufferTag, i64>::new(self.changedtick);
+        let buf = crate::value::window::host::curbuf_live().expect("live curbuf");
+        if buf.read(last_tick) != buf.read(changedtick) {
+            self.notify(self.text_changed);
+            let mut buf = crate::value::window::host::curbuf_live_mut().expect("live curbuf");
+            let tick = buf.read(changedtick);
+            buf.write(last_tick, tick);
         }
     }
 
@@ -86,17 +78,12 @@ impl NormalEvents {
         if !self.watching(self.modified_set) {
             return;
         }
-        // SAFETY: `NormalEvents` holds valid `buf_T` modified-pending offset on the main thread.
-        unsafe {
-            let modified_pending = FieldOffset::<BufferTag, bool>::new(self.modified_pending);
-            let buf =
-                BufferRef::from_raw_unchecked(*crate::value::normal_mode::host::current_buf());
-            if buf.read(modified_pending) {
-                self.notify(self.modified_set);
-                let buf =
-                    BufferRef::from_raw_unchecked(*crate::value::normal_mode::host::current_buf());
-                buf.write(modified_pending, false);
-            }
+        let modified_pending = FieldOffset::<BufferTag, bool>::new(self.modified_pending);
+        let buf = crate::value::window::host::curbuf_live().expect("live curbuf");
+        if buf.read(modified_pending) {
+            self.notify(self.modified_set);
+            let mut buf = crate::value::window::host::curbuf_live_mut().expect("live curbuf");
+            buf.write(modified_pending, false);
         }
     }
 }
