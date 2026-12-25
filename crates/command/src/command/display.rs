@@ -2,7 +2,7 @@
 use super::ranges::Exarg;
 use crate::value::mbyte::Position;
 use crate::{upcalls_ui as ui, value::window::host::curwin_live_mut};
-use core::{ffi::c_void, ptr};
+use core::ffi::c_void;
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::win;
 
@@ -155,12 +155,8 @@ pub unsafe extern "C" fn reovim_update_topline_cursor() {
         super::ex_docmd_retired::update_curswant();
     }
 }
-/// # Safety
-/// Exiting state and Native Vim variable string callback follow original contracts.
+/// Restores the exiting flag and clears `v:exitreason`.
 pub fn reovim_not_exiting(saved: bool) {
-    // SAFETY: Main-thread exiting flag and v:dying variable are initialized.
-    unsafe {
-        reovim_base::editor_globals::set_exiting(saved);
-        crate::value::expression::evaluator::direct::set_vim_var_string(id(5), ptr::null(), -1);
-    }
+    reovim_base::editor_globals::set_exiting(saved);
+    crate::value::expression::evaluator::vars::set_vim_string(id(5), None);
 }
