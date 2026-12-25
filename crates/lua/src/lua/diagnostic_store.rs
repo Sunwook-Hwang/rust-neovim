@@ -6,10 +6,10 @@ use super::diag_async_parse::{
 use super::stack::{LuaStack, SafeLuaFn};
 use reovim_ui::api::autocmd::exec_diagnostic_changed_lua_only;
 use reovim_ui::api::extmark::{
-    DiagShowItem, DiagSignSpec, DiagUnderlineSpec, LiveDiagPos, OffsetEncoding,
-    apply_diag_show_batch, apply_semantic_tokens_batch, buf_loaded_line_count, clear_diag_ns_range,
-    resolve_diag_location_extmarks, resolve_hl_group_by_name, resolve_lsp_ranges,
-    set_diag_location_extmarks,
+    DiagShowItem, DiagSignSpec, DiagUnderlineSpec, LiveDiagPos, OffsetEncoding, RawSemanticToken,
+    SemanticLegend, SemanticTokenList, apply_diag_show_batch, buf_loaded_line_count,
+    clear_diag_ns_range, resolve_diag_location_extmarks, resolve_hl_group_by_name,
+    resolve_lsp_ranges, set_diag_location_extmarks,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -450,8 +450,9 @@ pub(super) fn register(lua: LuaStack) {
         (c"diag_count_sources", diag_count_sources),
         (c"diag_ref_count", diag_ref_count),
         (c"exec_diag_changed", exec_diag_changed),
-        (c"validate_semantic_tokens", validate_semantic_tokens),
-        (c"apply_semantic_tokens", apply_semantic_tokens),
+        (c"semantic_tokens_set", semantic_tokens_set),
+        (c"semantic_tokens_apply", semantic_tokens_apply),
+        (c"semantic_tokens_take", semantic_tokens_take),
         (c"diag_parse_publish_async", diag_parse_publish_async),
         (c"diag_poll_parsed", diag_poll_parsed),
         (c"diag_commit_parsed", diag_commit_parsed),
@@ -3277,208 +3278,166 @@ fn semantic_mod_mask_valid(mod_mask_f: f64, mods_len: usize) -> bool {
     }
 }
 
-/// `vim.rvim.validate_semantic_tokens(data, token_types, token_modifiers, encoding) -> bool`
-/// Validates a semanticTokens payload in the LSP response handler before deferring extmarks to
-/// `on_win`. Returns `false` on any malformed/out-of-range input so upstream Lua
-/// `tokens_to_ranges` rejects it once in the response handler without polluting `current_result`.
-extern "C-unwind" fn validate_semantic_tokens(lua: LuaStack) -> i32 {
-    if !is_plain_table_lua(lua, 1)
-        || !is_plain_table_lua(lua, 2)
-        || !is_plain_table_lua(lua, 3)
-        || lua.type_at(4) != LUA_TSTRING
-    {
-        lua.push_bool(false);
-        return 1;
+thread_local! {
+    /// The semantic tokens of each buffer and namespace (one per client).
+    static SEMANTIC_TOKENS: RefCell<HashMap<(i32, i64), SemanticTokenList>> =
+        RefCell::new(HashMap::new());
+}
+
+/// The buffer and the namespace in arguments 1 and 2.
+fn semantic_tokens_key(lua: LuaStack) -> Option<(i32, i64)> {
+    (lua.type_at(1) == LUA_TNUMBER && lua.type_at(2) == LUA_TNUMBER)
+        .then(|| (lua.to_integer(1) as i32, lua.to_integer(2) as i64))
+}
+
+/// The strings in the plain list at `idx`.
+fn plain_string_list(lua: LuaStack, idx: i32) -> Option<Vec<String>> {
+    if !is_plain_table_lua(lua, idx) {
+        return None;
     }
-    if parse_encoding_bytes(lua.bytes_at(4)).is_none() {
-        lua.push_bool(false);
-        return 1;
-    }
-    let data_len = lua.obj_len(1);
-    if !data_len.is_multiple_of(5) {
-        lua.push_bool(false);
-        return 1;
-    }
-    let types_len = lua.obj_len(2);
-    for i in 1..=types_len {
-        lua.raw_geti(2, i as i32);
-        let ok = lua.type_at(-1) == LUA_TSTRING;
-        lua.set_top(-2);
-        if !ok {
-            lua.push_bool(false);
-            return 1;
-        }
-    }
-    let mods_len = lua.obj_len(3);
-    for i in 1..=mods_len {
-        lua.raw_geti(3, i as i32);
-        let ok = lua.type_at(-1) == LUA_TSTRING;
-        lua.set_top(-2);
-        if !ok {
-            lua.push_bool(false);
-            return 1;
-        }
-    }
-    let mut i = 1usize;
-    while i <= data_len {
-        let mut vals = [0.0f64; 5];
-        for (k, slot) in vals.iter_mut().enumerate() {
-            lua.raw_geti(1, (i + k) as i32);
-            if lua.type_at(-1) != LUA_TNUMBER {
-                lua.set_top(-2);
-                lua.push_bool(false);
-                return 1;
-            }
-            *slot = lua.to_number(-1);
+    (1..=lua.obj_len(idx))
+        .map(|i| {
+            lua.raw_geti(idx, i as i32);
+            let name = (lua.type_at(-1) == LUA_TSTRING)
+                .then(|| String::from_utf8_lossy(lua.bytes_at(-1)).into_owned());
             lua.set_top(-2);
-            if !slot.is_finite() {
-                lua.push_bool(false);
-                return 1;
-            }
-        }
-        if vals[0] < 0.0 || vals[1] < 0.0 || vals[2] < 0.0 {
-            lua.push_bool(false);
-            return 1;
-        }
-        let type_idx = vals[3];
-        let has_type = type_idx >= 0.0
-            && (type_idx as usize) < types_len
-            && ((type_idx as usize) as f64) == type_idx;
-        if has_type && !semantic_mod_mask_valid(vals[4], mods_len) {
-            lua.push_bool(false);
-            return 1;
-        }
-        i += 5;
+            name
+        })
+        .collect()
+}
+
+/// The tokens in the plain list of numbers at `idx`. `None` for what `tokens_to_ranges()` raises an
+/// error for, and for numbers that are not whole or negative.
+fn raw_semantic_tokens(
+    lua: LuaStack,
+    idx: i32,
+    legend: &SemanticLegend,
+) -> Option<Vec<RawSemanticToken>> {
+    if !is_plain_table_lua(lua, idx) || !lua.obj_len(idx).is_multiple_of(5) {
+        return None;
     }
-    lua.push_bool(true);
+    let count = lua.obj_len(idx) / 5;
+    let mut tokens = Vec::with_capacity(count);
+    for i in 0..count {
+        let field = |k: usize| {
+            lua.raw_geti(idx, (i * 5 + k) as i32);
+            let number = (lua.type_at(-1) == LUA_TNUMBER).then(|| lua.to_number(-1));
+            let whole = lua.exact_i32(-1).filter(|n| *n >= 0);
+            lua.set_top(-2);
+            number.map(|number| (number, whole))
+        };
+        let (delta_line, delta_start, length) = (field(1)?.1?, field(2)?.1?, field(3)?.1?);
+        let kind = field(4)?
+            .1
+            .map(|n| n as usize)
+            .filter(|n| *n < legend.types.len());
+        let modifiers = field(5)?.0;
+        if kind.is_some() && !semantic_mod_mask_valid(modifiers, legend.modifiers.len()) {
+            return None;
+        }
+        tokens.push(RawSemanticToken {
+            delta_line,
+            delta_start,
+            length,
+            kind,
+            modifiers: modifiers as u32,
+        });
+    }
+    Some(tokens)
+}
+
+/// `vim.rvim.semantic_tokens_set(bufnr, ns, data, token_types, token_modifiers, encoding, eol_offset) -> bool`
+/// Replaces the tokens of the buffer and namespace. Returns `false`, with none kept, for a payload
+/// that `tokens_to_ranges()` has to handle.
+extern "C-unwind" fn semantic_tokens_set(lua: LuaStack) -> i32 {
+    let list = semantic_tokens_key(lua).and_then(|key| {
+        SEMANTIC_TOKENS.with_borrow_mut(|lists| lists.remove(&key));
+        if lua.type_at(6) != LUA_TSTRING {
+            return None;
+        }
+        let encoding = parse_encoding_bytes(lua.bytes_at(6))?;
+        let legend = SemanticLegend {
+            types: plain_string_list(lua, 4)?,
+            modifiers: plain_string_list(lua, 5)?,
+        };
+        let raw = raw_semantic_tokens(lua, 3, &legend)?;
+        let eol_offset = lua.exact_i32(7)?;
+        SemanticTokenList::new(key.0, encoding, eol_offset, legend, &raw).map(|list| (key, list))
+    });
+    lua.push_bool(list.is_some());
+    if let Some((key, list)) = list {
+        SEMANTIC_TOKENS.with_borrow_mut(|lists| lists.insert(key, list));
+    }
     1
 }
 
-/// `vim.rvim.apply_semantic_tokens(bufnr, ns, data, token_types, token_modifiers, encoding, ft, base_priority, eol_offset) -> bool`
-extern "C-unwind" fn apply_semantic_tokens(lua: LuaStack) -> i32 {
-    if lua.type_at(1) != LUA_TNUMBER
-        || lua.type_at(2) != LUA_TNUMBER
-        || !is_plain_table_lua(lua, 3)
-        || !is_plain_table_lua(lua, 4)
-        || !is_plain_table_lua(lua, 5)
-        || lua.type_at(6) != LUA_TSTRING
-        || lua.type_at(7) != LUA_TSTRING
-        || lua.type_at(8) != LUA_TNUMBER
-        || lua.type_at(9) != LUA_TNUMBER
-        || (lua.type_at(12) == LUA_TTABLE && !is_plain_table_lua(lua, 12))
-    {
-        lua.push_bool(false);
-        return 1;
-    }
-    let bufnr = lua.to_integer(1) as i32;
-    let ns = lua.to_integer(2) as i64;
-    let Some(encoding) = parse_encoding_bytes(lua.bytes_at(6)) else {
-        lua.push_bool(false);
-        return 1;
-    };
-    let ft = String::from_utf8_lossy(lua.bytes_at(7)).into_owned();
-    let base_priority = lua.to_integer(8) as u16;
-    let eol_offset = lua.to_integer(9) as i32;
-    let topline = if lua.type_at(10) == LUA_TNUMBER {
-        (lua.to_integer(10) as i32).max(0)
-    } else {
-        0
-    };
-    let botline = if lua.type_at(11) == LUA_TNUMBER {
-        (lua.to_integer(11) as i32).max(0)
-    } else {
-        i32::MAX
-    };
-
-    let data_len = lua.obj_len(3);
-    if !data_len.is_multiple_of(5) {
-        lua.push_bool(false);
-        return 1;
-    }
-    let types_len = lua.obj_len(4);
-    let mods_len = lua.obj_len(5);
-    let mut data = Vec::with_capacity(data_len);
-    for i in 1..=data_len {
-        lua.raw_geti(3, i as i32);
-        if lua.type_at(-1) != LUA_TNUMBER {
-            lua.set_top(-2);
-            lua.push_bool(false);
-            return 1;
+/// `vim.rvim.semantic_tokens_apply(bufnr, ns, filetype, priority, topline, botline) -> bool`
+/// Places the extmarks of the tokens in the drawn lines.
+extern "C-unwind" fn semantic_tokens_apply(lua: LuaStack) -> i32 {
+    let applied = semantic_tokens_key(lua).is_some_and(|key| {
+        if lua.type_at(3) != LUA_TSTRING || lua.type_at(4) != LUA_TNUMBER {
+            return false;
         }
-        let n = lua.to_number(-1);
-        lua.set_top(-2);
-        if !n.is_finite() {
-            lua.push_bool(false);
-            return 1;
-        }
-        if i % 5 == 0 {
-            let type_idx = data[data.len() - 1];
-            if type_idx >= 0
-                && (type_idx as usize) < types_len
-                && !semantic_mod_mask_valid(n, mods_len)
-            {
-                lua.push_bool(false);
-                return 1;
-            }
-        }
-        data.push(n as i32);
-    }
+        let (Some(topline), Some(botline)) = (lua.exact_i32(5), lua.exact_i32(6)) else {
+            return false;
+        };
+        // A fold may evaluate 'foldexpr', which can come back here: the list is not borrowed then.
+        let Some(mut list) = SEMANTIC_TOKENS.with_borrow_mut(|lists| lists.remove(&key)) else {
+            return false;
+        };
+        let filetype = String::from_utf8_lossy(lua.bytes_at(3));
+        let priority = lua.to_integer(4) as u16;
+        let applied = list.apply(key.0, key.1, &filetype, priority, topline, botline);
+        SEMANTIC_TOKENS.with_borrow_mut(|lists| {
+            lists.entry(key).or_insert(list);
+        });
+        applied
+    });
+    lua.push_bool(applied);
+    1
+}
 
-    let mut token_types_owned = Vec::with_capacity(types_len);
-    for i in 1..=types_len {
-        lua.raw_geti(4, i as i32);
-        if lua.type_at(-1) != LUA_TSTRING {
-            lua.set_top(-2);
-            lua.push_bool(false);
-            return 1;
-        }
-        token_types_owned.push(String::from_utf8_lossy(lua.bytes_at(-1)).into_owned());
-        lua.set_top(-2);
-    }
-
-    let mut token_mods_owned = Vec::with_capacity(mods_len);
-    for i in 1..=mods_len {
-        lua.raw_geti(5, i as i32);
-        if lua.type_at(-1) != LUA_TSTRING {
-            lua.set_top(-2);
-            lua.push_bool(false);
-            return 1;
-        }
-        token_mods_owned.push(String::from_utf8_lossy(lua.bytes_at(-1)).into_owned());
-        lua.set_top(-2);
-    }
-
-    let token_types: Vec<&str> = token_types_owned.iter().map(String::as_str).collect();
-    let token_mods: Vec<&str> = token_mods_owned.iter().map(String::as_str).collect();
-
-    let has_marked_tbl = lua.type_at(12) == LUA_TTABLE;
-    let check_marked = |lnum: i32| -> bool {
-        lua.raw_geti(12, lnum);
-        let hit = lua.type_at(-1) != LUA_TNIL && lua.to_bool(-1);
-        lua.set_top(-2);
-        hit
-    };
-    let is_line_marked: Option<&dyn Fn(i32) -> bool> = if has_marked_tbl {
-        Some(&check_marked)
-    } else {
-        None
-    };
-
-    let ok = apply_semantic_tokens_batch(
-        bufnr,
-        ns,
-        &data,
-        &token_types,
-        &token_mods,
-        encoding,
-        &ft,
-        base_priority,
-        eol_offset,
-        topline,
-        botline,
-        is_line_marked,
+/// `vim.rvim.semantic_tokens_take(bufnr, ns) -> STTokenRange[]`
+/// Removes the tokens of the buffer and namespace and returns them as `tokens_to_ranges()` does.
+extern "C-unwind" fn semantic_tokens_take(lua: LuaStack) -> i32 {
+    let list = semantic_tokens_key(lua)
+        .and_then(|key| SEMANTIC_TOKENS.with_borrow_mut(|lists| lists.remove(&key)));
+    lua.check_stack(8);
+    lua.create_table(
+        list.as_ref().map_or(0, |list| list.tokens().len()) as i32,
+        0,
     );
-    lua.push_bool(ok);
+    let Some(list) = list else {
+        return 1;
+    };
+    let set_integer = |name: &[u8], value: i32| {
+        lua.push_bytes(name);
+        lua.push_integer(value as isize);
+        lua.raw_set(-3);
+    };
+    for (i, token) in list.tokens().iter().enumerate() {
+        let (kind, modifiers) = list.names(token);
+        lua.create_table(0, 7);
+        set_integer(b"line", token.line);
+        set_integer(b"end_line", token.end_line);
+        set_integer(b"start_col", token.start_col);
+        set_integer(b"end_col", token.end_col);
+        lua.push_bytes(b"type");
+        lua.push_bytes(kind.as_bytes());
+        lua.raw_set(-3);
+        lua.push_bytes(b"modifiers");
+        lua.create_table(0, 0);
+        for modifier in modifiers {
+            lua.push_bytes(modifier.as_bytes());
+            lua.push_bool(true);
+            lua.raw_set(-3);
+        }
+        lua.raw_set(-3);
+        lua.push_bytes(b"marked");
+        lua.push_bool(token.marked);
+        lua.raw_set(-3);
+        lua.raw_seti(-2, (i + 1) as i32);
+    }
     1
 }
 

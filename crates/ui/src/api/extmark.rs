@@ -2138,8 +2138,9 @@ fn resolve_cached_lsp_hl(
     build_name: impl FnOnce(&mut std::string::String),
     err: &mut Error,
 ) -> Option<i32> {
+    // A name that is no group name (0) gives its message each time.
     let cached = cache[idx];
-    if cached >= 0 {
+    if cached > 0 {
         return Some(cached);
     }
     name_buf.clear();
@@ -2223,215 +2224,324 @@ fn clamp_semantic_token_coords(
     Some((row, col, erow, ecol))
 }
 
-/// Decodes LSP delta-encoded semantic tokens and applies all highlight extmarks directly
-/// in Rust in one pass (mirroring `vim.lsp.semantic_tokens` when no `LspTokenUpdate`
-/// autocmd is active and `nvim_buf_set_extmark` is unpatched).
-///
-/// Returns `false` if any argument or buffer state requires the Lua fallback path.
-///
-/// Must be called on the main editor thread with live Neovim state.
-pub fn apply_semantic_tokens_batch(
-    buf: i32,
-    ns: i64,
-    data: &[i32],
-    token_types: &[&str],
-    token_modifiers: &[&str],
-    encoding: OffsetEncoding,
-    ft: &str,
-    base_priority: u16,
-    eol_offset: i32,
-    topline: i32,
-    botline: i32,
-    is_line_marked: Option<&dyn Fn(i32) -> bool>,
-) -> bool {
-    let Some(b) = resolve_live_buf_and_ns(buf, ns) else {
-        return false;
-    };
-    if !b.is_loaded() {
-        return false;
+/// One token as the server sends it: its position is relative to the token before.
+#[derive(Clone, Copy)]
+pub struct RawSemanticToken {
+    pub delta_line: i32,
+    pub delta_start: i32,
+    pub length: i32,
+    /// Index into the types of the legend, or `None` for a type the legend does not have.
+    pub kind: Option<usize>,
+    /// Bit `n` is modifier `n` of the legend.
+    pub modifiers: u32,
+}
+
+/// One token at its place in the buffer.
+pub struct SemanticToken {
+    pub line: i32,
+    pub start_col: i32,
+    pub end_line: i32,
+    pub end_col: i32,
+    kind: usize,
+    modifiers: u32,
+    /// Whether its extmarks are placed.
+    pub marked: bool,
+}
+
+/// The names of the token types and modifiers a server uses.
+pub struct SemanticLegend {
+    pub types: Vec<std::string::String>,
+    pub modifiers: Vec<std::string::String>,
+}
+
+/// The highlight groups of a legend for one filetype, looked up when first used (0 before).
+struct SemanticHighlights {
+    filetype: std::string::String,
+    types: Vec<i32>,
+    modifiers: Vec<i32>,
+    typemods: Vec<i32>,
+    name: std::string::String,
+}
+
+impl SemanticHighlights {
+    fn new(legend: &SemanticLegend, filetype: &str) -> Self {
+        let (types, modifiers) = (legend.types.len(), legend.modifiers.len());
+        Self {
+            filetype: filetype.to_owned(),
+            types: vec![0; types],
+            modifiers: vec![0; modifiers],
+            typemods: vec![0; types.saturating_mul(modifiers)],
+            name: std::string::String::with_capacity(64),
+        }
     }
-    let count = b.line_count();
-    if count <= 0 {
-        return false;
+
+    /// `@lsp.type.<type>.<filetype>`
+    fn of_type(&mut self, legend: &SemanticLegend, kind: usize, err: &mut Error) -> Option<i32> {
+        let filetype = &self.filetype;
+        resolve_cached_lsp_hl(
+            &mut self.types,
+            kind,
+            &mut self.name,
+            |buf| buf.extend(["@lsp.type.", &legend.types[kind], ".", filetype]),
+            err,
+        )
     }
-    let mut err = OwnedError::new();
-    let num_types = token_types.len();
-    let num_mods = token_modifiers.len();
 
-    // Lazy hl_id caches (-1 = unresolved).
-    let mut type_hl_ids = vec![-1i32; num_types];
-    let mut mod_hl_ids = vec![-1i32; num_mods];
-    let mut typemod_hl_ids = vec![-1i32; num_types.saturating_mul(num_mods)];
-    let mut name_buf = std::string::String::with_capacity(64);
-
-    let mut line: i32 = 0;
-    let mut has_line = false;
-    let mut start_char: i32 = 0;
-    let mut i = 0usize;
-
-    while i + 4 < data.len() {
-        let delta_line = data[i];
-        let delta_start = data[i + 1];
-        let length = data[i + 2];
-        let type_idx_raw = data[i + 3];
-        let mod_mask = data[i + 4] as u32;
-        i += 5;
-
-        line = if has_line {
-            line.saturating_add(delta_line)
-        } else {
-            has_line = true;
-            delta_line
-        };
-        start_char = if delta_line == 0 {
-            start_char.saturating_add(delta_start)
-        } else {
-            delta_start
-        };
-
-        if line > botline {
-            break;
-        }
-        if type_idx_raw < 0 || (type_idx_raw as usize) >= num_types {
-            continue;
-        }
-        let type_idx = type_idx_raw as usize;
-
-        let mut end_char = start_char.saturating_add(length);
-        let mut end_line = line;
-        let (start_col, first_utf_len, same_line_end_col) =
-            with_buf_line_bytes(b, count, line, |buf_line| {
-                let sc = str_byteindex(buf_line, encoding, start_char) as i32;
-                let utf_len = str_utfindex(buf_line, encoding) as i32;
-                let new_end = end_char - utf_len - eol_offset;
-                let same_ec = if new_end <= 0 || line >= count - 1 {
-                    Some(str_byteindex(buf_line, encoding, end_char) as i32)
-                } else {
-                    None
-                };
-                (sc, utf_len, same_ec)
-            });
-
-        let mut new_end_char = end_char - first_utf_len - eol_offset;
-        while new_end_char > 0 && end_line < count - 1 {
-            end_char = new_end_char;
-            end_line += 1;
-            let utf_len = with_buf_line_bytes(b, count, end_line, |line_bytes| {
-                str_utfindex(line_bytes, encoding) as i32
-            });
-            new_end_char -= utf_len + eol_offset;
-        }
-        if end_line < topline {
-            continue;
-        }
-        if end_line > line
-            && let Some(is_marked) = is_line_marked
-            && (line..=end_line).any(is_marked)
-        {
-            continue;
-        }
-        let end_col = if end_line == line {
-            same_line_end_col.unwrap_or_else(|| {
-                with_buf_line_bytes(b, count, end_line, |bytes| {
-                    str_byteindex(bytes, encoding, end_char) as i32
-                })
-            })
-        } else {
-            with_buf_line_bytes(b, count, end_line, |bytes| {
-                str_byteindex(bytes, encoding, end_char) as i32
-            })
-        };
-
-        let Some((row, col, erow, ecol)) =
-            clamp_semantic_token_coords(line, start_col, end_line, end_col, count, |r| {
-                buf_line_len(b, count, r)
-            })
-        else {
-            return false;
-        };
-
-        let place_hl = |hl_id: i32, priority: u16, err: &mut Error| -> bool {
-            let decor_flags = if hl_id > 0 { DECOR_FLAG_HL } else { 0 };
-            set_inline_hl_extmark(
-                b,
-                ns as u32,
-                row,
-                col,
-                erow,
-                ecol,
-                hl_id,
-                priority,
-                decor_flags,
-                err,
-            )
-        };
-
-        let Some(type_hl) = resolve_cached_lsp_hl(
-            &mut type_hl_ids,
-            type_idx,
-            &mut name_buf,
+    /// `@lsp.mod.<modifier>.<filetype>` and `@lsp.typemod.<type>.<modifier>.<filetype>`
+    fn of_modifier(
+        &mut self,
+        legend: &SemanticLegend,
+        kind: usize,
+        modifier: usize,
+        err: &mut Error,
+    ) -> Option<(i32, i32)> {
+        let filetype = &self.filetype;
+        let name = &legend.modifiers[modifier];
+        let of_mod = resolve_cached_lsp_hl(
+            &mut self.modifiers,
+            modifier,
+            &mut self.name,
+            |buf| buf.extend(["@lsp.mod.", name, ".", filetype]),
+            err,
+        )?;
+        let of_both = resolve_cached_lsp_hl(
+            &mut self.typemods,
+            kind * legend.modifiers.len() + modifier,
+            &mut self.name,
             |buf| {
-                buf.push_str("@lsp.type.");
-                buf.push_str(token_types[type_idx]);
-                buf.push('.');
-                buf.push_str(ft);
+                buf.extend([
+                    "@lsp.typemod.",
+                    &legend.types[kind],
+                    ".",
+                    name,
+                    ".",
+                    filetype,
+                ])
             },
-            err.as_mut(),
-        ) else {
-            return false;
-        };
-        if !place_hl(type_hl, base_priority, err.as_mut()) {
-            return false;
-        }
+            err,
+        )?;
+        Some((of_mod, of_both))
+    }
+}
 
-        let mut mask = mod_mask;
-        while mask != 0 {
-            let bit_idx = mask.trailing_zeros() as usize;
-            mask &= mask - 1;
-            if bit_idx >= num_mods {
-                return false;
-            }
-            let Some(mod_hl) = resolve_cached_lsp_hl(
-                &mut mod_hl_ids,
-                bit_idx,
-                &mut name_buf,
-                |buf| {
-                    buf.push_str("@lsp.mod.");
-                    buf.push_str(token_modifiers[bit_idx]);
-                    buf.push('.');
-                    buf.push_str(ft);
-                },
-                err.as_mut(),
-            ) else {
-                return false;
-            };
-            if !place_hl(mod_hl, base_priority.saturating_add(1), err.as_mut()) {
-                return false;
-            }
+/// The semantic tokens of one server for one buffer, as `vim.lsp.semantic_tokens` keeps them in
+/// `current_result.highlights`.
+pub struct SemanticTokenList {
+    legend: SemanticLegend,
+    tokens: Vec<SemanticToken>,
+    highlights: SemanticHighlights,
+}
 
-            let tm_idx = type_idx * num_mods + bit_idx;
-            let Some(tm_hl) = resolve_cached_lsp_hl(
-                &mut typemod_hl_ids,
-                tm_idx,
-                &mut name_buf,
-                |buf| {
-                    buf.push_str("@lsp.typemod.");
-                    buf.push_str(token_types[type_idx]);
-                    buf.push('.');
-                    buf.push_str(token_modifiers[bit_idx]);
-                    buf.push('.');
-                    buf.push_str(ft);
-                },
-                err.as_mut(),
-            ) else {
-                return false;
-            };
-            if !place_hl(tm_hl, base_priority.saturating_add(2), err.as_mut()) {
-                return false;
-            }
+/// The first index in `lo..hi` whose token is not `before`, found with the steps of
+/// `vim.list.bisect()`: the end lines of overlapping tokens are not sorted.
+fn bisect_tokens(
+    tokens: &[SemanticToken],
+    mut lo: usize,
+    before: impl Fn(&SemanticToken) -> bool,
+) -> usize {
+    let mut hi = tokens.len();
+    while lo < hi {
+        let mid = lo.midpoint(hi);
+        if before(&tokens[mid]) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
         }
     }
-    true
+    lo
+}
+
+/// The numbers of the modifiers in `mask`. A name that the legend repeats counts once.
+fn modifier_numbers<'a>(
+    names: &'a [std::string::String],
+    mask: u32,
+) -> impl Iterator<Item = usize> + 'a {
+    (0..names.len().min(32)).filter(move |&n| {
+        mask >> n & 1 != 0 && !(0..n).any(|m| mask >> m & 1 != 0 && names[m] == names[n])
+    })
+}
+
+impl SemanticTokenList {
+    /// Finds the places of `raw` in the text of `buf`. `None` if the buffer is not loaded or a
+    /// position is out of range.
+    ///
+    /// Must be called on the main editor thread with live Neovim state.
+    pub fn new(
+        buf: i32,
+        encoding: OffsetEncoding,
+        eol_offset: i32,
+        legend: SemanticLegend,
+        raw: &[RawSemanticToken],
+    ) -> Option<Self> {
+        let b = resolve_live_buf(buf).filter(|b| b.is_loaded())?;
+        let count = b.line_count();
+        let byte_index = |line: i32, target: i32| {
+            with_buf_line_bytes(b, count, line, |bytes| {
+                str_byteindex(bytes, encoding, target) as i32
+            })
+        };
+        // The length of a line in bytes and in units of the encoding.
+        let measure = |line: i32| {
+            with_buf_line_bytes(b, count, line, |bytes| {
+                (bytes.len() as i32, str_utfindex(bytes, encoding) as i32)
+            })
+        };
+        let mut tokens = Vec::with_capacity(raw.len());
+        let (mut line, mut start_char) = (0i32, 0i32);
+        let mut measured = (-1, (0, 0));
+        for token in raw {
+            line = line.checked_add(token.delta_line)?;
+            start_char = if token.delta_line == 0 {
+                start_char.checked_add(token.delta_start)?
+            } else {
+                token.delta_start
+            };
+            let Some(kind) = token.kind else {
+                continue;
+            };
+            if measured.0 != line {
+                measured = (line, measure(line));
+            }
+            let (bytes, units) = measured.1;
+            let mut end_char = start_char.checked_add(token.length)?;
+            let mut end_line = line;
+            // The token goes on in the next lines while it is longer than this one.
+            let mut rest = end_char - units - eol_offset;
+            while rest > 0 && end_line < count - 1 {
+                end_char = rest;
+                end_line += 1;
+                rest -= measure(end_line).1 + eol_offset;
+            }
+            let column = |target: i32| {
+                if bytes == units {
+                    target.min(bytes)
+                } else {
+                    byte_index(line, target)
+                }
+            };
+            tokens.push(SemanticToken {
+                line,
+                start_col: column(start_char),
+                end_line,
+                end_col: if end_line == line {
+                    column(end_char)
+                } else {
+                    byte_index(end_line, end_char)
+                },
+                kind,
+                modifiers: token.modifiers,
+                marked: false,
+            });
+        }
+        let highlights = SemanticHighlights::new(&legend, "");
+        Some(Self {
+            legend,
+            tokens,
+            highlights,
+        })
+    }
+
+    pub fn tokens(&self) -> &[SemanticToken] {
+        &self.tokens
+    }
+
+    /// The names of the type and the modifiers of `token`.
+    pub fn names(&self, token: &SemanticToken) -> (&str, impl Iterator<Item = &str>) {
+        let modifiers = modifier_numbers(&self.legend.modifiers, token.modifiers);
+        (
+            &self.legend.types[token.kind],
+            modifiers.map(|n| self.legend.modifiers[n].as_str()),
+        )
+    }
+
+    /// Places the extmarks of the tokens in the drawn lines `topline..=botline` that have none yet.
+    /// In a closed fold of the current window only the first token of its first line gets them.
+    ///
+    /// Returns `false` if the buffer or a highlight group requires the Lua path.
+    ///
+    /// Must be called on the main editor thread with live Neovim state.
+    pub fn apply(
+        &mut self,
+        buf: i32,
+        ns: i64,
+        filetype: &str,
+        priority: u16,
+        topline: i32,
+        botline: i32,
+    ) -> bool {
+        let Some(b) = resolve_live_buf_and_ns(buf, ns).filter(|b| b.is_loaded()) else {
+            return false;
+        };
+        if self.highlights.filetype != filetype {
+            self.highlights = SemanticHighlights::new(&self.legend, filetype);
+        }
+        let first = bisect_tokens(&self.tokens, 0, |token| token.end_line < topline);
+        let last = bisect_tokens(&self.tokens, first, |token| token.line <= botline);
+        let (mut open_line, mut fold_end) = (-1, 0);
+        for token in self.tokens.get_mut(first..last).unwrap_or_default() {
+            let lnum = token.line + 1;
+            if lnum <= fold_end {
+                continue;
+            }
+            if token.line != open_line {
+                if let Some((start, end)) = reovim_features::fold::finish::closed_fold(lnum) {
+                    fold_end = end;
+                    if start != lnum {
+                        continue;
+                    }
+                } else {
+                    open_line = token.line;
+                }
+            }
+            if token.marked {
+                continue;
+            }
+            if place_semantic_token(b, ns, token, &self.legend, &mut self.highlights, priority)
+                .is_none()
+            {
+                return false;
+            }
+            token.marked = true;
+        }
+        true
+    }
+}
+
+/// Places the extmarks of `token`. `None` if a highlight group or an extmark is refused.
+fn place_semantic_token(
+    b: LiveBuffer<'_>,
+    ns: i64,
+    token: &SemanticToken,
+    legend: &SemanticLegend,
+    highlights: &mut SemanticHighlights,
+    priority: u16,
+) -> Option<()> {
+    let count = b.line_count();
+    let (row, col, end_row, end_col) = clamp_semantic_token_coords(
+        token.line,
+        token.start_col,
+        token.end_line,
+        token.end_col,
+        count,
+        |r| buf_line_len(b, count, r),
+    )?;
+    let mut err = OwnedError::new();
+    let place = |hl_id: i32, priority: u16, err: &mut Error| {
+        let flags = if hl_id > 0 { DECOR_FLAG_HL } else { 0 };
+        set_inline_hl_extmark(
+            b, ns as u32, row, col, end_row, end_col, hl_id, priority, flags, err,
+        )
+        .then_some(())
+    };
+    let of_type = highlights.of_type(legend, token.kind, err.as_mut())?;
+    place(of_type, priority, err.as_mut())?;
+    for modifier in modifier_numbers(&legend.modifiers, token.modifiers) {
+        let (of_mod, of_both) =
+            highlights.of_modifier(legend, token.kind, modifier, err.as_mut())?;
+        place(of_mod, priority.saturating_add(1), err.as_mut())?;
+        place(of_both, priority.saturating_add(2), err.as_mut())?;
+    }
+    Some(())
 }
 
 /// Validates that `decor_state` has an active decoration provider window matching `buf`
