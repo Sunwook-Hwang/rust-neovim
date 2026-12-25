@@ -9,8 +9,7 @@ pub use uv::{
 };
 
 pub fn handle_size(kind: i32) -> usize {
-    // SAFETY: the libuv query takes only a scalar handle type.
-    unsafe { uv::uv_handle_size(kind) }
+    uv::uv_handle_size(kind)
 }
 
 pub fn kind_name(kind: i32) -> *const u8 {
@@ -34,8 +33,7 @@ pub unsafe fn buffer_size(h: *mut c_void, send: bool, value: &mut i32) -> i32 {
 }
 
 pub fn loop_size() -> usize {
-    // SAFETY: the libuv size query takes no arguments and returns the current ABI size.
-    unsafe { uv::uv_loop_size() }
+    uv::uv_loop_size()
 }
 
 pub unsafe fn fileno(handle: *mut c_void) -> Result<isize, i32> {

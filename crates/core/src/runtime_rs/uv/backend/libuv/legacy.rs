@@ -51,18 +51,15 @@ use ffi::{
 };
 
 fn loop_size() -> usize {
-    // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
-    unsafe { ffi::uv_loop_size() }
+    ffi::uv_loop_size()
 }
 
 fn handle_size(kind: i32) -> usize {
-    // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
-    unsafe { ffi::uv_handle_size(kind) }
+    ffi::uv_handle_size(kind)
 }
 
 fn request_size(kind: i32) -> usize {
-    // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
-    unsafe { ffi::uv_req_size(kind) }
+    ffi::uv_req_size(kind)
 }
 
 pub fn reset_tty_mode() -> i32 {

@@ -537,7 +537,7 @@ unsafe extern "C" {
         flags: u32,
         cb: *mut c_void,
     ) -> i32;
-    pub fn uv_req_size(kind: i32) -> usize;
+    pub safe fn uv_req_size(kind: i32) -> usize;
     pub fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
     pub fn uv_tty_get_winsize(handle: *mut c_void, width: *mut i32, height: *mut i32) -> i32;
     pub fn uv_tty_init(loop_: *mut c_void, tty: *mut c_void, fd: i32, readable: i32) -> i32;
@@ -587,7 +587,7 @@ unsafe extern "C" {
         service: *const u8,
         hints: *const c_void,
     ) -> i32;
-    pub fn uv_handle_size(kind: i32) -> usize;
+    pub safe fn uv_handle_size(kind: i32) -> usize;
     pub fn uv_idle_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
     pub fn uv_idle_start(idle: *mut c_void, cb: unsafe extern "C" fn(*mut c_void)) -> i32;
     pub fn uv_idle_stop(idle: *mut c_void) -> i32;
@@ -599,7 +599,7 @@ unsafe extern "C" {
     ) -> i32;
     pub fn uv_loop_close(loop_: *mut c_void) -> i32;
     pub fn uv_loop_init(loop_: *mut c_void) -> i32;
-    pub fn uv_loop_size() -> usize;
+    pub safe fn uv_loop_size() -> usize;
     pub fn uv_pipe_bind2(handle: *mut c_void, name: *const u8, namelen: usize, flags: u32) -> i32;
     pub fn uv_pipe_connect(
         req: *mut c_void,

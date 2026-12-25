@@ -216,8 +216,7 @@ pub(in crate::runtime_rs::uv) fn register_handle(
     init: impl FnOnce(*mut c_void, *mut c_void) -> i32,
 ) -> UvResult<HandleId> {
     with_loop(|loop_| {
-        // SAFETY: kind is one of libuv's public handle types.
-        let raw = Storage::new(unsafe { ffi::uv_handle_size(kind as i32) });
+        let raw = Storage::new(ffi::uv_handle_size(kind as i32));
         let ptr = raw.ptr();
         let id = MAIN
             .with_borrow_mut(|state| {
@@ -370,8 +369,7 @@ pub struct Request<T> {
 
 impl<T: 'static> Request<T> {
     pub fn submit(kind: i32, data: T, call: impl FnOnce(*mut c_void) -> i32) -> UvResult<()> {
-        // SAFETY: each request kind below is a valid libuv request type.
-        let raw = Storage::new(unsafe { ffi::uv_req_size(kind) });
+        let raw = Storage::new(ffi::uv_req_size(kind));
         let req = raw.ptr();
         let data = Box::into_raw(Box::new(Self { _raw: raw, data }));
         // SAFETY: libuv reserves the data field for users before submission.

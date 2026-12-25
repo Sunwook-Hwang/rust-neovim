@@ -30,8 +30,7 @@ pub struct UvGetAddrInfo {
 }
 
 pub fn size(kind: i32) -> usize {
-    // SAFETY: libuv accepts an integer request kind and reports unsupported values.
-    unsafe { ffi::uv_req_size(kind) }
+    ffi::uv_req_size(kind)
 }
 
 pub use ffi::{

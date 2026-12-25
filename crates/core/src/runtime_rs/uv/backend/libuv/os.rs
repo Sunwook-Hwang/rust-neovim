@@ -629,9 +629,8 @@ pub fn getaddrinfo_sync(
     let hints_ptr = hints
         .as_ref()
         .map_or(ptr::null(), |hints| ptr::from_ref(hints).cast());
-    // SAFETY: libuv's size query accepts the UV_GETADDRINFO constant.
     assert_eq!(
-        unsafe { ffi::uv_req_size(GETADDRINFO_REQUEST) },
+        ffi::uv_req_size(GETADDRINFO_REQUEST),
         size_of::<UvGetAddrInfo>()
     );
     let mut request = MaybeUninit::<UvGetAddrInfo>::zeroed();

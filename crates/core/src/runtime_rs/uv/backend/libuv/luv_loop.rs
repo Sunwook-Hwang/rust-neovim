@@ -6,8 +6,7 @@ use core::ffi::c_void;
 pub use super::legacy::{close_loop as close, init_loop as init};
 
 pub fn size() -> usize {
-    // SAFETY: The libuv ABI size query takes no arguments.
-    unsafe { ffi::uv_loop_size() }
+    ffi::uv_loop_size()
 }
 
 pub use ffi::uv_run_unwind as run;
