@@ -23,8 +23,8 @@ impl Default for TextState {
         }
     }
 }
-use crate::ffi::libc_ext::snprintf;
 use crate::text::reovim_text_skipwhite as white;
+use std::io::Write as _;
 fn iswhite(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
@@ -162,46 +162,82 @@ fn strip_c_comment_continuation(line: &[u8]) -> &[u8] {
     }
 }
 
+fn sanitize_fold_text_in_place(
+    buf: &mut [u8],
+    cluster_len: impl Fn(&[u8]) -> usize,
+    is_printable_multibyte: impl Fn(&[u8]) -> bool,
+    is_multicell_byte: impl Fn(&[u8]) -> bool,
+) -> bool {
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let mut i = 0;
+    while i < end {
+        let next = if i + 1 < end { buf[i + 1] } else { 0 };
+        let len = if buf[i] < 0x80 && next < 0x80 {
+            1
+        } else {
+            cluster_len(&buf[i..]).max(1)
+        };
+        if len > 1 {
+            if !is_printable_multibyte(&buf[i..]) {
+                return true;
+            }
+            i = (i + len).min(end);
+        } else if buf[i] == b'\t' {
+            buf[i] = b' ';
+            i += 1;
+        } else if is_multicell_byte(&buf[i..]) {
+            return true;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn format_default_fold_text(out: &mut [u8], count: i32) {
+    let Some(body_len) = out.len().checked_sub(1) else {
+        return;
+    };
+    let mut cursor = &mut out[..body_len];
+    let tail = if count == 1 { "" } else { "s" };
+    let sp = if count == 1 { "" } else { " " };
+    let _ = write!(cursor, "+--{count:3} line{tail} folded{sp}");
+    let written = body_len - cursor.len();
+    out[written] = 0;
+}
+
+fn build_builtin_fold_text(dashes: &[u8], count: i32, text: &[u8]) -> (Vec<u8>, usize) {
+    let mut out = Vec::with_capacity(dashes.len() + text.len() + 24);
+    out.extend_from_slice(b"+-");
+    out.extend_from_slice(dashes);
+    let suffix = if count == 1 { "line" } else { "lines" };
+    let _ = write!(out, "{count:3} {suffix}: ");
+    let prefix = out.len();
+    out.extend_from_slice(text);
+    out.push(0);
+    (out, prefix)
+}
+
 fn window() -> *mut c_void {
-    // SAFETY: Caller guarantees the current window pointer is initialized.
-    unsafe { *super::host::current() }
+    reovim_base::live_state::current_window_ptr()
 }
 fn line(lnum: i32) -> *mut u8 {
-    // SAFETY: Caller guarantees `curbuf` is valid and `lnum` is in range.
-    unsafe {
-        retired::ml_get_buf(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>(),
-            lnum,
-        )
-    }
+    crate::storage::memline::native::ml_get(lnum)
 }
 fn cleanup(buf: &mut [u8]) {
-    // SAFETY: `curbuf` and current window are live on the editor main thread.
-    unsafe {
-        let w = window();
-        let cms_ptr = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>(),
-        )
-        .read(reovim_state::typed_refs::buf::COMMENTSTRING);
-        let cms = core::slice::from_raw_parts(cms_ptr, garray::string_len(cms_ptr));
-        if let Some(live_w) = reovim_state::typed_refs::LiveWindow::from_raw(w) {
-            parse_markers(live_w);
-        }
-        let start_ptr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-            .read(reovim_state::typed_refs::win::FOLDMARKER);
-        let start_marker = core::slice::from_raw_parts(start_ptr, retired::start_marker_len());
-        let (end_ptr, end_len) = retired::end_marker();
-        let end_marker = core::slice::from_raw_parts(end_ptr, end_len);
-        cleanup_fold_text_buf(buf, cms, start_marker, end_marker, |slice| {
-            retired::utfc_ptr2len(slice.as_ptr()) as usize
-        });
-    }
+    let Some(live_buf) = reovim_base::live_state::current_buffer() else {
+        return;
+    };
+    let Some(live_win) = reovim_base::live_state::current_window() else {
+        return;
+    };
+    let cms = live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::COMMENTSTRING);
+    parse_markers(live_win);
+    let (start_marker, end_marker) = fold_marker_slices(live_win);
+    let arabic = reovim_base::live_state::arabic_shaping();
+    cleanup_fold_text_buf(buf, cms, start_marker, end_marker, |slice| {
+        reovim_base::diff_text::cluster_slice(slice, arabic)
+    });
 }
 pub(super) fn get_text(
     w: *mut c_void,
@@ -317,28 +353,18 @@ pub(super) fn get_text(
                 reovim_base::editor_globals::set_did_emsg(saved_error);
             }
             if !result.is_null() {
-                let mut p = result;
-                while *p != 0 {
-                    let len = if *p < 0x80 && *p.add(1) < 0x80 {
-                        1
-                    } else {
-                        retired::utfc_ptr2len(p)
-                    };
-                    if len > 1 {
-                        if !retired::vim_isprintc(crate::utf8::reovim_utf_ptr2char(p)) {
-                            break;
-                        }
-                        p = p.add(len as usize);
-                    } else if *p == b'\t' {
-                        *p = b' ';
-                        p = p.add(1);
-                    } else if crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) > 1 {
-                        break;
-                    } else {
-                        p = p.add(1);
-                    }
-                }
-                if *p != 0 {
+                let arabic = reovim_base::live_state::arabic_shaping();
+                let text_buf =
+                    core::slice::from_raw_parts_mut(result, garray::string_len(result) + 1);
+                let needs_translate = sanitize_fold_text_in_place(
+                    text_buf,
+                    |slice| reovim_base::diff_text::cluster_slice(slice, arabic),
+                    |slice| retired::vim_isprintc(crate::utf8::reovim_utf_ptr2char(slice.as_ptr())),
+                    |slice| {
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(slice.as_ptr()) > 1
+                    },
+                );
+                if needs_translate {
                     let translated =
                         crate::upcalls_l4_eval::reovim_upcall_l4e_t_transstr(result, true);
                     reovim_base::array_host::free(result.cast());
@@ -348,12 +374,7 @@ pub(super) fn get_text(
         }
         if result.is_null() {
             let count = last - first + 1;
-            snprintf(
-                buf,
-                51,
-                retired::reovim_fold_native_text_plural(false, count),
-                count,
-            );
+            format_default_fold_text(core::slice::from_raw_parts_mut(buf, 51), count);
             result = buf;
         }
         result
@@ -367,14 +388,7 @@ pub(super) fn builtin(result: *mut Value) {
         let last = retired::reovim_fold_native_text_number(retired::VV_FOLDEND) as i32;
         let dashes = retired::reovim_fold_native_text_string(retired::VV_FOLDDASHES);
         if first > 0
-            && last
-                <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::startup::globals_retired::curbuf
-                        .get()
-                        .cast_const()
-                        .cast::<*mut c_void>(),
-                )
-                .line_count()
+            && reovim_base::live_state::current_buffer().is_some_and(|buf| last <= buf.line_count())
         {
             let mut n = first;
             while n < last {
@@ -393,17 +407,15 @@ pub(super) fn builtin(result: *mut Value) {
                 text_slice = strip_c_comment_continuation(next_slice);
             }
             let count = last - first + 1;
-            let fmt = retired::reovim_fold_native_text_plural(true, count);
-            let text_length = text_slice.len();
-            let size = garray::string_len(fmt) + garray::string_len(dashes) + 20 + text_length;
-            let r = reovim_base::array_host::alloc(size).cast::<u8>();
-            snprintf(r, size, fmt, dashes, count);
-            let prefix = garray::string_len(r);
-            ptr::copy_nonoverlapping(text_slice.as_ptr(), r.add(prefix), text_length);
-            *r.add(prefix + text_length) = 0;
-            let text_buf = core::slice::from_raw_parts_mut(r.add(prefix), text_length + 1);
-            cleanup(text_buf);
-            (*result).set_owned_string(r);
+            let dashes_slice = if dashes.is_null() {
+                &[]
+            } else {
+                core::slice::from_raw_parts(dashes, garray::string_len(dashes))
+            };
+            let (mut built, prefix) = build_builtin_fold_text(dashes_slice, count, text_slice);
+            cleanup(&mut built[prefix..]);
+            let len = built.iter().position(|&b| b == 0).unwrap_or(built.len());
+            (*result).set_bytes(&built[..len]);
         }
     }
 }
@@ -527,5 +539,28 @@ mod tests {
         );
         assert_eq!(strip_c_comment_continuation(b"  *  body"), b"body");
         assert_eq!(strip_c_comment_continuation(b"  body"), b"body");
+    }
+
+    #[test]
+    fn sanitize_and_format_fold_text_helpers() {
+        let mut s = b"a\tb\tc\0".to_vec();
+        let hit = sanitize_fold_text_in_place(&mut s, |_| 1, |_| true, |b| b[0] < b' ');
+        assert!(!hit && s == b"a b c\0");
+        let mut c = b"a\t\x01b\0".to_vec();
+        let hit = sanitize_fold_text_in_place(&mut c, |_| 1, |_| true, |b| b[0] < b' ');
+        assert!(hit && c == b"a \x01b\0");
+
+        let mut buf = [0u8; 51];
+        format_default_fold_text(&mut buf, 1);
+        assert_eq!(&buf[..19], b"+--  1 line folded\0");
+        format_default_fold_text(&mut buf, 42);
+        assert_eq!(&buf[..21], b"+-- 42 lines folded \0");
+
+        let (one, p1) = build_builtin_fold_text(b"--", 1, b"fn()");
+        assert_eq!(one, b"+---  1 line: fn()\0");
+        assert_eq!(p1, 14);
+        let (many, p2) = build_builtin_fold_text(b"-", 12, b"x");
+        assert_eq!(many, b"+-- 12 lines: x\0");
+        assert_eq!(p2, 14);
     }
 }
