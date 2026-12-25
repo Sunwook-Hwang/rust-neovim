@@ -516,7 +516,7 @@ fn write_current_sctx(sctx: ScriptContext) {
     slot.set_int(8, sctx.line);
     slot.set_long(16, sctx.channel as i64);
 }
-fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
+pub(super) fn getnext(apc: &mut ActiveCommand) -> *mut u8 {
     next(apc);
     if apc.last_pattern.is_null() {
         return ptr::null_mut();
@@ -632,18 +632,6 @@ fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
     }
 }
 
-/// # Safety
-/// `cookie` must point to a live `ActiveCommand` for the duration of the call.
-pub unsafe fn reovim_autocmd_getnext(
-    _c: i32,
-    cookie: *mut c_void,
-    _indent: i32,
-    _concat: bool,
-    _h: *const c_void,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `cookie` is a valid `ActiveCommand` pointer.
-    getnext(unsafe { &mut *cookie.cast() })
-}
 pub fn reovim_autocmd_has_match(
     event: i32,
     short: *mut u8,

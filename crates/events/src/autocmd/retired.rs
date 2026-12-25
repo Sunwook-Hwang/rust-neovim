@@ -814,13 +814,13 @@ pub unsafe extern "C-unwind" fn apply_autocmds_group(
 /// # Safety
 /// Retains the C entry point contract of the retired `autocmd.c`.
 pub unsafe extern "C-unwind" fn getnextac(
-    c: i32,
+    _c: i32,
     cookie: *mut c_void,
-    indent: i32,
-    do_concat: bool,
+    _indent: i32,
+    _do_concat: bool,
 ) -> *mut u8 {
-    // SAFETY: Caller obeys the Neovim `getnextac` C ABI.
-    unsafe { execution::reovim_autocmd_getnext(c, cookie, indent, do_concat, NO_HOST) }
+    // SAFETY: Caller guarantees `cookie` points to a live `ActiveCommand` for the duration of the call.
+    execution::getnext(unsafe { &mut *cookie.cast() })
 }
 
 /// `void do_termresponse_autocmd(const String sequence)`: `reovim_autocmd_unblock` calls it
