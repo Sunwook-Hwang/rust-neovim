@@ -1882,20 +1882,21 @@ pub extern "C-unwind" fn ex_unlet(mut command: ExCommand<'_>) {
     let force = command.forceit != 0;
     let flags = if force { retired::GLV_QUIET } else { 0 };
     let skip = command.skip != 0;
-    if let Some(end) = unletlock(command.arg_cstr(), skip, flags, VarAction::Unlet { force }) {
-        continue_after(&mut command, end);
+    let arg = command.arg_cstr();
+    if let Some(end) = unletlock(arg, skip, flags, VarAction::Unlet { force }) {
+        let next = next_offset(arg, end);
+        command.set_next_in_arg(next);
     }
 }
-/// Goes on with the command after the bar at `end` in the argument, if there is one.
-fn continue_after(command: &mut ExCommand<'_>, end: usize) {
-    let arg = command.arg_cstr();
-    let next = super::next_command(&arg[end..]).map(|next| arg.count_bytes() - next.count_bytes());
-    command.set_next_in_arg(next);
+/// Where in `arg` the command after the bar at `end` starts, if there is one.
+fn next_offset(arg: &CStr, end: usize) -> Option<usize> {
+    super::next_command(&arg[end..]).map(|next| arg.count_bytes() - next.count_bytes())
 }
 /// `ex_lockvar()`: `:lockvar` and `:unlockvar`.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn ex_lockvar(mut command: ExCommand<'_>) {
-    let mut cursor = Cursor::new(command.arg_cstr());
+    let arg = command.arg_cstr();
+    let mut cursor = Cursor::new(arg);
     let deep = if command.forceit != 0 {
         -1
     } else if cursor.peek().is_ascii_digit() {
@@ -1909,7 +1910,8 @@ pub extern "C-unwind" fn ex_lockvar(mut command: ExCommand<'_>) {
     let lock = command.cmdidx == retired::CMD_LOCKVAR;
     let skip = command.skip != 0;
     if let Some(end) = unletlock(cursor.rest(), skip, 0, VarAction::Lock { lock, deep }) {
-        continue_after(&mut command, start + end);
+        let next = next_offset(arg, start + end);
+        command.set_next_in_arg(next);
     }
 }
 /// Variable table completed for scope `a0` (1 = `b:`, 2 = `w:`, 3 = `t:`); `b:` and `w:` come
@@ -1950,9 +1952,17 @@ mod vars_safe_tests {
     use super::{
         AssignOp, CmdArgOpts, DICT, FUNC, HeredocHeader, HeredocHeaderError, LIST, NUMBER, PARTIAL,
         STRING, VarScope, common_prefix_len, format_cmdarg_bytes, format_filter_key,
-        is_restart_reason, leading_ws_len, parse_heredoc_header_bytes, value_list_marker,
-        vimvar_item_flags,
+        is_restart_reason, leading_ws_len, next_offset, parse_heredoc_header_bytes,
+        value_list_marker, vimvar_item_flags,
     };
+
+    #[test]
+    fn the_next_command_starts_after_the_bar() {
+        assert_eq!(next_offset(c"x | y", 2), Some(3));
+        assert_eq!(next_offset(c"x\ny", 1), Some(2));
+        assert_eq!(next_offset(c"x", 1), None);
+        assert_eq!(next_offset(c"x \" note", 2), None);
+    }
 
     #[test]
     fn assign_op_and_scope_helpers_match_vimscript_rules() {
