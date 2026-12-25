@@ -1757,14 +1757,12 @@ fn eval_interp_string(
     let mut out = Vec::with_capacity(80);
     loop {
         if double_quoted {
-            let part = out.len();
-            if !parser::read_string(cursor, evaluate.then_some(&mut out), true) {
+            let Some(text) = parser::read_string(cursor, evaluate, true) else {
                 break;
-            }
+            };
             // A "\x00" ends this part, not the whole string.
-            if let Some(len) = out[part..].iter().position(|&b| b == 0) {
-                out.truncate(part + len);
-            }
+            let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+            out.extend_from_slice(&text[..len]);
         } else {
             let Some(text) = read_lit_string(cursor, evaluate, true) else {
                 break;

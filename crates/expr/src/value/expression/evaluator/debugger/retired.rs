@@ -5,10 +5,11 @@
 //! working libintl (`ENABLE_LIBINTL=OFF`, so `_(x)` is `(char *)(x)`).
 #![allow(non_upper_case_globals, dead_code)]
 use super::{
-    BreakKind, BreakTable, BreakpointEntry, ExCommand, OwnedCStr, OwnedRegProg, reovim_debug_add,
-    reovim_debug_breakpoint, reovim_debug_check_breakpoint, reovim_debug_check_skipped,
-    reovim_debug_command, reovim_debug_delete, reovim_debug_find_breakpoint, reovim_debug_greedy,
-    reovim_debug_has_profiling, reovim_debug_list, reovim_debug_loop,
+    BreakKind, BreakTable, BreakpointEntry, ExCommand, OwnedCStr, OwnedRegProg, no_breakpoints,
+    reovim_debug_add, reovim_debug_breakpoint, reovim_debug_check_breakpoint,
+    reovim_debug_check_skipped, reovim_debug_command, reovim_debug_delete,
+    reovim_debug_find_breakpoint, reovim_debug_greedy, reovim_debug_has_profiling,
+    reovim_debug_list, reovim_debug_loop,
 };
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_void};
@@ -474,7 +475,11 @@ entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut crate::value::abi_types::
 entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_delete(&*eap.cast()));
 entry!(safe "ex_breaklist",entry_ex_breaklist,(_eap:*mut crate::value::abi_types::Exarg)->(),reovim_debug_list());
 entry!("dbg_find_breakpoint",entry_dbg_find_breakpoint,(file:bool,fname:*mut u8,after:i32)->i32,
-    reovim_debug_find_breakpoint(file,core::ffi::CStr::from_ptr(fname.cast()),after));
+if no_breakpoints() {
+    0
+} else {
+    reovim_debug_find_breakpoint(file,core::ffi::CStr::from_ptr(fname.cast()),after)
+});
 entry!(internal "has_profiling",entry_has_profiling,(file:bool,fname:*mut u8,fp:*mut bool)->bool,
     reovim_debug_has_profiling(file,core::ffi::CStr::from_ptr(fname.cast()),fp.as_mut()));
 pub fn entry_dbg_breakpoint(name: *mut u8, lnum: i32) {

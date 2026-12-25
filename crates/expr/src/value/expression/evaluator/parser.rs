@@ -28,7 +28,7 @@ pub type ParserHost = u8;
 const RECURSION_LIMIT: i32 = if cfg!(target_env = "msvc") { 300 } else { 1000 };
 const INVALID_OPTION: i32 = -1;
 
-/// RAII guard for the `eval7` nesting depth: the levels it added.
+/// RAII guard for the `eval7` nesting depth: the depth to go back to.
 pub(super) struct ParserRecurseGuard(i32);
 
 impl ParserRecurseGuard {
@@ -48,16 +48,14 @@ impl ParserRecurseGuard {
     pub(super) fn add(levels: i32) -> Self {
         let cur = super::retired::hosts::parser_recurse_get();
         super::retired::hosts::parser_recurse_set(cur + levels);
-        Self(levels)
+        Self(cur)
     }
 }
 
 impl Drop for ParserRecurseGuard {
     #[inline]
     fn drop(&mut self) {
-        super::retired::hosts::parser_recurse_set(
-            super::retired::hosts::parser_recurse_get() - self.0,
-        );
+        super::retired::hosts::parser_recurse_set(self.0);
     }
 }
 
@@ -789,31 +787,30 @@ fn push_special_key(bytes: &[u8], out: &mut Vec<u8>) -> Option<usize> {
 
 /// `"text"`.
 fn eval_string(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> bool {
-    if !evaluate {
-        return read_string(cursor, None, false);
+    let text = read_string(cursor, evaluate, false);
+    if evaluate && let Some(text) = &text {
+        safe_tv::set_string_bytes(ret, text);
     }
-    let mut text = Vec::new();
-    let valid = read_string(cursor, Some(&mut text), false);
-    if valid {
-        safe_tv::set_string_bytes(ret, &text);
-    }
-    valid
+    text.is_some()
 }
 
 /// Moves over `"text"`, or with `interpolate` over the part of `$"text{expr}"` up to the next `{`
-/// or the end, and appends the text to `out`.
-pub(super) fn read_string(
-    cursor: &mut Cursor<'_>,
-    out: Option<&mut Vec<u8>>,
+/// or the end. The text it stands for is only complete with `evaluate`.
+pub(super) fn read_string<'a>(
+    cursor: &mut Cursor<'a>,
+    evaluate: bool,
     interpolate: bool,
-) -> bool {
+) -> Option<Cow<'a, [u8]>> {
     let source = cursor.bytes();
     let arabic = crate::value::mbyte::arabic_shaping();
     let off = usize::from(!interpolate);
     let mut idx = off;
+    // Whether the text is what stands in the source.
+    let mut plain = true;
     while idx < source.len() && source[idx] != b'"' {
         let b = source[idx];
         if b == b'\\' && idx + 1 < source.len() {
+            plain = false;
             idx += 1;
             if source[idx] == b'<'
                 && let Some(len) = special_key_len(&source[idx..])
@@ -824,34 +821,35 @@ pub(super) fn read_string(
             if b == b'{' && source.get(idx + 1) != Some(&b'{') {
                 break;
             }
+            plain = false;
             idx += 1;
             if b == b'}' && source.get(idx) != Some(&b'}') {
                 safe_tv::emit_string_error(STRAY_CURLY, cursor.rest());
-                return false;
+                return None;
             }
         }
         idx += cluster_len_slice_bytes(&source[idx..], arabic);
     }
     if !is_valid_string_terminator(source, idx, interpolate) {
         safe_tv::emit_string_error(c"E114: Missing quote: %s", cursor.rest());
-        return false;
+        return None;
     }
-    let Some(out) = out else {
+    if plain || !evaluate {
         cursor.advance(idx + off);
-        return true;
-    };
-    out.reserve(idx.saturating_sub(off));
+        return Some(Cow::Borrowed(&source[off..idx]));
+    }
+    let mut out = Vec::with_capacity(idx - off);
     let mut pos = off;
     while pos < source.len() && source[pos] != b'"' {
         match source[pos] {
             b'\\' => {
                 pos += 1;
-                if let Some(consumed) = decode_string_backslash_escape(&source[pos..], out) {
+                if let Some(consumed) = decode_string_backslash_escape(&source[pos..], &mut out) {
                     pos += consumed;
                     continue;
                 }
                 if source[pos] == b'<'
-                    && let Some(consumed) = push_special_key(&source[pos..], out)
+                    && let Some(consumed) = push_special_key(&source[pos..], &mut out)
                 {
                     pos += consumed;
                     continue;
@@ -869,7 +867,7 @@ pub(super) fn read_string(
         pos += 1;
     }
     cursor.advance(pos);
-    true
+    Some(Cow::Owned(out))
 }
 /// Pure Safe Rust option scope prefix parser (`g:` -> `(2, 1)`, `l:` -> `(2, 2)`, else `(0, 0)`).
 #[inline]

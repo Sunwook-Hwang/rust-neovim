@@ -2,6 +2,9 @@
 //!
 //! A container leaves the value that referred to it before its frame is pushed: from then on the
 //! frame has the reference, and a cycle in the data finds an empty value.
+//!
+//! The walk visits only the values that may have others below them. A number, a text or a Blob goes
+//! together with the container that holds it.
 use super::*;
 use crate::hashtab::HashItem;
 
@@ -45,6 +48,25 @@ enum ClearFrame {
     },
 }
 
+impl Value {
+    /// Whether there can be nothing below this value: its container can release it. False for a value of
+    /// unknown kind, which the walk reports.
+    #[inline]
+    pub(super) fn is_leaf(&self) -> bool {
+        matches!(self.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
+    }
+
+    /// Whether nothing is below this value now: a leaf or a container without items.
+    #[inline]
+    fn holds_nothing(&self) -> bool {
+        match self.kind {
+            LIST => self.as_list().is_none_or(|list| list.len == 0),
+            DICT => self.as_dict().is_none_or(|dict| dict.table.used == 0),
+            _ => self.is_leaf(),
+        }
+    }
+}
+
 /// Gives back one of several references to a container. False when it is the last one, or when the
 /// container has items and this release is already at work on it.
 fn give_back(refs: &mut i32, empty: bool, being_released: bool) -> bool {
@@ -53,36 +75,6 @@ fn give_back(refs: &mut i32, empty: bool, being_released: bool) -> bool {
         *refs -= 1;
     }
     shared
-}
-
-// A shared container is detached without constructing a frame that would be
-// immediately popped. Empty containers skip copy-ID checking in Native too.
-#[inline]
-fn detach_shared(value: &mut Value, copy_id: i32) -> bool {
-    let detached = match value.payload() {
-        TypedPayload::List(list) => {
-            // SAFETY: a List value holds null or a live list.
-            unsafe { list.as_mut() }.is_some_and(|list| {
-                give_back(&mut list.refs, list.len == 0, list.copy_id == copy_id)
-            })
-        }
-        TypedPayload::Dict(dict) => {
-            // SAFETY: a Dictionary value holds null or a live dictionary.
-            unsafe { dict.as_mut() }.is_some_and(|dict| {
-                give_back(
-                    &mut dict.refs,
-                    dict.table.used == 0,
-                    dict.copy_id == copy_id,
-                )
-            })
-        }
-        _ => false,
-    };
-    if detached {
-        value.forget_payload();
-        value.lock = 0;
-    }
-    detached
 }
 
 /// Releases the reference to `dict` that the caller took out of a value or partial: at once when
@@ -102,6 +94,56 @@ fn release_dict(stack: &mut Vec<ClearFrame>, dict: &mut Dict, copy_id: i32) {
     });
 }
 
+/// Gives back the last reference to `list` when none of its values holds another. False, with nothing done,
+/// when one is not. On its own, so that a shared container does not pay for the loop.
+#[inline(never)]
+fn release_leaves(list: &mut List) -> bool {
+    let flat = list.iter().all(Value::holds_nothing);
+    if flat {
+        // SAFETY: the caller gives up its reference to the live list.
+        unsafe { reovim_tv_list_unref(list) };
+    }
+    flat
+}
+
+/// Releases a value when that takes no walk over what is below it: a text, a Blob, a flat List,
+/// an empty Dictionary, or one of several references to a container. False, with nothing done, for
+/// any other.
+/// `walk` is the copy ID of the release that is at work, if one is.
+fn release_at_once(value: &mut Value, walk: Option<i32>) -> bool {
+    // SAFETY: the value owns its text and one reference to its container, which is null or live,
+    // and forgets both below.
+    unsafe {
+        match value.payload() {
+            TypedPayload::Text(text) => crate::allocation::xfree(text.cast()),
+            TypedPayload::Blob(blob) => reovim_tv_blob_unref(blob),
+            TypedPayload::List(list) => match list.as_mut() {
+                Some(list) if list.len != 0 => {
+                    if !give_back(&mut list.refs, false, walk == Some(list.copy_id))
+                        && !release_leaves(list)
+                    {
+                        return false;
+                    }
+                }
+                _ => reovim_tv_list_unref(list),
+            },
+            TypedPayload::Dict(dict) => match dict.as_mut() {
+                Some(dict) if dict.table.used != 0 => {
+                    if !give_back(&mut dict.refs, false, walk == Some(dict.copy_id)) {
+                        return false;
+                    }
+                }
+                Some(dict) => reovim_tv_dict_unref(dict),
+                None => {}
+            },
+            _ => return false,
+        }
+    }
+    value.forget_payload();
+    value.lock = 0;
+    true
+}
+
 /// Releases an item of a container. False for a value that no container may hold.
 fn one(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) -> bool {
     if value.kind == UNKNOWN {
@@ -109,21 +151,19 @@ fn one(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) -> bool {
         crate::message::internal_error(c"_typval_encode_nothing_convert_one_value()");
         return false;
     }
-    if !clear_scalar_ref(value) && !detach_shared(value, copy_id) {
+    if !clear_scalar_ref(value) && !release_at_once(value, Some(copy_id)) {
         release(stack, value, copy_id);
     }
     true
 }
 
-/// Releases what `value`, no scalar and no shared container, holds, or pushes the frame that will.
+/// Releases what `value` holds, which [`release_at_once`] left, or pushes the frame that will.
 fn release(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
     let payload = value.payload();
     // SAFETY: the value owns the reference that its payload stands for. It is released here, or by
     // the frame that is pushed, and the value forgets it below. A container that is not null is live.
     unsafe {
         match payload {
-            TypedPayload::Text(text) => crate::allocation::xfree(text.cast()),
-            TypedPayload::Blob(blob) => reovim_tv_blob_unref(blob),
             TypedPayload::Func(name) => {
                 if !name.is_null() {
                     crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(
@@ -143,26 +183,21 @@ fn release(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
                 }
             }
             TypedPayload::List(list) => {
-                if list_len(list) == 0 {
-                    reovim_tv_list_unref(list);
-                } else if (*list).copy_id == copy_id {
+                if (*list).copy_id == copy_id {
                     // A cycle: the frame further up releases the list.
                     return;
-                } else {
-                    stack.push(ClearFrame::List {
-                        list,
-                        item: (*list).first,
-                        saved_copy_id: core::mem::replace(&mut (*list).copy_id, copy_id),
-                    });
                 }
+                stack.push(ClearFrame::List {
+                    list,
+                    item: (*list).first,
+                    saved_copy_id: core::mem::replace(&mut (*list).copy_id, copy_id),
+                });
             }
             TypedPayload::Dict(dict) => {
-                if let Some(dict) = dict.as_mut() {
-                    if dict.table.used != 0 && dict.copy_id == copy_id {
-                        return;
-                    }
-                    release_dict(stack, dict, copy_id);
+                if (*dict).copy_id == copy_id {
+                    return;
                 }
+                release_dict(stack, &mut *dict, copy_id);
             }
             _ => unreachable!(),
         }
@@ -180,11 +215,11 @@ pub unsafe extern "C" fn reovim_value_clear_full(value: *mut Value) -> i32 {
     let Some(value) = (unsafe { value.as_mut() }) else {
         return 1;
     };
-    if clear_scalar_ref(value) {
+    if clear_scalar_ref(value) || release_at_once(value, None) {
         return 1;
     }
     let copy_id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
-    i32::from(detach_shared(value, copy_id) || release_graph(value, copy_id))
+    i32::from(release_graph(value, copy_id))
 }
 
 /// Releases `value` and what only it refers to. On its own, so that the release of a number or of
@@ -221,6 +256,9 @@ fn release_graph(value: &mut Value, copy_id: i32) -> bool {
                     let item = dict_slot_item(cur);
                     *slot = cur.add(1);
                     *todo -= 1;
+                    if (*item).value.is_leaf() {
+                        continue;
+                    }
                     ptr::addr_of_mut!((*item).value)
                 }
                 ClearFrame::List {
@@ -228,7 +266,10 @@ fn release_graph(value: &mut Value, copy_id: i32) -> bool {
                     item,
                     saved_copy_id,
                 } => {
-                    let cur = *item;
+                    let mut cur = *item;
+                    while !cur.is_null() && (*cur).value.is_leaf() {
+                        cur = (*cur).next;
+                    }
                     if cur.is_null() {
                         (**list).copy_id = *saved_copy_id;
                         reovim_tv_list_unref(*list);

@@ -423,6 +423,11 @@ fn find_entry_mut(
     entries.iter_mut().find(|e| e.key.number == number)
 }
 
+/// Whether there is no `:breakadd` at all, which every pass of a loop asks.
+pub(crate) fn no_breakpoints() -> bool {
+    retired::with_table(BreakTable::Breakpoints, <[BreakpointEntry]>::is_empty)
+}
+
 fn find_in_table(
     file: bool,
     filename: &CStr,
