@@ -2,9 +2,7 @@
 use super::expand::reovim_path_expand_in;
 #[cfg(unix)]
 use super::retired::os_expand_wildcards;
-use super::retired::{
-    entry_path_fnamencmp, expand_env_save_opt, path_buffer_file, path_local_option,
-};
+use super::retired::{expand_env_save_opt, path_buffer_file, path_local_option};
 use super::tree::reovim_path_expand;
 use super::unique::reovim_path_uniquefy;
 use super::wildcard::{is_backtick_quoted, reovim_path_add_file, reovim_path_expand_backtick};
@@ -50,13 +48,6 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
 ) -> i32 {
     // SAFETY: Caller passes `patterns[..count]` of NUL-terminated strings and valid out pointers `num`, `files`.
     unsafe {
-        let local = path_local_option();
-        let path = reovim_base::option_values::PATH.read();
-        let option = if *local == 0 {
-            path.as_ptr().cast_mut().cast()
-        } else {
-            local
-        };
         #[cfg(unix)]
         let special: Option<&[u8]> = Some(b"`'{");
         #[cfg(not(unix))]
@@ -89,8 +80,13 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
 
         // Expansion may run an expression or an editor event that replaces the
         // option. Shortening uses the value selected on entry throughout this call.
-        let mut search_path = if flags & (PATH | CDPATH) != 0 {
-            CStr::from_ptr(option.cast()).to_bytes_with_nul().to_vec()
+        let search_path = if flags & (PATH | CDPATH) != 0 {
+            let local = path_local_option();
+            if local.is_empty() {
+                reovim_base::option_values::PATH.read().to_bytes().to_vec()
+            } else {
+                local
+            }
         } else {
             Vec::new()
         };
@@ -155,24 +151,15 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                         && !is_absolute_bytes(pat_bytes, platform)
                         && !dotted
                     {
-                        let local_opt = path_local_option();
-                        let local_bytes = if local_opt.is_null() {
-                            &[][..]
-                        } else {
-                            CStr::from_ptr(local_opt.cast()).to_bytes()
-                        };
-                        let buf_file = path_buffer_file();
-                        let file_opt = (!buf_file.is_null())
-                            .then(|| CStr::from_ptr(buf_file.cast()).to_bytes());
                         added = reovim_path_expand_in(
                             &mut ga,
                             CStr::from_ptr(pat.cast()),
                             flags,
                             platform,
-                            local_bytes,
+                            &path_local_option(),
                             reovim_base::option_values::PATH.read().to_bytes(),
                             reovim_base::option_values::CDPATH.read().to_bytes(),
-                            file_opt,
+                            path_buffer_file().as_deref(),
                         );
                         expanded_in_path = true;
                     } else {
@@ -204,11 +191,10 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                 RECURSIVE.store(false, Relaxed);
                 reovim_path_uniquefy(
                     &mut ga,
-                    pat,
-                    search_path.as_mut_ptr(),
+                    pat_bytes,
+                    &search_path,
                     platform,
-                    path_buffer_file,
-                    entry_path_fnamencmp,
+                    path_buffer_file().as_deref(),
                 );
                 RECURSIVE.store(true, Relaxed);
             }

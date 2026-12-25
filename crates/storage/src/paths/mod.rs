@@ -74,24 +74,18 @@ pub(crate) mod retired {
         });
     }
 
-    pub(super) fn path_local_option() -> *mut u8 {
-        reovim_base::live_state::current_buffer()
-            .map_or(core::ptr::null_mut(), |curbuf| curbuf.read(buf::PATH))
-    }
-
-    pub(super) extern "C" fn path_buffer_file() -> *const u8 {
-        reovim_base::live_state::current_buffer().map_or(core::ptr::null(), |curbuf| {
-            curbuf.read(buf::FULL_NAME).cast_const()
+    /// A copy of the buffer-local 'path', empty when it is not set. Expansion polls editor events,
+    /// which may free the text in the buffer.
+    pub(super) fn path_local_option() -> Vec<u8> {
+        reovim_base::live_state::current_buffer().map_or_else(Vec::new, |curbuf| {
+            curbuf.read_cstr_bytes(buf::PATH).to_vec()
         })
     }
 
-    pub(super) unsafe extern "C" fn entry_path_fnamencmp(
-        x: *const u8,
-        y: *const u8,
-        len: usize,
-    ) -> i32 {
-        // SAFETY: Caller passes valid path strings and byte limit.
-        unsafe { compare::reovim_path_fnamencmp(x, y, len, PLATFORM) }
+    /// A copy of the full name of the current buffer, for the same reason.
+    pub(super) fn path_buffer_file() -> Option<Vec<u8>> {
+        let name = reovim_base::live_state::current_buffer()?.read_cstr(buf::FULL_NAME)?;
+        Some(name.to_bytes().to_vec())
     }
 }
 

@@ -7,7 +7,7 @@ use super::retired::{
     MAXPATHL, PATHSEP_STR, os_dirname, path_breakcheck, utf8proc_grapheme_break_stateful,
 };
 use super::search::{cutoff_offset, expand_option, is_unique_suffix, previous_separator};
-use super::{Compare, is_absolute_bytes, separator, shorten_offset};
+use super::{is_absolute_bytes, separator, shorten_offset};
 use core::{ffi::CStr, ptr};
 use reovim_base::allocation::{reovim_xfree, reovim_xmemdupz};
 use reovim_base::garray::{GArray, reovim_ga_remove_duplicate_strings};
@@ -20,19 +20,18 @@ fn build_prefixed_pattern(pattern: &[u8]) -> Vec<u8> {
     out
 }
 
-pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
-    gap: *mut GArray,
-    pattern: *const u8,
-    option: *mut u8,
+pub(super) fn reovim_path_uniquefy(
+    gap: &mut GArray,
+    pattern_bytes: &[u8],
+    option_bytes: &[u8],
     platform: u32,
-    buffer_file: unsafe extern "C" fn() -> *const u8,
-    cmp: Compare,
+    file_opt: Option<&[u8]>,
 ) {
-    // SAFETY: Caller passes a valid `GArray` of owned NUL-terminated path strings, NUL-terminated `pattern`/`option`, and valid callbacks.
+    // SAFETY: `gap` is a live `GArray` of owned NUL-terminated path strings; regex/path FFI calls
+    // receive NUL-terminated buffers and are freed before returning.
     unsafe {
-        let names = (*gap).data.cast::<*mut u8>();
+        let names = gap.data.cast::<*mut u8>();
         reovim_ga_remove_duplicate_strings(gap);
-        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
         let prefixed = build_prefixed_pattern(pattern_bytes);
         let regex_pattern =
             crate::fileio_patterns::translate(prefixed.as_ptr(), ptr::null(), ptr::null_mut(), 0);
@@ -46,9 +45,6 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
         }
         let mut cwd_buf = vec![0u8; MAXPATHL];
         let cwd = os_dirname(&mut cwd_buf).unwrap_or_else(|why| why);
-        let option_bytes = CStr::from_ptr(option.cast()).to_bytes();
-        let buf_file = buffer_file();
-        let file_opt = (!buf_file.is_null()).then(|| CStr::from_ptr(buf_file.cast()).to_bytes());
         let dirs = expand_option(
             cwd.to_bytes(),
             option_bytes,
@@ -58,7 +54,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             |b| b.is_ascii_alphabetic(),
             |buf| reovim_path_simplify(buf.as_mut_ptr(), platform, ptr::null()),
         );
-        let count = (*gap).len as usize;
+        let count = gap.len as usize;
         let mut paths: Vec<CBytes> = (0..count)
             .map(|i| CBytes::from_bytes(CStr::from_ptr((*names.add(i)).cast()).to_bytes()))
             .collect();
@@ -134,7 +130,12 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
                 }
             }
             if is_absolute_bytes(paths[i].as_bytes(), platform)
-                && cmp(cwd.as_ptr().cast(), paths[i].as_ptr(), cwd.to_bytes().len()) == 0
+                && reovim_path_fnamencmp(
+                    cwd.as_ptr().cast(),
+                    paths[i].as_ptr(),
+                    cwd.to_bytes().len(),
+                    super::retired::PLATFORM,
+                ) == 0
                 && let Some(short_off) =
                     shorten_offset(paths[i].as_bytes(), cwd.to_bytes(), platform, |b| {
                         b.is_ascii_alphabetic()
@@ -160,7 +161,13 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
             let Some(saved) = slot.as_ref() else {
                 continue;
             };
-            let short_off = if cmp(cwd.as_ptr().cast(), saved.as_ptr(), cwd.to_bytes().len()) == 0 {
+            let short_off = if reovim_path_fnamencmp(
+                cwd.as_ptr().cast(),
+                saved.as_ptr(),
+                cwd.to_bytes().len(),
+                super::retired::PLATFORM,
+            ) == 0
+            {
                 shorten_offset(saved.as_bytes(), cwd.to_bytes(), platform, |b| {
                     b.is_ascii_alphabetic()
                 })
