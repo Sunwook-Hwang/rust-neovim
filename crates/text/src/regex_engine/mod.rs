@@ -6198,7 +6198,7 @@ pub(crate) fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
             let words = &*chartab.cast::<[u64; 2]>();
             return classify_ascii_regex_class(b0, words);
         }
-        unsafe extern "C" fn prop_cb(c: i32) -> u32 {
+        extern "C" fn prop_cb(c: i32) -> u32 {
             regex_input_unicode_property(c)
         }
         unicode::reovim_mb_class(p, chartab, prop_cb)
@@ -6303,9 +6303,8 @@ pub unsafe extern "C" fn entry_skip_regexp_err(startp: *mut u8, delim: i32, magi
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
     unsafe { skip_regexp_err(startp, delim, magic) }
 }
-/// # Safety
 /// Retains Neovim's C `reg_submatch_list` entry point contract.
-pub unsafe extern "C" fn entry_reg_submatch_list_raw(no: i32) -> *mut c_void {
+pub extern "C" fn entry_reg_submatch_list_raw(no: i32) -> *mut c_void {
     reg_submatch_list(no)
 }
 /// # Safety
