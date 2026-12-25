@@ -1003,42 +1003,94 @@ pub use self::load_colors as reovim_load_colors;
 fn apply_init_link(entry: &init_tables::InitLink, force: bool, init: bool) {
     let from_bytes = entry.from.to_bytes();
     let to_bytes = entry.to.to_bytes();
-    // SAFETY: `from_bytes` and `to_bytes` are static UTF-8 slices; highlight tables are main-thread globals.
-    unsafe {
-        let from_id = check_group(from_bytes.as_ptr(), from_bytes.len());
-        let to_id = if to_bytes.is_empty() {
-            0
-        } else {
-            check_group(to_bytes.as_ptr(), to_bytes.len())
-        };
-        if from_id <= 0 {
+    let from_id = check_group_bytes(from_bytes);
+    let to_id = if to_bytes.is_empty() {
+        0
+    } else {
+        check_group_bytes(to_bytes)
+    };
+    if from_id <= 0 {
+        return;
+    }
+    let mut g = host::get_group(from_id - 1);
+    if force || g.default_link == 0 {
+        g.default_link = to_id;
+        update_script(&mut g.default_context);
+    }
+    if !init || g.set == 0 {
+        host::set_group(from_id - 1, g);
+        if to_id > 0 && !force && !init && has_settings(from_id - 1, true) {
             return;
         }
-        let mut g = host::get_group(from_id - 1);
-        if force || g.default_link == 0 {
-            g.default_link = to_id;
-            update_script(&mut g.default_context);
+        let old_sid = g.script_context.id;
+        // SAFETY: `host::script_context()` is initialized on the main editor thread.
+        let current_sid = unsafe { (*host::script_context()).id };
+        if g.link != to_id || old_sid != current_sid || g.cleared {
+            if !init {
+                g.set |= 8;
+            }
+            g.link = to_id;
+            update_script(&mut g.script_context);
+            g.cleared = false;
+            host::set_group(from_id - 1, g);
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
+            reovim_base::editor_globals::set_need_highlight_changed(true);
         }
-        if !init || g.set == 0 {
-            host::set_group(from_id - 1, g);
-            if to_id > 0 && !force && !init && has_settings(from_id - 1, true) {
-                return;
+    } else {
+        host::set_group(from_id - 1, g);
+    }
+}
+
+fn apply_init_cterm_color(
+    index: i32,
+    init: bool,
+    normal: bool,
+    fg: bool,
+    raw_color: i16,
+    named: bool,
+) {
+    let apply = host::update_group(index, |g| {
+        if !init || g.set & 2 == 0 {
+            if !init {
+                g.set |= 2;
             }
-            let old_sid = g.script_context.id;
-            let current_sid = (*host::script_context()).id;
-            if g.link != to_id || old_sid != current_sid || g.cleared {
-                if !init {
-                    g.set |= 8;
-                }
-                g.link = to_id;
-                update_script(&mut g.script_context);
-                g.cleared = false;
-                host::set_group(from_id - 1, g);
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
-                reovim_base::editor_globals::set_need_highlight_changed(true);
+            if fg && g.cterm_bold {
+                g.cterm &= !2;
+                g.cterm_bold = false;
             }
+            true
         } else {
-            host::set_group(from_id - 1, g);
+            false
+        }
+    });
+    if !apply {
+        return;
+    }
+    let color = if named {
+        let mut bold = -1;
+        let c = reovim_lookup_color(raw_color as i32, fg, &mut bold);
+        host::update_group(index, |g| {
+            if bold == 1 {
+                g.cterm |= 2;
+                g.cterm_bold = true;
+            } else if bold == 0 {
+                g.cterm &= !2;
+            }
+        });
+        c
+    } else {
+        raw_color as i32
+    };
+    let stored = color.wrapping_add(1);
+    if fg {
+        host::update_group(index, |g| g.cterm_fg = stored);
+        if normal {
+            reovim_base::editor_globals::set_cterm_normal_fg_color(stored);
+        }
+    } else {
+        host::update_group(index, |g| g.cterm_bg = stored);
+        if normal {
+            reovim_base::editor_globals::set_cterm_normal_bg_color(stored);
         }
     }
 }
@@ -1128,74 +1180,24 @@ fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
             });
         }
         if entry.cterm_fg != init_tables::CTERM_UNSET {
-            let apply = host::update_group(index, |g| {
-                if !init || g.set & 2 == 0 {
-                    if !init {
-                        g.set |= 2;
-                    }
-                    if g.cterm_bold {
-                        g.cterm &= !2;
-                        g.cterm_bold = false;
-                    }
-                    true
-                } else {
-                    false
-                }
-            });
-            if apply {
-                let color = if entry.flags & init_tables::FLAG_CTERMFG_NAMED != 0 {
-                    let mut bold = -1;
-                    let c = reovim_lookup_color(entry.cterm_fg as i32, true, &mut bold);
-                    host::update_group(index, |g| {
-                        if bold == 1 {
-                            g.cterm |= 2;
-                            g.cterm_bold = true;
-                        } else if bold == 0 {
-                            g.cterm &= !2;
-                        }
-                    });
-                    c
-                } else {
-                    entry.cterm_fg as i32
-                };
-                host::update_group(index, |g| g.cterm_fg = color.wrapping_add(1));
-                if normal {
-                    reovim_base::editor_globals::set_cterm_normal_fg_color(color.wrapping_add(1));
-                }
-            }
+            apply_init_cterm_color(
+                index,
+                init,
+                normal,
+                true,
+                entry.cterm_fg,
+                entry.flags & init_tables::FLAG_CTERMFG_NAMED != 0,
+            );
         }
         if entry.cterm_bg != init_tables::CTERM_UNSET {
-            let apply = host::update_group(index, |g| {
-                if !init || g.set & 2 == 0 {
-                    if !init {
-                        g.set |= 2;
-                    }
-                    true
-                } else {
-                    false
-                }
-            });
-            if apply {
-                let color = if entry.flags & init_tables::FLAG_CTERMBG_NAMED != 0 {
-                    let mut bold = -1;
-                    let c = reovim_lookup_color(entry.cterm_bg as i32, false, &mut bold);
-                    host::update_group(index, |g| {
-                        if bold == 1 {
-                            g.cterm |= 2;
-                            g.cterm_bold = true;
-                        } else if bold == 0 {
-                            g.cterm &= !2;
-                        }
-                    });
-                    c
-                } else {
-                    entry.cterm_bg as i32
-                };
-                host::update_group(index, |g| g.cterm_bg = color.wrapping_add(1));
-                if normal {
-                    reovim_base::editor_globals::set_cterm_normal_bg_color(color.wrapping_add(1));
-                }
-            }
+            apply_init_cterm_color(
+                index,
+                init,
+                normal,
+                false,
+                entry.cterm_bg,
+                entry.flags & init_tables::FLAG_CTERMBG_NAMED != 0,
+            );
         }
         if entry.rgb_fg_idx != init_tables::RGB_UNSET {
             let cur = host::get_group(index);
