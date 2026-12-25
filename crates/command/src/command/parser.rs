@@ -3,7 +3,7 @@ use super::ex_docmd_retired::parser_native as native;
 use super::{
     arguments::{
         reovim_cmd_check_nextcmd, reovim_cmd_checkforcmd, reovim_cmd_has_expr_args,
-        reovim_cmd_parse_bang, reovim_cmd_parse_register,
+        reovim_cmd_parse_register, should_parse_bang,
     },
     dispatch::{NativeModifiers, reovim_undo_cmdmod},
     filename::{reovim_append_command, reovim_separate_nextcmd},
@@ -24,6 +24,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::line_source::SourceKind;
+use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::win;
 /// Whether `e` was typed at the `:` prompt of Ex mode.
 #[cold]
@@ -343,7 +344,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
         if (*e).addr_count == 0 && (*start).is_ascii_alphabetic() {
             // No address starts with a letter: the range is the default one.
             (*e).cmd = start;
-            (*e).line2 = reovim_cmd_default_range(e);
+            (*e).line2 = reovim_cmd_default_range(&*e);
             (*e).line1 = (*e).line2;
             return 1;
         }
@@ -353,7 +354,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
         let result = 'parse: {
             loop {
                 (*e).line1 = (*e).line2;
-                (*e).line2 = reovim_cmd_default_range(e);
+                (*e).line2 = reovim_cmd_default_range(&*e);
                 (*e).cmd = reovim_text_skipwhite((*e).cmd);
                 number = reovim_get_address(
                     e,
@@ -570,7 +571,11 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 *error = crate::command::ex_docmd_retired::filename_native::io();
                 break 'parse false;
             }
-            (*e).forceit = i32::from(reovim_cmd_parse_bang(e.cast(), &mut p));
+            let bang = should_parse_bang((*e).cmdidx, *p);
+            (*e).forceit = i32::from(bang);
+            if bang {
+                p = p.add(1);
+            }
             if (*e).cmdidx >= 0 {
                 (*e).argt = super::lookup::commands()[(*e).cmdidx as usize].flags;
             }
@@ -609,9 +614,9 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 break 'parse false;
             }
             if (*e).argt & id(27) as u32 != 0 && (*e).addr_count == 0 {
-                reovim_cmd_all_range(e);
+                reovim_cmd_all_range(&mut *e);
             }
-            reovim_cmd_parse_register(e.cast());
+            reovim_cmd_parse_register(&mut ExCommand::new(&mut *e));
             if reovim_cmd_parse_count(e, error, false) == 0 {
                 break 'parse false;
             }

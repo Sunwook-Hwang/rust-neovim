@@ -363,9 +363,7 @@ fn buffer(e: &mut ExCommand<'_>, start: i32, direction: i32, use_line2: bool) {
     let count = if use_line2 { e.line2 } else { 0 };
     // SAFETY: `e` is the live command record.
     unsafe { super::ex_docmd_retired::goto_buffer(e.as_mut_ptr().cast(), start, direction, count) };
-    if !e.do_ecmd_cmd.is_null() {
-        // SAFETY: A non-null `+cmd` is NUL-terminated text of this command line.
-        let command = unsafe { core::ffi::CStr::from_ptr(e.do_ecmd_cmd.cast()) };
+    if let Some(command) = e.plus_cmd() {
         super::ex_docmd_retired::do_cmdline_cmd(command);
     }
 }

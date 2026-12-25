@@ -1463,7 +1463,7 @@ fn execute(
                     ea.line1 = first;
                     ea.line2 = last;
                 }
-                if !ranges::reovim_cmd_invalid_range(&mut ea).is_null() {
+                if !ranges::reovim_cmd_invalid_range(&ea).is_null() {
                     helpers::invalid_cstr(e, c"range", Some(b""), 0, true);
                     break 'command;
                 }
@@ -1472,7 +1472,7 @@ fn execute(
                 if ea.argt & masks[8] != 0 {
                     ranges::reovim_cmd_all_range(&mut ea);
                 } else {
-                    let n = ranges::reovim_cmd_default_range(&mut ea);
+                    let n = ranges::reovim_cmd_default_range(&ea);
                     ea.line1 = n;
                     ea.line2 = if ea.addr_type == usercmd_retired::ATTRIBUTE_CONTEXTS[2] {
                         1

@@ -370,18 +370,13 @@ pub(crate) fn edit_command(e: &mut ExCommand<'_>, old: *mut c_void) {
         }
         edit_argument(e, old, previous, force);
     } else {
-        // SAFETY: `+cmd` is null or NUL-terminated, and the current window is live.
-        unsafe {
-            if !e.do_ecmd_cmd.is_null() {
-                crate::command::ex_docmd_retired::do_cmdline_cmd(core::ffi::CStr::from_ptr(
-                    e.do_ecmd_cmd.cast(),
-                ));
-            }
-            let invalid = live_window().read(win::ARG_IDX_INVALID);
-            super::ex_docmd_retired::check_arg_idx(cur_window());
-            if invalid != live_window().read(win::ARG_IDX_INVALID) {
-                crate::command::ex_docmd_retired::maketitle();
-            }
+        if let Some(command) = e.plus_cmd() {
+            crate::command::ex_docmd_retired::do_cmdline_cmd(command);
+        }
+        let invalid = live_window().read(win::ARG_IDX_INVALID);
+        super::ex_docmd_retired::check_arg_idx(cur_window());
+        if invalid != live_window().read(win::ARG_IDX_INVALID) {
+            crate::command::ex_docmd_retired::maketitle();
         }
     }
     if !old.is_null() && !e.arg().is_empty() {

@@ -5,6 +5,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_features::ex_command::ExCommand;
 
 #[inline(always)]
 pub(crate) fn ids() -> &'static [i32] {
@@ -323,7 +324,8 @@ fn parse_cmd_flags(bytes: &[u8]) -> (i32, usize) {
     (flags, pos)
 }
 
-fn should_parse_bang(cmdidx: i32, first_byte: u8) -> bool {
+/// Whether `first_byte`, the one after the command name, makes it the `!` form of the command.
+pub(crate) fn should_parse_bang(cmdidx: i32, first_byte: u8) -> bool {
     first_byte == b'!' && !ids()[1..4].contains(&cmdidx)
 }
 
@@ -450,58 +452,33 @@ pub unsafe fn reovim_cmd_getargcmd(pp: *mut *mut u8) -> *mut u8 {
         }
     }
 }
-/// # Safety
-/// Command fields and host offsets follow the Native Ex argument layout.
-pub(crate) fn reovim_cmd_get_flags(e: *mut c_void) {
-    // SAFETY: Caller guarantees `e` is a valid `Exarg` pointer with a NUL-terminated `arg`.
-    unsafe {
-        let e = &mut *e.cast::<Exarg>();
-        let bytes = leading(e.arg, |b| {
-            parse_cmd_flag(b).is_some() || matches!(b, b' ' | b'\t')
-        });
-        let (flags, consumed) = parse_cmd_flags(bytes);
-        e.flags |= flags;
-        e.arg = e.arg.add(consumed);
-    }
+/// Takes the print flags at the start of the argument.
+pub(crate) fn reovim_cmd_get_flags(e: &mut ExCommand<'_>) {
+    let (flags, consumed) = parse_cmd_flags(e.arg());
+    e.add_flags(flags);
+    e.advance_arg(consumed);
 }
-/// # Safety
-/// Native command IDs and writable argument slot are valid.
-pub(crate) fn reovim_cmd_parse_bang(e: *const c_void, pp: *mut *mut u8) -> bool {
-    // SAFETY: Caller guarantees `e` is a valid `Exarg` and `*pp` is a valid non-null C string pointer.
-    unsafe {
-        let e = &*e.cast::<Exarg>();
-        let p = *pp;
-        if should_parse_bang(e.cmdidx, *p) {
-            *pp = p.add(1);
-            true
-        } else {
-            false
-        }
+/// Takes the register name at the start of the argument, for a command that has one.
+pub(crate) fn reovim_cmd_parse_register(e: &mut ExCommand<'_>) {
+    if e.argt & EX_REGSTR == 0 {
+        return;
     }
-}
-/// # Safety
-/// Register callbacks preserve ownership of the duplicated expression string.
-pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(e: *mut c_void) {
-    // SAFETY: Caller guarantees `e` is a valid `Exarg` with a NUL-terminated `arg` pointer.
-    unsafe {
-        let e = &mut *e.cast::<Exarg>();
-        if e.argt & EX_REGSTR == 0 {
-            return;
-        }
-        let bytes = CStr::from_ptr(e.arg.cast()).to_bytes();
-        let Some(parsed) = parse_register_arg(e.cmdidx, e.argt, bytes, |reg, allow| {
-            super::ex_docmd_retired::valid_yank_reg(reg, allow)
-        }) else {
-            return;
-        };
-        e.regname = parsed.regname;
-        if let Some(expr_offset) = parsed.expr_offset
-            && e.skip == 0
-        {
+    let Some(parsed) = parse_register_arg(e.cmdidx, e.argt, e.arg(), |reg, allow| {
+        super::ex_docmd_retired::valid_yank_reg(reg, allow)
+    }) else {
+        return;
+    };
+    e.set_regname(parsed.regname);
+    if let Some(expr_offset) = parsed.expr_offset
+        && e.skip == 0
+    {
+        // SAFETY: The offset is inside the NUL-terminated argument, and the register takes over
+        // the allocated copy.
+        unsafe {
             super::ex_docmd_retired::set_expr_line(reovim_xstrdup(e.arg.add(expr_offset)));
         }
-        e.arg = e.arg.add(parsed.advance);
     }
+    e.advance_arg(parsed.advance);
 }
 /// Parses a `++bad=<val>` option value from `bytes` and stores it in `e.bad_char`.
 pub(crate) fn reovim_cmd_get_bad_opt(bytes: &[u8], e: &mut Exarg) -> bool {

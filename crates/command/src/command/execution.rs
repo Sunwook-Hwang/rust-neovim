@@ -211,7 +211,11 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 break 'command;
             }
             let ni = reovim_cmd_is_ni(e.cmdidx);
-            e.forceit = reovim_cmd_parse_bang((&e as *const Exarg).cast(), &mut tail) as i32;
+            let bang = should_parse_bang(e.cmdidx, *tail);
+            e.forceit = i32::from(bang);
+            if bang {
+                tail = tail.add(1);
+            }
             if e.cmdidx >= 0 {
                 e.argt = super::lookup::commands()[e.cmdidx as usize].flags;
             }
@@ -270,7 +274,7 @@ pub(super) unsafe fn reovim_do_one_cmd(
                     }
                     core::mem::swap(&mut e.line1, &mut e.line2);
                 }
-                error = reovim_cmd_invalid_range(&mut e);
+                error = reovim_cmd_invalid_range(&e);
                 if !error.is_null() {
                     break 'command;
                 }
@@ -372,12 +376,12 @@ pub(super) unsafe fn reovim_do_one_cmd(
             if e.argt & 0x20 != 0 && e.addr_count == 0 {
                 reovim_cmd_all_range(&mut e);
             }
-            reovim_cmd_parse_register((&mut e as *mut Exarg).cast());
+            reovim_cmd_parse_register(&mut ExCommand::new(&mut e));
             if reovim_cmd_parse_count(&mut e, &mut error, true) == 0 {
                 break 'command;
             }
             if e.argt & 0x200000 != 0 {
-                reovim_cmd_get_flags((&mut e as *mut Exarg).cast());
+                reovim_cmd_get_flags(&mut ExCommand::new(&mut e));
             }
             if !ni
                 && e.argt & 4 == 0

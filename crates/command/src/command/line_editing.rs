@@ -345,13 +345,7 @@ fn next_appended_line(e: &mut ExCommand<'_>, indent: i32) -> Option<Vec<u8>> {
     }
     let saved = normal_native::state();
     normal_native::set_state(IDS[10]);
-    // SAFETY: `cstack` is the running condition stack.
-    let in_loop = unsafe {
-        &*e.cstack
-            .cast::<crate::ex_eval::conditionals::ConditionalStack>()
-    }
-    .loop_level
-        > 0;
+    let in_loop = e.conditionals().loop_level > 0;
     let first_char = if in_loop { -1 } else { 0 };
     let line = e
         .source

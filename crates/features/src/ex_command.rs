@@ -31,7 +31,7 @@ impl<'a> ExCommand<'a> {
     /// # Safety
     /// While the result lives, `raw` is accessed only through it and [`ExCommand::as_mut_ptr`].
     /// Its `arg`, `cmd` and `nextcmd` are each null or point into writable NUL-terminated text that
-    /// stays allocated for `'a`. Its `cmdlinep` is null, or points to null or to the start of the line
+    /// stays allocated for `'a`; its `do_ecmd_cmd` is such text too, or a constant. Its `cmdlinep` is null, or points to null or to the start of the line
     /// that holds `cmd`. Its `cstack` is null or the [`ConditionalStack`] of the command loop that
     /// runs the command, which is there for `'a`.
     pub unsafe fn new(raw: &'a mut Exarg) -> Self {
@@ -48,6 +48,7 @@ impl<'a> ExCommand<'a> {
             raw.cmd = line.as_mut_ptr();
             raw.arg = raw.cmd.wrapping_add(arg_at);
             raw.nextcmd = ptr::null_mut();
+            raw.do_ecmd_cmd = ptr::null_mut();
             raw.cmdlinep = ptr::null_mut();
             raw.cstack = ptr::null_mut();
             Self {
@@ -116,6 +117,11 @@ impl<'a> ExCommand<'a> {
         self.cstr_at(self.raw.arg)
     }
 
+    /// The `+cmd` that the command runs in the file it opens; `None` when there is none.
+    pub fn plus_cmd(&self) -> Option<&CStr> {
+        (!self.raw.do_ecmd_cmd.is_null()).then(|| self.cstr_at(self.raw.do_ecmd_cmd))
+    }
+
     fn text_at(&self, text: *const u8) -> &[u8] {
         self.cstr_at(text).to_bytes()
     }
@@ -128,8 +134,8 @@ impl<'a> ExCommand<'a> {
         let known = (cmd..=end)
             .contains(&text)
             .then(|| end.addr() - text.addr());
-        // SAFETY: Both constructors require `arg`, `cmd` and `nextcmd` to be NUL-terminated for
-        // `'a`, and every method that changes them stays at or before that NUL. `line_end` is the
+        // SAFETY: Both constructors require `arg`, `cmd`, `nextcmd` and `do_ecmd_cmd` to be
+        // NUL-terminated for `'a`, and every method that changes them stays at or before that NUL. `line_end` is the
         // NUL of the text that starts at `cmd`.
         unsafe {
             let len = known.unwrap_or_else(|| CStr::from_ptr(text.cast()).count_bytes());
@@ -247,6 +253,19 @@ impl<'a> ExCommand<'a> {
 
     pub fn set_forceit(&mut self, forceit: i32) {
         self.raw.forceit = forceit;
+    }
+
+    pub fn set_argt(&mut self, argt: u32) {
+        self.raw.argt = argt;
+    }
+
+    pub fn set_regname(&mut self, regname: i32) {
+        self.raw.regname = regname;
+    }
+
+    /// Adds the print flags in `flags` to those the command has.
+    pub fn add_flags(&mut self, flags: i32) {
+        self.raw.flags |= flags;
     }
 
     pub fn set_cmdidx(&mut self, cmdidx: i32) {

@@ -689,7 +689,7 @@ pub(crate) fn reovim_ex_copymove(e: &mut ExCommand<'_>) {
         e.set_next_in_arg(None);
         return;
     }
-    reovim_cmd_get_flags(e.as_mut_ptr().cast());
+    reovim_cmd_get_flags(e);
     let Ok(target) = validate_copy_move_target(n, lines()) else {
         emit_operation_error(OperationError::InvalidRange);
         return;

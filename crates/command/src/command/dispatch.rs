@@ -4,8 +4,8 @@ use super::{
     filename::reovim_expand_filename,
     operations::reovim_ex_print,
     ranges::{
-        Exarg, lines, reovim_cmd_correct_range, reovim_cmd_invalid_range, reovim_cmd_parse_count,
-        reovim_cmd_shift_args,
+        Exarg, correct_zero_range, lines, reovim_cmd_correct_range, reovim_cmd_invalid_range,
+        reovim_cmd_parse_count, reovim_cmd_shift_args,
     },
     services::{reovim_do_cmdline_end, reovim_do_cmdline_start},
 };
@@ -131,21 +131,18 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
 }
 pub(crate) fn reovim_range_without_command(e: &mut ExCommand<'_>) -> *mut u8 {
     let mut error = ptr::null_mut();
-    let raw = e.as_mut_ptr();
-    // SAFETY: `cmd` of a live `ExCommand` points into its NUL-terminated command line.
-    if unsafe { *(*raw).cmd } == b'|'
+    if e.cmd().first() == Some(&b'|')
         || (reovim_base::editor_globals::exmode_active()
             && e.cmd != native::exmode_plus().wrapping_add(1))
     {
         e.set_cmdidx(id(5));
-        // SAFETY: `ExCommand` upholds the live `Exarg` contract for range validation/correction.
-        unsafe {
-            let raw = e.as_mut_ptr();
-            (*raw).argt = id(6) as u32;
-            error = reovim_cmd_invalid_range(raw);
-            if error.is_null() {
-                reovim_cmd_correct_range(raw);
-            }
+        e.set_argt(id(6) as u32);
+        error = reovim_cmd_invalid_range(e);
+        if error.is_null() {
+            let (mut line1, mut line2) = (e.line1, e.line2);
+            correct_zero_range(e.argt, &mut line1, &mut line2);
+            e.set_line1(line1);
+            e.set_line2(line2);
         }
         if error.is_null() {
             reovim_ex_print(e);
@@ -301,7 +298,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
             {
                 break 'execute;
             }
-            reovim_cmd_correct_range(e);
+            reovim_cmd_correct_range(&mut *e);
             if (*e).cmdidx == id(23) && (*e).addr_count > 0 {
                 error = reovim_range_without_command(&mut ExCommand::new(&mut *e));
                 break 'execute;

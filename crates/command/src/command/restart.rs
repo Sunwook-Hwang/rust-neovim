@@ -90,12 +90,8 @@ fn restart_session(e: &ExCommand<'_>) {
     // once.
     unsafe {
         let mut args = [
-            object_from_str(string_cstr(CStr::from_ptr(e.arg.cast()))),
-            object_from_str(string_cstr(if e.do_ecmd_cmd.is_null() {
-                c""
-            } else {
-                CStr::from_ptr(e.do_ecmd_cmd.cast())
-            })),
+            object_from_str(string_cstr(e.arg_cstr())),
+            object_from_str(string_cstr(e.plus_cmd().unwrap_or(c""))),
         ];
         super::ex_docmd_retired::reovim_command_restart_session(array(&mut args), &mut err);
         if err.kind != -1 {

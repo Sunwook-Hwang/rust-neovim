@@ -364,8 +364,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_set_address(e: *mut Exarg, p: *mut u8
     set_address(ex, arg);
 }
 
-fn default_range_with_qf(addr_type: i32, qf_idx: i32) -> i32 {
-    match AddrDomain::from_raw(addr_type) {
+/// The line that a command without a range works on, in the address domain of `e`.
+pub fn reovim_cmd_default_range(e: &Exarg) -> i32 {
+    match AddrDomain::from_raw(e.addr_type) {
         Some(AddrDomain::Lines | AddrDomain::Other) => crate::value::window::host::curwin_live()
             .expect("curwin is non-null")
             .read(win::CURSOR)
@@ -382,30 +383,14 @@ fn default_range_with_qf(addr_type: i32, qf_idx: i32) -> i32 {
             .number(),
         Some(AddrDomain::Tabs) => current_tab_number(),
         Some(AddrDomain::Relative | AddrDomain::Unsigned) => 1,
-        Some(AddrDomain::Quickfix | AddrDomain::Valid) => qf_idx,
+        Some(AddrDomain::Quickfix) => super::ex_docmd_retired::qf_get_cur_idx(e.cmdidx) as i32,
+        Some(AddrDomain::Valid) => super::ex_docmd_retired::qf_get_cur_valid_idx(e.cmdidx),
         Some(AddrDomain::None) | None => 0,
     }
 }
 
-/// # Safety
-/// Live Native window, buffer, tab and quickfix state are valid.
-pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg) -> i32 {
-    // SAFETY: `e` is a valid `Exarg`, and main-thread `curwin`/`curbuf`/`curtab` and quickfix state are initialized.
-    let (addr_type, qf_idx) = unsafe {
-        let addr_type = (*e).addr_type;
-        let qf_idx = match AddrDomain::from_raw(addr_type) {
-            Some(AddrDomain::Quickfix) => {
-                super::ex_docmd_retired::qf_get_cur_idx((*e).cmdidx) as i32
-            }
-            Some(AddrDomain::Valid) => super::ex_docmd_retired::qf_get_cur_valid_idx((*e).cmdidx),
-            _ => 0,
-        };
-        (addr_type, qf_idx)
-    };
-    default_range_with_qf(addr_type, qf_idx)
-}
-
-fn all_range(ex: &mut Exarg, qf_valid_size: i32) {
+/// Makes the range of `ex` everything there is in its address domain.
+pub fn reovim_cmd_all_range(ex: &mut Exarg) {
     ex.line1 = 1;
     match AddrDomain::from_raw(ex.addr_type) {
         Some(AddrDomain::Lines | AddrDomain::Other) => ex.line2 = lines(),
@@ -440,7 +425,10 @@ fn all_range(ex: &mut Exarg, qf_valid_size: i32) {
             }
         }
         Some(AddrDomain::Valid) => {
-            ex.line2 = if qf_valid_size == 0 { 1 } else { qf_valid_size };
+            ex.line2 = match super::ex_docmd_retired::qf_get_valid_size(ex.cmdidx) as i32 {
+                0 => 1,
+                size => size,
+            };
         }
         Some(AddrDomain::None | AddrDomain::Unsigned | AddrDomain::Quickfix) => {
             super::ex_docmd_retired::reovim_ex_range_error(
@@ -449,22 +437,6 @@ fn all_range(ex: &mut Exarg, qf_valid_size: i32) {
         }
         None => {}
     }
-}
-
-/// # Safety
-/// Exarg and Native address-domain storage obey the original DFLALL contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg) {
-    // SAFETY: `e` is a valid writable `Exarg`, and main-thread buffer/window/tab and quickfix state are initialized.
-    let (ex, qf_valid_size) = unsafe {
-        let addr_type = (*e).addr_type;
-        let qf_valid_size = if AddrDomain::from_raw(addr_type) == Some(AddrDomain::Valid) {
-            super::ex_docmd_retired::qf_get_valid_size((*e).cmdidx) as i32
-        } else {
-            0
-        };
-        (&mut *e, qf_valid_size)
-    };
-    all_range(ex, qf_valid_size);
 }
 
 /// Applies `count` to `e` according to its address domain, optionally clamping line ranges.
@@ -560,15 +532,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
     }
 }
 
-/// # Safety
-/// Exarg is writable and has Native range flags.
-pub unsafe extern "C" fn reovim_cmd_correct_range(e: *mut Exarg) {
-    // SAFETY: `e` is a valid writable `Exarg`.
-    let ex = unsafe { &mut *e };
+/// Moves a range that starts at line zero to line one, unless the command takes line zero.
+pub fn reovim_cmd_correct_range(ex: &mut Exarg) {
     correct_zero_range(ex.argt, &mut ex.line1, &mut ex.line2);
 }
 
-fn check_invalid_range(ex: &Exarg, qf_valid_size: usize) -> Option<RangeError> {
+fn check_invalid_range(ex: &Exarg) -> Option<RangeError> {
     if ex.line1 < 0 || ex.line2 < 0 || ex.line1 > ex.line2 {
         return Some(RangeError::InvalidRange);
     }
@@ -603,32 +572,17 @@ fn check_invalid_range(ex: &Exarg, qf_valid_size: usize) -> Option<RangeError> {
         } else {
             RangeError::InvalidRange
         }),
-        Some(AddrDomain::Valid) => ((ex.line2 != 1 && ex.line2 as usize > qf_valid_size)
+        Some(AddrDomain::Valid) => ((ex.line2 != 1
+            && ex.line2 as usize > super::ex_docmd_retired::qf_get_valid_size(ex.cmdidx))
             || ex.line2 < 0)
             .then_some(RangeError::InvalidRange),
         _ => None,
     }
 }
 
-/// # Safety
-/// Exarg and Native address-domain globals/callbacks retain original lifetime contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(e: *mut Exarg) -> *mut u8 {
-    // SAFETY: `e` is a valid `Exarg`, and main-thread buffer/window/tab and quickfix state are initialized.
-    let (ex, qf_valid_size) = unsafe {
-        let qf_valid_size = if (*e).line1 >= 0
-            && (*e).line2 >= 0
-            && (*e).line1 <= (*e).line2
-            && (*e).argt & EX_RANGE != 0
-            && AddrDomain::from_raw((*e).addr_type) == Some(AddrDomain::Valid)
-            && (*e).line2 != 1
-        {
-            super::ex_docmd_retired::qf_get_valid_size((*e).cmdidx)
-        } else {
-            0
-        };
-        (&*e, qf_valid_size)
-    };
-    match check_invalid_range(ex, qf_valid_size) {
+/// The error text when the range of `ex` does not fit its address domain, or null.
+pub fn reovim_cmd_invalid_range(ex: &Exarg) -> *mut u8 {
+    match check_invalid_range(ex) {
         Some(err) => super::ex_docmd_retired::reovim_ex_range_error(err.as_raw()),
         None => ptr::null_mut(),
     }
