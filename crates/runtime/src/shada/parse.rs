@@ -100,14 +100,11 @@ pub(super) fn dupz_bytes(bytes: &[u8]) -> *mut u8 {
     unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
 }
 fn dupz_with_sep(bytes: &[u8], sep: u8) -> *mut u8 {
-    // SAFETY: Allocate `bytes.len() + 2` bytes for NUL-terminated text plus trailing separator byte.
-    unsafe {
-        let text = xmalloc(bytes.len() + 2).cast::<u8>();
-        ptr::copy_nonoverlapping(bytes.as_ptr(), text, bytes.len());
-        *text.add(bytes.len()) = 0;
-        *text.add(bytes.len() + 1) = sep;
-        text
-    }
+    let mut buf = Vec::with_capacity(bytes.len() + 2);
+    buf.extend_from_slice(bytes);
+    buf.push(0);
+    buf.push(sep);
+    dupz_bytes(&buf)
 }
 fn decode_str_value(bytes: &[u8], blob: bool) -> crate::value::Value {
     // SAFETY: `bytes` is a valid readable slice for `decode_string`.

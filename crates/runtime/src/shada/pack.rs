@@ -455,16 +455,27 @@ pub(super) fn reovim_shada_pack_entry(out: &mut Packer, e: &mut Entry, limit: us
     0
 }
 
+fn pack_entry_into_vec(out: &mut Vec<u8>, e: &mut Entry) {
+    let mut payload = MsgPackVec::new();
+    if !pack_payload(&mut payload, e) {
+        return;
+    }
+    let bytes = payload.as_slice();
+    let header = encode_entry_header(e.kind_u64(), e.timestamp, bytes.len());
+    out.extend_from_slice(header.as_slice());
+    out.extend_from_slice(bytes);
+}
+
 fn encode_entries_to_api_string(entries: &mut [Entry]) -> ApiString {
-    // SAFETY: Non-empty `entries` were populated by snapshot helpers and `reovim_rpc_packer_*` owns the buffer.
-    unsafe {
-        let mut out = packer::reovim_rpc_packer_string_buffer();
-        for item in entries {
-            if !item.is_empty() && reovim_shada_pack_entry(&mut out, item, 0) == 2 {
-                std::process::abort();
-            }
+    let mut out = Vec::new();
+    for item in entries {
+        if !item.is_empty() {
+            pack_entry_into_vec(&mut out, item);
         }
-        packer::reovim_rpc_packer_take_string(&mut out)
+    }
+    ApiString {
+        data: super::parse::dupz_bytes(&out),
+        size: out.len(),
     }
 }
 
@@ -499,12 +510,12 @@ pub(crate) fn reovim_shada_encode_buflist() -> ApiString {
 
 pub(crate) fn reovim_shada_encode_gvars() -> ApiString {
     let timestamp = now_timestamp();
-    // SAFETY: Main-thread snapshot and MessagePack encoding of global variables.
-    unsafe {
-        let mut out = packer::reovim_rpc_packer_string_buffer();
-        for_each_shada_var(7, |name, value| {
-            if !matches!(value.kind, 3 | 9) {
-                let mut target = empty_value();
+    let mut out = Vec::new();
+    for_each_shada_var(7, |name, value| {
+        if !matches!(value.kind, 3 | 9) {
+            let mut target = empty_value();
+            // SAFETY: Main-thread snapshot copy/clear of a live global variable `Value`.
+            unsafe {
                 tv_copy(value, &raw mut target);
                 let mut e = Entry {
                     timestamp,
@@ -515,16 +526,17 @@ pub(crate) fn reovim_shada_encode_gvars() -> ApiString {
                         value: target,
                     }),
                 };
-                if reovim_shada_pack_entry(&mut out, &mut e, 0) == 2 {
-                    std::process::abort();
-                }
+                pack_entry_into_vec(&mut out, &mut e);
                 if let EntryData::Variable(var) = &mut e.data {
                     tv_clear(&raw mut var.value);
                 }
             }
-            true
-        });
-        packer::reovim_rpc_packer_take_string(&mut out)
+        }
+        true
+    });
+    ApiString {
+        data: super::parse::dupz_bytes(&out),
+        size: out.len(),
     }
 }
 
