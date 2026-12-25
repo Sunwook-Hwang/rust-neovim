@@ -42,7 +42,7 @@ use crate::upcalls_l6_ui::{
 
 // Verified C struct sizes, offsets, and enum constants (probed against Neovim headers).
 pub(super) const EXPAND_SIZE: usize = 392;
-const EXARG_SIZE: usize = 192;
+const EXARG_SIZE: usize = size_of::<crate::value::abi_types::Exarg>();
 const EXARG_CMD_OFFSET: usize = 40;
 const EXARG_LINE1_OFFSET: usize = 84;
 const EXARG_LINE2_OFFSET: usize = 88;

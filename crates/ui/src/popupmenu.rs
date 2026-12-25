@@ -124,7 +124,7 @@ fn pum_grid() -> *mut Grid {
 use crate::cursor::plines::plines_range as line_height;
 use crate::cursor::viewport::validate_cursor_col as validate_column;
 use crate::cursor::viewport::validate_height;
-const EXARG_SIZE: usize = 192;
+const EXARG_SIZE: usize = size_of::<crate::value::abi_types::Exarg>();
 const FUZZY_FLAG: u32 = 128;
 const COMMAND_MODE: i32 = 8;
 const REDRAW_NOT_VALID: i32 = 40;
