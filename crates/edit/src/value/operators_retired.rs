@@ -452,7 +452,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_right(
     let mut csarg = crate::input::empty_character_size_context();
     let win = super::curwin_live();
     let lnum = win.read(win::CURSOR).line;
-    let cstype = crate::cursor::plines::init(&mut csarg, win.raw(), lnum, textstart);
+    let cstype = crate::cursor::plines::init(&mut csarg, win, lnum, textstart);
     // SAFETY: Caller supplies a NUL-terminated `textstart` and valid mutable `vcol`/`total` pointers.
     unsafe {
         let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(textstart.cast()));
@@ -474,7 +474,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_left(
     let mut csarg = crate::input::empty_character_size_context();
     let win = super::curwin_live();
     let lnum = win.read(win::CURSOR).line;
-    let cstype = crate::cursor::plines::init(&mut csarg, win.raw(), lnum, textstart);
+    let cstype = crate::cursor::plines::init(&mut csarg, win, lnum, textstart);
     // SAFETY: Caller supplies NUL-terminated `textstart`/`non_white` and a valid mutable `non_white_col`.
     unsafe {
         while ascii_iswhite(i32::from(*non_white)) {
@@ -499,7 +499,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
     destination_col: i32,
 ) -> *mut u8 {
     let mut csarg = crate::input::empty_character_size_context();
-    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live().raw(), 0, textstart);
+    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live(), 0, textstart);
     // SAFETY: Caller supplies a NUL-terminated `textstart` and valid mutable `width` pointer.
     unsafe {
         let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(textstart.cast()));
@@ -921,7 +921,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
         } else {
             let p = crate::cursor::reovim_get_cursor_line_ptr();
             let win = super::curwin_live();
-            crate::cursor::viewport::validate_vcol(win.raw());
+            crate::cursor::viewport::validate_vcol(win);
             let win = super::curwin_live();
             let cur = win.read(win::CURSOR);
             let virtcol = win.read(win::VIRTUAL_COLUMN);
@@ -1032,7 +1032,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
     prev_pstart: *mut *mut u8,
 ) -> *mut u8 {
     let mut csarg = crate::input::empty_character_size_context();
-    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live().raw(), lnum, line);
+    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live(), lnum, line);
     // SAFETY: Caller supplies a NUL-terminated `line` and valid mutable `bdp`/`incrp`/`prev_pstart` pointers.
     unsafe {
         let bd = &mut *bdp;
@@ -1067,7 +1067,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
     prev_pend: *mut *mut u8,
 ) -> *mut u8 {
     let mut csarg = crate::input::empty_character_size_context();
-    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live().raw(), lnum, line);
+    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live(), lnum, line);
     // SAFETY: Caller supplies NUL-terminated `line`/`pend` and valid mutable out-pointers.
     unsafe {
         let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(pend.cast()));
@@ -1123,7 +1123,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_vvcol(
     start: *mut i32,
     end: *mut i32,
 ) {
-    let win = super::curwin_live().raw();
+    let win = super::curwin_live();
     // SAFETY: Caller supplies a valid `Position` pointer and optional mutable `start`/`end` pointers.
     unsafe {
         crate::cursor::plines::vvcol(win, &mut *pos, start.as_mut(), None, end.as_mut());

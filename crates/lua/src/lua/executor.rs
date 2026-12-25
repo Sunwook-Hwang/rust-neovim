@@ -2414,9 +2414,8 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::abi_types::Exarg)->()
         line = line.wrapping_add(1);
     }
     lua.pop(1);
-    crate::cursor::reovim_check_cursor(
-        crate::value::window::host::curwin_live()
-            .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr),
+    crate::cursor::check_cursor(
+        crate::value::window::host::curwin_live().expect("there is a current window"),
     );
     retired::redraw_curbuf_later(crate::lua::converter::executor::retired::UPD_NOT_VALID);
 });

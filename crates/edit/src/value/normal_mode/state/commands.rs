@@ -79,10 +79,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape_no_check_conceal();
             }
             let mapped = lang
-                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::value::normal_mode::host::current_buf(),
-                )
-                .read(reovim_state::typed_refs::FieldOffset::<
+                && crate::cursor::curbuf().read(reovim_state::typed_refs::FieldOffset::<
                     reovim_state::typed_refs::BufferTag,
                     i64,
                 >::new(
@@ -217,11 +214,7 @@ fn normal_finish_command(s: &mut NormalState) {
             *crate::value::normal_mode::host::current_win(),
         );
         if s.toplevel
-            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::normal_mode::host::current_win(),
-            )
-            .read(reovim_state::typed_refs::win::SCROLLBIND)
-                != 0
+            && crate::cursor::curwin().read(reovim_state::typed_refs::win::SCROLLBIND) != 0
         {
             crate::cursor::viewport::reovim_validate_cursor(
                 *crate::value::normal_mode::host::current_win(),
@@ -229,11 +222,7 @@ fn normal_finish_command(s: &mut NormalState) {
             scrollbind::do_check_scrollbind(true);
         }
         if s.toplevel
-            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::normal_mode::host::current_win(),
-            )
-            .read(reovim_state::typed_refs::win::CURSORBIND)
-                != 0
+            && crate::cursor::curwin().read(reovim_state::typed_refs::win::CURSORBIND) != 0
         {
             crate::cursor::viewport::reovim_validate_cursor(
                 *crate::value::normal_mode::host::current_win(),

@@ -950,7 +950,6 @@ pub fn reovim_mark_view_restore(m: Option<&Mark>) {
     let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
         return;
     };
-    let curwin_raw = curwin.raw();
     let w_ptr = curwin.as_ptr();
     // SAFETY: `w_ptr` is the live `curwin` pointer and `top >= 1`.
     let has_fold = unsafe {
@@ -960,7 +959,7 @@ pub fn reovim_mark_view_restore(m: Option<&Mark>) {
     };
     let skip = if m.view.skipcol > 0
         && !has_fold
-        && m.view.skipcol < crate::cursor::plines::linetabsize_eol(curwin_raw, top)
+        && m.view.skipcol < crate::cursor::plines::linetabsize_eol(curwin.as_ref(), top)
     {
         m.view.skipcol
     } else {
@@ -1015,8 +1014,8 @@ pub(crate) fn mark_move_to_opt(mark: Option<Mark>, flags: i32) -> i32 {
     if result & (FMOVE_BUF_CHANGED | FMOVE_CURSOR_CHANGED) != 0
         && let Some(cw) = crate::value::window::host::curwin_live()
     {
-        crate::cursor::check_cursor_lnum(cw.raw());
-        crate::cursor::check_cursor_col(cw.raw());
+        crate::cursor::check_cursor_lnum(cw);
+        crate::cursor::check_cursor_col(cw);
     }
     result
 }
@@ -1303,7 +1302,7 @@ fn adjust_mb_pos_bytes(
     }
 }
 
-pub(crate) fn adjust_mb_pos(b: BufferRef, p: &mut Position) {
+pub(crate) fn adjust_mb_pos(b: LiveBuffer<'_>, p: &mut Position) {
     if p.col > 0 || p.extra > 1 {
         crate::cursor::with_buf_line(b, p.line, |line| {
             adjust_mb_pos_bytes(
@@ -1317,11 +1316,8 @@ pub(crate) fn adjust_mb_pos(b: BufferRef, p: &mut Position) {
 }
 
 pub unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
-    let Some(buf) = BufferRef::from_raw(b) else {
-        return;
-    };
-    // SAFETY: `buf` is a live `buf_T` and `p` is null or a writable `Position` pointer.
-    let Some(pos) = (unsafe { p.as_mut() }) else {
+    // SAFETY: the caller gives null or a live buffer, and null or a writable position.
+    let (Some(buf), Some(pos)) = (unsafe { (LiveBuffer::from_raw(b), p.as_mut()) }) else {
         return;
     };
     adjust_mb_pos(buf, pos);
@@ -1528,7 +1524,7 @@ fn mark_line_bytes(p: &Position, lead: i32) -> Vec<u8> {
     }
     let cols = crate::value::window::host::columns_val();
     let arabic = crate::value::mbyte::arabic_shaping();
-    crate::cursor::with_buf_line(curbuf.raw(), p.line, |line| {
+    crate::cursor::with_buf_line(curbuf, p.line, |line| {
         let preview =
             mark_line_preview_slice(line, cols, lead, crate::cursor::ptr2cells_slice, |rest| {
                 crate::grapheme::cluster_len_slice::<true>(rest, arabic, |c1, c2, state| {
@@ -2556,7 +2552,7 @@ pub mod direct {
 
 pub mod host {
     pub use super::retired::host_retired::*;
-    pub use crate::cursor::plines::reovim_linetabsize_eol as tabsize;
+    pub(crate) use crate::cursor::plines::linetabsize_eol as tabsize;
     pub use crate::cursor::viewport::reovim_set_topline as topline;
 }
 

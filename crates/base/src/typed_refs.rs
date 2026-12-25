@@ -310,6 +310,14 @@ pub struct GridViewTag;
 pub type LiveGridView<'a> = LiveRef<'a, GridViewTag>;
 
 /// Typed `ScreenGrid` field offsets.
+pub mod grid_view {
+    use super::{FieldOffset, GridViewTag};
+
+    /// Position of the view in the grid it draws on.
+    pub const ROW: FieldOffset<GridViewTag, i32> = FieldOffset::new(8);
+    pub const COL: FieldOffset<GridViewTag, i32> = FieldOffset::new(12);
+}
+
 pub mod screen_grid {
     use super::{FieldOffset, ScreenGridTag};
     use crate::window_consts as window;

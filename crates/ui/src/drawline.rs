@@ -869,10 +869,7 @@ pub(crate) fn reovim_get_line_number_str(live_win: LiveWindow<'_>, line: i32, bu
     let number = if has_num && !has_rel {
         line
     } else {
-        // SAFETY: `live_win` is a live window on the main editor thread.
-        let relative =
-            unsafe { crate::cursor::reovim_get_cursor_rel_lnum(live_win.as_ptr(), line) }
-                .wrapping_abs();
+        let relative = crate::cursor::get_cursor_rel_lnum(live_win, line).wrapping_abs();
         if relative == 0 && has_num && has_rel {
             left = true;
             line
@@ -1684,7 +1681,6 @@ pub(crate) fn reovim_draw_statuscol(
     column_rows: i32,
     column: &mut crate::statusline::StatusColumn,
 ) {
-    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` and `column` is a valid mutable `StatusColumn` on the main thread.
     let mut live_win = unsafe { win.as_live_mut() };
     let line_number =
@@ -1693,8 +1689,7 @@ pub(crate) fn reovim_draw_statuscol(
         || virtual_line == 0
         || virtual_line == line.virtual_below - line.filler_lines
     {
-        // SAFETY: `win` is live on the main editor thread.
-        unsafe { crate::cursor::reovim_get_cursor_rel_lnum(win_ptr, line_number) }.abs()
+        crate::cursor::get_cursor_rel_lnum(live_win.as_ref(), line_number).abs()
     } else {
         -1
     };

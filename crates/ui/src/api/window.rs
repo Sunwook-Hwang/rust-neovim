@@ -378,8 +378,7 @@ fn set_cursor(id: i32, coords: Option<(i64, i64)>, e: &mut Error) {
             extra: 0,
         },
     );
-    // SAFETY: `w` is a live window on the main thread.
-    unsafe { cursor::reovim_check_cursor_col(w.as_ptr()) };
+    cursor::check_cursor_col(w.as_ref());
     w.write(win_fields::SET_CURSWANT, 1);
     {
         let _switch_guard = SwitchWinGuard::enter(w.as_ref());
@@ -756,28 +755,21 @@ fn text_height(id: i32, o: &HeightOptions, a: Option<&mut Arena>, e: &mut Error)
         }
     };
     let sc = validated.start_vcol;
-    let mut ec = validated.end_vcol;
+    let ec = validated.end_vcol;
     let max = validated.max_height;
-    let mut fill = 0;
-    // SAFETY: `w` is a live window, and `start`/`end`/`ec`/`fill` are valid.
-    let (all, fill_extra) = unsafe {
-        let all = cursor::plines::reovim_win_text_height(
-            w.as_ptr(),
-            start,
-            sc,
-            &mut end,
-            &mut ec,
-            &mut fill,
-            max,
-        );
-        let fill_extra = if !o.has_end_row() {
-            cursor::plines::reovim_win_get_fill(w.as_ptr(), count + 1) as i64
-        } else {
-            0
-        };
-        (all, fill_extra)
+    let measured = cursor::plines::text_height(w, start, sc, end, ec, max);
+    let fill_extra = if o.has_end_row() {
+        0
+    } else {
+        i64::from(cursor::plines::fill(w, count + 1))
     };
-    let metrics = TextHeightMetrics::from_raw(all, fill, fill_extra, end, ec);
+    let metrics = TextHeightMetrics::from_raw(
+        measured.height,
+        measured.fill,
+        fill_extra,
+        measured.last_line,
+        measured.last_col,
+    );
     let pairs = metrics
         .to_entries()
         .map(|(key, value)| helpers::pair(key, value));

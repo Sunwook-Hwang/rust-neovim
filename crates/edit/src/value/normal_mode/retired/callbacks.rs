@@ -314,7 +314,7 @@ pub(in crate::value::normal_mode) fn redraw_curbuf(kind: i32) {
     let mut win_opt = crate::value::window::host::firstwin_live_mut();
     while let Some(w) = win_opt {
         if w.read(reovim_state::typed_refs::win::BUFFER) == buf_ptr {
-            crate::cursor::win_redraw(w.raw(), kind);
+            crate::cursor::win_redraw(w.as_ref(), kind);
         }
         win_opt = w.into_next();
     }
@@ -478,7 +478,7 @@ fn scroll_pages(dir: i32, count: i32, half: bool) {
 
 fn redraw_curwin(kind: i32) {
     if let Some(win) = crate::value::window::host::curwin_live() {
-        crate::cursor::win_redraw(win.raw(), kind);
+        crate::cursor::win_redraw(win, kind);
     }
 }
 
@@ -625,7 +625,7 @@ pub(in crate::value::normal_mode) fn redraw_for_hlsearch() {
     }
 }
 pub(in crate::value::normal_mode) fn check_cursor_cb() {
-    with_curwin_mut(|w| crate::cursor::check_cursor(w.raw()));
+    with_curwin_mut(|w| crate::cursor::check_cursor(w.as_ref()));
 }
 pub(in crate::value::normal_mode) fn search_char(
     cap: &mut crate::cursor::mouse::control::Command,
@@ -735,7 +735,7 @@ pub(in crate::value::normal_mode) fn set_op_string(s: Option<&[u8]>) {
 }
 pub(in crate::value::normal_mode) fn col_advance(col: i32) {
     with_curwin_mut(|w| {
-        let _ = crate::cursor::reovim_coladvance(w.raw(), col);
+        let _ = crate::cursor::reovim_coladvance(w.as_ref(), col);
     });
 }
 pub(in crate::value::normal_mode) fn back_word(count: i32, bigword: bool) -> bool {
@@ -754,7 +754,7 @@ pub(in crate::value::normal_mode) fn whichwrap_has(c: i32) -> bool {
     u8::try_from(c).is_ok_and(|c| reovim_base::option_values::WHICHWRAP.has_flag(c))
 }
 pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
-    with_curbuf(|b| crate::cursor::buf_line_len(b.raw(), lnum) == 0)
+    with_curbuf(|b| crate::cursor::buf_line_len(b, lnum) == 0)
 }
 pub(in crate::value::normal_mode) fn char_len(p: &core::ffi::CStr) -> i32 {
     grapheme_cluster_len(p.to_bytes(), crate::value::mbyte::arabic_shaping())
@@ -831,7 +831,7 @@ pub(in crate::value::normal_mode) fn invalidate_cursorline_row() {
     }
 }
 pub(in crate::value::normal_mode) fn check_lnum() {
-    with_curwin_mut(|w| crate::cursor::check_cursor_lnum(w.raw()));
+    with_curwin_mut(|w| crate::cursor::check_cursor_lnum(w.as_ref()));
 }
 pub(in crate::value::normal_mode) fn cpo_changew() -> bool {
     reovim_base::option_values::CPOPTIONS.has_flag(crate::value::operators::cpo::CHANGEW)
@@ -851,8 +851,8 @@ pub(in crate::value::normal_mode) fn vcols(
     let (first, second) = order_pos_pair(pos1, pos2);
     let (mut from1, mut from2, mut to1, mut to2) = (0, 0, 0, 0);
     with_curwin_mut(|w| {
-        crate::cursor::plines::vvcol(w.raw(), first, Some(&mut from1), None, Some(&mut to1));
-        crate::cursor::plines::vvcol(w.raw(), second, Some(&mut from2), None, Some(&mut to2));
+        crate::cursor::plines::vvcol(w.as_ref(), first, Some(&mut from1), None, Some(&mut to1));
+        crate::cursor::plines::vvcol(w.as_ref(), second, Some(&mut from2), None, Some(&mut to2));
     });
     let sel_exclusive = reovim_base::option_values::SELECTION.first_byte() == b'e';
     (*left, *right) = compute_vcols_bounds(from1, to1, from2, to2, sel_exclusive);
@@ -885,7 +885,7 @@ pub(in crate::value::normal_mode) fn ex_normal_typebuf_empty() -> bool {
         && reovim_base::editor_globals::typebuf_was_empty() != 0
 }
 pub(in crate::value::normal_mode) fn check_col() {
-    with_curwin_mut(|w| crate::cursor::check_cursor_col(w.raw()));
+    with_curwin_mut(|w| crate::cursor::check_cursor_col(w.as_ref()));
 }
 pub(in crate::value::normal_mode) fn beep_esc() {
     vim_beep(BO_FLAG_ESC)
@@ -903,7 +903,7 @@ pub(in crate::value::normal_mode) fn ve_block() -> bool {
 }
 pub(in crate::value::normal_mode) fn coladvance_virtcol() {
     let virtcol = with_curwin_mut(|w| {
-        crate::cursor::viewport::validate_vcol(w.raw());
+        crate::cursor::viewport::validate_vcol(w.as_ref());
         w.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
     });
     col_advance(virtcol);
@@ -925,7 +925,7 @@ pub(in crate::value::normal_mode) fn visual_start_redraw() {
 }
 pub(in crate::value::normal_mode) fn topline() {
     if let Some(win) = crate::value::window::host::curwin_live() {
-        crate::cursor::viewport::scroll::update_topline_win(win.raw());
+        crate::cursor::viewport::scroll::update_topline_win(win);
     }
 }
 pub(in crate::value::normal_mode) fn end_visual_save() {
@@ -958,15 +958,15 @@ pub(in crate::value::normal_mode) fn selectmode_has(c: i32) -> bool {
     reovim_base::option_values::SELECTMODE.has_flag(c as u8)
 }
 pub(in crate::value::normal_mode) fn adjust_pos(pos: &mut Pos) {
-    with_curbuf_mut(|b| crate::value::marks::adjust_mb_pos(b.raw(), pos));
+    with_curbuf_mut(|b| crate::value::marks::adjust_mb_pos(b.as_ref(), pos));
 }
 pub(in crate::value::normal_mode) fn virtual_is_active() -> bool {
-    with_curwin_mut(|w| crate::input::state::reovim_virtual_active(w.raw()))
+    with_curwin_mut(|w| crate::input::state::reovim_virtual_active(w.as_ref()))
 }
 pub(in crate::value::normal_mode) fn char_cells_minus_one(pos: &mut Pos) -> i32 {
     let (mut cs, mut ce) = (0, 0);
     with_curwin_mut(|w| {
-        crate::cursor::plines::vcol(w.raw(), pos, Some(&mut cs), None, Some(&mut ce));
+        crate::cursor::plines::vcol(w.as_ref(), pos, Some(&mut cs), None, Some(&mut ce));
     });
     ce - cs
 }

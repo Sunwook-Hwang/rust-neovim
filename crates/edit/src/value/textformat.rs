@@ -764,7 +764,7 @@ fn paragraph_start(lnum: i32) -> bool {
 
 /// Pure Safe Rust builder appending a single trailing space to `line_num` for `'w'` auto-format.
 fn append_trailing_space_line(
-    buf: BufferRef,
+    buf: LiveBuffer<'_>,
     line_num: i32,
 ) -> crate::value::operators::XmallocLineBuf {
     crate::cursor::with_buf_line(buf, line_num, |line| {

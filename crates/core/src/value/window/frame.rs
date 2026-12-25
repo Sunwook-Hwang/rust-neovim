@@ -332,7 +332,7 @@ fn win_setwidth_win(width: i32, live_win: Option<LiveWindowMut<'_>>) {
     }
 }
 export!(i32_live_win_mut reovim_win_setwidth_win, win_setwidth_win);
-pub(super) fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
+pub fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     let Some(drag) = dragwin else {
         return;
     };
@@ -425,7 +425,7 @@ pub(super) fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: 
     super::host::showmode();
 }
 export!(live_win reovim_win_drag_status_line,win_drag_status_line,(offset:i32)->());
-pub(super) fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
+pub fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     let Some(drag) = dragwin else {
         return;
     };
@@ -1436,7 +1436,7 @@ fn parse_foldcolumn_width(bytes: &[u8], deepest_nesting: impl FnOnce() -> i32) -
     }
 }
 
-fn win_fdccol_count(live_win: Option<LiveWindow<'_>>) -> i32 {
+pub fn win_fdccol_count(live_win: Option<LiveWindow<'_>>) -> i32 {
     use reovim_base::typed_refs::win;
     let Some(live_win) = live_win else {
         return 0;

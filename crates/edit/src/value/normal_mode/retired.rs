@@ -52,7 +52,7 @@ entry!(safe "add_to_showcmd",entry_add_to_showcmd,(c:i32)->bool,super::showcmd::
 entry!(safe "add_to_showcmd_c",entry_add_to_showcmd_c,(c:i32)->(),super::showcmd::reovim_add_to_showcmd_c(c));
 entry!(safe "push_showcmd",entry_push_showcmd,()->(),super::showcmd::reovim_push_showcmd());
 entry!(safe "pop_showcmd",entry_pop_showcmd,()->(),super::showcmd::reovim_pop_showcmd());
-entry!("get_vtopline",entry_get_vtopline,(wp:*mut c_void)->i32,super::scrollbind::reovim_get_vtopline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)));
+entry!("get_vtopline",entry_get_vtopline,(wp:*mut c_void)->i32,super::scrollbind::reovim_get_vtopline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp).as_live()));
 entry!(safe "do_check_scrollbind",entry_do_check_scrollbind,(check:bool)->(),super::scrollbind::reovim_do_check_scrollbind(check));
 entry!(safe "check_scrollbind",entry_check_scrollbind,(vtopline_diff:i32,leftcol_diff:i32)->(),super::scrollbind::reovim_check_scrollbind(vtopline_diff, leftcol_diff));
 entry!("find_decl",entry_find_decl,(ptr:*mut c_char,len:usize,locally:bool,thisblock:bool,flags_arg:i32)->bool,super::ident::reovim_find_decl(ptr.cast(), len, locally, thisblock, flags_arg));

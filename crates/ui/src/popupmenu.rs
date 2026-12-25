@@ -121,7 +121,7 @@ const RENDER_HIGHLIGHTS: [i32; 9] = [49, 50, 41, 45, 47, 42, 46, 48, 51];
 fn pum_grid() -> *mut Grid {
     globals_retired::pum_grid.get().cast()
 }
-use crate::cursor::plines::reovim_plines_m_win as line_height;
+use crate::cursor::plines::plines_range as line_height;
 use crate::cursor::viewport::reovim_validate_cheight as validate_height;
 use crate::cursor::viewport::reovim_validate_cursor_col as validate_column;
 const EXARG_SIZE: usize = 192;
@@ -1240,7 +1240,7 @@ fn position_at_mouse(minimum_width: i32) {
         s.window_row_offset.set(0);
         s.window_col_offset.set(0);
         if crate::ui::reovim_ui_has(6) && grid == 0 {
-            crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col);
+            crate::cursor::mouse::outer(&mut grid, &mut row, &mut col);
         }
         if grid > 1 {
             let window = crate::grid::controller::get_win_by_grid_handle(grid);
@@ -1296,7 +1296,7 @@ fn select_mouse() {
             reovim_base::editor_globals::mouse_col(),
         );
         if grid == 0 {
-            crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col);
+            crate::cursor::mouse::outer(&mut grid, &mut row, &mut col);
         }
         if grid == pum_handle {
             s.selected
@@ -3038,7 +3038,7 @@ fn adjust_info(window: WindowRef, width: i32) -> bool {
             let count = live_win.as_ref().buffer().map_or(0, LiveBuffer::line_count);
             live_win.write(win::VIEW_WIDTH, new_width);
             let height = line_height(
-                win_ptr,
+                live_win.as_ref(),
                 live_win.read(win::TOPLINE),
                 count,
                 crate::value::window::host::rows_val(),

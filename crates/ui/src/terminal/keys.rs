@@ -2,10 +2,7 @@
 use super::*;
 use crate::{
     cursor::{
-        mouse::{
-            control::{Command, do_mousescroll},
-            mouse_find_win_inner,
-        },
+        mouse::control::{Command, do_mousescroll},
         viewport::win_col_off,
     },
     input::buffer::{OperatorArguments, ins_char_typebuf, ungetchars},
@@ -213,8 +210,8 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
             reovim_base::editor_globals::mouse_row(),
             reovim_base::editor_globals::mouse_col(),
         );
-        let win = mouse_find_win_inner(&raw mut grid, &raw mut row, &raw mut col);
-        if !win.is_null() {
+        if let Some(found) = crate::cursor::mouse::inner(&mut grid, &mut row, &mut col) {
+            let win = found.as_ptr();
             let win_buf: Terminal = read(win, h.buffer);
             let own = read::<Terminal>(win_buf, retired::transport().buf_term) == term;
             if !reovim_terminal_suspended(term)

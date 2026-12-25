@@ -209,22 +209,10 @@ pub(crate) mod status_hf {
         crate::ffi::libc_ext::isalpha
     }
     #[inline]
-    pub(crate) fn virtual_column(win: reovim_state::typed_refs::WindowRef, out: &mut i32) {
-        // SAFETY: `win` is a live `WindowRef` and `out` is a writable virtual-column output slot.
-        unsafe {
-            let raw = win.as_ptr();
-            let pos = raw
-                .cast::<u8>()
-                .add(crate::value::window::host::win_cursor())
-                .cast();
-            crate::cursor::plines::reovim_getvvcol(
-                raw,
-                pos,
-                core::ptr::null_mut(),
-                out,
-                core::ptr::null_mut(),
-            )
-        }
+    pub(crate) fn virtual_column(win: reovim_state::typed_refs::LiveWindow<'_>, out: &mut i32) {
+        let mut pos = crate::cursor::cursor_pos(win);
+        crate::cursor::plines::vvcol(win, &mut pos, None, Some(out), None);
+        crate::cursor::with_cursor_mut(win, |cursor| *cursor = pos);
     }
 }
 
@@ -1164,7 +1152,7 @@ export!(reovim_redraw_ruler, () -> (), {
     if win_live.read(win::LIST) != 0 && win_live.read(win::LIST_CHAR_STATE).tab1 == 0 {
         let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
         win_mut.write(win::LIST, 0);
-        status_hf::virtual_column(WindowRef::from_raw_unchecked(win), &mut virtual_column);
+        status_hf::virtual_column(WindowRef::from_raw_unchecked(win).as_live(), &mut virtual_column);
         win_mut.write(win::LIST, 1);
     }
     let empty_line = *s.state() & 16 == 0 && *crate::value::window::eval_retired::reovim_buffer_get_line(buf_live.as_ptr(), cursor.line) == 0;

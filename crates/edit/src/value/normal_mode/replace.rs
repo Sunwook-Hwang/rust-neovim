@@ -64,11 +64,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
         }
         if literal == 0
             && c == 9
-            && (reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::normal_mode::host::current_buf(),
-            )
-            .read(reovim_state::typed_refs::buf::EXPANDTAB)
-                != 0
+            && (crate::cursor::curbuf().read(reovim_state::typed_refs::buf::EXPANDTAB) != 0
                 || reovim_base::option_values::SMARTTAB.get())
         {
             crate::value::normal_mode::retired::stuffnumReadbuff(count);
@@ -99,10 +95,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 reovim_state::typed_refs::BufferTag,
                 Position,
             > = reovim_state::typed_refs::FieldOffset::new(7704);
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::normal_mode::host::current_buf(),
-            )
-            .field(BUF_OP_START) = cursor();
+            *crate::cursor::curbuf().field_ptr(BUF_OP_START) = cursor();
             let state = *crate::value::normal_mode::host::state();
             if cap.composing_length > 0 {
                 let composing = cap.composing.split(|&byte| byte == 0).next();
@@ -133,10 +126,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 reovim_state::typed_refs::BufferTag,
                 Position,
             > = reovim_state::typed_refs::FieldOffset::new(7728);
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::normal_mode::host::current_buf(),
-            )
-            .field(BUF_OP_END) = cursor();
+            *crate::cursor::curbuf().field_ptr(BUF_OP_END) = cursor();
             set_curswant_later(true);
             edit::reovim_set_last_insert(c);
         }

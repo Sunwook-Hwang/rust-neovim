@@ -2,7 +2,7 @@
 use super::*;
 use crate::cursor::{plines, viewport::scroll};
 use core::{cell::Cell, ffi::CStr};
-use reovim_state::typed_refs::{WindowRef, win};
+use reovim_state::typed_refs::{LiveWindow, WindowRef, win};
 
 /// The window and buffer are identified by handle and number, which are never reused:
 /// a freed window or buffer's address can be (#503).
@@ -91,11 +91,8 @@ impl Drop for ScrollbindStateGuard {
     }
 }
 
-pub fn reovim_get_vtopline(w: WindowRef) -> i32 {
-    // SAFETY: `w` is a valid `WindowRef`; `TOPLINE` and `TOPFILL` are live `win_T` fields.
-    unsafe {
-        plines::reovim_plines_m_win_fill(w.as_ptr(), 1, w.read(win::TOPLINE)) - w.read(win::TOPFILL)
-    }
+pub fn reovim_get_vtopline(w: LiveWindow<'_>) -> i32 {
+    plines::plines_range_fill(w, 1, w.read(win::TOPLINE)) - w.read(win::TOPFILL)
 }
 use reovim_get_vtopline as get_vtopline;
 
@@ -114,7 +111,7 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
 
         let mut win_ptr = *crate::value::window::host::first_win();
         while !win_ptr.is_null() {
-            let win_ref = WindowRef::from_raw_unchecked(win_ptr);
+            let win_ref = WindowRef::from_raw_unchecked(win_ptr).as_live();
             *crate::value::normal_mode::host::current_win() = win_ptr;
             *crate::value::normal_mode::host::current_buf() = win_ref.read(win::BUFFER).cast();
             if win_ptr != original && win_ref.read(win::SCROLLBIND) != 0 {
@@ -126,8 +123,8 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                         let current = get_vtopline(win_ref);
                         let max = current
                             + win_ref.read(win::TOPFILL)
-                            + plines::reovim_plines_m_win_fill(
-                                win_ptr,
+                            + plines::plines_range_fill(
+                                win_ref,
                                 win_ref.read(win::TOPLINE) + 1,
                                 line_count(),
                             );
@@ -143,10 +140,8 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                     let current = *crate::value::normal_mode::host::current_win();
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(current, 10);
                     scroll::reovim_cursor_correct(current);
-                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                        *crate::value::normal_mode::host::current_win(),
-                    )
-                    .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
+                    *crate::cursor::curwin()
+                        .field_ptr(reovim_state::typed_refs::win::REDR_STATUS) = true;
                 }
                 if sync_h {
                     crate::cursor::reovim_set_leftcol(left);
@@ -163,7 +158,7 @@ pub fn reovim_do_check_scrollbind(check: bool) {
     // SAFETY: Single-threaded editor runtime; `curwin` and `'scrollopt'` are live.
     unsafe {
         let win_ptr = *crate::value::normal_mode::host::current_win();
-        let win_ref = WindowRef::from_raw_unchecked(win_ptr);
+        let win_ref = WindowRef::from_raw_unchecked(win_ptr).as_live();
         let top = get_vtopline(win_ref);
         if check && win_ref.read(win::SCROLLBIND) != 0 {
             let previous = PREVIOUS.with(Cell::get);
@@ -182,7 +177,7 @@ pub fn reovim_do_check_scrollbind(check: bool) {
             *field::<i32>(*crate::value::normal_mode::host::current_win(), bind_pos) = top;
         }
         let win_ptr = *crate::value::normal_mode::host::current_win();
-        let win_ref = WindowRef::from_raw_unchecked(win_ptr);
+        let win_ref = WindowRef::from_raw_unchecked(win_ptr).as_live();
         let (window, buffer) = current_view_ids();
         PREVIOUS.with(|cell| {
             cell.set(PreviousView {

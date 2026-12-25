@@ -2306,7 +2306,7 @@ fn eval_statusline(
             );
             crate::value::expression::evaluator::vars::set_vim_number(
                 crate::statusline::status_hf::relative_line_variable(),
-                (crate::cursor::reovim_get_cursor_rel_lnum(win, line) as i64).abs(),
+                (crate::cursor::get_cursor_rel_lnum(win_live, line) as i64).abs(),
             );
             crate::value::expression::evaluator::vars::set_vim_number(
                 crate::statusline::status_hf::virtual_line_variable(),

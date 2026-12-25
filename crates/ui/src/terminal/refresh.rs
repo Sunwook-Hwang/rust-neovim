@@ -393,7 +393,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
             } else {
                 -1
             };
-            crate::cursor::reovim_coladvance(curwin.raw(), (read::<i32>(term, h.col) + off).max(0));
+            crate::cursor::reovim_coladvance(
+                curwin.as_ref(),
+                (read::<i32>(term, h.col) + off).max(0),
+            );
         }
     }
 }

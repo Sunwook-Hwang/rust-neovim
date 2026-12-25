@@ -12,6 +12,7 @@ use crate::{
     value::{Value, mbyte::Position},
 };
 use core::ffi::c_void;
+use reovim_state::typed_refs::LiveWindow;
 
 pub(super) use crate::value::normal_mode::retired::{
     entry_clearop as clearop, entry_clearopbeep as clearopbeep, entry_prep_redo as prep_redo,
@@ -79,13 +80,13 @@ entry!("jump_to_mouse",entry_jump_to_mouse,(flags:i32,inclusive:*mut bool,which_
 entry!("nv_mousescroll",entry_nv_mousescroll,(cap:*mut control::Command)->(),control::reovim_nv_mousescroll(&mut *cap));
 entry!("nv_mouse",entry_nv_mouse,(cap:*mut control::Command)->(),click::reovim_nv_mouse(&mut *cap));
 entry!("mouse_comp_pos",entry_mouse_comp_pos,(w:Window,row:*mut i32,col:*mut i32,lnum:*mut i32)->bool,
-    super::reovim_mouse_comp_pos(w,row,col,lnum));
+    super::reovim_mouse_comp_pos(LiveWindow::from_raw(w).expect("live window pointer"),&mut *row,&mut *col,&mut *lnum));
 entry!("mouse_find_win_inner",entry_mouse_find_win_inner,(grid:*mut i32,row:*mut i32,col:*mut i32)->Window,
-    super::reovim_mouse_find_win_inner(grid,row,col));
+    super::inner(&mut *grid,&mut *row,&mut *col).map_or(core::ptr::null_mut(),|w| w.as_ptr()));
 entry!("mouse_find_win_outer",entry_mouse_find_win_outer,(grid:*mut i32,row:*mut i32,col:*mut i32)->Window,
-    super::reovim_mouse_find_win_outer(&mut *grid,&mut *row,&mut *col));
+    super::outer(&mut *grid,&mut *row,&mut *col).map_or(core::ptr::null_mut(),|w| w.as_ptr()));
 entry!("vcol2col",entry_vcol2col,(w:Window,lnum:i32,vcol:i32,coladd:*mut i32)->i32,
-    super::reovim_vcol2col(w,lnum,vcol,coladd));
+    super::vcol2col(LiveWindow::from_raw(w).expect("live window pointer"),lnum,vcol,coladd.as_mut()));
 entry!("setmouse",entry_setmouse,()->(),safe super::reovim_setmouse());
 entry!("f_getmousepos",entry_f_getmousepos,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
     super::reovim_f_getmousepos(args,ret,data));

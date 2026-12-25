@@ -2199,7 +2199,7 @@ fn parse_cino_bytes(bytes: &[u8], sw: i32, mut on_option: impl FnMut(CinoOption,
 
 /// Safe Rust implementation of `'cinoptions'` parsing onto a `LiveBufferMut`.
 fn parse_cino_live(buf: &mut LiveBufferMut<'_>) {
-    let sw = crate::value::indent_options::get_sw_value(buf.raw());
+    let sw = crate::value::indent_options::get_sw_value(buf.as_ref());
 
     // Set the default values.
     for (opt, value) in [

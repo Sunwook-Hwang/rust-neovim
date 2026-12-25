@@ -2732,7 +2732,8 @@ pub use frame::{
 };
 pub use frame::{
     reovim_close_windows, reovim_tabpage_move, reovim_win_drag_status_line,
-    reovim_win_drag_vsep_line, reovim_win_enter_ext, reovim_win_split,
+    reovim_win_drag_vsep_line, reovim_win_enter_ext, reovim_win_split, win_drag_status_line,
+    win_drag_vsep_line, win_fdccol_count,
 };
 
 pub use frame::reovim_buf_set_changedtick;
@@ -2990,6 +2991,12 @@ pub mod host {
     #[inline]
     pub fn lastbuf_live<'a>() -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
         live_global(super::LAST_BUFFER)
+    }
+
+    /// The window of `q:`, `None` when it is not open.
+    #[inline]
+    pub fn cmdwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+        live_global(command_win())
     }
 
     #[inline]

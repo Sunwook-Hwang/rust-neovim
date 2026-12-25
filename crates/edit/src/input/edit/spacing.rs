@@ -25,7 +25,7 @@ pub(super) fn count(offset: usize) -> i32 {
 }
 pub(super) fn shift() -> i32 {
     // SAFETY: Single-threaded editor runtime; `curbuf` is a live initialized `buf_T`.
-    let curbuf = unsafe { BufferRef::from_raw_unchecked(buffer().cast()) };
+    let curbuf = crate::cursor::curbuf();
     crate::value::indent_options::get_sw_value(curbuf)
 }
 pub(super) fn soft() -> i32 {
@@ -151,18 +151,18 @@ pub fn reovim_ins_tab() -> bool {
             let mut vcol = 0;
             let mut wanted = 0;
             crate::input::edit::lifecycle::virtual_column(
-                *crate::input::buffer::buffer_hf::current_window(),
+                crate::cursor::curwin(),
                 &mut first,
-                &mut vcol,
-                ptr::null_mut(),
-                ptr::null_mut(),
+                Some(&mut vcol),
+                None,
+                None,
             );
             crate::input::edit::lifecycle::virtual_column(
-                *crate::input::buffer::buffer_hf::current_window(),
+                crate::cursor::curwin(),
                 &mut target,
-                &mut wanted,
-                ptr::null_mut(),
-                ptr::null_mut(),
+                Some(&mut wanted),
+                None,
+                None,
             );
             let tab = c"\t".as_ptr().cast_mut().cast();
             let mut context = crate::input::empty_character_size_context();

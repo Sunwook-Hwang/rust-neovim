@@ -66,27 +66,23 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
             }
             Some(b'j' | b'k') => {
                 let down = k == Some(b'j');
-                let moved = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::normal_mode::host::current_win(),
-                )
-                .read(reovim_state::typed_refs::win::WRAP)
-                    != 0
-                {
-                    screen_motion::nv_screengo(
-                        &mut cap.operator,
-                        if down { FORWARD } else { BACKWARD },
-                        cap.count_one,
-                        false,
-                    )
-                } else {
-                    cap.operator.motion = MT_LINE_WISE;
-                    let step = if down {
-                        crate::value::normal_mode::retired::callbacks::cursor_down_cb
+                let moved =
+                    if crate::cursor::curwin().read(reovim_state::typed_refs::win::WRAP) != 0 {
+                        screen_motion::nv_screengo(
+                            &mut cap.operator,
+                            if down { FORWARD } else { BACKWARD },
+                            cap.count_one,
+                            false,
+                        )
                     } else {
-                        crate::value::normal_mode::retired::callbacks::cursor_up_cb
+                        cap.operator.motion = MT_LINE_WISE;
+                        let step = if down {
+                            crate::value::normal_mode::retired::callbacks::cursor_down_cb
+                        } else {
+                            crate::value::normal_mode::retired::callbacks::cursor_up_cb
+                        };
+                        step(cap.count_one, cap.operator.operation == OP_NOP)
                     };
-                    step(cap.count_one, cap.operator.operation == OP_NOP)
-                };
                 if !moved {
                     clearopbeep(&mut cap.operator);
                 }
@@ -96,10 +92,7 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
             Some(b'M') => {
                 cap.operator.motion = MT_CHAR_WISE;
                 cap.operator.inclusive = false;
-                let length = plines::reovim_linetabsize(
-                    *crate::value::normal_mode::host::current_win(),
-                    cursor().line,
-                );
+                let length = plines::linetabsize(crate::cursor::curwin(), cursor().line);
                 let count = cap.count;
                 crate::value::normal_mode::retired::callbacks::col_advance(
                     if (1..=100).contains(&count) {
@@ -364,14 +357,12 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     let mut col = 0;
                     let start = key == Some(b's');
                     if !folded() {
-                        let out = &raw mut col;
-                        plines::reovim_getvcol(
-                            win(),
-                            &mut cursor(),
-                            if start { out } else { ptr::null_mut() },
-                            ptr::null_mut(),
-                            if start { ptr::null_mut() } else { out },
-                        );
+                        let (first, last) = if start {
+                            (Some(&mut col), None)
+                        } else {
+                            (None, Some(&mut col))
+                        };
+                        plines::vcol(crate::cursor::curwin(), &mut cursor(), first, None, last);
                     }
                     let col = if start {
                         (i64::from(col) - siso).max(0) as i32

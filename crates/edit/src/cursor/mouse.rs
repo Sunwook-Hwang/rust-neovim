@@ -10,6 +10,8 @@ use super::{field, load, plines};
 pub(crate) use crate::value::abi_types::BUFFER_CHARTAB;
 use crate::value::mbyte::Position;
 use core::{cell::RefCell, ffi::c_void, ptr};
+use reovim_base::arena::WindowId;
+use reovim_state::typed_refs::LiveWindow;
 
 /// Pure Safe Rust decision for the click/drag/release gate in `reovim_do_mouse`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +26,7 @@ pub(super) struct MouseRuntimeState {
     pub(super) orig_topline: i32,
     pub(super) orig_topfill: i32,
     pub(super) got_click: bool,
-    pub(super) dragwin: *mut c_void,
+    pub(super) dragwin: Option<WindowId>,
     pub(super) jump: jump::State,
     pub(super) in_tab_line: bool,
     pub(super) original_cursor: Position,
@@ -36,7 +38,7 @@ impl MouseRuntimeState {
             orig_topline: 0,
             orig_topfill: 0,
             got_click: false,
-            dragwin: ptr::null_mut(),
+            dragwin: None,
             jump: jump::State::new(),
             in_tab_line: false,
             original_cursor: Position {
@@ -53,15 +55,15 @@ impl MouseRuntimeState {
     }
 
     pub(super) fn reset_dragwin(&mut self) {
-        self.dragwin = ptr::null_mut();
+        self.dragwin = None;
     }
 
     pub(super) fn finish_release_flags(&mut self, mut flags: i32) -> i32 {
         if flags & 0x20 != 0 {
-            if !self.dragwin.is_null() && self.jump.dragged == 0 {
+            if self.dragwin.is_some() && self.jump.dragged == 0 {
                 flags &= !(1 | 4);
             }
-            self.dragwin = ptr::null_mut();
+            self.dragwin = None;
             self.jump.dragged = 0;
         }
         flags
@@ -97,26 +99,18 @@ pub(super) fn with_mouse_state<R>(f: impl FnOnce(&mut MouseRuntimeState) -> R) -
 }
 use super::plines::next;
 /// Convert a virtual column to a byte column in `w`'s line `n`.
-///
-/// # Safety
-/// `w` must be a live `win_T` pointer; `add` is either null or a writable `i32`.
 #[inline(never)]
-pub unsafe fn reovim_vcol2col(w: *mut c_void, n: i32, target: i32, add: *mut i32) -> i32 {
-    // SAFETY: Caller guarantees `w` is a live `win_T` and `add` is null or writable.
+pub(crate) fn vcol2col(win: LiveWindow<'_>, n: i32, target: i32, add: Option<&mut i32>) -> i32 {
+    // SAFETY: `win` is a live window; `ci` stays in its NUL-terminated line `n`.
     unsafe {
-        let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
         let line = crate::storage::memline::reovim_ml_get_buf(buffer(win), n);
         let mut scratch = crate::input::empty_character_size_context();
-        let context = &raw mut scratch;
-        let typ = plines::reovim_init_charsize_arg(context, w, n, line);
+        let context = &mut scratch;
+        let typ = plines::init(context, win, n, line);
         let mut ci = crate::render::char_info(line);
         let mut col = 0;
         while col < target && *ci.ptr != 0 {
-            let size = if typ {
-                plines::reovim_charsize_fast(context, ci.ptr, col, ci.chr.value)
-            } else {
-                plines::reovim_charsize_regular(context, ci.ptr, col, ci.chr.value)
-            };
+            let size = plines::size(context, typ, ci.ptr, col, ci.chr.value);
             let after = col + size.width;
             if after > target {
                 break;
@@ -124,110 +118,100 @@ pub unsafe fn reovim_vcol2col(w: *mut c_void, n: i32, target: i32, add: *mut i32
             col = after;
             ci = next(ci);
         }
-        if let Some(add_out) = add.as_mut() {
+        if let Some(add_out) = add {
             *add_out = target - col;
         }
         ci.ptr.offset_from(line) as i32
     }
 }
 /// Compute buffer line and virtual column from window-relative mouse coordinates.
-///
-/// # Safety
-/// `w` must be a live `win_T` pointer; `rowp`, `colp`, and `linep` must be valid writable `i32`s.
-pub unsafe fn reovim_mouse_comp_pos(
-    w: *mut c_void,
-    rowp: *mut i32,
-    colp: *mut i32,
-    linep: *mut i32,
+pub fn reovim_mouse_comp_pos(
+    win: LiveWindow<'_>,
+    rowp: &mut i32,
+    colp: &mut i32,
+    linep: &mut i32,
 ) -> bool {
-    // SAFETY: Caller guarantees `w` is a live `win_T` and output pointers are valid.
-    unsafe {
-        let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live();
-        let buf = win.buffer().expect("live w_buffer");
-        let mut col = *colp;
-        let mut row = *rowp;
-        let mut past = false;
-        if win.read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
-            col = win.view_width() - 1 - col;
-        }
-        let mut n = win.topline();
-        while row > 0 {
-            let mut count = if plines::reovim_win_may_fill(w) {
-                row -= if n == win.topline() {
-                    win.topfill()
-                } else {
-                    plines::reovim_win_get_fill(w, n)
-                };
-                plines::reovim_plines_win_nofill(w, n, false)
+    let buf = win.buffer().expect("live w_buffer");
+    let mut col = *colp;
+    let mut row = *rowp;
+    let mut past = false;
+    if win.read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
+        col = win.view_width() - 1 - col;
+    }
+    let mut n = win.topline();
+    while row > 0 {
+        let mut count = if plines::may_fill(win) {
+            row -= if n == win.topline() {
+                win.topfill()
             } else {
-                plines::reovim_plines_win(w, n, false)
+                plines::fill(win, n)
             };
-            if win.skipcol() > 0 && n == win.topline() {
-                let width = win.view_width() - super::viewport::col_off(win.raw());
-                if width > 0 {
-                    let skip = win.skipcol();
-                    count -= if skip > width {
-                        (skip - width) / (width + super::viewport::col_off2(win.raw())) + 1
-                    } else {
-                        i32::from(skip > 0)
-                    };
-                }
-            }
-            if count > row {
-                break;
-            }
-            crate::value::window::eval_retired::reovim_window_folding(
-                w,
-                n,
-                ptr::null_mut(),
-                &mut n,
-            );
-            if n == buf.line_count() {
-                past = true;
-                break;
-            }
-            row -= count;
-            n += 1;
-        }
-        while n < buf.line_count()
-            && crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, n - 1, false)
-        {
-            n += 1;
-            crate::value::window::eval_retired::reovim_window_folding(
-                w,
-                n,
-                ptr::null_mut(),
-                &mut n,
-            );
-        }
-        if !past {
-            let off = super::viewport::col_off(win.raw()) - super::viewport::col_off2(win.raw());
-            col = col.max(off);
-            col += row * (win.view_width() - off);
-            if n == win.topline() {
-                col += win.skipcol();
+            plines::nofill(win, n, false)
+        } else {
+            plines::plines_win(win, n, false)
+        };
+        if win.skipcol() > 0 && n == win.topline() {
+            let width = win.view_width() - super::viewport::col_off(win);
+            if width > 0 {
+                let skip = win.skipcol();
+                count -= if skip > width {
+                    (skip - width) / (width + super::viewport::col_off2(win)) + 1
+                } else {
+                    i32::from(skip > 0)
+                };
             }
         }
-        if win.read(reovim_state::typed_refs::win::WRAP) == 0 {
-            col += win.leftcol();
+        if count > row {
+            break;
         }
-        col -= super::viewport::col_off(win.raw());
-        col = col.max(0);
-        *colp = col;
-        *rowp = row;
-        *linep = n;
-        past
+        let line = n;
+        super::has_folding(win, line, None, Some(&mut n));
+        if n == buf.line_count() {
+            past = true;
+            break;
+        }
+        row -= count;
+        n += 1;
+    }
+    while n < buf.line_count() && line_concealed(win, n) {
+        n += 1;
+        let line = n;
+        super::has_folding(win, line, None, Some(&mut n));
+    }
+    if !past {
+        let off = super::viewport::col_off(win) - super::viewport::col_off2(win);
+        col = col.max(off);
+        col += row * (win.view_width() - off);
+        if n == win.topline() {
+            col += win.skipcol();
+        }
+    }
+    if win.read(reovim_state::typed_refs::win::WRAP) == 0 {
+        col += win.leftcol();
+    }
+    col -= super::viewport::col_off(win);
+    col = col.max(0);
+    *colp = col;
+    *rowp = row;
+    *linep = n;
+    past
+}
+/// Whether decorations hide line `n`.
+fn line_concealed(win: LiveWindow<'_>, n: i32) -> bool {
+    // SAFETY: `win` is a live window.
+    unsafe {
+        crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(win.as_ptr(), n - 1, false)
     }
 }
 fn line_len(n: i32) -> i32 {
     // SAFETY: Single-threaded editor runtime; `curwin` and line `n` are valid.
     unsafe {
-        let win = *crate::value::window::host::current_win();
+        let win = super::curwin();
         let mut col = 0;
         let mut line = crate::storage::memline::reovim_ml_get(n);
         if *line != 0 {
             loop {
-                let width = plines::reovim_win_chartabsize(win, line, col);
+                let width = plines::chartabsize(win, line, col);
                 line = line.add(crate::grapheme::reovim_utfc_ptr2len(
                     line,
                     crate::value::mbyte::retired::utf_composinglike,
@@ -244,7 +228,7 @@ fn line_len(n: i32) -> i32 {
 fn longest() -> i32 {
     let win = crate::value::window::host::curwin_live().expect("live curwin");
     let buf = crate::value::window::host::curbuf_live().expect("live curbuf");
-    let cursor_line = super::cursor_pos(win.raw()).line;
+    let cursor_line = super::cursor_pos(win).line;
     let topline = win.topline();
     let botline = win.botline();
     if topline <= cursor_line && botline > cursor_line && botline <= buf.line_count() + 1 {
@@ -331,7 +315,7 @@ fn word_end(p: &mut Position) {
         p.col = col as i32;
     });
 }
-fn grid_window(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
+fn grid_window(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> Option<LiveWindow<'static>> {
     // SAFETY: Single-threaded editor runtime; screen grids and window list are live.
     unsafe {
         if *gridp
@@ -366,7 +350,7 @@ fn grid_window(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
                             + core::mem::offset_of!(crate::value::abi_types::GridView, col),
                     ))
                 .min(win.view_width() - 1);
-                return w;
+                return Some(win);
             }
         } else if *gridp == 0 {
             let grid = crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_mouse_focus(*rowp, *colp);
@@ -374,7 +358,7 @@ fn grid_window(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
                 *gridp = (*grid).handle;
                 *rowp -= (*grid).comp_row;
                 *colp -= (*grid).comp_col;
-                return ptr::null_mut();
+                return None;
             }
             let mut win = crate::value::window::host::firstwin_live();
             while let Some(w_live) = win {
@@ -397,22 +381,23 @@ fn grid_window(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
                             crate::value::window::WIN_GRIDVIEW
                                 + core::mem::offset_of!(crate::value::abi_types::GridView, col),
                         );
-                    return w;
+                    return Some(w_live);
                 }
                 win = w_live.next();
             }
             *gridp = 1;
         }
-        ptr::null_mut()
+        None
     }
 }
-fn inner(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
+/// Find the window containing `(grid, row, col)` in inner (grid-relative) coordinates.
+pub fn inner(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> Option<LiveWindow<'static>> {
     let grid = grid_window(gridp, rowp, colp);
-    if !grid.is_null() {
+    if grid.is_some() {
         return grid;
     }
     if *gridp > 1 {
-        return ptr::null_mut();
+        return None;
     }
     let mut frame = reovim_base::frame_store::topframe().expect("live topframe");
     let first_win = crate::value::window::host::firstwin_live().expect("live firstwin");
@@ -435,39 +420,24 @@ fn inner(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
     while let Some(w) = win {
         if Some(w.raw()) == candidate {
             *rowp -= w.bar_height();
-            return w.as_ptr();
+            return Some(w);
         }
         win = w.next();
     }
-    ptr::null_mut()
+    None
 }
-/// Find the window containing `(grid, row, col)` in inner (grid-relative) coordinates.
-///
-/// # Safety
-/// `grid`, `row`, and `col` must be valid writable `i32` pointers.
-pub unsafe fn reovim_mouse_find_win_inner(
-    grid: *mut i32,
-    row: *mut i32,
-    col: *mut i32,
-) -> *mut c_void {
-    // SAFETY: Caller guarantees `grid`, `row`, and `col` are valid non-aliasing writable pointers.
-    unsafe { inner(&mut *grid, &mut *row, &mut *col) }
-}
-
 /// Find the window containing `(grid, row, col)` in outer (border-inclusive) coordinates.
-pub fn reovim_mouse_find_win_outer(grid: &mut i32, row: &mut i32, col: &mut i32) -> *mut c_void {
-    let w = inner(grid, row, col);
-    if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(w) {
-        *row += super::win_read(win, reovim_state::typed_refs::win::ROW_OFFSET);
-        *col += super::win_read(win, reovim_state::typed_refs::win::COL_OFFSET);
-    }
-    w
+pub fn outer(grid: &mut i32, row: &mut i32, col: &mut i32) -> Option<LiveWindow<'static>> {
+    let win = inner(grid, row, col)?;
+    *row += win.read(reovim_state::typed_refs::win::ROW_OFFSET);
+    *col += win.read(reovim_state::typed_refs::win::COL_OFFSET);
+    Some(win)
 }
 
 #[inline(never)]
 fn horizontal(left: i32) -> bool {
     let win = crate::value::window::host::curwin_live().expect("live curwin");
-    let w = win.raw();
+    let w = win;
     if win.read(reovim_state::typed_refs::win::WRAP) != 0 || win.leftcol() == left {
         return false;
     }
@@ -489,14 +459,13 @@ fn mouse_position(p: &mut Position) -> i32 {
         if row < 0 || col < 0 {
             return 0;
         }
-        let w = inner(&mut grid, &mut row, &mut col);
-        let Some(win) = reovim_state::typed_refs::LiveWindow::from_raw(w) else {
+        let Some(win) = inner(&mut grid, &mut row, &mut col) else {
             return 0;
         };
         let wr = row;
         let wc = col;
-        let past = reovim_mouse_comp_pos(w, &mut row, &mut col, &mut p.line);
-        let offset = super::viewport::col_off(win.raw());
+        let past = reovim_mouse_comp_pos(win, &mut row, &mut col, &mut p.line);
+        let offset = super::viewport::col_off(win);
         if !past
             && *win.read(reovim_state::typed_refs::win::STATUSCOLUMN) != 0
             && (if win.read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
@@ -532,7 +501,7 @@ fn mouse_position(p: &mut Position) -> i32 {
         if Some(win.raw()) != crate::value::window::host::curwin_live().map(|cw| cw.raw()) || past {
             return 0;
         }
-        p.col = reovim_vcol2col(w, p.line, col, &mut p.extra);
+        p.col = vcol2col(win, p.line, col, Some(&mut p.extra));
         1
     }
 }
@@ -540,11 +509,10 @@ fn check_grid(col: &mut i32, flags: &mut i32) {
     // SAFETY: Single-threaded editor runtime; `curwin` and its grid are live.
     unsafe {
         let win = crate::value::window::host::curwin_live().expect("live curwin");
-        let w = win.as_ptr();
         let mut g = reovim_base::editor_globals::mouse_grid();
         let mut r = reovim_base::editor_globals::mouse_row();
         let mut c = reovim_base::editor_globals::mouse_col();
-        if inner(&mut g, &mut r, &mut c) != w
+        if inner(&mut g, &mut r, &mut c).map(|found| found.raw()) != Some(win.raw())
             || win.read(reovim_state::typed_refs::win::REDRAW_TYPE) != 0
         {
             return;
@@ -627,16 +595,15 @@ pub unsafe fn reovim_f_getmousepos(
                 value,
             );
         }
-        let w = inner(&mut g, &mut r, &mut c);
-        if let Some(win) = reovim_state::typed_refs::LiveWindow::from_raw(w) {
+        if let Some(win) = inner(&mut g, &mut r, &mut c) {
             let height = win.outer_height();
             if r < height + win.read(reovim_state::typed_refs::win::BORDER_ADJ)[2] {
                 id = win.handle();
                 wr = r + 1 + win.read(reovim_state::typed_refs::win::ROW_OFFSET);
                 wc = c + 1 + win.read(reovim_state::typed_refs::win::COL_OFFSET);
                 if r >= 0 && r < win.height() && c >= 0 && c < win.width() {
-                    reovim_mouse_comp_pos(w, &mut r, &mut c, &mut n);
-                    col = reovim_vcol2col(w, n, c, &mut add) + 1;
+                    reovim_mouse_comp_pos(win, &mut r, &mut c, &mut n);
+                    col = vcol2col(win, n, c, Some(&mut add)) + 1;
                 }
             }
         }
@@ -658,7 +625,6 @@ pub unsafe fn reovim_f_getmousepos(
     }
 }
 
-pub use reovim_mouse_find_win_inner as mouse_find_win_inner;
 pub(crate) use reovim_setmouse as setmouse;
 
 #[cfg(test)]
@@ -687,10 +653,12 @@ mod tests {
         assert!(!s.got_click);
 
         // Release with non-null dragwin and dragged == 0 strips flags 1 | 4.
-        s.dragwin = core::ptr::dangling_mut();
+        s.dragwin = Some(
+            reovim_base::arena::SlotArena::<reovim_base::arena::WindowTag, ()>::new().insert(()),
+        );
         s.jump.dragged = 0;
         assert_eq!(s.finish_release_flags(0x20 | 1 | 4 | 8), 0x20 | 8);
-        assert!(s.dragwin.is_null());
+        assert!(s.dragwin.is_none());
 
         // `no_move_result` priority order.
         s.jump.statuscolumn = true;

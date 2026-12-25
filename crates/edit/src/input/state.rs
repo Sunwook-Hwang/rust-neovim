@@ -4,7 +4,7 @@ use crate::value::{reovim_tv_dict_add_str_len, reovim_tv_dict_set_keys_readonly}
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use reovim_base::editor_globals::VirtualOp;
-use reovim_state::typed_refs::{BufferRef, WindowRef, buf};
+use reovim_state::typed_refs::{BufferRef, LiveWindow, WindowRef, buf};
 #[repr(C)]
 pub struct VimState {
     pub check: Option<unsafe extern "C" fn(*mut VimState) -> i32>,
@@ -228,7 +228,7 @@ const fn is_virtual_active(
         || (flags & VIRTUAL_INSERT != 0 && mode & 0x10 != 0)
 }
 
-pub fn reovim_virtual_active(window: WindowRef) -> bool {
+pub fn reovim_virtual_active(window: LiveWindow<'_>) -> bool {
     let globals = StateGlobals::read();
     if let Some(forced) = globals.virtual_operation.forced() {
         return forced;
@@ -236,7 +236,7 @@ pub fn reovim_virtual_active(window: WindowRef) -> bool {
     if globals.mode & 0x80 != 0 {
         return true;
     }
-    let flags = crate::cursor::live_win(window).virtual_edit_flags();
+    let flags = window.virtual_edit_flags();
     is_virtual_active(
         globals.virtual_operation,
         globals.mode,

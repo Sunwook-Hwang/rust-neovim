@@ -9,7 +9,7 @@ use core::{ffi::CStr, ptr};
 use reovim_base::key_input::{self, MAX_MAPPING};
 use reovim_base::key_text::merge_ctrl_modifiers;
 use reovim_base::live_state::{MappingOff, mode_state};
-use reovim_state::typed_refs::{WindowRef, win};
+use reovim_state::typed_refs::{LiveWindow, WindowRef, win};
 
 pub(crate) const BEEP_FLAGS: u32 = 64;
 #[inline]
@@ -550,7 +550,7 @@ fn escape_position() -> ScreenPosition {
 }
 
 /// The virtual column of the last character before `pos` that is not blank, 0 when there is none.
-fn column_after_text(window: WindowRef, pos: Position) -> i32 {
+fn column_after_text(window: LiveWindow<'_>, pos: Position) -> i32 {
     let mut context = crate::input::empty_character_size_context();
     with_line_walker(curbuf(), pos.line, |line| {
         let fast = line.init_size(&mut context, window, pos.line);

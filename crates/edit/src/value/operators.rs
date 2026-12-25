@@ -303,7 +303,7 @@ fn inc_pos_on_slice(pos: &mut Position, line: &[u8], line_count: i32, arabic_sha
 fn ml_inc(pos: &mut Position) -> i32 {
     let b = curbuf_live();
     let line_count = b.line_count();
-    let buf_ref = b.raw();
+    let buf_ref = b;
     let arabic = crate::value::mbyte::arabic_shaping();
     crate::cursor::with_buf_line(buf_ref, pos.line, |line| {
         inc_pos_on_slice(pos, line, line_count, arabic)
@@ -1805,7 +1805,7 @@ export!(safe reovim_set_ref_in_opfunc,set_ref_in_opfunc,(copy_id:i32) -> bool);
 /// Compute the byte count of the region from (start_lnum, start_col) to
 /// (end_lnum, end_col).
 fn get_region_bytecount(
-    buf: reovim_state::typed_refs::BufferRef,
+    buf: LiveBuffer<'_>,
     start_lnum: i32,
     end_lnum: i32,
     start_col: i32,
@@ -1833,7 +1833,7 @@ fn get_region_bytecount(
     }
     deleted_bytes + i64::from(end_col)
 }
-export!(reovim_get_region_bytecount,(buf:*mut c_void,start_lnum:i32,end_lnum:i32,start_col:i32,end_col:i32) -> i64 => get_region_bytecount(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf),start_lnum,end_lnum,start_col,end_col));
+export!(reovim_get_region_bytecount,(buf:*mut c_void,start_lnum:i32,end_lnum:i32,start_col:i32,end_col:i32) -> i64 => get_region_bytecount(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf).as_live(),start_lnum,end_lnum,start_col,end_col));
 
 fn line_count_info_bytes(
     bytes: &[u8],

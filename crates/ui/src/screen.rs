@@ -2367,8 +2367,8 @@ pub(crate) fn reovim_win_update_scroll_cache(
                     first_line.line - win.read(win::TOPLINE)
                 };
                 if distance < win.as_ref().view_height() - 2 {
-                    let mut scrolled = crate::cursor::plines::reovim_plines_m_win(
-                        win_ptr,
+                    let mut scrolled = crate::cursor::plines::plines_range(
+                        win.as_ref(),
                         win.read(win::TOPLINE),
                         first_line.line - 1,
                         win.as_ref().view_height(),
@@ -2422,8 +2422,7 @@ pub(crate) fn reovim_win_update_scroll_cache(
                         let (end_row, count) = known.close(found, 0, 0, limit);
                         *bottom_start = end_row;
                         win.write(win::LINES_VALID, count);
-                        if crate::cursor::plines::reovim_win_may_fill(win_ptr) && *bottom_start > 0
-                        {
+                        if crate::cursor::plines::may_fill(win.as_ref()) && *bottom_start > 0 {
                             let first = crate::cursor::viewport::reovim_plines_correct_topline(
                                 win_ptr,
                                 topline,
@@ -2524,7 +2523,6 @@ pub(crate) fn reovim_win_update_visual(
     redraw_type: i32,
     rows: &mut UpdateRows,
 ) {
-    let win_ptr = win.as_ptr();
     let buf_ptr = buffer.as_ptr();
     let top_end = rows.top_end;
     let scrolled_down = rows.scrolled_down;
@@ -2555,8 +2553,7 @@ pub(crate) fn reovim_win_update_visual(
                 old_visual_col: win.read(WIN_OLD_VISUAL_COL),
             });
             if visual_mode == 22 {
-                let mut first_column = 0;
-                let mut last_column = 0;
+                let (first_column, mut last_column);
                 let curwin_ptr = curwin.as_ptr();
                 let curwin_cursor_ptr = curwin.field_ptr(win::CURSOR).cast();
                 let is_curwin = is_current_win(win.as_ref().raw());
@@ -2573,12 +2570,10 @@ pub(crate) fn reovim_win_update_visual(
                 // SAFETY: `win_ptr`, `curwin_ptr`, and `buf_ptr` are live on the main thread;
                 // `visual_pos` is a local copy.
                 unsafe {
-                    crate::cursor::plines::reovim_getvcols(
-                        win_ptr,
-                        &raw mut visual_pos,
-                        curwin_cursor_ptr,
-                        &mut first_column,
-                        &mut last_column,
+                    (first_column, last_column) = crate::cursor::plines::vcols(
+                        win.as_ref(),
+                        &mut visual_pos,
+                        &mut *curwin_cursor_ptr,
                     );
                     last_column += 1;
                     if curswant_max {
@@ -2598,12 +2593,12 @@ pub(crate) fn reovim_win_update_visual(
                                     extra: 0,
                                 };
                                 let mut column = 0;
-                                crate::cursor::plines::reovim_getvvcol(
-                                    win_ptr,
+                                crate::cursor::plines::vvcol(
+                                    win.as_ref(),
                                     &mut position,
-                                    core::ptr::null_mut(),
-                                    core::ptr::null_mut(),
-                                    &mut column,
+                                    None,
+                                    None,
+                                    Some(&mut column),
                                 );
                                 last_column = last_column.max(column);
                             }
@@ -3056,8 +3051,7 @@ fn win_update_rows(
                 let plan = RenderPlan::of(win_ptr);
                 let concealed = plan.conceal_lines
                     && crate::decoration::reovim_decor_conceal_line(win_ptr, state.line - 1, false);
-                if concealed && crate::cursor::plines::reovim_win_get_fill(win_ptr, state.line) == 0
-                {
+                if concealed && crate::cursor::plines::fill(win.as_ref(), state.line) == 0 {
                     let count = if fold.lines != 0 { fold.lines } else { 1 };
                     if state.line == state.modified_top && state.line < state.modified_bottom {
                         state.modified_top += count;
@@ -3088,7 +3082,7 @@ fn win_update_rows(
                                     .intersects(DISPLAY_LASTLINE | DISPLAY_TRUNCATE)
                                 && state.start_row + i32::from(cached.rows) > view_height
                         })
-                    && crate::cursor::plines::reovim_win_get_fill(win_ptr, state.line) == 0
+                    && crate::cursor::plines::fill(win.as_ref(), state.line) == 0
                 {
                     state.row = view_height + 1;
                 } else {
@@ -3162,9 +3156,8 @@ fn win_update_rows(
                 let cursor_line = is_current_win(win.as_ref().raw()) && state.line == cursor_lnum;
                 if state.row > view_height {
                     if reovim_base::editor_globals::dollar_vcol() == -1 || !cursor_line {
-                        let size =
-                            crate::cursor::plines::reovim_plines_win(win_ptr, state.line, true)
-                                as u16;
+                        let size = crate::cursor::plines::plines_win(win.as_ref(), state.line, true)
+                            as u16;
                         state.lines.change(index, |entry| entry.rows = size);
                     }
                     state.index += 1;
@@ -3282,7 +3275,7 @@ pub(crate) fn reovim_win_update_bottom(
             );
             if state.line == win.read(win::TOPLINE) {
                 win.write(win::BOTLINE, state.line + 1);
-            } else if crate::cursor::plines::reovim_win_get_fill(win_ptr, state.line)
+            } else if crate::cursor::plines::fill(win.as_ref(), state.line)
                 >= view_height - state.start_row
             {
                 win.write(win::BOTLINE, state.line);
@@ -3333,7 +3326,7 @@ pub(crate) fn reovim_win_update_bottom(
             if state.eof {
                 win.write(win::BOTLINE, line_count + 1);
                 let botline = win.read(win::BOTLINE);
-                let fill = crate::cursor::plines::reovim_win_get_fill(win_ptr, botline);
+                let fill = crate::cursor::plines::fill(win.as_ref(), botline);
                 if fill > 0 && !win.read(win::BOTFILL) && state.row < view_height {
                     let fold = FoldInfo {
                         line: 0,

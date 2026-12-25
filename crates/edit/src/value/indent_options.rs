@@ -48,33 +48,32 @@ impl Drop for CursorRestoreGuard {
 }
 
 /// Effective shiftwidth at a column: 'shiftwidth', or the tabstop there when it is zero.
-pub(crate) fn get_sw_value_col(b: BufferRef, col: i32, left: bool) -> i32 {
+pub(crate) fn get_sw_value_col(b: LiveBuffer<'_>, col: i32, left: bool) -> i32 {
     // SAFETY: `b` is a live `BufferRef` with initialized `'shiftwidth'`, `'tabstop'`, and
     // `'vartabstop'` option fields for the duration of this call.
     unsafe {
-        let live_b = b.as_live();
-        resolve_effective_shiftwidth(live_b.read(buf::SHIFTWIDTH), || {
+        resolve_effective_shiftwidth(b.read(buf::SHIFTWIDTH), || {
             retired::native_option_tabstop_at(
                 col,
-                live_b.read(buf::TABSTOP_VALUE),
-                live_b.read(buf::TABSTOPS).cast_const(),
+                b.read(buf::TABSTOP_VALUE),
+                b.read(buf::TABSTOPS).cast_const(),
                 left,
             )
         })
     }
 }
 
-pub(crate) fn get_sw_value(b: BufferRef) -> i32 {
+pub(crate) fn get_sw_value(b: LiveBuffer<'_>) -> i32 {
     get_sw_value_col(b, 0, false)
 }
 
-fn get_sw_value_pos(b: BufferRef, pos: Position, left: bool) -> i32 {
+fn get_sw_value_pos(b: LiveBuffer<'_>, pos: Position, left: bool) -> i32 {
     let _guard = CursorRestoreGuard::replace_curwin_cursor(pos);
     let col = retired::get_nolist_virtcol();
     get_sw_value_col(b, col, left)
 }
 
-pub(crate) fn get_sw_value_indent(b: BufferRef, left: bool) -> i32 {
+pub(crate) fn get_sw_value_indent(b: LiveBuffer<'_>, left: bool) -> i32 {
     let mut pos = crate::value::window::host::curwin_live()
         .expect("live curwin")
         .read(win::CURSOR);
@@ -85,7 +84,7 @@ pub(crate) fn get_sw_value_indent(b: BufferRef, left: bool) -> i32 {
 pub(crate) fn get_sts_value() -> i32 {
     let curbuf = crate::value::window::host::curbuf_live().expect("live curbuf");
     let sts = curbuf.read(buf::SOFT_TABSTOP);
-    resolve_soft_tabstop(sts, || get_sw_value(curbuf.raw()))
+    resolve_soft_tabstop(sts, || get_sw_value(curbuf))
 }
 
 pub(crate) fn get_indent() -> i32 {

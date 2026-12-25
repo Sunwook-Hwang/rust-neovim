@@ -556,9 +556,9 @@ fn fix_cursor(win: &mut LiveWindowMut<'_>, lo: i32, hi: i32, extra: i32) {
     unsafe {
         if in_range {
             if check_lnum {
-                cursor::reovim_check_cursor_lnum(raw_win);
+                cursor::check_cursor_lnum(win.as_ref());
             }
-            cursor::reovim_check_cursor_col(raw_win);
+            cursor::check_cursor_col(win.as_ref());
             cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
             cursor::viewport::scroll::reovim_update_topline(raw_win);
         } else {
@@ -671,7 +671,7 @@ fn fix_columns(
         );
         // The column check reads the window's cursor: it must already hold the new position.
         win.write(win_fields::CURSOR, cursor_pos);
-        cursor::reovim_check_cursor_col(raw_win);
+        cursor::check_cursor_col(win.as_ref());
         cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
         cursor::viewport::reovim_invalidate_botline_win(raw_win);
     }

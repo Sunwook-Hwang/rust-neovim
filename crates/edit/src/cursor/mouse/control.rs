@@ -43,14 +43,9 @@ impl MouseWindowGuard {
                     reovim_base::editor_globals::mouse_row(),
                     reovim_base::editor_globals::mouse_col(),
                 );
-                let target = inner(&mut g, &mut r, &mut c);
-                if target.is_null() {
-                    return None;
-                }
-                *crate::value::window::host::current_win() = target;
-                *crate::value::window::host::current_buf() = buffer(
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(target),
-                );
+                let target = inner(&mut g, &mut r, &mut c)?;
+                *crate::value::window::host::current_win() = target.as_ptr();
+                *crate::value::window::host::current_buf() = buffer(target);
             }
             Some(Self { old })
         }
@@ -59,14 +54,10 @@ impl MouseWindowGuard {
     fn restore(self) {
         // SAFETY: `self.old` was captured from `curwin` in `try_select` and remains live.
         unsafe {
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            )
-            .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
+            *crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::REDR_STATUS) = true;
             *crate::value::window::host::current_win() = self.old;
-            *crate::value::window::host::current_buf() = buffer(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(self.old),
-            );
+            *crate::value::window::host::current_buf() =
+                buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(self.old).as_live());
         }
     }
 }

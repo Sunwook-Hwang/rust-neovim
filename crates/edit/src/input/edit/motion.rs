@@ -69,7 +69,7 @@ fn first_nonblank(text: &[u8], on_text: bool) -> i32 {
 /// Moves the cursor to the start of its line, or as `flags` (`BL_*`) say.
 pub fn reovim_beginline(flags: i32) {
     if flags & BL_SOL != 0 && !reovim_base::option_values::STARTOFLINE.get() {
-        super::lifecycle::advance(current().raw(), current().curswant());
+        super::lifecycle::advance(current(), current().curswant());
     } else {
         let mut pos = cursor();
         pos.extra = 0;
@@ -90,9 +90,9 @@ pub fn reovim_beginline(flags: i32) {
 pub fn reovim_oneright() -> bool {
     let win = current();
     let old = cursor();
-    if super::lifecycle::virtual_active(win.raw()) {
+    if super::lifecycle::virtual_active(win) {
         let width = with_text_at(old, character_cells);
-        super::lifecycle::advance(win.raw(), super::lifecycle::visual_column() + width);
+        super::lifecycle::advance(win, super::lifecycle::visual_column() + width);
         current_mut().set_curswant_outdated(true);
         let new = cursor();
         return (old.col, old.extra) != (new.col, new.extra);
@@ -120,7 +120,7 @@ pub fn reovim_oneright() -> bool {
 /// Moves the cursor one character to the left. False when it is in the first column already.
 pub fn reovim_oneleft() -> bool {
     let win = current();
-    if super::lifecycle::virtual_active(win.raw()) {
+    if super::lifecycle::virtual_active(win) {
         let old = super::lifecycle::visual_column();
         if old == 0 {
             return false;
@@ -128,7 +128,7 @@ pub fn reovim_oneleft() -> bool {
         // One step may stay on 'showbreak': go on until the column changes.
         let mut width = 1;
         loop {
-            super::lifecycle::advance(win.raw(), old - width);
+            super::lifecycle::advance(win, old - width);
             if super::lifecycle::visual_column() < old {
                 break;
             }
@@ -234,9 +234,9 @@ pub(crate) fn move_down(mut window: LiveWindowMut<'_>, count: i32, skip_conceal:
 fn go_to_line(line: i32, update_topline: bool) {
     set_cursor_line(line);
     let win = current();
-    super::lifecycle::advance(win.raw(), win.curswant());
+    super::lifecycle::advance(win, win.curswant());
     if update_topline {
-        crate::cursor::viewport::scroll::update_topline_win(win.raw());
+        crate::cursor::viewport::scroll::update_topline_win(win);
     }
 }
 

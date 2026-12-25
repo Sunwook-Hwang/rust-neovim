@@ -65,10 +65,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
             reovim_base::editor_globals::set_visual_mode(
                 reovim_base::editor_globals::resel_visual_mode(),
             );
-            let want = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::normal_mode::host::current_win(),
-            )
-            .field(reovim_state::typed_refs::win::CURSWANT);
+            let want = crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::CURSWANT);
             let col = reovim_base::editor_globals::resel_visual_vcol();
             if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
                 if lines <= 1 {
@@ -179,14 +176,12 @@ pub(super) fn nv_object(cap: &mut Command) {
     unsafe {
         let count = cap.count_one;
         let include = cap.character != i32::from(b'i');
-        let saved = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::normal_mode::host::current_buf(),
-        )
-        .field(reovim_state::typed_refs::FieldOffset::<
-            reovim_state::typed_refs::BufferTag,
-            *const u8,
-        >::new(crate::value::window::CLEANUP_B_P_MPS))
-        .replace(c"(:),{:},[:],<:>".as_ptr().cast());
+        let saved = crate::cursor::curbuf()
+            .field_ptr(reovim_state::typed_refs::FieldOffset::<
+                reovim_state::typed_refs::BufferTag,
+                *const u8,
+            >::new(crate::value::window::CLEANUP_B_P_MPS))
+            .replace(c"(:),{:},[:],<:>".as_ptr().cast());
         let ok = match u8::try_from(cap.next) {
             Ok(c @ (b'w' | b'W')) => {
                 textobject::current_word(&mut cap.operator, count, include, c == b'W') != 0
@@ -219,16 +214,15 @@ pub(super) fn nv_object(cap: &mut Command) {
             }
             _ => false,
         };
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::normal_mode::host::current_buf(),
-        )
-        .write(
-            reovim_state::typed_refs::FieldOffset::<
-                reovim_state::typed_refs::BufferTag,
-                *const u8,
-            >::new(crate::value::window::CLEANUP_B_P_MPS),
-            saved,
-        );
+        crate::value::window::host::curbuf_live_mut()
+            .expect("live curbuf")
+            .write(
+                reovim_state::typed_refs::FieldOffset::<
+                    reovim_state::typed_refs::BufferTag,
+                    *const u8,
+                >::new(crate::value::window::CLEANUP_B_P_MPS),
+                saved,
+            );
         if !ok {
             clearopbeep(&mut cap.operator);
         }
@@ -313,10 +307,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                     0,
                     false,
                 );
-                empty = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::value::normal_mode::host::current_buf(),
-                )
-                .read(reovim_state::typed_refs::FieldOffset::<
+                empty = crate::cursor::curbuf().read(reovim_state::typed_refs::FieldOffset::<
                     reovim_state::typed_refs::BufferTag,
                     i32,
                 >::new(40))
@@ -331,10 +322,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 CTRL_V if dir == FORWARD => flags |= PUT_LINE_FORWARD,
                 _ => {}
             }
-            let start = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::normal_mode::host::current_buf(),
-            )
-            .read(reovim_state::typed_refs::FieldOffset::<
+            let start = crate::cursor::curbuf().read(reovim_state::typed_refs::FieldOffset::<
                 reovim_state::typed_refs::BufferTag,
                 Position,
             >::new(7704));

@@ -217,7 +217,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         blank = ci;
                         space_column = column;
                     }
-                    column += nowrap(buffer().cast(), ci.ptr, tabs, column, ci.chr.value);
+                    column += nowrap(crate::cursor::curbuf(), ci.ptr, tabs, column, ci.chr.value);
                     ci = next(ci);
                     previous = current;
                 }
@@ -233,7 +233,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                 }
                 loop {
                     let size = nowrap(
-                        buffer().cast(),
+                        crate::cursor::curbuf(),
                         blank.ptr,
                         tabs,
                         space_column,
@@ -377,4 +377,4 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
     }
 }
 
-pub(crate) use crate::cursor::plines::reovim_charsize_nowrap as nowrap;
+pub(crate) use crate::cursor::plines::charsize_nowrap as nowrap;

@@ -357,7 +357,7 @@ fn normal_check_safe_state() {
 
 fn fold_any_current_win() -> bool {
     crate::value::normal_mode::retired::callbacks::with_curwin_mut(|w| {
-        crate::cursor::retired::any_fold(w.raw())
+        crate::cursor::retired::any_fold(w.as_ref())
     })
 }
 
@@ -551,7 +551,7 @@ fn normal_redraw_mode_message() {
 
 fn validate_current_cursor() {
     callbacks::with_curwin_mut(|w| {
-        crate::cursor::viewport::validate_cursor_win(w.raw());
+        crate::cursor::viewport::validate_cursor_win(w.as_ref());
     });
 }
 

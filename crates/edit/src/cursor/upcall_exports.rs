@@ -68,11 +68,11 @@ e!(reovim_upcall_l5c_win_chartabsize, (a: V, b: *mut u8, c: N) -> N, pr::entry_w
 e!(reovim_upcall_l5c_init_charsize_arg, (a: V, b: V, c: N, d: *mut u8) -> N, pr::entry_init_charsize_arg(a.cast(), b, c, d));
 e!(reovim_upcall_l5c_linesize_fast, (a: CV, b: N, c: N) -> N, pr::entry_linesize_fast(a.cast(), b, c));
 e!(reovim_upcall_l5c_linesize_regular, (a: V, b: N, c: N) -> N, pr::entry_linesize_regular(a.cast(), b, c));
-e!(reovim_upcall_l5c_plines_win, (a: V, b: N, c: B) -> N, pl::reovim_plines_win(a, b, c));
-e!(reovim_upcall_l5c_plines_win_col, (a: V, b: N, c: isize) -> N, pl::reovim_plines_win_col(a, b, c));
-e!(reovim_upcall_l5c_plines_win_nofill, (a: V, b: N, c: B) -> N, pl::reovim_plines_win_nofill(a, b, c));
-e!(reovim_upcall_l5c_win_text_height, (a: V, b: N, c: I, d: *mut N, e: *mut I, f: *mut I, g: I) -> I, pl::reovim_win_text_height(a, b, c, d, e, f, g));
-e!(reovim_upcall_l5c_win_get_fill, (a: V, b: N) -> N, pl::reovim_win_get_fill(a, b));
+e!(reovim_upcall_l5c_plines_win, (a: V, b: N, c: B) -> N, pr::entry_plines_win(a, b, c));
+e!(reovim_upcall_l5c_plines_win_col, (a: V, b: N, c: isize) -> N, pr::entry_plines_win_col(a, b, c));
+e!(reovim_upcall_l5c_plines_win_nofill, (a: V, b: N, c: B) -> N, pr::entry_plines_win_nofill(a, b, c));
+e!(reovim_upcall_l5c_win_text_height, (a: V, b: N, c: I, d: *mut N, e: *mut I, f: *mut I, g: I) -> I, pr::entry_win_text_height(a, b, c, d, e, f, g));
+e!(reovim_upcall_l5c_win_get_fill, (a: V, b: N) -> N, pr::entry_win_get_fill(a, b));
 e!(reovim_upcall_l5c_validate_cursor, (a: V), vr::entry_validate_cursor(a));
 e!(reovim_upcall_l5c_validate_botline_win, (a: V), vr::entry_validate_botline_win(a));
 e!(reovim_upcall_l5c_invalidate_botline_win, (a: V), vr::entry_invalidate_botline_win(a));
@@ -131,7 +131,7 @@ e!(
     (),
     ms::reovim_reset_dragwin()
 );
-e!(reovim_upcall_l5c_mouse_find_win_inner, (a: *mut N, b: *mut N, c: *mut N) -> V, ms::reovim_mouse_find_win_inner(a, b, c));
+e!(reovim_upcall_l5c_mouse_find_win_inner, (a: *mut N, b: *mut N, c: *mut N) -> V, ms::inner(&mut *a, &mut *b, &mut *c).map_or(core::ptr::null_mut(), |w| w.as_ptr()));
 e!(reovim_upcall_l5c_jump_to_mouse, (a: N, b: *mut B, c: N) -> N, ms::jump::reovim_jump_to_mouse(a, b.as_mut(), c));
 e!(safe reovim_upcall_l5c_cursor_mode_uses_syn_id, (a: N) -> B, sh::reovim_cursor_mode_uses_syn_id(a));
 e!(safe reovim_upcall_l5c_parse_shape_opt, (a: N) -> U, sh::reovim_parse_shape_opt(a));

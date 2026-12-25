@@ -35,7 +35,8 @@ pub fn reovim_ins_reg() {
             crate::input::edit::text::check_cursor(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::input::buffer::buffer_hf::current_window(),
-                ),
+                )
+                .as_live(),
             );
         }
         if name == 0 || !register::reovim_valid_yank_reg(name, false) {

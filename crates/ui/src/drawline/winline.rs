@@ -59,8 +59,8 @@ pub(super) fn spell_attributes() -> *const i32 {
     globals::highlight_attr.get().cast_const().cast()
 }
 
-use crate::cursor::plines::reovim_getvcol as columns;
-use crate::cursor::plines::reovim_getvvcol as virtual_columns;
+use crate::cursor::plines::vcol as columns;
+use crate::cursor::plines::vvcol as virtual_columns;
 use crate::cursor::shape::reovim_cursor_is_block_during_visual as cursor_block;
 
 #[inline]
@@ -238,8 +238,8 @@ pub(super) fn reovim_winline_visual(
     unsafe {
         let live_win = win.as_live();
         let n = line.line;
-        let current = *crate::value::window::host::current_win();
-        let current_win = WindowRef::from_raw_unchecked(current).as_live();
+        let current_win =
+            crate::value::window::host::curwin_live().expect("there is a current window");
         let current_cursor = current_win.read(win_fields::CURSOR);
         let visual_active = reovim_base::editor_globals::visual_active();
         if visual_active
@@ -263,11 +263,11 @@ pub(super) fn reovim_winline_visual(
                         line.from_column = 0;
                     } else {
                         virtual_columns(
-                            w,
+                            live_win,
                             &mut top_pos,
-                            &mut line.from_column,
-                            ptr::null_mut(),
-                            ptr::null_mut(),
+                            Some(&mut line.from_column),
+                            None,
+                            None,
                         );
                         if crate::storage::memline::reovim_ml_position_char(&top_pos) == 0 {
                             line.to_column = line.from_column + 1;
@@ -282,19 +282,19 @@ pub(super) fn reovim_winline_visual(
                         line.to_column = i32::MAX;
                     } else if sel_exclusive {
                         virtual_columns(
-                            w,
+                            live_win,
                             &mut bottom_pos,
-                            &mut line.to_column,
-                            ptr::null_mut(),
-                            ptr::null_mut(),
+                            Some(&mut line.to_column),
+                            None,
+                            None,
                         );
                     } else {
                         virtual_columns(
-                            w,
+                            live_win,
                             &mut bottom_pos,
-                            ptr::null_mut(),
-                            ptr::null_mut(),
-                            &mut line.to_column,
+                            None,
+                            None,
+                            Some(&mut line.to_column),
                         );
                         line.to_column += 1;
                     }
@@ -310,25 +310,28 @@ pub(super) fn reovim_winline_visual(
                 out.area = true;
                 out.attr = attribute(win, VISUAL_ATTR);
             }
-        } else if reovim_base::editor_globals::highlight_match() != 0 && w == current && !foldtext {
+        } else if reovim_base::editor_globals::highlight_match() != 0
+            && win == current_win.raw()
+            && !foldtext
+        {
             let match_lines = *globals::search_match_lines.get().cast_const().cast::<i32>();
             if n >= current_cursor.line && n <= current_cursor.line + match_lines {
                 let p = current_win.field_ptr(win_fields::CURSOR);
                 if n == (*p).line {
                     columns(
-                        current,
-                        p,
-                        &mut line.from_column,
-                        ptr::null_mut(),
-                        ptr::null_mut(),
+                        current_win,
+                        &mut *p,
+                        Some(&mut line.from_column),
+                        None,
+                        None,
                     );
                 } else {
                     line.from_column = 0;
                 }
                 // getvcol may update Native state. Re-read the current cursor at the original boundary.
                 let updated_win =
-                    WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
-                let updated_line = updated_win.as_live().read(win_fields::CURSOR).line;
+                    crate::value::window::host::curwin_live().expect("there is a current window");
+                let updated_line = updated_win.read(win_fields::CURSOR).line;
                 let match_endcol = *globals::search_match_endcol
                     .get()
                     .cast_const()
@@ -339,13 +342,7 @@ pub(super) fn reovim_winline_visual(
                         col: match_endcol,
                         extra: 0,
                     };
-                    columns(
-                        updated_win.as_ptr(),
-                        &mut p,
-                        &mut line.to_column,
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                    );
+                    columns(updated_win, &mut p, Some(&mut line.to_column), None, None);
                 }
                 if line.from_column == line.to_column && match_endcol != 0 {
                     line.to_column = line.from_column + 1;

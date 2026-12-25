@@ -6,7 +6,7 @@ use core::ptr;
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
-use reovim_state::typed_refs::{FieldOffset, LiveBuffer, WindowRef};
+use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, WindowRef};
 
 macro_rules! export {
     (safe $symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
@@ -75,7 +75,12 @@ fn selection_first_byte() -> u8 {
 }
 
 #[inline]
-fn has_folding(w: WindowRef, line: i32, first: Option<&mut i32>, last: Option<&mut i32>) -> bool {
+fn has_folding(
+    w: LiveWindow<'_>,
+    line: i32,
+    first: Option<&mut i32>,
+    last: Option<&mut i32>,
+) -> bool {
     let first_ptr = first.map_or(ptr::null_mut(), |r| r);
     let last_ptr = last.map_or(ptr::null_mut(), |r| r);
     crate::fold::retired::entry_hasFolding(w.as_ptr(), line, first_ptr, last_ptr)

@@ -52,11 +52,9 @@ pub unsafe fn reovim_find_ident_at_pos(
             .cast();
         let line = crate::storage::memline::reovim_ml_get_buf(buffer, lnum);
         // 'iskeyword' always comes from the current buffer, even for another window.
-        let chartab = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::normal_mode::host::current_buf(),
-        )
-        .field(reovim_state::typed_refs::buf::CHARTAB)
-        .cast::<u64>();
+        let chartab = crate::cursor::curbuf()
+            .field_ptr(reovim_state::typed_refs::buf::CHARTAB)
+            .cast::<u64>();
         let class = |p| {
             crate::unicode::reovim_mb_class(
                 p,
@@ -473,11 +471,9 @@ pub fn reovim_nv_ident(cap: &mut Command) {
                 return;
             }
         }
-        let local: *const u8 = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::normal_mode::host::current_buf(),
-        )
-        .read(reovim_state::typed_refs::buf::KEYWORD_PROGRAM)
-        .cast_const();
+        let local: *const u8 = crate::cursor::curbuf()
+            .read(reovim_state::typed_refs::buf::KEYWORD_PROGRAM)
+            .cast_const();
         let kp = if *local == 0 {
             reovim_base::option_values::KEYWORDPRG
                 .read()
@@ -525,11 +521,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
             skip = offset;
         } else if key == i32::from(b']') {
             command.extend_from_slice(b"tselect ");
-        } else if reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::normal_mode::host::current_buf(),
-        )
-        .read(reovim_state::typed_refs::buf::HELP)
-        {
+        } else if crate::cursor::curbuf().read(reovim_state::typed_refs::buf::HELP) {
             command.extend_from_slice(b"help! ");
         } else if g {
             command.extend_from_slice(b"tjump ");

@@ -49,13 +49,13 @@ fn curbuf_live_mut<'a>() -> LiveBufferMut<'a> {
 }
 
 #[inline]
-fn curwin_ref() -> WindowRef {
-    curwin_live().raw()
+fn curwin_ref<'a>() -> LiveWindow<'a> {
+    curwin_live()
 }
 
 #[inline]
-fn curbuf_ref() -> BufferRef {
-    curbuf_live().raw()
+fn curbuf_ref<'a>() -> LiveBuffer<'a> {
+    curbuf_live()
 }
 
 #[inline]
@@ -289,7 +289,7 @@ enum BlockScanTarget<'a> {
 }
 
 fn scan_block_columns(
-    win: WindowRef,
+    win: LiveWindow<'_>,
     context: &mut crate::decoration::CharacterSizeContext,
     target: BlockScanTarget<'_>,
 ) -> BlockWidthScan {

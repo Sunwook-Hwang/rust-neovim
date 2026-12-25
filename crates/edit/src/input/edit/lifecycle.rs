@@ -279,11 +279,7 @@ pub fn reovim_replace_do_bs(limit: i32) {
                 update_cursor(|pos| {
                     crate::cursor::plines::vcol(win, pos, None, Some(&mut start_column), None);
                 });
-                original_cells = cell_width(
-                    *crate::input::buffer::buffer_hf::current_window(),
-                    cursor_text(),
-                    start_column,
-                );
+                original_cells = cell_width(crate::cursor::curwin(), cursor_text(), start_column);
             }
             reovim_del_char_after_col(limit);
             if mode & 0x200 != 0 {
@@ -296,11 +292,7 @@ pub fn reovim_replace_do_bs(limit: i32) {
                 let mut column = start_column;
                 let mut index = 0;
                 while index < inserted_length {
-                    column += cell_width(
-                        *crate::input::buffer::buffer_hf::current_window(),
-                        p.add(index as usize),
-                        column,
-                    );
+                    column += cell_width(crate::cursor::curwin(), p.add(index as usize), column);
                     // Native counts cluster bytes from the original p on each iteration.
                     index += crate::grapheme::reovim_utfc_ptr2len(
                         p,
@@ -333,6 +325,6 @@ pub fn reovim_backspace_until_column(column: i32) {
     }
 }
 
-pub(crate) use crate::cursor::plines::reovim_getvcol as virtual_column;
-pub(crate) use crate::cursor::plines::reovim_win_chartabsize as cell_width;
+pub(crate) use crate::cursor::plines::chartabsize as cell_width;
+pub(crate) use crate::cursor::plines::vcol as virtual_column;
 pub(crate) use crate::cursor::reovim_getviscol as visual_column;

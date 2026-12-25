@@ -136,7 +136,7 @@ pub(crate) fn reovim_win_line(
         let mut vars = LineVars::for_line(n, info, start_row);
         let line = ptr::addr_of_mut!(vars);
         let buffer = *win_ref.field(reovim_state::typed_refs::win::BUFFER);
-        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer).as_live();
         let draw_text = !concealed && n != buf_ref.line_count() + 1;
         let mut preparation = prepare::State {
             extra: false,
@@ -903,7 +903,7 @@ pub(crate) fn reovim_win_line(
                     eol::reovim_winline_eol_finish(
                         win_ref,
                         &mut *line,
-                        buf_ref,
+                        buf_ref.raw(),
                         start_row,
                         start_column,
                         width,

@@ -1789,7 +1789,7 @@ pub(crate) mod host {
     #[inline]
     pub(super) fn changed_line(win: WindowRef) {
         win_flags_and_not(
-            win,
+            live_ref(win),
             crate::cursor::VALID_WROW
                 | crate::cursor::VALID_WCOL
                 | crate::cursor::VALID_VIRTCOL
@@ -1866,7 +1866,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn with_buf_line<R>(buffer: BufferRef, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-        crate::cursor::with_buf_line(buffer, line, f)
+        crate::cursor::with_buf_line(live_ref(buffer), line, f)
     }
 
     pub(crate) use crate::value::mbyte::reovim_mb_islower as is_lower;
@@ -2354,7 +2354,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn validate_cursor(win: WindowRef) {
-        crate::cursor::viewport::validate_cursor_win(win);
+        crate::cursor::viewport::validate_cursor_win(live_ref(win));
     }
 
     #[inline]
@@ -2542,8 +2542,8 @@ pub(crate) mod host {
         let mut current = *pos;
         let mut looped = false;
         let whole = super::compl_state(|s| s.mode.get()) == 3;
-        let line_count = buf_line_count(buffer);
-        let end = if buffer == curbuf() {
+        let line_count = host::live_ref(buffer).line_count();
+        let end = if buffer == curbuf().raw() {
             start
         } else {
             crate::value::mbyte::Position {
@@ -4640,12 +4640,12 @@ fn setup_cpt_sources() {
 fn get_callback_if_cpt_func(bytes: &[u8], index: i32) -> *mut Callback {
     let cur = curbuf();
     match classify_cpt_callback_kind(bytes) {
-        CptCallbackKind::Omni => local_callback(cur, 1),
-        CptCallbackKind::BufferCallback => host::buf_cpt_callbacks_slice(cur)
+        CptCallbackKind::Omni => local_callback(cur.raw(), 1),
+        CptCallbackKind::BufferCallback => host::buf_cpt_callbacks_slice(cur.raw())
             .get_mut(index.max(0) as usize)
             .filter(|cb| !cb.is_none())
             .map_or(ptr::null_mut(), ptr::from_mut),
-        CptCallbackKind::CompleteFunc => local_callback(cur, 0),
+        CptCallbackKind::CompleteFunc => local_callback(cur.raw(), 0),
         CptCallbackKind::None => ptr::null_mut(),
     }
 }
@@ -4888,7 +4888,7 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> Option<BufferRef> {
     if flag == b'w' as i32 {
         let scan_win = compl_state(|s| s.scan_window.get());
         if buffer == cur_buf.as_ptr() || !host::window_valid(scan_win) {
-            compl_state(|s| s.scan_window.set(Some(cur_win)));
+            compl_state(|s| s.scan_window.set(Some(cur_win.raw())));
         }
         loop {
             let cur_scan = compl_state(|s| s.scan_window.get());
@@ -4907,7 +4907,7 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> Option<BufferRef> {
             let lw = host::live_ref(next_win);
             let win_buf = lw.buffer();
             let scanned = win_buf.is_some_and(|b| b.read(host::buf_scanned()));
-            if next_win == cur_win || (!scanned && lw.is_focusable()) {
+            if next_win == cur_win.raw() || (!scanned && lw.is_focusable()) {
                 return win_buf.map(|b| b.raw());
             }
         }
@@ -4921,7 +4921,7 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> Option<BufferRef> {
             .map(|b| b.raw());
         cur = next;
         let bref = cur?;
-        if bref == cur_buf {
+        if bref == cur_buf.raw() {
             return Some(bref);
         }
         let lb = host::live_ref(bref);
@@ -5526,7 +5526,7 @@ fn cpt_only_builtin_word_sources() -> bool {
     let cpt = lb.read_cstr_bytes(host::buf_cpt());
     let has_tagfunc = !lb.read_cstr_bytes(host::buf_tagfunc()).is_empty()
         || reovim_base::option_values::TAGFUNC.first_byte() != 0;
-    let has_thesaurusfunc = !local_function_bytes(cur, 2).is_empty()
+    let has_thesaurusfunc = !local_function_bytes(cur.raw(), 2).is_empty()
         || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0;
     cpt_only_builtin_word_sources_bytes(cpt, has_tagfunc, has_thesaurusfunc)
 }
@@ -5814,7 +5814,7 @@ fn ins_compl_delete(new_leader: bool) {
         crate::storage::change::insert_text(&rem);
         with_cursor_mut(curwin(), |c| c.col = saved_col);
     }
-    host::changed_line(curwin());
+    host::changed_line(curwin().raw());
     host::clear_completed_item();
 }
 
@@ -6713,7 +6713,7 @@ fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
     drop(_lock_guard);
     with_cursor_mut(curwin(), |c| *c = position);
     host::check_cursor(curwin());
-    host::validate_cursor(curwin());
+    host::validate_cursor(curwin().raw());
     let cur = cursor_pos(curwin());
     if cur.line != position.line || cur.col != position.col || cur.extra != position.extra {
         crate::input::buffer::host::error(c"E840: Completion function deleted text");
@@ -7045,7 +7045,7 @@ pub fn reovim_check_compl_option(dictionary: bool) -> bool {
     let fallback_empty = if dictionary {
         host::live_curwin().read(host::win_spell()) == 0
     } else {
-        local_function_bytes(cur, 2).is_empty()
+        local_function_bytes(cur.raw(), 2).is_empty()
             && reovim_base::option_values::THESAURUSFUNC.first_byte() == 0
     };
     if local_empty && global_empty && fallback_empty {
@@ -7075,7 +7075,7 @@ fn get_next_dict_tsr_completion(kind: i32, dictionary: Option<&[u8]>, flags: i32
     let thesaurus = kind == 266;
     let cur = curbuf();
     if thesaurus
-        && (!local_function_bytes(cur, 2).is_empty()
+        && (!local_function_bytes(cur.raw(), 2).is_empty()
             || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0)
     {
         expand_by_function(kind, compl_pattern(), ptr::null_mut());
@@ -7147,7 +7147,7 @@ fn ins_compl_show_filename() {
 
 fn spell_back_to_badword() {
     let previous = cursor_pos(curwin());
-    compl_state(|s| s.spell_bad_len.set(host::spell_previous(curwin())));
+    compl_state(|s| s.spell_bad_len.set(host::spell_previous(curwin().raw())));
     if cursor_pos(curwin()).col != previous.col {
         crate::input::edit::arrow::start_arrow(crate::input::edit::InsertEnd::At(previous));
     }
@@ -7382,7 +7382,7 @@ fn get_userdefined_compl_info(
     host::set_global_i32(host::GlobalI32::InputMode, mode);
     with_cursor_mut(curwin(), |c| *c = position);
     host::check_cursor(curwin());
-    host::validate_cursor(curwin());
+    host::validate_cursor(curwin().raw());
     let cur = cursor_pos(curwin());
     if cur.line != position.line || cur.col != position.col || cur.extra != position.extra {
         crate::input::buffer::host::error(c"E840: Completion function deleted text");
@@ -7418,7 +7418,7 @@ fn get_userdefined_compl_info(
 fn compl_get_info(start: i32, column: i32) -> (i32, bool) {
     let mode = compl_state(|s| s.mode.get());
     let thesaurus = mode == 266
-        && (!local_function_bytes(curbuf(), 2).is_empty()
+        && (!local_function_bytes(curbuf().raw(), 2).is_empty()
             || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0);
     if matches!(mode, 0 | 19) || (mode & 256 != 0 && !thesaurus) {
         let ok = host::with_current_line(|line| get_normal_compl_info(line, start, column) == 1);
@@ -7537,7 +7537,7 @@ fn set_ctrl_x_mode(character: i32) -> bool {
 pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: bool) -> bool {
     let win = curwin();
     let win_buf = host::live_curwin().buffer().map(|b| b.raw());
-    let active = compl_state(|s| s.is_active_in(win, win_buf));
+    let active = compl_state(|s| s.is_active_in(win.raw(), win_buf));
     if preinsert_effect() && active {
         ins_compl_delete(false);
     }
@@ -7766,7 +7766,7 @@ fn ins_compl_start() -> i32 {
     if rc == 0 {
         if matches!(mode, 12 | 13)
             || (mode == 266
-                && (!local_function_bytes(curbuf(), 2).is_empty()
+                && (!local_function_bytes(curbuf().raw(), 2).is_empty()
                     || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0))
         {
             reovim_base::editor_globals::set_did_ai(did_indent);
@@ -7909,7 +7909,7 @@ fn ins_compl_show_statusmsg() {
                 host::show_match_reference(n, compl_state(|s| s.matches.get()));
                 reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[3]);
                 if reovim_base::editor_globals::dollar_vcol() >= 0 {
-                    host::cursor_columns(curwin(), 0);
+                    host::cursor_columns(curwin().raw(), 0);
                 }
             }
         }
@@ -7962,7 +7962,7 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
     let row = lw.read(host::win_row_scan());
     let left = lw.read(host::win_col_scan());
     compl_state(|s| {
-        s.set_active_target(win, win_buf);
+        s.set_active_target(win.raw(), win_buf);
         s.shown_direction.set(s.direction.get());
         s.best_count.set(0);
     });
@@ -8010,7 +8010,7 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
             if super::buffer::reovim_char_avail() {
                 let w = curwin();
                 let wb = host::live_curwin().buffer().map(|b| b.raw());
-                let active = compl_state(|s| s.is_active_in(w, wb));
+                let active = compl_state(|s| s.is_active_in(w.raw(), wb));
                 if preinsert_effect() && active {
                     ins_compl_delete(false);
                     compl_state(|s| s.insertion_end.set(s.column.get()));
@@ -8219,7 +8219,7 @@ fn with_next_word_or_line<R>(
     f: impl FnOnce(NextText<'_>) -> R,
 ) -> Option<R> {
     let col = position.col.max(0) as usize;
-    let line_count = buf_line_count(buffer);
+    let line_count = host::live_ref(buffer).line_count();
     let mode = compl_state(|s| s.mode.get());
     let cont = compl_state(|s| s.continuation.get());
     let g = host::ComplGlobals::read();
@@ -8347,7 +8347,7 @@ fn process_next_cpt_value(
     } else if !skip && !expired && matches!(source, b'b' | b'u' | b'w' | b'U') {
         let next_buf = ins_compl_next_buf(state.get().buffer, i32::from(source));
         state.update(|ns| ns.buffer = next_buf.map_or(ptr::null_mut(), |b| b.as_ptr()));
-        if next_buf == Some(cur) {
+        if next_buf == Some(cur.raw()) {
             let mut scratch = [0u8; 512];
             let (_, consumed) = crate::text::copy_option_part_bytes(&rem_bytes, b",", &mut scratch);
             compl_state(|s| s.advance_next_source(consumed));
@@ -8358,7 +8358,7 @@ fn process_next_cpt_value(
             let lb = host::live_ref(bref);
             if !lb.read(host::buf_memline()).is_null() {
                 compl_state(|s| s.started.set(true));
-                let lcount = buf_line_count(bref);
+                let lcount = lb.line_count();
                 state.update(|ns| {
                     ns.first_position.col = 0;
                     ns.last_position.col = 0;
@@ -8447,7 +8447,7 @@ fn get_next_default_completion(
         return 0;
     };
     let cur = curbuf();
-    let current = buf_ref == cur;
+    let current = buf_ref == cur.raw();
     let fuzzy_collect =
         compl_state(|s| s.continuation.get() & 1 == 0 && fuzzy() && s.length.get() > 0);
     let leader_api = leader_text();
@@ -8512,7 +8512,7 @@ fn get_next_default_completion(
         reovim_base::editor_globals::add_msg_silent(1);
         let indexed = index_query.as_ref().and_then(|query| {
             super::word_index::next_match(
-                buf_ref,
+                host::live_ref(buf_ref),
                 cur,
                 query,
                 (cur_pos.line, cur_pos.col),

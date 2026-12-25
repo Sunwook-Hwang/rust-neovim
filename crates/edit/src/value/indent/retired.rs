@@ -320,11 +320,11 @@ entry!("tabstop_count",entry_tabstop_count,(ts:*mut i32)->i32,crate::regex::reov
 entry!("tabstop_first",entry_tabstop_first,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_first(ts));
 pub(super) use crate::regex::reovim_tabstop_eq as tabstop_eq;
 entry!("get_sw_value",entry_get_sw_value,(b:Buffer)->i32,
-    options::get_sw_value(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)));
+    options::get_sw_value(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live()));
 entry!("get_sw_value_indent",entry_get_sw_value_indent,(b:Buffer,left:bool)->i32,
-    options::get_sw_value_indent(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),left));
+    options::get_sw_value_indent(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live(),left));
 entry!("get_sw_value_col",entry_get_sw_value_col,(b:Buffer,col:i32,left:bool)->i32,
-    options::get_sw_value_col(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),col,left));
+    options::get_sw_value_col(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live(),col,left));
 entry!(safe "get_sts_value",entry_get_sts_value,()->i32,options::get_sts_value());
 entry!(safe "get_indent",entry_get_indent,()->i32,options::get_indent());
 entry!(safe "get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get_indent_lnum(line));

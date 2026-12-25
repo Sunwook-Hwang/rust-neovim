@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, mpsc};
 
-use reovim_state::typed_refs::BufferRef;
+use reovim_state::typed_refs::{BufferRef, LiveBuffer};
 
 const MAX_CACHED_BUFFERS: usize = 64;
 const MAX_ENTRY_BYTES: usize = 8 * 1024 * 1024;
@@ -799,8 +799,8 @@ fn matches_bytewise(pattern: &[u8]) -> bool {
 /// tokenizer does not model); the caller then scans the buffer itself. Both give the same steps,
 /// so they may alternate within one pass. `Some(None)` means the scan has no match left.
 pub(crate) fn next_match(
-    buf: BufferRef,
-    curbuf: BufferRef,
+    buf: LiveBuffer<'_>,
+    curbuf: LiveBuffer<'_>,
     query: &ScanQuery<'_>,
     from: (i32, i32),
     fuzzy_score: impl FnMut(&[u8]) -> i32,
@@ -808,7 +808,7 @@ pub(crate) fn next_match(
 ) -> Option<Option<IndexedMatch>> {
     // The edited buffer stays on the scanner: its changedtick moves on every key, so an index
     // would be rebuilt per keystroke.
-    if buf == curbuf || (query.ignore_case && !query.pattern.is_ascii()) {
+    if buf.raw() == curbuf.raw() || (query.ignore_case && !query.pattern.is_ascii()) {
         return None;
     }
     if !query.fuzzy && !matches_bytewise(query.pattern) {
@@ -822,13 +822,13 @@ pub(crate) fn next_match(
     if query.fuzzy && char_options.0 & crate::value::mbyte::CMP_INTERNAL == 0 {
         return None;
     }
-    let fnum = super::complete::host::buffer_fnum(buf);
-    let changedtick = super::complete::host::buffer_changedtick(buf);
-    let chartab = super::complete::host::buffer_chartab(curbuf);
-    if super::complete::host::buffer_chartab(buf) != chartab {
+    let fnum = super::complete::host::buffer_fnum(buf.raw());
+    let changedtick = super::complete::host::buffer_changedtick(buf.raw());
+    let chartab = super::complete::host::buffer_chartab(curbuf.raw());
+    if super::complete::host::buffer_chartab(buf.raw()) != chartab {
         return None;
     }
-    let line_count = crate::cursor::buf_line_count(buf);
+    let line_count = buf.line_count();
     let prefix_single_cluster = if query.pattern.is_empty() {
         true
     } else if query.pattern.len() <= 16 {
@@ -858,7 +858,7 @@ pub(crate) fn next_match(
             }
             if line_count >= BG_INDEX_MIN_LINES {
                 if !cache.inflight.contains(&job_key)
-                    && let Some(packed_lines) = snapshot_ascii_lines(buf, line_count)
+                    && let Some(packed_lines) = snapshot_ascii_lines(buf.raw(), line_count)
                 {
                     cache.inflight.insert(job_key);
                     let _ = bg_sender().send(BgJob {
@@ -875,7 +875,7 @@ pub(crate) fn next_match(
                     return None;
                 }
             }
-            let new_idx = build_index(buf, curbuf, fnum, changedtick, chartab)?;
+            let new_idx = build_index(buf.raw(), curbuf.raw(), fnum, changedtick, chartab)?;
             if !cache.insert_bounded(key, new_idx) {
                 cache.mark_unindexable(job_key);
                 return None;

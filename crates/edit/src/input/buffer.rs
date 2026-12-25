@@ -1292,30 +1292,20 @@ fn getchar_common(
             let mut column = reovim_base::editor_globals::mouse_col();
             let mut grid = reovim_base::editor_globals::mouse_grid();
             if row >= 0 && column >= 0 {
-                // SAFETY: the windows are live, and the rest are references.
-                let window = unsafe {
-                    crate::cursor::mouse::reovim_mouse_find_win_inner(
-                        &mut grid,
-                        &mut row,
-                        &mut column,
-                    )
-                };
-                if window.is_null() {
+                let Some(window) = crate::cursor::mouse::inner(&mut grid, &mut row, &mut column)
+                else {
                     return;
-                }
+                };
                 let mut line = 0;
-                // SAFETY: `window` was found above and is live.
-                unsafe {
-                    crate::cursor::mouse::reovim_mouse_comp_pos(
-                        window,
-                        &mut row,
-                        &mut column,
-                        &mut line,
-                    );
-                }
+                crate::cursor::mouse::reovim_mouse_comp_pos(
+                    window,
+                    &mut row,
+                    &mut column,
+                    &mut line,
+                );
                 if let Some((zero_idx, win)) = crate::value::window::host::windows_live_iter()
                     .enumerate()
-                    .find(|(_, w)| w.raw().as_ptr() == window.cast())
+                    .find(|(_, w)| w.raw() == window.raw())
                 {
                     let index = (zero_idx + 1) as i64;
                     let handle = win.handle();
