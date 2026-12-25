@@ -642,10 +642,9 @@ macro_rules! entry {
 }
 macro_rules! entry_export {
     ($rust:ident=$symbol:literal,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the retired C entry point's argument, ownership and lifetime contract.
+        /// Retains the retired C entry point's ABI with no caller safety preconditions.
         #[unsafe(export_name=$symbol)]
-        pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*) -> $ret {
+        pub extern "C-unwind" fn $rust($($arg:$ty),*) -> $ret {
             $body
         }
     };
@@ -694,20 +693,9 @@ entry!(entry_nvim_err_write="nvim_err_write",safe,(s:String)->(),err(s));
 entry!(entry_nvim_err_writeln="nvim_err_writeln",safe,(s:String)->(),errln(s));
 entry!(entry_nvim_notify="nvim_notify",(msg:String,level:i64,opts:Dict,a:*mut Arena,e:*mut Error)->Object,notify(msg,level,opts,a,&mut *e));
 // The three legacy line entries were thin relays into the buffer API's Rust kernels.
-macro_rules! buffer_entry {
-    ($rust:ident=$symbol:literal,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the retired C entry point's argument, ownership and lifetime contract.
-        #[unsafe(export_name = $symbol)]
-        pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*) -> $ret {
-            // SAFETY: C API caller satisfies Neovim's legacy buffer entry-point contract.
-            unsafe { $body }
-        }
-    };
-}
-buffer_entry!(entry_buffer_get_line="buffer_get_line",(b:i32,index:i64,a:*mut Arena,e:*mut Error)->String,buffer::legacy_get(b,index,a,&mut *e));
-buffer_entry!(entry_buffer_set_line="buffer_set_line",(b:i32,index:i64,line:String,a:*mut Arena,e:*mut Error)->(),buffer::legacy_set(b,index,line,a,&mut *e));
-buffer_entry!(entry_buffer_del_line="buffer_del_line",(b:i32,index:i64,a:*mut Arena,e:*mut Error)->(),buffer::legacy_del(b,index,a,&mut *e));
+entry_export!(entry_buffer_get_line="buffer_get_line",(b:i32,index:i64,a:*mut Arena,e:*mut Error)->String,buffer::legacy_get(b,index,a,&mut *e));
+entry_export!(entry_buffer_set_line="buffer_set_line",(b:i32,index:i64,line:String,a:*mut Arena,e:*mut Error)->(),buffer::legacy_set(b,index,line,a,&mut *e));
+entry_export!(entry_buffer_del_line="buffer_del_line",(b:i32,index:i64,a:*mut Arena,e:*mut Error)->(),buffer::legacy_del(b,index,a,&mut *e));
 
 #[cfg(test)]
 mod deprecated_safe_tests {
