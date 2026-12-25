@@ -1985,13 +1985,14 @@ fn put_dict(
     }
     dict.size += 1;
 }
-pub unsafe fn group_dict(
+fn group_dict(
     dict: &mut crate::decoration::ApiDict,
     namespace: i32,
     id: i32,
-    arena: *mut crate::script::api_object::UiArena,
+    arena: Option<&mut crate::script::api_object::UiArena>,
 ) -> bool {
-    // SAFETY: `arena` outlives the returned dictionary, and `id` names a valid group.
+    let arena_ptr = arena.map_or(ptr::null_mut(), |a| a as *mut _);
+    // SAFETY: `arena_ptr` outlives the returned dictionary, and `id` names a valid group.
     unsafe {
         let g = host::get_group(id - 1);
         let mut ns = namespace;
@@ -2012,7 +2013,7 @@ pub unsafe fn group_dict(
         } else {
             crate::highlight::core::namespace::ns_get_hl(&mut ns, id, false, g.set != 0)
         });
-        *dict = host::make_dict(arena, host::attribute_dict_size() + 1);
+        *dict = host::make_dict(arena_ptr, host::attribute_dict_size() + 1);
         if attr.rgb_ae_attr & 0x2000 != 0 {
             put_dict(
                 dict,
@@ -2025,20 +2026,19 @@ pub unsafe fn group_dict(
         }
         if link > 0 {
             debug_assert!(link <= host::groups_len());
-            let name = host::get_group(link - 1).name;
-            let size = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
+            let (data, size) = host::group_name_ptr_len(link - 1);
             put_dict(
                 dict,
                 c"link",
                 crate::decoration::ApiObject {
                     kind: 4,
                     data: crate::decoration::ApiData {
-                        string: crate::decoration::ApiString { data: name, size },
+                        string: crate::decoration::ApiString { data, size },
                     },
                 },
             );
         }
-        let mut cterm = host::make_dict(arena, host::attribute_dict_size());
+        let mut cterm = host::make_dict(arena_ptr, host::attribute_dict_size());
         crate::highlight::core::dictionary::hlattrs2dict(dict, ptr::null_mut(), attr, true, true);
         crate::highlight::core::dictionary::hlattrs2dict(dict, &mut cterm, attr, false, true);
         if cterm.size != 0 {
@@ -2065,9 +2065,6 @@ pub unsafe extern "C" fn current_final_id(mut id: i32) -> i32 {
         id
     }
 }
-/// # Safety
-/// ID and namespace follow native highlight lookup contracts; arena outlives the result.
-pub use self::group_dict as reovim_hlgroup2dict;
 /// # Safety
 /// Options follow the native get_highlight keyset; error and arena are native-owned.
 pub unsafe extern "C" fn reovim_ns_get_hl_defs(
@@ -2109,7 +2106,7 @@ pub unsafe extern "C" fn reovim_ns_get_hl_defs(
                 &mut dict,
                 namespace,
                 if link { id } else { current_final_id(id) },
-                arena,
+                arena.as_mut(),
             );
             return dict;
         }
@@ -2120,7 +2117,7 @@ pub unsafe extern "C" fn reovim_ns_get_hl_defs(
         let mut i = 1;
         while i <= host::groups_len() {
             let mut dict = empty_dict();
-            if group_dict(&mut dict, namespace, i, arena) {
+            if group_dict(&mut dict, namespace, i, arena.as_mut()) {
                 let id = if link { i } else { current_final_id(i) };
                 put_dict(
                     &mut result,
