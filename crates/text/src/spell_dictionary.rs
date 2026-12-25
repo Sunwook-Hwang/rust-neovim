@@ -1,5 +1,4 @@
 //! Dictionary lifetime, compound and syllable rules use canonical Rust owners.
-use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
 use crate::spell_files;
 use crate::spell_language::parse;
 use crate::spell_window::{SpellBlock, checks_spelling, owns_block};
@@ -12,7 +11,6 @@ use crate::{
         reovim_upcall_l2s_storage_open_file as storage_open_file,
         reovim_upcall_l3_log_open_memline_err as log_open_memline_err,
         reovim_upcall_l3_os_remove as os_remove,
-        reovim_upcall_l3_regex_free_program as regex_free_program,
     },
 };
 use core::{
@@ -168,21 +166,9 @@ fn reset_rust_fields(slang: &mut Slang) {
     slang.sl_regions[0] = 0;
 }
 
-fn free_regex_program(prog: &mut *mut crate::regex_types::Prog) {
-    if !(*prog).is_null() {
-        // SAFETY: Each non-null prefix/compound program pointer was compiled by `vim_regcomp`.
-        unsafe {
-            regex_free_program(*prog);
-        }
-        *prog = ptr::null_mut();
-    }
-}
-
 pub(crate) fn clear(slang: &mut Slang) {
-    for mut prog in slang.sl_prefprog.drain(..) {
-        free_regex_program(&mut prog);
-    }
-    free_regex_program(&mut slang.sl_compprog);
+    slang.sl_prefprog.clear();
+    slang.sl_compprog = None;
     clear_suggestion(slang);
     reset_rust_fields(slang);
 }
@@ -366,13 +352,12 @@ pub(crate) fn encode_latin1_flags_utf8(flags: &[u8], out: &mut [u8]) -> usize {
 }
 
 pub(crate) fn can_compound(slang: &mut Slang, word: &[u8], flag_bytes: &[u8]) -> bool {
-    if slang.sl_compprog.is_null() {
+    let Some(prog) = slang.sl_compprog.as_mut() else {
         return false;
-    }
+    };
     let mut encoded = [0u8; 508];
     let _ = encode_latin1_flags_utf8(flag_bytes, &mut encoded);
-    // SAFETY: `sl_compprog` is a live compiled regex and `encoded` is NUL-terminated.
-    if !unsafe { regex_exec_program(&mut slang.sl_compprog, false, encoded.as_ptr(), 0) } {
+    if !CStr::from_bytes_until_nul(&encoded).is_ok_and(|s| prog.is_match(s)) {
         return false;
     }
     if slang.sl_compsylmax < 254
@@ -448,10 +433,9 @@ pub(crate) fn prefix(
         if id != value & 255 || (flags & 0x100 != 0 && value & 0x0200_0000 != 0) {
             continue;
         }
-        let prog = &mut slang.sl_prefprog[(((value as u32) >> 8) & 0xffff) as usize];
-        if !(*prog).is_null() {
-            // SAFETY: `*prog` is a compiled prefix regex and `word` is NUL-terminated.
-            if !unsafe { regex_exec_program(prog, false, word, 0) } {
+        if let Some(prog) = slang.sl_prefprog[(((value as u32) >> 8) & 0xffff) as usize].as_mut() {
+            // SAFETY: `word` is a NUL-terminated C string from the spell lookup caller.
+            if !unsafe { prog.is_match_at(word) } {
                 continue;
             }
         } else if required {

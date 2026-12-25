@@ -1,5 +1,6 @@
 //! Binary spell sections and tries keep the Native stream and dictionary ownership contracts.
 use crate::{
+    regex_engine::CompiledRegex,
     spell_affix::{FormatArg, semsg_fmt, smsg_fmt},
     spell_characters::{Table, did_set_spelltab, spelltab},
     spell_dictionary as dictionary,
@@ -7,14 +8,13 @@ use crate::{
     spell_wordfile::{CFileGuard, verbose_level},
     upcalls::{
         reovim_upcall_l3_verbose_enter as verbose_enter,
-        reovim_upcall_l3_verbose_leave as verbose_leave,
-        reovim_upcall_l3_vim_regcomp as vim_regcomp, reovim_upcall_rt_estack_pop as estack_pop,
+        reovim_upcall_l3_verbose_leave as verbose_leave, reovim_upcall_rt_estack_pop as estack_pop,
         reovim_upcall_rt_estack_push as estack_push,
     },
 };
 use core::{
     ffi::{CStr, c_void},
-    mem, ptr,
+    mem,
 };
 use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
 use reovim_base::{
@@ -322,7 +322,7 @@ fn prefcond(r: &mut Reader, slang: &mut Slang) -> i32 {
     if n <= 0 {
         return FORM;
     }
-    slang.sl_prefprog = vec![ptr::null_mut(); n as usize];
+    slang.sl_prefprog = (0..n as usize).map(|_| None).collect();
     for slot in &mut slang.sl_prefprog {
         let z = r.byte();
         if !(0..254).contains(&z) {
@@ -336,8 +336,9 @@ fn prefcond(r: &mut Reader, slang: &mut Slang) -> i32 {
                 return res;
             }
             b[z as usize + 1] = 0;
-            // SAFETY: `b` is a NUL-terminated regex pattern; `vim_regcomp` runs on the main thread.
-            *slot = unsafe { vim_regcomp(b.as_ptr(), 3).cast() };
+            *slot = CStr::from_bytes_until_nul(&b)
+                .ok()
+                .and_then(|pat| CompiledRegex::compile(pat, 3));
         }
     }
     0
@@ -633,9 +634,10 @@ fn compound(r: &mut Reader, slang: &mut Slang, len: i32) -> i32 {
         Ok(p) => p,
         Err(err) => return err,
     };
-    // SAFETY: `pat` is NUL-terminated by `parse_compound_spec`; `vim_regcomp` runs on the main thread.
-    slang.sl_compprog = unsafe { vim_regcomp(pat.as_ptr(), 7).cast() };
-    if slang.sl_compprog.is_null() { FORM } else { 0 }
+    slang.sl_compprog = CStr::from_bytes_until_nul(&pat)
+        .ok()
+        .and_then(|pat| CompiledRegex::compile(pat, 7));
+    if slang.sl_compprog.is_none() { FORM } else { 0 }
 }
 
 struct ParsedCompoundSpec {

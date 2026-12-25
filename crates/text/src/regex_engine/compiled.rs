@@ -31,6 +31,15 @@ impl CompiledRegex {
         !self.m.prog.is_null() && vim_regexec_string(&mut self.m, line.as_ptr().cast(), 0, false)
     }
 
+    /// [`Self::is_match`] in the text at `line` without measuring it first: a word condition reads
+    /// a few bytes of what can be a very long line.
+    ///
+    /// # Safety
+    /// `line` is NUL-terminated.
+    pub(crate) unsafe fn is_match_at(&mut self, line: *const u8) -> bool {
+        !self.m.prog.is_null() && vim_regexec_string(&mut self.m, line, 0, false)
+    }
+
     /// Vim's `do_string_sub()`: `text` with the first match, or every match when `all`, replaced by
     /// `new`. `None` when nothing matches or a replacement gives an error.
     pub fn substitute(&mut self, text: &CStr, new: Replacement<'_>, all: bool) -> Option<Vec<u8>> {

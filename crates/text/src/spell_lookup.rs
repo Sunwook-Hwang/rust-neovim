@@ -306,7 +306,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                 continue;
             }
             let ends_word = if word(input.add(length as usize), m.mi_win.as_ptr()) {
-                if (*p).sl_compprog.is_null() && !(*p).sl_nobreak {
+                if (*p).sl_compprog.is_none() && !(*p).sl_nobreak {
                     continue;
                 }
                 false

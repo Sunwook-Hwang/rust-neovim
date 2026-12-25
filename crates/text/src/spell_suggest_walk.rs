@@ -676,7 +676,7 @@ fn trie_walk(
                             if ((*sp).complen == (*sp).compsplit && was_banned(su, pword))
                                 || was_banned(su, preword)
                             {
-                                if (*slang).sl_compprog.is_null() {
+                                if (*slang).sl_compprog.is_none() {
                                     break 'again;
                                 }
                                 // the word so far was banned but we may try compounding
@@ -807,7 +807,7 @@ fn trie_walk(
                             let wlen = i32::from((*sp).twordlen) - i32::from((*sp).splitoff);
                             if !soundfold
                                 && !(*slang).sl_nocompoundsugs
-                                && !(*slang).sl_compprog.is_null()
+                                && (*slang).sl_compprog.is_some()
                                 && (flags as u32 >> 24) != 0
                                 && wlen >= (*slang).sl_compminlen
                                 && ((*slang).sl_compminlen == 0
