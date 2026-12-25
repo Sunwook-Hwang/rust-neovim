@@ -181,53 +181,12 @@ enum Status {
     Malformed,
 }
 
+use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
 pub(crate) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
 };
 use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
 use crate::runtime_rs::uv::error::UvError;
-/// `&curbuf`
-const CURBUF: *const Native = crate::startup::globals_retired::curbuf
-    .get()
-    .cast_const()
-    .cast();
-use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
-#[allow(non_snake_case)]
-unsafe extern "C" fn KeyDict__shada_search_pat_get_field(
-    str_: *const u8,
-    len: usize,
-) -> *mut crate::event::unpacker::Field {
-    // SAFETY: `reovim_ui::api::dispatch_retired::KeyDict__shada_search_pat_get_field` returns a layout-compatible field descriptor pointer.
-    unsafe {
-        reovim_ui::api::dispatch_retired::KeyDict__shada_search_pat_get_field(str_, len).cast()
-    }
-}
-#[allow(non_snake_case)]
-unsafe extern "C" fn KeyDict__shada_mark_get_field(
-    str_: *const u8,
-    len: usize,
-) -> *mut crate::event::unpacker::Field {
-    // SAFETY: `reovim_ui::api::dispatch_retired::KeyDict__shada_mark_get_field` returns a layout-compatible field descriptor pointer.
-    unsafe { reovim_ui::api::dispatch_retired::KeyDict__shada_mark_get_field(str_, len).cast() }
-}
-#[allow(non_snake_case)]
-unsafe extern "C" fn KeyDict__shada_register_get_field(
-    str_: *const u8,
-    len: usize,
-) -> *mut crate::event::unpacker::Field {
-    // SAFETY: `reovim_ui::api::dispatch_retired::KeyDict__shada_register_get_field` returns a layout-compatible field descriptor pointer.
-    unsafe { reovim_ui::api::dispatch_retired::KeyDict__shada_register_get_field(str_, len).cast() }
-}
-#[allow(non_snake_case)]
-unsafe extern "C" fn KeyDict__shada_buflist_item_get_field(
-    str_: *const u8,
-    len: usize,
-) -> *mut crate::event::unpacker::Field {
-    // SAFETY: `reovim_ui::api::dispatch_retired::KeyDict__shada_buflist_item_get_field` returns a layout-compatible field descriptor pointer.
-    unsafe {
-        reovim_ui::api::dispatch_retired::KeyDict__shada_buflist_item_get_field(str_, len).cast()
-    }
-}
 fn msg(id: Message) -> &'static CStr {
     (retired::io().message)(id as i32)
 }

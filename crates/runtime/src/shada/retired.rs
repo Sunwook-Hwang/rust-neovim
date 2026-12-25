@@ -1,15 +1,10 @@
 //! Direct C entry points and host layouts for retired `shada.c`.
 use super::{
-    Host, KeyDict__shada_buflist_item_get_field, KeyDict__shada_mark_get_field,
-    KeyDict__shada_register_get_field, KeyDict__shada_search_pat_get_field,
-    emit::Layout as WriteLayout, merge::FileMarks, restore::Layout as RestoreLayout,
-    snapshots::Layout as SnapshotsLayout, write_file::Info,
+    Host, merge::FileMarks, restore::Layout as RestoreLayout, snapshots::Layout as SnapshotsLayout,
+    write_file::Info,
 };
 use crate::{filesystem::fileinfo, value::mbyte::Position};
-use core::{
-    ffi::c_char,
-    mem::{offset_of, size_of},
-};
+use core::mem::{offset_of, size_of};
 use std::sync::OnceLock;
 
 use reovim_base::paths::MAXPATHL;
@@ -143,17 +138,7 @@ pub(super) fn file_info(path: &core::ffi::CStr) -> Option<Info> {
 
 static IO: OnceLock<Host> = OnceLock::new();
 static SNAPSHOTS: OnceLock<SnapshotsLayout> = OnceLock::new();
-static WRITE_LAYOUT: OnceLock<WriteLayout> = OnceLock::new();
 static RESTORE: OnceLock<RestoreLayout> = OnceLock::new();
-
-pub(super) fn parser_hash(kind: usize) -> crate::event::unpacker::Hash {
-    match kind {
-        0 => KeyDict__shada_search_pat_get_field,
-        1 => KeyDict__shada_mark_get_field,
-        2 => KeyDict__shada_register_get_field,
-        _ => KeyDict__shada_buflist_item_get_field,
-    }
-}
 
 pub(super) fn io() -> &'static Host {
     IO.get_or_init(|| Host {
@@ -173,13 +158,6 @@ pub(super) fn snapshots() -> &'static SnapshotsLayout {
         additional: crate::value::window::BUFFER_ADDITIONAL,
         timestamp: offset_of!(FileMarks, timestamp),
         reg_index: op_reg_index,
-    })
-}
-
-pub(super) fn write_layout() -> &'static WriteLayout {
-    WRITE_LAYOUT.get_or_init(|| WriteLayout {
-        win_next: crate::value::window::WIN_NEXT,
-        win_pos: crate::value::window::host::win_cursor(),
     })
 }
 
