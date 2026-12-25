@@ -2,9 +2,8 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::imp::{
-    Close, Create, Handle, Layout, Resize, reovim_os_conpty_free, reovim_os_conpty_init,
-    reovim_os_conpty_set_size, reovim_os_conpty_spawn, reovim_os_dyn_conpty_init,
-    reovim_os_has_conpty_working,
+    Close, Create, Layout, Resize, reovim_os_conpty_init, reovim_os_conpty_set_size,
+    reovim_os_conpty_spawn, reovim_os_dyn_conpty_init, reovim_os_has_conpty_working,
 };
 use reovim_base::SyncCell;
 
@@ -31,7 +30,3 @@ pub use super::imp::{
     reovim_os_conpty_spawn as os_conpty_spawn, reovim_os_dyn_conpty_init as os_dyn_conpty_init,
     reovim_os_has_conpty_working as os_has_conpty_working,
 };
-
-pub unsafe extern "C" fn os_conpty_free(data: Handle) {
-    unsafe { reovim_os_conpty_free(data) }
-}
