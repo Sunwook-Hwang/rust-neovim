@@ -11,7 +11,7 @@ use crate::allocation::reovim_xfree;
 use crate::garray::{GArray, clear, grow, reovim_ga_init};
 use crate::options::{field, load};
 use crate::paths::retired::entry_path_full_compare as path_full_compare;
-use crate::value::window::{reovim_buf_set_name, reovim_buflist_add, reovim_buflist_findnr};
+use crate::value::window::{reovim_buf_set_name, reovim_buflist_add};
 use core::{
     ffi::c_void,
     ptr,
@@ -353,18 +353,37 @@ fn with_global_list<R>(h: &Host, f: impl FnOnce(&ArgList) -> R) -> Option<R> {
     unsafe { h.global.as_ref() }.map(f)
 }
 
+/// Resolves the live buffer for `number`, matching `buflist_findnr` (`0` -> current window's alternate buffer).
+fn find_entry_buffer<'a>(number: i32) -> Option<reovim_state::typed_refs::LiveBuffer<'a>> {
+    let lookup = if number == 0 {
+        crate::value::window::host::curwin_live()
+            .map_or(0, |w| w.read(reovim_state::typed_refs::win::ALT_FNUM))
+    } else {
+        number
+    };
+    reovim_base::buffer_store::BufferNumber::from(lookup).get()
+}
+
 /// Resolves the display filename pointer for an `Entry`, preferring its buffer's `FNAME`.
 pub(super) fn entry_name(entry: &Entry) -> *mut u8 {
-    // SAFETY: `reovim_buflist_findnr` returns null or a live `buf_T*` on the editor main thread.
-    if let Some(buf) = unsafe {
-        reovim_state::typed_refs::LiveBuffer::from_raw(reovim_buflist_findnr(entry.buf_number()))
-    } {
+    if let Some(buf) = find_entry_buffer(entry.buf_number()) {
         let name = buf.read(reovim_state::typed_refs::buf::FNAME);
         if !name.is_null() {
             return name;
         }
     }
     entry.name_ptr()
+}
+
+/// Resolves the display filename bytes for an `Entry`, preferring its buffer's `FNAME`.
+pub(super) fn entry_name_bytes(entry: &Entry) -> Option<&[u8]> {
+    let name = entry_name(entry);
+    if name.is_null() {
+        None
+    } else {
+        // SAFETY: Main-thread argument list entries hold NUL-terminated filenames when non-null.
+        Some(unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() })
+    }
 }
 
 fn reovim_arglist_check_locked(h: &Host) -> i32 {
