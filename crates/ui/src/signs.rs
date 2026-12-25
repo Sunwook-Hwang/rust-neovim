@@ -224,10 +224,6 @@ const REDRAW_INVALID: i32 = 40;
 /// `HLF_D`
 const DISPLAY_HIGHLIGHT: i32 = 5;
 #[inline(always)]
-pub(super) fn host_fold_open() -> unsafe extern "C-unwind" fn() {
-    retired::foldOpenCursor
-}
-#[inline(always)]
 pub(super) fn host_expand_offsets() -> [usize; 2] {
     [8, 0]
 }
@@ -534,13 +530,7 @@ pub(crate) fn sign_define_by_name(name: &CStr, attrs: SignDefineAttrs<'_>, prior
             if let Some(buf) = win.buffer()
                 && buf_has_signs(buf.raw())
             {
-                // SAFETY: `buf` is the live buffer of a live window on the main editor thread.
-                unsafe {
-                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(
-                        buf.as_ptr(),
-                        REDRAW_INVALID,
-                    );
-                }
+                crate::screen::reovim_redraw_buf_later(buf.raw(), REDRAW_INVALID);
             }
         }
     }
@@ -627,15 +617,13 @@ pub(crate) unsafe fn put_text(dict: *mut Dict, key: &CStr, text: *const u8) {
 
 /// Copy of the name of highlight group `id`, `NONE` when it has none.
 fn highlight_name(id: i32) -> Vec<u8> {
-    // SAFETY: The group table is live on the main thread; the name is copied before
-    // anything can change the table.
-    unsafe {
-        let name = highlight_group::reovim_get_highlight_name_ext(id - 1, false);
-        if name.is_null() {
-            b"NONE".to_vec()
-        } else {
-            CStr::from_ptr(name.cast()).to_bytes().to_vec()
-        }
+    let name = highlight_group::reovim_get_highlight_name_ext(id - 1, false);
+    if name.is_null() {
+        b"NONE".to_vec()
+    } else {
+        // SAFETY: Non-null pointer returned by `reovim_get_highlight_name_ext` is a live
+        // NUL-terminated highlight group name on the main editor thread; copied immediately.
+        unsafe { CStr::from_ptr(name.cast()).to_bytes().to_vec() }
     }
 }
 
@@ -1065,10 +1053,6 @@ fn sign_get_placed_info_dict_mut<'a>(mark: crate::marktree::Key) -> value::DictM
     dict
 }
 
-pub(crate) fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> *mut Dict {
-    sign_get_placed_info_dict_mut(mark).into_raw()
-}
-
 const SIGN_META_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
 
 /// Sign marks of `buffer` in namespace `ns` (`u32::MAX`: every namespace), restricted to
@@ -1204,7 +1188,8 @@ pub(crate) fn sign_jump(id: i32, group: Option<&CStr>, buffer: BufferRef) -> i32
         report_invalid_id(id);
         return -1;
     }
-    // SAFETY: `buffer` is a live `BufferRef` and window/cmdline upcalls run on the main editor thread.
+    // SAFETY: `buffer` is a live `BufferRef`; `reovim_upcall_l5c_check_cursor_lnum` and
+    // `buffer.as_live()` run on the main editor thread.
     unsafe {
         if !value::window::reovim_buf_jump_open_win(buffer.as_ptr()).is_null() {
             let mut win = crate::value::window::host::curwin_live_mut()
@@ -1230,8 +1215,8 @@ pub(crate) fn sign_jump(id: i32, group: Option<&CStr>, buffer: BufferRef) -> i32
                 core::ffi::CStr::from_bytes_until_nul(&cmd).unwrap_or_default(),
             );
         }
-        (host_fold_open())();
     }
+    crate::fold::reovim_fold_open_cursor();
     line
 }
 
