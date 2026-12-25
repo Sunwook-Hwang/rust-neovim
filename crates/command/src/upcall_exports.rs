@@ -143,8 +143,8 @@ e!(reovim_upcall_l4e_autowrite, (a: V, b: B) -> N, ecr::retired_autowrite(a, b))
 e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, crate::value::expression::evaluator::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(a.cast()), b, c));
 
 e!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, cm::ex_cmds_retired::retired_skip_vimgrep_pat(a, b, c));
-e!(reovim_upcall_l4e_cmd_get_arglist_name, (a: &reovim_base::expand::Expand, b: N) -> *mut u8, crate::arglist::retired::get_arglist_name(a, b));
-e!(reovim_upcall_l4e_cmd_get_command_name, (a: &reovim_base::expand::Expand, b: N) -> *mut u8, cm::ex_docmd_retired::get_command_name(a, b));
+e_safe!(reovim_upcall_l4e_cmd_get_arglist_name, (a: &reovim_base::expand::Expand, b: N) -> *mut u8, crate::arglist::retired::get_arglist_name(a, b));
+e_safe!(reovim_upcall_l4e_cmd_get_command_name, (a: &reovim_base::expand::Expand, b: N) -> *mut u8, cm::ex_docmd_retired::get_command_name(a, b));
 e_safe!(
     reovim_upcall_l4e_cmd_handle_did_throw,
     (),
