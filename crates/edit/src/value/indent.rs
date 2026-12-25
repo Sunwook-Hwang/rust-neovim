@@ -65,6 +65,7 @@ use crate::cursor::field;
 use crate::cursor::load;
 use crate::cursor::{curbuf, replace_curbuf_line, with_buf_line, with_line_walker};
 use crate::search::patterns::find_match_limit;
+use crate::storage::memline::splice_line;
 use crate::value::operators::XmallocLineBuf;
 use reovim_base::live_state::{command_modifiers, mode_state, replace_mode_state};
 use reovim_base::window_cursor::{
@@ -963,15 +964,16 @@ fn build_copied_indent(
     out
 }
 
+/// `indent` takes the place of the first `old_offset` bytes of the line.
 struct IndentBuildResult {
-    line: Vec<u8>,
+    indent: Vec<u8>,
     indent_len: i32,
     skipcols: i32,
     old_offset: i32,
     new_offset: i32,
 }
 
-/// Plans and constructs the NUL-terminated re-indented line for `set_indent` in pure Safe Rust.
+/// Plans and constructs the new indent of a line for `set_indent` in pure Safe Rust.
 /// Returns `None` if the line already has the requested indent and `keep_existing` is false.
 fn plan_and_build_indent(
     size: i32,
@@ -1112,9 +1114,9 @@ fn plan_and_build_indent(
     }
     let new_offset = out.len() as i32;
     let old_offset = tail_start as i32;
-    out.extend_from_slice(&oldline[tail_start..]);
+    assert!(out.len() + oldline.len() - tail_start < i32::MAX as usize);
     Some(IndentBuildResult {
-        line: out,
+        indent: out,
         indent_len: new_offset,
         skipcols,
         old_offset,
@@ -1139,14 +1141,6 @@ fn build_retab_line(
     out
 }
 
-/// Pure Safe Rust builder combining a copied indent prefix with an existing line.
-fn build_copied_indent_line(indent: &[u8], line: &[u8]) -> XmallocLineBuf {
-    let mut out = XmallocLineBuf::with_capacity(indent.len() + line.len());
-    out.push_slice(indent);
-    out.push_slice(line);
-    out
-}
-
 fn copy_indent(size: i32, src_bytes: &[u8]) -> bool {
     let buffer = current_buffer();
     let ts = buffer.read(buf::TABSTOP_VALUE);
@@ -1156,10 +1150,7 @@ fn copy_indent(size: i32, src_bytes: &[u8]) -> bool {
         crate::render::tabstop_padding(col, ts, Some(vts))
     });
     let lnum = cursor().line;
-    let line = with_buf_line(curbuf(), lnum, |text| {
-        build_copied_indent_line(&indent, text)
-    });
-    replace_curbuf_line(lnum, line);
+    splice_line(&mut current_buffer_mut(), lnum, 0..0, &indent);
     set_cursor_col(indent.len() as i32);
     true
 }
@@ -1242,10 +1233,10 @@ fn set_indent(size: i32, flags: i32) -> bool {
     }) else {
         return false;
     };
-    assert!(built.line.len() < i32::MAX as usize);
     let result = flags & 4 == 0 || retired::u_savesub(lnum) == 1;
     if result {
-        replace_curbuf_line(lnum, XmallocLineBuf::from_vec(built.line));
+        let old = 0..built.old_offset as usize;
+        splice_line(&mut current_buffer_mut(), lnum, old, &built.indent);
         if flags & 8 == 0 {
             retired::native_edit_splice(
                 lnum - 1,
@@ -1962,7 +1953,7 @@ mod tests {
 
         // Replace spaces with tabs when et=false.
         let r = super::plan_and_build_indent(6, b"  foo", false, false, false, fixed_ts).unwrap();
-        assert_eq!(r.line, b"\t  foo");
+        assert_eq!(r.indent, b"\t  ");
         assert_eq!(r.indent_len, 3);
         assert_eq!(r.old_offset, 2);
         assert_eq!(r.new_offset, 3);
@@ -1970,14 +1961,14 @@ mod tests {
 
         // Preserve existing tab prefix with et=true.
         let r2 = super::plan_and_build_indent(6, b"\tfoo", true, true, false, fixed_ts).unwrap();
-        assert_eq!(r2.line, b"\t  foo");
+        assert_eq!(r2.indent, b"\t  ");
         assert_eq!(r2.indent_len, 3);
         assert_eq!(r2.skipcols, 1);
         assert_eq!(r2.old_offset, 1);
 
         // keep_existing (flags & 2 != 0) prepends indent without stripping original whitespace.
         let r3 = super::plan_and_build_indent(4, b"  foo", true, false, true, fixed_ts).unwrap();
-        assert_eq!(r3.line, b"      foo");
+        assert_eq!(r3.indent, b"    ");
         assert_eq!(r3.indent_len, 4);
         assert_eq!(r3.old_offset, 0);
     }
