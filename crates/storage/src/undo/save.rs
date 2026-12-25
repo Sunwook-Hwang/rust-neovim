@@ -1,6 +1,5 @@
 //! Undo saves keep branching and duplicate-line coalescing inside Rust.
 use super::*;
-use reovim_base::window_cursor::cursor;
 // `buf_T` field offset (buffer_defs.h) retained for external module callers.
 
 /// Outcome of inspecting an existing undo entry during single-line save coalescing.
@@ -145,10 +144,10 @@ pub(crate) fn save_common(
             (*header).walk = 0;
             (*header).entry = ptr::null_mut();
             (*header).bottom_entry = ptr::null_mut();
-            (*header).cursor = cursor();
+            (*header).cursor = *cursor();
             let curwin = current_window_mut().map_or(ptr::null_mut(), |w| w.as_ptr());
             (*header).cursor_column = if crate::upcalls::reovim_upcall_l5i_st_virtual_active(curwin)
-                && cursor().extra > 0
+                && (*cursor()).extra > 0
             {
                 crate::upcalls::reovim_upcall_l5c_getviscol()
             } else {

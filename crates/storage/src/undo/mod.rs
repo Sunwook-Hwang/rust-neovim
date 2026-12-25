@@ -223,6 +223,11 @@ pub(crate) fn current_live_mut<'a>() -> LiveBufferMut<'a> {
 pub(crate) fn current_window_mut<'a>() -> Option<LiveWindowMut<'a>> {
     reovim_base::live_state::current_window_mut()
 }
+pub(crate) fn cursor() -> *mut Position {
+    current_window_mut()
+        .expect("curwin must be live")
+        .field_ptr(win::CURSOR)
+}
 
 /// Effective `'undolevels'` for `b`: the buffer-local value, else the global one.
 pub(crate) fn undo_level(b: LiveBuffer<'_>) -> i64 {

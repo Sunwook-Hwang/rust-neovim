@@ -46,6 +46,10 @@ fn curbuf_mut<'a>() -> LiveBufferMut<'a> {
     reovim_base::live_state::current_buffer_mut().expect("curbuf must be live")
 }
 
+fn cursor() -> *mut Position {
+    curwin().field_ptr(win::CURSOR)
+}
+
 /// Puts spaces up to a cursor that is behind the end of the line, or inside a <Tab>.
 fn visual() {
     if window_cursor::cursor().extra > 0
