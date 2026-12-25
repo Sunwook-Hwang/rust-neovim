@@ -9,12 +9,11 @@ pub(crate) const IO_SIZE: usize = 1025;
 pub(crate) const LINE_SIZE: usize = 512;
 
 struct PathFile {
-    file: *mut c_void,
+    file: Option<super::PathReader>,
     name: *mut u8,
     line: i32,
     matched: bool,
 }
-use crate::ffi::libc_ext::fclose;
 #[inline]
 fn curbuf_ptr_field(field: FieldOffset<BufferTag, *mut u8>) -> *mut u8 {
     crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.read(field))
@@ -110,7 +109,6 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             core::slice::from_raw_parts(pattern, len)
         };
         let mut file_line_buf = vec![0u8; LINE_SIZE];
-        let file_line = file_line_buf.as_mut_ptr();
         let mut matched = empty_match();
         let mut include = empty_match();
         let mut define = empty_match();
@@ -170,7 +168,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 crate::value::window::host::curbuf_live().map_or(0, |b| b.read(buf::LINES));
             end_line = end_line.min(cur_lines);
             let mut line_number = start_line.min(end_line);
-            let mut line = super::state::reovim_search_copy_line(line_number, file_line);
+            let mut line =
+                super::state::reovim_search_copy_line(line_number, file_line_buf.as_mut_ptr());
             'lines: loop {
                 if path_match(&mut include, core::ffi::CStr::from_ptr(line.cast()), 0) {
                     let parent = if current_name == curbuf_ptr_field(buf::FNAME) {
@@ -305,15 +304,11 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         }
                     }
                     if !new_name.is_null() {
-                        let file = crate::filesystem::descriptors::reovim_os_fopen(
-                            new_name,
-                            c"r".as_ptr().cast(),
-                        );
-                        if file.is_null() {
-                            crate::allocation::xfree(new_name.cast());
-                        } else {
+                        if let Some(file) =
+                            super::PathReader::open(core::ffi::CStr::from_ptr(new_name.cast()))
+                        {
                             active.push(PathFile {
-                                file,
+                                file: Some(file),
                                 name: new_name,
                                 line: 0,
                                 matched: false,
@@ -332,6 +327,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     ),
                                 );
                             }
+                        } else {
+                            crate::allocation::xfree(new_name.cast());
                         }
                     }
                 } else {
@@ -461,14 +458,19 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         line_number += 1;
                                         line = super::state::reovim_search_copy_line(
                                             line_number,
-                                            file_line,
+                                            file_line_buf.as_mut_ptr(),
                                         );
                                     } else {
-                                        line = file_line;
-                                        if super::read_path_line(line, active.last().unwrap().file)
+                                        if active
+                                            .last_mut()
+                                            .and_then(|f| f.file.as_mut())
+                                            .is_none_or(|reader| {
+                                                reader.read_line(&mut file_line_buf)
+                                            })
                                         {
                                             break 'completion;
                                         }
+                                        line = file_line_buf.as_mut_ptr();
                                     }
                                     aux = reovim_base::text::reovim_text_skipwhite(line);
                                     already = aux;
@@ -553,11 +555,20 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             shown = true;
                             if !reovim_base::editor_globals::got_int() {
                                 let (file, lnum) = if let Some(last) = active.last_mut() {
-                                    (last.file, &mut last.line as *mut i32)
+                                    (last.file.as_mut(), &mut last.line)
                                 } else {
-                                    (ptr::null_mut(), &mut line_number as *mut i32)
+                                    (None, &mut line_number)
                                 };
-                                show_pat_in_path(line, kind, true, action, file, lnum, match_count);
+                                show_pat_in_path(
+                                    &mut file_line_buf,
+                                    kind,
+                                    true,
+                                    action,
+                                    file,
+                                    lnum,
+                                    match_count,
+                                );
+                                line = file_line_buf.as_mut_ptr();
                                 match_count += 1;
                             }
                             for file in &mut active {
@@ -576,11 +587,20 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     );
                                 } else if action == 1 {
                                     let (file, lnum) = if let Some(last) = active.last_mut() {
-                                        (last.file, &mut last.line as *mut i32)
+                                        (last.file.as_mut(), &mut last.line)
                                     } else {
-                                        (ptr::null_mut(), &mut line_number as *mut i32)
+                                        (None, &mut line_number)
                                     };
-                                    show_pat_in_path(line, kind, shown, action, file, lnum, 1);
+                                    show_pat_in_path(
+                                        &mut file_line_buf,
+                                        kind,
+                                        shown,
+                                        action,
+                                        file,
+                                        lnum,
+                                        1,
+                                    );
+                                    line = file_line_buf.as_mut_ptr();
                                     shown = true;
                                 } else {
                                     if preview != 0 {
@@ -682,13 +702,16 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     break;
                 }
                 while !active.is_empty() && already.is_null() {
-                    line = file_line;
-                    if !super::read_path_line(line, active.last().unwrap().file) {
+                    if !active
+                        .last_mut()
+                        .and_then(|f| f.file.as_mut())
+                        .is_none_or(|reader| reader.read_line(&mut file_line_buf))
+                    {
+                        line = file_line_buf.as_mut_ptr();
                         break;
                     }
                     let mut file = active.pop().unwrap();
-                    fclose(file.file);
-                    file.file = ptr::null_mut();
+                    file.file = None;
                     visited.push_front(file);
                     current_name = active
                         .last()
@@ -697,18 +720,21 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 }
                 if let Some(last) = active.last_mut() {
                     last.line += 1;
-                    strip_trailing_crlf(core::slice::from_raw_parts_mut(line, LINE_SIZE));
+                    strip_trailing_crlf(&mut file_line_buf);
+                    line = file_line_buf.as_mut_ptr();
                 } else if already.is_null() {
                     line_number += 1;
                     if line_number > end_line {
                         break;
                     }
-                    line = super::state::reovim_search_copy_line(line_number, file_line);
+                    line = super::state::reovim_search_copy_line(
+                        line_number,
+                        file_line_buf.as_mut_ptr(),
+                    );
                 }
                 already = ptr::null_mut();
             }
             for file in active {
-                fclose(file.file);
                 crate::allocation::xfree(file.name.cast());
             }
             for file in visited {

@@ -2079,66 +2079,63 @@ fn ends_with_backslash(bytes: &[u8]) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn show_pat_in_path(
-    text: *mut u8,
+fn show_pat_in_path(
+    text: &mut [u8],
     kind: i32,
     shown: bool,
     action: i32,
-    file: *mut c_void,
-    line_number: *mut i32,
+    mut file: Option<&mut PathReader>,
+    line_number: &mut i32,
     count: i32,
 ) {
     let mut line_buf = LineBuf::new();
     let mut use_line_buf = false;
-    // SAFETY: Caller passes valid NUL-terminated `text`, optional `FILE*`, and writable `line_number`.
-    unsafe {
-        if shown {
-            message_char(10);
-        } else if reovim_base::editor_globals::msg_silent() == 0 {
-            goto_cmdline(true);
+    if shown {
+        message_char(10);
+    } else if reovim_base::editor_globals::msg_silent() == 0 {
+        goto_cmdline(true);
+    }
+    if reovim_base::editor_globals::got_int() {
+        return;
+    }
+    loop {
+        let line_cstr = if file.is_some() {
+            let len = core::ffi::CStr::from_bytes_until_nul(text)
+                .map_or(text.len(), |s| s.to_bytes().len());
+            trim_path_line_crlf(text, len);
+            core::ffi::CStr::from_bytes_until_nul(text).unwrap_or(c"")
+        } else if use_line_buf {
+            line_buf.cstr()
+        } else {
+            core::ffi::CStr::from_bytes_until_nul(text).unwrap_or(c"")
+        };
+        if action == 4 {
+            path_numbers(count, *line_number);
         }
-        if reovim_base::editor_globals::got_int() {
-            return;
+        print_line(line_cstr);
+        if reovim_base::editor_globals::got_int()
+            || kind != 2
+            || !ends_with_backslash(line_cstr.to_bytes())
+        {
+            break;
         }
-        loop {
-            let line_cstr = if !file.is_null() {
-                let len = crate::garray::string_len(text);
-                let file_slice = core::slice::from_raw_parts_mut(text, len + 1);
-                trim_path_line_crlf(file_slice, len);
-                core::ffi::CStr::from_bytes_until_nul(file_slice).unwrap_or(c"")
-            } else if use_line_buf {
-                line_buf.cstr()
-            } else {
-                core::ffi::CStr::from_ptr(text.cast())
-            };
-            if action == 4 {
-                path_numbers(count, *line_number);
-            }
-            print_line(line_cstr);
-            if reovim_base::editor_globals::got_int()
-                || kind != 2
-                || !ends_with_backslash(line_cstr.to_bytes())
-            {
+        if let Some(reader) = file.as_deref_mut() {
+            if reader.read_line(text) {
                 break;
             }
-            if !file.is_null() {
-                if read_path_line(text, file) {
-                    break;
-                }
-                *line_number += 1;
-            } else {
-                *line_number += 1;
-                let Some(buf) = crate::value::window::host::curbuf_live() else {
-                    break;
-                };
-                if *line_number > buf.read(reovim_base::typed_refs::buf::LINES) {
-                    break;
-                }
-                line_buf.load(buf, *line_number);
-                use_line_buf = true;
+            *line_number += 1;
+        } else {
+            *line_number += 1;
+            let Some(buf) = crate::value::window::host::curbuf_live() else {
+                break;
+            };
+            if *line_number > buf.read(reovim_base::typed_refs::buf::LINES) {
+                break;
             }
-            message_char(10);
+            line_buf.load(buf, *line_number);
+            use_line_buf = true;
         }
+        message_char(10);
     }
 }
 
@@ -4147,8 +4144,6 @@ fn match_col(pos: &mut crate::value::mbyte::Position) -> i32 {
     }
 }
 
-use reovim_storage::filesystem_buffered::errno_ptr;
-
 use crate::os_time::reovim_os_time as time;
 use crate::value::mbyte::reovim_mb_isupper as upper;
 #[inline]
@@ -4361,10 +4356,63 @@ fn path_numbers(count: i32, lnum: i32) {
 fn print_line(line: &core::ffi::CStr) {
     crate::message::msg_prt_line_bytes(line.to_bytes(), false)
 }
-#[inline]
-unsafe fn read_path_line(line: *mut u8, fp: *mut c_void) -> bool {
-    // SAFETY: Caller passes a 512-byte writable `line` buffer and a valid open `FILE*` `fp`.
-    unsafe { crate::fileio::stdio::reovim_fileio_fgets(line, 512, fp, errno_ptr(), 4) }
+/// Buffered RAII reader for include-file traversal (`:ilist`, `:checkpath`, `[I`, `[D`).
+pub(super) struct PathReader {
+    reader: std::io::BufReader<std::fs::File>,
+    scratch: Vec<u8>,
+}
+
+impl PathReader {
+    pub(super) fn open(filename: &core::ffi::CStr) -> Option<Self> {
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt;
+            std::ffi::OsStr::from_bytes(filename.to_bytes())
+        };
+        #[cfg(not(unix))]
+        let path = std::str::from_utf8(filename.to_bytes()).ok()?;
+        let file = std::fs::File::open(path).ok()?;
+        Some(Self {
+            reader: std::io::BufReader::new(file),
+            scratch: Vec::with_capacity(512),
+        })
+    }
+
+    /// Reads one line into `buf`, NUL-terminating it and discarding any tail past `buf.len() - 1`.
+    /// Returns `true` on EOF or I/O error (matching `vim_fgets`).
+    pub(super) fn read_line(&mut self, buf: &mut [u8]) -> bool {
+        read_path_line_from(&mut self.reader, &mut self.scratch, buf)
+    }
+}
+
+fn read_path_line_from(
+    reader: &mut impl std::io::BufRead,
+    scratch: &mut Vec<u8>,
+    buf: &mut [u8],
+) -> bool {
+    use std::io::{BufRead, Read};
+    let Some(max_read) = buf.len().checked_sub(1) else {
+        return true;
+    };
+    if max_read == 0 {
+        buf[0] = 0;
+        return true;
+    }
+    scratch.clear();
+    let n = match reader
+        .by_ref()
+        .take(max_read as u64)
+        .read_until(b'\n', scratch)
+    {
+        Ok(0) | Err(_) => return true,
+        Ok(n) => n,
+    };
+    buf[..n].copy_from_slice(&scratch[..n]);
+    buf[n] = 0;
+    if n == max_read && scratch[n - 1] != b'\n' {
+        let _ = reader.skip_until(b'\n');
+    }
+    false
 }
 #[inline]
 fn short_message(flag: u8) -> bool {
@@ -5242,6 +5290,19 @@ mod tests {
         let n =
             format_search_error_bytes(SearchErrorKind::PatternNotFound(c"needle"), &mut err_buf);
         assert_eq!(&err_buf[..n + 1], b"E486: Pattern not found: needle\0");
+
+        let mut reader = std::io::Cursor::new(b"first\r\n1234567890\nab\0cd\ntail".as_slice());
+        let mut scratch = Vec::new();
+        let mut buf = [0xffu8; 8];
+        assert!(!super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
+        assert_eq!(&buf[..8], b"first\r\n\0");
+        assert!(!super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
+        assert_eq!(&buf[..8], b"1234567\0");
+        assert!(!super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
+        assert_eq!(&buf[..7], b"ab\0cd\n\0");
+        assert!(!super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
+        assert_eq!(&buf[..5], b"tail\0");
+        assert!(super::read_path_line_from(&mut reader, &mut scratch, &mut buf));
 
         let mut src = empty_multi_match();
         src.col = 7;
