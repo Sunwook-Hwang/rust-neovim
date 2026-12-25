@@ -253,13 +253,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                         break 'write;
                     }
                     let mut magic = [0u8; 9];
-                    let len = crate::filesystem_descriptors::reovim_fileio_read_eintr(
-                        fd,
-                        magic.as_mut_ptr(),
-                        9,
-                        crate::filesystem_buffered::errno_ptr(),
-                        4, // EINTR
-                    );
+                    let len = crate::filesystem_descriptors::read_eintr_slice(fd, &mut magic);
                     retired::close(fd);
                     if len < 9 || magic != io::MAGIC {
                         if !name.is_null() || reovim_base::live_state::verbose() > 0 {
