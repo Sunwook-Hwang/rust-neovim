@@ -532,6 +532,9 @@ unsafe fn regular_impl<const DECODED: bool>(
             let mut col = vcol;
             loop {
                 let prev = ci.ptr;
+                // nvim steps with utfc_ptr2len() here: no composing character belongs to an illegal
+                // byte, just as none belongs to a line break.
+                ci.chr.value = if ci.chr.value < 0 { 10 } else { ci.chr.value };
                 ci = next(ci);
                 let c = *ci.ptr;
                 if !(c != 0 && (isbreak(c) || col == vcol || !isbreak(*prev))) {
