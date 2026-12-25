@@ -49,7 +49,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4e_viml_init_simple(a: V, b: V, c
 }
 
 #[unsafe(export_name = "reovim_upcall_l4e_list_version")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_list_version() {
+pub extern "C-unwind" fn reovim_upcall_l4e_list_version() {
     crate::version::retired::list_version()
 }
 #[unsafe(export_name = "reovim_upcall_l4e_min_vim_version")]

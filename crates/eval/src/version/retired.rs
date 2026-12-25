@@ -209,7 +209,7 @@ pub extern "C-unwind" fn list_version() {
     display::reovim_list_version(&info);
 }
 
-pub unsafe extern "C" fn may_show_intro() -> bool {
+pub extern "C" fn may_show_intro() -> bool {
     let live_buf = crate::value::window::host::curbuf_live();
     let live_win = crate::value::window::host::curwin_live();
     let buf_empty = live_buf.is_some_and(crate::value::window::host::is_buffer_empty);
@@ -250,7 +250,7 @@ pub extern "C-unwind" fn intro_message(colon: bool) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_intro(_eap: *mut crate::value::abi_types::Exarg) {
+pub extern "C-unwind" fn ex_intro(_eap: *mut crate::value::abi_types::Exarg) {
     crate::upcalls_l6_screen::reovim_upcall_l6s_clear();
     intro_message(true);
     crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc();
