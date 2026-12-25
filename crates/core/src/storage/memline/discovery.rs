@@ -97,17 +97,10 @@ pub(crate) fn resolve_symlink(name: &CStr) -> Option<CString> {
     native::symlink_error(name);
     None
 }
-/// [`resolve_symlink`] of a nullable name, NUL-terminated for the swap name builders.
-///
-/// # Safety
-/// `name` is null or NUL-terminated.
-unsafe fn symlink_target(name: *const u8) -> Option<Vec<u8>> {
-    if name.is_null() {
-        return None;
-    }
-    // SAFETY: Not null, so NUL-terminated by the caller's contract.
-    let name = unsafe { CStr::from_ptr(name.cast()) };
-    resolve_symlink(name).map(CString::into_bytes_with_nul)
+/// [`resolve_symlink`] of an optional name, NUL-terminated for the swap name builders.
+fn symlink_target(name: Option<&CStr>) -> Option<Vec<u8>> {
+    name.and_then(resolve_symlink)
+        .map(CString::into_bytes_with_nul)
 }
 /// # Safety
 /// Names and directory obey makeswapname's mutable path contracts.
@@ -117,7 +110,7 @@ pub(crate) unsafe fn reovim_storage_make_swap(
 ) -> Option<CString> {
     // SAFETY: Caller passes valid NUL-terminated `name` and `directory` buffers per `makeswapname`.
     unsafe {
-        let mut target = symlink_target(name);
+        let mut target = symlink_target((!name.is_null()).then(|| CStr::from_ptr(name.cast())));
         let resolved = target.as_mut().map_or(name, |target| target.as_mut_ptr());
         let len = string_len(directory) as i32;
         let end = directory.offset(len as isize);
@@ -269,14 +262,14 @@ pub(crate) fn reovim_storage_find_recovery(
     ordinal: i32,
     chosen: &mut Option<CString>,
 ) -> i32 {
+    let mut target = symlink_target(filename);
     let filename: *mut u8 =
         filename.map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast());
+    let name = target
+        .as_mut()
+        .map_or(filename, |target| target.as_mut_ptr());
     // SAFETY: `filename` is null or NUL-terminated; the lists of names are allocated and freed here.
     unsafe {
-        let mut target = symlink_target(filename);
-        let name = target
-            .as_mut()
-            .map_or(filename, |target| target.as_mut_ptr());
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         if listing {
             native::recovery_start();
