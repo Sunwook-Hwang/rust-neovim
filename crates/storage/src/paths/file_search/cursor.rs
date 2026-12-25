@@ -1,14 +1,13 @@
 //! Resolve filenames in line text, Visual selections and the include expression.
 use super::{Context, StateCfg, state::reovim_file_search_cleanup};
-use crate::paths::{drive_bytes, reovim_path_drive, reovim_path_separator, reovim_path_url};
+use crate::paths::{drive_bytes, reovim_path_separator, url_bytes};
 use core::{
-    ffi::{c_long, c_void},
+    ffi::{CStr, c_long, c_void},
     ptr, slice,
 };
 use reovim_base::allocation::{reovim_xfree, reovim_xstrnsave};
 use reovim_base::grapheme::reovim_cluster_len;
-use reovim_base::text::{length, reovim_text_chartab, reovim_text_skipwhite};
-use reovim_base::text_unicode::starts;
+use reovim_base::text::{length, reovim_text_chartab};
 const MESS: i32 = 1;
 const EXP: i32 = 2;
 const HYP: i32 = 4;
@@ -138,99 +137,111 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
     // SAFETY: Caller passes valid NUL-terminated `line`, nullable `related`/`lnum`, and live `CursorCfg`.
     unsafe {
         let state = &*h.state;
-        let cluster = |p| {
-            reovim_cluster_len(p, 0, false, state.breaks, crate::upcalls::arabic_shaping()) as usize
-        };
-        let filechar = |c: u8| {
-            reovim_text_chartab(
-                c.into(),
-                crate::upcalls::reovim_upcall_l4e_t_chartab(),
-                64,
-                true,
-            )
-        };
-        let hyperlink = flags & HYP != 0;
-        let mut p = line.add(col as usize);
-        while *p != 0 && !filechar(*p) {
-            p = p.add(cluster(p));
-        }
-        if *p == 0 {
+        let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
+        let arabic = crate::upcalls::arabic_shaping();
+        let chartab = crate::upcalls::reovim_upcall_l4e_t_chartab();
+        let Some((start, n)) = scan_filename_span(
+            line_bytes,
+            col as usize,
+            flags & HYP != 0,
+            |c| reovim_text_chartab(c.into(), chartab, 64, true),
+            |off| reovim_cluster_len(line.add(off), 0, false, state.breaks, arabic) as usize,
+            |off| crate::upcalls::reovim_upcall_l3_utf_head_off(line, line.add(off)) as usize,
+        ) else {
             if flags & MESS != 0 {
                 (h.error)(ptr::null());
             }
             return ptr::null_mut();
-        }
-        while p > line {
-            let prev = p.sub(1);
-            let head = crate::upcalls::reovim_upcall_l3_utf_head_off(line, prev) as usize;
-            if head != 0 {
-                p = prev.sub(head);
-            } else if filechar(*prev) || (hyperlink && reovim_path_url(prev) != 0) {
-                p = prev;
-            } else {
-                break;
-            }
-        }
-        let mut n = if reovim_path_drive(p, length(p)) {
-            2
-        } else {
-            0
         };
-        let (mut in_scheme, mut is_url) = (true, false);
-        loop {
-            let pos = p.add(n);
-            let c = *pos;
-            let escaped = c == b'\\' && *pos.add(1) == b' ';
-            if !(filechar(c)
-                || escaped
-                || (hyperlink && reovim_path_url(pos) != 0)
-                || (is_url && b":?&=".contains(&c)))
-            {
-                break;
-            }
-            if c.is_ascii_alphabetic() {
-                if in_scheme && reovim_path_url(pos.add(1)) != 0 {
-                    is_url = true;
-                }
-            } else {
-                in_scheme = false;
-            }
-            n += usize::from(escaped);
-            n += cluster(p.add(n));
-        }
-        if n > 2 && b".,:;!".contains(&*p.add(n - 1)) && *p.add(n - 2) != b'.' {
-            n -= 1;
-        }
         if !lnum.is_null() {
-            let mut suffix = p.add(n);
-            if starts(suffix, b" line ") {
-                suffix = suffix.add(6);
-            } else {
-                let localized = (h.line_msg)();
-                let len = length(localized);
-                if starts(suffix, slice::from_raw_parts(localized, len)) {
-                    suffix = suffix.add(len);
-                } else {
-                    suffix = reovim_text_skipwhite(suffix);
-                }
-            }
-            if *suffix != 0 {
-                if !(*suffix).is_ascii_digit() {
-                    suffix = suffix.add(1);
-                }
-                suffix = reovim_text_skipwhite(suffix);
-                if (*suffix).is_ascii_digit() {
-                    let (val, _) = reovim_base::text::getdigits_i64_bytes(
-                        core::ffi::CStr::from_ptr(suffix.cast()).to_bytes(),
-                        false,
-                        0,
-                    );
-                    *lnum = val as i32;
-                }
+            let localized = CStr::from_ptr((h.line_msg)().cast()).to_bytes();
+            if let Some(val) = parse_line_number_suffix(&line_bytes[start + n..], localized) {
+                *lnum = val;
             }
         }
-        reovim_file_search_name(p, n, flags, count.into(), related, platform, h)
+        reovim_file_search_name(
+            line.add(start),
+            n,
+            flags,
+            count.into(),
+            related,
+            platform,
+            h,
+        )
     }
+}
+
+fn scan_filename_span(
+    line: &[u8],
+    col: usize,
+    hyperlink: bool,
+    filechar: impl Fn(u8) -> bool,
+    cluster_at: impl Fn(usize) -> usize,
+    head_off_at: impl Fn(usize) -> usize,
+) -> Option<(usize, usize)> {
+    let mut start = col.min(line.len());
+    while start < line.len() && !filechar(line[start]) {
+        start += cluster_at(start);
+    }
+    if start >= line.len() {
+        return None;
+    }
+    while start > 0 {
+        let prev = start - 1;
+        let head = head_off_at(prev);
+        if head != 0 {
+            start = prev - head;
+        } else if filechar(line[prev]) || (hyperlink && url_bytes(&line[prev..]) != 0) {
+            start = prev;
+        } else {
+            break;
+        }
+    }
+    let tail = &line[start..];
+    let mut n = if drive_bytes(tail) { 2 } else { 0 };
+    let (mut in_scheme, mut is_url) = (true, false);
+    while n < tail.len() {
+        let c = tail[n];
+        let escaped = c == b'\\' && tail.get(n + 1) == Some(&b' ');
+        if !(filechar(c)
+            || escaped
+            || (hyperlink && url_bytes(&tail[n..]) != 0)
+            || (is_url && b":?&=".contains(&c)))
+        {
+            break;
+        }
+        if c.is_ascii_alphabetic() {
+            is_url |= in_scheme && url_bytes(&tail[n + 1..]) != 0;
+        } else {
+            in_scheme = false;
+        }
+        n += usize::from(escaped);
+        n += cluster_at(start + n);
+    }
+    if n > 2 && b".,:;!".contains(&tail[n - 1]) && tail[n - 2] != b'.' {
+        n -= 1;
+    }
+    Some((start, n))
+}
+
+fn parse_line_number_suffix(suffix: &[u8], localized: &[u8]) -> Option<i32> {
+    fn skip(b: &[u8]) -> &[u8] {
+        &b[b.iter()
+            .position(|&c| !matches!(c, b' ' | b'\t'))
+            .unwrap_or(b.len())..]
+    }
+    let mut rest = suffix
+        .strip_prefix(b" line ")
+        .or_else(|| suffix.strip_prefix(localized))
+        .unwrap_or_else(|| skip(suffix));
+    let &first = rest.first()?;
+    if !first.is_ascii_digit() {
+        rest = &rest[1..];
+    }
+    rest = skip(rest);
+    rest.first()
+        .is_some_and(u8::is_ascii_digit)
+        .then(|| reovim_base::text::getdigits_i64_bytes(rest, false, 0).0 as i32)
 }
 
 pub unsafe fn reovim_file_search_at_cursor<S: Copy>(
@@ -287,3 +298,24 @@ pub unsafe fn reovim_file_search_grab<S: Copy>(
 
 // SAFETY: `CursorCfg` holds immutable static callbacks and global pointers.
 unsafe impl<S: Copy> Sync for CursorCfg<S> {}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_line_number_suffix, scan_filename_span};
+
+    #[test]
+    fn scan_filename_and_line_suffix_slices() {
+        let fc = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'.' | b'_' | b'-');
+        assert_eq!(
+            scan_filename_span(b"see src/foo.rs:42,", 4, false, fc, |_| 1, |_| 0),
+            Some((4, 10))
+        );
+        assert_eq!(
+            scan_filename_span(b"open https://a.b/x?k=1.", 6, true, fc, |_| 1, |_| 0),
+            Some((5, 17))
+        );
+        assert_eq!(parse_line_number_suffix(b":42 rest", b" ligne "), Some(42));
+        assert_eq!(parse_line_number_suffix(b" line 99", b" ligne "), Some(99));
+        assert_eq!(parse_line_number_suffix(b" ligne 7", b" ligne "), Some(7));
+    }
+}
