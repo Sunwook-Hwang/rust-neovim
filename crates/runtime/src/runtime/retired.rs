@@ -81,21 +81,6 @@ fn write_global<T: Copy, const N: usize>(
 }
 
 #[inline]
-fn with_cstr_global<R>(
-    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<8>>,
-    f: impl FnOnce(&CStr) -> R,
-) -> R {
-    let ptr: *const u8 = read_global(cell);
-    let cstr = if ptr.is_null() {
-        c""
-    } else {
-        // SAFETY: String option pointers in `globals_retired` point to live NUL-terminated strings.
-        unsafe { CStr::from_ptr(ptr.cast()) }
-    };
-    f(cstr)
-}
-
-#[inline]
 pub(super) fn verbose_level() -> i64 {
     reovim_base::option_values::VERBOSE.get()
 }
