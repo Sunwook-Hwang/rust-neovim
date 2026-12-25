@@ -357,15 +357,11 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn raise_error(self, msg: impl AsRef<[u8]>) -> ! {
-        let msg = msg.as_ref();
-        // SAFETY: `self.0` is a live `lua_State*`; `lua_error` never returns.
-        unsafe {
-            luaL_where(self.0, 1);
-            lua_pushlstring(self.0, msg.as_ptr(), msg.len());
-            lua_concat(self.0, 2);
-            lua_error(self.0);
-            core::hint::unreachable_unchecked()
-        }
+        self.push_where(1);
+        self.push_bytes(msg.as_ref());
+        self.concat(2);
+        self.rethrow_error();
+        unreachable!("lua_error never returns")
     }
 
     #[inline]
