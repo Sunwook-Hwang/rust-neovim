@@ -1,27 +1,18 @@
-//! Pure-Rust `libuv` thread, mutex, semaphore, and CPU affinity/mask primitives.
+//! Pure-Rust `libuv` thread, mutex, and CPU affinity/mask primitives.
 //!
-//! Replaces 21 stateless `libuv` symbols (`uv_mutex_*`, `uv_sem_*`, `uv_thread_*`,
-//! `uv_cpumask_size`) with POSIX `pthread` / Rust `std::sync` implementations matching
-//! libuv 1.53 semantics on macOS and Linux.
+//! Replaces stateless `libuv` symbols (`uv_mutex_*`, `uv_thread_*`, `uv_cpumask_size`)
+//! with POSIX `pthread` implementations matching libuv 1.53 semantics on macOS and Linux.
 
 #![allow(dead_code)]
 
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
-use std::sync::{Condvar, Mutex};
 
 use crate::ffi::libc_ext;
 
 const EINVAL: i32 = 22;
 const ENOMEM: i32 = 12;
 const ERANGE: i32 = 34;
-
-#[cfg(target_os = "macos")]
-const EAGAIN: i32 = 35;
-#[cfg(target_os = "linux")]
-const EAGAIN: i32 = 11;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-const EAGAIN: i32 = 11;
 
 #[cfg(target_os = "macos")]
 const ENOTSUP: i32 = 45;
@@ -109,121 +100,7 @@ pub unsafe fn uv_mutex_unlock(mutex: *mut c_void) {
 }
 
 // ---------------------------------------------------------------------------
-// Semaphore (`uv_sem_init`, `uv_sem_destroy`, `uv_sem_post`, `uv_sem_wait`, `uv_sem_trywait`)
-// ---------------------------------------------------------------------------
-
-struct NativeSem {
-    count: Mutex<u32>,
-    cvar: Condvar,
-}
-
-impl NativeSem {
-    fn post(&self) {
-        let mut guard = self
-            .count
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = guard.saturating_add(1);
-        self.cvar.notify_one();
-    }
-
-    fn wait(&self) {
-        let mut guard = self
-            .count
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while *guard == 0 {
-            guard = self
-                .cvar
-                .wait(guard)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-        *guard -= 1;
-    }
-
-    fn try_wait(&self) -> i32 {
-        let mut guard = self
-            .count
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *guard > 0 {
-            *guard -= 1;
-            0
-        } else {
-            -EAGAIN
-        }
-    }
-}
-
-/// # Safety
-/// `sem` must point to writable storage at least `size_of::<*mut c_void>()` bytes, aligned to pointer width.
-pub unsafe fn uv_sem_init(sem: *mut c_void, value: u32) -> i32 {
-    if sem.is_null() {
-        return -EINVAL;
-    }
-    let boxed = Box::into_raw(Box::new(NativeSem {
-        count: Mutex::new(value),
-        cvar: Condvar::new(),
-    }));
-    // SAFETY: Caller provides aligned writable semaphore storage.
-    unsafe { sem.cast::<*mut NativeSem>().write(boxed) };
-    0
-}
-
-/// # Safety
-/// `sem` must have been initialized by `uv_sem_init` and have no concurrent waiters.
-pub unsafe fn uv_sem_destroy(sem: *mut c_void) {
-    if sem.is_null() {
-        return;
-    }
-    // SAFETY: Caller owns the initialized semaphore slot.
-    unsafe {
-        let slot = sem.cast::<*mut NativeSem>();
-        let ptr = *slot;
-        if !ptr.is_null() {
-            *slot = ptr::null_mut();
-            drop(Box::from_raw(ptr));
-        }
-    }
-}
-
-/// # Safety
-/// `sem` must be initialized by `uv_sem_init`.
-pub unsafe fn uv_sem_post(sem: *mut c_void) {
-    if sem.is_null() {
-        return;
-    }
-    // SAFETY: Caller provides a live initialized semaphore.
-    let inner = unsafe { &**sem.cast::<*mut NativeSem>() };
-    inner.post();
-}
-
-/// # Safety
-/// `sem` must be initialized by `uv_sem_init`.
-pub unsafe fn uv_sem_wait(sem: *mut c_void) {
-    if sem.is_null() {
-        return;
-    }
-    // SAFETY: Caller provides a live initialized semaphore.
-    let inner = unsafe { &**sem.cast::<*mut NativeSem>() };
-    inner.wait();
-}
-
-/// # Safety
-/// `sem` must be initialized by `uv_sem_init`.
-pub unsafe fn uv_sem_trywait(sem: *mut c_void) -> i32 {
-    if sem.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller provides a live initialized semaphore slot; `as_ref` guards null.
-    let Some(inner) = (unsafe { (*sem.cast::<*mut NativeSem>()).as_ref() }) else {
-        return -EINVAL;
-    };
-    inner.try_wait()
-}
-
-// ---------------------------------------------------------------------------
-// Thread lifecycle (`uv_thread_self/equal/create/create_ex/join/detach`)
+// Thread lifecycle (`uv_thread_self/equal/create_ex/join/detach`)
 // ---------------------------------------------------------------------------
 
 struct ThreadStartPayload {
@@ -342,17 +219,6 @@ pub unsafe fn uv_thread_create_ex(
         rc
     };
     neg_err(rc)
-}
-
-/// # Safety
-/// `tid` must be writable; `entry` and `arg` must be valid for the spawned thread.
-pub unsafe fn uv_thread_create(
-    tid: *mut usize,
-    entry: unsafe extern "C" fn(*mut c_void),
-    arg: *mut c_void,
-) -> i32 {
-    // SAFETY: Delegates to `uv_thread_create_ex` with default options.
-    unsafe { uv_thread_create_ex(tid, ptr::null(), entry, arg) }
 }
 
 /// # Safety
@@ -637,18 +503,45 @@ mod tests {
     }
 
     #[test]
-    fn semaphore_post_wait_trywait_roundtrip() {
-        let mut storage = [0u64; 8];
-        // SAFETY: 64-byte aligned storage for `NativeSem` pointer.
-        unsafe {
-            assert_eq!(uv_sem_init(storage.as_mut_ptr().cast(), 1), 0);
-            assert_eq!(uv_sem_trywait(storage.as_mut_ptr().cast()), 0);
-            assert_eq!(uv_sem_trywait(storage.as_mut_ptr().cast()), -EAGAIN);
-            uv_sem_post(storage.as_mut_ptr().cast());
-            uv_sem_wait(storage.as_mut_ptr().cast());
-            assert_eq!(uv_sem_trywait(storage.as_mut_ptr().cast()), -EAGAIN);
-            uv_sem_destroy(storage.as_mut_ptr().cast());
-        }
+    fn priority_and_stack_size_mapping() {
+        assert_eq!(
+            requested_stack_size(&ThreadOptions {
+                flags: 0,
+                stack_size: 1024,
+            }),
+            0
+        );
+        assert_eq!(
+            requested_stack_size(&ThreadOptions {
+                flags: UV_THREAD_HAS_STACK_SIZE,
+                stack_size: 1024,
+            }),
+            65536
+        );
+        assert_eq!(
+            requested_stack_size(&ThreadOptions {
+                flags: UV_THREAD_HAS_STACK_SIZE,
+                stack_size: 65537,
+            }),
+            81920
+        );
+        assert_eq!(
+            map_thread_priority(UV_THREAD_PRIORITY_LOWEST, 0, 100),
+            Some(0)
+        );
+        assert_eq!(
+            map_thread_priority(UV_THREAD_PRIORITY_NORMAL, 0, 100),
+            Some(50)
+        );
+        assert_eq!(
+            map_thread_priority(UV_THREAD_PRIORITY_HIGHEST, 0, 100),
+            Some(100)
+        );
+        assert_eq!(map_thread_priority(99, 0, 100), None);
+        assert_eq!(
+            map_thread_priority(UV_THREAD_PRIORITY_NORMAL, -1, 100),
+            None
+        );
     }
 
     #[test]
