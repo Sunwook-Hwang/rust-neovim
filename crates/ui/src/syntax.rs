@@ -8,7 +8,7 @@ use core::hash::{BuildHasherDefault, Hasher};
 use core::mem;
 use core::ops::{Deref, DerefMut};
 use core::ptr;
-use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
+use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -588,12 +588,18 @@ fn window_syn_block<'a>(window: LiveWindow<'a>) -> Option<&'a SynBlock> {
     unsafe { block.as_ref() }
 }
 
-/// Returns `'synmaxcol'` of the buffer being highlighted (`SynRuntime::syn_buf`).
-fn active_synmaxcol() -> i64 {
+/// Runs `f` on the buffer being highlighted (`SynRuntime::syn_buf`), if installed.
+fn with_active_buf_mut<R>(f: impl FnOnce(&mut LiveBufferMut<'_>) -> R) -> Option<R> {
     let syn_buf = with_rt(|rt| rt.syn_buf);
     // SAFETY: `syntax_start` installs `syn_buf` from the live window's buffer; it stays live
     // for the whole redraw on the main editor thread.
-    unsafe { LiveBuffer::from_raw(syn_buf) }.map_or(0, |b| b.read(buf::SYNMAXCOL))
+    let mut buf = unsafe { LiveBufferMut::from_raw(syn_buf) }?;
+    Some(f(&mut buf))
+}
+
+/// Returns `'synmaxcol'` of the buffer being highlighted (`SynRuntime::syn_buf`).
+fn active_synmaxcol() -> i64 {
+    with_active_buf_mut(|b| b.read(buf::SYNMAXCOL)).unwrap_or(0)
 }
 
 fn with_store<R>(key: usize, f: impl FnOnce(&SynBlockStore) -> R) -> Option<R> {
@@ -734,6 +740,22 @@ impl SynBlock {
             store.linecont_pattern = None;
             store.linecont_prog.take()
         });
+    }
+    /// Returns this block's syntax chartab when `:syntax iskeyword` is set.
+    fn isk_chartab(&self) -> Option<[u64; 4]> {
+        let block_ptr: *const SynBlock = self;
+        // SAFETY: `self` is a live `SynBlock` whose `b_syn_isk` and `b_syn_chartab` fields
+        // reside at `syn_hf::block_isk()` and `syn_hf::block_chartab()`.
+        unsafe {
+            if load::<*mut u8>(block_ptr.cast(), syn_hf::block_isk()) == empty_option() {
+                None
+            } else {
+                Some(*field::<[u64; 4]>(
+                    block_ptr.cast(),
+                    syn_hf::block_chartab(),
+                ))
+            }
+        }
     }
     fn clear_isk(&mut self) {
         let block_ptr: *mut SynBlock = self;
@@ -915,12 +937,6 @@ fn syn_id_attr(id: i32) -> i32 {
     unsafe { reovim_syntax_id_attr(id) }
 }
 
-#[inline]
-fn syn_buf_line_count(buf: *mut c_void) -> i32 {
-    // SAFETY: `buf` is null or a live `buf_T` on the main editor thread.
-    unsafe { LiveBuffer::from_raw(buf) }.map_or(0, LiveBuffer::line_count)
-}
-
 fn syn_extmatch_equal(ic: bool, left: Option<&ExtMatch>, right: Option<&ExtMatch>) -> bool {
     let (Some(left), Some(right)) = (left, right) else {
         return false;
@@ -1043,19 +1059,6 @@ fn invalidate_current_state() {
 fn validate_current_state() {
     with_rt_mut(|rt| rt.current_state_valid = true);
 }
-const CHARTAB_LEN: usize = 32;
-
-/// Pure Safe Rust helper that saves the current 32-byte buffer chartab and installs the
-/// syntax block's chartab in its place.
-fn swap_chartab(
-    buf_chartab: &mut [u8; CHARTAB_LEN],
-    block_chartab: &[u8; CHARTAB_LEN],
-) -> [u8; CHARTAB_LEN] {
-    let saved = *buf_chartab;
-    *buf_chartab = *block_chartab;
-    saved
-}
-
 /// Pure Safe Rust target pool length calculation for `syn_stack_alloc`.
 fn syn_stack_target_len(buf_lines: i32, screen_rows: i32) -> i32 {
     ((buf_lines + buf_lines / 2) / 16 + screen_rows * 2).clamp(150, 1000)
@@ -1129,44 +1132,31 @@ fn step_line_by_chars(
 }
 
 /// RAII guard that installs the active window's syntax `b_chartab` onto `syn_buf` and restores
-/// the previous 32-byte buffer chartab on drop (replacing manual `MaybeUninit<[u8; 32]>` +
-/// `save_chartab`/`restore_chartab` raw `ptr::copy` pairs).
+/// the previous 32-byte buffer chartab on drop.
 struct ChartabGuard {
-    saved: Option<[u8; CHARTAB_LEN]>,
+    saved: Option<[u64; 4]>,
 }
 
 impl ChartabGuard {
     fn install() -> Self {
-        let (syn_block, syn_win, syn_buf) = with_rt(|rt| (rt.syn_block, rt.syn_win, rt.syn_buf));
-        // SAFETY: `syn_block`, `syn_win`, and `syn_buf` are live during active syntax matching.
-        unsafe {
-            if load::<*mut u8>(syn_block.cast(), syn_hf::block_isk()) == empty_option() {
-                return Self { saved: None };
-            }
-            let buf_tab = &mut *field::<[u8; CHARTAB_LEN]>(syn_buf, buf::CHARTAB.offset());
-            let block = LiveWindow::from_raw(syn_win)
-                .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast::<SynBlock>());
-            let block_tab = &*field::<[u8; CHARTAB_LEN]>(block.cast(), syn_hf::block_chartab());
-            Self {
-                saved: Some(swap_chartab(buf_tab, block_tab)),
-            }
-        }
+        let Some(block_tab) = with_active_block(|block| block.isk_chartab()) else {
+            return Self { saved: None };
+        };
+        let saved = with_active_buf_mut(|buf| {
+            let prev = buf.read(buf::CHARTAB);
+            buf.write(buf::CHARTAB, block_tab);
+            prev
+        });
+        Self { saved }
     }
 }
 
 impl Drop for ChartabGuard {
     fn drop(&mut self) {
-        if let Some(saved) = self.saved {
-            let (syn_win, syn_buf) = with_rt(|rt| (rt.syn_win, rt.syn_buf));
-            // SAFETY: `syn_win` and `syn_buf` remain live until `ChartabGuard` drops.
-            unsafe {
-                let block = LiveWindow::from_raw(syn_win)
-                    .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast::<SynBlock>());
-                if load::<*mut u8>(block.cast(), syn_hf::block_isk()) != empty_option() {
-                    let buf_tab = &mut *field::<[u8; CHARTAB_LEN]>(syn_buf, buf::CHARTAB.offset());
-                    *buf_tab = saved;
-                }
-            }
+        if let Some(saved) = self.saved
+            && with_active_block(|block| block.isk_chartab().is_some())
+        {
+            with_active_buf_mut(|buf| buf.write(buf::CHARTAB, saved));
         }
     }
 }
@@ -1396,7 +1386,7 @@ fn syn_stack_alloc(key: usize, buf_lines: i32) {
     });
 }
 fn store_current_state() -> Option<i32> {
-    let (lnum, syn_block, syn_buf) = with_rt(|rt| (rt.current_lnum, rt.syn_block, rt.syn_buf));
+    let (lnum, syn_block) = with_rt(|rt| (rt.current_lnum, rt.syn_block));
     let key = block_key(syn_block);
     let mut state_idx = syn_stack_find_entry(lnum);
     let i = with_rt(|rt| {
@@ -1434,7 +1424,7 @@ fn store_current_state() -> Option<i32> {
         .unwrap_or(true);
         if need_insert {
             if with_store(key, |s| s.states.free_count() == 0).unwrap_or(true) {
-                let buf_lines = syn_buf_line_count(syn_buf);
+                let buf_lines = with_active_buf_mut(|b| b.as_ref().line_count()).unwrap_or(0);
                 syn_stack_cleanup(key, buf_lines);
                 state_idx = syn_stack_find_entry(lnum);
             }
@@ -2350,7 +2340,7 @@ fn syn_apply_match_offset(
     let (line, mut column, offset) = resolve_match_offset_base(m, pat, index, extra, is_start);
     result.line = line;
     let buf = with_rt(|rt| rt.syn_buf);
-    let max_lines = syn_buf_line_count(buf);
+    let max_lines = with_active_buf_mut(|b| b.as_ref().line_count()).unwrap_or(0);
     if result.line > max_lines {
         if is_start {
             result.line = max_lines;
@@ -5151,7 +5141,7 @@ fn get_syntax_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
         _ => ptr::null_mut(),
     }
 }
-export!(safe_entry_raw "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:&reovim_base::expand::Expand,index:i32)->*mut u8);
+export!(safe_entry "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:&reovim_base::expand::Expand,index:i32)->*mut u8);
 fn parse_syn_offset_int(bytes: &[u8]) -> (i32, usize) {
     let mut idx = 0;
     while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
@@ -7807,12 +7797,6 @@ mod tests {
 
     #[test]
     fn chartab_swap_pattern_removal_and_match_offset_helpers() {
-        let mut buf_tab = [1u8; CHARTAB_LEN];
-        let block_tab = [9u8; CHARTAB_LEN];
-        let saved = swap_chartab(&mut buf_tab, &block_tab);
-        assert_eq!(saved, [1u8; CHARTAB_LEN]);
-        assert_eq!(buf_tab, [9u8; CHARTAB_LEN]);
-
         assert_eq!(syn_stack_target_len(0, 24), 150);
         assert_eq!(syn_stack_target_len(100_000, 50), 1000);
         assert_eq!(syn_stack_target_len(2000, 50), 287);
