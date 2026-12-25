@@ -434,6 +434,10 @@ mod link_test_stubs {
         0
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_x_iteration_next(_: V, _: &core::ffi::CStr) -> B {
+        false
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_from_tv(_: &Tv) -> Option<Cb> {
         None
     }
@@ -515,7 +519,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_eval0(CV, *mut u8, *mut Tv, V, *mut EvalArg) -> N;
         reovim_upcall_l4e_x_eval_to_string_skip(CV, *mut u8, V, B) -> *mut u8;
         reovim_upcall_l4e_x_iteration_eval(CV, U, *mut B, V, *mut EvalArg) -> V;
-        reovim_upcall_l4e_x_iteration_next(V, &core::ffi::CStr) -> B;
         reovim_upcall_l4e_x_iteration_free(CV, V);
         reovim_upcall_l4e_x_free_for_info(V);
         reovim_upcall_l4e_x_user_call_func(U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N;
