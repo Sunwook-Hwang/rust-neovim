@@ -56,10 +56,7 @@ unsafe extern "C" {
     fn f_execute(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_exepath(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_expand(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_extend(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_extendnew(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_filecopy(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_filter(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_finddir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_findfile(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_fnamemodify(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -68,7 +65,6 @@ unsafe extern "C" {
     fn f_foldlevel(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_foldtext(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_foldtextresult(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_foreach(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_foreground(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_fullcommand(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getchar(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -102,11 +98,9 @@ unsafe extern "C" {
     fn f_inputsecret(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_last_buffer_nr(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_lispindent(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_map(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_maparg(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_mapcheck(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_maplist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_mapnew(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_mapset(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_matchfuzzy(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_matchfuzzypos(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -515,10 +509,14 @@ const fn body(function: Function) -> Body {
         F::Execute => Raw(f_execute),
         F::Exepath => Raw(f_exepath),
         F::Expand => Raw(f_expand),
-        F::Extend => Raw(f_extend),
-        F::Extendnew => Raw(f_extendnew),
+        F::Extend => {
+            Takes(|args, ret| expression::reovim_extend(args, ret, c"extend() argument", false))
+        }
+        F::Extendnew => {
+            Takes(|args, ret| expression::reovim_extend(args, ret, c"extendnew() argument", true))
+        }
         F::Filecopy => Raw(f_filecopy),
-        F::Filter => Raw(f_filter),
+        F::Filter => Takes(|args, ret| expression::reovim_filter_map(args, ret, 0)),
         F::Finddir => Raw(f_finddir),
         F::Findfile => Raw(f_findfile),
         F::Fnamemodify => Raw(f_fnamemodify),
@@ -527,7 +525,7 @@ const fn body(function: Function) -> Body {
         F::Foldlevel => Raw(f_foldlevel),
         F::Foldtext => Raw(f_foldtext),
         F::Foldtextresult => Raw(f_foldtextresult),
-        F::Foreach => Raw(f_foreach),
+        F::Foreach => Takes(|args, ret| expression::reovim_filter_map(args, ret, 3)),
         F::Foreground => Raw(f_foreground),
         F::Fullcommand => Raw(f_fullcommand),
         F::Getcellwidths => Raw(mbyte_retired::f_getcellwidths),
@@ -565,11 +563,11 @@ const fn body(function: Function) -> Body {
         F::LastBufferNr => Raw(f_last_buffer_nr),
         F::Lispindent => Raw(f_lispindent),
         F::List2blob => Raw(typval_retired::f_list2blob),
-        F::Map => Raw(f_map),
+        F::Map => Takes(|args, ret| expression::reovim_filter_map(args, ret, 1)),
         F::Maparg => Raw(f_maparg),
         F::Mapcheck => Raw(f_mapcheck),
         F::Maplist => Raw(f_maplist),
-        F::Mapnew => Raw(f_mapnew),
+        F::Mapnew => Takes(|args, ret| expression::reovim_filter_map(args, ret, 2)),
         F::Mapset => Raw(f_mapset),
         F::Matchfuzzy => Raw(f_matchfuzzy),
         F::Matchfuzzypos => Raw(f_matchfuzzypos),

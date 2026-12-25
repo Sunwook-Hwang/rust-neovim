@@ -1626,54 +1626,38 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
     if !is_new && check_lock_msg(list_lock_val(&args[0]), Some(message)) {
         return;
     }
-    let Some(src_one) = TypvalRef::from_ref(&args[0]).as_list_ptr() else {
+    let Some(one) = safe_tv::list_ref(&args[0]) else {
         return;
     };
-    let two = TypvalRef::from_ref(&args[1])
-        .as_list_ptr()
-        .unwrap_or(ptr::null_mut());
-    // SAFETY: `args[0]` and `args[1]` are `LIST`s; new-copy failure/index error cleanup preserves refcounts.
-    unsafe {
-        let mut one = src_one;
-        if is_new {
-            one = list_copy(
-                ptr::null(),
-                one,
-                false,
-                crate::value::expression::evaluator::next_copy_id(),
-            );
-            if one.is_null() {
-                return;
-            }
-        }
-        let mut at = None;
-        let mut error = false;
-        if let Some(arg2) = args.get(2)
-            && arg2.kind != UNKNOWN
-        {
-            let (before_raw, err) = safe_tv::get_number_checked(arg2);
-            error = err;
-            let before = before_raw as i32;
-            if !error && before != list_len(one) {
-                at = (*one).items.position(i64::from(before));
-                if at.is_none() {
-                    safe_tv::emit_number_error(list_index_err_fmt(), i64::from(before));
-                    error = true;
-                }
-            }
-        }
+    let mut at = one.items.len();
+    if let Some(before) = args.get(2) {
+        let (before, error) = safe_tv::get_number_checked(before);
         if error {
-            if is_new {
-                list_unref(one);
-            }
             return;
         }
-        list_extend(one, two, at);
-        if is_new {
-            *ret = Value::new(TypedPayload::List(one));
-        } else {
-            copy_temporary(&args[0], ret);
+        let before = i64::from(before as i32);
+        if before != at as i64 {
+            let Some(place) = one.items.position(before) else {
+                safe_tv::emit_number_error(list_index_err_fmt(), before);
+                return;
+            };
+            at = place;
         }
+    }
+    // Copied before the list changes: both may be the same one.
+    let added: Vec<Value> = list_values(&args[1]).map(Value::duplicate).collect();
+    if is_new {
+        let len = one.items.len() + added.len();
+        if let Some(mut list) = ValueMut::from_value(ret).alloc_list(len as isize) {
+            let (before, behind) = (one.iter().take(at), one.items.iter_from(at));
+            let copies = before.map(Value::duplicate).chain(added);
+            for value in copies.chain(behind.map(Value::duplicate)) {
+                list.append_value(value);
+            }
+        }
+    } else {
+        safe_tv::with_list_items(&args[0], |items| items.insert_all(at, added));
+        copy_temporary(&args[0], ret);
     }
 }
 #[inline]
@@ -1737,7 +1721,8 @@ fn extend_dict(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
         }
     }
 }
-fn reovim_extend(args: &mut [Value], ret: &mut Value, message: &CStr, is_new: bool) {
+/// `extend()` and `extendnew()`.
+pub fn reovim_extend(args: &mut [Value], ret: &mut Value, message: &CStr, is_new: bool) {
     if args[0].kind == LIST && args[1].kind == LIST {
         extend_list(args, message, is_new, ret);
     } else if args[0].kind == DICT && args[1].kind == DICT {
@@ -2337,27 +2322,17 @@ fn filter_map_list_mode<const MODE: i32>(
     if MODE == 2 {
         *ret = Value::from_scalar(crate::value::ScalarSnapshot::NullContainer(LIST), 0);
     }
-    if is_null_container(list_val, LIST)
-        || (MODE == 0 && check_lock_msg(list_lock_val(list_val), Some(message)))
-    {
+    let lock = list_lock_val(list_val);
+    if is_null_container(list_val, LIST) || (MODE == 0 && check_lock_msg(lock, Some(message))) {
         return;
     }
-    let dest = if MODE == 2 {
-        ValueMut::from_value(ret)
-            .alloc_list(-1)
-            .map_or(ptr::null_mut(), |mut l| l.as_ptr())
+    let mut new_list = ValueMut::from_value(ret);
+    let mut new_list = if MODE == 2 {
+        new_list.alloc_list(-1)
     } else {
-        ptr::null_mut()
+        None
     };
-    let Some(l) = TypvalRef::from_ref(list_val).as_list_ptr() else {
-        return;
-    };
-    // SAFETY: preserves the lock of the list across callbacks; a value is read by its index after each one.
-    unsafe {
-        let prev = (*l).lock;
-        if prev == 0 {
-            (*l).lock = 1;
-        }
+    with_locked_list(list_val, lock.max(1), || {
         let mut index = 0i32;
         let mut walk = ListWalk::new(list_val);
         while let Some(walk) = &mut walk
@@ -2378,8 +2353,10 @@ fn filter_map_list_mode<const MODE: i32>(
             if MODE == 1 {
                 newtv.lock = 0;
                 clear_val(&mut walk.replace(newtv));
-            } else if MODE == 2 {
-                list_append_owned(dest, newtv);
+            } else if MODE == 2
+                && let Some(new_list) = &mut new_list
+            {
+                new_list.append_value(newtv);
             }
             if MODE == 0 && remove {
                 if let Some(mut value) = walk.take() {
@@ -2390,9 +2367,7 @@ fn filter_map_list_mode<const MODE: i32>(
             }
             index = index.wrapping_add(1);
         }
-        drop(walk);
-        (*l).lock = prev;
-    }
+    });
 }
 #[inline]
 fn filter_map_dict_mode<const MODE: i32>(
@@ -2615,7 +2590,8 @@ fn filter_map_dispatch<const MODE: i32>(
         _ => unreachable!(),
     }
 }
-fn reovim_filter_map(args: &mut [Value], ret: &mut Value, mode: i32) {
+/// `filter()` with mode 0, `map()` with 1, `mapnew()` with 2 and `foreach()` with 3.
+pub fn reovim_filter_map(args: &mut [Value], ret: &mut Value, mode: i32) {
     let (name, message) = filter_map_labels(mode);
     if mode != 2 && args[0].kind != STRING {
         copy_temporary(&args[0], ret);
@@ -2765,14 +2741,16 @@ fn reduce_blob(args: &mut [Value], ret: &mut Value) {
         index += 1;
     }
 }
-fn with_locked_list(list_val: &Value, f: impl FnOnce()) {
+/// Runs `f` while the list has the lock level `lock`.
+#[inline(always)]
+fn with_locked_list(list_val: &Value, lock: i32, f: impl FnOnce()) {
     let Some(l) = TypvalRef::from_ref(list_val).as_list_ptr() else {
         return;
     };
-    // SAFETY: `as_list_ptr()` returned a live `List`; fixed lock (`2`) prevents mutation across `f`.
+    // SAFETY: `as_list_ptr()` returned a live `List`, which `list_val` keeps across `f`.
     unsafe {
         let prev = (*l).lock;
-        (*l).lock = 2;
+        (*l).lock = lock;
         f();
         (*l).lock = prev;
     }
@@ -2799,7 +2777,7 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
         return;
     }
     let expr = &mut rest[0];
-    with_locked_list(list_val, || {
+    with_locked_list(list_val, 2, || {
         // The lock does not keep `:let l[i:j] =` from adding values or `:let l[i] =` from
         // replacing one, so each value is found by its index and copied.
         let mut at = skip;
@@ -2888,69 +2866,6 @@ pub fn reovim_f_reduce(args: &mut [Value], ret: &mut Value) {
 }
 
 pub use crate::value::abi_types::EvalFuncData;
-
-// The slots of the builtin function table in reovim-state that this module fills: the generated table names
-// them as `extern "C"` functions.
-
-/// `filter()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_filter(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_filter_map(args, ret, 0);
-}
-
-/// `map()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_map(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_filter_map(args, ret, 1);
-}
-
-/// `mapnew()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_mapnew(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_filter_map(args, ret, 2);
-}
-
-/// `foreach()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_foreach(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_filter_map(args, ret, 3);
-}
-
-/// `extend()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_extend(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_extend(args, ret, c"extend() argument", false);
-}
-
-/// `extendnew()`.
-/// # Safety
-/// `args` is an `UNKNOWN`-terminated array of live values and `ret` a live value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_extendnew(args: *mut Value, ret: *mut Value, _data: EvalFuncData) {
-    // SAFETY: as above, and the table's caller keeps both for the call.
-    let (args, ret) = unsafe { (safe_tv::argvars_slice_mut(args), &mut *ret) };
-    reovim_extend(args, ret, c"extendnew() argument", true);
-}
 
 #[cfg(test)]
 mod safe_helper_tests {
