@@ -1516,7 +1516,7 @@ fn searchcount_stat_entries(stat: &SearchStat) -> [(&'static [u8], i64); 5] {
 }
 
 unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::Value) {
-    use crate::value::{EvalArgs, ValueMut, reovim_tv_get_number_chk, reovim_tv_list_find};
+    use crate::value::{EvalArgs, ValueMut, reovim_tv_get_number_chk};
     // SAFETY: Caller passes valid `typval_T` `argvars` and `rettv` pointers on the main thread.
     unsafe {
         let mut pos = read_cursor();
@@ -1548,15 +1548,14 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
                     return;
                 }
                 let list = (*val.as_ptr()).list_ptr();
-                if list.is_null() || (*list).len != 3 {
+                if list.is_null() || (*list).len() != 3 {
                     invalid_count_pos(c"List format should be [lnum, col, off]");
                     return;
                 }
                 let mut error = false;
                 for index in 0..3 {
-                    let li = reovim_tv_list_find(list, index);
-                    if !li.is_null() {
-                        let number = reovim_tv_get_number_chk(&(*li).value, &mut error) as i32;
+                    if let Some(value) = (*list).find(index) {
+                        let number = reovim_tv_get_number_chk(value, &mut error) as i32;
                         if error {
                             return;
                         }

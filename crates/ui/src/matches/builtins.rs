@@ -308,7 +308,7 @@ pub fn f_matchaddpos(args: &[Value], ret: &mut Value) {
         report_match_error(MatchError::MatchAddPosListArg, MatchErrorArg::Plain);
         return;
     }
-    let Some(list) = positions.as_list().filter(|list| list.len != 0) else {
+    let Some(list) = positions.as_list().filter(|list| !list.is_empty()) else {
         return;
     };
     let Some(MatchOptions {

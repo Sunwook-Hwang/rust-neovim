@@ -121,12 +121,6 @@ impl Drop for OtherBufferGuard {
 }
 
 #[inline]
-fn list_values(val: ValueRef<'_>) -> Vec<ValueRef<'_>> {
-    val.as_list().map_or_else(Vec::new, |list| {
-        list.iter().map(ValueRef::from_value).collect()
-    })
-}
-
 fn eval_value_to_cstring(val: ValueRef<'_>) -> Option<std::ffi::CString> {
     // SAFETY: `val` is a live `Value` on the editor main thread; `tv_tostring` returns null or an `xmalloc`-owned C string.
     unsafe {
@@ -140,9 +134,6 @@ fn eval_value_to_cstring(val: ValueRef<'_>) -> Option<std::ffi::CString> {
     }
 }
 
-fn list_items(val: ValueRef<'_>) -> Option<std::vec::IntoIter<ValueRef<'_>>> {
-    (val.kind() == LIST).then(|| list_values(val).into_iter())
-}
 pub fn f_bufload(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     let Some(arg) = args.get(0) else {
         return;
@@ -535,16 +526,19 @@ fn set_buffer_lines(
     } else {
         curbuf_lines()
     };
-    let mut items = list_items(lines);
-    let is_list = items.is_some();
-    let mut single = (!is_list).then_some(lines);
+    // A callback of a changed line may change the list.
+    let mut walk = lines.walk_list();
+    let mut single = (lines.kind() != LIST).then_some(lines);
     let mut succeeded = false;
     // SAFETY: `live_target`, `lines`, and `result` are live editor values on the main thread.
     unsafe {
-        while let Some(item_val) = items.as_mut().map_or_else(|| single.take(), Iterator::next) {
+        while let Some(line_cstr) = match &mut walk {
+            Some(walk) => walk.step(|line| eval_value_to_cstring(ValueRef::from_value(line))),
+            None => single.take().map(|line| eval_value_to_cstring(line)),
+        } {
             result.set_number(1);
             succeeded = false;
-            let Some(line_cstr) = eval_value_to_cstring(item_val) else {
+            let Some(line_cstr) = line_cstr else {
                 break;
             };
             if line_number > curbuf_lines().wrapping_add(1) {
@@ -586,9 +580,6 @@ fn set_buffer_lines(
                     result.set_number(0);
                     succeeded = true;
                 }
-            }
-            if !is_list {
-                break;
             }
             line_number = line_number.wrapping_add(1);
         }
@@ -756,16 +747,17 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         let Some(mut live_buf) = LiveBufferMut::from_raw(live_ro.as_ptr()) else {
             return;
         };
+        let list = if lines_kind == LIST {
+            (*lines).list_ptr()
+        } else {
+            ptr::null_mut()
+        };
         let mut concatenated = false;
         if !live_buf.read(buf::PROMPT_APPEND) {
             let target = if lines_kind == LIST {
-                let list = (*lines).list_ptr();
-                if !list.is_null() && (*list).len > 0 {
-                    concatenated = true;
-                    ptr::addr_of_mut!((*(*list).first).value)
-                } else {
-                    ptr::null_mut()
-                }
+                let first = list.as_mut().and_then(|list| list.items.get_mut(0));
+                concatenated = first.is_some();
+                first.map_or(ptr::null_mut(), ptr::from_mut)
             } else if lines_kind == STRING {
                 lines
             } else {
@@ -787,15 +779,18 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         }
         let mut ok = false;
         if reovim_base::editor_globals::did_emsg() == before {
-            if concatenated && (*(*lines).list_ptr()).len > 1 {
-                let list = (*lines).list_ptr();
-                let item = (*list).first;
-                ok =
-                    ValueRef::from_raw(ptr::addr_of_mut!((*item).value)).is_some_and(|first_val| {
-                        set_buffer_lines(live_ro, number, false, first_val, result)
-                    });
+            if concatenated && (*list).items.len() > 1 {
+                // A callback of the change may change the list, so the line is a copy.
+                let mut first = (*list)
+                    .front()
+                    .map_or_else(Value::default, Value::duplicate);
+                ok = ValueRef::from_raw(&raw const first)
+                    .is_some_and(|line| set_buffer_lines(live_ro, number, false, line, result));
+                first.clear();
                 if ok {
-                    reovim_tv_list_item_remove(list, item);
+                    if let Some(mut written) = (*list).items.pop_front() {
+                        written.clear();
+                    }
                     ok = set_buffer_lines(live_ro, number, true, arg1, result);
                 }
             } else {
@@ -810,10 +805,13 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         }
         if ok {
             live_buf.write(buf::PROMPT_APPEND, false);
-            let tail_target = match list_items(arg1) {
-                Some(iter) => iter.last(),
-                None if lines_kind == STRING => Some(arg1),
-                None => None,
+            let tail_target = match lines_kind {
+                LIST => arg1
+                    .as_list()
+                    .and_then(|list| list.find(-1))
+                    .map(ValueRef::from_value),
+                STRING => Some(arg1),
+                _ => None,
             };
             if let Some(target_ref) = tail_target {
                 let mut nbuf = [0u8; 65];

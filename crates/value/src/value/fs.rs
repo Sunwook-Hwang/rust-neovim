@@ -659,20 +659,18 @@ filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:boo
         stage.reserve(FS_IO_CHUNK_SIZE - stage.capacity());
     }
     let mut ok = true;
-    let mut item = if list.is_null() {
-        ptr::null_mut()
-    } else {
-        (*list).first
-    };
-    while !item.is_null() {
-        let text = control::reovim_value_string_checked(ptr::addr_of!((*item).value));
+    let values = list.as_ref().map(List::iter).unwrap_or_default();
+    let mut left = crate::value::list_len(list);
+    for value in values {
+        left -= 1;
+        let text = control::reovim_value_string_checked(value);
         if text.is_null() {
             ok = false;
             break;
         }
         let slice = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
         append_line_encoded(&mut stage, slice);
-        if !binary || !(*item).next.is_null() {
+        if !binary || left > 0 {
             stage.push(b'\n');
         }
         if stage.len() >= FS_IO_CHUNK_SIZE {
@@ -684,7 +682,6 @@ filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:boo
             }
             stage.clear();
         }
-        item = (*item).next;
     }
     if ok && !stage.is_empty() {
         let written = crate::filesystem::buffered::entry_file_write(file.cast(), stage.as_ptr(), stage.len());
@@ -717,16 +714,10 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
     let kind = (*args).kind;
     if kind == LIST {
         let list = (*args).list_ptr();
-        let mut item = if list.is_null() {
-            ptr::null_mut()
-        } else {
-            (*list).first
-        };
-        while !item.is_null() {
-            if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str_or_nr(ptr::addr_of!((*item).value)) {
+        for value in list.as_ref().map(List::iter).unwrap_or_default() {
+            if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str_or_nr(value) {
                 return;
             }
-            item = (*item).next;
         }
     } else if kind != BLOB && !(kind == STRING && retired::fs_lua_script()) {
         (crate::value::typval_retired::reovim_value_string_error)(
@@ -1048,7 +1039,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
             }
         } else {
             let list = (*result).list_ptr();
-            while maxline < 0 || i64::from((*list).len) < maxline {
+            while maxline < 0 || i64::from((*list).len()) < maxline {
                 let mut readlen = read_chunk_eintr(&mut file, &mut buffer[..FS_IO_CHUNK_SIZE]) as isize;
                 let mut cursor = 0isize;
                 let mut start = 0isize;
@@ -1091,10 +1082,12 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                         );
                         start = cursor + 1;
                         if maxline < 0 {
-                            if i64::from((*list).len) > maxline.wrapping_neg() {
-                                list_item_remove(list, (*list).first);
+                            if i64::from((*list).len()) > maxline.wrapping_neg()
+                                && let Some(mut oldest) = (*list).items.pop_front()
+                            {
+                                oldest.clear();
                             }
-                        } else if i64::from((*list).len) >= maxline {
+                        } else if i64::from((*list).len()) >= maxline {
                             break;
                         }
                         if readlen <= 0 {
@@ -1135,7 +1128,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                     }
                     cursor += 1;
                 }
-                if (maxline >= 0 && i64::from((*list).len) >= maxline) || readlen <= 0 {
+                if (maxline >= 0 && i64::from((*list).len()) >= maxline) || readlen <= 0 {
                     break;
                 }
                 if start < cursor {

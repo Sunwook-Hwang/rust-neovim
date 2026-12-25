@@ -21,24 +21,16 @@ builtin!(rpcstart, (args, ret, _data), {
         (crate::value::typval_retired::reovim_value_message)(retired::invalid_argument());
         return;
     }
-    let mut list = ptr::null_mut();
-    let mut count = 0;
+    let empty = List::default();
+    let mut list = &empty;
     if (*args.add(1)).kind == LIST {
-        list = (*args.add(1)).list_ptr();
-        if !list.is_null() {
-            count = (*list).len;
-            let mut item = (*list).first;
-            let mut index = 0;
-            while !item.is_null() {
-                if (*item).value.kind != STRING {
-                    let text =
-                        format!("E5010: List item {index} of the second argument is not a string");
-                    crate::message::semsg_bytes(text.as_bytes());
-                    return;
-                }
-                index += 1;
-                item = (*item).next;
-            }
+        if let Some(words) = (*args.add(1)).list_ptr().as_ref() {
+            list = words;
+        }
+        if let Some(index) = list.iter().position(|word| word.kind != STRING) {
+            let text = format!("E5010: List item {index} of the second argument is not a string");
+            crate::message::semsg_bytes(text.as_bytes());
+            return;
         }
     }
     let program = (*args).text_ptr();
@@ -47,24 +39,19 @@ builtin!(rpcstart, (args, ret, _data), {
         return;
     }
     let argv =
-        crate::allocation::xmalloc((count as usize + 2) * size_of::<*mut u8>()).cast::<*mut u8>();
+        crate::allocation::xmalloc((list.items.len() + 2) * size_of::<*mut u8>()).cast::<*mut u8>();
     *argv = crate::allocation::xstrdup(program);
     let mut index = 1;
     // Empty Native string values use the shared unchecked getter buffer.
     let mut buffer = [0u8; 65];
-    if count > 0 {
-        let mut item = (*list).first;
-        while !item.is_null() {
-            let text =
-                reovim_tv_get_string_buf_chk(ptr::addr_of!((*item).value), buffer.as_mut_ptr());
-            *argv.add(index) = crate::allocation::xstrdup(if text.is_null() {
-                crate::value::host::empty()
-            } else {
-                text
-            });
-            index += 1;
-            item = (*item).next;
-        }
+    for word in list {
+        let text = reovim_tv_get_string_buf_chk(word, buffer.as_mut_ptr());
+        *argv.add(index) = crate::allocation::xstrdup(if text.is_null() {
+            crate::value::host::empty()
+        } else {
+            text
+        });
+        index += 1;
     }
     *argv.add(index) = ptr::null_mut();
     let mut status = (*ret).as_number().unwrap_or(0);

@@ -15,8 +15,8 @@ const GLV_READ_ONLY: i32 = 16;
 const DI_FLAGS_LOCK: u8 = 8;
 
 /// Where an lvalue points. It has a counted reference to the container, which so outlives a script
-/// that drops it; the item in it is the one that [`get_lval`] found, and stays valid until a script
-/// removes it.
+/// that drops it; the item or index in it is the one that [`get_lval`] found, and stays valid until
+/// a script changes the container.
 pub(super) enum Target {
     /// The variable itself.
     Whole,
@@ -41,14 +41,13 @@ pub(super) enum Target {
     },
     ListItem {
         list: OwnedValue,
-        item: *mut ListItem,
+        at: usize,
     },
-    /// `item` is the one at `first`; `last` is `None` for `[first:]`.
+    /// `last` is `None` for `[first:]`, and may lie behind the end of the List.
     ListRange {
         list: OwnedValue,
-        item: *mut ListItem,
-        first: i32,
-        last: Option<i32>,
+        first: usize,
+        last: Option<usize>,
     },
     BlobIndex {
         blob: OwnedValue,
@@ -149,6 +148,8 @@ struct Way<'p> {
     name: &'p Name<'p>,
     /// The container that the place is in, unless it is the variable itself.
     within: Option<&'p (Target, Subscript<'p>)>,
+    /// Follows that place when it is in a List.
+    walk: Option<ListWalk>,
     quiet: bool,
 }
 
@@ -159,6 +160,7 @@ impl Place<'_> {
         let Some(Way {
             name,
             within,
+            walk,
             quiet,
         }) = &self.way
         else {
@@ -178,13 +180,13 @@ impl Place<'_> {
                 ptr::from_ref(&item.value).cast_mut()
             }
             Some((Target::ListItem { list, .. }, subscript)) => {
-                if list_value(list.as_ref(), self.value).is_none() {
+                let Some(at) = walk.as_ref().and_then(ListWalk::position) else {
                     return Err(invalid(*quiet, || {
                         let index = i64::from(subscript.first());
                         safe_tv::emit_number_error(safe_tv::list_index_err_fmt(), index);
                     }));
-                }
-                self.value
+                };
+                list_place(list.as_ref(), at)
             }
             // Nothing else can be indexed.
             Some(_) => return Err(LvalueError::Invalid),
@@ -199,10 +201,10 @@ impl Place<'_> {
     }
 }
 
-/// The value at `item` when the List `list` still has it.
-pub(super) fn list_value(list: &Value, item: *const Value) -> Option<&Value> {
-    let mut values = ListRef::from_ref(list.as_list()?).iter();
-    values.find_map(|value| ptr::eq(value.as_raw(), item).then_some(value.as_raw()))
+/// Where the value at `at` of `list` is, until the List changes.
+pub(super) fn list_place(list: &Value, at: usize) -> *mut Value {
+    let place = safe_tv::with_list_items(list, |items| items.get_mut(at).map(ptr::from_mut));
+    place.flatten().unwrap_or(ptr::null_mut())
 }
 
 /// Whether the index at the start of `text` is a literal, or made of variables and numbers only:
@@ -574,41 +576,32 @@ fn blob_target(
 
 fn list_target(
     container: &Value,
-    mut first: i32,
+    first: i32,
     end: &RangeEnd,
     quiet: bool,
 ) -> Result<Target, LvalueError> {
-    let list = TypvalRef::from_ref(container)
-        .as_list_ptr()
-        .unwrap_or(ptr::null_mut());
-    // SAFETY: the List of a live value, or null; the checks only read it and correct the indexes.
-    unsafe {
-        let item = crate::value::reovim_tv_list_check_range_index_one(list, &mut first, quiet);
-        if item.is_null() {
-            return Err(LvalueError::Invalid);
-        }
-        let owner = OwnedValue::copy_of(container);
-        let last = match end {
-            RangeEnd::None => return Ok(Target::ListItem { list: owner, item }),
-            RangeEnd::Open => None,
-            RangeEnd::At(last) => {
-                let mut last = index_number(Some(last));
-                if crate::value::reovim_tv_list_check_range_index_two(
-                    list, &mut first, item, &mut last, quiet,
-                ) == 0
-                {
-                    return Err(LvalueError::Invalid);
-                }
-                Some(last)
-            }
-        };
-        Ok(Target::ListRange {
-            list: owner,
-            item,
-            first,
-            last,
+    let out_of_range = |index: i32| {
+        invalid(quiet, || {
+            safe_tv::emit_number_error(safe_tv::list_index_err_fmt(), i64::from(index));
         })
-    }
+    };
+    let Some(list) = container.as_list() else {
+        return Err(out_of_range(first));
+    };
+    let first = list.range_start(first).map_err(out_of_range)?;
+    let last = match end {
+        RangeEnd::None => {
+            let list = OwnedValue::copy_of(container);
+            return Ok(Target::ListItem { list, at: first });
+        }
+        RangeEnd::Open => None,
+        RangeEnd::At(last) => {
+            let last = list.range_end(first, index_number(Some(last)));
+            Some(last.map_err(out_of_range)?)
+        }
+    };
+    let list = OwnedValue::copy_of(container);
+    Ok(Target::ListRange { list, first, last })
 }
 
 /// The value of the variable `name`; `table` and `no_autoload` are those of `find_var`.
@@ -691,9 +684,16 @@ fn resolve_subscripts(
         }
         if cursor.peek() == b'[' && !runs_no_script(&cursor.bytes()[1..]) {
             let within = found.as_ref();
+            let walk = match within {
+                Some((Target::ListItem { list, at }, _)) => {
+                    ListWalk::standing_on(list.as_ref(), *at)
+                }
+                _ => None,
+            };
             place.way = Some(Way {
                 name,
                 within,
+                walk,
                 quiet,
             });
             ran_script = true;
@@ -720,9 +720,8 @@ fn resolve_subscripts(
         };
         value = match &target {
             Target::Item { item, .. } => item.wrapping_byte_add(offset_of!(DictItem, value)).cast(),
-            Target::ListItem { item, .. } | Target::ListRange { item, .. } => {
-                item.wrapping_byte_add(offset_of!(ListItem, value)).cast()
-            }
+            Target::ListItem { list, at } => list_place(list.as_ref(), *at),
+            Target::ListRange { list, first, .. } => list_place(list.as_ref(), *first),
             _ => return Ok((target, ran_script)),
         };
         found = Some((target, subscript));
@@ -891,13 +890,9 @@ impl LValue<'_> {
                     });
                     return;
                 }
-                Target::ListRange {
-                    list,
-                    item,
-                    first,
-                    last,
-                } => {
-                    if is_locked((**item).value.lock, name) {
+                Target::ListRange { list, first, last } => {
+                    let start = safe_tv::list_ref(list.as_ref()).and_then(|l| l.items.get(*first));
+                    if start.is_none_or(|start| is_locked(start.lock, name)) {
                         return;
                     }
                     if constant {
@@ -914,8 +909,8 @@ impl LValue<'_> {
                     crate::value::reovim_tv_list_assign_range(
                         list,
                         source,
-                        *first,
-                        last.unwrap_or(0),
+                        *first as i32,
+                        last.unwrap_or(0) as i32,
                         last.is_none(),
                         op.map_or(ptr::null(), |op| op.as_ptr().cast()),
                         name.as_ptr().cast(),
@@ -931,7 +926,10 @@ impl LValue<'_> {
                     return;
                 }
                 Target::Item { dict, item } => (dict.dict_ptr(), &raw mut (**item).value),
-                Target::ListItem { item, .. } => (None, &raw mut (**item).value),
+                Target::ListItem { list, at } => {
+                    assign_list_item(list.as_ref(), *at, result, copy, constant, compound, name);
+                    return;
+                }
                 Target::Lua(value) | Target::Variable(value) => (None, *value),
             };
             if is_locked((*item).lock, name) {
@@ -966,6 +964,46 @@ impl LValue<'_> {
                 );
             }
         }
+    }
+}
+
+/// Assigns to the value at `at` of `list`. A compound operator may change `list` itself, so it works
+/// on the value outside the List.
+fn assign_list_item(
+    list: &Value,
+    at: usize,
+    result: &mut Value,
+    copy: bool,
+    constant: bool,
+    compound: Option<&CStr>,
+    name: &CStr,
+) {
+    let Some(&current) = safe_tv::list_ref(list).and_then(|list| list.items.get(at)) else {
+        return;
+    };
+    if is_locked(current.lock, name) {
+        return;
+    }
+    if constant {
+        safe_tv::emit_error(c"E996: Cannot lock a list or dict");
+        return;
+    }
+    let mut value = current;
+    if let Some(op) = compound {
+        // SAFETY: `value` stands for the one in the List, which gets what it becomes.
+        unsafe {
+            (crate::value::expression::executor::entry_eexe_mod_op)(
+                &raw mut value,
+                result,
+                op.as_ptr().cast(),
+            );
+        }
+    } else {
+        store(&mut value, result, copy);
+    }
+    safe_tv::with_list_items(list, |items| items.get_mut(at).map(|slot| *slot = value));
+    if compound.is_none() {
+        safe_tv::clear_val(&mut { current });
     }
 }
 
@@ -1137,7 +1175,9 @@ pub fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
                     .map(|item| item.flags & DI_FLAGS_LOCK != 0 || is_value_locked(&item.value))
             }
             Target::Item { item, .. } => Some(is_value_locked(&(**item).value)),
-            Target::ListItem { item, .. } => Some(is_value_locked(&(**item).value)),
+            Target::ListItem { list, at } => {
+                list_place(list.as_ref(), *at).as_ref().map(is_value_locked)
+            }
             Target::ListRange { .. } => {
                 safe_tv::emit_error(c"E786: Range not allowed");
                 None

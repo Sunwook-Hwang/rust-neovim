@@ -139,8 +139,8 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                 1 => return true,
                 _ => {}
             }
-            let len = list_ref.len as usize;
-            let mut item = list_ref.first;
+            let len = list_ref.items.len();
+            let mut at = 0;
             if !self.sized(if kind == 2 { 19 } else { 15 }, value, len) {
                 return false;
             }
@@ -148,58 +148,40 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                 // Consume leaf prefixes once, without traversal frames or Events.
                 // Keep the last child pending so the ordinary recursive walker
                 // can resume its between/end protocol at the first non-leaf.
-                while !item.is_null()
-                    && crate::upcalls_l6_api::reovim_upcall_l6a_direct_leaf(ptr::addr_of!(
-                        (*item).value
-                    ))
-                {
-                    let next = (*item).next;
-                    if next.is_null()
-                        || !crate::upcalls_l6_api::reovim_upcall_l6a_direct_leaf(ptr::addr_of!(
-                            (*next).value
-                        ))
-                    {
-                        let OutputSink::Api(output) = self.output else {
-                            unreachable!();
-                        };
-                        crate::upcalls_l6_api::reovim_upcall_l6a_output_leaf(
-                            output,
-                            ptr::addr_of!((*item).value),
-                        );
-                        item = next;
-                        if item.is_null() {
-                            (*list).copy_id = saved;
-                            return self.simple(17, value);
-                        }
-                        break;
-                    }
+                let is_leaf = |item: &Value| {
+                    crate::upcalls_l6_api::reovim_upcall_l6a_direct_leaf(ptr::from_ref(item))
+                };
+                let mut items = list_ref.iter().peekable();
+                while let Some(item) = items.next_if(|&item| is_leaf(item)) {
                     let OutputSink::Api(output) = self.output else {
                         unreachable!();
                     };
-                    crate::upcalls_l6_api::reovim_upcall_l6a_output_list_leaf(
-                        output,
-                        ptr::addr_of!((*item).value),
-                    );
-                    item = next;
+                    at += 1;
+                    if items.peek().is_some_and(|&next| is_leaf(next)) {
+                        crate::upcalls_l6_api::reovim_upcall_l6a_output_list_leaf(output, item);
+                        continue;
+                    }
+                    crate::upcalls_l6_api::reovim_upcall_l6a_output_leaf(output, item);
+                    if at == len {
+                        list_ref.copy_id = saved;
+                        return self.simple(17, value);
+                    }
+                    break;
                 }
             }
             if FORMAT == 3 && kind == 1 {
                 // Leaf prefixes cannot create traversal frames. Keep the same
                 // per-value refill checks and recursion marker lifetime.
-                while !item.is_null()
-                    && matches!(
-                        (*item).value.kind,
-                        NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB
-                    )
+                while let Some(item) = list_ref.items.get_mut(at)
+                    && matches!(item.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
                 {
-                    let next = (*item).next;
-                    if !self.one(&mut (*item).value) {
+                    if !self.one(item) {
                         return false;
                     }
-                    item = next;
+                    at += 1;
                 }
-                if item.is_null() {
-                    (*list).copy_id = saved;
+                if at == len {
+                    list_ref.copy_id = saved;
                     return true;
                 }
             }
@@ -208,7 +190,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                 value,
                 copy_id: saved,
                 data: ConversionPayload {
-                    list: ConversionList { list, item },
+                    list: ConversionList { list, at },
                 },
             });
             true
@@ -355,7 +337,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                 let list = TypvalRef::from_ref(value)
                     .as_list_ptr()
                     .unwrap_or(ptr::null_mut());
-                if safe_tv::list_ref(value).is_none_or(|l| l.len == 0) {
+                if safe_tv::list_ref(value).is_none_or(List::is_empty) {
                     self.simple(14, value_ptr)
                 } else {
                     self.list(value_ptr, list, 1)
@@ -458,28 +440,29 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                     1 | 2 => {
                         let data = frame.data.list;
                         let pairs = frame.kind == 2;
-                        if data.item.is_null() {
+                        let Some(item) = (*data.list).items.get_mut(data.at) else {
                             self.stack.pop();
                             (*data.list).copy_id = frame.copy_id;
                             if !self.simple(if pairs { 22 } else { 17 }, value) {
                                 return false;
                             }
                             continue;
-                        }
-                        if data.item != (*data.list).first
-                            && !self.simple(if pairs { 20 } else { 16 }, value)
-                        {
+                        };
+                        if data.at > 0 && !self.simple(if pairs { 20 } else { 16 }, value) {
                             return false;
                         }
                         if !pairs {
-                            self.stack[frame_index].data.list.item = (*data.item).next;
-                            ptr::addr_of_mut!((*data.item).value)
+                            self.stack[frame_index].data.list.at += 1;
+                            ptr::from_mut(item)
                         } else {
                             // A frame of pairs is made only after each item was seen to be a list of two.
-                            let TypedPayload::List(pair) = (*data.item).value.payload() else {
+                            let TypedPayload::List(pair) = item.payload() else {
                                 return false;
                             };
-                            let key = ptr::addr_of_mut!((*(*pair).first).value);
+                            let Some(key) = (*pair).items.get_mut(0) else {
+                                return false;
+                            };
+                            let key = ptr::from_mut(key);
                             if !self.simple(24, key)
                                 || !self.one(&mut *key)
                                 || !self.simple(21, value)
@@ -487,8 +470,11 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                                 return false;
                             }
                             // Nested key conversion may grow the stack vector.
-                            self.stack[frame_index].data.list.item = (*data.item).next;
-                            ptr::addr_of_mut!((*(*pair).last).value)
+                            self.stack[frame_index].data.list.at += 1;
+                            let Some(second) = (*pair).items.get_mut(1) else {
+                                return false;
+                            };
+                            ptr::from_mut(second)
                         }
                     }
                     3 => {

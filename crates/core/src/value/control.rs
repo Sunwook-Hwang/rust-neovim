@@ -49,15 +49,10 @@ pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, che
                 if !list.is_null() && can_mutate_container_lock((*list).refs, check_refs) {
                     change_lock(&mut (*list).lock, lock);
                     if should_recurse_lock(deep) {
-                        let mut item = (*list).first;
-                        while !item.is_null() {
-                            item_lock(
-                                ptr::addr_of_mut!((*item).value),
-                                deep.wrapping_sub(1),
-                                lock,
-                                check_refs,
-                            );
-                            item = (*item).next;
+                        let mut at = 0;
+                        while let Some(value) = (*list).items.get_mut(at) {
+                            item_lock(value, deep.wrapping_sub(1), lock, check_refs);
+                            at += 1;
                         }
                     }
                 }
@@ -111,6 +106,8 @@ pub struct SortInfo {
     partial: *mut Partial,
     selfdict: *mut Dict,
     error: bool,
+    /// The list whose values the comparisons name by index.
+    list: *mut List,
 }
 pub unsafe extern "C" fn parse_sort_args(args: *mut Value, info: *mut SortInfo) -> i32 {
     unsafe {
@@ -200,23 +197,18 @@ crate::foundations::layout!(
         function,
         partial,
         selfdict,
-        error
+        error,
+        list
     }
 );
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SortItem {
-    item: *mut ListItem,
-    index: i32,
-}
 pub type SortCallback = unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> i32;
 #[cfg(unix)]
 pub use crate::ffi::libc_ext::readlink;
 pub use crate::ffi::libc_ext::{fclose, fread, strcoll, strtod};
-fn stable_result(a: &SortItem, b: &SortItem, result: i32, keep_zero: bool) -> i32 {
+fn stable_result(a: usize, b: usize, result: i32, keep_zero: bool) -> i32 {
     if result == 0 && !keep_zero {
-        if a.index > b.index { 1 } else { -1 }
+        if a > b { 1 } else { -1 }
     } else {
         result
     }
@@ -247,10 +239,13 @@ fn numeric_ranks(list: &List) -> Option<Vec<f64>> {
 pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_zero: bool) -> i32 {
     unsafe {
         let info = *crate::value::typval_retired::ctrl_hf::sort_info();
-        let a = a.cast::<SortItem>();
-        let b = b.cast::<SortItem>();
-        let av = ptr::addr_of_mut!((*(*a).item).value);
-        let bv = ptr::addr_of_mut!((*(*b).item).value);
+        let (a, b) = (*a.cast::<usize>(), *b.cast::<usize>());
+        let items = &(*(*info).list).items;
+        let (Some(av), Some(bv)) = (items.get(a), items.get(b)) else {
+            (*info).error = true;
+            return 0;
+        };
+        let (av, bv) = (ptr::from_ref(av).cast_mut(), ptr::from_ref(bv).cast_mut());
         let result;
         if (*info).numbers {
             let mut error = false;
@@ -344,7 +339,7 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             crate::allocation::xfree(owned_a.cast());
             crate::allocation::xfree(owned_b.cast());
         }
-        stable_result(&*a, &*b, result, keep_zero)
+        stable_result(a, b, result, keep_zero)
     }
 }
 pub unsafe extern "C" fn item_compare_function(
@@ -357,8 +352,9 @@ pub unsafe extern "C" fn item_compare_function(
         if (*info).error {
             return 0;
         }
-        let a = a.cast::<SortItem>();
-        let b = b.cast::<SortItem>();
+        let (a, b) = (*a.cast::<usize>(), *b.cast::<usize>());
+        let items = &raw const (*(*info).list).items;
+        let layout = (*items).layout();
         let partial = (*info).partial;
         let name = if partial.is_null() {
             (*info).function
@@ -366,8 +362,11 @@ pub unsafe extern "C" fn item_compare_function(
             crate::upcalls_l4_eval::reovim_upcall_l4e_x_partial_name(partial).cast_const()
         };
         let mut argv = [Value::new(TypedPayload::Unknown); 3];
-        reovim_tv_copy(ptr::addr_of!((*(*a).item).value), &mut argv[0]);
-        reovim_tv_copy(ptr::addr_of!((*(*b).item).value), &mut argv[1]);
+        for (arg, at) in argv.iter_mut().zip([a, b]) {
+            if let Some(value) = (*items).get(at) {
+                value.clone_into(arg);
+            }
+        }
         let mut value = Value::new(TypedPayload::Unknown);
         let mut execution = expr_types::FuncExec::evaluated();
         execution.partial = partial;
@@ -396,11 +395,13 @@ pub unsafe extern "C" fn item_compare_function(
                 0
             };
         }
+        // The function took values out of the list or moved them: the indices mean other values now.
+        (*info).error |= (*items).layout() != layout;
         if (*info).error {
             result = crate::value::typval_retired::ctrl_hf::compare_fail();
         }
         crate::value::typval_retired::entry_tv_clear(&mut value);
-        stable_result(&*a, &*b, result, keep_zero)
+        stable_result(a, b, result, keep_zero)
     }
 }
 /// # Safety
@@ -425,26 +426,25 @@ unsafe extern "C" fn compare_function(
 }
 pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
     unsafe {
-        let mut items = Vec::with_capacity((*list).len as usize);
-        let mut item = (*list).first;
-        while !item.is_null() {
-            let index = items.len() as i32;
-            items.push(SortItem { item, index });
-            item = (*item).next;
-        }
         (*info).error = false;
+        (*info).list = list;
+        let length = (*list).items.len();
+        let mut order: Vec<usize> = (0..length).collect();
         let plain = (*info).function.is_null() && (*info).partial.is_null();
         let numeric = plain && (*info).numeric && !(*info).numbers && !(*info).floating;
         if let Some(ranks) = numeric.then(|| numeric_ranks(&*list)).flatten() {
-            let mut ranked: Vec<_> = ranks.into_iter().zip(items).collect();
+            let rank = |at: &usize| ranks.get(*at);
             // No rank is NaN, and the two zeros are equal.
-            ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
-            items = ranked.into_iter().map(|(_, entry)| entry).collect();
+            order.sort_by(|a, b| {
+                rank(a)
+                    .partial_cmp(&rank(b))
+                    .unwrap_or(core::cmp::Ordering::Equal)
+            });
         } else {
             (crate::value::typval_retired::ctrl_hf::sort_array())(
-                items.as_mut_ptr().cast(),
-                items.len(),
-                core::mem::size_of::<SortItem>(),
+                order.as_mut_ptr().cast(),
+                length,
+                core::mem::size_of::<usize>(),
                 ptr::null(),
                 if plain {
                     compare_plain
@@ -459,13 +459,13 @@ pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
             );
             return;
         }
-        (*list).first = ptr::null_mut();
-        (*list).last = ptr::null_mut();
-        (*list).idx_item = ptr::null_mut();
-        (*list).len = 0;
-        for entry in items {
-            reovim_tv_list_append(list, entry.item);
+        // What the function added behind the last value is not sorted and does not stay.
+        while (*list).items.len() > length
+            && let Some(mut added) = (*list).items.pop()
+        {
+            added.clear();
         }
+        (*list).items.reorder(&order);
     }
 }
 pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
@@ -476,28 +476,36 @@ pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
         // change error state, so only the comparison policy is read once.
         let integer_equality =
             !(*info).locale && !(*info).numeric && !(*info).numbers && !(*info).floating;
-        let mut item = (*(*list).first).next;
-        while !item.is_null() {
-            let previous = (*item).prev;
-            let first = ptr::addr_of!(previous).cast();
-            let second = ptr::addr_of!(item).cast();
+        (*info).list = list;
+        let items = &raw mut (*list).items;
+        let mut at = 1;
+        while at < (*items).len() {
+            let previous = at - 1;
+            let number = |at| {
+                let value = (*items).get(at).filter(|value| value.kind == NUMBER);
+                value.map(Value::as_number)
+            };
+            let first = ptr::from_ref(&previous).cast();
+            let second = ptr::from_ref(&at).cast();
             let result = if user {
                 item_compare_function(first, second, true)
             } else if integer_equality
-                && (*previous).value.kind == NUMBER
-                && (*item).value.kind == NUMBER
+                && let (Some(first), Some(second)) = (number(previous), number(at))
             {
                 // Integer string representations are unique, and uniq only needs
                 // equality. Keep callbacks and non-default comparison modes intact.
-                i32::from((*previous).value.as_number() != (*item).value.as_number())
+                i32::from(first != second)
             } else {
                 item_compare(first, second, true)
             };
-            item = if result == 0 {
-                reovim_tv_list_item_remove(list, item)
+            if result == 0 {
+                if let Some(mut same) = (*items).remove_in_walk(at) {
+                    same.clear();
+                }
             } else {
-                (*item).next
-            };
+                (*items).keep_in_walk(at);
+                at += 1;
+            }
             if (*info).error {
                 (crate::value::typval_retired::reovim_value_message)(
                     c"E882: Uniq compare function failed".as_ptr().cast(),
@@ -505,6 +513,7 @@ pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
                 break;
             }
         }
+        (*items).join();
     }
 }
 pub unsafe extern "C" fn sort_uniq(args: *mut Value, result: *mut Value, sort: bool) {
@@ -542,7 +551,7 @@ pub unsafe extern "C" fn sort_uniq(args: *mut Value, result: *mut Value, sort: b
             if !list.is_null() {
                 (*list).refs += 1;
             }
-            let length = if list.is_null() { 0 } else { (*list).len };
+            let length = list_len(list);
             if length <= 1 {
                 break 'operation;
             }
@@ -567,7 +576,6 @@ pub use do_uniq as reovim_value_do_uniq;
 /// # Safety
 /// Native argument slots and result follow sort()/uniq() ownership and lock rules.
 pub use sort_uniq as reovim_value_sort_uniq;
-crate::foundations::layout!(reovim_sort_item_layout, SortItem { item, index });
 
 fn get_string(value: &Value, checked: bool) -> *const u8 {
     let buf = if checked {

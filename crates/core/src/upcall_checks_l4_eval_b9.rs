@@ -18,8 +18,11 @@ macro_rules! r {
 }
 macro_rules! c {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
-        const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_expr::upcall_exports::$n;
+        c!("C-unwind" $n, ($($t),*) $(-> $r)?);
+    };
+    ($abi:tt $n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: unsafe extern $abi fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: unsafe extern $abi fn($($t),*) $(-> $r)? = reovim_expr::upcall_exports::$n;
     };
 }
 
@@ -40,7 +43,7 @@ c!(reovim_upcall_l4e_x_free_for_info, (V));
 c!(reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);
 c!(reovim_upcall_l4e_x_user_get_funccal_local_ht, () -> *mut HashTable);
 c!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable);
-c!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call);
+c!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call);
 c!(reovim_upcall_l4e_x_do_return, (V, B, B, V) -> B);
 r!(reovim_upcall_l4e_x_get_return_cmd, (Option<&Tv>) -> Vec<u8>);
 c!(reovim_upcall_l4e_x_get_user_func_name, (&reovim_base::expand::Expand, N) -> *mut u8);
@@ -95,7 +98,7 @@ c!(reovim_upcall_l4e_t_chartab_init, () -> B);
 c!(reovim_upcall_l4e_t_f_str_builtin, (u8, V, V));
 c!(reovim_upcall_l4e_v_get_nr, (N) -> i64);
 c!(reovim_upcall_l4e_v_get_str, (N) -> *mut u8);
-c!(reovim_upcall_l4e_v_get_list, (N) -> *mut crate::value::List);
+c!("Rust" reovim_upcall_l4e_v_get_list, (N) -> *mut crate::value::List);
 c!(reovim_upcall_l4e_v_set_nr, (N, i64));
 c!(reovim_upcall_l4e_v_set_str, (N, U, isize));
 c!(reovim_upcall_l4e_v_set_type, (N, N));
@@ -108,11 +111,11 @@ c!(reovim_upcall_l4e_v_patch, (U, U, U));
 c!(reovim_upcall_l4e_v_charconvert, (U, U, U, U) -> N);
 c!(reovim_upcall_l4e_v_get_var_value, (U) -> *mut u8);
 c!(reovim_upcall_l4e_v_reset_options, ());
-c!(reovim_upcall_l4e_v_heredoc, (V, *mut u8, B) -> *mut crate::value::List);
+c!("Rust" reovim_upcall_l4e_v_heredoc, (V, *mut u8, B) -> *mut crate::value::List);
 c!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict);
 c!(reovim_upcall_l4e_v_internal_str, (U, *mut u8));
-c!(reovim_upcall_l4e_v_spell_expr, (U, *mut u8) -> *mut crate::value::List);
-c!(reovim_upcall_l4e_v_spellword, (*mut crate::value::List, *mut U) -> N);
+c!("Rust" reovim_upcall_l4e_v_spell_expr, (U, *mut u8) -> *mut crate::value::List);
+c!("Rust" reovim_upcall_l4e_v_spellword, (*mut crate::value::List, *mut U) -> N);
 c!(reovim_upcall_l4e_v_check_ro, (N, U, usize) -> B);
 c!(reovim_upcall_l4e_p_do_unlet, (U, usize, B) -> N);
 c!(reovim_upcall_l4e_p_var_redir_str, (U, N));
@@ -159,7 +162,7 @@ c!(reovim_upcall_l4e_e_partial_unref, (V));
 c!(reovim_upcall_l4e_e_prepare_vimvar, (N, *mut Tv));
 c!(reovim_upcall_l4e_e_restore_vimvar, (N, *const Tv));
 c!(
-    reovim_upcall_l4e_e_set_vim_var_list,
+    "Rust" reovim_upcall_l4e_e_set_vim_var_list,
     (N, *mut crate::value::List)
 );
 c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);

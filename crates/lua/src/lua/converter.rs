@@ -1177,7 +1177,10 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                 Value::new(TypedPayload::Unknown),
                             );
                             stack.push(current);
-                            value::reovim_tv_list_append_list((*current.value).data.list, pair);
+                            value::reovim_tv_list_append_list(
+                                (*current.value).data.list.ptr(),
+                                pair,
+                            );
                             current = ValueItem::leaf(slot);
                         } else {
                             let item = value::reovim_tv_dict_item_alloc_len(text, length);
@@ -1192,12 +1195,12 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                         continue;
                     }
                 } else {
-                    let list = (*current.value).data.list;
-                    if (*list).len as usize == current.length {
+                    let list = (*current.value).data.list.ptr();
+                    if (*list).items.len() == current.length {
                         lua.pop(1);
                         continue;
                     }
-                    lua.raw_geti(-1, (*list).len + 1);
+                    lua.raw_geti(-1, (*list).len() + 1);
                     let slot = value::reovim_tv_list_append_owned_tv(
                         list,
                         Value::new(TypedPayload::Unknown),
@@ -1261,7 +1264,7 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                                 4,
                                             );
                                             current.value = ptr::addr_of_mut!((*item).value);
-                                            (*(*current.value).data.list).lua_ref = reference;
+                                            (*(*current.value).data.list.ptr()).lua_ref = reference;
                                             current.length = props.string_keys;
                                         } else {
                                             let dict = value::reovim_tv_dict_alloc();

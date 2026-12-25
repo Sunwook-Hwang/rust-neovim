@@ -5,6 +5,7 @@ pub mod evaluator;
 pub(crate) mod safe_tv;
 pub mod text;
 use crate::grapheme::reovim_cluster_len;
+use crate::value::list_walk::ListWalk;
 use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
@@ -663,7 +664,7 @@ pub(crate) fn eval_addblob(a: &mut Value, b: &Value) {
 /// List `a + b`: replaces `a` with a new list holding the items of both (`b` is cleared on failure).
 pub(crate) fn eval_addlist(a: &mut Value, b: &mut Value) -> i32 {
     let mut temp = empty_value();
-    // SAFETY: both operands are `LIST` values whose `data.list` is null or a live `list_T`.
+    // SAFETY: both operands are `LIST` values whose `data.list.ptr()` is null or a live `list_T`.
     let concatenated = unsafe { list_concat(a.list_ptr(), b.list_ptr(), &mut temp) } != 0;
     clear_val(a);
     if !concatenated {
@@ -1088,7 +1089,7 @@ pub(crate) fn flatten_common(
         } else {
             src_list
         };
-        list_flatten(l, ptr::null_mut(), i64::from((*l).len), i64::from(depth));
+        list_flatten(l, i64::from(depth));
     }
 }
 fn count_list(list_val: &Value, needle: &Value, index: i64, ic: bool) -> i64 {
@@ -1574,43 +1575,33 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
         safe_tv::emit_number_error(list_index_err_fmt(), idx);
         return;
     };
-    // SAFETY: `args[0]` is a non-null `LIST`; transfers removed node or range ownership to `ret`.
+    // SAFETY: `args[0]` is a non-null `LIST`; the removed values go to `ret`.
     unsafe {
-        let item = list_find(l, idx as i32);
-        if item.is_null() {
+        let items = &mut (*l).items;
+        let Some(first) = items.position(i64::from(idx as i32)) else {
             safe_tv::emit_number_error(list_index_err_fmt(), idx);
             return;
-        }
+        };
         // Like C, the end index is evaluated only once the start index is found.
         let Some(end_arg) = args.get(2).filter(|v| v.kind != UNKNOWN) else {
-            list_drop(l, item, item);
-            *ret = (*item).value;
-            crate::allocation::xfree(item.cast());
+            if let Some(value) = items.remove(first) {
+                *ret = value;
+            }
             return;
         };
         let (end_idx, end_err) = safe_tv::get_number_checked(end_arg);
         if end_err {
             return;
         }
-        let last = list_find(l, end_idx as i32);
-        if last.is_null() {
+        let Some(last) = items.position(i64::from(end_idx as i32)) else {
             safe_tv::emit_number_error(list_index_err_fmt(), end_idx);
             return;
-        }
-        let mut count = 0;
-        let mut current = item;
-        while !current.is_null() {
-            count += 1;
-            if current == last {
-                break;
-            }
-            current = (*current).next;
-        }
-        if current.is_null() {
+        };
+        if last < first {
             safe_tv::emit_error(c"E16: Invalid range");
         } else {
-            let target = list_alloc_ret(ret, count as isize);
-            list_move(l, item, last, target, count);
+            let taken = items.remove_range(first, last - first + 1);
+            (*list_alloc_ret(ret, 0)).items = taken;
         }
     }
 }
@@ -1638,7 +1629,7 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
                 return;
             }
         }
-        let mut item = ptr::null_mut();
+        let mut at = None;
         let mut error = false;
         if let Some(arg2) = args.get(2)
             && arg2.kind != UNKNOWN
@@ -1647,8 +1638,8 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
             error = err;
             let before = before_raw as i32;
             if !error && before != list_len(one) {
-                item = list_find(one, before);
-                if item.is_null() {
+                at = (*one).items.position(i64::from(before));
+                if at.is_none() {
                     safe_tv::emit_number_error(list_index_err_fmt(), i64::from(before));
                     error = true;
                 }
@@ -1660,7 +1651,7 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
             }
             return;
         }
-        list_extend(one, two, item);
+        list_extend(one, two, at);
         if is_new {
             *ret = Value::new(TypedPayload::List(one));
         } else {
@@ -2344,41 +2335,45 @@ fn filter_map_list_mode<const MODE: i32>(
     let Some(l) = TypvalRef::from_ref(list_val).as_list_ptr() else {
         return;
     };
-    // SAFETY: preserves list lock across callbacks; item links are reread after callbacks/removals.
+    // SAFETY: preserves the lock of the list across callbacks; a value is read by its index after each one.
     unsafe {
         let prev = (*l).lock;
         if prev == 0 {
             (*l).lock = 1;
         }
         let mut index = 0i32;
-        let mut item = (*l).first;
-        while !item.is_null() {
-            if MODE == 1 && check_lock_msg((*item).value.lock, Some(message)) {
+        let mut walk = ListWalk::new(list_val);
+        while let Some(walk) = &mut walk
+            && let Some(value) = walk.step_to_new(|value| *value)
+        {
+            if MODE == 1 && check_lock_msg(value.lock, Some(message)) {
                 break;
             }
             e.set_var_number(0, i64::from(index));
             let mut newtv = empty_value();
             let mut remove = false;
-            if !filter_map_one_mode::<MODE>(e, &(*item).value, expr, &mut newtv, &mut remove)
+            if !filter_map_one_mode::<MODE>(e, &value, expr, &mut newtv, &mut remove)
                 || reovim_base::editor_globals::did_emsg() != 0
             {
                 clear_val(&mut newtv);
                 break;
             }
             if MODE == 1 {
-                clear_val(&mut (*item).value);
                 newtv.lock = 0;
-                (*item).value = newtv;
+                clear_val(&mut walk.replace(newtv));
             } else if MODE == 2 {
                 list_append_owned(dest, newtv);
             }
-            item = if MODE == 0 && remove {
-                list_item_remove(l, item)
+            if MODE == 0 && remove {
+                if let Some(mut value) = walk.take() {
+                    clear_val(&mut value);
+                }
             } else {
-                (*item).next
-            };
+                walk.keep();
+            }
             index = index.wrapping_add(1);
         }
+        drop(walk);
         (*l).lock = prev;
     }
 }
@@ -2665,14 +2660,14 @@ fn indexof_list(e: &ExpressionFrame, list_val: &Value, start: i64, expr: &mut Va
     let Some(start_idx) = resolve_indexof_list_start(len, start) else {
         return -1;
     };
-    let Some(iter) = list_values_from(list_val, start_idx) else {
+    // The expression may change the list.
+    let Some(mut walk) = ListWalk::starting_at(list_val, start_idx as usize) else {
         return -1;
     };
     let mut idx = i64::from(start_idx);
     let before = reovim_base::editor_globals::called_emsg();
-    for item_val in iter {
+    while walk.step_to_new(|value| e.set_var_copy(1, value)).is_some() {
         e.set_var_number(0, idx);
-        e.set_var_copy(1, item_val);
         let found = indexof_eval_expr(e, expr) != 0;
         e.clear_var(1);
         if found {
@@ -2788,14 +2783,20 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
     }
     let expr = &mut rest[0];
     with_locked_list(list_val, || {
-        for item_val in list_values(list_val).skip(skip) {
-            let mut argv = [*ret, *item_val, empty_value()];
+        // The lock does not keep `:let l[i:j] =` from adding values or `:let l[i] =` from
+        // replacing one, so each value is found by its index and copied.
+        let mut at = skip;
+        while let Some(value) = safe_tv::list_ref(list_val).and_then(|list| list.items.get(at)) {
+            let mut argv = [*ret, empty_value(), empty_value()];
+            copy_temporary(value, &mut argv[1]);
             ret.kind = UNKNOWN;
             let ok = eval_expr(expr, true, &mut argv, ret);
             clear_val(&mut argv[0]);
+            clear_val(&mut argv[1]);
             if !ok || reovim_base::editor_globals::called_emsg() != before {
                 break;
             }
+            at += 1;
         }
     });
 }

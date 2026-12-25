@@ -332,7 +332,7 @@ fn free_unref_items(id: i32) -> bool {
             *crate::value::host::gc_list(),
             |l| (*l).used_next,
             |list| {
-                if is_unreachable_copy_id((*list).copy_id, id) && (*list).watch.is_null() {
+                if is_unreachable_copy_id((*list).copy_id, id) && !(*list).items.is_watched() {
                     crate::value::reovim_tv_list_free_contents(list);
                     freed = true;
                 }
@@ -351,7 +351,7 @@ fn free_unref_items(id: i32) -> bool {
             *crate::value::host::gc_list(),
             |l| (*l).used_next,
             |list| {
-                if is_unreachable_copy_id((*list).copy_id, id) && (*list).watch.is_null() {
+                if is_unreachable_copy_id((*list).copy_id, id) && !(*list).items.is_watched() {
                     crate::value::reovim_tv_list_free_list(list);
                 }
             },

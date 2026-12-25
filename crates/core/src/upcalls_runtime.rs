@@ -64,7 +64,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_rt_source_runtime(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_sourcing_a_script(eap: *mut Exarg) -> i32;
-    pub fn reovim_upcall_rt_stacktrace_create() -> *mut List;
     pub fn reovim_upcall_rt_autoload_name(name: *const u8, len: usize) -> *mut u8;
     pub fn reovim_upcall_rt_free_scriptnames();
     pub fn reovim_upcall_rt_free_autoload_scriptnames();
@@ -96,6 +95,11 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_rt_cmd_source_buffer(eap: *const Exarg, ex_lua: bool);
     pub fn reovim_upcall_rt_find_script_by_name(name: *const u8) -> i32;
+}
+// A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
+#[cfg(not(test))]
+unsafe extern "Rust" {
+    pub fn reovim_upcall_rt_stacktrace_create() -> *mut List;
 }
 
 // Direct-symbol wrappers for ex_cmds_defs.rs, options_table.rs, eval_funcs.rs:

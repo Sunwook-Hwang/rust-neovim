@@ -3,6 +3,8 @@
 use super::*;
 pub use crate::value::expr_types::{EvalArg, FuncExec};
 use crate::value::expression::safe_tv;
+use crate::value::list_items::ListItems;
+use crate::value::list_walk::ListWalk;
 use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
@@ -1374,7 +1376,7 @@ fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
     if join && tv.kind == LIST {
         let mut out = Vec::new();
         if let Some(list) = safe_tv::list_ref(tv)
-            && list.len > 0
+            && !list.is_empty()
         {
             for (i, item) in safe_tv::list_values(tv).enumerate() {
                 if reovim_base::editor_globals::got_int() {
@@ -2634,27 +2636,12 @@ evaluation!(vars_clear_ext, reovim_vars_clear_ext, (e, table: *mut HashTable, fr
         crate::hashtab::reovim_hash_init(table);
     }
 });
-unsafe fn tv_list_unlet_range(
-    _e: &EvaluatorFrame,
-    list: *mut List,
-    begin: *mut ListItem,
-    index: i32,
-    has_end: bool,
-    end: i32,
-) {
-    // SAFETY: linked nodes are borrowed until the contiguous range is removed in one operation.
-    unsafe {
-        let mut last = begin;
-        let mut n = index;
-        loop {
-            let next = (*last).next;
-            n = n.wrapping_add(1);
-            if next.is_null() || (has_end && end < n) {
-                break;
-            }
-            last = next;
-        }
-        list_remove_items(list, begin, last);
+/// Removes the values from `first` to `last`, or to the end.
+fn tv_list_unlet_range(items: &mut ListItems, first: usize, last: Option<usize>) {
+    let end = last.map_or(items.len(), |last| items.len().min(last + 1));
+    let mut gone = items.remove_range(first, end.saturating_sub(first));
+    while let Some(mut value) = gone.pop_front() {
+        value.clear();
     }
 }
 evaluation!(set_vim_var_list, reovim_set_vim_var_list, (_e, index: i32, list: *mut List) -> (), {
@@ -3404,22 +3391,17 @@ evaluation!(call_internal_method, reovim_call_internal_method, (e, name: *const 
 });
 #[repr(C)]
 pub struct ListLineCookie {
-    list: *const List,
-    item: *const ListItem,
+    /// The commands may change the list.
+    lines: ListWalk,
 }
 evaluation!(get_list_line, reovim_get_list_line, (_e, _character: i32, cookie: *mut c_void, _indent: i32, _concat: bool) -> *mut u8, {
-    // SAFETY: advance the original list cookie even when checked conversion fails.
-    unsafe {
-        let cookie = cookie.cast::<ListLineCookie>();
-        let item = (*cookie).item;
-        if item.is_null() {
-            return ptr::null_mut();
-        }
+    // SAFETY: `cookie` is the live `ListLineCookie` that was given to `do_cmdline`.
+    let lines = unsafe { &mut (*cookie.cast::<ListLineCookie>()).lines };
+    let line = lines.step(|value| {
         let mut buf = [0u8; 65];
-        let s = safe_tv::get_string_buf(&(*item).value, &mut buf);
-        (*cookie).item = (*item).next;
-        s.map_or(ptr::null_mut(), |c| duplicate_bytes(c.to_bytes()))
-    }
+        safe_tv::get_string_buf(value, &mut buf).map(|text| duplicate_bytes(text.to_bytes()))
+    });
+    line.flatten().unwrap_or(ptr::null_mut())
 });
 #[inline]
 fn escape_mask_bytes(esc: &[u8]) -> [u64; 4] {
@@ -4040,7 +4022,7 @@ pub struct RandomState {
 #[inline]
 fn is_valid_rand_seed(arg: &Value) -> bool {
     safe_tv::list_ref(arg).is_some_and(|l| {
-        if l.len != 4 {
+        if l.len() != 4 {
             return false;
         }
         let mut count = 0usize;
@@ -4073,25 +4055,19 @@ pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
         }
         Some(arg) => {
             let stepped = if is_valid_rand_seed(arg) {
-                let list = TypvalRef::from_ref(arg)
-                    .as_list_ptr()
-                    .unwrap_or(ptr::null_mut());
-                // SAFETY: `is_valid_rand_seed` verified `list` is non-null with 4 `NUMBER` items; update them in place.
-                unsafe {
+                safe_tv::with_list_items(arg, |items| {
                     let mut seed = [0u32; 4];
-                    let mut slots = [ptr::null_mut::<Value>(); 4];
-                    let mut item = (*list).first;
-                    for i in 0..4 {
-                        slots[i] = ptr::addr_of_mut!((*item).value);
-                        seed[i] = safe_tv::number_or_minus_one(&*slots[i]) as u32;
-                        item = (*item).next;
+                    for (at, word) in seed.iter_mut().enumerate() {
+                        *word = items.get(at).map_or(0, safe_tv::number_or_minus_one) as u32;
                     }
                     let val = super::xoshiro128starstar_step(&mut seed);
-                    for i in 0..4 {
-                        safe_tv::set_number(&mut *slots[i], i64::from(seed[i]));
+                    for (at, word) in seed.into_iter().enumerate() {
+                        if let Some(slot) = items.get_mut(at) {
+                            safe_tv::set_number(slot, i64::from(word));
+                        }
                     }
-                    Some(val)
-                }
+                    val
+                })
             } else {
                 None
             };
@@ -4143,30 +4119,18 @@ unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
                 }
             }
             _ if deep == 0 && lv.is_place() => {}
-            &lvalue::Target::ListRange {
-                mut item,
-                first,
-                last,
-                ..
-            } => {
-                let mut left = last.map(|last| i64::from(last) - i64::from(first) + 1);
-                while !item.is_null() && left != Some(0) {
-                    vars::retired::reovim_evaluator_item_lock(
-                        &raw mut (*item).value,
-                        deep,
-                        lock,
-                        false,
-                    );
-                    item = (*item).next;
-                    left = left.map(|left| left - 1);
+            lvalue::Target::ListRange { list, first, last } => {
+                let len = safe_tv::list_ref(list.as_ref()).map_or(0, |list| list.items.len());
+                let end = last.map_or(len, |last| len.min(last + 1));
+                for at in *first..end {
+                    let value = lvalue::list_place(list.as_ref(), at);
+                    vars::retired::reovim_evaluator_item_lock(value, deep, lock, false);
                 }
             }
-            lvalue::Target::ListItem { item, .. } => vars::retired::reovim_evaluator_item_lock(
-                &raw mut (**item).value,
-                deep,
-                lock,
-                false,
-            ),
+            lvalue::Target::ListItem { list, at } => {
+                let value = lvalue::list_place(list.as_ref(), *at);
+                vars::retired::reovim_evaluator_item_lock(value, deep, lock, false);
+            }
             lvalue::Target::Item { item, .. } => vars::retired::reovim_evaluator_item_lock(
                 &raw mut (**item).value,
                 deep,
@@ -4450,7 +4414,8 @@ impl MpackParser {
 #[repr(C)]
 pub struct ListReader {
     list: *const List,
-    item: *const ListItem,
+    /// The index of the value that is read.
+    at: usize,
     offset: usize,
     len: usize,
 }
@@ -4809,7 +4774,7 @@ fn plan_common_function_args(args: &[Value]) -> Result<CommonFuncArgsPlan, Commo
         if args[a_idx].kind != LIST {
             return Err(CommonFuncArgError::NotListOrDict);
         }
-        list_len = safe_tv::list_ref(&args[a_idx]).map_or(0, |l| l.len);
+        list_len = safe_tv::list_ref(&args[a_idx]).map_or(0, List::len);
         if list_len == 0 {
             arg_index = None;
         } else if list_len > 20 {
@@ -5333,7 +5298,7 @@ fn write_match_outcome(
 fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kind: i32) {
     let match_kind = MatchKind::from_raw(kind);
     let list_len_opt = (args[0].kind == LIST)
-        .then(|| safe_tv::list_ref(&args[0]).map(|l| l.len))
+        .then(|| safe_tv::list_ref(&args[0]).map(List::len))
         .flatten();
     let is_nonnull_list = list_len_opt.is_some();
 

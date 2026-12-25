@@ -112,9 +112,12 @@ unsafe extern "C-unwind" {
     ) -> bool;
     pub fn reovim_upcall_l2_sign_set_context_in_sign_cmd(xp: *mut c_void, arg: *mut u8);
     pub fn reovim_upcall_l2_buf_has_signs(buf: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut List;
     pub safe fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32;
     pub fn reovim_upcall_l2_shada_write_file(path: *const c_char, nomerge: bool) -> i32;
+}
+// A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
+unsafe extern "Rust" {
+    pub fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut List;
 }
 
 /// Link stubs for `cargo test -p reovim-state`: these downcalls are defined in sibling crates.

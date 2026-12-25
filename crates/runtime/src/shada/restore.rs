@@ -380,7 +380,7 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
             jumps: Vec::new(),
         };
         state.get_old = flags & (8 | 4) != 0
-            && (state.force || state.oldfiles.is_null() || (*state.oldfiles).len == 0);
+            && (state.force || state.oldfiles.is_null() || (*state.oldfiles).is_empty());
         let mut wanted = 0;
         let p_hi = p_hi_limit();
         if flags & 1 != 0 {

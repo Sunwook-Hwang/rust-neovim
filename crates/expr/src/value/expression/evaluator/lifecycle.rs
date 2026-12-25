@@ -29,9 +29,11 @@ pub(crate) fn set_argv_var(argv: &[*mut u8]) {
     unsafe {
         let list = crate::value::reovim_tv_list_alloc(argv.len() as isize);
         (*list).lock = 2;
-        for &arg in argv {
+        for (at, &arg) in argv.iter().enumerate() {
             crate::value::reovim_tv_list_append_string(list, arg, -1);
-            (*(*list).last).value.lock = 2;
+            if let Some(value) = (*list).items.get_mut(at) {
+                value.lock = 2;
+            }
         }
         reovim_set_vim_var_list(ARGV_INDEX, list);
     }

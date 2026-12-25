@@ -10,7 +10,7 @@ use crate::{
     paths::{full_name_save, native::path_tail_slice},
     value::{
         BOOL, Callback, List, STRING, TypedPayload, Value, reovim_tv_list_copy,
-        reovim_tv_list_find, reovim_tv_list_find_str, reovim_tv_list_free,
+        reovim_tv_list_find_str, reovim_tv_list_free,
     },
 };
 use core::{
@@ -1118,10 +1118,8 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
                 emsg_cstr(&msg);
             }
         } else {
-            let item = reovim_tv_list_find(list, count - 1);
-            if let Some(item_ref) = item.as_ref()
-                && let Some(bytes) = TypvalRef::from_ref(&item_ref.value).as_str_bytes()
-            {
+            let found = list.as_ref().and_then(|list| list.find(count - 1));
+            if let Some(bytes) = found.and_then(|found| TypvalRef::from_ref(found).as_str_bytes()) {
                 result = reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast();
             }
         }
@@ -1304,44 +1302,18 @@ mod tests {
 
     #[test]
     fn collect_list_strings_filters_non_strings_without_unsafe() {
-        use crate::value::{ListItem, NUMBER};
+        use crate::value::NUMBER;
         let s1 = b"alpha.rs\0";
         let s2 = b"beta.rs\0";
-        let mut item4 = ListItem {
-            next: ptr::null_mut(),
-            prev: ptr::null_mut(),
-            value: Value::new(TypedPayload::Text(ptr::null_mut())),
-        };
-        let mut item3 = ListItem {
-            next: &raw mut item4,
-            prev: ptr::null_mut(),
-            value: Value::new(TypedPayload::Text(s2.as_ptr().cast_mut())),
-        };
-        let mut item2 = ListItem {
-            next: &raw mut item3,
-            prev: ptr::null_mut(),
-            value: Value::new(TypedPayload::Number(99)),
-        };
-        let mut item1 = ListItem {
-            next: &raw mut item2,
-            prev: ptr::null_mut(),
-            value: Value::new(TypedPayload::Text(s1.as_ptr().cast_mut())),
-        };
-        let list = List {
-            first: &raw mut item1,
-            last: &raw mut item4,
-            watch: ptr::null_mut(),
-            idx_item: ptr::null_mut(),
-            copy_list: ptr::null_mut(),
-            used_next: ptr::null_mut(),
-            used_prev: ptr::null_mut(),
-            refs: 1,
-            len: 4,
-            idx: 0,
-            copy_id: 0,
-            lock: 0,
-            lua_ref: 0,
-        };
+        let mut list = List::default();
+        for payload in [
+            TypedPayload::Text(s1.as_ptr().cast_mut()),
+            TypedPayload::Number(99),
+            TypedPayload::Text(s2.as_ptr().cast_mut()),
+            TypedPayload::Text(ptr::null_mut()),
+        ] {
+            list.append_owned(Value::new(payload));
+        }
         let collected = collect_list_strings(ListRef::from_ref(&list));
         assert_eq!(
             collected,

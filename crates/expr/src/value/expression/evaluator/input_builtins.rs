@@ -1,5 +1,6 @@
 //! Input builtins use the existing Rust prompt and typeahead implementations directly.
 use self::input_builtins_funcs_retired::{inputsecret_get, inputsecret_set};
+use super::lvalue::OwnedValue;
 use super::*;
 use crate::value::expression::safe_tv;
 use reovim_base::key_input::{SavedTypeahead, restore_typeahead, save_typeahead};
@@ -42,7 +43,6 @@ pub fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
         safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"inputlist()");
         return;
     }
-    let item_count = safe_tv::list_ref(&args[0]).map_or(0, |l| l.len);
     let mut mouse = false;
     // SAFETY: `args[0]` is a live `LIST` and message hooks are valid on the editor main thread.
     let selected = unsafe {
@@ -54,18 +54,23 @@ pub fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
         reovim_base::editor_globals::set_msg_scroll(1);
         funcs_retired::native::msg_clr_eos();
         let ui_messages = input_builtins_funcs_retired::reovim_evaluator_input_messages();
-        for (idx, item) in safe_tv::list_values(&args[0]).enumerate() {
+        // Showing a line can wait for a key, and a timer that runs meanwhile can change the list.
+        let mut lines = ListWalk::new(&args[0]);
+        while let Some(line) = lines
+            .as_mut()
+            .and_then(|lines| lines.step_to_new(OwnedValue::copy_of))
+        {
             let mut buf = [0u8; 65];
-            let text = safe_tv::get_string_buf(item, &mut buf).unwrap_or(c"");
+            let text = safe_tv::get_string_buf(line.as_ref(), &mut buf).unwrap_or(c"");
             crate::message::msg_puts_bytes(text.to_bytes());
-            if !ui_messages || (idx + 1) < item_count as usize {
+            if !ui_messages || !lines.as_ref().is_some_and(ListWalk::is_on_last) {
                 funcs_retired::native::msg_putchar(10);
             }
         }
         let mut selected =
             funcs_retired::native::prompt_for_input(ptr::null_mut(), 0, false, &mut mouse);
         if mouse {
-            selected = item_count
+            selected = safe_tv::list_ref(&args[0]).map_or(0, List::len)
                 - (reovim_base::editor_globals::cmdline_row()
                     - reovim_base::editor_globals::mouse_row());
         }

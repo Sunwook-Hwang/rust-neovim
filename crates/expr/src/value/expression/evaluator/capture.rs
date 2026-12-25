@@ -51,14 +51,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
             let mut buf = [0u8; 65];
             let cmd = safe_tv::get_string_buf(input, &mut buf).unwrap_or(c"");
             capture_funcs_retired::reovim_capture_command(cmd);
-        } else if let Some(list) = TypvalRef::from_ref(input).as_list_ptr() {
-            (*list).refs += 1;
-            let mut cookie = ListLineCookie {
-                list,
-                item: (*list).first,
-            };
-            capture_funcs_retired::reovim_capture_lines(&mut cookie);
-            crate::value::reovim_tv_list_unref(list);
+        } else if let Some(lines) = ListWalk::new(input) {
+            capture_funcs_retired::reovim_capture_lines(&mut ListLineCookie { lines });
         }
         reovim_base::editor_globals::set_msg_silent(saved_message);
         reovim_base::editor_globals::set_emsg_silent(saved_error);

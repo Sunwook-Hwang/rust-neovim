@@ -143,11 +143,14 @@ pub(crate) fn reovim_clipboard_get(
                 break 'convert false;
             }
             let list = result.list_ptr();
-            let list_len = if list.is_null() { 0 } else { (*list).len };
             let lines;
-            if list_len == 2 && (*(*list).first).value.kind == 4 {
-                lines = (*(*list).first).value.list_ptr();
-                let kind = &(*(*list).last).value;
+            let pair = list
+                .as_ref()
+                .filter(|list| list.len() == 2)
+                .and_then(|list| list.front().zip(list.find(1)))
+                .filter(|(first, _)| first.kind == 4);
+            if let Some((first, kind)) = pair {
+                lines = first.list_ptr();
                 if kind.kind != 2 {
                     break 'convert false;
                 }
@@ -166,7 +169,7 @@ pub(crate) fn reovim_clipboard_get(
                 lines = list;
                 (*reg).motion = MOTION_UNKNOWN;
             }
-            let count = if lines.is_null() { 0 } else { (*lines).len } as usize;
+            let count = lines.as_ref().map_or(0, |lines| lines.items.len());
             (*reg).lines =
                 allocation::reovim_xcalloc(count, core::mem::size_of::<ApiString>()).cast();
             (*reg).count = count;
@@ -176,31 +179,24 @@ pub(crate) fn reovim_clipboard_get(
             // A list only this call holds (not the provider's cache) gives its
             // strings to the register instead of being copied line by line.
             let owned = !lines.is_null() && (*list).refs == 1 && (*lines).refs == 1;
-            let mut item = if lines.is_null() {
-                ptr::null_mut()
-            } else {
-                (*lines).first
-            };
-            let mut index = 0;
-            while !item.is_null() {
-                if (*item).value.kind != 2 {
+            for index in 0..count {
+                let Some(line) = (*lines).items.get_mut(index).filter(|line| line.kind == 2) else {
                     break 'convert false;
-                }
-                let text = (*item).value.text_ptr();
-                let text = if text.is_null() {
+                };
+                let given = line.text_ptr();
+                let text = if given.is_null() {
                     c"".as_ptr().cast()
                 } else {
-                    text
+                    given
                 };
                 let len = CStr::from_ptr(text.cast()).to_bytes().len();
-                let data = if owned && !(*item).value.text_ptr().is_null() {
-                    core::mem::replace(&mut (*item).value.data.string, ptr::null_mut())
+                let data = if owned && !given.is_null() {
+                    line.set_owned_string(ptr::null_mut());
+                    given
                 } else {
                     crate::input::save_string(text, len)
                 };
                 *(*reg).lines.add(index) = ApiString { data, size: len };
-                index += 1;
-                item = (*item).next;
             }
             if (*reg).count > 0 && (*(*reg).lines.add((*reg).count - 1)).size == 0 {
                 if (*reg).motion != MOTION_CHAR {

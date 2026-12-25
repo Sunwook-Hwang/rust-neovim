@@ -104,9 +104,9 @@ impl ContainerKind {
 
     fn is_empty(&self) -> bool {
         match self {
-            Self::List(list) => list.len == 0,
+            Self::List(list) => list.is_empty(),
             Self::Dict(dict) => dict.table.used == 0,
-            Self::SpecialMap { list, .. } => list.len == 0,
+            Self::SpecialMap { list, .. } => list.is_empty(),
         }
     }
 
@@ -163,7 +163,7 @@ impl<'a> JsonDecoder<'a> {
         let container = self.containers.last_mut().unwrap();
         match &mut container.kind {
             ContainerKind::List(list) => {
-                if list.len != 0 && !object.comma {
+                if !list.is_empty() && !object.comma {
                     self.slice_error_at(c"E474: Expected comma before list item: %.*s", location);
                     object.value.clear();
                     return 0;

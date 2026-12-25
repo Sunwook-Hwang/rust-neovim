@@ -21,8 +21,12 @@ type U = *const u8;
 
 macro_rules! e {
     ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
+        e!("C-unwind" $n, ($($a: $t),*) $(-> $r)?, $body);
+    };
+    // The Rust ABI is for a function that names a Rust type without a fixed layout, like `List`.
+    ($abi:tt $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+        pub unsafe extern $abi fn $n($($a: $t),*) $(-> $r)? {
             // SAFETY: L4 expr link-time downcall shim; caller satisfies editor invariants.
             unsafe { $body }
         }
@@ -50,7 +54,7 @@ e!(reovim_upcall_l4e_x_free_for_info, (state: V), ei::reovim_iteration_free((!st
 e!(reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
 e!(reovim_upcall_l4e_x_user_get_funccal_local_ht, () -> *mut HashTable, eu::reovim_user_get_funccal_local_ht());
 e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_tbl_get());
-e!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
+e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
 e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eu::reovim_user_do_return(cmd, reanimate, is_cmd, value));
 e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eu::reovim_user_get_user_func_name(ctx, idx));
 e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::set_vim_char(c));
@@ -187,7 +191,7 @@ mod c6b {
     use crate::value::expression::evaluator::{parser as ep2, vars as ev};
     e!(reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
     e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, ev::get_vim_var_str(a));
-    e!(reovim_upcall_l4e_v_get_list, (a: N) -> *mut crate::value::List, ev::get_vim_var_list(a));
+    e!("Rust" reovim_upcall_l4e_v_get_list, (a: N) -> *mut crate::value::List, ev::get_vim_var_list(a));
     e!(reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
     e!(reovim_upcall_l4e_v_set_str, (a: N, b: U, c: isize), ev::retired::set_vim_var_string(a, b, c));
     e!(reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::set_vim_type(a, b));
@@ -204,11 +208,11 @@ mod c6b {
         (),
         ev::reset_option_variables()
     );
-    e!(reovim_upcall_l4e_v_heredoc, (a: V, b: *mut u8, c: B) -> *mut crate::value::List, ev::reovim_vars_heredoc(a.cast(), b, c));
+    e!("Rust" reovim_upcall_l4e_v_heredoc, (a: V, b: *mut u8, c: B) -> *mut crate::value::List, ev::reovim_vars_heredoc(a.cast(), b, c));
     e!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict, ev::reovim_vars_get_global_dict());
     e!(reovim_upcall_l4e_v_internal_str, (a: U, b: *mut u8), ev::reovim_vars_internal_string(a, b));
-    e!(reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::reovim_vars_spell_expr(a, b));
-    e!(reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, ev::reovim_vars_spellword(a, b));
+    e!("Rust" reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::reovim_vars_spell_expr(a, b));
+    e!("Rust" reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, ev::reovim_vars_spellword(a, b));
     e!(reovim_upcall_l4e_v_check_ro, (a: N, b: U, c: usize) -> B, ee::reovim_var_check_ro(a, b, c));
     e!(reovim_upcall_l4e_p_do_unlet, (a: U, b: usize, c: B) -> N, ep2::reovim_do_unlet(a, b, c));
     e!(reovim_upcall_l4e_p_var_redir_str, (a: U, b: N), ep2::reovim_var_redir_str(a, b));
@@ -253,7 +257,7 @@ mod c6b {
     e!(reovim_upcall_l4e_e_partial_unref, (a: V), ee::reovim_partial_unref(a.cast()));
     e!(reovim_upcall_l4e_e_prepare_vimvar, (a: N, b: *mut Tv), ee::reovim_prepare_vimvar(a, b));
     e!(reovim_upcall_l4e_e_restore_vimvar, (a: N, b: *const Tv), ee::reovim_restore_vimvar(a, b));
-    e!(reovim_upcall_l4e_e_set_vim_var_list, (a: N, b: *mut crate::value::List), ee::direct::set_vim_var_list(a, b));
+    e!("Rust" reovim_upcall_l4e_e_set_vim_var_list, (a: N, b: *mut crate::value::List), ee::direct::set_vim_var_list(a, b));
     e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
     e!(reovim_upcall_l4e_e_valid_varname, (a: U) -> B, ee::reovim_valid_varname(a));
     e!(reovim_upcall_l4e_e_call_func_retlist, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retlist(a.cast(), b, c.cast()).cast());
@@ -345,7 +349,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
     expr: *mut c_void,
     single_match: *mut reovim_text::regex_types::Match,
 ) -> *mut u8 {
-    use crate::value::{StaticList10, TypedPayload, Value};
+    use crate::value::{List, TypedPayload, Value};
     thread_local! {
         static ACTIVE_SINGLE_MATCH: core::cell::Cell<*mut reovim_text::regex_types::Match> =
             const { core::cell::Cell::new(core::ptr::null_mut()) };
@@ -371,17 +375,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
                 return skip;
             }
             let list = (*argv.offset(skip as isize)).list_ptr();
-            crate::value::reovim_tv_list_init_static10(list.cast::<StaticList10>());
             let m = ACTIVE_SINGLE_MATCH.get();
-            let mut item = (*list).first;
             for i in 0..10 {
                 let text_len = |s: *const u8| core::ffi::CStr::from_ptr(s.cast()).count_bytes();
                 let s = match (*m).group_len(i, text_len) {
                     Some(len) => crate::allocation::xmemdupz((*m).start[i].cast(), len),
                     None => core::ptr::null_mut(),
                 };
-                (*item).value.set_payload(TypedPayload::Text(s));
-                item = (*item).next;
+                (*list).append_owned(Value::new(TypedPayload::Text(s)));
             }
             skip + 1
         }
@@ -391,32 +392,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
     unsafe {
         let _guard = ActiveMatchGuard(ACTIVE_SINGLE_MATCH.replace(single_match));
         let expr = expr.cast::<Value>();
-        const EMPTY_ITEM: crate::value::ListItem = crate::value::ListItem {
-            next: core::ptr::null_mut(),
-            prev: core::ptr::null_mut(),
-            value: crate::value::expression::empty_value(),
+        let Some(matched) = List::alloc_new(10) else {
+            return core::ptr::null_mut();
         };
-        let mut matched = StaticList10 {
-            list: crate::value::List {
-                first: core::ptr::null_mut(),
-                last: core::ptr::null_mut(),
-                watch: core::ptr::null_mut(),
-                idx_item: core::ptr::null_mut(),
-                copy_list: core::ptr::null_mut(),
-                used_next: core::ptr::null_mut(),
-                used_prev: core::ptr::null_mut(),
-                refs: 0,
-                len: 0,
-                idx: 0,
-                copy_id: 0,
-                lock: 2,
-                lua_ref: 0,
-            },
-            items: [EMPTY_ITEM; 10],
-        };
+        matched.refs = 1;
+        matched.lock = 2;
         let mut ret = Value::new(TypedPayload::Text(core::ptr::null_mut()));
         let mut args = [Value::new(TypedPayload::Unknown); 2];
-        args[0].set_payload(TypedPayload::List(&mut matched.list));
+        args[0].set_payload(TypedPayload::List(matched));
         if matches!((*expr).kind, 3 | 9) {
             #[repr(C, align(8))]
             struct FuncExeBuf([u8; 64]);
@@ -443,11 +426,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
             );
         }
         drop(_guard);
-        if matched.list.len > 0 {
-            for value in &matched.list {
-                crate::allocation::xfree(value.text_ptr().cast());
-            }
-        }
+        crate::value::reovim_tv_list_unref(matched);
         let out = if ret.kind == 0 {
             core::ptr::null_mut()
         } else {

@@ -3,106 +3,13 @@ use super::lvalue::OwnedValue;
 use super::userfunc::OwnedXString;
 use super::vars::{LetMode, TargetCount};
 use super::*;
-use crate::value::Watch;
+use crate::value::list_walk::ListWalk;
 use core::ffi::CStr;
-use core::ops::DerefMut;
 use reovim_features::safe_facade::TypvalKind;
-
-/// Walks a List that scripts may change meanwhile. It keeps the List, which moves the walk on from
-/// an item that is removed. The watch is in the List until the walk is dropped: `W` is a `Box` or a
-/// borrow of a local variable, so that it stays where it is.
-pub(super) struct ListWalk<W: DerefMut<Target = Watch>> {
-    list: OwnedValue,
-    watch: W,
-}
-
-/// A watch that no List has yet.
-pub(super) const fn idle_watch() -> Watch {
-    Watch {
-        item: ptr::null_mut(),
-        next: ptr::null_mut(),
-    }
-}
-
-/// The item that a [`ListWalk`] is at, which a script may remove.
-#[derive(Clone, Copy)]
-pub struct ListItemRef<'w> {
-    list: &'w Value,
-    item: *const Value,
-}
-
-impl<'w> ListItemRef<'w> {
-    /// The value of the item, while the List has it.
-    pub(super) fn value(self) -> Option<&'w Value> {
-        lvalue::list_value(self.list, self.item)
-    }
-}
-
-impl<W: DerefMut<Target = Watch>> ListWalk<W> {
-    /// Starts at the first item; `None` when `list` is not a List or null.
-    pub(super) fn new(list: OwnedValue, mut watch: W) -> Option<Self> {
-        let first = list.as_ref().as_list()?.first;
-        // SAFETY: the reference in `list` keeps the List until `drop` takes the watch off it.
-        unsafe { crate::value::reovim_tv_list_watch_add(list.list_ptr()?, &raw mut *watch) };
-        watch.item = first;
-        Some(Self { list, watch })
-    }
-
-    #[inline]
-    fn node(&self) -> Option<&ListItem> {
-        // SAFETY: the List never leaves a watch at an item that it removed.
-        unsafe { self.watch.item.as_ref() }
-    }
-
-    /// A copy of the value of the current item, and the item itself.
-    #[inline]
-    pub(super) fn current(&self) -> Option<(OwnedValue, ListItemRef<'_>)> {
-        let item = &self.node()?.value;
-        let list = self.list.as_ref();
-        Some((OwnedValue::copy_of(item), ListItemRef { list, item }))
-    }
-
-    /// Goes to the next item. When the current one was removed since `before`, which is what
-    /// [`Self::position`] gave, the walk is there already.
-    pub(super) fn advance_from(&mut self, before: *const ListItem) {
-        if let Some(node) = self.node()
-            && ptr::eq(node, before)
-        {
-            self.watch.item = node.next;
-        }
-    }
-
-    /// What [`Self::current`] gives, going to the next item already.
-    #[inline]
-    fn step(&mut self) -> Option<(OwnedValue, ListItemRef<'_>)> {
-        let node = self.node()?;
-        let (value, item, next) = (
-            OwnedValue::copy_of(&node.value),
-            &raw const node.value,
-            node.next,
-        );
-        self.watch.item = next;
-        let list = self.list.as_ref();
-        Some((value, ListItemRef { list, item }))
-    }
-
-    pub(super) fn position(&self) -> *const ListItem {
-        self.watch.item
-    }
-}
-
-impl<W: DerefMut<Target = Watch>> Drop for ListWalk<W> {
-    fn drop(&mut self) {
-        if let Some(list) = self.list.list_ptr() {
-            // SAFETY: `new` added the watch to this List.
-            unsafe { crate::value::reovim_tv_list_watch_remove(list, &raw mut *self.watch) };
-        }
-    }
-}
 
 pub struct ForInfo {
     targets: TargetCount,
-    walk: Option<ListWalk<Box<Watch>>>,
+    walk: Option<ListWalk>,
     blob_index: i32,
     /// The copy of a Blob that the loop walks.
     blob: OwnedValue,
@@ -172,8 +79,7 @@ pub(crate) fn reovim_iteration_eval(
     let tv_ref = TypvalRef::from_ref(&tv_val);
     match tv_ref.kind() {
         TypvalKind::List => {
-            let list = OwnedValue::take(&mut tv_val);
-            fi.walk = ListWalk::new(list, Box::new(idle_watch()));
+            fi.walk = ListWalk::new(OwnedValue::take(&mut tv_val).as_ref());
         }
         TypvalKind::Blob => {
             // SAFETY: both are live values of this function, one the Blob, one empty.
@@ -203,11 +109,11 @@ pub(crate) fn reovim_iteration_eval(
 
 /// Assigns the next item to the targets in `arg`; false when there is none or that failed.
 pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
-    let (mut value, item) = if let Some(walk) = &mut fi.walk {
-        let Some((value, item)) = walk.step() else {
+    let mut value = if let Some(walk) = &mut fi.walk {
+        let Some(value) = walk.step(OwnedValue::copy_of) else {
             return false;
         };
-        (value, Some(item))
+        value
     } else {
         let mut value = OwnedValue::empty();
         if let Some(text) = &fi.string {
@@ -228,10 +134,17 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
             fi.blob_index += 1;
             ValueMut::from_value(value.as_mut()).set_number(i64::from(byte));
         }
-        (value, None)
+        value
     };
     let mode = &LetMode::PLAIN;
-    vars::let_vars(arg, value.as_mut(), item.as_ref(), false, fi.targets, mode)
+    vars::let_vars(
+        arg,
+        value.as_mut(),
+        fi.walk.as_ref(),
+        false,
+        fi.targets,
+        mode,
+    )
 }
 
 /// The first character of `text`, with its composing characters; `text` ends with a NUL.

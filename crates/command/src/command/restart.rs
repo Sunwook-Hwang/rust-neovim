@@ -146,14 +146,13 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
         let no_ui = crate::command::ex_docmd_retired::ui_active() == 0;
         let executable = super::ex_docmd_retired::reovim_command_restart_executable();
         let list = super::ex_docmd_retired::reovim_command_restart_argv();
-        let argc = (*list).len;
-        let argv =
-            reovim_xcalloc(argc as usize + 3, core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
+        let argc = (*list).items.len();
+        let argv = reovim_xcalloc(argc + 3, core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
         let mut count = 0;
         let mut listen = ptr::null();
-        let mut item = (*list).first;
-        while !item.is_null() {
-            let arg = super::ex_docmd_retired::tv_get_string(ptr::addr_of!((*item).value));
+        let mut at = 0;
+        while let Some(value) = (*list).items.get(at) {
+            let arg = super::ex_docmd_retired::tv_get_string(value);
             let kind = if count == 0 {
                 0
             } else {
@@ -170,37 +169,32 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 break;
             }
             if kind == 2 {
-                if !(*item).next.is_null() {
-                    let next = super::ex_docmd_retired::tv_get_string(ptr::addr_of!(
-                        (*(*item).next).value
-                    ));
-                    if *next != b'-' {
-                        item = (*item).next;
-                    }
+                // A name of a session that follows goes with it.
+                at += 1;
+                if let Some(next) = (*list).items.get(at)
+                    && *super::ex_docmd_retired::tv_get_string(next) != b'-'
+                {
+                    at += 1;
                 }
-                item = (*item).next;
                 continue;
             }
             if kind == 3 {
-                item = (*item).next; // Native requires a following scriptfile argument.
-                item = (*item).next;
+                at += 2; // Native requires a following scriptfile argument.
                 continue;
             }
-            if kind == 4 {
-                let next = (*item).next;
-                if !next.is_null() {
-                    let address =
-                        super::ex_docmd_retired::tv_get_string(ptr::addr_of!((*next).value));
-                    if CStr::from_ptr(address.cast())
-                        .to_bytes()
-                        .iter()
-                        .any(|c| matches!(c, b':' | b'/' | b'\\'))
-                    {
-                        listen = address;
-                        if cfg!(windows) {
-                            item = (*next).next;
-                            continue;
-                        }
+            if kind == 4
+                && let Some(next) = (*list).items.get(at + 1)
+            {
+                let address = super::ex_docmd_retired::tv_get_string(next);
+                if CStr::from_ptr(address.cast())
+                    .to_bytes()
+                    .iter()
+                    .any(|c| matches!(c, b':' | b'/' | b'\\'))
+                {
+                    listen = address;
+                    if cfg!(windows) {
+                        at += 2;
+                        continue;
                     }
                 }
             }
@@ -216,7 +210,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                     }
                 }
             }
-            item = (*item).next;
+            at += 1;
         }
         let mut listen_alloc = ptr::null_mut();
         let stopped = if cfg!(windows) {

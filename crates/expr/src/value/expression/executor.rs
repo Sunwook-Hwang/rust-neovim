@@ -38,11 +38,8 @@ fn tv_op_list(a: &mut Value, b: &Value, op: u8) -> i32 {
     if let Some(done) = try_assign_null_container(a, b, LIST) {
         return done;
     }
-    // Bound iteration by the initial length so self-extension (`a += a`) terminates cleanly.
-    let count = safe_tv::list_ref(b).map_or(0, |l| l.len.max(0) as usize);
-    for item in safe_tv::list_values(b).take(count) {
-        safe_tv::list_insert_at(a, item, None);
-    }
+    // SAFETY: both lists are live, and they may be one list: `a += a`.
+    unsafe { list_extend(a.list_ptr(), b.list_ptr(), None) };
     1
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

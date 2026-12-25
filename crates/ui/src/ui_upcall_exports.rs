@@ -226,9 +226,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_buf_has_signs(buf: *mut c_void)
 /// # Safety
 /// Returns the Vimscript list of signs placed in buffer `buf`.
 #[unsafe(export_name = "reovim_upcall_l2_get_buffer_signs")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_get_buffer_signs(
-    buf: *mut c_void,
-) -> *mut crate::value::List {
+pub unsafe fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut crate::value::List {
     // SAFETY: caller guarantees `buf` is a live buffer pointer.
     unsafe { crate::signs::retired::get_buffer_signs(buf) }
 }
@@ -315,7 +313,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get_cmd_modes(
 /// # Safety
 /// Populates `list` with menu entries matching `path_name` and `modes`.
 #[unsafe(export_name = "reovim_upcall_l6u_menu_get")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get(
+pub unsafe fn reovim_upcall_l6u_menu_get(
     path_name: *mut u8,
     modes: i32,
     list: *mut crate::value::List,

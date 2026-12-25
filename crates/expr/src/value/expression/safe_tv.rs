@@ -4,7 +4,10 @@
 //! expression builtins (`f_abs`, `f_and`, `f_empty`, `f_len`, `f_range`, `f_srand`, etc.) and
 //! internal evaluator kernels operate on safe `&Value`, `&mut Value`, and `&[Value]` slices.
 use super::*;
-use crate::value::{List, ListMut, ScalarSnapshot, TypedPayload, ValueMut, ValueRef, list::Items};
+use crate::value::{
+    List, ListMut, ScalarSnapshot, TypedPayload, ValueMut, ValueRef,
+    list_items::{Items, ListItems},
+};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 
@@ -273,7 +276,7 @@ pub(crate) fn is_empty(v: &Value) -> bool {
                 .is_none_or(<[u8]>::is_empty),
             FUNC => v.as_text().is_none_or(CStr::is_empty),
             PARTIAL => false,
-            LIST => list_ref(v).is_none_or(|l| l.len == 0),
+            LIST => list_ref(v).is_none_or(List::is_empty),
             DICT => dict_ref(v).is_none_or(|d| d.table.used == 0),
             BLOB => blob_bytes(v).is_empty(),
             _ => unreachable!(),
@@ -290,7 +293,7 @@ pub(crate) fn value_len(v: &Value) -> Option<i64> {
             let s = get_string_buf(v, &mut buf).unwrap_or(c"");
             Some(s.to_bytes().len() as i64)
         }
-        LIST => Some(list_ref(v).map_or(0, |l| i64::from(l.len))),
+        LIST => Some(list_ref(v).map_or(0, |l| i64::from(l.len()))),
         BLOB => Some(blob_bytes(v).len() as i64),
         DICT => Some(dict_ref(v).map_or(0, |d| d.table.used as i64)),
         _ => None,
@@ -688,32 +691,21 @@ pub(crate) fn list_append_val(list: &mut ListMut<'_>, val: &Value) {
 /// Inserts `item` into `list_val` before `before` (or at the end when `None`).
 #[inline]
 pub(crate) fn list_insert_at(list_val: &Value, item: &Value, before: Option<i64>) -> bool {
-    if is_null_container(list_val, LIST) {
+    let Some(list) = list_ref(list_val) else {
         return false;
-    }
-    // SAFETY: `!is_null_container(list_val, LIST)` guarantees that the List is live; `item` is borrowed.
-    unsafe {
-        let l = list_val.list_ptr();
-        match before {
-            None => {
-                list_insert_tv(l, item, ptr::null_mut());
-                true
-            }
-            Some(pos) if pos == i64::from(list_len(l)) => {
-                list_insert_tv(l, item, ptr::null_mut());
-                true
-            }
-            Some(pos) => {
-                let p = list_find(l, pos as i32);
-                if p.is_null() {
-                    false
-                } else {
-                    list_insert_tv(l, item, p);
-                    true
-                }
-            }
-        }
-    }
+    };
+    let at = match before {
+        Some(pos) if pos != i64::from(list.len()) => list.items.position(i64::from(pos as i32)),
+        _ => Some(list.items.len()),
+    };
+    let Some(at) = at else {
+        return false;
+    };
+    let copy = item.duplicate();
+    // SAFETY: the list is live. The copy does not refer to a place inside it, and `list` is not
+    // used any more.
+    unsafe { (*list_val.list_ptr()).items.insert(at, copy) };
+    true
 }
 
 /// Borrows the underlying `&List` of a non-null `LIST` `Value`.
@@ -722,6 +714,14 @@ pub(crate) fn list_ref(v: &Value) -> Option<&List> {
     let l = TypvalRef::from_ref(v).as_list_ptr()?;
     // SAFETY: `as_list_ptr` returned a non-null `List` pointer from a live `LIST` `Value`.
     Some(unsafe { &*l })
+}
+
+/// Runs `f` on the values of a list, unless `v` is no list or a null one. `f` runs no script.
+#[inline]
+pub(crate) fn with_list_items<R>(v: &Value, f: impl FnOnce(&mut ListItems) -> R) -> Option<R> {
+    let l = TypvalRef::from_ref(v).as_list_ptr()?;
+    // SAFETY: `l` is a live list, and only `f` has a reference to its values for now.
+    Some(f(unsafe { &mut (*l).items }))
 }
 
 /// Walks the values of a list; a value that is no list, or a null list, has none.
@@ -736,8 +736,7 @@ pub(crate) fn list_values_from(v: &Value, idx: i32) -> Option<Items<'_>> {
     if value_len(v).unwrap_or(0) == 0 {
         return Some(Items::default());
     }
-    // SAFETY: `v` is a list with items, so its pointer names a live `List`.
-    unsafe { &mut *v.list_ptr() }.iter_from(idx)
+    list_ref(v)?.iter_from(idx)
 }
 
 /// Returns the lock level of a `LIST` `Value` (`2` when null).

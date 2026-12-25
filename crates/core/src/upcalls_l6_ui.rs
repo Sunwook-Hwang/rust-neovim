@@ -31,6 +31,11 @@ pub unsafe extern "C" fn ui_has_messages() -> bool {
 // Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    pub fn reovim_upcall_l6u_menu_get(
+        path_name: *mut u8,
+        modes: i32,
+        list: *mut crate::value::List,
+    ) -> bool;
     pub safe fn reovim_upcall_l6u_cl_event_raw_line(line: &GridEvent);
 }
 #[allow(clashing_extern_declarations, dead_code)]
@@ -180,11 +185,6 @@ unsafe extern "C-unwind" {
         argvars: *mut crate::value::Value,
         rettv: *mut crate::value::Value,
     );
-    pub fn reovim_upcall_l6u_menu_get(
-        path_name: *mut u8,
-        modes: i32,
-        list: *mut crate::value::List,
-    ) -> bool;
 }
 
 /// # Safety

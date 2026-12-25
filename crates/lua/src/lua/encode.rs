@@ -2,7 +2,7 @@
 use super::*;
 use crate::hashtab::HashItem;
 use crate::value::expression::evaluator::{self, parser};
-use crate::value::{Dict, DictItem, List, ListItem};
+use crate::value::{Dict, DictItem, List};
 use core::mem::offset_of;
 
 #[derive(Clone, Copy)]
@@ -14,7 +14,8 @@ enum FrameState {
     },
     List {
         list: *mut List,
-        item: *mut ListItem,
+        /// The index of the next value.
+        at: usize,
         pairs: bool,
     },
 }
@@ -140,18 +141,19 @@ unsafe fn special_dict(
         }
         let mut kind = 0;
         while kind < 8
-            && (*type_item).value.data.list.cast_const() != value::decode::msgpack_type_list(kind)
+            && (*type_item).value.data.list.ptr().cast_const()
+                != value::decode::msgpack_type_list(kind)
         {
             kind += 1;
         }
         let tv = (*value_item).value;
-        let list_len = |list: *const List| if list.is_null() { 0 } else { (*list).len };
+        let list_len = |list: *const List| list.as_ref().map_or(0, List::len);
         match kind {
             0 => push_nil(lua, special),
             1 if tv.kind == 1 => lua.push_bool(tv.data.number != 0),
-            2 if tv.kind == 4 && list_len(tv.data.list) == 4 => {
+            2 if tv.kind == 4 && list_len(tv.data.list.ptr()) == 4 => {
                 let mut parts = [0i64; 4];
-                for (part, value) in parts.iter_mut().zip(&*tv.data.list) {
+                for (part, value) in parts.iter_mut().zip(&*tv.data.list.ptr()) {
                     if value.kind != 1 {
                         return None;
                     }
@@ -164,7 +166,11 @@ unsafe fn special_dict(
             4 if tv.kind == 4 => {
                 let mut length = 0;
                 let mut buffer = ptr::null_mut();
-                if !parser::reovim_encode_vim_list_to_buf(tv.data.list, &mut length, &mut buffer) {
+                if !parser::reovim_encode_vim_list_to_buf(
+                    tv.data.list.ptr(),
+                    &mut length,
+                    &mut buffer,
+                ) {
                     return None;
                 }
                 let buffer = crate::lua::OwnedCAlloc::from_xmalloc(buffer);
@@ -176,8 +182,8 @@ unsafe fn special_dict(
                 lua.push_bytes(slice);
             }
             5 if tv.kind == 4 => {
-                let list_ptr = tv.data.list;
-                if list_ptr.is_null() || (*list_ptr).len == 0 {
+                let list_ptr = tv.data.list.ptr();
+                if list_ptr.is_null() || (*list_ptr).is_empty() {
                     lua.create_table(0, 0);
                     return Some(true);
                 }
@@ -186,23 +192,23 @@ unsafe fn special_dict(
                     frames,
                     FrameState::List {
                         list: list_ptr,
-                        item: (*list_ptr).first,
+                        at: 0,
                         pairs: false,
                     },
                     copy_id,
-                    (*list_ptr).len as usize,
+                    (*list_ptr).items.len(),
                 ));
             }
             6 if tv.kind == 4 => {
-                let list_ptr = tv.data.list;
+                let list_ptr = tv.data.list.ptr();
                 if !list_ptr.is_null() {
                     for value in &*list_ptr {
-                        if value.kind != 4 || list_len(value.data.list) != 2 {
+                        if value.kind != 4 || list_len(value.data.list.ptr()) != 2 {
                             return None;
                         }
                     }
                 }
-                if list_ptr.is_null() || (*list_ptr).len == 0 {
+                if list_ptr.is_null() || (*list_ptr).is_empty() {
                     push_empty_dict(lua, special);
                     return Some(true);
                 }
@@ -211,15 +217,15 @@ unsafe fn special_dict(
                     frames,
                     FrameState::List {
                         list: list_ptr,
-                        item: (*list_ptr).first,
+                        at: 0,
                         pairs: true,
                     },
                     copy_id,
-                    (*list_ptr).len as usize,
+                    (*list_ptr).items.len(),
                 ));
             }
-            7 if tv.kind == 4 && list_len(tv.data.list) == 2 => {
-                let mut values = (*tv.data.list).iter();
+            7 if tv.kind == 4 && list_len(tv.data.list.ptr()) == 2 => {
+                let mut values = (*tv.data.list.ptr()).iter();
                 let (Some(ext_type), Some(data)) = (values.next(), values.next()) else {
                     return None;
                 };
@@ -231,8 +237,11 @@ unsafe fn special_dict(
                 }
                 let mut length = 0;
                 let mut buffer = ptr::null_mut();
-                if !parser::reovim_encode_vim_list_to_buf(data.data.list, &mut length, &mut buffer)
-                {
+                if !parser::reovim_encode_vim_list_to_buf(
+                    data.data.list.ptr(),
+                    &mut length,
+                    &mut buffer,
+                ) {
                     return None;
                 }
                 let _buffer = crate::lua::OwnedCAlloc::from_xmalloc(buffer);
@@ -282,8 +291,8 @@ unsafe fn encode_one(
                 }
             }
             4 => {
-                let list_ptr = tv.data.list;
-                if list_ptr.is_null() || (*list_ptr).len == 0 {
+                let list_ptr = tv.data.list.ptr();
+                if list_ptr.is_null() || (*list_ptr).is_empty() {
                     lua.create_table(0, 0);
                     return true;
                 }
@@ -292,11 +301,11 @@ unsafe fn encode_one(
                     frames,
                     FrameState::List {
                         list: list_ptr,
-                        item: (*list_ptr).first,
+                        at: 0,
                         pairs: false,
                     },
                     copy_id,
-                    (*list_ptr).len as usize,
+                    (*list_ptr).items.len(),
                 );
             }
             5 => {
@@ -395,15 +404,15 @@ unsafe fn encode(lua: LuaStack, input: Value, special: bool) -> bool {
                     lua.push_bytes(key_bytes);
                     child = (*item).value;
                 }
-                FrameState::List { list, item, pairs } => {
+                FrameState::List { list, at, pairs } => {
                     let list_ptr = *list;
-                    if item.is_null() {
+                    let Some(&current) = (*list_ptr).items.get(*at) else {
                         frames.pop();
                         (*list_ptr).copy_id = frame.saved_id;
                         lua.raw_set(-3);
                         continue;
-                    }
-                    if *item != (*list_ptr).first {
+                    };
+                    if *at > 0 {
                         if !*pairs {
                             let key = lua.to_number(-2);
                             lua.raw_set(-3);
@@ -412,20 +421,24 @@ unsafe fn encode(lua: LuaStack, input: Value, special: bool) -> bool {
                             lua.raw_set(-3);
                         }
                     }
-                    let current = *item;
-                    *item = (*current).next;
+                    *at += 1;
                     let is_pairs = *pairs;
                     frames.set(index, frame);
                     if !is_pairs {
-                        child = (*current).value;
+                        child = current;
                     } else {
-                        let pair = (*current).value.data.list;
-                        okay =
-                            encode_one(lua, &mut frames, (*(*pair).first).value, copy_id, special);
+                        let pair = current.as_list();
+                        let Some((&key, &value)) =
+                            pair.and_then(|pair| pair.front().zip(pair.find(1)))
+                        else {
+                            okay = false;
+                            break;
+                        };
+                        okay = encode_one(lua, &mut frames, key, copy_id, special);
                         if !okay {
                             break;
                         }
-                        child = (*(*pair).last).value;
+                        child = value;
                     }
                 }
             }

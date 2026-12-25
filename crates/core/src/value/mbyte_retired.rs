@@ -949,7 +949,7 @@ fn f_setcellwidths_live(eval_args: EvalArgs<'_>) {
         mbyte_hf::width_error(0, 0);
         return;
     };
-    let mut rows = Vec::<CellInterval>::with_capacity(list.len.max(0) as usize);
+    let mut rows = Vec::<CellInterval>::with_capacity(list.items.len());
     for (index, item_val) in iter_list(list).enumerate() {
         let index = index as i64;
         let Some(row) = item_val.as_list() else {

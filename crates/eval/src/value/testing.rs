@@ -778,28 +778,26 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         );
                 } else if (*args.add(1)).kind == LIST {
                     let list = (*args.add(1)).list_ptr();
-                    if list.is_null() || (*list).len < 1 || (*list).len > 2 {
+                    let Some(first) = list
+                        .as_ref()
+                        .filter(|list| list.len() <= 2)
+                        .and_then(List::front)
+                    else {
                         wrong = 2;
                         break 'check;
-                    }
-                    expected = reovim_tv_get_string_buf_chk(
-                        ptr::addr_of!((*(*list).first).value),
-                        buffer.as_mut_ptr(),
-                    );
+                    };
+                    expected = reovim_tv_get_string_buf_chk(first, buffer.as_mut_ptr());
                     if expected.is_null() {
                         break 'check;
                     }
                     if expression::evaluator::reovim_pattern_match(expected, actual, false) == 0 {
                         found = true;
                         expected_string = expected;
-                    } else if (*list).len == 2 {
+                    } else if let Some(second) = (*list).find(1) {
                         let source = retired::get_vim_var_str(retired::VV_ERRMSG);
                         allocated = duplicate(source, garray::string_len(source));
                         actual = allocated;
-                        let last = reovim_tv_get_string_buf_chk(
-                            ptr::addr_of!((*(*list).last).value),
-                            buffer.as_mut_ptr(),
-                        );
+                        let last = reovim_tv_get_string_buf_chk(second, buffer.as_mut_ptr());
                         if last.is_null() {
                             break 'check;
                         }

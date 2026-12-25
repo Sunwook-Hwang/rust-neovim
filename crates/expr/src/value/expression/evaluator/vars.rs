@@ -1,8 +1,8 @@
 //! Variable assignment preserves diagnostic order and watcher ownership.
-use super::iteration::{ListItemRef, ListWalk, idle_watch};
 use super::lvalue::{LValue, LvalueError};
 use super::option_value::OptionRef;
 use super::*;
+use crate::value::list_walk::ListWalk;
 use core::ffi::CStr;
 use core::mem::offset_of;
 use reovim_features::ex_command::ExCommand;
@@ -676,7 +676,7 @@ pub(super) fn note_local_use(text: &CStr, length: usize) {
     }
 }
 variable!(reovim_vars_spellword,(list:*mut List,word:*mut *const u8)->i32,{
-    if list.is_null() || (*list).len != 2 {
+    if list.is_null() || (*list).len() != 2 {
         safe_tv::emit_error(
             c"E5700: Expression from 'spellsuggest' must yield lists with exactly two values",
         );
@@ -939,12 +939,12 @@ impl<'o> LetMode<'o> {
     }
 }
 
-/// Assigns `input` to the target at the cursor, moving it out unless `copy`. `origin` is the List
-/// item that `input` is a copy of.
+/// Assigns `input` to the target at the cursor, moving it out unless `copy`. `origin` is a
+/// walk that stands on the value that `input` is a copy of.
 fn let_one(
     cursor: &mut Cursor<'_>,
     input: &mut Value,
-    origin: Option<&ListItemRef<'_>>,
+    origin: Option<&ListWalk>,
     copy: bool,
     mode: &LetMode<'_>,
 ) -> bool {
@@ -967,10 +967,10 @@ fn let_one(
     }
     // What the script in an index left in the item is what gets assigned.
     if target.ran_script
-        && let Some(value) = origin.and_then(|origin| origin.value())
+        && let Some(value) = origin.and_then(|origin| origin.current(lvalue::OwnedValue::copy_of))
     {
         safe_tv::clear_val(input);
-        safe_tv::copy_temporary(value, input);
+        *input = value.into_inner();
     }
     // SAFETY: the target was resolved just now.
     unsafe { target.assign(input, copy, mode.constant, mode.op) };
@@ -989,7 +989,7 @@ pub(super) struct TargetCount {
 pub(super) fn let_vars(
     text: &CStr,
     input: &mut Value,
-    origin: Option<&ListItemRef<'_>>,
+    origin: Option<&ListWalk>,
     copy: bool,
     count: TargetCount,
     mode: &LetMode<'_>,
@@ -1002,7 +1002,7 @@ pub(super) fn let_vars(
         safe_tv::emit_error(c"E714: List required");
         return false;
     }
-    let length = input.as_list().map_or(0, |list| list.len);
+    let length = input.as_list().map_or(0, List::len);
     if !count.rest && count.names < length {
         safe_tv::emit_error(c"E687: Less targets than List items");
         return false;
@@ -1012,23 +1012,20 @@ pub(super) fn let_vars(
         return false;
     }
     // The index of a target can run a script that removes items from the List.
-    let mut watch = idle_watch();
-    let Some(mut walk) = ListWalk::new(lvalue::OwnedValue::copy_of(input), &mut watch) else {
+    let Some(mut walk) = ListWalk::new(input) else {
         // A null List, which only `[; rest]` would get here with: that does not parse.
         return true;
     };
     while cursor.peek() != b']' {
-        let position = walk.position();
-        let Some((mut value, item)) = walk.current() else {
+        let Some(mut value) = walk.step_to_new(lvalue::OwnedValue::copy_of) else {
             safe_tv::emit_error(c"E688: More targets than List items");
             return false;
         };
         cursor.advance_white(1);
         let within = mode.within_list(b",;]");
-        if !let_one(&mut cursor, value.as_mut(), Some(&item), false, &within) {
+        if !let_one(&mut cursor, value.as_mut(), Some(&walk), false, &within) {
             return false;
         }
-        walk.advance_from(position);
         cursor.skip_white();
         match cursor.peek() {
             b',' | b']' => {}
@@ -1037,9 +1034,8 @@ pub(super) fn let_vars(
                 let Some(mut rest) = tail.as_mut().alloc_list(-1) else {
                     return false;
                 };
-                while let Some((item, _)) = walk.current() {
-                    rest.append_value(item.into_inner());
-                    walk.advance_from(walk.position());
+                while let Some(value) = walk.step_to_new(lvalue::OwnedValue::copy_of) {
+                    rest.append_value(value.into_inner());
                 }
                 cursor.advance_white(1);
                 let within = mode.within_list(b"]");

@@ -367,22 +367,12 @@ macro_rules! val_entry {
     };
 }
 
-val_entry!("tv_list_item_remove", entry_tv_list_item_remove, reovim_tv_list_item_remove, (l: *mut List, item: *mut ListItem) -> *mut ListItem);
-val_entry!("tv_list_watch_add", entry_tv_list_watch_add, reovim_tv_list_watch_add, (l: *mut List, w: *mut Watch) -> ());
-val_entry!("tv_list_watch_remove", entry_tv_list_watch_remove, reovim_tv_list_watch_remove, (l: *mut List, target: *mut Watch) -> ());
 val_entry!("tv_list_alloc", entry_tv_list_alloc, reovim_tv_list_alloc, (len: isize) -> *mut List);
-val_entry!("tv_list_init_static10", entry_tv_list_init_static10, reovim_tv_list_init_static10, (s: *mut StaticList10) -> ());
 val_entry!("tv_list_init_static", entry_tv_list_init_static, reovim_tv_list_init_static, (l: *mut List) -> ());
 val_entry!("tv_list_free_contents", entry_tv_list_free_contents, reovim_tv_list_free_contents, (l: *mut List) -> ());
 val_entry!("tv_list_free_list", entry_tv_list_free_list, reovim_tv_list_free_list, (l: *mut List) -> ());
 val_entry!("tv_list_free", entry_tv_list_free, reovim_tv_list_free, (l: *mut List) -> ());
 val_entry!("tv_list_unref", entry_tv_list_unref, reovim_tv_list_unref, (l: *mut List) -> ());
-val_entry!("tv_list_drop_items", entry_tv_list_drop_items, reovim_tv_list_drop_items, (l: *mut List, start: *mut ListItem, end: *mut ListItem) -> ());
-val_entry!("tv_list_remove_items", entry_tv_list_remove_items, reovim_tv_list_remove_items, (l: *mut List, start: *mut ListItem, end: *mut ListItem) -> ());
-val_entry!("tv_list_move_items", entry_tv_list_move_items, reovim_tv_list_move_items, (l: *mut List, start: *mut ListItem, end: *mut ListItem, target: *mut List, count: i32) -> ());
-val_entry!("tv_list_insert", entry_tv_list_insert, reovim_tv_list_insert, (l: *mut List, ni: *mut ListItem, item: *mut ListItem) -> ());
-val_entry!("tv_list_insert_tv", entry_tv_list_insert_tv, reovim_tv_list_insert_tv, (l: *mut List, value: *const Value, before: *mut ListItem) -> ());
-val_entry!("tv_list_append", entry_tv_list_append, reovim_tv_list_append, (l: *mut List, item: *mut ListItem) -> ());
 val_entry!("tv_list_append_tv", entry_tv_list_append_tv, reovim_tv_list_append_tv, (l: *mut List, value: *const Value) -> ());
 val_entry!("tv_list_append_owned_tv", entry_tv_list_append_owned_tv, reovim_tv_list_append_owned_tv, (l: *mut List, value: Value) -> *mut Value);
 val_entry!("tv_list_append_list", entry_tv_list_append_list, reovim_tv_list_append_list, (l: *mut List, inner: *mut List) -> ());
@@ -391,11 +381,7 @@ val_entry!("tv_list_append_string", entry_tv_list_append_string, reovim_tv_list_
 val_entry!("tv_list_append_allocated_string", entry_tv_list_append_allocated_string, reovim_tv_list_append_allocated_string, (l: *mut List, string: *mut u8) -> ());
 val_entry!("tv_list_append_number", entry_tv_list_append_number, reovim_tv_list_append_number, (l: *mut List, number: i64) -> ());
 val_entry!("tv_list_copy", entry_tv_list_copy, reovim_tv_list_copy, (conv: *const c_void, orig: *mut List, deep: bool, copy_id: i32) -> *mut List);
-val_entry!("tv_list_check_range_index_one", entry_tv_list_check_range_index_one, reovim_tv_list_check_range_index_one, (l: *mut List, n1: *mut i32, quiet: bool) -> *mut ListItem);
-val_entry!("tv_list_check_range_index_two", entry_tv_list_check_range_index_two, reovim_tv_list_check_range_index_two, (l: *mut List, n1: *mut i32, li1: *const ListItem, n2: *mut i32, quiet: bool) -> i32);
 val_entry!("tv_list_assign_range", entry_tv_list_assign_range, reovim_tv_list_assign_range, (dest: *mut List, src: *mut List, idx1_arg: i32, idx2: i32, empty_idx2: bool, op: *const u8, varname: *const u8) -> i32);
-val_entry!("tv_list_flatten", entry_tv_list_flatten, reovim_tv_list_flatten, (l: *mut List, first_item: *mut ListItem, maxitems: i64, maxdepth: i64) -> ());
-val_entry!("tv_list_extend", entry_tv_list_extend, reovim_tv_list_extend, (dest: *mut List, source: *const List, before: *mut ListItem) -> ());
 val_entry!("tv_list_concat", entry_tv_list_concat, reovim_tv_list_concat, (l1: *mut List, l2: *mut List, tv: *mut Value) -> i32);
 val_entry!("tv_list_slice_or_index", entry_tv_list_slice_or_index, reovim_tv_list_slice_or_index, (list: *mut List, range: bool, n1_arg: i64, n2_arg: i64, exclusive: bool, tv: *mut Value, verbose: bool) -> i32);
 /// # Safety
@@ -412,10 +398,8 @@ pub unsafe extern "C" fn f_uniq(argvars: *mut Value, rettv: *mut Value, _fptr: D
 }
 val_entry!("tv_list_equal", entry_tv_list_equal, reovim_tv_list_equal, (l1: *mut List, l2: *mut List, ic: bool) -> bool);
 val_entry!("tv_list_reverse", entry_tv_list_reverse, reovim_tv_list_reverse, (l: *mut List) -> ());
-val_entry!("tv_list_find", entry_tv_list_find, reovim_tv_list_find, (l: *mut List, n: i32) -> *mut ListItem);
 val_entry!("tv_list_find_nr", entry_tv_list_find_nr, reovim_tv_list_find_nr, (l: *mut List, n: i32, error: *mut bool) -> i64);
 val_entry!("tv_list_find_str", entry_tv_list_find_str, reovim_tv_list_find_str, (l: *mut List, n: i32) -> *const u8);
-val_entry!("tv_list_idx_of_item", entry_tv_list_idx_of_item, reovim_tv_list_idx_of_item, (l: *const List, target: *const ListItem) -> i32);
 val_entry!("tv_dict_item_alloc_len", entry_tv_dict_item_alloc_len, reovim_tv_dict_item_alloc_len, (key: *const u8, len: usize) -> *mut DictItem);
 val_entry!("tv_dict_item_free", entry_tv_dict_item_free, reovim_tv_dict_item_free, (di: *mut DictItem) -> ());
 val_entry!("tv_dict_item_copy", entry_tv_dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut DictItem);

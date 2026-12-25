@@ -4,7 +4,7 @@ use crate::{
     safe_facade::{TypvalKind, TypvalRef},
     storage::memline,
     tag::stream::Conversion,
-    value::{ListItem, Value},
+    value::{Value, list_walk::ListWalk},
 };
 use core::{
     ffi::c_void,
@@ -136,7 +136,8 @@ enum InputSource {
         bytes: Vec<u8>,
         pos: usize,
     },
-    List(Option<NonNull<ListItem>>),
+    /// Autocommands may change the list between two lines.
+    List(Option<ListWalk>),
     Buffer {
         buf: Option<NonNull<c_void>>,
         current: i32,
@@ -211,28 +212,31 @@ impl State {
         LineStatus::Line
     }
 
-    fn read_list(&mut self, mut cur: Option<NonNull<ListItem>>) -> LineStatus {
-        let limit = MAX_LINE.max(retired::IOSIZE - 2).saturating_add(1);
-        // SAFETY: `cur` walks a live `List` owned by the input `Value` on the editor thread.
-        let line_bytes = unsafe {
-            let mut found = None;
-            while let Some(node_ptr) = cur {
-                let item = node_ptr.as_ref();
-                cur = NonNull::new(item.next);
-                if let Some(text) = TypvalRef::from_ref(&item.value).as_str_ptr() {
-                    let len = crate::ffi::libc_ext::strnlen(text.cast(), limit);
-                    found = Some(core::slice::from_raw_parts(text, len));
-                    break;
-                }
-            }
-            self.source = InputSource::List(cur);
-            found
-        };
-        let Some(src) = line_bytes else {
+    fn read_list(&mut self) -> LineStatus {
+        let InputSource::List(Some(walk)) = &mut self.source else {
             return LineStatus::Eof;
         };
-        self.copy_source_bytes(src);
-        LineStatus::Line
+        let limit = MAX_LINE.max(retired::IOSIZE - 2).saturating_add(1);
+        let (growing, length) = (&mut self.growing, &mut self.length);
+        // Values that are no strings are passed over.
+        while let Some(found) = walk.step(|value| {
+            let value = TypvalRef::from_ref(value);
+            let Some(text) = value.as_str_ptr().and(value.as_str_bytes()) else {
+                return false;
+            };
+            let src = &text[..text.len().min(limit)];
+            copy_bounded_into(
+                prepare_growing_buf(growing, length, src.len()),
+                src,
+                cap_line_len(src.len()),
+            );
+            true
+        }) {
+            if found {
+                return LineStatus::Line;
+            }
+        }
+        LineStatus::Eof
     }
 
     fn read_buffer(&mut self, buf: Option<NonNull<c_void>>, current: i32, last: i32) -> LineStatus {
@@ -334,7 +338,7 @@ impl State {
         let status = match &self.source {
             InputSource::File(file) => self.read_file(*file),
             InputSource::String { .. } => self.read_string(),
-            InputSource::List(item) => self.read_list(*item),
+            InputSource::List(_) => self.read_list(),
             InputSource::Buffer { buf, current, last } => self.read_buffer(*buf, *current, *last),
             InputSource::UnsupportedValue => LineStatus::Error,
             InputSource::None => LineStatus::Eof,
@@ -396,10 +400,7 @@ impl State {
                         bytes: tv.as_str_bytes().unwrap_or(b"").to_vec(),
                         pos: 0,
                     },
-                    TypvalKind::List => {
-                        let first_item = tv.as_list_ptr().and_then(|l| NonNull::new((*l).first));
-                        InputSource::List(first_item)
-                    }
+                    TypvalKind::List => InputSource::List(ListWalk::new(tv.as_raw())),
                     _ => InputSource::UnsupportedValue,
                 };
             } else {

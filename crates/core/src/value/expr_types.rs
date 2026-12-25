@@ -19,7 +19,8 @@ pub struct ConversionDict {
 #[derive(Clone, Copy)]
 pub struct ConversionList {
     pub list: *mut List,
-    pub item: *mut ListItem,
+    /// The index of the next value.
+    pub at: usize,
 }
 
 #[repr(C)]
@@ -177,7 +178,6 @@ pub struct Call {
     pub args: Dict,
     pub arg_scope: FixedItem<1>,
     pub varargs: List,
-    pub arg_items: [ListItem; 20],
     pub result: *mut Value,
     pub state: reovim_base::line_source::BodyState,
     pub defer: GArray,

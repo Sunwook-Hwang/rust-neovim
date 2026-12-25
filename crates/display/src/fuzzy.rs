@@ -787,7 +787,8 @@ pub fn fuzzy_match_str_positions(text: &[u8], pattern: &[u8]) -> Option<Vec<u32>
 #[repr(C)]
 pub struct Item {
     pub index: i32,
-    pub item: *mut crate::value::ListItem,
+    /// A copy, because the callback may change the list; it goes to the result.
+    pub value: crate::value::Value,
     pub score: i32,
     pub positions: *mut crate::value::List,
     pub pattern: *mut u8,
@@ -994,7 +995,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
 }
 struct ListMatchItem {
     index: i32,
-    item: *mut crate::value::ListItem,
+    value: crate::value::Value,
     score: i32,
     exact: bool,
     positions: *mut crate::value::List,
@@ -1024,35 +1025,40 @@ unsafe fn fuzzy_match_in_list(
     // SAFETY: Caller provides valid Vim list/pattern/callback/result pointers.
     unsafe {
         use crate::value::*;
-        if list.is_null() || (*list).len == 0 {
+        if list_len(list) == 0 {
             return;
         }
-        let mut capacity = (*list).len as usize;
+        let mut capacity = (*list).items.len();
         if maximum_matches > 0 {
             capacity = capacity.min(maximum_matches as usize);
         }
         let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
         let mut items: Vec<ListMatchItem> = Vec::with_capacity(capacity);
-        let mut item = (*list).first;
         let mut matches = [0u32; MAX];
-        while !item.is_null() {
+        // The callback may change the list.
+        let mut walk = list_walk::ListWalk::new(&Value::new(TypedPayload::List(list)));
+        while let Some(value) = walk
+            .as_mut()
+            .and_then(|walk| walk.step_to_new(|value| *value))
+        {
             if maximum_matches > 0 && items.len() >= maximum_matches as usize {
                 break;
             }
-            let value = ptr::addr_of!((*item).value);
             let mut returned = Value::new(TypedPayload::Unknown);
             let mut text = ptr::null_mut();
-            if (*value).kind == 2 {
-                text = (*value).text_ptr();
-            } else if (*value).kind == 5 && (!key.is_null() || !(*callback).is_none()) {
+            let mut held = ptr::null_mut();
+            if value.kind == 2 {
+                text = value.text_ptr();
+            } else if value.kind == 5 && (!key.is_null() || !(*callback).is_none()) {
                 if !key.is_null() {
                     text = crate::value::typval_retired::entry_tv_dict_get_string(
-                        (*value).dict_ptr(),
+                        value.dict_ptr(),
                         key,
                         false,
                     );
                 } else {
-                    let dictionary = (*value).dict_ptr();
+                    let dictionary = value.dict_ptr();
+                    held = dictionary;
                     if let Some(dictionary) = dictionary.as_mut() {
                         dictionary.refs += 1;
                     }
@@ -1069,7 +1075,6 @@ unsafe fn fuzzy_match_in_list(
                     {
                         text = returned.text_ptr();
                     }
-                    reovim_tv_dict_unref((*value).dict_ptr());
                 }
             }
             if !text.is_null() {
@@ -1084,6 +1089,7 @@ unsafe fn fuzzy_match_in_list(
                     &env,
                 );
                 if ok {
+                    let value = value.duplicate();
                     let exact = text_bytes
                         .get(matches[0] as usize..)
                         .is_some_and(|tail| tail.starts_with(pattern_bytes));
@@ -1096,7 +1102,7 @@ unsafe fn fuzzy_match_in_list(
                     }
                     items.push(ListMatchItem {
                         index: items.len() as i32,
-                        item,
+                        value,
                         score,
                         exact,
                         positions: matched_positions,
@@ -1104,27 +1110,27 @@ unsafe fn fuzzy_match_in_list(
                 }
             }
             crate::value::typval_retired::entry_tv_clear(&mut returned);
-            item = (*item).next;
+            reovim_tv_dict_unref(held);
         }
         if !items.is_empty() {
             items.sort_unstable_by(|a, b| {
                 compare_fuzzy_items(a.score, a.index, a.exact, b.score, b.index, b.exact)
             });
             let output = if positions {
-                (*reovim_tv_list_find(result, 0)).value.list_ptr()
+                (*result).find(0).map_or(ptr::null_mut(), Value::list_ptr)
             } else {
                 result
             };
             for entry in &items {
-                reovim_tv_list_append_tv(output, ptr::addr_of!((*entry.item).value));
+                reovim_tv_list_append_owned_tv(output, entry.value);
             }
             if positions {
-                let output = (*reovim_tv_list_find(result, -2)).value.list_ptr();
+                let output = (*result).find(-2).map_or(ptr::null_mut(), Value::list_ptr);
                 for entry in &mut items {
                     reovim_tv_list_append_list(output, entry.positions);
                     entry.positions = ptr::null_mut();
                 }
-                let output = (*reovim_tv_list_find(result, -1)).value.list_ptr();
+                let output = (*result).find(-1).map_or(ptr::null_mut(), Value::list_ptr);
                 for entry in &items {
                     reovim_tv_list_append_number(output, entry.score as i64);
                 }
@@ -1271,7 +1277,7 @@ crate::foundations::layout!(
     },
     Item {
         index,
-        item,
+        value,
         score,
         positions,
         pattern,

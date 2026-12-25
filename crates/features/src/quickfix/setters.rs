@@ -2,6 +2,7 @@
 use super::{Entry, List, Stack, control, flow, retired};
 use crate::safe_facade::{DictMut, DictRef, TypvalKind, TypvalRef};
 use crate::value::TypedPayload;
+use crate::value::list_walk::ListWalk;
 use crate::value::{self, Callback, Dict, DictItem, List as Values, Value};
 use core::{mem::size_of, ptr};
 
@@ -244,22 +245,27 @@ pub(crate) fn reovim_qf_add_entries(
         }
         let mut select: *mut Entry = ptr::null_mut();
         let mut select_index = 0;
-        if let Some(list_ref) = crate::safe_facade::ListRef::from_ptr(items) {
-            for (pos, tv) in list_ref.iter().enumerate() {
-                if let Some(d_ptr) = tv.as_dict_ptr() {
-                    result = add_dict(l, d_ptr, pos == 0, &mut valid);
-                    if result == 0 {
-                        break;
-                    }
-                    let e = (*l).last;
-                    if (first && select.is_null())
-                        || (nearest
-                            && (select.is_null()
-                                || entry_is_closer(&*e, &*select, file, line, col)))
-                    {
-                        select = e;
-                        select_index = (*l).count;
-                    }
+        // An entry can make a buffer, and the autocommands of that can change the list.
+        let mut walk = ListWalk::new(&Value::new(TypedPayload::List(items)));
+        while let Some(walk) = &mut walk
+            && let Some(mut entry) = walk.step_to_new(Value::duplicate)
+        {
+            if let Some(d_ptr) = TypvalRef::from_ref(&entry).as_dict_ptr() {
+                result = add_dict(l, d_ptr, walk.position() == Some(0), &mut valid);
+            }
+            let added = entry.as_dict().is_some();
+            entry.clear();
+            if result == 0 {
+                break;
+            }
+            if added {
+                let e = (*l).last;
+                if (first && select.is_null())
+                    || (nearest
+                        && (select.is_null() || entry_is_closer(&*e, &*select, file, line, col)))
+                {
+                    select = e;
+                    select_index = (*l).count;
                 }
             }
         }

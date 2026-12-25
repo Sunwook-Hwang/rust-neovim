@@ -7,8 +7,8 @@
 
 use crate::value::TypedPayload;
 use crate::value::{
-    self, BLOB, BOOL, DICT, Dict, DictItem, FLOAT, FUNC, LIST, List, ListItem, NUMBER, PARTIAL,
-    SPECIAL, STRING, UNKNOWN, Value,
+    self, BLOB, BOOL, DICT, Dict, DictItem, FLOAT, FUNC, LIST, List, NUMBER, PARTIAL, SPECIAL,
+    STRING, UNKNOWN, Value,
 };
 use core::ffi::CStr;
 
@@ -458,14 +458,14 @@ impl<'a> ListRef<'a> {
 
     /// Returns the number of items in the list.
     #[inline]
-    pub const fn len(&self) -> i32 {
-        self.0.len
+    pub fn len(&self) -> i32 {
+        self.0.len()
     }
 
     /// Returns `true` if the list has zero items.
     #[inline]
-    pub const fn is_empty(&self) -> bool {
-        self.0.len <= 0
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// Iterates over all items in the list as `TypvalRef<'a>`.
@@ -537,33 +537,10 @@ mod tests {
     }
 
     #[test]
-    fn list_ref_iterates_linked_items() {
-        let mut item2 = ListItem {
-            next: ptr::null_mut(),
-            prev: ptr::null_mut(),
-            value: Value::new(TypedPayload::Number(20)),
-        };
-        let mut item1 = ListItem {
-            next: &raw mut item2,
-            prev: ptr::null_mut(),
-            value: Value::new(TypedPayload::Number(10)),
-        };
-        item2.prev = &raw mut item1;
-        let list = List {
-            first: &raw mut item1,
-            last: &raw mut item2,
-            watch: ptr::null_mut(),
-            idx_item: ptr::null_mut(),
-            copy_list: ptr::null_mut(),
-            used_next: ptr::null_mut(),
-            used_prev: ptr::null_mut(),
-            refs: 1,
-            len: 2,
-            idx: 0,
-            copy_id: 0,
-            lock: 0,
-            lua_ref: 0,
-        };
+    fn list_ref_iterates_the_values() {
+        let mut list = List::default();
+        list.append_number(10);
+        list.append_number(20);
         let lref = ListRef::from_ref(&list);
         assert_eq!(lref.len(), 2);
         assert!(!lref.is_empty());

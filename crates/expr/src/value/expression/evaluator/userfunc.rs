@@ -747,6 +747,8 @@ unsafe fn free_funccal(fc: *mut Call) {
         }
         garray::reovim_ga_clear(ptr::addr_of_mut!((*fc).functions));
         func_ptr_unref((*fc).function);
+        // The values are not owned or are cleared by now; this gives back the room they lay in.
+        drop(std::mem::take(&mut (*fc).varargs));
         crate::allocation::xfree(fc.cast());
     }
 }
@@ -755,10 +757,8 @@ unsafe fn free_funccal_contents(fc: *mut Call) {
     unsafe {
         vars::reovim_vars_clear(ptr::addr_of_mut!((*fc).locals.table));
         vars::reovim_vars_clear(ptr::addr_of_mut!((*fc).args.table));
-        let mut item = (*fc).varargs.first;
-        while let Some(node) = item.as_mut() {
-            TypvalMut::from_mut(&mut node.value).clear();
-            item = node.next;
+        while let Some(mut value) = (*fc).varargs.items.pop_front() {
+            value.clear();
         }
         free_funccal(fc);
     }
@@ -824,13 +824,13 @@ unsafe fn cleanup_function_call(fc: *mut Call) {
             && (*fc).varargs.refs
                 == crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
         {
-            (*fc).varargs.first = ptr::null_mut();
+            // They belong to the caller of the function.
+            (*fc).varargs.items = ListItems::default();
         } else {
             free = false;
-            let mut item = (*fc).varargs.first;
-            while let Some(node) = item.as_mut() {
-                clone_value_in_place(&mut node.value);
-                item = node.next;
+            let items = &mut (*fc).varargs.items;
+            for at in 0..items.len() {
+                items.get_mut(at).into_iter().for_each(clone_value_in_place);
             }
         }
         if free {
@@ -891,6 +891,8 @@ function!(create_funccal,reovim_user_create_funccal,(fp:*mut Function,result:*mu
     // SAFETY: `fp` and `result` are valid on the main editor thread.
     unsafe {
         let fc = crate::allocation::xcalloc(1, size_of::<Call>()).cast::<Call>();
+        // Zeroes are no list; all other parts start as zeroes.
+        (&raw mut (*fc).varargs).write(List::default());
         (*fc).caller = fn_host::current_call();
         fn_host::set_current_call(fc);
         (*fc).function = fp;
@@ -2198,7 +2200,10 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                 let (value, in_dict) = match &lv.target {
                     Target::Item { dict, item } => (Some(&(**item).value), Some((dict, *item))),
                     Target::NewKey { dict, .. } => (None, Some((dict, ptr::null_mut()))),
-                    Target::ListItem { item, .. } => (Some(&(**item).value), None),
+                    Target::ListItem { list, at } => {
+                        let list = safe_tv::list_ref(list.as_ref());
+                        (list.and_then(|list| list.items.get(*at)), None)
+                    }
                     Target::Lua(value) => (Some(&**value), None),
                     _ => (None, None),
                 };
@@ -3862,13 +3867,8 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
             if is_default{defaults[defaults_len]=tv;defaults_len+=1;}
             if local{clone_value_in_place(&mut *tv);crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).locals.table),ptr::addr_of_mut!((*item).key).cast());}
             else{crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*fc).args.table),ptr::addr_of_mut!((*item).key).cast());}
-            if let Some(arg_item) = (argument >= 0)
-                .then(|| (*fc).arg_items.get_mut(argument as usize))
-                .flatten()
-            {
-                arg_item.value = *args.add(index as usize);
-                arg_item.value.lock = 2;
-                (*fc).varargs.append_item(arg_item);
+            if argument >= 0 {
+                (*fc).varargs.append_owned(*args.add(index as usize)).lock = 2;
             }
             index+=1;
         }

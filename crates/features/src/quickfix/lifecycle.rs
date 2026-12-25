@@ -95,7 +95,7 @@ pub(crate) fn reovim_qf_set_errors(
             clear_stack(w, s);
             return 1;
         }
-        if !items.is_null() && (*items).len != 0 && !what.is_null() {
+        if !items.is_null() && !(*items).is_empty() && !what.is_null() {
             crate::message::emsg_cstr(
                 c"E475: Invalid argument: cannot have both a list and a \"what\" argument",
             );

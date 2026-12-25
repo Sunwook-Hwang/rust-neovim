@@ -1,4 +1,5 @@
 //! Vimscript values and containers borrow the host's layouts and allocation services.
+use self::list_items::ListItems;
 use crate::garray::{self, GArray};
 use crate::hashtab::{HashItem, HashTable};
 use core::ffi::c_void;
@@ -19,6 +20,25 @@ pub const SPECIAL: i32 = 8;
 pub const PARTIAL: i32 = 9;
 pub const BLOB: i32 = 10;
 
+/// The pointer to a list that a [`Value`] holds. A `Value` goes through functions with a C calling
+/// convention, but a `List` is a Rust type without a fixed layout, so such a function gets an opaque
+/// pointer.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ListHandle(*mut c_void);
+
+impl ListHandle {
+    #[inline]
+    pub const fn new(list: *mut List) -> Self {
+        Self(list.cast())
+    }
+
+    #[inline]
+    pub const fn ptr(self) -> *mut List {
+        self.0.cast()
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union Payload {
@@ -26,7 +46,7 @@ pub union Payload {
     pub float: f64,
     pub small: i32,
     pub string: *mut u8,
-    pub list: *mut List,
+    pub list: ListHandle,
     pub dict: *mut Dict,
     pub blob: *mut Blob,
     pub pointer: *mut c_void,
@@ -96,7 +116,12 @@ impl TypedPayload {
             Self::Special(small) => (SPECIAL, Payload { small }),
             Self::Text(string) => (STRING, Payload { string }),
             Self::Func(string) => (FUNC, Payload { string }),
-            Self::List(list) => (LIST, Payload { list }),
+            Self::List(list) => (
+                LIST,
+                Payload {
+                    list: ListHandle::new(list),
+                },
+            ),
             Self::Dict(dict) => (DICT, Payload { dict }),
             Self::Blob(blob) => (BLOB, Payload { blob }),
             Self::Partial(partial) => {
@@ -199,7 +224,7 @@ impl Value {
                 SPECIAL => TypedPayload::Special(self.data.small),
                 STRING => TypedPayload::Text(self.data.string),
                 FUNC => TypedPayload::Func(self.data.string),
-                LIST => TypedPayload::List(self.data.list),
+                LIST => TypedPayload::List(self.data.list.ptr()),
                 DICT => TypedPayload::Dict(self.data.dict),
                 BLOB => TypedPayload::Blob(self.data.blob),
                 PARTIAL => TypedPayload::Partial(self.data.pointer.cast()),
@@ -481,6 +506,14 @@ impl Value {
         if !matches!(self.kind, NUMBER | FLOAT | BOOL | SPECIAL) {
             to.dup_non_scalar_payload();
         }
+    }
+
+    /// A copy that owns its content and is not locked.
+    #[inline]
+    pub fn duplicate(&self) -> Self {
+        let mut copy = Self::unknown();
+        self.clone_into(&mut copy);
+        copy
     }
 
     /// Slices the blob stored in `self` over normalized `[n1_arg..=n2_arg]` (or exclusive) and replaces `self`.
@@ -1031,38 +1064,12 @@ impl<'a> ValueMut<'a> {
         self.0.alloc_dict()
     }
 }
-#[repr(C)]
-pub struct ListItem {
-    pub next: *mut ListItem,
-    pub prev: *mut ListItem,
-    pub value: Value,
-}
-impl Default for ListItem {
-    fn default() -> Self {
-        Self {
-            next: ptr::null_mut(),
-            prev: ptr::null_mut(),
-            value: Value::unknown(),
-        }
-    }
-}
-#[repr(C)]
-pub struct Watch {
-    pub item: *mut ListItem,
-    pub next: *mut Watch,
-}
-#[repr(C)]
 pub struct List {
-    pub first: *mut ListItem,
-    pub last: *mut ListItem,
-    pub watch: *mut Watch,
-    pub idx_item: *mut ListItem,
+    pub items: ListItems,
     pub copy_list: *mut List,
     pub used_next: *mut List,
     pub used_prev: *mut List,
     pub refs: i32,
-    pub len: i32,
-    pub idx: i32,
     pub copy_id: i32,
     pub lock: i32,
     pub lua_ref: i32,
@@ -1070,32 +1077,14 @@ pub struct List {
 impl Default for List {
     fn default() -> Self {
         Self {
-            first: ptr::null_mut(),
-            last: ptr::null_mut(),
-            watch: ptr::null_mut(),
-            idx_item: ptr::null_mut(),
+            items: ListItems::default(),
             copy_list: ptr::null_mut(),
             used_next: ptr::null_mut(),
             used_prev: ptr::null_mut(),
             refs: 0,
-            len: 0,
-            idx: 0,
             copy_id: 0,
             lock: 0,
             lua_ref: 0,
-        }
-    }
-}
-#[repr(C)]
-pub struct StaticList10 {
-    pub list: List,
-    pub items: [ListItem; 10],
-}
-impl Default for StaticList10 {
-    fn default() -> Self {
-        Self {
-            list: List::default(),
-            items: core::array::from_fn(|_| ListItem::default()),
         }
     }
 }
@@ -1146,65 +1135,23 @@ pub struct Blob {
     pub lock: i32,
 }
 
-impl ListItem {
-    /// Allocates and initializes a detached `ListItem` owning `value`.
-    #[inline]
-    fn alloc_with(value: Value) -> &'static mut Self {
-        Self::alloc_after(ptr::null_mut(), value)
-    }
-
-    /// Allocates a `ListItem` owning `value` that names `prev` as the item before it.
-    #[inline]
-    fn alloc_after(prev: *mut Self, value: Value) -> &'static mut Self {
-        // SAFETY: `xmalloc` aborts on OOM and returns a properly aligned `ListItem` allocation.
-        unsafe {
-            let ni = crate::allocation::xmalloc(size_of::<Self>()).cast::<Self>();
-            ni.write(Self {
-                next: ptr::null_mut(),
-                prev,
-                value,
-            });
-            &mut *ni
-        }
-    }
-}
-
-impl StaticList10 {
-    /// Initializes a static ten-element read-only list in place.
-    pub fn init(&mut self) {
-        *self = Self::default();
-        let mut ptrs = [ptr::null_mut(); 10];
-        for (slot, item) in ptrs.iter_mut().zip(self.items.iter_mut()) {
-            *slot = ptr::from_mut(item);
-        }
-        self.list.first = ptrs[0];
-        self.list.last = ptrs[9];
-        self.list.len = 10;
-        self.list.refs = host::no_free_count();
-        self.list.lock = 2;
-        for (i, item) in self.items.iter_mut().enumerate() {
-            item.prev = if i == 0 { ptr::null_mut() } else { ptrs[i - 1] };
-            item.next = if i == 9 { ptr::null_mut() } else { ptrs[i + 1] };
-        }
-    }
-}
-
 impl List {
     /// Allocates a new live Vimscript `List` on the editor main thread.
     #[inline]
     pub fn alloc_new(len: isize) -> Option<&'static mut Self> {
-        let _ = len;
-        // SAFETY: allocation initializes every field; GC list links are host-owned.
+        let head = GC_FIRST_LIST.load(Ordering::Relaxed);
+        let l = Box::into_raw(Box::new(Self {
+            items: ListItems::with_capacity(len),
+            used_next: head,
+            lua_ref: crate::value::typval_retired::LUA_NOREF,
+            ..Self::default()
+        }));
+        GC_FIRST_LIST.store(l, Ordering::Relaxed);
+        // SAFETY: the chain of all lists has null or a live list at its head, and `l` is new.
         unsafe {
-            let l = crate::allocation::xcalloc(1, size_of::<Self>()).cast::<Self>();
-            let head = GC_FIRST_LIST.load(Ordering::Relaxed);
-            if !head.is_null() {
-                (*head).used_prev = l;
+            if let Some(head) = head.as_mut() {
+                head.used_prev = l;
             }
-            (*l).used_prev = ptr::null_mut();
-            (*l).used_next = head;
-            GC_FIRST_LIST.store(l, Ordering::Relaxed);
-            (*l).lua_ref = crate::value::typval_retired::LUA_NOREF;
             l.as_mut()
         }
     }
@@ -1218,32 +1165,51 @@ impl List {
         };
     }
 
-    /// Appends a detached `ListItem` to the tail of this list.
+    /// The number of values.
     #[inline]
-    pub fn append_item(&mut self, item: &mut ListItem) {
-        item.next = ptr::null_mut();
-        item.prev = self.last;
-        self.link_last(item);
+    pub fn len(&self) -> i32 {
+        self.items.len() as i32
     }
 
-    /// Makes `item`, which already names the tail as the item before it, the new tail.
     #[inline]
-    fn link_last(&mut self, item: &mut ListItem) {
-        // SAFETY: `self.last` is null or points to the live tail node owned by `self`.
-        match unsafe { self.last.as_mut() } {
-            Some(last) => last.next = item,
-            None => self.first = item,
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// The value at `index`, where a negative index counts from the end.
+    #[inline]
+    pub fn find(&self, index: i32) -> Option<&Value> {
+        self.items.get(self.items.position(index.into())?)
+    }
+
+    /// Where a range of values starts. A start before the first value means the first one. The
+    /// error is the index to name in E684.
+    pub fn range_start(&self, index: i32) -> Result<usize, i32> {
+        match self.items.position(index.into()) {
+            Some(at) => Ok(at),
+            None if index < 0 => self.items.position(0).ok_or(0),
+            None => Err(index),
         }
-        self.last = item;
-        self.len += 1;
+    }
+
+    /// The last index of a range that starts at `start`. It may lie behind the end of the list.
+    /// The error is the index to name in E684.
+    pub fn range_end(&self, start: usize, index: i32) -> Result<usize, i32> {
+        let end = if index < 0 {
+            self.items.position(index.into()).ok_or(index)?
+        } else {
+            index as usize
+        };
+        if end < start {
+            return Err(end as i32);
+        }
+        Ok(end)
     }
 
     /// Appends an owned `Value` to this list and returns a mutable reference to the stored slot.
     #[inline]
     pub fn append_owned(&mut self, value: Value) -> &mut Value {
-        let ni = ListItem::alloc_after(self.last, value);
-        self.link_last(ni);
-        &mut ni.value
+        self.items.push(value)
     }
 
     /// Clones `value` and appends it to this list.
@@ -1295,33 +1261,9 @@ impl List {
         dict.refs += 1;
     }
 
-    /// Unlinks an inclusive contiguous node range `[start..=end]` from this list and invalidates `idx_item`.
-    ///
-    /// # Safety
-    /// `start` and `end` must be non-null nodes forming a contiguous range inside `self`.
-    #[inline]
-    unsafe fn unlink_range(&mut self, start: *mut ListItem, end: *mut ListItem) {
-        // SAFETY: Caller guarantees `start` and `end` belong to `self` with valid prev/next links.
-        unsafe {
-            let prev = (*start).prev;
-            let next = (*end).next;
-            if next.is_null() {
-                self.last = prev;
-            } else {
-                (*next).prev = prev;
-            }
-            if prev.is_null() {
-                self.first = next;
-            } else {
-                (*prev).next = next;
-            }
-            self.idx_item = ptr::null_mut();
-        }
-    }
-
     #[inline]
     fn copy_mode<const DEEP: bool>(&mut self, conv: *const c_void, copy_id: i32) -> *mut Self {
-        let Some(copy) = Self::alloc_new(self.len as isize) else {
+        let Some(copy) = Self::alloc_new(self.items.len() as isize) else {
             return ptr::null_mut();
         };
         copy.refs += 1;
@@ -1331,30 +1273,23 @@ impl List {
         }
         // SAFETY: GC/copy identity is published before recursive callbacks; failed node ownership is cleaned up.
         unsafe {
-            let mut item = self.first;
-            while !item.is_null() {
+            for at in 0..self.items.len() {
                 if reovim_base::editor_globals::got_int() {
                     break;
                 }
-                let ni = ListItem::alloc_with(Value::unknown());
+                let Some(value) = self.items.get_mut(at) else {
+                    break;
+                };
+                let mut copied = Value::unknown();
                 if DEEP {
-                    if host::deep_copy(
-                        conv,
-                        ptr::addr_of_mut!((*item).value),
-                        ptr::addr_of_mut!(ni.value),
-                        DEEP,
-                        copy_id,
-                    ) == 0
-                    {
-                        crate::allocation::xfree(ptr::from_mut(ni).cast());
+                    if host::deep_copy(conv, value, &raw mut copied, DEEP, copy_id) == 0 {
                         list_unref(copy);
                         return ptr::null_mut();
                     }
                 } else {
-                    (*item).value.clone_into(&mut ni.value);
+                    value.clone_into(&mut copied);
                 }
-                copy.append_item(ni);
-                item = (*item).next;
+                copy.append_owned(copied);
             }
         }
         copy
@@ -1363,25 +1298,19 @@ impl List {
     /// Returns a newly allocated shallow slice of `src` covering normalized inclusive bounds
     /// `[n1..=n2]`. A NULL list (`None`, e.g. `v:_null_list`) is empty: every normalized range
     /// over it is empty and the result is a new empty list, as in nvim.
-    fn slice(src: Option<&mut Self>, n1: i64, n2: i64) -> Option<&'static mut Self> {
+    fn slice(src: Option<&Self>, n1: i64, n2: i64) -> Option<&'static mut Self> {
         let l = Self::alloc_new((n2 - n1 + 1) as isize)?;
         let Some(src) = src else {
             debug_assert!(n2 < n1, "non-empty slice of a NULL list");
             return Some(l);
         };
-        let mut values = src.iter_from(n1 as i32).unwrap_or_default();
-        while i64::from(l.len) <= n2 - n1
+        let mut values = src.items.iter_from(n1 as usize);
+        while l.items.len() as i64 <= n2 - n1
             && let Some(value) = values.next()
         {
             l.append_clone(value);
         }
         Some(l)
-    }
-    /// Attaches a detached watcher `w` to the front of this list's watch chain.
-    #[inline]
-    pub fn add_watch(&mut self, w: &mut Watch) {
-        w.next = self.watch;
-        self.watch = ptr::from_mut(w);
     }
 }
 
@@ -1670,7 +1599,7 @@ macro_rules! kernel_abi {
 #[inline(always)]
 pub unsafe fn list_len(l: *const List) -> i32 {
     // SAFETY: nullable live host list.
-    unsafe { if l.is_null() { 0 } else { (*l).len } }
+    unsafe { l.as_ref().map_or(0, List::len) }
 }
 #[inline]
 pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
@@ -1711,29 +1640,6 @@ pub unsafe fn clear_value(tv: *mut Value) {
         value.clear();
     }
 }
-kernel_abi!(watch_add, reovim_tv_list_watch_add, (l: *mut List, w: *mut Watch) -> (), {
-    // SAFETY: the caller supplies a detached watcher and live list.
-    unsafe { (*l).add_watch(&mut *w); }
-});
-kernel_abi!(watch_remove, reovim_tv_list_watch_remove, (l: *mut List, target: *mut Watch) -> (), {// SAFETY: raw links preserve the original loop's removal and not-found behavior.
-    unsafe {
-        let mut link = ptr::addr_of_mut!((*l).watch);
-        while !(*link).is_null() {
-            let w = *link;
-            if w == target { *link = (*w).next; break; }
-            link = ptr::addr_of_mut!((*w).next);
-        }
-    }
-});
-kernel_abi!(watch_fix, reovim_tv_list_watch_fix, (l: *mut List, item: *const ListItem) -> (), {// SAFETY: watchers refer to live list items; only matching cursors advance.
-    unsafe {
-        let mut w = (*l).watch;
-        while !w.is_null() {
-            if (*w).item.cast_const() == item { (*w).item = (*item).next; }
-            w = (*w).next;
-        }
-    }
-});
 kernel!(list_alloc, reovim_tv_list_alloc, (len: isize) -> *mut List, {
     List::alloc_new(len).map_or(ptr::null_mut(), ptr::from_mut)
 });
@@ -1743,23 +1649,12 @@ kernel!(list_static, reovim_tv_list_init_static, (l: *mut List) -> (), {
         list.init_static();
     }
 });
-kernel!(list_static10, reovim_tv_list_init_static10, (s: *mut StaticList10) -> (), {
-    // SAFETY: caller supplies exclusively writable `StaticList10` storage.
-    if let Some(static_list) = unsafe { s.as_mut() } {
-        static_list.init();
-    }
-});
 kernel!(list_free_contents, reovim_tv_list_free_contents, (l: *mut List) -> (), {
-    // SAFETY: detach each node before callbacks; callbacks may recursively inspect l.
+    // SAFETY: `l` is a live list that is given up. Each value leaves it before the value is
+    // released, so a release that looks at the list finds only live values.
     unsafe {
-        while !(*l).first.is_null() {
-            let item = (*l).first;
-            (*l).first = (*item).next;
-            (*item).value.clear();
-            crate::allocation::xfree(item.cast());
-        }
-        (*l).len = 0; (*l).idx_item = ptr::null_mut(); (*l).last = ptr::null_mut();
-        assert!((*l).watch.is_null());
+        while let Some(mut value) = (*l).items.pop_front() { value.clear(); }
+        assert!(!(*l).items.is_watched());
     }
 });
 kernel!(list_free_list, reovim_tv_list_free_list, (l: *mut List) -> (), {
@@ -1769,7 +1664,7 @@ kernel!(list_free_list, reovim_tv_list_free_list, (l: *mut List) -> (), {
         else { (*(*l).used_prev).used_next = (*l).used_next; }
         if !(*l).used_next.is_null() { (*(*l).used_next).used_prev = (*l).used_prev; }
         (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*l).lua_ref));
-        crate::allocation::xfree(l.cast());
+        drop(Box::from_raw(l));
     }
 });
 kernel!(list_free, reovim_tv_list_free, (l: *mut List) -> (), {
@@ -1788,151 +1683,10 @@ kernel_abi!(list_unref, reovim_tv_list_unref, (l: *mut List) -> (), {
         }
     }
 });
-kernel_abi!(list_drop, reovim_tv_list_drop_items, (l: *mut List, start: *mut ListItem, end: *mut ListItem) -> (), {
-    // SAFETY: inclusive contiguous range belongs to l; watcher updates precede unlinking.
-    unsafe {
-        let mut item = start;
-        while item != (*end).next {
-            (*l).len -= 1;
-            watch_fix(l, item);
-            item = (*item).next;
-        }
-        (*l).unlink_range(start, end);
-    }
-});
-kernel!(list_item_remove, reovim_tv_list_item_remove, (l: *mut List, item: *mut ListItem) -> *mut ListItem, {
-    // SAFETY: save next before freeing; removed value is cleared exactly once.
-    unsafe {
-        let next = (*item).next;
-        list_drop(l, item, item);
-        (*item).value.clear();
-        crate::allocation::xfree(item.cast());
-        next
-    }
-});
-kernel!(list_remove_items, reovim_tv_list_remove_items, (l: *mut List, start: *mut ListItem, end: *mut ListItem) -> (), {
-    // SAFETY: unlink once then clear and free each owned node exactly once.
-    unsafe {
-        list_drop(l, start, end);
-        let mut item = start;
-        loop {
-            (*item).value.clear();
-            let next = (*item).next;
-            crate::allocation::xfree(item.cast());
-            if item == end { break; }
-            item = next;
-        }
-    }
-});
-kernel_abi!(list_move, reovim_tv_list_move_items, (l: *mut List, start: *mut ListItem, end: *mut ListItem, target: *mut List, count: i32) -> (), {
-    // SAFETY: range ownership transfers after watcher notification, preserving node identities.
-    unsafe {
-        if (*l).watch.is_null() {
-            (*l).len -= count;
-            (*l).unlink_range(start, end);
-        } else {
-            list_drop(l, start, end);
-        }
-        (*start).prev = (*target).last; (*end).next = ptr::null_mut();
-        if (*target).last.is_null() { (*target).first = start; }
-        else { (*(*target).last).next = start; }
-        (*target).last = end; (*target).len += count;
-    }
-});
-kernel_abi!(list_append, reovim_tv_list_append, (l: *mut List, item: *mut ListItem) -> (), {
-    // SAFETY: caller supplies a live `List` and detached `ListItem`.
-    unsafe {
-        if let (Some(list), Some(item)) = (l.as_mut(), item.as_mut()) {
-            list.append_item(item);
-        }
-    }
-});
-kernel_abi!(list_insert, reovim_tv_list_insert, (l: *mut List, ni: *mut ListItem, item: *mut ListItem) -> (), {
-    // SAFETY: inserts a detached node before item, or appends for NULL.
-    unsafe {
-        if item.is_null() { list_append(l, ni); }
-        else {
-            (*ni).prev = (*item).prev; (*ni).next = item;
-            if (*item).prev.is_null() { (*l).first = ni; (*l).idx += 1; }
-            else { (*(*item).prev).next = ni; (*l).idx_item = ptr::null_mut(); }
-            (*item).prev = ni; (*l).len += 1;
-        }
-    }
-});
-/// Optimal starting anchor for traversing a doubly-linked `List` to a target index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ListSeekAnchor {
-    First,
-    Cached,
-    Last,
-}
-
-/// Pure Safe Rust index normalization and anchor selection for `list_find`.
-/// Returns `Some((normalized_index, anchor))` when in bounds, or `None` if out of range.
-#[inline]
-fn plan_list_seek(len: i32, raw_n: i32, cached_idx: Option<i32>) -> Option<(i32, ListSeekAnchor)> {
-    let n = if raw_n < 0 { raw_n + len } else { raw_n };
-    if n < 0 || n >= len {
-        return None;
-    }
-    let anchor = match cached_idx {
-        Some(c) if n < c / 2 => ListSeekAnchor::First,
-        Some(c) if n > (c + len) / 2 => ListSeekAnchor::Last,
-        Some(_) => ListSeekAnchor::Cached,
-        None if n < len / 2 => ListSeekAnchor::First,
-        None => ListSeekAnchor::Last,
-    };
-    Some((n, anchor))
-}
-
-kernel_abi!(list_find, reovim_tv_list_find, (l: *mut List, n: i32) -> *mut ListItem, {
-    // SAFETY: valid linked-list metadata; no access through NULL or an out-of-range index.
-    unsafe {
-        if l.is_null() { return ptr::null_mut(); }
-        let cached = (!(*l).idx_item.is_null()).then_some((*l).idx);
-        let Some((n, anchor)) = plan_list_seek((*l).len, n, cached) else {
-            return ptr::null_mut();
-        };
-        let (mut item, mut idx) = match anchor {
-            ListSeekAnchor::First => ((*l).first, 0),
-            ListSeekAnchor::Cached => ((*l).idx_item, (*l).idx),
-            ListSeekAnchor::Last => ((*l).last, (*l).len - 1),
-        };
-        while n > idx { item = (*item).next; idx += 1; }
-        while n < idx { item = (*item).prev; idx -= 1; }
-        (*l).idx = idx; (*l).idx_item = item;
-        item
-    }
-});
-kernel_abi!(list_find_index, reovim_tv_list_find_index, (l: *mut List, idx: *mut i32) -> *mut ListItem, {
-    // SAFETY: idx is writable; too-negative lower bounds normalize to the first item.
-    unsafe {
-        let item = list_find(l, *idx);
-        if !item.is_null() { return item; }
-        if *idx < 0 { *idx = 0; return list_find(l, 0); }
-        item
-    }
-});
-kernel_abi!(list_idx, reovim_tv_list_idx_of_item, (l: *const List, target: *const ListItem) -> i32, {// SAFETY: identity search visits live nodes without mutating the list cache.
-    unsafe {
-        let mut item = l.as_ref().map_or(ptr::null_mut(), |l| l.first); let mut idx = 0;
-        while !item.is_null() {
-            if item.cast_const() == target { return idx; }
-            idx += 1; item = (*item).next;
-        }
-        -1
-    }
-});
-kernel_abi!(list_reverse, reovim_tv_list_reverse, (l: *mut List) -> (), {// SAFETY: only list links and the cached index change; watcher node identities survive.
-    unsafe {
-        if list_len(l) <= 1 { return; }
-        ptr::swap(ptr::addr_of_mut!((*l).first), ptr::addr_of_mut!((*l).last));
-        let mut item = (*l).first;
-        while !item.is_null() {
-            ptr::swap(ptr::addr_of_mut!((*item).next), ptr::addr_of_mut!((*item).prev));
-            item = (*item).next;
-        }
-        (*l).idx = (*l).len - (*l).idx - 1;
+kernel_abi!(list_reverse, reovim_tv_list_reverse, (l: *mut List) -> (), {
+    // SAFETY: `l` is null or a live list.
+    if let Some(list) = unsafe { l.as_mut() } {
+        list.items.reverse();
     }
 });
 
@@ -1949,17 +1703,8 @@ kernel!(value_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> (), 
         }
     }
 });
-kernel!(list_insert_tv, reovim_tv_list_insert_tv, (l: *mut List, value: *const Value, before: *mut ListItem) -> (), {
-    // SAFETY: copied value gains ownership before its node is linked.
-    unsafe {
-        let mut copied = Value::unknown();
-        (*value).clone_into(&mut copied);
-        let ni = ListItem::alloc_with(copied);
-        list_insert(l, ni, before);
-    }
-});
 kernel!(list_append_tv, reovim_tv_list_append_tv, (l: *mut List, value: *const Value) -> (), {
-    // SAFETY: copied value gains ownership before its node is linked.
+    // SAFETY: the copy owns its value before the list gets it.
     unsafe {
         if let (Some(list), Some(val)) = (l.as_mut(), value.as_ref()) {
             list.append_clone(val);
@@ -1967,7 +1712,7 @@ kernel!(list_append_tv, reovim_tv_list_append_tv, (l: *mut List, value: *const V
     }
 });
 kernel!(list_append_owned, reovim_tv_list_append_owned_tv, (l: *mut List, value: Value) -> *mut Value, {
-    // SAFETY: ownership moves into a newly allocated node; `l` is a live `List`.
+    // SAFETY: ownership moves into `l`, a live `List`.
     unsafe { (*l).append_owned(value) }
 });
 kernel!(list_append_list, reovim_tv_list_append_list, (l: *mut List, inner: *mut List) -> (), {
@@ -2127,22 +1872,22 @@ kernel!(value_string, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut
     }
 });
 kernel!(list_find_nr, reovim_tv_list_find_nr, (l: *mut List, n: i32, error: *mut bool) -> i64, {
-    // SAFETY: lookup checks range before reading the item's active value.
-    unsafe {
-        let item = list_find(l, n);
-        if item.is_null() { if !error.is_null() { *error = true; } return -1; }
-        (*item).value.get_number(error.as_mut())
-    }
+    // SAFETY: `l` is null or a live list, and `error` is null or writable.
+    let (list, error) = unsafe { (l.as_ref(), error.as_mut()) };
+    let Some(value) = list.and_then(|list| list.find(n)) else {
+        if let Some(error) = error { *error = true; }
+        return -1;
+    };
+    value.get_number(error)
 });
 kernel!(list_find_str, reovim_tv_list_find_str, (l: *mut List, n: i32) -> *const u8, {
     // SAFETY: static host string buffer semantics are retained for non-string values.
     unsafe {
-        let item = list_find(l, n);
-        if item.is_null() {
+        let Some(value) = l.as_ref().and_then(|list| list.find(n)) else {
             (crate::value::typval_retired::reovim_value_number_error)(host::list_index_error(), i64::from(n));
             return ptr::null();
-        }
-        crate::value::typval_retired::reovim_value_string(ptr::addr_of!((*item).value), ptr::null_mut(), false)
+        };
+        crate::value::typval_retired::reovim_value_string(value, ptr::null_mut(), false)
     }
 });
 
@@ -2157,20 +1902,22 @@ kernel!(list_copy, reovim_tv_list_copy, (conv: *const c_void, orig: *mut List, d
         orig.copy_mode::<false>(conv, copy_id)
     }
 });
-kernel!(list_extend, reovim_tv_list_extend, (dest: *mut List, source: *const List, before: *mut ListItem) -> (), {
-    // SAFETY: original source count and predecessor's next link bound self-extension.
+/// Puts copies of the values of `source` before the value at `at` of `dest`, or behind the last one.
+///
+/// # Safety
+/// `dest` is a live list; `source` is null or a live list, and may be `dest`.
+pub unsafe fn list_extend(dest: *mut List, source: *const List, at: Option<usize>) {
+    // SAFETY: the caller gives live lists. All copies are made before `dest` changes, because
+    // `source` may be the same list and its values may refer to `dest`.
     unsafe {
-        let mut todo = list_len(source);
-        let prev = if before.is_null() { ptr::null_mut() } else { (*before).prev };
-        let saved_next = if prev.is_null() { ptr::null_mut() } else { (*prev).next };
-        let mut item = if source.is_null() { ptr::null_mut() } else { (*source).first };
-        while !item.is_null() && todo != 0 {
-            todo -= 1;
-            list_insert_tv(dest, ptr::addr_of!((*item).value), before);
-            item = if item == prev { saved_next } else { (*item).next };
-        }
+        let Some(source) = source.as_ref() else {
+            return;
+        };
+        let copies: Vec<Value> = source.iter().map(Value::duplicate).collect();
+        let dest = &mut (*dest).items;
+        dest.insert_all(at.unwrap_or(dest.len()), copies);
     }
-});
+}
 kernel!(list_concat, reovim_tv_list_concat, (l1: *mut List, l2: *mut List, tv: *mut Value) -> i32, {
     // SAFETY: copies acquire references; destination payload is not overwritten on non-empty-copy failure.
     unsafe {
@@ -2179,7 +1926,7 @@ kernel!(list_concat, reovim_tv_list_concat, (l1: *mut List, l2: *mut List, tv: *
         else if l1.is_null() { list_copy(ptr::null(), l2, false, 0) }
         else {
             let l = list_copy(ptr::null(), l1, false, 0);
-            if !l.is_null() && !l2.is_null() { list_extend(l, l2, ptr::null_mut()); }
+            if !l.is_null() && !l2.is_null() { list_extend(l, l2, None); }
             l
         };
         if l.is_null() && !(l1.is_null() && l2.is_null()) { return 0; }
@@ -2245,7 +1992,7 @@ kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range
                 return 0;
             }
             Some(ListSliceOp::Range(n1, n2)) => {
-                let Some(l) = List::slice((*tv).list_ptr().as_mut(), n1, n2) else {
+                let Some(l) = List::slice((*tv).as_list(), n1, n2) else {
                     return 0;
                 };
                 (*tv).clear();
@@ -2253,9 +2000,8 @@ kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range
                 (*tv).set_payload(TypedPayload::List(l));
             }
             Some(ListSliceOp::Index(n1)) => {
-                let item = list_find((*tv).list_ptr(), n1 as i32);
-                let mut value = Value::default();
-                (*item).value.clone_into(&mut value);
+                let found = (*tv).as_list().and_then(|l| l.items.get(n1 as usize));
+                let value = found.map_or_else(Value::default, Value::duplicate);
                 (*tv).clear();
                 *tv = value;
             }
@@ -2263,90 +2009,127 @@ kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range
         1
     }
 });
-kernel!(list_range_one, reovim_tv_list_check_range_index_one, (l: *mut List, n1: *mut i32, quiet: bool) -> *mut ListItem, {
-    // SAFETY: normalizes writable lower index and emits no diagnostic for quiet calls.
+kernel!(list_assign, reovim_tv_list_assign_range, (dest: *mut List, src: *mut List, idx1: i32, idx2: i32, empty_idx2: bool, op: *const u8, varname: *const u8) -> i32, {
+    // SAFETY: both lists are live, and may be one. No reference to a value lives over a step that
+    // changes a list: a value is taken out by index, changed on its own and put back by index.
     unsafe {
-        let item = list_find_index(l, n1);
-        if item.is_null() && !quiet { (crate::value::typval_retired::reovim_value_number_error)(host::list_index_error(), i64::from(*n1)); }
-        item
-    }
-});
-kernel!(list_range_two, reovim_tv_list_check_range_index_two, (l: *mut List, n1: *mut i32, li1: *const ListItem, n2: *mut i32, quiet: bool) -> i32, {
-    // SAFETY: only valid indexed nodes are searched for identity; failed upper bounds preserve lower index.
-    unsafe {
-        if *n2 < 0 {
-            let ni = list_find(l, *n2);
-            if ni.is_null() {
-                if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host::list_index_error(), i64::from(*n2)); }
-                return 0;
-            }
-            *n2 = list_idx(l, ni);
+        let last = if empty_idx2 { None } else { Some(i64::from(idx2)) };
+        let Ok(start) = (*dest).range_start(idx1) else { return 0; };
+        let (mut at, mut from) = (start, 0);
+        while from < list_len(src) as usize && let Some(value) = (*dest).items.get(at) {
+            if (crate::value::typval_retired::reovim_value_lock)(value.lock, varname, TV_CSTRING) { return 0; }
+            from += 1;
+            if last == Some(at as i64) { break; }
+            at += 1;
         }
-        if *n1 < 0 { *n1 = list_idx(l, li1); }
-        if *n2 < *n1 {
-            if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host::list_index_error(), i64::from(*n2)); }
-            return 0;
-        }
-        1
-    }
-});
-kernel!(list_assign, reovim_tv_list_assign_range, (dest: *mut List, src: *mut List, idx1_arg: i32, idx2: i32, empty_idx2: bool, op: *const u8, varname: *const u8) -> i32, {
-    // SAFETY: preflight all touched locks before mutations; reread links after callbacks/append.
-    unsafe {
-        let mut idx1 = idx1_arg;
-        let first_li = list_find_index(dest, &mut idx1);
-        let first_src = src.as_ref().map_or(ptr::null_mut(), |l| l.first);
-        let mut idx = idx1; let mut dest_li = first_li; let mut src_li = first_src;
-        while !src_li.is_null() && !dest_li.is_null() {
-            if (crate::value::typval_retired::reovim_value_lock)((*dest_li).value.lock, varname, TV_CSTRING) { return 0; }
-            src_li = (*src_li).next;
-            if src_li.is_null() || (!empty_idx2 && idx2 == idx) { break; }
-            dest_li = (*dest_li).next; idx += 1;
-        }
-        idx = idx1; dest_li = first_li; src_li = first_src;
-        while !src_li.is_null() {
-            assert!(!dest_li.is_null());
+        // A list that is put behind its own start grows with each value; only its old values count.
+        let old_len = list_len(src) as usize;
+        let src_len = || if last.is_none() { old_len } else { list_len(src) as usize };
+        (at, from) = (start, 0);
+        while from < src_len() {
+            if at == (*dest).items.len() { (*dest).append_number(0); }
+            let mut value;
             if !op.is_null() && *op != b'=' {
-                (crate::upcalls_l4_eval::reovim_upcall_l4e_e_eexe_mod_op)(ptr::addr_of_mut!((*dest_li).value), ptr::addr_of_mut!((*src_li).value), op);
+                // The value stays in its place too: the list that `+=` copies may be `dest`.
+                let (Some(&old), Some(&new)) = ((*dest).items.get(at), (*src).items.get(from)) else { return 0; };
+                value = old;
+                let mut new = new;
+                (crate::upcalls_l4_eval::reovim_upcall_l4e_e_eexe_mod_op)(&raw mut value, &raw mut new, op);
             } else {
-                (*dest_li).value.clear();
-                (*src_li).value.clone_into(&mut (*dest_li).value);
+                value = (*dest).items.get_mut(at).map_or_else(Value::default, std::mem::take);
+                value.clear();
+                // The value to copy may be the one that was just cleared.
+                if let Some(slot) = (*dest).items.get_mut(at) { *slot = value; }
+                if let Some(new) = (*src).items.get(from) { new.clone_into(&mut value); }
             }
-            src_li = (*src_li).next;
-            if src_li.is_null() || (!empty_idx2 && idx2 == idx) { break; }
-            if (*dest_li).next.is_null() { list_append_number(dest, 0); dest_li = (*dest).last; }
-            else { dest_li = (*dest_li).next; }
-            idx += 1;
+            if let Some(slot) = (*dest).items.get_mut(at) { *slot = value; }
+            from += 1;
+            if from == src_len() || last == Some(at as i64) { break; }
+            at += 1;
         }
-        if !src_li.is_null() {
+        if from < src_len() {
             (crate::value::typval_retired::reovim_value_message)(c"E710: List value has more items than target".as_ptr().cast()); return 0;
         }
-        if if empty_idx2 { !dest_li.is_null() && !(*dest_li).next.is_null() } else { idx != idx2 } {
+        if match last { None => at + 1 < (*dest).items.len(), Some(last) => at as i64 != last } {
             (crate::value::typval_retired::reovim_value_message)(c"E711: List value has not enough items".as_ptr().cast()); return 0;
         }
         1
     }
 });
-kernel!(list_flatten, reovim_tv_list_flatten, (l: *mut List, first_item: *mut ListItem, maxitems: i64, maxdepth: i64) -> (), {
-    // SAFETY: cache next before removal; recursive flatten completes before freeing the original value.
-    unsafe {
-        if maxdepth == 0 { return; }
-        let mut item = if first_item.is_null() { (*l).first } else { first_item }; let mut done = 0i32;
-        while !item.is_null() && i64::from(done) < maxitems {
-            let next = (*item).next;
-            (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)(); if reovim_base::editor_globals::got_int() { return; }
-            if let TypedPayload::List(inner) = (*item).value.payload() {
-                list_drop(l, item, item); list_extend(l, inner, next);
-                if maxdepth > 0 {
-                    let start = if (*item).prev.is_null() { (*l).first } else { (*(*item).prev).next };
-                    list_flatten(l, start, i64::from(list_len(inner)), maxdepth - 1);
-                }
-                (*item).value.clear(); crate::allocation::xfree(item.cast());
-            }
-            done += 1; item = next;
-        }
+
+/// How often one `flatten()` puts a list into itself before it gives up: a list that holds itself
+/// twice would grow without an end.
+const FLATTEN_SELF_LIMIT: usize = 1000;
+
+/// Puts the values of each list inside `l` in the place of that list, `maxdepth` levels deep.
+/// After CTRL-C the rest stays as it is.
+///
+/// # Safety
+/// `l` is a live list that is not locked.
+pub unsafe fn list_flatten(l: *mut List, maxdepth: i64) {
+    if maxdepth == 0 {
+        return;
     }
-});
+    let mut stopped = false;
+    let mut own_copies = 0;
+    // The lists that gave their values. They are released when `l` has its values back.
+    let mut spent = Vec::new();
+    // The values still to look at inside the value under way, the innermost list last.
+    let mut levels: Vec<(std::collections::VecDeque<Value>, i64)> = Vec::new();
+    // SAFETY: `l` is live, and a list found inside it is null or live: the value that refers to it
+    // is released after the walk. The values of `l` itself are read through `new` and `rest`.
+    unsafe {
+        (*l).items.replace_each(|value, new, rest| {
+            let mut kept = true;
+            let mut current = Some((value, maxdepth));
+            while let Some((value, depth)) = current {
+                if depth != 0 && !stopped {
+                    (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)();
+                    stopped = reovim_base::editor_globals::got_int();
+                }
+                if let TypedPayload::List(inner) = value.payload()
+                    && depth != 0
+                    && !stopped
+                {
+                    let copies = if ptr::eq(inner, l) {
+                        own_copies += 1;
+                        stopped = own_copies == FLATTEN_SELF_LIMIT;
+                        let inside = levels.iter().rev().flat_map(|(values, _)| values);
+                        new.iter()
+                            .chain(inside)
+                            .chain(rest)
+                            .map(Value::duplicate)
+                            .collect()
+                    } else {
+                        let inner = inner.as_ref().map(List::iter).unwrap_or_default();
+                        inner.map(Value::duplicate).collect()
+                    };
+                    kept = false;
+                    spent.push(value);
+                    levels.push((copies, (depth - 1).max(0)));
+                } else {
+                    new.push_back(value);
+                }
+                current = loop {
+                    let Some((values, depth)) = levels.last_mut() else {
+                        break None;
+                    };
+                    if let Some(value) = values.pop_front() {
+                        break Some((value, *depth));
+                    }
+                    levels.pop();
+                };
+            }
+            kept
+        });
+    }
+    for mut value in spent {
+        value.clear();
+    }
+    if own_copies == FLATTEN_SELF_LIMIT {
+        crate::message::emsg_cstr(c"E698: Variable nested too deep for making a copy");
+    }
+}
 
 #[inline]
 pub fn dict_key(di: *const DictItem) -> *const u8 {
@@ -2975,16 +2758,14 @@ kernel!(list_to_blob, reovim_f_list2blob, (args: *mut Value, tv: *mut Value) -> 
     unsafe {
         let b = (*tv).alloc_blob();
         if !arg_check::ArgType::List.check(&*args, 0) { return; }
-        let l = (*args).list_ptr(); if l.is_null() { return; }
-        let mut item = (*l).first;
-        while !item.is_null() {
-            let mut error = false; let n = (*item).value.get_number(Some(&mut error));
+        let Some(l) = (*args).as_list() else { return; };
+        for value in l.iter() {
+            let mut error = false; let n = value.get_number(Some(&mut error));
             if error || !(0..=255).contains(&n) {
                 if !error { (host::invalid_blob())(n as i32); }
                 garray::clear(ptr::addr_of_mut!(b.array)); return;
             }
             garray::reovim_ga_append(ptr::addr_of_mut!(b.array), n as u8);
-            item = (*item).next;
         }
     }
 });
@@ -3347,7 +3128,7 @@ kernel!(value_bool, reovim_tv2bool, (tv: *const Value) -> bool, {// SAFETY: acti
             TypedPayload::Float(float) => float != 0.0,
             TypedPayload::Partial(partial) => !partial.is_null(),
             TypedPayload::Func(text) | TypedPayload::Text(text) => !text.is_null() && *text != 0,
-            TypedPayload::List(list) => !list.is_null() && (*list).len > 0,
+            TypedPayload::List(list) => list_len(list) > 0,
             TypedPayload::Dict(dict) => !dict.is_null() && (*dict).table.used > 0,
             TypedPayload::Bool(small) => small == 1,
             TypedPayload::Special(small) => small != 0,
@@ -3374,6 +3155,7 @@ pub mod headers;
 pub mod list;
 
 pub mod list_items;
+pub mod list_walk;
 
 pub mod typval_retired;
 
@@ -3396,7 +3178,6 @@ mod layout_tests {
         assert_eq!(offset_of!(Value, kind), 0);
         assert!(offset_of!(Value, data) >= size_of::<i32>());
         assert!(size_of::<Value>() >= size_of::<Payload>());
-        assert_eq!(offset_of!(ListItem, next), 0);
         assert_eq!(offset_of!(DictItem, value), 0);
         assert_eq!(offset_of!(Blob, array), 0);
     }
@@ -3448,46 +3229,19 @@ mod layout_tests {
     }
 
     #[test]
-    fn plan_list_seek_normalizes_indices_and_picks_nearest_anchor() {
-        assert_eq!(plan_list_seek(0, 0, None), None);
-        assert_eq!(plan_list_seek(10, 10, None), None);
-        assert_eq!(plan_list_seek(10, -11, None), None);
-
-        assert_eq!(
-            plan_list_seek(10, 0, None),
-            Some((0, ListSeekAnchor::First))
-        );
-        assert_eq!(
-            plan_list_seek(10, 4, None),
-            Some((4, ListSeekAnchor::First))
-        );
-        assert_eq!(plan_list_seek(10, 5, None), Some((5, ListSeekAnchor::Last)));
-        assert_eq!(
-            plan_list_seek(10, -1, None),
-            Some((9, ListSeekAnchor::Last))
-        );
-        assert_eq!(
-            plan_list_seek(10, -10, None),
-            Some((0, ListSeekAnchor::First))
-        );
-
-        // Cached index at 6: < 3 goes First, > 8 goes Last, [3..=8] uses Cached.
-        assert_eq!(
-            plan_list_seek(10, 2, Some(6)),
-            Some((2, ListSeekAnchor::First))
-        );
-        assert_eq!(
-            plan_list_seek(10, 3, Some(6)),
-            Some((3, ListSeekAnchor::Cached))
-        );
-        assert_eq!(
-            plan_list_seek(10, 8, Some(6)),
-            Some((8, ListSeekAnchor::Cached))
-        );
-        assert_eq!(
-            plan_list_seek(10, 9, Some(6)),
-            Some((9, ListSeekAnchor::Last))
-        );
+    fn a_range_of_a_list_names_the_index_that_is_out_of_range() {
+        let mut list = List::default();
+        assert_eq!(list.range_start(0), Err(0));
+        assert_eq!(list.range_start(-1), Err(0));
+        for n in 0..4 {
+            list.append_number(n);
+        }
+        let starts = [-9, -4, -1, 0, 3, 4].map(|n| list.range_start(n));
+        assert_eq!(starts, [Ok(0), Ok(0), Ok(3), Ok(0), Ok(3), Err(4)]);
+        let ends = [-9, -4, -1, 0, 2, 9].map(|n| list.range_end(2, n));
+        assert_eq!(ends, [Err(-9), Err(0), Ok(3), Err(0), Ok(2), Ok(9)]);
+        let found = [-5, -4, 3, 4].map(|n| list.find(n).map(|value| value.get_number(None)));
+        assert_eq!(found, [None, Some(0), Some(3), None]);
     }
 
     #[test]
@@ -3707,12 +3461,6 @@ mod layout_tests {
         assert!(!host::str_error_for(DICT).is_null());
         assert!(host::str_error_for(STRING).is_null());
         assert!(host::str_error_for(-1).is_null());
-
-        let s = StaticList10::default();
-        assert_eq!(s.list.len, 0);
-        assert!(s.list.first.is_null());
-        assert_eq!(s.items.len(), 10);
-        assert!(s.items.iter().all(|it| it.value.kind == UNKNOWN));
     }
 
     #[test]
@@ -3720,19 +3468,7 @@ mod layout_tests {
         let mut list = List::default();
         list.init_static();
         assert_eq!(list.refs, host::no_free_count());
-        assert_eq!(list.len, 0);
-
-        let mut s = StaticList10::default();
-        s.init();
-        assert_eq!(s.list.len, 10);
-        assert_eq!(s.list.lock, 2);
-        assert_eq!(s.list.refs, host::no_free_count());
-        assert!(ptr::eq(s.list.first, &s.items[0]));
-        assert!(ptr::eq(s.list.last, &s.items[9]));
-        assert!(s.items[0].prev.is_null());
-        assert!(ptr::eq(s.items[0].next, &s.items[1]));
-        assert!(ptr::eq(s.items[9].prev, &s.items[8]));
-        assert!(s.items[9].next.is_null());
+        assert_eq!(list.len(), 0);
 
         let mut src = Value::from_scalar(ScalarSnapshot::Number(77), 1);
         let mut dst = Value::unknown();

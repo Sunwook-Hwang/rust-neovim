@@ -398,7 +398,7 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
         channel_builtins_funcs_retired::jobwait_invalid();
         return;
     }
-    let list_len = |v: &Value| safe_tv::list_ref(v).map_or(0, |l| l.len.max(0) as usize);
+    let list_len = |v: &Value| safe_tv::list_ref(v).map_or(0, |l| l.items.len());
     let job_ids: Vec<Option<u64>> = safe_tv::list_ref(list_arg).map_or_else(Vec::new, |list| {
         ListRef::from_ref(list)
             .iter()

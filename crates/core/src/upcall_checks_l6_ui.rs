@@ -14,9 +14,12 @@ type I = i64;
 type N = i32;
 macro_rules! c {
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
+        c!("C-unwind" $name, ($($arg),*) -> $ret);
+    };
+    ($abi:tt $name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
+            let _: unsafe extern $abi fn($($arg),*) -> $ret = decls::$name;
+            let _: unsafe extern $abi fn($($arg),*) -> $ret = defs::$name;
         };
     };
     ($name:ident, ($($arg:ty),* $(,)?)) => {
@@ -140,9 +143,9 @@ const _: unsafe extern "C-unwind" fn(*mut c_void) -> bool =
     reovim_state::upcalls_l2::reovim_upcall_l2_buf_has_signs;
 const _: unsafe extern "C-unwind" fn(*mut c_void) -> bool =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_buf_has_signs;
-const _: unsafe extern "C-unwind" fn(*mut c_void) -> *mut crate::value::List =
+const _: unsafe fn(*mut c_void) -> *mut crate::value::List =
     reovim_state::upcalls_l2::reovim_upcall_l2_get_buffer_signs;
-const _: unsafe extern "C-unwind" fn(*mut c_void) -> *mut crate::value::List =
+const _: unsafe fn(*mut c_void) -> *mut crate::value::List =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_get_buffer_signs;
 c!(reovim_upcall_l6u_sign_describe_text, (*mut u8, *mut u32));
 c!(reovim_upcall_l6u_sign_get_name, (&reovim_base::expand::Expand, N) -> *mut u8);
@@ -153,7 +156,7 @@ c!(reovim_upcall_l6u_menu_get_name, (&reovim_base::expand::Expand, N) -> *mut u8
 c!(reovim_upcall_l6u_menu_get_names, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l6u_menu_set_context, (*mut c_void, *const u8, *mut u8, B) -> *mut u8);
 c!(reovim_upcall_l6u_menu_get_cmd_modes, (*const u8, B, *mut N, *mut B) -> N);
-c!(reovim_upcall_l6u_menu_get, (*mut u8, N, *mut crate::value::List) -> B);
+c!("Rust" reovim_upcall_l6u_menu_get, (*mut u8, N, *mut crate::value::List) -> B);
 c!(
     reovim_upcall_l6u_menu_f_menu_info,
     (*mut crate::value::Value, *mut crate::value::Value)

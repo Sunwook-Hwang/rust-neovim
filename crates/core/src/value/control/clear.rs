@@ -35,7 +35,7 @@ enum ClearFrame {
     },
     List {
         list: *mut List,
-        item: *mut ListItem,
+        at: usize,
         saved_copy_id: i32,
     },
     Partial {
@@ -60,7 +60,7 @@ impl Value {
     #[inline]
     fn holds_nothing(&self) -> bool {
         match self.kind {
-            LIST => self.as_list().is_none_or(|list| list.len == 0),
+            LIST => self.as_list().is_none_or(|list| list.items.is_empty()),
             DICT => self.as_dict().is_none_or(|dict| dict.table.used == 0),
             _ => self.is_leaf(),
         }
@@ -118,7 +118,7 @@ fn release_at_once(value: &mut Value, walk: Option<i32>) -> bool {
             TypedPayload::Text(text) => crate::allocation::xfree(text.cast()),
             TypedPayload::Blob(blob) => reovim_tv_blob_unref(blob),
             TypedPayload::List(list) => match list.as_mut() {
-                Some(list) if list.len != 0 => {
+                Some(list) if !list.items.is_empty() => {
                     if !give_back(&mut list.refs, false, walk == Some(list.copy_id))
                         && !release_leaves(list)
                     {
@@ -189,7 +189,7 @@ fn release(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) {
                 }
                 stack.push(ClearFrame::List {
                     list,
-                    item: (*list).first,
+                    at: 0,
                     saved_copy_id: core::mem::replace(&mut (*list).copy_id, copy_id),
                 });
             }
@@ -263,21 +263,23 @@ fn release_graph(value: &mut Value, copy_id: i32) -> bool {
                 }
                 ClearFrame::List {
                     list,
-                    item,
+                    at,
                     saved_copy_id,
                 } => {
-                    let mut cur = *item;
-                    while !cur.is_null() && (*cur).value.is_leaf() {
-                        cur = (*cur).next;
-                    }
-                    if cur.is_null() {
+                    // The value stays where it is until its own release is over: this frame has the
+                    // last reference to the list, so nothing changes the list in between.
+                    let items = &mut (**list).items;
+                    let skip = items.iter_from(*at).position(|value| !value.is_leaf());
+                    let place = skip.map(|skip| *at + skip);
+                    let Some((place, cur)) = place.and_then(|at| Some((at, items.get_mut(at)?)))
+                    else {
                         (**list).copy_id = *saved_copy_id;
                         reovim_tv_list_unref(*list);
                         stack.pop();
                         continue;
-                    }
-                    *item = (*cur).next;
-                    ptr::addr_of_mut!((*cur).value)
+                    };
+                    *at = place + 1;
+                    ptr::from_mut(cur)
                 }
                 ClearFrame::Partial { partial, stage } => {
                     let partial = *partial;

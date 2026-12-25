@@ -17,8 +17,12 @@ type RtpCb = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 
 macro_rules! e {
     ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
+        e!("C-unwind" $n, ($($a: $t),*) $(-> $r)?, $body);
+    };
+    // The Rust ABI is for a function that names a Rust type without a fixed layout, like `List`.
+    ($abi:tt $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+        pub unsafe extern $abi fn $n($($a: $t),*) $(-> $r)? {
             $body
         }
     };
@@ -74,7 +78,7 @@ e!(reovim_upcall_rt_script_is_lua, (sid: i32) -> bool, rt::scripts::reovim_scrip
 e!(reovim_upcall_rt_source_runtime, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime(name, flags));
 e!(reovim_upcall_rt_source_runtime_vim_lua, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime_vim_lua(name, flags));
 e!(reovim_upcall_rt_sourcing_a_script, (eap: *mut Exarg) -> i32, rt::lines::reovim_sourcing_a_script(eap));
-e!(reovim_upcall_rt_stacktrace_create, () -> *mut List, rt::reovim_stacktrace_create());
+e!("Rust" reovim_upcall_rt_stacktrace_create, () -> *mut List, rt::reovim_stacktrace_create());
 e!(reovim_upcall_rt_autoload_name, (name: *const u8, len: usize) -> *mut u8, rt::reovim_autoload_name(name, len));
 e!(
     reovim_upcall_rt_free_scriptnames,

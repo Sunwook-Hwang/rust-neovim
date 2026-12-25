@@ -178,7 +178,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_recover_names,
-    unsafe extern "C-unwind" fn(*mut u8, bool, *mut List, i32, *mut *mut u8) -> i32
+    unsafe fn(*mut u8, bool, *mut List, i32, *mut *mut u8) -> i32
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_open_file,

@@ -1888,28 +1888,25 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
                 }
                 return force;
             }
-            Target::ListRange {
-                list,
-                item,
-                first,
-                last,
-            } => {
+            Target::ListRange { list, first, last } => {
                 let Some(list) = list.list_ptr() else {
                     return false;
                 };
                 if value_check_lock(&e.expression, (*list).lock, name, len) {
                     return false;
                 }
-                tv_list_unlet_range(e, list, *item, *first, last.is_some(), last.unwrap_or(0));
+                tv_list_unlet_range(&mut (*list).items, *first, *last);
             }
-            Target::ListItem { list, item } => {
+            Target::ListItem { list, at } => {
                 let Some(list) = list.list_ptr() else {
                     return false;
                 };
                 if value_check_lock(&e.expression, (*list).lock, name, len) {
                     return false;
                 }
-                list_item_remove(list, *item);
+                if let Some(mut value) = (*list).items.remove(*at) {
+                    value.clear();
+                }
             }
             Target::Item { dict, item } => {
                 let (Some(dict), item) = (dict.dict_ptr(), *item) else {
@@ -2480,11 +2477,11 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
         // Command output rarely holds NUL: scan once instead of once per line.
         let has_nul = scan_for(0, 0) < len;
         let mut offset = 0usize;
-        let last = (*list).last;
-        if !last.is_null() {
+        let items = &mut (*list).items;
+        if let Some(last) = items.len().checked_sub(1).and_then(|at| items.get_mut(at)) {
             let n = scan(0);
             if n > 0 {
-                let old = (*last).value.text_ptr();
+                let old = last.text_ptr();
                 let old_len = if old.is_null() {
                     0
                 } else {
@@ -2495,7 +2492,7 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
                     old_len + n + 1,
                 )
                 .cast::<u8>();
-                (*last).value.set_owned_string(out);
+                last.set_owned_string(out);
                 let tail = out.add(old_len);
                 ptr::copy_nonoverlapping(source, tail, n);
                 *tail.add(n) = 0;
@@ -2533,13 +2530,13 @@ parser!(encode_init_lrstate, (e, list:*const List)->ListReader, {
     // SAFETY: `list` is a non-empty live `List` whose first item holds a `STRING` `Value`.
     unsafe {
         let _ = e;
-        let item = (*list).first;
-        let len = TypvalRef::from_ref(&(*item).value)
-            .as_nonnull_str_bytes()
+        let len = (*list)
+            .front()
+            .and_then(|first| TypvalRef::from_ref(first).as_nonnull_str_bytes())
             .map_or(0, <[u8]>::len);
         ListReader {
             list,
-            item,
+            at: 0,
             offset: 0,
             len,
         }
@@ -2564,8 +2561,10 @@ parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capaci
         let mut used = 0usize;
         while used < capacity {
             if (*state).offset < (*state).len {
-                let line_bytes = TypvalRef::from_ref(&(*(*state).item).value)
-                    .as_nonnull_str_bytes()
+                let line_bytes = (*(*state).list)
+                    .items
+                    .get((*state).at)
+                    .and_then(|line| TypvalRef::from_ref(line).as_nonnull_str_bytes())
                     .unwrap_or(&[]);
                 let end = (*state).len.min(line_bytes.len());
                 let copied = copy_vim_line_chunk(
@@ -2576,15 +2575,14 @@ parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capaci
                 used += copied;
             }
             if used < capacity {
-                (*state).item = (*(*state).item).next;
-                if (*state).item.is_null() {
+                (*state).at += 1;
+                let Some(next) = (*(*state).list).items.get((*state).at) else {
                     *read = used;
                     return 1;
-                }
+                };
                 out_buf[used] = b'\n';
                 used += 1;
-                let Some(next_bytes) = TypvalRef::from_ref(&(*(*state).item).value).as_str_bytes()
-                else {
+                let Some(next_bytes) = TypvalRef::from_ref(next).as_str_bytes() else {
                     *read = used;
                     return 0;
                 };
@@ -2593,7 +2591,7 @@ parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capaci
             }
         }
         *read = capacity;
-        if (*state).offset < (*state).len || !(*(*state).item).next.is_null() {
+        if (*state).offset < (*state).len || (*state).at + 1 < (*(*state).list).items.len() {
             2
         } else {
             1
@@ -3002,26 +3000,18 @@ pub(super) fn conv_error_entries(
                     append_conv_path_segment(&mut out, ConvPathSegment::DictKey(key_bytes));
                 }
                 1 | 2 => {
-                    let list = v.data.list;
-                    let idx = if list.item == (*list.list).first {
-                        0
-                    } else if list.item.is_null() {
-                        list_len(list.list) - 1
-                    } else {
-                        list_idx(list.list, (*list.item).prev)
-                    };
-                    let item = if list.item.is_null() {
-                        (*list.list).last
-                    } else {
-                        (*list.item).prev
-                    };
-                    if v.kind == 1
-                        || item.is_null()
-                        || ((*item).value.kind != LIST && list_len((*item).value.list_ptr()) <= 0)
-                    {
+                    // The frame names the value that comes next.
+                    let at = v.data.list.at.saturating_sub(1);
+                    let idx = at as i32;
+                    let pair = (*v.data.list.list)
+                        .items
+                        .get(at)
+                        .filter(|_| v.kind == 2 && v.data.list.at > 0)
+                        .and_then(Value::as_list);
+                    if v.kind == 1 || v.data.list.at == 0 {
                         append_conv_path_segment(&mut out, ConvPathSegment::ListIndex(idx));
                     } else {
-                        let first = (*item).value.list_ptr().as_ref().and_then(List::front);
+                        let first = pair.and_then(List::front);
                         debug_assert!(first.is_some());
                         let mut tv = first.copied().unwrap_or_default();
                         let key =

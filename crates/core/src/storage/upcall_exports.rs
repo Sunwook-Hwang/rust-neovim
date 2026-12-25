@@ -8,9 +8,13 @@ use reovim_base::typed_refs::LiveBufferMut;
 
 macro_rules! upcall_export {
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+        upcall_export!("C-unwind" $name, ($($arg: $ty),*) -> $ret, $body);
+    };
+    // The Rust ABI is for a function that names a Rust type without a fixed layout, like `List`.
+    ($abi:tt $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
         #[allow(unused_unsafe, clippy::too_many_arguments)]
-        pub(crate) unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+        pub(crate) unsafe extern $abi fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller obeys target L2 storage ABI contract; static hosts are singletons.
             unsafe { $body }
         }
@@ -95,7 +99,7 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBuff
 }
 
 upcall_export!(reovim_upcall_l2s_ml_open, (buf: *mut c_void) -> i32, super::memline::native::ml_open(buf));
-upcall_export!(reovim_upcall_l2s_recover_names, (fname: *mut u8, do_list: bool, ret_list: *mut List, nr: i32, fname_out: *mut *mut u8) -> i32, super::memline::native::recover_names(fname, do_list, ret_list, nr, fname_out));
+upcall_export!("Rust" reovim_upcall_l2s_recover_names, (fname: *mut u8, do_list: bool, ret_list: *mut List, nr: i32, fname_out: *mut *mut u8) -> i32, super::memline::native::recover_names(fname, do_list, ret_list, nr, fname_out));
 upcall_export!(reovim_upcall_l2s_storage_open_file, (b: *mut c_void), super::memline::lifecycle::reovim_storage_open_file(b));
 upcall_export!(reovim_upcall_l2s_storage_all, (mode: i32, delete: bool), super::memline::lifecycle::reovim_storage_all(mode, delete));
 upcall_export!(reovim_upcall_l2s_storage_set_flags, (b: *mut c_void), super::memline::lifecycle::reovim_storage_set_flags(b));

@@ -1,51 +1,28 @@
-//! Reading a Vimscript list: the only code that follows the links between its items.
+//! Reading a Vimscript list.
 
-use super::{List, ListItem, Value, list_find};
-
-/// The values of a list from one item to the end, in order.
-///
-/// It borrows the list, so the list keeps all its items while the walk lasts. A walk that runs
-/// script code between two items needs a registered watcher instead. The default has no values.
-#[derive(Clone, Default)]
-pub struct Items<'a> {
-    next: Option<&'a ListItem>,
-}
-
-impl<'a> Iterator for Items<'a> {
-    type Item = &'a Value;
-
-    #[inline]
-    fn next(&mut self) -> Option<&'a Value> {
-        let item = self.next?;
-        // SAFETY: the list is borrowed for `'a`, so the link of a live item is null or a live item.
-        self.next = unsafe { item.next.as_ref() };
-        Some(&item.value)
-    }
-}
+use super::list_items::Items;
+use super::{List, Value};
 
 impl List {
-    /// Walks the values from the first item.
+    /// Walks the values from the first one. A walk that runs script code between two values needs
+    /// an index or a registered walk instead ([`super::list_items::ListItems::watch`]).
     #[inline]
     pub fn iter(&self) -> Items<'_> {
-        Items {
-            // SAFETY: the first item of a live list is null or a live item that the list owns.
-            next: unsafe { self.first.as_ref() },
-        }
+        self.items.iter()
     }
 
-    /// Walks the values from item `index`; a negative index counts from the end. `None` when the
-    /// list has no such item.
+    /// Walks the values from index `index`; a negative index counts from the end. `None` when the
+    /// list has no such value.
     #[inline]
-    pub fn iter_from(&mut self, index: i32) -> Option<Items<'_>> {
-        // SAFETY: `self` is live, so the item found is null or one that the list owns.
-        let item = unsafe { list_find(self, index).as_ref() }?;
-        Some(Items { next: Some(item) })
+    pub fn iter_from(&self, index: i32) -> Option<Items<'_>> {
+        let at = self.items.position(index.into())?;
+        Some(self.items.iter_from(at))
     }
 
     /// The first value.
     #[inline]
     pub fn front(&self) -> Option<&Value> {
-        self.iter().next()
+        self.items.get(0)
     }
 }
 

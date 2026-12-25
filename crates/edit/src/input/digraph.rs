@@ -558,7 +558,7 @@ pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
             if is_interrupted() {
                 break;
             }
-            append_pair(entry, &mut *result.data.list);
+            append_pair(entry, &mut *result.data.list.ptr());
         }
     }
 }
@@ -721,27 +721,16 @@ pub unsafe fn reovim_f_digraph_setlist(
             error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
             return;
         }
-        let list = (*arguments).list_ptr();
-        if list.is_null() {
-            (*result).set_payload(TypedPayload::Bool(1));
-            return;
-        }
-        let mut item = (*list).first;
-        while !item.is_null() {
-            if (*item).value.kind != 4 {
+        // Setting a digraph runs no script code.
+        for item in (*arguments).as_list().into_iter().flatten() {
+            let pair = item.as_list().filter(|pair| pair.len() == 2);
+            let Some((first, second)) = pair.and_then(|pair| pair.front().zip(pair.find(1))) else {
                 error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
                 return;
-            }
-            let pair = (*item).value.list_ptr();
-            if pair.is_null() || (*pair).len != 2 {
-                error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
+            };
+            if !set(first, second) {
                 return;
             }
-            let first = (*pair).first;
-            if !set(&(*first).value, &(*(*first).next).value) {
-                return;
-            }
-            item = (*item).next;
         }
         (*result).set_payload(TypedPayload::Bool(1));
     }

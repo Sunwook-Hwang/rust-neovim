@@ -75,13 +75,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_ml_forget_lines(buf: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBufferMut<'_>);
     pub fn reovim_upcall_l2s_ml_open(buf: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2s_recover_names(
-        fname: *mut u8,
-        do_list: bool,
-        ret_list: *mut List,
-        nr: i32,
-        fname_out: *mut *mut u8,
-    ) -> i32;
     pub fn reovim_upcall_l2s_storage_open_file(b: *mut c_void);
     pub fn reovim_upcall_l2s_storage_all(mode: i32, delete: bool);
     pub fn reovim_upcall_l2s_storage_set_flags(b: *mut c_void);
@@ -127,6 +120,16 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_update_unload(b: *mut c_void, reload: bool);
     pub fn reovim_upcall_l2s_update_free(b: *mut c_void);
     pub fn reovim_upcall_l2s_attach_listener(buf: i32, cb: UpdateCallbacks) -> bool;
+}
+// A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
+unsafe extern "Rust" {
+    pub fn reovim_upcall_l2s_recover_names(
+        fname: *mut u8,
+        do_list: bool,
+        ret_list: *mut List,
+        nr: i32,
+        fname_out: *mut *mut u8,
+    ) -> i32;
 }
 
 /// Safe L1 -> L2 wrapper for checking a live buffer's `buftype` kind.

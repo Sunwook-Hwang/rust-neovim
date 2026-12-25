@@ -2114,19 +2114,14 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn for_each_list_value(list: *mut List, mut f: impl FnMut(&mut Value) -> bool) {
-        if list.is_null() {
-            return;
-        }
-        // SAFETY: `list` is a live doubly-linked `List` of `ListItem`s on the main thread.
-        unsafe {
-            let mut item = (*list).first;
-            while !item.is_null() {
-                let next = (*item).next;
-                if !f(&mut (*item).value) {
-                    break;
-                }
-                item = next;
+        let mut at = 0;
+        // SAFETY: `list` is null or a live `List` on the main thread. It is read again for each
+        // value, so `f` may change it.
+        while let Some(value) = unsafe { list.as_mut() }.and_then(|list| list.items.get_mut(at)) {
+            if !f(value) {
+                break;
             }
+            at += 1;
         }
     }
 
@@ -3818,7 +3813,7 @@ fn get_insert_callback(kind: i32) -> *mut Callback {
 
 fn value_list_ptr(v: ValueRef<'_>) -> Option<*mut List> {
     (v.kind() == 4).then(|| {
-        // SAFETY: `v.kind() == 4` selects the `data.list` union variant of `Value`.
+        // SAFETY: `v.kind() == 4` selects the `data.list.ptr()` union variant of `Value`.
         unsafe { (*v.as_ptr()).list_ptr() }
     })
 }

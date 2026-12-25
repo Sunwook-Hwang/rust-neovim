@@ -207,7 +207,6 @@ unsafe extern "C-unwind" {
     // C6b-2b: value::expression::evaluator::{vars, parser}
     pub fn reovim_upcall_l4e_v_get_nr(a: N) -> i64;
     pub fn reovim_upcall_l4e_v_get_str(a: N) -> *mut u8;
-    pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_v_set_nr(a: N, b: i64);
     pub fn reovim_upcall_l4e_v_set_str(a: N, b: U, c: isize);
     pub fn reovim_upcall_l4e_v_set_type(a: N, b: N);
@@ -220,11 +219,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_charconvert(a: U, b: U, c: U, d: U) -> N;
     pub fn reovim_upcall_l4e_v_get_var_value(a: U) -> *mut u8;
     pub fn reovim_upcall_l4e_v_reset_options();
-    pub fn reovim_upcall_l4e_v_heredoc(a: V, b: *mut u8, c: B) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_v_get_global_dict() -> *mut crate::value::Dict;
     pub fn reovim_upcall_l4e_v_internal_str(a: U, b: *mut u8);
-    pub fn reovim_upcall_l4e_v_spell_expr(a: U, b: *mut u8) -> *mut crate::value::List;
-    pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
     pub fn reovim_upcall_l4e_v_check_ro(a: N, b: U, c: usize) -> B;
     pub fn reovim_upcall_l4e_p_do_unlet(a: U, b: usize, c: B) -> N;
     pub fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
@@ -276,7 +272,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_partial_unref(a: V);
     pub fn reovim_upcall_l4e_e_prepare_vimvar(a: N, b: *mut Tv);
     pub fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: *const Tv);
-    pub fn reovim_upcall_l4e_e_set_vim_var_list(a: N, b: *mut crate::value::List);
     pub fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
     pub fn reovim_upcall_l4e_e_valid_varname(a: U) -> B;
     pub fn reovim_upcall_l4e_e_call_func_retlist(a: CV, b: N, c: V) -> V;
@@ -379,7 +374,6 @@ unsafe extern "C-unwind" {
     ) -> N;
     pub fn reovim_upcall_l4e_x_user_get_funccal_local_ht() -> *mut HashTable;
     pub fn reovim_upcall_l4e_x_func_tbl_get() -> *mut HashTable;
-    pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
     pub fn reovim_upcall_l4e_x_do_return(cmd: V, reanimate: B, is_cmd: B, value: V) -> B;
     pub fn reovim_upcall_l4e_x_get_user_func_name(
         ctx: &reovim_base::expand::Expand,
@@ -414,6 +408,12 @@ unsafe extern "C-unwind" {
 // References of callbacks and functions: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_cmd_body_begin(level: N, aborts: B) -> V;
+    pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
+    pub fn reovim_upcall_l4e_v_heredoc(a: V, b: *mut u8, c: B) -> *mut crate::value::List;
+    pub fn reovim_upcall_l4e_v_spell_expr(a: U, b: *mut u8) -> *mut crate::value::List;
+    pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
+    pub fn reovim_upcall_l4e_e_set_vim_var_list(a: N, b: *mut crate::value::List);
+    pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
     pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
     pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
