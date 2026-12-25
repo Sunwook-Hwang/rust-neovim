@@ -494,7 +494,7 @@ pub extern "C" fn reovim_ex_syncbind() {
         if let Some(cw) = crate::value::window::host::curwin_live()
             && cw.read(win::SCROLLBIND) != 0
         {
-            top = super::ex_docmd_retired::get_vtopline(cw.as_ptr());
+            top = super::ex_docmd_retired::get_vtopline(cw);
             for w in crate::value::window::host::windows_live_iter() {
                 if w.read(win::SCROLLBIND) != 0
                     && let Some(b) = w.buffer()
@@ -511,7 +511,7 @@ pub extern "C" fn reovim_ex_syncbind() {
         while let Some(mut w) = next_win {
             if w.read(win::SCROLLBIND) != 0 {
                 let wp = w.as_ptr();
-                let y = top - super::ex_docmd_retired::get_vtopline(wp);
+                let y = top - super::ex_docmd_retired::get_vtopline(w.as_ref());
                 if y > 0 {
                     super::ex_docmd_retired::scrollup(wp, y, true);
                 } else {

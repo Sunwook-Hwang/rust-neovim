@@ -236,12 +236,9 @@ pub(super) fn prepare_help_buffer() {
     set_local_string_option(OPT_BUFTYPE, c"help");
     if buffer.read_cstr_bytes(buf::ISKEYWORD) != KEYWORD.to_bytes() {
         set_local_string_option(OPT_ISKEYWORD, KEYWORD);
-        let buffer = buffer.as_ptr();
         // SAFETY: this is the current buffer, which setting its option does not free.
-        unsafe {
-            crate::options::reovim_check_buf_options(buffer);
-            crate::value::expression::text::reovim_buf_init_chartab(buffer, false);
-        }
+        unsafe { crate::options::reovim_check_buf_options(buffer.as_ptr()) };
+        crate::value::expression::text::buf_init_chartab(&mut buffer, false);
     }
     set_local_string_option(OPT_FOLDMETHOD, c"manual");
     if let Some(mut buffer) = host::curbuf_live_mut() {

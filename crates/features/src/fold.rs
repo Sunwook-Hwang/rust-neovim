@@ -637,7 +637,7 @@ fn method_matches(foldmethod: &[u8], index: usize, character: u8) -> bool {
 }
 
 #[inline]
-fn window_method(
+pub(crate) fn window_method(
     window: reovim_state::typed_refs::LiveWindow<'_>,
     index: usize,
     character: u8,
@@ -1855,7 +1855,14 @@ pub fn reovim_fold_move_to(updown: bool, direction: i32, count: i32) -> i32 {
 pub fn reovim_fold_update(window: *mut c_void, top: i32, bottom: i32) {
     update_folds(window, top, bottom);
 }
-export!(fold_update_all_internal,reovim_fold_update_all,(window:*mut c_void)->(),{live_window_mut(window).write(reovim_state::typed_refs::win::FOLDINVALID,true);retired::redraw_later(window,retired::UPD_NOT_VALID);});
+/// All folds of `window` are computed again before they are used.
+pub fn update_all(window: &mut reovim_state::typed_refs::LiveWindowMut<'_>) {
+    window.write(reovim_state::typed_refs::win::FOLDINVALID, true);
+    crate::value::window::host::redraw_live(Some(window.as_ref()));
+}
+pub(crate) fn fold_update_all_internal(window: *mut c_void) {
+    update_all(&mut live_window_mut(window));
+}
 pub fn reovim_fold_update_after_insert() {
     let window = host::current_window();
     if method(window, 3, b'u') || method(window, 0, b's') || method(window, 1, b'x') {

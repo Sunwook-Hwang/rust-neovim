@@ -402,7 +402,7 @@ fn create_swap_file(buf_mut: &mut LiveBufferMut<'_>, name: CString) -> Result<()
 /// How many names another editor may take from under one buffer before the next directory is tried.
 const SWAP_RACES: u32 = 100;
 
-fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
+pub(crate) fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
     if lines_mut(buf_mut).file.is_none()
         || has_open_swap_file(buf_mut)
         || buf_mut.read(buf::SWAPFILE) == 0
@@ -460,14 +460,6 @@ fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
         reovim_base::editor_globals::adjust_no_wait_return(-1);
     }
     buf_mut.write(buf::MAY_SWAP, false);
-}
-/// # Safety
-/// `b` is null or a live buffer that is not borrowed, used on the main thread.
-pub unsafe extern "C-unwind" fn reovim_storage_open_file(b: *mut c_void) {
-    // SAFETY: Caller passes a live writable `buf_T` on the main thread.
-    if let Some(mut buf_mut) = unsafe { LiveBufferMut::from_raw(b) } {
-        open_file(&mut buf_mut);
-    }
 }
 
 fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
@@ -556,7 +548,7 @@ pub fn reovim_storage_all(mode: i32, delete: bool) {
             match sweep {
                 BufferSweepMode::OpenFiles => {
                     if buf_ref.read(buf::READONLY) == 0 || buf_ref.read(buf::CHANGED) != 0 {
-                        reovim_storage_open_file(b);
+                        open_file(&mut buf_ref.raw().as_live_mut());
                     }
                 }
                 BufferSweepMode::CloseAll { delete } => reovim_storage_close(b, i32::from(delete)),

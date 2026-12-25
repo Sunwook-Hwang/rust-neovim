@@ -67,7 +67,12 @@ upcall_export!(
 );
 
 // --- change ---
-upcall_export!(reovim_upcall_l2s_change_save_format, (b: *mut c_void), super::change::reovim_change_save_format(b));
+#[unsafe(no_mangle)]
+pub(crate) extern "C-unwind" fn reovim_upcall_l2s_change_save_format(
+    buffer: &mut LiveBufferMut<'_>,
+) {
+    super::change::change_save_format(buffer);
+}
 upcall_export!(reovim_upcall_l2s_change_line_marks, (line: i32, count: i32, delete: bool), super::change::reovim_change_line_marks(line, count, delete));
 upcall_export!(reovim_upcall_l2s_change_unchanged, (b: *mut c_void, format: bool, always: bool), super::change::reovim_change_unchanged(b, format, always));
 upcall_export!(reovim_upcall_l2s_change_modified, (buffer: *mut c_void), super::change::notify::reovim_change_modified(buffer));
@@ -100,7 +105,12 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBuff
 
 upcall_export!(reovim_upcall_l2s_ml_open, (buf: *mut c_void) -> i32, super::memline::native::ml_open(buf));
 upcall_export!("Rust" reovim_upcall_l2s_recover_names, (fname: *mut u8, do_list: bool, ret_list: *mut List, nr: i32, fname_out: *mut *mut u8) -> i32, super::memline::native::recover_names(fname, do_list, ret_list, nr, fname_out));
-upcall_export!(reovim_upcall_l2s_storage_open_file, (b: *mut c_void), super::memline::lifecycle::reovim_storage_open_file(b));
+#[unsafe(no_mangle)]
+pub(crate) extern "C-unwind" fn reovim_upcall_l2s_storage_open_file(
+    buffer: &mut LiveBufferMut<'_>,
+) {
+    super::memline::lifecycle::open_file(buffer);
+}
 upcall_export!(reovim_upcall_l2s_storage_all, (mode: i32, delete: bool), super::memline::lifecycle::reovim_storage_all(mode, delete));
 upcall_export!(reovim_upcall_l2s_storage_set_flags, (b: *mut c_void), super::memline::lifecycle::reovim_storage_set_flags(b));
 upcall_export!(reovim_upcall_l2s_storage_set_name, (b: *mut c_void), super::memline::lifecycle::reovim_storage_set_name(b));
@@ -122,7 +132,13 @@ upcall_export!(
     super::memline::lifecycle::close_notmod()
 );
 upcall_export!(reovim_upcall_l2s_ml_sync_all, (check_file: i32, check_char: i32, dofsync: bool), super::memline::lifecycle::sync_all(check_file, check_char, dofsync));
-upcall_export!(reovim_upcall_l2s_mf_close_file, (buf: *mut c_void, getlines: bool), super::memfile::mf_close_file(buf, getlines));
+#[unsafe(no_mangle)]
+pub(crate) extern "C-unwind" fn reovim_upcall_l2s_mf_close_file(
+    buffer: &mut LiveBufferMut<'_>,
+    getlines: bool,
+) {
+    super::memfile::close_file(buffer, getlines);
+}
 
 // --- undo & updates ---
 upcall_export!(reovim_upcall_l2s_undo_current_changed, () -> bool, super::undo::reovim_undo_current_changed());

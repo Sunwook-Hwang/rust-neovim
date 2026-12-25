@@ -121,7 +121,7 @@ mod link_test_stubs {
     crate::upcall_link_test_stubs! {
         reovim_upcall_l2_diff_mode_buf(V) -> B;
         reovim_upcall_l2_diff_buf_delete(V, N);
-        reovim_upcall_l2_diff_buf_adjust(V);
+        reovim_upcall_l2_diff_buf_adjust(reovim_base::typed_refs::LiveWindow<'_>);
         reovim_upcall_l2_diffanchors_changed(B) -> N;
         reovim_upcall_l2_diffopt_changed() -> N;
         reovim_upcall_l2_diffopt_horizontal() -> B;

@@ -9,6 +9,7 @@ use crate::highlight::HlAttrs;
 use crate::value::List;
 use crate::value::abi_types::Exarg;
 use core::ffi::{c_char, c_void};
+use reovim_base::typed_refs::{LiveWindow, LiveWindowMut};
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -66,20 +67,20 @@ unsafe extern "C-unwind" {
     // --- diff ---
     pub fn reovim_upcall_l2_diff_mode_buf(buffer: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_diff_buf_delete(buffer: *mut c_void, valid: i32);
-    pub fn reovim_upcall_l2_diff_buf_adjust(win: *mut c_void);
-    pub fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;
-    pub fn reovim_upcall_l2_diffopt_changed() -> i32;
+    pub safe fn reovim_upcall_l2_diff_buf_adjust(window: LiveWindow<'_>);
+    pub safe fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;
+    pub safe fn reovim_upcall_l2_diffopt_changed() -> i32;
     pub fn reovim_upcall_l2_diffopt_horizontal() -> bool;
     pub fn reovim_upcall_l2_diffopt_closeoff() -> bool;
     pub fn reovim_upcall_l2_diffopt_hiddenoff() -> bool;
 
     // --- fold ---
-    pub fn reovim_upcall_l2_fold_method_expr(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_method_indent(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_method_marker(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_method_diff(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_method_syntax(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_update_all(w: *mut c_void);
+    pub safe fn reovim_upcall_l2_fold_method_expr(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_indent(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_marker(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_diff(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_syntax(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_update_all(window: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_l2_fold_new_level();
     pub fn reovim_upcall_l2_fold_deepest_window(w: *mut c_void) -> i32;
     pub fn reovim_upcall_l2_fold_delete_tree(b: *mut c_void, folds: *mut GArray);
@@ -89,7 +90,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_fold_clone(source: *mut GArray, target: *mut GArray);
 
     // --- highlight & highlight_group ---
-    pub fn reovim_upcall_l2_hl_invalidate_blends();
+    pub safe fn reovim_upcall_l2_hl_invalidate_blends();
     pub fn reovim_upcall_l2_ns_hl_def(
         ns_id: i32,
         hl_id: i32,
@@ -129,6 +130,6 @@ mod link_test_stubs_split {
         reovim_upcall_l2_fold_clear(*mut c_void);
         reovim_upcall_l2_fold_clone(*mut GArray, *mut GArray);
         reovim_upcall_l2_fold_delete_tree(*mut c_void, *mut GArray);
-        reovim_upcall_l2_fold_update_all(*mut c_void);
+        reovim_upcall_l2_fold_update_all(&mut LiveWindowMut<'_>);
     }
 }

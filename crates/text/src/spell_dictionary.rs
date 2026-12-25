@@ -452,11 +452,11 @@ pub(crate) fn open_buffer() -> *mut c_void {
         if let Some(mut buf) = LiveBufferMut::from_raw(b) {
             *field::<bool>(buf.as_ptr(), OFF_B_SPELL) = true;
             buf.write(buf::SWAPFILE, 1);
+            if storage_open(b) == 0 {
+                log_open_memline_err(line!());
+            }
+            storage_open_file(&mut buf);
         }
-        if storage_open(b) == 0 {
-            log_open_memline_err(line!());
-        }
-        storage_open_file(b);
         b
     }
 }

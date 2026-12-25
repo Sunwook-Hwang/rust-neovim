@@ -373,7 +373,6 @@ unsafe extern "C-unwind" {
         info: *mut core::ffi::c_void,
     ) -> bool;
     pub fn reovim_upcall_feat_fold_update(win: *mut core::ffi::c_void, top: i32, bottom: i32);
-    pub fn reovim_upcall_feat_fold_update_all(win: *mut core::ffi::c_void);
     pub safe fn reovim_upcall_feat_fold_open_cursor();
     pub fn reovim_upcall_feat_fold_method_manual(win: *mut core::ffi::c_void) -> bool;
     pub safe fn reovim_upcall_feat_ex_aborting() -> bool;
@@ -716,7 +715,6 @@ mod link_test_stubs_split {
         reovim_upcall_feat_fold_has_folding_win(*mut core::ffi::c_void, i32, *mut i32, *mut i32, bool, *mut core::ffi::c_void) -> bool;
         reovim_upcall_feat_fold_method_manual(*mut core::ffi::c_void) -> bool;
         reovim_upcall_feat_fold_update(*mut core::ffi::c_void, i32, i32);
-        reovim_upcall_feat_fold_update_all(*mut core::ffi::c_void);
         reovim_upcall_feat_pty_proc_close(*mut core::ffi::c_void);
         reovim_upcall_feat_pty_proc_close_master(*mut core::ffi::c_void);
         reovim_upcall_feat_pty_proc_flush_master(*mut core::ffi::c_void);

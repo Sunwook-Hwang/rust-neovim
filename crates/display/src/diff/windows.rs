@@ -157,7 +157,7 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
         *column = copy_text(format_diff_foldcolumn(diff_foldcolumn).as_ptr());
         *field::<i32>(win, crate::fold::host::enabled()) = 1;
         *win_ref.field(reovim_state::typed_refs::win::FOLDLEVEL) = 0;
-        fold::reovim_fold_update_all(win);
+        fold::update_all(&mut win_ref.as_live_mut());
         crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
         horizontal_scroll(true);
         *field::<i32>(win, h.saved) = 1;
@@ -220,7 +220,9 @@ fn restore_options(win: *mut c_void) {
         ) {
             *field::<i32>(win, crate::fold::host::enabled()) = enabled;
         }
-        fold::reovim_fold_update_all(win);
+        fold::update_all(
+            &mut reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).as_live_mut(),
+        );
     }
 }
 

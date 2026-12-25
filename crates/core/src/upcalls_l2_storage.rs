@@ -39,7 +39,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_do_autochdir();
 
     // --- change ---
-    pub fn reovim_upcall_l2s_change_save_format(b: *mut c_void);
+    pub safe fn reovim_upcall_l2s_change_save_format(buffer: &mut LiveBufferMut<'_>);
     pub fn reovim_upcall_l2s_change_line_marks(line: i32, count: i32, delete: bool);
     pub fn reovim_upcall_l2s_change_unchanged(b: *mut c_void, format: bool, always: bool);
     pub fn reovim_upcall_l2s_change_modified(buffer: *mut c_void);
@@ -75,7 +75,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_ml_forget_lines(buf: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBufferMut<'_>);
     pub fn reovim_upcall_l2s_ml_open(buf: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2s_storage_open_file(b: *mut c_void);
+    pub safe fn reovim_upcall_l2s_storage_open_file(buffer: &mut LiveBufferMut<'_>);
     pub fn reovim_upcall_l2s_storage_all(mode: i32, delete: bool);
     pub fn reovim_upcall_l2s_storage_set_flags(b: *mut c_void);
     pub fn reovim_upcall_l2s_storage_set_name(b: *mut c_void);
@@ -94,7 +94,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_ml_close_all(del_file: bool);
     pub fn reovim_upcall_l2s_ml_close_notmod();
     pub fn reovim_upcall_l2s_ml_sync_all(check_file: i32, check_char: i32, dofsync: bool);
-    pub fn reovim_upcall_l2s_mf_close_file(buf: *mut c_void, getlines: bool);
+    pub safe fn reovim_upcall_l2s_mf_close_file(buffer: &mut LiveBufferMut<'_>, getlines: bool);
 
     // --- undo & updates ---
     pub fn reovim_upcall_l2s_undo_current_changed() -> bool;

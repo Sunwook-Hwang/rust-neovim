@@ -149,7 +149,10 @@ fn finish() {
                     && *load::<*const u8>(win, crate::fold::host::method()) == b'd'
                     && load::<i32>(win, crate::fold::host::enabled()) != 0
                 {
-                    fold::reovim_fold_update_all(win);
+                    fold::update_all(
+                        &mut reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                            .as_live_mut(),
+                    );
                 }
                 win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::NEXT)

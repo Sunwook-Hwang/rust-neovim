@@ -40,7 +40,10 @@ macro_rules! c_l2 {
 // Moved L2 diff upcalls.
 c_l2!(reovim_upcall_l2_diff_mode_buf, (V) -> B);
 c_l2!(reovim_upcall_l2_diff_buf_delete, (V, N));
-c_l2!(reovim_upcall_l2_diff_buf_adjust, (V));
+c_l2!(
+    reovim_upcall_l2_diff_buf_adjust,
+    (reovim_base::typed_refs::LiveWindow<'_>)
+);
 c_l2!(reovim_upcall_l2_diffanchors_changed, (B) -> N);
 c_l2!(reovim_upcall_l2_diffopt_changed, () -> N);
 c_l2!(reovim_upcall_l2_diffopt_horizontal, () -> B);

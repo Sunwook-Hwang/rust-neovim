@@ -18,7 +18,9 @@ unsafe extern "C-unwind" {
         b: N,
         c: *mut N,
     ) -> usize;
-    pub fn reovim_upcall_l5i_nm_get_vtopline(a: V) -> N;
+    pub safe fn reovim_upcall_l5i_nm_get_vtopline(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> N;
     pub safe fn reovim_upcall_l5i_nm_do_check_scrollbind(a: B);
     pub safe fn reovim_upcall_l5i_nm_check_scrollbind(a: N, b: N);
     pub fn reovim_upcall_l5i_nm_find_decl(a: *mut c_char, b: usize, c: B, d: B, e: N) -> B;
@@ -286,7 +288,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_nm_find_decl(*mut c_char, usize, B, B, N) -> B;
         reovim_upcall_l5i_nm_find_ident_under_cursor(*mut *mut c_char, N, *mut N) -> usize;
         reovim_upcall_l5i_nm_get_visual_text(V, *mut *mut c_char, *mut usize) -> B;
-        reovim_upcall_l5i_nm_get_vtopline(V) -> N;
+        reovim_upcall_l5i_nm_get_vtopline(reovim_base::typed_refs::LiveWindow<'_>) -> N;
         reovim_upcall_l5i_nm_normal_cmd(V, B);
         reovim_upcall_l5i_nm_normal_enter(B, B);
         reovim_upcall_l5i_nm_op_pending() -> B;

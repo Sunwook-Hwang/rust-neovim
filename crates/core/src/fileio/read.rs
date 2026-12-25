@@ -14,9 +14,7 @@ use crate::{
     autocmd::dispatch::reovim_autocmd_apply_exarg,
     filesystem::{Stat, file_is_writable, fileinfo, os_getperm, reovim_os_open},
     message::{emsg_cstr, reovim_msg_end},
-    storage::{
-        change::reovim_change_save_format, memline, memline::lifecycle::reovim_storage_check_swap,
-    },
+    storage::{change::change_save_format, memline, memline::lifecycle::reovim_storage_check_swap},
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::abi_types::Exarg,
     value::window::reovim_bt_dontwrite,
@@ -329,7 +327,9 @@ impl Reader {
                     (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
                     crate::value::window::host::curbuf_live(),
                 );
-                reovim_change_save_format(*crate::value::window::host::current_buf());
+                if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+                    change_save_format(&mut buffer);
+                }
                 return Err(i32::from(!reovim_upcall_feat_ex_aborting()));
             }
             if check_ro && file_ro || live_b.read(buf::HELP) {

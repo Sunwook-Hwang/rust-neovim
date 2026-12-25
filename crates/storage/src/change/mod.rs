@@ -101,25 +101,20 @@ pub(super) fn column_in(len: usize, col: i32) -> usize {
     (col.max(0) as usize).min(len)
 }
 
-/// # Safety
-/// Buffer and saved/current options are initialized; owned saved encoding is replaced only when different.
-pub unsafe extern "C" fn reovim_change_save_format(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T` with valid format/encoding option pointers.
-    unsafe {
-        let raw_buf = BufferRef::from_raw_unchecked(b);
-        let buf_ref = raw_buf.as_live();
-        raw_buf.write(buf::START_FFC, i32::from(*buf_ref.read(buf::FORMAT)));
-        raw_buf.write(buf::START_EOF, buf_ref.read(buf::EOF));
-        raw_buf.write(buf::START_EOL, buf_ref.read(buf::EOL));
-        raw_buf.write(buf::START_BOM, buf_ref.read(buf::BOM));
-        let old = buf_ref.field_ptr(buf::START_ENCODING);
-        let encoding = buf_ref.read(buf::FILEENCODING).cast_const();
-        let encoding_bytes = buf_ref.read_cstr_bytes(buf::FILEENCODING);
-        let needs_replace =
-            (*old).is_null() || buf_ref.read_cstr_bytes(buf::START_ENCODING) != encoding_bytes;
-        if needs_replace {
-            allocation::reovim_xfree((*old).cast());
-            *old = allocation::reovim_xstrdup(encoding);
+/// Remembers the format and the encoding of `buffer`, against which changes of them count.
+pub fn change_save_format(buffer: &mut LiveBufferMut<'_>) {
+    let format = buffer.as_ref().first_byte(buf::FORMAT);
+    buffer.write(buf::START_FFC, i32::from(format));
+    buffer.write(buf::START_EOF, buffer.read(buf::EOF));
+    buffer.write(buf::START_EOL, buffer.read(buf::EOL));
+    buffer.write(buf::START_BOM, buffer.read(buf::BOM));
+    let encoding = buffer.read_cstr_bytes(buf::FILEENCODING);
+    let known = buffer.read_cstr(buf::START_ENCODING);
+    if known.is_none_or(|known| known.to_bytes() != encoding) {
+        // SAFETY: the option is a live text, and the buffer owns the copy that is replaced.
+        unsafe {
+            let copy = allocation::reovim_xstrdup(buffer.read(buf::FILEENCODING));
+            allocation::reovim_xfree(buffer.replace(buf::START_ENCODING, copy).cast());
         }
     }
 }
@@ -194,7 +189,7 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
             buf_ref.write(buf::CHANGED_INVALID, true);
             retired::storage_set_flags(b);
             if format {
-                reovim_change_save_format(b);
+                change_save_format(&mut buf_ref.as_live_mut());
             }
             retired::redraw_buf_status_later(b);
             reovim_base::editor_globals::set_redraw_tabline(true);

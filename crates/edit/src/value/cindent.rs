@@ -2197,8 +2197,9 @@ fn parse_cino_bytes(bytes: &[u8], sw: i32, mut on_option: impl FnMut(CinoOption,
     }
 }
 
-/// Safe Rust implementation of `'cinoptions'` parsing onto a `LiveBufferMut`.
-fn parse_cino_live(buf: &mut LiveBufferMut<'_>) {
+/// Reads 'cinoptions' into the fields of `buf`. To be called when 'cinoptions', 'shiftwidth' or
+/// 'tabstop' changes.
+pub fn parse_cino(buf: &mut LiveBufferMut<'_>) {
     let sw = crate::value::indent_options::get_sw_value(buf.as_ref());
 
     // Set the default values.
@@ -2249,13 +2250,6 @@ fn parse_cino_live(buf: &mut LiveBufferMut<'_>) {
         buf.write(opt.field(), value);
     });
 }
-
-// Parse 'cinoptions' and set the values in `buf`.
-// Must be called when 'cinoptions', 'shiftwidth' and/or 'tabstop' changes.
-export!(reovim_parse_cino,(buf:*mut c_void) -> () => {
-    let mut live = LiveBufferMut::from_raw(buf).expect("live buf_T");
-    parse_cino_live(&mut live);
-});
 
 const MAXCOL: i32 = i32::MAX;
 const MODE_INSERT: i32 = 0x10;

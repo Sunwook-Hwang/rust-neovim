@@ -298,7 +298,10 @@ pub unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
                     other = win;
                 }
                 if folds && fold::reovim_fold_method_diff(win) {
-                    fold::reovim_fold_update_all(win);
+                    fold::update_all(
+                        &mut reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                            .as_live_mut(),
+                    );
                 }
                 let fill = reovim_diff_check_fill(
                     win,

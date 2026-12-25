@@ -101,7 +101,7 @@ entry!(safe "deleted_lines_mark",deleted_lines_mark,(lnum:i32,count:i32),super::
 entry!("changed_lines_redraw_buf",changed_lines_redraw_buf,(buf:*mut c_void,lnum:i32,lnume:i32,xtra:i32),views::reovim_change_redraw_range(buf,lnum,lnume,xtra));
 entry!("changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32,do_buf_event:bool),views::reovim_change_lines(buf,lnum,col,lnume,xtra,do_buf_event));
 entry!("unchanged",unchanged,(buf:*mut c_void,ff:bool,always_inc_changedtick:bool),super::reovim_change_unchanged(buf,ff,always_inc_changedtick));
-entry!("save_file_ff",save_file_ff,(buf:*mut c_void),super::reovim_change_save_format(buf));
+entry!("save_file_ff",save_file_ff,(buf:*mut c_void),if let Some(mut buffer)=reovim_base::typed_refs::LiveBufferMut::from_raw(buf){super::change_save_format(&mut buffer)});
 entry!("file_ff_differs",file_ff_differs,(buf:*mut c_void,ignore_empty:bool)->bool,super::reovim_change_format_differs(buf,ignore_empty));
 entry!("ins_bytes",ins_bytes,(p:*mut u8),super::insert_bytes(CStr::from_ptr(p.cast()).to_bytes()));
 entry!("ins_bytes_len",ins_bytes_len,(p:*mut u8,len:usize),super::insert_bytes(from_raw_parts(p,len)));

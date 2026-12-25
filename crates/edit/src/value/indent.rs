@@ -481,35 +481,29 @@ fn parse_briopt_bytes(mut bytes: &[u8]) -> Option<BreakindentOptions> {
     }
     Some(opts)
 }
-
-fn briopt_check(briopt: Option<&[u8]>, win: Option<LiveWindow<'_>>) -> bool {
-    // SAFETY: `win` (when present) is a live `WindowRef` whose `W_P_BRIOPT` is NUL-terminated.
-    unsafe {
-        let bytes = if let Some(b) = briopt {
-            b
-        } else if let Some(w) = win {
-            let p: *mut u8 = load(w.as_ptr(), retired::W_P_BRIOPT);
-            core::ffi::CStr::from_ptr(p.cast()).to_bytes()
-        } else {
-            &[]
-        };
-        let Some(opts) = parse_briopt_bytes(bytes) else {
-            return false;
-        };
-        if let Some(w) = win {
-            *w.field_ptr(reovim_state::typed_refs::win::BRIOPT_SHIFT) = opts.shift;
-            *w.field_ptr(reovim_state::typed_refs::win::BRIOPT_MIN) = opts.min;
-            *w.field_ptr(reovim_state::typed_refs::win::BRIOPT_SBR) = opts.sbr;
-            *w.field_ptr(reovim_state::typed_refs::win::BRIOPT_LIST) = opts.list;
-            *w.field_ptr(reovim_state::typed_refs::win::BRIOPT_VCOL) = opts.vcol;
-        }
-        true
+/// Reads `text`, or the 'breakindentopt' of `window`, into the fields of `window`. False when it is
+/// not valid.
+pub fn briopt_check(
+    text: Option<&[u8]>,
+    window: Option<&mut reovim_state::typed_refs::LiveWindowMut<'_>>,
+) -> bool {
+    let text = text.unwrap_or_else(|| {
+        window.as_deref().map_or(&[], |window| {
+            window.read_cstr_bytes(reovim_state::typed_refs::win::BRIOPT)
+        })
+    });
+    let Some(opts) = parse_briopt_bytes(text) else {
+        return false;
+    };
+    if let Some(window) = window {
+        window.write(reovim_state::typed_refs::win::BRIOPT_SHIFT, opts.shift);
+        window.write(reovim_state::typed_refs::win::BRIOPT_MIN, opts.min);
+        window.write(reovim_state::typed_refs::win::BRIOPT_SBR, opts.sbr);
+        window.write(reovim_state::typed_refs::win::BRIOPT_LIST, opts.list);
+        window.write(reovim_state::typed_refs::win::BRIOPT_VCOL, opts.vcol);
     }
+    true
 }
-export!(reovim_briopt_check,(briopt:*mut u8,w:*mut c_void) -> bool => briopt_check(
-    if briopt.is_null() { None } else { Some(core::ffi::CStr::from_ptr(briopt.cast()).to_bytes()) },
-    if w.is_null() { None } else { Some(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live()) },
-));
 static BRI_FLP_COMPILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Dump the breakindent 'formatlistpattern' compile count if `RVI_BRI_STATS_PATH` is set.

@@ -1494,30 +1494,26 @@ fn init_buf_chartab(
     }
     ok
 }
-
-/// # Safety
-/// `buffer` must be a valid buffer pointer on the editor main thread.
-pub unsafe extern "C" fn reovim_buf_init_chartab(buffer: *mut c_void, global: bool) -> i32 {
+/// Fills the table of keyword characters of `buffer` from its 'iskeyword', and with `global` also
+/// the table of the other three options. False when one of them is not valid.
+pub fn buf_init_chartab(buffer: &mut crate::typed_refs::LiveBufferMut<'_>, global: bool) -> bool {
     let uhex = retired::text_uhex();
     let texts = [0, 1, 2].map(retired::text_option);
-    // SAFETY: `buffer`, `G_CHARTAB` and `CHARTAB_INITIALIZED` obey main-thread invariants.
-    let (Some(mut live_buf), chartab, initialized) = (unsafe {
+    // SAFETY: Only this function changes the table and its flag, on the main thread.
+    let (chartab, initialized) = unsafe {
         (
-            crate::typed_refs::LiveBufferMut::from_raw(buffer),
             &mut *host::chartab().cast::<[u8; 256]>(),
             &mut *host::initialized(),
         )
-    }) else {
-        return 0;
     };
-    i32::from(init_buf_chartab(
-        &mut live_buf,
+    init_buf_chartab(
+        buffer,
         global,
         chartab,
         initialized,
         uhex,
         texts.each_ref().map(|text| text.to_bytes()),
-    ))
+    )
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct IsOptEntry {
@@ -1656,69 +1652,9 @@ fn apply_isopt_entries(
         }
     }
 }
-
-fn apply_isopt_to_host(
-    target: IsOptTarget,
-    entries: &[IsOptEntry],
-    chartab: &mut [u8; 256],
-    live_buf: Option<&mut crate::typed_refs::LiveBufferMut<'_>>,
-    uhex: bool,
-) {
-    use crate::typed_refs::buf;
-    match live_buf {
-        Some(buf_mut) if target == IsOptTarget::Keyword => {
-            let mut keyword = buf_mut.read(buf::CHARTAB);
-            apply_isopt_entries(entries, target, chartab, Some(&mut keyword), uhex, |c| {
-                retired::mb_islower(c) || retired::mb_isupper(c)
-            });
-            buf_mut.write(buf::CHARTAB, keyword);
-        }
-        _ => {
-            apply_isopt_entries(entries, target, chartab, None, uhex, |c| {
-                retired::mb_islower(c) || retired::mb_isupper(c)
-            });
-        }
-    }
-}
-
-/// # Safety
-/// `option` must be a valid NUL-terminated string; when `check_only` is false for `'iskeyword'`, `buffer` must be valid.
-pub unsafe extern "C" fn reovim_parse_isopt(
-    option: *const u8,
-    buffer: *mut c_void,
-    check_only: bool,
-) -> i32 {
-    // SAFETY: `option` is a valid NUL-terminated string.
-    let slice = unsafe { core::ffi::CStr::from_ptr(option.cast()).to_bytes() };
-    let Some(entries) = parse_isopt_entries_default(slice) else {
-        return 0;
-    };
-    if check_only {
-        return 1;
-    }
-    let is_value_of =
-        |kind| core::ptr::eq(option, retired::text_option(kind).as_ptr().cast::<u8>());
-    let target = if is_value_of(0) {
-        IsOptTarget::Ident
-    } else if is_value_of(1) {
-        IsOptTarget::Print
-    } else if is_value_of(2) {
-        IsOptTarget::Fname
-    } else {
-        IsOptTarget::Keyword
-    };
-    let uhex = retired::text_uhex();
-    // SAFETY: `G_CHARTAB` is a 256-byte main-thread table and `buffer` is valid when `target == Keyword`.
-    let (chartab, mut live_buf) = unsafe {
-        (
-            &mut *host::chartab().cast::<[u8; 256]>(),
-            (target == IsOptTarget::Keyword)
-                .then(|| crate::typed_refs::LiveBufferMut::from_raw(buffer))
-                .flatten(),
-        )
-    };
-    apply_isopt_to_host(target, &entries, chartab, live_buf.as_mut(), uhex);
-    1
+/// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
+pub fn valid_isopt(text: &[u8]) -> bool {
+    parse_isopt_entries_default(text).is_some()
 }
 
 /// Pure Safe Rust in-place control/non-printable character translator (`trans_characters`).

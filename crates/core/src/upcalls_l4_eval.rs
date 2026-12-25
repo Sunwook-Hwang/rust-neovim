@@ -9,6 +9,7 @@ type HashTable = crate::hashtab::HashTable;
 use crate::value::abi_types::ExCommand;
 use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial};
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveBufferMut;
 type B = bool;
 type N = i32;
 type V = *mut c_void;
@@ -183,8 +184,10 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_vim_strsize(a: U) -> N;
     pub fn reovim_upcall_l4e_t_vim_strnsize(a: U, b: N) -> N;
     pub fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
-    pub fn reovim_upcall_l4e_t_buf_init_chartab(a: V, b: B) -> N;
-    pub fn reovim_upcall_l4e_t_parse_isopt(a: U, b: V, c: B) -> N;
+    pub safe fn reovim_upcall_l4e_t_buf_init_chartab(
+        buffer: &mut LiveBufferMut<'_>,
+        global: B,
+    ) -> B;
     pub fn reovim_upcall_l4e_t_shellescape(a: U, b: B, c: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_strcase_save(a: U, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_f_charclass(a: V, b: V, c: *const u64, d: crate::unicode::Property);
@@ -393,6 +396,8 @@ unsafe extern "C-unwind" {
 // References of callbacks and functions: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_cmd_body_begin(level: N, aborts: B) -> V;
+    /// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
+    pub safe fn reovim_upcall_l4e_t_valid_isopt(text: &[u8]) -> B;
     pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_x_iteration_next(state: V, header: &core::ffi::CStr) -> B;
     pub fn reovim_upcall_l4e_v_heredoc(a: V, b: *mut u8, c: B) -> *mut crate::value::List;
@@ -419,6 +424,10 @@ mod link_test_stubs {
     pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l4e_t_chartab() -> U {
         static CHARTAB: reovim_base::SyncCell<[u8; 256]> = reovim_base::SyncCell::new([0; 256]);
         CHARTAB.get().cast()
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_t_valid_isopt(_: &[u8]) -> B {
+        false
     }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_do_cmdline_cmd(_: &core::ffi::CStr) -> N {
@@ -467,10 +476,9 @@ mod link_test_stubs {
         reovim_upcall_l4e_p_get_v_event(*mut SavedEvent) -> *mut crate::value::Dict;
         reovim_upcall_l4e_p_restore_v_event(*mut crate::value::Dict, *mut SavedEvent);
         reovim_upcall_l4e_p_var_redir_str(U, N);
-        reovim_upcall_l4e_t_buf_init_chartab(V, B) -> N;
+        reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;
         reovim_upcall_l4e_t_chartab_init() -> B;
-        reovim_upcall_l4e_t_parse_isopt(U, V, B) -> N;
         reovim_upcall_l4e_t_ptr2cells(U) -> N;
         reovim_upcall_l4e_t_rem_backslash(U) -> B;
         reovim_upcall_l4e_t_shellescape(U, B, B) -> *mut u8;

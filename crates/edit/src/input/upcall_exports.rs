@@ -9,7 +9,7 @@ use crate::input::state as ist;
 use crate::value::normal_mode as nm;
 use crate::value::normal_mode::retired as nmr;
 use core::ffi::{c_char, c_void};
-use reovim_base::typed_refs::LiveWindowMut;
+use reovim_base::typed_refs::{LiveWindow, LiveWindowMut};
 type B = bool;
 type N = i32;
 type V = *mut c_void;
@@ -61,7 +61,7 @@ e!(
     nmr::entry_reset_VIsual()
 );
 e!(reovim_upcall_l5i_nm_find_ident_under_cursor, (a: *mut *mut c_char, b: N, c: *mut N) -> usize, nmr::entry_find_ident_under_cursor(a, b, c));
-e!(reovim_upcall_l5i_nm_get_vtopline, (a: V) -> N, nmr::entry_get_vtopline(a));
+e!(safe reovim_upcall_l5i_nm_get_vtopline, (window: LiveWindow<'_>) -> N, nm::scrollbind::reovim_get_vtopline(window));
 e!(safe reovim_upcall_l5i_nm_do_check_scrollbind, (a: B), nmr::entry_do_check_scrollbind(a));
 e!(safe reovim_upcall_l5i_nm_check_scrollbind, (a: N, b: N), nm::scrollbind::direct::check_scrollbind(a, b));
 e!(reovim_upcall_l5i_nm_find_decl, (a: *mut c_char, b: usize, c: B, d: B, e: N) -> B, nmr::entry_find_decl(a, b, c, d, e));

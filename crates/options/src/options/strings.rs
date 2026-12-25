@@ -22,10 +22,20 @@ pub extern "C" fn reovim_did_set_bufhidden(args: &mut OptionSet<'_>) -> *const u
         crate::options::host::invalid_argument()
     }
 }
-option_cb!(reovim_did_set_cinoptions,(args:&mut OptionSet<'_>)->*const u8,{crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(args.buffer.as_ptr());ptr::null()});
+pub extern "C" fn reovim_did_set_cinoptions(args: &mut OptionSet<'_>) -> *const u8 {
+    crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(&mut args.buffer);
+    ptr::null()
+}
 option_cb!(reovim_did_set_colorcolumn,(args:&mut OptionSet<'_>)->*const u8,{crate::value::window::reovim_check_colorcolumn(args.text().read().as_ptr().cast(),if sets_local_value(args) {args.window.as_ptr()} else {ptr::null_mut()})});
 option_cb!(reovim_did_set_completeslash,(args:&mut OptionSet<'_>)->*const u8,{let slash_global: *mut *mut u8 = ptr::null_mut(); let slash_values: *const *const u8 = ptr::null(); if reovim_opt_strings_flags(*slash_global,slash_values,ptr::null_mut(),false)!=1 || reovim_opt_strings_flags(load(args.buffer.as_ptr(),SLASH_OFFSET),slash_values,ptr::null_mut(),false)!=1 {crate::options::host::invalid_argument()} else {ptr::null()}});
-option_cb!(reovim_did_set_diffopt,(args:&mut OptionSet<'_>)->*const u8,{let _=args;if crate::upcalls_l2::reovim_upcall_l2_diffopt_changed()==0 {crate::options::host::invalid_argument()} else {ptr::null()}});
+pub extern "C" fn reovim_did_set_diffopt(args: &mut OptionSet<'_>) -> *const u8 {
+    let _ = args;
+    if crate::upcalls_l2::reovim_upcall_l2_diffopt_changed() == 0 {
+        crate::options::host::invalid_argument()
+    } else {
+        ptr::null()
+    }
+}
 option_cb!(reovim_did_set_spellcapcheck,(args:&mut OptionSet<'_>)->*const u8,{super::retired::reovim_spell_compile_cap_direct(args.window.read(win::SYNTAX))});
 option_cb!(reovim_did_set_iconstring,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_titleiconstring(args,ICON_FLAG)});
 option_cb!(reovim_did_set_titlestring,(args:&mut OptionSet<'_>)->*const u8,{reovim_did_set_titleiconstring(args,TITLE_FLAG)});

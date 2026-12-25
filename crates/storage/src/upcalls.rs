@@ -95,7 +95,9 @@ unsafe extern "C-unwind" {
     /// `ml_get_buf` callback for `memfile`.
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     /// `ml_open_file` callback for `memfile`.
-    pub fn reovim_upcall_l2s_storage_open_file(buf: *mut c_void);
+    pub safe fn reovim_upcall_l2s_storage_open_file(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    );
     /// `diff::hunk::reovim_xdiff_out` callback for `diff_engine`.
     pub fn reovim_upcall_l2_diff_xdiff_out(
         sa: i32,

@@ -334,7 +334,7 @@ entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::reo
 entry!("indent_size_ts",entry_indent_size_ts,(p:*const u8,ts:i64,vts:*mut i32)->i32,super::reovim_indent_size_ts(p,ts,vts));
 entry!(safe "set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));
 entry!(safe "get_number_indent",entry_get_number_indent,(line:i32)->i32,super::get_number_indent(line));
-entry!("briopt_check",entry_briopt_check,(briopt:*mut u8,w:Window)->bool,super::reovim_briopt_check(briopt,w));
+entry!("briopt_check",entry_briopt_check,(briopt:*mut u8,w:Window)->bool,super::briopt_check((!briopt.is_null()).then(||core::ffi::CStr::from_ptr(briopt.cast()).to_bytes()),reovim_state::typed_refs::LiveWindowMut::from_raw(w).as_mut()));
 entry!("get_breakindent_win",entry_get_breakindent_win,(w:Window,line:*mut u8)->i32,
     super::reovim_get_breakindent_win(w,line));
 entry!(safe "inindent",entry_inindent,(extra:i32)->bool,super::inindent(extra));

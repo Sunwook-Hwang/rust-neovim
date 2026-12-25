@@ -23,7 +23,7 @@ c!(reovim_upcall_l5i_nm_end_visual_mode, ());
 c!(reovim_upcall_l5i_nm_reset_visual_and_resel, ());
 c!(reovim_upcall_l5i_nm_reset_visual, ());
 c!(reovim_upcall_l5i_nm_find_ident_under_cursor, (*mut *mut c_char, N, *mut N) -> usize);
-c!(reovim_upcall_l5i_nm_get_vtopline, (V) -> N);
+c!(reovim_upcall_l5i_nm_get_vtopline, (reovim_base::typed_refs::LiveWindow<'_>) -> N);
 c!(reovim_upcall_l5i_nm_do_check_scrollbind, (B));
 c!(reovim_upcall_l5i_nm_check_scrollbind, (N, N));
 c!(reovim_upcall_l5i_nm_find_decl, (*mut c_char, usize, B, B, N) -> B);

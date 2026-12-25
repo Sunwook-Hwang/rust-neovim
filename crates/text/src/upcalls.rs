@@ -35,7 +35,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_text_fname(c: i32) -> bool;
     pub fn reovim_upcall_l3_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
     pub fn reovim_upcall_l2s_ml_open(b: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2s_storage_open_file(b: *mut c_void);
+    pub safe fn reovim_upcall_l2s_storage_open_file(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    );
     pub fn reovim_upcall_l2s_storage_close(b: *mut c_void, del: i32);
     pub fn reovim_upcall_l3_regex_free_program(prog: *mut crate::regex_types::Prog);
     pub safe fn reovim_upcall_l3_log_open_memline_err(line: u32);

@@ -755,9 +755,9 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
                 super::reovim_qf_decrement_busy();
                 if valid
                     && redraw
-                    && let Some(curwin) = window::host::curwin_live()
+                    && let Some(mut curwin) = window::host::curwin_live_mut()
                 {
-                    fold::fold_update_all_internal(curwin.as_ptr());
+                    fold::update_all(&mut curwin);
                 }
             }
         }

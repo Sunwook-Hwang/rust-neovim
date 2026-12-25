@@ -71,8 +71,8 @@ c!(reovim_upcall_l4e_t_backslash_halve_save, (U) -> *mut u8);
 c!(reovim_upcall_l4e_t_vim_strsize, (U) -> N);
 c!(reovim_upcall_l4e_t_vim_strnsize, (U, N) -> N);
 c!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize);
-c!(reovim_upcall_l4e_t_buf_init_chartab, (V, B) -> N);
-c!(reovim_upcall_l4e_t_parse_isopt, (U, V, B) -> N);
+c!(reovim_upcall_l4e_t_buf_init_chartab, (&mut reovim_base::typed_refs::LiveBufferMut<'_>, B) -> B);
+r!(reovim_upcall_l4e_t_valid_isopt, (&[u8]) -> B);
 c!(reovim_upcall_l4e_t_shellescape, (U, B, B) -> *mut u8);
 c!(reovim_upcall_l4e_t_strcase_save, (U, B) -> *mut u8);
 c!(

@@ -144,8 +144,17 @@ mod c6b {
     e!(reovim_upcall_l4e_t_vim_strsize, (a: U) -> N, etr::vim_strnsize(a, N::MAX));
     e!(reovim_upcall_l4e_t_vim_strnsize, (a: U, b: N) -> N, etr::vim_strnsize(a, b));
     e!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, et::cursor_line_white_columns());
-    e!(reovim_upcall_l4e_t_buf_init_chartab, (a: V, b: B) -> N, et::reovim_buf_init_chartab(a, b));
-    e!(reovim_upcall_l4e_t_parse_isopt, (a: U, b: V, c: B) -> N, et::reovim_parse_isopt(a, b, c));
+    #[unsafe(no_mangle)]
+    pub extern "C-unwind" fn reovim_upcall_l4e_t_buf_init_chartab(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+        global: B,
+    ) -> B {
+        et::buf_init_chartab(buffer, global)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_t_valid_isopt(text: &[u8]) -> B {
+        et::valid_isopt(text)
+    }
     e!(reovim_upcall_l4e_t_shellescape, (a: U, b: B, c: B) -> *mut u8, et::reovim_vim_strsave_shellescape(a, b, c));
     e!(reovim_upcall_l4e_t_strcase_save, (a: U, b: B) -> *mut u8, et::reovim_strcase_save(a, b));
     e!(reovim_upcall_l4e_t_f_charclass, (a: V, b: V, c: *const u64, d: crate::unicode::Property), et::reovim_f_charclass(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b.cast(), c, d));

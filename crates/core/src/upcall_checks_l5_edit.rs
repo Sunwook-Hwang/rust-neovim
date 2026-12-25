@@ -66,14 +66,17 @@ c!(reovim_upcall_l5e_i_may_do_si, () -> B);
 c!(reovim_upcall_l5e_i_use_indentexpr_for_lisp, () -> B);
 c!(reovim_upcall_l5e_i_dump_breakindent_stats, ());
 c!(reovim_upcall_l5e_ci_dump_cinkeys_stats, ());
-c!(reovim_upcall_l5e_i_briopt_check, (*mut u8, V) -> B);
+r!(reovim_upcall_l5e_i_briopt_check, (Option<&[u8]>, Option<&mut reovim_base::typed_refs::LiveWindowMut<'_>>) -> B);
 c!(reovim_upcall_l5e_i_size_ts, (U, I, *mut N) -> N);
 c!(reovim_upcall_l5e_i_inindent, (N) -> B);
 c!(reovim_upcall_l5e_i_native_message, (U));
 c!(reovim_upcall_l5e_i_native_message_arg, (U, U));
 c!(reovim_upcall_l5e_i_native_tabstop, () -> N);
 c!(reovim_upcall_l5e_i_native_edit_findmatch, (N) -> *mut Position);
-c!(reovim_upcall_l5e_ci_parse_cino, (V));
+c!(
+    reovim_upcall_l5e_ci_parse_cino,
+    (&mut reovim_base::typed_refs::LiveBufferMut<'_>)
+);
 c!(reovim_upcall_l5e_ci_is_pos_in_string, (U, N) -> N);
 c!(reovim_upcall_l5e_ci_cin_is_cinword, (U) -> B);
 c!(reovim_upcall_l5e_ci_do_c_expr_indent, ());

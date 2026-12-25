@@ -63,7 +63,7 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
             if buf_ref.read(buf::MAY_SWAP) && !retired::bt_dontwrite(buffer) {
                 let wait = reovim_base::editor_globals::need_wait_return();
                 reovim_base::editor_globals::set_need_wait_return(false);
-                retired::storage_open_file(buffer);
+                retired::storage_open_file(&mut buf_ref.raw().as_live_mut());
                 if reovim_base::editor_globals::need_wait_return()
                     && reovim_base::editor_globals::emsg_silent() == 0
                     && !reovim_base::editor_globals::in_assert_fails()

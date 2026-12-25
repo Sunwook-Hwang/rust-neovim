@@ -102,11 +102,11 @@ pub(crate) extern "C" fn get_c_indent_c() -> i32 {
 
 // Entry points `indent_c.c` exported, re-exported directly without redundant wrappers.
 pub use super::{
-    reovim_cin_is_cinword as native_cin_is_cinword, reovim_cindent_on as native_cindent_on,
-    reovim_do_c_expr_indent as native_do_c_expr_indent,
+    parse_cino, reovim_cin_is_cinword as native_cin_is_cinword,
+    reovim_cindent_on as native_cindent_on, reovim_do_c_expr_indent as native_do_c_expr_indent,
     reovim_find_start_comment as native_find_start_comment,
     reovim_get_c_indent as native_get_c_indent, reovim_in_cinkeys as native_in_cinkeys,
-    reovim_is_pos_in_string as native_is_pos_in_string, reovim_parse_cino as native_parse_cino,
+    reovim_is_pos_in_string as native_is_pos_in_string,
 };
 /// # Safety
 /// The C contract of the `cindent()` builtin; `fptr` is the pointer-sized

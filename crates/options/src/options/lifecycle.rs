@@ -86,8 +86,14 @@ pub extern "C" fn reovim_did_set_foldlevel(_args: &mut OptionSet<'_>) -> *const 
     crate::upcalls_l2::reovim_upcall_l2_fold_new_level();
     ptr::null()
 }
-option_cb!(reovim_did_set_foldminlines,(args:&mut OptionSet<'_>)->*const u8,{crate::upcalls_l2::reovim_upcall_l2_fold_update_all(args.window.as_ptr());ptr::null()});
-option_cb!(reovim_did_set_lisp,(args:&mut OptionSet<'_>)->*const u8,{crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(args.buffer.as_ptr(),false);ptr::null()});
+pub extern "C" fn reovim_did_set_foldminlines(args: &mut OptionSet<'_>) -> *const u8 {
+    crate::upcalls_l2::reovim_upcall_l2_fold_update_all(&mut args.window);
+    ptr::null()
+}
+pub extern "C" fn reovim_did_set_lisp(args: &mut OptionSet<'_>) -> *const u8 {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(&mut args.buffer, false);
+    ptr::null()
+}
 pub extern "C" fn reovim_did_set_showtabline(_args: &mut OptionSet<'_>) -> *const u8 {
     crate::value::window::reovim_win_new_screen_rows();
     ptr::null()

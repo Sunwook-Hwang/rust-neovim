@@ -3,7 +3,7 @@
 use crate::value::abi_types::{ExtendedMark, Mark, MarkView};
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char, c_void};
-use reovim_base::typed_refs::{BufferRef, WindowRef};
+use reovim_base::typed_refs::{BufferRef, LiveBufferMut, LiveWindowMut, WindowRef};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -47,14 +47,13 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> B;
     pub safe fn reovim_upcall_l5e_i_dump_breakindent_stats();
     pub safe fn reovim_upcall_l5e_ci_dump_cinkeys_stats();
-    pub fn reovim_upcall_l5e_i_briopt_check(a: *mut u8, b: V) -> B;
     pub fn reovim_upcall_l5e_i_size_ts(a: U, b: I, c: *mut N) -> N;
     pub safe fn reovim_upcall_l5e_i_inindent(a: N) -> B;
     pub fn reovim_upcall_l5e_i_native_message(a: U);
     pub fn reovim_upcall_l5e_i_native_message_arg(a: U, b: U);
     pub safe fn reovim_upcall_l5e_i_native_tabstop() -> N;
     pub safe fn reovim_upcall_l5e_i_native_edit_findmatch(a: N) -> *mut Position;
-    pub fn reovim_upcall_l5e_ci_parse_cino(a: V);
+    pub safe fn reovim_upcall_l5e_ci_parse_cino(buffer: &mut LiveBufferMut<'_>);
     pub fn reovim_upcall_l5e_ci_is_pos_in_string(a: U, b: N) -> N;
     pub fn reovim_upcall_l5e_ci_cin_is_cinword(a: U) -> B;
     pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
@@ -80,6 +79,12 @@ unsafe extern "C-unwind" {
 
 // Marks by value: both sides are Rust.
 unsafe extern "Rust" {
+    /// Reads `text`, or the 'breakindentopt' of `window`, into the fields of `window`. False when it is
+    /// not valid.
+    pub safe fn reovim_upcall_l5e_i_briopt_check(
+        text: Option<&[u8]>,
+        window: Option<&mut LiveWindowMut<'_>>,
+    ) -> B;
     /// A copy of the mark `name`, `None` if no mark has this name.
     pub safe fn reovim_upcall_l5e_m_get(
         buffer: BufferRef,
@@ -106,6 +111,10 @@ mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_i_briopt_check(_: Option<&[u8]>, _: Option<&mut LiveWindowMut<'_>>) -> B {
+        false
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l5e_m_get(_: BufferRef, _: Option<WindowRef>, _: i32, _: i32) -> Option<Mark> {
         None
     }
@@ -126,8 +135,7 @@ mod link_test_stubs {
         0
     }
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l5e_ci_parse_cino(V);
-        reovim_upcall_l5e_i_briopt_check(*mut u8, V) -> B;
+        reovim_upcall_l5e_ci_parse_cino(&mut LiveBufferMut<'_>);
         reovim_upcall_l5e_i_dump_breakindent_stats();
         reovim_upcall_l5e_ci_dump_cinkeys_stats();
         reovim_upcall_l5e_i_get_indent() -> N;

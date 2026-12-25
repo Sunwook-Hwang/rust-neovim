@@ -18,7 +18,6 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
 
 const fn empty_exarg() -> Exarg {
@@ -194,14 +193,13 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         }
         let cur_win_buf =
             LiveWindow::from_raw(*win).map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
-        for live_w in TabpageId::all().flat_map(TabpageId::windows) {
-            let window = live_w.as_ptr();
-            if live_w.read(wf::BUFFER) == cur_win_buf
-                && !crate::upcalls_features::reovim_upcall_feat_fold_method_manual(window)
+        reovim_base::live_state::for_each_window_mut(|window| {
+            if window.read(wf::BUFFER) == cur_win_buf
+                && !crate::upcalls_features::reovim_upcall_feat_fold_method_manual(window.as_ptr())
             {
-                crate::upcalls_features::reovim_upcall_feat_fold_update_all(window);
+                crate::upcalls_l2::reovim_upcall_l2_fold_update_all(window);
             }
-        }
+        });
         if let Some(mut cur_b) = LiveBufferMut::from_raw(*current)
             && mode == cur_b.read(bf::ORIG_MODE)
         {

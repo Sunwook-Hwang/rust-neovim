@@ -11,7 +11,7 @@ use crate::{
     filesystem::operations::os_remove,
     options::{OptionData, OptionString, OptionValue, reovim_set_option_direct},
     storage::{
-        change::{reovim_change_line_marks, reovim_change_save_format},
+        change::{change_save_format, reovim_change_line_marks},
         memline::{reovim_ml_append_current, reovim_ml_delete_current},
         undo::{file::reovim_undo_read_file, reovim_undo_clear_line, reovim_undo_first_changed},
     },
@@ -73,7 +73,9 @@ impl Reader {
                 }
             }
             if i.set_options {
-                reovim_change_save_format(*crate::value::window::host::current_buf());
+                if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+                    change_save_format(&mut buffer);
+                }
                 let v = OptionValue {
                     kind: 2,
                     data: OptionData {
@@ -137,9 +139,9 @@ impl Reader {
                 if i.newfile() || i.buffer() {
                     reovim_upcall_l6s_redraw_curbuf_later(super::retired::UPD_NOT_VALID);
                     reovim_upcall_l4d_diff_invalidate(*crate::value::window::host::current_buf());
-                    crate::upcalls_features::reovim_upcall_feat_fold_update_all(
-                        *crate::value::window::host::current_win(),
-                    );
+                    if let Some(mut window) = reovim_base::live_state::current_window_mut() {
+                        crate::upcalls_l2::reovim_upcall_l2_fold_update_all(&mut window);
+                    }
                 } else if lines != 0 {
                     reovim_change_line_marks(i.from, lines, false);
                 }
@@ -225,8 +227,10 @@ impl Reader {
             if !i.stdin() && !i.fifo() && (!i.buffer() || !self.short.is_null()) {
                 let saved = reovim_base::editor_globals::msg_scroll();
                 let n = reovim_base::editor_globals::msg_scrolled();
-                if i.set_options {
-                    reovim_change_save_format(*crate::value::window::host::current_buf());
+                if i.set_options
+                    && let Some(mut buffer) = reovim_base::live_state::current_buffer_mut()
+                {
+                    change_save_format(&mut buffer);
                 }
                 reovim_base::editor_globals::set_msg_scroll(1);
                 if i.filter() {

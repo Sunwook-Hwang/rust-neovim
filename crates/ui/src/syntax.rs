@@ -231,7 +231,6 @@ pub(crate) mod syn_hf {
         0
     }
     pub(crate) use crate::fold::reovim_fold_method_syntax as fold_syntax;
-    pub(crate) use crate::fold::reovim_fold_update_all as fold_update;
     pub(crate) use crate::os_time::reovim_os_hrtime as clock;
     pub(crate) use crate::storage::memline::reovim_ml_get_buf as line;
     pub(crate) use crate::storage::memline::reovim_ml_get_length as line_len;
@@ -1228,7 +1227,7 @@ fn syn_stack_free_all(block: &mut SynBlock) {
 fn update_syntax_folds(window: LiveWindow<'_>) {
     if syn_hf::fold_syntax(window.as_ptr()) {
         // SAFETY: `window` is a live window; fold updates run on the main editor thread.
-        unsafe { syn_hf::fold_update(window.as_ptr()) };
+        unsafe { crate::fold::update_all(&mut window.raw().as_live_mut()) };
     }
 }
 export!(entry_body "syn_stack_free_all", entry_syn_stack_free_all, reovim_syn_stack_free_all, (block:*mut SynBlock)->(), syn_stack_free_all(&mut *block));
@@ -4043,7 +4042,6 @@ fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
             let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
             let mut curbuf_live =
                 crate::value::window::host::curbuf_live_mut().expect("live curbuf");
-            let curbuf = curbuf_live.as_ptr();
             if arg_bytes.len() >= 5 && arg_bytes[..5].eq_ignore_ascii_case(b"clear") {
                 let buf_tab = curbuf_live.read(buf::CHARTAB);
                 *field::<[u64; 4]>(window_block().cast(), syn_hf::block_chartab()) = buf_tab;
@@ -4052,7 +4050,7 @@ fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                 let saved = curbuf_live.read(buf::CHARTAB);
                 let option = curbuf_live.read(buf::ISKEYWORD);
                 curbuf_live.write(buf::ISKEYWORD, syn_hf::duplicate(arg));
-                let _ = syn_hf::init_chartab(curbuf, false);
+                let _ = syn_hf::init_chartab(&mut curbuf_live, false);
                 let updated = curbuf_live.read(buf::CHARTAB);
                 *field::<[u64; 4]>(window_block().cast(), syn_hf::block_chartab()) = updated;
                 curbuf_live.write(buf::CHARTAB, saved);

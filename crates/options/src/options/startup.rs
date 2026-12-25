@@ -37,7 +37,9 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     if crate::environment::access::reovim_os_env_exists(c"NVIM_NOTTYFAST".as_ptr().cast(),false) {
         reovim_set_option_value_give_err(indices[6],OptionValue{kind:0,data:OptionData{boolean:0}},0);
     }
-    crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(*crate::value::window::host::current_buf());
+    if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(&mut buffer);
+    }
     if crate::environment::access::reovim_os_env_exists(c"MLTERM".as_ptr().cast(),false) {
         reovim_set_option_value_give_err(indices[7],OptionValue{kind:0,data:OptionData{boolean:1}},0);
     }

@@ -2388,7 +2388,9 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
         } else {
             get_winopts(None);
         }
-        super::host::update_all_folds(*super::host::current_win());
+        if let Some(mut window) = super::host::curwin_live_mut() {
+            super::host::update_all_folds(&mut window);
+        }
         if super::host::curwin_live().is_some_and(|w| w.read(win::DIFF) != 0) {
             super::host::add_buffer_diff(*super::host::current_buf());
         }
@@ -3003,12 +3005,10 @@ fn open_buffer(
         }
         if super::host::curbuf_live()
             .is_some_and(|b| b.read(buf::FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0)
+            && let Some(mut buffer) = super::host::curbuf_live_mut()
         {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(
-                *super::host::current_buf(),
-                false,
-            );
-            super::host::buffer_parse_cino(*super::host::current_buf());
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(&mut buffer, false);
+            super::host::buffer_parse_cino(&mut buffer);
         }
         if (reovim_base::editor_globals::got_int()
             && reovim_base::option_values::CPOPTIONS.has_flag(b'i'))
@@ -3020,8 +3020,8 @@ fn open_buffer(
         } else if status != 0 && !stdin && !fifo {
             super::host::unchanged_buffer_full(*super::host::current_buf(), false, true);
         }
-        super::host::buffer_save_ff(*super::host::current_buf());
         if let Some(mut cur_buf) = super::host::curbuf_live_mut() {
+            super::host::buffer_save_ff(&mut cur_buf);
             let tick = cur_buf.as_ref().changedtick();
             cur_buf.write(buf::LAST_TICK, tick);
             cur_buf.write(buf::LAST_INSERT_TICK, tick);
@@ -3031,7 +3031,9 @@ fn open_buffer(
                 cur_buf.write(buf::FLAGS, bflags | super::READ_ERROR_FLAG);
             }
         }
-        super::host::update_all_folds(*super::host::current_win());
+        if let Some(mut window) = super::host::curwin_live_mut() {
+            super::host::update_all_folds(&mut window);
+        }
         if let Some(mut cur_win) = super::host::curwin_live_mut()
             && cur_win.read(win::VALID) & super::BUFFER_VALID_TOPLINE == 0
         {

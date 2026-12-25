@@ -11,11 +11,10 @@ use super::{
         reovim_storage_find_recovery, reovim_storage_make_swap, reovim_storage_swap_dictionary,
     },
     lifecycle::{
-        FileStat, reovim_storage_all, reovim_storage_check_swap, reovim_storage_close,
+        FileStat, open_file, reovim_storage_all, reovim_storage_check_swap, reovim_storage_close,
         reovim_storage_file_in_directory, reovim_storage_goto_byte, reovim_storage_open,
-        reovim_storage_open_file, reovim_storage_percent_name, reovim_storage_preserve,
-        reovim_storage_set_flags, reovim_storage_set_name, reovim_storage_sync_all,
-        reovim_storage_update_header,
+        reovim_storage_percent_name, reovim_storage_preserve, reovim_storage_set_flags,
+        reovim_storage_set_name, reovim_storage_sync_all, reovim_storage_update_header,
     },
     recovery::reovim_storage_recover,
     reovim_ml_allocated, reovim_ml_append_buffer, reovim_ml_append_current, reovim_ml_clear_marked,
@@ -906,7 +905,7 @@ safe_entry! {
 entry! {
     "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
     "ml_setname" fn ml_setname(buf: *mut c_void) = reovim_storage_set_name(buf);
-    "ml_open_file" fn ml_open_file(buf: *mut c_void) = reovim_storage_open_file(buf);
+    "ml_open_file" fn ml_open_file(buf: *mut c_void) = if let Some(mut buffer) = reovim_base::typed_refs::LiveBufferMut::from_raw(buf) { open_file(&mut buffer) };
     "ml_close" fn ml_close(buf: *mut c_void, del_file: i32) =
         reovim_storage_close(buf, del_file);
     "ml_timestamp" fn ml_timestamp(buf: *mut c_void) =

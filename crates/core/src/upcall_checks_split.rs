@@ -377,11 +377,6 @@ check_upcall_same!(
     reovim_state::upcalls_features::reovim_upcall_feat_fold_update,
     reovim_features::reovim_upcall_feat_fold_update
 );
-check_upcall_same!(
-    reovim_upcall_feat_fold_update_all,
-    reovim_state::upcalls_features::reovim_upcall_feat_fold_update_all,
-    reovim_features::reovim_upcall_feat_fold_update_all
-);
 #[cfg(unix)]
 check_upcall_same!(
     reovim_upcall_feat_handle_pty_child_signal,

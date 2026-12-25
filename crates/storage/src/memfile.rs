@@ -1141,16 +1141,6 @@ pub fn close_file(buf: &mut LiveBufferMut<'_>, getlines: bool) {
     }
 }
 
-/// # Safety
-/// `buf` is null or a live `buf_T`, used on the main thread and not borrowed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn mf_close_file(buf: *mut core::ffi::c_void, getlines: bool) {
-    // SAFETY: the caller guarantees that `buf` is null or live.
-    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(buf) } {
-        close_file(&mut buf, getlines);
-    }
-}
-
 fn has_open_file(buf: &mut LiveBufferMut<'_>) -> bool {
     lines_mut(buf).file.as_ref().is_some_and(|f| f.is_open())
 }
@@ -1176,8 +1166,7 @@ fn release_blocks(buf: &mut LiveBufferMut<'_>) -> bool {
         return false;
     }
     if !has_open_file(buf) && buf.read(buf::MAY_SWAP) {
-        // SAFETY: `buf` is a live buffer with a memfile.
-        unsafe { ml_open_file(buf.as_ptr()) };
+        ml_open_file(buf);
     }
     if !has_open_file(buf) {
         return false;

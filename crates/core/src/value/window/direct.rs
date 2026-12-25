@@ -705,7 +705,7 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_check_cursor_grid as check_cursor_grid;
     #[inline]
-    pub(crate) fn redraw_live(w: Option<reovim_base::typed_refs::LiveWindow<'_>>) {
+    pub fn redraw_live(w: Option<reovim_base::typed_refs::LiveWindow<'_>>) {
         // SAFETY: `w` is `None` (redraw all) or a live `win_T` on the editor main thread.
         unsafe {
             if let Some(win) = w {

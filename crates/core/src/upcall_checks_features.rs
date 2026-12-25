@@ -89,27 +89,27 @@ macro_rules! check_upcall_l2_features {
 }
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_expr,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_indent,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_marker,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_diff,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_syntax,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_update_all,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void)
+    extern "C-unwind" fn(&mut reovim_state::typed_refs::LiveWindowMut<'_>)
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_new_level,

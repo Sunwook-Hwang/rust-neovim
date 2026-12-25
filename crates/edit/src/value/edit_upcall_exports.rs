@@ -11,7 +11,7 @@ use crate::value::operators as op;
 use crate::value::operators::retired as opr;
 use crate::value::textformat::retired as tfr;
 use core::ffi::{CStr, c_char, c_void};
-use reovim_state::typed_refs::{BufferRef, WindowRef};
+use reovim_state::typed_refs::{BufferRef, LiveBufferMut, LiveWindowMut, WindowRef};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -105,14 +105,14 @@ e!(
     (),
     crate::value::cindent::dump_cinkeys_stats()
 );
-e!(reovim_upcall_l5e_i_briopt_check, (a: *mut u8, b: V) -> B, ind::reovim_briopt_check(a, b));
+by_value!(reovim_upcall_l5e_i_briopt_check, (text: Option<&[u8]>, window: Option<&mut LiveWindowMut<'_>>) -> B, ind::briopt_check);
 e!(reovim_upcall_l5e_i_size_ts, (a: U, b: I, c: *mut N) -> N, ind::reovim_indent_size_ts(a, b, c));
 e!(safe reovim_upcall_l5e_i_inindent, (a: N) -> B, ind::reovim_inindent(a));
 e!(reovim_upcall_l5e_i_native_message, (a: U), ir::native_message(a));
 e!(reovim_upcall_l5e_i_native_message_arg, (a: U, b: U), ir::native_message_arg(a, b));
 e!(safe reovim_upcall_l5e_i_native_tabstop, () -> N, ir::native_tabstop());
 e!(safe reovim_upcall_l5e_i_native_edit_findmatch, (a: N) -> *mut Position, ir::native_edit_findmatch(a));
-e!(reovim_upcall_l5e_ci_parse_cino, (a: V), cir::native_parse_cino(a));
+e!(safe reovim_upcall_l5e_ci_parse_cino, (buffer: &mut LiveBufferMut<'_>), cir::parse_cino(buffer));
 e!(reovim_upcall_l5e_ci_is_pos_in_string, (a: U, b: N) -> N, cir::native_is_pos_in_string(a, b));
 e!(reovim_upcall_l5e_ci_cin_is_cinword, (a: U) -> B, cir::native_cin_is_cinword(a));
 e!(

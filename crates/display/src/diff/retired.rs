@@ -289,10 +289,8 @@ pub(super) fn diff_command_host() -> &'static Commands {
     &COMMANDS
 }
 
-pub unsafe extern "C" fn diff_buf_adjust(win: *mut c_void) {
-    // SAFETY: Caller passes null or a live window pointer.
-    let win = unsafe { LiveWindow::from_raw(win) };
-    if !win.is_some_and(super::reovim_diff_buf_adjust) {
+pub fn diff_buf_adjust(window: LiveWindow<'_>) {
+    if !super::reovim_diff_buf_adjust(window) {
         diff_file_error(4);
     }
 }
