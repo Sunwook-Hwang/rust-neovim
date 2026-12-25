@@ -1,7 +1,8 @@
 //! Native-compatible dictionary records remain owned in place.
 use crate::spell_wordtree::{NodeId, WordTreeArena};
 use core::{ffi::c_void, ptr};
-use std::collections::{HashMap, HashSet};
+use reovim_base::key_table::KeyTable;
+use std::collections::HashMap;
 
 /// A `REP` / `REPSAL` / `SAL` replacement rule (`from` -> `to`) owned in Safe Rust.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -447,7 +448,7 @@ pub struct SpellInfo {
     pub nocompoundsugs: bool,
     pub followup: bool,
     pub collapse: bool,
-    pub commonwords: HashSet<Vec<u8>>,
+    pub commonwords: KeyTable<()>,
     pub sugtime: i64,
     pub rem_accents: bool,
     pub map: Vec<u8>,
@@ -498,7 +499,7 @@ impl SpellInfo {
             nocompoundsugs: false,
             followup: true,
             collapse: false,
-            commonwords: HashSet::new(),
+            commonwords: KeyTable::default(),
             sugtime: 0,
             rem_accents: true,
             map: Vec::new(),

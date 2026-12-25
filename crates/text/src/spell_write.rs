@@ -378,7 +378,7 @@ pub(crate) fn encode_spell_file(
     // Common words, first the total length and then the words.
     if !spin.commonwords.is_empty() {
         let mut payload = SpellEncoder::new();
-        for word in &spin.commonwords {
+        for word in spin.commonwords.keys() {
             payload.put_slice(word);
             payload.put_u8(0);
         }

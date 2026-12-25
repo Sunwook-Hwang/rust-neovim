@@ -15,6 +15,7 @@ use crate::{
     },
 };
 use core::{cell::Cell, ffi::CStr, ptr};
+use reovim_base::key_table::KeyTable;
 use reovim_base::{allocation, utf8};
 use std::collections::HashMap;
 
@@ -88,8 +89,8 @@ pub struct AffFile {
     pub nosuggest: u32,
     pub pfxpostpone: i32,
     pub ignoreextra: bool,
-    pub pref: HashMap<Vec<u8>, AffHeader>,
-    pub suff: HashMap<Vec<u8>, AffHeader>,
+    pub pref: KeyTable<AffHeader>,
+    pub suff: KeyTable<AffHeader>,
     pub comp: HashMap<Vec<u8>, i32>,
 }
 
@@ -1330,7 +1331,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             } else if eq(item_cstr(0), c"COMMON") {
                 for &item in &items[1..itemcnt] {
                     spin.commonwords
-                        .insert(CStr::from_ptr(item.cast()).to_bytes().to_vec());
+                        .insert(CStr::from_ptr(item.cast()).to_bytes().to_vec(), ());
                 }
             } else {
                 message(M_UNRECOGNIZED, Some(fname_cstr), lnum, Some(item_cstr(0)));
