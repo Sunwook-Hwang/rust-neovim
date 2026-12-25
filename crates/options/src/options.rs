@@ -387,12 +387,9 @@ option_cb!(reovim_did_set_filetype_or_syntax, (args:*mut OptionSet) -> *const u8
     ptr::null()
 });
 option_cb!(reovim_did_set_optexpr, (args:*mut OptionSet) -> *const u8, {
-    let variable = (*args).variable.as_ptr().cast::<*mut u8>();
-    let name = crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_get_scriptlocal_funcname(*variable);
-    if !name.is_null() {
-        free_option(*variable);
-        *variable = name;
-    }
+    let option = option_text(&*args);
+    let name = crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_get_scriptlocal_funcname(option.read().as_ptr().cast_mut().cast());
+    if !name.is_null() { drop(option.replace(OptionText::from_raw(name))); }
     ptr::null()
 });
 option_cb!(reovim_did_set_foldexpr, (args:*mut OptionSet) -> *const u8, {
@@ -2133,18 +2130,17 @@ option_safe!(reovim_get_option_default, (index:i32, flags:i32) -> OptionValue, {
 
 option_cb!(reovim_did_set_encoding, (args:*mut OptionSet) -> *const u8, {
     let buffer = (*args).buffer;
-    let variable = (*args).variable.as_ptr().cast::<*mut u8>();
+    let option = option_text(&*args);
     if (*args).index == ids::K_OPT_FILEENCODING {
         if BufferRef::from_raw_unchecked(buffer).read(buf::MODIFIABLE) == 0 && (*args).flags != 1 { return crate::options::host::modifiable_error(); }
-        if bytes(*variable).contains(&b',') { return crate::options::host::invalid_argument(); }
+        if option.has_flag(b',') { return crate::options::host::invalid_argument(); }
         lifecycle::reovim_redraw_titles();
         crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_flags(buffer);
     }
-    let canonical = crate::value::mbyte::reovim_enc_canonize(*variable);
-    free_option(*variable);
-    *variable = canonical;
-    if variable == reovim_base::option_values::ENCODING.as_ptr() {
-        if reovim_base::option_values::ENCODING.read().to_bytes() != b"utf-8" { return crate::options::host::unsupported_option(); }
+    let canonical = crate::value::mbyte::reovim_enc_canonize(option.read().as_ptr().cast_mut().cast());
+    drop(option.replace(OptionText::from_raw(canonical)));
+    if (*args).variable == OptionSlot::Text(&reovim_base::option_values::ENCODING) {
+        if !option.is(b"utf-8") { return crate::options::host::unsupported_option(); }
         crate::upcalls_l3::reovim_upcall_l3_spell_reload();
     }
     ptr::null()
@@ -2371,30 +2367,28 @@ fn parse_rulerformat_width(text: &[u8]) -> Option<i32> {
 
 export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bool, column:bool) -> *const u8, {
     let window = (*args).window;
-    let variable = (*args).variable.as_ptr().cast::<*mut u8>();
+    let option = option_text(&*args);
     if ruler { reovim_base::editor_globals::set_ru_wid(0); }
     else if column { *WindowRef::from_raw_unchecked(window).field(win::NRWIDTH_LINES) = 0; }
     let mut result = ptr::null();
-    let mut value = *variable;
     let statusline = (*args).index == STATUSLINE_INDEX;
-    if statusline && ((*args).flags & 1 != 0 || (*args).flags & 2 == 0) && *value == 0 {
-        free_option(*variable);
+    if statusline && ((*args).flags & 1 != 0 || (*args).flags & 2 == 0) && option.is_empty() {
         let default = reovim_get_option_default((*args).index,(*args).flags);
-        *variable = duplicate_option_text(bytes(default.data.string.data));
-        value = *variable;
+        option.set(bytes(default.data.string.data));
     }
     if statusline && !window.is_null() && WindowRef::from_raw_unchecked(window).read(win::FLOATING_WIN) {
         let win = WindowRef::from_raw_unchecked(window);
         crate::value::window::reovim_win_config_float(win.as_ptr(), win.field(win::CONFIG));
     }
-    let val_bytes = bytes(value);
+    let value = option.read();
+    let val_bytes = value.to_bytes();
     if ruler && val_bytes.starts_with(b"%") {
         if let Some(width) = parse_rulerformat_width(val_bytes) {
             result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast());
             if result.is_null() { reovim_base::editor_globals::set_ru_wid(width); }
-            else if !bytes(*variable).starts_with(b"%!") { result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast()); }
-        } else if !bytes(*variable).starts_with(b"%!") { result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast()); }
-    } else if ruler || !val_bytes.starts_with(b"%!") { result = reovim_check_stl_option(value); }
+            else if !val_bytes.starts_with(b"%!") { result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast()); }
+        } else if !val_bytes.starts_with(b"%!") { result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast()); }
+    } else if ruler || !val_bytes.starts_with(b"%!") { result = reovim_check_stl_option(value.as_ptr().cast()); }
     if ruler && result.is_null() { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col(); }
     result
 });
