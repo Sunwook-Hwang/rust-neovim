@@ -283,8 +283,8 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
         _ => {}
     }
 }
-pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(crate) fn ml_open_buffer() -> i32 {
+    // SAFETY: Opens the live current buffer on the editor main thread with no alternate file.
     unsafe { open_buffer(false, ptr::null_mut(), 0) }
 }
 
