@@ -7,7 +7,6 @@ use crate::runtime_rs::uv::luv_pipe_tty as uv;
 const KIND: HandleKind = HandleKind::Pipe;
 const LUA_TBOOLEAN: i32 = 1;
 const LUA_TNUMBER: i32 = 3;
-const LUA_TSTRING: i32 = 4;
 const LUA_TTABLE: i32 = 5;
 
 fn new(s: LuvStack) -> i32 {
@@ -20,8 +19,7 @@ fn new(s: LuvStack) -> i32 {
 }
 
 fn open(s: LuvStack) -> i32 {
-    let fd = s.check_integer(2) as i32;
-    handle::run_handle_op_i32(s, KIND, fd, uv::pipe_open)
+    handle::run_handle_op_i32(s, KIND, |s| s.check_integer(2) as i32, uv::pipe_open)
 }
 
 fn bind(s: LuvStack) -> i32 {
@@ -55,18 +53,18 @@ fn opt_flags(s: LuvStack, index: i32) -> u32 {
 }
 
 fn bind2(s: LuvStack) -> i32 {
-    let flags = opt_flags(s, 3);
     let h = handle::check_kind(s, 1, KIND);
     let name = s.check_lstring(2);
+    let flags = opt_flags(s, 3);
     // SAFETY: Lua owns `name` on the stack; libuv reads it before returning.
     let status = unsafe { uv::pipe_bind2(h, name.as_ptr(), name.len(), flags) };
     s.push_result(status)
 }
 
 fn connect2(s: LuvStack) -> i32 {
-    let flags = opt_flags(s, 3);
     let h = handle::check_kind(s, 1, KIND);
     let name = s.check_lstring(2);
+    let flags = opt_flags(s, 3);
     let (name_ptr, name_len) = (name.as_ptr(), name.len());
     let continuation = req::continuation(s, 4);
     // SAFETY: The request is anchored until asynchronous completion. A synchronous
@@ -99,7 +97,7 @@ fn getpeername(s: LuvStack) -> i32 {
 }
 
 fn pending_instances(s: LuvStack) -> i32 {
-    let count = s.check_integer(2) as i32;
+    let count = |s: LuvStack| s.check_integer(2) as i32;
     handle::run_handle_void_op_arg(s, KIND, count, libuv::uv_pipe_pending_instances)
 }
 
@@ -126,7 +124,7 @@ pub const fn pipe_chmod_flags(option_index: i32) -> i32 {
 }
 
 fn chmod(s: LuvStack) -> i32 {
-    let flags = pipe_chmod_flags(s.check_option(2, &[c"r", c"w", c"rw", c"wr"]));
+    let flags = |s: LuvStack| pipe_chmod_flags(s.check_option(2, &[c"r", c"w", c"rw", c"wr"]));
     handle::run_handle_op_i32(s, KIND, flags, uv::pipe_chmod)
 }
 
@@ -141,16 +139,7 @@ fn fd_flags(s: LuvStack, index: i32) -> i32 {
         s.set_top(-2);
         return if nonblock { uv::NONBLOCK_PIPE } else { 0 };
     }
-    let got = if s.get_metafield(index, c"__name") && s.type_at(-1) == LUA_TSTRING {
-        let name = String::from_utf8_lossy(s.bytes_at(-1)).into_owned();
-        s.pop(1);
-        name
-    } else {
-        super::lua_type_name(kind).to_owned()
-    };
-    let msg = std::ffi::CString::new(format!("table or nil expected, got {got}"))
-        .unwrap_or_else(|_| std::ffi::CString::new("table or nil expected").unwrap());
-    s.arg_error(index, &msg);
+    s.arg_type_error(index, "table or nil expected");
 }
 
 fn pipe(s: LuvStack) -> i32 {

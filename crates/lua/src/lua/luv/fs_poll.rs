@@ -34,7 +34,7 @@ unsafe extern "C-unwind" fn callback(
 }
 
 fn start(s: LuvStack) -> i32 {
-    let interval = s.check_integer(3) as u32;
+    let interval = |s: LuvStack| s.check_integer(3) as u32;
     handle::start_path_watcher(s, KIND, callback as _, interval, uv::fs_poll_start)
 }
 

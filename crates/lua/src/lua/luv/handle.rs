@@ -360,6 +360,7 @@ fn unref(s: LuvStack) -> i32 {
 }
 
 fn buffer_size(s: LuvStack, send: bool) -> i32 {
+    let raw = check(s, 1);
     let mut value = if s.type_at(2) > 0 {
         s.check_integer(2) as i32
     } else {
@@ -367,7 +368,7 @@ fn buffer_size(s: LuvStack, send: bool) -> i32 {
     };
     let querying = is_buffer_size_query(value);
     // SAFETY: the native call writes to a local integer and uses a validated live handle.
-    let status = unsafe { uv::buffer_size(check(s, 1), send, &mut value) };
+    let status = unsafe { uv::buffer_size(raw, send, &mut value) };
     if status >= 0 && querying {
         s.push_integer(value as isize);
         1
@@ -564,13 +565,14 @@ pub(super) fn start_handle_arg2<A, B>(
     s: LuvStack,
     kind: HandleKind,
     cb_idx: i32,
-    a: A,
+    a: impl FnOnce(LuvStack) -> A,
     b: B,
     start: unsafe extern "C" fn(*mut c_void, A, B) -> i32,
 ) -> i32 {
     // SAFETY: `check_kind` validates the live handle before anchoring its callback and starting it.
     let status = unsafe {
         let raw = check_kind(s, 1, kind);
+        let a = a(s);
         set_callback(s, &mut *data(raw), CallbackSlot::Event, cb_idx);
         start(raw, a, b)
     };
@@ -590,18 +592,21 @@ pub(super) fn run_handle_op(
 pub(super) fn call_target_arg<A, R>(
     s: LuvStack,
     target: HandleTarget,
-    arg: A,
+    arg: impl FnOnce(LuvStack) -> A,
     op: unsafe extern "C" fn(*mut c_void, A) -> R,
 ) -> R {
+    // The handle is argument 1 and is checked before the others are read, as in luv.
+    let raw = check_target(s, 1, target);
+    let arg = arg(s);
     // SAFETY: `check_target` validates the live handle before invoking `op`.
-    unsafe { op(check_target(s, 1, target), arg) }
+    unsafe { op(raw, arg) }
 }
 
 /// Invoke a 1-argument libuv operation taking `(*mut c_void, A) -> R` on a validated handle.
 pub(super) fn call_handle_arg<A, R>(
     s: LuvStack,
     kind: HandleKind,
-    arg: A,
+    arg: impl FnOnce(LuvStack) -> A,
     op: unsafe extern "C" fn(*mut c_void, A) -> R,
 ) -> R {
     call_target_arg(s, HandleTarget::Kind(kind), arg, op)
@@ -614,16 +619,15 @@ pub(super) fn run_handle_cstr_op(
     arg_idx: i32,
     op: unsafe extern "C" fn(*mut c_void, *const core::ffi::c_char) -> i32,
 ) -> i32 {
-    let _ = check_kind(s, 1, kind);
-    let arg = s.check_cstr_ptr(arg_idx);
-    s.push_result(call_handle_arg(s, kind, arg.cast(), op))
+    let arg = |s: LuvStack| s.check_cstr_ptr(arg_idx).cast();
+    s.push_result(call_handle_arg(s, kind, arg, op))
 }
 
 /// Invoke a libuv handle operation taking an `i32` parameter (`open`, `nodelay`, `set_ttl`, etc.).
 pub(super) fn run_handle_op_i32(
     s: LuvStack,
     kind: HandleKind,
-    arg: i32,
+    arg: impl FnOnce(LuvStack) -> i32,
     op: unsafe extern "C" fn(*mut c_void, i32) -> i32,
 ) -> i32 {
     s.push_result(call_handle_arg(s, kind, arg, op))
@@ -633,12 +637,13 @@ pub(super) fn run_handle_op_i32(
 pub(super) fn run_handle_op_arg2<A, B>(
     s: LuvStack,
     kind: HandleKind,
-    a: A,
-    b: B,
+    args: impl FnOnce(LuvStack) -> (A, B),
     op: unsafe extern "C" fn(*mut c_void, A, B) -> i32,
 ) -> i32 {
+    let raw = check_kind(s, 1, kind);
+    let (a, b) = args(s);
     // SAFETY: `check_kind` validates the live handle before invoking `op`.
-    let status = unsafe { op(check_kind(s, 1, kind), a, b) };
+    let status = unsafe { op(raw, a, b) };
     s.push_result(status)
 }
 
@@ -647,11 +652,12 @@ pub(super) fn start_path_watcher<Cb>(
     s: LuvStack,
     kind: HandleKind,
     cb: Cb,
-    arg: u32,
+    arg: impl FnOnce(LuvStack) -> u32,
     start: unsafe extern "C-unwind" fn(RawHandle, Cb, *const core::ffi::c_char, u32) -> i32,
 ) -> i32 {
     let h = check_kind(s, 1, kind);
     let path = s.check_cstr_ptr(2);
+    let arg = arg(s);
     // SAFETY: `check_kind` validated `h`, `path` is a NUL-terminated Lua string rooted on stack,
     // and `set_callback` anchors the Lua callback for the lifetime of the watcher.
     let status = unsafe {
@@ -738,7 +744,7 @@ pub(super) fn run_handle_mut_int_query<T>(
 pub(super) fn run_handle_void_op_arg<T>(
     s: LuvStack,
     kind: HandleKind,
-    arg: T,
+    arg: impl FnOnce(LuvStack) -> T,
     op: unsafe extern "C" fn(*mut c_void, T),
 ) -> i32 {
     call_handle_arg(s, kind, arg, op);

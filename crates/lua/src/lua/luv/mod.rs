@@ -103,6 +103,8 @@ pub(super) const REGISTRY: i32 = -10000;
 pub(super) const NOREF: LuaRef = -2;
 pub(super) const REFNIL: LuaRef = -1;
 const NIL: i32 = 0;
+const BOOLEAN: i32 = 1;
+const NUMBER: i32 = 3;
 const STRING: i32 = 4;
 const FUNCTION: i32 = 6;
 
@@ -319,17 +321,7 @@ fn check_callable_stack(s: LuvStack, index: i32) {
         return;
     }
 
-    let got = if s.get_metafield(index, c"__name") && s.type_at(-1) == STRING {
-        let name = String::from_utf8_lossy(s.bytes_at(-1)).into_owned();
-        s.pop(1);
-        name
-    } else {
-        let kind = s.type_at(index);
-        lua_type_name(kind).to_owned()
-    };
-    let msg = std::ffi::CString::new(format!("function or callable table expected, got {got}"))
-        .unwrap_or_else(|_| std::ffi::CString::new("function or callable table expected").unwrap());
-    s.arg_error(index, &msg);
+    s.arg_type_error(index, "function or callable table expected");
 }
 
 /// Push the nil, message and named code returned for a synchronous libuv error.

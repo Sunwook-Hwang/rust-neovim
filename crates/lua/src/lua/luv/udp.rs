@@ -181,13 +181,13 @@ fn parse_udp_init_options(s: LuvStack) -> (u32, i32) {
     let family = match s.type_at(1) {
         0 => 0,
         3 | 4 if s.is_number(1) => s.to_integer(1) as u32,
-        4 => super::dns::af_string_to_num(s.bytes_at(1)) as u32,
+        4 => super::dns::af_string_to_num(s.c_bytes_at(1)) as u32,
         5 => {
             s.get_field(1, c"family");
             let family = if s.is_number(-1) {
                 s.to_integer(-1) as u32 & 0xff
             } else if s.type_at(-1) == 4 {
-                super::dns::af_string_to_num(s.bytes_at(-1)) as u32
+                super::dns::af_string_to_num(s.c_bytes_at(-1)) as u32
             } else if s.type_at(-1) == 0 {
                 0
             } else {
@@ -219,7 +219,7 @@ fn parse_udp_open_flags(s: LuvStack, idx: i32) -> u32 {
     let mut flags = 0;
     match s.type_at(idx) {
         t if t <= 0 => {}
-        3 => flags = s.to_integer(idx) as u32,
+        _ if s.is_integer(idx) => flags = s.to_integer(idx) as u32,
         5 => {
             for (name, flag) in [(c"reuseaddr", 4), (c"reuseport", 64)] {
                 s.get_field(idx, name);
@@ -235,9 +235,8 @@ fn parse_udp_open_flags(s: LuvStack, idx: i32) -> u32 {
 }
 
 fn luv_udp_open(s: LuvStack) -> i32 {
-    let sock = s.check_integer(2) as i32;
-    let flags = parse_udp_open_flags(s, 3);
-    handle::run_handle_op_arg2(s, HandleKind::Udp, sock, flags, libuv::uv_udp_open_ex)
+    let args = |s: LuvStack| (s.check_integer(2) as i32, parse_udp_open_flags(s, 3));
+    handle::run_handle_op_arg2(s, HandleKind::Udp, args, libuv::uv_udp_open_ex)
 }
 
 fn parse_udp_bind_flags(s: LuvStack, idx: i32) -> u32 {
@@ -260,15 +259,13 @@ fn parse_udp_bind_flags(s: LuvStack, idx: i32) -> u32 {
 }
 
 fn luv_udp_bind(s: LuvStack) -> i32 {
-    let flags = parse_udp_bind_flags(s, 4);
-    bind_sockaddr(s, HandleKind::Udp, flags, libuv::uv_udp_bind)
+    bind_sockaddr(s, HandleKind::Udp, parse_udp_bind_flags, libuv::uv_udp_bind)
 }
 
 fn luv_udp_connect(s: LuvStack) -> i32 {
     let mut addr = libc::sockaddr_storage::default();
     let top = s.get_top();
-    let _ = handle::check_kind(s, 1, HandleKind::Udp);
-    let dest = destination(s, &mut addr, 2, 3, top);
+    let dest = |s| destination(s, &mut addr, 2, 3, top);
     let status = handle::call_handle_arg(s, HandleKind::Udp, dest, libuv::uv_udp_connect);
     s.push_result(status)
 }
@@ -297,25 +294,25 @@ fn interface_address(s: LuvStack) -> *const u8 {
 }
 
 fn luv_udp_set_membership(s: LuvStack) -> i32 {
-    let iaddr = interface_address(s);
-    let membership = membership(s, 4);
     // SAFETY: `s.raw()` is a live Lua state and `maddr`/`iaddr` are NUL-terminated or null.
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Udp);
         let maddr = s.check_cstr_ptr(2);
+        let iaddr = interface_address(s);
+        let membership = membership(s, 4);
         libuv::uv_udp_set_membership(raw, maddr.cast(), iaddr.cast(), membership)
     };
     s.push_result(status)
 }
 
 fn luv_udp_set_source_membership(s: LuvStack) -> i32 {
-    let iaddr = interface_address(s);
-    let membership = membership(s, 5);
     // SAFETY: `s.raw()` is a live Lua state and all address pointers are NUL-terminated or null.
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Udp);
         let maddr = s.check_cstr_ptr(2);
+        let iaddr = interface_address(s);
         let saddr = s.check_cstr_ptr(4);
+        let membership = membership(s, 5);
         libuv::uv_udp_set_source_membership(
             raw,
             maddr.cast(),
@@ -328,13 +325,12 @@ fn luv_udp_set_source_membership(s: LuvStack) -> i32 {
 }
 
 fn luv_udp_set_multicast_loop(s: LuvStack) -> i32 {
-    s.check_type(2, 1);
-    let on = i32::from(s.to_bool(2));
+    let on = |s: LuvStack| i32::from(s.check_bool(2));
     handle::run_handle_op_i32(s, HandleKind::Udp, on, libuv::uv_udp_set_multicast_loop)
 }
 
 fn luv_udp_set_multicast_ttl(s: LuvStack) -> i32 {
-    let ttl = s.check_integer(2) as i32;
+    let ttl = |s: LuvStack| s.check_integer(2) as i32;
     handle::run_handle_op_i32(s, HandleKind::Udp, ttl, libuv::uv_udp_set_multicast_ttl)
 }
 
@@ -343,13 +339,12 @@ fn luv_udp_set_multicast_interface(s: LuvStack) -> i32 {
 }
 
 fn luv_udp_set_broadcast(s: LuvStack) -> i32 {
-    s.check_type(2, 1);
-    let on = i32::from(s.to_bool(2));
+    let on = |s: LuvStack| i32::from(s.check_bool(2));
     handle::run_handle_op_i32(s, HandleKind::Udp, on, libuv::uv_udp_set_broadcast)
 }
 
 fn luv_udp_set_ttl(s: LuvStack) -> i32 {
-    let ttl = s.check_number(2) as i32;
+    let ttl = |s: LuvStack| s.check_number(2) as i32;
     handle::run_handle_op_i32(s, HandleKind::Udp, ttl, libuv::uv_udp_set_ttl)
 }
 
@@ -396,6 +391,7 @@ fn destination(
 
 fn luv_udp_send(s: LuvStack) -> i32 {
     let mut addr = libc::sockaddr_storage::default();
+    let raw = handle::check_kind(s, 1, HandleKind::Udp);
     let addr_ptr = destination(s, &mut addr, 3, 4, s.get_top());
     let callback = s.type_at(5) > 0;
     if callback {
@@ -404,8 +400,7 @@ fn luv_udp_send(s: LuvStack) -> i32 {
     // SAFETY: Lua owns the live handle, address arguments and descriptor storage.
     // The new request keeps all payload strings alive through native completion.
     let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let buffers = stream::buffers(s, 2);
+        let buffers = stream::buffers(s, 2, true);
         let reference = if callback {
             req::continuation(s, 5)
         } else {
@@ -436,7 +431,7 @@ fn luv_udp_try_send(s: LuvStack) -> i32 {
     // SAFETY: The synchronous call uses the checked handle and Lua-rooted bytes.
     let status = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let buffers = stream::buffers(s, 2);
+        let buffers = stream::buffers(s, 2, false);
         let addr_ptr = destination(s, &mut addr, 3, 4, top);
         libuv::uv_udp_try_send(raw, buffers.as_ptr().cast(), buffers.count(), addr_ptr)
     };
@@ -453,7 +448,7 @@ fn batch_message(
     let element = s.get_top();
     s.get_field(element, c"data");
     let datum = element + 1;
-    let buffers = stream::buffers(s, -1);
+    let buffers = stream::buffers(s, -1, false);
     let top = s.get_top();
     s.create_table(top - datum + 1, 0);
     for index in datum..=top {
@@ -485,13 +480,13 @@ fn parse_try_send2_flags(s: LuvStack, idx: i32) -> u32 {
 }
 
 fn luv_udp_try_send2(s: LuvStack) -> i32 {
+    let raw = handle::check_kind(s, 1, HandleKind::Udp);
     s.check_type(2, 5);
     let count = s.obj_len(2);
     if count > i32::MAX as usize {
         s.raise_error("Failed to allocate addrs");
     }
     let flags = parse_try_send2_flags(s, 3);
-    let raw = handle::check_kind(s, 1, HandleKind::Udp);
     let mut addresses: Vec<libc::sockaddr_storage> = (0..count)
         .map(|_| libc::sockaddr_storage::default())
         .collect();
@@ -531,7 +526,7 @@ fn luv_udp_recv_start(s: LuvStack) -> i32 {
         s,
         HandleKind::Udp,
         2,
-        udp_alloc_cb as unsafe extern "C" fn(*mut c_void, usize, *mut c_void),
+        |_| udp_alloc_cb as unsafe extern "C" fn(*mut c_void, usize, *mut c_void),
         udp_recv_cb as unsafe extern "C" fn(*mut c_void, isize, *const c_void, *const c_void, u32),
         libuv::uv_udp_recv_start,
     )

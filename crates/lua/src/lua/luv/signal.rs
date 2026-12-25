@@ -160,7 +160,7 @@ fn parse_signal_arg(s: LuvStack) -> i32 {
     if s.is_number(2) {
         s.to_integer(2) as i32
     } else if s.is_string(2) {
-        let Some(number) = signal_number_bytes(s.check_lstring(2)) else {
+        let Some(number) = signal_number_bytes(s.check_c_bytes(2)) else {
             s.arg_error(2, c"Invalid Signal name");
         };
         number
@@ -170,11 +170,11 @@ fn parse_signal_arg(s: LuvStack) -> i32 {
 }
 
 fn start_signal(s: LuvStack, oneshot: bool) -> i32 {
-    let signum = parse_signal_arg(s);
     let has_cb = s.type_at(3) > 0;
     // SAFETY: `check_kind` yields initialized watcher storage; `set_callback` roots the Lua callback.
     let status = unsafe {
         let h = handle::check_kind(s, 1, KIND);
+        let signum = parse_signal_arg(s);
         if has_cb {
             handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 3);
         }

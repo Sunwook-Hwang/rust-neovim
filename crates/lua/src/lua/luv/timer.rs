@@ -28,11 +28,11 @@ fn luv_new_timer(s: LuvStack) -> i32 {
 }
 
 fn luv_timer_start(s: LuvStack) -> i32 {
-    let timeout = s.check_integer(2) as u64;
-    let repeat = s.check_integer(3) as u64;
     // SAFETY: `handle::check_kind` validates `uv_timer` before setting its callback and starting it.
     let ret = unsafe {
         let raw = handle::check_kind(s, 1, HandleKind::Timer);
+        let timeout = s.check_integer(2) as u64;
+        let repeat = s.check_integer(3) as u64;
         handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Event, 4);
         libuv::uv_timer_start(raw, handle::simple_event_cb, timeout, repeat)
     };
@@ -48,7 +48,7 @@ fn luv_timer_again(s: LuvStack) -> i32 {
 }
 
 fn luv_timer_set_repeat(s: LuvStack) -> i32 {
-    let repeat = s.check_integer(2) as u64;
+    let repeat = |s: LuvStack| s.check_integer(2) as u64;
     handle::run_handle_void_op_arg(s, HandleKind::Timer, repeat, libuv::uv_timer_set_repeat)
 }
 

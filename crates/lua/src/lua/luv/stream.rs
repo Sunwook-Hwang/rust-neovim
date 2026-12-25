@@ -75,17 +75,21 @@ unsafe extern "C-unwind" fn connection(h: RawHandle, status: i32) {
 }
 
 fn listen(s: LuvStack) -> i32 {
-    let backlog = s.check_integer(2) as i32;
     // SAFETY: callback registration roots the function for the lifetime of this stream.
     let status = unsafe {
         let h = check(s, 1);
+        let backlog = s.check_integer(2) as i32;
         handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 3);
         uv::listen(h, backlog, connection)
     };
     s.push_result(status)
 }
 
-fn run_stream_op_arg<A>(s: LuvStack, arg: A, op: unsafe extern "C" fn(RawHandle, A) -> i32) -> i32 {
+fn run_stream_op_arg<A>(
+    s: LuvStack,
+    arg: impl FnOnce(LuvStack) -> A,
+    op: unsafe extern "C" fn(RawHandle, A) -> i32,
+) -> i32 {
     s.push_result(handle::call_target_arg(
         s,
         handle::HandleTarget::Stream,
@@ -95,8 +99,7 @@ fn run_stream_op_arg<A>(s: LuvStack, arg: A, op: unsafe extern "C" fn(RawHandle,
 }
 
 fn accept(s: LuvStack) -> i32 {
-    let _ = check(s, 1);
-    let client = check(s, 2);
+    let client = |s| check(s, 2);
     run_stream_op_arg(s, client, uv::accept_stream)
 }
 
@@ -163,8 +166,9 @@ impl Buffers {
     }
 }
 
+/// `for_request`: they are written by a request, not at once.
 #[inline(never)]
-pub(super) fn buffers(s: LuvStack, index: i32) -> Buffers {
+pub(super) fn buffers(s: LuvStack, index: i32, for_request: bool) -> Buffers {
     let i = handle::resolve_stack_index(s.get_top(), index);
     let table = s.type_at(i) == 5;
     let count = if table {
@@ -175,14 +179,13 @@ pub(super) fn buffers(s: LuvStack, index: i32) -> Buffers {
         n
     } else {
         if !s.is_string(i) {
-            let name = super::lua_type_name(s.type_at(i));
-            let msg = std::ffi::CString::new(format!(
-                "data must be string or table of strings, got {name}"
-            ))
-            .unwrap_or_else(|_| {
-                std::ffi::CString::new("data must be string or table of strings").unwrap()
-            });
-            s.arg_error(index, &msg);
+            let name = match s.type_at(i) {
+                // luv has pushed the request by now and names that.
+                -1 if for_request => "userdata",
+                kind => super::lua_type_name(kind),
+            };
+            let expected = b"data must be string or table of strings, got ";
+            s.arg_error_bytes(index, &[expected, name.as_bytes()]);
         }
         1
     };
@@ -252,9 +255,6 @@ impl Buffers {
 fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
     let cb_index = if transfer { 4 } else { 3 };
     let cb_supplied = !immediate && s.type_at(cb_index) > 0;
-    if cb_supplied {
-        s.check_callable(cb_index);
-    }
     // SAFETY: both streams are checked in argument order. Buffer strings stay on the stack
     // through submission and are registry-rooted before any asynchronous operation starts.
     unsafe {
@@ -264,7 +264,10 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
         } else {
             ptr::null_mut()
         };
-        let bufs = buffers(s, 2);
+        if cb_supplied {
+            s.check_callable(cb_index);
+        }
+        let bufs = buffers(s, 2, !immediate);
         if immediate {
             return s.push_result(uv::try_write(h, bufs.as_ptr(), bufs.count(), send));
         }
@@ -315,8 +318,7 @@ fn writable(s: LuvStack) -> i32 {
 }
 
 fn set_blocking(s: LuvStack) -> i32 {
-    s.check_type(2, 1);
-    let blocking = i32::from(s.to_bool(2));
+    let blocking = |s: LuvStack| i32::from(s.check_bool(2));
     run_stream_op_arg(s, blocking, uv::set_blocking)
 }
 

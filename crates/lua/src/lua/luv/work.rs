@@ -125,6 +125,9 @@ pub(super) fn dump_lua_function(s: LuvStack, index: i32) -> Result<Vec<u8>, ()> 
     if s.is_string(index) {
         return Ok(s.bytes_at(index).to_vec());
     }
+    if s.type_at(index) < 0 && s.get_top() + 1 == index {
+        s.push_nil(); // luv names a missing function nil
+    }
     s.check_type(index, 6);
     s.inner().dump_function(index)
 }

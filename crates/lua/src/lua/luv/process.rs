@@ -217,13 +217,13 @@ fn parse_options(s: LuvStack, file: *const c_char) -> Result<ParsedSpawnOptions,
 }
 
 fn spawn(s: LuvStack) -> i32 {
+    // Validate `file` before allocating any Rust `Vec`s in `parse_options`.
+    let file = s.check_cstr_ptr(1).cast::<c_char>();
     s.check_type(2, TABLE);
     if s.get_top() < 3 {
         s.set_top(3);
     }
     let has_cb = s.type_at(3) != NIL;
-    // Validate `file` before allocating any Rust `Vec`s in `parse_options`.
-    let file = s.check_cstr_ptr(1).cast::<c_char>();
     let parsed = match parse_options(s, file) {
         Ok(p) => p,
         Err(err) => s.arg_error(err.arg_idx, err.msg),
@@ -280,14 +280,14 @@ pub(super) fn parse_signal(s: LuvStack, index: i32) -> i32 {
     if s.is_number(index) {
         s.to_number(index) as i32
     } else if s.is_string(index) {
-        signal::signal_number_bytes(s.bytes_at(index)).unwrap_or(0)
+        signal::signal_number_bytes(s.c_bytes_at(index)).unwrap_or(0)
     } else {
         15
     }
 }
 
 fn kill_process(s: LuvStack) -> i32 {
-    let sig = parse_signal(s, 2);
+    let sig = |s| parse_signal(s, 2);
     handle::run_handle_op_i32(s, KIND, sig, uv::kill_process)
 }
 

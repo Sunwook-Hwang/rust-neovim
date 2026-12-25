@@ -9,7 +9,6 @@ use crate::runtime_rs::uv::luv_req::{UvGetAddrInfo, UvReqHeader, UvWorkInner};
 use super::posix as libc;
 use super::{LuvStack, NOREF, ReqKind, SafeMethod, context, req};
 
-const LUA_TNUMBER: i32 = 3;
 const LUA_TSTRING: i32 = 4;
 const LUA_TTABLE: i32 = 5;
 
@@ -145,8 +144,8 @@ fn parse_addrinfo_hints(s: LuvStack, hints: &mut libc::addrinfo) -> bool {
     // family
     s.get_field(3, c"family");
     match s.type_at(-1) {
-        LUA_TNUMBER => hints.ai_family = s.to_integer(-1) as i32,
-        LUA_TSTRING => hints.ai_family = af_string_to_num(s.bytes_at(-1)),
+        _ if s.is_number(-1) => hints.ai_family = s.to_integer(-1) as i32,
+        LUA_TSTRING => hints.ai_family = af_string_to_num(s.c_bytes_at(-1)),
         t if t <= 0 => hints.ai_family = libc::AF_UNSPEC,
         _ => s.arg_error(3, c"family hint must be string if set"),
     }
@@ -155,8 +154,8 @@ fn parse_addrinfo_hints(s: LuvStack, hints: &mut libc::addrinfo) -> bool {
     // socktype
     s.get_field(3, c"socktype");
     match s.type_at(-1) {
-        LUA_TNUMBER => hints.ai_socktype = s.to_integer(-1) as i32,
-        LUA_TSTRING => hints.ai_socktype = sock_string_to_num(s.bytes_at(-1)),
+        _ if s.is_number(-1) => hints.ai_socktype = s.to_integer(-1) as i32,
+        LUA_TSTRING => hints.ai_socktype = sock_string_to_num(s.c_bytes_at(-1)),
         t if t <= 0 => {}
         _ => s.arg_error(3, c"socktype hint must be string if set"),
     }
@@ -165,11 +164,11 @@ fn parse_addrinfo_hints(s: LuvStack, hints: &mut libc::addrinfo) -> bool {
     // protocol
     s.get_field(3, c"protocol");
     match s.type_at(-1) {
-        LUA_TNUMBER => hints.ai_protocol = s.to_integer(-1) as i32,
+        _ if s.is_number(-1) => hints.ai_protocol = s.to_integer(-1) as i32,
         LUA_TSTRING => {
-            let proto = proto_string_to_num(s.bytes_at(-1));
+            let proto = proto_string_to_num(s.c_bytes_at(-1));
             if proto < 0 {
-                s.arg_error(3, c"invalid protocol");
+                s.arg_error_bytes(3, &[b"invalid protocol: ", s.c_bytes_at(-1)]);
             }
             hints.ai_protocol = proto;
         }
@@ -204,6 +203,15 @@ fn parse_addrinfo_hints(s: LuvStack, hints: &mut libc::addrinfo) -> bool {
 }
 
 fn luv_getaddrinfo(s: LuvStack) -> i32 {
+    let optional_string = |idx| {
+        if s.type_at(idx) <= 0 {
+            ptr::null()
+        } else {
+            s.check_cstr_ptr(idx)
+        }
+    };
+    let node = optional_string(1);
+    let mut service = optional_string(2);
     let has_hints = if s.type_at(3) <= 0 {
         false
     } else {
@@ -219,16 +227,6 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
     // SAFETY: `s.raw()` is a live Lua state; `node`/`service` are rooted on the stack.
     unsafe {
         let ctx = context(s);
-        let node: *const u8 = if s.type_at(1) <= 0 {
-            ptr::null()
-        } else {
-            s.check_cstr_ptr(1)
-        };
-        let mut service: *const u8 = if s.type_at(2) <= 0 {
-            ptr::null()
-        } else {
-            s.check_cstr_ptr(2)
-        };
         if numericserv && service.is_null() {
             service = c"00".as_ptr().cast();
         }
@@ -300,43 +298,36 @@ unsafe extern "C" fn getnameinfo_cb(
 
 fn luv_getnameinfo(s: LuvStack) -> i32 {
     s.check_type(1, LUA_TTABLE);
+    s.get_field(1, c"ip");
+    if s.type_at(-1) > 0 && !s.is_string(-1) {
+        s.arg_error(1, c"ip property must be string if set");
+    }
+    // The address stays on the stack, at index `ip`, until it is parsed.
+    let ip = s.get_top();
     s.get_field(1, c"port");
     let port = match s.type_at(-1) {
-        LUA_TNUMBER => s.to_integer(-1) as i32,
+        _ if s.is_number(-1) => s.to_integer(-1) as i32,
         t if t <= 0 => 0,
         _ => s.arg_error(1, c"port property must be integer if set"),
     };
-    s.set_top(-2);
+    let has_ip = s.is_string(ip);
+    let mut storage = if has_ip || port != 0 {
+        let text = if has_ip { s.c_bytes_at(ip) } else { b"0.0.0.0" };
+        std::ffi::CString::new(text)
+            .ok()
+            .and_then(|text| super::tcp::parse_address_storage(&text, port))
+            .unwrap_or_else(|| s.arg_error(1, c"Invalid ip address or port"))
+    } else {
+        libc::sockaddr_storage::default()
+    };
+    s.set_top(ip - 1);
 
     s.get_field(1, c"family");
     let explicit_family = match s.type_at(-1) {
-        LUA_TNUMBER => Some(s.to_integer(-1) as i32),
-        LUA_TSTRING => Some(af_string_to_num(s.bytes_at(-1))),
+        _ if s.is_number(-1) => Some(s.to_integer(-1) as i32),
+        LUA_TSTRING => Some(af_string_to_num(s.c_bytes_at(-1))),
         t if t <= 0 => None,
         _ => s.arg_error(1, c"family must be string if set"),
-    };
-    s.set_top(-2);
-
-    s.get_field(1, c"ip");
-    let has_ip = match s.type_at(-1) {
-        LUA_TSTRING => true,
-        t if t <= 0 => false,
-        _ => s.arg_error(1, c"ip property must be string if set"),
-    };
-    let mut storage = if has_ip || port != 0 {
-        let parsed = if has_ip {
-            std::ffi::CString::new(s.bytes_at(-1))
-                .ok()
-                .and_then(|c_ip| super::tcp::parse_address_storage(&c_ip, port))
-        } else {
-            super::tcp::parse_address_storage(c"0.0.0.0", port)
-        };
-        let Some(parsed) = parsed else {
-            s.arg_error(1, c"Invalid ip address or port");
-        };
-        parsed
-    } else {
-        libc::sockaddr_storage::default()
     };
     s.set_top(-2);
     if let Some(fam) = explicit_family {

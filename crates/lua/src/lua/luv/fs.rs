@@ -178,9 +178,9 @@ unsafe fn push_error(s: LuvStack, raw: RawReq, data: &req::ReqData, kind: i32) -
         };
         let formatted = if matches!(kind, COPYFILE | LINK | RENAME | SYMLINK) {
             s.raw_geti(REGISTRY, data.single_ref());
-            let dest = s.bytes_at(-1).to_vec();
+            let dest = s.c_bytes_at(-1).to_vec();
             s.pop(1);
-            let src = path_bytes.unwrap_or_default();
+            let src = path_bytes.unwrap_or(b"(null)"); // as lua_pushfstring() writes it
             [name_bytes, b": ", msg_bytes, b": ", src, b" -> ", &dest].concat()
         } else if let Some(src) = path_bytes {
             [name_bytes, b": ", msg_bytes, b": ", src].concat()
@@ -365,48 +365,34 @@ fn offset_and_callback(s: LuvStack) -> (i64, i32) {
 }
 
 fn checked_open_flags(s: LuvStack) -> i32 {
-    let ty = s.type_at(2);
-    if ty == 3 {
+    if s.is_number(2) {
         return s.to_integer(2) as i32;
     }
-    if ty != 4 {
+    if !s.is_string(2) {
         s.arg_error(2, c"Expected string or integer for file open mode");
     }
-    let bytes = s.bytes_at(2);
-    if let Ok(flags) = core::str::from_utf8(bytes) {
-        if !(cfg!(windows) && matches!(flags, "rs" | "sr" | "rs+" | "sr+"))
-            && let Some(value) = open_flags(flags)
-        {
-            return value;
-        }
-        if let Ok(num) = flags.trim().parse::<i32>() {
-            return num;
-        }
+    let bytes = s.c_bytes_at(2);
+    if let Ok(flags) = core::str::from_utf8(bytes)
+        && !(cfg!(windows) && matches!(flags, "rs" | "sr" | "rs+" | "sr+"))
+        && let Some(value) = open_flags(flags)
+    {
+        return value;
     }
     s.raise_error([b"Unknown file open flag '", bytes, b"'"].concat())
 }
 
 fn access_mode(s: LuvStack, index: i32) -> i32 {
-    let ty = s.type_at(index);
-    if ty == 3 {
+    if s.is_number(index) {
         return s.to_integer(index) as i32;
     }
-    if ty != 4 {
+    if !s.is_string(index) {
         s.arg_error(
             index,
             c"Expected string or integer for file access mode check",
         );
     }
-    let bytes = s.bytes_at(index);
-    if let Some(mode) = parse_access_mode(bytes) {
-        return mode;
-    }
-    if let Ok(text) = core::str::from_utf8(bytes)
-        && let Ok(num) = text.trim().parse::<i32>()
-    {
-        return num;
-    }
-    s.arg_error(index, c"Unknown character in access mode string")
+    parse_access_mode(s.c_bytes_at(index))
+        .unwrap_or_else(|| s.arg_error(index, c"Unknown character in access mode string"))
 }
 
 /// Pure Safe Rust parser for `uv.fs_access` mode strings (`r`/`w`/`x`, case-insensitive).
@@ -433,25 +419,15 @@ pub(crate) fn parse_modification_time_str(bytes: &[u8]) -> Option<f64> {
 }
 
 fn modification_time(s: LuvStack, index: i32) -> f64 {
-    let ty = s.type_at(index);
-    if ty <= 0 {
+    if s.type_at(index) <= 0 {
         return f64::NAN;
     }
-    if ty == 3 {
+    if s.is_number(index) {
         return s.to_number(index);
     }
-    if ty == 4 {
-        let bytes = s.bytes_at(index);
-        if let Some(val) = parse_modification_time_str(bytes) {
-            return val;
-        }
-        if let Ok(text) = core::str::from_utf8(bytes)
-            && let Ok(num) = text.trim().parse::<f64>()
-        {
-            return num;
-        }
-    }
-    s.arg_error(index, c"invalid option (expected 'now', 'omit', or number)")
+    let name = s.check_c_bytes(index);
+    parse_modification_time_str(name)
+        .unwrap_or_else(|| s.arg_error_bytes(index, &[b"invalid option '", name, b"'"]))
 }
 
 fn destination_flags(s: LuvStack, fields: &[(&CStr, i32)]) -> (i32, i32) {
@@ -472,7 +448,7 @@ fn destination_flags(s: LuvStack, fields: &[(&CStr, i32)]) -> (i32, i32) {
                 s.pop(1);
             }
         }
-        _ => s.arg_error(3, c"table, integer, or nil expected"),
+        _ => s.arg_type_error(3, "table, integer, or nil expected"),
     }
     (flags, 4)
 }
@@ -531,8 +507,9 @@ operations! {
     open, |_| 4, name = |s| path(s, 1), flags = checked_open_flags,
         mode = |s: LuvStack| s.check_integer(3) as i32;
     opendir, |s| { validate_callback(s, 2); let _ = optional_integer(s, 3, 1); 2 },
+        // The request is on top of the stack here. With two arguments it is number 3.
         @root(|s: LuvStack| {
-            let count = optional_integer(s, 3, 1) as i32 as isize;
+            let count = if s.get_top() > 3 { optional_integer(s, 3, 1) as i32 as isize } else { 1 };
             s.push_integer(count);
         }, -1),
         name = |s| path(s, 1);
@@ -593,7 +570,7 @@ fn write(s: LuvStack) -> i32 {
     // SAFETY: stream::buffers anchors its descriptors through submission. The request
     // independently roots each source string until libuv stops reading its bytes.
     unsafe {
-        let buffers = stream::buffers(s, 2);
+        let buffers = stream::buffers(s, 2, true);
         // The buffer conversion added values to the stack. An absent callback must still
         // be recognized as absent rather than interpreting one of those values at index 4.
         let raw = if has_callback {

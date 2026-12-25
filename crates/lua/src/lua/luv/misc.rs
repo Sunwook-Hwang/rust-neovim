@@ -57,11 +57,8 @@ pub(crate) fn ip_family_name(addr: IpAddr) -> &'static [u8] {
     }
 }
 
-/// Pure Safe Rust lookup for `uv.os_getenv` preserving libuv's `EINVAL`/`ENOENT` semantics.
+/// Pure Safe Rust lookup for `uv.os_getenv`: `ENOENT` for a variable that is not set.
 pub(crate) fn os_getenv_bytes(name_bytes: &[u8]) -> Result<Vec<u8>, c_int> {
-    if name_bytes.is_empty() || name_bytes.contains(&0) {
-        return Err(-libc::EINVAL);
-    }
     #[cfg(unix)]
     let val = std::env::var_os(OsStr::from_bytes(name_bytes));
     #[cfg(not(unix))]
@@ -137,7 +134,7 @@ pub(super) fn luv_cwd(s: LuvStack) -> i32 {
 
 /// `uv.chdir(dir) -> true | (nil, err, name)`
 pub(super) fn luv_chdir(s: LuvStack) -> i32 {
-    let slice = s.check_lstring(1);
+    let slice = s.check_c_bytes(1);
     let Ok(cpath) = CString::new(slice) else {
         return s.push_uv_error(-libc::EINVAL, None);
     };
@@ -226,7 +223,7 @@ pub(super) fn luv_getgid(s: LuvStack) -> i32 {
 
 /// `uv.os_getenv(name, [size]) -> string | (nil, err, name)`
 pub(super) fn luv_os_getenv(s: LuvStack) -> i32 {
-    let name_bytes = s.check_lstring(1);
+    let name_bytes = s.check_c_bytes(1);
     if s.type_at(2) > 0 {
         let requested = s.check_integer(2);
         if requested < 0 {
@@ -247,8 +244,8 @@ pub(super) fn luv_os_getenv(s: LuvStack) -> i32 {
 
 /// `uv.os_setenv(name, value) -> true | (nil, err, name)`
 pub(super) fn luv_os_setenv(s: LuvStack) -> i32 {
-    let nbytes = s.check_lstring(1);
-    let vbytes = s.check_lstring(2);
+    let nbytes = s.check_c_bytes(1);
+    let vbytes = s.check_c_bytes(2);
     let (Ok(cname), Ok(cval)) = (CString::new(nbytes), CString::new(vbytes)) else {
         return s.push_uv_error(-libc::EINVAL, None);
     };
@@ -261,13 +258,14 @@ pub(super) fn luv_os_setenv(s: LuvStack) -> i32 {
     1
 }
 
-pub(super) fn run_cstr_status_op<P>(s: LuvStack, op: unsafe fn(*const P) -> c_int) -> i32 {
-    let bytes = s.check_lstring(1);
-    let Ok(cstr) = CString::new(bytes) else {
-        return s.push_uv_error(-libc::EINVAL, None);
-    };
-    // SAFETY: `cstr` is a valid NUL-terminated C string.
-    let status = unsafe { op(cstr.as_ptr().cast()) };
+pub(super) fn cstr_status<P>(s: LuvStack, op: unsafe fn(*const P) -> c_int) -> c_int {
+    let name = s.check_cstr_ptr(1);
+    // SAFETY: Lua ends the string with a NUL and keeps it on the stack during the call.
+    unsafe { op(name.cast()) }
+}
+
+fn run_cstr_status_op<P>(s: LuvStack, op: unsafe fn(*const P) -> c_int) -> i32 {
+    let status = cstr_status(s, op);
     if status < 0 {
         return s.push_uv_error(status, None);
     }
@@ -708,8 +706,9 @@ pub(crate) fn split_ns_to_sec_nsec(ns: i64) -> (i64, i32) {
 
 /// `uv.clock_gettime(clock_id) -> { sec, nsec } | (nil, err, name)`
 pub(super) fn luv_clock_gettime(s: LuvStack) -> i32 {
-    let Some(clock_id) = UvClockId::parse(s.check_lstring(1)) else {
-        s.arg_error(1, c"invalid clock_id");
+    let name = s.check_c_bytes(1);
+    let Some(clock_id) = UvClockId::parse(name) else {
+        s.arg_error_bytes(1, &[b"invalid option '", name, b"'"]);
     };
     let (sec, nsec) = match clock_id {
         UvClockId::Monotonic => {
@@ -766,7 +765,7 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
     };
     let flags = match s.type_at(2) {
         t if t <= 0 => 0u32,
-        3 => s.to_integer(2) as u32,
+        3 => s.check_integer(2) as u32,
         5 => 0u32,
         _ => s.arg_error(2, c"expected nil, integer, or table"),
     };
@@ -825,7 +824,6 @@ mod misc_safe_tests {
     #[test]
     fn os_getenv_bytes_and_timeval_conversion() {
         assert!(os_getenv_bytes(b"").is_err());
-        assert!(os_getenv_bytes(b"FOO\0BAR").is_err());
         assert!(os_getenv_bytes(b"RVIM_DEFINITELY_UNSET_VAR_D82").is_err());
         assert_eq!(
             system_time_to_timeval(UNIX_EPOCH + Duration::new(123, 456_789_000)),

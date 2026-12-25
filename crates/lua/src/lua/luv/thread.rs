@@ -522,7 +522,10 @@ fn luv_thread_getname(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_setname(s: LuvStack) -> i32 {
-    super::misc::run_cstr_status_op(s, native_thread::uv_thread_setname)
+    s.push_result(super::misc::cstr_status(
+        s,
+        native_thread::uv_thread_setname,
+    ))
 }
 
 /// Pure Safe Rust counting semaphore backing `uv.new_sem` / `uv_sem_t`.

@@ -85,14 +85,13 @@ fn luv_new_socket_poll(s: LuvStack) -> i32 {
 }
 
 fn luv_poll_start(s: LuvStack) -> i32 {
-    let events = if s.type_at(2) <= 0 {
-        UV_READABLE | UV_WRITABLE
-    } else {
-        let spec = s.check_lstring(2);
-        match parse_poll_events(spec) {
-            Some(ev) => ev,
-            None => s.arg_error(2, c"invalid poll event option"),
+    let events = |s: LuvStack| {
+        if s.type_at(2) <= 0 {
+            return UV_READABLE | UV_WRITABLE;
         }
+        let spec = s.check_c_bytes(2);
+        parse_poll_events(spec)
+            .unwrap_or_else(|| s.arg_error_bytes(2, &[b"invalid option '", spec, b"'"]))
     };
     handle::start_handle_arg2(
         s,

@@ -54,7 +54,7 @@ pub(super) fn parse_address_storage(host: &CStr, port: i32) -> Option<libc::sock
 
 #[inline(never)]
 pub(super) fn check_address(s: LuvStack, host_idx: i32, port: i32) -> libc::sockaddr_storage {
-    let host_bytes = s.check_lstring(host_idx);
+    let host_bytes = s.check_c_bytes(host_idx);
     if let Ok(c_host) = std::ffi::CString::new(host_bytes)
         && let Some(addr) = parse_address_storage(&c_host, port)
     {
@@ -62,6 +62,13 @@ pub(super) fn check_address(s: LuvStack, host_idx: i32, port: i32) -> libc::sock
     }
     let port = format!(":{port}]");
     s.raise_error([b"Invalid IP address or port [", host_bytes, port.as_bytes()].concat());
+}
+
+/// The host in argument 2 and the port in argument 3, checked in this order.
+fn check_host_and_port(s: LuvStack) -> libc::sockaddr_storage {
+    let _ = s.check_lstring(2);
+    let port = s.check_integer(3) as i32;
+    check_address(s, 2, port)
 }
 
 /// Format an `AF_INET` or `AF_INET6` `sockaddr_storage` into `(family_name, ip_len, port)`,
@@ -137,9 +144,9 @@ fn parse_af_flags(s: LuvStack, idx: i32) -> Option<u32> {
     if kind != super::STRING {
         s.arg_error(idx, c"expected string or integer");
     }
-    let bytes = s.bytes_at(idx);
+    let bytes = s.c_bytes_at(idx);
     let Some(family) = parse_address_family(bytes) else {
-        s.raise_error([b"invalid or unknown address family: '", bytes, b"'"].concat());
+        s.arg_error_bytes(idx, &[b"invalid or unknown address family: '", bytes, b"'"]);
     };
     Some(family as u32)
 }
@@ -152,30 +159,26 @@ fn luv_new_tcp(s: LuvStack) -> i32 {
 }
 
 fn luv_tcp_open(s: LuvStack) -> i32 {
-    let sock = s.check_integer(2) as i32;
+    let sock = |s: LuvStack| s.check_integer(2) as i32;
     handle::run_handle_op_i32(s, HandleKind::Tcp, sock, libuv::uv_tcp_open)
 }
 
 fn luv_tcp_nodelay(s: LuvStack) -> i32 {
-    s.check_type(2, 1); // LUA_TBOOLEAN
-    let enable = i32::from(s.to_bool(2));
+    let enable = |s: LuvStack| i32::from(s.check_bool(2));
     handle::run_handle_op_i32(s, HandleKind::Tcp, enable, libuv::uv_tcp_nodelay)
 }
 
 fn luv_tcp_keepalive(s: LuvStack) -> i32 {
-    s.check_type(2, 1); // LUA_TBOOLEAN
-    let enable = i32::from(s.to_bool(2));
-    let delay = if enable != 0 {
-        s.check_integer(3) as u32
-    } else {
-        0
+    let args = |s: LuvStack| {
+        let enable = s.check_bool(2);
+        let delay = if enable { s.check_integer(3) as u32 } else { 0 };
+        (i32::from(enable), delay)
     };
-    handle::run_handle_op_arg2(s, HandleKind::Tcp, enable, delay, libuv::uv_tcp_keepalive)
+    handle::run_handle_op_arg2(s, HandleKind::Tcp, args, libuv::uv_tcp_keepalive)
 }
 
 fn luv_tcp_simultaneous_accepts(s: LuvStack) -> i32 {
-    s.check_type(2, 1);
-    let enable = i32::from(s.to_bool(2));
+    let enable = |s: LuvStack| i32::from(s.check_bool(2));
     handle::run_handle_op_i32(
         s,
         HandleKind::Tcp,
@@ -200,18 +203,19 @@ fn parse_tcp_bind_flags(s: LuvStack, idx: i32) -> u32 {
 pub(super) fn bind_sockaddr(
     s: LuvStack,
     kind: HandleKind,
-    flags: u32,
+    flags: fn(LuvStack, i32) -> u32,
     op: unsafe extern "C" fn(*mut c_void, *const c_void, u32) -> i32,
 ) -> i32 {
-    let port = s.check_integer(3) as i32;
-    let _ = handle::check_kind(s, 1, kind);
-    let addr = check_address(s, 2, port);
-    handle::run_handle_op_arg2(s, kind, (&raw const addr).cast(), flags, op)
+    let mut addr = libc::sockaddr_storage::default();
+    let args = |s: LuvStack| {
+        addr = check_host_and_port(s);
+        ((&raw const addr).cast(), flags(s, 4))
+    };
+    handle::run_handle_op_arg2(s, kind, args, op)
 }
 
 fn luv_tcp_bind(s: LuvStack) -> i32 {
-    let flags = parse_tcp_bind_flags(s, 4);
-    bind_sockaddr(s, HandleKind::Tcp, flags, libuv::uv_tcp_bind)
+    bind_sockaddr(s, HandleKind::Tcp, parse_tcp_bind_flags, libuv::uv_tcp_bind)
 }
 
 fn luv_tcp_getsockname(s: LuvStack) -> i32 {
@@ -223,9 +227,8 @@ fn luv_tcp_getpeername(s: LuvStack) -> i32 {
 }
 
 fn luv_tcp_connect(s: LuvStack) -> i32 {
-    let port = s.check_integer(3) as i32;
     let raw = handle::check_kind(s, 1, HandleKind::Tcp);
-    let addr = check_address(s, 2, port);
+    let addr = check_host_and_port(s);
     // SAFETY: `check_kind` validated `raw`; `req::alloc` roots the request.
     unsafe {
         let cb_ref = req::continuation(s, 4);
@@ -265,21 +268,21 @@ fn parse_socketpair_args(s: LuvStack) -> (i32, i32, [i32; 2]) {
     const UV_NONBLOCK_PIPE: i32 = 64;
     let socktype = match s.type_at(1) {
         t if t <= 0 => libc::SOCK_STREAM,
-        3 => s.to_integer(1) as i32,
-        4 => match parse_socket_type(s.check_lstring(1)) {
+        _ if s.is_number(1) => s.to_integer(1) as i32,
+        super::STRING => match parse_socket_type(s.c_bytes_at(1)) {
             Some(kind) => kind,
-            None => s.arg_error(1, c"invalid socket type"),
+            None => s.arg_error_bytes(1, &[b"invalid socket type: ", s.c_bytes_at(1)]),
         },
-        _ => s.arg_error(1, c"socket type must be string or integer if set"),
+        _ => s.arg_type_error(1, "socket type must be string or integer if set"),
     };
     let protocol = match s.type_at(2) {
         t if t <= 0 => 0,
-        3 => s.to_integer(2) as i32,
-        4 => match parse_ip_protocol(s.check_lstring(2)) {
+        _ if s.is_number(2) => s.to_integer(2) as i32,
+        super::STRING => match parse_ip_protocol(s.c_bytes_at(2)) {
             Some(proto) => proto,
-            None => s.arg_error(2, c"invalid protocol"),
+            None => s.arg_error_bytes(2, &[b"invalid protocol: ", s.c_bytes_at(2)]),
         },
-        _ => s.arg_error(2, c"protocol must be string or integer if set"),
+        _ => s.arg_type_error(2, "protocol must be string or integer if set"),
     };
     let mut flags = [0i32; 2];
     for (i, idx) in [(0usize, 3i32), (1usize, 4i32)] {
@@ -290,7 +293,7 @@ fn parse_socketpair_args(s: LuvStack) -> (i32, i32, [i32; 2]) {
             }
             s.set_top(-2);
         } else if s.type_at(idx) > 0 {
-            s.arg_error(idx, c"table or nil expected");
+            s.arg_type_error(idx, "table or nil expected");
         }
     }
     (socktype, protocol, flags)

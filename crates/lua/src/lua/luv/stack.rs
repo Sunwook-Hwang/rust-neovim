@@ -54,9 +54,22 @@ impl LuvStack {
         self.0.to_number(idx)
     }
 
+    /// luv reads integers through lua-compat-5.3: a number with a fraction is 0, not cut.
+    /// (`check_integer` does cut it.)
     #[inline]
     pub(super) fn to_integer(self, idx: i32) -> isize {
-        self.0.to_integer(idx)
+        let number = self.0.to_number(idx);
+        let integer = number as isize;
+        if integer as f64 == number { integer } else { 0 }
+    }
+
+    /// `lua_isinteger` of lua-compat-5.3: a number, not a numeric string, without a fraction.
+    #[inline]
+    pub(super) fn is_integer(self, idx: i32) -> bool {
+        self.type_at(idx) == super::NUMBER && {
+            let number = self.0.to_number(idx);
+            (number as isize) as f64 == number
+        }
     }
 
     #[inline]
@@ -72,6 +85,18 @@ impl LuvStack {
     #[inline]
     pub(super) fn check_lstring(&self, idx: i32) -> &[u8] {
         self.0.check_lstring(idx)
+    }
+
+    /// The string at `idx` as C reads a `const char *`: up to the first NUL.
+    #[inline]
+    pub(super) fn c_bytes_at(&self, idx: i32) -> &[u8] {
+        until_nul(self.bytes_at(idx))
+    }
+
+    /// `luaL_checkstring`, up to the first NUL.
+    #[inline]
+    pub(super) fn check_c_bytes(&self, idx: i32) -> &[u8] {
+        until_nul(self.check_lstring(idx))
     }
 
     #[inline]
@@ -174,6 +199,36 @@ impl LuvStack {
     pub(super) fn arg_error(self, narg: i32, msg: &CStr) -> ! {
         self.0.arg_error(narg, msg);
         unreachable!("luaL_argerror never returns")
+    }
+
+    /// `luaL_argerror` with a text that quotes Lua strings.
+    #[cold]
+    pub(super) fn arg_error_bytes(self, narg: i32, parts: &[&[u8]]) -> ! {
+        let mut msg = Vec::new();
+        for part in parts {
+            msg.extend(until_nul(part));
+        }
+        msg.push(0);
+        let msg = CStr::from_bytes_until_nul(&msg).expect("the text ends with a NUL");
+        self.arg_error(narg, msg)
+    }
+
+    /// `luv_arg_type_error`: `expected` and the type of the argument, by `__name` if it has one.
+    #[cold]
+    pub(super) fn arg_type_error(self, narg: i32, expected: &str) -> ! {
+        let name = if self.get_metafield(narg, c"__name") && self.type_at(-1) == super::STRING {
+            self.bytes_at(-1)
+        } else {
+            super::lua_type_name(self.type_at(narg)).as_bytes()
+        };
+        self.arg_error_bytes(narg, &[expected.as_bytes(), b", got ", name])
+    }
+
+    /// `luaL_checktype(L, idx, LUA_TBOOLEAN)`, then its value.
+    #[inline]
+    pub(super) fn check_bool(self, idx: i32) -> bool {
+        self.check_type(idx, super::BOOLEAN);
+        self.to_bool(idx)
     }
 
     #[inline]
@@ -297,14 +352,14 @@ impl LuvStack {
 
     #[inline]
     pub(super) fn check_option(self, idx: i32, options: &[&CStr]) -> i32 {
-        let name = self.check_lstring(idx);
-        if let Some(pos) = find_option_index(name, options) {
-            return pos;
-        }
-        let msg = std::ffi::CString::new([b"invalid option '", name, b"'"].concat())
-            .unwrap_or_else(|_| std::ffi::CString::new("invalid option").unwrap());
-        self.arg_error(idx, &msg)
+        let name = self.check_c_bytes(idx);
+        find_option_index(name, options)
+            .unwrap_or_else(|| self.arg_error_bytes(idx, &[b"invalid option '", name, b"'"]))
     }
+}
+
+fn until_nul(bytes: &[u8]) -> &[u8] {
+    bytes.split(|&byte| byte == 0).next().unwrap_or_default()
 }
 
 /// Pure Safe Rust option lookup matching `luaL_checkoption` semantics.
