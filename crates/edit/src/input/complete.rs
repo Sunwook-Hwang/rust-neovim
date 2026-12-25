@@ -1920,8 +1920,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(crate) fn popup_visible() -> bool {
-        // SAFETY: Main-thread popup menu state is live.
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible() }
+        crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible()
     }
 
     #[inline]
@@ -2261,7 +2260,7 @@ pub(crate) mod host {
             let xp = &state.expand;
             crate::completion::reovim_set_cmd_context(xp, pat_ptr, pat.size as i32, column, 0);
             if xp.context.get() == expansion_modes()[1] {
-                crate::upcalls::reovim_lua_expand_pat(xp.as_raw());
+                crate::upcalls::reovim_lua_expand_pat(xp);
             }
             let context = xp.context.get();
             let col = if context == expansion_modes()[2] || context == expansion_modes()[3] {

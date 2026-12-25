@@ -300,8 +300,7 @@ pub fn reovim_builtin_getfontname(ret: &mut Value) {
 }
 
 pub fn reovim_builtin_pumvisible(ret: &mut Value) {
-    // SAFETY: `pum_visible` queries main-thread popup-menu state.
-    if unsafe { crate::value::expression::evaluator::funcs_retired::native::pum_visible() } {
+    if crate::value::expression::evaluator::funcs_retired::native::pum_visible() {
         safe_tv::set_number(ret, 1);
     }
 }

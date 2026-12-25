@@ -1461,7 +1461,8 @@ runtime!(reovim_lua_user_expand,(h,expansion:*mut c_void,result:*mut Value)->(),
     }
     reovim_lua_pop_value(lua, result);
 });
-runtime!(reovim_lua_expand_pat,(h,expansion:*mut c_void)->(),{
+runtime!(reovim_lua_expand_pat,(h,xp:&reovim_base::expand::Expand)->(),{
+    let expansion = xp.as_raw();
     entry_trace::record("nlua_expand_pat", None);
     let state = ensure_global_lstate();
     let lua = LuaStack::from_raw(state);

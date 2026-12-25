@@ -97,7 +97,7 @@ check_upcall!(
 check_upcall!(
     reovim_lua_expand_pat,
     executor::reovim_lua_expand_pat,
-    unsafe extern "C-unwind" fn(*mut c_void)
+    unsafe extern "C-unwind" fn(&reovim_base::expand::Expand)
 );
 check_upcall!(
     reovim_lua_expand_get_matches,

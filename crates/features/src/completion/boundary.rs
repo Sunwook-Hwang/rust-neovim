@@ -120,12 +120,6 @@ pub(crate) fn reovim_ui_ext_cmdline_hide(abort: bool) {
     }
 }
 safe_internal_boundary!(reovim_ui_ext_cmdline_block_leave,()->(), {let slot=ex_getln_retired::c_reovim_cmdline_block();crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(slot.read());slot.write(crate::decoration::ApiArray{size:0,capacity:0,items:ptr::null_mut()});ui_call_cmdline_block_hide();});
-safe_internal_boundary!(reovim_f_getcmdcomplpat,(ret:*mut Value)->(), {(*ret).set_owned_string(reovim_get_cmdline_completion_pattern())});
-safe_internal_boundary!(reovim_f_getcmdcompltype,(ret:*mut Value)->(), {(*ret).set_owned_string(reovim_get_cmdline_completion())});
-safe_internal_boundary!(reovim_f_getcmdline,(ret:*mut Value)->(), {(*ret).set_owned_string(command_line_c_string())});
-safe_internal_boundary!(reovim_f_getcmdpos,(ret:*mut Value)->(), {(*ret).set_number(with_active_line(|line| i64::from(line.position.get().wrapping_add(1))).unwrap_or(0))});
-safe_internal_boundary!(reovim_f_getcmdscreenpos,(ret:*mut Value)->(), {(*ret).set_number(with_active_line(|line| i64::from(line.screen_column.get().wrapping_add(1))).unwrap_or(0))});
-safe_internal_boundary!(reovim_f_getcmdtype,(ret:*mut Value)->(), {(*ret).set_bytes(&[reovim_get_cmdline_type() as u8])});
 pub(crate) fn reovim_cmdline_compl_pattern() -> *mut u8 {
     command_line::with_current(published_expansion)
         .flatten()

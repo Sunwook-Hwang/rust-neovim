@@ -83,7 +83,7 @@ unsafe extern "C-unwind" {
         p10: V,
         p11: V,
     ) -> i32;
-    pub fn reovim_upcall_l6g_pum_visible() -> bool;
+    pub safe fn reovim_upcall_l6g_pum_visible() -> bool;
     pub fn reovim_upcall_l6g_pum_drawn() -> bool;
     pub fn reovim_upcall_l6g_pum_get_height() -> i32;
     pub fn reovim_upcall_l6g_pum_clear();

@@ -11,13 +11,8 @@ pub(crate) use super::boundary::{
     reovim_ui_ext_cmdline_block_leave as c_ui_ext_cmdline_block_leave,
 };
 use super::{
-    boundary::{
-        reovim_f_getcmdcomplpat, reovim_f_getcmdcompltype, reovim_f_getcmdline, reovim_f_getcmdpos,
-        reovim_f_getcmdscreenpos, reovim_f_getcmdtype, reovim_getcmdline,
-        reovim_trigger_cmd_autocmd,
-    },
-    reovim_command_line_check, reovim_command_line_execute, reovim_f_getcmdprompt,
-    reovim_f_setcmdline, reovim_f_setcmdpos, reovim_f_wildtrigger,
+    boundary::{reovim_getcmdline, reovim_trigger_cmd_autocmd},
+    reovim_command_line_check, reovim_command_line_execute,
 };
 pub(crate) use super::{
     reovim_allbuf_locked as c_allbuf_locked, reovim_curbuf_locked as c_curbuf_locked,
@@ -148,57 +143,12 @@ pub extern "C" fn c_getcmdline(firstc: i32, count: i32, indent: i32, _do_concat:
     reovim_getcmdline(firstc, count, indent)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn f_getcmdcomplpat(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_getcmdcomplpat(rettv);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_getcmdcompltype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_getcmdcompltype(rettv);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_getcmdline(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_getcmdline(rettv);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_getcmdpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_getcmdpos(rettv);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_getcmdprompt(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_getcmdprompt(argvars, rettv, ptr::null_mut());
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_getcmdscreenpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_getcmdscreenpos(rettv);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_getcmdtype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_getcmdtype(rettv);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_setcmdline(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_setcmdline(argvars, rettv, ptr::null_mut());
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_setcmdpos(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_setcmdpos(argvars, rettv, ptr::null_mut());
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_wildtrigger(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_wildtrigger(argvars, rettv, ptr::null_mut());
-}
-
 // Host helper accessors previously defined in `ex_getln.c` (referenced by `reovim_option_host`).
+
+/// Where the command line puts the cursor when the function that is called returns.
+pub(super) fn set_new_position(position: i32) {
+    EX_GETLN_STATE.with(|s| s.new_cmdpos.set(position));
+}
 
 /// Returns the editor-thread `new_cmdpos` slot pointer.
 pub fn c_reovim_cmdline_new_position() -> *mut i32 {

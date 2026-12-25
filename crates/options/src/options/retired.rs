@@ -258,8 +258,6 @@ static COMPLETION_COMMAND_IDS: [i32; 3] = [205, crate::EX_COMMAND_COUNT, 382];
 /// `reovim_search_address_offsets`: offsetof(exarg_T,line1), offsetof(exarg_T,line2),
 /// offsetof(exarg_T,addr_count)
 static SEARCH_ADDRESS_OFFSETS: [usize; 3] = [84, 88, 80];
-/// `reovim_cmdline_trigger_key`: K_SPECIAL, KS_EXTRA, KE_WILD, 0
-static CMDLINE_TRIGGER_KEY: [u8; 4] = [128, 253, 108, 0];
 /// `reovim_option_guard_indices`: kOptSyntax, kOptFiletype
 pub(crate) static OPTION_GUARD_INDICES: [i32; 2] =
     [super::ids::K_OPT_SYNTAX, super::ids::K_OPT_FILETYPE];
@@ -961,8 +959,8 @@ pub(super) mod host_fns {
         c"E77: Too many file names".as_ptr().cast()
     }
     #[inline(always)]
-    pub fn star_literal_contexts() -> *const i32 {
-        STAR_LITERAL_CONTEXTS.as_ptr()
+    pub fn star_literal_contexts() -> &'static [i32] {
+        &STAR_LITERAL_CONTEXTS
     }
     #[inline(always)]
     pub fn completion_special_contexts() -> *const i32 {
@@ -991,10 +989,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn search_match_end() -> *const i32 {
         (search_match_endcol.get().cast_const()).cast()
-    }
-    #[inline(always)]
-    pub fn cmdline_trigger_key() -> *const u8 {
-        CMDLINE_TRIGGER_KEY.as_ptr()
     }
     #[inline(always)]
     pub fn command_mouse_release_keys() -> *const i32 {

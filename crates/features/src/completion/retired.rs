@@ -16,8 +16,7 @@ use super::user_context::usercmd_retired::{
     get_user_commands,
 };
 use super::{
-    CompletionRuntime, GenericCompletion, reovim_f_cmdcomplete_info, reovim_f_getcompletion,
-    reovim_f_getcompletiontype, reovim_get_breakadd_arg as get_breakadd_arg,
+    CompletionRuntime, GenericCompletion, reovim_get_breakadd_arg as get_breakadd_arg,
     reovim_get_filetypecmd_arg as get_filetypecmd_arg,
     reovim_get_healthcheck_names as get_healthcheck_names, reovim_get_lsp_arg as get_lsp_arg,
     reovim_get_scriptnames_arg as get_scriptnames_arg,
@@ -187,21 +186,6 @@ pub fn reovim_completion_original_line() -> *mut u8 {
 
 pub fn reovim_completion_original_slot() -> *mut *mut u8 {
     COMPLETION_STATE.with(|s| s.cmdline_orig.as_ptr())
-}
-
-// Exported C entry points of the retired file.
-
-#[unsafe(no_mangle)]
-pub extern "C" fn f_getcompletion(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_getcompletion(argvars, rettv, ptr::null_mut());
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn f_getcompletiontype(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_getcompletiontype(argvars, rettv, ptr::null_mut());
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn f_cmdcomplete_info(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    reovim_f_cmdcomplete_info(argvars, rettv, ptr::null_mut());
 }
 
 /// Retired `tests/completion_prefix_bench.c`: the production `:filetype` and `:breakadd`

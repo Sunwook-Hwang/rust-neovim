@@ -6,6 +6,7 @@ use reovim_expr::value::expression;
 use reovim_expr::value::expression::evaluator;
 use reovim_expr::value::expression::evaluator::builtin_table::{Body, set_builtin_bodies};
 use reovim_expr::value::expression::text;
+use reovim_features::completion::builtins as completion;
 use reovim_runtime::runtime;
 use reovim_state::builtin_definitions::{COUNT, DEFINITIONS, Function};
 use reovim_state::search::patterns::retired as search_retired;
@@ -39,7 +40,6 @@ unsafe extern "C" {
     fn f_assert_true(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_chdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_cindent(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_cmdcomplete_info(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_complete(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_complete_add(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_complete_check(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -68,15 +68,6 @@ unsafe extern "C" {
     fn f_getchar(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getcharmod(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getcharstr(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcmdcomplpat(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcmdcompltype(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcmdline(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcmdpos(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcmdprompt(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcmdscreenpos(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcmdtype(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcompletion(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getcompletiontype(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getloclist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getmousepos(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getqflist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -114,8 +105,6 @@ unsafe extern "C" {
     fn f_rpcstop(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_screenpos(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_setcharsearch(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_setcmdline(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_setcmdpos(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_setloclist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_setqflist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_simplify(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -130,7 +119,6 @@ unsafe extern "C" {
     fn f_undofile(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_undotree(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_virtcol2col(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_wildtrigger(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_windowsversion(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_writefile(args: *mut Value, ret: *mut Value, data: EvalFuncData);
 }
@@ -487,7 +475,7 @@ const fn body(function: Function) -> Body {
         F::Charclass => Raw(mbyte_retired::f_charclass),
         F::Chdir => Raw(f_chdir),
         F::Cindent => Raw(f_cindent),
-        F::CmdcompleteInfo => Raw(f_cmdcomplete_info),
+        F::CmdcompleteInfo => Plain(completion::cmdcomplete_info),
         F::Complete => Raw(f_complete),
         F::CompleteAdd => Raw(f_complete_add),
         F::CompleteCheck => Raw(f_complete_check),
@@ -527,15 +515,15 @@ const fn body(function: Function) -> Body {
         F::Getchar => Raw(f_getchar),
         F::Getcharmod => Raw(f_getcharmod),
         F::Getcharstr => Raw(f_getcharstr),
-        F::Getcmdcomplpat => Raw(f_getcmdcomplpat),
-        F::Getcmdcompltype => Raw(f_getcmdcompltype),
-        F::Getcmdline => Raw(f_getcmdline),
-        F::Getcmdpos => Raw(f_getcmdpos),
-        F::Getcmdprompt => Raw(f_getcmdprompt),
-        F::Getcmdscreenpos => Raw(f_getcmdscreenpos),
-        F::Getcmdtype => Raw(f_getcmdtype),
-        F::Getcompletion => Raw(f_getcompletion),
-        F::Getcompletiontype => Raw(f_getcompletiontype),
+        F::Getcmdcomplpat => Plain(completion::getcmdcomplpat),
+        F::Getcmdcompltype => Plain(completion::getcmdcompltype),
+        F::Getcmdline => Plain(completion::getcmdline),
+        F::Getcmdpos => Plain(completion::getcmdpos),
+        F::Getcmdprompt => Plain(completion::getcmdprompt),
+        F::Getcmdscreenpos => Plain(completion::getcmdscreenpos),
+        F::Getcmdtype => Plain(completion::getcmdtype),
+        F::Getcompletion => Reads(completion::getcompletion),
+        F::Getcompletiontype => Reads(completion::getcompletiontype),
         F::Getloclist => Raw(f_getloclist),
         F::Getmousepos => Raw(f_getmousepos),
         F::Getqflist => Raw(f_getqflist),
@@ -580,8 +568,8 @@ const fn body(function: Function) -> Body {
         F::Searchcount => Raw(search_retired::f_searchcount),
         F::Setcellwidths => Raw(mbyte_retired::f_setcellwidths),
         F::Setcharsearch => Raw(f_setcharsearch),
-        F::Setcmdline => Raw(f_setcmdline),
-        F::Setcmdpos => Raw(f_setcmdpos),
+        F::Setcmdline => Reads(completion::setcmdline),
+        F::Setcmdpos => View(completion::setcmdpos),
         F::Setloclist => Raw(f_setloclist),
         F::Setqflist => Raw(f_setqflist),
         F::Simplify => Raw(f_simplify),
@@ -607,7 +595,7 @@ const fn body(function: Function) -> Body {
         F::Uniq => Raw(typval_retired::f_uniq),
         F::Values => Raw(typval_retired::f_values),
         F::Virtcol2col => Raw(f_virtcol2col),
-        F::Wildtrigger => Raw(f_wildtrigger),
+        F::Wildtrigger => Plain(completion::wildtrigger),
         F::Windowsversion => Raw(f_windowsversion),
         F::Writefile => Raw(f_writefile),
     }

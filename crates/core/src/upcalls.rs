@@ -61,7 +61,7 @@ unsafe extern "C-unwind" {
         error: *mut ApiError,
     ) -> ApiObject;
     pub fn reovim_lua_user_expand(expansion: *mut c_void, result: *mut Value);
-    pub fn reovim_lua_expand_pat(expansion: *mut c_void);
+    pub fn reovim_lua_expand_pat(xp: &reovim_base::expand::Expand);
     pub fn reovim_lua_expand_get_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32;
     pub fn reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
     pub fn reovim_lua_set_sctx(current: *mut ScriptContext);
@@ -134,7 +134,7 @@ mod test_stubs {
         reovim_lua_call_ref_ctx(fast: bool, ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
         reovim_lua_call_ref(ref_: i32, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
         reovim_lua_user_expand(expansion: *mut c_void, result: *mut Value);
-        reovim_lua_expand_pat(expansion: *mut c_void);
+        reovim_lua_expand_pat(xp: &reovim_base::expand::Expand);
         reovim_lua_expand_get_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32;
         reovim_lua_execute_on_key(key: i32, typed: *mut u8) -> bool;
         reovim_lua_set_sctx(current: *mut ScriptContext);

@@ -128,7 +128,7 @@ pub(super) mod host_fns {
     host_forward!(popup_clear() => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear);
     host_forward!(popup_undisplay(immediate: bool) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay);
     host_forward!(cmdwin_hide_popup(immediate: bool) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay);
-    host_forward!(popup_visible() -> bool => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible);
+    pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as popup_visible;
     host_forward!(cmdline_popup_check_clear() => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear);
     host_forward!(fuzzy_string_match(text: *mut u8, pattern: *const u8) -> i32 => crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str);
     host_forward!(call fuzzy_string_convert(fuzzy: *mut crate::value::abi_types::FuzzyString, matches: *mut *mut *mut u8, count: i32, functions: bool) => crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches( fuzzy.cast(), matches, count, functions, ));
@@ -185,7 +185,7 @@ pub(super) mod host_fns {
     host_forward!(cmdline_set_variable_character(c: i32) => crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char);
     host_forward!(call call_user_lua(xp: *mut c_void, result: *mut Value) => crate::upcalls::reovim_lua_user_expand(xp, result));
     host_forward!(call completion_lua_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32 => crate::upcalls::reovim_lua_expand_get_matches( count, results, ));
-    host_forward!(call completion_lua_pattern(xp: *mut c_void) => crate::upcalls::reovim_lua_expand_pat(xp));
+    pub use crate::upcalls::reovim_lua_expand_pat as completion_lua_pattern;
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as completion_beep_flush;
