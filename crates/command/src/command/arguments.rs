@@ -191,13 +191,16 @@ fn after_separator(p: *const u8) -> *mut u8 {
     }
 }
 /// # Safety
-/// Pointer slot and both strings follow checkforcmd's Native contract.
-pub unsafe fn reovim_cmd_checkforcmd(pp: *mut *mut u8, cmd: *const u8, min: i32) -> bool {
-    // SAFETY: Caller guarantees `pp`, `*pp`, and `cmd` are valid NUL-terminated pointers; `offset <= input.len()`.
+/// `pp` points to a NUL-terminated text; it is moved past the command `cmd` and the blanks after it.
+pub unsafe fn reovim_cmd_checkforcmd(pp: *mut *mut u8, cmd: &[u8], min: i32) -> bool {
+    // SAFETY: Caller guarantees `pp` and `*pp` are valid, and that `*pp` ends in a NUL.
     unsafe {
-        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
-        let input = first_bytes(*pp, cmd_bytes.len() + 1);
-        if let Some(matched) = checkforcmd_match(input, cmd_bytes, min) {
+        // Most commands differ at the second letter: do not look at the rest of those.
+        if min > 1 && **pp != 0 && Some(&*(*pp).add(1)) != cmd.get(1) {
+            return false;
+        }
+        let input = first_bytes(*pp, cmd.len() + 1);
+        if let Some(matched) = checkforcmd_match(input, cmd, min) {
             *pp = reovim_text_skipwhite((*pp).add(matched));
             true
         } else {

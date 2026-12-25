@@ -324,7 +324,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_cmd_get_command_name(a: &reovim_base::expand::Expand, b: N)
     -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_handle_did_throw();
-    pub fn reovim_upcall_l4e_cmd_checkforcmd(a: *mut *mut u8, b: U, c: N) -> B;
     pub safe fn reovim_upcall_l4e_cmd_set_ref_in_findfunc(a: N) -> B;
     pub fn reovim_upcall_l4e_cmd_exists(a: U) -> N;
     pub fn reovim_upcall_l4e_cmd_find_cmdline_var(a: U, b: *mut usize) -> isize;

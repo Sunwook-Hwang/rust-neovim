@@ -25,7 +25,6 @@ c!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (*mut u8, *mut *mut u8, *mut N) -> *m
 c!(reovim_upcall_l4e_cmd_get_arglist_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_get_command_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_handle_did_throw, ());
-c!(reovim_upcall_l4e_cmd_checkforcmd, (*mut *mut u8, U, N) -> B);
 c!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (N) -> B);
 c!(reovim_upcall_l4e_cmd_exists, (U) -> N);
 c!(reovim_upcall_l4e_cmd_find_cmdline_var, (U, *mut usize) -> isize);

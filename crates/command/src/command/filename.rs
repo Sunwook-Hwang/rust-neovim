@@ -855,7 +855,11 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) -> *mut u
         // The argument may end before the line now.
         let line_end = core::mem::replace(&mut e_ref.line_end, ptr::null_mut());
         if e_ref.argt & id(21) as u32 == 0 {
-            super::ex_docmd_retired::del_trailing_spaces(e_ref.arg);
+            // `p` is at the NUL that ends the argument now.
+            let length = p.offset_from(e_ref.arg) as usize;
+            reovim_base::text::clear_trailing_blanks(core::slice::from_raw_parts_mut(
+                e_ref.arg, length,
+            ));
         }
         line_end
     }

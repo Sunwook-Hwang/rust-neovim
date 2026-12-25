@@ -157,7 +157,6 @@ e_safe!(
     (),
     cm::ex_docmd_retired::handle_did_throw()
 );
-e!(reovim_upcall_l4e_cmd_checkforcmd, (a: *mut *mut u8, b: U, c: N) -> B, cm::arguments::reovim_cmd_checkforcmd(a, b, c));
 e_safe!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (a: N) -> B, cm::ex_docmd_retired::set_ref_in_findfunc(a));
 e!(reovim_upcall_l4e_cmd_exists, (a: U) -> N, cm::ex_docmd_retired::cmd_exists(a));
 e!(reovim_upcall_l4e_cmd_find_cmdline_var, (a: U, b: *mut usize) -> isize, cm::ex_docmd_retired::find_cmdline_var(a, b));

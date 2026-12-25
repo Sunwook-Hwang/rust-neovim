@@ -91,7 +91,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
             if *(*e).cmd == 0
                 && reovim_base::editor_globals::exmode_active()
                 && innermost_source((*e).ea_getline, (*e).cookie).0 == native::ex_getter()
-                && (*cursor()).line < lines()
+                && has_next_line()
             {
                 (*e).cmd = dispatch_native::exmode_plus();
                 plus = true;
@@ -124,9 +124,8 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
             let mut p = super::reovim_ex_range((*e).cmd);
             // Ordered rules preserve abbreviation precedence without allocating or crossing C for byte parsing.
             let mut matched = false;
-            let candidates = if may_be_modifier(*p) { MODIFIERS } else { &[] };
-            for (name, min, split, index) in candidates {
-                if *p == name[0] && reovim_cmd_checkforcmd(&raw mut (*e).cmd, name.as_ptr(), *min) {
+            for (name, min, split, index) in modifiers_starting_with(*p) {
+                if reovim_cmd_checkforcmd(&raw mut (*e).cmd, name, *min) {
                     if *split {
                         (*mods).split |= id(*index);
                     } else {
@@ -141,7 +140,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
             }
             match *p {
                 b'f' => {
-                    if !reovim_cmd_checkforcmd(&mut p, c"filter".as_ptr().cast(), 4) || ends(*p) {
+                    if !reovim_cmd_checkforcmd(&mut p, b"filter", 4) || ends(*p) {
                         break;
                     }
                     if *p == b'!' {
@@ -176,10 +175,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                     continue;
                 }
                 b'h' => {
-                    if p != (*e).cmd
-                        || !reovim_cmd_checkforcmd(&mut p, c"hide".as_ptr().cast(), 3)
-                        || ends(*p)
-                    {
+                    if p != (*e).cmd || !reovim_cmd_checkforcmd(&mut p, b"hide", 3) || ends(*p) {
                         break;
                     }
                     (*e).cmd = p;
@@ -187,7 +183,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                     continue;
                 }
                 b's' => {
-                    if !reovim_cmd_checkforcmd(&raw mut (*e).cmd, c"silent".as_ptr().cast(), 3) {
+                    if !reovim_cmd_checkforcmd(&raw mut (*e).cmd, b"silent", 3) {
                         break;
                     }
                     (*mods).flags |= id(15);
@@ -198,7 +194,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                     continue;
                 }
                 b't' => {
-                    if !reovim_cmd_checkforcmd(&mut p, c"tab".as_ptr().cast(), 3) {
+                    if !reovim_cmd_checkforcmd(&mut p, b"tab", 3) {
                         break;
                     }
                     if !skip_only {
@@ -215,22 +211,17 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                         if (*e).cmd.is_null() {
                             return 0;
                         }
-                        if nr == i32::MAX {
-                            (*mods).tab =
-                                current_tab_nr(reovim_base::live_state::current_tab()) + 1;
-                        } else {
-                            if nr < 0 || nr > current_tab_nr(None) {
-                                *error = parser_error_text(0);
-                                return 0;
-                            }
-                            (*mods).tab = nr + 1;
-                        }
+                        let Some(tab) = tab_after(nr) else {
+                            *error = parser_error_text(0);
+                            return 0;
+                        };
+                        (*mods).tab = tab;
                     }
                     (*e).cmd = p;
                     continue;
                 }
                 b'v' => {
-                    if !reovim_cmd_checkforcmd(&mut p, c"verbose".as_ptr().cast(), 4) {
+                    if !reovim_cmd_checkforcmd(&mut p, b"verbose", 4) {
                         break;
                     }
                     (*mods).verbose = if (*(*e).cmd).is_ascii_digit() {
@@ -274,38 +265,67 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
     }
 }
 
-const MODIFIERS: &[(&[u8], i32, bool, usize)] = &[
-    (b"aboveleft\0", 3, true, 0),
-    (b"belowright\0", 3, true, 1),
-    (b"browse\0", 3, false, 2),
-    (b"botright\0", 2, true, 3),
-    (b"confirm\0", 4, false, 4),
-    (b"keepmarks\0", 3, false, 5),
-    (b"keepalt\0", 5, false, 6),
-    (b"keeppatterns\0", 5, false, 7),
-    (b"keepjumps\0", 5, false, 8),
-    (b"horizontal\0", 3, true, 9),
-    (b"lockmarks\0", 3, false, 11),
-    (b"leftabove\0", 5, true, 0),
-    (b"noautocmd\0", 3, false, 12),
-    (b"noswapfile\0", 3, false, 13),
-    (b"rightbelow\0", 6, true, 1),
-    (b"sandbox\0", 3, false, 14),
-    (b"unsilent\0", 3, false, 17),
-    (b"vertical\0", 4, true, 18),
-    (b"topleft\0", 2, true, 19),
+/// A command modifier: its name, the shortest abbreviation, whether it sets a split flag, and which.
+type ModifierName = (&'static [u8], i32, bool, usize);
+/// Those with the same first letter are together, the one an abbreviation means first.
+const MODIFIERS: &[ModifierName] = &[
+    (b"aboveleft", 3, true, 0),
+    (b"belowright", 3, true, 1),
+    (b"browse", 3, false, 2),
+    (b"botright", 2, true, 3),
+    (b"confirm", 4, false, 4),
+    (b"horizontal", 3, true, 9),
+    (b"keepmarks", 3, false, 5),
+    (b"keepalt", 5, false, 6),
+    (b"keeppatterns", 5, false, 7),
+    (b"keepjumps", 5, false, 8),
+    (b"lockmarks", 3, false, 11),
+    (b"leftabove", 5, true, 0),
+    (b"noautocmd", 3, false, 12),
+    (b"noswapfile", 3, false, 13),
+    (b"rightbelow", 6, true, 1),
+    (b"sandbox", 3, false, 14),
+    (b"topleft", 2, true, 19),
+    (b"unsilent", 3, false, 17),
+    (b"vertical", 4, true, 18),
 ];
-/// The first letters of the names in `MODIFIERS`, one bit each: most commands have no modifier.
-const MODIFIER_INITIALS: u32 = {
-    let (mut set, mut i) = (0, 0);
+/// Where the names with each first letter begin and end in `MODIFIERS`. Every command that runs is
+/// looked up here, and most are no modifier.
+const MODIFIERS_BY_INITIAL: [(u8, u8); 26] = {
+    let mut ranges = [(0, 0); 26];
+    let mut i = 0;
     while i < MODIFIERS.len() {
-        set |= 1 << (MODIFIERS[i].0[0] - b'a');
+        let letter = (MODIFIERS[i].0[0] - b'a') as usize;
+        if ranges[letter].1 == 0 {
+            ranges[letter].0 = i as u8;
+        }
+        assert!(i == 0 || MODIFIERS[i - 1].0[0] <= MODIFIERS[i].0[0]);
         i += 1;
+        ranges[letter].1 = i as u8;
     }
-    set
+    ranges
 };
-fn may_be_modifier(first: u8) -> bool {
-    first.is_ascii_lowercase() && MODIFIER_INITIALS & 1 << (first - b'a') != 0
+fn modifiers_starting_with(first: u8) -> &'static [ModifierName] {
+    match MODIFIERS_BY_INITIAL.get(usize::from(first.wrapping_sub(b'a'))) {
+        Some(&(start, end)) => &MODIFIERS[usize::from(start)..usize::from(end)],
+        None => &[],
+    }
+}
+/// Whether the cursor is above the last line: an empty line typed in Ex mode goes to the next one.
+#[cold]
+#[inline(never)]
+fn has_next_line() -> bool {
+    crate::value::window::host::curwin_live()
+        .is_some_and(|window| window.read(win::CURSOR).line < lines())
+}
+/// The tab page `:tab` puts a window after, `nr` or, for `i32::MAX`, the current one.
+#[cold]
+#[inline(never)]
+fn tab_after(nr: i32) -> Option<i32> {
+    if nr == i32::MAX {
+        return Some(current_tab_nr(reovim_base::live_state::current_tab()) + 1);
+    }
+    (0..=current_tab_nr(None)).contains(&nr).then(|| nr + 1)
 }
 /// # Safety
 /// Address callbacks preserve Native search/mark state; buffer/window chains and Exarg remain live.

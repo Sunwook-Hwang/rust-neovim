@@ -481,9 +481,17 @@ fn trim_end_len(bytes: &[u8]) -> usize {
 #[inline(always)]
 pub unsafe fn reovim_text_trim_end(p: *mut u8) {
     // SAFETY: caller supplies a writable NUL-terminated string.
-    let slice = unsafe { core::slice::from_raw_parts_mut(p, length(p)) };
-    let n = trim_end_len(slice);
-    slice[n..].fill(0);
+    clear_trailing_blanks(unsafe { core::slice::from_raw_parts_mut(p, length(p)) });
+}
+
+/// Puts NULs in place of the blanks that end `text`; one after a backslash or CTRL-V stays.
+#[inline]
+pub fn clear_trailing_blanks(text: &mut [u8]) {
+    let kept = trim_end_len(text);
+    // Most texts end in no blank, and the arguments of most commands come through here.
+    for blank in &mut text[kept..] {
+        *blank = 0;
+    }
 }
 
 #[inline(always)]
@@ -1571,6 +1579,24 @@ pub fn getdigits_i32_bytes(bytes: &[u8], strict: bool, default: i32) -> (i32, us
         return (default, consumed);
     }
     (n as i32, consumed)
+}
+
+#[cfg(test)]
+mod trailing_blank_tests {
+    #[test]
+    fn trailing_blanks_become_nuls_but_not_an_escaped_one() {
+        for (text, left) in [
+            (&b"a b \t "[..], &b"a b\0\0\0"[..]),
+            (b"a\\  ", b"a\\ \0"),
+            (b"a\x16 ", b"a\x16 "),
+            (b"ab", b"ab"),
+            (b"", b""),
+        ] {
+            let mut text = text.to_vec();
+            super::clear_trailing_blanks(&mut text);
+            assert_eq!(text, left);
+        }
+    }
 }
 
 #[cfg(test)]

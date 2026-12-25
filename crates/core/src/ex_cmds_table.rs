@@ -16,13 +16,13 @@ include!(concat!(env!("OUT_DIR"), "/ex_cmds_defs.rs"));
 
 /// The first eight bytes of a command name as one number, with zeros behind a shorter name.
 const fn name_key(name: &[u8]) -> u64 {
-    let mut key = [0; 8];
+    let mut key = 0;
     let mut i = 0;
-    while i < name.len() && i < key.len() {
-        key[i] = name[i];
+    while i < name.len() && i < 8 {
+        key |= (name[i] as u64) << (8 * i);
         i += 1;
     }
-    u64::from_le_bytes(key)
+    key
 }
 
 /// [`name_key`] of every command. The table is searched for each command line that is executed.
