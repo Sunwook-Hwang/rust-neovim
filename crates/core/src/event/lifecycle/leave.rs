@@ -96,18 +96,13 @@ fn leave_buffers() {
 }
 
 fn vim_leave(pre: bool) {
-    // SAFETY: Queries and temporarily unblocks autocmds on the main thread so `VimLeave[Pre]` can run.
-    let blocked = unsafe {
-        let blocked = is_autocmd_blocked();
-        if blocked {
-            crate::autocmd::unblock_autocmds();
-        }
-        blocked
-    };
+    let blocked = is_autocmd_blocked();
+    if blocked {
+        crate::autocmd::unblock_autocmds();
+    }
     exit_vimleave(pre);
     if blocked {
-        // SAFETY: Restores previous autocmd-blocked state on the main thread.
-        unsafe { crate::autocmd::block_autocmds() };
+        crate::autocmd::block_autocmds();
     }
 }
 

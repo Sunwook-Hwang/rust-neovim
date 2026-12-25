@@ -243,8 +243,14 @@ pub(super) mod host_fns {
     // ── Autocmd / Regex / Parser / Write / Arena / Env ──────────────────────
     host_forward!(call autocommands(event: i32, fname: *mut u8, io: *mut u8, force: bool, buf: *mut c_void) -> bool => crate::autocmd::dispatch::reovim_autocmd_apply(event, fname, io, force, buf));
     pub use crate::autocmd::dispatch::reovim_autocmd_has_event as command_has_event;
-    host_forward!(call cmdpreview_block_events() => crate::autocmd::dispatch::reovim_autocmd_block());
-    host_forward!(call cmdpreview_unblock_events() => crate::autocmd::dispatch::reovim_autocmd_unblock());
+    #[inline]
+    pub fn cmdpreview_block_events() {
+        crate::autocmd::dispatch::reovim_autocmd_block();
+    }
+    #[inline]
+    pub fn cmdpreview_unblock_events() {
+        crate::autocmd::dispatch::reovim_autocmd_unblock();
+    }
     host_forward!(call cmdpreview_prepare_buffer(state: *mut c_void, buf: *mut c_void) => crate::autocmd::context::reovim_autocmd_prepare( state.cast(), buf, ));
     host_forward!(call cmdpreview_restore_buffer(state: *mut c_void) => crate::autocmd::context::reovim_autocmd_restore( state.cast(), ));
     host_forward!(call regex_execute(regmatch: *mut c_void, line: *const u8, col: i32) -> i32 => i32::from(crate::upcalls_l3::reovim_upcall_l3_regex_exec( regmatch.cast(), line, col, )));

@@ -249,8 +249,8 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l5i_st_virtual_active(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l5e_m_setpcmark();
-    pub fn reovim_upcall_ev_ac_block_autocmds();
-    pub fn reovim_upcall_ev_ac_unblock_autocmds();
+    pub safe fn reovim_upcall_ev_ac_block_autocmds();
+    pub safe fn reovim_upcall_ev_ac_unblock_autocmds();
     pub safe fn reovim_upcall_feat_fold_open_cursor();
     pub safe fn reovim_upcall_l2_undo_messaging() -> bool;
     pub safe fn reovim_upcall_l2_undo_msg_start();

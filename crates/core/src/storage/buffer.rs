@@ -211,10 +211,7 @@ pub extern "C" fn reovim_buffer_highest_number() -> i32 {
 fn buffer_no_write_live(buf: Option<LiveBuffer<'_>>, bang: bool) {
     let running = buf
         .and_then(LiveBuffer::terminal_channel)
-        .is_some_and(|ch| {
-            // SAFETY: `ch` is a live channel ID owned by `buf`'s terminal on the main thread.
-            unsafe { crate::event::channel::reovim_channel_job_running_native(ch) }
-        });
+        .is_some_and(|ch| crate::event::channel::reovim_channel_job_running_native(ch));
     super::buffer_retired::storage_no_write_error(no_write_error_code(running, bang));
 }
 

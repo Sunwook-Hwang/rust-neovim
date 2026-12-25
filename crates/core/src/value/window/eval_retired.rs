@@ -149,13 +149,10 @@ fn langmap_key_in_ascii_table(key: i32) -> Option<usize> {
 
 pub use crate::autocmd::retired::is_aucmd_win as reovim_window_aucmd;
 pub extern "C" fn reovim_window_block(block: bool) {
-    // SAFETY: Toggles autocmd blocking on the main thread.
-    unsafe {
-        if block {
-            block_autocmds();
-        } else {
-            unblock_autocmds();
-        }
+    if block {
+        block_autocmds();
+    } else {
+        unblock_autocmds();
     }
 }
 pub unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {

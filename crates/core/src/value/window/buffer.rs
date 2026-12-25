@@ -1398,8 +1398,7 @@ fn no_write_message_buf(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
         return;
     };
     let running = b.terminal_channel().is_some_and(|id| {
-        // SAFETY: Main-thread channel job status query for a live terminal channel ID.
-        unsafe { super::host::job_running(id) }
+        super::host::job_running(id)
     });
     super::host::modified_buffer_error(running, Some(b.number()));
 }
