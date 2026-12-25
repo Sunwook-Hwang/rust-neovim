@@ -5,6 +5,7 @@ pub mod evaluator;
 pub(crate) mod safe_tv;
 pub mod text;
 use crate::grapheme::reovim_cluster_len;
+use crate::value::list_items::Items;
 use crate::value::list_walk::ListWalk;
 use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
@@ -1098,6 +1099,10 @@ fn count_list(list_val: &Value, needle: &Value, index: i64, ic: bool) -> i64 {
         safe_tv::emit_number_error(list_index_err_fmt(), index);
         return 0;
     };
+    // Only a Number equals a Number.
+    if let Some(number) = needle.as_number() {
+        return iter.filter(|item| item.as_number() == Some(number)).count() as i64;
+    }
     iter.filter(|item| values_equal(item, needle, ic)).count() as i64
 }
 fn count_dict(dict_val: &Value, needle: &Value, ic: bool) -> i64 {
@@ -1262,11 +1267,16 @@ pub(crate) fn max_min(_e: &ExpressionFrame, tv: &Value, ret: &mut Value, maximum
     let mut has_value = false;
     let mut error = false;
     let mut visit = |value: &Value| {
-        let (i, err) = safe_tv::get_number_checked(value);
-        if err {
-            error = true;
-            return ControlFlow::Break(());
-        }
+        let i = match value.as_number() {
+            Some(i) => i,
+            None => match safe_tv::get_number_checked(value) {
+                (i, false) => i,
+                (_, true) => {
+                    error = true;
+                    return ControlFlow::Break(());
+                }
+            },
+        };
         has_value = true;
         if if maximum { i > n } else { i < n } {
             n = i;
@@ -1475,16 +1485,26 @@ pub fn reovim_f_index(args: &mut [Value], ret: &mut Value) {
     let Some(iter) = list_values_from(&args[0], idx) else {
         return;
     };
-    let found = iter.try_each(|value| {
-        if values_equal(value, &args[1], ic) {
-            return ControlFlow::Break(idx);
-        }
-        idx = idx.wrapping_add(1);
-        ControlFlow::Continue(())
-    });
-    if let ControlFlow::Break(at) = found {
+    // Only a Number equals a Number.
+    let found = match args[1].as_number() {
+        Some(number) => find_from(iter, idx, |value| value.as_number() == Some(number)),
+        None => find_from(iter, idx, |value| values_equal(value, &args[1], ic)),
+    };
+    if let Some(at) = found {
         safe_tv::set_number(ret, i64::from(at));
     }
+}
+/// The index of the first value that `is_it` accepts; that of the first one in `values` is `at`.
+#[inline]
+fn find_from(values: Items<'_>, mut at: i32, is_it: impl Fn(&Value) -> bool) -> Option<i32> {
+    let found = values.try_each(|value| {
+        if is_it(value) {
+            return ControlFlow::Break(());
+        }
+        at = at.wrapping_add(1);
+        ControlFlow::Continue(())
+    });
+    found.is_break().then_some(at)
 }
 pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
     let (n, _error) = safe_tv::get_number_checked(&args[1]);
