@@ -385,8 +385,7 @@ pub unsafe extern "C" fn reovim_highlight_attr_set_all() {
                 g.rgb_sp = normal_bg;
             }
         });
-        // SAFETY: `index` is within `0..host::groups_len()`.
-        unsafe { set_attr(index) };
+        set_attr(index);
         index += 1;
     }
 }
@@ -649,7 +648,7 @@ pub fn reovim_set_gui_color(
     }
     *color != old_color || *color_index != old_index
 }
-pub unsafe extern "C" fn set_attr(index: i32) {
+pub extern "C" fn set_attr(index: i32) {
     let g = host::get_group(index);
     let attrs = crate::highlight::HlAttrs {
         rgb_ae_attr: g.gui,
@@ -668,8 +667,6 @@ pub unsafe extern "C" fn set_attr(index: i32) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
     }
 }
-/// # Safety
-/// Index names a live native highlight group.
 pub use set_attr as reovim_set_hl_attr;
 fn has_highlight_attr(attr: i32, flag: i32) -> bool {
     if flag & 0x38 != 0 {
@@ -789,10 +786,7 @@ pub unsafe extern "C" fn reovim_highlight_color(id: i32, what: *const u8, mode: 
 }
 /// Builds temporary group `count + index` from `id` relative to `status` on top
 /// of `alternate` (or the `hlf` builtin attr) and returns its attr.
-///
-/// # Safety
-/// `host::highlight_attrs()` must be valid at `hlf`.
-pub unsafe extern "C" fn reovim_combine_stl_hlt(
+pub extern "C" fn reovim_combine_stl_hlt(
     id: i32,
     status: i32,
     alternate: i32,
@@ -800,7 +794,13 @@ pub unsafe extern "C" fn reovim_combine_stl_hlt(
     index: i32,
     hlf: i32,
 ) -> i32 {
-    // SAFETY: `host::highlight_attrs()` is valid at `hlf`.
+    if alternate == 0 {
+        assert!(
+            (0..host::builtin_count()).contains(&hlf),
+            "hlf index out of bounds"
+        );
+    }
+    // SAFETY: `hlf` is bounds-checked above when `alternate == 0`, and `count + index + 1` is populated below.
     unsafe {
         let mut destination = if alternate == 0 {
             let mut g = Group::zeroed();
@@ -1424,19 +1424,14 @@ pub unsafe extern "C" fn reovim_highlight_changed() {
         crate::decoration::reovim_decor_provider_invalidate_hl();
     }
 }
-pub unsafe extern "C-unwind" fn list_highlight() {
-    // SAFETY: Native message and UI flush callbacks remain live during highlight listing.
-    unsafe {
-        for i in (0..10).rev() {
-            boundary::reovim_group_highlight_list_two(i, host::display_highlight());
-        }
-        for _ in 0..40 {
-            boundary::reovim_group_highlight_list_two(99, 0);
-        }
+pub extern "C-unwind" fn list_highlight() {
+    for i in (0..10).rev() {
+        boundary::reovim_group_highlight_list_two(i, host::display_highlight());
+    }
+    for _ in 0..40 {
+        boundary::reovim_group_highlight_list_two(99, 0);
     }
 }
-/// # Safety
-/// Host references native message services and highlight state.
 pub use list_highlight as reovim_highlight_list;
 #[derive(Debug, PartialEq, Eq)]
 struct HighlightCmdContext {
@@ -1905,9 +1900,7 @@ pub use self::list_argument as reovim_highlight_list_arg;
 /// # Safety
 /// ID names a native highlight group and message services remain live.
 pub use self::list_header as reovim_syn_list_header;
-/// # Safety
-/// ID names a live native group; message callbacks obey native listing lifetime rules.
-pub unsafe extern "C" fn reovim_highlight_list_one(id: i32) {
+pub extern "C" fn reovim_highlight_list_one(id: i32) {
     // SAFETY: `id` names a live highlight group and message/eval callbacks are safe on the main thread.
     unsafe {
         let g = host::get_group(id - 1);

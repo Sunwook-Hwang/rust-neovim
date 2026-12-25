@@ -29,16 +29,14 @@ pub extern "C" fn reovim_group_highlight_group_name(index: i32) -> *mut u8 {
 pub extern "C" fn reovim_group_highlight_link_id(index: i32) -> i32 {
     super::group_link(index)
 }
-/// # Safety
-/// Count follows the Native list pacing range; host services obey message lifetimes.
-pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
+pub extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
     const LIST_PROGRESS: &[u8] = b"N \x08I \x08!  \x08";
     let offset = (count / 11).clamp(0, LIST_PROGRESS.len() as i32) as usize;
-    // SAFETY: the message and UI hosts are live.
+    crate::message::msg_puts_hl_bytes(&LIST_PROGRESS[offset..], id, false);
+    crate::message::reovim_msg_clr_eos();
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+    // SAFETY: Delay helper is invoked on the main editor thread.
     unsafe {
-        crate::message::msg_puts_hl_bytes(&LIST_PROGRESS[offset..], id, false);
-        crate::message::reovim_msg_clr_eos();
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         super::retired::os_delay(
             if count == 99 {
                 40
