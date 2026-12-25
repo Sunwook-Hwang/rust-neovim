@@ -1990,8 +1990,15 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
         )
     }
 }
-/// Replaces line `n` of the current buffer by `text`, which holds no NUL. False when there is no
-/// such line.
+/// The text of a stored line, which ends at the first NUL. The last line of a file read with
+/// `++bad=drop` can have more bytes: those that were dropped are behind a NUL and count in the
+/// length of the line (line2byte()) until something replaces it.
+pub fn line_text(line: &[u8]) -> &[u8] {
+    &line[..memchr::memchr(0, line).unwrap_or(line.len())]
+}
+
+/// Replaces line `n` of the current buffer by `text`, which holds no NUL (`line_text`). False when
+/// there is no such line.
 pub fn replace_current_line(n: i32, text: &[u8]) -> bool {
     replace_same_len_in_place(n, text)
         || current_live_mut()

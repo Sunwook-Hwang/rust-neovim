@@ -16,7 +16,7 @@ use crate::{
     allocation::reovim_xfree,
     regex::Pos,
     startup::globals_retired::{search_match_endcol, search_match_lines},
-    storage::memline::{native::with_buf_line, replace_current_line},
+    storage::memline::{line_text, native::with_buf_line, replace_current_line},
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::{editor_globals, option_values::LAZYREDRAW};
@@ -175,7 +175,7 @@ impl Question<'_> {
         LAZYREDRAW.set(false);
         let mut longer = 0;
         let original = self.so_far.as_ref().map(|so_far| {
-            let original = with_buf_line(live_buffer(), self.line, <[u8]>::to_vec);
+            let original = with_buf_line(live_buffer(), self.line, |line| line_text(line).to_vec());
             longer = so_far.len() as i32 - original.len() as i32;
             move_cursor(|cursor| cursor.col += longer);
             replace_current_line(self.line, so_far);

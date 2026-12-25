@@ -4799,11 +4799,13 @@ safe_kernel!(skip_to_start,(c:i32,col:&mut i32)->i32, {
         if *col >= total_len {
             ptr::null_mut()
         } else {
-            cstrchr_known_len(
-                (*r).line.offset(*col as isize),
-                (total_len - *col) as usize,
-                c,
-            )
+            let from = (*r).line.offset(*col as isize);
+            let p = cstrchr_known_len(from, (total_len - *col) as usize, c);
+            let in_text = !p.is_null() && {
+                let skipped = core::slice::from_raw_parts(from, p.offset_from(from) as usize);
+                memchr::memchr(0, skipped).is_none()
+            };
+            if in_text { p } else { ptr::null_mut() }
         }
     } else {
         cstrchr((*r).line.offset(*col as isize), c)
@@ -4919,6 +4921,19 @@ fn match_literal_tail_slice(haystack: &[u8], needle: &[u8], ic: bool) -> Option<
     Some(b)
 }
 
+/// What `find` finds in the text of a stored line, which ends at the first NUL: the last line of a
+/// file read with `++bad=drop` has bytes behind one. Only what precedes a match is searched for it.
+fn find_in_text(
+    line: &[u8],
+    find: impl Fn(&[u8]) -> Option<(usize, usize)>,
+) -> Option<(usize, usize)> {
+    let found = find(line)?;
+    match memchr::memchr(0, &line[..found.0]) {
+        None => Some(found),
+        Some(end) => find(&line[..end]),
+    }
+}
+
 /// Finds the first place in `line` where the character `first` and then `text` match, and returns
 /// its start and end. A composing character may not follow.
 fn find_literal(
@@ -4976,7 +4991,10 @@ safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
     let from_text = r.line.offset(from as isize);
     let mut found = if r.single.is_null() {
         let len = usize::try_from(line_len(r.line_number) - from).ok()?;
-        set.find(core::slice::from_raw_parts(from_text, len), r.ic)?
+        find_in_text(core::slice::from_raw_parts(from_text, len), |text| {
+            set.find(text, r.ic).map(|at| (at, at))
+        })?
+        .0
     } else {
         terminated::settle(from_text, |text| set.find(text, r.ic).map(|at| (at, at)))?
     };
@@ -5014,7 +5032,7 @@ safe_kernel!(find_match_text,(start:&mut i32,first:i32,text:&core::ffi::CStr)->i
     let find = |line: &[u8]| find_literal(line, first, text.to_bytes(), ic, arabic);
     let found = if (*r).single.is_null() {
         let len = line_len((*r).line_number) - *start;
-        find(core::slice::from_raw_parts(from, len as usize))
+        find_in_text(core::slice::from_raw_parts(from, len as usize), find)
     } else {
         terminated::settle(from, |line| find(line).map(|(start, end)| (end, (start, end))))
     };

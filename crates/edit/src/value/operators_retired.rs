@@ -128,7 +128,6 @@ pub(crate) use crate::storage::memline::native::ml_get_len;
 pub(crate) use crate::storage::memline::native::ml_get_pos;
 pub(crate) use crate::storage::memline::native::ml_get_pos_len;
 use crate::storage::memline::native::ml_replace;
-use crate::storage::memline::native::ml_replace_len;
 use crate::storage::undo::retired::entry_u_clearline as u_clearline;
 pub(crate) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(crate) use crate::storage::undo::retired::entry_u_save_cursor as u_save_cursor;

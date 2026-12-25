@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     storage::{
-        memline::{native::with_buf_line, replace_current_line},
+        memline::{line_text, native::with_buf_line, replace_current_line},
         parallel_search::{
             LineHit, ScanOutcome, SimplePatKind, SimplePattern, scan_matching_lines,
         },
@@ -113,7 +113,7 @@ pub(super) fn substitute_text(
     {
         let mut replaced = false;
         let matched = with_buf_line(live_buffer(), line, |text| {
-            replace.replace(text, &mut out, || {
+            replace.replace(line_text(text), &mut out, || {
                 // CTRL-C ends the line after the match that is found next, as in nvim.
                 if replaced {
                     line_breakcheck();

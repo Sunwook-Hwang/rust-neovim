@@ -282,6 +282,9 @@ impl NewLines<'_> {
         if index + 1 == self.texts.len() {
             line.extend_from_slice(self.suffix);
         }
+        if !(self.prefix.is_empty() && self.suffix.is_empty()) {
+            line.truncate(memline::line_text(line).len());
+        }
         line.push(0);
     }
 }

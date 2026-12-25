@@ -165,11 +165,10 @@ fn with_equalprg_bytes<R>(f: impl FnOnce(&[u8]) -> R) -> R {
 
 #[inline]
 fn ml_replace_line(lnum: i32, line: XmallocLineBuf) {
-    let len = line.len();
     let newp = line.into_xmalloc_cstr();
-    // SAFETY: `newp` is a freshly allocated NUL-terminated `xmalloc` buffer transferred to `ml_replace_len`.
+    // SAFETY: `newp` is a freshly allocated NUL-terminated `xmalloc` buffer transferred to `ml_replace`.
     unsafe {
-        let _ = crate::storage::memline::native::ml_replace_len(lnum, newp, len, false);
+        let _ = crate::storage::memline::native::ml_replace(lnum, newp, false);
     }
 }
 

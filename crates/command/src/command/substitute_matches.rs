@@ -12,7 +12,7 @@ use super::{
 use crate::{
     decoration::MarkPos,
     storage::{
-        memline::{native::with_buf_line, replace_current_line},
+        memline::{line_text, native::with_buf_line, replace_current_line},
         undo::reovim_undo_save_range,
     },
     upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
@@ -137,7 +137,7 @@ impl LineEdit {
         let text = &mut self.text;
         with_buf_line(live_buffer(), self.source, |line| {
             text.clear();
-            text.extend_from_slice(line);
+            text.extend_from_slice(line_text(line));
         });
         self.loaded = true;
     }
