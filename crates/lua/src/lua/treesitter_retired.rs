@@ -251,7 +251,6 @@ extern "C-unwind" fn tslua_get_minimum_language_version(lua: crate::lua::stack::
 
 static parser_meta: &[runtime::RawLuaMethod] = &[
     (c"__gc", reovim_ts_parser_gc),
-    (c"__tostring", reovim_ts_parser_tostring),
     (c"parse", reovim_ts_parser_parse),
     (c"reset", reovim_ts_parser_reset),
     (c"set_included_ranges", reovim_ts_parser_set_ranges),
@@ -260,20 +259,22 @@ static parser_meta: &[runtime::RawLuaMethod] = &[
     (c"_logger", reovim_ts_parser_get_logger),
 ];
 
+static parser_safe_meta: &[runtime::SafeLuaMethod] = &[(c"__tostring", reovim_ts_parser_tostring)];
+
 static tree_meta: &[runtime::RawLuaMethod] = &[
     (c"__gc", reovim_ts_tree_gc),
-    (c"__tostring", reovim_ts_tree_tostring),
     (c"root", reovim_ts_tree_root),
     (c"edit", reovim_ts_tree_edit),
     (c"included_ranges", reovim_ts_tree_get_ranges),
     (c"copy", reovim_ts_tree_copy),
 ];
 
+static tree_safe_meta: &[runtime::SafeLuaMethod] = &[(c"__tostring", reovim_ts_tree_tostring)];
+
 static node_meta: &[runtime::RawLuaMethod] = &[
     (c"__tostring", reovim_ts_node_tostring),
     (c"__eq", reovim_ts_node_eq),
     (c"__len", reovim_ts_node_child_count),
-    (c"id", reovim_ts_node_id),
     (c"range", reovim_ts_node_range),
     (c"start", reovim_ts_node_start),
     (c"end_", reovim_ts_node_end),
@@ -308,18 +309,21 @@ static node_meta: &[runtime::RawLuaMethod] = &[
     (c"prev_named_sibling", reovim_ts_node_prev_named_sibling),
     (c"named_children", reovim_ts_node_named_children),
     (c"root", reovim_ts_node_root),
-    (c"tree", reovim_ts_node_tree),
     (c"byte_length", reovim_ts_node_byte_length),
     (c"equal", reovim_ts_node_equal),
 ];
 
+static node_safe_meta: &[runtime::SafeLuaMethod] =
+    &[(c"id", reovim_ts_node_id), (c"tree", reovim_ts_node_tree)];
+
 static query_meta: &[runtime::RawLuaMethod] = &[
     (c"__gc", reovim_ts_query_gc),
-    (c"__tostring", reovim_ts_query_tostring),
     (c"inspect", reovim_ts_query_inspect),
     (c"disable_capture", reovim_ts_query_disable_capture),
     (c"disable_pattern", reovim_ts_query_disable_pattern),
 ];
+
+static query_safe_meta: &[runtime::SafeLuaMethod] = &[(c"__tostring", reovim_ts_query_tostring)];
 
 static querycursor_meta: &[runtime::RawLuaMethod] = &[
     (c"remove_match", reovim_ts_querycursor_remove_match),
@@ -337,26 +341,32 @@ static reovim_ts_metas: [runtime::Meta; 6] = [
     runtime::Meta {
         name: c"treesitter_parser",
         functions: parser_meta,
+        safe_functions: parser_safe_meta,
     },
     runtime::Meta {
         name: c"treesitter_tree",
         functions: tree_meta,
+        safe_functions: tree_safe_meta,
     },
     runtime::Meta {
         name: c"treesitter_node",
         functions: node_meta,
+        safe_functions: node_safe_meta,
     },
     runtime::Meta {
         name: c"treesitter_query",
         functions: query_meta,
+        safe_functions: query_safe_meta,
     },
     runtime::Meta {
         name: c"treesitter_querycursor",
         functions: querycursor_meta,
+        safe_functions: &[],
     },
     runtime::Meta {
         name: c"treesitter_querymatch",
         functions: querymatch_meta,
+        safe_functions: &[],
     },
 ];
 

@@ -6,7 +6,7 @@ pub(crate) use crate::ffi::treesitter::{
 pub use crate::ffi::treesitter::{Logger, Node, Point, QueryMatch, Range};
 use crate::ffi::{
     libc_ext::abort,
-    luajit::{lua_getfenv, lua_setfenv},
+    luajit::lua_setfenv,
     treesitter::{
         ts_node_child, ts_node_child_count, ts_node_child_with_descendant,
         ts_node_descendant_for_point_range, ts_node_end_byte, ts_node_end_point, ts_node_eq,
@@ -68,8 +68,8 @@ static TS_META_REFS: [AtomicI32; 6] = [
     AtomicI32::new(LUA_NOREF),
 ];
 
-pub(super) fn set_meta_ref(state: *mut State, index: usize, reference: i32) {
-    TS_META_STATE.store(state, Ordering::Relaxed);
+pub(super) fn set_meta_ref(lua: LuaStack, index: usize, reference: i32) {
+    TS_META_STATE.store(lua.as_ptr(), Ordering::Relaxed);
     if let Some(slot) = TS_META_REFS.get(index) {
         slot.store(reference, Ordering::Relaxed);
     }
@@ -172,12 +172,11 @@ binding!(reovim_ts_node_equal, (s), {
     lua.push_bool(ts_node_eq(a, b));
     1
 });
-binding!(reovim_ts_node_id, (s), {
-    let lua = LuaStack::from_raw(s);
+pub extern "C-unwind" fn reovim_ts_node_id(lua: LuaStack) -> i32 {
     let n = node_check(lua, 1);
     lua.push_bytes(&(n.id as usize).to_ne_bytes());
     1
-});
+}
 binding!(reovim_ts_node_range, (s), {
     let lua = LuaStack::from_raw(s);
     let n = node_check(lua, 1);
@@ -275,13 +274,12 @@ binding!(reovim_ts_node_root, (s), {
     push_node(lua, root, 1);
     1
 });
-binding!(reovim_ts_node_tree, (s), {
-    let lua = LuaStack::from_raw(s);
+pub extern "C-unwind" fn reovim_ts_node_tree(lua: LuaStack) -> i32 {
     node_check(lua, 1);
-    lua_getfenv(s, 1);
+    lua.get_fenv(1);
     lua.raw_geti(2, 1);
     1
-});
+}
 binding!(reovim_ts_node_byte_length, (s), {
     let lua = LuaStack::from_raw(s);
     let n = node_check(lua, 1);
@@ -639,10 +637,10 @@ binding!(reovim_ts_tree_gc, (s), {
     retired::reaper_delete_tree(OwnedTsTree::from_raw(t.cast_mut()));
     0
 });
-binding!(reovim_ts_tree_tostring, (s), {
-    LuaStack::from_raw(s).push_cstr(c"<tree>");
+pub extern "C-unwind" fn reovim_ts_tree_tostring(lua: LuaStack) -> i32 {
+    lua.push_cstr(c"<tree>");
     1
-});
+}
 binding!(reovim_ts_tree_root, (s), {
     let lua = LuaStack::from_raw(s);
     let t = tree(lua);
@@ -745,10 +743,10 @@ binding!(reovim_ts_tree_get_ranges, (s), {
     push_ranges(lua, slice, bytes);
     1
 });
-binding!(reovim_ts_parser_tostring, (s), {
-    LuaStack::from_raw(s).push_cstr(c"<parser>");
+pub extern "C-unwind" fn reovim_ts_parser_tostring(lua: LuaStack) -> i32 {
+    lua.push_cstr(c"<parser>");
     1
-});
+}
 binding!(reovim_ts_parser_reset, (s), {
     let p = reovim_ts_parser_check(LuaStack::from_raw(s), 1);
     ts_parser_reset(p);
@@ -960,10 +958,10 @@ binding!(reovim_ts_query_gc, (s), {
     ts_query_delete(q);
     0
 });
-binding!(reovim_ts_query_tostring, (s), {
-    LuaStack::from_raw(s).push_cstr(c"<query>");
+pub extern "C-unwind" fn reovim_ts_query_tostring(lua: LuaStack) -> i32 {
+    lua.push_cstr(c"<query>");
     1
-});
+}
 binding!(reovim_ts_query_disable_capture, (s), {
     let lua = LuaStack::from_raw(s);
     let q = reovim_ts_query_check(lua, 1);

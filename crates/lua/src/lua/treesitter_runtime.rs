@@ -4,10 +4,12 @@ pub type RawLuaMethod = (
     &'static CStr,
     unsafe extern "C-unwind" fn(*mut State) -> i32,
 );
+pub type SafeLuaMethod = (&'static CStr, crate::lua::stack::SafeLuaFn);
 
 pub struct Meta {
     pub(super) name: &'static CStr,
     pub(super) functions: &'static [RawLuaMethod],
+    pub(super) safe_functions: &'static [SafeLuaMethod],
 }
 pub struct Registration {
     pub(super) name: &'static CStr,
@@ -76,13 +78,14 @@ pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
             for &(fname, func) in m.functions {
                 lua.register_raw_fn(-2, fname, func);
             }
+            lua.register_fns(m.safe_functions);
             lua.push_value(-1);
             lua.set_field(-2, c"__index");
         }
         lua.pop(1);
         lua.get_field(-10000, m.name);
         let reference = lua.ref_registry(-10000);
-        set_meta_ref(state, idx, reference);
+        set_meta_ref(lua, idx, reference);
     }
     for r in retired::registrations() {
         lua.push_cclosure(r.callback, 0);
