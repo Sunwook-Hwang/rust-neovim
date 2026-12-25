@@ -63,11 +63,6 @@ impl<'a> SpellBlock<'a> {
         self.0.read_cstr_bytes(synblock::SPELL_FILE)
     }
 
-    /// `'spellfile'` for code that walks the C string.
-    pub fn spellfile_ptr(&self) -> *mut u8 {
-        self.0.read(synblock::SPELL_FILE)
-    }
-
     /// The flags of `'spelloptions'`.
     pub fn options(&self) -> u32 {
         self.0.read(synblock::SPELL_OPTIONS)

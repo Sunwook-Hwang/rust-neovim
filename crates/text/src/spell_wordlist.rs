@@ -133,7 +133,6 @@ pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
     let len = word_bytes.len() as i32;
     // SAFETY: `word_z` is NUL-terminated for all FFI upcalls on the main editor thread.
     unsafe {
-        let get_spellfile = || SpellBlock::current().spellfile_ptr();
         let mut buffer: *mut c_void = ptr::null_mut();
         let mut new_spf = false;
         let mut fnamebuf = vec![0u8; MAXPATHL];
@@ -157,15 +156,16 @@ pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
             }
         } else {
             // If 'spellfile' isn't set figure out a good default value.
-            if *get_spellfile() == 0 {
+            if SpellBlock::current().spellfile().is_empty() {
                 init_spellfile();
                 new_spf = true;
             }
-            if *get_spellfile() == 0 {
+            let block = SpellBlock::current();
+            let spellfile = block.spellfile();
+            if spellfile.is_empty() {
                 reovim_spell_wordlist_message(M_NOTSET, ptr::null(), ptr::null(), 0, 0);
                 return;
             }
-            let spellfile = CStr::from_ptr(get_spellfile().cast()).to_bytes();
             let entry = usize::try_from(idx - 1)
                 .ok()
                 .and_then(|nr| option_parts(spellfile).at_most(MAXPATHL - 1).nth(nr));
@@ -200,8 +200,6 @@ pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
                     if fpos_next < 0 {
                         break; // should never happen
                     }
-                    let n = len as usize;
-                    let word_bytes = core::slice::from_raw_parts(word, n);
                     if matches_wordlist_entry(&line, word_bytes) {
                         // Found duplicate word. Remove it by writing a '#' at the start of
                         // the line. Mixing reading and writing doesn't work for all systems,
@@ -265,8 +263,7 @@ pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
             if fd.is_null() {
                 reovim_spell_wordlist_message(M_NOTOPEN, fname, ptr::null(), 0, 0);
             } else {
-                let text = CStr::from_ptr(word.cast()).to_bytes();
-                let text = &text[..text.len().min(len as usize)];
+                let text = word_bytes.split(|&b| b == 0).next().unwrap_or(word_bytes);
                 let suffix: &[u8] = if what == SPELL_ADD_BAD {
                     b"/!\n"
                 } else if what == SPELL_ADD_RARE {
