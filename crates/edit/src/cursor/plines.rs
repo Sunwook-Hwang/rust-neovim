@@ -853,7 +853,12 @@ fn compute_vvcol_offsets(extra: i32, char_cells: Option<i32>) -> (i32, i32) {
 }
 
 #[inline]
-fn vcol_cache_key(win: LiveWindow<'_>, lnum: i32, tabstop: bool) -> Option<VcolCacheKey> {
+fn vcol_cache_key(
+    win: LiveWindow<'_>,
+    lnum: i32,
+    line_len: usize,
+    tabstop: bool,
+) -> Option<VcolCacheKey> {
     let b = win_buffer(win);
     let view_width = win.read(win::VIEW_WIDTH);
     let wrap = win.read(win::WRAP) != 0 && view_width != 0;
@@ -882,7 +887,7 @@ fn vcol_cache_key(win: LiveWindow<'_>, lnum: i32, tabstop: bool) -> Option<VcolC
         flush_count: b.read(buf::FLUSH_COUNT),
         memline_gen: crate::storage::memline::edit_generation(),
         lnum,
-        line_len: buf_line_len(b, lnum),
+        line_len: line_len as i32,
         tabstop,
         ts: b.read(buf::TABSTOP_VALUE),
         list,
@@ -901,7 +906,9 @@ pub fn vcol(
     cursor: Option<&mut i32>,
     end: Option<&mut i32>,
 ) {
-    let text = line(win, pos.line);
+    let (text, line_len) = with_buf_line_cstr(win_buffer(win), pos.line, |line| {
+        (line.as_ptr().cast_mut(), line.len() - 1)
+    });
     let end_col = pos.col;
     let mut scratch = crate::input::empty_character_size_context(win);
     let fast_type = init(&mut scratch, pos.line, text);
@@ -916,7 +923,7 @@ pub fn vcol(
     let mut cache_key = None;
     let mut next_cp_byte: i32 = VCOL_CHECKPOINT_STRIDE;
     if fast_type && end_col >= VCOL_CHECKPOINT_STRIDE {
-        cache_key = vcol_cache_key(win, pos.line, ctx.tabstop);
+        cache_key = vcol_cache_key(win, pos.line, line_len, ctx.tabstop);
         if let Some(key) = cache_key {
             (start_byte, col, next_cp_byte) =
                 VCOL_CACHE.with(|cell| cell.borrow_mut().prepare_for_col(key, end_col));
@@ -959,10 +966,18 @@ pub fn vcol(
                     }
                     break;
                 }
-                // ASCII run fast path: skip `fast_impl` and grapheme clustering for printable ASCII.
-                if (0x20..0x7f).contains(&b) && *p.add(1) < 0x80 {
-                    p = p.add(1);
-                    col += 1;
+                // A run of printable ASCII up to the next stop takes a cell for each byte.
+                let stop = if cache_key.is_some() {
+                    end_col.min(next_cp_byte)
+                } else {
+                    end_col
+                };
+                let at = cur_byte as usize;
+                let limit = (stop as usize).min(line_len) - at;
+                let run = crate::render::scan_printable_ascii_swar::<false>(p, limit);
+                if run > 0 {
+                    p = p.add(run);
+                    col += run as i32;
                     continue;
                 }
                 let step_ci = crate::render::char_info(p);
