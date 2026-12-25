@@ -361,13 +361,7 @@ impl<'a> SearchTarget<'a> {
 #[inline]
 fn with_line<R>(win: LiveWindow<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
     let buf = win.buffer().expect("live window buffer");
-    // SAFETY: `buf` is a live `buf_T` on the main editor thread; the line has `len.max(0)` bytes
-    // that stay valid across `f` (no closure of this file calls memline).
-    let line_bytes = unsafe {
-        let (text, len) = memline::ml_get_with_length(buf.as_ptr(), n);
-        core::slice::from_raw_parts(text, len.max(0) as usize)
-    };
-    f(line_bytes)
+    memline::native::with_buf_line(buf, n, f)
 }
 
 fn cluster_len(bytes: &[u8]) -> i32 {
