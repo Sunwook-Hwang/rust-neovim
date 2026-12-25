@@ -44,7 +44,7 @@ pub(super) use crate::value::cindent::retired::{
 };
 use crate::value::expression::evaluator::vars::set_vim_var_nr;
 pub(crate) use crate::value::expression::tv_get_lnum;
-use crate::value::operators::retired::shift_line;
+use crate::value::operators::shift_line;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;
 
 #[inline]

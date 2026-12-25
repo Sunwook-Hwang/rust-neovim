@@ -608,10 +608,7 @@ pub fn reovim_nv_addsub(cap: &mut Command) {
             let g_arg = cap.argument != 0;
             with_operator_mut(cap, |o| {
                 o.operation = op;
-                // SAFETY: `o` is a live `OperatorArguments` (`oparg_T`) for the duration of `op_addsub`.
-                unsafe {
-                    retired::op_addsub((o as *mut OperatorArguments).cast(), count_one, g_arg);
-                }
+                crate::value::operators::op_addsub(o, count_one, g_arg);
                 o.operation = OP_NOP;
             });
         }

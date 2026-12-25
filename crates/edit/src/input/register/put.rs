@@ -6,7 +6,7 @@ use crate::{
     value::{
         indent, indent_options,
         mbyte::{Position, utf_head_off_slice},
-        operators::{XmallocLineBuf, reovim_adjust_cursor_eol as adjust_eol},
+        operators::{XmallocLineBuf, adjust_cursor_eol as adjust_eol},
     },
 };
 use core::ptr;

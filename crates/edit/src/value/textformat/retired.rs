@@ -58,7 +58,7 @@ pub(super) use crate::value::marks::retired::entry_mark_col_adjust as mark_col_a
 pub(super) use crate::value::mbyte::retired::{
     utf_allow_break, utf_allow_break_before, utf_iscomposing_first, utf_ptr2char,
 };
-pub(super) use crate::value::operators::retired::do_join;
+pub(super) use crate::value::operators::do_join;
 pub(super) use crate::value::window::retired::win_fdccol_count;
 
 pub(super) use crate::message::reovim_msgmore as msgmore;

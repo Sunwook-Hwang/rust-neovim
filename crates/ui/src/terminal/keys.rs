@@ -7,7 +7,7 @@ use crate::{
     },
     input::buffer::{OperatorArguments, ins_char_typebuf, ungetchars},
     screen::redraw_later,
-    value::operators::direct::clear_oparg,
+    value::operators::clear_oparg,
 };
 
 const fn key(first: u8, second: u8) -> i32 {

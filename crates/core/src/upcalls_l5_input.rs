@@ -1,5 +1,6 @@
 //! Link-time downcalls from L1–L4 into L5 (`value::normal_mode` and `input`).
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
+use crate::value::abi_types::OperatorArguments;
 use core::ffi::{c_char, c_void};
 type B = bool;
 type N = i32;
@@ -28,7 +29,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_may_start_select(a: N);
     pub fn reovim_upcall_l5i_nm_unadjust_for_sel_inner(a: V) -> B;
     pub safe fn reovim_upcall_l5i_nm_set_cursor_for_append();
-    pub fn reovim_upcall_l5i_nm_normal_cmd(a: V, b: B);
+    pub safe fn reovim_upcall_l5i_nm_normal_cmd(operator: &mut OperatorArguments, b: B);
     pub safe fn reovim_upcall_l5i_nm_clear_showcmd();
     pub safe fn reovim_upcall_l5i_nm_add_to_showcmd(a: N) -> B;
     pub fn reovim_upcall_l5i_nm_check_text_or_curbuf_locked(a: V) -> B;
@@ -139,7 +140,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_map_langmap_adjust_mb(a: N) -> N;
     pub safe fn reovim_upcall_l5i_reg_do_execreg(a: N, b: N, c: N, d: N) -> N;
     pub fn reovim_upcall_l5i_reg_do_put(a: N, b: V, c: N, d: N, e: N);
-    pub fn reovim_upcall_l5i_reg_op_yank(a: V, b: B) -> B;
+    pub safe fn reovim_upcall_l5i_reg_op_yank(operator: &mut OperatorArguments, b: B) -> B;
     pub fn reovim_upcall_l5i_reg_set_expr_line(a: *mut u8);
     pub safe fn reovim_upcall_l5i_reg_valid_yank(a: N, b: B) -> B;
     pub fn reovim_upcall_l5i_reg_write_contents(a: N, b: U, c: isize, d: N);
@@ -289,7 +290,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_nm_find_ident_under_cursor(*mut *mut c_char, N, *mut N) -> usize;
         reovim_upcall_l5i_nm_get_visual_text(V, *mut *mut c_char, *mut usize) -> B;
         reovim_upcall_l5i_nm_get_vtopline(reovim_base::typed_refs::LiveWindow<'_>) -> N;
-        reovim_upcall_l5i_nm_normal_cmd(V, B);
+        reovim_upcall_l5i_nm_normal_cmd(&mut OperatorArguments, B);
         reovim_upcall_l5i_nm_normal_enter(B, B);
         reovim_upcall_l5i_nm_op_pending() -> B;
         reovim_upcall_l5i_nm_reset_visual();
@@ -320,7 +321,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_reg_get_unname() -> N;
         reovim_upcall_l5i_reg_get_yank(N, N) -> V;
         reovim_upcall_l5i_reg_op_set_previous(i8) -> B;
-        reovim_upcall_l5i_reg_op_yank(V, B) -> B;
+        reovim_upcall_l5i_reg_op_yank(&mut OperatorArguments, B) -> B;
         reovim_upcall_l5i_reg_set_expr_line(*mut u8);
         reovim_upcall_l5i_reg_valid_yank(N, B) -> B;
         reovim_upcall_l5i_reg_write_contents(N, U, isize, N);

@@ -43,14 +43,13 @@ use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, WindowTag, w
 
 #[inline]
 pub(super) fn get_region_bytecount(
-    buf: *mut c_void,
+    buffer: LiveBuffer<'_>,
     start_row: i32,
     end_row: i32,
     start_col: i32,
     end_col: i32,
 ) -> isize {
-    // SAFETY: Caller passes a valid buffer pointer and region coordinates.
-    unsafe { operators_get_region_bytecount(buf, start_row, end_row, start_col, end_col) as isize }
+    operators_get_region_bytecount(buffer, start_row, end_row, start_col, end_col) as isize
 }
 
 macro_rules! global_ptr {

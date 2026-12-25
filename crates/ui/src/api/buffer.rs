@@ -25,7 +25,7 @@ fn replace_newlines_before_nul(bytes: &mut [u8]) {
     let end = memchr::memchr(0, &bytes[first..]).map_or(bytes.len(), |i| first + i);
     replace_bytes(&mut bytes[first..end], b'\n', 0);
 }
-use crate::value::operators::retired::get_region_bytecount;
+use crate::value::operators::get_region_bytecount;
 use crate::{
     allocation::Arena,
     command::write_commands,
@@ -794,7 +794,7 @@ pub(crate) fn set_lines(
             if undo::reovim_undo_save(raw_b, start as i32 - 1, end as i32) == 0 {
                 error(e, b"Failed to save undo information");
             } else {
-                let deleted = get_region_bytecount(raw_b, start as i32, end as i32, 0, 0);
+                let deleted = get_region_bytecount(b, start as i32, end as i32, 0, 0);
                 if let Some(extra) = mutate_after_undo(b.raw(), start, end, &lines, e) {
                     value::marks::reovim_mark_adjust_buf(
                         raw_b,

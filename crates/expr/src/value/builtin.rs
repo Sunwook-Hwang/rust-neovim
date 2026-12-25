@@ -318,15 +318,10 @@ pub fn reovim_builtin_wildmenumode(ret: &mut Value) {
 
 pub fn reovim_builtin_wordcount(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
-    let Some(mut dict) = ret_val.alloc_dict() else {
+    let Some(dict) = ret_val.alloc_dict() else {
         return;
     };
-    // SAFETY: `dict` is a freshly allocated `Dict` on the editor main thread.
-    unsafe {
-        crate::value::expression::evaluator::funcs_retired::native::cursor_pos_info(
-            dict.as_ptr().cast(),
-        );
-    }
+    crate::value::expression::evaluator::funcs_retired::native::cursor_pos_info(Some(dict));
 }
 
 pub fn reovim_builtin_pum_getpos(ret: &mut Value) {

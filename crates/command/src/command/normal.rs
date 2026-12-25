@@ -5,10 +5,10 @@ use super::{
     filename::filename_error_cstr,
     lifecycle::reovim_cmd_expression_locked,
     lines::{Getter, innermost_source},
-    operations::Operator,
     ranges::Exarg,
 };
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
+use crate::value::abi_types::OperatorArguments;
 use crate::{
     allocation::reovim_xfree,
     message::{FormatArg, emsg_cstr, smsg_fmt},
@@ -371,7 +371,7 @@ fn typeahead_len() -> i32 {
 pub extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
     // SAFETY: Main-thread typeahead and interrupt globals are initialized.
     unsafe {
-        let mut op = Operator::default();
+        let mut op = OperatorArguments::empty();
         reovim_base::editor_globals::set_finish_op(false);
         loop {
             let available = !super::ex_docmd_retired::stuff_empty()
@@ -385,7 +385,7 @@ pub extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
                 break;
             }
             super::ex_docmd_retired::update_topline_cursor();
-            super::ex_docmd_retired::normal_cmd(&raw mut op, true);
+            super::ex_docmd_retired::normal_cmd(&mut op, true);
         }
     }
 }

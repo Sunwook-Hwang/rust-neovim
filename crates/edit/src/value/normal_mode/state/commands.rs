@@ -116,7 +116,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
                 s.ca.next = s.ca.extra;
                 refresh_index(s);
             } else if s.ca.character == i32::from(b'g') && matches!(s.ca.next, 110 | 78) {
-                s.ca.operator.operation = crate::value::operators::reovim_get_op_type(*key, 0);
+                s.ca.operator.operation = crate::value::operators::get_op_type(*key, 0);
             } else if *key == 28 {
                 let mut wait = if reovim_base::option_values::TTIMEOUTLEN.get() >= 0 {
                     reovim_base::option_values::TTIMEOUTLEN.get()
@@ -177,11 +177,7 @@ fn normal_finish_command(s: &mut NormalState) {
             {
                 visual_op = reovim_base::editor_globals::visual_active()
                     && !matches!(s.ca.operator.operation, OP_NOP | 10);
-                crate::value::operators::reovim_do_pending_operator(
-                    (&raw mut s.ca).cast(),
-                    s.old_col,
-                    false,
-                );
+                crate::value::operators::do_pending_operator(&mut s.ca, s.old_col, false);
             }
             if normal_need_redraw_mode_message(s) {
                 normal_redraw_mode_message();

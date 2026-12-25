@@ -28,9 +28,9 @@ pub(crate) fn block_prepare(
 ) {
     // SAFETY: `oap` and `bdp` are valid mutable references; editor state is live on the main thread.
     unsafe {
-        crate::value::operators::reovim_block_prep(
-            (oap as *mut OperatorArguments).cast(),
-            (bdp as *mut BlockDefinition).cast(),
+        crate::value::operators::block_prep(
+            oap,
+            &mut *(bdp as *mut BlockDefinition).cast(),
             lnum,
             is_del,
         )
@@ -46,10 +46,10 @@ pub(crate) fn character_prepare(
 ) {
     // SAFETY: `bdp` is a valid mutable reference; editor state is live on the main thread.
     unsafe {
-        crate::value::operators::reovim_charwise_block_prep(
+        crate::value::operators::charwise_block_prep(
             start,
             end,
-            (bdp as *mut BlockDefinition).cast(),
+            &mut *(bdp as *mut BlockDefinition).cast(),
             lnum,
             inclusive,
         )
@@ -59,7 +59,7 @@ pub(crate) fn character_prepare(
 pub(crate) fn has_event() -> bool {
     crate::autocmd::dispatch::reovim_autocmd_has_event(super::retired::RECORDING_EVENTS[2])
 }
-pub(crate) use crate::value::operators::reovim_get_op_char as operation_character;
+pub(crate) use crate::value::operators::get_op_char as operation_character;
 fn autocommands() {
     crate::input::os::os_hf::apply_event(super::retired::RECORDING_EVENTS[2]);
 }

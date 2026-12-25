@@ -1,6 +1,9 @@
 //! Fold trees retain Native window storage and allocator ownership.
 use crate::garray::{self, GArray};
-use core::{ffi::c_void, mem, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
 #[repr(C)]
 pub struct Fold {
     pub top: i32,
@@ -2046,13 +2049,12 @@ fn add_marker(
     let buf_ptr = buffer.as_ptr();
     // SAFETY: `buf_ptr` is a live `buf_T`, and line storage is NUL-terminated.
     unsafe {
-        let mut is_comment = false;
         let line = retired::ml_get_buf(buf_ptr, position.line);
         let line_length = retired::ml_get_buf_len(buf_ptr, position.line) as usize;
         if retired::u_save(position.line - 1, position.line + 1) != 1 {
             return;
         }
-        retired::skip_comment(line, false, false, &mut is_comment);
+        let is_comment = retired::starts_open_comment(CStr::from_ptr(line.cast()));
         let line_bytes = core::slice::from_raw_parts(line, line_length);
         let (built, added) =
             build_line_with_marker(line_bytes, marker_bytes, comment_bytes, is_comment);

@@ -17,7 +17,8 @@ use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf,
     win,
 };
-use retired::ops_hf;
+use reovim_state::value::DictMut;
+use retired::{PosInfoCounts, PosInfoMode, ops_hf};
 
 // Compile-time verification that `Command` (`cmdarg_T`) and `OperatorArguments` (`oparg_T`)
 // match the pinned C ABI offsets previously accessed via raw byte offsets.
@@ -649,28 +650,6 @@ impl Drop for RedoVisualGuard {
     }
 }
 
-macro_rules! export {
-    (safe $symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        pub fn $symbol($($arg:$ty),*) -> $ret {
-            $kernel($($arg),*)
-        }
-    };
-    (@unsafe $symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller passes valid editor pointers per the operators contract.
-            unsafe { $body }
-        }
-    };
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $kernel($($arg),*));
-    };
-    ($symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty => $body:expr) => {
-        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
-    };
-}
-
 const OP_YANK: i32 = 2;
 const OP_LSHIFT: i32 = 4;
 const OP_RSHIFT: i32 = 5;
@@ -721,7 +700,7 @@ fn resolve_op_type(table: &[[u8; 3]], char1: i32, char2: i32) -> Option<i32> {
 
 /// Translate a command name into an operator type.
 /// Must only be called with a valid operator name!
-fn get_op_type(char1: i32, char2: i32) -> i32 {
+pub(crate) fn get_op_type(char1: i32, char2: i32) -> i32 {
     let table = ops_hf::opchars_table();
     if let Some(op) = resolve_op_type(table, char1, char2) {
         op
@@ -730,42 +709,29 @@ fn get_op_type(char1: i32, char2: i32) -> i32 {
         table.len() as i32 - 1
     }
 }
-export!(safe reovim_get_op_type,get_op_type,(char1:i32,char2:i32) -> i32);
 
 /// @return  true if operator "op" always works on whole lines.
 fn op_on_lines(op: i32) -> i32 {
     opchar(op, 2) & OPF_LINES
 }
-pub extern "C-unwind" fn reovim_op_on_lines(op: i32) -> i32 {
-    op_on_lines(op)
-}
 
 /// @return  true if operator "op" changes text.
-fn op_is_change(op: i32) -> i32 {
-    opchar(op, 2) & OPF_CHANGE
-}
-pub extern "C-unwind" fn reovim_op_is_change(op: i32) -> i32 {
-    op_is_change(op)
+pub(crate) fn op_is_change(op: i32) -> bool {
+    opchar(op, 2) & OPF_CHANGE != 0
 }
 
 /// Get first operator command character.
-fn get_op_char(optype: i32) -> i32 {
+pub(crate) fn get_op_char(optype: i32) -> i32 {
     opchar(optype, 0)
-}
-pub extern "C-unwind" fn reovim_get_op_char(optype: i32) -> i32 {
-    get_op_char(optype)
 }
 
 /// Get second operator command character.
-fn get_extra_op_char(optype: i32) -> i32 {
+pub(crate) fn get_extra_op_char(optype: i32) -> i32 {
     opchar(optype, 1)
-}
-pub extern "C-unwind" fn reovim_get_extra_op_char(optype: i32) -> i32 {
-    get_extra_op_char(optype)
 }
 
 /// handle a shift operation
-fn op_shift(oap: &mut OperatorArguments, curs_top: bool, amount: i32) {
+pub(crate) fn op_shift(oap: &mut OperatorArguments, curs_top: bool, amount: i32) {
     let start = oap.start;
     let end = oap.end;
     let motion_type = oap.motion;
@@ -835,7 +801,6 @@ fn op_shift(oap: &mut OperatorArguments, curs_top: bool, amount: i32) {
 
     changed_lines_full(start.line, end.line + 1);
 }
-export!(reovim_op_shift,(oap:*mut c_void,curs_top:bool,amount:i32) -> () => op_shift(&mut *oap.cast(),curs_top,amount));
 
 /// Pure Safe lookup into a 1-based `'vartabstop'` widths slice; indices past the end repeat the
 /// final width, and indices `< 1` return `0`.
@@ -948,35 +913,14 @@ pub(super) unsafe fn vts_slice_raw<'a>(vts_array: *const i32) -> &'a [i32] {
     }
 }
 
-/// Return the tabstop width at the index of the variable tabstop array.  If an
-/// index greater than the length of the array is given, the last tabstop width
-/// in the array is returned.
-/// # Safety
-/// Pointers and host state satisfy the corresponding editor ABI contract.
-pub unsafe extern "C-unwind" fn get_vts(vts_array: *const i32, index: i32) -> i32 {
-    // SAFETY: `vts_array` is a `'vartabstop'` array with its length in element 0.
-    vts_at(unsafe { vts_slice_raw(vts_array) }, index)
-}
-pub use self::get_vts as reovim_get_vts;
-
-/// Return the sum of all the tabstops through the index-th.
-/// # Safety
-/// Pointers and host state satisfy the corresponding editor ABI contract.
-pub unsafe extern "C-unwind" fn get_vts_sum(vts_array: *const i32, index: i32) -> i32 {
-    // SAFETY: `vts_array` is a `'vartabstop'` array with its length in element 0.
-    vts_sum(unsafe { vts_slice_raw(vts_array) }, index)
-}
-pub use self::get_vts_sum as reovim_get_vts_sum;
-
 /// @param left    true if shift is to the left
 /// @param round   true if new indent is to be to a tabstop
 /// @param amount  number of shifts
 /// @param sw_val  shift width value
-pub fn reovim_get_new_sw_indent(left: bool, round: bool, amount: i64, sw_val: i64) -> i64 {
+fn get_new_sw_indent(left: bool, round: bool, amount: i64, sw_val: i64) -> i64 {
     let current = i64::from(crate::value::indent::retired::entry_get_indent());
     compute_new_sw_indent(current, left, round, amount, sw_val)
 }
-use reovim_get_new_sw_indent as get_new_sw_indent;
 
 /// @param left       true if shift is to the left
 /// @param round      true if new indent is to be to a tabstop
@@ -986,9 +930,6 @@ fn get_new_vts_indent(left: bool, round: bool, amount: i32, vts: &[i32]) -> i64 
     let current = i64::from(crate::value::indent::retired::entry_get_indent());
     compute_new_vts_indent(current, left, round, amount, vts)
 }
-export!(reovim_get_new_vts_indent,(left:bool,round:bool,amount:i32,vts_array:*mut i32) -> i64 => {
-    get_new_vts_indent(left, round, amount, vts_slice_raw(vts_array))
-});
 
 /// Shift the current line 'amount' shiftwidth(s) left (if 'left' is true) or
 /// right.
@@ -996,7 +937,7 @@ export!(reovim_get_new_vts_indent,(left:bool,round:bool,amount:i32,vts_array:*mu
 /// The rules for choosing a shiftwidth are:  If 'shiftwidth' is non-zero, use
 /// 'shiftwidth'; else if 'vartabstop' is not empty, use 'vartabstop'; else use
 /// 'tabstop'.
-fn shift_line(left: bool, round: bool, amount: i32, call_changed_bytes: i32) {
+pub(crate) fn shift_line(left: bool, round: bool, amount: i32, call_changed_bytes: i32) {
     let b = curbuf_live();
     let sw_val = b.read(buf::SHIFTWIDTH);
     let ts_val = b.read(buf::TABSTOP_VALUE);
@@ -1040,7 +981,6 @@ fn shift_line(left: bool, round: bool, amount: i32, call_changed_bytes: i32) {
         }
     }
 }
-export!(safe reovim_shift_line,shift_line,(left:bool,round:bool,amount:i32,call_changed_bytes:i32) -> ());
 
 /// struct block_def
 #[repr(C)]
@@ -1249,7 +1189,6 @@ fn shift_block(oap: &mut OperatorArguments, amount: i32) {
     set_cursor_col(oldcol);
     reovim_base::option_values::REVINS.set(old_p_ri);
 }
-export!(reovim_shift_block,(oap:*mut c_void,amount:i32) -> () => shift_block(&mut *oap.cast(),amount));
 
 /// Insert string "s" (b_insert ? before : after) block :AKelly
 /// Caller must prepare for undo.
@@ -1339,7 +1278,6 @@ fn block_insert(oap: &mut OperatorArguments, s_slice: &[u8], b_insert: bool, bdp
         changed_lines_full(start.line + 1, end.line + 1);
     }
 }
-export!(reovim_block_insert,(oap:*mut c_void,s:*const u8,slen:usize,b_insert:bool,bdp:*mut BlockDef) -> () => block_insert(&mut *oap.cast(),if slen == 0 || s.is_null() { &[] } else { core::slice::from_raw_parts(s,slen) },b_insert,&mut *bdp));
 
 const OP_UPPER: i32 = 11;
 const OP_LOWER: i32 = 12;
@@ -1360,7 +1298,6 @@ fn mb_adjust_opend(oap: &mut OperatorArguments) {
         adjust_opend_col_on_slice(line, end_col, arabic)
     });
 }
-export!(reovim_mb_adjust_opend,(oap:*mut c_void) -> () => mb_adjust_opend(&mut *oap.cast()));
 
 /// put byte 'c' at position 'lp', but verify that the position is valid
 fn pbyte(mut lp: Position, c: i32) {
@@ -1384,7 +1321,6 @@ fn splice_replaced_bytes(line: i32, col: i32, count: i32) {
         crate::upcalls_l4_display::reovim_upcall_l4d_em_replace_bytes(line - 1, col, count);
     }
 }
-export!(safe reovim_pbyte,pbyte,(lp:Position,c:i32) -> ());
 
 /// Replace the character under the cursor with "c".
 /// This takes care of multi-byte characters.
@@ -1395,7 +1331,6 @@ fn replace_character(c: i32) {
     // Backup to the replaced character.
     let _ = crate::cursor::reovim_dec_cursor();
 }
-export!(safe reovim_replace_character,replace_character,(c:i32) -> ());
 
 /// Handle the (non-standard vi) tilde operator.  Also for "gu", "gU" and "g?".
 fn op_tilde(oap: &mut OperatorArguments) {
@@ -1473,7 +1408,6 @@ fn op_tilde(oap: &mut OperatorArguments) {
         smsg_bytes_safe(0, &buf[..n]);
     }
 }
-export!(reovim_op_tilde,(oap:*mut c_void) -> () => op_tilde(&mut *oap.cast()));
 
 /// What the length of a [`CaseOperator::run`] counts.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1673,11 +1607,10 @@ pub(crate) fn swapchar(op_type: i32, pos: &Position) -> bool {
     }
     false
 }
-export!(reovim_swapchar,(op_type:i32,pos:*mut Position) -> bool => swapchar(op_type, &*pos));
 
 /// When the cursor is on the NUL past the end of the line and it should not be
 /// there move it left.
-fn adjust_cursor_eol() {
+pub(crate) fn adjust_cursor_eol() {
     // bit 0: "onemore", bit 1: "all" among others, bit 2: exactly "all"
     let ve = retired::encode_ve_state(reovim_base::window_cursor::current().virtual_edit_flags());
     let cur = cursor();
@@ -1706,11 +1639,10 @@ fn adjust_cursor_eol() {
         });
     }
 }
-export!(safe reovim_adjust_cursor_eol,adjust_cursor_eol,() -> ());
 
 /// Reset 'linebreak' and take care of side effects.
 /// @return  the previous value, to be passed to restore_lbr().
-fn reset_lbr() -> bool {
+pub(crate) fn reset_lbr() -> bool {
     let w = crate::cursor::curwin();
     let lbr_field =
         reovim_state::typed_refs::FieldOffset::<reovim_state::typed_refs::WindowTag, i32>::new(
@@ -1724,10 +1656,9 @@ fn reset_lbr() -> bool {
     crate::cursor::win_flags_and_not(w, crate::cursor::VALID_DISPLAY_COLUMNS);
     true
 }
-export!(safe reovim_reset_lbr,reset_lbr,() -> bool);
 
 /// Restore 'linebreak' and take care of side effects.
-fn restore_lbr(lbr_saved: bool) {
+pub(crate) fn restore_lbr(lbr_saved: bool) {
     let w = crate::cursor::curwin();
     let lbr_field =
         reovim_state::typed_refs::FieldOffset::<reovim_state::typed_refs::WindowTag, i32>::new(
@@ -1741,45 +1672,18 @@ fn restore_lbr(lbr_saved: bool) {
     crate::cursor::win_write(w, lbr_field, 1);
     crate::cursor::win_flags_and_not(w, crate::cursor::VALID_DISPLAY_COLUMNS);
 }
-export!(safe reovim_restore_lbr,restore_lbr,(lbr_saved:bool) -> ());
 
-fn clear_oparg(oap: &mut crate::input::buffer::OperatorArguments) {
-    let zero_pos = Position {
-        line: 0,
-        col: 0,
-        extra: 0,
-    };
-    *oap = crate::input::buffer::OperatorArguments {
-        operation: 0,
-        register: 0,
-        motion: 0,
-        force: 0,
-        use_register_one: false,
-        inclusive: false,
-        end_adjusted: false,
-        start: zero_pos,
-        end: zero_pos,
-        cursor_start: zero_pos,
-        line_count: 0,
-        empty: false,
-        visual: false,
-        start_column: 0,
-        end_column: 0,
-        previous_operator_count: 0,
-        previous_count: 0,
-        exclude_whitespace: false,
-    };
+pub fn clear_oparg(oap: &mut OperatorArguments) {
+    *oap = OperatorArguments::empty();
 }
-export!(reovim_clear_oparg,(oap:*mut c_void) -> () => clear_oparg(&mut *oap.cast()));
 
 /// @return  true if "cap" is the ":" or the "<Cmd>" command character.
 fn is_ex_cmdchar(character: i32) -> bool {
     character == i32::from(b':') || ops_hf::is_command_key(character)
 }
-export!(reovim_is_ex_cmdchar,(cap:*mut c_void) -> bool => is_ex_cmdchar((*cap.cast::<Command>()).character));
 
 /// Process the 'operatorfunc' option value.
-fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
+fn did_set_operatorfunc() -> *const u8 {
     let operatorfunc = reovim_base::option_values::OPERATORFUNC.read();
     // SAFETY: Main-thread editor runtime; the option text is held by `operatorfunc`, `opfunc_cb_ptr` is a live global.
     unsafe {
@@ -1793,18 +1697,10 @@ fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
         ptr::null()
     }
 }
-export!(safe reovim_did_set_operatorfunc,did_set_operatorfunc,(args:*mut c_void) -> *const u8);
-
-use ops_hf::{opfunc_free as free_operatorfunc_option, opfunc_set_ref as set_ref_in_opfunc};
-export!(safe reovim_free_operatorfunc_option,free_operatorfunc_option,() -> ());
-
-// Mark the global 'operatorfunc' callback with "copyID" so that it is not
-// garbage collected.
-export!(safe reovim_set_ref_in_opfunc,set_ref_in_opfunc,(copy_id:i32) -> bool);
 
 /// Compute the byte count of the region from (start_lnum, start_col) to
 /// (end_lnum, end_col).
-fn get_region_bytecount(
+pub fn get_region_bytecount(
     buf: LiveBuffer<'_>,
     start_lnum: i32,
     end_lnum: i32,
@@ -1833,7 +1729,6 @@ fn get_region_bytecount(
     }
     deleted_bytes + i64::from(end_col)
 }
-export!(reovim_get_region_bytecount,(buf:*mut c_void,start_lnum:i32,end_lnum:i32,start_col:i32,end_col:i32) -> i64 => get_region_bytecount(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf).as_live(),start_lnum,end_lnum,start_col,end_col));
 
 fn line_count_info_bytes(
     bytes: &[u8],
@@ -1885,7 +1780,7 @@ fn line_count_info_bytes(
 }
 
 /// Get block text from "start" to "end"
-fn charwise_block_prep(
+pub(crate) fn charwise_block_prep(
     mut start: Position,
     mut end: Position,
     bdp: &mut BlockDef,
@@ -1964,7 +1859,6 @@ fn charwise_block_prep(
         line_ptr
     };
 }
-export!(reovim_charwise_block_prep,(start:Position,end:Position,bdp:*mut BlockDef,lnum:i32,inclusive:bool) -> () => charwise_block_prep(start,end,&mut *bdp,lnum,inclusive));
 
 /// Return true if a `'comments'` flag prefix contains `COM_END` (`'e'`) before `':'`.
 fn comment_flags_has_com_end(flags: &[u8]) -> bool {
@@ -1979,35 +1873,35 @@ fn comment_flags_has_com_end(flags: &[u8]) -> bool {
     false
 }
 
+/// Whether `line` starts with a comment that it does not close.
+pub(crate) fn starts_open_comment(line: &core::ffi::CStr) -> bool {
+    skip_comment(line, false, false).1
+}
+
 /// @param process        if false, will only check whether the line starts
 ///                       with an unclosed comment.
 /// @param include_space  whether to skip space following the comment leader
-/// @param[out] is_comment  whether the current line ends with an unclosed
-///                         comment.
 ///
-/// @return  the character position after the comment leader, or "line".
-fn skip_comment(
+/// @return  the offset after the comment leader or 0, and whether the line
+///          starts with an unclosed comment.
+pub(crate) fn skip_comment(
     line: &core::ffi::CStr,
     process: bool,
     include_space: bool,
-    is_comment: &mut bool,
-) -> usize {
+) -> (usize, bool) {
     // SAFETY: `line` is a valid NUL-terminated buffer line and `curbuf` comment options are live.
     unsafe {
         let raw = line.as_ptr().cast_mut().cast::<u8>();
         let mut comment_flags: *mut u8 = ptr::null_mut();
         let leader_offset = ops_hf::last_leader_offset(raw, &raw mut comment_flags);
 
-        *is_comment = false;
-        if leader_offset != -1 {
-            let flags = core::ffi::CStr::from_ptr(comment_flags.cast()).to_bytes();
-            if !comment_flags_has_com_end(flags) {
-                *is_comment = true;
-            }
-        }
+        let is_comment = leader_offset != -1
+            && !comment_flags_has_com_end(
+                core::ffi::CStr::from_ptr(comment_flags.cast()).to_bytes(),
+            );
 
         if !process {
-            return 0;
+            return (0, is_comment);
         }
 
         let lead_len = crate::storage::change::retired::get_leader_len(
@@ -2018,20 +1912,17 @@ fn skip_comment(
         );
 
         if lead_len == 0 {
-            return 0;
+            return (0, is_comment);
         }
 
         let flags = core::ffi::CStr::from_ptr(comment_flags.cast()).to_bytes();
         if !comment_flags_has_com_end(flags) {
-            return lead_len as usize;
+            return (lead_len as usize, is_comment);
         }
 
-        0
+        (0, is_comment)
     }
 }
-export!(reovim_skip_comment,(line:*mut u8,process:bool,include_space:bool,is_comment:*mut bool) -> *mut u8 => {
-    line.add(skip_comment(core::ffi::CStr::from_ptr(line.cast()), process, include_space, &mut *is_comment))
-});
 
 const OP_INDENT: i32 = 8;
 const OP_FORMAT: i32 = 9;
@@ -2099,7 +1990,6 @@ fn op_colon(oap: &mut OperatorArguments) {
 
     // do_cmdline() does the rest
 }
-export!(reovim_op_colon,(oap:*mut c_void) -> () => op_colon(&mut *oap.cast()));
 
 /// Set the start and end virtual columns of a blockwise operation.
 fn get_op_vcol(oap: &mut OperatorArguments, redo_visual_vcol: i32, initial: bool) {
@@ -2171,7 +2061,6 @@ fn get_op_vcol(oap: &mut OperatorArguments, redo_visual_vcol: i32, initial: bool
     let _ = crate::cursor::reovim_coladvance(w, oap.start_column);
     oap.start = cursor();
 }
-export!(reovim_get_op_vcol,(oap:*mut c_void,redo_visual_vcol:i32,initial:bool) -> () => get_op_vcol(&mut *oap.cast(),redo_visual_vcol,initial));
 
 /// Handle the "g@" operator: call 'operatorfunc'.
 fn op_function(oap: &OperatorArguments) {
@@ -2208,7 +2097,6 @@ fn op_function(oap: &OperatorArguments) {
         }
     }
 }
-export!(reovim_op_function,(oap:*const c_void) -> () => op_function(&*oap.cast()));
 
 const OP_INSERT: i32 = 17;
 const OP_APPEND: i32 = 18;
@@ -2225,7 +2113,7 @@ const OP_APPEND: i32 = 18;
 /// - textlen includes the first/last char to be wholly yanked
 /// - start/endspaces is the number of columns of the first/last yanked char
 ///   that are to be yanked.
-fn block_prep(oap: &mut OperatorArguments, bdp: &mut BlockDef, lnum: i32, is_del: bool) {
+pub(crate) fn block_prep(oap: &mut OperatorArguments, bdp: &mut BlockDef, lnum: i32, is_del: bool) {
     let op_type = oap.operation;
     let o_start_vcol = oap.start_column;
     let o_end_vcol = oap.end_column;
@@ -2332,7 +2220,6 @@ fn block_prep(oap: &mut OperatorArguments, bdp: &mut BlockDef, lnum: i32, is_del
     }
     restore_lbr(lbr_saved);
 }
-export!(reovim_block_prep,(oap:*mut c_void,bdp:*mut BlockDef,lnum:i32,is_del:bool) -> () => block_prep(&mut *oap.cast(),&mut *bdp,lnum,is_del));
 
 /// Handle a change operation
 ///
@@ -2467,14 +2354,13 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
 
     retval
 }
-export!(reovim_op_change,(oap:*mut c_void) -> i32 => op_change(&mut *oap.cast()));
 
 /// Handle CTRL-A and CTRL-X in Normal and Visual mode.
 ///
 /// @param[in]  oap      Arguments of operator.
 /// @param[in]  Prenum1  Amount of addition or subtraction.
 /// @param[in]  g_cmd    Prefixed with `g`.
-fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) {
+pub(crate) fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) {
     let op_type = oap.operation;
     let motion_type = oap.motion;
     let mut bd = BlockDef::default();
@@ -2579,7 +2465,6 @@ fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) {
         }
     }
 }
-export!(reovim_op_addsub,(oap:*mut c_void,prenum1:i32,g_cmd:bool) -> () => op_addsub(&mut *oap.cast(),prenum1,g_cmd));
 
 const NUMBUFLEN: usize = 65;
 /// C keeps this as a function-local static: the case of the last hex digit seen.
@@ -3041,7 +2926,6 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
 
     did_change
 }
-export!(reovim_do_addsub,(op_type:i32,pos:*mut Position,length:i32,prenum1:i32) -> bool => do_addsub(op_type,&mut *pos,length,prenum1));
 
 fn leading_ascii_blanks(bytes: &[u8]) -> usize {
     bytes
@@ -3122,7 +3006,7 @@ fn compute_join_spaces(
 /// to set those marks.
 ///
 /// @return  FAIL for failure, OK otherwise
-fn do_join(
+pub(crate) fn do_join(
     count: usize,
     insert_space: bool,
     save_undo: bool,
@@ -3179,12 +3063,10 @@ fn do_join(
                 // previous line is not a comment.
                 let cstr = core::ffi::CStr::from_bytes_until_nul(&line_buf)
                     .expect("NUL-terminated line buffer");
-                curr_off += skip_comment(
-                    cstr,
-                    t > 0 && prev_was_comment,
-                    insert_space,
-                    &mut prev_was_comment,
-                );
+                let (text, is_comment) =
+                    skip_comment(cstr, t > 0 && prev_was_comment, insert_space);
+                curr_off += text;
+                prev_was_comment = is_comment;
             }
 
             // An on_bytes callback on the preceding splice may have changed the options.
@@ -3296,17 +3178,13 @@ fn do_join(
 
     1
 }
-export!(safe reovim_do_join,do_join,(count:usize,insert_space:bool,save_undo:bool,use_formatoptions:bool,setmark:bool) -> i32);
 
 /// Give some info about the position of the cursor (for "g CTRL-G").
 /// In Visual mode, give some info about the selected region.  (In this case,
 /// the *_count_cursor variables store running totals for the selection.)
 ///
 /// @param dict  when not NULL, store the info there instead of showing it.
-fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
-    let dict = dict.map_or(ptr::null_mut(), |d| {
-        (d as *mut crate::value::Dict).cast::<c_void>()
-    });
+pub(crate) fn cursor_pos_info(dict: Option<DictMut<'_>>) {
     let mut byte_count = 0i64;
     let mut bom_count = 0i64;
     let mut byte_count_cursor = 0i64;
@@ -3321,17 +3199,15 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
     };
     let mut min_pos = zero;
     let mut max_pos = zero;
-    let mut oparg = crate::input::buffer::OperatorArguments::empty();
+    let mut oparg = OperatorArguments::empty();
     let mut bd = BlockDef::default();
     let l_visual_active = reovim_base::editor_globals::visual_active();
     let l_visual_mode = reovim_base::editor_globals::visual_mode();
     let arabic = crate::value::mbyte::arabic_shaping();
 
-    // SAFETY: `dict` is an optional live `Dict` ref; `getvcols_no_showbreak`, `pos_info_message`,
-    // `pos_info_dict`, and `msg` read initialized local slices/structs on the main editor thread.
-    unsafe {
+    {
         if curbuf_live().has_no_lines() {
-            if dict.is_null() {
+            if dict.is_none() {
                 crate::message::msg_cstr(reovim_base::errors::NO_LINES_MSG, 0);
                 return;
             }
@@ -3362,13 +3238,14 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
                     oparg.visual = true;
                     oparg.motion = MT_BLOCK_WISE;
                     oparg.operation = OP_NOP;
-                    // 'showbreak' is cleared around this getvcols() call in the callback.
-                    ops_hf::getvcols_no_showbreak(
-                        &raw mut min_pos,
-                        &raw mut max_pos,
-                        &raw mut oparg.start_column,
-                        &raw mut oparg.end_column,
-                    );
+                    (oparg.start_column, oparg.end_column) = {
+                        let _guard = retired::ShowbreakGuard::enter();
+                        crate::cursor::plines::vcols(
+                            crate::cursor::curwin(),
+                            &mut min_pos,
+                            &mut max_pos,
+                        )
+                    };
                     if curwin_live().read(win::CURSWANT) == i32::MAX {
                         oparg.end_column = i32::MAX;
                     }
@@ -3477,30 +3354,35 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
             }
 
             bom_count = i64::from(ops_hf::bomb_size());
-            if dict.is_null() {
-                // The translated message text is formatted and shown by the callback.
-                let counts = [
-                    word_count_cursor,
-                    word_count,
-                    char_count_cursor,
-                    char_count,
-                    byte_count_cursor,
-                    byte_count,
-                    bom_count,
-                ];
-                ops_hf::pos_info_message(
-                    l_visual_active,
-                    l_visual_mode,
-                    &raw mut min_pos,
-                    &raw mut max_pos,
-                    (&raw mut oparg).cast::<c_void>(),
-                    line_count_selected,
-                    counts.as_ptr(),
+            if dict.is_none() {
+                let mode = if l_visual_active {
+                    let whole_block =
+                        l_visual_mode == CTRL_V && curwin_live().read(win::CURSWANT) < i32::MAX;
+                    PosInfoMode::Visual {
+                        cols: whole_block.then(|| {
+                            i64::from(oparg.end_column) + 1 - i64::from(oparg.start_column)
+                        }),
+                        selected_lines: line_count_selected,
+                    }
+                } else {
+                    PosInfoMode::at_cursor()
+                };
+                retired::show_pos_info(
+                    mode,
+                    &PosInfoCounts {
+                        word_cursor: word_count_cursor,
+                        word_total: word_count,
+                        char_cursor: char_count_cursor,
+                        char_total: char_count,
+                        byte_cursor: byte_count_cursor,
+                        byte_total: byte_count,
+                        bom: bom_count,
+                    },
                 );
             }
         }
 
-        if !dict.is_null() {
+        if let Some(mut dict) = dict {
             let counts = [
                 word_count,
                 char_count,
@@ -3509,11 +3391,12 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
                 char_count_cursor,
                 word_count_cursor,
             ];
-            ops_hf::pos_info_dict(dict, l_visual_active, counts.as_ptr());
+            for (key, value) in retired::pos_info_dict_entries(l_visual_active, &counts) {
+                dict.add_number(key.to_bytes(), value);
+            }
         }
     }
 }
-export!(reovim_cursor_pos_info,(dict:*mut c_void) -> () => cursor_pos_info(dict.cast::<crate::value::Dict>().as_mut()));
 
 fn pos_le(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) <= (b.line, b.col, b.extra)
@@ -3810,7 +3693,6 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
 
     1
 }
-export!(reovim_op_replace,(oap:*mut c_void,c:i32) -> i32 => op_replace(&mut *oap.cast(),c));
 
 /// Insert and append operators for Visual mode.
 #[allow(clippy::cognitive_complexity)]
@@ -4042,7 +3924,6 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
         }
     }
 }
-export!(reovim_op_insert,(oap:*mut c_void,count1:i32) -> () => op_insert(&mut *oap.cast(),count1));
 
 const OP_DELETE: i32 = 1;
 const OP_CHANGE: i32 = 3;
@@ -4052,7 +3933,7 @@ const MT_CHAR_WISE: i32 = 0;
 ///
 /// @return  FAIL if undo failed, OK otherwise.
 #[allow(clippy::cognitive_complexity)]
-fn op_delete(oap: &mut OperatorArguments) -> i32 {
+pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
     let mut bd = BlockDef::default();
     let old_lcount = curbuf_live().line_count();
 
@@ -4377,7 +4258,6 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
 
     1
 }
-export!(reovim_op_delete,(oap:*mut c_void) -> i32 => op_delete(&mut *oap.cast()));
 
 /// Information for redoing the previous Visual selection (C `redo_VIsual_T`).
 #[repr(C)]
@@ -4704,7 +4584,7 @@ fn adjust_exclusive_linewise_end(oap: &mut OperatorArguments, cap_retval: i32) {
 /// Handle an operator after Visual mode or when the movement is finished.
 /// "gui_yank" is true when yanking text for the clipboard.
 #[allow(clippy::cognitive_complexity)]
-fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
+pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
     let lbr_saved = curwin_live().read(win::LINEBREAK) != 0;
     let old_cursor = cursor();
     let finish_op = reovim_base::editor_globals::finish_op();
@@ -4933,10 +4813,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     } else {
                         restore_lbr(lbr_saved);
                         oap.exclude_whitespace = cap.character == i32::from(b'z');
-                        let _ = crate::input::register::retired::entry_op_yank(
-                            core::ptr::from_mut(oap).cast::<c_void>(),
-                            !gui_yank,
-                        );
+                        let _ = crate::input::register::op_yank(oap, !gui_yank);
                     }
                     crate::cursor::check_cursor_col(crate::cursor::curwin());
                 }
@@ -5140,11 +5017,6 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
         }
     }
     restore_lbr(lbr_saved);
-}
-export!(reovim_do_pending_operator,(cap:*mut c_void,old_col:i32,gui_yank:bool) -> () => do_pending_operator(&mut *cap.cast(),old_col,gui_yank));
-
-pub mod direct {
-    pub use super::reovim_clear_oparg as clear_oparg;
 }
 
 struct AddsubFormatSpec {

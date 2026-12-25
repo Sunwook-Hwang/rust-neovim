@@ -34,7 +34,7 @@ pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_settin
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as check_cursor_col;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win_nofold as plines_win_nofold;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
-pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_skip_comment as skip_comment;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_starts_open_comment as starts_open_comment;
 pub(super) use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_i_get_indent_buf as get_indent_buf,
     reovim_upcall_l5e_i_get_sw_value as get_sw_value,

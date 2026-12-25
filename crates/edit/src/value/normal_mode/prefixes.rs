@@ -119,7 +119,7 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
                     clearopbeep(&mut cap.operator);
                 }
             }
-            Some(7) => crate::value::operators::reovim_cursor_pos_info(ptr::null_mut()),
+            Some(7) => crate::value::operators::cursor_pos_info(None),
             Some(b'i') => nv_gi_cmd(cap),
             Some(b'I') => {
                 crate::value::normal_mode::retired::beginline(0);

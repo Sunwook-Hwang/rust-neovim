@@ -302,11 +302,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 cap.operator.register = if cmd == b'P' { i32::from(b'_') } else { 0 };
                 reovim_base::editor_globals::add_msg_silent(1);
                 nv_operator(cap);
-                crate::value::operators::reovim_do_pending_operator(
-                    (cap as *mut Command).cast(),
-                    0,
-                    false,
-                );
+                crate::value::operators::do_pending_operator(cap, 0, false);
                 empty = crate::cursor::curbuf().read(reovim_state::typed_refs::FieldOffset::<
                     reovim_state::typed_refs::BufferTag,
                     i32,

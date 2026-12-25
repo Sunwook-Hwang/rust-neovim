@@ -7,7 +7,7 @@
     clippy::too_many_arguments
 )]
 
-use super::{BlockDef, reovim_did_set_operatorfunc};
+use super::BlockDef;
 use crate::cursor::mouse::control::Command;
 use crate::input::buffer::OperatorArguments;
 use crate::options::OptionSet;
@@ -56,8 +56,6 @@ use crate::cursor::mouse::retired::entry_setmouse as setmouse;
 use crate::cursor::plines::retired::entry_charsize_fast as charsize_fast;
 use crate::cursor::plines::retired::entry_charsize_regular as charsize_regular;
 use crate::cursor::plines::retired::entry_getvcol as getvcol;
-use crate::cursor::plines::retired::entry_getvcols as getvcols;
-use crate::cursor::plines::retired::entry_linetabsize_col as linetabsize_col;
 use crate::cursor::retired::entry_check_cursor as check_cursor;
 use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;
 use crate::cursor::retired::entry_check_pos as check_pos;
@@ -171,7 +169,6 @@ pub(crate) use crate::value::textformat::retired::entry_has_format_option as has
 pub(crate) use crate::value::textformat::retired::entry_op_format as op_format;
 pub(crate) use crate::value::textformat::retired::entry_op_formatexpr as op_formatexpr;
 use crate::value::typval_retired::entry_tv_clear as tv_clear;
-use crate::value::typval_retired::entry_tv_dict_add_nr as tv_dict_add_nr;
 use reovim_base::text::reovim_text_str2nr as vim_str2nr;
 
 // Verified offsets and constants (from C build headers).
@@ -439,8 +436,6 @@ pub(crate) fn reovim_ops_shift_message(line_count: i32, right: bool, amount: i32
         crate::message::msg_keep_cstr(text, 0, true, false);
     }
 }
-
-pub(crate) use block_prep as reovim_ops_block_prep;
 
 pub(crate) use utfc_ptr2len as reovim_ops_ptr2len;
 
@@ -733,53 +728,27 @@ impl Drop for ShowbreakGuard {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_getvcols_no_showbreak(
-    min_pos: *mut Position,
-    max_pos: *mut Position,
-    left: *mut i32,
-    right: *mut i32,
-) {
-    let _guard = ShowbreakGuard::enter();
-    let curwin_ptr = super::curwin_live().as_ptr();
-    // SAFETY: Caller supplies valid `Position` and column output pointers; `curwin` is live.
-    unsafe {
-        getvcols(curwin_ptr, min_pos, max_pos, left, right);
-    }
-}
-
 pub(crate) use bomb_size as reovim_ops_bomb_size;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PosInfoCounts {
-    word_cursor: i64,
-    word_total: i64,
-    char_cursor: i64,
-    char_total: i64,
-    byte_cursor: i64,
-    byte_total: i64,
-    bom: i64,
+pub(super) struct PosInfoCounts {
+    pub(super) word_cursor: i64,
+    pub(super) word_total: i64,
+    pub(super) char_cursor: i64,
+    pub(super) char_total: i64,
+    pub(super) byte_cursor: i64,
+    pub(super) byte_total: i64,
+    pub(super) bom: i64,
 }
 
 impl PosInfoCounts {
-    fn from_array(counts: &[i64; 7]) -> Self {
-        Self {
-            word_cursor: counts[0],
-            word_total: counts[1],
-            char_cursor: counts[2],
-            char_total: counts[3],
-            byte_cursor: counts[4],
-            byte_total: counts[5],
-            bom: counts[6],
-        }
-    }
-
     fn is_single_byte_text(&self) -> bool {
         self.char_cursor == self.byte_cursor && self.char_total == self.byte_total
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PosInfoMode {
+pub(super) enum PosInfoMode {
     Visual {
         cols: Option<i64>,
         selected_lines: i32,
@@ -886,64 +855,38 @@ fn format_pos_info_message(
     msg
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
-    l_visual_active: bool,
-    l_visual_mode: i32,
-    min_pos: *mut Position,
-    max_pos: *mut Position,
-    oap: *mut c_void,
-    line_count_selected: i32,
-    counts: *const i64,
-) {
-    let ml_line_count = super::curbuf_live().line_count();
-    // SAFETY: Caller passes a 7-element `counts` array, valid `min_pos`/`max_pos`/`oap`, and live editor globals.
-    unsafe {
-        let parsed_counts = PosInfoCounts::from_array(&*counts.cast::<[i64; 7]>());
-        let mode = if l_visual_active {
-            let cols =
-                if l_visual_mode == CTRL_V && super::curwin_live().read(win::CURSWANT) < MAXCOL {
-                    getvcols(
-                        super::curwin_live().as_ptr(),
-                        min_pos,
-                        max_pos,
-                        &raw mut (*min_pos).col,
-                        &raw mut (*max_pos).col,
-                    );
-                    let oap_ref = &*oap.cast::<OperatorArguments>();
-                    Some(i64::from(oap_ref.end_column) + 1 - i64::from(oap_ref.start_column))
-                } else {
-                    None
-                };
-            PosInfoMode::Visual {
-                cols,
-                selected_lines: line_count_selected,
-            }
-        } else {
-            let p = crate::cursor::reovim_get_cursor_line_ptr();
-            let win = super::curwin_live();
-            crate::cursor::viewport::validate_vcol(win);
-            let win = super::curwin_live();
-            let cur = win.read(win::CURSOR);
-            let virtcol = win.read(win::VIRTUAL_COLUMN);
-            PosInfoMode::Normal {
-                col: cur.col + 1,
-                virtcol: virtcol.wrapping_add(1),
-                line: cur.line,
-                line_len: crate::cursor::reovim_get_cursor_line_len(),
-                tabsize: linetabsize_col(0, p),
-            }
-        };
-        let msg_text = format_pos_info_message(mode, ml_line_count, &parsed_counts);
-        let _shm_guard = reovim_base::option_values::SHORTMESS.blank();
-        if reovim_base::option_values::CMDHEIGHT.get() < 1 {
-            msg_start();
-            reovim_base::editor_globals::set_msg_scroll(1);
+impl PosInfoMode {
+    /// The mode without a Visual area: where the cursor is.
+    pub(super) fn at_cursor() -> Self {
+        crate::cursor::viewport::validate_vcol(super::curwin_live());
+        let win = super::curwin_live();
+        let cursor = win.read(win::CURSOR);
+        Self::Normal {
+            col: cursor.col + 1,
+            virtcol: win.read(win::VIRTUAL_COLUMN).wrapping_add(1),
+            line: cursor.line,
+            line_len: crate::cursor::reovim_get_cursor_line_len(),
+            tabsize: crate::cursor::plines::line_text_cells(win, cursor.line),
         }
-        crate::message::msg_cstr(&std::ffi::CString::new(msg_text).unwrap_or_default(), 0);
     }
 }
 
-fn pos_info_dict_entries(l_visual_active: bool, counts: &[i64; 6]) -> [(&'static CStr, i64); 6] {
+/// Shows the message of "g CTRL-G".
+pub(super) fn show_pos_info(mode: PosInfoMode, counts: &PosInfoCounts) {
+    let msg_text = format_pos_info_message(mode, super::curbuf_live().line_count(), counts);
+    let _shm_guard = reovim_base::option_values::SHORTMESS.blank();
+    if reovim_base::option_values::CMDHEIGHT.get() < 1 {
+        msg_start();
+        reovim_base::editor_globals::set_msg_scroll(1);
+    }
+    crate::message::msg_cstr(&std::ffi::CString::new(msg_text).unwrap_or_default(), 0);
+}
+
+/// What wordcount() says, by its keys.
+pub(super) fn pos_info_dict_entries(
+    l_visual_active: bool,
+    counts: &[i64; 6],
+) -> [(&'static CStr, i64); 6] {
     let (bytes_key, chars_key, words_key) = if l_visual_active {
         (c"visual_bytes", c"visual_chars", c"visual_words")
     } else {
@@ -957,20 +900,6 @@ fn pos_info_dict_entries(l_visual_active: bool, counts: &[i64; 6]) -> [(&'static
         (chars_key, counts[4]),
         (words_key, counts[5]),
     ]
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_dict(
-    d: *mut c_void,
-    l_visual_active: bool,
-    counts: *const i64,
-) {
-    // SAFETY: Caller passes a valid `dict_T*` and a 6-element `counts` array.
-    unsafe {
-        let entries = pos_info_dict_entries(l_visual_active, &*counts.cast::<[i64; 6]>());
-        for (key, value) in entries {
-            tv_dict_add_nr(d.cast(), s(key), key.to_bytes().len(), value);
-        }
-    }
 }
 
 fn str2nr_flags(do_bin: bool, do_oct: bool, do_hex: bool) -> i32 {
@@ -1016,8 +945,6 @@ pub(crate) fn reovim_ops_alpha_upper(c: i32) -> i32 {
         -1
     }
 }
-
-pub(crate) use op_delete as reovim_ops_op_delete;
 
 pub(crate) extern "C-unwind" fn reovim_ops_auto_format() {
     auto_format(false, true);
@@ -1174,285 +1101,50 @@ pub(crate) mod ops_hf {
     pub(crate) fn opchars_table() -> &'static [[u8; 3]] {
         &super::opchars
     }
-    #[inline(always)]
-    pub(crate) fn state() -> *mut i32 {
-        crate::startup::globals_retired::State.get().cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn win_cursor() -> usize {
-        WIN_CURSOR
-    }
-    #[inline(always)]
-    pub(crate) fn op_start() -> usize {
-        OP_START
-    }
-    #[inline(always)]
-    pub(crate) fn op_end() -> usize {
-        OP_END
-    }
-    #[inline(always)]
-    pub(crate) fn op_motion_type() -> usize {
-        OP_MOTION_TYPE
-    }
-    #[inline(always)]
-    pub(crate) fn op_line_count() -> usize {
-        OP_LINE_COUNT
-    }
-    #[inline(always)]
-    pub(crate) fn op_type() -> usize {
-        OP_TYPE
-    }
-    #[inline(always)]
-    pub(crate) fn buf_op_start() -> usize {
-        BUF_OP_START
-    }
-    #[inline(always)]
-    pub(crate) fn buf_op_end() -> usize {
-        BUF_OP_END
-    }
-    #[inline(always)]
-    pub(crate) fn buf_sw() -> usize {
-        BUF_P_SW
-    }
-    #[inline(always)]
-    pub(crate) fn buf_ts() -> usize {
-        BUF_P_TS
-    }
-    #[inline(always)]
-    pub(crate) fn buf_vts_array() -> usize {
-        BUF_P_VTS_ARRAY
-    }
-    pub(crate) use super::foldOpenCursor as fold_open_cursor;
-    pub(crate) use super::get_cursor_line_ptr as cursor_line;
-    pub(crate) use super::get_indent as indent;
+    pub(crate) use super::appended_lines_mark;
     pub(crate) use super::ml_get_len as line_len;
-    pub(crate) use super::preprocs_left;
-    pub(crate) use super::reovim_ops_shift_message as shift_message;
-    pub(crate) use super::u_save;
-    #[inline(always)]
-    pub(crate) fn op_start_vcol() -> usize {
-        OP_START_VCOL
-    }
-    #[inline(always)]
-    pub(crate) fn op_end_vcol() -> usize {
-        OP_END_VCOL
-    }
-    #[inline(always)]
-    pub(crate) fn buf_et() -> usize {
-        BUF_P_ET
-    }
-    #[inline(always)]
-    pub(crate) fn buf_visual_end() -> usize {
-        BUF_VISUAL_END
-    }
-    pub(crate) use super::changed_bytes;
-    pub(crate) use super::get_cursor_line_len as cursor_line_len;
-    pub(crate) use super::reovim_ops_block_prep as block_prep;
+    pub(crate) use super::msgmore;
+    pub(crate) use super::reovim_ops_bomb_size as bomb_size;
+    pub(crate) use super::reovim_ops_changed_lines_col as changed_lines_col;
+    pub(crate) use super::reovim_ops_delete_yank as delete_yank;
+    pub(crate) use super::reovim_ops_extmark_splice as extmark_splice;
+    pub(crate) use super::reovim_ops_is_lua_key as is_lua_key;
     pub(crate) use super::reovim_ops_line as line;
+    pub(crate) use super::reovim_ops_op_format as op_format;
+    pub(crate) use super::reovim_ops_op_formatexpr as op_formatexpr;
+    pub(crate) use super::reovim_ops_op_reindent_internal as op_reindent_internal;
     pub(crate) use super::reovim_ops_ptr2len as ptr2len;
+    pub(crate) use super::reovim_ops_redo_append_cmd as redo_append_cmd;
+    pub(crate) use super::reovim_ops_save_visual_for_gv as save_visual_for_gv;
+    pub(crate) use super::reovim_ops_shift_message as shift_message;
     pub(crate) use super::reovim_ops_splice_cols as splice_cols;
+    pub(crate) use super::reovim_ops_update_screen as update_screen;
     pub(crate) use super::reovim_ops_verbatim_end as verbatim_end;
     pub(crate) use super::reovim_ops_white_left as white_left;
     pub(crate) use super::reovim_ops_white_right as white_right;
     pub(crate) use super::tabstop_fromto;
-    pub(crate) use super::utf_head_off as head_off;
-    #[inline(always)]
-    pub(crate) fn op_inclusive() -> usize {
-        OP_INCLUSIVE
-    }
-    #[inline(always)]
-    pub(crate) fn op_is_visual() -> usize {
-        OP_IS_VISUAL
-    }
-    #[inline(always)]
-    pub(crate) fn buf_line_textlen() -> usize {
-        BUF_ML_LINE_TEXTLEN
-    }
-    pub(crate) use super::dec;
-    pub(crate) use super::dec_cursor;
-    pub(crate) use super::gchar_cursor;
-    pub(crate) use super::gchar_pos;
-    pub(crate) use super::get_cursor_pos_ptr as cursor_pos;
-    pub(crate) use super::inc;
-    pub(crate) use super::ins_char;
-    pub(crate) use super::mb_islower as islower;
-    pub(crate) use super::mb_isupper as isupper;
-    pub(crate) use super::mb_tolower as tolower;
-    pub(crate) use super::mb_toupper as toupper;
-    pub(crate) use super::reovim_ops_changed_lines_col as changed_lines_col;
-    pub(crate) use super::reovim_ops_char_len as char_len;
-    pub(crate) use super::reovim_ops_pos_len as pos_len;
-    pub(crate) use super::reovim_ops_pos_ptr as pos_ptr;
-    #[inline(always)]
-    pub(crate) fn op_regname() -> usize {
-        OP_REGNAME
-    }
-    #[inline(always)]
-    pub(crate) fn op_end_adjusted() -> usize {
-        OP_END_ADJUSTED
-    }
-    #[inline(always)]
-    pub(crate) fn op_excl_tr_ws() -> usize {
-        OP_EXCL_TR_WS
-    }
-    #[inline(always)]
-    pub(crate) fn cap_oap() -> usize {
-        CAP_OAP
-    }
-    #[inline(always)]
-    pub(crate) fn cap_nchar() -> usize {
-        CAP_NCHAR
-    }
-    #[inline(always)]
-    pub(crate) fn cap_count0() -> usize {
-        CAP_COUNT0
-    }
-    #[inline(always)]
-    pub(crate) fn cap_count1() -> usize {
-        CAP_COUNT1
-    }
-    #[inline(always)]
-    pub(crate) fn cap_arg() -> usize {
-        CAP_ARG
-    }
-    #[inline(always)]
-    pub(crate) fn cap_retval() -> usize {
-        CAP_RETVAL
-    }
-    pub(crate) use super::prep_redo;
-    pub(crate) use super::prep_redo_num2;
-    pub(crate) use super::reovim_ops_clearop as clearop;
-    pub(crate) use super::reovim_ops_clearopbeep as clearopbeep;
-    pub(crate) use super::reovim_ops_is_lua_key as is_lua_key;
-    pub(crate) use super::reovim_ops_op_format as op_format;
-    pub(crate) use super::reovim_ops_op_formatexpr as op_formatexpr;
-    pub(crate) use super::reovim_ops_op_reindent_internal as op_reindent_internal;
-    pub(crate) use super::reovim_ops_redo_append_cmd as redo_append_cmd;
-    pub(crate) use super::reovim_ops_save_visual_for_gv as save_visual_for_gv;
-    pub(crate) use super::unadjust_for_sel;
-    #[inline(always)]
-    pub(crate) fn op_motion_force() -> usize {
-        OP_MOTION_FORCE
-    }
-    pub(crate) use super::beginline;
-    pub(crate) use super::display_dollar;
-    pub(crate) use super::inindent;
-    pub(crate) use super::msgmore;
-    pub(crate) use super::reovim_ops_delete_yank as delete_yank;
-    #[inline(always)]
-    pub(crate) fn op_empty() -> usize {
-        OP_EMPTY
-    }
-    #[inline(always)]
-    pub(crate) fn buf_op_start_orig() -> usize {
-        BUF_OP_START_ORIG
-    }
-    pub(crate) use super::utf_char2cells as char2cells;
-    #[inline(always)]
-    pub(crate) fn char2len(a0: i32) -> i32 {
-        utf_char2len(a0)
-    }
-    pub(crate) use super::appended_lines_mark;
-    pub(crate) use super::coladvance_force;
-    pub(crate) use super::getviscol;
-    pub(crate) use super::getviscol2;
-    pub(crate) use super::os_breakcheck;
-    pub(crate) use super::reovim_ops_bomb_size as bomb_size;
-    pub(crate) use super::reovim_ops_extmark_splice as extmark_splice;
-    pub(crate) use super::reovim_ops_getvcols_no_showbreak as getvcols_no_showbreak;
-    pub(crate) use super::reovim_ops_pos_info_dict as pos_info_dict;
-    pub(crate) use super::reovim_ops_pos_info_message as pos_info_message;
-    pub(crate) use super::reovim_ops_update_screen as update_screen;
-    pub(crate) use super::utf_char2bytes as char2bytes;
-    #[inline(always)]
-    pub(crate) fn win_buffer() -> usize {
-        WIN_BUFFER
-    }
-    pub(crate) use super::has_format_option;
-    pub(crate) use super::utf_ptr2char as ptr2char;
+    pub(crate) use super::u_save;
     #[inline(always)]
     pub(crate) fn eat_space(a0: i32) -> bool {
         utf_eat_space(a0)
     }
-    pub(crate) use super::line_breakcheck;
-    #[inline(always)]
-    pub(crate) fn buf_nf() -> usize {
-        BUF_P_NF
-    }
-    pub(crate) use super::beep_flush;
-    pub(crate) use super::decl;
-    pub(crate) use super::do_addsub;
-    pub(crate) use super::fix_indent;
-    pub(crate) use super::inc_cursor;
-    pub(crate) use super::ins_str;
+    pub(crate) use super::get_last_leader_offset as last_leader_offset;
     pub(crate) use super::reovim_ops_alpha_upper as alpha_upper;
     pub(crate) use super::reovim_ops_auto_format as auto_format;
     pub(crate) use super::reovim_ops_block_scan_end as block_scan_end;
     pub(crate) use super::reovim_ops_block_scan_start as block_scan_start;
-    pub(crate) use super::reovim_ops_op_delete as op_delete;
     pub(crate) use super::reovim_ops_opfunc_call as opfunc_call;
     pub(crate) use super::reovim_ops_str2nr as str2nr;
-    pub(crate) use super::u_save_cursor;
-    pub(crate) use super::xfree;
-    #[inline(always)]
-    pub(crate) fn win_view_width() -> usize {
-        WIN_VIEW_WIDTH
-    }
-    #[inline(always)]
-    pub(crate) fn win_curswant() -> usize {
-        WIN_CURSWANT
-    }
-    pub(crate) use super::reovim_ops_vvcol as vvcol;
-    #[inline(always)]
-    pub(crate) fn buf_fp() -> usize {
-        BUF_P_FP
-    }
-    pub(crate) use super::get_last_leader_offset as last_leader_offset;
-    pub(crate) use super::reovim_ops_stuffnum as stuffnum;
-    pub(crate) use super::stuffcharReadbuff as stuffchar;
-    pub(crate) use crate::input::buffer::stuff_bytes as stuff;
     #[inline(always)]
     pub(crate) fn win_lbr() -> usize {
         WIN_P_LBR
     }
-    #[inline(always)]
-    pub(crate) fn cap_cmdchar() -> usize {
-        CAP_CMDCHAR
-    }
-    #[inline(always)]
-    pub(crate) fn buf_lines() -> usize {
-        BUF_ML_LINE_COUNT
-    }
-    #[inline(always)]
-    pub(crate) fn op_size() -> usize {
-        OP_SIZE
-    }
-    pub(crate) use super::reovim_ops_buf_line_len as buf_line_len;
     pub(crate) use super::reovim_ops_is_command_key as is_command_key;
-    pub(crate) use super::reovim_ops_opfunc_free as opfunc_free;
-    pub(crate) use super::reovim_ops_opfunc_set_ref as opfunc_set_ref;
 }
 
-// Live `ops.c` entry points re-exported directly without redundant wrappers.
-pub use super::{
-    reovim_adjust_cursor_eol as adjust_cursor_eol, reovim_block_prep as block_prep,
-    reovim_charwise_block_prep as charwise_block_prep, reovim_clear_oparg as clear_oparg,
-    reovim_cursor_pos_info as cursor_pos_info, reovim_do_addsub as do_addsub,
-    reovim_do_join as do_join, reovim_do_pending_operator as do_pending_operator,
-    reovim_get_extra_op_char as get_extra_op_char, reovim_get_op_char as get_op_char,
-    reovim_get_op_type as get_op_type, reovim_get_region_bytecount as get_region_bytecount,
-    reovim_op_addsub as op_addsub, reovim_op_change as op_change, reovim_op_delete as op_delete,
-    reovim_op_insert as op_insert, reovim_op_is_change as op_is_change,
-    reovim_op_on_lines as op_on_lines, reovim_op_shift as op_shift, reovim_op_tilde as op_tilde,
-    reovim_reset_lbr as reset_lbr, reovim_restore_lbr as restore_lbr,
-    reovim_set_ref_in_opfunc as set_ref_in_opfunc, reovim_shift_line as shift_line,
-    reovim_skip_comment as skip_comment, reovim_swapchar as swapchar,
-};
-
-/// # Safety
-/// Arguments satisfy the C `ops.c` contract.
-pub extern "C" fn did_set_operatorfunc(args: &mut OptionSet<'_>) -> *const u8 {
-    reovim_did_set_operatorfunc(core::ptr::from_mut(args).cast())
+/// The option table's callback for 'operatorfunc'; the only name of `ops.c` that the editor exports.
+pub extern "C" fn did_set_operatorfunc(_args: &mut OptionSet<'_>) -> *const u8 {
+    super::did_set_operatorfunc()
 }
 
 pub(super) fn encode_ve_state(f: u32) -> u32 {
@@ -1561,7 +1253,15 @@ mod operators_retired_safe_tests {
 
     #[test]
     fn format_pos_info_message_formats_visual_normal_and_bom() {
-        let ascii_counts = PosInfoCounts::from_array(&[2, 10, 8, 40, 8, 40, 0]);
+        let ascii_counts = PosInfoCounts {
+            word_cursor: 2,
+            word_total: 10,
+            char_cursor: 8,
+            char_total: 40,
+            byte_cursor: 8,
+            byte_total: 40,
+            bom: 0,
+        };
         assert_eq!(
             format_pos_info_message(
                 PosInfoMode::Visual {
@@ -1574,7 +1274,15 @@ mod operators_retired_safe_tests {
             "Selected 4 Cols; 3 of 20 Lines; 2 of 10 Words; 8 of 40 Bytes"
         );
 
-        let utf8_counts = PosInfoCounts::from_array(&[1, 5, 3, 10, 5, 16, 3]);
+        let utf8_counts = PosInfoCounts {
+            word_cursor: 1,
+            word_total: 5,
+            char_cursor: 3,
+            char_total: 10,
+            byte_cursor: 5,
+            byte_total: 16,
+            bom: 3,
+        };
         assert_eq!(
             format_pos_info_message(
                 PosInfoMode::Normal {

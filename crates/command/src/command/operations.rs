@@ -6,83 +6,27 @@ use super::{
 use crate::{
     message::{emsg_cstr, msg_cstr},
     storage::undo::Header,
-    value::mbyte::Position,
+    value::{abi_types::OperatorArguments, mbyte::Position},
 };
 use core::{ffi::CStr, ptr};
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
 
-#[repr(C)]
-pub struct Operator {
-    pub op_type: i32,
-    pub regname: i32,
-    pub motion_type: i32,
-    pub motion_force: i32,
-    pub use_reg_one: bool,
-    pub inclusive: bool,
-    pub end_adjusted: bool,
-    pub start: Position,
-    pub end: Position,
-    pub cursor_start: Position,
-    pub line_count: i32,
-    pub empty: bool,
-    pub visual: bool,
-    pub start_vcol: i32,
-    pub end_vcol: i32,
-    pub prev_opcount: i32,
-    pub prev_count0: i32,
-    pub excl_tr_ws: bool,
-}
-
-impl Default for Operator {
-    fn default() -> Self {
-        const ZERO_POS: Position = Position {
-            line: 0,
-            col: 0,
-            extra: 0,
-        };
-        Self {
-            op_type: 0,
-            regname: 0,
-            motion_type: 0,
-            motion_force: 0,
-            use_reg_one: false,
-            inclusive: false,
-            end_adjusted: false,
-            start: ZERO_POS,
-            end: ZERO_POS,
-            cursor_start: ZERO_POS,
-            line_count: 0,
-            empty: false,
-            visual: false,
-            start_vcol: 0,
-            end_vcol: 0,
-            prev_opcount: 0,
-            prev_count0: 0,
-            excl_tr_ws: false,
-        }
-    }
-}
-
-impl Operator {
-    fn for_ex_range(regname: i32, line1: i32, line2: i32, op_type: i32) -> Self {
-        Self {
-            op_type,
-            regname,
-            motion_type: 1,
-            start: Position {
-                line: line1,
-                col: 0,
-                extra: 0,
-            },
-            end: Position {
-                line: line2,
-                col: 0,
-                extra: 0,
-            },
-            line_count: line2 - line1 + 1,
-            ..Self::default()
-        }
+/// The operator of an Ex command that works on the lines `line1` to `line2`.
+fn line_operator(register: i32, line1: i32, line2: i32, operation: i32) -> OperatorArguments {
+    let start_of = |line| Position {
+        line,
+        col: 0,
+        extra: 0,
+    };
+    OperatorArguments {
+        operation,
+        register,
+        motion: 1,
+        start: start_of(line1),
+        end: start_of(line2),
+        line_count: line2 - line1 + 1,
+        ..OperatorArguments::empty()
     }
 }
 
@@ -619,8 +563,7 @@ pub(crate) fn reovim_ex_operators(e: &mut ExCommand<'_>) {
     let rightleft = curwin_live().read(win::RIGHTLEFT) != 0;
     let flags = {
         let kind = ExOperatorKind::from_command(e.cmdidx, rightleft);
-        let mut storage = Operator::for_ex_range(e.regname, e.line1, e.line2, kind.op_type());
-        let oa = (&raw mut storage).cast();
+        let mut operator = line_operator(e.regname, e.line1, e.line2, kind.op_type());
         reovim_base::editor_globals::set_virtual_op(reovim_base::editor_globals::VirtualOp::Off);
         if kind.moves_cursor_to_range_start() {
             super::ex_docmd_retired::setpcmark();
@@ -632,16 +575,13 @@ pub(crate) fn reovim_ex_operators(e: &mut ExCommand<'_>) {
         }
         match kind {
             ExOperatorKind::Delete => {
-                // SAFETY: `oa` points to the initialized local operator record.
-                unsafe { super::ex_docmd_retired::op_delete(oa) };
+                super::ex_docmd_retired::op_delete(&mut operator);
             }
             ExOperatorKind::Yank => {
-                // SAFETY: `oa` points to the initialized local operator record.
-                unsafe { super::ex_docmd_retired::op_yank(oa, true) };
+                super::ex_docmd_retired::op_yank(&mut operator, true);
             }
             ExOperatorKind::ShiftLeft | ExOperatorKind::ShiftRight => {
-                // SAFETY: `oa` points to the initialized local operator record.
-                unsafe { super::ex_docmd_retired::op_shift(oa, false, e.amount) };
+                super::ex_docmd_retired::op_shift(&mut operator, false, e.amount);
             }
         }
         reovim_base::editor_globals::set_virtual_op(reovim_base::editor_globals::VirtualOp::Unset);
@@ -893,9 +833,9 @@ pub(crate) fn reovim_ex_rundo(e: &mut ExCommand<'_>) {
 mod tests {
     use super::{
         CopyMoveKind, EqualAction, ExOperatorKind, JoinPlan, LaterDirection, LaterSpec,
-        OperationError, Operator, PrintFlags, PrintMode, PutDirection, PutSpec, UndoCommand,
-        count_undo_branch_steps, format_i64_cstr, id, magic_rule_for_cmd, parse_later_arg,
-        plan_equal_action, plan_join, print_line_flags, resolve_operator_type,
+        OperationError, PrintFlags, PrintMode, PutDirection, PutSpec, UndoCommand,
+        count_undo_branch_steps, format_i64_cstr, id, line_operator, magic_rule_for_cmd,
+        parse_later_arg, plan_equal_action, plan_join, print_line_flags, resolve_operator_type,
         validate_copy_move_target, validate_mark_arg,
     };
 
@@ -1028,13 +968,13 @@ mod tests {
 
     #[test]
     fn operator_and_print_helpers_map_command_ids() {
-        let op = Operator::for_ex_range(i32::from(b'a'), 3, 7, id(11));
-        assert_eq!(op.regname, i32::from(b'a'));
+        let op = line_operator(i32::from(b'a'), 3, 7, id(11));
+        assert_eq!(op.register, i32::from(b'a'));
         assert_eq!(op.start.line, 3);
         assert_eq!(op.end.line, 7);
         assert_eq!(op.line_count, 5);
-        assert_eq!(op.motion_type, 1);
-        assert_eq!(op.op_type, id(11));
+        assert_eq!(op.motion, 1);
+        assert_eq!(op.operation, id(11));
 
         assert_eq!(resolve_operator_type(id(1), false), id(11));
         assert_eq!(resolve_operator_type(id(0), false), id(12));

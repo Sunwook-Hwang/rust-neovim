@@ -20,7 +20,6 @@ pub(super) use crate::{
     command::{
         dispatch::NativeModifiers,
         lookup::{Definition, Modifier},
-        operations::Operator,
         ranges::Exarg,
     },
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
@@ -667,34 +666,30 @@ extern "C-unwind" fn find_pattern_in_path(
         )
     }
 }
+pub(crate) use crate::completion::user_context::usercmd_retired::do_ucmd;
+pub(super) use crate::event::channel::reovim_channel_close_native;
 pub(super) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
+pub(super) use crate::event::server::entry_server_start as server_start;
+pub(crate) use crate::event::server::entry_server_stop as server_stop;
+pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
+pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
 use crate::message::reovim_emsg_multiline as emsg_multiline;
+pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
+pub(super) use crate::message::reovim_msg_scroll_flush as msg_scroll_flush;
+pub(super) use crate::search::patterns::retired::entry_do_search as do_search;
+pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
 pub(super) use crate::storage::memline::native::ml_preserve;
 pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_vpeekc as vpeekc;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5i_st_may_trigger_modechanged as may_trigger_modechanged;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file;
+pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_cmd as normal_cmd;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
 pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_start as var_redir_start;
 pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_stop as var_redir_stop;
 use crate::value::expression::evaluator::reovim_callback_call as callback_call;
 pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
-#[inline]
-pub(crate) extern "C-unwind" fn normal_cmd(oap: *mut Operator, toplevel: bool) {
-    // SAFETY: Caller passes a valid `oparg_T` pointer on the editor main thread.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_cmd(oap.cast(), toplevel) }
-}
-pub(crate) use crate::completion::user_context::usercmd_retired::do_ucmd;
-pub(super) use crate::event::channel::reovim_channel_close_native;
-pub(super) use crate::event::server::entry_server_start as server_start;
-pub(crate) use crate::event::server::entry_server_stop as server_stop;
-pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
-pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
-pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
-pub(super) use crate::message::reovim_msg_scroll_flush as msg_scroll_flush;
-pub(super) use crate::search::patterns::retired::entry_do_search as do_search;
-pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
-pub(super) use crate::upcalls_edit::reovim_upcall_l5i_st_may_trigger_modechanged as may_trigger_modechanged;
-pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn channel_job_start(

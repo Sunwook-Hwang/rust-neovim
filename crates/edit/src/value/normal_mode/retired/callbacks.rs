@@ -728,7 +728,7 @@ pub(in crate::value::normal_mode) fn tildeop() -> bool {
     reovim_base::option_values::TILDEOP.get()
 }
 pub(in crate::value::normal_mode) fn is_change(op: i32) -> bool {
-    op_is_change(op) != 0
+    op_is_change(op)
 }
 pub(in crate::value::normal_mode) fn set_op_string(s: Option<&[u8]>) {
     vars::set_string_variable(vars::StringVariable::Operator, s);

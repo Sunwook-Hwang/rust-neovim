@@ -1385,8 +1385,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                         }
                     }
                     update_cursor(|cur| cur.line -= 1);
-                    if crate::value::operators::reovim_do_join(2, true, false, false, false) == FAIL
-                    {
+                    if crate::value::operators::do_join(2, true, false, false, false) == FAIL {
                         crate::input::reader::reovim_beep_flush();
                         break;
                     }

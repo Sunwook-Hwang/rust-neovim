@@ -1,9 +1,10 @@
 //! Link-time downcalls from L1–L4 into L5 (`value/{marks,indent,cindent,operators,textformat}`).
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
-use crate::value::abi_types::{ExtendedMark, Mark, MarkView};
+use crate::value::DictMut;
+use crate::value::abi_types::{ExtendedMark, Mark, MarkView, OperatorArguments};
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char, c_void};
-use reovim_base::typed_refs::{BufferRef, LiveBufferMut, LiveWindowMut, WindowRef};
+use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, LiveWindowMut, WindowRef};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -59,16 +60,20 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
     pub safe fn reovim_upcall_l5e_ci_in_cinkeys(a: N, b: N, c: B) -> B;
     pub safe fn reovim_upcall_l5e_op_do_join(a: usize, b: B, c: B, d: B, e: B) -> N;
-    pub fn reovim_upcall_l5e_op_delete(a: V) -> N;
-    pub fn reovim_upcall_l5e_op_shift(a: V, b: B, c: N);
-    pub fn reovim_upcall_l5e_op_skip_comment(a: *mut u8, b: B, c: B, d: *mut B) -> *mut u8;
-    pub fn reovim_upcall_l5e_op_get_region_bytecount(a: V, b: N, c: N, d: N, e: N) -> I;
+    pub safe fn reovim_upcall_l5e_op_delete(operator: &mut OperatorArguments) -> N;
+    pub safe fn reovim_upcall_l5e_op_shift(operator: &mut OperatorArguments, b: B, c: N);
+    pub safe fn reovim_upcall_l5e_op_get_region_bytecount(
+        buffer: LiveBuffer<'_>,
+        b: N,
+        c: N,
+        d: N,
+        e: N,
+    ) -> I;
     pub safe fn reovim_upcall_l5e_op_free_operatorfunc();
     pub safe fn reovim_upcall_l5e_op_reset_lbr() -> B;
     pub safe fn reovim_upcall_l5e_op_restore_lbr(a: B);
     pub fn reovim_upcall_l5e_op_block_prep(a: V, b: V, c: N, d: B);
     pub fn reovim_upcall_l5e_op_charwise_block_prep(a: Position, b: Position, c: V, d: N, e: B);
-    pub fn reovim_upcall_l5e_op_cursor_pos_info(a: V);
     pub safe fn reovim_upcall_l5e_op_set_ref_in_opfunc(a: N) -> B;
     pub safe fn reovim_upcall_l5e_tf_comp_textwidth(a: B) -> N;
     pub safe fn reovim_upcall_l5e_tf_has_format_option(a: N) -> B;
@@ -102,6 +107,10 @@ unsafe extern "Rust" {
     /// Whether the cursor can go to the mark, or why not; an invalid line has no message.
     pub safe fn reovim_upcall_l5e_m_check(mark: Option<&Mark>)
     -> Result<(), Option<&'static CStr>>;
+    /// What "g CTRL-G" counts, as a message or into `dict`.
+    pub safe fn reovim_upcall_l5e_op_cursor_pos_info(dict: Option<DictMut<'_>>);
+    /// Whether `line` starts with a comment that it does not close.
+    pub safe fn reovim_upcall_l5e_op_starts_open_comment(line: &CStr) -> bool;
     pub safe fn reovim_upcall_l5e_m_move_to(mark: Option<Mark>, flags: i32) -> i32;
 }
 
@@ -129,6 +138,12 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l5e_m_check(_: Option<&Mark>) -> Result<(), Option<&'static CStr>> {
         Err(None)
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_op_cursor_pos_info(_: Option<DictMut<'_>>) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_op_starts_open_comment(_: &CStr) -> bool {
+        false
     }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l5e_m_move_to(_: Option<Mark>, _: i32) -> i32 {
@@ -169,15 +184,13 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_view_restore(*mut Mark);
         reovim_upcall_l5e_op_block_prep(V, V, N, B);
         reovim_upcall_l5e_op_charwise_block_prep(Position, Position, V, N, B);
-        reovim_upcall_l5e_op_cursor_pos_info(V);
-        reovim_upcall_l5e_op_delete(V) -> N;
+        reovim_upcall_l5e_op_delete(&mut OperatorArguments) -> N;
         reovim_upcall_l5e_op_do_join(usize, B, B, B, B) -> N;
-        reovim_upcall_l5e_op_get_region_bytecount(V, N, N, N, N) -> I;
+        reovim_upcall_l5e_op_get_region_bytecount(LiveBuffer<'_>, N, N, N, N) -> I;
         reovim_upcall_l5e_op_reset_lbr() -> B;
         reovim_upcall_l5e_op_restore_lbr(B);
         reovim_upcall_l5e_op_set_ref_in_opfunc(N) -> B;
-        reovim_upcall_l5e_op_shift(V, B, N);
-        reovim_upcall_l5e_op_skip_comment(*mut u8, B, B, *mut B) -> *mut u8;
+        reovim_upcall_l5e_op_shift(&mut OperatorArguments, B, N);
         reovim_upcall_l5e_tf_comp_textwidth(B) -> N;
     }
     crate::upcall_link_test_stubs! {

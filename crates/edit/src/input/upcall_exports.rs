@@ -6,6 +6,7 @@ use crate::input::clipboard as icb;
 use crate::input::os as ios;
 use crate::input::os::retired as iosr;
 use crate::input::state as ist;
+use crate::value::abi_types::OperatorArguments;
 use crate::value::normal_mode as nm;
 use crate::value::normal_mode::retired as nmr;
 use core::ffi::{c_char, c_void};
@@ -73,7 +74,7 @@ e!(
     (),
     nmr::entry_set_cursor_for_append_to_line()
 );
-e!(reovim_upcall_l5i_nm_normal_cmd, (a: V, b: B), nmr::entry_normal_cmd(a, b));
+e!(safe reovim_upcall_l5i_nm_normal_cmd, (operator: &mut OperatorArguments, b: B), nm::state::reovim_normal_cmd(operator, b));
 e!(
     safe reovim_upcall_l5i_nm_clear_showcmd,
     (),
@@ -210,7 +211,7 @@ e!(reovim_upcall_l5i_map_clear_mode, (a: V, b: N, c: B, d: B), imr::map_clear_mo
 e!(safe reovim_upcall_l5i_map_langmap_adjust_mb, (a: N) -> N, imr::langmap_adjust_mb(a));
 e!(safe reovim_upcall_l5i_reg_do_execreg, (a: N, b: N, c: N, d: N) -> N, irr::entry_do_execreg(a, b, c, d));
 e!(reovim_upcall_l5i_reg_do_put, (a: N, b: V, c: N, d: N, e: N), irr::entry_do_put(a, b.cast(), c, d, e));
-e!(reovim_upcall_l5i_reg_op_yank, (a: V, b: B) -> B, irr::entry_op_yank(a, b));
+e!(safe reovim_upcall_l5i_reg_op_yank, (operator: &mut OperatorArguments, b: B) -> B, inp::register::op_yank(operator, b));
 e!(reovim_upcall_l5i_reg_set_expr_line, (a: *mut u8), irr::entry_set_expr_line(a));
 e!(safe reovim_upcall_l5i_reg_valid_yank, (a: N, b: B) -> B, irr::entry_valid_yank_reg(a, b));
 e!(reovim_upcall_l5i_reg_write_contents, (a: N, b: U, c: isize, d: N), irr::entry_write_reg_contents(a, b, c, d));

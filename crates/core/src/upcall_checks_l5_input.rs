@@ -1,6 +1,7 @@
 //! Compile-time signature verification for L5 normal_mode/input downcalls (`R1b`).
 use crate::input::upcall_exports as defs;
 use crate::upcalls_l5_input as decls;
+use crate::value::abi_types::OperatorArguments;
 use core::ffi::{c_char, c_void};
 type B = bool;
 type N = i32;
@@ -31,7 +32,7 @@ c!(reovim_upcall_l5i_nm_get_visual_text, (V, *mut *mut c_char, *mut usize) -> B)
 c!(reovim_upcall_l5i_nm_may_start_select, (N));
 c!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (V) -> B);
 c!(reovim_upcall_l5i_nm_set_cursor_for_append, ());
-c!(reovim_upcall_l5i_nm_normal_cmd, (V, B));
+c!(reovim_upcall_l5i_nm_normal_cmd, (&mut OperatorArguments, B));
 c!(reovim_upcall_l5i_nm_clear_showcmd, ());
 c!(reovim_upcall_l5i_nm_add_to_showcmd, (N) -> B);
 c!(reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (V) -> B);
@@ -125,7 +126,7 @@ c!(reovim_upcall_l5i_map_clear_mode, (V, N, B, B));
 c!(reovim_upcall_l5i_map_langmap_adjust_mb, (N) -> N);
 c!(reovim_upcall_l5i_reg_do_execreg, (N, N, N, N) -> N);
 c!(reovim_upcall_l5i_reg_do_put, (N, V, N, N, N));
-c!(reovim_upcall_l5i_reg_op_yank, (V, B) -> B);
+c!(reovim_upcall_l5i_reg_op_yank, (&mut OperatorArguments, B) -> B);
 c!(reovim_upcall_l5i_reg_set_expr_line, (*mut u8));
 c!(reovim_upcall_l5i_reg_valid_yank, (N, B) -> B);
 c!(reovim_upcall_l5i_reg_write_contents, (N, U, isize, N));

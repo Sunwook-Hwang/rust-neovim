@@ -60,7 +60,7 @@ pub(crate) use crate::value::cindent::retired::native_cindent_on as indent_on;
 pub(crate) use crate::value::cindent::retired::native_do_c_expr_indent as expression_indent;
 pub(crate) use crate::value::cindent::retired::native_in_cinkeys as indent_key;
 pub(crate) use crate::value::indent::retired::entry_may_do_si as may_smart_indent;
-pub(crate) use crate::value::operators::reovim_do_join as join;
+pub(crate) use crate::value::operators::do_join as join;
 
 /// Trigger insert-mode completion for `state.character`.
 pub fn reovim_insert_do_complete(state: &InsertState) {

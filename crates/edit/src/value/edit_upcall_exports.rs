@@ -1,5 +1,5 @@
 //! L5 (`value/{marks,indent,cindent,operators,textformat}`) link-time downcall shims.
-use crate::value::abi_types::{ExtendedMark, Mark, MarkView};
+use crate::value::abi_types::{ExtendedMark, Mark, MarkView, OperatorArguments};
 use crate::value::cindent::retired as cir;
 use crate::value::indent as ind;
 use crate::value::indent::retired as ir;
@@ -11,7 +11,8 @@ use crate::value::operators as op;
 use crate::value::operators::retired as opr;
 use crate::value::textformat::retired as tfr;
 use core::ffi::{CStr, c_char, c_void};
-use reovim_state::typed_refs::{BufferRef, LiveBufferMut, LiveWindowMut, WindowRef};
+use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, LiveWindowMut, WindowRef};
+use reovim_state::value::DictMut;
 type B = bool;
 type N = i32;
 type I = i64;
@@ -62,6 +63,8 @@ by_value!(reovim_upcall_l5e_m_get, (buffer: BufferRef, window: Option<WindowRef>
 by_value!(reovim_upcall_l5e_m_place, (buffer: BufferRef, window: WindowRef, name: N) -> Option<(Position, i32)>, m::mark_place);
 by_value!(reovim_upcall_l5e_m_get_visual, (buffer: BufferRef, name: N) -> Option<Mark>, m::reovim_mark_get_visual);
 by_value!(reovim_upcall_l5e_m_check, (mark: Option<&Mark>) -> Result<(), Option<&'static CStr>>, m::mark_check);
+by_value!(reovim_upcall_l5e_op_cursor_pos_info, (dict: Option<DictMut<'_>>) -> (), op::cursor_pos_info);
+by_value!(reovim_upcall_l5e_op_starts_open_comment, (line: &CStr) -> bool, op::starts_open_comment);
 by_value!(reovim_upcall_l5e_m_move_to, (mark: Option<Mark>, flags: N) -> N, m::mark_move_to_opt);
 e!(safe reovim_upcall_l5e_m_free_all, (), mr::entry_free_all_marks());
 e!(safe reovim_upcall_l5e_m_adjust, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust(a, b, c, d, e));
@@ -121,21 +124,19 @@ e!(
     cir::native_do_c_expr_indent()
 );
 e!(safe reovim_upcall_l5e_ci_in_cinkeys, (a: N, b: N, c: B) -> B, cir::native_in_cinkeys(a, b, c));
-e!(safe reovim_upcall_l5e_op_do_join, (a: usize, b: B, c: B, d: B, e: B) -> N, opr::do_join(a, b, c, d, e));
-e!(reovim_upcall_l5e_op_delete, (a: V) -> N, opr::op_delete(a));
-e!(reovim_upcall_l5e_op_shift, (a: V, b: B, c: N), opr::op_shift(a, b, c));
-e!(reovim_upcall_l5e_op_skip_comment, (a: *mut u8, b: B, c: B, d: *mut B) -> *mut u8, opr::skip_comment(a, b, c, d));
-e!(reovim_upcall_l5e_op_get_region_bytecount, (a: V, b: N, c: N, d: N, e: N) -> I, opr::get_region_bytecount(a, b, c, d, e));
+e!(safe reovim_upcall_l5e_op_do_join, (a: usize, b: B, c: B, d: B, e: B) -> N, op::do_join(a, b, c, d, e));
+e!(safe reovim_upcall_l5e_op_delete, (operator: &mut OperatorArguments) -> N, op::op_delete(operator));
+e!(safe reovim_upcall_l5e_op_shift, (operator: &mut OperatorArguments, b: B, c: N), op::op_shift(operator, b, c));
 e!(
-    safe reovim_upcall_l5e_op_free_operatorfunc,
-    (),
-    op::reovim_free_operatorfunc_option()
+    safe reovim_upcall_l5e_op_get_region_bytecount,
+    (buffer: LiveBuffer<'_>, b: N, c: N, d: N, e: N) -> I,
+    op::get_region_bytecount(buffer, b, c, d, e)
 );
-e!(safe reovim_upcall_l5e_op_reset_lbr, () -> B, opr::reset_lbr());
-e!(safe reovim_upcall_l5e_op_restore_lbr, (a: B), opr::restore_lbr(a));
-e!(reovim_upcall_l5e_op_block_prep, (a: V, b: V, c: N, d: B), opr::block_prep(a, b.cast(), c, d));
-e!(reovim_upcall_l5e_op_charwise_block_prep, (a: Position, b: Position, c: V, d: N, e: B), opr::charwise_block_prep(a, b, c.cast(), d, e));
-e!(reovim_upcall_l5e_op_cursor_pos_info, (a: V), opr::cursor_pos_info(a));
-e!(safe reovim_upcall_l5e_op_set_ref_in_opfunc, (a: N) -> B, opr::set_ref_in_opfunc(a));
+e!(safe reovim_upcall_l5e_op_free_operatorfunc, (), opr::reovim_ops_opfunc_free());
+e!(safe reovim_upcall_l5e_op_reset_lbr, () -> B, op::reset_lbr());
+e!(safe reovim_upcall_l5e_op_restore_lbr, (a: B), op::restore_lbr(a));
+e!(reovim_upcall_l5e_op_block_prep, (a: V, b: V, c: N, d: B), op::block_prep(&mut *a.cast(), &mut *b.cast(), c, d));
+e!(reovim_upcall_l5e_op_charwise_block_prep, (a: Position, b: Position, c: V, d: N, e: B), op::charwise_block_prep(a, b, &mut *c.cast(), d, e));
+e!(safe reovim_upcall_l5e_op_set_ref_in_opfunc, (a: N) -> B, opr::reovim_ops_opfunc_set_ref(a));
 e!(safe reovim_upcall_l5e_tf_comp_textwidth, (a: B) -> N, tfr::entry_comp_textwidth(a));
 e!(safe reovim_upcall_l5e_tf_has_format_option, (a: N) -> B, tfr::entry_has_format_option(a));
