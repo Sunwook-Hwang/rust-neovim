@@ -16,7 +16,8 @@ use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::{
     allocation::{reovim_xfree, reovim_xmemdupz},
     ex_eval::{
-        cleanup::ConditionalStack,
+        cleanup::reovim_do_throw,
+        conditionals::{ConditionalStack, flag},
         lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
         reovim_aborting,
     },
@@ -131,7 +132,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             e.skip = (reovim_base::editor_globals::did_emsg() != 0
                 || reovim_base::editor_globals::got_int()
                 || reovim_base::editor_globals::did_throw()
-                || ((*stack).index >= 0 && (*stack).flags[(*stack).index as usize] & 2 == 0))
+                || (*stack).top().is_some_and(|level| !level.is(flag::ACTIVE)))
                 as i32;
             let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast());
             reovim_ex_profile_command(&e, stack.cast(), getter, cookie);
@@ -140,7 +141,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             }
             if e.skip == 0 && reovim_base::editor_globals::got_int() {
                 e.skip = 1;
-                reovim_do_intthrow(stack.cast());
+                reovim_do_intthrow(&mut *stack);
             }
             reovim_cmd_set_address(&mut e, tail);
             if reovim_parse_address(&mut e, &mut error, false) == 0 {
@@ -407,7 +408,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 break 'command;
             }
             if reovim_base::editor_globals::need_rethrow() {
-                (ex_life::do_throw())(stack.cast());
+                reovim_do_throw(&mut *stack);
             } else if reovim_base::editor_globals::check_cstack() {
                 let body = super::commandline::running_body(getter, cookie);
                 if body.is_some_and(|body| body.is_script() && body.state.finished.get()) {
@@ -446,7 +447,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.cast()));
         }
         reovim_do_errthrow(
-            stack.cast(),
+            Some(&mut *stack),
             if e.cmdidx != super::lookup::count() && e.cmdidx >= 0 {
                 super::lookup::commands()[e.cmdidx as usize]
                     .name

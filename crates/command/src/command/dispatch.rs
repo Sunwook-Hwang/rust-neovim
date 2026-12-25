@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
-    ex_eval::cleanup::ConditionalStack,
+    ex_eval::conditionals::ConditionalStack,
     garray::string_len,
     regex::Match,
 };

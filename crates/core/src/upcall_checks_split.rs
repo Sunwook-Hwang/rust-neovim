@@ -378,11 +378,6 @@ check_upcall_same!(
     reovim_features::reovim_upcall_feat_ex_aborting
 );
 check_upcall_same!(
-    reovim_upcall_feat_ex_cleanup_conditionals,
-    reovim_state::upcalls_features::reovim_upcall_feat_ex_cleanup_conditionals,
-    reovim_features::reovim_upcall_feat_ex_cleanup_conditionals
-);
-check_upcall_same!(
     reovim_upcall_feat_ex_cstack_index,
     reovim_state::upcalls_features::reovim_upcall_feat_ex_cstack_index,
     reovim_features::reovim_upcall_feat_ex_cstack_index
@@ -391,21 +386,6 @@ check_upcall_same!(
     reovim_upcall_feat_ex_discard_current_exception,
     reovim_state::upcalls_features::reovim_upcall_feat_ex_discard_current_exception,
     reovim_features::reovim_upcall_feat_ex_discard_current_exception
-);
-check_upcall_same!(
-    reovim_upcall_feat_ex_exception_state_clear,
-    reovim_state::upcalls_features::reovim_upcall_feat_ex_exception_state_clear,
-    reovim_features::reovim_upcall_feat_ex_exception_state_clear
-);
-check_upcall_same!(
-    reovim_upcall_feat_ex_exception_state_restore,
-    reovim_state::upcalls_features::reovim_upcall_feat_ex_exception_state_restore,
-    reovim_features::reovim_upcall_feat_ex_exception_state_restore
-);
-check_upcall_same!(
-    reovim_upcall_feat_ex_exception_state_save,
-    reovim_state::upcalls_features::reovim_upcall_feat_ex_exception_state_save,
-    reovim_features::reovim_upcall_feat_ex_exception_state_save
 );
 check_upcall_same!(
     reovim_upcall_feat_ex_finish_cstack,

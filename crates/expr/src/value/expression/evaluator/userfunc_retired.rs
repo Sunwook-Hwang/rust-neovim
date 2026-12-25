@@ -177,12 +177,6 @@ pub(super) use crate::upcalls::reovim_lua_free_ref as api_free_luaref;
 pub(crate) use crate::upcalls::reovim_lua_set_sctx as reovim_userfunc_lua_context;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_aborted_in_try as aborted_in_try;
 
-pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_exception_state_save as exception_state_save;
-
-pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_exception_state_clear as exception_state_clear;
-
-pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_exception_state_restore as exception_state_restore;
-
 pub(super) use crate::upcalls::reovim_lua_typval_call as nlua_typval_call;
 pub(super) use crate::upcalls::reovim_lua_typval_callable as typval_exec_lua_callable;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort as update_force_abort;

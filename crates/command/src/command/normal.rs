@@ -159,16 +159,15 @@ impl ProfileCmdKind {
 pub(crate) fn should_profile_command(
     cmdidx: i32,
     ex_skip: bool,
-    cstack: &crate::ex_eval::cleanup::ConditionalStack,
+    cstack: &crate::ex_eval::conditionals::ConditionalStack,
     exc_aborting: bool,
 ) -> bool {
-    let index = cstack.index;
+    let index = cstack.len() as i32 - 1;
     let flag_at = |i: i32| {
         usize::try_from(i)
             .ok()
-            .and_then(|u| cstack.flags.get(u))
-            .copied()
-            .unwrap_or(0)
+            .and_then(|at| cstack.level(at))
+            .map_or(0, |level| level.flags)
     };
     let outer_active = !ex_skip || index == 0 || (index > 0 && (flag_at(index - 1) & id(10)) != 0);
     if !outer_active {
@@ -313,8 +312,8 @@ pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
         ptr::addr_of_mut!((*saved).check_stack)
             .write(i32::from(reovim_base::editor_globals::check_cstack()));
         reovim_base::editor_globals::set_check_cstack(false);
-        ptr::addr_of_mut!((*saved).current).write(*ex_exc::current());
-        *ex_exc::current() = ptr::null_mut();
+        ptr::addr_of_mut!((*saved).current).write(crate::ex_eval::current_exception().cast());
+        crate::ex_eval::set_current_exception(ptr::null_mut());
     }
 }
 /// # Safety
@@ -334,7 +333,7 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
         reovim_base::editor_globals::set_did_throw(saved.thrown);
         reovim_base::editor_globals::set_need_rethrow(saved.rethrow != 0);
         reovim_base::editor_globals::set_check_cstack(saved.check_stack != 0);
-        *ex_exc::current() = saved.current;
+        crate::ex_eval::set_current_exception(saved.current.cast());
     }
 }
 pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
@@ -579,7 +578,7 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
     // SAFETY: `e` and `stack` are valid `Exarg` / `ConditionalStack` pointers on the main thread.
     unsafe {
         let ex = &*e;
-        let cstack = &*stack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
+        let cstack = &*stack.cast::<crate::ex_eval::conditionals::ConditionalStack>();
         let exc_aborting = reovim_base::editor_globals::did_emsg() != 0
             || reovim_base::editor_globals::got_int()
             || reovim_base::editor_globals::did_throw();
@@ -606,7 +605,7 @@ enum ThrownPayload {
 pub extern "C-unwind" fn reovim_handle_did_throw() {
     // SAFETY: Main-thread exception globals and stack state are initialized and non-null on throw.
     unsafe {
-        let current_ptr = *ex_exc::current();
+        let current_ptr = crate::ex_eval::current_exception();
         assert!(!current_ptr.is_null());
         let exception = &mut *current_ptr.cast::<crate::ex_eval::lifecycle::Exception>();
         let payload = match exception.kind {
@@ -675,7 +674,7 @@ mod tests {
         WincmdParse, cpoptions_has_flag, escape_normal_arg, format_uncaught_exception, id,
         parse_wincmd_arg, resolve_at_register, should_profile_command,
     };
-    use crate::ex_eval::cleanup::ConditionalStack;
+    use crate::ex_eval::conditionals::{Conditional, ConditionalStack};
 
     #[test]
     fn escape_normal_arg_zero_allocs_plain_and_escapes_continuation_special() {
@@ -782,12 +781,12 @@ mod tests {
         assert!(should_profile_command(id(17), false, &cstack, true));
 
         // `else` (`id(11)`) at index 0 with CSF_TRUE (`id(12)`) and without CSF_ELSE (`id(13)`).
-        cstack.index = 0;
-        cstack.flags[0] = id(12);
+        cstack.push(Conditional::new(id(12)));
         assert!(should_profile_command(id(11), true, &cstack, false));
 
         // `try` (`id(14)`) requires no CSF_ACTIVE|CSF_TRY (`id(10)|id(16)`) and no aborting exc.
-        cstack.flags[0] = 0;
+        cstack.pop();
+        cstack.push(Conditional::new(0));
         assert!(should_profile_command(id(14), false, &cstack, false));
         assert!(!should_profile_command(id(14), false, &cstack, true));
 

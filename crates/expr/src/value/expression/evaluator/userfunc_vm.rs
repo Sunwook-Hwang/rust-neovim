@@ -236,6 +236,10 @@ fn compile_lines<'a>(
         if block != 0 {
             if matches!(kw, b"if" | b"while" | b"whi" | b"wh" | b"try") {
                 blocks.push(block);
+                if blocks.len() >= 50 {
+                    // "nesting too deep" is for the command loop to report.
+                    return None;
+                }
             } else if blocks.last() != Some(&block) {
                 return None;
             } else if kw.starts_with(b"en") {
@@ -705,7 +709,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                 pc += 1;
                 body.run(if *is_const { c"const" } else { c"let" }, || {
                     with_mut_cstr(arg, |p| {
-                        let mut cstack = ConditionalStack::empty(tries.len() as i32);
+                        let mut cstack = ConditionalStack::inside_tries(tries.len() as i32);
                         let mut cmd = empty_ex_command();
                         cmd.arg = p;
                         cmd.stack = (&raw mut cstack).cast();
@@ -730,7 +734,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                 body.run(c"call", || match expr {
                     // Source text: ex_call (E129/E107/E488, range = cursor line).
                     expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
-                        let mut cstack = ConditionalStack::empty(tries.len() as i32);
+                        let mut cstack = ConditionalStack::inside_tries(tries.len() as i32);
                         let mut cmd = empty_ex_command();
                         cmd.arg = p;
                         cmd.stack = (&raw mut cstack).cast();

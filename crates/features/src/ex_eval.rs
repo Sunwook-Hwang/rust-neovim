@@ -1,6 +1,10 @@
 //! Ex exception state and message ownership on Native storage.
 use crate::value::{Value, reovim_tv_free};
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::c_void,
+    ptr,
+    sync::atomic::{AtomicPtr, Ordering},
+};
 #[repr(C)]
 pub struct Message {
     pub next: *mut Message,
@@ -10,23 +14,13 @@ pub struct Message {
     pub source_line: i32,
     pub multiline: bool,
 }
-#[repr(C)]
+/// The exception and error state of the commands that run.
 pub struct ExceptionState {
-    pub current: *mut c_void,
-    pub thrown: bool,
-    pub rethrow: bool,
-    pub try_level: i32,
-    pub errors: i32,
-}
-macro_rules! export_safe {
-    ($vis:vis $name:ident,($($argument:ident:$typ:ty),*)->$ret:ty,$body:block)=> {
-        $vis extern "C-unwind" fn $name($($argument:$typ),*)->$ret {
-            #[allow(unused_imports)]
-            use self::retired::exc;
-            // SAFETY: Editor-thread exception globals are valid for the editor lifetime.
-            unsafe { $body }
-        }
-    };
+    current: *mut lifecycle::Exception,
+    thrown: bool,
+    rethrow: bool,
+    try_level: i32,
+    errors: i32,
 }
 pub extern "C-unwind" fn reovim_aborting() -> bool {
     (reovim_base::editor_globals::did_emsg() != 0 && reovim_base::editor_globals::force_abort())
@@ -47,39 +41,59 @@ pub extern "C-unwind" fn reovim_should_abort(result: i32) -> bool {
 pub extern "C-unwind" fn reovim_aborted_in_try() -> bool {
     reovim_base::editor_globals::force_abort()
 }
-export_safe!(pub(crate) reovim_discard_pending_return,(value:*mut Value)->(),{reovim_tv_free(value);});
-export_safe!(pub(crate) reovim_free_msglist,(messages:*mut Message)->(),{
-    let mut messages = messages;
+/// Frees the value of a `:return` that does not go on; null does nothing.
+pub(crate) fn reovim_discard_pending_return(value: *mut Value) {
+    // SAFETY: The value was handed over when the `:return` was made pending.
+    unsafe { reovim_tv_free(value) };
+}
+/// Frees a list of messages; null is the empty one.
+pub(crate) fn reovim_free_msglist(mut messages: *mut Message) {
     while !messages.is_null() {
-        let next=(*messages).next;
-        reovim_base::allocation::ops::free((*messages).message.cast());
-        reovim_base::allocation::ops::free((*messages).source.cast());
-        reovim_base::allocation::ops::free(messages.cast());
-        messages=next;
+        // SAFETY: Each entry and its texts have this one owner, and `next` is read before the free.
+        unsafe {
+            let next = (*messages).next;
+            reovim_base::allocation::ops::free((*messages).message.cast());
+            reovim_base::allocation::ops::free((*messages).source.cast());
+            reovim_base::allocation::ops::free(messages.cast());
+            messages = next;
+        }
     }
-});
-export_safe!(pub reovim_free_global_msglist,()->(),{
-    reovim_free_msglist(**exc::messages());
-    **exc::messages()=ptr::null_mut();
-});
-export_safe!(pub(crate) reovim_exception_state_save,(state:*mut ExceptionState)->(),{
-    (*state).current= *exc::current();
-    (*state).thrown= reovim_base::editor_globals::did_throw();
-    (*state).rethrow= reovim_base::editor_globals::need_rethrow();
-    (*state).try_level= reovim_base::editor_globals::trylevel();
-    (*state).errors= reovim_base::editor_globals::did_emsg();
-});
-export_safe!(pub(crate) reovim_exception_state_restore,(state:*const ExceptionState)->(),{
-    if reovim_base::editor_globals::did_throw() {(exc::handle_throw())();}
-    *exc::current()=(*state).current;
-    reovim_base::editor_globals::set_did_throw((*state).thrown);
-    reovim_base::editor_globals::set_need_rethrow((*state).rethrow);
-    reovim_base::editor_globals::set_trylevel((*state).try_level);
-    reovim_base::editor_globals::set_did_emsg((*state).errors);
-});
-export_safe!(pub reovim_exception_state_clear,()->(),{
-    *exc::current()=ptr::null_mut();reovim_base::editor_globals::set_did_throw(false);reovim_base::editor_globals::set_need_rethrow(false);reovim_base::editor_globals::set_trylevel(0);reovim_base::editor_globals::set_did_emsg(0);
-});
+}
+pub fn reovim_free_global_msglist() {
+    // SAFETY: The global names the message slot of the command loop that runs.
+    let slot = unsafe { &mut **retired::exc::messages() };
+    reovim_free_msglist(core::mem::replace(slot, ptr::null_mut()));
+}
+impl ExceptionState {
+    /// Takes the state of the commands that run now, so that others start without one.
+    pub fn set_aside() -> Self {
+        let state = Self {
+            current: current_exception(),
+            thrown: reovim_base::editor_globals::did_throw(),
+            rethrow: reovim_base::editor_globals::need_rethrow(),
+            try_level: reovim_base::editor_globals::trylevel(),
+            errors: reovim_base::editor_globals::did_emsg(),
+        };
+        set_current_exception(ptr::null_mut());
+        reovim_base::editor_globals::set_did_throw(false);
+        reovim_base::editor_globals::set_need_rethrow(false);
+        reovim_base::editor_globals::set_trylevel(0);
+        reovim_base::editor_globals::set_did_emsg(0);
+        state
+    }
+
+    /// Goes on with this state. An exception that the other commands left is reported.
+    pub fn restore(self) {
+        if reovim_base::editor_globals::did_throw() {
+            retired::handle_did_throw();
+        }
+        set_current_exception(self.current);
+        reovim_base::editor_globals::set_did_throw(self.thrown);
+        reovim_base::editor_globals::set_need_rethrow(self.rethrow);
+        reovim_base::editor_globals::set_trylevel(self.try_level);
+        reovim_base::editor_globals::set_did_emsg(self.errors);
+    }
+}
 /// Which nesting counter `rewind_conditionals` decrements while popping `ConditionalStack`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RewindTarget {
@@ -89,40 +103,50 @@ pub enum RewindTarget {
     Try,
 }
 
+/// Closes the conditionals inside the outermost `keep` ones.
 pub fn rewind_conditionals(
-    stack: &mut cleanup::ConditionalStack,
-    index: i32,
+    stack: &mut conditionals::ConditionalStack,
+    keep: usize,
     target: RewindTarget,
 ) {
-    let kind = match target {
-        RewindTarget::Loop => 24,
-        RewindTarget::Try => 256,
-    };
-    while stack.index > index {
-        let position = stack.index as usize;
-        if stack.flags[position] & kind != 0 {
-            match target {
-                RewindTarget::Loop => stack.loop_level -= 1,
-                RewindTarget::Try => stack.try_level -= 1,
-            }
+    while stack.len() > keep {
+        let Some(level) = stack.pop() else { break };
+        match target {
+            RewindTarget::Loop if level.is(conditionals::flag::LOOP) => stack.loop_level -= 1,
+            RewindTarget::Try if level.is(conditionals::flag::TRY) => stack.try_level -= 1,
+            _ => {}
         }
-        if stack.flags[position] & 16 != 0 {
-            // SAFETY: `for_info[position]` is a live `:for` info pointer when flag 16 is set.
-            unsafe { (retired::exc::free_for())(stack.for_info[position]) };
-        }
-        stack.index -= 1;
     }
 }
 
-pub(crate) fn get_end_emsg(stack: &cleanup::ConditionalStack) -> *const u8 {
-    let flags = stack.flags[stack.index as usize];
-    (retired::exc::end_error())(if flags & 8 != 0 {
-        0
-    } else if flags & 16 != 0 {
-        1
+/// The error for a conditional that is still open where another one ends.
+pub(crate) fn missing_end(open: &conditionals::Conditional) -> &'static core::ffi::CStr {
+    if open.is(conditionals::flag::WHILE) {
+        c"E170: Missing :endwhile"
+    } else if open.is(conditionals::flag::FOR) {
+        c"E170: Missing :endfor"
     } else {
-        2
-    })
+        c"E171: Missing :endif"
+    }
+}
+
+/// Lends the exception that is thrown now to `read`, which must not end it.
+pub(crate) fn with_current_exception<R>(
+    read: impl FnOnce(Option<&lifecycle::Exception>) -> R,
+) -> R {
+    // SAFETY: The current exception is null or live, and it stays so while `read` looks at it.
+    read(unsafe { current_exception().as_ref() })
+}
+
+/// The exception that is thrown now, or null.
+static CURRENT: AtomicPtr<lifecycle::Exception> = AtomicPtr::new(ptr::null_mut());
+
+pub fn current_exception() -> *mut lifecycle::Exception {
+    CURRENT.load(Ordering::Relaxed)
+}
+
+pub fn set_current_exception(exception: *mut lifecycle::Exception) {
+    CURRENT.store(exception, Ordering::Relaxed);
 }
 
 /// Pure Safe Rust check for whether an Ex command line begins with `:while` or `:for`
@@ -231,6 +255,7 @@ pub mod lifecycle;
 pub mod pending;
 
 pub mod cleanup;
+pub mod conditionals;
 
 pub mod commands;
 

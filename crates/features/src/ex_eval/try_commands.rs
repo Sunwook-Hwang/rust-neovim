@@ -1,298 +1,306 @@
-//! Try/catch/finally state transitions compose the existing exception kernels.
-use super::retired::{exc, life};
+//! `:catch`, `:finally` and `:endtry`.
 use super::{
     RewindTarget,
-    cleanup::{reovim_cleanup_conditionals, reovim_do_throw},
-    commands::{error, reovim_ex_break, reovim_ex_continue, stack},
-    get_end_emsg,
-    lifecycle::{
-        Exception, reovim_catch_exception, reovim_discard_current_exception, reovim_do_intthrow,
-    },
-    pending::{
-        Held, reovim_report_discard_pending, reovim_report_resume_pending,
-        report_resume_pending_flags,
-    },
-    reovim_discard_pending_return, retired, rewind_conditionals,
+    cleanup::{cleanup_conditionals, reovim_do_throw},
+    commands::{reovim_ex_break, reovim_ex_continue},
+    conditionals::{Conditional, flag, loop_flag, pending},
+    current_exception,
+    lifecycle::{reovim_catch_exception, reovim_discard_current_exception, reovim_do_intthrow},
+    missing_end,
+    pending::{Held, reovim_report_discard_pending, reovim_report_resume_pending},
+    reovim_discard_pending_return,
+    retired::{self, CatchPattern},
+    rewind_conditionals, set_current_exception, with_current_exception,
 };
 use crate::ex_command::ExCommand;
-use core::{ffi::c_void, ptr};
+use core::ptr;
+use std::ffi::CString;
 
-pub fn reovim_ex_catch(e: &mut ExCommand<'_>) {
-    // SAFETY: Caller obeys `ex_catch` Native Ex argument, state, and regex contracts.
-    unsafe {
-        let s = stack(e);
-        let mut index = 0;
-        let mut give_up = false;
-        let mut skipped = false;
-        if (*s).try_level <= 0 || (*s).index < 0 {
-            error(e, 19);
+/// The offset of the command after the next `|` or line break of `text`.
+fn next_command(text: &[u8]) -> Option<usize> {
+    text.iter()
+        .position(|byte| matches!(byte, b'|' | b'\n'))
+        .map(|at| at + 1)
+}
+
+fn ends_command(text: &[u8]) -> bool {
+    let first = text.first().copied().unwrap_or(0);
+    reovim_base::text::ends_excmd_byte(i32::from(first))
+}
+
+fn interrupted_or_thrown() -> bool {
+    reovim_base::editor_globals::did_emsg() != 0
+        || reovim_base::editor_globals::got_int()
+        || reovim_base::editor_globals::did_throw()
+}
+
+/// Whether the current exception matches the first `len` bytes of `text`. An error in that pattern
+/// shows all of `text`.
+fn exception_matches(text: &[u8], len: usize) -> bool {
+    let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
+    reovim_base::editor_globals::add_emsg_off(1);
+    let compiled = CatchPattern::compile(&text[..len]);
+    reovim_base::editor_globals::add_emsg_off(-1);
+    drop(blank_cpo);
+    let Some(mut compiled) = compiled else {
+        retired::invalid_argument(&CString::new(text).unwrap_or_default());
+        return false;
+    };
+    let interrupted = reovim_base::editor_globals::got_int();
+    reovim_base::editor_globals::set_got_int(false);
+    let matches = with_current_exception(|thrown| {
+        thrown.is_some_and(|thrown| compiled.matches(thrown.text()))
+    });
+    reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() || interrupted);
+    matches
+}
+
+pub fn reovim_ex_catch(command: &mut ExCommand<'_>) {
+    let mut give_up = false;
+    let mut skip = false;
+    let mut place = 0;
+    let stack = command.conditionals();
+    if stack.try_level <= 0 || stack.is_empty() {
+        command.set_error(c"E603: :catch without :try");
+        give_up = true;
+    } else {
+        place = stack.innermost_try().unwrap_or(0);
+        let open = stack
+            .top()
+            .filter(|level| !level.is(flag::TRY))
+            .map(missing_end);
+        let after_finally = stack
+            .level(place)
+            .is_some_and(|level| level.is(flag::FINALLY));
+        if after_finally {
             give_up = true;
         } else {
-            if (*s).flags[(*s).index as usize] & 256 == 0 {
-                e.set_error_ptr(get_end_emsg(&*s).cast_mut());
-                skipped = true;
-            }
-            index = (*s).index;
-            while index > 0 && (*s).flags[index as usize] & 256 == 0 {
-                index -= 1;
-            }
-            if (*s).flags[index as usize] & 512 != 0 {
-                error(e, 20);
-                give_up = true;
-            } else {
-                rewind_conditionals(&mut *s, index, RewindTarget::Loop);
-            }
+            rewind_conditionals(stack, place + 1, RewindTarget::Loop);
         }
-        let argument = e.arg;
-        let pattern;
-        let end;
-        let next = &raw mut (*e.as_mut_ptr()).nextcmd;
-        if crate::completion::user::reovim_ends_excmd(i32::from(*argument as i8)) != 0 {
-            pattern = c".*".as_ptr().cast_mut().cast::<u8>();
-            end = ptr::null_mut();
-            *next = retired::find_nextcmd(argument);
-        } else {
-            pattern = argument.add(1);
-            end = retired::reovim_ex_try_skip_pattern(pattern, i32::from(*argument as i8), 1);
-            if end.is_null() {
-                give_up = true;
-            }
+        if let Some(message) = open {
+            // Something in the try block is not ended.
+            command.set_error(message);
+            skip = true;
         }
-        if !give_up {
-            let mut caught = false;
-            if !reovim_base::editor_globals::did_throw() || (*s).flags[index as usize] & 1 == 0 {
-                skipped = true;
-            }
-            if !skipped
-                && (*s).flags[index as usize] & 2048 != 0
-                && (*s).flags[index as usize] & 4096 == 0
-            {
-                if !end.is_null() && *end != 0 {
-                    let mut after = end.add(1);
-                    while matches!(*after, b' ' | b'\t') {
-                        after = after.add(1);
-                    }
-                    if crate::completion::user::reovim_ends_excmd(i32::from(*after as i8)) == 0 {
-                        retired::reovim_ex_try_diagnostic(0, core::ffi::CStr::from_ptr(end.cast()));
-                        return;
-                    }
-                }
-                if !retired::reovim_ex_command_debug(e) || !reovim_do_intthrow(s.cast()) {
-                    let mut saved = 0;
-                    if !end.is_null() {
-                        saved = *end;
-                        *end = 0;
-                    }
-                    let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
-                    reovim_base::editor_globals::add_emsg_off(1);
-                    let mut program = retired::reovim_ex_try_compile(pattern, 3);
-                    reovim_base::editor_globals::add_emsg_off(-1);
-                    if !end.is_null() {
-                        *end = saved;
-                    }
-                    drop(blank_cpo);
-                    if program.is_null() {
-                        retired::reovim_ex_try_diagnostic(
-                            1,
-                            core::ffi::CStr::from_ptr(pattern.cast()),
-                        );
-                    } else {
-                        let interrupted = reovim_base::editor_globals::got_int();
-                        reovim_base::editor_globals::set_got_int(false);
-                        caught = retired::reovim_ex_try_matches(
-                            &mut program,
-                            (*(*exc::current()).cast::<Exception>()).value,
-                        );
-                        reovim_base::editor_globals::set_got_int(
-                            reovim_base::editor_globals::got_int() | interrupted,
-                        );
-                        retired::reovim_ex_try_free(program);
-                    }
-                }
-            }
-            if caught {
-                (*s).flags[index as usize] |= 2 | 4096;
-                reovim_base::editor_globals::set_did_emsg(0);
-                reovim_base::editor_globals::set_got_int(false);
-                reovim_base::editor_globals::set_did_throw(false);
-                reovim_catch_exception(&mut *(*s).values[index as usize].cast::<Exception>());
-                if (*s).values[(*s).index as usize] != *exc::current() {
-                    crate::message::internal_error(c"ex_catch()");
-                }
-            } else {
-                reovim_cleanup_conditionals(&mut *s, 256, 1);
-            }
-        }
-        if !end.is_null() {
-            *next = retired::find_nextcmd(end);
+        if after_finally {
+            command.set_error(c"E604: :catch after :finally");
         }
     }
-}
-pub fn reovim_ex_finally(e: &mut ExCommand<'_>) {
-    // SAFETY: Caller obeys `ex_finally` command and exception state contracts.
-    unsafe {
-        let s = stack(e);
-        let mut index = (*s).index;
-        let mut pending = 0;
-        while index >= 0 && (*s).flags[index as usize] & 256 == 0 {
-            index -= 1;
-        }
-        if (*s).try_level <= 0 || index < 0 {
-            error(e, 17);
-            return;
-        }
-        if (*s).flags[(*s).index as usize] & 256 == 0 {
-            e.set_error_ptr(get_end_emsg(&*s).cast_mut());
-            pending = 1;
-        }
-        if (*s).flags[index as usize] & 512 != 0 {
-            error(e, 18);
-            return;
-        }
-        rewind_conditionals(&mut *s, index, RewindTarget::Loop);
-        if (*s).flags[(*s).index as usize] & 1 != 0 {
-            if retired::reovim_ex_command_debug(e) {
-                reovim_do_intthrow(s.cast());
-            }
-            reovim_cleanup_conditionals(&mut *s, 256, 0);
-            if pending == 1
-                || reovim_base::editor_globals::did_emsg() != 0
-                || reovim_base::editor_globals::got_int()
-                || reovim_base::editor_globals::did_throw()
+
+    // The argument: how far the pattern goes, delimiters included, or that there is none.
+    let pattern_end = if ends_command(command.arg()) {
+        let next = next_command(command.arg());
+        command.set_next_in_arg(next);
+        None
+    } else {
+        let end = retired::pattern_end(command.arg_cstr());
+        give_up |= end.is_none();
+        end
+    };
+
+    if !give_up {
+        let level = command.conditionals().level(place);
+        let flags = level.map_or(0, |level| level.flags);
+        skip |= !reovim_base::editor_globals::did_throw() || flags & flag::TRUE == 0;
+        let mut caught = false;
+        if !skip && flags & flag::THROWN != 0 && flags & flag::CAUGHT == 0 {
+            if let Some(end) = pattern_end
+                && let Some(after) = command.arg().get(end + 1..)
             {
-                if (*s).pending[(*s).index as usize] == 24 {
-                    reovim_report_discard_pending(Held::Return(
-                        (*s).values[(*s).index as usize]
-                            .cast::<crate::value::Value>()
-                            .as_ref(),
-                    ));
-                    reovim_discard_pending_return((*s).values[(*s).index as usize].cast());
-                }
-                if pending == 1 && reovim_base::editor_globals::did_emsg() == 0 {
-                    pending |= if (retired::pend::errors_throw())() {
-                        4
-                    } else {
-                        0
-                    };
-                } else {
-                    pending |= if reovim_base::editor_globals::did_throw() {
-                        4
-                    } else {
-                        0
-                    };
-                }
-                pending |= if reovim_base::editor_globals::did_emsg() != 0 {
-                    1
-                } else {
-                    0
-                };
-                pending |= if reovim_base::editor_globals::got_int() {
-                    2
-                } else {
-                    0
-                };
-                (*s).pending[(*s).index as usize] = pending;
-                if reovim_base::editor_globals::did_throw()
-                    && (*s).values[(*s).index as usize] != *exc::current()
-                {
-                    crate::message::internal_error(c"ex_finally()");
+                let blanks = after.iter().take_while(|&&b| matches!(b, b' ' | b'\t'));
+                if !ends_command(&after[blanks.count()..]) {
+                    let rest = CString::new(&command.arg()[end..]).unwrap_or_default();
+                    retired::trailing_characters(&rest);
+                    return;
                 }
             }
-            (*s).loop_flags |= 8;
-        }
-    }
-}
-pub fn reovim_ex_endtry(e: &mut ExCommand<'_>) {
-    // SAFETY: Caller obeys `ex_endtry` Native Ex argument and pending value contracts.
-    unsafe {
-        let s = stack(e);
-        let mut index = (*s).index;
-        let mut rethrow = false;
-        let mut pending = 0;
-        let mut value = ptr::null_mut();
-        while index >= 0 && (*s).flags[index as usize] & 256 == 0 {
-            index -= 1;
-        }
-        if (*s).try_level <= 0 || index < 0 {
-            error(e, 21);
-            return;
-        }
-        let mut skipped = reovim_base::editor_globals::did_emsg() != 0
-            || reovim_base::editor_globals::got_int()
-            || reovim_base::editor_globals::did_throw()
-            || (*s).flags[(*s).index as usize] & 1 == 0;
-        if (*s).flags[(*s).index as usize] & 256 == 0 {
-            e.set_error_ptr(get_end_emsg(&*s).cast_mut());
-            rewind_conditionals(&mut *s, index, RewindTarget::Loop);
-            skipped = true;
-            if reovim_base::editor_globals::did_throw() {
-                reovim_discard_current_exception();
+            // The debugger may stop here, and an interrupt then replaces the exception.
+            if !retired::reovim_ex_command_debug(command)
+                || !reovim_do_intthrow(command.conditionals())
+            {
+                caught = match pattern_end {
+                    Some(end) => exception_matches(&command.arg()[1..], end - 1),
+                    None => exception_matches(b".*", 2),
+                };
             }
+        }
+        let stack = command.conditionals();
+        if caught {
+            let exception = stack.level_mut(place).map_or(ptr::null_mut(), |level| {
+                level.flags |= flag::ACTIVE | flag::CAUGHT;
+                level.exception
+            });
             reovim_base::editor_globals::set_did_emsg(0);
+            reovim_base::editor_globals::set_got_int(false);
+            reovim_base::editor_globals::set_did_throw(false);
+            reovim_catch_exception(exception);
+            if exception != current_exception() {
+                crate::message::internal_error(c"ex_catch()");
+            }
         } else {
-            index = (*s).index;
-            if reovim_base::editor_globals::did_throw()
-                && (*s).flags[index as usize] & 1 != 0
-                && (*s).flags[index as usize] & 512 == 0
-            {
-                rethrow = true;
-            }
+            cleanup_conditionals(stack, flag::TRY, true);
         }
-        if (rethrow
-            || (!skipped
-                && (*s).flags[index as usize] & 512 == 0
-                && (*s).pending[index as usize] == 0))
-            && retired::reovim_ex_command_debug(e)
-            && reovim_base::editor_globals::got_int()
-        {
-            skipped = true;
-            reovim_do_intthrow(s.cast());
-            rethrow =
-                reovim_base::editor_globals::did_throw() && (*s).flags[index as usize] & 512 == 0;
+    }
+    if let Some(end) = pattern_end {
+        let next = next_command(&command.arg()[end..]).map(|at| end + at);
+        command.set_next_in_arg(next);
+    }
+}
+
+pub fn reovim_ex_finally(command: &mut ExCommand<'_>) {
+    let stack = command.conditionals();
+    let Some(place) = stack.innermost_try().filter(|_| stack.try_level > 0) else {
+        command.set_error(c"E606: :finally without :try");
+        return;
+    };
+    let open = stack
+        .top()
+        .filter(|level| !level.is(flag::TRY))
+        .map(missing_end);
+    if stack
+        .level(place)
+        .is_some_and(|level| level.is(flag::FINALLY))
+    {
+        command.set_error(c"E607: Multiple :finally");
+        return;
+    }
+    if let Some(message) = open {
+        // Something in the try block is not ended. That error is pending while the clause runs.
+        command.set_error(message);
+    }
+    let stack = command.conditionals();
+    rewind_conditionals(stack, place + 1, RewindTarget::Loop);
+    // The clause runs whenever the try block did.
+    if !stack.top_is(flag::TRUE) {
+        return;
+    }
+    if retired::reovim_ex_command_debug(command) {
+        reovim_do_intthrow(command.conditionals());
+    }
+    let stack = command.conditionals();
+    cleanup_conditionals(stack, flag::TRY, false);
+    if (open.is_some() || interrupted_or_thrown())
+        && let Some(level) = stack.top_mut()
+    {
+        if level.pending == pending::RETURN {
+            reovim_report_discard_pending(Held::Return(level.returned()));
+            reovim_discard_pending_return(level.returned);
         }
-        if !skipped {
-            pending = (*s).pending[index as usize];
-            (*s).pending[index as usize] = 0;
-            if pending == 24 {
-                value = (*s).values[index as usize];
-            } else if pending & 4 != 0 {
-                *exc::current() = (*s).values[index as usize];
-            }
+        let errors = reovim_base::editor_globals::did_emsg() != 0;
+        let mut waiting = pending::NONE;
+        if open.is_some() {
+            waiting |= pending::ERROR;
         }
-        reovim_cleanup_conditionals(&mut *s, 256 | 16384, 1);
-        if (*s).index >= 0 && (*s).flags[(*s).index as usize] & 256 != 0 {
-            (*s).index -= 1;
+        // The missing end is thrown as an error exception once the command returns.
+        if reovim_base::editor_globals::did_throw() || (open.is_some() && !errors) {
+            waiting |= pending::THROW;
         }
-        (*s).try_level -= 1;
-        if !skipped {
-            if pending == 24 {
-                reovim_report_resume_pending(Held::Return(
-                    value.cast::<crate::value::Value>().as_ref(),
-                ));
+        if errors {
+            waiting |= pending::ERROR;
+        }
+        if reovim_base::editor_globals::got_int() {
+            waiting |= pending::INTERRUPT;
+        }
+        level.pending = waiting;
+        if reovim_base::editor_globals::did_throw() && level.exception != current_exception() {
+            crate::message::internal_error(c"ex_finally()");
+        }
+    }
+    // The command loop sets what is pending aside after it handled the error of this command.
+    stack.loop_flags |= loop_flag::HAD_FINALLY;
+}
+
+pub fn reovim_ex_endtry(command: &mut ExCommand<'_>) {
+    let stack = command.conditionals();
+    let Some(place) = stack.innermost_try().filter(|_| stack.try_level > 0) else {
+        command.set_error(c"E602: :endtry without :try");
+        return;
+    };
+    // Nothing that was pending goes on when the try block did not run, or its clause failed.
+    let mut skip = interrupted_or_thrown() || !stack.top_is(flag::TRUE);
+    let mut rethrow = false;
+    if let Some(message) = stack
+        .top()
+        .filter(|level| !level.is(flag::TRY))
+        .map(missing_end)
+    {
+        rewind_conditionals(stack, place + 1, RewindTarget::Loop);
+        command.set_error(message);
+        skip = true;
+        if reovim_base::editor_globals::did_throw() {
+            reovim_discard_current_exception();
+        }
+        reovim_base::editor_globals::set_did_emsg(0);
+    } else {
+        // An exception that no clause took goes on after a try block without ":finally".
+        rethrow = reovim_base::editor_globals::did_throw()
+            && stack.top_is(flag::TRUE)
+            && !stack.top_is(flag::FINALLY);
+    }
+    let (no_finally, waits) = command
+        .conditionals()
+        .level(place)
+        .map_or((false, false), |level| {
+            (!level.is(flag::FINALLY), level.pending != pending::NONE)
+        });
+    if (rethrow || (!skip && no_finally && !waits))
+        && retired::reovim_ex_command_debug(command)
+        && reovim_base::editor_globals::got_int()
+    {
+        // The debugger stopped here, and the interrupt replaces the exception.
+        skip = true;
+        reovim_do_intthrow(command.conditionals());
+        rethrow = reovim_base::editor_globals::did_throw() && no_finally;
+    }
+
+    let stack = command.conditionals();
+    let mut resumed = pending::NONE;
+    if !skip && let Some(level) = stack.level_mut(place) {
+        resumed = core::mem::replace(&mut level.pending, pending::NONE);
+        if resumed != pending::RETURN && resumed & pending::THROW != 0 {
+            if level.exception.is_null() {
+                // The error of ":finally" did not become an exception.
+                resumed &= !pending::THROW;
             } else {
-                report_resume_pending_flags(i32::from(pending));
+                set_current_exception(level.exception);
             }
-            match pending {
-                0 => {}
-                16 => reovim_ex_continue(e),
-                8 => reovim_ex_break(e),
-                24 => retired::reovim_ex_try_return(e.as_mut_ptr().cast(), value),
-                32 => retired::reovim_ex_try_finish(e.as_mut_ptr().cast()),
-                _ => {
-                    if pending & 1 != 0 {
-                        reovim_base::editor_globals::set_did_emsg(1);
-                    }
-                    if pending & 2 != 0 {
-                        reovim_base::editor_globals::set_got_int(true);
-                    }
-                    if pending & 4 != 0 {
-                        rethrow = true;
-                    }
+        }
+    }
+    cleanup_conditionals(stack, flag::TRY | flag::SILENT, true);
+    let closed = if stack.top_is(flag::TRY) {
+        stack.pop()
+    } else {
+        None
+    };
+    stack.try_level -= 1;
+
+    if !skip {
+        reovim_report_resume_pending(if resumed == pending::RETURN {
+            Held::Return(closed.as_ref().and_then(Conditional::returned))
+        } else {
+            Held::from_flags(i32::from(resumed))
+        });
+        match resumed {
+            pending::NONE => {}
+            pending::CONTINUE => reovim_ex_continue(command),
+            pending::BREAK => reovim_ex_break(command),
+            pending::RETURN => {
+                let value = closed.map_or(ptr::null_mut(), |level| level.returned);
+                retired::resume_return(command, value);
+            }
+            pending::FINISH => retired::resume_finish(command),
+            _ => {
+                if resumed & pending::ERROR != 0 {
+                    reovim_base::editor_globals::set_did_emsg(1);
                 }
+                if resumed & pending::INTERRUPT != 0 {
+                    reovim_base::editor_globals::set_got_int(true);
+                }
+                rethrow |= resumed & pending::THROW != 0;
             }
         }
-        if rethrow {
-            reovim_do_throw(&mut *s);
-        }
+    }
+    if rethrow {
+        reovim_do_throw(command.conditionals());
     }
 }

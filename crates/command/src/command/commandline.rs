@@ -15,10 +15,11 @@ use crate::{
     allocation::{reovim_xfree, reovim_xmalloc},
     ex_eval::{
         Message, RewindTarget,
-        cleanup::{ConditionalStack, reovim_cleanup_conditionals},
-        has_loop_cmd,
+        cleanup::{cleanup_conditionals, reovim_do_throw},
+        conditionals::{Conditional, ConditionalStack, flag, loop_flag},
+        current_exception, has_loop_cmd,
         lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
-        pending::report_make_pending_flags,
+        pending::{Held, reovim_report_make_pending},
         reovim_aborting, rewind_conditionals,
     },
     garray::string_len,
@@ -159,7 +160,7 @@ pub unsafe fn reovim_do_cmdline(
         *ex_exc::messages() = &mut private_messages;
         if reovim_do_cmdline_start() == 0 {
             crate::message::emsg_cstr(commandline_error_text(0));
-            reovim_do_errthrow(ptr::null_mut(), ptr::null());
+            reovim_do_errthrow(None, ptr::null());
             *ex_exc::messages() = saved_messages;
             return 0;
         }
@@ -171,7 +172,6 @@ pub unsafe fn reovim_do_cmdline(
             inc_nesting: bool,
             did_inc: *const bool,
             did_block: *const bool,
-            stack: *mut ConditionalStack,
             armed: bool,
         }
         impl Drop for CmdlineCleanup {
@@ -192,12 +192,6 @@ pub unsafe fn reovim_do_cmdline(
                         crate::ex_eval::reovim_free_global_msglist();
                     }
                     *ex_exc::messages() = self.saved_messages;
-                    let mut silent = (*self.stack).silent_states;
-                    while !silent.is_null() {
-                        let next = (*silent).next;
-                        reovim_xfree(silent.cast());
-                        silent = next;
-                    }
                     if *self.did_inc {
                         reovim_base::editor_globals::adjust_redrawing_disabled(-1);
                         reovim_base::editor_globals::adjust_no_wait_return(-1);
@@ -219,7 +213,6 @@ pub unsafe fn reovim_do_cmdline(
             inc_nesting: false,
             did_inc: &raw const did_inc,
             did_block: &raw const did_block,
-            stack: &raw mut stack,
             armed: true,
         };
         let raw = getter.map_or(ptr::null(), |g| g as *const c_void);
@@ -259,7 +252,7 @@ pub unsafe fn reovim_do_cmdline(
         loop {
             if next.is_null()
                 && !reovim_base::editor_globals::force_abort()
-                && stack.index < 0
+                && stack.is_empty()
                 && !aborts
             {
                 reovim_base::editor_globals::set_did_emsg(0);
@@ -306,10 +299,10 @@ pub unsafe fn reovim_do_cmdline(
                 }
             }
             if next.is_null() {
-                let indent = if stack.index < 0 {
+                let indent = if stack.is_empty() {
                     0
                 } else {
-                    (stack.index + 1) * 2
+                    stack.len() as i32 * 2
                 };
                 if count == 1 && from_ex_prompt {
                     if super::ex_docmd_retired::reovim_commandline_has_ui() {
@@ -439,31 +432,30 @@ pub unsafe fn reovim_do_cmdline(
             }
             if stack.loop_level > 0 {
                 current_line += 1;
-                if stack.loop_flags & 6 != 0 {
-                    stack.loop_flags &= !6;
+                if stack.loop_flags & (loop_flag::HAD_ENDLOOP | loop_flag::HAD_CONTINUE) != 0 {
+                    stack.loop_flags &= !(loop_flag::HAD_ENDLOOP | loop_flag::HAD_CONTINUE);
                     if reovim_base::editor_globals::did_emsg() == 0
                         && !reovim_base::editor_globals::got_int()
                         && !reovim_base::editor_globals::did_throw()
-                        && stack.index >= 0
-                        && stack.flags[stack.index as usize] & 24 != 0
-                        && stack.lines[stack.index as usize] >= 0
-                        && stack.flags[stack.index as usize] & 2 != 0
+                        && let Some(start) = stack.top().and_then(Conditional::next_round)
                     {
-                        current_line = stack.lines[stack.index as usize];
-                        stack.loop_flags |= 1;
+                        current_line = start;
+                        stack.loop_flags |= loop_flag::HAD_LOOP;
                         super::ex_docmd_retired::line_breakcheck();
                         if let Some(body) = body
                             && lines.len() as i32 > current_line
                         {
                             find_next_breakpoint(body, lines[current_line as usize].number - 1);
                         }
-                    } else if stack.index >= 0 {
-                        let next_index = stack.index - 1;
-                        rewind_conditionals(&mut stack, next_index, RewindTarget::Loop);
+                    } else if !stack.is_empty() {
+                        let keep = stack.len() - 1;
+                        rewind_conditionals(&mut stack, keep, RewindTarget::Loop);
                     }
-                } else if stack.loop_flags & 1 != 0 {
-                    stack.loop_flags &= !1;
-                    stack.lines[stack.index as usize] = before;
+                } else if stack.loop_flags & loop_flag::HAD_LOOP != 0 {
+                    stack.loop_flags &= !loop_flag::HAD_LOOP;
+                    if let Some(level) = stack.top_mut() {
+                        level.line = before;
+                    }
                 }
             }
             if stack.loop_level == 0 {
@@ -473,14 +465,17 @@ pub unsafe fn reovim_do_cmdline(
                 }
                 current_line = 0;
             }
-            if stack.loop_flags & 8 != 0 {
-                stack.loop_flags &= !8;
-                let pending = stack.pending[stack.index as usize] as i32 & 7;
-                report_make_pending_flags(pending);
+            if stack.loop_flags & loop_flag::HAD_FINALLY != 0 {
+                stack.loop_flags &= !loop_flag::HAD_FINALLY;
+                reovim_report_make_pending(Held::from_flags(
+                    stack.top().map_or(0, |level| i32::from(level.pending) & 7),
+                ));
                 reovim_base::editor_globals::set_did_emsg(0);
                 reovim_base::editor_globals::set_got_int(false);
                 reovim_base::editor_globals::set_did_throw(false);
-                stack.flags[stack.index as usize] |= 514;
+                if let Some(level) = stack.top_mut() {
+                    level.flags |= flag::ACTIVE | flag::FINALLY;
+                }
             }
             reovim_base::editor_globals::set_trylevel(initial_try + stack.try_level);
             if reovim_base::editor_globals::trylevel() == 0
@@ -490,7 +485,7 @@ pub unsafe fn reovim_do_cmdline(
             {
                 reovim_base::editor_globals::set_force_abort(false);
             }
-            reovim_do_intthrow((&mut stack as *mut ConditionalStack).cast());
+            reovim_do_intthrow(&mut stack);
             if ((reovim_base::editor_globals::got_int()
                 || (reovim_base::editor_globals::did_emsg() != 0
                     && reovim_base::editor_globals::force_abort())
@@ -500,7 +495,7 @@ pub unsafe fn reovim_do_cmdline(
                     && (stack.try_level == 0 || reovim_base::editor_globals::did_emsg_syntax())
                     && used_getter
                     && from_ex_prompt)
-                || (next.is_null() && stack.index < 0 && flags & 4 == 0)
+                || (next.is_null() && stack.is_empty() && flags & 4 == 0)
             {
                 break;
             }
@@ -508,37 +503,30 @@ pub unsafe fn reovim_do_cmdline(
         drop(copy);
         reovim_base::editor_globals::set_did_emsg_syntax(false);
         lines.clear();
-        if stack.index >= 0 {
+        if let Some(open) = stack.top().map(|level| level.flags) {
             if !reovim_base::editor_globals::got_int()
                 && !reovim_base::editor_globals::did_throw()
                 && !reovim_aborting()
                 && body.is_some_and(|body| !has_ended(body))
             {
-                let active = stack.flags[stack.index as usize];
-                crate::message::emsg_cstr(commandline_error_text(if active & 256 != 0 {
+                crate::message::emsg_cstr(commandline_error_text(if open & flag::TRY != 0 {
                     1
-                } else if active & 8 != 0 {
+                } else if open & flag::WHILE != 0 {
                     2
-                } else if active & 16 != 0 {
+                } else if open & flag::FOR != 0 {
                     3
                 } else {
                     4
                 }));
             }
-            loop {
-                let mut index = reovim_cleanup_conditionals(&mut stack, 0, 1);
-                if index >= 0 {
-                    index -= 1;
-                }
-                rewind_conditionals(&mut stack, index, RewindTarget::Loop);
-                if stack.index < 0 {
-                    break;
-                }
+            while !stack.is_empty() {
+                let keep = cleanup_conditionals(&mut stack, 0, true).unwrap_or(0);
+                rewind_conditionals(&mut stack, keep, RewindTarget::Loop);
             }
             reovim_base::editor_globals::set_trylevel(initial_try);
         }
         reovim_do_errthrow(
-            (&mut stack as *mut ConditionalStack).cast(),
+            Some(&mut stack),
             if is_function {
                 c"endfunction".as_ptr().cast()
             } else {
@@ -584,12 +572,6 @@ pub unsafe fn reovim_do_cmdline(
             reovim_restore_debug(&mut saved_debug);
         }
         *ex_exc::messages() = saved_messages;
-        let mut silent = stack.silent_states;
-        while !silent.is_null() {
-            let next = (*silent).next;
-            reovim_xfree(silent.cast());
-            silent = next;
-        }
         if did_inc {
             reovim_base::editor_globals::adjust_redrawing_disabled(-1);
             reovim_base::editor_globals::adjust_no_wait_return(-1);
@@ -648,7 +630,7 @@ pub(crate) struct PendingTry {
     errors: i32,
     interrupted: bool,
     thrown: bool,
-    exception: *mut c_void,
+    exception: *mut crate::ex_eval::lifecycle::Exception,
 }
 
 impl CompiledBody {
@@ -659,7 +641,6 @@ impl CompiledBody {
     pub(crate) fn begin(level: i32, aborts: bool) -> Option<Box<Self>> {
         // SAFETY: Main-thread command/exception globals are valid.
         unsafe {
-            // Built where it stays: the conditional stack is more than a kilobyte.
             let mut body = Box::write(
                 Box::new_uninit(),
                 Self {
@@ -675,7 +656,7 @@ impl CompiledBody {
             *ex_exc::messages() = &raw mut body.private;
             if reovim_do_cmdline_start() == 0 {
                 crate::message::emsg_cstr(commandline_error_text(0));
-                reovim_do_errthrow(ptr::null_mut(), ptr::null());
+                reovim_do_errthrow(None, ptr::null());
                 *ex_exc::messages() = body.saved_messages;
                 return None;
             }
@@ -715,13 +696,12 @@ impl CompiledBody {
     pub(crate) fn run_post(&mut self, name: *const u8) -> bool {
         // SAFETY: Main-thread command/exception globals and NUL-terminated `name` are valid.
         unsafe {
-            let stack = (&raw mut self.stack).cast::<c_void>();
             if reovim_base::editor_globals::need_rethrow() {
-                (ex_life::do_throw())(stack);
+                reovim_do_throw(&mut self.stack);
             }
             reovim_base::editor_globals::set_need_rethrow(false);
             reovim_base::editor_globals::set_check_cstack(false);
-            reovim_do_errthrow(stack, name);
+            reovim_do_errthrow(Some(&mut self.stack), name);
             if let Some(frame) = self.statement.take() {
                 frame.leave();
             }
@@ -740,7 +720,7 @@ impl CompiledBody {
             {
                 reovim_base::editor_globals::set_force_abort(false);
             }
-            reovim_do_intthrow(stack);
+            reovim_do_intthrow(&mut self.stack);
             reovim_base::editor_globals::got_int()
                 || (reovim_base::editor_globals::did_emsg() != 0
                     && reovim_base::editor_globals::force_abort())
@@ -756,18 +736,13 @@ impl CompiledBody {
 
     /// Entering `:finally`: set the pending state aside so the clause runs clean.
     pub(crate) fn enter_finally(&mut self) -> PendingTry {
-        // SAFETY: Main-thread exception globals are initialized.
-        unsafe {
-            PendingTry {
-                errors: reovim_base::editor_globals::take_did_emsg(),
-                interrupted: reovim_base::editor_globals::take_got_int(),
-                thrown: {
-                    let thrown = reovim_base::editor_globals::did_throw();
-                    reovim_base::editor_globals::set_did_throw(false);
-                    thrown
-                },
-                exception: *ex_exc::current(),
-            }
+        let thrown = reovim_base::editor_globals::did_throw();
+        reovim_base::editor_globals::set_did_throw(false);
+        PendingTry {
+            errors: reovim_base::editor_globals::take_did_emsg(),
+            interrupted: reovim_base::editor_globals::take_got_int(),
+            thrown,
+            exception: current_exception(),
         }
     }
 
@@ -792,13 +767,10 @@ impl CompiledBody {
                     reovim_base::editor_globals::set_got_int(pending.interrupted);
                     reovim_base::editor_globals::set_did_throw(pending.thrown);
                     if pending.thrown {
-                        *ex_exc::current() = pending.exception;
+                        crate::ex_eval::set_current_exception(pending.exception);
                     }
                 } else if pending.thrown && !pending.exception.is_null() {
-                    crate::ex_eval::lifecycle::reovim_discard_exception(
-                        pending.exception.cast(),
-                        false,
-                    );
+                    crate::ex_eval::lifecycle::reovim_discard_exception(pending.exception, false);
                 }
             }
             reovim_base::editor_globals::got_int()
@@ -809,11 +781,11 @@ impl CompiledBody {
     }
 
     /// Epilogue, as at the end of `do_cmdline` for a function body.
-    pub(crate) fn end(mut self: Box<Self>) {
+    pub(crate) fn end(&mut self) {
         // SAFETY: Main-thread exception globals and `self.stack` are initialized.
         unsafe {
             reovim_base::editor_globals::set_trylevel(self.initial_try);
-            reovim_do_errthrow((&raw mut self.stack).cast(), c"endfunction".as_ptr().cast());
+            reovim_do_errthrow(Some(&mut self.stack), c"endfunction".as_ptr().cast());
             if reovim_base::editor_globals::trylevel() == 0 {
                 if reovim_base::editor_globals::did_throw() {
                     reovim_handle_did_throw();

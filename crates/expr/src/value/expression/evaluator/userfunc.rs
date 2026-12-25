@@ -9,6 +9,10 @@ use crate::value::expression::safe_tv;
 use core::ffi::CStr;
 use core::mem::{offset_of, size_of};
 use reovim_base::line_source::{BodyKind, BodyState, RunningBody};
+use reovim_features::ex_eval::{
+    cleanup::cleanup_conditionals,
+    conditionals::{ConditionalStack, pending},
+};
 use reovim_features::safe_facade::TypvalMut;
 #[path = "userfunc_vm.rs"]
 mod vm;
@@ -1555,25 +1559,6 @@ pub struct Deferred {
     args: [Value; 21],
     count: i32,
 }
-#[repr(C)]
-pub struct ExceptionState {
-    exception: *mut core::ffi::c_void,
-    thrown: bool,
-    rethrow: bool,
-    try_level: i32,
-    did_emsg: i32,
-}
-impl Default for ExceptionState {
-    fn default() -> Self {
-        Self {
-            exception: ptr::null_mut(),
-            thrown: false,
-            rethrow: false,
-            try_level: 0,
-            did_emsg: 0,
-        }
-    }
-}
 /// Clears `Value` slots in reverse order (matching Vimscript frame teardown order).
 fn clear_values_rev(values: &mut [Value]) {
     for slot in values.iter_mut().rev() {
@@ -1624,11 +1609,7 @@ fn handle_defer_one(fc: &mut Call) {
                     let mut result = empty_value();
                     let mut key = OwnedXString::from_raw(item.name);
                     item.name = ptr::null_mut();
-                    let mut state = ExceptionState::default();
-                    reovim_features::reovim_upcall_feat_ex_exception_state_save(
-                        ptr::addr_of_mut!(state).cast(),
-                    );
-                    reovim_features::reovim_upcall_feat_ex_exception_state_clear();
+                    let state = reovim_features::ex_eval::ExceptionState::set_aside();
                     call_func(
                         key.as_ptr(),
                         -1,
@@ -1637,9 +1618,7 @@ fn handle_defer_one(fc: &mut Call) {
                         item.args.as_mut_ptr(),
                         &mut execution,
                     );
-                    reovim_features::reovim_upcall_feat_ex_exception_state_restore(
-                        ptr::addr_of_mut!(state).cast(),
-                    );
+                    state.restore();
                     TypvalMut::from_mut(&mut result).clear();
                     key.clear();
                     let count = (item.count.max(0) as usize).min(item.args.len());
@@ -2377,36 +2356,6 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
     }
 });
 
-#[repr(C)]
-pub struct ConditionalStack {
-    flags: [i32; 50],
-    pending: [u8; 50],
-    values: [*mut core::ffi::c_void; 50],
-    for_info: [*mut core::ffi::c_void; 50],
-    line: [i32; 50],
-    index: i32,
-    loop_level: i32,
-    try_level: i32,
-    silent_list: *mut core::ffi::c_void,
-    loop_flags: i32,
-}
-impl ConditionalStack {
-    #[inline]
-    pub(crate) const fn empty(try_level: i32) -> Self {
-        Self {
-            flags: [0; 50],
-            pending: [0; 50],
-            values: [ptr::null_mut(); 50],
-            for_info: [ptr::null_mut(); 50],
-            line: [0; 50],
-            index: -1,
-            loop_level: 0,
-            try_level,
-            silent_list: ptr::null_mut(),
-            loop_flags: 0,
-        }
-    }
-}
 function!(do_return,reovim_user_do_return,(command:*mut core::ffi::c_void,reanimate:bool,is_cmd:bool,value:*mut core::ffi::c_void)->bool,{
     // SAFETY: `command` is a valid `ExCommand`; `stack` may be NULL for synthetic commands.
     unsafe {
@@ -2416,16 +2365,17 @@ function!(do_return,reovim_user_do_return,(command:*mut core::ffi::c_void,reanim
         if reanimate {
             (*cur).state.finished.set(false);
         }
-        let index = if stack.is_null() {
-            -1
-        } else {
-            crate::upcalls_features::reovim_upcall_feat_ex_cleanup_conditionals(stack.cast(), 0, 1)
-        };
-        if index >= 0 {
-            let i = index as usize;
-            (*stack).pending[i] = 24;
+        // A ":finally" clause that must run first keeps the value.
+        let mut returns = true;
+        let waiting = stack.as_mut().and_then(|stack| {
+            let at = cleanup_conditionals(stack, 0, true)?;
+            stack.level_mut(at)
+        });
+        if let Some(level) = waiting {
+            returns = false;
+            level.pending = pending::RETURN;
             if !is_cmd && !reanimate {
-                (*stack).values[i] = value.cast();
+                level.returned = value;
             } else {
                 if reanimate {
                     value = (*cur).result;
@@ -2433,9 +2383,9 @@ function!(do_return,reovim_user_do_return,(command:*mut core::ffi::c_void,reanim
                 if let Some(src_val) = value.as_ref() {
                     let saved = crate::allocation::xcalloc(1, size_of::<Value>()).cast::<Value>();
                     *saved = *src_val;
-                    (*stack).values[i] = saved.cast();
+                    level.returned = saved;
                 } else {
-                    (*stack).values[i] = ptr::null_mut();
+                    level.returned = ptr::null_mut();
                 }
                 if reanimate {
                     *(*cur).result = number_value(0);
@@ -2455,7 +2405,7 @@ reovim_features::ex_eval::pending::Held::Return(value.as_ref()),
                 }
             }
         }
-        index < 0
+        returns
     }
 });
 /// The `:return` command that gives `value`, shortened as in a message.

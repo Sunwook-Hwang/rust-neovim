@@ -1,50 +1,17 @@
 //! Conditional unwinding and error state around cleanup autocommands.
 use super::retired::{clean, exc, life, pend};
 use super::{
+    conditionals::{Conditional, ConditionalStack, flag, pending},
+    current_exception,
     lifecycle::{Exception, reovim_discard_exception, reovim_finish_exception},
     pending::{
         Held, reovim_report_discard_pending, reovim_report_make_pending,
-        report_resume_pending_flags,
+        reovim_report_resume_pending,
     },
     reovim_aborting, reovim_discard_pending_return, reovim_free_global_msglist,
+    set_current_exception,
 };
-use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct SilentState {
-    pub saved: i32,
-    pub next: *mut SilentState,
-}
-#[repr(C)]
-pub struct ConditionalStack {
-    pub flags: [i32; 50],
-    pub pending: [i8; 50],
-    pub values: [*mut c_void; 50],
-    pub for_info: [*mut c_void; 50],
-    pub lines: [i32; 50],
-    pub index: i32,
-    pub loop_level: i32,
-    pub try_level: i32,
-    pub silent_states: *mut SilentState,
-    pub loop_flags: i32,
-}
-
-impl Default for ConditionalStack {
-    fn default() -> Self {
-        Self {
-            flags: [0; 50],
-            pending: [0; 50],
-            values: [ptr::null_mut(); 50],
-            for_info: [ptr::null_mut(); 50],
-            lines: [0; 50],
-            index: -1,
-            loop_level: 0,
-            try_level: 0,
-            silent_states: ptr::null_mut(),
-            loop_flags: 0,
-        }
-    }
-}
-
+use core::ptr;
 #[repr(C)]
 pub struct Cleanup {
     pub pending: i32,
@@ -59,128 +26,111 @@ impl Default for Cleanup {
         }
     }
 }
-pub fn reovim_cleanup_conditionals(
+/// Makes the conditionals inactive from the innermost out, up to the first `:try` whose clause must
+/// still run, or one of `searched`, and drops what is pending there. Returns where it stopped, which
+/// `inclusive` makes inactive too; `None` when it went through all of them.
+pub fn cleanup_conditionals(
     stack: &mut ConditionalStack,
     searched: i32,
-    inclusive: i32,
-) -> i32 {
-    // SAFETY: Exception globals and pending/silent pointers obey editor-thread invariants.
-    unsafe {
-        let mut index = stack.index;
-        let mut stop = false;
-        while index >= 0 {
-            let slot = index as usize;
-            if stack.flags[slot] & 256 != 0 {
-                if reovim_base::editor_globals::did_emsg() != 0
-                    || reovim_base::editor_globals::got_int()
-                    || stack.flags[slot] & 512 != 0
-                {
-                    match stack.pending[slot] as i32 {
-                        0 => {}
-                        16 | 8 | 32 => {
-                            reovim_report_discard_pending(Held::without_value(
-                                stack.pending[slot] as i32,
-                            ));
-                            stack.pending[slot] = 0;
-                        }
-                        24 => {
-                            reovim_report_discard_pending(Held::Return(
-                                stack.values[slot].cast::<crate::value::Value>().as_ref(),
-                            ));
-                            reovim_discard_pending_return(stack.values[slot].cast());
-                            stack.pending[slot] = 0;
-                        }
-                        _ => {
-                            if stack.flags[slot] & 512 != 0 {
-                                if stack.pending[slot] & 4 != 0 && !stack.values[slot].is_null() {
-                                    reovim_discard_exception(stack.values[slot].cast(), false);
-                                } else {
-                                    reovim_report_discard_pending(Held::without_value(
-                                        stack.pending[slot] as i32,
-                                    ));
-                                }
-                                stack.pending[slot] = 0;
-                            }
-                        }
-                    }
+    inclusive: bool,
+) -> Option<usize> {
+    let mut stop = false;
+    for (at, level) in stack.levels_mut().iter_mut().enumerate().rev() {
+        if level.is(flag::TRY) {
+            if reovim_base::editor_globals::did_emsg() != 0
+                || reovim_base::editor_globals::got_int()
+                || level.is(flag::FINALLY)
+            {
+                discard_pending(level);
+            }
+            if !level.is(flag::FINALLY) {
+                if level.is(flag::ACTIVE) && level.is(flag::CAUGHT) && !level.is(flag::FINISHED) {
+                    reovim_finish_exception(level.exception);
+                    level.flags |= flag::FINISHED;
                 }
-                if stack.flags[slot] & 512 == 0 {
-                    let catch_flags = stack.flags[slot];
-                    if catch_flags & (2 | 4096 | 8192) == (2 | 4096) {
-                        reovim_finish_exception(stack.values[slot].cast());
-                        stack.flags[slot] |= 8192;
+                if level.is(flag::TRUE) {
+                    if searched == 0 && !inclusive {
+                        return Some(at);
                     }
-                    if stack.flags[slot] & 1 != 0 {
-                        if searched == 0 && inclusive == 0 {
-                            break;
-                        }
-                        stop = true;
-                    }
+                    stop = true;
                 }
             }
-            if stack.flags[slot] & searched != 0 {
-                if inclusive == 0 {
-                    break;
-                }
-                stop = true;
-            }
-            stack.flags[slot] &= !2;
-            if stop && searched != (256 | 16384) {
-                break;
-            }
-            if stack.flags[slot] & 256 != 0 && stack.flags[slot] & 16384 != 0 {
-                let element = stack.silent_states;
-                stack.silent_states = (*element).next;
-                reovim_base::editor_globals::set_emsg_silent((*element).saved);
-                reovim_base::allocation::ops::free(element.cast());
-                stack.flags[slot] &= !16384;
-            }
-            if stop {
-                break;
-            }
-            index -= 1;
         }
-        index
+        if level.is(searched) {
+            if !inclusive {
+                return Some(at);
+            }
+            stop = true;
+        }
+        level.flags &= !flag::ACTIVE;
+        if stop && searched != flag::TRY | flag::SILENT {
+            return Some(at);
+        }
+        if let Some(silent) = level.silent.take() {
+            reovim_base::editor_globals::set_emsg_silent(silent);
+        }
+        if stop {
+            return Some(at);
+        }
     }
+    None
+}
+
+/// Drops what the end of the `:finally` clause of `level` would go on with.
+fn discard_pending(level: &mut Conditional) {
+    match level.pending {
+        pending::NONE => return,
+        pending::CONTINUE | pending::BREAK | pending::FINISH => {
+            reovim_report_discard_pending(Held::from_flags(i32::from(level.pending)));
+        }
+        pending::RETURN => {
+            reovim_report_discard_pending(Held::Return(level.returned()));
+            reovim_discard_pending_return(level.returned);
+        }
+        _ if !level.is(flag::FINALLY) => return,
+        waiting if waiting & pending::THROW != 0 && !level.exception.is_null() => {
+            // SAFETY: An exception that is pending is live and has no other holder.
+            unsafe { reovim_discard_exception(level.exception, false) };
+        }
+        waiting => {
+            reovim_report_discard_pending(Held::from_flags(i32::from(waiting & !pending::THROW)))
+        }
+    }
+    level.pending = pending::NONE;
 }
 pub fn reovim_enter_cleanup(cleanup: &mut Cleanup) {
-    // SAFETY: Exception globals are valid on the editor main thread.
-    unsafe {
-        if reovim_base::editor_globals::did_emsg() != 0
-            || reovim_base::editor_globals::got_int()
-            || reovim_base::editor_globals::did_throw()
-            || reovim_base::editor_globals::need_rethrow()
-        {
-            cleanup.pending = i32::from(reovim_base::editor_globals::did_emsg() != 0)
-                | (i32::from(reovim_base::editor_globals::got_int()) << 1)
-                | (i32::from(
-                    reovim_base::editor_globals::did_throw()
-                        | reovim_base::editor_globals::need_rethrow(),
-                ) << 2);
-            if reovim_base::editor_globals::did_throw()
-                || reovim_base::editor_globals::need_rethrow()
-            {
-                cleanup.exception = (*exc::current()).cast();
-                *exc::current() = ptr::null_mut();
-            } else {
-                cleanup.exception = ptr::null_mut();
-                if reovim_base::editor_globals::did_emsg() != 0 {
-                    reovim_base::editor_globals::set_force_abort(
-                        reovim_base::editor_globals::force_abort() | exc::get_cause_abort(),
-                    );
-                    exc::set_cause_abort(false);
-                }
-            }
-            reovim_base::editor_globals::set_need_rethrow(false);
-            reovim_base::editor_globals::set_did_throw(false);
-            reovim_base::editor_globals::set_got_int(false);
-            reovim_base::editor_globals::set_did_emsg(0);
-            // Native intentionally reports the local CSTP_NONE, not cleanup.pending.
-            reovim_report_make_pending(Held::Nothing);
+    if reovim_base::editor_globals::did_emsg() != 0
+        || reovim_base::editor_globals::got_int()
+        || reovim_base::editor_globals::did_throw()
+        || reovim_base::editor_globals::need_rethrow()
+    {
+        cleanup.pending = i32::from(reovim_base::editor_globals::did_emsg() != 0)
+            | (i32::from(reovim_base::editor_globals::got_int()) << 1)
+            | (i32::from(
+                reovim_base::editor_globals::did_throw()
+                    | reovim_base::editor_globals::need_rethrow(),
+            ) << 2);
+        if reovim_base::editor_globals::did_throw() || reovim_base::editor_globals::need_rethrow() {
+            cleanup.exception = current_exception();
+            set_current_exception(ptr::null_mut());
         } else {
-            cleanup.pending = 0;
             cleanup.exception = ptr::null_mut();
+            if reovim_base::editor_globals::did_emsg() != 0 {
+                reovim_base::editor_globals::set_force_abort(
+                    reovim_base::editor_globals::force_abort() | exc::get_cause_abort(),
+                );
+                exc::set_cause_abort(false);
+            }
         }
+        reovim_base::editor_globals::set_need_rethrow(false);
+        reovim_base::editor_globals::set_did_throw(false);
+        reovim_base::editor_globals::set_got_int(false);
+        reovim_base::editor_globals::set_did_emsg(0);
+        // Native intentionally reports the local CSTP_NONE, not cleanup.pending.
+        reovim_report_make_pending(Held::Nothing);
+    } else {
+        cleanup.pending = 0;
+        cleanup.exception = ptr::null_mut();
     }
 }
 pub fn reovim_leave_cleanup(cleanup: &mut Cleanup) {
@@ -194,14 +144,14 @@ pub fn reovim_leave_cleanup(cleanup: &mut Cleanup) {
             if pending & 4 != 0 {
                 reovim_discard_exception(cleanup.exception, false);
             } else {
-                reovim_report_discard_pending(Held::without_value(pending));
+                reovim_report_discard_pending(Held::from_flags(pending));
             }
             if !(*exc::messages()).is_null() {
                 reovim_free_global_msglist();
             }
         } else {
             if pending & 4 != 0 {
-                *exc::current() = cleanup.exception.cast();
+                set_current_exception(cleanup.exception);
             } else if pending & 1 != 0 {
                 exc::set_cause_abort(reovim_base::editor_globals::force_abort());
                 reovim_base::editor_globals::set_force_abort(false);
@@ -215,43 +165,39 @@ pub fn reovim_leave_cleanup(cleanup: &mut Cleanup) {
             if pending & 4 != 0 {
                 reovim_base::editor_globals::set_need_rethrow(true);
             }
-            report_resume_pending_flags(pending);
+            reovim_report_resume_pending(Held::from_flags(pending));
         }
     }
 }
 pub fn reovim_do_throw(stack: &mut ConditionalStack) {
-    // SAFETY: Exception globals are valid on the editor main thread.
-    unsafe {
-        let mut inactivate = false;
-        if clean::policy_checks() & 1 != 0
-            && reovim_base::editor_globals::did_emsg() != 0
-            && !(pend::errors_throw())()
-        {
-            inactivate = true;
-            reovim_base::editor_globals::set_did_emsg(0);
-        }
-        if clean::policy_checks() & 2 != 0
-            && reovim_base::editor_globals::got_int()
-            && !(life::interrupt_throws())()
-        {
-            inactivate = true;
-            reovim_base::editor_globals::set_got_int(false);
-        }
-        let index = reovim_cleanup_conditionals(stack, 0, i32::from(inactivate));
-        if index >= 0 {
-            let slot = index as usize;
-            if stack.flags[slot] & 4096 == 0 {
-                if stack.flags[slot] & 2 != 0 {
-                    stack.flags[slot] |= 2048;
-                } else {
-                    stack.flags[slot] &= !2048;
-                }
-            }
-            stack.flags[slot] &= !2;
-            stack.values[slot] = *exc::current();
-        }
-        reovim_base::editor_globals::set_did_throw(true);
+    let mut inactivate = false;
+    if clean::policy_checks() & 1 != 0
+        && reovim_base::editor_globals::did_emsg() != 0
+        && !(pend::errors_throw())()
+    {
+        inactivate = true;
+        reovim_base::editor_globals::set_did_emsg(0);
     }
+    if clean::policy_checks() & 2 != 0
+        && reovim_base::editor_globals::got_int()
+        && !(life::interrupt_throws())()
+    {
+        inactivate = true;
+        reovim_base::editor_globals::set_got_int(false);
+    }
+    let stopped = cleanup_conditionals(stack, 0, inactivate);
+    if let Some(level) = stopped.and_then(|at| stack.level_mut(at)) {
+        if !level.is(flag::CAUGHT) {
+            if level.is(flag::ACTIVE) {
+                level.flags |= flag::THROWN;
+            } else {
+                level.flags &= !flag::THROWN;
+            }
+        }
+        level.flags &= !flag::ACTIVE;
+        level.exception = current_exception();
+    }
+    reovim_base::editor_globals::set_did_throw(true);
 }
 
 #[cfg(test)]
@@ -261,13 +207,10 @@ mod tests {
     #[test]
     fn conditional_stack_and_cleanup_defaults_are_initialized() {
         let stack = ConditionalStack::default();
-        assert_eq!(stack.index, -1);
+        assert!(stack.is_empty());
         assert_eq!(stack.loop_level, 0);
         assert_eq!(stack.try_level, 0);
         assert_eq!(stack.loop_flags, 0);
-        assert!(stack.silent_states.is_null());
-        assert!(stack.values.iter().all(|p| p.is_null()));
-        assert!(stack.for_info.iter().all(|p| p.is_null()));
 
         let cleanup = Cleanup::default();
         assert_eq!(cleanup.pending, 0);

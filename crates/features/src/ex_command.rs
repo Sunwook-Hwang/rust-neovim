@@ -1,4 +1,5 @@
 //! The Ex command a handler runs for: `exarg_T` behind a borrow, with its text as slices.
+use crate::ex_eval::conditionals::ConditionalStack;
 pub use crate::value::abi_types::Exarg;
 use core::{ffi::CStr, marker::PhantomData, ops::Deref, ptr};
 
@@ -31,7 +32,8 @@ impl<'a> ExCommand<'a> {
     /// While the result lives, `raw` is accessed only through it and [`ExCommand::as_mut_ptr`].
     /// Its `arg`, `cmd` and `nextcmd` are each null or point into writable NUL-terminated text that
     /// stays allocated for `'a`. Its `cmdlinep` is null, or points to null or to the start of the line
-    /// that holds `cmd`.
+    /// that holds `cmd`. Its `cstack` is null or the [`ConditionalStack`] of the command loop that
+    /// runs the command, which is there for `'a`.
     pub unsafe fn new(raw: &'a mut Exarg) -> Self {
         Self {
             raw,
@@ -47,6 +49,7 @@ impl<'a> ExCommand<'a> {
             raw.arg = raw.cmd.wrapping_add(arg_at);
             raw.nextcmd = ptr::null_mut();
             raw.cmdlinep = ptr::null_mut();
+            raw.cstack = ptr::null_mut();
             Self {
                 raw,
                 text: PhantomData,
@@ -65,6 +68,17 @@ impl<'a> ExCommand<'a> {
     /// The record for a callee that still takes `exarg_T *`.
     pub fn as_mut_ptr(&mut self) -> *mut Exarg {
         self.raw
+    }
+
+    /// The open conditionals of the command loop that runs this command.
+    ///
+    /// # Panics
+    /// When no command loop runs it.
+    pub fn conditionals(&mut self) -> &mut ConditionalStack {
+        // SAFETY: Both constructors require `cstack` to be null or the stack of the command loop,
+        // and the borrow of the command keeps a second one from being lent.
+        unsafe { self.raw.cstack.cast::<ConditionalStack>().as_mut() }
+            .expect("a command loop runs the command")
     }
 
     /// The argument text after the command name; empty when there is none.

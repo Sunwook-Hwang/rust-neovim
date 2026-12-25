@@ -29,7 +29,7 @@ use reovim_base::{buffer_store, window_store};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveRef, LiveWindow, WindowRef};
 #[repr(C)]
 pub struct TryState {
-    pub exception: *mut c_void,
+    pub exception: *mut crate::ex_eval::lifecycle::Exception,
     pub private_messages: *mut c_void,
     pub messages: *mut *mut c_void,
     pub interrupted: i32,
@@ -102,12 +102,6 @@ pub mod helpers_hf {
     #[inline(always)]
     pub(crate) fn max_column() -> i64 {
         i32::MAX as i64
-    }
-    #[inline(always)]
-    pub(crate) fn exception() -> *mut *mut c_void {
-        crate::startup::globals_retired::current_exception
-            .get()
-            .cast::<*mut c_void>()
     }
     #[inline(always)]
     pub(crate) fn messages() -> *mut *mut *mut c_void {
@@ -1353,7 +1347,7 @@ pub(crate) fn try_enter(s: &mut TryState) {
     // SAFETY: Exception/message editor globals are live on the main thread; `s` outlives the try block.
     unsafe {
         *s = TryState {
-            exception: *helpers_hf::exception(),
+            exception: crate::ex_eval::current_exception(),
             private_messages: ptr::null_mut(),
             messages: *helpers_hf::messages(),
             interrupted: i32::from(reovim_base::editor_globals::got_int()),
@@ -1362,7 +1356,7 @@ pub(crate) fn try_enter(s: &mut TryState) {
             emsg: reovim_base::editor_globals::did_emsg(),
         };
         *helpers_hf::messages() = ptr::addr_of_mut!(s.private_messages);
-        *helpers_hf::exception() = ptr::null_mut();
+        crate::ex_eval::set_current_exception(ptr::null_mut());
         reovim_base::editor_globals::set_got_int(false);
         reovim_base::editor_globals::set_did_throw(false);
         reovim_base::editor_globals::set_need_rethrow(false);
@@ -1399,7 +1393,7 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
         } else if reovim_base::editor_globals::did_throw()
             || reovim_base::editor_globals::need_rethrow()
         {
-            let ex = &*(*helpers_hf::exception()).cast::<crate::ex_eval::lifecycle::Exception>();
+            let ex = &*crate::ex_eval::current_exception();
             let name = if ex.throw_name.is_null() {
                 b"".as_slice()
             } else {
@@ -1415,7 +1409,7 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
             crate::ex_eval::lifecycle::reovim_discard_current_exception();
         }
         *helpers_hf::messages() = s.messages;
-        *helpers_hf::exception() = s.exception;
+        crate::ex_eval::set_current_exception(s.exception);
         reovim_base::editor_globals::set_got_int(s.interrupted != 0);
         reovim_base::editor_globals::set_did_throw(s.throwing);
         reovim_base::editor_globals::set_need_rethrow(s.rethrow != 0);

@@ -100,7 +100,6 @@ pub static cmdwin_old_curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8])
 pub static cmdwin_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
 pub static curbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static current_exception: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static current_sctx: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 #[unsafe(no_mangle)]
 pub static curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

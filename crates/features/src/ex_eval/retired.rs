@@ -23,12 +23,7 @@ use super::{
 };
 pub use super::{
     reovim_aborted_in_try as c_aborted_in_try, reovim_aborting as c_aborting,
-    reovim_exception_state_clear as c_exception_state_clear, reovim_should_abort as c_should_abort,
-    reovim_update_force_abort as c_update_force_abort,
-};
-pub(crate) use super::{
-    reovim_exception_state_restore as c_exception_state_restore,
-    reovim_exception_state_save as c_exception_state_save,
+    reovim_should_abort as c_should_abort, reovim_update_force_abort as c_update_force_abort,
 };
 use crate::garray::GArray;
 pub use crate::regex::entry_skip_regexp_err as skip_regexp_err;
@@ -37,28 +32,13 @@ use core::{ffi::c_void, mem::size_of};
 /// The evaluator and `:for` hosts live in L4 `reovim-expr`; the L4 shims below supply them.
 type EvaluatorHost = c_void;
 type IterationHost = c_void;
-#[inline]
-pub(super) fn vim_regcomp(expr: *mut u8, re_flags: i32) -> *mut c_void {
-    // SAFETY: `expr` is a valid NUL-terminated Vim regex pattern on the editor main thread.
-    unsafe { (crate::regex::entry_vim_regcomp(expr.cast_const().cast(), re_flags)).cast() }
-}
-#[inline]
-pub(super) fn vim_regfree(prog: *mut c_void) {
-    // SAFETY: `prog` was allocated by `vim_regcomp` (or is null).
-    unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
-}
-
 use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_x_do_return as do_return, reovim_upcall_l4e_x_free_for_info as free_for_info,
+    reovim_upcall_l4e_x_do_return as do_return,
+    reovim_upcall_l4e_x_get_return_cmd as get_return_cmd,
 };
 
-#[inline]
-pub(super) extern "C-unwind" fn stacktrace_create() -> *mut c_void {
-    // SAFETY: Main-thread stacktrace list allocation.
-    unsafe { crate::runtime::retired::c_stacktrace_create().cast() }
-}
 #[inline]
 pub(super) extern "C-unwind" fn tv_list_unref(l: *mut c_void) {
     // SAFETY: `l` is a valid `list_T*` (or null) on the editor main thread.
@@ -74,9 +54,6 @@ const ESTACK_NONE: i32 = 0;
 const VV_EXCEPTION: i32 = 30;
 const VV_THROWPOINT: i32 = 31;
 const VV_STACKTRACE: i32 = 93;
-/// `sizeof(estack_T)` and `offsetof(estack_T, es_lnum)`
-const ESTACK_SIZE: usize = 32;
-const ESTACK_LNUM_OFFSET: usize = 0;
 /// `offsetof(exarg_T, nextcmd)`
 pub(super) const EXARG_NEXTCMD_OFFSET: usize = 32;
 /// `sizeof(regmatch_T)` and `offsetof(regmatch_T, regprog)`
@@ -84,14 +61,18 @@ const REGMATCH_SIZE: usize = 176;
 
 /// `regmatch_T` (176 bytes, 8-byte aligned; `regprog` at offset 0, `rm_ic` at offset 172).
 #[repr(C, align(8))]
-struct RegMatch([u8; REGMATCH_SIZE]);
+struct RegMatch {
+    program: *mut c_void,
+    rest: [u8; REGMATCH_SIZE - size_of::<*mut c_void>()],
+}
 const _: () = assert!(size_of::<RegMatch>() == REGMATCH_SIZE);
 
 /// File-scope `static bool cause_abort = false;` from `ex_eval.c`.
 static CAUSE_ABORT: AtomicBool = AtomicBool::new(false);
 
-/// `CMD_else`, `CMD_elseif`, `CMD_while`, `CMD_endwhile`.
-pub(super) static reovim_ex_command_ids: [i32; 4] = [140, 141, 525, 147];
+pub(super) const CMD_ELSE: i32 = 140;
+pub(super) const CMD_WHILE: i32 = 525;
+pub(super) const CMD_ENDWHILE: i32 = 147;
 
 // Static callbacks ported 1:1 from `ex_eval.c`.
 
@@ -99,41 +80,29 @@ pub(super) static reovim_ex_command_ids: [i32; 4] = [140, 141, 525, 147];
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd as find_nextcmd;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_handle_did_throw as reovim_exception_handle_throw;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_x_free_for_info as reovim_exception_free_for;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as reovim_pending_return_command;
 
-extern "C" fn reovim_exception_end_error(kind: i32) -> *const u8 {
-    match kind {
-        0 => c"E170: Missing :endwhile",
-        1 => c"E170: Missing :endfor",
-        _ => c"E171: Missing :endif",
-    }
-    .as_ptr()
-    .cast()
-}
-
-extern "C-unwind" fn reovim_exception_source() -> *mut u8 {
-    // SAFETY: Main-thread exestack sourcing file query.
-    unsafe { estack_sfile(ESTACK_NONE) }
-}
-
-extern "C" fn reovim_exception_source_line() -> i32 {
-    // SAFETY: Main-thread exestack has an active entry.
+/// Where the script is now: its name, which the caller frees and which is null outside of one, and
+/// the line.
+pub(super) fn source_place() -> (*mut u8, i32) {
+    // SAFETY: The bottom entry of the execution stack stays for the life of the editor, so the
+    // stack has a last one.
     unsafe {
-        let len = (*exestack.get()).len as usize;
-        (*exestack.get())
-            .data
-            .cast::<u8>()
-            .add((len - 1) * ESTACK_SIZE + ESTACK_LNUM_OFFSET)
-            .cast::<i32>()
-            .read()
+        let stack = &*exestack.get();
+        let entries = stack.data.cast::<crate::value::expr_types::StackEntry>();
+        let line = (*entries.add(stack.len as usize - 1)).line;
+        (estack_sfile(ESTACK_NONE), line)
     }
 }
 
-use stacktrace_create as reovim_exception_trace;
-
-extern "C" fn reovim_exception_list_ref(list: *mut c_void) {
-    // SAFETY: `list` is a valid `list_T*` (or null) on the editor main thread.
-    unsafe { crate::value::headers::reovim_header_list_ref(list.cast()) }
+/// A new list of the running scripts and functions, with one reference for the caller.
+pub(super) fn stacktrace() -> *mut c_void {
+    // SAFETY: The list is new and live.
+    unsafe {
+        let list = crate::runtime::retired::c_stacktrace_create();
+        crate::value::headers::reovim_header_list_ref(list.cast());
+        list.cast()
+    }
 }
 
 use tv_list_unref as reovim_exception_list_unref;
@@ -196,12 +165,6 @@ use crate::message::reovim_verbose_enter as reovim_exception_verbose_enter;
 
 use crate::message::reovim_verbose_leave as reovim_exception_verbose_leave;
 
-extern "C-unwind" fn reovim_exception_do_throw(stack: *mut c_void) {
-    // SAFETY: `stack` is a valid `cstack_T*` on the editor main thread.
-    let stack = unsafe { &mut *stack.cast::<super::cleanup::ConditionalStack>() };
-    c_do_throw(stack)
-}
-
 extern "C" fn reovim_exception_interrupt_throws() -> bool {
     true
 }
@@ -219,33 +182,6 @@ pub(super) fn reovim_ex_command_debug(e: &mut ExCommand<'_>) -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(e.as_mut_ptr().cast()) }
 }
 
-pub(super) fn reovim_ex_command_text(kind: i32) -> &'static core::ffi::CStr {
-    match kind {
-        0 => c"E579: :if nesting too deep",
-        1 => c"E580: :endif without :if",
-        2 => c"E581: :else without :if",
-        3 => c"E582: :elseif without :if",
-        4 => c"E583: Multiple :else",
-        5 => c"E584: :elseif after :else",
-        6 => c"E585: :while/:for nesting too deep",
-        7 => c"E586: :continue without :while or :for",
-        8 => c"E587: :break without :while or :for",
-        9 => c"E588: :endwhile without :while",
-        10 => c"E588: :endfor without :for",
-        11 => c"E732: Using :endfor with :while",
-        12 => c"E733: Using :endwhile with :for",
-        13 => c"E171: Missing :endif",
-        14 => c"E600: Missing :endtry",
-        15 => c"E471: Argument required",
-        16 => c"E601: :try nesting too deep",
-        17 => c"E606: :finally without :try",
-        18 => c"E607: Multiple :finally",
-        19 => c"E603: :catch without :try",
-        20 => c"E604: :catch after :finally",
-        _ => c"E602: :endtry without :try",
-    }
-}
-
 fn emit_semsg(format: &core::ffi::CStr, args: &[crate::message::FormatArg]) {
     let _ = crate::message::semsg_fmt(format, args);
 }
@@ -261,63 +197,88 @@ pub(super) fn reovim_ex_command_endfunction() {
     emit_semsg(c"E193: :endfunction not inside a function", &[]);
 }
 
-pub(super) fn reovim_ex_try_skip_pattern(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
-    // SAFETY: `startp` is a valid NUL-terminated `:catch` pattern string.
-    unsafe { skip_regexp_err(startp, delim, magic) }
+/// Where the pattern of a `:catch` argument ends: at the delimiter that starts `argument`, or at the
+/// end of the text. `None` when that is an error, which was reported.
+pub(super) fn pattern_end(argument: &core::ffi::CStr) -> Option<usize> {
+    let start = argument.as_ptr().cast_mut().cast::<u8>();
+    let delimiter = i32::from(argument.to_bytes().first()?.cast_signed());
+    // SAFETY: The argument has a first byte, so the text after it is NUL-terminated too; the
+    // result is null or points into that text.
+    let end = unsafe { skip_regexp_err(start.add(1), delimiter, 1) };
+    (!end.is_null()).then(|| end.addr() - start.addr())
 }
 
-pub(super) use vim_regcomp as reovim_ex_try_compile;
+/// The compiled pattern of a `:catch`.
+pub(super) struct CatchPattern(RegMatch);
 
-pub(super) fn reovim_ex_try_matches(program: *mut *mut c_void, value: *mut u8) -> bool {
-    // SAFETY: `program` holds a compiled `regprog_T*` and `value` is a NUL-terminated exception string.
-    unsafe {
-        let mut regmatch = RegMatch([0u8; REGMATCH_SIZE]);
-        regmatch
-            .0
-            .as_mut_ptr()
-            .cast::<*mut c_void>()
-            .write(*program);
-        let result = crate::regex::entry_vim_regexec_nl(
-            (&raw mut regmatch).cast(),
-            value.cast_const().cast(),
-            0,
-        );
-        *program = regmatch.0.as_ptr().cast::<*mut c_void>().read();
-        result
+impl CatchPattern {
+    /// `None` when `pattern` is not valid.
+    pub(super) fn compile(pattern: &[u8]) -> Option<Self> {
+        // Few patterns are longer than this; the others are copied to the heap.
+        let mut short = [0; 64];
+        let long;
+        let pattern = if let Some(room) = short.get_mut(..=pattern.len()) {
+            room[..pattern.len()].copy_from_slice(pattern);
+            core::ffi::CStr::from_bytes_with_nul(room).ok()?
+        } else {
+            long = std::ffi::CString::new(pattern).ok()?;
+            &long
+        };
+        // SAFETY: `pattern` is NUL-terminated; the result is null or a program for this owner.
+        let program = unsafe { crate::regex::entry_vim_regcomp(pattern.as_ptr().cast(), 3) };
+        (!program.is_null()).then(|| {
+            Self(RegMatch {
+                program: program.cast(),
+                rest: [0; REGMATCH_SIZE - size_of::<*mut c_void>()],
+            })
+        })
+    }
+
+    pub(super) fn matches(&mut self, text: &core::ffi::CStr) -> bool {
+        // SAFETY: The record holds a live program, which the matcher may replace by another one.
+        unsafe {
+            crate::regex::entry_vim_regexec_nl((&raw mut self.0).cast(), text.as_ptr().cast(), 0)
+        }
     }
 }
 
-pub(super) use vim_regfree as reovim_ex_try_free;
-
-pub(super) fn reovim_ex_try_diagnostic(kind: i32, arg: &core::ffi::CStr) {
-    let fmt = if kind == 0 {
-        c"E488: Trailing characters: %s"
-    } else {
-        c"E475: Invalid argument: %s"
-    };
-    emit_semsg(fmt, &[crate::message::FormatArg::Str(arg)]);
-}
-
-pub(super) fn reovim_ex_try_return(eap: *mut c_void, value: *mut c_void) {
-    // SAFETY: `eap` and `value` are valid main-thread Ex return pointers.
-    unsafe {
-        do_return(eap, false, false, value);
+impl Drop for CatchPattern {
+    fn drop(&mut self) {
+        // SAFETY: The program is null or this owner's.
+        unsafe { crate::regex::entry_vim_regfree(self.0.program.cast()) };
     }
 }
 
-pub(super) fn reovim_ex_try_finish(eap: *mut c_void) {
-    // SAFETY: `eap` is a valid main-thread `exarg_T*`.
-    unsafe { crate::runtime::retired::c_do_finish(eap.cast(), false) }
+pub(super) fn trailing_characters(text: &core::ffi::CStr) {
+    emit_semsg(
+        c"E488: Trailing characters: %s",
+        &[crate::message::FormatArg::Str(text)],
+    );
+}
+
+pub(super) fn invalid_argument(text: &core::ffi::CStr) {
+    emit_semsg(
+        c"E475: Invalid argument: %s",
+        &[crate::message::FormatArg::Str(text)],
+    );
+}
+
+/// Goes on with the `:return` of `value` that waited for a `:finally` clause.
+pub(super) fn resume_return(command: &mut ExCommand<'_>, value: *mut Value) {
+    // SAFETY: The command record is live, and `value` is null or the value the return handed over.
+    unsafe {
+        do_return(command.as_mut_ptr().cast(), false, false, value.cast());
+    }
+}
+
+/// Goes on with the `:finish` that waited for a `:finally` clause.
+pub(super) fn resume_finish(command: &mut ExCommand<'_>) {
+    // SAFETY: The command record is live.
+    unsafe { crate::runtime::retired::c_do_finish(command.as_mut_ptr().cast(), false) }
 }
 
 pub mod exc {
     use super::*;
-    #[inline(always)]
-    pub fn current() -> *mut *mut c_void {
-        crate::startup::globals_retired::current_exception
-            .get()
-            .cast::<*mut c_void>()
-    }
     #[inline(always)]
     pub(crate) fn get_cause_abort() -> bool {
         super::CAUSE_ABORT.load(super::Ordering::Relaxed)
@@ -331,18 +292,6 @@ pub mod exc {
         crate::startup::globals_retired::msg_list
             .get()
             .cast::<*mut *mut Message>()
-    }
-    #[inline(always)]
-    pub(crate) fn handle_throw() -> unsafe extern "C-unwind" fn() {
-        reovim_exception_handle_throw
-    }
-    #[inline(always)]
-    pub(crate) fn free_for() -> unsafe extern "C-unwind" fn(*mut c_void) {
-        reovim_exception_free_for
-    }
-    #[inline(always)]
-    pub(crate) fn end_error() -> extern "C" fn(i32) -> *const u8 {
-        reovim_exception_end_error
     }
 }
 
@@ -363,22 +312,6 @@ pub mod life {
         IOSIZE
     }
     #[inline(always)]
-    pub(crate) fn source_name() -> extern "C-unwind" fn() -> *mut u8 {
-        reovim_exception_source
-    }
-    #[inline(always)]
-    pub(crate) fn source_line() -> extern "C" fn() -> i32 {
-        reovim_exception_source_line
-    }
-    #[inline(always)]
-    pub(crate) fn stacktrace() -> extern "C-unwind" fn() -> *mut c_void {
-        reovim_exception_trace
-    }
-    #[inline(always)]
-    pub(crate) fn list_ref() -> extern "C" fn(*mut c_void) {
-        reovim_exception_list_ref
-    }
-    #[inline(always)]
     pub(crate) fn list_unref() -> extern "C-unwind" fn(*mut c_void) {
         reovim_exception_list_unref
     }
@@ -397,10 +330,6 @@ pub mod life {
     #[inline(always)]
     pub(crate) fn verbose_leave() -> unsafe extern "C-unwind" fn() {
         reovim_exception_verbose_leave
-    }
-    #[inline(always)]
-    pub fn do_throw() -> extern "C-unwind" fn(*mut c_void) {
-        reovim_exception_do_throw
     }
     #[inline(always)]
     pub(crate) fn interrupt_throws() -> extern "C" fn() -> bool {

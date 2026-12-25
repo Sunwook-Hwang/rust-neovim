@@ -352,7 +352,9 @@ fn next_appended_line(e: &mut ExCommand<'_>, indent: i32) -> Option<Vec<u8>> {
     // `cstack` is the running condition stack. The getter returns null or an owned C string.
     let line = unsafe {
         let getter: Getter = mem::transmute(e.ea_getline);
-        let conditions = &*e.cstack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
+        let conditions = &*e
+            .cstack
+            .cast::<crate::ex_eval::conditionals::ConditionalStack>();
         let first_char = if conditions.loop_level > 0 { -1 } else { 0 };
         let line = getter(first_char, e.cookie, indent, true);
         let owned = (!line.is_null()).then(|| CStr::from_ptr(line.cast()).to_bytes().to_vec());

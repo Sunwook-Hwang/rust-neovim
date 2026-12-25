@@ -1,6 +1,9 @@
 //! Exception allocation, caught stack and diagnostics on Native-owned storage.
 use super::retired::{exc, life};
-use super::{Message, reovim_free_msglist};
+use super::{
+    Message, cleanup::reovim_do_throw, conditionals::ConditionalStack, current_exception,
+    reovim_free_msglist, set_current_exception, with_current_exception,
+};
 use crate::allocation::{reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup};
 use core::{
     ffi::{CStr, c_void},
@@ -22,6 +25,14 @@ pub struct Exception {
     pub throw_line: i32,
     pub stacktrace: *mut c_void,
     pub caught: *mut Exception,
+}
+impl Exception {
+    /// The text of `v:exception`.
+    pub(crate) fn text(&self) -> &CStr {
+        // SAFETY: An exception owns its value, which `throw_exception` made or took over as a
+        // NUL-terminated text.
+        unsafe { CStr::from_ptr(self.value.cast()) }
+    }
 }
 
 /// Discriminant values stored in `Exception::kind`.
@@ -204,7 +215,8 @@ pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *co
             && is_reserved_vim_exception(CStr::from_ptr(value.cast()).to_bytes())
         {
             crate::message::emsg_cstr(super::retired::exception_text(TEXT_VIM_PREFIX_ERROR));
-            *exc::current() = ptr::null_mut();
+            reovim_base::allocation::ops::free(value);
+            set_current_exception(ptr::null_mut());
             return 0;
         }
         let mut owned = false;
@@ -212,7 +224,7 @@ pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *co
         if exc_value.is_null() && owned {
             reovim_base::editor_globals::set_suppress_errthrow(true);
             crate::message::emsg_cstr(super::retired::exception_text(TEXT_OUT_OF_MEMORY));
-            *exc::current() = ptr::null_mut();
+            set_current_exception(ptr::null_mut());
             return 0;
         }
         let is_error = ExceptionKind::has_message_list(kind);
@@ -222,14 +234,13 @@ pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *co
             entry.source = ptr::null_mut();
             (name, entry.source_line)
         } else {
-            let mut name = (life::source_name())();
+            let (mut name, line) = super::retired::source_place();
             if name.is_null() {
                 name = reovim_xstrdup(c"".as_ptr().cast());
             }
-            (name, (life::source_line())())
+            (name, line)
         };
-        let stacktrace = (life::stacktrace())();
-        (life::list_ref())(stacktrace);
+        let stacktrace = super::retired::stacktrace();
         let ex = reovim_xmalloc(size_of::<Exception>()).cast::<Exception>();
         ex.write(Exception {
             kind,
@@ -245,17 +256,21 @@ pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *co
             caught: ptr::null_mut(),
         });
         report(&*ex, ReportKind::Thrown, false);
-        *exc::current() = ex.cast();
+        set_current_exception(ex);
         1
     }
+}
+/// Throws `text`, a string of the caller. False when it may not be thrown; it is freed then.
+pub(super) fn throw_text(text: *mut u8) -> bool {
+    reovim_throw_exception(text.cast(), ExceptionKind::User as i32, ptr::null()) != 0
 }
 /// # Safety
 /// `ex` is a live `except_T*` (or null) whose owned fields are valid to free on the editor main thread.
 pub unsafe extern "C-unwind" fn reovim_discard_exception(ex: *mut Exception, finished: bool) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract for `ex`.
     unsafe {
-        if *exc::current() == ex.cast() {
-            *exc::current() = ptr::null_mut();
+        if current_exception() == ex {
+            set_current_exception(ptr::null_mut());
         }
         if ex.is_null() {
             crate::message::internal_error(c"discard_exception()");
@@ -278,9 +293,9 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(ex: *mut Exception, fin
 pub extern "C-unwind" fn reovim_discard_current_exception() {
     // SAFETY: Editor-thread exception globals are valid for the lifetime of the editor.
     unsafe {
-        let current = *exc::current();
+        let current = current_exception();
         if !current.is_null() {
-            reovim_discard_exception(current.cast(), false);
+            reovim_discard_exception(current, false);
         }
         reovim_base::editor_globals::set_did_throw(false);
         reovim_base::editor_globals::set_need_rethrow(false);
@@ -298,14 +313,16 @@ fn throwpoint(throw_name: Option<&CStr>, throw_line: i32) {
         }
     }
 }
-pub(crate) fn reovim_catch_exception(ex: &mut Exception) {
+pub(crate) fn reovim_catch_exception(ex: *mut Exception) {
     // SAFETY: `ex` is a live `except_T` and caught-stack globals are valid on the editor main thread.
-    let throw_name = unsafe {
+    let (ex, throw_name) = unsafe {
+        let ex = &mut *ex;
         ex.caught = *life::caught();
         *life::caught() = ex;
         (life::set_string())(VV_SLOT_EXCEPTION, ex.value, -1);
         (life::set_list())(ex.stacktrace);
-        (!ex.throw_name.is_null()).then(|| CStr::from_ptr(ex.throw_name.cast()))
+        let throw_name = (!ex.throw_name.is_null()).then(|| CStr::from_ptr(ex.throw_name.cast()));
+        (ex, throw_name)
     };
     throwpoint(throw_name, ex.throw_line);
     report(ex, ReportKind::Caught, false);
@@ -333,8 +350,8 @@ pub(crate) fn reovim_finish_exception(ex: *mut Exception) {
         reovim_discard_exception(ex, true);
     }
 }
-pub extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: *const u8) {
-    // SAFETY: `stack` is a valid `cstack_T*` (or null) and `command` is null or NUL-terminated.
+pub fn reovim_do_errthrow(stack: Option<&mut ConditionalStack>, command: *const u8) {
+    // SAFETY: `command` is null or NUL-terminated.
     unsafe {
         if exc::get_cause_abort() {
             exc::set_cause_abort(false);
@@ -351,46 +368,38 @@ pub extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: *const 
         ) == 0
         {
             reovim_free_msglist(*messages_slot);
-        } else if !stack.is_null() {
-            (life::do_throw())(stack);
+        } else if let Some(stack) = stack {
+            reovim_do_throw(stack);
         } else {
             reovim_base::editor_globals::set_need_rethrow(true);
         }
         *messages_slot = ptr::null_mut();
     }
 }
-pub extern "C-unwind" fn reovim_do_intthrow(stack: *mut c_void) -> bool {
-    // SAFETY: `stack` is a valid `cstack_T*` on the editor main thread.
-    unsafe {
-        if !reovim_base::editor_globals::got_int()
-            || (reovim_base::editor_globals::trylevel() == 0
-                && !reovim_base::editor_globals::did_throw())
-        {
+/// Turns an interrupt inside `:try` into an exception; false when there is nothing to throw.
+pub fn reovim_do_intthrow(stack: &mut ConditionalStack) -> bool {
+    let thrown = reovim_base::editor_globals::did_throw();
+    if !reovim_base::editor_globals::got_int()
+        || (reovim_base::editor_globals::trylevel() == 0 && !thrown)
+    {
+        return false;
+    }
+    if thrown {
+        let interrupt = |thrown: &Exception| thrown.kind == ExceptionKind::Interrupt as i32;
+        if with_current_exception(|thrown| thrown.is_some_and(interrupt)) {
             return false;
         }
-        if !(life::interrupt_throws())() {
-            if reovim_base::editor_globals::did_throw() {
-                reovim_discard_current_exception();
-            }
-            return true;
-        }
-        if reovim_base::editor_globals::did_throw() {
-            let current = (*exc::current()).cast::<Exception>();
-            if (*current).kind == ExceptionKind::Interrupt as i32 {
-                return false;
-            }
-            reovim_discard_current_exception();
-        }
-        if reovim_throw_exception(
-            c"Vim:Interrupt".as_ptr().cast_mut().cast(),
-            ExceptionKind::Interrupt as i32,
-            ptr::null(),
-        ) != 0
-        {
-            (life::do_throw())(stack);
-        }
-        true
+        reovim_discard_current_exception();
     }
+    if reovim_throw_exception(
+        c"Vim:Interrupt".as_ptr().cast_mut().cast(),
+        ExceptionKind::Interrupt as i32,
+        ptr::null(),
+    ) != 0
+    {
+        reovim_do_throw(stack);
+    }
+    true
 }
 
 #[cfg(test)]

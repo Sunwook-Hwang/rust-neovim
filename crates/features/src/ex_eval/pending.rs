@@ -1,9 +1,6 @@
 //! Deferred error collection and finally-clause diagnostics.
 use super::retired::{exc, life, pend};
-use super::{
-    Message,
-    lifecycle::{Exception, reovim_discard_current_exception},
-};
+use super::{Message, lifecycle::reovim_discard_current_exception, with_current_exception};
 use crate::allocation::{reovim_xmalloc, reovim_xrealloc, reovim_xstrdup};
 use crate::garray::string_len as length;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as get_return_cmd;
@@ -54,7 +51,7 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
         }
         exc::set_cause_abort(true);
         if reovim_base::editor_globals::did_throw() {
-            if (*(*exc::current()).cast::<Exception>()).kind == 2 {
+            if with_current_exception(|thrown| thrown.is_some_and(|thrown| thrown.kind == 2)) {
                 reovim_base::editor_globals::set_got_int(false);
             }
             reovim_discard_current_exception();
@@ -88,8 +85,7 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
                 let off = strip_vim_error_prefix_offset(text_bytes);
                 (***exc::messages()).throw_message = text.add(off);
             }
-            (*entry).source = (life::source_name())();
-            (*entry).source_line = (life::source_line())();
+            ((*entry).source, (*entry).source_line) = super::retired::source_place();
         }
         true
     }
@@ -103,20 +99,17 @@ pub enum Held<'a> {
     Finish,
     /// A `:return` and its value.
     Return(Option<&'a Value>),
-    /// An exception and its value.
-    Exception(&'a CStr),
+    /// The current exception.
+    Exception,
     Error,
     Interrupt,
     ErrorAndInterrupt,
 }
 impl Held<'_> {
-    /// The `CSTP_` flags of a conditional that holds no value.
-    ///
-    /// # Panics
-    /// When `pending` names an exception.
-    pub fn without_value(pending: i32) -> Self {
-        assert!(pending & 4 == 0, "an exception has a value");
+    /// What the `CSTP_` flags of a conditional name, a `:return` without its value.
+    pub fn from_flags(pending: i32) -> Self {
         match pending {
+            _ if pending != 24 && pending & 4 != 0 => Self::Exception,
             0 => Self::Nothing,
             8 => Self::Break,
             16 => Self::Continue,
@@ -136,42 +129,29 @@ fn report(action: &'static CStr, held: Held<'_>) {
         say(action, held, debugging);
     }
 }
-/// As `report`, for the flags of a conditional whose exception, if it holds one, is the current one.
-#[cold]
-fn report_flags(action: &'static CStr, pending: i32) {
-    if pending & 4 == 0 {
-        return report(action, Held::without_value(pending));
-    }
-    // SAFETY: the current exception is null or live, and so is its NUL-terminated value; reporting it
-    // does not end it.
-    let value = unsafe {
-        (*exc::current())
-            .cast::<Exception>()
-            .as_ref()
-            .map(|exception| CStr::from_ptr(exception.value.cast()))
-    };
-    report(
-        action,
-        Held::Exception(value.expect("a pending exception is the current one")),
-    );
-}
 #[cold]
 fn say(action: &'static CStr, held: Held<'_>, debugging: bool) {
     use crate::message::{FormatArg, smsg_fmt};
     if !debugging {
         crate::message::reovim_verbose_enter();
     }
-    let returned;
+    let owned;
     let text = match held {
         Held::Nothing => None,
         Held::Break => Some(c":break"),
         Held::Continue => Some(c":continue"),
         Held::Finish => Some(c":finish"),
         Held::Return(value) => {
-            returned = CString::new(get_return_cmd(value)).unwrap_or_default();
-            Some(&*returned)
+            owned = CString::new(get_return_cmd(value)).unwrap_or_default();
+            Some(&*owned)
         }
-        Held::Exception(value) => Some(value),
+        Held::Exception => match with_current_exception(|thrown| Some(thrown?.text().to_owned())) {
+            Some(value) => {
+                owned = value;
+                Some(&*owned)
+            }
+            None => None,
+        },
         Held::Error => Some(c"Error"),
         Held::Interrupt => Some(c"Interrupt"),
         Held::ErrorAndInterrupt => Some(c"Error and interrupt"),
@@ -184,7 +164,7 @@ fn say(action: &'static CStr, held: Held<'_>, debugging: bool) {
         reovim_base::editor_globals::adjust_no_wait_return(1);
         reovim_base::editor_globals::set_msg_scroll(1);
         let (text, action) = (FormatArg::Str(text), FormatArg::Str(action));
-        if matches!(held, Held::Exception(_)) {
+        if matches!(held, Held::Exception) {
             smsg_fmt(0, c"Exception %s: %s", &[action, text]);
         } else {
             smsg_fmt(0, c"%s %s", &[text, action]);
@@ -202,12 +182,6 @@ fn say(action: &'static CStr, held: Held<'_>, debugging: bool) {
 }
 pub fn reovim_report_make_pending(held: Held<'_>) {
     report(c"made pending", held);
-}
-pub fn report_make_pending_flags(pending: i32) {
-    report_flags(c"made pending", pending);
-}
-pub(crate) fn report_resume_pending_flags(pending: i32) {
-    report_flags(c"resumed", pending);
 }
 pub(crate) fn reovim_report_resume_pending(held: Held<'_>) {
     report(c"resumed", held);
