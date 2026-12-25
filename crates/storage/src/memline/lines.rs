@@ -1,4 +1,22 @@
 //! `b_ml` of a buffer: the state of its lines (`memline_T`).
+//!
+//! The lines are in data blocks of one page (more for a longer line) below a tree of pointer blocks
+//! with up to 170 entries each: 2 levels of them hold a million lines of 40 bytes. With `h` levels, `b` entries in a pointer block and `l` lines in a data block, the
+//! worst cases are, all without a cost that grows with the number of lines:
+//!
+//! - get, in order or at random: at most `h` + 1 block visits. A pointer block costs one look at the
+//!   block table, one check of its header and a pass over at most `b` entries, eight at a time; the
+//!   data block costs one check. Nothing is copied or allocated, and the last way down is kept, so
+//!   the next line is found in the locked block without any visit.
+//! - replace: a get, and a move of the bytes in front of the line inside its page. A line that does
+//!   not fit any more is an insert and a delete.
+//! - insert at the head, in the middle or at the end, delete, and each line of an undo: a get that
+//!   starts at the root, a move inside one page and `h` changed counts. A full block is split, which
+//!   moves at most one page on each level; an empty one is freed.
+//! - write and recover: one get for each line, which visits blocks only when the block changes.
+//!
+//! The one index with a part for each run of lines, the byte offsets in `chunks`, states its own
+//! bounds in `chunk_index.rs`.
 use super::{ChunkIndex, Stack};
 use crate::memfile::{BlockId, MemFile};
 use core::ops::BitOr;

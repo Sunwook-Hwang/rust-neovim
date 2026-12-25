@@ -44,14 +44,6 @@ fn missing(line: &mut i32, marker: RecoveryMarker) {
     append(line, marker.as_cstr());
 }
 
-/// Copies line `n` of the current buffer to `copy`.
-fn copy_line(n: i32, copy: &mut Vec<u8>) {
-    // SAFETY: a line is NUL-terminated and stays valid until the memline is used again.
-    let text = unsafe { CStr::from_ptr(reovim_ml_get(n).cast()) };
-    copy.clear();
-    copy.extend_from_slice(text.to_bytes());
-}
-
 fn changed() {
     // SAFETY: Marks the live current buffer changed and increments its changedtick on the main thread.
     unsafe {
@@ -427,11 +419,13 @@ impl TreeWalk<'_> {
 
 /// Whether the recovered lines differ from those of the original file, which are below them.
 fn differs_from_original(lines: i32) -> bool {
-    let (mut recovered, mut original) = (Vec::new(), Vec::new());
+    let mut buf = current_buffer_mut();
+    // The second line of a pair can take the place of the first one in memory.
+    let mut recovered = Vec::new();
     (1..=lines).any(|n| {
-        copy_line(n, &mut recovered);
-        copy_line(n + lines, &mut original);
-        recovered != original
+        recovered.clear();
+        recovered.extend_from_slice(line_text(ml_get_line_bytes(&mut buf, n)));
+        recovered != line_text(ml_get_line_bytes(&mut buf, n + lines))
     })
 }
 

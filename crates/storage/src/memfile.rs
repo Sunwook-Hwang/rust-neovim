@@ -134,6 +134,12 @@ impl Block {
     pub fn mark_dirty(&mut self) {
         self.flags |= DIRTY;
     }
+
+    /// Keeps the block in memory until [`MemFile::put`].
+    #[inline]
+    pub(crate) fn lock(&mut self) {
+        self.flags |= LOCKED;
+    }
 }
 
 /// Pages of freed blocks that a new block can take.
@@ -165,6 +171,56 @@ impl Hasher for NumberHasher {
 
 type NumberMap<V> = HashMap<i64, V, BuildHasherDefault<NumberHasher>>;
 
+/// The block that has a number, found by one look at a table. Pages count up from 0 and negative
+/// numbers down from -1, one at a time, so a table has at most one place for each page of the swap
+/// file or each negative number given out.
+#[derive(Default)]
+struct BlockIndex {
+    pages: Vec<Option<BlockId>>,
+    negative: Vec<Option<BlockId>>,
+}
+
+impl BlockIndex {
+    #[inline]
+    fn get(&self, number: i64) -> Option<BlockId> {
+        let table = if number < 0 {
+            &self.negative
+        } else {
+            &self.pages
+        };
+        *table.get(Self::place(number))?
+    }
+
+    /// 0, 1, 2, ... for 0, 1, 2, ... and for -1, -2, -3, ...
+    #[inline]
+    fn place(number: i64) -> usize {
+        (number ^ (number >> 63)) as usize
+    }
+
+    fn table_mut(&mut self, number: i64) -> &mut Vec<Option<BlockId>> {
+        if number < 0 {
+            &mut self.negative
+        } else {
+            &mut self.pages
+        }
+    }
+
+    /// Returns the block that had the number.
+    fn insert(&mut self, number: i64, id: BlockId) -> Option<BlockId> {
+        let (table, place) = (self.table_mut(number), Self::place(number));
+        if place >= table.len() {
+            table.resize(place + 1, None);
+        }
+        table[place].replace(id)
+    }
+
+    fn remove(&mut self, number: i64) {
+        if let Some(entry) = self.table_mut(number).get_mut(Self::place(number)) {
+            *entry = None;
+        }
+    }
+}
+
 /// Why a swap file operation failed. The reasons are those of the moment of failure.
 #[derive(Debug)]
 pub enum SwapError {
@@ -185,6 +241,8 @@ pub enum SwapError {
 
 impl SwapError {
     /// Shows the error. This may run editor code: no borrow of a [`MemFile`] may be live.
+    #[cold]
+    #[inline(never)]
     pub fn report(&self) {
         match self {
             Self::Close => reovim_base::upcalls::semsg(b"E72: Close error on swap file"),
@@ -426,7 +484,7 @@ fn barrier_fsync(file: &File) -> bool {
 pub struct MemFile {
     slab: Vec<Option<Block>>,
     vacant: Vec<BlockId>,
-    index: NumberMap<BlockId>,
+    index: BlockIndex,
     /// All blocks, new ones last; a removed block's place is taken by the last one. [`sync`]
     /// numbers negative blocks in this order, so it decides the bytes of the swap file.
     order: Vec<BlockId>,
@@ -454,7 +512,7 @@ impl MemFile {
         let mut m = Self {
             slab: Vec::new(),
             vacant: Vec::new(),
-            index: NumberMap::default(),
+            index: BlockIndex::default(),
             order: Vec::new(),
             translations: NumberMap::default(),
             free: Vec::new(),
@@ -660,7 +718,7 @@ impl MemFile {
     /// The block with number `nr` if it is in memory; does not lock it.
     #[inline]
     pub fn find(&self, nr: BlockNr) -> Option<BlockId> {
-        self.index.get(&nr.0).copied()
+        self.index.get(nr.0)
     }
 
     fn insert(&mut self, mut block: Block) -> BlockId {
@@ -690,7 +748,7 @@ impl MemFile {
         let Block {
             number, position, ..
         } = *self.block(id);
-        self.index.remove(&number.0);
+        self.index.remove(number.0);
         self.order.swap_remove(position);
         if let Some(&moved) = self.order.get(position) {
             self.block_mut(moved).position = position;
@@ -755,22 +813,56 @@ impl MemFile {
         if !block_is_in_range(nr.0, self.minimum, self.maximum) {
             return Ok(None);
         }
+        Ok(self.fetch(nr, pages)?.map(|(id, block)| {
+            block.lock();
+            id
+        }))
+    }
+
+    /// Block `nr`, which is read (its `pages` pages) if it is not in memory. `None` if there is no
+    /// such block. This does not lock it.
+    #[inline]
+    pub(crate) fn fetch(
+        &mut self,
+        nr: BlockNr,
+        pages: u32,
+    ) -> Result<Option<(BlockId, &mut Block)>, SwapError> {
         let id = match self.find(nr) {
             Some(id) => id,
-            None if pages == 0 || !block_is_on_disk(nr.0, self.infile) => return Ok(None),
-            None => {
-                let data = self.read(nr, pages)?;
-                self.insert(Block {
-                    number: nr,
-                    pages,
-                    flags: 0,
-                    data,
-                    position: 0,
-                })
-            }
+            None => match self.load(nr, pages)? {
+                Some(id) => id,
+                None => return Ok(None),
+            },
         };
-        self.block_mut(id).flags |= LOCKED;
-        Ok(Some(id))
+        Ok(Some((id, self.block_mut(id))))
+    }
+
+    /// Reads block `nr`, which is not in memory; `None` if the swap file has no such block.
+    #[cold]
+    #[inline(never)]
+    fn load(&mut self, nr: BlockNr, pages: u32) -> Result<Option<BlockId>, SwapError> {
+        if pages == 0
+            || !block_is_in_range(nr.0, self.minimum, self.maximum)
+            || !block_is_on_disk(nr.0, self.infile)
+        {
+            return Ok(None);
+        }
+        let data = self.read(nr, pages)?;
+        Ok(Some(self.insert(Block {
+            number: nr,
+            pages,
+            flags: 0,
+            data,
+            position: 0,
+        })))
+    }
+
+    /// A block was changed, as [`Self::put`] notes it for one that is unlocked.
+    #[inline]
+    pub(crate) fn note_change(&mut self) {
+        if self.dirty != Dirty::NoSync {
+            self.dirty = Dirty::Yes;
+        }
     }
 
     fn read(&mut self, nr: BlockNr, pages: u32) -> Result<Box<[u8]>, SwapError> {
@@ -1169,7 +1261,8 @@ mod tests {
             assert_eq!(m.block(id).position, place);
             assert_eq!(m.find(m.block(id).number()), Some(id));
         }
-        assert_eq!(m.index.len(), m.order.len());
+        let indexed = m.index.pages.iter().chain(&m.index.negative).flatten();
+        assert_eq!(indexed.count(), m.order.len());
         m.order.iter().map(|&id| m.block(id).number.0).collect()
     }
 
