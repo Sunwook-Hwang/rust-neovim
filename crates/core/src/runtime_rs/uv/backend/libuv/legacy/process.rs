@@ -38,9 +38,8 @@ const NONBLOCK: u32 = 64;
 const INHERIT_FD: u32 = 2;
 const IGNORE: u32 = 0;
 
-pub unsafe fn process_slot(process: *mut c_void) -> *mut c_void {
-    // SAFETY: The caller provides an editor LibuvProc with an inline native process handle.
-    unsafe { process.byte_add(1456) }
+pub fn process_slot(process: *mut c_void) -> *mut c_void {
+    process.wrapping_byte_add(1456)
 }
 
 pub unsafe fn process_env(process: *mut c_void) -> *mut *mut c_void {
