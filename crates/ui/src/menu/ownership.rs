@@ -129,6 +129,12 @@ impl Menu {
         // SAFETY: A non-null `displayed` is a NUL-terminated string owned by the node.
         (!self.displayed.is_null()).then(|| unsafe { CStr::from_ptr(self.displayed.cast()) })
     }
+    /// The accelerator text, when the node has one.
+    pub(crate) fn accelerator_bytes(&self) -> Option<&[u8]> {
+        // SAFETY: A non-null `accelerator` is a NUL-terminated string owned by the node.
+        (!self.accelerator.is_null())
+            .then(|| unsafe { CStr::from_ptr(self.accelerator.cast()) }.to_bytes())
+    }
     /// The command string for mode slot `index`, or empty when unset/out of range.
     pub(crate) fn string_bytes(&self, index: usize) -> &[u8] {
         let Some(&ptr) = self.strings.get(index) else {
