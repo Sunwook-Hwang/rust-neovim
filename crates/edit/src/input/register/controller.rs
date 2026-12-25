@@ -2,7 +2,7 @@
 use super::YankRegister;
 use crate::input::complete::{
     VEventGuard,
-    host::{DictField, dict_set, dict_set_readonly},
+    host::{DictField, dict_set},
 };
 use crate::value::List;
 use crate::{
@@ -326,7 +326,7 @@ pub fn do_autocmd_textyankpost(o: &OperatorArguments, register: &YankRegister) {
     // The character, or nothing for 0.
     let (name, operator) = (o.register as u8, operation_character(o.operation) as u8);
     let (name, operator) = ([name], [operator]);
-    let guard = VEventGuard::enter();
+    let mut guard = VEventGuard::enter();
     let set = |key, field| dict_set(guard.event, key, field);
     set(c"regcontents", DictField::List(list));
     set(c"regtype", DictField::Bytes(kind));
@@ -340,7 +340,7 @@ pub fn do_autocmd_textyankpost(o: &OperatorArguments, register: &YankRegister) {
         DictField::Bytes(&operator[..usize::from(operator[0] != 0)]),
     );
     set(c"visual", DictField::Bool(o.visual));
-    dict_set_readonly(guard.event);
+    guard.dict().set_keys_readonly();
     let _lock = reovim_base::live_state::TextLock::enter();
     autocommands();
 }

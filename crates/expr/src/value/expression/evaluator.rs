@@ -5,6 +5,7 @@ pub use crate::value::expr_types::{EvalArg, FuncExec};
 use crate::value::expression::safe_tv;
 use crate::value::list_items::ListItems;
 use crate::value::list_walk::ListWalk;
+use crate::value::refusal::{fixed_error, read_only_error, refuse_variable_name};
 use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
@@ -2452,7 +2453,7 @@ evaluation!(eval_variable, reovim_eval_variable, (e, name: *const u8, len: i32, 
         );
         if item.is_null() {
             if !ret.is_null() && verbose {
-                crate::value::expression::evaluator::retired::hosts::prefix_error(
+                crate::value::refusal::report(
                     c"E121: Undefined variable: %.*s",
                     core::slice::from_raw_parts(name, len as usize),
                 );
@@ -2467,29 +2468,6 @@ evaluation!(eval_variable, reovim_eval_variable, (e, name: *const u8, len: i32, 
         }
         1
     }
-});
-/// Pure Safe Rust variable-name syntax validation matching Vim's `valid_varname`:
-/// does not start with an ASCII digit and every byte is `[A-Za-z0-9_#]`.
-#[inline]
-pub fn is_valid_varname_bytes(name: &[u8]) -> bool {
-    if name.first().is_some_and(u8::is_ascii_digit) {
-        return false;
-    }
-    name.iter()
-        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'#'))
-}
-
-/// Whether a variable can have this name; reports E461 when not.
-fn valid_varname_cstr(name: &CStr) -> bool {
-    let valid = is_valid_varname_bytes(name.to_bytes());
-    if !valid {
-        safe_tv::emit_string_error(reovim_base::errors::E_ILLVAR, name);
-    }
-    valid
-}
-evaluation!(valid_varname, reovim_valid_varname, (_e, name: *const u8) -> bool, {
-    // SAFETY: `name` is a valid NUL-terminated C string per the caller contract.
-    valid_varname_cstr(unsafe { CStr::from_ptr(name.cast()) })
 });
 enum VarErrName<'a> {
     Bytes(&'a [u8]),
@@ -2510,7 +2488,7 @@ fn variable_error(message: &CStr, name: VarErrName<'_>) {
         }
         .to_bytes(),
     };
-    crate::value::expression::evaluator::retired::hosts::prefix_error(message, name);
+    crate::value::refusal::report(message, name);
 }
 
 #[inline]
@@ -2534,28 +2512,13 @@ unsafe fn variable_error_raw(message: *const u8, name: *const u8, len: usize) {
 }
 
 evaluation!(var_check_fixed, reovim_var_check_fixed, (e, flags: i32, name: *const u8, len: usize) -> bool, {
-    // SAFETY: fixed flag precedes all name conversion and error formatting.
-    unsafe {
-        if flags & 4 == 0 {
-            false
-        } else {
-            variable_error_raw(eval_host::fixed_var(), name, len);
-            true
-        }
-    }
+    let Some(message) = fixed_error(flags) else {
+        return false;
+    };
+    // SAFETY: the caller's name, of `len` bytes or as `len` says.
+    unsafe { variable_error_raw(message.as_ptr().cast(), name, len) };
+    true
 });
-const E_READONLYVAR: &CStr = c"E46: Cannot change read-only variable \"%.*s\"";
-const E_READONLYSBX: &CStr = c"E794: Cannot set variable in the sandbox: \"%.*s\"";
-/// Why a variable with these item flags cannot be changed. Read-only goes before the sandbox.
-fn read_only_error(flags: i32) -> Option<&'static CStr> {
-    if flags & 1 != 0 {
-        Some(E_READONLYVAR)
-    } else if flags & 2 != 0 && reovim_base::editor_globals::sandbox() != 0 {
-        Some(E_READONLYSBX)
-    } else {
-        None
-    }
-}
 /// Reports a variable that is locked or cannot change.
 ///
 /// # Safety
@@ -2596,6 +2559,12 @@ fn wrong_func_name(name: &CStr, new_var: bool) -> bool {
         return true;
     }
     false
+}
+/// Whether a function may not be called `name` in `dict`, for `dict` is a scope; says so.
+pub fn refuses_function_name(dict: &Dict, name: &CStr) -> bool {
+    let in_scope = ptr::eq(dict, eval_host::global_dict())
+        || ptr::eq(&dict.table, userfunc::reovim_user_get_funccal_local_ht());
+    in_scope && wrong_func_name(name, true)
 }
 evaluation!(var_wrong_func_name, reovim_var_wrong_func_name, (_e, name: *const u8, new_var: bool) -> bool, {
     // SAFETY: `name` is NUL-terminated.
@@ -2676,7 +2645,7 @@ evaluation!(set_vim_var_dict, reovim_set_vim_var_dict, (_e, index: i32, dict: *m
         tv.set_payload(TypedPayload::Dict(dict));
         if !dict.is_null() {
             (*dict).refs += 1;
-            dict_readonly(dict);
+            (*dict).set_keys_readonly();
         }
     }
 });
@@ -4137,10 +4106,7 @@ pub fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
         )
     };
     if decoded == 0 {
-        crate::value::expression::evaluator::retired::hosts::prefix_error(
-            c"E474: Failed to parse %.*s",
-            text_bytes,
-        );
+        crate::value::refusal::report(c"E474: Failed to parse %.*s", text_bytes);
         ValueMut::from_value(ret).set_number(0);
     }
     debug_assert_ne!(ret.kind, UNKNOWN);

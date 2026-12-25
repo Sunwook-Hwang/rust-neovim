@@ -442,7 +442,7 @@ fn deferred(argv: *mut *mut c_void) {
                     super::retired::tv_clear(&mut tv);
                 }
             }
-            value::reovim_tv_dict_set_keys_readonly(event);
+            (*event).set_keys_readonly();
             let mut save = AutoCommandSave::default();
             prepare(&mut save, buf);
             engine::apply(

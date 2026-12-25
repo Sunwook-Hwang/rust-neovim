@@ -133,7 +133,7 @@ export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
     debug_assert!(chanid < i64::MAX as u64);
 
     value::reovim_tv_dict_add_nr(dict, c"chan".as_ptr().cast(), 4, chanid as i64);
-    value::reovim_tv_dict_set_keys_readonly(dict);
+    (*dict).set_keys_readonly();
     apply(EVENTS[if attached { 2 } else { 3 }], current());
     super::retired::restore_v_event(dict.cast(), ptr::addr_of_mut!(saved).cast());
 });

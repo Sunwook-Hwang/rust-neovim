@@ -571,15 +571,12 @@ pub unsafe extern "C" fn sort_uniq(args: *mut Value, result: *mut Value, sort: b
         'operation: {
             let list = (*args).list_ptr();
             let locked = if list.is_null() { 2 } else { (*list).lock };
-            if (crate::value::typval_retired::reovim_value_lock)(
-                locked,
-                if sort {
-                    c"sort() argument".as_ptr().cast()
-                } else {
-                    c"uniq() argument".as_ptr().cast()
-                },
-                crate::value::TV_TRANSLATE,
-            ) {
+            let what: &[u8] = if sort {
+                b"sort() argument"
+            } else {
+                b"uniq() argument"
+            };
+            if refusal::refuse_locked(locked, what) {
                 break 'operation;
             }
             (*result).set_payload(TypedPayload::List(list));
@@ -646,15 +643,6 @@ support!(reovim_value_uniq,(args:*mut Value,result:*mut Value)->(),{
 });
 support!(reovim_value_dict_add_str,(dict:*mut Dict,key:*const u8,length:usize,text:*const u8)->i32,{
     reovim_tv_dict_add_str_len(dict, key, length, text, -1)
-});
-support!(reovim_value_dict_wrong_name,(dict:*mut Dict,value:*mut Value,name:*const u8)->i32,{
-    i32::from(
-        (dict == crate::upcalls_l4_eval::reovim_upcall_l4e_x_global_dict()
-            || ptr::addr_of_mut!((*dict).table)
-                == crate::upcalls_l4_eval::reovim_upcall_l4e_x_user_get_funccal_local_ht())
-            && matches!((*value).kind, FUNC | PARTIAL)
-            && crate::upcalls_l4_eval::reovim_upcall_l4e_x_var_wrong_func_name(name, true),
-    )
 });
 support!(reovim_value_bool,(value:*const Value)->i64,{
     reovim_tv_get_number_chk(value, ptr::null_mut())

@@ -43,7 +43,7 @@ pub(crate) fn reovim_codec_json_error(kind: i32, text: &[u8]) {
     } else {
         c"E474: UTF-8 string contains code point which belongs to a surrogate pair: %.*s"
     };
-    super::super::super::retired::hosts::prefix_error(fmt, text);
+    crate::value::refusal::report(fmt, text);
 }
 /// Leading `size`, `capacity`, `items` of `kvec_withinit_t(MPConvStackVal, 8)`.
 #[repr(C)]

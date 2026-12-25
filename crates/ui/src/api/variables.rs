@@ -119,14 +119,16 @@ impl Variables<'_> {
         unsafe { self.dict.as_ref() }
     }
 
+    fn dict_mut(&mut self) -> &mut Dict {
+        // SAFETY: as `dict`; `self` is borrowed exclusively.
+        unsafe { self.dict.as_mut() }
+    }
+
     /// The entry of `key`; the borrow keeps scripts from running while it is in use.
     #[inline]
     fn item_mut(&mut self, key: &[u8]) -> Option<&mut DictItem> {
-        // SAFETY: a found entry belongs to the live dictionary that `self` borrows exclusively.
-        unsafe {
-            value::reovim_tv_dict_find(self.dict.as_ptr(), key.as_ptr(), key.len() as isize)
-                .as_mut()
-        }
+        let at = self.dict().place_of(key)?;
+        self.dict_mut().item_at_mut(at)
     }
 
     #[inline]
@@ -224,9 +226,9 @@ impl Variables<'_> {
         } else {
             nil()
         };
-        let item: *mut DictItem = item;
-        // SAFETY: the entry was just found in the live dictionary, which releases it.
-        unsafe { value::reovim_tv_dict_item_remove(self.dict.as_ptr(), item) };
+        if let Some(mut gone) = self.dict_mut().remove(string_bytes(key)) {
+            gone.clear();
+        }
         last
     }
 

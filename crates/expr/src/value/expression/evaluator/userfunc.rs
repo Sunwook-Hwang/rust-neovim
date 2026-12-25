@@ -2768,7 +2768,10 @@ pub unsafe extern "C-unwind" fn reovim_user_ex_delfunction(
             return;
         }
         if !dict.dict.is_null() {
-            crate::value::reovim_tv_dict_item_remove(dict.dict, dict.item);
+            let place = (*dict.dict).place_of((*dict.item).name().to_bytes());
+            if let Some(mut gone) = place.and_then(|at| (*dict.dict).take_at(at)) {
+                gone.clear();
+            }
         } else if (*fp).refs
             > if is_refcounted_func_name_bytes(CStr::from_ptr(name(fp).cast()).to_bytes()) {
                 0
@@ -4303,11 +4306,12 @@ pub unsafe extern "C-unwind" fn reovim_user_ex_function(
                 } else {
                     (*dictionary.item).value.lock
                 };
-                if (crate::value::typval_retired::reovim_value_lock)(
-                    lock,
-                    cmd.arg,
-                    crate::value::TV_CSTRING,
-                ) {
+                if lock != 0
+                    && crate::value::refusal::refuse_locked(
+                        lock,
+                        CStr::from_ptr(cmd.arg.cast()).to_bytes(),
+                    )
+                {
                     break 'define;
                 }
                 let num_str = def_host::next_number().to_string();

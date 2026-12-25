@@ -195,17 +195,6 @@ unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
 }
 
 // --- reovim_expression_host -------------------------------------------------------------
-/// Reports `format`, whose `%.*s` is `text`: a part of a longer string, so its length counts and
-/// no NUL need follow it.
-pub(crate) fn prefix_error(format: &core::ffi::CStr, text: &[u8]) {
-    crate::message::semsg_fmt(
-        format,
-        &[
-            crate::message::FormatArg::Signed(text.len() as i64),
-            crate::message::FormatArg::Bytes(text),
-        ],
-    );
-}
 /// Pure Safe Rust bounded single-`%s` formatter into a NUL-terminated buffer `dst`.
 pub(crate) fn format_single_s(dst: &mut [u8], fmt: &[u8], arg: &[u8]) -> usize {
     if dst.is_empty() {
@@ -229,14 +218,6 @@ pub(crate) fn format_single_s(dst: &mut [u8], fmt: &[u8], arg: &[u8]) -> usize {
     pos
 }
 
-pub(crate) unsafe extern "C" fn reovim_expression_fixed_check(
-    flags: u8,
-    name: *const u8,
-    n: usize,
-) -> bool {
-    // SAFETY: Caller supplies a readable variable name slice `(name, n)` on the editor main thread.
-    unsafe { var_check_fixed(i32::from(flags), name, n) }
-}
 fn vv_key_or_val(which: i32) -> i32 {
     if which == 0 { VV_KEY } else { VV_VAL }
 }

@@ -184,13 +184,6 @@ pub unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
 
 use crate::value::mbyte::retired::mb_strcmp_ic as reovim_value_compare_string;
 
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_value_check_lock as reovim_value_lock;
-
-pub unsafe extern "C" fn reovim_value_readonly(flags: u8, name: *const u8, len: usize) -> bool {
-    // SAFETY: Caller guarantees `name` is valid for `len` bytes or null when `len == 0`.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_check_ro(i32::from(flags), name, len) }
-}
-
 pub extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
     s
 }
@@ -368,22 +361,11 @@ macro_rules! val_entry {
 }
 
 val_entry!("tv_list_alloc", entry_tv_list_alloc, reovim_tv_list_alloc, (len: isize) -> *mut List);
-val_entry!("tv_list_init_static", entry_tv_list_init_static, reovim_tv_list_init_static, (l: *mut List) -> ());
-val_entry!("tv_list_free_contents", entry_tv_list_free_contents, reovim_tv_list_free_contents, (l: *mut List) -> ());
-val_entry!("tv_list_free_list", entry_tv_list_free_list, reovim_tv_list_free_list, (l: *mut List) -> ());
-val_entry!("tv_list_free", entry_tv_list_free, reovim_tv_list_free, (l: *mut List) -> ());
 val_entry!("tv_list_unref", entry_tv_list_unref, reovim_tv_list_unref, (l: *mut List) -> ());
-val_entry!("tv_list_append_tv", entry_tv_list_append_tv, reovim_tv_list_append_tv, (l: *mut List, value: *const Value) -> ());
-val_entry!("tv_list_append_owned_tv", entry_tv_list_append_owned_tv, reovim_tv_list_append_owned_tv, (l: *mut List, value: Value) -> *mut Value);
 val_entry!("tv_list_append_list", entry_tv_list_append_list, reovim_tv_list_append_list, (l: *mut List, inner: *mut List) -> ());
-val_entry!("tv_list_append_dict", entry_tv_list_append_dict, reovim_tv_list_append_dict, (l: *mut List, dict: *mut Dict) -> ());
 val_entry!("tv_list_append_string", entry_tv_list_append_string, reovim_tv_list_append_string, (l: *mut List, s: *const u8, len: isize) -> ());
 val_entry!("tv_list_append_allocated_string", entry_tv_list_append_allocated_string, reovim_tv_list_append_allocated_string, (l: *mut List, string: *mut u8) -> ());
 val_entry!("tv_list_append_number", entry_tv_list_append_number, reovim_tv_list_append_number, (l: *mut List, number: i64) -> ());
-val_entry!("tv_list_copy", entry_tv_list_copy, reovim_tv_list_copy, (conv: *const c_void, orig: *mut List, deep: bool, copy_id: i32) -> *mut List);
-val_entry!("tv_list_assign_range", entry_tv_list_assign_range, reovim_tv_list_assign_range, (dest: *mut List, src: *mut List, idx1_arg: i32, idx2: i32, empty_idx2: bool, op: *const u8, varname: *const u8) -> i32);
-val_entry!("tv_list_concat", entry_tv_list_concat, reovim_tv_list_concat, (l1: *mut List, l2: *mut List, tv: *mut Value) -> i32);
-val_entry!("tv_list_slice_or_index", entry_tv_list_slice_or_index, reovim_tv_list_slice_or_index, (list: *mut List, range: bool, n1_arg: i64, n2_arg: i64, exclusive: bool, tv: *mut Value, verbose: bool) -> i32);
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn f_sort(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
@@ -396,46 +378,16 @@ pub unsafe extern "C" fn f_uniq(argvars: *mut Value, rettv: *mut Value, _fptr: D
     // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
     unsafe { super::control::reovim_value_uniq(argvars, rettv) }
 }
-val_entry!("tv_list_equal", entry_tv_list_equal, reovim_tv_list_equal, (l1: *mut List, l2: *mut List, ic: bool) -> bool);
-val_entry!("tv_list_reverse", entry_tv_list_reverse, reovim_tv_list_reverse, (l: *mut List) -> ());
-val_entry!("tv_list_find_nr", entry_tv_list_find_nr, reovim_tv_list_find_nr, (l: *mut List, n: i32, error: *mut bool) -> i64);
-val_entry!("tv_list_find_str", entry_tv_list_find_str, reovim_tv_list_find_str, (l: *mut List, n: i32) -> *const u8);
-val_entry!("tv_dict_item_alloc_len", entry_tv_dict_item_alloc_len, reovim_tv_dict_item_alloc_len, (key: *const u8, len: usize) -> *mut DictItem);
-val_entry!("tv_dict_item_free", entry_tv_dict_item_free, reovim_tv_dict_item_free, (di: *mut DictItem) -> ());
-val_entry!("tv_dict_item_copy", entry_tv_dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut DictItem);
-val_entry!("tv_dict_item_remove", entry_tv_dict_item_remove, reovim_tv_dict_item_remove, (d: *mut Dict, item: *mut DictItem) -> ());
 val_entry!("tv_dict_alloc", entry_tv_dict_alloc, reovim_tv_dict_alloc, () -> *mut Dict);
-val_entry!("tv_dict_free_contents", entry_tv_dict_free_contents, reovim_tv_dict_free_contents, (d: *mut Dict) -> ());
-val_entry!("tv_dict_free_dict", entry_tv_dict_free_dict, reovim_tv_dict_free_dict, (d: *mut Dict) -> ());
 val_entry!("tv_dict_free", entry_tv_dict_free, reovim_tv_dict_free, (d: *mut Dict) -> ());
 val_entry!("tv_dict_unref", entry_tv_dict_unref, reovim_tv_dict_unref, (d: *mut Dict) -> ());
 val_entry!("tv_dict_find", entry_tv_dict_find, reovim_tv_dict_find, (d: *const Dict, key: *const u8, len: isize) -> *mut DictItem);
 val_entry!("tv_dict_to_env", entry_tv_dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8);
-val_entry!("tv_dict_get_callback", entry_tv_dict_get_callback, reovim_tv_dict_get_callback, (d: *mut Dict, key: *const u8, len: isize, result: *mut Callback) -> bool);
-val_entry!("tv_dict_add", entry_tv_dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32);
 val_entry!("tv_dict_add_list", entry_tv_dict_add_list, reovim_tv_dict_add_list, (d: *mut Dict, key: *const u8, len: usize, list: *mut List) -> i32);
-val_entry!("tv_dict_add_tv", entry_tv_dict_add_tv, reovim_tv_dict_add_tv, (d: *mut Dict, key: *const u8, len: usize, tv: *const Value) -> i32);
-val_entry!("tv_dict_add_dict", entry_tv_dict_add_dict, reovim_tv_dict_add_dict, (d: *mut Dict, key: *const u8, len: usize, dict: *mut Dict) -> i32);
 val_entry!("tv_dict_add_nr", entry_tv_dict_add_nr, reovim_tv_dict_add_nr, (d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32);
-val_entry!("tv_dict_add_float", entry_tv_dict_add_float, reovim_tv_dict_add_float, (d: *mut Dict, key: *const u8, len: usize, float: f64) -> i32);
-val_entry!("tv_dict_add_bool", entry_tv_dict_add_bool, reovim_tv_dict_add_bool, (d: *mut Dict, key: *const u8, len: usize, small: i32) -> i32);
-val_entry!("tv_dict_add_str_len", entry_tv_dict_add_str_len, reovim_tv_dict_add_str_len, (d: *mut Dict, key: *const u8, key_len: usize, s: *const u8, len: i32) -> i32);
-val_entry!("tv_dict_add_allocated_str", entry_tv_dict_add_allocated_str, reovim_tv_dict_add_allocated_str, (d: *mut Dict, key: *const u8, len: usize, string: *mut u8) -> i32);
-val_entry!("tv_dict_clear", entry_tv_dict_clear, reovim_tv_dict_clear, (d: *mut Dict) -> ());
-val_entry!("tv_dict_extend", entry_tv_dict_extend, reovim_tv_dict_extend, (d1: *mut Dict, d2: *mut Dict, action: *const u8) -> ());
-val_entry!("tv_dict_equal", entry_tv_dict_equal, reovim_tv_dict_equal, (d1: *mut Dict, d2: *mut Dict, ic: bool) -> bool);
-val_entry!("tv_dict_copy", entry_tv_dict_copy, reovim_tv_dict_copy, (conv: *const c_void, orig: *mut Dict, deep: bool, copy_id: i32) -> *mut Dict);
-val_entry!("tv_dict_set_keys_readonly", entry_tv_dict_set_keys_readonly, reovim_tv_dict_set_keys_readonly, (d: *mut Dict) -> ());
-val_entry!("tv_blob_alloc", entry_tv_blob_alloc, reovim_tv_blob_alloc, () -> *mut Blob);
-val_entry!("tv_blob_free", entry_tv_blob_free, reovim_tv_blob_free, (b: *mut Blob) -> ());
-val_entry!("tv_blob_unref", entry_tv_blob_unref, reovim_tv_blob_unref, (b: *mut Blob) -> ());
 val_entry!("tv_blob_equal", entry_tv_blob_equal, reovim_tv_blob_equal, (b1: *const Blob, b2: *const Blob) -> bool);
-val_entry!("tv_blob_slice_or_index", entry_tv_blob_slice_or_index, reovim_tv_blob_slice_or_index, (blob: *const Blob, range: bool, n1: i64, n2: i64, exclusive: bool, tv: *mut Value) -> i32);
 val_entry!("tv_blob_check_index", entry_tv_blob_check_index, reovim_tv_blob_check_index, (len: i32, n1: i64, quiet: bool) -> i32);
 val_entry!("tv_blob_check_range", entry_tv_blob_check_range, reovim_tv_blob_check_range, (len: i32, n1: i64, n2: i64, quiet: bool) -> i32);
-val_entry!("tv_blob_set_range", entry_tv_blob_set_range, reovim_tv_blob_set_range, (dest: *mut Blob, n1: i64, n2: i64, src: *const Value) -> i32);
-val_entry!("tv_blob_set_append", entry_tv_blob_set_append, reovim_tv_blob_set_append, (b: *mut Blob, idx: i32, byte: u8) -> ());
-val_entry!("tv_blob_remove", entry_tv_blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, arg_error: *const u8) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn f_blob2list(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
@@ -449,8 +401,6 @@ pub unsafe extern "C" fn f_list2blob(argvars: *mut Value, rettv: *mut Value, _fp
     unsafe { super::reovim_f_list2blob(argvars, rettv) }
 }
 val_entry!("tv_list_alloc_ret", entry_tv_list_alloc_ret, reovim_tv_list_alloc_ret, (tv: *mut Value, len: isize) -> *mut List);
-val_entry!("tv_dict_alloc_lock", entry_tv_dict_alloc_lock, reovim_tv_dict_alloc_lock, (lock: i32) -> *mut Dict);
-val_entry!("tv_dict_alloc_ret", entry_tv_dict_alloc_ret, reovim_tv_dict_alloc_ret, (tv: *mut Value) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn f_keys(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
@@ -463,8 +413,6 @@ pub unsafe extern "C" fn f_values(argvars: *mut Value, rettv: *mut Value, _fptr:
     // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
     unsafe { super::control::reovim_value_values(argvars, rettv) }
 }
-val_entry!("tv_blob_alloc_ret", entry_tv_blob_alloc_ret, reovim_tv_blob_alloc_ret, (tv: *mut Value) -> *mut Blob);
-val_entry!("tv_blob_copy", entry_tv_blob_copy, reovim_tv_blob_copy, (from: *const Blob, tv: *mut Value) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
 pub unsafe extern "C" fn entry_tv_clear(value: *mut Value) {
@@ -475,12 +423,10 @@ pub unsafe extern "C" fn entry_tv_clear(value: *mut Value) {
 }
 val_entry!("tv_free", entry_tv_free, reovim_tv_free, (tv: *mut Value) -> ());
 val_entry!("tv_copy", entry_tv_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> ());
-val_entry!("tv_islocked", entry_tv_islocked, reovim_tv_islocked, (tv: *const Value) -> bool);
 val_entry!("tv_equal", entry_tv_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: bool) -> bool);
 val_entry!("tv_get_number_chk", entry_tv_get_number_chk, reovim_tv_get_number_chk, (tv: *const Value, error: *mut bool) -> i64);
 val_entry!("tv_get_float", entry_tv_get_float, reovim_tv_get_float, (tv: *const Value) -> f64);
 val_entry!("tv_get_string_buf_chk", entry_tv_get_string_buf_chk, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut u8) -> *const u8);
-val_entry!("tv2bool", entry_tv2bool, reovim_tv2bool, (tv: *const Value) -> bool);
 
 #[cfg(test)]
 mod tests {

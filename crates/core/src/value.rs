@@ -354,6 +354,13 @@ impl Value {
         unsafe { self.dict_ptr().as_ref() }
     }
 
+    /// As [`Self::as_dict`], to change the dictionary.
+    #[inline]
+    pub fn as_dict_mut(&mut self) -> Option<&mut Dict> {
+        // SAFETY: as `as_dict`. No reference to a dictionary lives while script code runs.
+        unsafe { self.dict_ptr().as_mut() }
+    }
+
     /// Sets this `Value` to a Vimscript `Number` (leaving `lock` unchanged).
     #[inline]
     pub fn set_number(&mut self, n: i64) {
@@ -1424,26 +1431,6 @@ impl Dict {
         Some(dict)
     }
 
-    /// Looks up `key` in this dictionary and returns a borrowed `&DictItem` if present.
-    #[inline]
-    pub fn find_item(&self, key: &[u8]) -> Option<&DictItem> {
-        // SAFETY: `self` is a live `Dict` and `key` is a valid byte slice of `key.len()` bytes.
-        unsafe {
-            let slot = crate::hashtab::reovim_hash_find_len(
-                self.table.array,
-                self.table.mask,
-                key.as_ptr(),
-                key.len(),
-                host::removed(),
-            );
-            if (*slot).key.is_null() || (*slot).key == host::removed() {
-                None
-            } else {
-                dict_slot_item(slot).as_ref()
-            }
-        }
-    }
-
     /// Looks up `key` in this dictionary and returns a borrowed `&Value` if present.
     #[inline]
     pub fn find_value(&self, key: &[u8]) -> Option<&Value> {
@@ -1653,9 +1640,7 @@ pub mod host {
         }
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_equal as func_equal;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_valid_varname as valid_name;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict as set_selfdict;
-    pub(crate) use crate::value::control::reovim_value_dict_wrong_name as wrong_func;
 }
 
 // Separate Rust kernels let adjacent operations inline without crossing an ABI boundary.
@@ -1717,12 +1702,6 @@ pub unsafe fn clear_value(tv: *mut Value) {
 }
 kernel!(list_alloc, reovim_tv_list_alloc, (len: isize) -> *mut List, {
     List::alloc_new(len).map_or(ptr::null_mut(), ptr::from_mut)
-});
-kernel!(list_static, reovim_tv_list_init_static, (l: *mut List) -> (), {
-    // SAFETY: static list storage is exclusively initialized without freeing it.
-    if let Some(list) = unsafe { l.as_mut() } {
-        list.init_static();
-    }
 });
 kernel!(list_free_contents, reovim_tv_list_free_contents, (l: *mut List) -> (), {
     // SAFETY: `l` is a live list that is given up. Each value leaves it before the value is
@@ -1973,15 +1952,6 @@ kernel!(value_string, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut
         }
     }
 });
-kernel!(list_find_nr, reovim_tv_list_find_nr, (l: *mut List, n: i32, error: *mut bool) -> i64, {
-    // SAFETY: `l` is null or a live list, and `error` is null or writable.
-    let (list, error) = unsafe { (l.as_ref(), error.as_mut()) };
-    let Some(value) = list.and_then(|list| list.find(n)) else {
-        if let Some(error) = error { *error = true; }
-        return -1;
-    };
-    value.get_number(error)
-});
 kernel!(list_find_str, reovim_tv_list_find_str, (l: *mut List, n: i32) -> *const u8, {
     // SAFETY: static host string buffer semantics are retained for non-string values.
     unsafe {
@@ -2119,7 +2089,7 @@ kernel!(list_assign, reovim_tv_list_assign_range, (dest: *mut List, src: *mut Li
         let Ok(start) = (*dest).range_start(idx1) else { return 0; };
         let (mut at, mut from) = (start, 0);
         while from < list_len(src) as usize && let Some(value) = (*dest).items.get(at) {
-            if (crate::value::typval_retired::reovim_value_lock)(value.lock, varname, TV_CSTRING) { return 0; }
+            if value.lock != 0 && refusal::refuse_locked(value.lock, core::ffi::CStr::from_ptr(varname.cast()).to_bytes()) { return 0; }
             from += 1;
             if last == Some(at as i64) { break; }
             at += 1;
@@ -2351,17 +2321,6 @@ kernel!(dict_find, reovim_tv_dict_find, (d: *const Dict, key: *const u8, len: is
         else { dict_slot_item(slot) }
     }
 });
-kernel!(dict_item_remove, reovim_tv_dict_item_remove, (d: *mut Dict, item: *mut DictItem) -> (), {
-    // SAFETY: slot removal does not free item; value/storage cleanup occurs exactly once afterward.
-    unsafe {
-        let key = dict_key(item); let table = ptr::addr_of_mut!((*d).table);
-        let hi = crate::hashtab::reovim_hash_find((*table).array, (*table).mask, key, host::removed());
-        if (*hi).key.is_null() || (*hi).key == host::removed() {
-            (crate::value::typval_retired::reovim_value_string_error)(host::intern_error(), c"tv_dict_item_remove()".as_ptr().cast());
-        } else { crate::foundations::hashtab_retired::entry_hash_remove(table, hi); }
-        dict_item_free(item);
-    }
-});
 pub unsafe fn dict_find_known(
     d: *const Dict,
     key: *const u8,
@@ -2421,7 +2380,7 @@ pub unsafe fn dict_owned_string_known(
 kernel!(dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32, {
     // SAFETY: scope/function-name validation remains a host service before hash mutation.
     unsafe {
-        if host::wrong_func(d, ptr::addr_of_mut!((*item).value), dict_key(item)) != 0 { return 0; }
+        if (*d).refuses_function(&*item) { return 0; }
         (crate::value::typval_retired::reovim_value_hash_add)(ptr::addr_of_mut!((*d).table), dict_key(item))
     }
 });
@@ -2497,18 +2456,6 @@ kernel!(dict_add_str_len, reovim_tv_dict_add_str_len, (d: *mut Dict, key: *const
         dict.add_allocated_string(key_bytes, string)
     }
 });
-kernel!(dict_clear, reovim_tv_dict_clear, (d: *mut Dict) -> (), {
-    // SAFETY: lock blocks rehash; preserve C's clear-before-hash-remove ordering.
-    unsafe {
-        let table = ptr::addr_of_mut!((*d).table); crate::hashtab::reovim_hash_lock(table); assert!((*table).locked > 0);
-        each_dict(d, |slot, di| { dict_item_free(di); crate::foundations::hashtab_retired::entry_hash_remove(table, slot); true });
-        (crate::foundations::hashtab_retired::entry_hash_unlock)(table);
-    }
-});
-kernel!(dict_readonly, reovim_tv_dict_set_keys_readonly, (d: *mut Dict) -> (), {
-    // SAFETY: changing item flags cannot resize the table.
-    unsafe { each_dict(d, |_, di| { (*di).flags |= 5; true }); }
-});
 kernel!(dict_alloc_lock, reovim_tv_dict_alloc_lock, (lock: i32) -> *mut Dict, {
     Dict::alloc_with_lock(lock).map_or(ptr::null_mut(), ptr::from_mut)
 });
@@ -2524,9 +2471,6 @@ pub unsafe fn blob_len(b: *const Blob) -> i32 {
     // SAFETY: nullable live blob, matching the host accessor.
     unsafe { b.as_ref().map_or(0, Blob::len) }
 }
-kernel!(blob_alloc, reovim_tv_blob_alloc, () -> *mut Blob, {
-    Blob::alloc_new()
-});
 kernel!(blob_free, reovim_tv_blob_free, (b: *mut Blob) -> (), {
     // SAFETY: owned byte buffer is released before the blob object.
     unsafe { garray::clear(ptr::addr_of_mut!((*b).array)); crate::allocation::xfree(b.cast()); }
@@ -2736,7 +2680,7 @@ kernel!(blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, a
         let eval_args = EvalArgs::from_raw(args);
         let Some(first) = eval_args.get(0) else { return; };
         let b = first.0.blob_ptr();
-        if !b.is_null() && (crate::value::typval_retired::reovim_value_lock)((*b).lock, arg_error, TV_TRANSLATE) { return; }
+        if !b.is_null() && refusal::refuse_locked((*b).lock, core::ffi::CStr::from_ptr(arg_error.cast()).to_bytes()) { return; }
         let Some(idx_arg) = eval_args.get(1).and_then(ValueRef::number_checked) else { return; };
         let len = blob_len(b);
         let idx = match resolve_blob_index(len, idx_arg) {
@@ -2981,67 +2925,6 @@ kernel!(dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8, {
         env
     }
 });
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExtendAction {
-    Move,
-    Error,
-    Force,
-    Keep,
-}
-
-impl ExtendAction {
-    #[inline]
-    fn from_byte(action: u8) -> Self {
-        match action {
-            b'm' => Self::Move,
-            b'e' => Self::Error,
-            b'f' => Self::Force,
-            _ => Self::Keep,
-        }
-    }
-}
-
-kernel!(dict_extend, reovim_tv_dict_extend, (d1: *mut Dict, d2: *mut Dict, action: *const u8) -> (), {
-    // SAFETY: move locks source resizing; watcher callbacks receive owned old-value snapshots.
-    unsafe {
-        let mode = ExtendAction::from_byte(*action);
-        let watched = (*d1).watchers.next != ptr::addr_of_mut!((*d1).watchers);
-        let errmsg = crate::value::typval_retired::reovim_value_translate(c"extend() argument".as_ptr().cast());
-        let errmsg_len = garray::string_len(errmsg);
-        if mode == ExtendAction::Move { crate::hashtab::reovim_hash_lock(ptr::addr_of_mut!((*d2).table)); }
-        each_dict(d2, |slot, di2| {
-            let key = dict_key(di2); let di1 = dict_find(d1, key, -1);
-            if (*d1).scope != 0 && !host::valid_name(key) { return false; }
-            if di1.is_null() {
-                if mode == ExtendAction::Move {
-                    if dict_add(d1, di2) == 1 {
-                        crate::foundations::hashtab_retired::entry_hash_remove(ptr::addr_of_mut!((*d2).table), slot);
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(d1, key, ptr::addr_of_mut!((*di2).value), ptr::null_mut());
-                    }
-                } else {
-                    let new_di = dict_item_copy(di2);
-                    if dict_add(d1, new_di) == 0 { dict_item_free(new_di); }
-                    else if watched { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(d1, dict_key(new_di), ptr::addr_of_mut!((*new_di).value), ptr::null_mut()); }
-                }
-            } else if mode == ExtendAction::Error {
-                (crate::value::typval_retired::reovim_value_string_error)(c"E737: Key already exists: %s".as_ptr().cast(), key); return false;
-            } else if mode == ExtendAction::Force && di2 != di1 {
-                if (crate::value::typval_retired::reovim_value_lock)((*di1).value.lock, errmsg, errmsg_len)
-                    || (crate::value::typval_retired::reovim_value_readonly)((*di1).flags, errmsg, errmsg_len) { return false; }
-                if host::wrong_func(d1, ptr::addr_of_mut!((*di2).value), key) != 0 { return false; }
-                let mut old = OwnedValue::default();
-                if watched { (*di1).value.clone_into(&mut old.0); }
-                (*di1).value.clear();
-                (*di2).value.clone_into(&mut (*di1).value);
-                if watched {
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(d1, dict_key(di1), ptr::addr_of_mut!((*di1).value), old.as_mut_ptr());
-                }
-            }
-            true
-        });
-        if mode == ExtendAction::Move { (crate::foundations::hashtab_retired::entry_hash_unlock)(ptr::addr_of_mut!((*d2).table)); }
-    }
-});
 kernel!(dict_copy, reovim_tv_dict_copy, (conv: *const c_void, orig: *mut Dict, deep: bool, copy_id: i32) -> *mut Dict, {
     // SAFETY: caller supplies null or a live `Dict`; copy mode is selected once.
     let Some(orig) = (unsafe { orig.as_mut() }) else {
@@ -3164,15 +3047,6 @@ kernel!(value_free, reovim_tv_free, (tv: *mut Value) -> (), {
         crate::allocation::xfree(tv.cast());
     }
 });
-kernel!(value_locked, reovim_tv_islocked, (tv: *const Value) -> bool, {// SAFETY: only list/dict containers participate in this predicate, preserving C's blob exception.
-    unsafe {
-        (*tv).lock == 1 || match (*tv).payload() {
-            TypedPayload::List(l) => !l.is_null() && (*l).lock == 1,
-            TypedPayload::Dict(d) => !d.is_null() && (*d).lock == 1,
-            _ => false,
-        }
-    }
-});
 kernel!(value_bool, reovim_tv2bool, (tv: *const Value) -> bool, {// SAFETY: active union member follows the tag; NULL and empty containers remain false.
     unsafe {
         match (*tv).payload() {
@@ -3206,15 +3080,16 @@ pub mod headers;
 
 pub mod list;
 
+pub mod dict_walk;
 pub mod list_items;
 pub mod list_walk;
+pub mod refusal;
 
 pub mod typval_retired;
 
 pub use reovim_tv_copy as tv_copy;
 pub use reovim_tv_dict_add_nr as tv_dict_add_nr;
 pub use reovim_tv_dict_find as tv_dict_find;
-pub use reovim_tv_dict_set_keys_readonly as tv_dict_set_keys_readonly;
 pub use reovim_tv_list_alloc as tv_list_alloc;
 pub use reovim_tv_list_append_allocated_string as tv_list_append_allocated_string;
 pub use reovim_tv_list_append_list as tv_list_append_list;
@@ -3472,15 +3347,6 @@ mod layout_tests {
             normalize_list_slice_bounds(5, true, 99, 99, false),
             Some(ListSliceOp::Range(5, 4))
         );
-    }
-
-    #[test]
-    fn extend_action_parses_all_modes() {
-        assert_eq!(ExtendAction::from_byte(b'm'), ExtendAction::Move);
-        assert_eq!(ExtendAction::from_byte(b'e'), ExtendAction::Error);
-        assert_eq!(ExtendAction::from_byte(b'f'), ExtendAction::Force);
-        assert_eq!(ExtendAction::from_byte(b'k'), ExtendAction::Keep);
-        assert_eq!(ExtendAction::from_byte(0), ExtendAction::Keep);
     }
 
     #[test]

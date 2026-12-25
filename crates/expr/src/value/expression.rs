@@ -5,8 +5,10 @@ pub mod evaluator;
 pub(crate) mod safe_tv;
 pub mod text;
 use crate::grapheme::reovim_cluster_len;
+use crate::value::dict_walk::{self, DictWalk, ExtendAction};
 use crate::value::list_items::Items;
 use crate::value::list_walk::ListWalk;
+use crate::value::refusal::{lock_error, refuse_locked};
 use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
 use core::ops::ControlFlow;
@@ -61,7 +63,7 @@ impl ExpressionFrame {
     }
     #[inline]
     fn set_var_copy(&self, which: usize, src: &Value) {
-        self.with_var(which, |slot| copy_temporary(src, slot));
+        self.with_var(which, |slot| src.clone_into(slot));
     }
     #[inline]
     fn set_var_string_bytes(&self, which: usize, bytes: &[u8]) {
@@ -212,12 +214,6 @@ pub fn filter_map_blob_byte(v: &Value) -> Option<i64> {
     }
 }
 
-/// Pure Safe Rust validator for `extend()`/`extendnew()` dictionary action strings.
-#[inline]
-pub fn is_valid_dict_extend_action(action: &[u8]) -> bool {
-    matches!(action, b"keep" | b"force" | b"error")
-}
-
 /// Pure Safe Rust `filter()`/`map()`/`mapnew()`/`foreach()` name & lock-message lookup.
 #[inline]
 fn filter_map_labels(mode: i32) -> (&'static core::ffi::CStr, &'static core::ffi::CStr) {
@@ -287,53 +283,8 @@ pub(crate) fn check_str_or_nr_val(tv: &Value) -> bool {
         }
     }
 }
-#[inline]
-pub(crate) fn classify_lock_error(lock: i32, has_name: bool) -> Option<&'static core::ffi::CStr> {
-    if lock == 0 {
-        return None;
-    }
-    assert!(matches!(lock, 1 | 2));
-    Some(match (lock == 1, has_name) {
-        (true, false) => c"E741: Value is locked",
-        (false, false) => c"E742: Cannot change value",
-        (true, true) => c"E741: Value is locked: %.*s",
-        (false, true) => c"E742: Cannot change value of %.*s",
-    })
-}
-#[inline]
-fn lock_error_msg(lock: i32, has_name: bool) -> Option<&'static core::ffi::CStr> {
-    if lock == 0 {
-        return None;
-    }
-    assert!(matches!(lock, 1 | 2));
-    Some(match (lock == 1, has_name) {
-        (true, false) => c"E741: Value is locked",
-        (false, false) => c"E742: Cannot change value",
-        (true, true) => c"E741: Value is locked: %s",
-        (false, true) => c"E742: Cannot change value of %s",
-    })
-}
-#[inline]
-fn check_lock_msg(lock: i32, msg: Option<&CStr>) -> bool {
-    let Some(fmt) = lock_error_msg(lock, msg.is_some()) else {
-        return false;
-    };
-    match msg {
-        Some(m) => safe_tv::emit_string_error(fmt, m),
-        None => safe_tv::emit_error(fmt),
-    }
-    true
-}
-/// Reports a value with this lock state that cannot change, by the `name` of its variable.
-fn check_value_lock(lock: i32, name: &[u8]) -> bool {
-    let Some(message) = classify_lock_error(lock, true) else {
-        return false;
-    };
-    evaluator::retired::hosts::prefix_error(message, name);
-    true
-}
 expression!(value_check_lock, reovim_value_check_lock, (_e, lock: i32, name: *const u8, name_len: usize) -> bool, {
-    let Some(fmt) = classify_lock_error(lock, !name.is_null()) else {
+    let Some(fmt) = lock_error(lock, !name.is_null()) else {
         return false;
     };
     if name.is_null() {
@@ -349,7 +300,7 @@ expression!(value_check_lock, reovim_value_check_lock, (_e, lock: i32, name: *co
             } else if len == crate::value::TV_CSTRING {
                 len = garray::string_len(name);
             }
-            crate::value::expression::evaluator::retired::hosts::prefix_error(
+            crate::value::refusal::report(
                 fmt,
                 core::slice::from_raw_parts(name, len),
             );
@@ -1063,7 +1014,7 @@ pub(crate) fn flatten_common(
         return;
     }
     if !make_copy {
-        if check_lock_msg(list_lock_val(&args[0]), Some(c"flatten() argument")) {
+        if refuse_locked(list_lock_val(&args[0]), b"flatten() argument") {
             return;
         }
         copy_temporary(&args[0], ret);
@@ -1581,7 +1532,7 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
     }
 }
 fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
-    if check_lock_msg(list_lock_val(&args[0]), Some(message)) {
+    if refuse_locked(list_lock_val(&args[0]), message.to_bytes()) {
         return;
     }
     let (idx, error) = safe_tv::get_number_checked(&args[1]);
@@ -1623,7 +1574,7 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
     }
 }
 fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
-    if !is_new && check_lock_msg(list_lock_val(&args[0]), Some(message)) {
+    if !is_new && refuse_locked(list_lock_val(&args[0]), message.to_bytes()) {
         return;
     }
     let Some(one) = safe_tv::list_ref(&args[0]) else {
@@ -1660,65 +1611,46 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
         copy_temporary(&args[0], ret);
     }
 }
-#[inline]
-fn parse_dict_extend_action<'a>(args: &'a [Value], buf: &'a mut [u8; 65]) -> Option<&'a CStr> {
+/// The action of `extend()`, for two dictionaries.
+fn parse_dict_extend_action(args: &[Value]) -> Option<ExtendAction> {
     match args.get(2) {
         Some(arg2) if arg2.kind != UNKNOWN => {
-            let s = safe_tv::get_string_buf(arg2, buf)?;
-            if !is_valid_dict_extend_action(s.to_bytes()) {
-                safe_tv::emit_string_error(c"E475: Invalid argument: %s", s);
-                return None;
+            let mut buf = [0u8; 65];
+            let name = safe_tv::get_string_buf(arg2, &mut buf)?;
+            let action = ExtendAction::from_name(name.to_bytes());
+            if action.is_none() {
+                safe_tv::emit_string_error(c"E475: Invalid argument: %s", name);
             }
-            Some(s)
+            action
         }
-        _ => Some(c"force"),
+        _ => Some(ExtendAction::Force),
     }
 }
 fn extend_dict(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
     if is_null_container(&args[0], DICT) {
-        assert!(check_lock_msg(2, Some(message)));
+        assert!(refuse_locked(2, message.to_bytes()));
         return;
     }
     if is_null_container(&args[1], DICT) {
         copy_temporary(&args[0], ret);
         return;
     }
-    if !is_new && check_lock_msg(dict_lock_val(&args[0]), Some(message)) {
+    if !is_new && refuse_locked(dict_lock_val(&args[0]), message.to_bytes()) {
         return;
     }
-    let (Some(src_one), Some(two)) = (
-        TypvalRef::from_ref(&args[0]).as_dict_ptr(),
-        TypvalRef::from_ref(&args[1]).as_dict_ptr(),
-    ) else {
+    let Some(action) = parse_dict_extend_action(args) else {
         return;
     };
-    // SAFETY: `args[0]` and `args[1]` are non-null `DICT`s; `action` stays live across `dict_extend`.
-    unsafe {
-        let mut one = src_one;
-        if is_new {
-            one = dict_copy(
-                ptr::null(),
-                one,
-                false,
-                crate::value::expression::evaluator::next_copy_id(),
-            );
-            if one.is_null() {
-                return;
-            }
-        }
-        let mut buf = [0u8; 65];
-        let Some(action_cstr) = parse_dict_extend_action(args, &mut buf) else {
-            if is_new {
-                dict_unref(one);
-            }
+    if is_new {
+        let mut source = args[0];
+        safe_tv::deep_copy_into(&mut source, ret, false, false);
+        if is_null_container(ret, DICT) {
             return;
-        };
-        dict_extend(one, two, action_cstr.as_ptr().cast());
-        if is_new {
-            *ret = Value::new(TypedPayload::Dict(one));
-        } else {
-            copy_temporary(&args[0], ret);
         }
+        dict_walk::extend_dict(ret, &args[1], action);
+    } else {
+        dict_walk::extend_dict(&args[0], &args[1], action);
+        copy_temporary(&args[0], ret);
     }
 }
 /// `extend()` and `extendnew()`.
@@ -1739,7 +1671,7 @@ pub fn reovim_f_add(args: &mut [Value], ret: &mut Value) {
     let message = c"add() argument";
     match args[0].kind {
         LIST => {
-            if !check_lock_msg(list_lock_val(&args[0]), Some(message))
+            if !refuse_locked(list_lock_val(&args[0]), message.to_bytes())
                 && list_insert_at(&args[0], &args[1], None)
             {
                 copy_temporary(&args[0], ret);
@@ -1748,7 +1680,7 @@ pub fn reovim_f_add(args: &mut [Value], ret: &mut Value) {
         BLOB => {
             let mut appended = false;
             with_blob_mut(&args[0], |b| {
-                if !check_lock_msg(b.lock, Some(message)) {
+                if !refuse_locked(b.lock, message.to_bytes()) {
                     let (n, error) = safe_tv::get_number_checked(&args[1]);
                     if !error {
                         blob_insert_byte_at(b, b.array.len.max(0) as usize, n as u8);
@@ -1768,7 +1700,7 @@ pub fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
     if args[0].kind == BLOB {
         let mut inserted = false;
         with_blob_mut(&args[0], |b| {
-            if check_lock_msg(b.lock, Some(message)) {
+            if refuse_locked(b.lock, message.to_bytes()) {
                 return;
             }
             let len = b.array.len;
@@ -1804,7 +1736,7 @@ pub fn reovim_f_insert(args: &mut [Value], ret: &mut Value) {
     } else if args[0].kind != LIST {
         safe_tv::emit_string_error(c"E899: Argument of %s must be a List or Blob", c"insert()");
     } else {
-        if check_lock_msg(list_lock_val(&args[0]), Some(message)) {
+        if refuse_locked(list_lock_val(&args[0]), message.to_bytes()) {
             return;
         }
         let before = match args.get(2) {
@@ -1849,7 +1781,7 @@ pub fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
             }
         }
         LIST => {
-            if !check_lock_msg(list_lock_val(&args[0]), Some(c"reverse() argument")) {
+            if !refuse_locked(list_lock_val(&args[0]), b"reverse() argument") {
                 if let Some(l) = TypvalRef::from_ref(&args[0]).as_list_ptr() {
                     // SAFETY: `args[0]` is a non-locked non-null `LIST`; reverses in-place.
                     unsafe { list_reverse(l) };
@@ -2109,52 +2041,38 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut D
         clear_val(&mut args[2]);
     }
 });
-fn tv_dict_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
+fn tv_dict_remove_impl(args: &mut [Value], ret: &mut Value, message: &CStr) {
     if args.get(2).is_some_and(|v| v.kind != UNKNOWN) {
         safe_tv::emit_string_error(c"E118: Too many arguments for function: %s", c"remove()");
         return;
     }
-    if is_null_container(&args[0], DICT) || check_lock_msg(dict_lock_val(&args[0]), Some(message)) {
+    let [dict_val, key, ..] = args else {
+        return;
+    };
+    if is_null_container(dict_val, DICT)
+        || refuse_locked(dict_lock_val(dict_val), message.to_bytes())
+    {
         return;
     }
     let mut buf = [0u8; 65];
-    let Some(key) = safe_tv::get_string_buf(&args[1], &mut buf) else {
+    let Some(key) = safe_tv::get_string_buf(key, &mut buf) else {
         return;
     };
-    let Some(d) = TypvalRef::from_ref(&args[0]).as_dict_ptr() else {
+    let Some(dict) = dict_val.as_dict_mut() else {
         return;
     };
-    // SAFETY: `args[0]` is a non-null `DICT`; transfers removed item value ownership before notification.
-    unsafe {
-        let item = dict_find(d, key.as_ptr().cast(), -1);
-        if item.is_null() {
-            safe_tv::emit_string_error(c"E716: Key not present in Dictionary: \"%s\"", key);
-            return;
-        }
-        if crate::value::expression::evaluator::retired::hosts::reovim_expression_fixed_check(
-            (*item).flags,
-            message.as_ptr().cast(),
-            crate::value::TV_TRANSLATE,
-        ) || (crate::value::typval_retired::reovim_value_readonly)(
-            (*item).flags,
-            message.as_ptr().cast(),
-            crate::value::TV_TRANSLATE,
-        ) {
-            return;
-        }
-        *ret = (*item).value;
-        (*item).value = empty_value();
-        dict_item_remove(d, item);
-        let head = ptr::addr_of_mut!((*d).watchers);
-        if (*head).next != head {
-            tv_dict_watcher_notify(
-                &ExpressionFrame::new(),
-                d,
-                key.as_ptr().cast(),
-                ptr::null_mut(),
-                ret,
-            );
-        }
+    let Some(at) = dict.place_of(key.to_bytes()) else {
+        safe_tv::emit_string_error(c"E716: Key not present in Dictionary: \"%s\"", key);
+        return;
+    };
+    let refused = |item: &DictItem| item.refuses_removal(message);
+    if dict.item_at(at).is_some_and(refused) {
+        return;
+    }
+    let watched = dict.is_watched();
+    *ret = dict.take_at(at).unwrap_or_default();
+    if watched {
+        dict_walk::tell_watchers(dict_val, key, None, Some(ret));
     }
 }
 pub fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
@@ -2275,7 +2193,7 @@ fn filter_map_one_str<const MODE: i32>(
 #[inline]
 fn release(value: &mut Value) {
     if !matches!(value.kind, UNKNOWN | NUMBER | FLOAT | BOOL | SPECIAL) {
-        value.clear();
+        clear_val(value);
     }
 }
 /// Evaluates `expr` for `v:key` and `v:val`. Only a function gets the two as arguments.
@@ -2339,7 +2257,7 @@ fn filter_map_list_mode<const MODE: i32>(
         *ret = Value::from_scalar(crate::value::ScalarSnapshot::NullContainer(LIST), 0);
     }
     let lock = list_lock_val(list_val);
-    if is_null_container(list_val, LIST) || (MODE == 0 && check_lock_msg(lock, Some(message))) {
+    if is_null_container(list_val, LIST) || (MODE == 0 && refuse_locked(lock, message.to_bytes())) {
         return;
     }
     let mut new_list = ValueMut::from_value(ret);
@@ -2354,7 +2272,7 @@ fn filter_map_list_mode<const MODE: i32>(
         while let Some(walk) = &mut walk
             && let Some(value) = walk.step_to_new(|value| *value)
         {
-            if MODE == 1 && check_lock_msg(value.lock, Some(message)) {
+            if MODE == 1 && refuse_locked(value.lock, message.to_bytes()) {
                 break;
             }
             e.set_var_number(0, i64::from(index));
@@ -2397,82 +2315,51 @@ fn filter_map_dict_mode<const MODE: i32>(
         *ret = Value::from_scalar(crate::value::ScalarSnapshot::NullContainer(DICT), 0);
     }
     if is_null_container(dict_val, DICT)
-        || (MODE == 0 && check_lock_msg(dict_lock_val(dict_val), Some(message)))
+        || (MODE == 0 && refuse_locked(dict_lock_val(dict_val), message.to_bytes()))
     {
         return;
     }
-    let dest = if MODE == 2 {
-        ValueMut::from_value(ret)
-            .alloc_dict()
-            .map_or(ptr::null_mut(), |mut d| d.as_ptr())
+    let mut new_dict = ValueMut::from_value(ret);
+    let mut new_dict = if MODE == 2 {
+        new_dict.alloc_dict()
     } else {
-        ptr::null_mut()
+        None
     };
-    let Some(d) = TypvalRef::from_ref(dict_val).as_dict_ptr() else {
+    let Some(mut walk) = DictWalk::new_locked(dict_val) else {
         return;
     };
-    // SAFETY: locked hash slots stay stable across callbacks; value/key temporaries follow original cleanup.
-    unsafe {
-        let prev = (*d).lock;
-        if prev == 0 {
-            (*d).lock = 1;
+    while let Some(Some(value)) = walk.step(|item| {
+        if MODE == 1 && item.refuses_change(message) {
+            return None;
         }
-        crate::hashtab::reovim_hash_lock(ptr::addr_of_mut!((*d).table));
-        each_dict(d, |_, di| {
-            if MODE == 1
-                && (check_lock_msg((*di).value.lock, Some(message))
-                    || (crate::value::typval_retired::reovim_value_readonly)(
-                        (*di).flags,
-                        message.as_ptr().cast(),
-                        crate::value::TV_TRANSLATE,
-                    ))
-            {
-                return false;
+        e.set_var_string_bytes(0, item.name().to_bytes());
+        Some(item.value)
+    }) {
+        let mut newtv = empty_value();
+        let mut remove = false;
+        if !filter_map_one_mode::<MODE>(e, &value, expr, &mut newtv, &mut remove)
+            || reovim_base::editor_globals::did_emsg() != 0
+        {
+            clear_val(&mut newtv);
+            break;
+        }
+        if MODE == 1 {
+            newtv.lock = 0;
+            release(&mut walk.replace(newtv));
+        } else if MODE == 2
+            && let Some(new_dict) = &mut new_dict
+        {
+            if walk.put_into(new_dict, newtv) == Some(false) {
+                break;
             }
-            let key_cstr = CStr::from_ptr(ptr::addr_of!((*di).key).cast());
-            e.set_var_string_bytes(0, key_cstr.to_bytes());
-            let mut newtv = empty_value();
-            let mut remove = false;
-            let ok = filter_map_one_mode::<MODE>(e, &(*di).value, expr, &mut newtv, &mut remove);
-            e.clear_var(0);
-            if !ok || reovim_base::editor_globals::did_emsg() != 0 {
-                clear_val(&mut newtv);
-                return false;
+        } else if MODE == 0 && remove {
+            if walk.current(|item| item.refuses_removal(message)) == Some(true) {
+                break;
             }
-            if MODE == 1 {
-                clear_val(&mut (*di).value);
-                newtv.lock = 0;
-                (*di).value = newtv;
-            } else if MODE == 2 {
-                let result = dict_add_tv(
-                    dest,
-                    key_cstr.as_ptr().cast(),
-                    key_cstr.to_bytes().len(),
-                    &newtv,
-                );
-                clear_val(&mut newtv);
-                if result == 0 {
-                    return false;
-                }
-            } else if MODE == 0 && remove {
-                if crate::value::expression::evaluator::retired::hosts::reovim_expression_fixed_check(
-                    (*di).flags,
-                    message.as_ptr().cast(),
-                    crate::value::TV_TRANSLATE,
-                ) || (crate::value::typval_retired::reovim_value_readonly)(
-                    (*di).flags,
-                    message.as_ptr().cast(),
-                    crate::value::TV_TRANSLATE,
-                ) {
-                    return false;
-                }
-                dict_item_remove(d, di);
-            }
-            true
-        });
-        (crate::foundations::hashtab_retired::entry_hash_unlock)(ptr::addr_of_mut!((*d).table));
-        (*d).lock = prev;
+            walk.remove();
+        }
     }
+    e.clear_var(0);
 }
 #[inline]
 fn filter_map_blob_mode<const MODE: i32>(
@@ -2489,7 +2376,7 @@ fn filter_map_blob_mode<const MODE: i32>(
         return;
     }
     let Some(prev) = with_blob_mut(blob_val, |b| {
-        if MODE == 0 && check_lock_msg(b.lock, Some(message)) {
+        if MODE == 0 && refuse_locked(b.lock, message.to_bytes()) {
             return None;
         }
         let prev = b.lock;
@@ -2894,7 +2781,6 @@ mod safe_helper_tests {
             FeatureQuery, PatchQuery, classify_feature_query_bytes, has_static_feature_bytes,
             parse_patch_feature_bytes, provider_feature_alias,
         },
-        is_valid_varname_bytes,
         lifecycle::format_source_name_line_bytes,
         parser::{
             check_luafunc_name_bytes, classify_variable_bytes, eval_fname_script_bytes,
@@ -2978,11 +2864,6 @@ mod safe_helper_tests {
         assert!(!is_builtin_function_bytes(b"g:foo"));
         assert!(!is_builtin_function_bytes(b"foo#bar"));
         assert!(!is_builtin_function_bytes(b""));
-
-        assert!(is_valid_varname_bytes(b"foo_1#bar"));
-        assert!(is_valid_varname_bytes(b"_x"));
-        assert!(!is_valid_varname_bytes(b"1abc"));
-        assert!(!is_valid_varname_bytes(b"foo-bar"));
 
         assert_eq!(classify_variable_bytes(b"lower"), 1);
         assert_eq!(classify_variable_bytes(b"Mixed"), 2);
@@ -3251,30 +3132,10 @@ mod safe_helper_tests {
     }
 
     #[test]
-    fn lock_literal_key_newline_and_special_float_parsers() {
+    fn literal_key_newline_and_special_float_parsers() {
         use super::{
-            classify_lock_error, parse_special_float_prefix, scan_literal_key_bytes,
-            trim_trailing_newline_len,
+            parse_special_float_prefix, scan_literal_key_bytes, trim_trailing_newline_len,
         };
-        assert_eq!(classify_lock_error(0, false), None);
-        assert_eq!(
-            classify_lock_error(1, false),
-            Some(c"E741: Value is locked")
-        );
-        assert_eq!(
-            classify_lock_error(2, true),
-            Some(c"E742: Cannot change value of %.*s")
-        );
-        assert_eq!(super::lock_error_msg(0, false), None);
-        assert_eq!(
-            super::lock_error_msg(1, false),
-            Some(c"E741: Value is locked")
-        );
-        assert_eq!(
-            super::lock_error_msg(2, true),
-            Some(c"E742: Cannot change value of %s")
-        );
-
         assert_eq!(scan_literal_key_bytes(b"foo-bar \t: 1"), Some((7, 9)));
         assert_eq!(scan_literal_key_bytes(b"-k"), Some((2, 2)));
         assert_eq!(scan_literal_key_bytes(b" foo"), None);
@@ -3302,8 +3163,8 @@ mod safe_helper_tests {
     #[test]
     fn watcher_pattern_repeat_index_and_callback_kind_helpers() {
         use super::{
-            dict_watcher_pattern_matches, fill_repeated_bytes, is_valid_dict_extend_action,
-            resolve_blob_start_index, resolve_list_start_index,
+            dict_watcher_pattern_matches, fill_repeated_bytes, resolve_blob_start_index,
+            resolve_list_start_index,
         };
         assert!(dict_watcher_pattern_matches(b"*", b"anything"));
         assert!(dict_watcher_pattern_matches(b"foo*", b"foobar"));
@@ -3327,11 +3188,6 @@ mod safe_helper_tests {
         let mut small = [0u8; 6];
         fill_repeated_bytes(b"xy", 3, &mut small);
         assert_eq!(&small, b"xyxyxy");
-
-        assert!(is_valid_dict_extend_action(b"keep"));
-        assert!(is_valid_dict_extend_action(b"force"));
-        assert!(is_valid_dict_extend_action(b"error"));
-        assert!(!is_valid_dict_extend_action(b"other"));
     }
 
     #[test]

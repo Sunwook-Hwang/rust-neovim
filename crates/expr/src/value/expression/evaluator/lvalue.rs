@@ -508,7 +508,7 @@ fn dict_target(
     {
         let name = CString::new(key).unwrap_or_default();
         let function = dict.scope == 2 && matches!(value.kind, FUNC | PARTIAL);
-        if function && wrong_func_name(&name, item.is_none()) || !valid_varname_cstr(&name) {
+        if function && wrong_func_name(&name, item.is_none()) || refuse_variable_name(&name) {
             return Err(LvalueError::Invalid);
         }
     }
@@ -821,7 +821,7 @@ pub(super) fn with_terminated<R>(name: &[u8], f: impl FnOnce(&CStr) -> R) -> R {
 
 /// Reports a locked container or value; `name` is quoted to its end.
 fn is_locked(lock: i32, name: &CStr) -> bool {
-    let Some(message) = crate::value::expression::classify_lock_error(lock, true) else {
+    let Some(message) = crate::value::refusal::lock_error(lock, true) else {
         return false;
     };
     variable_error(message, VarErrName::CStr(name));
@@ -1121,11 +1121,9 @@ fn add_item(
         return;
     }
     let name = key.as_ptr().cast();
-    let in_scope = ptr::eq(dict, super::eval_host::global_dict())
-        || ptr::eq(&dict.table, userfunc::reovim_user_get_funccal_local_ht());
     // SAFETY: `key` is NUL-terminated; the item is new and goes to `dict` or is freed.
     unsafe {
-        if in_scope && matches!(result.kind, FUNC | PARTIAL) && wrong_func_name(key, true) {
+        if matches!(result.kind, FUNC | PARTIAL) && refuses_function_name(dict, key) {
             return;
         }
         let item = crate::value::reovim_tv_dict_item_alloc_len(name, key.to_bytes().len());

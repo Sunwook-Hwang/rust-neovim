@@ -525,7 +525,9 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
                 ptr::addr_of_mut!((*item).value),
             );
         }
-        value::reovim_tv_dict_item_remove(dict, item);
+        if let Some(mut gone) = (*dict).remove(key_slice) {
+            gone.clear();
+        }
     } else {
         let mut input = Value::new(TypedPayload::Unknown);
         lua.push_value(4);

@@ -3745,7 +3745,7 @@ safe_export!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
             command_line::with_current(|line| line.level.get()).unwrap_or(0) as i64,
         );
     }
-    crate::value::reovim_tv_dict_set_keys_readonly(dict);
+    (*dict).set_keys_readonly();
     let mut try_state = [0usize; 16];
     crate::options::host::command_try_enter(try_state.as_mut_ptr().cast());
     crate::options::host::autocommands(crate::options::COMMAND_CHANGED_EVENT,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr));
@@ -5872,7 +5872,7 @@ fn command_prompt_event(
             dict_mut.add_cstr_ptr("cmdtype", name);
             dict_mut.add_number("cmdlevel", command_line::current().level.get() as i64);
         }
-        crate::value::reovim_tv_dict_set_keys_readonly(dictionary);
+        (*dictionary).set_keys_readonly();
         if leaving {
             crate::value::reovim_tv_dict_add_bool(
                 dictionary,

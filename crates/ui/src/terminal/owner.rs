@@ -22,7 +22,7 @@ use crate::{
             parser::direct::{get_v_event, restore_v_event},
             vars::get_globvar_dict,
         },
-        tv_dict_add_nr, tv_dict_find, tv_dict_set_keys_readonly,
+        tv_dict_add_nr, tv_dict_find,
     },
 };
 use core::ffi::CStr;
@@ -286,7 +286,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
         }
         let dict = get_v_event(save.cast());
         tv_dict_add_nr(dict, c"status".as_ptr().cast(), 6, i64::from(status));
-        tv_dict_set_keys_readonly(dict);
+        (*dict).set_keys_readonly();
         let mut pair = requests::pair(c"pos", requests::integer(pos.into()));
         let mut data = ApiObject {
             kind: 6,

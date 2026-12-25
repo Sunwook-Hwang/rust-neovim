@@ -4,9 +4,7 @@ use crate::filesystem::executable::os_chdir;
 use crate::paths::wildcard::reovim_path_adjust_slashes;
 use crate::runtime_rs::uv::error::UvError;
 use crate::value::abi_types::SavedEvent;
-use crate::value::{
-    reovim_tv_dict_add_bool, reovim_tv_dict_add_str_len, reovim_tv_dict_set_keys_readonly,
-};
+use crate::value::{reovim_tv_dict_add_bool, reovim_tv_dict_add_str_len};
 use core::{
     ffi::CStr,
     mem::MaybeUninit,
@@ -150,7 +148,7 @@ pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pr
             14,
             i32::from(cause.changed_window()),
         );
-        reovim_tv_dict_set_keys_readonly(dict);
+        (*dict).set_keys_readonly();
         let pattern = build_matcher_pattern(cause.matcher_cstr(scope));
         let pattern_cstr =
             CStr::from_bytes_until_nul(&pattern).expect("matcher pattern is NUL-terminated");

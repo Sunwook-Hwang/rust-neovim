@@ -483,10 +483,6 @@ pub mod eval_host_fns {
         c"E461: Illegal variable name: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn fixed_var() -> *const u8 {
-        c"E795: Cannot delete variable %.*s".as_ptr().cast()
-    }
-    #[inline(always)]
     pub(crate) fn textlock() -> *mut i32 {
         globals_retired::textlock.get().cast()
     }

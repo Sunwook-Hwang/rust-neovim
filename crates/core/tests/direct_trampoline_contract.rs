@@ -224,7 +224,6 @@ const RETIRED_TRAMPOLINES: &[&str] = &[
     "tv_copy",
     "tv_dict_add_nr",
     "tv_dict_find",
-    "tv_dict_set_keys_readonly",
     "tv_list_alloc",
     "tv_list_append_allocated_string",
     "tv_list_append_list",

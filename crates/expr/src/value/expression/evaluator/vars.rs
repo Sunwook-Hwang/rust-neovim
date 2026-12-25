@@ -342,7 +342,7 @@ fn reports_fixed(item: Variable, name: &CStr) -> bool {
         report(message);
         return true;
     }
-    if crate::value::expression::check_value_lock(lock, name.to_bytes()) {
+    if crate::value::refusal::refuse_locked(lock, name.to_bytes()) {
         return true;
     }
     locked_error(flags).map(report).is_some()
@@ -466,7 +466,7 @@ pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) 
         if place.is_vim || place.table == userfunc::reovim_user_get_funccal_args_ht() {
             return illegal();
         }
-        if !valid_varname_cstr(place.key) {
+        if refuse_variable_name(place.key) {
             return;
         }
         let Some(item) = add_variable(&place, constant) else {
@@ -1835,21 +1835,14 @@ pub fn variable_completion(expand: &reovim_base::expand::Expand, index: i32) -> 
 }
 /// `del_menutrans_vars()`: removes the `g:menutrans_` variables.
 pub fn delete_menu_translations() {
-    let dict = super::eval_host::global_dict();
-    let found: Vec<*mut DictItem> = with_scope_dict(VarScope::Global, |dict| {
-        dict_entries(dict)
-            .filter(|(key, _)| key.to_bytes().starts_with(b"menutrans_"))
-            .map(|(key, _)| dict_item_from_key(key.as_ptr().cast()))
-            .collect()
-    })
-    .unwrap_or_default();
-    // SAFETY: the items are in the live dictionary, each once, and no script runs in between.
-    unsafe {
-        crate::hashtab::reovim_hash_lock(dict_table(dict));
-        for item in found {
-            reovim_tv_dict_item_remove(dict, item);
+    let globals = Value::new(TypedPayload::Dict(super::eval_host::global_dict()));
+    let Some(mut walk) = DictWalk::new(&globals) else {
+        return;
+    };
+    while let Some(gone) = walk.step(|item| item.name().to_bytes().starts_with(b"menutrans_")) {
+        if gone {
+            walk.remove();
         }
-        crate::hashtab::reovim_hash_unlock_full(dict_table(dict));
     }
 }
 

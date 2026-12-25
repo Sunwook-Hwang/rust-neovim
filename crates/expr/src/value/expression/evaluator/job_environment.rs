@@ -6,16 +6,18 @@ use reovim_features::safe_facade::{DictMut as FacadeDictMut, DictRef as FacadeDi
 
 const MICROSOFT: bool = cfg!(windows);
 
+/// Gives `key` the value `text`.
 fn replace(dict: &mut Dict, key: &CStr, text: &CStr) {
-    let key_ptr: *const u8 = key.as_ptr().cast();
-    let len = key.to_bytes().len();
-    // SAFETY: `dict` is a live `Dict` and `text` is a valid NUL-terminated C string.
-    unsafe {
-        let item = crate::value::reovim_tv_dict_find(dict, key_ptr, len as isize);
-        if !item.is_null() {
-            crate::value::reovim_tv_dict_item_remove(dict, item);
-        }
-        crate::value::reovim_tv_dict_add_str_len(dict, key_ptr, len, text.as_ptr().cast(), -1);
+    remove(dict, key);
+    dict.add_allocated_string(
+        key.to_bytes(),
+        crate::value::duplicate_bytes(text.to_bytes()),
+    );
+}
+
+fn remove(dict: &mut Dict, key: &CStr) {
+    if let Some(mut old) = dict.remove(key.to_bytes()) {
+        old.clear();
     }
 }
 
@@ -35,15 +37,12 @@ pub unsafe fn reovim_job_environment(
             let mut temporary = crate::value::expression::empty_value();
             environment::reovim_f_environ(&mut temporary);
             if let Some(temp_dict) = TypvalRef::from_ref(&temporary).as_dict_ptr() {
-                crate::value::reovim_tv_dict_extend(env, temp_dict, c"force".as_ptr().cast());
+                add_all(env, temp_dict);
                 crate::value::reovim_tv_dict_free(temp_dict);
             }
             if pty {
                 for key in PTY_IGNORED_ENV_VARS {
-                    let item = crate::value::reovim_tv_dict_find(env, key.as_ptr().cast(), -1);
-                    if !item.is_null() {
-                        crate::value::reovim_tv_dict_item_remove(env, item);
-                    }
+                    remove(&mut *env, key);
                 }
                 if reovim_base::option_values::TERMGUICOLORS.get()
                     && let Some(mut env_mut) = FacadeDictMut::from_mut_ptr(env)
@@ -69,18 +68,13 @@ pub unsafe fn reovim_job_environment(
                     let key = crate::value::expression::evaluator::environment::environment_funcs_retired::environment_uppercase(
                         CStr::from_ptr(crate::value::dict_key(item).cast()),
                     );
-                    let len = crate::garray::string_len(key);
-                    let old = crate::value::reovim_tv_dict_find(env, key, len as isize);
-                    if !old.is_null() {
-                        crate::value::reovim_tv_dict_item_remove(env, old);
-                    }
-                    let text = safe_tv::get_string(&(*item).value).as_ptr().cast();
-                    crate::value::reovim_tv_dict_add_str_len(env, key, len, text, -1);
+                    let text = safe_tv::get_string(&(*item).value);
+                    replace(&mut *env, CStr::from_ptr(key.cast()), text);
                     crate::allocation::xfree(key.cast());
                     true
                 });
             } else {
-                crate::value::reovim_tv_dict_extend(env, custom_dict, c"force".as_ptr().cast());
+                add_all(env, custom_dict);
             }
         }
         if pty && let Some(env_ref) = FacadeDictRef::from_ptr(env) {
@@ -114,3 +108,13 @@ pub unsafe fn reovim_job_environment(
 
 #[path = "job_environment_funcs_retired.rs"]
 pub mod job_environment_funcs_retired;
+
+/// Copies the items of `from` into `env`.
+fn add_all(env: *mut Dict, from: *mut Dict) {
+    let dict = |dict| crate::value::Value::new(crate::value::TypedPayload::Dict(dict));
+    crate::value::dict_walk::extend_dict(
+        &dict(env),
+        &dict(from),
+        crate::value::dict_walk::ExtendAction::Force,
+    );
+}

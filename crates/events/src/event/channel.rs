@@ -1398,7 +1398,7 @@ unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
         reovim_api_object_to_vim_native(dictionary(info), &mut tv, ptr::null_mut());
         assert_eq!(tv.kind, 5);
         value::reovim_tv_dict_add_dict(v, c"info".as_ptr().cast(), 4, tv.dict_ptr());
-        value::reovim_tv_dict_set_keys_readonly(v);
+        (*v).set_keys_readonly();
         crate::autocmd::retired::apply_autocmds(
             event,
             ptr::null_mut(),

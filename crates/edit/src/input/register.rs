@@ -7,7 +7,7 @@ use crate::input::{
     buffer::OperatorArguments,
     complete::{
         VEventGuard,
-        host::{DictField, dict_set, dict_set_readonly},
+        host::{DictField, dict_set},
     },
 };
 use crate::value::List;
@@ -1053,10 +1053,10 @@ pub(super) fn do_record(character: i32) -> bool {
     text.truncate(length);
     let name = REG_STATE.with(|s| s.recording_name.get());
     {
-        let guard = VEventGuard::enter();
+        let mut guard = VEventGuard::enter();
         dict_set(guard.event, c"regcontents", DictField::Bytes(&text));
         dict_set(guard.event, c"regname", DictField::Bytes(&[name as u8]));
-        dict_set_readonly(guard.event);
+        guard.dict().set_keys_readonly();
         host::recording_event(false);
     }
     reovim_base::editor_globals::set_reg_recorded(reovim_base::editor_globals::reg_recording());

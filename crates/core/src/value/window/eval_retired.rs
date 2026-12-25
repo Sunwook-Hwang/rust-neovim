@@ -729,10 +729,6 @@ pub unsafe extern "C" fn home_replace_save(a0: *mut c_void, a1: *const u8) -> *m
 pub use crate::upcalls_l2::reovim_upcall_l2_prep_exarg as prep_exarg;
 use crate::upcalls_l2::reovim_upcall_l2_readfile as readfile;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
-pub unsafe extern "C" fn buf_store_file_info(a0: *mut c_void, a1: *mut c_void) {
-    // SAFETY: Caller passes live `buf_T*` and `FileInfo*` pointers.
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_buf_store_file_info(a0, a1.cast_const()) }
-}
 
 pub mod host_fns {
     use super::*;

@@ -2094,12 +2094,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(crate) fn dict_set_readonly(dict: *mut Dict) {
-        // SAFETY: `dict` is a live `Dict` on the main editor thread.
-        unsafe { crate::value::reovim_tv_dict_set_keys_readonly(dict) }
-    }
-
-    #[inline]
     pub(super) fn buf_cpt_callbacks_slice<'a>(buffer: BufferRef) -> &'a mut [Callback] {
         let lb = live_ref(buffer);
         let ptr = lb.read(buf_cpt_cbs());
@@ -2789,6 +2783,12 @@ impl VEventGuard {
         let event =
             unsafe { crate::value::expression::evaluator::parser::reovim_get_v_event(&mut saved) };
         Self { saved, event }
+    }
+
+    /// `v:event`.
+    pub(super) fn dict(&mut self) -> &mut Dict {
+        // SAFETY: the dictionary of `v:event` is live until the guard gives the old one back.
+        unsafe { &mut *self.event }
     }
 }
 
@@ -4819,7 +4819,7 @@ pub fn reovim_ins_compl_col_range_attr(line: i32, column: i32) -> i32 {
     }
 }
 fn do_autocmd_completedone(key: i32, mode: i32, word: Option<&[u8]>) {
-    let guard = VEventGuard::enter();
+    let mut guard = VEventGuard::enter();
     let mode_name = host::mode_name_bytes(mode);
     host::dict_set(
         guard.event,
@@ -4839,7 +4839,7 @@ fn do_autocmd_completedone(key: i32, mode: i32, word: Option<&[u8]>) {
         b"discard"
     };
     host::dict_set(guard.event, c"reason", host::DictField::Bytes(reason));
-    host::dict_set_readonly(guard.event);
+    guard.dict().set_keys_readonly();
     host::completion_event(false);
 }
 
@@ -4854,10 +4854,10 @@ fn trigger_complete_changed_event(current: i32) {
     } else {
         DictMut::alloc().map_or(ptr::null_mut(), DictMut::into_raw)
     };
-    let vevent = VEventGuard::enter();
+    let mut vevent = VEventGuard::enter();
     host::dict_set(vevent.event, c"completed_item", host::DictField::Dict(item));
     host::popup_event_info(vevent.event);
-    host::dict_set_readonly(vevent.event);
+    vevent.dict().set_keys_readonly();
     let saved_lock = host::ComplGlobals::read().text_lock;
     let _lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
     host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);

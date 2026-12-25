@@ -5015,7 +5015,7 @@ fn may_trigger_win_scrolled_resized() {
             let mut save = [0usize; 128];
             let event = super::host::get_event(save.as_mut_ptr().cast());
             if reovim_tv_dict_add_list(event, c"windows".as_ptr().cast(), 7, windows) != 0 {
-                reovim_tv_dict_set_keys_readonly(event);
+                (*event).set_keys_readonly();
                 super::host::autocmd_named(
                     super::EVENT_WINRESIZED,
                     Some(resize_name.as_c_str()),
@@ -5027,8 +5027,12 @@ fn may_trigger_win_scrolled_resized() {
         if scroll {
             let mut save = [0usize; 128];
             let event = super::host::get_event(save.as_mut_ptr().cast());
-            reovim_tv_dict_extend(event, scroll_dict, c"move".as_ptr().cast());
-            reovim_tv_dict_set_keys_readonly(event);
+            crate::value::dict_walk::extend_dict(
+                &crate::value::Value::new(crate::value::TypedPayload::Dict(event)),
+                &crate::value::Value::new(crate::value::TypedPayload::Dict(scroll_dict)),
+                crate::value::dict_walk::ExtendAction::Keep,
+            );
+            (*event).set_keys_readonly();
             reovim_tv_dict_unref(scroll_dict);
             super::host::autocmd_named(
                 super::EVENT_WINSCROLLED,

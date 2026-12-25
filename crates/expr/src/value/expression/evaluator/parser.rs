@@ -1915,18 +1915,21 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
                 if value_check_lock(&e.expression, (*dict).lock, name, len) {
                     return false;
                 }
-                let is_watched = watched(dict.as_ref());
-                let mut old = OwnedValue::empty();
-                let mut key = std::ffi::CString::default();
-                if is_watched {
-                    safe_tv::copy_temporary(&(*item).value, old.as_mut());
-                    key = CStr::from_ptr((&raw const (*item).key).cast()).to_owned();
-                }
-                dict_item_remove(dict, item);
-                if is_watched {
-                    let key = key.as_ptr().cast();
-                    let old = old.as_mut_ptr();
-                    tv_dict_watcher_notify(&e.expression, dict, key, ptr::null_mut(), old);
+                let name = (*item).name();
+                let watched_name = (*dict).is_watched().then(|| name.to_owned());
+                let place = (*dict).place_of(name.to_bytes());
+                if let Some(mut old) = place.and_then(|at| (*dict).take_at(at)) {
+                    if let Some(name) = watched_name {
+                        let name = name.as_ptr().cast();
+                        tv_dict_watcher_notify(
+                            &e.expression,
+                            dict,
+                            name,
+                            ptr::null_mut(),
+                            &mut old,
+                        );
+                    }
+                    old.clear();
                 }
             }
             // `:unlet` does not resolve to a missing key.
