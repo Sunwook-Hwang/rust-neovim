@@ -480,12 +480,20 @@ pub extern "C" fn reovim_did_set_helplang(_args: &mut OptionSet<'_>) -> *const u
         ptr::null()
     }
 }
-option_cb!(reovim_did_set_highlight, (args:&mut OptionSet<'_>) -> *const u8, {
-    if args.text().read().to_bytes() != bytes(crate::options::host::highlight_initial()) { crate::options::host::unsupported_option() } else { ptr::null() }
-});
-option_cb!(reovim_did_set_inccommand, (args:&mut OptionSet<'_>) -> *const u8, {
-    if *crate::options::host::preview_active() { crate::options::host::invalid_argument() } else { reovim_did_set_str_generic(args) }
-});
+pub extern "C" fn reovim_did_set_highlight(args: &mut OptionSet<'_>) -> *const u8 {
+    if args.text().read().to_bytes() == crate::options::host::HIGHLIGHT_INITIAL {
+        ptr::null()
+    } else {
+        crate::options::host::unsupported_option()
+    }
+}
+pub extern "C" fn reovim_did_set_inccommand(args: &mut OptionSet<'_>) -> *const u8 {
+    if crate::startup::globals_retired::cmdpreview.flag(0) {
+        crate::options::host::invalid_argument()
+    } else {
+        reovim_did_set_str_generic(args)
+    }
+}
 pub extern "C" fn reovim_did_set_isopt(args: &mut OptionSet<'_>) -> *const u8 {
     if !crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(&mut args.buffer, true) {
         args.restore_chartab = true;
