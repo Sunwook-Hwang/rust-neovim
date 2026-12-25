@@ -22,14 +22,14 @@ use crate::tag_stack::TagStack;
 use crate::typed_refs::{self, LiveWindow, LiveWindowMut, WindowRef, win};
 
 /// Bytes of `win_T` in nvim's layout.
-const C_SIZE: usize = 10_992;
+pub(crate) const C_SIZE: usize = 10_992;
 
 /// One window.
 #[repr(C)]
 struct Window {
-    /// The fields that are still read by offset.
+    /// The fields that are still read by offset, and behind them [`typed_refs::win::ID`].
     /// A C handle to the window is the address of this block, so it must stay first.
-    c_fields: UnsafeCell<[u64; C_SIZE / 8]>,
+    c_fields: UnsafeCell<[u64; C_SIZE / 8 + 1]>,
     match_ids: MatchIds,
     clicks: WindowClicks,
     tags: TagStack,
@@ -162,7 +162,7 @@ impl WindowId {
         let facts = config.facts();
         let id = STORE.with_borrow_mut(|windows| {
             windows.insert_with_id(|_| Window {
-                c_fields: UnsafeCell::new([0; C_SIZE / 8]),
+                c_fields: UnsafeCell::new([0; C_SIZE / 8 + 1]),
                 match_ids: MatchIds::NEW,
                 clicks: WindowClicks::default(),
                 tags: TagStack::default(),
@@ -171,6 +171,9 @@ impl WindowId {
                 drawn_lines: DrawnLines::default(),
             })
         });
+        if let Some(mut window) = id.live_mut() {
+            window.write(win::ID, Some(id));
+        }
         id.publish(facts);
         id
     }
@@ -229,6 +232,11 @@ impl WindowId {
     /// The window, `None` once it is freed.
     pub fn live(self) -> Option<LiveWindow<'static>> {
         self.live_ref().map(typed_refs::listed_window)
+    }
+
+    /// The window that is now in the place of this one: see [`Self::in_place`].
+    pub fn live_in_place(self) -> Option<LiveWindow<'static>> {
+        self.in_place()?.live()
     }
 
     /// [`Self::live`] with field write access.

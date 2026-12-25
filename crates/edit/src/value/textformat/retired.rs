@@ -74,10 +74,6 @@ pub(super) fn curwin() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline]
-pub(super) fn firstwin() -> *mut *mut c_void {
-    crate::startup::globals_retired::firstwin.get().cast()
-}
-#[inline]
 pub(super) fn cmdwin_buf() -> *mut *mut c_void {
     crate::startup::globals_retired::cmdwin_buf.get().cast()
 }

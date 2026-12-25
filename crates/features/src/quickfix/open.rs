@@ -351,8 +351,8 @@ fn open_new(s: *mut Stack, height: i32) -> i32 {
         if let Some(mut curwin) = host::curwin_live_mut() {
             curwin.write(win::FIXHEIGHT, 1);
         }
-        if host::windows_live_iter().any(|w| w.as_ptr() == previous) {
-            *host::prev_win() = previous;
+        if let Some(window) = host::windows_live_iter().find(|w| w.as_ptr() == previous) {
+            reovim_base::live_state::set_previous_window(window.id());
         }
         1
     }

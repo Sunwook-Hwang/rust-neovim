@@ -42,13 +42,6 @@ pub(crate) fn set_modifier_tab(value: i32) {
         value,
     );
 }
-#[inline(always)]
-pub(crate) fn previous_window() -> *const *mut c_void {
-    crate::startup::globals_retired::prevwin
-        .get()
-        .cast_const()
-        .cast::<*mut c_void>()
-}
 enum BufferMessage<'a> {
     EnteredOtherBuffer,
     NoFileName,
@@ -406,20 +399,11 @@ pub(crate) fn reovim_ex_checktime(e: &mut ExCommand<'_>) {
 fn argument_count() -> i32 {
     super::ranges::win_arglist_len(window())
 }
-fn tab_first_live<'a>(t: TabpageId) -> Option<LiveWindow<'a>> {
-    use crate::value::window::host;
-    if Some(t) == reovim_base::live_state::current_tab() {
-        host::firstwin_live()
-    } else {
-        t.first_win()
-    }
-}
-fn tab_windows_live<'a>(t: TabpageId) -> impl Iterator<Item = LiveWindow<'a>> {
-    core::iter::successors(tab_first_live(t), |w| w.next())
-}
 fn find_buffer_tab_win<'a>(target: BufferRef) -> Option<(TabpageId, LiveWindow<'a>)> {
     for t in TabpageId::all() {
-        if let Some(w) = tab_windows_live(t).find(|w| w.buffer().is_some_and(|b| b.raw() == target))
+        if let Some(w) = t
+            .windows()
+            .find(|w| w.buffer().is_some_and(|b| b.raw() == target))
         {
             return Some((t, w));
         }
@@ -447,7 +431,7 @@ fn collect_changed_check_buf_nrs() -> Vec<i32> {
     let cur_tab = reovim_base::live_state::current_tab();
     for live_t in TabpageId::all() {
         if Some(live_t) != cur_tab {
-            for win_ref in tab_windows_live(live_t) {
+            for win_ref in live_t.windows() {
                 if let Some(wb) = win_ref.buffer() {
                     push_unique_buf_nr(&mut numbers, wb.number());
                 }

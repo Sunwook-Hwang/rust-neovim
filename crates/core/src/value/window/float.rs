@@ -494,8 +494,10 @@ fn handle_error_and_cleanup(
     if error.kind != super::ERROR_NONE {
         super::host::show_api_error_ref(error);
     }
-    if let Some(mut live_win) = window {
-        win_remove(Some(&mut live_win), None);
+    if let Some(live_win) = window {
+        if let Some(id) = live_win.as_ref().id() {
+            win_remove(id, None);
+        }
         win_free(Some(live_win), None);
     }
     crate::value::window::eval_retired::reovim_window_block(false);

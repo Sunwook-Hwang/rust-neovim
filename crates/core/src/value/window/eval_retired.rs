@@ -620,13 +620,10 @@ pub(crate) use crate::startup::globals_retired::default_grid;
 use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::firstbuf;
-use crate::startup::globals_retired::firstwin;
 pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::lastbuf;
-use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::msg_grid_adj;
 pub(crate) use crate::startup::globals_retired::no_mapping;
-use crate::startup::globals_retired::prevwin;
 use crate::startup::main_retired::getout;
 fn cstr_as_string(text: &core::ffi::CStr) -> ApiString {
     let bytes = text.to_bytes();
@@ -736,18 +733,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn current_win() -> *mut *mut c_void {
         super::curwin.get().cast()
-    }
-    #[inline(always)]
-    pub fn first_win() -> *mut *mut c_void {
-        super::firstwin.get().cast()
-    }
-    #[inline(always)]
-    pub fn last_win() -> *mut *mut c_void {
-        super::lastwin.get().cast()
-    }
-    #[inline(always)]
-    pub fn prev_win() -> *mut *mut c_void {
-        super::prevwin.get().cast()
     }
     #[inline(always)]
     pub fn current_buf() -> *mut *mut c_void {

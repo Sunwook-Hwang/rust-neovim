@@ -295,12 +295,6 @@ fn is_single_tabpage() -> bool {
 }
 
 #[inline(always)]
-pub(crate) fn last_window() -> *mut *mut c_void {
-    crate::startup::globals_retired::lastwin
-        .get()
-        .cast::<*mut c_void>()
-}
-#[inline(always)]
 pub(crate) fn split() -> i32 {
     crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
         crate::command::dispatch::NativeModifiers,

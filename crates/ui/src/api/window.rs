@@ -823,8 +823,8 @@ fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
             unsafe { window::reovim_win_goto(w.as_ptr()) };
         });
     } else if t.current_win().is_none_or(|cw| cw.raw() != w.raw()) {
-        t.set_prev_win(t.current_win().map(LiveWindow::raw));
-        t.set_current_win(Some(w.raw()));
+        t.set_prev_win(t.current_win().and_then(LiveWindow::id));
+        t.set_current_win(w.id());
     }
 }
 fn tab_number(id: i32, e: &mut Error) -> i64 {

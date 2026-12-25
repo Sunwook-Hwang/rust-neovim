@@ -14,6 +14,7 @@ use crate::{
 use core::{ffi::c_void, ptr};
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::live_state;
 use reovim_base::{
     tabpage_store,
     typed_refs::{LiveBuffer, LiveWindow},
@@ -39,18 +40,10 @@ struct State {
 }
 
 fn starting_window() -> *mut c_void {
-    // SAFETY: Main-thread window list globals are initialized.
-    unsafe {
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::last_win(),
-        )
-        .read(reovim_state::typed_refs::win::FLOATING)
-        {
-            *crate::value::window::host::last_win()
-        } else {
-            *crate::value::window::host::first_win()
-        }
-    }
+    live_state::last_window()
+        .filter(|last| last.is_floating())
+        .or_else(live_state::first_window)
+        .map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
 /// The window to look at after `win`: floating windows are walked backwards, then the others from
@@ -181,10 +174,7 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
                             continue;
                         }
                     }
-                    if *crate::value::window::host::first_win()
-                        == *crate::value::window::host::last_win()
-                        && (tabpage_store::count() == 1 || s.tab == 0)
-                    {
+                    if live_state::is_only_window() && (tabpage_store::count() == 1 || s.tab == 0) {
                         s.use_firstwin = true;
                     } else {
                         reovim_win_close(
@@ -224,34 +214,21 @@ fn move_open(s: &mut State, i: i32, a: &AllCfg) -> bool {
         {
             return true;
         }
-        let mut win = *crate::value::window::host::first_win();
-        while !win.is_null() {
-            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::ARG_INDEX)
-                == i
-            {
-                if s.keep_tabs {
-                    s.new_win = win;
-                    s.new_tab = reovim_base::live_state::current_tab();
-                } else if !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::FLOATING)
-                {
-                    let parent = |win| {
-                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                            .read(reovim_state::typed_refs::win::FRAME)
-                            .and_then(|frame| frame.parent())
-                    };
-                    if parent(win) != parent(*crate::value::window::host::current_win()) {
-                        (a.command_error)(false);
-                        return false;
-                    }
-                    reovim_win_move_after(win, *crate::value::window::host::current_win());
+        let with_index = live_state::windows()
+            .find(|win| win.read(reovim_state::typed_refs::win::ARG_INDEX) == i);
+        if let Some(win) = with_index {
+            if s.keep_tabs {
+                s.new_win = win.as_ptr();
+                s.new_tab = live_state::current_tab();
+            } else if !win.is_floating() {
+                let current = live_state::current_window();
+                let parent = |win: LiveWindow<'_>| win.frame().and_then(|frame| frame.parent());
+                if parent(win) != current.and_then(parent) {
+                    (a.command_error)(false);
+                    return false;
                 }
-                break;
+                reovim_win_move_after(win.as_ptr(), live_state::current_window_ptr());
             }
-            win = LiveWindow::from_raw(win)
-                .and_then(|win| win.next())
-                .map_or(core::ptr::null_mut(), |win| win.as_ptr());
         }
         true
     }

@@ -19,13 +19,11 @@ fn curwin_ptr() -> *mut c_void {
 
 #[inline]
 fn find_live_window<'a>(target: WindowRef) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-    let cur_tab = reovim_base::live_state::current_tab();
-    if let Some(found) = super::host::windows_live_iter().find(|w| w.raw() == target) {
-        return Some(found);
-    }
-    TabpageId::all()
-        .filter(|tp| Some(*tp) != cur_tab)
-        .flat_map(|tp| core::iter::successors(tp.first_win(), |w| w.next()))
+    let others = TabpageId::all()
+        .filter(|tab| tab.unless_current().is_some())
+        .flat_map(TabpageId::windows);
+    reovim_base::live_state::windows()
+        .chain(others)
         .find(|w| w.raw() == target)
 }
 pub fn reovim_check_lnums(current: bool) {

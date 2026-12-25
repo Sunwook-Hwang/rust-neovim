@@ -110,16 +110,7 @@ pub(super) fn win_ll_ref(w: LiveWindow<'_>) -> *mut Stack {
 
 /// `FOR_ALL_TAB_WINDOWS`: every window of every tab page, in tab order.
 pub(super) fn all_tab_windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
-    use crate::value::window::host;
-    let current_tab = reovim_base::live_state::current_tab();
-    TabpageId::all().flat_map(move |tab| {
-        let first = if Some(tab) == current_tab {
-            host::firstwin_live()
-        } else {
-            tab.first_win()
-        };
-        core::iter::successors(first, |w| w.next())
-    })
+    reovim_base::live_state::all_windows()
 }
 
 /// Whether a window displays a quickfix/location-list buffer (`bt_quickfix(w->w_buffer)`).

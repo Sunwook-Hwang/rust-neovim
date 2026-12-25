@@ -79,22 +79,10 @@ pub(crate) fn reovim_arglist_check_index_default(win: *mut c_void) {
 }
 
 pub(super) fn reovim_arglist_check_indices(h: &Host) {
-    use crate::value::window::host;
-    let cur_tab = reovim_base::live_state::current_tab();
     let cur_list = current_list(h);
-    for tp in TabpageId::all() {
-        if Some(tp) == cur_tab {
-            for win in host::windows_live_iter() {
-                if list_of(win) == cur_list {
-                    reovim_arglist_check_index_default(win.as_ptr());
-                }
-            }
-        } else {
-            for win in core::iter::successors(tp.first_win(), |w| w.next()) {
-                if list_of(win) == cur_list {
-                    reovim_arglist_check_index_default(win.as_ptr());
-                }
-            }
+    for win in reovim_base::live_state::all_windows() {
+        if list_of(win) == cur_list {
+            reovim_arglist_check_index_default(win.as_ptr());
         }
     }
 }

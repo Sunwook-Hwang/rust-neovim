@@ -2130,7 +2130,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
             super::host::reset_syntax(cw.as_ptr());
         }
         for tp in TabpageId::all() {
-            for w in core::iter::successors(first_win_of_tab(tp), |w| w.next()) {
+            for w in tp.windows() {
                 if w.read(win::BUFFER) == buffer {
                     super::host::clear_folds(w.as_ptr());
                 }
@@ -2314,7 +2314,7 @@ fn setfname(
                 && other != live_buf.as_ptr()
             {
                 let in_use = TabpageId::all().any(|live_tab| {
-                    core::iter::successors(first_win_of_tab(live_tab), |w| w.next())
+                    live_tab.windows()
                         .any(|live_win| live_win.read(win::BUFFER) == other)
                 });
                 if !other_buf.read(buf::MEMFILE).is_null() || in_use {
@@ -3490,7 +3490,7 @@ fn close_buffer(
             }
             let buf_nr = live_buf.read(buf::NUMBER);
             for live_tab in TabpageId::all() {
-                for ow in core::iter::successors(first_win_of_tab(live_tab), |w| w.next()) {
+                for ow in live_tab.windows() {
                     crate::upcalls_l5_edit::reovim_upcall_l5e_m_forget_file(ow.as_ptr(), buf_nr);
                 }
             }

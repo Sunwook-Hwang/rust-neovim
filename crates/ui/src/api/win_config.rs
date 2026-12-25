@@ -1317,17 +1317,19 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: FloatConfig, e: &mut Error
         }
         if tab != parent_tab {
             let from = tab.and_then(TabpageId::unless_current);
-            window::win_remove(LiveWindowMut::from_raw(win).as_mut(), from);
             let to = parent_tab.and_then(TabpageId::unless_current);
-            window::win_append(
-                window::lastwin_nofloating_mut(to),
-                LiveWindowMut::from_raw(win),
-                to,
-            );
+            if let Some(id) = wref.id() {
+                window::win_remove(id, from);
+                window::win_append(
+                    window::lastwin_nofloating(to).and_then(LiveWindow::id),
+                    id,
+                    to,
+                );
+            }
             if let Some(from) = from
                 && from.current_win().is_some_and(|w| w.raw() == wref.raw())
             {
-                from.set_current_win(alt);
+                from.set_current_win(alt.and_then(|alt| alt.as_live().id()));
             }
             compositor::reovim_ui_comp_remove_grid(wref.field_ptr(win::GRID).cast());
             crate::screen::reovim_redraw_later(win, 40i32);
@@ -1479,7 +1481,9 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut 
         } else {
             alt = window::win_float_find_altwin(Some(wref.raw()), from);
         }
-        window::win_remove(LiveWindowMut::from_raw(win).as_mut(), from);
+        if let Some(id) = wref.id() {
+            window::win_remove(id, from);
+        }
         if from.is_none() {
             window::reovim_last_status(false);
             window::reovim_win_comp_pos();
@@ -1499,11 +1503,10 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut 
             debug_assert_eq!(result, 1);
         }
         let success = !window::win_split_ins(0, flags, Some(wref), 0, unflat).is_null();
-        if !success {
-            let prev_win = wref.prev().map_or(ptr::null_mut(), LiveWindow::as_ptr);
+        if !success && let Some(id) = wref.id() {
             window::win_append(
-                LiveWindowMut::from_raw(prev_win),
-                LiveWindowMut::from_raw(win),
+                wref.read(win::PREV),
+                id,
                 tab.and_then(TabpageId::unless_current),
             );
         }
@@ -1526,7 +1529,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut 
             && let Some(tab) = tab.and_then(TabpageId::in_place)
             && tab.current_win().is_some_and(|w| w.raw() == wref.raw())
         {
-            tab.set_current_win(alt);
+            tab.set_current_win(alt.and_then(|alt| alt.as_live().id()));
         }
     }
     resize_split(wref, o, c, was_split)

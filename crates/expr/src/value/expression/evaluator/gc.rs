@@ -499,16 +499,8 @@ fn gc_collect_inner(testing: bool) -> bool {
     if !abort {
         abort = hosts::set_ref_in_findfunc(id);
     }
-    let curtab = reovim_base::live_state::current_tab();
-    for live_tab in TabpageId::all() {
-        let first_win = if curtab.is_some_and(|ct| ct == live_tab) {
-            crate::value::window::host::firstwin_live()
-        } else {
-            live_tab.first_win()
-        };
-        for live_win in core::iter::successors(first_win, |w| w.next()) {
-            abort = abort || gc_mark_scope_tv(live_win, win::WINVAR, id);
-        }
+    for live_win in reovim_base::live_state::all_windows() {
+        abort = abort || gc_mark_scope_tv(live_win, win::WINVAR, id);
     }
     for i in 0..hosts::reovim_gc_autocmd_count() {
         if let Some(win_ref) = WindowRef::from_raw(hosts::reovim_gc_autocmd_window(i).cast()) {

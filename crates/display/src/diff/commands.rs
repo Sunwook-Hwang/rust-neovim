@@ -141,8 +141,8 @@ fn finish() {
         );
         crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();
         if current_diff(|diff| diff.blocks.is_empty()) {
-            let mut win = *crate::value::window::host::first_win();
-            while !win.is_null() {
+            for window in reovim_base::live_state::windows() {
+                let win = window.as_ptr();
                 if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::DIFF)
                     != 0
@@ -154,9 +154,6 @@ fn finish() {
                             .as_live_mut(),
                     );
                 }
-                win = reovim_state::typed_refs::LiveWindow::from_raw(win)
-                    .and_then(|win| win.next())
-                    .map_or(core::ptr::null_mut(), |win| win.as_ptr());
             }
         }
         if reovim_base::diff_state::diff_pending() {

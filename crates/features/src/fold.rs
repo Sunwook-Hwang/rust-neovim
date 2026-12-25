@@ -56,14 +56,6 @@ pub mod host {
     pub fn foldlevel() -> usize {
         retired::W_P_FDL
     }
-
-    #[inline(always)]
-    pub(crate) fn first_window() -> *const *mut c_void {
-        crate::startup::globals_retired::firstwin
-            .get()
-            .cast_const()
-            .cast()
-    }
 }
 const OPEN: i8 = 0;
 const LEVEL: i8 = 2;

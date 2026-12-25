@@ -55,12 +55,6 @@ pub(crate) fn cur_window() -> *mut c_void {
     crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 #[inline(always)]
-pub(crate) fn first_window() -> *mut *mut c_void {
-    crate::startup::globals_retired::firstwin
-        .get()
-        .cast::<*mut c_void>()
-}
-#[inline(always)]
 pub(crate) fn ids() -> &'static [i32] {
     &super::ex_docmd_retired::reovim_ex_range_ids
 }

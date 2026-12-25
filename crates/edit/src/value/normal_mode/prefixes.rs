@@ -504,13 +504,11 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     .read(reovim_state::typed_refs::win::SCROLLBIND)
                     != 0
             {
-                let mut other = *crate::value::window::host::first_win();
-                while !other.is_null() {
+                for window in reovim_base::live_state::windows() {
+                    let other = window.as_ptr();
                     if other != win()
                         && fold::reovim_fold_method_diff(other)
-                        && reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
-                            .read(reovim_state::typed_refs::win::SCROLLBIND)
-                            != 0
+                        && window.read(reovim_state::typed_refs::win::SCROLLBIND) != 0
                     {
                         *field(other, crate::fold::host::enabled()) = *enabled();
                         viewport::changed_window_setting(
@@ -518,9 +516,6 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                                 .as_live(),
                         );
                     }
-                    other = reovim_state::typed_refs::LiveWindow::from_raw(other)
-                        .and_then(|win| win.next())
-                        .map_or(core::ptr::null_mut(), |win| win.as_ptr());
                 }
             }
             viewport::changed_window_setting(curwin());

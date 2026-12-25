@@ -289,11 +289,7 @@ pub unsafe fn reovim_do_mouse(
         if click_table::tabline_is_laid_out() {
             if reovim_base::editor_globals::mouse_grid() <= 1
                 && reovim_base::editor_globals::mouse_row() == 0
-                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::first_win(),
-                )
-                .read(reovim_state::typed_refs::win::ROW)
-                    > 0
+                && reovim_base::live_state::first_window().is_some_and(|win| win.row() > 0)
             {
                 if is_drag {
                     if with_mouse_state(|s| s.in_tab_line) {

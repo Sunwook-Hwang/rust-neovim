@@ -1177,6 +1177,12 @@ impl<'a> LiveWindow<'a> {
         self.read(win::FRAME).filter(|frame| frame.is_live())
     }
 
+    /// The ID that the window store gave this window.
+    #[inline(always)]
+    pub fn id(self) -> Option<WindowId> {
+        self.read(win::ID)
+    }
+
     #[inline(always)]
     pub fn next(self) -> Option<LiveWindow<'a>> {
         self.read(win::NEXT)?.live()
@@ -1795,6 +1801,9 @@ pub mod win {
     /// Behind the facts, still inside nvim's `w_config`.
     pub const BORDER_LOOK: FieldOffset<WindowTag, crate::float_config::BorderLook> =
         FieldOffset::new(10_440);
+    /// The ID of the window itself, behind the fields of nvim.
+    pub const ID: FieldOffset<WindowTag, Option<WindowId>> =
+        FieldOffset::new(crate::window_store::C_SIZE);
     /// The window links are IDs, not the pointers nvim keeps here.
     pub const NEXT: FieldOffset<WindowTag, Option<WindowId>> = FieldOffset::new(window::WIN_NEXT);
     pub const PREV: FieldOffset<WindowTag, Option<WindowId>> = FieldOffset::new(window::WIN_PREV);

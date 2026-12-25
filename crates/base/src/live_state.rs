@@ -3,14 +3,16 @@
 //! Lower crates used to fetch these through a numbered slot table returning `*mut c_void` and
 //! cast the result at every call site; here each global has one name and one Rust type.
 
+use core::cell::Cell;
 use core::ffi::c_void;
 
 use crate::SyncCell;
-use crate::arena::TabpageId;
+use crate::arena::{TabpageId, WindowId};
 use crate::editor_globals;
 use crate::globals_retired as globals;
 use crate::globals_retired::Align8;
 use crate::option_values;
+use crate::tabpage_store::first_windows;
 use crate::typed_refs::{
     LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut, LiveWindow, LiveWindowMut,
 };
@@ -81,10 +83,77 @@ pub fn current_buffer_ptr() -> *mut c_void {
     object_slot(&globals::curbuf)
 }
 
-/// Head of the current tab page's window list as a C handle.
+std::thread_local! {
+    /// First window of the current tab page (nvim's `firstwin`).
+    static FIRST_WINDOW: Cell<Option<WindowId>> = const { Cell::new(None) };
+    /// Last window of the current tab page (nvim's `lastwin`).
+    static LAST_WINDOW: Cell<Option<WindowId>> = const { Cell::new(None) };
+    /// The window `CTRL-W p` goes to (nvim's `prevwin`).
+    static PREVIOUS_WINDOW: Cell<Option<WindowId>> = const { Cell::new(None) };
+}
+
+/// First window of the current tab page, `None` before there is one and between two tab pages.
 #[inline]
-pub fn first_window_ptr() -> *mut c_void {
-    object_slot(&globals::firstwin)
+pub fn first_window_id() -> Option<WindowId> {
+    FIRST_WINDOW.get()
+}
+
+pub fn set_first_window(window: Option<WindowId>) {
+    FIRST_WINDOW.set(window);
+}
+
+/// Last window of the current tab page, floating windows included.
+#[inline]
+pub fn last_window_id() -> Option<WindowId> {
+    LAST_WINDOW.get()
+}
+
+pub fn set_last_window(window: Option<WindowId>) {
+    LAST_WINDOW.set(window);
+}
+
+/// The window that was current before this one. nvim can keep the address of a window that an
+/// autocommand closed, so the window that is opened in its place becomes the previous one.
+pub fn previous_window_id() -> Option<WindowId> {
+    PREVIOUS_WINDOW.get()?.in_place()
+}
+
+pub fn set_previous_window(window: Option<WindowId>) {
+    PREVIOUS_WINDOW.set(window);
+}
+
+/// [`first_window_id`] as a window.
+#[inline]
+pub fn first_window<'a>() -> Option<LiveWindow<'a>> {
+    first_window_id()?.live()
+}
+
+/// [`first_window`] with field write access.
+#[inline]
+pub fn first_window_mut<'a>() -> Option<LiveWindowMut<'a>> {
+    first_window_id()?.live_mut()
+}
+
+/// [`last_window_id`] as a window.
+#[inline]
+pub fn last_window<'a>() -> Option<LiveWindow<'a>> {
+    last_window_id()?.live()
+}
+
+/// [`last_window`] with field write access.
+#[inline]
+pub fn last_window_mut<'a>() -> Option<LiveWindowMut<'a>> {
+    last_window_id()?.live_mut()
+}
+
+/// [`previous_window_id`] as a window.
+pub fn previous_window<'a>() -> Option<LiveWindow<'a>> {
+    previous_window_id()?.live()
+}
+
+/// Whether the current tab page has one window, floating windows counted (nvim's `ONE_WINDOW`).
+pub fn is_only_window() -> bool {
+    first_window_id() == last_window_id()
 }
 
 /// The current tab page, `None` before the first one exists.
@@ -99,27 +168,37 @@ pub fn last_cursormoved_window_ptr() -> *mut c_void {
     object_slot(&globals::last_cursormoved_win)
 }
 
-/// Windows of the current tab page, first to last.
+/// Windows of the current tab page, first to last: see [`windows_from`].
 pub fn windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
-    core::iter::successors(live_slot(&globals::firstwin), |win: &LiveWindow<'a>| {
-        win.next()
+    windows_from(first_window())
+}
+
+/// `first` and the windows behind it. The successor is looked up after the loop body ran, so the
+/// walk sees what the body did to the list; it ends when the body freed the window it stands on.
+pub fn windows_from<'a>(first: Option<LiveWindow<'a>>) -> impl Iterator<Item = LiveWindow<'a>> {
+    let mut first = first;
+    let mut last: Option<WindowId> = None;
+    core::iter::from_fn(move || {
+        let window = match last {
+            None => first.take(),
+            Some(last) => last.live()?.next(),
+        }?;
+        last = window.id();
+        Some(window)
     })
+    .fuse()
 }
 
 /// Windows of every tab page, in tab page order.
 pub fn all_windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
-    TabpageId::all().flat_map(TabpageId::windows)
+    first_windows().flat_map(|first| windows_from(first.and_then(WindowId::live)))
 }
 
 /// Calls `visit` for the windows of every tab page, in tab page order. The successor is looked up
 /// after the call.
 pub fn for_each_window_mut(mut visit: impl FnMut(&mut LiveWindowMut<'_>)) {
-    for tab in TabpageId::all() {
-        let mut next = if current_tab() == Some(tab) {
-            live_slot_mut(&globals::firstwin)
-        } else {
-            tab.first_win_mut()
-        };
+    for first in first_windows() {
+        let mut next = first.and_then(WindowId::live_mut);
         while let Some(mut win) = next {
             visit(&mut win);
             next = win.into_next();

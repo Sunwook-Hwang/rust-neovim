@@ -109,9 +109,8 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
         let (sync_v, sync_h) =
             scrollbind_sync_flags(scrollopt.to_bytes(), diff, vertical, horizontal);
 
-        let mut win_ptr = *crate::value::window::host::first_win();
-        while !win_ptr.is_null() {
-            let win_ref = WindowRef::from_raw_unchecked(win_ptr).as_live();
+        for window in reovim_base::live_state::windows() {
+            let (win_ptr, win_ref) = (window.as_ptr(), window);
             *crate::value::normal_mode::host::current_win() = win_ptr;
             *crate::value::normal_mode::host::current_buf() = win_ref.read(win::BUFFER).cast();
             if win_ptr != original && win_ref.read(win::SCROLLBIND) != 0 {
@@ -149,10 +148,6 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                     crate::cursor::reovim_set_leftcol(left);
                 }
             }
-            win_ptr = win_ref
-                .read(win::NEXT)
-                .and_then(reovim_base::arena::WindowId::live)
-                .map_or(core::ptr::null_mut(), |win| win.as_ptr());
         }
     }
 }

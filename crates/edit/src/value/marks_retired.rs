@@ -281,10 +281,6 @@ pub mod host_retired {
         globals::cmdmod.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn first_win() -> *mut *mut c_void {
-        globals::firstwin.get().cast()
-    }
-    #[inline(always)]
     pub fn columns() -> *const i32 {
         globals::Columns.get().cast_const().cast()
     }

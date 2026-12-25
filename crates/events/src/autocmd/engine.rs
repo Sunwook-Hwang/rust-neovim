@@ -348,11 +348,6 @@ pub(super) fn apply(
 pub(crate) const FLAGS: *const u16 = (&raw const crate::autocmd::retired::ENGINE_FLAGS).cast();
 /// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw)}`
 pub(crate) const WINDOW: [usize; 2] = [reovim_base::typed_refs::win::BUFFER.offset(), 840];
-/// `&firstwin`
-pub(crate) const FIRST_WINDOW: *const *mut c_void = crate::startup::globals_retired::firstwin
-    .get()
-    .cast_const()
-    .cast();
 /// Frees the buffers and windows that went away while autocommands could still read them.
 fn free_wiped_out() {
     reovim_base::buffer_store::free_wiped_out();

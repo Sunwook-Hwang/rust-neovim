@@ -122,7 +122,6 @@ pub static deferred_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static display_tick: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static firstbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static firstwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static g_stats: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static global_alist: SyncCell<Align8<32>> = SyncCell::new(Align8([0; 32]));
 pub static highlight_attr: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));
@@ -130,7 +129,6 @@ pub static highlight_attr_last: SyncCell<Align8<304>> = SyncCell::new(Align8([0;
 pub static hl_attr_active: SyncCell<MutPtr> = SyncCell::new(MutPtr(highlight_attr.get().cast()));
 pub static last_cursormoved_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static lastbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static lastwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
 pub static msg_buf: SyncCell<Align8<480>> = SyncCell::new(Align8([0; 480]));
 pub static msg_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
@@ -150,7 +148,6 @@ pub static nlua_global_refs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]))
 pub static no_mapping: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static os_buf: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
-pub static prevwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static pum_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,

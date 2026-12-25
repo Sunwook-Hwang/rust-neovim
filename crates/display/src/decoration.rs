@@ -1139,12 +1139,10 @@ pub(crate) fn redraw_sign(
             );
         }
         if sh.flags & 128 != 0 {
-            let mut cur = LiveWindow::from_raw(*crate::value::window::host::first_win());
-            while let Some(win) = cur {
+            for win in reovim_base::live_state::windows() {
                 if win.buffer().is_some_and(|b| b.raw() == buffer.raw()) {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
                 }
-                cur = win.next();
             }
         }
         if sh.flags & 4 != 0 {

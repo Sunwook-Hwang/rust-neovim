@@ -573,10 +573,6 @@ pub mod eval_host_fns {
         globals_retired::curwin.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn first_window() -> *mut *mut c_void {
-        globals_retired::firstwin.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn list_argument() -> *const u8 {
         c"E686: Argument of %s must be a List".as_ptr().cast()
     }

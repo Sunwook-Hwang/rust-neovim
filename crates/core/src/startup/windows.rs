@@ -34,16 +34,10 @@ pub(super) fn shortmess_with_f(current: &CStr) -> CString {
 }
 
 fn rewind(tabs: bool) {
-    // SAFETY: Runs on the editor main thread during startup window initialization.
-    unsafe {
-        if tabs {
-            goto_tabpage(1);
-        } else {
-            *globals_retired::curwin.get().cast::<*mut u8>() = *globals_retired::firstwin
-                .get()
-                .cast_const()
-                .cast::<*mut u8>();
-        }
+    if tabs {
+        goto_tabpage(1);
+    } else if let Some(first) = reovim_base::live_state::first_window() {
+        crate::value::window::host::set_current_win(first.as_ptr());
     }
 }
 fn interrupted() -> bool {

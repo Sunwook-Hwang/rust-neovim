@@ -42,9 +42,7 @@ fn find_tab_live(n: i32) -> Option<TabpageId> {
 }
 
 fn win_by_id_live<'a>(id: i32) -> Option<LiveWindow<'a>> {
-    TabpageId::all()
-        .flat_map(|tab| core::iter::successors(first_win_in_tab(tab), |w| w.next()))
-        .find(|w| w.handle() == id)
+    reovim_base::live_state::all_windows().find(|w| w.handle() == id)
 }
 
 fn find_buf_live<'a>(buf_nr: i32) -> Option<LiveBuffer<'a>> {

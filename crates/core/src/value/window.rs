@@ -1706,9 +1706,9 @@ pub fn unuse_tabpage(tab: TabpageId) {
 fn current_layout() -> TabLayout {
     TabLayout {
         frame: topframe(),
-        current_win: host::curwin_live().map(LiveWindow::raw),
-        first_win: host::firstwin_live().map(LiveWindow::raw),
-        last_win: host::lastwin_live().map(LiveWindow::raw),
+        current_win: host::curwin_id(),
+        first_win: reovim_base::live_state::first_window_id(),
+        last_win: reovim_base::live_state::last_window_id(),
     }
 }
 
@@ -1717,12 +1717,13 @@ pub fn use_tabpage(live_tp: Option<TabpageId>) {
     if let Some(tp) = live_tp {
         let layout = tp.layout();
         set_topframe(layout.frame);
-        host::set_first_win(layout.first_win.map_or(ptr::null_mut(), WindowRef::as_ptr));
-        host::set_last_win(layout.last_win.map_or(ptr::null_mut(), WindowRef::as_ptr));
+        reovim_base::live_state::set_first_window(layout.first_win);
+        reovim_base::live_state::set_last_window(layout.last_win);
         host::set_current_win(
             layout
                 .current_win
-                .map_or(ptr::null_mut(), WindowRef::as_ptr),
+                .and_then(WindowId::live_in_place)
+                .map_or(ptr::null_mut(), LiveWindow::as_ptr),
         );
     }
 }
@@ -2800,16 +2801,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn set_first_win(ptr: *mut c_void) {
-        write_global(first_win(), ptr);
-    }
-
-    #[inline]
-    pub(crate) fn set_last_win(ptr: *mut c_void) {
-        write_global(last_win(), ptr);
-    }
-
-    #[inline]
     pub fn set_current_buffer(buffer: Option<reovim_base::typed_refs::BufferRef>) {
         write_global(
             current_buf(),
@@ -2885,7 +2876,7 @@ pub mod host {
 
     /// The current window, `None` before there is one.
     pub fn curwin_id() -> Option<reovim_base::arena::WindowId> {
-        reovim_base::arena::WindowId::from_ptr(curwin_live()?.as_ptr())
+        curwin_live()?.id()
     }
 
     #[inline]
@@ -2905,27 +2896,27 @@ pub mod host {
 
     #[inline]
     pub fn firstwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-        live_global(first_win())
+        reovim_base::live_state::first_window()
     }
 
     #[inline]
     pub fn firstwin_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
-        live_global_mut(first_win())
+        reovim_base::live_state::first_window_mut()
     }
 
     #[inline]
     pub fn lastwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-        live_global(last_win())
+        reovim_base::live_state::last_window()
     }
 
     #[inline]
     pub fn lastwin_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
-        live_global_mut(last_win())
+        reovim_base::live_state::last_window_mut()
     }
 
     #[inline]
     pub fn prevwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-        live_global(prev_win())
+        reovim_base::live_state::previous_window()
     }
 
     #[inline]
@@ -3125,7 +3116,7 @@ pub mod host {
     #[inline]
     pub fn windows_live_iter<'a>() -> impl Iterator<Item = reovim_base::typed_refs::LiveWindow<'a>>
     {
-        core::iter::successors(firstwin_live(), |w| w.next())
+        reovim_base::live_state::windows()
     }
 
     #[inline]
