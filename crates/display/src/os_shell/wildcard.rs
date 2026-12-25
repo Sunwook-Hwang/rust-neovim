@@ -226,21 +226,14 @@ fn command(pats: &[&[u8]], style: Style, name: &[u8], flags: i32, shell: &[u8]) 
 
 fn wild_error(command_failed: bool, flags: i32) {
     if flags & SILENT == 0 {
-        // SAFETY: Main-thread message globals (`Rows`, `e_wildexpand`) are initialized.
-        unsafe {
-            if command_failed {
-                message::reovim_msg_putchar(10);
-                reovim_base::editor_globals::set_cmdline_row(
-                    *crate::startup::globals_retired::Rows
-                        .get()
-                        .cast_const()
-                        .cast::<i32>()
-                        - 1,
-                );
-            }
-            message::msg_cstr(reovim_base::errors::E_WILDEXPAND, 0);
-            message::reovim_msg_start();
+        if command_failed {
+            message::reovim_msg_putchar(10);
+            reovim_base::editor_globals::set_cmdline_row(
+                reovim_base::live_state::screen_rows() - 1,
+            );
         }
+        message::msg_cstr(reovim_base::errors::E_WILDEXPAND, 0);
+        message::reovim_msg_start();
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,19 +388,16 @@ fn select_files(
             && !raw.is_empty()
             && !is_separator(raw[raw.len() - 1])
             && raw.len() + 2 <= MAXPATHL;
-        // SAFETY: `name` is a valid NUL-terminated path; `copy` is a fresh `xmalloc` buffer
-        // sized for `raw.len() + usize::from(add_sep) + 1` bytes.
-        let copy = unsafe {
-            if needs_executable_check(dir, flags) && !os_can_exe(name, flags & SHELLCMD == 0) {
-                continue;
-            }
-            let copy = xmalloc(raw.len() + usize::from(add_sep) + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(raw.as_ptr(), copy, raw.len());
-            if add_sep {
-                copy.add(raw.len()).write(separator_byte());
-            }
-            copy.add(raw.len() + usize::from(add_sep)).write(0);
-            copy
+        if needs_executable_check(dir, flags) && !os_can_exe(name, flags & SHELLCMD == 0) {
+            continue;
+        }
+        let copy = if add_sep {
+            let mut with_sep = Vec::with_capacity(raw.len() + 1);
+            with_sep.extend_from_slice(raw);
+            with_sep.push(separator_byte());
+            crate::value::duplicate_bytes(&with_sep)
+        } else {
+            crate::value::duplicate_bytes(raw)
         };
         matches.push(copy);
     }
