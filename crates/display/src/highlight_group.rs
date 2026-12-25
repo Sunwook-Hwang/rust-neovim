@@ -2057,15 +2057,14 @@ fn group_dict(
     }
 }
 pub unsafe extern "C" fn current_final_id(mut id: i32) -> i32 {
-    // SAFETY: `current_win()` points to a live window whose active highlight namespace field is initialized.
-    unsafe {
-        let mut ns = *(*crate::value::window::host::current_win())
-            .cast::<u8>()
-            .add(host::active_namespace())
-            .cast::<i32>();
-        final_id(&mut ns, &mut id);
-        id
-    }
+    let mut ns = crate::value::window::host::curwin_live()
+        .expect("live curwin")
+        .read(reovim_state::typed_refs::FieldOffset::<
+            reovim_state::typed_refs::WindowTag,
+            i32,
+        >::new(host::active_namespace()));
+    final_id(&mut ns, &mut id);
+    id
 }
 /// # Safety
 /// Options follow the native get_highlight keyset; error and arena are native-owned.
