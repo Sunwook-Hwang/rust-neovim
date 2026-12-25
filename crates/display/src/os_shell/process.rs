@@ -1,8 +1,5 @@
 //! Synchronous libuv process lifetime and stream collection for shell commands.
-use super::{
-    command::{MAXPATHL, reovim_text_gettext},
-    display, io,
-};
+use super::{command::MAXPATHL, display, io};
 use crate::{
     allocation::xmemdupz,
     event::{
@@ -71,12 +68,29 @@ unsafe extern "C" fn write_done(stream: *mut c_void, _: *mut c_void, status: i32
     io::reovim_shell_write_cb(stream, status);
 }
 
-fn start_streams(proc: *mut c_void, r: &Request<'_>, buf: *mut Vec<u8>) -> bool {
+struct LibuvProcStorage {
+    words: Vec<u128>,
+}
+
+impl LibuvProcStorage {
+    fn new() -> Self {
+        Self {
+            words: vec![0u128; libuv_proc_host::OBJECT_SIZE.div_ceil(16)],
+        }
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut c_void {
+        self.words.as_mut_ptr().cast()
+    }
+}
+
+fn start_streams(proc: &mut LibuvProcStorage, r: &Request<'_>, buf: *mut Vec<u8>) -> bool {
     let has_input = !r.input.is_empty();
-    // SAFETY: `proc` points to a live spawned child process struct and `buf` outlives stream callbacks until `wait` completes.
+    let proc_ptr = proc.as_mut_ptr();
+    // SAFETY: `proc_ptr` points to live `OBJECT_SIZE` storage for a spawned child process, and `buf` outlives stream callbacks until `wait` completes.
     unsafe {
         let _h = proc_host::native_host();
-        let input = proc.byte_add(crate::event::proc_host::INPUT);
+        let input = proc_ptr.byte_add(crate::event::proc_host::INPUT);
         if has_input {
             wstream::reovim_event_wstream_wstream_init(input, 0);
         }
@@ -86,7 +100,7 @@ fn start_streams(proc: *mut c_void, r: &Request<'_>, buf: *mut Vec<u8>) -> bool 
             OutputMode::Ignore => None,
         };
         for offset in [crate::event::proc_host::OUT, crate::event::proc_host::ERR] {
-            let stream = proc.byte_add(offset);
+            let stream = proc_ptr.byte_add(offset);
             rstream::reovim_event_rstream_rstream_init(stream);
             rstream::reovim_event_rstream_rstream_start(stream, cb, buf.cast());
         }
@@ -98,7 +112,7 @@ fn start_streams(proc: *mut c_void, r: &Request<'_>, buf: *mut Vec<u8>) -> bool 
                 None,
             );
             if wstream::reovim_event_wstream_wstream_write(input, data) != 0 {
-                child::reovim_event_proc_proc_stop(proc);
+                child::reovim_event_proc_proc_stop(proc_ptr);
                 return false;
             }
             wstream::reovim_event_wstream_wstream_set_write_cb(input, write_done, ptr::null_mut());
@@ -107,9 +121,10 @@ fn start_streams(proc: *mut c_void, r: &Request<'_>, buf: *mut Vec<u8>) -> bool 
     }
 }
 
-fn wait(proc: *mut c_void, r: &Request<'_>) -> i32 {
+fn wait(proc: &mut LibuvProcStorage, r: &Request<'_>) -> i32 {
     let forward = r.output == OutputMode::Forward;
-    // SAFETY: `proc` is a live running child process.
+    let proc_ptr = proc.as_mut_ptr();
+    // SAFETY: `proc_ptr` is a live running child process.
     unsafe {
         crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
@@ -119,7 +134,7 @@ fn wait(proc: *mut c_void, r: &Request<'_>) -> i32 {
             reovim_base::editor_globals::set_msg_no_more(true);
             reovim_base::editor_globals::set_lines_left(-1);
         }
-        let code = child::reovim_event_proc_proc_wait(proc, -1, ptr::null_mut());
+        let code = child::reovim_event_proc_proc_wait(proc_ptr, -1, ptr::null_mut());
         if !reovim_base::editor_globals::got_int() && display::reovim_out_data_decide_throttle(0) {
             display::reovim_out_data_ring_flush();
         }
@@ -133,17 +148,18 @@ fn wait(proc: *mut c_void, r: &Request<'_>) -> i32 {
         code
     }
 }
-fn run(r: &Request<'_>, proc: *mut c_void) -> (i32, Vec<u8>) {
+fn run(r: &Request<'_>, proc: &mut LibuvProcStorage) -> (i32, Vec<u8>) {
     let has_input = !r.input.is_empty();
     let mut buf: Vec<u8> = Vec::new();
     let mut program = vec![0u8; MAXPATHL];
-    // SAFETY: `proc` points to `OBJECT_SIZE` bytes of aligned storage and `r.argv` is a non-empty NULL-terminated argv array.
+    let proc_ptr = proc.as_mut_ptr();
+    // SAFETY: `proc_ptr` points to `OBJECT_SIZE` bytes of aligned storage and `r.argv` is a non-empty NULL-terminated argv array.
     unsafe {
         let _h = proc_host::native_host();
         let _runtime = runtime::native_host();
         reovim_base::text::strlcpy_bytes(&mut program, CStr::from_ptr((*r.argv).cast()).to_bytes());
         libuv_proc::reovim_event_libuv_proc_init(
-            proc,
+            proc_ptr,
             proc_host::proc_hf::main_loop(),
             (&raw mut buf).cast(),
         );
@@ -151,13 +167,15 @@ fn run(r: &Request<'_>, proc: *mut c_void) -> (i32, Vec<u8>) {
             .byte_add(runtime::LOOP_EVENTS)
             .cast::<*mut q::Queue>();
         let events = q::reovim_multiqueue_new_child(queue);
-        proc.byte_add(crate::event::proc_host::EVENTS)
+        proc_ptr
+            .byte_add(crate::event::proc_host::EVENTS)
             .cast::<*mut q::Queue>()
             .write(events);
-        proc.byte_add(crate::event::proc_host::ARGV)
+        proc_ptr
+            .byte_add(crate::event::proc_host::ARGV)
             .cast::<*mut *mut u8>()
             .write(r.argv);
-        let status = child::reovim_event_proc_proc_spawn(proc, has_input, true, true);
+        let status = child::reovim_event_proc_proc_spawn(proc_ptr, has_input, true, true);
         let code = if status != 0 {
             loop_state::reovim_event_loop_loop_poll_events(proc_host::proc_hf::main_loop(), 0);
             if !r.silent {
@@ -238,8 +256,8 @@ pub(super) fn run_system(
         output,
         silent,
     };
-    let mut storage = vec![0u128; libuv_proc_host::OBJECT_SIZE.div_ceil(16)];
-    let result = run(&r, storage.as_mut_ptr().cast());
+    let mut storage = LibuvProcStorage::new();
+    let result = run(&r, &mut storage);
     #[cfg(windows)]
     windows::restore(windows);
     result
@@ -282,3 +300,15 @@ pub unsafe extern "C" fn reovim_os_system(
 /// # Safety
 /// Retains Neovim's `os_system` C entry point contract.
 pub use self::reovim_os_system as entry_os_system;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libuv_proc_storage_has_required_size_and_alignment() {
+        let mut storage = LibuvProcStorage::new();
+        assert!(storage.words.len() * core::mem::size_of::<u128>() >= libuv_proc_host::OBJECT_SIZE);
+        assert_eq!(storage.as_mut_ptr().addr() % 16, 0);
+    }
+}
