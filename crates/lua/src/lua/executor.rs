@@ -1945,15 +1945,13 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
         lua.pop(1);
         lua.register_raw_fn(GLOBALS, c"require", retired::nlua_require);
     }
-    retired::nlua_treesitter_init(state);
+    retired::nlua_treesitter_init(lua);
     super::stdlib::reovim_lua_std_add_stdlib(state, false);
     #[cfg(feature = "selftest")]
     register_function(state, -2, c"_rvi_selftest".as_ptr().cast(), crate::api::selftest::nlua_rvi_selftest);
-    let lua = LuaStack::from_raw(state);
     crate::lua::rvim_explorer::register_on_vim(lua);
     crate::lua::rvim_whichkey::register_on_vim(lua);
     super::treesitter::highlight::register_on_vim(lua);
-    let lua = LuaStack::from_raw(state);
     lua.get_field(-1, c"rvim");
     if lua.type_at(-1) == TABLE {
         lua.push_cclosure(rvim_load_embedded_stdlib, 0);

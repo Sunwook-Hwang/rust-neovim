@@ -58,21 +58,17 @@ pub extern "C-unwind" fn reovim_ts_parse_query(lua: LuaStack) -> i32 {
     push_ts_ptr(lua, query, TsMeta::Query);
     1
 }
-/// # Safety
-/// Native registrations stay live and operate on the library table atop the Lua stack.
-pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
-    // SAFETY: `state` is a live `lua_State*` with the library table at stack top;
-    // allocator callbacks are static.
-    let lua = unsafe {
-        let lua = LuaStack::from_raw(state);
+pub fn reovim_ts_register(lua: LuaStack) {
+    // SAFETY: Tree-sitter's global allocator hooks are static function pointers installed once
+    // during main-thread Lua state initialization.
+    unsafe {
         ts_set_allocator(
             retired::xmalloc,
             retired::xcalloc,
             retired::xrealloc,
             retired::xfree,
         );
-        lua
-    };
+    }
     for (idx, m) in retired::metas().iter().enumerate() {
         if lua.new_metatable(m.name) {
             for &(fname, func) in m.functions {
