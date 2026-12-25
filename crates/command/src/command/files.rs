@@ -1,15 +1,12 @@
 //! Ex file read/recovery/edit and shada controllers borrow current Native storage.
-use super::{
-    operations::cursor,
-    ranges::{Exarg, lines, live_buffer},
-};
+use super::ranges::{Exarg, lines, live_buffer};
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
 use reovim_base::option_text::OptionText;
 use reovim_features::ex_command::ExCommand;
-use reovim_state::typed_refs::buf;
+use reovim_state::typed_refs::{buf, win};
 #[inline(always)]
 fn ids() -> *const i32 {
     super::ex_docmd_retired::reovim_ex_file_ids.as_ptr()
@@ -17,7 +14,6 @@ fn ids() -> *const i32 {
 const ALTERNATE_READ: u8 = 97;
 use super::ranges::cur_buffer as buffer;
 use crate::command::ex_cmds_retired::retired_check_fname as check_name;
-use crate::storage::memline::native::ml_get as line;
 use crate::storage::memline::native::ml_recover as recover;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_file_ids[i]
@@ -101,17 +97,18 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
 }
 /// Drops the one line an empty buffer had before `:read` in Ex mode, if it is still empty.
 fn delete_former_empty_line(lnum: i32) {
-    // SAFETY: `lnum` is a line of the current buffer, whose text is NUL-terminated, and the
-    // cursor is the one of the current window.
-    unsafe {
-        if *line(lnum) == 0 && super::ex_docmd_retired::u_savedel(lnum, 1) == 1 {
-            super::ex_docmd_retired::ml_delete(lnum);
-            let p = cursor();
-            if (*p).line > 1 && (*p).line >= lnum {
-                (*p).line -= 1;
-            }
-            super::ex_docmd_retired::deleted_lines_mark(lnum, 1);
+    let is_empty = crate::storage::memline::native::with_buf_line(live_buffer(), lnum, |bytes| {
+        bytes.first().copied().unwrap_or(0) == 0
+    });
+    if is_empty && super::ex_docmd_retired::u_savedel(lnum, 1) == 1 {
+        super::ex_docmd_retired::ml_delete(lnum);
+        let mut win = crate::value::window::host::curwin_live_mut().expect("curwin is non-null");
+        let mut pos = win.read(win::CURSOR);
+        if pos.line > 1 && pos.line >= lnum {
+            pos.line -= 1;
+            win.write(win::CURSOR, pos);
         }
+        super::ex_docmd_retired::deleted_lines_mark(lnum, 1);
     }
 }
 /// # Safety
@@ -155,10 +152,12 @@ pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
     {
         return;
     }
-    // SAFETY: The current buffer is live.
     if e.cmdidx == id(5)
         && e.arg().is_empty()
-        && unsafe { super::ex_docmd_retired::bt_prompt(buffer()) }
+        && crate::storage::buffer::buffer_type_live(
+            live_buffer(),
+            crate::storage::buffer::BufferTypeKind::Prompt,
+        )
     {
         crate::message::emsg_cstr(c"cannot :edit a prompt buffer");
         return;
