@@ -50,7 +50,7 @@ enum Error {
     Retained,
 }
 #[cfg(unix)]
-use crate::ffi::libc_ext::{getgid, getuid};
+use crate::runtime_rs::uv::os::{getgid, getuid};
 fn message(e: Error) -> &'static CStr {
     retired::write_message(e as i32)
 }
@@ -70,8 +70,7 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
     };
     #[cfg(unix)]
     {
-        // SAFETY: `getuid`/`getgid` are POSIX queries with no pointer preconditions.
-        let (uid, gid) = unsafe { (u64::from(getuid()), u64::from(getgid())) };
+        let (uid, gid) = (u64::from(getuid()), u64::from(getgid()));
         if !info.is_writable_by_unix(uid, gid) {
             report_semsg(message(Error::NotWritable), &[FormatArg::Str(file)]);
             return false;
