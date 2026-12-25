@@ -472,7 +472,7 @@ impl GridLineState {
             self.first = start;
             self.last = start;
         }
-        self.clear_to = end.min(self.maxcol);
+        self.clear_to = end;
         self.bg_attr = bg;
         self.clear_attr = clear_attr;
     }
@@ -512,8 +512,8 @@ impl GridLineState {
     fn take_flush(&mut self) -> Option<GridLineFlush> {
         let grid = self.grid;
         self.grid = ptr::null_mut();
-        self.clear_to = self.last.max(self.clear_to);
-        assert!(self.clear_to <= self.maxcol);
+        // Cut here, not in `clear_end`: a mirrored line hangs over the edge with its other end.
+        self.clear_to = self.last.max(self.clear_to).min(self.maxcol);
         if self.first >= self.clear_to {
             return None;
         }
@@ -1450,6 +1450,7 @@ pub unsafe extern "C" fn grid_put_linebuf(
     // A window can be wider than its grid: the frames of a tab page entered while starting up keep
     // the width of an earlier 'columns'. What does not fit in the grid row is not drawn.
     let room = cols - coloff;
+    let (whole_end, whole_clear) = (end.min(cols), clear);
     col = col.min(room);
     end = end.min(room);
     clear = clear.min(room);
@@ -1469,15 +1470,20 @@ pub unsafe extern "C" fn grid_put_linebuf(
         });
         col -= 1;
     }
-    let (new_col, new_end, clear_start, clear) =
-        resolve_linebuf_ranges(col, end, clear, flags & SLF_RIGHTLEFT != 0);
-    col = new_col;
-    end = new_end;
-    if crate::value::mbyte::arabic_shaping() && end > col {
+    let rightleft = flags & SLF_RIGHTLEFT != 0;
+    if crate::value::mbyte::arabic_shaping() {
+        // The form of the last letter that is shown depends on its neighbour that is not.
+        let (first, last, _, _) = resolve_linebuf_ranges(col, whole_end, whole_clear, rightleft);
         with_grid_line(|s| {
-            line_do_arabic_shape_slice(&mut s.linebuf_chars[col as usize..end as usize]);
+            let last = (last as usize).min(s.linebuf_chars.len());
+            if let Some(row) = s.linebuf_chars.get_mut(first as usize..last) {
+                line_do_arabic_shape_slice(row);
+            }
         });
     }
+    let (new_col, new_end, clear_start, clear) = resolve_linebuf_ranges(col, end, clear, rightleft);
+    col = new_col;
+    end = new_end;
     if bg != 0 {
         combine_linebuf_bg(col as usize, end as usize, bg);
     }
@@ -2282,7 +2288,8 @@ mod tests {
         // What a window wider than the grid clears or mirrors past the last column is cut off.
         state.start(fake_grid, 2, 24, 40, 4, 5);
         state.clear_end(1, 75, 0, 0);
-        assert_eq!(state.clear_to, 35);
+        // Mirroring needs the whole width: the columns past the edge are at the other end then.
+        assert_eq!(state.prepare_mirror(), Some((1, 1, 75)));
         state.finish_mirror(10, 40, 80);
         let flushed = state.take_flush().expect("dirty line flushes");
         assert_eq!(
