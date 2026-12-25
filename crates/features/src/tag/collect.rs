@@ -197,6 +197,8 @@ fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8,
             a.regexp,
         );
         let record;
+        // The bytes of the record before its first NUL: its key in the table.
+        let key_len;
         if s.help_only {
             let name = core::slice::from_raw_parts(t.name, t.name_end.offset_from(t.name) as usize);
             let len = name.len();
@@ -205,7 +207,9 @@ fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8,
             ptr::copy_nonoverlapping(t.name, record, len);
             *record.add(len) = b'@';
             let lang = s.language.as_ptr();
-            ptr::copy_nonoverlapping(lang, record.add(len + 1), crate::text::length(lang) + 1);
+            let lang_len = crate::text::length(lang);
+            ptr::copy_nonoverlapping(lang, record.add(len + 1), lang_len + 1);
+            key_len = len + 1 + lang_len;
             let offset = if a.regexp { a.offset } else { 0 };
             let rank =
                 reovim_base::help_subject::match_rank(name, offset, !a.exact_case) + s.priority;
@@ -226,8 +230,10 @@ fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8,
                     record = crate::regex::alloc(len + 2).cast();
                     ptr::copy_nonoverlapping(command.add(2), record, len);
                     *record.add(len) = 0;
+                    key_len = len;
                 } else {
                     record = ptr::null_mut();
+                    key_len = 0;
                 }
                 s.search_pattern = false;
             } else {
@@ -235,6 +241,7 @@ fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8,
                 record = crate::regex::alloc(len + 2).cast();
                 ptr::copy_nonoverlapping(t.name, record, len);
                 *record.add(len) = 0;
+                key_len = len;
                 if *super::retired::state_ptr() & 16 != 0 {
                     s.search_pattern = reovim_base::option_values::SHOWFULLTAG.get();
                 }
@@ -251,9 +258,10 @@ fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8,
             }
             *record.add(prefix + 1) = 2;
             ptr::copy_nonoverlapping(s.line.as_ptr(), record.add(prefix + 2), line_len + 1);
+            key_len = prefix + 2 + line_len;
         }
         if !record.is_null() {
-            let key_len = crate::text::length(record);
+            debug_assert_eq!(key_len, crate::text::length(record));
             *hash = crate::reovim_hash_hash_len(record, key_len);
             let table = &raw mut s.tables[bucket];
             let item = crate::hashtab::reovim_hash_lookup_host(
@@ -266,7 +274,9 @@ fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8,
             if (*item).key.is_null() || (*item).key == crate::hashtab::removed() {
                 crate::hashtab::reovim_hash_add_item_full(table, item, record, *hash);
                 let array = &raw mut s.arrays[bucket];
-                crate::garray::reovim_ga_grow(array, 1);
+                if (*array).len >= (*array).maxlen {
+                    crate::garray::reovim_ga_grow(array, 1);
+                }
                 *(*array).data.cast::<*mut u8>().add((*array).len as usize) = record;
                 (*array).len += 1;
                 s.count += 1;

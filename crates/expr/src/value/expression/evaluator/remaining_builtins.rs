@@ -302,7 +302,7 @@ pub(crate) fn reovim_remaining_expand(args: &mut [Value; 3], result: &mut Value)
                     let mut output = ValueMut::from_value(result);
                     if let Some(mut list) = output.alloc_list(matches.len() as isize) {
                         for name in matches {
-                            list.append_bytes(name.to_bytes());
+                            list.append_bytes(name);
                         }
                     }
                 });

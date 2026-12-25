@@ -137,7 +137,7 @@ pub(crate) fn expand_tags(names: bool, pattern: &CStr) -> Option<FoundNames> {
         for index in 0..count as usize {
             let record = *records.add(index);
             if names || status != 1 {
-                found.push(CStr::from_ptr(record.cast()).to_bytes());
+                found.push_text(CStr::from_ptr(record.cast()));
                 continue;
             }
             let mut tag = Pointers::default();

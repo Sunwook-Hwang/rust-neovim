@@ -41,6 +41,13 @@ impl FoundNames {
         self.push_with(|text| text.extend_from_slice(name));
     }
 
+    /// Adds `name` at the end; its NUL is copied with it.
+    pub fn push_text(&mut self, name: &CStr) {
+        let start = self.text.len();
+        self.text.extend_from_slice(name.to_bytes_with_nul());
+        self.places.push(start..start + name.count_bytes());
+    }
+
     /// Adds what `write` puts at the end of the text as the last name.
     pub fn push_with(&mut self, write: impl FnOnce(&mut Vec<u8>)) {
         let start = self.text.len();
@@ -100,6 +107,15 @@ impl FoundNames {
         self.places.iter().map(|place| self.name(place))
     }
 
+    /// The bytes of the names, each up to its first NUL. Cheaper than `names()`, which looks at
+    /// every byte once more to make a C string.
+    pub fn texts(&self) -> impl ExactSizeIterator<Item = &[u8]> {
+        self.places.iter().map(|place| {
+            let rest = &self.text[place.start..];
+            &rest[..memchr::memchr(0, rest).unwrap_or(place.len())]
+        })
+    }
+
     fn name(&self, place: &Range<usize>) -> &CStr {
         CStr::from_bytes_until_nul(&self.text[place.start..=place.end])
             .expect("a NUL is after every name")
@@ -109,6 +125,13 @@ impl FoundNames {
     pub fn last_mut(&mut self) -> Option<&mut [u8]> {
         let place = self.places.last()?.clone();
         Some(&mut self.text[place])
+    }
+
+    /// Every byte that was added for the name at `index`, NULs too.
+    pub fn added(&self, index: usize) -> Option<&[u8]> {
+        self.places
+            .get(index)
+            .map(|place| &self.text[place.clone()])
     }
 
     /// The names with every byte that was added, NULs too.
@@ -198,6 +221,8 @@ mod tests {
         let mut names = found(&["set", "", "abs"]);
         names.sort_by(|left, right| left.cmp(right));
         assert_eq!(names.iter().collect::<Vec<_>>(), [&b""[..], b"abs", b"set"]);
+        names.push_text(c"tab");
+        assert_eq!(names.names().last(), Some(c"tab"));
         names.arrange([2, 0]);
         assert_eq!(names.iter().collect::<Vec<_>>(), [&b"set"[..], b""]);
         assert_eq!((names.len(), names.is_empty()), (2, false));
@@ -231,7 +256,8 @@ mod tests {
         names.arrange([1, 0]);
         assert_eq!(names.names().collect::<Vec<_>>(), [c"b", c"tag"]);
         assert_eq!((names.get(1), names.get(2)), (Some(c"tag"), None));
-        assert_eq!(names.iter().nth(1), Some(&b"tag\0f\0file"[..]));
+        assert_eq!(names.added(1), Some(&b"tag\0f\0file"[..]));
+        assert_eq!(names.texts().collect::<Vec<_>>(), [&b"b"[..], b"tag"]);
     }
 
     #[test]

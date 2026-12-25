@@ -940,10 +940,10 @@ fn completed_line() -> CString {
 /// Lends the matches of `xp` to `read`.
 fn with_matches<R>(
     xp: &Expand,
-    read: impl FnOnce(&mut dyn ExactSizeIterator<Item = &CStr>) -> R,
+    read: impl FnOnce(&mut dyn ExactSizeIterator<Item = &[u8]>) -> R,
 ) -> R {
     match xp.matches() {
-        Some(found) => read(&mut found.names()),
+        Some(found) => read(&mut found.texts()),
         None => read(&mut core::iter::empty()),
     }
 }
@@ -1617,7 +1617,7 @@ pub(crate) fn expand_one(
                 _ => b"",
             };
             let separator = if options & 4 != 0 { b'\n' } else { b' ' };
-            let names: Vec<&[u8]> = found.names().map(CStr::to_bytes).collect();
+            let names: Vec<&[u8]> = found.texts().collect();
             result =
                 CString::from_vec_with_nul(join_matches_with_prefix(&names, prefix, separator))
                     .ok();
@@ -3040,12 +3040,13 @@ safe_export!(reovim_showmatches_oneline, (xp:&Expand,found:&FoundNames,lines:i32
         let current = xp.context.get();
         if current == expand::TAGS_LISTFILES {
             // The name of the tag, its kind and its file, with a NUL after each of the first two.
-            let mut parts = found.iter().nth(index).unwrap_or_default().splitn(3,|&byte| byte == 0);
-            crate::message::msg_outtrans_bytes(parts.next().unwrap_or_default(),crate::options::COMPLETION_DIRECTORY_HIGHLIGHT,false);
+            let listed = found.added(index).unwrap_or_default();
+            let name = &listed[..memchr::memchr(0,listed).unwrap_or(listed.len())];
+            crate::message::msg_outtrans_bytes(name,crate::options::COMPLETION_DIRECTORY_HIGHLIGHT,false);
             crate::message::reovim_msg_advance(width+1);
-            crate::message::msg_puts_bytes(parts.next().unwrap_or_default());
+            crate::message::msg_puts_bytes(listed.get(name.len()+1..name.len()+2).unwrap_or_default());
             crate::message::reovim_msg_advance(width+3);
-            crate::message::msg_outtrans_long_bytes(parts.next().unwrap_or_default(),crate::options::COMPLETION_DIRECTORY_HIGHLIGHT);
+            crate::message::msg_outtrans_long_bytes(listed.get(name.len()+3..).unwrap_or_default(),crate::options::COMPLETION_DIRECTORY_HIGHLIGHT);
             break;
         }
         for _ in 0..width-previous_width { crate::message::reovim_msg_putchar(b' ' as i32); }

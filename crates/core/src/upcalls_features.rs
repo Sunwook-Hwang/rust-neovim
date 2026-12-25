@@ -88,7 +88,7 @@ unsafe extern "Rust" {
     ) -> reovim_base::found_names::FoundNames;
 }
 /// Takes the matches of one completion, which are lent for the call.
-pub type ReceiveMatches<'r> = dyn FnMut(&mut dyn ExactSizeIterator<Item = &core::ffi::CStr>) + 'r;
+pub type ReceiveMatches<'r> = dyn FnMut(&mut dyn ExactSizeIterator<Item = &[u8]>) + 'r;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     #[cfg(not(test))]

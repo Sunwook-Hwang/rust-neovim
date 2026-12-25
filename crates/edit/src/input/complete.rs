@@ -8596,11 +8596,7 @@ fn get_next_default_completion(
 
 fn get_next_cmdline_completion() {
     if let Some(found) = host::expand_cmdline(compl_pattern().size) {
-        add_wild_matches(
-            found.names().map(CStr::to_bytes),
-            CompleteSlashMode::Default,
-            false,
-        );
+        add_wild_matches(found.texts(), CompleteSlashMode::Default, false);
     }
 }
 

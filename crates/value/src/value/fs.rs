@@ -1240,7 +1240,7 @@ filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
         crate::upcalls_features::reovim_upcall_feat_cmp_expand_matches(files, pattern, options, &mut |matches| {
             list_alloc_ret(result, matches.len() as isize);
             for file in matches {
-                list_append_string((*result).list_ptr(), file.as_ptr().cast(), -1);
+                list_append_string((*result).list_ptr(), file.as_ptr(), file.len() as isize);
             }
         });
     }

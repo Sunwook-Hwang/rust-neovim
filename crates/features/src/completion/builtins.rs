@@ -227,7 +227,7 @@ pub fn getcompletion(args: &[Value], ret: &mut Value) {
     expand_one(xp, &pattern, None, options, 8);
     with_matches(xp, |matches| {
         if let Some(mut list) = ret.alloc_list(matches.len() as isize) {
-            matches.for_each(|name| list.append_bytes(name.to_bytes()));
+            matches.for_each(|name| list.append_bytes(name));
         }
     });
 }
@@ -258,7 +258,7 @@ pub fn cmdcomplete_info(ret: &mut Value) {
     info.add_number(b"selected", i64::from(xp.selected.get()));
     with_matches(xp, |matches| {
         info.add_new_list(b"matches", matches.len() as isize, |list| {
-            matches.for_each(|name| list.append_bytes(name.to_bytes()));
+            matches.for_each(|name| list.append_bytes(name));
         });
     });
 }
