@@ -89,10 +89,10 @@ unsafe fn reovim_viml_reader_line(reader: &mut Reader) -> Line {
 }
 /// # Safety
 /// Position is on the final buffered line, or at its successor before obtaining a new line.
-pub(crate) unsafe fn reovim_viml_remaining_line(state: &mut State) -> Option<(Line, usize)> {
+pub(crate) unsafe fn reovim_viml_remaining_line(state: &mut State) -> Option<(&[u8], usize)> {
     // SAFETY: Caller guarantees `state` is initialized and `state.position` is at the end of buffered lines.
     unsafe {
-        let mut line = if state.position.line == state.reader.lines.size {
+        let line = if state.position.line == state.reader.lines.size {
             reovim_viml_reader_line(&mut state.reader)
         } else {
             *state
@@ -108,9 +108,13 @@ pub(crate) unsafe fn reovim_viml_remaining_line(state: &mut State) -> Option<(Li
             return None;
         }
         let full_size = line.size;
-        line.data = line.data.add(state.position.column);
-        line.size = line.size.wrapping_sub(state.position.column);
-        Some((line, full_size))
+        let rem_len = line.size.saturating_sub(state.position.column);
+        let bytes = if rem_len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(line.data.add(state.position.column), rem_len)
+        };
+        Some((bytes, full_size))
     }
 }
 /// # Safety

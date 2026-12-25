@@ -81,15 +81,23 @@ pub(crate) fn reovim_viml_scale(num: f64, base: u8, exponent: u64, negative: boo
     }
     result
 }
-/// # Safety
-/// The caller initializes remaining span/payload fields before reading them.
-pub(crate) unsafe fn reovim_viml_new_node(kind: i32) -> *mut Node {
-    // SAFETY: `xmalloc` returns valid storage for `Node` which we initialize with `kind` and null links.
+pub(crate) fn reovim_viml_new_node(kind: i32) -> *mut Node {
+    // SAFETY: `xmalloc` returns valid storage for `Node`, which we fully initialize before returning.
     unsafe {
         let node = crate::allocation::xmalloc(size_of::<Node>()).cast::<Node>();
-        ptr::write(ptr::addr_of_mut!((*node).kind), kind);
-        ptr::write(ptr::addr_of_mut!((*node).children), ptr::null_mut());
-        ptr::write(ptr::addr_of_mut!((*node).next), ptr::null_mut());
+        ptr::write(
+            node,
+            Node {
+                kind,
+                children: ptr::null_mut(),
+                next: ptr::null_mut(),
+                start: Position { line: 0, column: 0 },
+                length: 0,
+                data: Data {
+                    raw: [MaybeUninit::new(0); 3],
+                },
+            },
+        );
         node
     }
 }

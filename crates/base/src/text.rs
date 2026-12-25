@@ -776,8 +776,15 @@ fn parse_number_bytes<const BASE: u64>(
     (offset, value, overflowed)
 }
 
+/// `vim_str2nr()` on a slice: the prefix character (0 for decimal), the length, the unsigned
+/// value, whether a `-` stands first and whether the value was cut to `u64::MAX`. `None` when
+/// `strict` and a letter or digit follows the number.
 #[inline]
-fn str2nr_bytes(bytes: &[u8], what: i32, strict: bool) -> Option<(i32, usize, u64, bool, bool)> {
+pub fn str2nr_bytes(
+    bytes: &[u8],
+    what: i32,
+    strict: bool,
+) -> Option<(i32, usize, u64, bool, bool)> {
     const BIN: i32 = 1;
     const OCT: i32 = 2;
     const HEX: i32 = 4;
