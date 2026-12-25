@@ -57,13 +57,10 @@ pub(crate) fn reovim_tag_option_reference(id: i32) -> bool {
 }
 #[allow(dead_code)]
 pub(crate) fn reovim_tag_free_all() {
-    // SAFETY: Editor teardown runs on the main thread with live/null `curwin`.
-    unsafe {
-        super::retired::clear_tag_fnames();
-        if !(*super::retired::curwin_ptr()).is_null() {
-            super::controller::free_cache();
-        }
-        super::files::reovim_tag_free_match();
-        super::retired::with_preview_tag(|tag| tag.name = None);
+    super::retired::clear_tag_fnames();
+    if crate::value::window::host::curwin_live().is_some() {
+        super::controller::free_cache();
     }
+    super::files::reovim_tag_free_match();
+    super::retired::with_preview_tag(|tag| tag.name = None);
 }

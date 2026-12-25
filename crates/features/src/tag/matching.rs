@@ -56,14 +56,15 @@ fn unpack_tag_record_in_place(record: &mut [u8]) {
 }
 
 #[inline]
-fn folded(a: *const u8, b: *const u8, n: usize) -> i32 {
-    // SAFETY: Caller guarantees `a` and `b` are readable for at least `n` bytes or NUL-terminated.
+fn folded(a: &[u8], b: &[u8]) -> i32 {
+    // SAFETY: `a` and `b` are valid Rust byte slices and `utf8proc_decompose_char` matches the
+    // expected `Decompose` ABI.
     unsafe {
         crate::text_unicode::reovim_text_utf_compare(
-            a,
-            b,
-            n,
-            n,
+            a.as_ptr(),
+            b.as_ptr(),
+            a.len(),
+            b.len(),
             FOLD_FLAGS,
             utf8proc_decompose_char,
         )
@@ -77,10 +78,9 @@ pub(crate) fn reovim_tag_parse_candidate(
 ) -> i32 {
     // SAFETY: `s.line` and `s.pattern` buffers are live main-thread tag buffers.
     unsafe {
-        let pattern = &raw mut s.pattern;
         let line_ptr = s.line.as_mut_ptr();
         let status;
-        if (*pattern).head_len != 0 {
+        if s.pattern.head_len != 0 {
             *t = Pointers::default();
             t.name = line_ptr;
             t.name_end = crate::text_unicode::entry_vim_strchr(line_ptr, i32::from(b'\t'));
@@ -89,26 +89,27 @@ pub(crate) fn reovim_tag_parse_candidate(
             }
             let raw_name_len = t.name_end.offset_from(t.name) as i32;
             let mut n = clamp_tag_length(raw_name_len, reovim_base::option_values::TAGLENGTH.get());
-            if s.flags & 4 != 0 && (*pattern).head_len < n {
-                n = (*pattern).head_len;
-            } else if s.state == 1 && (*pattern).head_len != n {
+            if s.flags & 4 != 0 && s.pattern.head_len < n {
+                n = s.pattern.head_len;
+            } else if s.state == 1 && s.pattern.head_len != n {
                 return 4;
             }
+            let name_slice = core::slice::from_raw_parts(t.name, n as usize);
+            let head_slice =
+                core::slice::from_raw_parts(s.pattern.head, s.pattern.head_len as usize);
+            let head_prefix = &head_slice[..head_slice.len().min(n as usize)];
             if s.state == 2 {
                 let c = initial_sort_char(*t.name, a.sorted_case);
                 if c < i.low_char || c > i.high_char {
                     a.sort_error = true;
                 }
                 let mut cmp = if a.sorted_case {
-                    super::compare(t.name, (*pattern).head, n as usize)
+                    super::compare(t.name, s.pattern.head, n as usize)
                 } else {
-                    let name_slice = core::slice::from_raw_parts(t.name, n as usize);
-                    let head_slice =
-                        core::slice::from_raw_parts((*pattern).head, (*pattern).head_len as usize);
                     compare_c_prefix(name_slice, head_slice, n as usize) as i32
                 };
                 if cmp == 0 {
-                    cmp = n.cmp(&(*pattern).head_len) as i32;
+                    cmp = n.cmp(&s.pattern.head_len) as i32;
                 }
                 if cmp == 0 {
                     s.state = 3;
@@ -130,14 +131,14 @@ pub(crate) fn reovim_tag_parse_candidate(
                 }
                 return 3;
             } else if s.state == 3 {
-                if folded(t.name, (*pattern).head, n as usize) != 0 {
+                if folded(name_slice, head_prefix) != 0 {
                     s.state = 4;
                 } else {
                     i.current = i.used;
                 }
                 return 4;
             } else if s.state == 4 {
-                if folded(t.name, (*pattern).head, n as usize) != 0 {
+                if folded(name_slice, head_prefix) != 0 {
                     return if s.file.as_ref().map_or(0, super::stream::TagReader::tell) > i.matched
                     {
                         3
@@ -145,7 +146,7 @@ pub(crate) fn reovim_tag_parse_candidate(
                         4
                     };
                 }
-            } else if folded(t.name, (*pattern).head, n as usize) != 0 {
+            } else if folded(name_slice, head_prefix) != 0 {
                 return 4;
             }
             t.filename = t.name_end.add(1);
@@ -169,15 +170,14 @@ pub(crate) fn reovim_tag_match_candidate(
 ) -> bool {
     // SAFETY: Caller guarantees `t` and tag name/pattern buffers are valid.
     unsafe {
-        let pattern = &raw mut s.pattern;
         let raw_name_len = (*t).name_end.offset_from((*t).name) as i32;
         let n = clamp_tag_length(raw_name_len, reovim_base::option_values::TAGLENGTH.get());
         let mut matched = false;
-        if (*pattern).len == n {
+        if s.pattern.len == n {
             let name_slice = core::slice::from_raw_parts((*t).name, n as usize);
-            let pat_slice = core::slice::from_raw_parts((*pattern).pattern, n as usize);
-            if (*pattern).matched.ic {
-                matched = folded((*t).name, (*pattern).pattern, n as usize) == 0;
+            let pat_slice = core::slice::from_raw_parts(s.pattern.pattern, n as usize);
+            if s.pattern.matched.ic {
+                matched = folded(name_slice, pat_slice) == 0;
                 if matched {
                     a.exact_case = compare_c_prefix(name_slice, pat_slice, n as usize).is_eq();
                 }
@@ -186,24 +186,24 @@ pub(crate) fn reovim_tag_match_candidate(
             }
         }
         a.regexp = false;
-        if !matched && !(*pattern).matched.prog.is_null() {
+        if !matched && !s.pattern.matched.prog.is_null() {
             let saved = *(*t).name_end;
             *(*t).name_end = 0;
             matched = crate::regex::boundaries::reovim_regex_exec(
-                ptr::addr_of_mut!((*pattern).matched),
+                &raw mut s.pattern.matched,
                 (*t).name,
                 0,
             );
             if matched {
-                a.offset = (*pattern).matched.start[0].offset_from((*t).name) as i32;
-                if (*pattern).matched.ic {
-                    (*pattern).matched.ic = false;
+                a.offset = s.pattern.matched.start[0].offset_from((*t).name) as i32;
+                if s.pattern.matched.ic {
+                    s.pattern.matched.ic = false;
                     a.exact_case = crate::regex::boundaries::reovim_regex_exec(
-                        ptr::addr_of_mut!((*pattern).matched),
+                        &raw mut s.pattern.matched,
                         (*t).name,
                         0,
                     );
-                    (*pattern).matched.ic = true;
+                    s.pattern.matched.ic = true;
                 }
             }
             *(*t).name_end = saved;

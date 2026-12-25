@@ -1,6 +1,6 @@
 //! Tag stack storage reuses canonical marks and Rust value/container owners.
 use crate::safe_facade::{DictMut, ListRef, TypvalKind, TypvalRef};
-use crate::value::{self, Dict, List, abi_types::MarkView, mbyte::Position};
+use crate::value::{self, Dict, abi_types::MarkView, mbyte::Position};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -106,16 +106,13 @@ fn dict_text(d: *mut Dict, key: &CStr, hash: usize) -> Option<CString> {
     }
 }
 
-fn add_list(window: WindowId, list: *mut List) {
-    // SAFETY: `list`, when non-null, is a valid `list_T` on the editor main thread.
-    unsafe {
-        let Some(list_ref) = ListRef::from_ptr(list) else {
-            return;
+fn add_list(window: WindowId, list_ref: ListRef<'_>) {
+    for tv in list_ref.iter() {
+        let Some(d) = tv.as_dict_ptr() else {
+            continue;
         };
-        for tv in list_ref.iter() {
-            let Some(d) = tv.as_dict_ptr() else {
-                continue;
-            };
+        // SAFETY: `d` is a live `Dict*` from `list_ref` on the editor main thread.
+        unsafe {
             let from = value::dict_find_known(d, c"from".as_ptr().cast(), 4, FROM_HASH);
             if from.is_null() {
                 continue;
@@ -188,11 +185,11 @@ pub(crate) fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action: i32) 
         if action == i32::from(b't') {
             window.with_tags(|tags| tags.truncate_at_index());
         }
-        if !list.is_null() {
+        if let Some(list_ref) = ListRef::from_ptr(list) {
             if action == i32::from(b'r') {
                 window.with_tags(|tags| tags.clear());
             }
-            add_list(window, list);
+            add_list(window, list_ref);
             window.with_tags(|tags| tags.set_index(tags.len()));
         }
         1
