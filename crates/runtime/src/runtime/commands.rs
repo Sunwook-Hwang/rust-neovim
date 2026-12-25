@@ -97,37 +97,38 @@ pub(crate) fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
 }
 
 fn reovim_cmd_source(name: &CStr, e: Option<&Exarg>) {
-    // SAFETY: `name` is a valid `CStr` and FFI calls run on the main editor thread.
-    unsafe {
-        if let Some(e) = e {
-            if !name.is_empty() && e.addr_count > 0 {
-                retired::source_command_error(0, None);
-                return;
-            }
-            if name.is_empty() {
-                if e.forceit != 0 {
-                    retired::source_command_error(1, None);
-                } else {
-                    super::engine::reovim_do_source_ext(None, false, 0, None, Some(e), false, None);
-                }
-                return;
-            }
+    if let Some(e) = e {
+        if !name.is_empty() && e.addr_count > 0 {
+            retired::source_command_error(0, None);
+            return;
+        }
+        if name.is_empty() {
             if e.forceit != 0 {
-                let direct = reovim_base::editor_globals::global_busy() != 0
-                    || reovim_base::editor_globals::listcmd_busy()
-                    || !e.nextcmd.is_null()
+                retired::source_command_error(1, None);
+            } else {
+                super::engine::reovim_do_source_ext(None, false, 0, None, Some(e), false, None);
+            }
+            return;
+        }
+        if e.forceit != 0 {
+            let busy = reovim_base::editor_globals::global_busy() != 0
+                || reovim_base::editor_globals::listcmd_busy()
+                || !e.nextcmd.is_null();
+            // SAFETY: `name` is a valid NUL-terminated `CStr` and `e.cstack` is the active Ex cstack on the main thread.
+            unsafe {
+                let direct = busy
                     || crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())
                         >= 0;
                 reovim_edit::input::buffer::reovim_openscript(
                     name.as_ptr().cast_mut().cast(),
                     direct,
                 );
-                return;
             }
+            return;
         }
-        if super::engine::reovim_do_source_ext(Some(name), false, 0, None, None, false, None) == 0 {
-            retired::source_command_error(2, Some(name));
-        }
+    }
+    if super::engine::reovim_do_source_ext(Some(name), false, 0, None, None, false, None) == 0 {
+        retired::source_command_error(2, Some(name));
     }
 }
 
@@ -139,17 +140,19 @@ pub(crate) fn reovim_ex_source(e: *mut Exarg) {
 }
 
 pub(crate) fn reovim_ex_options() {
-    // SAFETY: Main-thread `:options` command reading global `cmdmod` and sourcing `optwin.lua`.
+    let mut modifiers = [0u8; 500];
+    // SAFETY: `modifiers` is a 500-byte zeroed buffer and `CMDMOD` points to global `cmdmod` on the main thread.
     unsafe {
-        let mut modifiers = [0u8; 500];
         crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
             modifiers.as_mut_ptr(),
             CMDMOD.cast(),
             &mut false,
         );
-        crate::environment::reovim_os_setenv(c"OPTWIN_CMD".as_ptr().cast(), modifiers.as_ptr(), 1);
-        reovim_cmd_source(OPTIONS_SCRIPT, None);
     }
+    if let Ok(value) = CStr::from_bytes_until_nul(&modifiers) {
+        crate::environment::access::os_setenv(c"OPTWIN_CMD", value, true);
+    }
+    reovim_cmd_source(OPTIONS_SCRIPT, None);
 }
 
 /// Opens a buffered stdio stream for `:source`, or returns null on failure.

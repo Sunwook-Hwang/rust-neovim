@@ -210,7 +210,7 @@ pub(super) fn script_id_error(value: Option<&CStr>) {
 
 pub(super) fn script_message(index: i32) -> *mut u8 {
     const MESSAGES: &[Option<&core::ffi::CStr>] = &[
-        Some(c"anonymous :source (script id %d)"),
+        None,
         Some(c"modeline"),
         Some(c"--cmd argument"),
         Some(c"-c argument"),
@@ -219,7 +219,7 @@ pub(super) fn script_message(index: i32) -> *mut u8 {
         None,
         Some(c"changed window size"),
         Some(c"Lua"),
-        Some(c"API client (channel id %llu)"),
+        None,
         Some(c"anonymous :source"),
     ];
     MESSAGES[index as usize].map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast())

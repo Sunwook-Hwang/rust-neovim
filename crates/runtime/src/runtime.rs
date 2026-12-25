@@ -235,13 +235,12 @@ fn reovim_stacktrace_push_item(
 pub(crate) fn reovim_stacktrace_create() -> *mut List {
     // SAFETY: `exestack` is valid on the main thread.
     unsafe {
-        let list = value::reovim_tv_list_alloc((*exestack.get()).len as isize);
-        let mut idx = 0;
-        while idx < (*exestack.get()).len {
-            let entry = *(*exestack.get())
-                .data
-                .cast::<StackEntry>()
-                .add(idx as usize);
+        let entries = core::slice::from_raw_parts(
+            (*exestack.get()).data.cast::<StackEntry>(),
+            (*exestack.get()).len as usize,
+        );
+        let list = value::reovim_tv_list_alloc(entries.len() as isize);
+        for &entry in entries {
             match entry.kind {
                 1 => reovim_stacktrace_push_item(
                     &mut *list,
@@ -283,7 +282,6 @@ pub(crate) fn reovim_stacktrace_create() -> *mut List {
                 }
                 _ => {}
             }
-            idx += 1;
         }
         list
     }

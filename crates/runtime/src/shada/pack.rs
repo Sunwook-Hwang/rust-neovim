@@ -431,15 +431,15 @@ fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
 }
 
 pub(super) fn reovim_shada_pack_entry(out: &mut Packer, e: &mut Entry, limit: usize) -> i32 {
-    // SAFETY: `e` is a valid `Entry` and `out` is an initialized `Packer`.
-    unsafe {
-        let mut payload = MsgPackVec::new();
-        if !pack_payload(&mut payload, e) {
-            return 3;
-        }
-        let bytes = payload.as_slice();
-        if pack_within_limit(bytes.len(), limit) {
-            let header = encode_entry_header(e.kind_u64(), e.timestamp, bytes.len());
+    let mut payload = MsgPackVec::new();
+    if !pack_payload(&mut payload, e) {
+        return 3;
+    }
+    let bytes = payload.as_slice();
+    if pack_within_limit(bytes.len(), limit) {
+        let header = encode_entry_header(e.kind_u64(), e.timestamp, bytes.len());
+        // SAFETY: `out` is an initialized `Packer` with `cursor <= end` and a valid `flush` callback.
+        unsafe {
             if buffer_needs_flush(out.end.offset_from(out.cursor)) {
                 (out.flush)(out);
             }
@@ -447,12 +447,12 @@ pub(super) fn reovim_shada_pack_entry(out: &mut Packer, e: &mut Entry, limit: us
             if !bytes.is_empty() {
                 packer::reovim_rpc_mpack_raw(bytes.as_ptr(), bytes.len(), out);
             }
-            if out.integer != 0 {
-                return 2;
-            }
         }
-        0
+        if out.integer != 0 {
+            return 2;
+        }
     }
+    0
 }
 
 fn encode_entries_to_api_string(entries: &mut [Entry]) -> ApiString {
