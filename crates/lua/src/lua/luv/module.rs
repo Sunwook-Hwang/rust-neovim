@@ -1,8 +1,8 @@
 //! Module registration and Lua-owned event loop cleanup.
 
 use super::{
-    HandleKind, LuvStack, REGISTRY, context, fs, fs_event, fs_poll, handle, hooks, pipe, process,
-    req, signal, stream, tty,
+    HandleKind, LuvStack, REGISTRY, fs, fs_event, fs_poll, handle, hooks, pipe, process, req,
+    signal, stream, tty,
 };
 use crate::runtime_rs::uv::{luv_handle, luv_loop};
 use core::{ffi::c_void, ptr};
@@ -18,11 +18,10 @@ unsafe extern "C-unwind" fn close_walk(handle: *mut c_void, _: *mut c_void) {
 }
 
 fn loop_gc(s: LuvStack) -> i32 {
-    // SAFETY: The active userdata owns the loop recorded in this Lua registry.
-    unsafe {
-        let ctx = context(s);
-        let loop_ = (*ctx).loop_;
-        if !loop_.is_null() {
+    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
+    if !loop_.is_null() {
+        // SAFETY: The active userdata owns the loop recorded in this Lua registry.
+        unsafe {
             luv_loop::walk(loop_, close_walk, ptr::null_mut());
             while luv_loop::close(loop_) != 0 {
                 luv_loop::run(loop_, 0);

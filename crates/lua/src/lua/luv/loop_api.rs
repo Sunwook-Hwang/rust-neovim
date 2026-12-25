@@ -9,7 +9,7 @@ use crate::ffi::{libc_ext, libuv};
 use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_loop;
 
-use super::{FUNCTION, LuvStack, NIL, RawHandle, SafeMethod, context, handle};
+use super::{FUNCTION, LuvStack, NIL, RawHandle, SafeMethod, handle};
 
 const UV_RUN_DEFAULT: i32 = 0;
 const UV_RUN_ONCE: i32 = 1;
@@ -58,21 +58,22 @@ fn luv_loop_configure(s: LuvStack) -> i32 {
     } else {
         None
     };
-    // SAFETY: `s.raw()` is a live Lua state; `context` owns its `loop_`.
+    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
+    // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`.
     let ret = unsafe {
         match signal {
-            Some(sig) => libuv::uv_loop_configure((*context(s)).loop_, UV_LOOP_BLOCK_SIGNAL, sig),
-            None => libuv::uv_loop_configure((*context(s)).loop_, UV_METRICS_IDLE_TIME),
+            Some(sig) => libuv::uv_loop_configure(loop_, UV_LOOP_BLOCK_SIGNAL, sig),
+            None => libuv::uv_loop_configure(loop_, UV_METRICS_IDLE_TIME),
         }
     };
     s.push_result(ret)
 }
 
 fn loop_print_handles(s: LuvStack, op: unsafe extern "C" fn(*mut c_void, *mut c_void)) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state; `op` writes to stderr.
+    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
+    // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`; `op` writes to stderr.
     unsafe {
-        let ctx = context(s);
-        op((*ctx).loop_, libc_ext::stderr);
+        op(loop_, libc_ext::stderr);
     }
     0
 }
@@ -91,19 +92,21 @@ fn luv_run(s: LuvStack) -> i32 {
     } else {
         s.check_option(1, &[c"default", c"once", c"nowait"])
     };
-    // SAFETY: `s.raw()` is a valid Lua state; `context` owns its `loop_` and `mode`.
-    let ret = unsafe {
-        let ctx = context(s);
-        if (*ctx).mode != -1 {
-            s.push_nil();
-            s.push_cstr(c"loop already running");
-            return 2;
+    let Some(loop_) = super::with_ctx_mut(s, |ctx| {
+        if ctx.mode != -1 {
+            None
+        } else {
+            ctx.mode = mode;
+            Some(ctx.loop_)
         }
-        (*ctx).mode = mode;
-        let ret = luv_loop::run((*ctx).loop_, mode);
-        (*ctx).mode = -1;
-        ret
+    }) else {
+        s.push_nil();
+        s.push_cstr(c"loop already running");
+        return 2;
     };
+    // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`.
+    let ret = unsafe { luv_loop::run(loop_, mode) };
+    super::with_ctx_mut(s, |ctx| ctx.mode = -1);
     if ret < 0 {
         return s.push_error(ret);
     }
@@ -131,13 +134,15 @@ fn luv_loop_mode(s: LuvStack) -> i32 {
 }
 
 fn loop_const_query<R>(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> R) -> R {
-    // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
-    unsafe { op((*context(s)).loop_) }
+    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
+    // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`.
+    unsafe { op(loop_) }
 }
 
 fn loop_mut_op<R>(s: LuvStack, op: unsafe extern "C" fn(*mut c_void) -> R) -> R {
-    // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
-    unsafe { op((*context(s)).loop_) }
+    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
+    // SAFETY: `loop_` is the live event loop owned by this Lua VM's `LuvCtx`.
+    unsafe { op(loop_) }
 }
 
 fn luv_loop_alive(s: LuvStack) -> i32 {
@@ -211,9 +216,10 @@ fn luv_walk(s: LuvStack) -> i32 {
     s.set_top(1);
     s.get_registry_field(c"LUV_HANDLES");
     let l = s.raw();
+    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
     // SAFETY: libuv calls walk_cb synchronously. The caller stack roots both
     // the function at index 1 and the handle registry table at index 2.
-    unsafe { luv_loop::walk((*context(s)).loop_, walk_cb, l.cast()) };
+    unsafe { luv_loop::walk(loop_, walk_cb, l.cast()) };
     0
 }
 
@@ -236,8 +242,9 @@ fn luv_metrics_info(s: LuvStack) -> i32 {
         events_waiting: 0,
         reserved: [core::ptr::null_mut(); 13],
     };
+    let loop_ = super::with_ctx(s, |ctx| ctx.loop_);
     // SAFETY: `UvMetrics` matches libuv's `uv_metrics_t` layout (3 u64 + 13 ptrs).
-    let ret = unsafe { libuv::uv_metrics_info((*context(s)).loop_, (&raw mut m).cast()) };
+    let ret = unsafe { libuv::uv_metrics_info(loop_, (&raw mut m).cast()) };
     if ret < 0 {
         return s.push_error(ret);
     }
