@@ -1,7 +1,6 @@
 //! Intrusive parent/child event queues, synchronized by the caller.
 //! Counters retain the Native convention (including child registration).
 use core::{cell::Cell, ffi::c_void, mem, ptr};
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
 
 const ITEM_FREELIST_CAP: usize = 64;
 
@@ -159,47 +158,44 @@ unsafe fn append(head: *mut Node, node: *mut Node) {
     }
 }
 
-unsafe fn init_queue(
-    q: *mut Queue,
+fn alloc_queue(
     parent: *mut Queue,
     on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>,
     data: *mut c_void,
-) {
-    // SAFETY: `q` points to freshly allocated writable `Queue` storage.
+) -> *mut Queue {
+    let q = Box::into_raw(Box::new(Queue {
+        parent,
+        headtail: Node {
+            next: ptr::null_mut(),
+            previous: ptr::null_mut(),
+        },
+        on_put,
+        data,
+        size: 0,
+    }));
+    // SAFETY: `q` was just allocated by `Box::into_raw` and is uniquely owned here.
     unsafe {
-        ptr::addr_of_mut!((*q).parent).write(parent);
-        ptr::addr_of_mut!((*q).on_put).write(on_put);
-        ptr::addr_of_mut!((*q).data).write(data);
-        ptr::addr_of_mut!((*q).size).write(0);
         let head = ptr::addr_of_mut!((*q).headtail);
-        head.write(Node {
-            next: head,
-            previous: head,
-        });
+        (*head).next = head;
+        (*head).previous = head;
     }
+    q
 }
 
-unsafe fn new(
+pub fn reovim_multiqueue_new(
     on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>,
     data: *mut c_void,
 ) -> *mut Queue {
-    // SAFETY: `h` is a valid allocation host; initializes a new root `Queue`.
-    unsafe {
-        let q = reovim_xmalloc(mem::size_of::<Queue>()).cast::<Queue>();
-        init_queue(q, ptr::null_mut(), on_put, data);
-        q
-    }
+    alloc_queue(ptr::null_mut(), on_put, data)
 }
 
 unsafe fn child(parent: *mut Queue) -> *mut Queue {
-    // SAFETY: `parent` is a live root `Queue` and `h` is a valid allocation host.
+    // SAFETY: `parent` is a live root `Queue`.
     unsafe {
         assert!((*parent).parent.is_null());
         (*parent).size = (*parent).size.wrapping_add(1);
-        let q = reovim_xmalloc(mem::size_of::<Queue>()).cast::<Queue>();
-        init_queue(q, parent, None, ptr::null_mut());
-        q
     }
+    alloc_queue(parent, None, ptr::null_mut())
 }
 
 unsafe fn free(q: *mut Queue) {
@@ -220,7 +216,7 @@ unsafe fn free(q: *mut Queue) {
             free_item(Box::from_raw(item));
             node = next;
         }
-        reovim_xfree(q.cast());
+        drop(Box::from_raw(q));
     }
 }
 
@@ -441,22 +437,17 @@ unsafe extern "C" fn oneshot(argv: *mut *mut c_void) {
         }
         (*data).refcount = (*data).refcount.wrapping_sub(1);
         if (*data).refcount == 0 {
-            reovim_xfree(data.cast());
+            drop(Box::from_raw(data));
         }
     }
 }
 
-unsafe fn create_oneshot(event: Event, count: i32) -> Event {
-    // SAFETY: `h` is a valid allocation host that outlives all `count` queued invocations.
-    let data = unsafe {
-        let data = reovim_xmalloc(mem::size_of::<Multicast>()).cast::<Multicast>();
-        data.write(Multicast {
-            event,
-            fired: false,
-            refcount: count,
-        });
-        data
-    };
+pub fn reovim_event_create_oneshot(event: Event, count: i32) -> Event {
+    let data = Box::into_raw(Box::new(Multicast {
+        event,
+        fired: false,
+        refcount: count,
+    }));
     let mut result = NIL;
     result.handler = Some(oneshot);
     result.argv[0] = data.cast();
@@ -466,15 +457,14 @@ unsafe fn create_oneshot(event: Event, count: i32) -> Event {
 macro_rules! export {
     ($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
         /// # Safety
-        /// Queue/list storage and the allocation host are valid and externally synchronized.
-        /// Callbacks obey Native lifetime contracts; the host outlives queued one-shot events.
+        /// Queue/list storage is valid and externally synchronized.
+        /// Callbacks obey Native lifetime contracts.
         pub unsafe fn $name($($arg:$ty),*)->$ret {
             // SAFETY: Caller upholds the multiqueue pointer/synchronization contract.
             unsafe {$kernel($($arg),*)}
         }
-    }
+    };
 }
-export!(reovim_multiqueue_new,new,(on_put:Option<unsafe extern "C" fn(*mut Queue,*mut c_void)>,data:*mut c_void)->*mut Queue);
 export!(reovim_multiqueue_new_child,child,(parent:*mut Queue)->*mut Queue);
 export!(reovim_multiqueue_free,free,(q:*mut Queue)->());
 export!(reovim_multiqueue_get,get,(q:*mut Queue)->Event);
@@ -484,9 +474,14 @@ export!(reovim_multiqueue_process_events,process,(q:*mut Queue)->());
 export!(reovim_multiqueue_purge_events,purge,(q:*mut Queue)->());
 export!(reovim_multiqueue_empty,empty,(q:*mut Queue)->bool);
 export!(reovim_multiqueue_size,size,(q:*mut Queue)->usize);
-export!(reovim_event_create_oneshot,create_oneshot,(event:Event,count:i32)->Event);
 
 macro_rules! c_entry {
+    (safe $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        #[unsafe(export_name = $c_name)]
+        pub extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            $kernel($($arg,)*)
+        }
+    };
     ($c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Retains Neovim's `event/multiqueue.c` C entry point contract.
@@ -498,7 +493,7 @@ macro_rules! c_entry {
     };
 }
 
-c_entry!("multiqueue_new", entry_multiqueue_new, new, (on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>, data: *mut c_void) -> *mut Queue);
+c_entry!(safe "multiqueue_new", entry_multiqueue_new, reovim_multiqueue_new, (on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>, data: *mut c_void) -> *mut Queue);
 c_entry!("multiqueue_new_child", entry_multiqueue_new_child, child, (parent: *mut Queue) -> *mut Queue);
 c_entry!("multiqueue_free", entry_multiqueue_free, free, (q: *mut Queue) -> ());
 c_entry!("multiqueue_get", entry_multiqueue_get, get, (q: *mut Queue) -> Event);
@@ -509,7 +504,7 @@ c_entry!("multiqueue_purge_events", entry_multiqueue_purge_events, purge, (q: *m
 c_entry!("multiqueue_empty", entry_multiqueue_empty, empty, (q: *mut Queue) -> bool);
 c_entry!("multiqueue_replace_parent", entry_multiqueue_replace_parent, replace_parent, (q: *mut Queue, parent: *mut Queue) -> ());
 c_entry!("multiqueue_size", entry_multiqueue_size, size, (q: *mut Queue) -> usize);
-c_entry!("event_create_oneshot", entry_event_create_oneshot, create_oneshot, (event: Event, count: i32) -> Event);
+c_entry!(safe "event_create_oneshot", entry_event_create_oneshot, reovim_event_create_oneshot, (event: Event, count: i32) -> Event);
 reovim_base::layout!(
     reovim_event_multiqueue_layout,
     Event { handler, argv },
