@@ -58,12 +58,12 @@ std::thread_local! {
 }
 
 #[inline]
-unsafe fn alloc_item() -> *mut Item {
+fn alloc_item() -> *mut Item {
     if let Ok(Some(item)) = ITEM_FREELIST.try_with(ItemFreelist::pop) {
         return item;
     }
-    // SAFETY: Caller passes a valid `AllocationHost` pointer; `reovim_xmalloc` returns
-    // an aligned allocation of `size_of::<Item>()` bytes (or aborts on OOM).
+    // SAFETY: `reovim_xmalloc` returns an aligned allocation of `size_of::<Item>()`
+    // bytes (or exits on OOM).
     unsafe { reovim_xmalloc(mem::size_of::<Item>()).cast::<Item>() }
 }
 
