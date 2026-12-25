@@ -282,7 +282,9 @@ pub mod vim_hf {
 }
 
 use crate::screen::load as read;
-pub(crate) use crate::script::api_object::{append, boolean, cstring, dictionary, integer, string};
+pub(crate) use crate::script::api_object::{
+    append, boolean, borrowed, dictionary, integer, string,
+};
 fn cstr_literal(s: &'static CStr) -> String {
     String {
         data: s.as_ptr().cast_mut().cast(),
@@ -463,7 +465,7 @@ fn get_mode(arena: *mut Arena) -> Dict {
         state::reovim_get_mode(text);
         let blocking = os::reovim_input_blocking();
         let pairs = [
-            helpers::pair(c"mode", string(cstring(text))),
+            helpers::pair(c"mode", string(borrowed(text))),
             helpers::pair(c"blocking", boolean(blocking)),
         ];
         helpers::arena_dict_of(arena.as_mut(), 2, &pairs)
@@ -980,7 +982,7 @@ fn replace_termcodes(text: String, from_part: bool, do_lt: bool, special: bool) 
             ptr::null_mut(),
             reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
         );
-        cstring(result)
+        borrowed(result)
     }
 }
 fn get_keymap(mode: String, arena: *mut Arena) -> Array {
@@ -1106,7 +1108,7 @@ unsafe extern "C" fn find_runtime_callback(
             core::slice::from_raw_parts(names, n as usize)
         };
         for &raw_name in name_ptrs {
-            let name = cstring(raw_name);
+            let name = borrowed(raw_name);
             collector.items.push(string(helpers::arena_string(
                 helpers::arena_ptr(collector.arena.as_deref_mut()),
                 name,
@@ -1170,7 +1172,7 @@ pub unsafe fn for_each_runtime_path(
 use crate::runtime::named::reovim_runtime_inspect as runtime_inspect;
 fn lib_dir() -> String {
     // SAFETY: `reovim_get_lib_dir` returns a valid NUL-terminated path string.
-    unsafe { cstring(crate::runtime::reovim_get_lib_dir()) }
+    unsafe { borrowed(crate::runtime::reovim_get_lib_dir()) }
 }
 fn runtime_named(
     patterns: Array,
@@ -1366,7 +1368,7 @@ fn get_mark(
             integer(row),
             integer(col),
             integer(number as i64),
-            string(helpers::arena_string(arena, cstring(filename))),
+            string(helpers::arena_string(arena, borrowed(filename))),
         ];
         let out = helpers::arena_array_of(arena.as_mut(), &items);
         if allocated {
@@ -2142,14 +2144,14 @@ unsafe fn statusline_highlight(
     // SAFETY: `arena` is null or valid writable; `group` and `combine` are NUL-terminated.
     unsafe {
         let group_items = if include_combine {
-            vec![string(cstring(combine)), string(cstring(group))]
+            vec![string(borrowed(combine)), string(borrowed(group))]
         } else {
-            vec![string(cstring(group))]
+            vec![string(borrowed(group))]
         };
         let groups = helpers::arena_array_of(arena.as_mut(), &group_items);
         let pairs = [
             helpers::pair(c"start", integer(start)),
-            helpers::pair(c"group", string(cstring(group))),
+            helpers::pair(c"group", string(borrowed(group))),
             helpers::pair(
                 c"groups",
                 Object {

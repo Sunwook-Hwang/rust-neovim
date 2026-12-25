@@ -431,17 +431,6 @@ pub fn dictionary(d: ApiDict) -> ApiObject {
         data: ApiData { dict: d },
     }
 }
-pub unsafe fn cstring(p: *const u8) -> ApiString {
-    if p.is_null() {
-        return empty_string();
-    }
-    // SAFETY: caller guarantees `p` is a valid NUL-terminated C string.
-    let size = unsafe { core::ffi::CStr::from_ptr(p.cast()) }.count_bytes();
-    ApiString {
-        data: p.cast_mut(),
-        size,
-    }
-}
 pub unsafe fn append(a: &mut ApiArray, o: ApiObject) {
     assert!(a.size < a.capacity);
     // SAFETY: caller guarantees `a.items` has room for `a.capacity` slots.

@@ -14,7 +14,7 @@ use crate::{
     event_args::ApiValue,
     garray::{self, GArray},
     runtime::reovim_do_source_str as source_text,
-    script::api_object::{boolean, cstring, dictionary, integer, string},
+    script::api_object::{boolean, dictionary, integer, string},
     value::{
         Value,
         expression::evaluator::{self, EvalArg},
