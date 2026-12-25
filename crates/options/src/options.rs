@@ -2461,10 +2461,35 @@ pub(crate) fn current_slot(index: i32, flags: i32) -> OptionSlot<'static> {
 fn is_local_slot(index: i32, slot: OptionSlot<'_>) -> bool {
     LOCAL_VARIABLES[index as usize].slot(OptionOwners::current()) == Some(slot)
 }
-option_safe!(reovim_get_option_value, (index:i32, flags:i32) -> OptionValue, {
-    if index == -1 { return OptionValue{kind:-1,data:OptionData{number:0}}; }
-    reovim_optval_copy(slot_value(index,current_slot(index,flags)))
-});
+/// The value in `slot`, with a copy of a text that the caller frees.
+fn owned_slot_value(index: i32, slot: OptionSlot<'_>) -> OptionValue {
+    match slot {
+        OptionSlot::Text(option) if option.is_initialized() => {
+            let text = option.read();
+            let size = text.to_bytes().len();
+            OptionValue {
+                kind: OptionKind::String.code(),
+                data: OptionData {
+                    string: OptionString {
+                        data: OptionText::copy_of(text.to_bytes()).into_raw(),
+                        size,
+                    },
+                },
+            }
+        }
+        _ => slot_value(index, slot),
+    }
+}
+/// The value of the option `index` in the scope of `flags`; the caller frees a text.
+pub extern "C" fn reovim_get_option_value(index: i32, flags: i32) -> OptionValue {
+    if index == -1 {
+        return OptionValue {
+            kind: -1,
+            data: OptionData { number: 0 },
+        };
+    }
+    owned_slot_value(index, current_slot(index, flags))
+}
 
 /// Gives every string option a text, where it has none yet.
 pub extern "C" fn reovim_check_options() {
