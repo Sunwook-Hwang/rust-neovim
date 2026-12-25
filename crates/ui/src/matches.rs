@@ -893,6 +893,22 @@ pub(crate) fn prepare_search_hl_line(
     area
 }
 
+/// How many columns from `col` on have no match, and no match that ended just before them:
+/// `update_search_hl` has nothing to do there.
+pub(crate) fn columns_to_next_match(global: &Search, matches: &DrawnMatches, col: i32) -> i32 {
+    let targets = core::iter::once(global).chain(matches.list.iter().map(|item| &item.search));
+    let mut next = MAXCOL;
+    for s in targets {
+        if s.current != 0 || (s.start != MAXCOL && s.start <= col && col <= s.end) {
+            return 0;
+        }
+        if s.start > col {
+            next = next.min(s.start);
+        }
+    }
+    next - col
+}
+
 pub(crate) fn update_search_hl(
     win: LiveWindow<'_>,
     n: i32,

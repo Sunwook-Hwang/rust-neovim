@@ -299,6 +299,16 @@ pub(crate) fn reovim_win_line(
             position = text.offset(offset as isize);
         }
         let completing = completion(win_ref, n, current);
+        // What the whole line has or has not for its ASCII text to be drawn in runs. Matches are not
+        // in it: between two of them the text is drawn as if there were none.
+        let in_runs = !visual.area
+            && !completing
+            && !visual.in_visual
+            && !preparation.providers
+            && !shared.spell.has_spell
+            && !folded
+            && !foldtext
+            && !highlights.cursorline_screen;
         visual.area |= has_search || completing;
         crate::drawline::reovim_win_line_start(win_ref.as_live(), &mut *line);
         let mut draw_columns = true;
@@ -438,14 +448,9 @@ pub(crate) fn reovim_win_line(
                 && !draw_columns
                 && !plain_extra
                 && (b' '..=b'~').contains(&*position)
+                && in_runs
                 && decor_idle
-                && !preparation.providers
-                && !visual.area
-                && !visual.in_visual
-                && !shared.spell.has_spell
-                && !folded
-                && !foldtext
-                && !highlights.cursorline_screen
+                && area.search == 0
                 && reovim_base::editor_globals::dollar_vcol() < 0
                 && !concealing
                 && syntax_flags == 0
@@ -470,6 +475,13 @@ pub(crate) fn reovim_win_line(
                 let mut room = width - 1 - (*line).column;
                 if has_decor {
                     room = room.min(decor_run_end - from as i32 + 1);
+                }
+                if has_search {
+                    room = room.min(crate::matches::columns_to_next_match(
+                        &*screen_search(),
+                        &shared.matches,
+                        from as i32,
+                    ));
                 }
                 if !cursor_done {
                     // The character of the cursor is drawn by itself, its column is kept.
