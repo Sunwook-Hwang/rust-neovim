@@ -217,14 +217,6 @@ pub extern "C" fn reovim_get_menu_mode_str(modes: i32) -> *const u8 {
         .cast()
 }
 /// # Safety
-/// Path must be a Native mutable NUL-terminated menu argument.
-pub unsafe extern "C" fn reovim_menu_skip_part(path: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid mutable NUL-terminated menu argument.
-    let offset = menu_skip_part_bytes(unsafe { bytes(path) });
-    // SAFETY: `offset <= bytes(path).len()`, so `path.add(offset)` is in-bounds.
-    unsafe { path.add(offset) }
-}
-/// # Safety
 /// Argument must be a Native mutable NUL-terminated menu argument.
 pub unsafe extern "C" fn reovim_menu_translate_tab_and_shift(start: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes a valid mutable NUL-terminated buffer.

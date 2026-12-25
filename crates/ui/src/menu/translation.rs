@@ -1,7 +1,6 @@
 //! Translation registration composes owned Safe Rust storage with menu string kernels.
 use super::{
     ownership::{menu_unescape_name, parse_menu_text_bytes},
-    registry::skipwhite,
     retired,
 };
 use crate::options::bytes;
@@ -68,45 +67,86 @@ pub(super) fn lookup_translation_without_ampersand(displayed: &[u8]) -> Option<*
     MENU_TRANSLATIONS.with_borrow(|table| table.lookup_without_ampersand(displayed))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum MenuTranslateCommand<'a> {
+    Clear,
+    MissingTarget {
+        from_end: usize,
+    },
+    Register {
+        from_end: usize,
+        from: &'a [u8],
+        to: &'a [u8],
+    },
+}
+
+fn parse_menutranslate_args(arg: &[u8]) -> MenuTranslateCommand<'_> {
+    if let Some(rest) = arg.strip_prefix(b"clear") {
+        let next = rest
+            .iter()
+            .copied()
+            .find(|&b| !matches!(b, b' ' | b'\t'))
+            .unwrap_or(0);
+        if reovim_base::text::ends_excmd_byte(i32::from(next)) {
+            return MenuTranslateCommand::Clear;
+        }
+    }
+    let from_end = super::menu_skip_part_bytes(arg);
+    let to_start = from_end
+        + arg[from_end..]
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t'))
+            .count();
+    let to_len = super::menu_skip_part_bytes(&arg[to_start..]);
+    if to_len == 0 {
+        MenuTranslateCommand::MissingTarget { from_end }
+    } else {
+        MenuTranslateCommand::Register {
+            from_end,
+            from: &arg[..from_end],
+            to: &arg[to_start..to_start + to_len],
+        }
+    }
+}
+
+fn register_menutranslate_pair(from: &[u8], to: &[u8]) {
+    let mut from_buf = Vec::with_capacity(from.len() + 1);
+    from_buf.extend_from_slice(from);
+    from_buf.push(0);
+
+    let (without_ampersand, _, _) = parse_menu_text_bytes(from);
+
+    let mut to_buf = Vec::with_capacity(to.len() + 1);
+    to_buf.extend_from_slice(to);
+    to_buf.push(0);
+
+    super::menu_translate_tab_and_shift_bytes(&mut from_buf);
+    super::menu_translate_tab_and_shift_bytes(&mut to_buf);
+    let from_buf = menu_unescape_name(&from_buf);
+    let to_buf = menu_unescape_name(&to_buf);
+
+    MENU_TRANSLATIONS.with_borrow_mut(|table| {
+        table.push(from_buf, without_ampersand, to_buf);
+    });
+}
+
 /// # Safety
 /// Mutable Ex argument obeys the original Native `:menutranslate` registration contract.
-pub unsafe fn ex_menutranslate_impl(mut arg: *mut u8, error: fn()) {
+pub unsafe fn ex_menutranslate_impl(arg: *mut u8, error: fn()) {
     // SAFETY: Caller passes a valid mutable NUL-terminated Ex argument string.
     unsafe {
-        if crate::options::bytes(arg).starts_with(b"clear")
-            && crate::completion::user::reovim_ends_excmd(*skipwhite(arg.add(5)) as i32) != 0
-        {
-            MENU_TRANSLATIONS.with_borrow_mut(MenuTranslationTable::clear);
-            retired::del_menutrans_vars();
-        } else {
-            let from = arg;
-            arg = super::reovim_menu_skip_part(arg);
-            let from_length = arg.offset_from(from) as usize;
-            let to = skipwhite(arg);
-            *arg = 0;
-            arg = super::reovim_menu_skip_part(to);
-            if arg == to {
+        match parse_menutranslate_args(bytes(arg)) {
+            MenuTranslateCommand::Clear => {
+                MENU_TRANSLATIONS.with_borrow_mut(MenuTranslationTable::clear);
+                retired::del_menutrans_vars();
+            }
+            MenuTranslateCommand::MissingTarget { from_end } => {
+                *arg.add(from_end) = 0;
                 error();
-            } else {
-                let to_length = arg.offset_from(to) as usize;
-                let mut from_buf = Vec::with_capacity(from_length + 1);
-                from_buf.extend_from_slice(core::slice::from_raw_parts(from, from_length));
-                from_buf.push(0);
-
-                let (without_ampersand, _, _) = parse_menu_text_bytes(&from_buf[..from_length]);
-
-                let mut to_buf = Vec::with_capacity(to_length + 1);
-                to_buf.extend_from_slice(core::slice::from_raw_parts(to, to_length));
-                to_buf.push(0);
-
-                super::reovim_menu_translate_tab_and_shift(from_buf.as_mut_ptr());
-                super::reovim_menu_translate_tab_and_shift(to_buf.as_mut_ptr());
-                let from_buf = menu_unescape_name(&from_buf);
-                let to_buf = menu_unescape_name(&to_buf);
-
-                MENU_TRANSLATIONS.with_borrow_mut(|table| {
-                    table.push(from_buf, without_ampersand, to_buf);
-                });
+            }
+            MenuTranslateCommand::Register { from_end, from, to } => {
+                register_menutranslate_pair(from, to);
+                *arg.add(from_end) = 0;
             }
         }
     }
@@ -136,5 +176,29 @@ mod tests {
         table.clear();
         assert!(table.lookup_from(b"&File").is_none());
         assert!(table.lookup_without_ampersand(b"File").is_none());
+    }
+
+    #[test]
+    fn parse_menutranslate_args_handles_clear_missing_and_pairs() {
+        assert_eq!(
+            parse_menutranslate_args(b"clear"),
+            MenuTranslateCommand::Clear
+        );
+        assert_eq!(
+            parse_menutranslate_args(b"clear   |echo 1"),
+            MenuTranslateCommand::Clear
+        );
+        assert_eq!(
+            parse_menutranslate_args(b"&File"),
+            MenuTranslateCommand::MissingTarget { from_end: 5 }
+        );
+        assert_eq!(
+            parse_menutranslate_args(b"&File  \t &Fichier"),
+            MenuTranslateCommand::Register {
+                from_end: 5,
+                from: b"&File",
+                to: b"&Fichier",
+            }
+        );
     }
 }

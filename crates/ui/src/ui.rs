@@ -498,7 +498,11 @@ fn with_ui_clients<R>(f: impl FnOnce(&[&RemoteUi]) -> R) -> R {
 pub(crate) fn any_attached_ui(f: impl Fn(&RemoteUi) -> bool) -> bool {
     UI_STATE.with(|state| {
         let state = state.borrow();
-        state.attached_uis.as_slice().iter().any(|ui| f(ui.as_ref()))
+        state
+            .attached_uis
+            .as_slice()
+            .iter()
+            .any(|ui| f(ui.as_ref()))
     })
 }
 

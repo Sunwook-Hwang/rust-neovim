@@ -3834,7 +3834,6 @@ fn skiptowhite_offset(bytes: &[u8]) -> usize {
         .position(|&byte| byte == b' ' || byte == b'\t')
         .unwrap_or(bytes.len())
 }
-use crate::menu::registry::skipwhite;
 fn ends_command(byte: u8) -> bool {
     matches!(byte, 0 | b'|' | b'"' | b'\n')
 }
@@ -4030,7 +4029,10 @@ fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
         if command_skipped(args) {
             return;
         }
-        let arg = skipwhite(command_argument(args));
+        let arg = command_argument(args);
+        let arg = arg.add(skipwhite_offset(
+            core::ffi::CStr::from_ptr(arg.cast()).to_bytes(),
+        ));
         if *arg == 0 {
             syn_hf::puts(c"\n");
             let option = load::<*mut u8>(window_block().cast(), syn_hf::block_isk());

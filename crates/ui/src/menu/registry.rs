@@ -143,14 +143,6 @@ fn parse_menu_enable_flag(bytes: &[u8]) -> (i32, usize) {
         (-1, 0)
     }
 }
-pub(crate) unsafe fn skipwhite(mut text: *mut u8) -> *mut u8 {
-    unsafe {
-        while matches!(*text, b' ' | b'\t') {
-            text = text.add(1);
-        }
-        text
-    }
-}
 fn add_menu_path(
     path: &[u8],
     argument: &Menu,
