@@ -202,7 +202,6 @@ pub fn reovim_autocmd_commands(event: i32, _h: *const core::ffi::c_void) -> *mut
     with_commands(event, |commands| &raw mut *commands)
 }
 pub fn reovim_autocmd_delete_group_event(event: i32, group: i32, _h: *const core::ffi::c_void) {
-    let mut released = false;
     let range = if event < 0 {
         0..COUNT
     } else {
@@ -214,14 +213,12 @@ pub fn reovim_autocmd_delete_group_event(event: i32, group: i32, _h: *const core
             |pat, _| pat.group == group,
             |ac| {
                 release(ac);
-                released = true;
                 ControlFlow::Continue(())
             },
         );
     }
-    if released {
-        cleanup();
-    }
+    // Also when the group had none: it ends the time in which deleted ids still count as deleted now.
+    cleanup();
     super::registration::maybe_dump_stats();
 }
 pub fn reovim_autocmd_delete_id(id: i64, _h: *const core::ffi::c_void) -> bool {

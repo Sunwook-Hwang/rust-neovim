@@ -830,7 +830,10 @@ fn compact_matching_history_entries(
 }
 
 fn del_history_entry(kind: HistoryKind, pattern: &CStr) -> i32 {
-    if input_hf::length() <= 0 || pattern.to_bytes().is_empty() {
+    if input_hf::length() <= 0
+        || pattern.to_bytes().is_empty()
+        || with_history_slot(kind, |_, newest, _| *newest < 0)
+    {
         return 0;
     }
     let Some(mut regex) = crate::regex::CompiledRegex::compile(pattern, 3) else {
