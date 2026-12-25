@@ -4,7 +4,7 @@ use std::env;
 /// Functions of the layers above this crate whose address is in one of its static tables. The macOS
 /// loader wants an address for them when the test binary starts; every other missing function is
 /// looked up at its first call. An option callback added in one of those layers belongs here too: without it the test run stops with "symbol not found in flat namespace".
-const TABLE_UPCALLS: [&str; 11] = [
+const TABLE_UPCALLS: [&str; 10] = [
     "did_set_completefunc",
     "did_set_findfunc",
     "did_set_langmap",
@@ -13,7 +13,6 @@ const TABLE_UPCALLS: [&str; 11] = [
     "did_set_runtimepackpath",
     "did_set_thesaurusfunc",
     "reovim_upcall_l4e_cmd_get_command_name",
-    "reovim_upcall_l5i_buf_getcmdkeycmd",
     "reovim_upcall_l5i_edit_has_event",
     "reovim_upcall_l5i_os_breakcheck",
 ];

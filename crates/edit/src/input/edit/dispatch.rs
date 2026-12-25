@@ -23,29 +23,11 @@ pub(crate) const KEYS: [i32; 61] = [
 ];
 #[inline]
 fn command() {
-    // SAFETY: Single-threaded editor runtime; prompt/command callbacks and mode state are live.
-    unsafe {
-        crate::command::commandline::reovim_do_cmdline(
-            core::ptr::null_mut(),
-            Some(command_key_line),
-            core::ptr::null_mut(),
-            0,
-        );
-    }
+    crate::command::commandline::run_lines(None, Some(&reovim_state::key_lines::CommandKeys), 0);
 }
 #[inline]
 fn quickfix(text: &core::ffi::CStr) -> i32 {
     crate::command::commandline::run_lines(Some(text), None, QUICKFIX_FLAGS)
-}
-// Like Native getcmdkeycmd, this getter is neither source/function/autocmd/loop input.
-// Its cookie borrows the process-lifetime input Host and is not retained after do_cmdline.
-unsafe extern "C-unwind" fn command_key_line(
-    prompt: i32,
-    _cookie: *mut core::ffi::c_void,
-    indent: i32,
-    concatenate: bool,
-) -> *mut u8 {
-    crate::input::buffer::reovim_getcmdkeycmd(prompt, core::ptr::null_mut(), indent, concatenate)
 }
 
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;

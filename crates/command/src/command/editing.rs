@@ -214,12 +214,7 @@ pub fn reovim_do_exmode() {
             let row = reovim_base::editor_globals::msg_row();
             let line = (*cursor()).line;
             reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
-            super::services::command(
-                ptr::null_mut(),
-                editing_native::ex_getter(),
-                ptr::null_mut(),
-                0,
-            );
+            super::commandline::run_lines(None, Some(&reovim_state::key_lines::ExPrompt), 0);
             reovim_base::editor_globals::set_lines_left(super::navigation::rows() - 1);
             if (line != (*cursor()).line || tick != live_buffer().changedtick())
                 && !reovim_base::editor_globals::ex_no_reprint()

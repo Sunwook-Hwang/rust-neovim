@@ -5259,10 +5259,19 @@ safe_export!(reovim_redraw_wildmenu, (xp:&Expand,count:i32,matches:*mut *mut u8,
 });
 
 // Small public adapters are migrated support, excluded from new body counts.
-safe_export!(reovim_getexline, (character:i32,_cookie:*mut c_void,indent:i32,_concat:bool) -> *mut u8, {
-    if reovim_base::editor_globals::exec_from_reg() && crate::options::host::completion_peek_character()==b':' as i32 { crate::options::host::cmdline_get_character(); }
-    entered_c_string(reovim_command_line_enter(character,1,indent,true))
-});
+/// A line of the `:` prompt; none when it was left.
+pub(crate) fn ex_prompt_line(
+    prompt: i32,
+    indent: i32,
+) -> Option<reovim_base::line_source::SourceLine> {
+    if reovim_base::editor_globals::exec_from_reg()
+        && crate::options::host::completion_peek_character() == b':' as i32
+    {
+        crate::options::host::cmdline_get_character();
+    }
+    reovim_command_line_enter(prompt, 1, indent, true)
+        .map(|text| reovim_base::line_source::SourceLine::copy_of(text.bytes()))
+}
 
 safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result:*mut crate::value::Value,dialog:bool,secret:bool) -> (), {
 

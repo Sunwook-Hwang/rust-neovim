@@ -3,7 +3,7 @@
 //! and all file-scope statics and callbacks previously owned by `getchar.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-use super::{RecordingState, reovim_cancel_redo, reovim_getcmdkeycmd};
+use super::{RecordingState, reovim_cancel_redo};
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
     input::HistoryFunctionData,
@@ -330,15 +330,6 @@ pub unsafe extern "C" fn f_getcharmod(
 ) {
     // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getcharmod`.
     unsafe { (*rettv).set_number(i64::from(reovim_base::editor_globals::mod_mask())) }
-}
-
-pub extern "C" fn getcmdkeycmd(
-    promptc: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    do_concat: bool,
-) -> *mut u8 {
-    reovim_getcmdkeycmd(promptc, cookie, indent, do_concat)
 }
 
 #[cfg(test)]

@@ -36,6 +36,7 @@ pub mod host_tables;
 pub use reovim_base::key_trace;
 pub use reovim_base::keycodes;
 pub use reovim_storage::linematch;
+pub mod key_lines;
 pub mod logging;
 pub use reovim_base::maps;
 pub use reovim_storage::marktree;

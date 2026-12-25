@@ -352,11 +352,8 @@ pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
     }
     let old = reovim_base::editor_globals::exec_from_reg();
     reovim_base::editor_globals::set_exec_from_reg(true);
-    // SAFETY: The register text is in the typeahead, and the getter reads command lines from it.
-    unsafe {
-        while !super::ex_docmd_retired::stuff_empty() || typeahead_len() > old_len {
-            super::services::command(ptr::null_mut(), native::ex_getter(), ptr::null_mut(), id(1));
-        }
+    while !super::ex_docmd_retired::stuff_empty() || typeahead_len() > old_len {
+        super::commandline::run_lines(None, Some(&reovim_state::key_lines::ExPrompt), id(1));
     }
     reovim_base::editor_globals::set_exec_from_reg(old);
 }

@@ -52,7 +52,7 @@ c!(reovim_upcall_l5i_buf_plain_vgetc, () -> N);
 c!(reovim_upcall_l5i_buf_char_avail, () -> B);
 c!(reovim_upcall_l5i_buf_flush_buffers, (N));
 c!(reovim_upcall_l5i_buf_typeahead_noflush, (N));
-c!(reovim_upcall_l5i_buf_getcmdkeycmd, (N, V, N, B) -> *mut u8);
+c!(reovim_upcall_l5i_buf_command_key_line, rust () -> Option<reovim_base::line_source::SourceLine>);
 c!(reovim_upcall_l5i_buf_map_execute_lua, (B, B) -> B);
 c!(reovim_upcall_l5i_os_breakcheck, ());
 c!(reovim_upcall_l5i_os_line_breakcheck, ());

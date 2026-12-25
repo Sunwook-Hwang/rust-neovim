@@ -768,17 +768,9 @@ fn read_cmdkey_line() -> Option<Vec<u8>> {
     (!aborted).then_some(line)
 }
 
-/// The command of a `<Cmd>` mapping as an allocated string, null when it is not complete.
-pub fn reovim_getcmdkeycmd(
-    _prompt: i32,
-    _cookie: *mut c_void,
-    _indent: i32,
-    _concatenate: bool,
-) -> *mut u8 {
-    read_cmdkey_line().map_or(ptr::null_mut(), |line| {
-        // SAFETY: the pointer and the length are those of a live Vec.
-        unsafe { crate::allocation::reovim_xmemdupz(line.as_ptr().cast(), line.len()).cast() }
-    })
+/// The command of a `<Cmd>` mapping; none when it is not complete.
+pub(super) fn command_key_line() -> Option<reovim_base::line_source::SourceLine> {
+    read_cmdkey_line().map(|line| reovim_base::line_source::SourceLine::copy_of(&line))
 }
 
 pub fn reovim_check_simplify_modifier(maximum: i32) -> i32 {

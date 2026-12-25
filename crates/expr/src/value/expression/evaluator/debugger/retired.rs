@@ -13,13 +13,10 @@ use core::ffi::{CStr, c_void};
 use core::ptr;
 use std::ffi::CString;
 
-use crate::completion::ex_getln_retired::{
-    c_getcmdline_prompt as getcmdline_prompt, c_getexline as getexline,
-};
+use crate::completion::ex_getln_retired::c_getcmdline_prompt as getcmdline_prompt;
 use crate::message::emsg_cstr;
 use crate::paths::retired::entry_fix_fname as fix_fname;
 use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
-use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 
@@ -407,26 +404,13 @@ pub(super) fn prompt_line() -> Option<OwnedCStr> {
     ))
 }
 
-/// Same address as `getexline`: `do_cmdline` recognizes typed Ex lines by getter identity.
-const debug_getexline: unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8 =
-    // SAFETY: `getexline` shares the C calling convention with `C-unwind` getter slot.
-    unsafe {
-        core::mem::transmute::<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8, _>(
-            getexline,
-        )
-    };
-
-/// Safe Rust `do_cmdline((char *)line, getexline, NULL, flags)`.
+/// Runs `line` as if it was typed at the `:` prompt, which more lines are read from.
 pub(super) fn execute_line(line: &CStr, flags: i32) -> i32 {
-    // SAFETY: `line` is a valid NUL-terminated Ex command string executed on the main thread.
-    unsafe {
-        do_cmdline(
-            line.as_ptr().cast_mut().cast(),
-            Some(debug_getexline),
-            ptr::null_mut(),
-            flags,
-        )
-    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
+        Some(line),
+        Some(&reovim_state::key_lines::ExPrompt),
+        flags,
+    )
 }
 
 /// `reovim_debug_redraw`: `redraw_all_later(kind)`.

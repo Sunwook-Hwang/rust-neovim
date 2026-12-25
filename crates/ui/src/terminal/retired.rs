@@ -170,15 +170,6 @@ pub(super) fn alloc_term_data(opts: TerminalOptions) -> Terminal {
     Box::into_raw(data).cast()
 }
 
-unsafe extern "C-unwind" fn getcmdkeycmd_wrap(
-    c: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    do_concat: bool,
-) -> *mut u8 {
-    super::getcmdkeycmd(c, cookie, indent, do_concat)
-}
-
 thread_local! {
     static DIRTY_TERMINALS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
 }
@@ -212,14 +203,7 @@ thread_local! {
 }
 
 unsafe extern "C" fn run_command_key() {
-    unsafe {
-        crate::command::commandline::do_cmdline(
-            ptr::null_mut(),
-            Some(getcmdkeycmd_wrap),
-            ptr::null_mut(),
-            0,
-        );
-    }
+    crate::command::commandline::run_lines(None, Some(&reovim_state::key_lines::CommandKeys), 0);
 }
 
 unsafe impl Send for Transport {}

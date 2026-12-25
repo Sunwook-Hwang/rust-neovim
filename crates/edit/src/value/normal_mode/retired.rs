@@ -158,19 +158,15 @@ use super::reovim_nv_paste as nv_paste;
 use super::reovim_nv_put as nv_put;
 use super::reovim_nv_record as nv_record;
 
-type LineGetter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
-
 pub(super) use crate::storage::buffer_retired::buf_hide;
 use crate::storage::buffer_retired::{bt_prompt, bt_quickfix, buflist_getfile, fileinfo};
 pub(super) use crate::value::expression::evaluator::prompt::prompt_invoke_callback;
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
-use crate::command::ex_docmd_retired::do_cmdline;
 pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
 pub(super) use crate::command::ex_docmd_retired::do_exmode;
 use crate::command::line_editing::reovim_do_ascii;
 use crate::completion::ex_getln_retired::c_getcmdline as getcmdline;
-use crate::completion::ex_getln_retired::c_getexline;
 use crate::cursor::mouse::click::reovim_nv_mouse as nv_mouse;
 use crate::cursor::mouse::control::reovim_nv_mousescroll as nv_mousescroll;
 pub(super) use crate::cursor::mouse::retired::entry_setmouse as setmouse;
@@ -289,18 +285,11 @@ pub(super) use crate::value::window::retired::goto_tabpage;
 pub(super) use crate::value::window::retired::goto_tabpage_lastused;
 pub(super) use reovim_display::diff::retired::{diff_move_to, diff_set_topline, nv_diffgetput};
 
-type ExLine = unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 pub(crate) use crate::input::buffer::retired::beep_flush;
 pub(crate) fn get_cursor_line_ptr() -> *mut c_char {
     crate::cursor::reovim_get_cursor_line_ptr().cast()
 }
 pub(crate) use crate::cursor::retired::entry_get_cursor_line_len as get_cursor_line_len;
-// SAFETY: `getcmdkeycmd` and `c_getexline` share the C calling convention with `LineGetter`.
-const getcmdkeycmd: LineGetter = unsafe {
-    core::mem::transmute::<ExLine, LineGetter>(crate::input::buffer::retired::getcmdkeycmd)
-};
-// SAFETY: `c_getexline` shares the C calling convention with `LineGetter`.
-const getexline: LineGetter = unsafe { core::mem::transmute::<ExLine, LineGetter>(c_getexline) };
 
 /// `struct nv_cmd` of normal.c.
 #[repr(C)]

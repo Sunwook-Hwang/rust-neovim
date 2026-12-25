@@ -2,6 +2,7 @@
 #[allow(unused_imports)]
 use self::capture_funcs_retired::*;
 use super::*;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines;
 const CAPTURE: *mut *mut GArray = capture_ga.get().cast();
 /// # Safety
 /// Capture state and values are native main-thread state; recursive commands preserve stack storage.
@@ -52,8 +53,10 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
             let cmd = safe_tv::get_string_buf(input, &mut buf).unwrap_or(c"");
             capture_funcs_retired::reovim_capture_command(cmd);
         } else if input.as_list().is_some() {
-            let lines = ListWalk::new(input);
-            capture_funcs_retired::reovim_capture_lines(&mut ListLineCookie { lines });
+            let source = ListSource {
+                lines: RefCell::new(ListWalk::new(input)),
+            };
+            reovim_upcall_l4e_run_lines(None, Some(&source), capture_funcs_retired::LIST_FLAGS);
         }
         reovim_base::editor_globals::set_msg_silent(saved_message);
         reovim_base::editor_globals::set_emsg_silent(saved_error);

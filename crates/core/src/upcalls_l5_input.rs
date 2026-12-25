@@ -49,7 +49,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_buf_char_avail() -> B;
     pub safe fn reovim_upcall_l5i_buf_flush_buffers(a: N);
     pub safe fn reovim_upcall_l5i_buf_typeahead_noflush(a: N);
-    pub fn reovim_upcall_l5i_buf_getcmdkeycmd(a: N, b: V, c: N, d: B) -> *mut u8;
     pub safe fn reovim_upcall_l5i_buf_map_execute_lua(a: B, b: B) -> B;
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub safe fn reovim_upcall_l5i_os_line_breakcheck();
@@ -183,6 +182,9 @@ unsafe extern "C-unwind" {
 // The text is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Reads a line of [`crate::key_lines::CommandKeys`]; none when it is not complete.
+    pub safe fn reovim_upcall_l5i_buf_command_key_line()
+    -> Option<reovim_base::line_source::SourceLine>;
     /// Puts `keys` in the typeahead; returns false after an error when it would become too long.
     pub safe fn reovim_upcall_l5i_buf_insert_typeahead(
         keys: &[u8],
@@ -206,6 +208,10 @@ pub fn reovim_upcall_l5i_buf_insert_typeahead(
 }
 
 #[cfg(test)]
+pub fn reovim_upcall_l5i_buf_command_key_line() -> Option<reovim_base::line_source::SourceLine> {
+    None
+}
+#[cfg(test)]
 pub fn reovim_upcall_l5i_dig_put(_: &[u8]) {}
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -217,7 +223,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_buf_beep_flush();
         reovim_upcall_l5i_buf_char_avail() -> B;
         reovim_upcall_l5i_buf_flush_buffers(N);
-        reovim_upcall_l5i_buf_getcmdkeycmd(N, V, N, B) -> *mut u8;
         reovim_upcall_l5i_buf_ins_char_typebuf(N, N, B) -> N;
         reovim_upcall_l5i_buf_map_execute_lua(B, B) -> B;
         reovim_upcall_l5i_buf_plain_vgetc() -> N;

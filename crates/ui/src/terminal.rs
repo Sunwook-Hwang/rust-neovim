@@ -46,7 +46,6 @@ pub(super) struct Transport {
     pub(super) refresh: unsafe extern "C" fn(Terminal),
     pub(super) bell: u32,
 }
-use crate::input::buffer::retired::getcmdkeycmd;
 use crate::startup::globals_retired as globals;
 /// `&curbuf`
 const CURBUF: *mut *mut c_void = globals::curbuf.get().cast();

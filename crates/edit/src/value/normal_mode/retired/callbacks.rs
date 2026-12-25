@@ -6,6 +6,8 @@
 #![allow(non_upper_case_globals)]
 use super::super::Pos;
 use reovim_base::buffer_marks::BufferMark;
+use reovim_base::line_source::LineSource;
+use reovim_state::key_lines::{CommandKeys, ExPrompt};
 // The C declarations live in the parent module.
 use super::*;
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
@@ -993,10 +995,9 @@ pub(in crate::value::normal_mode) fn ident_missing(string: bool) {
     emsg_cstr(msg);
 }
 pub(in crate::value::normal_mode) fn ex_input(key: bool, keep: bool) -> bool {
-    let getline: LineGetter = if key { getcmdkeycmd } else { getexline };
+    let source: &dyn LineSource = if key { &CommandKeys } else { &ExPrompt };
     let flags = if keep { DOCMD_KEEPLINE } else { 0 };
-    // SAFETY: Single-threaded editor runtime; `getline` and ex-command state are initialized.
-    unsafe { do_cmdline(ptr::null_mut(), Some(getline), ptr::null_mut(), flags) != 0 }
+    crate::command::commandline::run_lines(None, Some(source), flags) != 0
 }
 pub(in crate::value::normal_mode) fn comment_leader(line: &core::ffi::CStr) -> bool {
     // SAFETY: `line` is a valid NUL-terminated buffer line and `curbuf` comment options are live.

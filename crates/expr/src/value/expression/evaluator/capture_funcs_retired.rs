@@ -12,18 +12,6 @@ pub(crate) const LIST_FLAGS: i32 = 0x02 | 0x01 | 0x04 | 0x08;
 pub(super) fn reovim_capture_command(command: &core::ffi::CStr) {
     do_cmdline_cmd(command);
 }
-/// Runs the lines of the List `cookie` walks as Ex commands.
-pub(super) fn reovim_capture_lines(cookie: &mut ListLineCookie) {
-    // SAFETY: `cookie` is a live `ListLineCookie` passed to `get_list_line`.
-    unsafe {
-        do_cmdline(
-            ptr::null_mut(),
-            funcs_retired::get_list_line,
-            ptr::from_mut(cookie).cast(),
-            LIST_FLAGS,
-        );
-    }
-}
 
 pub use super::reovim_execute_common as execute_common;
 

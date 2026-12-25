@@ -17,9 +17,8 @@ use super::{
 pub(crate) use super::{
     reovim_allbuf_locked as c_allbuf_locked, reovim_curbuf_locked as c_curbuf_locked,
     reovim_get_user_input as c_get_user_input, reovim_getcmdline_prompt as c_getcmdline_prompt,
-    reovim_getexline as c_getexline, reovim_gotocmdline as c_gotocmdline,
-    reovim_script_get as c_script_get, reovim_text_locked as c_text_locked,
-    reovim_text_or_buf_locked as c_text_or_buf_locked,
+    reovim_gotocmdline as c_gotocmdline, reovim_script_get as c_script_get,
+    reovim_text_locked as c_text_locked, reovim_text_or_buf_locked as c_text_or_buf_locked,
     reovim_ui_ext_cmdline_block_append as c_ui_ext_cmdline_block_append,
 };
 pub use crate::options::reovim_did_set_cedit as did_set_cedit;
@@ -34,9 +33,7 @@ use core::{
     ptr,
 };
 
-use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_char as set_vim_var_char;
-use crate::upcalls_l5_input::reovim_upcall_l5i_buf_getcmdkeycmd as getcmdkeycmd;
 use crate::upcalls_l5_input::reovim_upcall_l5i_st_enter as state_enter;
 use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_cmdline_special_char as ui_call_cmdline_special_char,
@@ -247,17 +244,13 @@ pub fn c_reovim_cmdline_execute_layout() -> *const usize {
     CMDLINE_EXECUTE_LAYOUT.as_ptr()
 }
 
-/// Runs `do_cmdline(NULL, getcmdkeycmd, NULL, DOCMD_NOWAIT)`.
+/// Runs the command after `<Cmd>` in the typeahead.
 pub fn c_reovim_cmdline_execute_command() {
-    // SAFETY: Runs on the editor thread with valid cmdline state.
-    unsafe {
-        do_cmdline(
-            ptr::null_mut(),
-            Some(getcmdkeycmd),
-            ptr::null_mut(),
-            DOCMD_NOWAIT,
-        );
-    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
+        None,
+        Some(&reovim_state::key_lines::CommandKeys),
+        DOCMD_NOWAIT,
+    );
 }
 
 /// Sets `v:char` to `key` and triggers `EVENT_CMDLINELEAVEPRE`.

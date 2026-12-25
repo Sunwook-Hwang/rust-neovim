@@ -303,7 +303,6 @@ pub mod upcall_exports {
     );
     cmp_e_safe!(reovim_upcall_feat_cmp_script_get, (command: *mut c_void, length: *mut usize) -> *mut u8, cog::c_script_get(command, length));
     cmp_e_safe!(reovim_upcall_feat_cmp_getcmdline, (firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut u8, cog::c_getcmdline(firstc, count, indent, do_concat));
-    cmp_e_safe!(reovim_upcall_feat_cmp_getexline, (c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8, cog::c_getexline(c, cookie, indent, do_concat));
     cmp_e_safe!(reovim_upcall_feat_cmp_get_user_input, (argvars: *const Value, rettv: *mut Value, inputdialog: bool, secret: bool), cog::c_get_user_input(argvars, rettv, inputdialog, secret));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdpreview_get_bufnr, () -> i32, cog::c_cmdpreview_get_bufnr());
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdpreview_get_ns, () -> i32, cog::c_cmdpreview_get_ns());
@@ -331,6 +330,13 @@ pub mod upcall_exports {
         first: i32,
     ) -> Option<reovim_base::command_text::EnteredText> {
         crate::completion::reovim_command_line_enter(first, 0, 0, true)
+    }
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_ex_prompt_line")]
+    pub fn reovim_upcall_feat_cmp_ex_prompt_line(
+        prompt: i32,
+        indent: i32,
+    ) -> Option<reovim_base::line_source::SourceLine> {
+        crate::completion::ex_prompt_line(prompt, indent)
     }
     #[unsafe(export_name = "reovim_upcall_feat_cmp_getcmdline_prompt")]
     pub fn reovim_upcall_feat_cmp_getcmdline_prompt(

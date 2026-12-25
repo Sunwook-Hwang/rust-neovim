@@ -98,7 +98,6 @@ e!(safe reovim_upcall_l5i_buf_plain_vgetc, () -> N, ib::plain_vgetc());
 e!(safe reovim_upcall_l5i_buf_char_avail, () -> B, ib::reovim_char_avail());
 e!(safe reovim_upcall_l5i_buf_flush_buffers, (a: N), ib::reovim_flush_buffers(a));
 e!(safe reovim_upcall_l5i_buf_typeahead_noflush, (a: N), ib::reovim_typeahead_noflush(a));
-e!(safe reovim_upcall_l5i_buf_getcmdkeycmd, (a: N, b: V, c: N, d: B) -> *mut u8, ibr::getcmdkeycmd(a, b, c, d));
 e!(safe reovim_upcall_l5i_buf_map_execute_lua, (a: B, b: B) -> B, ib::reovim_map_execute_lua(a, b));
 e!(safe reovim_upcall_l5i_os_breakcheck, (), ios::os_breakcheck());
 e!(
@@ -261,6 +260,10 @@ e!(
     ib::reovim_close_all_scripts()
 );
 e!(safe reovim_upcall_l5i_os_input_start, (), ios::input_start());
+#[unsafe(export_name = "reovim_upcall_l5i_buf_command_key_line")]
+pub fn reovim_upcall_l5i_buf_command_key_line() -> Option<reovim_base::line_source::SourceLine> {
+    ib::command_key_line()
+}
 #[unsafe(export_name = "reovim_upcall_l5i_buf_insert_typeahead")]
 pub fn reovim_upcall_l5i_buf_insert_typeahead(
     keys: &[u8],

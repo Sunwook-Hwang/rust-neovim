@@ -101,8 +101,6 @@ pub(super) struct SyncModifiers<const N: usize>(pub(super) [Modifier; N]);
 // SAFETY: `Modifier` entries point only to immutable `'static` C command-modifier strings.
 unsafe impl<const N: usize> Sync for SyncModifiers<N> {}
 
-type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
-
 pub(super) const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
 pub(super) const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
@@ -589,35 +587,25 @@ pub(super) use crate::value::window::retired::do_window;
 
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_do_join as do_join;
 
-pub(crate) use crate::storage::buffer_retired::do_bufdel;
-pub(crate) use crate::storage::buffer_retired::maketitle;
-pub(crate) use crate::value::window::retired::close_others;
-pub(crate) use crate::value::window::retired::tabpage_move;
-pub(crate) use crate::value::window::retired::trigger_tabclosedpre;
-pub(crate) use crate::value::window::retired::win_enter;
-pub(crate) use crate::value::window::retired::win_goto;
-pub(crate) use reovim_display::highlight_group::retired::{do_highlight, load_colors};
-/// The one `getexline` identity. `do_cmdline` and friends compare line getters by
-/// address (Neovim's `getline_equal(..., getexline)`), and normal mode passes
-/// `c_getexline` itself, so this must be the same function, not a wrapper.
-const getexline: Getter =
-    // SAFETY: `c_getexline` shares the C ABI of `Getter` and never unwinds across C.
-    unsafe {
-        core::mem::transmute::<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8, Getter>(
-            crate::completion::ex_getln_retired::c_getexline,
-        )
-    };
 pub(crate) use crate::autocmd::retired::do_doautocmd;
 use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 pub(crate) use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
 use crate::startup::main_retired::getout;
+pub(crate) use crate::storage::buffer_retired::do_bufdel;
 pub(crate) use crate::storage::buffer_retired::goto_buffer;
+pub(crate) use crate::storage::buffer_retired::maketitle;
 pub(crate) use crate::storage::undo::retired::entry_u_undo as u_undo;
 use crate::storage::undo::retired::entry_u_write_undo as u_write_undo;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete as op_delete;
 pub(crate) use crate::upcalls_ui::reovim_upcall_l6s_screen_resize as screen_resize;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
+pub(crate) use crate::value::window::retired::close_others;
+pub(crate) use crate::value::window::retired::tabpage_move;
+pub(crate) use crate::value::window::retired::trigger_tabclosedpre;
+pub(crate) use crate::value::window::retired::win_enter;
+pub(crate) use crate::value::window::retired::win_goto;
 pub(crate) use crate::value::window::retired::win_split;
+pub(crate) use reovim_display::highlight_group::retired::{do_highlight, load_colors};
 #[inline]
 fn set_option_value_give_err(opt_idx: i32, value: OptionValue, opt_flags: i32) {
     // SAFETY: Caller passes a valid option index and `OptionValue` on the editor main thread.
@@ -1509,10 +1497,6 @@ pub mod normal_native {
             tab
         ))
     }
-    #[inline]
-    pub(crate) fn ex_getter() -> Option<Getter> {
-        Some(getexline)
-    }
 }
 
 pub(crate) mod ui_native {
@@ -1601,10 +1585,6 @@ pub(crate) mod editing_native {
     #[inline]
     pub(crate) fn id(index: usize) -> i32 {
         reovim_editing_ids[index]
-    }
-    #[inline]
-    pub(crate) fn ex_getter() -> Option<Getter> {
-        Some(getexline)
     }
     pub(crate) fn can_set_buffer(forceit: i32) -> bool {
         check_can_set_curbuf_forceit(forceit)

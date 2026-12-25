@@ -7,7 +7,8 @@ use crate::value::list_items::ListItems;
 use crate::value::list_walk::ListWalk;
 use crate::value::refusal::{fixed_error, read_only_error, refuse_variable_name};
 use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
-use core::ffi::CStr;
+use core::{cell::RefCell, ffi::CStr};
+use reovim_base::line_source::{LineSource, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use source::{Cursor, Name, NameError, command_argument, command_text, with_cursor};
 use std::borrow::Cow;
@@ -3240,22 +3241,24 @@ fn call_func_rettv<'a>(
     }
     called
 }
-#[repr(C)]
-pub struct ListLineCookie {
+/// The values of a List as command lines.
+struct ListSource {
     /// The commands may change the list. `None` when it has no value.
-    lines: Option<ListWalk>,
+    lines: RefCell<Option<ListWalk>>,
 }
-evaluation!(get_list_line, reovim_get_list_line, (_e, _character: i32, cookie: *mut c_void, _indent: i32, _concat: bool) -> *mut u8, {
-    // SAFETY: `cookie` is the live `ListLineCookie` that was given to `do_cmdline`.
-    let lines = unsafe { &mut (*cookie.cast::<ListLineCookie>()).lines };
-    let line = lines.as_mut().and_then(|lines| {
-        lines.step(|value| {
-            let mut buf = [0u8; 65];
-            safe_tv::get_string_buf(value, &mut buf).map(|text| duplicate_bytes(text.to_bytes()))
-        })
-    });
-    line.flatten().unwrap_or(ptr::null_mut())
-});
+impl LineSource for ListSource {
+    fn next_line(&self, _prompt: i32, _indent: i32, _join: bool) -> Option<SourceLine> {
+        self.lines
+            .borrow_mut()
+            .as_mut()?
+            .step(|value| {
+                let mut buf = [0u8; 65];
+                safe_tv::get_string_buf(value, &mut buf)
+                    .map(|text| SourceLine::copy_of(text.to_bytes()))
+            })
+            .flatten()
+    }
+}
 #[inline]
 fn escape_mask_bytes(esc: &[u8]) -> [u64; 4] {
     let mut mask = [0u64; 4];

@@ -1,5 +1,5 @@
 //! The sources of command lines, and the lines a loop keeps to run them again.
-use super::ex_docmd_retired::{line_native as native, normal_native};
+use super::ex_docmd_retired::line_native as native;
 use crate::{completion::boundary::reovim_getcmdline, value::abi_types::Exarg};
 use core::{
     cell::{Cell, RefCell},
@@ -89,31 +89,6 @@ impl LineSource for LoopSource<'_> {
     }
     fn cookie(&self) -> SourceCookie {
         self.inner.map_or(SourceCookie::NONE, LineSource::cookie)
-    }
-}
-/// A source that is still a getter function and what it reads: the keyboard, or a List.
-pub(super) struct GetterSource {
-    getter: Getter,
-    cookie: *mut c_void,
-}
-impl GetterSource {
-    /// # Safety
-    /// `cookie` belongs to `getter`, and what it reads outlives this source.
-    pub unsafe fn new(getter: Getter, cookie: *mut c_void) -> Self {
-        Self { getter, cookie }
-    }
-}
-impl LineSource for GetterSource {
-    fn next_line(&self, prompt: i32, indent: i32, join: bool) -> Option<SourceLine> {
-        // SAFETY: `new` was given the cookie of this getter, which returns null or a line of its own.
-        unsafe { SourceLine::from_raw((self.getter)(prompt, self.cookie, indent, join)) }
-    }
-    fn kind(&self) -> SourceKind {
-        if normal_native::ex_getter().is_some_and(|ex| ptr::fn_addr_eq(ex, self.getter)) {
-            SourceKind::ExPrompt
-        } else {
-            SourceKind::Other
-        }
     }
 }
 /// The getter of every running command: `cookie` is the `Option<&dyn LineSource>` it reads from.

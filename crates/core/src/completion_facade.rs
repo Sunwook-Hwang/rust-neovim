@@ -136,18 +136,6 @@ pub mod ex_getln_retired {
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_append as c_ui_ext_cmdline_block_append,
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_leave as c_ui_ext_cmdline_block_leave,
     };
-
-    pub unsafe extern "C" fn c_getexline(
-        c: i32,
-        cookie: *mut core::ffi::c_void,
-        indent: i32,
-        do_concat: bool,
-    ) -> *mut u8 {
-        // SAFETY: Caller obeys Neovim `getexline` C ABI.
-        unsafe {
-            crate::upcalls_features::reovim_upcall_feat_cmp_getexline(c, cookie, indent, do_concat)
-        }
-    }
 }
 
 pub mod registry {

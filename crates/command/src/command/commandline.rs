@@ -1,7 +1,7 @@
 //! Command-line loops, conditional unwinding and error environments remain in Rust.
 use super::{
     execution::reovim_do_one_cmd,
-    lines::{Getter, GetterSource, LoopSource, StoredLine, source_of_getter},
+    lines::{Getter, LoopSource, StoredLine, source_of_getter},
     normal::{
         DebugState, reovim_handle_did_throw, reovim_restore_debug, reovim_save_debug,
         reovim_verbose_command,
@@ -100,11 +100,11 @@ fn find_next_breakpoint(body: &RunningBody, line: i32) {
         ));
 }
 
-/// Runs command lines for callers whose source is a getter and its cookie.
+/// Runs command lines for a command that hands on its own source as the `getter` and `cookie` of its
+/// record.
 ///
 /// # Safety
-/// `cmdline` is null or a NUL-terminated text; `cookie` belongs to `getter`, and both stay valid
-/// while the commands run.
+/// `cmdline` is null or a NUL-terminated text; the command of `getter` and `cookie` is running.
 pub unsafe fn reovim_do_cmdline(
     cmdline: *mut u8,
     getter: Option<Getter>,
@@ -114,14 +114,8 @@ pub unsafe fn reovim_do_cmdline(
     // SAFETY: As required above.
     unsafe {
         let cmdline = (!cmdline.is_null()).then(|| CStr::from_ptr(cmdline.cast()));
-        let Some(getter) = getter else {
-            return run_lines(cmdline, None, flags);
-        };
-        // A command that hands on its own source.
-        if let Some(source) = source_of_getter(getter as *const c_void, cookie) {
-            return run_lines(cmdline, Some(source), flags);
-        }
-        run_lines(cmdline, Some(&GetterSource::new(getter, cookie)), flags)
+        let source = getter.and_then(|getter| source_of_getter(getter as *const c_void, cookie));
+        run_lines(cmdline, source, flags)
     }
 }
 

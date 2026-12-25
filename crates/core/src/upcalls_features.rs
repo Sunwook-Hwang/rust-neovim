@@ -31,6 +31,11 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_feat_cmp_enter_command_line(
         first: i32,
     ) -> Option<reovim_base::command_text::EnteredText>;
+    /// Reads a line of [`crate::key_lines::ExPrompt`]; none when it was left.
+    pub safe fn reovim_upcall_feat_cmp_ex_prompt_line(
+        prompt: i32,
+        indent: i32,
+    ) -> Option<reovim_base::line_source::SourceLine>;
     /// Reads a command line behind `prompt`: allocated text, or null when it was left.
     pub safe fn reovim_upcall_feat_cmp_getcmdline_prompt(
         first: i32,
@@ -239,13 +244,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_cmp_getcmdline(
         firstc: i32,
         count: i32,
-        indent: i32,
-        do_concat: bool,
-    ) -> *mut u8;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_getexline(
-        c: i32,
-        cookie: *mut c_void,
         indent: i32,
         do_concat: bool,
     ) -> *mut u8;
@@ -468,6 +466,12 @@ mod test_stubs {
     ) -> Option<reovim_base::command_text::EnteredText> {
         None
     }
+    pub fn reovim_upcall_feat_cmp_ex_prompt_line(
+        _: i32,
+        _: i32,
+    ) -> Option<reovim_base::line_source::SourceLine> {
+        None
+    }
     pub fn reovim_upcall_feat_cmp_getcmdline_prompt(
         _first: i32,
         _prompt: Option<&core::ffi::CStr>,
@@ -653,7 +657,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_addstar(*mut u8, usize, i32) -> *mut u8;
         reovim_upcall_feat_cmp_get_list_range(*mut *mut u8, *mut i32, *mut i32) -> i32;
         reovim_upcall_feat_cmp_script_get(*mut c_void, *mut usize) -> *mut u8;
-        reovim_upcall_feat_cmp_getexline(i32, *mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_feat_cmp_get_user_input(*const crate::value::Value, *mut crate::value::Value, bool, bool);
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(usize, *const u8);
         reovim_upcall_feat_cmp_expand_generic(*const u8, &reovim_base::expand::Expand, *mut c_void, *mut *mut *mut u8, *mut i32, crate::options::OptionGetter, bool);

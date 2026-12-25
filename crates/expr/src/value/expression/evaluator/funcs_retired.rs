@@ -173,34 +173,11 @@ pub mod native {
     use search_builtins::Arguments;
 
     pub(crate) use crate::autocmd::apply_autocmds;
-    pub(crate) use crate::storage::buffer_retired::buf_close_terminal;
-    pub(crate) use crate::storage::memline::native::{decl, incl};
-    pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep as block_prep;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep as charwise_block_prep;
-    pub(crate) use crate::value::context::{
-        ctx_free, ctx_from_dict, ctx_get, ctx_restore, ctx_save, ctx_to_dict,
-    };
-    #[inline]
-    pub(crate) unsafe fn do_cmdline(
-        cmdline: *mut u8,
-        fgetline: unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8,
-        cookie: *mut c_void,
-        flags: i32,
-    ) -> i32 {
-        // SAFETY: Caller supplies a valid command string and `fgetline` callback matching `do_cmdline`.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(
-                cmdline,
-                Some(fgetline),
-                cookie,
-                flags,
-            )
-        }
-    }
     pub(crate) use crate::event::multiqueue::entry_multiqueue_free as multiqueue_free;
+    pub(crate) use crate::storage::buffer_retired::buf_close_terminal;
     pub(crate) use crate::storage::memline::native::ml_get_buf_len;
     pub(crate) use crate::storage::memline::native::ml_open;
+    pub(crate) use crate::storage::memline::native::{decl, incl};
     pub(crate) use crate::upcalls_features::{
         reovim_upcall_feat_tag_get_tagfname as get_tagfname,
         reovim_upcall_feat_tag_get_tagstack as get_tagstack,
@@ -208,7 +185,13 @@ pub mod native {
         reovim_upcall_feat_tag_tagname_free as tagname_free,
     };
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename as expand_filename;
+    pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol as getvvcol;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep as block_prep;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep as charwise_block_prep;
+    pub(crate) use crate::value::context::{
+        ctx_free, ctx_from_dict, ctx_get, ctx_restore, ctx_save, ctx_to_dict,
+    };
     #[inline]
     pub(crate) unsafe fn multiqueue_new(
         on_put: unsafe extern "C" fn(*mut c_void, *mut c_void),
@@ -386,8 +369,6 @@ macro_rules! builtin_wrappers {
 }
 
 pub(crate) use builtin_wrappers;
-
-pub(crate) use super::reovim_get_list_line as get_list_line;
 
 // Exported entry points (funcs.c's non-static functions).
 
