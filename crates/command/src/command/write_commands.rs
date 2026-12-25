@@ -159,12 +159,7 @@ pub(crate) fn reovim_write_deleted(name: &CStr) {
 }
 
 /// Makes the directory of `name` when the command has "++p"; false when that fails.
-///
-/// # Safety
-/// `name` is a NUL-terminated path.
-pub(crate) unsafe fn make_parent_dir(e: &ExCommand<'_>, name: *mut u8) -> bool {
-    // SAFETY: The caller's path is only read.
-    let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) };
+pub(crate) fn make_parent_dir(e: &ExCommand<'_>, name: &CStr) -> bool {
     e.mkdir_p == 0 || crate::filesystem::operations::os_file_mkdir(name, 0o755) >= 0
 }
 

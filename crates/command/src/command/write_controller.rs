@@ -109,23 +109,20 @@ fn check_readonly(force: bool, buffer: LiveBuffer<'_>) -> Option<bool> {
 }
 /// Checks that writing `buffer` as `name` overwrites nothing by accident, asking the user when that
 /// is on. Returns the "force" flag to write with, or `None` when the write is refused.
-///
-/// # Safety
-/// `buffer` is a live buffer; `name` and `full` are NUL-terminated paths.
-pub(crate) unsafe fn check_overwrite(
+fn check_overwrite_live(
     mut force: bool,
     append: bool,
-    buffer: *mut c_void,
-    name: *mut u8,
-    full: *mut u8,
+    buffer: LiveBuffer<'_>,
+    name: Option<&CStr>,
+    full: &CStr,
     other: bool,
 ) -> Option<bool> {
-    // SAFETY: The caller's paths and buffer are live; the swap name is owned and freed on every path.
+    let flags = buffer.read(buf::FLAGS);
+    let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    // SAFETY: `buffer` is live, `name`/`full` are null or NUL-terminated paths, and any swap name is freed once.
     unsafe {
-        let flags = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-            .read(reovim_state::typed_refs::buf::FLAGS);
         if (other
-            || (!crate::value::window::bt_nofilename(buffer)
+            || (!crate::value::window::bt_nofilename(buffer.as_ptr())
                 && (flags & id(2) != 0
                     || (flags & id(3) != 0
                         && !reovim_base::option_values::CPOPTIONS
@@ -134,15 +131,15 @@ pub(crate) unsafe fn check_overwrite(
                             .contains(&(id(4) as u8)))
                     || flags & id(5) != 0)))
             && !reovim_base::option_values::WRITEANY.get()
-            && crate::filesystem::os_path_exists(CStr::from_ptr(full.cast()))
+            && crate::filesystem::os_path_exists(full)
         {
             if !force && !append {
-                if cfg!(unix) && crate::filesystem::os_isdir(CStr::from_ptr(full.cast())) {
-                    write_ctrl_error(2, crate::message::FormatArg::from_ptr(full), 0);
+                if cfg!(unix) && crate::filesystem::os_isdir(full) {
+                    write_ctrl_error(2, crate::message::FormatArg::Str(full), 0);
                     return None;
                 }
                 if confirmed() {
-                    if !prompt(0, name) {
+                    if !prompt(0, name_ptr) {
                         return None;
                     }
                     force = true;
@@ -160,8 +157,8 @@ pub(crate) unsafe fn check_overwrite(
                 drop(directory);
                 dir_buf.push(0);
                 let swap = super::ex_cmds_retired::makeswapname(
-                    name,
-                    full,
+                    name_ptr,
+                    full.as_ptr().cast_mut().cast(),
                     super::ranges::cur_buffer(),
                     dir_buf.as_mut_ptr(),
                 );
@@ -182,8 +179,32 @@ pub(crate) unsafe fn check_overwrite(
                 reovim_xfree(swap.cast());
             }
         }
-        Some(force)
     }
+    Some(force)
+}
+
+/// Checks that writing `buffer` as `name` overwrites nothing by accident, asking the user when that
+/// is on. Returns the "force" flag to write with, or `None` when the write is refused.
+///
+/// # Safety
+/// `buffer` is a live buffer; `name` and `full` are NUL-terminated paths.
+pub(crate) unsafe fn check_overwrite(
+    force: bool,
+    append: bool,
+    buffer: *mut c_void,
+    name: *mut u8,
+    full: *mut u8,
+    other: bool,
+) -> Option<bool> {
+    // SAFETY: Caller guarantees `buffer` is live, `name` is null or NUL-terminated, and `full` is NUL-terminated.
+    let (buffer, name, full) = unsafe {
+        (
+            LiveBuffer::from_raw(buffer)?,
+            (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
+            CStr::from_ptr(full.cast()),
+        )
+    };
+    check_overwrite_live(force, append, buffer, name, full, other)
 }
 /// [`check_readonly`] for a command, whose "!" the user may add when asked.
 fn allow_readonly(e: &mut ExCommand<'_>, buffer: LiveBuffer<'_>) -> bool {
@@ -195,19 +216,14 @@ fn allow_readonly(e: &mut ExCommand<'_>, buffer: LiveBuffer<'_>) -> bool {
 }
 
 /// [`check_overwrite`] for a command, whose "!" the user may add when asked.
-///
-/// # Safety
-/// As for [`check_overwrite`].
-unsafe fn allow_overwrite(
+fn allow_overwrite(
     e: &mut ExCommand<'_>,
-    buffer: *mut c_void,
-    name: *mut u8,
-    full: *mut u8,
+    buffer: LiveBuffer<'_>,
+    name: Option<&CStr>,
+    full: &CStr,
     other: bool,
 ) -> bool {
-    // SAFETY: The caller contract is the same.
-    let force =
-        unsafe { check_overwrite(e.forceit != 0, e.append != 0, buffer, name, full, other) };
+    let force = check_overwrite_live(e.forceit != 0, e.append != 0, buffer, name, full, other);
     if force == Some(true) {
         e.set_forceit(1);
     }
@@ -296,7 +312,13 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                     }
                 }
             }
-            if allow_overwrite(e, super::ranges::cur_buffer(), name, full, other) {
+            if allow_overwrite(
+                e,
+                crate::command::ranges::live_buffer(),
+                (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
+                CStr::from_ptr(full.cast()),
+                other,
+            ) {
                 if e.cmdidx == id(6) && !alternate.is_null() {
                     let original = super::ranges::cur_buffer();
                     crate::autocmd::apply_autocmds(
@@ -377,7 +399,7 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                     name = crate::command::ranges::live_buffer()
                         .read(reovim_state::typed_refs::buf::SFNAME);
                 }
-                if !make_parent_dir(e, name) {
+                if !make_parent_dir(e, CStr::from_ptr(name.cast())) {
                     break 'write;
                 }
                 let missing = crate::command::ranges::live_buffer()
@@ -464,12 +486,20 @@ pub(crate) fn reovim_do_wqall(e: &mut ExCommand<'_>) {
                 );
                 errors += 1;
             } else if !allow_readonly(e, live)
-                || !allow_overwrite(e, buffer, fname, full_name, false)
+                || !allow_overwrite(
+                    e,
+                    live,
+                    (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
+                    CStr::from_ptr(full_name.cast()),
+                    false,
+                )
             {
                 errors += 1;
             } else {
                 let held = BufferNumber::of_opt(LiveBuffer::from_raw(buffer));
-                if !make_parent_dir(e, fname) || reovim_cmd_write_all(buffer, e.forceit != 0) == 0 {
+                if !make_parent_dir(e, CStr::from_ptr(fname.cast()))
+                    || reovim_cmd_write_all(buffer, e.forceit != 0) == 0
+                {
                     errors += 1;
                 }
                 if !held.is_live() {
