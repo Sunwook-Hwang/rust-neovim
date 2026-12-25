@@ -145,20 +145,26 @@ pub fn reovim_autocmd_unblock() {
         && super::retired::termresponse_changed.load(Ordering::Relaxed)
         && has_event(EVENTS[2])
     {
-        // SAFETY: Reads `v:termresponse` on the main thread and fires `TermResponse`.
-        unsafe {
-            let text = super::retired::reovim_autocmd_response();
-            // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
-            let (copy, length) = match groups::opt_cstr(text).map(CStr::to_bytes) {
-                None => (ptr::null_mut(), 0),
-                Some(bytes) => (super::execution::duplicate_bytes(bytes), bytes.len()),
-            };
-            super::retired::do_termresponse_autocmd(ApiString {
-                data: copy,
-                size: length,
-            });
-            reovim_base::array_host::free(copy.cast());
-        }
+        let text = super::retired::reovim_autocmd_response();
+        // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
+        let mut owned = groups::opt_cstr(text).map(|s| {
+            let bytes = s.to_bytes();
+            let mut copy = Vec::with_capacity(bytes.len() + 1);
+            copy.extend_from_slice(bytes);
+            copy.push(0);
+            copy
+        });
+        let sequence = match owned.as_mut() {
+            None => ApiString {
+                data: ptr::null_mut(),
+                size: 0,
+            },
+            Some(copy) => ApiString {
+                data: copy.as_mut_ptr(),
+                size: copy.len() - 1,
+            },
+        };
+        super::execution::reovim_autocmd_termresponse(sequence, ptr::null());
     }
 }
 export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
