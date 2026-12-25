@@ -28,8 +28,7 @@ use crate::paths::retired::{
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
-    // SAFETY: Delegates to L5 get_cursor_line_ptr link-time downcall on the editor main thread.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr() }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr()
 }
 use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_to_string_safe as eval_to_string_safe;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;

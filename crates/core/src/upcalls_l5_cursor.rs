@@ -14,12 +14,12 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5c_check_cursor_col(a: V);
     pub fn reovim_upcall_l5c_check_cursor_lnum(a: V);
     pub fn reovim_upcall_l5c_check_pos(a: V, b: *mut Position);
-    pub fn reovim_upcall_l5c_check_visual_pos();
+    pub safe fn reovim_upcall_l5c_check_visual_pos();
     pub fn reovim_upcall_l5c_coladvance(a: V, b: N) -> N;
-    pub fn reovim_upcall_l5c_coladvance_force(a: N) -> N;
-    pub fn reovim_upcall_l5c_get_cursor_line_ptr() -> *mut u8;
+    pub safe fn reovim_upcall_l5c_coladvance_force(a: N) -> N;
+    pub safe fn reovim_upcall_l5c_get_cursor_line_ptr() -> *mut u8;
     pub fn reovim_upcall_l5c_get_cursor_pos_ptr() -> *mut u8;
-    pub fn reovim_upcall_l5c_getviscol() -> N;
+    pub safe fn reovim_upcall_l5c_getviscol() -> N;
     pub safe fn reovim_upcall_l5c_gchar_cursor() -> N;
     pub fn reovim_upcall_l5c_getvcol(a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N);
     pub fn reovim_upcall_l5c_getvvcol(a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N);
