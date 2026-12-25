@@ -78,8 +78,7 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, forceit: &mut i32) {
         if using_directory && !super::retired::os_isdir(&view_dir) {
             super::retired::vim_mkdir_emsg(view_dir.as_ptr().cast(), 0o755);
         }
-        let raw_file = super::retired::open_exfile(filename, *forceit != 0, c"wb");
-        if let Some(mut out) = SessionFile::from_raw(raw_file) {
+        if let Some(mut out) = SessionFile::open(filename, *forceit != 0, c"wb") {
             let mut failed = false;
             let flags = if command == WriteCommand::View {
                 reovim_base::editor_globals::VOP_FLAGS.get()
@@ -178,7 +177,7 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, forceit: &mut i32) {
             if !out.put_line("\" vim: set ft=vim :") {
                 failed = true;
             }
-            failed |= super::retired::fclose(out.as_ptr()) != 0;
+            failed |= super::retired::fclose(out.into_raw()) != 0;
             if failed {
                 let _ = super::retired::emsg_cstr(c"E80: Error while writing");
             } else if command == WriteCommand::Session {

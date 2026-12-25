@@ -48,7 +48,7 @@ fn should_write_badd(buf: LiveBuffer<'_>, only_windows: bool, ssop_flags: u32) -
         && buf.read(buf::LISTED) != 0
 }
 
-pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: &CStr) -> bool {
+pub(super) fn makeopens(out: &mut SessionFile, directory: &CStr) -> bool {
     // SAFETY: Editor global lists, frames, options, and `directory` are live on the main thread.
     unsafe {
         let ssop_flags = reovim_base::editor_globals::SSOP_FLAGS.get();

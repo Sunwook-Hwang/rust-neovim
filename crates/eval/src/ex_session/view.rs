@@ -39,7 +39,7 @@ fn editable_buffer(buffer: LiveBuffer<'_>) -> bool {
 }
 
 pub(super) fn put_view(
-    out: &mut SessionFile<'_>,
+    out: &mut SessionFile,
     window: LiveWindow<'_>,
     tab: TabpageId,
     add_edit: bool,

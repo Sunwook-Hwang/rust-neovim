@@ -1,6 +1,9 @@
 //! Session window selection, frame traversal and output on Native FILE storage.
 use crate::ffi::libc_ext::{fprintf, fwrite, putc};
-use core::{ffi::c_void, marker::PhantomData, ptr::NonNull};
+use core::{
+    ffi::{CStr, c_void},
+    ptr::NonNull,
+};
 use reovim_base::arena::FrameId;
 use reovim_base::typed_refs::{FrameLayout, LiveWindow, buf, win};
 use std::io::{self, Write};
@@ -17,25 +20,22 @@ pub unsafe extern "C" fn reovim_put_line(file: *mut c_void, text: *const u8) -> 
     unsafe { i32::from(fprintf(file, c"%s\n".as_ptr().cast(), text) >= 0) }
 }
 
-/// Borrowed writable C `FILE *` stream for session and view script output.
-pub(super) struct SessionFile<'a> {
+/// Owned writable C `FILE *` stream for session and view script output.
+pub(super) struct SessionFile {
     raw: NonNull<c_void>,
-    _marker: PhantomData<&'a mut c_void>,
 }
 
-impl SessionFile<'_> {
-    /// Wraps a non-null C `FILE *` stream for the borrowed lifetime.
-    ///
-    /// # Safety
-    /// When non-null, `raw` must point to a live writable `FILE` stream for `'a`.
-    pub(super) unsafe fn from_raw(raw: *mut c_void) -> Option<Self> {
-        NonNull::new(raw).map(|raw| Self {
-            raw,
-            _marker: PhantomData,
-        })
+impl SessionFile {
+    /// Opens a session or view output file via `open_exfile`.
+    pub(super) fn open(filename: &CStr, force: bool, mode: &CStr) -> Option<Self> {
+        NonNull::new(retired::open_exfile(filename, force, mode)).map(|raw| Self { raw })
     }
 
     pub(super) fn as_ptr(&mut self) -> *mut c_void {
+        self.raw.as_ptr()
+    }
+
+    pub(super) fn into_raw(self) -> *mut c_void {
         self.raw.as_ptr()
     }
 
@@ -52,7 +52,7 @@ impl SessionFile<'_> {
     }
 }
 
-impl Write for SessionFile<'_> {
+impl Write for SessionFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
