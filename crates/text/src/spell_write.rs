@@ -1,5 +1,5 @@
 //! Writer of the compiled spell (.spl) file: sections, then the three word trees.
-use crate::spell_characters::spelltab;
+use crate::spell_characters as characters;
 use crate::spell_models::SpellInfo;
 use crate::spell_sugtable as sugtable;
 use crate::spell_wordtree::{self as wordtree, NodeId, WordTreeArena};
@@ -463,8 +463,7 @@ pub fn write(spin: &mut SpellInfo, fname: &CStr) -> i32 {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     let data = if !spin.ascii && !spin.add {
-        // SAFETY: `spelltab` is a process-lifetime global read on the main thread.
-        let tab = unsafe { &*spelltab.get() };
+        let tab = characters::table();
         encode_spell_file(spin, Some((&tab.fold, &tab.word, &tab.upper)), now_secs)
     } else {
         encode_spell_file(spin, None, now_secs)

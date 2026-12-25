@@ -155,7 +155,7 @@ pub(crate) fn char_before(text: &[u8], end: usize) -> usize {
 }
 
 /// The word character and case tables.
-fn table() -> &'static Table {
+pub(crate) fn table() -> &'static Table {
     // SAFETY: only `init_table` writes the tables, on the main thread, and calls nothing that keeps
     // the reference returned here.
     unsafe { &*spelltab.get() }

@@ -1,15 +1,11 @@
 //! Scoring helpers for spelling suggestions: edit distance, sound-alike distance, character
 //! similarity, word-frequency bonus, case type of the bad word and suggestion ordering.
-use crate::spell_characters::{self as characters, spelltab};
+use crate::spell_characters as characters;
 use crate::spell_dictionary as dictionary;
 use crate::spell_models::Slang;
 use crate::spell_suggest_list::Suggest;
 use crate::spell_suggest_walk::TryState;
-use reovim_base::{
-    grapheme::{self, utf8proc_grapheme_break_stateful},
-    text::case_compare,
-    utf8, utf8proc,
-};
+use reovim_base::{grapheme, text::case_compare, utf8, utf8proc};
 
 const MAXWLEN: usize = 254;
 const SCORE_ICASE: i32 = 52;
@@ -35,8 +31,7 @@ pub fn tofold(c: i32) -> i32 {
     if c >= 128 {
         utf8proc::fold_single(c)
     } else if let Ok(idx) = usize::try_from(c) {
-        // SAFETY: `spelltab` is initialized on the main thread for ASCII codepoints `0..128`.
-        unsafe { i32::from((*spelltab.get()).fold[idx]) }
+        i32::from(characters::table().fold[idx])
     } else {
         c
     }
@@ -44,16 +39,7 @@ pub fn tofold(c: i32) -> i32 {
 pub use characters::upper as isupper;
 #[inline]
 pub(crate) fn char_len(p: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 byte string.
-    unsafe {
-        grapheme::reovim_cluster_len(
-            p,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            characters::arabic_shaping(),
-        )
-    }
+    characters::cluster_len_at(p, characters::arabic_shaping()) as i32
 }
 /// Whether a word with compound flag `flag` can follow the compound words so far.
 pub fn can_be_compound(sp: &TryState, slang: &Slang, compflags: &mut [u8], flag: i32) -> bool {
@@ -206,8 +192,7 @@ pub fn sug_compare(s1: &Suggest, s2: &Suggest) -> i32 {
     if n != 0 {
         n
     } else {
-        // SAFETY: Both `Suggest::word` buffers are NUL-terminated by `Suggest::owned_word`.
-        unsafe { case_compare::strcasecmp(s1.word_ptr(), s2.word_ptr()) }
+        case_compare::strcasecmp_bytes(s1.word_bytes(), s2.word_bytes())
     }
 }
 
