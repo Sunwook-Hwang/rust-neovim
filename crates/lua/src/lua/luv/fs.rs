@@ -62,7 +62,8 @@ unsafe fn finish_submission(
         let kind = uv::kind(raw);
         if kind != uv::kind::ACCESS && status < 0 {
             s.push_nil();
-            let err_name = push_error(s, raw, &*data, kind);
+            let path = request_path(raw);
+            let err_name = push_error(s, uv::result(raw) as i32, path, &*data, kind);
             s.push_bytes(err_name.as_bytes());
             if kind != uv::kind::SCANDIR {
                 release_request(s, raw, &mut *data, kind);
@@ -135,8 +136,10 @@ unsafe extern "C-unwind" fn complete(raw: RawReq) {
             // absent from the arguments. Its GC owns both the native cleanup and metadata.
             s.raw_geti(REGISTRY, (*data).single_ref());
             (*data).unref_payload(s);
-            let args = if uv::result(raw) < 0 {
-                push_error(s, raw, &*data, kind);
+            let result = uv::result(raw);
+            let args = if result < 0 {
+                let path = request_path(raw);
+                push_error(s, result as i32, path, &*data, kind);
                 1
             } else {
                 s.push_nil();
@@ -148,8 +151,10 @@ unsafe extern "C-unwind" fn complete(raw: RawReq) {
             return;
         }
 
-        let args = if kind != uv::kind::ACCESS && uv::result(raw) < 0 {
-            push_error(s, raw, &*data, kind);
+        let result = uv::result(raw);
+        let args = if kind != uv::kind::ACCESS && result < 0 {
+            let path = request_path(raw);
+            push_error(s, result as i32, path, &*data, kind);
             1
         } else {
             s.push_nil();
@@ -163,38 +168,50 @@ unsafe extern "C-unwind" fn complete(raw: RawReq) {
     }
 }
 
+/// The path stored in the request (for mkdtemp and mkstemp the generated one).
+///
+/// # Safety
+/// `raw` is an initialized filesystem request; the text is valid until `uv::cleanup(raw)`.
+unsafe fn request_path<'a>(raw: RawReq) -> Option<&'a [u8]> {
+    // SAFETY: libuv stores null or a NUL-terminated path that it frees in cleanup.
+    unsafe {
+        let path = uv::path(raw);
+        (!path.is_null()).then(|| CStr::from_ptr(path.cast()).to_bytes())
+    }
+}
+
+fn format_fs_error(name: &[u8], msg: &[u8], path: Option<&[u8]>, dest: Option<&[u8]>) -> Vec<u8> {
+    if let Some(dest) = dest {
+        let src = path.unwrap_or(b"(null)"); // as lua_pushfstring() writes it
+        [name, b": ", msg, b": ", src, b" -> ", dest].concat()
+    } else if let Some(src) = path {
+        [name, b": ", msg, b": ", src].concat()
+    } else {
+        [name, b": ", msg].concat()
+    }
+}
+
 #[inline(never)]
-unsafe fn push_error(
+fn push_error(
     s: LuvStack,
-    raw: RawReq,
+    err_code: i32,
+    path_bytes: Option<&[u8]>,
     data: &req::ReqData,
     kind: i32,
 ) -> std::borrow::Cow<'static, str> {
-    // SAFETY: the completed request owns its path and the metadata roots any destination string.
-    unsafe {
-        use uv::kind::{COPYFILE, LINK, RENAME, SYMLINK};
-        let (name, msg) = super::constants::uv_error_name_and_desc(uv::result(raw) as i32);
-        let (name_bytes, msg_bytes) = (name.as_bytes(), msg.as_bytes());
-        let path = uv::path(raw);
-        let path_bytes = if path.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(path.cast()).to_bytes())
-        };
-        let formatted = if matches!(kind, COPYFILE | LINK | RENAME | SYMLINK) {
-            s.raw_geti(REGISTRY, data.single_ref());
-            let dest = s.c_bytes_at(-1).to_vec();
-            s.pop(1);
-            let src = path_bytes.unwrap_or(b"(null)"); // as lua_pushfstring() writes it
-            [name_bytes, b": ", msg_bytes, b": ", src, b" -> ", &dest].concat()
-        } else if let Some(src) = path_bytes {
-            [name_bytes, b": ", msg_bytes, b": ", src].concat()
-        } else {
-            [name_bytes, b": ", msg_bytes].concat()
-        };
-        s.push_bytes(&formatted);
-        name
-    }
+    use uv::kind::{COPYFILE, LINK, RENAME, SYMLINK};
+    let (name, msg) = super::constants::uv_error_name_and_desc(err_code);
+    let dest = if matches!(kind, COPYFILE | LINK | RENAME | SYMLINK) {
+        s.raw_geti(REGISTRY, data.single_ref());
+        let dest = s.c_bytes_at(-1).to_vec();
+        s.pop(1);
+        Some(dest)
+    } else {
+        None
+    };
+    let formatted = format_fs_error(name.as_bytes(), msg.as_bytes(), path_bytes, dest.as_deref());
+    s.push_bytes(&formatted);
+    name
 }
 
 #[inline(never)]
@@ -210,23 +227,11 @@ unsafe fn push_result(s: LuvStack, raw: RawReq, data: &mut req::ReqData, kind: i
             STAT | FSTAT | LSTAT => stat::push_stat(s, &*uv::statbuf(raw)),
             STATFS => push_statfs(s, uv::statfs_fields(raw)),
             MKDTEMP => {
-                let p = uv::path(raw);
-                let bytes = if p.is_null() {
-                    &[]
-                } else {
-                    CStr::from_ptr(p.cast()).to_bytes()
-                };
-                s.push_bytes(bytes);
+                s.push_bytes(request_path(raw).unwrap_or_default());
             }
             MKSTEMP => {
                 s.push_integer(result);
-                let p = uv::path(raw);
-                let bytes = if p.is_null() {
-                    &[]
-                } else {
-                    CStr::from_ptr(p.cast()).to_bytes()
-                };
-                s.push_bytes(bytes);
+                s.push_bytes(request_path(raw).unwrap_or_default());
                 return 2;
             }
             READLINK | REALPATH => {
@@ -838,7 +843,10 @@ pub(super) const FUNCTIONS: &[SafeMethod] = &[
 
 #[cfg(test)]
 mod fs_safe_tests {
-    use super::{dirent_kind_name, open_flags, parse_access_mode, parse_modification_time_str};
+    use super::{
+        dirent_kind_name, format_fs_error, open_flags, parse_access_mode,
+        parse_modification_time_str,
+    };
 
     #[test]
     fn parse_access_mode_and_open_flags_validate_inputs() {
@@ -869,5 +877,25 @@ mod fs_safe_tests {
         assert_eq!(parse_modification_time_str(b"now"), Some(f64::INFINITY));
         assert!(parse_modification_time_str(b"omit").unwrap().is_nan());
         assert_eq!(parse_modification_time_str(b"later"), None);
+    }
+
+    #[test]
+    fn format_fs_error_handles_path_and_destination_variants() {
+        assert_eq!(
+            format_fs_error(b"ENOENT", b"no such file", None, None),
+            b"ENOENT: no such file"
+        );
+        assert_eq!(
+            format_fs_error(b"ENOENT", b"no such file", Some(b"/tmp/a"), None),
+            b"ENOENT: no such file: /tmp/a"
+        );
+        assert_eq!(
+            format_fs_error(b"EEXIST", b"file exists", Some(b"/tmp/a"), Some(b"/tmp/b")),
+            b"EEXIST: file exists: /tmp/a -> /tmp/b"
+        );
+        assert_eq!(
+            format_fs_error(b"EINVAL", b"invalid", None, Some(b"/tmp/b")),
+            b"EINVAL: invalid: (null) -> /tmp/b"
+        );
     }
 }
