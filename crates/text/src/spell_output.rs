@@ -53,19 +53,16 @@ pub(crate) fn buffer() -> *mut c_void {
 }
 
 fn line_count() -> i32 {
-    // SAFETY: `buffer()` is a live buffer pointer on the main editor thread.
-    unsafe { LiveBuffer::from_raw(buffer()).map_or(0, LiveBuffer::line_count) }
+    reovim_base::live_state::current_buffer().map_or(0, LiveBuffer::line_count)
 }
 
 fn with_curwin_mut<R>(f: impl FnOnce(&mut LiveWindowMut<'_>) -> R) -> Option<R> {
-    // SAFETY: `window()` is a live window pointer on the main editor thread.
-    let mut win = unsafe { LiveWindowMut::from_raw(window()) }?;
+    let mut win = reovim_base::live_state::current_window_mut()?;
     Some(f(&mut win))
 }
 
 fn no_spell_check() -> bool {
-    // SAFETY: `window()` is a live window pointer on the main editor thread.
-    unsafe { characters::reovim_spell_no_check(window()) }
+    reovim_base::live_state::current_window().is_none_or(characters::no_check)
 }
 
 fn append_line(n: i32, line_z: &CStr) {
