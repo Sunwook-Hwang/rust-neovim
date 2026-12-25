@@ -27,6 +27,10 @@ unsafe extern "Rust" {
         options: i32,
         mode: i32,
     ) -> *mut u8;
+    /// Reads a command line that starts with `first`; none when it was left.
+    pub safe fn reovim_upcall_feat_cmp_enter_command_line(
+        first: i32,
+    ) -> Option<reovim_base::command_text::EnteredText>;
     /// Reads a command line behind `prompt`: allocated text, or null when it was left.
     pub safe fn reovim_upcall_feat_cmp_getcmdline_prompt(
         first: i32,
@@ -562,6 +566,11 @@ pub use test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod test_stubs {
     use super::*;
+    pub fn reovim_upcall_feat_cmp_enter_command_line(
+        _first: i32,
+    ) -> Option<reovim_base::command_text::EnteredText> {
+        None
+    }
     pub fn reovim_upcall_feat_cmp_getcmdline_prompt(
         _first: i32,
         _prompt: Option<&core::ffi::CStr>,

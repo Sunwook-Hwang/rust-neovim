@@ -27,6 +27,7 @@ pub mod arena;
 pub mod array_host;
 pub mod click_table;
 pub mod codec;
+pub mod command_text;
 pub mod deleted_text;
 pub mod diff_blocks;
 pub mod diff_external;

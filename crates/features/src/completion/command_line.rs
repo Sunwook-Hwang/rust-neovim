@@ -5,6 +5,7 @@
 //! shared and its fields are cells: callbacks that run while a line is drawn or coloured read and
 //! change the same line.
 use crate::value::Callback;
+use reovim_base::command_text::{CommandText, EnteredText};
 use reovim_base::expand::Expand;
 use std::{
     cell::{Cell, RefCell},
@@ -12,9 +13,6 @@ use std::{
     mem::ManuallyDrop,
     rc::Rc,
 };
-
-/// The bytes of a command line, NUL-terminated within a buffer that has room to type.
-pub type CommandText = Rc<[Cell<u8>]>;
 
 /// One coloured part of the command line, as byte columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +32,8 @@ pub(super) struct ColoredText {
 
 pub struct CommandLine {
     text: RefCell<Option<CommandText>>,
+    /// The text before the key that is running, to tell whether the key changed it.
+    before_key: RefCell<Vec<u8>>,
     /// Bytes in use, without the NUL.
     pub(super) length: Cell<i32>,
     pub(super) position: Cell<i32>,
@@ -68,6 +68,7 @@ impl CommandLine {
     fn new(previous: Option<Rc<Self>>) -> Self {
         Self {
             text: RefCell::new(None),
+            before_key: RefCell::new(Vec::new()),
             length: Cell::new(0),
             position: Cell::new(0),
             screen_column: Cell::new(0),
@@ -94,13 +95,35 @@ impl CommandLine {
         }
     }
 
+    /// Makes the record as new, for the next line; the buffer of `remember_text` is kept.
+    fn reset(&mut self) {
+        let mut before_key = self.before_key.take();
+        before_key.clear();
+        *self = Self::new(None);
+        self.before_key = RefCell::new(before_key);
+    }
+
     /// Whether this record has a text: a command line is being entered on it.
     pub fn is_active(&self) -> bool {
         self.text.borrow().is_some()
     }
 
-    pub(super) fn text(&self) -> Option<CommandText> {
+    fn text(&self) -> Option<CommandText> {
         self.text.borrow().clone()
+    }
+
+    /// A copy of the text as an allocated C string; null when there is none.
+    pub(super) fn text_as_c_string(&self) -> *mut u8 {
+        let length = usize::try_from(self.length.get()).unwrap_or(0);
+        self.text
+            .borrow()
+            .as_ref()
+            .map_or(core::ptr::null_mut(), |text| c_string(&text[..length]))
+    }
+
+    /// Moves the text out, as the end of a command line does; the length stays.
+    pub(super) fn take_text(&self) -> Option<EnteredText> {
+        self.text.take().map(EnteredText::new)
     }
 
     /// The text for code that still walks it by address; null when there is none. The address is
@@ -139,6 +162,24 @@ impl CommandLine {
             let length = usize::try_from(self.length.get()).unwrap_or(0);
             bytes.extend(text[..length].iter().map(Cell::get));
         }
+    }
+
+    /// Keeps the text as it is before a key.
+    pub(super) fn remember_text(&self) {
+        self.read_into(&mut self.before_key.borrow_mut());
+    }
+
+    /// Whether the text differs from the one `remember_text` kept.
+    pub(super) fn text_changed(&self) -> bool {
+        let length = usize::try_from(self.length.get()).unwrap_or(0);
+        let text = self.text.borrow();
+        let text = text.as_ref().map_or(&[][..], |text| &text[..length]);
+        let before = self.before_key.borrow();
+        text.len() != before.len()
+            || text
+                .iter()
+                .zip(&*before)
+                .any(|(now, old)| now.get() != *old)
     }
 
     /// An empty text with room for `length` bytes and some typing.
@@ -195,45 +236,96 @@ fn address_of(text: &RefCell<Option<CString>>) -> *const u8 {
         .map_or(core::ptr::null(), |text| text.as_ptr().cast())
 }
 
+/// `text` as an allocated C string; it is freed with `xfree`.
+fn c_string(text: &[Cell<u8>]) -> *mut u8 {
+    // SAFETY: a `Cell<u8>` is laid out as a `u8`, and nothing writes the cells during the copy.
+    unsafe { crate::allocation::xmemdupz(text.as_ptr().cast(), text.len()) }
+}
+
+/// The entered text for callers that keep a C string; null when the line was left.
+pub(super) fn entered_c_string(text: Option<EnteredText>) -> *mut u8 {
+    text.map_or(core::ptr::null_mut(), |text| c_string(text.cells()))
+}
+
+/// The command lines of the editor.
+struct Levels {
+    /// The innermost one, which leads to the others.
+    current: Option<Rc<CommandLine>>,
+    /// The record of the last nested line that ended, unused, for the next one.
+    spare: Option<Rc<CommandLine>>,
+}
+
 thread_local! {
     // Read for every key and every cell drawn: without a destructor the access is one load.
-    static CURRENT: ManuallyDrop<RefCell<Option<Rc<CommandLine>>>> =
-        const { ManuallyDrop::new(RefCell::new(None)) };
+    static LEVELS: ManuallyDrop<RefCell<Levels>> =
+        const { ManuallyDrop::new(RefCell::new(Levels { current: None, spare: None })) };
 }
 
 /// The record of the innermost command line; it has no text when none is being entered.
 pub fn current() -> Rc<CommandLine> {
-    CURRENT.with(|current| {
-        Rc::clone(
-            current
-                .borrow_mut()
-                .get_or_insert_with(|| Rc::new(CommandLine::new(None))),
-        )
+    LEVELS.with(|levels| {
+        if let Some(line) = &levels.borrow().current {
+            return Rc::clone(line);
+        }
+        let line = Rc::new(CommandLine::new(None));
+        levels.borrow_mut().current = Some(Rc::clone(&line));
+        line
     })
 }
 
-fn set_current(line: Rc<CommandLine>) {
-    CURRENT.with(|current| current.replace(Some(line)));
+/// Lends the record of the innermost command line to `read`; none before the first one began.
+/// `read` must not begin or end a command line.
+pub(super) fn with_current<R>(read: impl FnOnce(&CommandLine) -> R) -> Option<R> {
+    LEVELS.with(|levels| levels.borrow().current.as_deref().map(read))
+}
+
+/// Lends the line that has a text to `read`: the innermost one or, from a prompt that has no text
+/// yet, the outer one. `read` must not begin or end a command line.
+pub(super) fn with_active<R>(read: impl FnOnce(&CommandLine) -> R) -> Option<R> {
+    LEVELS.with(|levels| {
+        let levels = levels.borrow();
+        let line = levels.current.as_ref()?;
+        if line.is_active() {
+            return Some(read(line));
+        }
+        line.previous
+            .as_ref()
+            .filter(|line| line.is_active())
+            .map(|line| read(line))
+    })
 }
 
 /// Makes a fresh record current. The line that was being entered, if any, becomes its `previous`
 /// and is returned for `end`.
 pub(super) fn begin() -> Option<Rc<CommandLine>> {
-    CURRENT.with(|current| {
-        let mut current = current.borrow_mut();
-        if let Some(line) = current.as_mut().filter(|line| !line.is_active())
+    LEVELS.with(|levels| {
+        let mut levels = levels.borrow_mut();
+        if let Some(line) = levels.current.as_mut().filter(|line| !line.is_active())
             && let Some(unused) = Rc::get_mut(line)
         {
-            *unused = CommandLine::new(None);
+            unused.reset();
             return None;
         }
-        let outer = current.take().filter(|line| line.is_active());
-        *current = Some(Rc::new(CommandLine::new(outer.clone())));
+        let outer = levels.current.take().filter(|line| line.is_active());
+        let mut spare = levels.spare.take();
+        let line = match spare.as_mut().and_then(Rc::get_mut) {
+            Some(unused) => {
+                unused.previous.clone_from(&outer);
+                spare
+            }
+            None => Some(Rc::new(CommandLine::new(outer.clone()))),
+        };
+        levels.current = line;
         outer
     })
 }
 
-/// Goes back to the record `begin` returned.
-pub(super) fn end(outer: Rc<CommandLine>) {
-    set_current(outer);
+/// Ends `line` and goes back to the record `begin` returned.
+pub(super) fn end(mut line: Rc<CommandLine>, outer: Rc<CommandLine>) {
+    let ended = LEVELS.with(|levels| levels.borrow_mut().current.replace(outer));
+    drop(ended);
+    if let Some(unused) = Rc::get_mut(&mut line) {
+        unused.reset();
+        LEVELS.with(|levels| levels.borrow_mut().spare = Some(line));
+    }
 }

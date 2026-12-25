@@ -273,6 +273,11 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_getcmdline
 );
 check_upcall_same!(
+    reovim_upcall_feat_cmp_enter_command_line,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_enter_command_line,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_enter_command_line
+);
+check_upcall_same!(
     reovim_upcall_feat_cmp_getcmdline_prompt,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_getcmdline_prompt,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_getcmdline_prompt

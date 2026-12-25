@@ -10,6 +10,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::command_text::EnteredText;
 use std::borrow::Cow;
 
 /// Pure Safe Rust helper shifting numbered delete registers `"1..="8` down to `"2..="9`.
@@ -90,6 +91,13 @@ impl ExprLineBuffer {
             v.push(0);
             v
         });
+    }
+
+    fn take_entered(&mut self, text: &EnteredText) {
+        let buf = self.bytes.get_or_insert_default();
+        buf.clear();
+        buf.extend(text.bytes());
+        buf.push(0);
     }
 
     fn write(&mut self, text: &[u8], append: bool) {
@@ -254,13 +262,8 @@ pub(crate) mod host {
             );
         }
     }
-    pub(crate) use crate::value::normal_mode::ident::reovim_find_ident_under_cursor as cursor_identifier;
-    #[inline]
-    pub(crate) fn command_line(first: i32, count: i32, indent: i32, _do_concat: bool) -> *mut u8 {
-        // SAFETY: Single-threaded editor runtime; cmdline completion state is live.
-        unsafe { crate::completion::boundary::reovim_getcmdline(first, count, indent) }
-    }
     pub(crate) use crate::input::digraph::evaluate_string as evaluate;
+    pub(crate) use crate::value::normal_mode::ident::reovim_find_ident_under_cursor as cursor_identifier;
     #[inline]
     pub(crate) fn cells(text: &[u8]) -> usize {
         // SAFETY: `text` is bounded by `text.len()` and width tables are live on the main thread.
@@ -477,12 +480,16 @@ export!(reovim_set_expr_line,(line:*mut u8)->(),h,{
     REG_STATE.with(|s| s.expr_line.borrow_mut().set(content));
     crate::input::free(line.cast());
 });
-export!(safe reovim_get_expr_register,()->i32,h,{
-    let line=host::command_line(61,0,0,true);
-    if line.is_null() {return 0;}
-    if *line==0 {crate::input::free(line.cast());} else {reovim_set_expr_line(line);}
-    61
-});
+/// Asks for an expression; an empty answer keeps the one the register has.
+pub fn reovim_get_expr_register() -> i32 {
+    let Some(line) = crate::completion::boundary::enter_command_line(i32::from(b'=')) else {
+        return 0;
+    };
+    if !line.is_empty() {
+        REG_STATE.with(|s| s.expr_line.borrow_mut().take_entered(&line));
+    }
+    i32::from(b'=')
+}
 export!(safe reovim_get_expr_line,()->*mut u8,h,{
     let copy=REG_STATE.with(|s| {
         let guard=s.expr_line.borrow();

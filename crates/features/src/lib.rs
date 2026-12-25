@@ -326,6 +326,12 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_str_to_type, (s: *const u8) -> i32, couc::cmdcomplete_str_to_type(s));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_type_to_str, (expand: i32, compl_arg: *const u8) -> *mut u8, couc::cmdcomplete_type_to_str(expand, compl_arg));
     cmp_e_safe!(reovim_upcall_feat_cmp_do_ucmd, (eap: *mut c_void, preview: bool) -> i32, couc::do_ucmd(eap, preview));
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_enter_command_line")]
+    pub fn reovim_upcall_feat_cmp_enter_command_line(
+        first: i32,
+    ) -> Option<reovim_base::command_text::EnteredText> {
+        crate::completion::reovim_command_line_enter(first, 0, 0, true)
+    }
     #[unsafe(export_name = "reovim_upcall_feat_cmp_getcmdline_prompt")]
     pub fn reovim_upcall_feat_cmp_getcmdline_prompt(
         first: i32,
