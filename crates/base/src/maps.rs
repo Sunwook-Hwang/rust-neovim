@@ -563,22 +563,22 @@ fn delete_in_slices(
 }
 
 /// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_mh_realloc(hash: *mut MapHash, minimum: u32) {
+/// `hash.hash` must be null or an owned allocation from `crate::array_host::alloc`.
+unsafe fn realloc_buckets(hash: &mut MapHash, minimum: u32) {
     let buckets = next_bucket_count(minimum);
-    // SAFETY: Caller grants exclusive access to `hash` and owns its previous bucket allocation.
-    unsafe {
-        let hash_ref = &mut *hash;
-        crate::array_host::free(hash_ref.hash.cast());
+    // SAFETY: Caller transfers ownership of `hash.hash`; `alloc` returns `buckets` `u32` slots.
+    let ptr = unsafe {
+        crate::array_host::free(hash.hash.cast());
         let ptr =
             crate::array_host::alloc(buckets as usize * core::mem::size_of::<u32>()).cast::<u32>();
         core::slice::from_raw_parts_mut(ptr, buckets as usize).fill(0);
-        hash_ref.hash = ptr;
-        hash_ref.occupied = 0;
-        hash_ref.size = 0;
-        hash_ref.buckets = buckets;
-        hash_ref.upper = upper_bound(buckets);
-    }
+        ptr
+    };
+    hash.hash = ptr;
+    hash.occupied = 0;
+    hash.size = 0;
+    hash.buckets = buckets;
+    hash.upper = upper_bound(buckets);
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
@@ -684,7 +684,8 @@ pub unsafe fn reovim_mh_put(
         let set_ref = &mut *set;
         if set_ref.hash.needs_rehash() {
             if should_grow_on_rehash(set_ref.hash.size, set_ref.hash.upper) {
-                reovim_mh_realloc(&raw mut set_ref.hash, set_ref.hash.buckets.wrapping_add(1));
+                let minimum = set_ref.hash.buckets.wrapping_add(1);
+                realloc_buckets(&mut set_ref.hash, minimum);
             } else {
                 let buckets = core::slice::from_raw_parts_mut(
                     set_ref.hash.hash,
