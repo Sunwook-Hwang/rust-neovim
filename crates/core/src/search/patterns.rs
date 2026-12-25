@@ -603,6 +603,15 @@ fn may_open_comment(line: &[u8], raw: bool) -> bool {
     line.contains(if raw { &b'"' } else { &b'*' })
 }
 
+/// The remembered pattern that an empty pattern stands for: the one `which` names, 2 for the last.
+fn named_slot(which: i32) -> retired::PatternSlot {
+    retired::PatternSlot::from_index(if which == 2 {
+        retired::last_index().load(core::sync::atomic::Ordering::Relaxed)
+    } else {
+        which
+    })
+}
+
 /// Compiles `pattern`, or for an empty one the remembered pattern that `which` names, into
 /// `matched`, and remembers it as `save` says. Returns the pattern that was compiled, `None` after
 /// reporting why there is no program.
@@ -616,11 +625,7 @@ fn search_regcomp(
     use retired::PatternSlot;
     crate::regex::rc_did_emsg_set(false);
     let (text, saved, magic, source) = if pattern.bytes.is_empty() {
-        let source = PatternSlot::from_index(if which == 2 {
-            retired::last_index().load(core::sync::atomic::Ordering::Relaxed)
-        } else {
-            which
-        });
+        let source = named_slot(which);
         let last = retired::pattern_slot(source);
         let Some(text) = last.text else {
             missing_pattern(which == 1);
@@ -2278,13 +2283,10 @@ fn searchit_impl<const COUNT_ONLY: bool>(
     let mut wrapped_hit = false;
     // SAFETY: Caller / FFI boundary provides valid window/buffer handles, `tm` pointer, and pattern state on the main thread.
     unsafe {
-        // `n` passes an empty pattern: the last one, as `search_regcomp` reads it.
+        // `n` and `\/` pass an empty pattern: a remembered one, as `search_regcomp` reads it.
         let remembered = || {
-            pat.is_empty().then(|| {
-                retired::pattern_slot(retired::PatternSlot::from_index(
-                    retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
-                ))
-            })
+            pat.is_empty()
+                .then(|| retired::pattern_slot(named_slot(pat_use)))
         };
 
         if matched.prog.is_null()
