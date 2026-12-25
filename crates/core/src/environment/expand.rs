@@ -1,7 +1,6 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::allocation::{xfree, xmemdupz};
 use crate::paths::is_pathsep;
-use crate::text::reovim_text_chartab;
 use core::{cell::RefCell, ffi::CStr, ptr};
 
 const CT_ID_CHAR: u32 = 0x20;
@@ -60,29 +59,20 @@ pub(super) fn homedir_bytes() -> Option<Vec<u8>> {
     HOMEDIR_CACHE.with(|cell| cell.borrow().bytes())
 }
 
+fn chartab_flag(c: i32, mask: u32, multi: bool) -> bool {
+    // SAFETY: `reovim_upcall_l4e_t_chartab()` returns the live 256-byte `g_chartab` table on the main thread.
+    let table =
+        unsafe { &*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().cast::<[u8; 256]>() };
+    reovim_base::text::chartab_has_mask(c, table, mask, multi)
+}
+
 fn vim_is_id_c(c: i32) -> bool {
-    // SAFETY: Queries static `g_chartab` table on the main thread.
-    unsafe {
-        reovim_text_chartab(
-            c,
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-            CT_ID_CHAR,
-            false,
-        )
-    }
+    chartab_flag(c, CT_ID_CHAR, false)
 }
 
 #[cfg(unix)]
 fn vim_is_file_c(c: i32) -> bool {
-    // SAFETY: Queries static `g_chartab` table on the main thread.
-    unsafe {
-        reovim_text_chartab(
-            c,
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-            CT_FNAME_CHAR,
-            true,
-        )
-    }
+    chartab_flag(c, CT_FNAME_CHAR, true)
 }
 
 /// Pure Safe Rust backslash-escaper for spaces and tabs in expanded env values.
@@ -298,10 +288,6 @@ fn reovim_expand_env_save_opt(src: &CStr, one: bool, capacity: i32) -> *mut u8 {
     unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
 }
 
-pub(super) fn reovim_expand_env_save(src: &CStr, capacity: i32) -> *mut u8 {
-    reovim_expand_env_save_opt(src, false, capacity)
-}
-
 const MAXPATHL: i32 = 4096;
 
 pub unsafe extern "C" fn expand_env_save_opt_c(src: *const u8, one: bool) -> *mut u8 {
@@ -313,7 +299,7 @@ pub unsafe extern "C" fn expand_env_save_opt_c(src: *const u8, one: bool) -> *mu
 pub unsafe extern "C" fn expand_env_save_c(src: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `src` C string.
     let src_cstr = unsafe { CStr::from_ptr(src.cast()) };
-    reovim_expand_env_save(src_cstr, MAXPATHL)
+    reovim_expand_env_save_opt(src_cstr, false, MAXPATHL)
 }
 
 /// Writes `src` with `~` and environment variables expanded to `dst`, cut to its size and
@@ -332,13 +318,8 @@ pub fn expand_env_file_name(src: &CStr) -> Vec<u8> {
     expand_env_bytes(src, true, MAXPATHL as usize)
 }
 
+pub use self::expand_env_save_c as expand_env_save;
 pub use self::reovim_expand_env as expand_env;
-
-pub unsafe fn expand_env_save(src: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `src` C string.
-    let src_cstr = unsafe { CStr::from_ptr(src.cast()) };
-    reovim_expand_env_save(src_cstr, MAXPATHL)
-}
 
 #[cfg(test)]
 mod tests {
