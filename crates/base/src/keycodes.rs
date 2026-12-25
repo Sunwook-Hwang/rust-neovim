@@ -545,6 +545,38 @@ pub unsafe fn reovim_trans_special(
     }
 }
 
+/// [`reovim_trans_special`] on slices: writes the key that the `<...>` at the start of `src` names
+/// to `dst` (9 bytes are enough without `escape`) and returns the lengths read and written.
+pub fn trans_special_slice(
+    src: &[u8],
+    flags: i32,
+    escape: bool,
+    dst: &mut [u8],
+) -> Option<(usize, usize)> {
+    let breaks =
+        |a, b, state: &mut i32| crate::utf8proc::grapheme_break_stateful(a, b, Some(state));
+    let (c, mods, after, _) = find_special_key_slice(
+        src,
+        flags,
+        |tail, bounded| {
+            let arabic = crate::live_state::arabic_shaping();
+            if bounded {
+                grapheme::cluster_len_slice::<true>(tail, arabic, breaks)
+            } else {
+                grapheme::cluster_len_slice::<false>(tail, arabic, breaks)
+            }
+        },
+        |tail| text::str2nr_unsigned(tail, 15, true).filter(|&(len, _)| len != 0),
+        || retired::host::message(c"E474: Invalid argument"),
+    )?;
+    let written = if c == 0 {
+        0
+    } else {
+        special_to_buf_slice(c, mods, escape, dst)
+    };
+    (written != 0).then_some((after, written))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn replace_termcodes_inner<const BULK: bool>(
     src_bytes: &[u8],

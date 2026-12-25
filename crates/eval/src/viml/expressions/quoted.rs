@@ -153,21 +153,19 @@ pub struct Token {
     pub(super) data: TokenData,
 }
 #[derive(Clone, Copy)]
+struct QuotedToken {
+    start: Position,
+    length: usize,
+    closed: bool,
+}
+#[derive(Clone, Copy)]
 struct Shift {
     start: usize,
     length: usize,
     unknown: bool,
 }
-fn highlight(state: &mut State, token: Token, column: usize, length: usize, group: &'static CStr) {
-    super::super::reovim_viml_highlight(
-        state,
-        Position {
-            line: token.start.line,
-            column,
-        },
-        length,
-        group,
-    )
+fn highlight(state: &mut State, line: usize, column: usize, length: usize, group: &'static CStr) {
+    super::super::reovim_viml_highlight(state, Position { line, column }, length, group)
 }
 
 fn quoted_cluster_len(bytes: &[u8]) -> usize {
@@ -175,6 +173,48 @@ fn quoted_cluster_len(bytes: &[u8]) -> usize {
     reovim_base::grapheme::cluster_len_slice::<true>(bytes, arabic, |c1, c2, st| {
         reovim_base::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
     })
+}
+
+fn decode_special_key_escape(src: &[u8], bytes: &mut [u8; 9]) -> Option<(usize, usize)> {
+    let flags = 5 | if src.get(1) != Some(&b'*') { 8 } else { 0 };
+    crate::keycodes::trans_special_slice(src, flags, false, bytes)
+}
+
+fn apply_quote_highlights(
+    state: &mut State,
+    token: QuotedToken,
+    end: usize,
+    shifts: &[Shift],
+    groups: &QuoteHighlightGroups,
+) {
+    let line = token.start.line;
+    let start_col = token.start.column;
+    if state.has_colors() {
+        let mut column = start_col + 1;
+        for shift in shifts {
+            if shift.start > column {
+                highlight(state, line, column, shift.start - column, groups.body);
+            }
+            highlight(
+                state,
+                line,
+                shift.start,
+                shift.length,
+                if shift.unknown {
+                    groups.unknown
+                } else {
+                    groups.escape
+                },
+            );
+            column = shift.start + shift.length;
+        }
+        if column - start_col < end {
+            highlight(state, line, column, start_col + end - column, groups.body);
+        }
+    }
+    if token.closed {
+        highlight(state, line, start_col + token.length - 1, 1, groups.quote);
+    }
 }
 /// # Safety
 /// Token is a string token in the reader's buffered line. Its closed flag and span
@@ -194,7 +234,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
         let end = token.length - usize::from(closed);
         let double = token.kind == 16;
         let groups = quote_highlight_groups(double, invalid);
-        highlight(state, token, token.start.column, 1, groups.quote);
+        highlight(state, token.start.line, token.start.column, 1, groups.quote);
         let Some(line) = state.line_bytes(token.start.line) else {
             return;
         };
@@ -257,22 +297,10 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                             length = 1;
                         }
                         b'<' => {
-                            let mut cursor = src[position..].as_ptr();
-                            let flags = 5 | if src.get(position + 1) != Some(&b'*') {
-                                8
-                            } else {
-                                0
-                            };
-                            let written = crate::keycodes::reovim_trans_special(
-                                &mut cursor,
-                                end - position,
-                                bytes.as_mut_ptr(),
-                                flags,
-                                false,
-                                ptr::null_mut(),
-                            ) as usize;
-                            if written != 0 {
-                                position = cursor.offset_from(src.as_ptr()) as usize;
+                            if let Some((after, written)) =
+                                decode_special_key_escape(&src[position..], &mut bytes)
+                            {
+                                position += after;
                                 length = written;
                             } else {
                                 unrecognized = true;
@@ -313,44 +341,17 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
             value: output,
             size,
         };
-        if state.has_colors() {
-            let mut column = token.start.column + 1;
-            for shift in &shifts {
-                if shift.start > column {
-                    highlight(state, token, column, shift.start - column, groups.body)
-                }
-                highlight(
-                    state,
-                    token,
-                    shift.start,
-                    shift.length,
-                    if shift.unknown {
-                        groups.unknown
-                    } else {
-                        groups.escape
-                    },
-                );
-                column = shift.start + shift.length;
-            }
-            if column - token.start.column < end {
-                highlight(
-                    state,
-                    token,
-                    column,
-                    token.start.column + end - column,
-                    groups.body,
-                )
-            }
-        }
-        if closed {
-            highlight(
-                state,
-                token,
-                token.start.column + token.length - 1,
-                1,
-                groups.quote,
-            )
-        }
+        apply_quote_highlights(
+            state,
+            QuotedToken {
+                start: token.start,
+                length: token.length,
+                closed,
+            },
+            end,
+            &shifts,
+            &groups,
+        );
     }
 }
 crate::foundations::layout!(
