@@ -445,7 +445,7 @@ pub(crate) mod os_hf {
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
                 false,
-                *crate::input::state::state_hf::buffer(),
+                reovim_base::live_state::current_buffer_ptr(),
             );
         }
     }
@@ -496,9 +496,12 @@ export!(safe reovim_input_start,()->(),_h,{
 export!(safe reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os_hf::stream_stop(os_hf::stream());os_hf::stream_close(os_hf::stream());});
 
 pub(crate) use reovim_input_stop as stop;
-export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),_h,{
-    let event=os_hf::hold_events()[usize::from(*crate::input::state::state_hf::mode() & 16!=0)];os_hf::apply_event(event);reovim_base::editor_globals::set_did_cursorhold(true);
-});
+pub fn reovim_cursorhold_event(_arguments: *mut *mut c_void) {
+    let in_insert = crate::startup::globals_retired::State.int(0) & 16 != 0;
+    let event = os_hf::hold_events()[usize::from(in_insert)];
+    os_hf::apply_event(event);
+    reovim_base::editor_globals::set_did_cursorhold(true);
+}
 pub fn reovim_create_cursorhold_event(events_enabled: bool) {
     debug_assert!(!events_enabled || super::state::main_queue_empty());
     retired::reovim_os_queue_hold();
@@ -590,9 +593,6 @@ fn check_multiclick(code: i32, grid: i32, row: i32, column: i32, skip: &mut bool
     }
     mask
 }
-export!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,_h,{
-    check_multiclick(code, grid, row, column, &mut *skip)
-});
 export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->u32,h,{
     let size_usize = size as usize;
     let Some((code, kind)) = classify_mouse_event_header(core::slice::from_raw_parts(bytes, size_usize)) else {
@@ -616,7 +616,7 @@ export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->
         *text = (*text).add(advance);
     }
     let mut skip = false;
-    let modifiers = reovim_check_multiclick(
+    let modifiers = check_multiclick(
         code,
         reovim_base::editor_globals::mouse_grid(),
         reovim_base::editor_globals::mouse_row(),
@@ -708,13 +708,6 @@ pub fn reovim_process_ctrl_c() {
         reovim_base::editor_globals::set_got_int(true);
     }
 }
-export!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,_h,{
-    if maximum <= 0 {
-        return 0;
-    }
-    let dst = core::slice::from_raw_parts_mut(bytes, maximum as usize);
-    with_os_state(|s| push_event_key_slice(&mut s.event_index, dst, os_hf::event_key()) as i32)
-});
 export!(safe reovim_read_error_exit,()->!,_h,{
     if reovim_base::editor_globals::silent_mode() {retired::getout(0);}
     // `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
@@ -790,7 +783,9 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
         return count;
     }
     if maximum != 0 && reovim_pending_events(events) {
-        return reovim_push_event_key(bytes, maximum);
+        return with_os_state(|s| {
+            push_event_key_slice(&mut s.event_index, dst, os_hf::event_key()) as i32
+        });
     }
     if result == -1 && milliseconds != 0 {
         reovim_read_error_exit();

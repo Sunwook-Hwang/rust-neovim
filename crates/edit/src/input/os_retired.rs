@@ -91,8 +91,7 @@ unsafe extern "C" fn input_read_cb(
 }
 
 unsafe extern "C" fn cursorhold_event(argv: *mut *mut c_void) {
-    // SAFETY: Caller upholds the multiqueue event callback contract.
-    unsafe { reovim_cursorhold_event(argv) }
+    reovim_cursorhold_event(argv)
 }
 
 pub(super) fn reovim_os_stream_start() {
