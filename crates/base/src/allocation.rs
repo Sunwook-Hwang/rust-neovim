@@ -571,14 +571,19 @@ pub unsafe fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
     }
     result
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xmalloc(size: usize) -> *mut c_void {
+/// Allocates `size` bytes (normalized to at least 1), exiting cleanly on OOM.
+#[inline]
+fn alloc_or_exit(size: usize) -> *mut c_void {
     let result = reovim_try_malloc(size);
     if result.is_null() {
         ops::exit(ops::out_of_memory());
     }
     result
+}
+/// # Safety
+/// Native storage, exclusive state and host services obey this function's ownership contract.
+pub unsafe fn reovim_xmalloc(size: usize) -> *mut c_void {
+    alloc_or_exit(size)
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
@@ -804,14 +809,11 @@ pub unsafe fn reovim_arena_finish(arena: *mut Arena) -> *mut Block {
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_alloc_block() -> *mut c_void {
-    // SAFETY: caller upholds `host` validity.
-    unsafe {
-        if let Some(result) = ops::pop_reuse_block() {
-            result.cast()
-        } else {
-            ops::inc_allocated();
-            reovim_xmalloc(ARENA_BLOCK_SIZE)
-        }
+    if let Some(result) = ops::pop_reuse_block() {
+        result.cast()
+    } else {
+        ops::inc_allocated();
+        alloc_or_exit(ARENA_BLOCK_SIZE)
     }
 }
 /// Pure alignment calculation.
@@ -854,8 +856,7 @@ pub unsafe fn reovim_arena_alloc(arena: *mut Arena, size: usize, align: bool) ->
 // Keep malloc recovery code out of the small normal arena path.
 #[inline(never)]
 fn arena_malloc(size: usize) -> *mut c_void {
-    // SAFETY: Allocates from the editor's live global allocator.
-    unsafe { reovim_xmalloc(size) }
+    alloc_or_exit(size)
 }
 
 #[cold]
