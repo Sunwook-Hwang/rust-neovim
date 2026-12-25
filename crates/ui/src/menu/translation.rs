@@ -70,7 +70,7 @@ pub(super) fn lookup_translation_without_ampersand(displayed: &[u8]) -> Option<*
 
 /// # Safety
 /// Mutable Ex argument obeys the original Native `:menutranslate` registration contract.
-pub unsafe fn ex_menutranslate_impl(mut arg: *mut u8, error: unsafe extern "C-unwind" fn()) {
+pub unsafe fn ex_menutranslate_impl(mut arg: *mut u8, error: fn()) {
     // SAFETY: Caller passes a valid mutable NUL-terminated Ex argument string.
     unsafe {
         if crate::options::bytes(arg).starts_with(b"clear")

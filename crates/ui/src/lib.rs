@@ -61,13 +61,11 @@ pub mod upcall_exports {
         (&raw const tuir::REOVIM_TINPUT_LAYOUT).cast()
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_enable_extended_underline")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline(
-        _tui: *mut c_void,
-    ) {
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline(_tui: *mut c_void) {
         with_active(|tui| tui.enable_extended_underline());
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_handle_term_mode")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(
         _tui: *mut c_void,
         mode: i32,
         state: i32,
@@ -75,11 +73,11 @@ pub mod upcall_exports {
         with_active(|tui| tui.handle_term_mode(mode, state));
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_query_bg_color")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color(_tui: *mut c_void) {
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color(_tui: *mut c_void) {
         with_active(|tui| tui.query_bg_color());
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_set_size")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(
         _tui: *mut c_void,
         width: i32,
         height: i32,
@@ -87,7 +85,7 @@ pub mod upcall_exports {
         with_active(|tui| tui.set_size(width, height));
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_startup_timeout")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(_timer: *mut c_void) {
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(_timer: *mut c_void) {
         crate::tui::handle_tui_startup_timeout();
     }
 
@@ -134,16 +132,14 @@ pub mod upcall_exports {
         ucr::ui_client_event_raw_line(line);
     }
     #[unsafe(export_name = "reovim_upcall_l6u_is_grid_line_handler")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(
-        a: *const c_void,
-    ) -> bool {
+    pub extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(a: *const c_void) -> bool {
         core::ptr::eq(
             a,
             ucr::ui_client_event_grid_line as *const () as *const c_void,
         )
     }
     #[unsafe(export_name = "reovim_upcall_l6u_is_redraw_handler")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_redraw_handler(a: *const c_void) -> bool {
+    pub extern "C-unwind" fn reovim_upcall_l6u_is_redraw_handler(a: *const c_void) -> bool {
         core::ptr::eq(
             a,
             crate::api::dispatch_retired::handle_ui_client_redraw as *const () as *const c_void,

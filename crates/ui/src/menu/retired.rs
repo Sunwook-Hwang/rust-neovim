@@ -142,7 +142,7 @@ impl MenuTreeError<'_> {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_menu_native_translation_error() {
+pub(super) fn reovim_menu_native_translation_error() {
     emsg_cstr(reovim_base::errors::E_INVARG);
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
