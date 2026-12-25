@@ -656,7 +656,9 @@ binding!(reovim_ts_tree_root, (s), {
 binding!(reovim_ts_tree_edit, (s), {
     let lua = LuaStack::from_raw(s);
     if lua.get_top() < 10 {
-        lua.raise_error("not enough args to tree:edit()");
+        // nvim gives this one without the place of the caller.
+        lua.push_cstr(c"not enough args to tree:edit()");
+        return lua.rethrow_error();
     }
     let t = tree(lua);
     let start_byte = lua.check_integer(2) as u32;

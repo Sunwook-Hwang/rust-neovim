@@ -803,7 +803,9 @@ runtime!(reovim_lua_call_ref,(h,ref_:i32,name:*const u8,args:ApiArray,mode:i32,a
 runtime!(reovim_lua_schedule,(_h,state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     if lua.type_at(1) != 6 {
-        lua.raise_error("vim.schedule: expected function");
+        // nvim gives this one without the place of the caller.
+        lua.push_cstr(c"vim.schedule: expected function");
+        return lua.rethrow_error();
     }
     lua.push_nil();
     if *retired::main_loop_at(retired::LOOP_CLOSING).cast::<bool>() {
@@ -949,7 +951,9 @@ runtime!(reovim_lua_wait,(h,state:*mut State)->i32,{
             lua.pop(1);
         }
         if !callable {
-            lua.raise_error("vim.wait: callback must be callable");
+            // nvim gives this one without the place of the caller.
+            lua.push_cstr(c"vim.wait: callback must be callable");
+            return lua.rethrow_error();
         }
     }
     let mut interval = 200isize;
