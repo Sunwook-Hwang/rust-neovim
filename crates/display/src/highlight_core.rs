@@ -608,14 +608,12 @@ fn borrowed_string(text: &::core::ffi::CStr) -> ApiObject {
 /// A string object borrowing the name of highlight group `id` (`""` for an invalid id) from the
 /// group table, which keeps every name until exit.
 pub(crate) fn group_name_object(id: i32) -> ApiObject {
-    // SAFETY: `reovim_group_syn_id2name` returns a static `""` or a NUL-terminated name owned by
-    // the group table.
-    let name = unsafe {
-        ::core::ffi::CStr::from_ptr(
-            crate::highlight_group::boundary::reovim_group_syn_id2name(id).cast(),
-        )
-    };
-    borrowed_string(name)
+    ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: crate::highlight_group::boundary::syn_id2name_api_string(id),
+        },
+    }
 }
 /// A string object borrowing the `HLF_*` group name at `index` (an empty null string for the
 /// unused slot 0).
