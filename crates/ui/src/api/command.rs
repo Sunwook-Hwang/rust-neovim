@@ -76,16 +76,28 @@ fn builtin_commands() -> &'static [lookup::Definition] {
     lookup::commands()
 }
 
-/// # Safety
-/// `array` must be null or point to a valid `GArray` of `Command` entries.
-unsafe fn user_commands_slice<'a>(array: *const GArray) -> &'a [Command] {
-    // SAFETY: Caller guarantees `array` is null or a live `GArray` of `Command` values.
+fn lookup_user_command(cmdidx: i32, useridx: i32) -> Option<(String, i64)> {
+    let idx = usize::try_from(useridx).ok()?;
+    let array = if cmdidx == usercmd_retired::CMD_USER {
+        usercmd_retired::ucmds_ptr()
+    } else if cmdidx == usercmd_retired::CMD_USER_BUF {
+        crate::value::window::host::curbuf_live()
+            .expect("live curbuf")
+            .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
+            .cast::<GArray>()
+    } else {
+        return None;
+    };
+    // SAFETY: `array` is either the main-thread global `ucmds` or the live current buffer's
+    // `b_ucmds` `GArray` of `Command` entries; the slice does not outlive this block.
     unsafe {
         if array.is_null() || (*array).len <= 0 || (*array).data.is_null() {
-            &[]
-        } else {
-            slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize)
+            return None;
         }
+        let commands =
+            slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize);
+        let cmd = commands.get(idx)?;
+        Some((helpers::borrowed(cmd.name), cmd.default))
     }
 }
 
@@ -143,18 +155,28 @@ fn is_ascii_blank(bytes: &[u8]) -> bool {
     bytes.iter().all(|b| matches!(b, b' ' | b'\t'))
 }
 
-/// Removes the user command matching `target` from `array` if present, returning `true` on match.
-fn delete_user_command_in_array(array: *mut GArray, target: &[u8]) -> bool {
-    // SAFETY: `array` points to a live `GArray` of `Command` entries on the main thread.
+/// Removes the user command matching `target` from global `ucmds` (when `buf` is `None`)
+/// or `buf`'s buffer-local user commands, returning `true` on match.
+fn delete_user_command(
+    buf: Option<reovim_state::typed_refs::LiveBuffer<'_>>,
+    target: &[u8],
+) -> bool {
+    let array = match buf {
+        None => usercmd_retired::ucmds_ptr(),
+        Some(buf) => buf
+            .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
+            .cast::<GArray>(),
+    };
+    // SAFETY: `array` points to the main-thread global `ucmds` or a live buffer's `b_ucmds`
+    // `GArray` of `Command` entries.
     unsafe {
-        let commands = user_commands_slice(array);
-        if commands.is_empty() {
+        if array.is_null() || (*array).len <= 0 || (*array).data.is_null() {
             return false;
         }
-        let i = commands.partition_point(|cmd| CStr::from_ptr(cmd.name.cast()).to_bytes() < target);
-        if i < commands.len() && CStr::from_ptr(commands[i].name.cast()).to_bytes() == target {
-            let old_len = commands.len();
-            let cmds = slice::from_raw_parts_mut((*array).data.cast::<Command>(), old_len);
+        let old_len = (*array).len as usize;
+        let cmds = slice::from_raw_parts_mut((*array).data.cast::<Command>(), old_len);
+        let i = cmds.partition_point(|cmd| CStr::from_ptr(cmd.name.cast()).to_bytes() < target);
+        if i < cmds.len() && CStr::from_ptr(cmds[i].name.cast()).to_bytes() == target {
             registry::reovim_free_ucmd(&raw mut cmds[i]);
             cmds[i..].rotate_left(1);
             (*array).len = (old_len - 1) as i32;
@@ -165,8 +187,8 @@ fn delete_user_command_in_array(array: *mut GArray, target: &[u8]) -> bool {
 }
 
 fn delete_buffer(id: i32, name: &[u8], e: &mut Error) {
-    let array = if id == -1 {
-        usercmd_retired::ucmds_ptr()
+    let buf = if id == -1 {
+        None
     } else {
         let Some(buf) = helpers::find_buffer_live(id, e) else {
             return;
@@ -174,11 +196,10 @@ fn delete_buffer(id: i32, name: &[u8], e: &mut Error) {
         if e.kind != -1 {
             return;
         }
-        buf.field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
-            .cast::<GArray>()
+        Some(buf)
     };
     let target = helpers::truncate_at_nul(name);
-    if delete_user_command_in_array(array, target) {
+    if delete_user_command(buf, target) {
         return;
     }
     fail(
@@ -190,7 +211,7 @@ fn delete_buffer(id: i32, name: &[u8], e: &mut Error) {
 fn delete_global(name: &[u8], e: &mut Error) {
     delete_buffer(-1, name, e)
 }
-fn get_buffer(id: i32, o: &GetOptions, a: *mut Arena, e: &mut Error) -> Dict {
+fn get_buffer(id: i32, o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     if e.kind != -1 {
         return helpers::empty_dict();
     }
@@ -209,10 +230,11 @@ fn get_buffer(id: i32, o: &GetOptions, a: *mut Arena, e: &mut Error) -> Dict {
         }
         b.as_ptr()
     };
-    // SAFETY: `a` is null or a valid `Arena`, and `buf_ptr` is null (global) or a live buffer pointer.
-    unsafe { metadata::reovim_commands_array(buf_ptr, a.cast()) }
+    // SAFETY: `a` is None (editor heap) or an exclusively borrowed live `Arena`, and `buf_ptr`
+    // is null (global) or a live buffer pointer.
+    unsafe { metadata::reovim_commands_array(buf_ptr, helpers::arena_ptr(a).cast()) }
 }
-fn get_global(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Dict {
+fn get_global(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     get_buffer(-1, o, a, e)
 }
 fn create_global(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, e: &mut Error) {
@@ -780,14 +802,19 @@ fn build_parse_magic_pairs(file: bool, bar: bool) -> [(&'static CStr, Object); 2
     ]
 }
 
-fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> CommandOptions {
-    // SAFETY: Caller supplies valid API string and arena pointers.
+fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptions {
+    // SAFETY: `input` is a valid byte slice, `a` is None or an exclusively borrowed live `Arena`,
+    // and main-thread editor state is live.
     unsafe {
         let mut out = CommandOptions::default();
         let mut ea = empty_exarg();
         let mut info = empty_parse_info();
-        let mut cmdline =
-            allocation::reovim_arena_memdupz(a, input.data.cast(), input.size).cast::<u8>();
+        let mut cmdline = allocation::reovim_arena_memdupz(
+            helpers::arena_ptr(a.as_deref_mut()),
+            input.as_ptr().cast(),
+            input.len(),
+        )
+        .cast::<u8>();
         let mut error = ptr::null();
         if !parser::reovim_parse_cmdline(&mut cmdline, &mut ea, &mut info, &mut error) {
             let mut text = b"Parsing command-line".to_vec();
@@ -807,16 +834,21 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
             && !arg_bytes.is_empty()
         {
             let (items, count) = split_map_objects(arg_bytes);
-            args = helpers::arena_array_of(a.as_mut(), &items[..count]);
+            args = helpers::arena_array_of(a.as_deref_mut(), &items[..count]);
         } else if ea.argt & masks[5] != 0 {
             if !arg_bytes.is_empty() {
                 args = helpers::arena_array_of(
-                    a.as_mut(),
+                    a.as_deref_mut(),
                     &[helpers::string(bytes_to_api_string(arg_bytes))],
                 );
             }
         } else if !arg_bytes.is_empty() {
-            let buf = allocation::reovim_arena_alloc(a, length + 1, false).cast::<u8>();
+            let buf = allocation::reovim_arena_alloc(
+                helpers::arena_ptr(a.as_deref_mut()),
+                length + 1,
+                false,
+            )
+            .cast::<u8>();
             let upper = reovim_base::text::uc_nargs_upper_bound_bytes(arg_bytes);
             let mut items = Vec::with_capacity(upper);
             if !buf.is_null() {
@@ -825,27 +857,13 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
                     items.push(helpers::string(bytes_to_api_string(token)));
                 });
             }
-            args = helpers::arena_array_of(a.as_mut(), &items);
+            args = helpers::arena_array_of(a.as_deref_mut(), &items);
         }
-        let command = if ea.cmdidx == usercmd_retired::CMD_USER {
-            usize::try_from(ea.useridx)
-                .ok()
-                .and_then(|idx| user_commands_slice(usercmd_retired::ucmds_ptr()).get(idx))
-        } else if ea.cmdidx == usercmd_retired::CMD_USER_BUF {
-            let ucmds = crate::value::window::host::curbuf_live()
-                .expect("live curbuf")
-                .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
-                .cast::<GArray>();
-            usize::try_from(ea.useridx)
-                .ok()
-                .and_then(|idx| user_commands_slice(ucmds).get(idx))
-        } else {
-            None
-        };
+        let command = lookup_user_command(ea.cmdidx, ea.useridx);
         out.cmd = if ea.cmdidx == usercmd_retired::CMD_SIZE {
             cstr_api_string(c"")
-        } else if let Some(cmd) = command {
-            helpers::borrowed(cmd.name)
+        } else if let Some((cmd_name, _)) = command {
+            cmd_name
         } else {
             let name = usize::try_from(ea.cmdidx)
                 .ok()
@@ -857,19 +875,19 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
         if ea.argt & masks[7] != 0 && ea.addr_count > 0 {
             out.range = if ea.addr_count > 1 {
                 helpers::arena_array_of(
-                    a.as_mut(),
+                    a.as_deref_mut(),
                     &[
                         helpers::integer(ea.line1 as i64),
                         helpers::integer(ea.line2 as i64),
                     ],
                 )
             } else {
-                helpers::arena_array_of(a.as_mut(), &[helpers::integer(ea.line2 as i64)])
+                helpers::arena_array_of(a.as_deref_mut(), &[helpers::integer(ea.line2 as i64)])
             };
             out.present |= CMD_BITS[1];
         }
         if ea.argt & masks[10] != 0 {
-            let cmd_default = command.map_or(0, |c| c.default);
+            let cmd_default = command.map_or(0, |(_, default)| default);
             let count = if ea.addr_count > 0 {
                 ea.line2 as i64
             } else {
@@ -882,34 +900,35 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
         }
         if ea.argt & masks[1] != 0 {
             let reg = [ea.regname as u8];
-            out.reg =
-                helpers::arena_string(a, bytes_to_api_string(&reg[..usize::from(reg[0] != 0)]));
+            out.reg = helpers::arena_bytes(a.as_deref_mut(), &reg[..usize::from(reg[0] != 0)]);
             out.present |= CMD_BITS[3];
         }
         out.bang = ea.forceit != 0;
         out.args = args;
         out.present |= CMD_BITS[4] | CMD_BITS[5];
         let chars = [nargs_indicator(ea.argt, masks)];
-        out.nargs = helpers::string(helpers::arena_string(a, bytes_to_api_string(&chars)));
+        out.nargs = helpers::string(helpers::arena_bytes(a.as_deref_mut(), &chars));
         out.present |= CMD_BITS[8];
         out.addr = cstr_api_string(addr_type_name(ea.addr_type));
         out.nextcmd = helpers::borrowed(ea.nextcmd);
         out.present |= CMD_BITS[9] | CMD_BITS[10];
-        let filter_pattern =
-            helpers::arena_string(a, helpers::borrowed(info.modifiers.filter_pattern));
+        let filter_pattern = helpers::arena_string(
+            helpers::arena_ptr(a.as_deref_mut()),
+            helpers::borrowed(info.modifiers.filter_pattern),
+        );
         let filter = [
             helpers::pair(c"pattern", helpers::string(filter_pattern)),
             helpers::pair(c"force", helpers::boolean(info.modifiers.filter_force)),
         ];
-        let filter = helpers::arena_dict_of(a.as_mut(), 2, &filter);
+        let filter = helpers::arena_dict_of(a.as_deref_mut(), 2, &filter);
         let mods: Vec<_> = build_parse_mods_pairs(&info.modifiers, filter)
             .into_iter()
             .map(|(k, v)| helpers::pair(k, v))
             .collect();
-        out.mods = helpers::arena_dict_of(a.as_mut(), 20, &mods);
+        out.mods = helpers::arena_dict_of(a.as_deref_mut(), 20, &mods);
         out.present |= CMD_BITS[7];
         let magic = build_parse_magic_pairs(info.file, info.bar).map(|(k, v)| helpers::pair(k, v));
-        out.magic = helpers::arena_dict_of(a.as_mut(), 2, &magic);
+        out.magic = helpers::arena_dict_of(a, 2, &magic);
         out.present |= CMD_BITS[6];
         dispatch::reovim_undo_cmdmod(&mut info.modifiers);
         out
@@ -1294,7 +1313,7 @@ fn execute(
     id: u64,
     cmd: &CommandOptions,
     opts: &ExecuteOptions,
-    a: *mut Arena,
+    mut a: Option<&mut Arena>,
     e: &mut Error,
 ) -> String {
     let present = |i: usize| cmd.present & CMD_BITS[i] != 0;
@@ -1302,7 +1321,8 @@ fn execute(
         helpers::set_required(e, c"cmd");
         return helpers::empty_string();
     }
-    // SAFETY: Caller supplies valid API `cmd`/`opts` references, arena pointer, and main-thread editor state.
+    // SAFETY: `cmd`/`opts` are valid API references, `a` is None or an exclusively borrowed live
+    // `Arena`, and main-thread editor state is live.
     unsafe {
         use crate::command::{arguments, ranges};
         let mut ea = empty_exarg();
@@ -1317,7 +1337,7 @@ fn execute(
                 helpers::expect_cstr_bytes(e, c"cmd", b"non-empty String", None);
                 break 'command;
             }
-            let name = helpers::arena_string(a, cmd.cmd).data;
+            let name = helpers::arena_bytes(a.as_deref_mut(), helpers::string_bytes(&cmd.cmd)).data;
             ea.cmd = name;
             let mut found =
                 lookup::reovim_cmd_find_ex_command((&mut ea as *mut Exarg).cast(), ptr::null_mut());
@@ -1326,7 +1346,8 @@ fn execute(
                 && cmd_bytes.first().is_some_and(u8::is_ascii_uppercase)
                 && crate::value::window::eval_retired::reovim_window_has_event(29i32)
             {
-                let text = helpers::arena_string(a, cmd.cmd).data;
+                let text =
+                    helpers::arena_bytes(a.as_deref_mut(), helpers::string_bytes(&cmd.cmd)).data;
                 let did = crate::autocmd::retired::apply_autocmds(
                     29i32,
                     text,
@@ -1414,7 +1435,7 @@ fn execute(
                         ea.addr_count = 1;
                         ea.line1 = count as i32;
                         ea.line2 = count as i32;
-                        args = helpers::arena_array_of(a.as_mut(), &[]);
+                        args = helpers::arena_array_of(a.as_deref_mut(), &[]);
                     }
                 }
                 if !count_arg {
@@ -1423,7 +1444,10 @@ fn execute(
                         let string = match ApiValue::decode(elem) {
                             Some(ApiValue::Boolean(on)) => {
                                 let text = if on { c"1" } else { c"0" };
-                                helpers::string(helpers::arena_string(a, cstr_api_string(text)))
+                                helpers::string(helpers::arena_bytes(
+                                    a.as_deref_mut(),
+                                    text.to_bytes(),
+                                ))
                             }
                             Some(
                                 ApiValue::Integer(n)
@@ -1433,7 +1457,7 @@ fn execute(
                             ) => {
                                 let mut number = [0; 20];
                                 let text = decimal(n, &mut number);
-                                helpers::string(helpers::arena_string(a, bytes_to_api_string(text)))
+                                helpers::string(helpers::arena_bytes(a.as_deref_mut(), text))
                             }
                             Some(ApiValue::String(text)) => {
                                 if is_ascii_blank(helpers::string_bytes(text)) {
@@ -1465,7 +1489,7 @@ fn execute(
                         fail(e, 1, b"Wrong number of arguments");
                         break 'command;
                     }
-                    args = helpers::arena_array_of(a.as_mut(), &arg_objects);
+                    args = helpers::arena_array_of(a.as_deref_mut(), &arg_objects);
                 }
             }
             if !range_only {
@@ -1681,7 +1705,7 @@ fn execute(
             if e.kind == -1 && opts.output && capture.len > 1 && !capture.data.is_null() {
                 let cap_bytes = slice::from_raw_parts(capture.data, capture.len as usize);
                 let trimmed = cap_bytes.strip_prefix(b"\n").unwrap_or(cap_bytes);
-                ret = helpers::arena_string(a, bytes_to_api_string(trimmed));
+                ret = helpers::arena_bytes(a, trimmed);
             }
             if opts.output {
                 crate::garray::reovim_ga_clear(&mut capture);
@@ -1717,15 +1741,15 @@ macro_rules! entry_export{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)-
      unsafe{$body}
  }
 }}
-entry!("nvim_parse_cmd",entry_nvim_parse_cmd,(input:String,o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions,parse(input,o,a,&mut *e));
-entry_export!("nvim_cmd",entry_nvim_cmd,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String,execute(id,&*cmd,&*opts,a,&mut *e));
+entry!("nvim_parse_cmd",entry_nvim_parse_cmd,(input:String,_o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions,parse(helpers::string_bytes(&input),a.as_mut(),&mut *e));
+entry_export!("nvim_cmd",entry_nvim_cmd,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String,execute(id,&*cmd,&*opts,a.as_mut(),&mut *e));
 entry_export!("nvim_create_user_command",entry_nvim_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_global(id,helpers::string_bytes(&name),cmd,&mut *o,&mut *e));
 entry!("nvim_del_user_command",entry_nvim_del_user_command,(name:String,e:*mut Error)->(),delete_global(helpers::string_bytes(&name),&mut *e));
 entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_buffer(id,bid,helpers::string_bytes(&name),cmd,&mut *o,&mut *e));
 entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,(id:i32,name:String,e:*mut Error)->(),delete_buffer(id,helpers::string_bytes(&name),&mut *e));
 entry!("create_user_command",entry_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->(),create(id,helpers::string_bytes(&name),cmd,&mut *o,local,&mut *e));
-entry_export!("nvim_get_commands",entry_nvim_get_commands,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_global(&*o,a,&mut *e));
-entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_buffer(id,&*o,a,&mut *e));
+entry_export!("nvim_get_commands",entry_nvim_get_commands,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_global(&*o,a.as_mut(),&mut *e));
+entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_buffer(id,&*o,a.as_mut(),&mut *e));
 
 const USER_BITS: [u64; 12] = [
     super::keydict_masks::user_command::BIT_ADDR,
