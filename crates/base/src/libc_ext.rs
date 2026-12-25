@@ -103,7 +103,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn tcgetattr(fd: i32, termios_p: *mut c_void) -> i32;
     pub fn time(tloc: *mut i64) -> i64;
-    pub fn tolower(c: i32) -> i32;
+    pub safe fn tolower(c: i32) -> i32;
     pub fn toupper(c: i32) -> i32;
     pub safe fn towlower(c: u32) -> u32;
     pub safe fn towupper(c: u32) -> u32;

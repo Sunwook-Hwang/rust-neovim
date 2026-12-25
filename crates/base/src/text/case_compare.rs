@@ -1,26 +1,23 @@
 // Neovim's STRICMP and STRNICMP use the platform C runtime.
+use crate::ffi::libc_ext::tolower;
 pub use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
 
-/// ASCII case-insensitive comparison of two byte slices (matching C `strcasecmp` semantics).
+/// `strcasecmp` of two byte slices, with the C library's `tolower` of the current locale: on macOS it
+/// also folds the bytes of a UTF-8 character, which decides the order of words that differ in one.
 #[inline]
 pub fn strcasecmp_bytes(left: &[u8], right: &[u8]) -> i32 {
-    for (&a, &b) in left.iter().zip(right.iter()) {
-        let diff = i32::from(a.to_ascii_lowercase()) - i32::from(b.to_ascii_lowercase());
+    let fold = |byte: Option<&u8>| tolower(byte.map_or(0, |&byte| i32::from(byte)));
+    let same = left.iter().zip(right).take_while(|(a, b)| a == b).count();
+    for at in same..left.len().max(right.len()) {
+        let diff = fold(left.get(at)) - fold(right.get(at));
         if diff != 0 {
             return diff;
         }
     }
-    let min_len = left.len().min(right.len());
-    let a = left.get(min_len).copied().unwrap_or(0).to_ascii_lowercase();
-    let b = right
-        .get(min_len)
-        .copied()
-        .unwrap_or(0)
-        .to_ascii_lowercase();
-    i32::from(a) - i32::from(b)
+    0
 }
 
-/// ASCII case-insensitive comparison of up to `limit` bytes (matching C `strncasecmp` semantics).
+/// [`strcasecmp_bytes`] of up to `limit` bytes.
 #[inline]
 pub fn strncasecmp_bytes(left: &[u8], right: &[u8], limit: usize) -> i32 {
     let l = &left[..left.len().min(limit)];
