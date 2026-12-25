@@ -98,7 +98,7 @@ unsafe extern "system" {
     fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
 }
 
-use crate::filesystem_buffered::errno_ptr;
+use crate::filesystem_buffered::{errno_ptr, take_errno};
 
 /// Translates a stdio `fopen` mode string (`"r"`, `"w+"`, `"rb"`, etc.) to native open flags.
 fn parse_fopen_flags(bytes: &[u8]) -> i32 {
@@ -287,20 +287,18 @@ pub unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *
     }
 }
 
-fn take_uv_errno(errno: &mut i32) -> i32 {
-    let error = uv_from_sys_error(*errno);
-    *errno = 0;
-    error
+fn take_uv_errno() -> i32 {
+    uv_from_sys_error(take_errno())
 }
 
-fn reovim_os_dup(fd: i32, errno: &mut i32) -> i32 {
+fn reovim_os_dup(fd: i32) -> i32 {
     loop {
         // SAFETY: `dup` safely returns `-1` if `fd` is invalid.
         let new = unsafe { dup(fd) };
         if new >= 0 {
             return new;
         }
-        let error = take_uv_errno(errno);
+        let error = take_uv_errno();
         if error != reovim_fs_io.interrupted {
             return error;
         }
@@ -308,11 +306,11 @@ fn reovim_os_dup(fd: i32, errno: &mut i32) -> i32 {
 }
 
 /// Returns a readable stdin file descriptor, duplicating `stdin_` if `saved <= 0`.
-pub fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: &mut i32) -> i32 {
+pub fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32) -> i32 {
     if saved > 0 {
         return saved;
     }
-    let fd = reovim_os_dup(stdin_, errno);
+    let fd = reovim_os_dup(stdin_);
     #[cfg(windows)]
     // SAFETY: Replaces console input on Windows when duplicating stdin.
     unsafe {
@@ -323,9 +321,7 @@ pub fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: &mut i32) -> i32 
 
 /// Opens or returns the saved stdin descriptor.
 pub extern "C" fn os_open_stdin_fd() -> i32 {
-    // SAFETY: `errno_ptr()` always returns a valid pointer to thread-local `errno`.
-    let errno = unsafe { &mut *errno_ptr() };
-    reovim_os_open_stdin_fd(reovim_base::editor_globals::stdin_fd(), STDIN_FILENO, errno)
+    reovim_os_open_stdin_fd(reovim_base::editor_globals::stdin_fd(), STDIN_FILENO)
 }
 
 /// # Safety
@@ -382,18 +378,12 @@ pub extern "C" fn os_set_cloexec(fd: i32) -> i32 {
 }
 
 // Returns whether to retry. A nonblocking EAGAIN ends the operation with its current byte count.
-fn retry_io(errno: &mut i32, nonblocking: bool) -> Result<bool, i32> {
-    classify_io_retry(take_uv_errno(errno), nonblocking)
+fn retry_io(nonblocking: bool) -> Result<bool, i32> {
+    classify_io_retry(take_uv_errno(), nonblocking)
 }
 
 /// Reads from `fd` into `buf`, handling nonblocking/EINTR retries.
-pub fn reovim_os_read(
-    fd: i32,
-    eof: &mut bool,
-    buf: &mut [u8],
-    nonblocking: bool,
-    errno: &mut i32,
-) -> isize {
+pub fn reovim_os_read(fd: i32, eof: &mut bool, buf: &mut [u8], nonblocking: bool) -> isize {
     *eof = false;
     let mut count = 0;
     while count < buf.len() {
@@ -404,7 +394,7 @@ pub fn reovim_os_read(
             *eof = true;
             break;
         } else {
-            match retry_io(errno, nonblocking) {
+            match retry_io(nonblocking) {
                 Ok(true) => (),
                 Ok(false) => break,
                 Err(code) => return code as isize,
@@ -415,7 +405,7 @@ pub fn reovim_os_read(
 }
 
 /// Writes `buf` to `fd`, handling nonblocking/EINTR retries.
-pub fn reovim_os_write(fd: i32, buf: &[u8], nonblocking: bool, errno: &mut i32) -> isize {
+pub fn reovim_os_write(fd: i32, buf: &[u8], nonblocking: bool) -> isize {
     let mut count = 0;
     while count < buf.len() {
         let n = write_once(fd, &buf[count..]);
@@ -424,7 +414,7 @@ pub fn reovim_os_write(fd: i32, buf: &[u8], nonblocking: bool, errno: &mut i32) 
         } else if n == 0 {
             return reovim_fs_io.unknown as isize;
         } else {
-            match retry_io(errno, nonblocking) {
+            match retry_io(nonblocking) {
                 Ok(true) => (),
                 Ok(false) => break,
                 Err(code) => return code as isize,
@@ -441,16 +431,15 @@ pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocki
         debug_assert_eq!(len, 0);
         return 0;
     }
-    // SAFETY: Caller provides readable `buf[..len]` and thread-local `errno` is writable.
-    let (slice, errno) = unsafe {
-        let slice = if len == 0 {
+    // SAFETY: Caller provides readable `buf[..len]`.
+    let slice = unsafe {
+        if len == 0 {
             &[]
         } else {
             core::slice::from_raw_parts(buf, len)
-        };
-        (slice, &mut *errno_ptr())
+        }
     };
-    reovim_os_write(fd, slice, nonblocking, errno)
+    reovim_os_write(fd, slice, nonblocking)
 }
 
 /// Advances `bufs` past `consumed` bytes using safe slice splitting.
@@ -479,7 +468,6 @@ pub(crate) fn reovim_os_readv(
     eof: &mut bool,
     mut bufs: &mut [&mut [u8]],
     nonblocking: bool,
-    errno: &mut i32,
 ) -> isize {
     *eof = false;
     let size: usize = bufs.iter().map(|v| v.len()).sum();
@@ -504,7 +492,7 @@ pub(crate) fn reovim_os_readv(
             break;
         }
         if n < 0 {
-            match retry_io(errno, nonblocking) {
+            match retry_io(nonblocking) {
                 Ok(true) => continue,
                 Ok(false) => break,
                 Err(code) => return code as isize,
