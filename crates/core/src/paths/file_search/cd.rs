@@ -1,16 +1,16 @@
 //! Change directories and publish the matching DirChanged event payload.
-use super::{Context, StateCfg, state::reovim_file_search_cleanup};
+use super::state::reovim_file_search_cleanup;
 use crate::allocation::reovim_xfree;
 use crate::filesystem::executable::os_chdir;
+#[cfg(windows)]
 use crate::paths::wildcard::reovim_path_adjust_slashes;
 use crate::runtime_rs::uv::error::UvError;
-use crate::text::length;
 use crate::value::abi_types::SavedEvent;
 use crate::value::{
     reovim_tv_dict_add_bool, reovim_tv_dict_add_str_len, reovim_tv_dict_set_keys_readonly,
 };
 use core::{
-    ffi::{CStr, c_char},
+    ffi::CStr,
     mem::MaybeUninit,
     ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
@@ -83,26 +83,6 @@ fn build_matcher_pattern(matcher: &CStr) -> [u8; 8] {
     pattern
 }
 
-pub(super) struct CdCfg {
-    pub(super) state: &'static StateCfg,
-    pub(super) current_file: extern "C" fn() -> *mut u8,
-    pub(super) find: unsafe extern "C-unwind" fn(
-        *mut u8,
-        usize,
-        i32,
-        *mut u8,
-        *mut *mut u8,
-        *mut *mut Context,
-    ) -> *mut u8,
-    pub(super) compare: unsafe extern "C" fn(*const u8, *const u8, i32) -> i32,
-    pub(super) normal: *const c_char,
-    pub(super) opposite: *const c_char,
-    pub(super) pre: i32,
-    pub(super) post: i32,
-    pub(super) has: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub(super) apply: unsafe extern "C-unwind" fn(i32, *mut u8, *mut u8),
-}
-
 static CHANGING: AtomicBool = AtomicBool::new(false);
 
 struct ChangingGuard;
@@ -124,11 +104,14 @@ pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pr
     if CHANGING.load(Relaxed) {
         return;
     }
-    let h = &super::CD_HOST;
-    let event = if pre { h.pre } else { h.post };
-    // SAFETY: `super::CD_HOST` callbacks/pointers and `dir` are valid on the editor main thread.
+    let event = if pre {
+        super::EVENT_DIRCHANGEDPRE
+    } else {
+        super::EVENT_DIRCHANGED
+    };
+    // SAFETY: Direct main-thread DirChanged autocmd dispatch with valid NUL-terminated `dir`.
     unsafe {
-        if !(h.has)(event) {
+        if !crate::upcalls_l5_input::reovim_upcall_l5i_edit_has_event(event) {
             return;
         }
         let _guard = ChangingGuard::enter();
@@ -141,13 +124,19 @@ pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pr
             std::process::abort();
         };
         let scope_cstr = scope.as_cstr();
-        let mut dir_ptr = dir.as_ptr().cast_mut().cast::<u8>();
-        let mut adjusted;
-        if !h.opposite.is_null() {
-            adjusted = dir.to_bytes_with_nul().to_vec();
-            dir_ptr = adjusted.as_mut_ptr();
-            reovim_path_adjust_slashes(dir_ptr, *h.normal, *h.opposite);
-        }
+        #[cfg(windows)]
+        let mut adjusted = dir.to_bytes_with_nul().to_vec();
+        #[cfg(windows)]
+        let dir_ptr = {
+            reovim_path_adjust_slashes(
+                adjusted.as_mut_ptr(),
+                *super::psepc.get(),
+                *super::psepcN.get(),
+            );
+            adjusted.as_mut_ptr()
+        };
+        #[cfg(not(windows))]
+        let dir_ptr = dir.as_ptr().cast_mut().cast::<u8>();
         let key = cd_event_key(pre);
         reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), dir_ptr, -1);
         reovim_tv_dict_add_str_len(
@@ -165,14 +154,13 @@ pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pr
         );
         reovim_tv_dict_set_keys_readonly(dict);
         let mut pattern = build_matcher_pattern(cause.matcher_cstr(scope));
-        (h.apply)(event, pattern.as_mut_ptr(), dir_ptr);
+        super::fs_apply_cd(event, pattern.as_mut_ptr(), dir_ptr);
         crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dict, saved.as_mut_ptr());
     }
 }
 
 pub(super) fn reovim_file_search_cd_file(file: &CStr, cause: i32, platform: u32) -> i32 {
-    let h = &super::CD_HOST;
-    let maxpath = h.state.maxpath;
+    let maxpath = super::STATE_HOST.maxpath;
     let src = file.to_bytes();
     let copied = src.len().min(maxpath.saturating_sub(1));
     let tail_len =
@@ -185,8 +173,8 @@ pub(super) fn reovim_file_search_cd_file(file: &CStr, cause: i32, platform: u32)
     let dir = CStr::from_bytes_with_nul(&buf).expect("dir bytes contain no interior NUL");
     let mut cwd_buf = vec![0u8; maxpath];
     let cwd = crate::runtime_rs::uv::os::current_dir(&mut cwd_buf).unwrap_or(c"");
-    // SAFETY: `super::CD_HOST.compare` is valid and `dir`/`cwd` are valid NUL-terminated `CStr`s.
-    if unsafe { (h.compare)(dir.as_ptr().cast(), cwd.as_ptr().cast(), -1) } == 0 {
+    // SAFETY: `dir` and `cwd` are valid NUL-terminated `CStr`s.
+    if unsafe { super::pathcmp(dir.as_ptr().cast(), cwd.as_ptr().cast(), -1) } == 0 {
         return 1;
     }
     if cause != -1 {
@@ -200,21 +188,23 @@ pub(super) fn reovim_file_search_cd_file(file: &CStr, cause: i32, platform: u32)
     }
     1
 }
-pub(super) unsafe fn reovim_file_search_cd(name: *mut u8, h: &CdCfg) -> i32 {
-    // SAFETY: Caller guarantees `name` is NUL-terminated and `h` points to live editor state/callbacks.
+
+pub(super) fn reovim_file_search_cd(name: &CStr) -> i32 {
+    // SAFETY: `name` is a valid NUL-terminated `CStr` on the editor main thread.
     unsafe {
-        let state = h.state;
         let (mut searched, mut ctx) = (ptr::null_mut(), ptr::null_mut());
-        let dir = (h.find)(
-            name,
-            length(name),
+        // The search writes a NUL behind the name.
+        let mut name = name.to_bytes_with_nul().to_vec();
+        let dir = super::find_directory_in_path(
+            name.as_mut_ptr(),
+            name.len() - 1,
             1,
-            (h.current_file)(),
+            super::fs_buffer_name(),
             &mut searched,
             &mut ctx,
         );
         reovim_xfree(searched.cast());
-        reovim_file_search_cleanup(ctx, state);
+        reovim_file_search_cleanup(ctx, &super::STATE_HOST);
         if dir.is_null() {
             return -1;
         }

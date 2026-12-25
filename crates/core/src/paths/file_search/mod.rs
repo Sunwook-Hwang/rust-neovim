@@ -6,8 +6,6 @@ pub use reovim_storage::paths::file_search::{
     Context, StateCfg, cursor, find, init, iterate, state,
 };
 
-unsafe impl Sync for cd::CdCfg {}
-
 const MAXPATHL: usize = 4096;
 const VV_FNAME: i32 = 12;
 const EVENT_DIRCHANGED: i32 = 44;
@@ -197,25 +195,6 @@ static CURSOR_HOST: cursor::CursorCfg<crate::value::abi_types::ScriptContext> = 
     find: find_file_in_path,
     error: fs_name_error,
     line_msg: fs_line_message,
-};
-
-static CD_HOST: cd::CdCfg = cd::CdCfg {
-    state: &STATE_HOST,
-    current_file: fs_buffer_name,
-    find: find_directory_in_path,
-    compare: pathcmp,
-    #[cfg(windows)]
-    normal: psepc.get().cast_const(),
-    #[cfg(windows)]
-    opposite: psepcN.get().cast_const(),
-    #[cfg(not(windows))]
-    normal: core::ptr::null(),
-    #[cfg(not(windows))]
-    opposite: core::ptr::null(),
-    pre: EVENT_DIRCHANGEDPRE,
-    post: EVENT_DIRCHANGED,
-    has: crate::upcalls_l5_input::reovim_upcall_l5i_edit_has_event,
-    apply: fs_apply_cd,
 };
 
 static FIND_HOST: find::FindCfg = find::FindCfg {
@@ -462,7 +441,8 @@ pub unsafe extern "C-unwind" fn vim_chdirfile(fname: *const u8, cause: i32) -> i
 
 pub unsafe extern "C-unwind" fn vim_chdir(new_dir: *mut u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated `new_dir` path on the main thread.
-    unsafe { cd::reovim_file_search_cd(new_dir, &CD_HOST) }
+    let dir = unsafe { core::ffi::CStr::from_ptr(new_dir.cast()) };
+    cd::reovim_file_search_cd(dir)
 }
 
 pub(crate) fn state_host_ptr() -> *const core::ffi::c_void {
