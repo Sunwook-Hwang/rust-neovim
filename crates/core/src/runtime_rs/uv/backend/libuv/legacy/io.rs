@@ -140,8 +140,7 @@ pub unsafe fn resolve_socket(
     host: *const u8,
     port: *const u8,
     numeric: bool,
-    result: *mut *mut c_void,
-) -> i32 {
+) -> Result<*mut c_void, i32> {
     let hints = AddrInfoHints::stream(numeric);
     // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
     unsafe {
@@ -155,14 +154,15 @@ pub unsafe fn resolve_socket(
             (&raw const hints).cast(),
         );
         if status == 0 {
-            *result = req
+            Ok(req
                 .as_ptr()
                 .cast::<u8>()
                 .add(UV_GETADDRINFO_ADDRINFO_OFFSET)
                 .cast::<*mut c_void>()
-                .read();
+                .read())
+        } else {
+            Err(status)
         }
-        status
     }
 }
 
@@ -206,18 +206,40 @@ pub unsafe fn flush_terminal_output(
     unsafe { run_loop(loop_, 0) };
 }
 
-pub unsafe fn socket_address(info: *mut c_void) -> *mut c_void {
-    // SAFETY: info is a live addrinfo entry returned from resolve_socket.
-    unsafe {
-        info.byte_add(AI_ADDRESS_OFFSET)
-            .cast::<*mut c_void>()
-            .read()
-    }
+/// Iterator over `ai_addr` pointers in a libuv `struct addrinfo` linked list.
+pub struct AddrInfoIter {
+    next: *mut c_void,
 }
 
-pub unsafe fn next_socket_address(info: *mut c_void) -> *mut c_void {
-    // SAFETY: info is a live addrinfo entry returned from resolve_socket.
-    unsafe { info.byte_add(AI_NEXT_OFFSET).cast::<*mut c_void>().read() }
+/// # Safety
+/// `head` must be null or a live `struct addrinfo` list returned by `resolve_socket`
+/// that outlives the returned iterator.
+pub unsafe fn iter_addresses(head: *mut c_void) -> AddrInfoIter {
+    AddrInfoIter { next: head }
+}
+
+impl Iterator for AddrInfoIter {
+    type Item = *mut c_void;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.next.is_null() {
+            return None;
+        }
+        let current = self.next;
+        // SAFETY: `iter_addresses` guarantees every node in the list is a live `struct addrinfo`.
+        unsafe {
+            self.next = current
+                .byte_add(AI_NEXT_OFFSET)
+                .cast::<*mut c_void>()
+                .read();
+            Some(
+                current
+                    .byte_add(AI_ADDRESS_OFFSET)
+                    .cast::<*mut c_void>()
+                    .read(),
+            )
+        }
+    }
 }
 
 #[cfg(test)]

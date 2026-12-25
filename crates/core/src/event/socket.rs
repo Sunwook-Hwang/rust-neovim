@@ -214,17 +214,15 @@ fn init_live(loop_: *mut c_void, mut sw: LiveSocketWatcher<'_>, endpoint: &CStr)
     // SAFETY: Caller passes valid `Loop` and live `SocketWatcher`; `buf` holds NUL-terminated host/port.
     let status = unsafe {
         if tcp_colon.is_some() {
-            let mut ai = ptr::null_mut();
-            let status =
-                legacy::resolve_socket(legacy::raw_loop(loop_), host_ptr, port_ptr, false, &mut ai);
-            if status != 0 {
-                status
-            } else {
-                sw.write_field(socket_host::ADDRINFO, ai);
-                legacy::init_tcp(legacy::raw_loop(loop_), uv);
-                legacy::set_tcp_nodelay(uv, 1);
-                legacy::set_handle_data(uv, sw.as_ptr());
-                0
+            match legacy::resolve_socket(legacy::raw_loop(loop_), host_ptr, port_ptr, false) {
+                Err(status) => status,
+                Ok(ai) => {
+                    sw.write_field(socket_host::ADDRINFO, ai);
+                    legacy::init_tcp(legacy::raw_loop(loop_), uv);
+                    legacy::set_tcp_nodelay(uv, 1);
+                    legacy::set_handle_data(uv, sw.as_ptr());
+                    0
+                }
             }
         } else {
             legacy::init_pipe(legacy::raw_loop(loop_), uv, 0);
@@ -266,9 +264,9 @@ fn start_live(mut sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i3
     let mut result = unsafe {
         let mut result = socket_host::INVALID;
         if legacy::handle_kind(handle) == socket_host::TCP_TYPE {
-            let mut ai = sw.read_field::<*mut c_void>(socket_host::ADDRINFO);
-            while !ai.is_null() {
-                result = legacy::bind_tcp(uv, legacy::socket_address(ai), 0);
+            let head = sw.read_field::<*mut c_void>(socket_host::ADDRINFO);
+            for addr in legacy::iter_addresses(head) {
+                result = legacy::bind_tcp(uv, addr, 0);
                 if result == 0 {
                     result = legacy::listen_stream(handle, backlog, legacy::socket_connection);
                     if result == 0 {
@@ -276,9 +274,8 @@ fn start_live(mut sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i3
                         break;
                     }
                 }
-                ai = legacy::next_socket_address(ai);
             }
-            legacy::free_addresses(sw.read_field(socket_host::ADDRINFO));
+            legacy::free_addresses(head);
         } else {
             result = legacy::bind_pipe(
                 uv,
@@ -467,30 +464,29 @@ fn connect_live(
     // SAFETY: Caller passes valid `Loop`, live `Stream`, NUL-terminated `address`, and `req`.
     unsafe {
         legacy::set_request_data(req, status.as_ptr().cast());
-        if let Some((ref buf, index)) = host_port
-            && legacy::resolve_socket(
+        if let Some((ref buf, index)) = host_port {
+            match legacy::resolve_socket(
                 legacy::raw_loop(loop_),
                 buf.as_ptr(),
                 buf[index + 1..].as_ptr(),
                 true,
-                &mut info,
-            ) != 0
-        {
-            error = Some(c"failed to lookup host or port");
+            ) {
+                Ok(resolved) => info = resolved,
+                Err(_) => error = Some(c"failed to lookup host or port"),
+            }
         }
         if !tcp || !info.is_null() {
-            let mut ai = info;
+            let mut addrs = legacy::iter_addresses(info);
             loop {
                 let uv = st.uv_ptr();
                 if tcp {
+                    let Some(addr) = addrs.next() else {
+                        error = Some(c"connection refused");
+                        break;
+                    };
                     legacy::init_tcp(legacy::raw_loop(loop_), uv);
                     legacy::set_tcp_nodelay(uv, 1);
-                    legacy::connect_tcp(
-                        req,
-                        uv,
-                        legacy::socket_address(ai),
-                        legacy::socket_connect_complete,
-                    );
+                    legacy::connect_tcp(req, uv, addr, legacy::socket_connect_complete);
                 } else {
                     legacy::init_pipe(legacy::raw_loop(loop_), uv, 0);
                     legacy::connect_pipe(
@@ -516,10 +512,7 @@ fn connect_live(
                 stream::may_close_live(st);
                 until(-1, || is_closed.get());
                 if tcp {
-                    ai = legacy::next_socket_address(ai);
-                    if !ai.is_null() {
-                        continue;
-                    }
+                    continue;
                 }
                 error = Some(c"connection refused");
                 break;
