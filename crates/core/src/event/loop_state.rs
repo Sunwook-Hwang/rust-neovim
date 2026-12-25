@@ -4,11 +4,10 @@ use crate::allocation::reovim_xfree;
 pub use crate::options::load as read;
 use crate::runtime_rs::uv::{legacy, os};
 use core::{
+    cell::{Cell, UnsafeCell},
     ffi::c_void,
-    marker::PhantomData,
     mem::{MaybeUninit, offset_of},
-    ptr::{self, NonNull},
-    slice,
+    ptr, slice,
 };
 pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
     // SAFETY: Caller guarantees `base` is valid and `offset` holds a writable `T`.
@@ -16,22 +15,25 @@ pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
 }
 
 #[repr(C)]
-struct EventLoop {
-    uv: [MaybeUninit<u8>; runtime::LOOP_EVENTS],
-    events: *mut q::Queue,
-    thread_events: *mut q::Queue,
-    fast_events: *mut q::Queue,
-    children_size: usize,
-    children_capacity: usize,
-    children_items: *mut c_void,
-    children_watcher: [MaybeUninit<u8>; runtime::CHILDREN_KILL_TIMER - runtime::CHILDREN_WATCHER],
-    children_kill_timer: [MaybeUninit<u8>; runtime::POLL_TIMER - runtime::CHILDREN_KILL_TIMER],
-    poll_timer: [MaybeUninit<u8>; runtime::EXIT_DELAY_TIMER - runtime::POLL_TIMER],
-    exit_delay_timer: [MaybeUninit<u8>; runtime::ASYNC_HANDLE - runtime::EXIT_DELAY_TIMER],
-    async_handle: [MaybeUninit<u8>; runtime::MUTEX - runtime::ASYNC_HANDLE],
-    mutex: [MaybeUninit<u8>; runtime::RECURSIVE - runtime::MUTEX],
-    recursive: i32,
-    closing: bool,
+pub(crate) struct EventLoop {
+    uv: UnsafeCell<[MaybeUninit<u8>; runtime::LOOP_EVENTS]>,
+    pub(crate) events: Cell<*mut q::Queue>,
+    pub(crate) thread_events: Cell<*mut q::Queue>,
+    pub(crate) fast_events: Cell<*mut q::Queue>,
+    pub(crate) children_size: Cell<usize>,
+    pub(crate) children_capacity: Cell<usize>,
+    pub(crate) children_items: Cell<*mut *mut c_void>,
+    children_watcher:
+        UnsafeCell<[MaybeUninit<u8>; runtime::CHILDREN_KILL_TIMER - runtime::CHILDREN_WATCHER]>,
+    children_kill_timer:
+        UnsafeCell<[MaybeUninit<u8>; runtime::POLL_TIMER - runtime::CHILDREN_KILL_TIMER]>,
+    poll_timer: UnsafeCell<[MaybeUninit<u8>; runtime::EXIT_DELAY_TIMER - runtime::POLL_TIMER]>,
+    exit_delay_timer:
+        UnsafeCell<[MaybeUninit<u8>; runtime::ASYNC_HANDLE - runtime::EXIT_DELAY_TIMER]>,
+    async_handle: UnsafeCell<[MaybeUninit<u8>; runtime::MUTEX - runtime::ASYNC_HANDLE]>,
+    mutex: UnsafeCell<[MaybeUninit<u8>; runtime::RECURSIVE - runtime::MUTEX]>,
+    pub(crate) recursive: Cell<i32>,
+    pub(crate) closing: Cell<bool>,
 }
 
 const _: () = {
@@ -52,71 +54,83 @@ const _: () = {
     assert!(core::mem::size_of::<EventLoop>() == 1928);
 };
 
-/// Borrowed typed handle over a live native `Loop` (`event/loop.h`).
-#[derive(Clone, Copy)]
-pub(crate) struct LiveEventLoop<'a> {
-    ptr: NonNull<EventLoop>,
-    _life: PhantomData<&'a mut EventLoop>,
-}
+mod sealed {
+    use super::EventLoop;
+    use core::{ffi::c_void, ptr::NonNull};
 
-impl<'a> LiveEventLoop<'a> {
-    /// Wraps a non-null raw `Loop*` at an FFI boundary.
-    ///
-    /// # Safety
-    /// If non-null, `ptr` must point to a live `Loop` for lifetime `'a`.
-    #[inline(always)]
-    pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
-        NonNull::new(ptr).map(|ptr| Self {
-            ptr: ptr.cast(),
-            _life: PhantomData,
-        })
+    /// Borrowed typed handle over a live native `Loop` (`event/loop.h`).
+    #[derive(Clone, Copy)]
+    pub(crate) struct LiveEventLoop<'a> {
+        inner: &'a EventLoop,
     }
 
+    impl<'a> LiveEventLoop<'a> {
+        /// Wraps a non-null raw `Loop*` at an FFI boundary.
+        ///
+        /// # Safety
+        /// If non-null, `ptr` must point to a live `Loop` for lifetime `'a`.
+        #[inline(always)]
+        pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+            NonNull::new(ptr.cast::<EventLoop>()).map(|p| Self {
+                // SAFETY: Caller guarantees `ptr` points to a live `EventLoop` for `'a`.
+                inner: unsafe { &*p.as_ptr() },
+            })
+        }
+
+        #[inline(always)]
+        pub(crate) const fn raw(self) -> &'a EventLoop {
+            self.inner
+        }
+    }
+}
+pub(crate) use sealed::LiveEventLoop;
+
+impl<'a> LiveEventLoop<'a> {
     #[inline(always)]
     pub(crate) fn as_ptr(self) -> *mut c_void {
-        self.ptr.as_ptr().cast()
+        ptr::from_ref(self.raw()).cast_mut().cast()
     }
 
     #[inline(always)]
     pub(crate) fn field_ptr(self, offset: usize) -> *mut c_void {
-        self.ptr.as_ptr().wrapping_byte_add(offset).cast()
+        self.as_ptr().wrapping_byte_add(offset)
     }
 
     #[inline(always)]
     fn mutex_ptr(self) -> *mut c_void {
-        self.field_ptr(runtime::MUTEX)
+        self.raw().mutex.get().cast()
     }
 
     #[inline(always)]
     fn async_handle_ptr(self) -> *mut c_void {
-        self.field_ptr(runtime::ASYNC_HANDLE)
+        self.raw().async_handle.get().cast()
     }
 
     #[inline(always)]
     fn poll_timer_ptr(self) -> *mut c_void {
-        self.field_ptr(runtime::POLL_TIMER)
+        self.raw().poll_timer.get().cast()
     }
 
     #[inline(always)]
     pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
-        // SAFETY: `LiveEventLoop<'a>` guarantees `self.ptr` is a live `Loop` with valid field `offset`.
-        unsafe { read(self.ptr.as_ptr().cast(), offset) }
+        // SAFETY: `LiveEventLoop<'a>` guarantees `self` is a live `Loop` with valid field `offset`.
+        unsafe { read(self.as_ptr(), offset) }
     }
 
     #[inline(always)]
     pub(crate) fn write_field<T>(self, offset: usize, value: T) {
-        // SAFETY: `LiveEventLoop<'a>` guarantees `self.ptr` is a live `Loop` with writable field `offset`.
-        unsafe { write(self.ptr.as_ptr().cast(), offset, value) }
+        // SAFETY: `LiveEventLoop<'a>` guarantees `self` is a live `Loop` with writable field `offset`.
+        unsafe { write(self.as_ptr(), offset, value) }
     }
 
     #[inline(always)]
     pub(crate) fn recursive(self) -> i32 {
-        self.read_field(runtime::RECURSIVE)
+        self.raw().recursive.get()
     }
 
     #[inline(always)]
     pub(crate) fn set_recursive(self, value: i32) {
-        self.write_field(runtime::RECURSIVE, value);
+        self.raw().recursive.set(value);
     }
 
     #[inline(always)]
