@@ -305,56 +305,33 @@ fn push_values(lua: LuaStack, args: &mut [Value], special: bool) {
         }
     }
 }
-#[allow(clippy::too_many_arguments)]
-unsafe fn exec_values(
-    text: *const u8,
-    length: usize,
-    name: *const u8,
-    args: *mut Value,
-    count: i32,
-    special: bool,
-    result: *mut Value,
-) {
-    // SAFETY: `text` is valid for `length` bytes, `args` has `count` entries, `result` is null or
-    // writable; called on the main editor thread.
-    unsafe {
-        if retired::check_secure() {
-            if !result.is_null() {
-                (*result).set_payload(TypedPayload::Number(0));
-            }
-            return;
-        }
-        let state = ensure_global_lstate();
-        let lua = LuaStack::from_raw(state);
-        let text_bytes = if text.is_null() || length == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text, length)
-        };
-        let chunk_name = if name.is_null() {
-            None
-        } else {
-            Some(core::ffi::CStr::from_ptr(name.cast()))
-        };
-        if lua.load_buffer_opt(text_bytes, chunk_name) != 0 {
-            report(lua, c"E5107: Lua: %.*s");
-            return;
-        }
-        let args_slice = if args.is_null() || count <= 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(args, count as usize)
-        };
-        push_values(lua, args_slice, special);
-        let status = pcall_lua(lua, count, i32::from(!result.is_null()));
-        if status != 0 {
-            report(lua, c"E5108: Lua: %.*s");
-            return;
-        }
-        if !result.is_null() {
-            reovim_lua_pop_value(lua, result);
-        }
+fn exec_values(
+    text: &[u8],
+    chunk_name: Option<&CStr>,
+    push_args: impl FnOnce(LuaStack) -> i32,
+    want_result: bool,
+) -> Option<Value> {
+    if retired::check_secure() {
+        return want_result.then(|| Value::new(TypedPayload::Number(0)));
     }
+    let lua = global_lua_stack()?;
+    if lua.load_buffer_opt(text, chunk_name) != 0 {
+        report(lua, c"E5107: Lua: %.*s");
+        return None;
+    }
+    let count = push_args(lua);
+    if pcall_lua(lua, count, i32::from(want_result)) != 0 {
+        report(lua, c"E5108: Lua: %.*s");
+        return None;
+    }
+    want_result.then(|| {
+        let mut out = Value::new(TypedPayload::Unknown);
+        // SAFETY: `lua` is a live `LuaStack` and `out` is a valid stack-owned `Value`.
+        unsafe {
+            reovim_lua_pop_value(lua, &mut out);
+        }
+        out
+    })
 }
 /// Concatenates `prefix`, `text`, and `suffix` into an owned buffer for Lua evaluation.
 fn build_command(text: &[u8], prefix: &[u8], suffix: &[u8]) -> Vec<u8> {
@@ -653,7 +630,29 @@ runtime!(reovim_lua_nil_index,(h,state:*mut State)->i32,{
     LuaStack::from_raw(state).raise_error("attempt to index vim.NIL")
 });
 runtime!(reovim_lua_typval_exec,(_h,text:*const u8,length:usize,name:*const u8,args:*mut Value,count:i32,special:bool,result:*mut Value)->(),{
-    exec_values(text, length, name, args, count, special, result)
+    let text_bytes = if text.is_null() || length == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(text, length)
+    };
+    let chunk_name = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
+    let args_slice = if args.is_null() || count <= 0 {
+        &mut []
+    } else {
+        core::slice::from_raw_parts_mut(args, count as usize)
+    };
+    if let Some(val) = exec_values(
+        text_bytes,
+        chunk_name,
+        |lua| {
+            let nargs = args_slice.len() as i32;
+            push_values(lua, args_slice, special);
+            nargs
+        },
+        !result.is_null(),
+    ) {
+        *result = val;
+    }
 });
 runtime!(reovim_lua_typval_eval,(_h,text:ApiString,arg:*mut Value,result:*mut Value)->(),{
     let src = if text.size == 0 || text.data.is_null() {
@@ -663,15 +662,23 @@ runtime!(reovim_lua_typval_eval,(_h,text:ApiString,arg:*mut Value,result:*mut Va
     };
     entry_trace::record_bytes("nlua_typval_eval", Some(src));
     let output = build_command(src, b"local _A=select(1,...) return (", b")");
-    exec_values(
-        output.as_ptr(),
-        output.len(),
-        c"luaeval()".as_ptr().cast(),
-        arg,
-        1,
-        true,
-        result,
-    );
+    let args_slice = if arg.is_null() {
+        &mut []
+    } else {
+        core::slice::from_raw_parts_mut(arg, 1)
+    };
+    if let Some(val) = exec_values(
+        &output,
+        Some(c"luaeval()"),
+        |lua| {
+            let nargs = args_slice.len() as i32;
+            push_values(lua, args_slice, true);
+            nargs
+        },
+        !result.is_null(),
+    ) {
+        *result = val;
+    }
 });
 runtime!(reovim_lua_typval_call,(_h,text:*const u8,length:usize,args:*mut Value,count:i32,result:*mut Value)->(),{
     let src = if length == 0 || text.is_null() {
@@ -681,15 +688,23 @@ runtime!(reovim_lua_typval_call,(_h,text:*const u8,length:usize,args:*mut Value,
     };
     entry_trace::record_bytes("nlua_typval_call", Some(src));
     let output = build_command(src, b"return ", b"(...)");
-    exec_values(
-        output.as_ptr(),
-        output.len(),
-        c"v:lua".as_ptr().cast(),
-        args,
-        count,
-        false,
-        result,
-    );
+    let args_slice = if args.is_null() || count <= 0 {
+        &mut []
+    } else {
+        core::slice::from_raw_parts_mut(args, count as usize)
+    };
+    if let Some(val) = exec_values(
+        &output,
+        Some(c"v:lua"),
+        |lua| {
+            let nargs = args_slice.len() as i32;
+            push_values(lua, args_slice, false);
+            nargs
+        },
+        !result.is_null(),
+    ) {
+        *result = val;
+    }
 });
 runtime!(reovim_lua_typval_callable,(_h,ref_:i32,count:i32,args:*mut Value,result:*mut Value)->i32,{
     entry_trace::record("nlua_typval_callable", None);
