@@ -192,11 +192,17 @@ fn read_eintr_with(fd: i32, buf: &mut [u8], mut is_interrupted: impl FnMut() -> 
 }
 
 /// Reads up to `buf.len()` bytes from `fd`, retrying on `EINTR`.
-#[cfg(unix)]
 pub(crate) fn read_eintr_slice(fd: i32, buf: &mut [u8]) -> isize {
-    read_eintr_with(fd, buf, || {
-        std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-    })
+    #[cfg(unix)]
+    {
+        read_eintr_with(fd, buf, || {
+            std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        read_eintr_with(fd, buf, || crate::filesystem_buffered::current_errno() == 4)
+    }
 }
 
 /// # Safety
@@ -258,13 +264,11 @@ pub unsafe extern "C" fn reovim_fileio_write_eintr(
 /// # Safety
 /// Opens `path` with platform `flags` and `mode`.
 pub unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) -> i32 {
-    // SAFETY: when non-null, `path` is a NUL-terminated C string supplied by the caller.
-    unsafe {
-        if path.is_null() {
-            return UV_EINVAL;
-        }
-        uv_open(path, flags, mode)
+    if path.is_null() {
+        return UV_EINVAL;
     }
+    // SAFETY: `path` is non-null and NUL-terminated per caller contract.
+    unsafe { uv_open(path, flags, mode) }
 }
 /// # Safety
 /// Closes file descriptor `fd`.
@@ -317,17 +321,11 @@ pub fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: &mut i32) -> i32 
     fd
 }
 
-/// # Safety
 /// Opens or returns the saved stdin descriptor.
-pub unsafe extern "C" fn os_open_stdin_fd() -> i32 {
-    // SAFETY: reads saved `stdin_fd` via L2 upcall and uses thread-local errno pointer.
-    unsafe {
-        reovim_os_open_stdin_fd(
-            reovim_base::editor_globals::stdin_fd(),
-            STDIN_FILENO,
-            &mut *errno_ptr(),
-        )
-    }
+pub extern "C" fn os_open_stdin_fd() -> i32 {
+    // SAFETY: `errno_ptr()` always returns a valid pointer to thread-local `errno`.
+    let errno = unsafe { &mut *errno_ptr() };
+    reovim_os_open_stdin_fd(reovim_base::editor_globals::stdin_fd(), STDIN_FILENO, errno)
 }
 
 /// # Safety
@@ -377,9 +375,8 @@ pub unsafe fn reovim_os_set_cloexec(
     }
 }
 
-/// # Safety
 /// Sets `FD_CLOEXEC` on `fd`.
-pub unsafe extern "C" fn os_set_cloexec(fd: i32) -> i32 {
+pub extern "C" fn os_set_cloexec(fd: i32) -> i32 {
     // SAFETY: uses platform `F_GETFD`/`F_SETFD`/`FD_CLOEXEC` values and thread-local errno.
     unsafe { reovim_os_set_cloexec(fd, 1, 2, 1, errno_ptr()) }
 }
@@ -440,15 +437,20 @@ pub fn reovim_os_write(fd: i32, buf: &[u8], nonblocking: bool, errno: &mut i32) 
 /// # Safety
 /// Caller provides an open `fd` and readable `buf[..len]` when `buf` is non-null.
 pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocking: bool) -> isize {
-    // SAFETY: Caller provides open `fd` and readable `buf[..len]` when non-null.
-    unsafe {
-        if buf.is_null() {
-            debug_assert_eq!(len, 0);
-            return 0;
-        }
-        let slice = core::slice::from_raw_parts(buf, len);
-        reovim_os_write(fd, slice, nonblocking, &mut *errno_ptr())
+    if buf.is_null() {
+        debug_assert_eq!(len, 0);
+        return 0;
     }
+    // SAFETY: Caller provides readable `buf[..len]` and thread-local `errno` is writable.
+    let (slice, errno) = unsafe {
+        let slice = if len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(buf, len)
+        };
+        (slice, &mut *errno_ptr())
+    };
+    reovim_os_write(fd, slice, nonblocking, errno)
 }
 
 /// Advances `bufs` past `consumed` bytes using safe slice splitting.

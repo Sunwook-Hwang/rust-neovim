@@ -3,9 +3,7 @@ use crate::fileio_encoding::*;
 use crate::fileio_read_block::Block;
 use crate::fileio_read_decode as read_decode;
 use crate::fileio_read_lines::{self as read_lines, Formats, LineBlock, LineInput, ScanResult};
-#[cfg(unix)]
 use crate::filesystem_descriptors::read_eintr_slice;
-use crate::filesystem_descriptors::reovim_fileio_read_eintr;
 use crate::memline::{
     ml_append_bulk_current, ml_attach_large_file_current, reovim_ml_delete_current, reovim_ml_get,
     reovim_ml_length,
@@ -27,7 +25,6 @@ use reovim_base::{
     typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf},
 };
 
-const EINTR: i32 = 4;
 const BAD_CHAR: FieldOffset<BufferTag, i32> =
     FieldOffset::new(buf::START_ENCODING.offset() + core::mem::size_of::<*mut c_void>());
 
@@ -35,8 +32,6 @@ fn read_rewind(fd: i32) -> bool {
     // SAFETY: `lseek` takes no pointers; an invalid `fd` only yields `-1` (`EBADF`).
     unsafe { reovim_base::libc_ext::lseek(fd, 0, 0) == 0 }
 }
-
-use crate::filesystem_buffered::errno_ptr as read_errno_address;
 
 use core::{
     ffi::{CStr, c_void},
@@ -466,19 +461,13 @@ impl<'a> Stream<'a> {
             Action::Run
         }
     }
-    fn fill_from_buffer(&mut self) -> isize {
-        if self.buffer_line > self.input.from {
+    fn fill_from_buffer(&mut self, out: &mut [u8]) -> isize {
+        if self.buffer_line > self.input.from || out.is_empty() {
             return 0;
         }
 
-        // SAFETY: Current buffer memline is live and `self.block.cursor` has `self.block.size` writable bytes.
+        // SAFETY: Current buffer memline is live on the editor main thread.
         unsafe {
-            let b = &mut self.block;
-            let out = if b.size <= 0 {
-                &mut []
-            } else {
-                core::slice::from_raw_parts_mut(b.cursor, b.size as usize)
-            };
             let mut total = 0;
             loop {
                 let line_len = reovim_ml_length(self.buffer_line) as usize;
@@ -557,20 +546,16 @@ impl<'a> Stream<'a> {
                     alloc_buf[linerest..linerest + carry_len]
                         .copy_from_slice(&b.carry[..carry_len]);
                 }
-                b.cursor = alloc_buf[linerest + carry_len..].as_mut_ptr();
-                b.size = (read_budget - carry_len as isize).max(0);
+                let read_len = (read_budget - carry_len as isize).max(0) as usize;
+                let read_dst =
+                    &mut alloc_buf[linerest + carry_len..linerest + carry_len + read_len];
                 let size = if self.input.buffer() {
-                    self.fill_from_buffer()
+                    self.fill_from_buffer(read_dst)
                 } else {
-                    reovim_fileio_read_eintr(
-                        self.state.fd,
-                        b.cursor,
-                        b.size as usize,
-                        read_errno_address(),
-                        EINTR,
-                    )
+                    read_eintr_slice(self.state.fd, read_dst)
                 };
                 let b = &mut self.block;
+                b.cursor = allocation.add(linerest + carry_len);
                 b.size = size;
                 if size < 0 {
                     self.state.error = true;

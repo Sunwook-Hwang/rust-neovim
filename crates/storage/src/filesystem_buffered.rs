@@ -78,10 +78,7 @@ use reovim_base::libc_ext::__error as platform_errno_ptr;
 use reovim_base::libc_ext::_errno as platform_errno_ptr;
 
 /// Returns a pointer to the current thread's `errno` location.
-///
-/// # Safety
-/// Caller treats the returned pointer as thread-local C `errno` storage.
-pub unsafe extern "C" fn errno_ptr() -> *mut i32 {
+pub extern "C" fn errno_ptr() -> *mut i32 {
     // SAFETY: Platform libc/CRT returns a valid pointer to thread-local `errno`.
     unsafe { platform_errno_ptr() }
 }
