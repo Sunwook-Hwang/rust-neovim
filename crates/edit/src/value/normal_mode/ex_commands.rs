@@ -68,49 +68,42 @@ pub fn reovim_nv_zet_upper(cap: &mut Command) {
 }
 
 pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; input/window globals are initialized.
-    unsafe {
-        if checkclearop(&mut cap.operator) {
-            return false;
-        }
-        let mut count = *key - i32::from(b'0');
-        loop {
-            let keys_as_typed = reovim_base::live_state::UnmappedKeys::enter();
-            let c = crate::input::reader::language(buffer::reovim_plain_vgetc(), true);
-            drop(keys_as_typed);
-            showcmd::add_to_showcmd(c);
-            if c == *crate::value::normal_mode::host::keys().add(K_DEL)
-                || c == *crate::value::normal_mode::host::keys().add(K_KDEL)
-            {
-                count /= 10;
-            } else if (48..=57).contains(&c) {
-                if !crate::text::append_digit(&mut count, c - 48) {
-                    clearopbeep(&mut cap.operator);
-                    break;
-                }
-            } else if c == 13 {
-                crate::value::window::reovim_win_setheight_win(
-                    count,
-                    *crate::value::normal_mode::host::current_win(),
-                );
-                break;
-            } else if matches!(c, 104 | 108)
-                || c == *crate::value::normal_mode::host::keys().add(K_LEFT)
-                || c == *crate::value::normal_mode::host::keys().add(K_RIGHT)
-            {
-                if count != 0 {
-                    cap.count_one = count.wrapping_mul(cap.count_one);
-                }
-                *key = c;
-                return true;
-            } else {
+    if checkclearop(&mut cap.operator) {
+        return false;
+    }
+    let mut count = *key - i32::from(b'0');
+    let keys = keys_table();
+    loop {
+        let keys_as_typed = reovim_base::live_state::UnmappedKeys::enter();
+        let c = crate::input::reader::language(buffer::reovim_plain_vgetc(), true);
+        drop(keys_as_typed);
+        showcmd::add_to_showcmd(c);
+        if c == keys[K_DEL] || c == keys[K_KDEL] {
+            count /= 10;
+        } else if (48..=57).contains(&c) {
+            if !crate::text::append_digit(&mut count, c - 48) {
                 clearopbeep(&mut cap.operator);
                 break;
             }
+        } else if c == 13 {
+            crate::value::window::frame::win_setheight_win(
+                count,
+                crate::value::window::host::curwin_live_mut(),
+            );
+            break;
+        } else if matches!(c, 104 | 108) || c == keys[K_LEFT] || c == keys[K_RIGHT] {
+            if count != 0 {
+                cap.count_one = count.wrapping_mul(cap.count_one);
+            }
+            *key = c;
+            return true;
+        } else {
+            clearopbeep(&mut cap.operator);
+            break;
         }
-        cap.operator.operation = OP_NOP;
-        false
     }
+    cap.operator.operation = OP_NOP;
+    false
 }
 
 pub(super) fn nv_gotofile(cap: &mut Command) {

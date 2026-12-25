@@ -2,57 +2,52 @@
 use super::*;
 
 fn read_composing(s: &mut NormalState) {
-    // SAFETY: Single-threaded editor runtime; typebuf, arabic/bidi globals, and UTF-8 tables
-    // are initialized, and `s.ca.composing` bounds are checked before writing.
-    unsafe {
-        let mapped_keys = reovim_base::live_state::MappingBack::enter();
-        let mut state = 0;
-        let mut previous = s.ca.next;
-        loop {
-            s.c = buffer::reovim_vpeekc();
-            if s.c <= 0 {
-                break;
-            }
-            if s.c < 256 {
-                let c = buffer::reovim_vpeekc();
-                if !(0..256).contains(&c)
-                    || crate::value::mbyte::retired::utf8len_tab_zero[c as usize] <= 1
-                {
-                    break;
-                }
-            }
-            s.c = buffer::reovim_plain_vgetc();
-            if !crate::grapheme::reovim_iscomposing(
-                previous,
-                s.c,
-                &mut state,
-                crate::message::host::breaks(),
-                reovim_base::live_state::arabic_shaping(),
-            ) {
-                buffer::reovim_vungetc(s.c);
-                break;
-            }
-            let ca = &mut s.ca;
-            if ca.composing_length == 0 {
-                ca.composing_length =
-                    crate::unicode::reovim_utf_char2bytes(ca.next, ca.composing.as_mut_ptr());
-            }
-            if ca.composing_length + crate::text_unicode::reovim_text_charlen(s.c)
-                < ca.composing.len() as i32
-            {
-                ca.composing_length += crate::unicode::reovim_utf_char2bytes(
-                    s.c,
-                    ca.composing.as_mut_ptr().add(ca.composing_length as usize),
-                );
-            }
-            previous = s.c;
+    let mapped_keys = reovim_base::live_state::MappingBack::enter();
+    let mut state = 0;
+    let mut previous = s.ca.next;
+    loop {
+        s.c = buffer::reovim_vpeekc();
+        if s.c <= 0 {
+            break;
         }
-        s.ca.composing[s.ca.composing_length as usize] = 0;
-        drop(mapped_keys);
-        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
-        buffer::reovim_gotchars_ignore();
-        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
+        if s.c < 256 {
+            let c = buffer::reovim_vpeekc();
+            if !(0..256).contains(&c)
+                || crate::value::mbyte::retired::utf8len_tab_zero[c as usize] <= 1
+            {
+                break;
+            }
+        }
+        s.c = buffer::reovim_plain_vgetc();
+        if !crate::grapheme::composes_with(
+            previous,
+            s.c,
+            &mut state,
+            reovim_base::live_state::arabic_shaping(),
+            |c1, c2, st| crate::utf8proc::grapheme_break_stateful(c1, c2, Some(st)),
+        ) {
+            buffer::reovim_vungetc(s.c);
+            break;
+        }
+        let ca = &mut s.ca;
+        if ca.composing_length == 0 {
+            ca.composing_length =
+                crate::unicode::char2bytes_slice(ca.next, &mut ca.composing) as i32;
+        }
+        if ca.composing_length + crate::text_unicode::reovim_text_charlen(s.c)
+            < ca.composing.len() as i32
+        {
+            let pos = ca.composing_length as usize;
+            ca.composing_length +=
+                crate::unicode::char2bytes_slice(s.c, &mut ca.composing[pos..]) as i32;
+        }
+        previous = s.c;
     }
+    s.ca.composing[s.ca.composing_length as usize] = 0;
+    drop(mapped_keys);
+    reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
+    buffer::reovim_gotchars_ignore();
+    reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
 }
 
 fn normal_get_additional_char(s: &mut NormalState) {
