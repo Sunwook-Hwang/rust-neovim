@@ -176,7 +176,6 @@ pub(super) unsafe fn kernel_paint(
         if line.filler_todo > 0 {
             // Virtual-line chunks are painted by the enclosing row controller.
         } else if line.skip_cells <= 0 {
-            let offset = line.offset as usize;
             let wide = crate::grid::controller::schar_cells(out.cell) > 1;
             let cell_attr = if out.multi_attribute != 0 {
                 let attr = out.multi_attribute;
@@ -185,17 +184,13 @@ pub(super) unsafe fn kernel_paint(
             } else {
                 line.character_attribute
             };
-            crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
-                chars[offset] = out.cell;
-                attrs[offset] = cell_attr;
-                vcols[offset] = line.virtual_column;
+            crate::grid::controller::with_line_cells(|row| {
+                row.draw(line.offset, out.cell, cell_attr, line.virtual_column);
                 if wide {
                     line.offset += 1;
                     line.column += 1;
-                    chars[offset + 1] = 0;
-                    attrs[offset + 1] = cell_attr;
                     line.virtual_column += 1;
-                    vcols[offset + 1] = line.virtual_column;
+                    row.draw(line.offset, 0, cell_attr, line.virtual_column);
                     if line.to_column == line.virtual_column {
                         line.to_column += 1;
                     }

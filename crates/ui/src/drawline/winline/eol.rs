@@ -44,12 +44,11 @@ pub(super) fn reovim_winline_eol_highlight(
                         .line))
                 || previous)
         {
-            crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
-                if line.column >= width {
+            crate::grid::controller::with_line_cells(|row| {
+                let past_edge = line.column >= width;
+                if past_edge {
                     line.offset -= 1;
                     line.column -= 1;
-                } else {
-                    chars[line.offset as usize] = super::super::ascii_cell(b' ');
                 }
                 if area == 0 && !has_fold {
                     crate::matches::get_search_match_hl(
@@ -64,9 +63,12 @@ pub(super) fn reovim_winline_eol_highlight(
                 } else {
                     line.character_attribute
                 };
-                let off = line.offset as usize;
-                attrs[off] = attr;
-                vcols[off] = line.virtual_column;
+                if past_edge {
+                    row.recolor(line.offset, attr, line.virtual_column);
+                } else {
+                    let blank = super::super::ascii_cell(b' ');
+                    row.draw(line.offset, blank, attr, line.virtual_column);
+                }
             });
             line.column += 1;
             line.offset += 1;

@@ -1077,18 +1077,20 @@ fn advance_selection_bounds(line: &mut LineVars, before: i32) {
 fn fill_breakindent_cells(line: &mut LineVars, count: i32, base_attr: i32, margin_attr: i32) {
     let before = line.virtual_column;
     if count > 0 {
-        crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
+        crate::grid::controller::with_line_cells(|row| {
             for _ in 0..count {
-                let off = line.offset as usize;
-                chars[off] = ascii_cell(b' ');
                 advance_color(line, line.virtual_column);
                 let cell_attr = if line.color_columns.first() == Some(&line.virtual_column) {
                     margin_attr
                 } else {
                     base_attr
                 };
-                attrs[off] = cell_attr;
-                vcols[off] = line.virtual_column;
+                row.draw(
+                    line.offset,
+                    ascii_cell(b' '),
+                    cell_attr,
+                    line.virtual_column,
+                );
                 line.virtual_column += 1;
                 line.offset += 1;
             }
@@ -1583,11 +1585,15 @@ pub(crate) fn reovim_wlv_put_linebuf(
         let view_width = live_win.read(win::VIEW_WIDTH);
         let grid = live_win.field_ptr(win::GRIDVIEW).cast::<c_void>();
         let mut start = 0;
-        // What is behind the last cell of the window belongs to its neighbour.
-        let mut end = end_column.min(view_width);
+        // What is behind the last cell of the window belongs to its neighbour. Only the right half
+        // of a double-width cell in the last column goes there: the separator, drawn after it, sees
+        // by it that the character is cut. (Mirrored, that half has no place in the row.)
+        let rightleft = live_win.read(win::RIGHTLEFT) != 0;
+        let cut_cell = !rightleft && line.column - line.bogus_columns > view_width;
+        let mut end = end_column.min(view_width + i32::from(cut_cell));
         let mut clear_width = if clear_end { view_width } else { end };
         debug_assert!(flags & 1 == 0);
-        if live_win.read(win::RIGHTLEFT) != 0 {
+        if rightleft {
             crate::grid::controller::linebuf_mirror_slices(
                 &mut start,
                 &mut end,

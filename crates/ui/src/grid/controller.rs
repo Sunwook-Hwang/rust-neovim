@@ -199,13 +199,36 @@ impl<'a> GridPlanesMut<'a> {
 }
 
 /// Safe Rust mutable view over the active `linebuf_*` scratch planes.
-struct LineBufPlanesMut<'a> {
+pub(crate) struct LineBufPlanesMut<'a> {
     chars: &'a mut [u32],
     attrs: &'a mut [i32],
     vcols: &'a mut [i32],
 }
 
 impl<'a> LineBufPlanesMut<'a> {
+    /// Draws one cell. The place in the row may be past its end: a double-width character that is
+    /// shown for other text (a conceal character) can start in the last column. What has no
+    /// column is not drawn, the caller goes on counting columns as if it was.
+    #[inline(always)]
+    pub(crate) fn draw(&mut self, offset: i32, cell: u32, attr: i32, vcol: i32) {
+        if let Some(shown) = self.chars.get_mut(offset as usize) {
+            *shown = cell;
+            self.recolor(offset, attr, vcol);
+        }
+    }
+
+    /// Like `draw`, for a cell that keeps its character.
+    #[inline(always)]
+    pub(crate) fn recolor(&mut self, offset: i32, attr: i32, vcol: i32) {
+        let offset = offset as usize;
+        if let (Some(shown), Some(column)) =
+            (self.attrs.get_mut(offset), self.vcols.get_mut(offset))
+        {
+            *shown = attr;
+            *column = vcol;
+        }
+    }
+
     fn poison_invalid(&mut self) {
         self.chars.fill(u32::MAX);
         self.attrs.fill(-1);
@@ -530,6 +553,16 @@ pub(crate) fn with_linebuf_mut<R>(
             .planes_mut()
             .map(|planes| f(planes.chars, planes.attrs, planes.vcols))
     })
+}
+
+/// The line painter's access to the row that is being built, cell by cell.
+#[inline(always)]
+pub(crate) fn with_line_cells(f: impl FnOnce(&mut LineBufPlanesMut<'_>)) {
+    with_grid_line(|state| {
+        if let Some(mut planes) = state.planes_mut() {
+            f(&mut planes);
+        }
+    });
 }
 
 pub struct GridCtl;
@@ -2366,6 +2399,24 @@ mod tests {
         assert_eq!(lb.vcols[1..4], [12, 11, 10]);
         assert_eq!(mirrored_bounds(0, 3, 4, 4), (0, 1, 4));
         assert_eq!(mirrored_bounds(0, 2, 1, 1), (0, 0, 1));
+    }
+
+    #[test]
+    fn a_cell_past_the_end_of_the_row_is_not_drawn() {
+        let (mut chars, mut attrs, mut vcols) = (vec![9; 3], vec![9; 3], vec![9; 3]);
+        let mut row = LineBufPlanesMut {
+            chars: &mut chars,
+            attrs: &mut attrs,
+            vcols: &mut vcols,
+        };
+        // Both halves of a double-width character that starts in the last column.
+        row.draw(2, 65, 1, 7);
+        row.draw(3, 0, 1, 8);
+        row.recolor(3, 2, 8);
+        row.recolor(0, 4, 5);
+        assert_eq!(chars, [9, 9, 65]);
+        assert_eq!(attrs, [4, 9, 1]);
+        assert_eq!(vcols, [5, 9, 7]);
     }
 
     #[test]
