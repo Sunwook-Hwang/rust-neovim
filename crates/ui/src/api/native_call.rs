@@ -3,38 +3,21 @@
 //! internal channel.
 
 #[cfg(not(test))]
-use core::ptr;
-#[cfg(not(test))]
-use std::ffi::CStr;
-
-#[cfg(not(test))]
 use crate::api::dispatch::reovim_api_dispatch_native;
 #[cfg(not(test))]
-use crate::api::helpers::{api_free_object, clear_error_ref};
+use crate::api::helpers::{api_free_object, take_error_message};
 #[cfg(not(test))]
 use crate::decoration::ApiError;
 use crate::script::Object;
 #[cfg(not(test))]
 use crate::script::api_object::{ApiArena, from_api};
+#[cfg(not(test))]
+use core::ptr;
 
 /// `LUA_INTERNAL_CALL`: the channel id Lua's `vim.api` calls use: these calls are
 /// upstream `vim.lsp`'s own, which is Lua.
 #[cfg(not(test))]
 const LUA_INTERNAL_CALL: u64 = (1 << 63) + 1;
-
-#[cfg(not(test))]
-fn take_error(err: &mut ApiError) -> String {
-    let message = if err.message.is_null() {
-        String::from("API call failed")
-    } else {
-        // SAFETY: a non-null `ApiError.message` is a NUL-terminated C string.
-        unsafe { CStr::from_ptr(err.message.cast()) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    clear_error_ref(err);
-    message
-}
 
 /// Name-dispatched calls made through [`call`] (RS-037 test hook).
 static DISPATCHED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -60,7 +43,7 @@ pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
     // SAFETY: `name` is `len` readable bytes; `err` is local.
     let handler = unsafe { reovim_api_dispatch_native(name.as_ptr(), name.len(), &mut err) };
     if err.kind != -1 {
-        return Err(take_error(&mut err));
+        return Err(take_error_message(&mut err, "API call failed"));
     }
     let Some(function) = handler.function else {
         return Err(format!("Invalid method: {name}"));
@@ -70,7 +53,7 @@ pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
     // SAFETY: the arguments live in `arena` until after the call; `err` is local.
     let result = unsafe { function(LUA_INTERNAL_CALL, array, arena.as_mut_ptr(), &mut err) };
     let out = if err.kind != -1 {
-        Err(take_error(&mut err))
+        Err(take_error_message(&mut err, "API call failed"))
     } else {
         // SAFETY: a successful call returns a well-formed object.
         Ok(unsafe { from_api(&result) })
