@@ -10,6 +10,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
+    ops::ControlFlow,
     ptr,
 };
 use reovim_base::{editor_globals::SharedCStr, typed_refs::LiveBuffer};
@@ -616,19 +617,25 @@ fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
         let short_cstr = super::groups::opt_cstr(short);
         let tail_cstr = super::groups::opt_cstr(tail);
         let target_buf = LiveBuffer::from_raw(buf).map(LiveBuffer::number);
-        let result = registry::with_event_commands(event, |commands| {
-            commands.iter().any(|ac| {
-                let pat = ac.pattern;
-                !pat.is_null()
-                    && if (*pat).buffer == 0 {
-                        let pat_bytes =
-                            core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
-                        match_pattern(&mut *pat, pat_bytes, fname_cstr, short_cstr, tail_cstr)
-                    } else {
-                        target_buf.is_some_and(|n| (*pat).buffer == n)
-                    }
-            })
-        });
+        let result = registry::visit_live_commands_mut(
+            event,
+            0,
+            None,
+            |_, _, pat, pat_bytes| {
+                let matched = if pat.buffer == 0 {
+                    match_pattern(pat, pat_bytes, fname_cstr, short_cstr, tail_cstr)
+                } else {
+                    target_buf.is_some_and(|n| pat.buffer == n)
+                };
+                if matched {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(false)
+                }
+            },
+            |_| ControlFlow::Continue(()),
+        )
+        .is_some();
         reovim_base::array_host::free(fname.cast());
         #[cfg(windows)]
         reovim_base::array_host::free(short.cast());

@@ -120,33 +120,70 @@ pub(super) fn event_command_count(event: i32) -> usize {
     with_commands(event, |commands| commands.size)
 }
 
+/// Visits live commands for `event` in `start..limit`, providing typed `&mut Pattern` and its
+/// pattern bytes to `inspect` without exposing raw pointer dereferences to callers.
+///
+/// The `&mut Pattern` borrow is released before `on_match` runs so callers may safely release
+/// or mutate the matched `Command` slot.
+pub(super) fn visit_live_commands_mut<R>(
+    event: i32,
+    start: usize,
+    limit: Option<usize>,
+    mut inspect: impl FnMut(usize, *mut Pattern, &mut Pattern, &[u8]) -> ControlFlow<R, bool>,
+    mut on_match: impl FnMut(&mut Command) -> ControlFlow<R>,
+) -> Option<R> {
+    with_event_commands_mut(event, |slice| {
+        let end = match limit {
+            Some(n) => {
+                debug_assert!(n <= slice.len());
+                n.min(slice.len())
+            }
+            None => slice.len(),
+        };
+        if start >= end {
+            return None;
+        }
+        for (offset, ac) in slice[start..end].iter_mut().enumerate() {
+            let pat_ptr = ac.pattern;
+            if pat_ptr.is_null() {
+                continue;
+            }
+            let decision = {
+                // SAFETY: Non-null `ac.pattern` points to a live `Pattern` with `len` valid bytes.
+                let (pat, pat_bytes) = unsafe {
+                    let pat = &mut *pat_ptr;
+                    let pat_bytes = core::slice::from_raw_parts(pat.pattern, pat.len as usize);
+                    (pat, pat_bytes)
+                };
+                inspect(start + offset, pat_ptr, pat, pat_bytes)
+            };
+            match decision {
+                ControlFlow::Break(val) => return Some(val),
+                ControlFlow::Continue(false) => {}
+                ControlFlow::Continue(true) => {
+                    if let ControlFlow::Break(val) = on_match(ac) {
+                        return Some(val);
+                    }
+                }
+            }
+        }
+        None
+    })
+}
+
 pub(super) fn visit_matching_commands_mut(
     event: i32,
     mut matches: impl FnMut(&Pattern, &[u8]) -> bool,
-    mut action: impl FnMut(&mut Command) -> ControlFlow<()>,
+    action: impl FnMut(&mut Command) -> ControlFlow<()>,
 ) -> bool {
-    with_event_commands_mut(event, |slice| {
-        for ac in slice {
-            if ac.pattern.is_null() {
-                continue;
-            }
-            let matched = {
-                // SAFETY: Non-null `ac.pattern` points to a live `Pattern` with `len` valid bytes.
-                let (pat, pat_bytes) = unsafe {
-                    let pat = &*ac.pattern;
-                    (
-                        pat,
-                        core::slice::from_raw_parts(pat.pattern, pat.len as usize),
-                    )
-                };
-                matches(pat, pat_bytes)
-            };
-            if matched && action(ac).is_break() {
-                return true;
-            }
-        }
-        false
-    })
+    visit_live_commands_mut(
+        event,
+        0,
+        None,
+        |_, _, pat, pat_bytes| ControlFlow::Continue(matches(pat, pat_bytes)),
+        action,
+    )
+    .is_some()
 }
 
 pub(super) fn any_live_pattern(event: i32, matches: impl FnMut(&Pattern, &[u8]) -> bool) -> bool {
