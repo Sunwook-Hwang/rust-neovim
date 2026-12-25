@@ -11,40 +11,6 @@ pub(crate) use super::{
     reovim_pty_proc_resume as pty_proc_resume, reovim_pty_proc_teardown as pty_proc_teardown,
     reovim_pty_proc_tty_name as pty_proc_tty_name,
 };
-use core::{ffi::c_void, ptr};
-
-#[cfg(not(target_os = "macos"))]
-use crate::ffi::libc_ext::environ;
-use crate::ffi::libc_ext::{forkpty, signal};
-
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::_NSGetEnviron;
-use crate::filesystem::buffered::errno_ptr as reovim_pty_errno;
-
-fn reovim_pty_reset_signal(sig: i32) {
-    // SAFETY: Resetting a child signal handler to SIG_DFL (0) is safe after fork.
-    unsafe {
-        // SIG_DFL == 0 on macOS and Linux.
-        let _ = signal(sig, 0);
-    }
-}
-
-unsafe extern "C" fn reovim_pty_fork(master: *mut i32, t: *mut c_void, w: *mut c_void) -> i32 {
-    // SAFETY: Caller passes valid `master`, `termios`, and `winsize` pointers to `forkpty`.
-    unsafe { forkpty(master, ptr::null_mut(), t, w) }
-}
-
-fn reovim_pty_environ() -> *mut *mut c_void {
-    #[cfg(target_os = "macos")]
-    // SAFETY: `_NSGetEnviron()` returns a valid pointer to the process `environ` global.
-    unsafe {
-        _NSGetEnviron().cast()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        &raw mut environ
-    }
-}
 
 pub static reovim_unix_pty: PtyConfig = PtyConfig {
     size: 1472,
@@ -110,8 +76,4 @@ pub static reovim_unix_pty_spawn: SpawnConfig = SpawnConfig {
     getfd: 1,
     setfd: 2,
     cloexec: 1,
-    error_number: reovim_pty_errno,
-    reset_signal: reovim_pty_reset_signal,
-    fork_pty: reovim_pty_fork,
-    environment: reovim_pty_environ,
 };

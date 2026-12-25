@@ -1,9 +1,15 @@
 //! Unix terminal attributes, process creation and child status dispatch.
 use super::retired::reovim_unix_pty_spawn;
 use super::{close, reovim_unix_pty};
+#[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::_NSGetEnviron;
+#[cfg(not(target_os = "macos"))]
+use crate::ffi::libc_ext::environ;
 use crate::ffi::libc_ext::{
-    _exit, cfsetispeed, cfsetospeed, dup, execvp, fcntl, kill, setsid, strerror, waitpid,
+    _exit, cfsetispeed, cfsetospeed, dup, execvp, fcntl, forkpty, kill, setsid, signal, strerror,
+    waitpid,
 };
+use crate::filesystem::buffered::errno_ptr;
 use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::{
     event::{
@@ -38,10 +44,11 @@ pub struct Config {
     pub(super) getfd: i32,
     pub(super) setfd: i32,
     pub(super) cloexec: i32,
-    pub(super) error_number: unsafe extern "C" fn() -> *mut i32,
-    pub(super) reset_signal: fn(i32),
-    pub(super) fork_pty: unsafe extern "C" fn(*mut i32, *mut c_void, *mut c_void) -> i32,
-    pub(super) environment: fn() -> *mut *mut c_void,
+}
+
+#[inline]
+fn last_errno() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
 }
 
 #[cfg(target_os = "macos")]
@@ -323,8 +330,8 @@ fn init_child(proc: LivePtyProc<'_>) -> ! {
         let _ph = proc_host::native_host();
         // Only touch process-local state in the child of forkpty.
         setsid();
-        for signal in h.reset_signals {
-            (h.reset_signal)(signal);
+        for sig in h.reset_signals {
+            let _ = signal(sig, 0);
         }
         if !cwd.is_null()
             && let Err(why) = os::chdir(core::ffi::CStr::from_ptr(cwd.cast()))
@@ -338,13 +345,21 @@ fn init_child(proc: LivePtyProc<'_>) -> ! {
             _exit(122);
         }
         let program = if exepath.is_null() { *argv } else { exepath };
-        *(h.environment)() = libuv_proc_host::reovim_libuv_to_env(env);
+        let child_env = libuv_proc_host::reovim_libuv_to_env(env);
+        #[cfg(target_os = "macos")]
+        {
+            *_NSGetEnviron().cast::<*mut c_void>() = child_env;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            environ = child_env;
+        }
         execvp(program, argv);
         error!(
             c"init_child",
             "execvp({}) failed: {}",
             crate::logging::cstr_lossy(program),
-            crate::logging::cstr_lossy(strerror(*(h.error_number)()))
+            crate::logging::cstr_lossy(strerror(last_errno()))
         );
         _exit(122)
     }
@@ -354,17 +369,16 @@ fn cloexec(fd: i32) -> i32 {
     // SAFETY: Setting FD_CLOEXEC on a file descriptor via libc fcntl.
     unsafe {
         let h = &reovim_unix_pty_spawn;
-        reovim_os_set_cloexec(fd, h.getfd, h.setfd, h.cloexec, (h.error_number)())
+        reovim_os_set_cloexec(fd, h.getfd, h.setfd, h.cloexec, errno_ptr())
     }
 }
 
 fn duplicate_descriptor_to_pipe(fd: i32, pipe: *mut c_void) -> Result<(), i32> {
-    let h = &reovim_unix_pty_spawn;
     // SAFETY: `fd` is a valid open descriptor and `pipe` points to an initialized `uv_pipe_t`.
     unsafe {
         let copy = dup(fd);
         if copy < 0 {
-            let err = *(h.error_number)();
+            let err = last_errno();
             error!(
                 c"set_duplicating_descriptor",
                 "Failed to dup descriptor {fd}: {}",
@@ -373,7 +387,7 @@ fn duplicate_descriptor_to_pipe(fd: i32, pipe: *mut c_void) -> Result<(), i32> {
             return Err(-err);
         }
         let err = if cloexec(copy) == -1 {
-            let err = *(h.error_number)();
+            let err = last_errno();
             error!(
                 c"set_duplicating_descriptor",
                 "Failed to set CLOEXEC on duplicate fd"
@@ -398,7 +412,7 @@ fn duplicate_descriptor_to_pipe(fd: i32, pipe: *mut c_void) -> Result<(), i32> {
 
 fn attach_master(proc: LivePtyProc<'_>, fd: i32) -> Result<(), i32> {
     let h = &reovim_unix_pty_spawn;
-    // SAFETY: `fd` is an open PTY master descriptor; `fcntl`, `error_number`, and `strerror`
+    // SAFETY: `fd` is an open PTY master descriptor; `fcntl` and `strerror`
     // operate on valid fd and thread-local errno state.
     unsafe {
         let flags = fcntl(fd, h.getfl);
@@ -410,7 +424,7 @@ fn attach_master(proc: LivePtyProc<'_>, fd: i32) -> Result<(), i32> {
             None
         };
         if let Some(prefix) = operation {
-            let err = *(h.error_number)();
+            let err = last_errno();
             error!(
                 c"pty_proc_spawn",
                 "{prefix}: {}",
@@ -419,7 +433,7 @@ fn attach_master(proc: LivePtyProc<'_>, fd: i32) -> Result<(), i32> {
             return Err(-err);
         }
         if cloexec(fd) == -1 {
-            let err = *(h.error_number)();
+            let err = last_errno();
             error!(
                 c"pty_proc_spawn",
                 "Failed to set CLOEXEC on ptmx file descriptor"
@@ -474,9 +488,9 @@ pub(crate) fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
             pair
         } else {
             let mut fd = -1;
-            let pid = (h.fork_pty)(&mut fd, termios, proc.winsize_ptr());
+            let pid = forkpty(&mut fd, ptr::null_mut(), termios, proc.winsize_ptr());
             if pid < 0 {
-                let err = *(h.error_number)();
+                let err = last_errno();
                 error!(
                     c"pty_proc_spawn",
                     "forkpty failed: {}",
@@ -785,7 +799,7 @@ pub(crate) fn handle_pty_child_signal(handle: *mut c_void, _signal: i32) {
             let child = proc.pid();
             let pid = loop {
                 let result = waitpid(child, &mut status, h.wait_flags);
-                if result >= 0 || *(h.error_number)() != reovim_unix_pty.interrupted {
+                if result >= 0 || last_errno() != reovim_unix_pty.interrupted {
                     break result;
                 }
             };
