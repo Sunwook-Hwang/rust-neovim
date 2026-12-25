@@ -1153,7 +1153,7 @@ unsafe fn cluster(p: *const u8, length: &mut i32, first: &mut i32) -> u32 {
             p,
             length,
             first,
-            crate::value::mbyte::iscomposing_legacy_direct,
+            crate::grapheme::utf_iscomposing_first,
             |a, b, state| {
                 crate::grapheme::composes(
                     a,
