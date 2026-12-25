@@ -8,6 +8,7 @@ use super::super::Pos;
 // The C declarations live in the parent module.
 use super::*;
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
+use crate::value::expression::evaluator::vars;
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{align_of, offset_of, size_of};
 use core::ptr;
@@ -154,15 +155,6 @@ const fn compute_vcols_bounds(
         to1
     };
     (left, right)
-}
-
-/// Pure Safe Rust pointer/length selector for `set_vim_var_string` (never passes `(&[]).as_ptr()`).
-const fn vim_var_str_args(s: Option<&[u8]>) -> (*const u8, isize) {
-    match s {
-        Some([]) => (c"".as_ptr().cast(), 0),
-        Some(bytes) => (bytes.as_ptr(), bytes.len() as isize),
-        None => (ptr::null(), 0),
-    }
 }
 
 /// Pure Safe Rust message selector for the Ctrl-C exit hint.
@@ -763,9 +755,7 @@ pub(in crate::value::normal_mode) fn is_change(op: i32) -> bool {
     op_is_change(op) != 0
 }
 pub(in crate::value::normal_mode) fn set_op_string(s: Option<&[u8]>) {
-    let (ptr, len) = vim_var_str_args(s);
-    // SAFETY: Single-threaded editor runtime; `ptr`/`len` is either null/0 or a valid byte slice.
-    unsafe { set_vim_var_string(VV_OP, ptr, len) }
+    vars::set_string_variable(vars::StringVariable::Operator, s);
 }
 pub(in crate::value::normal_mode) fn col_advance(col: i32) {
     with_curwin_mut(|w| {
@@ -1093,7 +1083,7 @@ mod callbacks_safe_tests {
         changelist_error_message, classify_mark_scope, compute_vcols_bounds, cursor_save_bounds,
         exit_hint_message, grapheme_cluster_len, hlsearch_active, langmap_should_adjust,
         lookup_hl_attr, normalize_select_register, order_pos_pair, resolve_ve_flags,
-        should_invalidate_visual_lnums, vim_var_str_args,
+        should_invalidate_visual_lnums,
     };
 
     #[test]
@@ -1225,16 +1215,6 @@ mod callbacks_safe_tests {
         assert_eq!(compute_vcols_bounds(4, 5, 10, 11, false), (4, 11));
         assert_eq!(compute_vcols_bounds(4, 5, 10, 11, true), (4, 9));
         assert_eq!(compute_vcols_bounds(4, 8, 6, 7, true), (4, 8));
-
-        let (empty_ptr, empty_len) = vim_var_str_args(Some(b""));
-        assert!(!empty_ptr.is_null());
-        assert_eq!(empty_len, 0);
-        let (none_ptr, none_len) = vim_var_str_args(None);
-        assert!(none_ptr.is_null());
-        assert_eq!(none_len, 0);
-        let (op_ptr, op_len) = vim_var_str_args(Some(b"d"));
-        assert!(!op_ptr.is_null());
-        assert_eq!(op_len, 1);
 
         assert_eq!(resolve_ve_flags(0, 0), 0);
         assert_eq!(resolve_ve_flags(0, 48 | 4), 4);

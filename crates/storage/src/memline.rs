@@ -3199,6 +3199,20 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_current(
     };
     ml_append_flush_live(&mut buf, n, slice, flags)
 }
+/// Adds `text`, which holds no NUL, as a line below line `n` of the current buffer. False when
+/// that is not possible.
+pub fn append_current_line(n: i32, text: &[u8]) -> bool {
+    let Some(mut buf) = current_live_mut() else {
+        return false;
+    };
+    if !ensure_open(&mut buf) {
+        return false;
+    }
+    let mut line = Vec::with_capacity(text.len() + 1);
+    line.extend_from_slice(text);
+    line.push(0);
+    ml_append_flush_live(&mut buf, n, &line, 0) != 0
+}
 /// # Safety
 /// Buffer and text obey the append controller's ownership contract.
 pub unsafe extern "C-unwind" fn reovim_ml_append_buffer(

@@ -1052,7 +1052,7 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
     let literal=literal || matches!(name,42|43|48..=57|65..=90|97..=122);
     super::os::reovim_os_breakcheck();if reovim_base::editor_globals::got_int() {return 0;}
     if name!=0 && !reovim_valid_yank_reg(name,false) {return 0;}
-    if name==46 {return super::edit::text::reovim_stuff_inserted(0,1,1);}
+    if name==46 {return i32::from(super::edit::text::reovim_stuff_inserted(0,1,true));}
     let mut text=ptr::null_mut();let mut allocated=false;
     if reovim_get_spec_reg(name,&mut text,&mut allocated,true) {
         if text.is_null() {return 0;}

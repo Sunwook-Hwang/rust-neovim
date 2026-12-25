@@ -48,10 +48,7 @@ pub(crate) fn character_prepare(
 }
 #[inline]
 pub(crate) fn has_event() -> bool {
-    // SAFETY: Single-threaded editor runtime; `recording_events` and autocommand table are live.
-    unsafe {
-        crate::autocmd::dispatch::reovim_autocmd_has_event(super::reg_hf::recording_events()[2])
-    }
+    crate::autocmd::dispatch::reovim_autocmd_has_event(super::reg_hf::recording_events()[2])
 }
 pub(crate) use crate::value::operators::reovim_get_op_char as operation_character;
 #[inline]

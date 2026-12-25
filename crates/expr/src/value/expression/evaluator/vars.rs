@@ -573,6 +573,33 @@ fn list_scope_vars(scope: VarScope, first: &mut i32) {
 variable!(reovim_vars_get_string,(index:i32)->*mut u8,{
     crate::value::control::reovim_value_get_string(slot(index)).cast_mut()
 });
+/// A `v:` variable that holds a string.
+#[derive(Clone, Copy)]
+pub enum StringVariable {
+    InsertMode = 34,
+    Char = 50,
+    Operator = 55,
+}
+fn with_string_variable<R>(variable: StringVariable, f: impl FnOnce(&mut Value) -> R) -> R {
+    // SAFETY: a `StringVariable` is an index of the table; the callers below run no script code
+    // while they hold the value.
+    f(unsafe { &mut *slot(variable as i32) })
+}
+/// The text of a `v:` string.
+pub fn string_variable(variable: StringVariable) -> Vec<u8> {
+    with_string_variable(variable, |value| {
+        safe_tv::get_string_buf(value, &mut [0; 65])
+            .map_or_else(Vec::new, |text| text.to_bytes().to_vec())
+    })
+}
+/// Sets a `v:` string to `text`, which holds no NUL. `None` unsets it.
+pub fn set_string_variable(variable: StringVariable, text: Option<&[u8]>) {
+    with_string_variable(variable, |value| {
+        safe_tv::clear_val(value);
+        let text = text.map_or(ptr::null_mut(), crate::value::duplicate_bytes);
+        value.set_payload(TypedPayload::Text(text));
+    });
+}
 variable!(reovim_vars_find_table,(name:*const u8,length:usize,key:*mut *const u8)->*mut HashTable,{
     let mut dict = ptr::null_mut();
     reovim_find_var_ht_dict(name, length, key, &mut dict)

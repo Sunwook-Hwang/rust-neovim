@@ -7,6 +7,7 @@ use core::ffi::c_void;
 
 use crate::SyncCell;
 use crate::arena::TabpageId;
+use crate::editor_globals;
 use crate::globals_retired as globals;
 use crate::globals_retired::Align8;
 use crate::option_values;
@@ -238,9 +239,67 @@ pub fn arabic_shaping() -> bool {
     option_values::ARABICSHAPE.get() && !option_values::TERMBIDI.get()
 }
 
+/// While it lives typed keys are read without mappings (`no_mapping`), and special keys are let
+/// through (`allow_keys`).
+pub struct UnmappedKeys(());
+
+impl UnmappedKeys {
+    pub fn enter() -> Self {
+        add_int(&globals::no_mapping, 1);
+        editor_globals::adjust_allow_keys(1);
+        Self(())
+    }
+}
+
+impl Drop for UnmappedKeys {
+    fn drop(&mut self) {
+        add_int(&globals::no_mapping, -1);
+        editor_globals::adjust_allow_keys(-1);
+    }
+}
+
+/// While it lives the text of the buffers must not be changed (`textlock`).
+pub struct TextLock(());
+
+impl TextLock {
+    pub fn enter() -> Self {
+        add_int(&globals::textlock, 1);
+        Self(())
+    }
+}
+
+impl Drop for TextLock {
+    fn drop(&mut self) {
+        add_int(&globals::textlock, -1);
+    }
+}
+
+fn add_int<const N: usize>(cell: &'static SyncCell<Align8<N>>, by: i32) {
+    replace_int(cell, read_scalar::<i32, N>(cell) + by);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_and_text_locks_nest_and_end_with_their_scope() {
+        let counts = || {
+            (
+                read_scalar::<i32, 4>(&globals::no_mapping),
+                editor_globals::allow_keys(),
+                read_scalar::<i32, 4>(&globals::textlock),
+            )
+        };
+        let before = counts();
+        {
+            let _keys = UnmappedKeys::enter();
+            let _outer = TextLock::enter();
+            let _inner = TextLock::enter();
+            assert_eq!(counts(), (before.0 + 1, before.1 + 1, before.2 + 2));
+        }
+        assert_eq!(counts(), before);
+    }
 
     #[test]
     fn unset_globals_read_as_absent_or_empty() {

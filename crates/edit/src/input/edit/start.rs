@@ -1,6 +1,9 @@
 //! Insert lifecycle enters the Rust state engine and retains reentry/redo ordering.
 use super::{controller::InsertState, cursor};
 use crate::input::{buffer, complete};
+use crate::value::expression::evaluator::vars::{
+    StringVariable, set_string_variable, string_variable,
+};
 use core::ffi::c_void;
 use reovim_base::window_cursor::{set_cursor, update_cursor};
 /// `EVENT_INSERTLEAVE`.
@@ -34,23 +37,13 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         complete::reovim_ins_compl_clear();
         if !matches!((*s).command_character, 114 | 118) {
             let saved = cursor();
-            let name = if (*s).command_character == 82 {
-                c"r"
-            } else if (*s).command_character == 86 {
-                c"v"
-            } else {
-                c"i"
+            let name = match (*s).command_character {
+                82 => b"r",
+                86 => b"v",
+                _ => b"i",
             };
-            crate::input::edit::controller::set_variable(
-                crate::input::edit::controller::INSERT_MODE_INDEX,
-                name.as_ptr().cast(),
-                1,
-            );
-            crate::input::edit::controller::set_variable(
-                crate::input::edit::text::CHARACTER_VARIABLE,
-                core::ptr::null(),
-                -1,
-            );
+            set_string_variable(StringVariable::InsertMode, Some(name));
+            set_string_variable(StringVariable::Char, None);
             super::controller::reovim_ins_apply_autocmds(ENTER_EVENT);
             if reovim_base::editor_globals::need_highlight_changed() {
                 highlight();
@@ -59,9 +52,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             if (current.line != saved.line
                 || current.col != saved.col
                 || current.extra != saved.extra)
-                && *crate::input::edit::text::variable_string(
-                    crate::input::edit::text::CHARACTER_VARIABLE,
-                ) == 0
+                && string_variable(StringVariable::Char).is_empty()
                 && saved.line
                     <= *super::buffer()
                         .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)

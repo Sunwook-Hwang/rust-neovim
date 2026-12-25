@@ -90,7 +90,10 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_apply_autocmds_exarg, ar::apply_autocmds_exarg, (event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void, eap: *mut c_void) -> bool);
     ac_export!(reovim_upcall_ev_ac_apply_autocmds_retval, ar::apply_autocmds_retval, (event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void, retval: *mut i32) -> bool);
     ac_export!(reovim_upcall_ev_ac_apply_autocmds_group, ar::apply_autocmds_group, (event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, group: i32, buf: *mut c_void, eap: *mut c_void, data: *mut ApiObject) -> bool);
-    ac_export!(reovim_upcall_ev_ac_has_event, ar::has_event, (event: i32) -> bool);
+    #[unsafe(export_name = "reovim_upcall_ev_ac_has_event")]
+    pub extern "C-unwind" fn reovim_upcall_ev_ac_has_event(event: i32) -> bool {
+        crate::autocmd::dispatch::reovim_autocmd_has_event(event)
+    }
     ac_export!(reovim_upcall_ev_ac_trigger_cursorhold, ar::trigger_cursorhold, () -> bool);
     ac_export!(reovim_upcall_ev_ac_block_autocmds, ar::block_autocmds, ());
     ac_export!(

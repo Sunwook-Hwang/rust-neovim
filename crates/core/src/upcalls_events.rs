@@ -112,7 +112,7 @@ unsafe extern "C-unwind" {
         eap: *mut c_void,
         data: *mut ApiObject,
     ) -> bool;
-    pub fn reovim_upcall_ev_ac_has_event(event: i32) -> bool;
+    pub safe fn reovim_upcall_ev_ac_has_event(event: i32) -> bool;
     pub fn reovim_upcall_ev_ac_trigger_cursorhold() -> bool;
     pub fn reovim_upcall_ev_ac_block_autocmds();
     pub fn reovim_upcall_ev_ac_unblock_autocmds();
@@ -302,7 +302,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_apply_autocmds_exarg(i32, *mut u8, *mut u8, bool, *mut c_void, *mut c_void) -> bool;
         reovim_upcall_ev_ac_apply_autocmds_retval(i32, *mut u8, *mut u8, bool, *mut c_void, *mut i32) -> bool;
         reovim_upcall_ev_ac_apply_autocmds_group(i32, *mut u8, *mut u8, bool, i32, *mut c_void, *mut c_void, *mut ApiObject) -> bool;
-        reovim_upcall_ev_ac_has_event(i32) -> bool;
         reovim_upcall_ev_ac_trigger_cursorhold() -> bool;
         reovim_upcall_ev_ac_block_autocmds();
         reovim_upcall_ev_ac_unblock_autocmds();
@@ -354,6 +353,7 @@ mod test_stubs {
 
     stub_zero! {
         safe:
+        reovim_upcall_ev_ac_has_event(i32) -> bool;
         reovim_upcall_ev_ac_event_nr2name(i32) -> *const u8;
         reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
         reovim_upcall_ev_ac_dump_fire_stats();

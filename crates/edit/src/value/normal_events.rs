@@ -20,10 +20,7 @@ unsafe impl Sync for NormalEvents {}
 
 impl NormalEvents {
     fn watching(&self, event: i32) -> bool {
-        // SAFETY: Main-thread editor runtime; `finish_op` and autocmd tables are live.
-        unsafe {
-            !reovim_base::editor_globals::finish_op() && dispatch::reovim_autocmd_has_event(event)
-        }
+        !reovim_base::editor_globals::finish_op() && dispatch::reovim_autocmd_has_event(event)
     }
 
     fn notify(&self, event: i32) {

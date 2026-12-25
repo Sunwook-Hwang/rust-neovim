@@ -942,15 +942,12 @@ fn emit_stuff_escaped_chunks(
     }
 }
 
-export!(reovim_AppendToRedobuffLit,(text:*const u8,length:i32)->(),h,{
-    if retired::with_getchar_state(|s| s.block_redo) { return; }
-    let full = CStr::from_ptr(text.cast()).to_bytes();
-    let bytes = if length < 0 {
-        full
-    } else {
-        &full[..full.len().min(length as usize)]
-    };
-    let ends_at_nul = bytes.len() == full.len();
+/// Adds `bytes` to the redo buffer so that a redo inserts them literally. `ends_at_nul`: nothing
+/// follows them, a digit at the end needs an escape.
+fn append_literal(bytes: &[u8], ends_at_nul: bool) {
+    if retired::with_getchar_state(|s| s.block_redo) {
+        return;
+    }
     emit_redo_lit_chunks(
         bytes,
         ends_at_nul,
@@ -963,6 +960,23 @@ export!(reovim_AppendToRedobuffLit,(text:*const u8,length:i32)->(),h,{
             StuffChunk::Char(ch) => append_char_to(host::BufferSlot::Redo, ch),
         },
     );
+}
+/// Adds typed `text` to the redo buffer, unless a redo is blocked.
+pub(crate) fn append_to_redobuff_literally(text: &[u8]) {
+    append_literal(text, true);
+}
+/// Lets the next keys be read from `text`.
+pub(crate) fn stuff_bytes(text: &[u8]) {
+    append_bytes_to(host::BufferSlot::ReadOne, text);
+}
+export!(reovim_AppendToRedobuffLit,(text:*const u8,length:i32)->(),h,{
+    let full = CStr::from_ptr(text.cast()).to_bytes();
+    let bytes = if length < 0 {
+        full
+    } else {
+        &full[..full.len().min(length as usize)]
+    };
+    append_literal(bytes, bytes.len() == full.len());
 });
 fn stuff_special(bytes: &[u8], redo: bool) {
     let slot = if redo {

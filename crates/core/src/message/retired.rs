@@ -210,8 +210,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, mu
 }
 
 pub(super) fn reovim_message_has_progress() -> bool {
-    // SAFETY: Queries autocmd event registry on the main thread.
-    unsafe { has_event(EVENT_PROGRESS) }
+    has_event(EVENT_PROGRESS)
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_message_progress_event(

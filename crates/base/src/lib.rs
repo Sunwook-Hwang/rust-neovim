@@ -85,6 +85,7 @@ pub mod tag_stack;
 pub mod text;
 pub mod text_unicode;
 pub mod typed_refs;
+pub mod typed_text;
 pub mod unicode;
 pub mod upcalls;
 pub mod utf8;

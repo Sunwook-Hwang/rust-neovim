@@ -448,8 +448,7 @@ pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
                 );
             }
         } else {
-            // SAFETY: As above.
-            unsafe { crate::storage::change::reovim_change_line_marks(line, 1, false) };
+            crate::storage::change::reovim_change_line_marks(line, 1, false);
         }
         line += 1;
         if empty {

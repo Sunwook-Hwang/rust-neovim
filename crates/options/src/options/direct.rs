@@ -265,7 +265,7 @@ pub(super) mod host_fns {
 
     // ── Autocmd / Regex / Parser / Write / Arena / Env ──────────────────────
     host_forward!(call autocommands(event: i32, fname: *mut u8, io: *mut u8, force: bool, buf: *mut c_void) -> bool => crate::autocmd::dispatch::reovim_autocmd_apply(event, fname, io, force, buf));
-    host_forward!(call command_has_event(event: i32) -> bool => crate::autocmd::dispatch::reovim_autocmd_has_event(event));
+    pub use crate::autocmd::dispatch::reovim_autocmd_has_event as command_has_event;
     host_forward!(call cmdpreview_block_events() => crate::autocmd::dispatch::reovim_autocmd_block());
     host_forward!(call cmdpreview_unblock_events() => crate::autocmd::dispatch::reovim_autocmd_unblock());
     host_forward!(call cmdpreview_prepare_buffer(state: *mut c_void, buf: *mut c_void) => crate::autocmd::context::reovim_autocmd_prepare( state.cast(), buf, ));

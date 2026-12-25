@@ -160,11 +160,13 @@ fn normal(s: &mut InsertState) {
         let s: *mut InsertState = core::ptr::from_mut(s);
         if !reovim_base::option_values::PASTE.get() {
             let text = super::text::reovim_do_insert_char_pre((*s).character);
-            if !text.is_null() {
-                if *text != 0 && super::arrow::reovim_stop_arrow() {
-                    let mut p = text;
-                    while *p != 0 {
-                        (*s).character = crate::utf8::reovim_utf_ptr2char(p);
+            if let Some(text) = text {
+                if !text.is_empty() && super::arrow::reovim_stop_arrow() {
+                    for character in reovim_base::typed_text::base_characters(
+                        &text,
+                        crate::value::mbyte::arabic_shaping(),
+                    ) {
+                        (*s).character = character;
                         if (*s).character == 13
                             || (*s).character == KEYS[60]
                             || (*s).character == 10
@@ -173,14 +175,9 @@ fn normal(s: &mut InsertState) {
                         } else {
                             crate::storage::change::reovim_change_insert_character((*s).character);
                         }
-                        p = p.add(crate::grapheme::reovim_utfc_ptr2len(
-                            p,
-                            crate::value::mbyte::retired::utf_composinglike,
-                        ) as usize);
                     }
-                    buffer::reovim_AppendToRedobuffLit(text, -1);
+                    buffer::append_to_redobuff_literally(&text);
                 }
-                crate::allocation::reovim_xfree(text.cast());
                 (*s).character = 0;
             }
             if (*s).character == 0 {
@@ -213,7 +210,7 @@ fn normal(s: &mut InsertState) {
             (*s).character
         }) && (*s).character != 29)
         {
-            super::text::reovim_insert_special((*s).character, 0, 0);
+            super::text::reovim_insert_special((*s).character, false, false);
             super::with_edit_state(|st| st.revins.record_char());
         }
         crate::input::edit::lifecycle::auto_format(false, true);
@@ -312,9 +309,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                 if raw == 32 && reovim_base::editor_globals::mod_mask() != 4 {
                     normal(&mut *s);
                 } else {
-                    if super::text::reovim_stuff_inserted(0, 1, i32::from(raw == 1)) == 0
-                        && raw != 1
-                    {
+                    if !super::text::reovim_stuff_inserted(0, 1, raw == 1) && raw != 1 {
                         return 0;
                     }
                     (*s).inserted_space = 0;

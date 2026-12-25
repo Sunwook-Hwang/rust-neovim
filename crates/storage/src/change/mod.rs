@@ -257,9 +257,8 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
     }
 }
 
-/// # Safety
 /// Current buffer and extmark notification state survive the Native change callback.
-pub unsafe extern "C-unwind" fn reovim_change_inserted(line: i32, col: i32, old: i32, new: i32) {
+pub extern "C-unwind" fn reovim_change_inserted(line: i32, col: i32, old: i32, new: i32) {
     // SAFETY: Main-thread current buffer and extmark state are live across the notification.
     unsafe {
         if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
@@ -287,9 +286,8 @@ pub unsafe extern "C-unwind" fn reovim_change_deleted(b: *mut c_void, line: i32,
     }
 }
 
-/// # Safety
 /// Current buffer is live through mark/extmark and line notification callbacks.
-pub unsafe extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, delete: bool) {
+pub extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, delete: bool) {
     // SAFETY: Main-thread current buffer is live through mark/extmark adjustments and notifications.
     unsafe {
         if delete {
@@ -344,9 +342,8 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string_bytes(text: *mut u8)
     }
 }
 
-/// # Safety
 /// Character follows Native UTF encoding rules; insertion consumes the local encoded byte array synchronously.
-pub unsafe extern "C-unwind" fn reovim_change_insert_character(character: i32) {
+pub extern "C-unwind" fn reovim_change_insert_character(character: i32) {
     let mut text = [0u8; 7];
     let len = crate::unicode::char2bytes_slice(character, &mut text);
     if text[0] == 0 {

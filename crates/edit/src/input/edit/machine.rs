@@ -78,18 +78,13 @@ unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
                 }
                 if complete::reovim_ins_compl_accept_char((*s).character) {
                     let text = super::text::reovim_do_insert_char_pre((*s).character);
-                    if !text.is_null() {
-                        let mut p = text;
-                        while *p != 0 {
-                            complete::reovim_ins_compl_addleader(crate::utf8::reovim_utf_ptr2char(
-                                p,
-                            ));
-                            p = p.add(crate::grapheme::reovim_utfc_ptr2len(
-                                p,
-                                crate::value::mbyte::retired::utf_composinglike,
-                            ) as usize);
+                    if let Some(text) = text {
+                        for character in reovim_base::typed_text::base_characters(
+                            &text,
+                            crate::value::mbyte::arabic_shaping(),
+                        ) {
+                            complete::reovim_ins_compl_addleader(character);
                         }
-                        crate::allocation::reovim_xfree(text.cast());
                     } else {
                         complete::reovim_ins_compl_addleader((*s).character);
                     }

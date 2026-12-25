@@ -69,11 +69,8 @@ pub(crate) fn prompt_invoke_callback() {
     let Some(input) = prompt_input_bytes(cb_buf.as_ref()) else {
         return;
     };
-    // SAFETY: `cb_buf` is live on the main thread; `ml_append` and `appended_lines_mark` insert a blank line after `line`.
-    unsafe {
-        crate::storage::memline::native::ml_append(line, c"".as_ptr().cast_mut().cast(), 0, false);
-        crate::storage::change::retired::appended_lines_mark(line, 1);
-    }
+    crate::storage::memline::append_current_line(line, b"");
+    crate::storage::change::retired::appended_lines_mark(line, 1);
     let mut cursor = cw.read(win::CURSOR);
     cursor.line = line + 1;
     cursor.col = 0;

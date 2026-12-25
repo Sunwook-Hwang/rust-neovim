@@ -454,8 +454,7 @@ fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize, buffer: *mut c_vo
 
 pub fn reovim_may_trigger_modechanged() {
     let globals = StateGlobals::read();
-    // SAFETY: Single-threaded editor runtime; autocmd event table is live.
-    if !unsafe { has_event(MODE_CHANGED_EVENT) } || globals.interrupted {
+    if !has_event(MODE_CHANGED_EVENT) || globals.interrupted {
         return;
     }
     let (mode, len) = current_mode_bytes();

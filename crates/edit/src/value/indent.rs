@@ -279,7 +279,7 @@ fn indent_size_no_ts(bytes: &[u8]) -> i32 {
     indent_size_no_ts_bytes(bytes, tab_cells)
 }
 export!(reovim_indent_size_no_ts,(s:*const u8) -> i32 => indent_size_no_ts(core::ffi::CStr::from_ptr(s.cast()).to_bytes()));
-pub(super) fn indent_size_ts_bytes(bytes: &[u8], ts: i64, vts: &[i32]) -> i32 {
+pub(crate) fn indent_size_ts_bytes(bytes: &[u8], ts: i64, vts: &[i32]) -> i32 {
     let mut col = 0;
     let width;
     let mut next;

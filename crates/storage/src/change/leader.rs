@@ -56,7 +56,7 @@ fn trim_leading_white(bytes: &[u8]) -> &[u8] {
 
 /// Pure Safe Rust comment-leader length scanner operating on byte slices.
 /// Returns `(leader_len, flag_offset_in_comments)`.
-fn leader_length_bytes(
+pub fn leader_length_bytes(
     line: &[u8],
     comments: &[u8],
     backward: bool,

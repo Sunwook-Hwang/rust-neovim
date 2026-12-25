@@ -199,10 +199,7 @@ fn redraw_curbuf_later(kind: i32) {
 
 #[inline]
 fn ins_char(c: i32) {
-    // SAFETY: Main-thread editor runtime; `curbuf` and `curwin->w_cursor` are live.
-    unsafe {
-        ops_hf::ins_char(c);
-    }
+    ops_hf::ins_char(c);
 }
 
 #[inline]

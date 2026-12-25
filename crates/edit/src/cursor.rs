@@ -631,6 +631,22 @@ impl LineWalker<'_> {
         self.bytes_with_nul[self.offset()] == 0
     }
 
+    /// Moves the walk to the character that starts at byte `at`.
+    #[inline]
+    pub(crate) fn move_to(&mut self, at: usize) {
+        self.ci = self.decode(at);
+    }
+
+    /// The character the walk is at; the byte itself where the text is not valid.
+    #[inline]
+    pub(crate) fn character(&self) -> i32 {
+        if self.ci.chr.value < 0 {
+            i32::from(self.bytes_with_nul[self.offset()])
+        } else {
+            self.ci.chr.value
+        }
+    }
+
     #[inline]
     pub(crate) fn char_size(
         &self,
@@ -679,6 +695,8 @@ pub(crate) fn insert_text(text: &[u8]) {
     }
 }
 
+pub(crate) use crate::storage::change::reovim_change_insert_character as insert_char;
+
 /// Inserts `text` the way typed characters go in: Replace mode overwrites with them.
 pub(crate) fn insert_bytes(text: &[u8]) {
     // SAFETY: `text` is readable for its length and the insertion only reads it.
@@ -689,10 +707,7 @@ pub(crate) fn insert_bytes(text: &[u8]) {
 
 #[inline]
 fn notify_inserted_bytes(line: i32, col: i32, old_len: i32, new_len: i32) {
-    // SAFETY: Current buffer change tracking is live on the main editor thread.
-    unsafe {
-        crate::storage::change::retired::inserted_bytes(line, col, old_len, new_len);
-    }
+    crate::storage::change::retired::inserted_bytes(line, col, old_len, new_len);
 }
 
 #[inline]

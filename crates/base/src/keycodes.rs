@@ -354,20 +354,28 @@ pub unsafe fn reovim_special_to_buf(c: i32, mods: i32, escape: bool, dst: *mut u
     n as u32
 }
 
+fn special_key_name_buf(c: i32, mods: i32) -> ([u8; 33], usize) {
+    let mut name = [0u8; 33];
+    let len = format_special_key_name(c, mods, &mut name, retired::host::print, |ch, dst| {
+        // SAFETY: `transchar` returns a NUL-terminated text that stays until its next call.
+        let text = unsafe { core::ffi::CStr::from_ptr(retired::host::transchar(ch).cast()) };
+        let text = text.to_bytes();
+        dst[..text.len()].copy_from_slice(text);
+        text.len()
+    });
+    (name, len)
+}
+
+/// The name of key `c` with modifiers `mods`, as `<C-Home>`.
+pub fn special_key_name(c: i32, mods: i32) -> Vec<u8> {
+    let (name, len) = special_key_name_buf(c, mods);
+    name[..len].to_vec()
+}
+
 /// Returns a pointer to thread-local static storage valid until the next call on this thread.
 pub fn reovim_get_special_key_name(c: i32, mods: i32) -> *mut u8 {
-    let out = retired::host::output();
-    // SAFETY: `out` points to this thread's 33-byte `KEY_OUTPUT` buffer; host callbacks obey their contracts.
-    unsafe {
-        let buf = &mut *out.cast::<[u8; 33]>();
-        format_special_key_name(c, mods, buf, retired::host::print, |ch, dst| {
-            let text = retired::host::transchar(ch);
-            let len = garray::string_len(text);
-            dst[..len].copy_from_slice(core::slice::from_raw_parts(text, len));
-            len
-        });
-    }
-    out
+    let (name, _) = special_key_name_buf(c, mods);
+    retired::host::output(name)
 }
 
 /// Safe slice implementation of `find_special_key`.

@@ -244,7 +244,7 @@ e!(safe reovim_upcall_l5i_reg_get_yank, (a: N, b: N) -> V, irr::entry_get_yank_r
 e!(safe reovim_upcall_l5i_reg_op_set_previous, (a: i8) -> B, irr::entry_op_reg_set_previous(a as c_char));
 e!(safe reovim_upcall_l5i_edit_beginline, (a: N), crate::input::edit::motion::reovim_beginline(a));
 e!(safe reovim_upcall_l5i_edit_get_literal, (a: B) -> N, ier::entry_get_literal(a));
-e!(reovim_upcall_l5i_edit_has_event, (a: N) -> B, ie::text::has_event(a));
+e!(safe reovim_upcall_l5i_edit_has_event, (a: N) -> B, ie::text::has_event(a));
 e!(safe
     reovim_upcall_l5i_edit_free_last_insert,
     (),

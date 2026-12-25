@@ -265,7 +265,6 @@ use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_stack_free_all as syn_stack_free
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_reg_var as set_reg_var;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vcount as set_vcount;
-use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 pub(super) use crate::value::expression::text::retired::entry_transchar as transchar;
 pub(super) use crate::value::expression::text::retired::entry_vim_iswordp as vim_iswordp;
 pub(super) use crate::value::expression::text::retired::entry_vim_strsize as vim_strsize;

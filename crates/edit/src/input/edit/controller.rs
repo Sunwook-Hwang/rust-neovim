@@ -1,6 +1,8 @@
 //! Insert controller state dispatches completion and indent decisions directly in Rust.
 use crate::input::{complete, state::VimState};
+use crate::value::expression::evaluator::vars::{StringVariable, set_string_variable};
 use core::ffi::c_void;
+use reovim_base::live_state::{mode_state, replace_mode_state};
 use reovim_base::window_cursor::{cursor, set_cursor_col, update_cursor};
 /// Every former `ControllerHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&ControllerHost` pointers.
@@ -38,8 +40,6 @@ pub(crate) const BACKSPACE_BEEP: u32 = 2;
 pub(crate) const DELETE_KEY: i32 = -17515;
 /// `K_INS`.
 pub(crate) const INSERT_KEY: i32 = -18795;
-/// `VV_INSERTMODE`.
-pub(crate) const INSERT_MODE_INDEX: i32 = 34;
 /// `EVENT_INSERTCHANGE`.
 pub(crate) const CHANGE_EVENT: i32 = 71;
 /// `EVENT_INSERTLEAVE`.
@@ -59,7 +59,6 @@ pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as cursor_sh
 pub(crate) use crate::value::cindent::retired::native_cindent_on as indent_on;
 pub(crate) use crate::value::cindent::retired::native_do_c_expr_indent as expression_indent;
 pub(crate) use crate::value::cindent::retired::native_in_cinkeys as indent_key;
-pub(crate) use crate::value::expression::evaluator::reovim_set_vim_var_string as set_variable;
 pub(crate) use crate::value::indent::retired::entry_may_do_si as may_smart_indent;
 pub(crate) use crate::value::operators::reovim_do_join as join;
 
@@ -183,28 +182,22 @@ pub fn reovim_ins_ctrl_() {
 }
 /// Toggle Insert/Replace mode (`<Insert>`).
 pub fn reovim_ins_insert(replace_state: i32) {
-    // SAFETY: Single-threaded editor runtime; insert/replace mode state and redraw services are live.
-    unsafe {
-        let mode = crate::input::state::state_hf::mode().cast_mut();
-        let name = if *mode & 0x100 != 0 {
-            c"i"
-        } else if replace_state == 0x310 {
-            c"v"
-        } else {
-            c"r"
-        };
-        set_variable(INSERT_MODE_INDEX, name.as_ptr().cast(), 1);
-        reovim_ins_apply_autocmds(CHANGE_EVENT);
-        *mode = (if *mode & 0x100 != 0 {
-            16
-        } else {
-            replace_state
-        }) | (*mode & 32);
-        super::super::state::reovim_may_trigger_modechanged();
-        super::super::buffer::reovim_AppendCharToRedobuff(INSERT_KEY);
-        show_mode();
-        cursor_shape();
-    }
+    let replacing = mode_state() & 0x100 != 0;
+    let name = match (replacing, replace_state) {
+        (true, _) => b"i",
+        (false, 0x310) => b"v",
+        (false, _) => b"r",
+    };
+    set_string_variable(StringVariable::InsertMode, Some(name));
+    reovim_ins_apply_autocmds(CHANGE_EVENT);
+    // The autocommands may have changed the mode.
+    let mode = mode_state();
+    let next = if mode & 0x100 != 0 { 16 } else { replace_state };
+    replace_mode_state(next | (mode & 32));
+    super::super::state::reovim_may_trigger_modechanged();
+    super::super::buffer::reovim_AppendCharToRedobuff(INSERT_KEY);
+    show_mode();
+    cursor_shape();
 }
 /// Handle `<Del>` in Insert mode.
 pub fn reovim_ins_del() {

@@ -2950,8 +2950,7 @@ pub mod host {
 
     #[inline]
     pub(crate) fn has_event(event: i32) -> bool {
-        // SAFETY: event is a valid autocmd event enum value.
-        unsafe { super::eval_retired::reovim_window_has_event(event) }
+        super::eval_retired::reovim_window_has_event(event)
     }
 
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol as validate_virtual_column;

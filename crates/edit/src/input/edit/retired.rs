@@ -123,7 +123,7 @@ entry!("cursor_up_inner",entry_cursor_up_inner,(wp:*mut c_void,n:i32,skip_concea
 entry!("cursor_up",entry_cursor_up,(n:i32,upd_topline:bool)->i32,safe i32::from(motion::reovim_cursor_up(n,upd_topline)));
 entry!("cursor_down_inner",entry_cursor_down_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::move_down(LiveWindowMut::from_raw(wp).expect("live window"),n,skip_conceal));
 entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,safe i32::from(motion::reovim_cursor_down(n,upd_topline)));
-entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,safe text::reovim_stuff_inserted(c,count,no_esc));
+entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,safe i32::from(text::reovim_stuff_inserted(c,count,no_esc!=0)));
 entry!("get_last_insert",entry_get_last_insert,()->ApiString,safe super::reovim_get_last_insert());
 entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,safe super::reovim_get_last_insert_save());
 entry!("replace_push",entry_replace_push,(str:*mut u8,len:usize)->(),super::reovim_replace_push(str,len));

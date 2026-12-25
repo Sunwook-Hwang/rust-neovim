@@ -1153,8 +1153,7 @@ static XKEYS: [[i32; 2]; 16] = [
 static KEYS: [i32; 6] = [-17003, -22783, -25195, -17515, -20733, 82];
 
 thread_local! {
-    static KEY_OUTPUT: core::cell::UnsafeCell<[u8; 33]> =
-        const { core::cell::UnsafeCell::new([0; 33]) };
+    static KEY_OUTPUT: core::cell::Cell<[u8; 33]> = const { core::cell::Cell::new([0; 33]) };
 }
 
 pub(crate) mod host {
@@ -1184,8 +1183,11 @@ pub(crate) mod host {
         &KEYS
     }
     #[inline(always)]
-    pub(crate) fn output() -> *mut u8 {
-        KEY_OUTPUT.with(|buf| buf.get().cast())
+    pub(crate) fn output(name: [u8; 33]) -> *mut u8 {
+        KEY_OUTPUT.with(|buf| {
+            buf.set(name);
+            buf.as_ptr().cast()
+        })
     }
     #[inline(always)]
     pub(crate) fn lookup_key_name(input: &[u8]) -> Option<usize> {

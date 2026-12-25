@@ -1438,8 +1438,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn has_changed_event() -> bool {
-        // SAFETY: Single-threaded editor runtime; autocmd registry is initialized.
-        unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(completion_events()[0]) }
+        crate::autocmd::dispatch::reovim_autocmd_has_event(completion_events()[0])
     }
 
     #[inline]
@@ -2245,8 +2244,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn change_insert_character(ch: i32) {
-        // SAFETY: Main-thread change buffer is live.
-        unsafe { crate::storage::change::reovim_change_insert_character(ch) }
+        crate::storage::change::reovim_change_insert_character(ch)
     }
 
     #[inline]
@@ -2278,8 +2276,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn change_line_marks(line: i32, count: i32, delete: bool) {
-        // SAFETY: Main-thread mark/change state is live.
-        unsafe { crate::storage::change::reovim_change_line_marks(line, count, delete) }
+        crate::storage::change::reovim_change_line_marks(line, count, delete)
     }
 
     #[inline]

@@ -688,7 +688,7 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
         do_put_inner(95, None, direction, 1, 8);
         buffer::reovim_stuffcharReadbuff(command);
         while count > 0 {
-            edit::text::reovim_stuff_inserted(0, 1, i32::from(count != 1));
+            edit::text::reovim_stuff_inserted(0, 1, count != 1);
             if count != 1 {
                 stuff_ascii_readbuff(b"\n ");
                 buffer::reovim_stuffcharReadbuff(21);
@@ -696,7 +696,7 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
             count -= 1;
         }
     } else {
-        edit::text::reovim_stuff_inserted(command, count, 0);
+        edit::text::reovim_stuff_inserted(command, count, false);
     }
     if flags & 2 != 0 {
         if flags & 8 != 0 {

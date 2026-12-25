@@ -87,7 +87,7 @@ const BUF_LAST_INSERT_POS: FieldOffset<BufferTag, Position> =
     FieldOffset::new(buf::LAST_INSERT.offset());
 const BUF_LAST_CHANGE_POS: FieldOffset<BufferTag, Position> =
     FieldOffset::new(buf::LAST_CHANGE.offset());
-const BUF_PROMPT_POS: FieldOffset<BufferTag, Position> =
+pub(crate) const BUF_PROMPT_POS: FieldOffset<BufferTag, Position> =
     FieldOffset::new(buf::PROMPT_MARK.offset());
 const BUF_VISUAL_START: FieldOffset<BufferTag, Position> =
     FieldOffset::new(MARKHOST_BUF_VISUAL_START);
@@ -398,8 +398,7 @@ fn api_string(s: &[u8]) -> ApiString {
     }
 }
 fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
-    // SAFETY: Single-threaded editor runtime; autocmd registry is initialized.
-    if !unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(EVENT_MARKSET) } {
+    if !crate::autocmd::dispatch::reovim_autocmd_has_event(EVENT_MARKSET) {
         return;
     }
     let mut name = [c as u8, 0];
