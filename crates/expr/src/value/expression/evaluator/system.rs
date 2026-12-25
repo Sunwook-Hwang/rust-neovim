@@ -322,8 +322,8 @@ pub(crate) fn reovim_system_job_callbacks(
         return false;
     }
     let dref = DictRef::from_ref(options);
-    stdout.buffered = dref.get_number_def(c"stdout_buffered", 0) != 0;
-    stderr.buffered = dref.get_number_def(c"stderr_buffered", 0) != 0;
+    stdout.buffered = dref.get_number_def(b"stdout_buffered", 0) != 0;
+    stderr.buffered = dref.get_number_def(b"stderr_buffered", 0) != 0;
     if stdout.buffered && stdout.callback.is_none() {
         stdout.dict = options;
     }

@@ -321,7 +321,7 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
                     point = bytes.first().copied().unwrap_or(0) as i8;
                     name = point;
                 }
-            } else if d.get_number_def(c"isunnamed", 0) != 0 {
+            } else if d.get_number_def(b"isunnamed", 0) != 0 {
                 point = name;
             }
         } else {

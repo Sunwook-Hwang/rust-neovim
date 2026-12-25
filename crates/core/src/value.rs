@@ -615,6 +615,12 @@ impl<'a> ValueRef<'a> {
         self.0.as_dict().map(DictRef)
     }
 
+    /// A copy of the value that owns its text or holds a reference of its own.
+    #[inline]
+    pub fn duplicate(self) -> Value {
+        self.0.duplicate()
+    }
+
     /// Borrowed list for a non-null `List` value (`None` for other kinds and a NULL list).
     #[inline]
     pub fn as_list(self) -> Option<&'a List> {
@@ -904,7 +910,7 @@ impl<'a> DictRef<'a> {
     /// Looks up `key` and converts its value to `i64` via [`ValueRef::number_or_zero`].
     #[inline]
     pub fn get_number(self, key: &[u8]) -> Option<i64> {
-        self.find_value(key).map(ValueRef::number_or_zero)
+        self.0.number(key)
     }
 
     /// Looks up `key` and returns its numeric value, or `default` if absent.
@@ -1436,6 +1442,42 @@ impl Dict {
     #[inline]
     pub fn find_value(&self, key: &[u8]) -> Option<&Value> {
         self.find_item(key).map(|item| &item.value)
+    }
+
+    /// The number under `key`. A value that is no number gives an error message and 0.
+    #[inline]
+    pub fn number(&self, key: &[u8]) -> Option<i64> {
+        let mut error = false;
+        Some(self.find_value(key)?.get_number(Some(&mut error)))
+    }
+
+    /// The number under `key`. A value that is no number gives an error message and -1.
+    #[inline]
+    pub fn flag(&self, key: &[u8]) -> Option<i64> {
+        Some(self.find_value(key)?.get_number(None))
+    }
+
+    /// The text under `key`: null without such a key, "" with an error message for a value that has
+    /// no text. A number is written into the one buffer that all calls share, as in nvim, so the
+    /// next call may change it.
+    pub fn text_ptr(&self, key: &[u8]) -> *mut u8 {
+        let Some(value) = self.find_value(key) else {
+            return ptr::null_mut();
+        };
+        let buffer = typval_retired::reovim_dictionary_number_buffer.get().cast();
+        // SAFETY: the buffer has the size of a number and only the main thread uses it.
+        let text = unsafe { value_string(value, buffer) };
+        if text.is_null() { host::empty() } else { text }.cast_mut()
+    }
+
+    /// A copy of the text under `key`, which the caller frees, or null without such a key.
+    pub fn text_copy(&self, key: &[u8]) -> *mut u8 {
+        let text = self.text_ptr(key);
+        if text.is_null() {
+            return ptr::null_mut();
+        }
+        // SAFETY: a text that is not null ends with a NUL.
+        duplicate_bytes(unsafe { core::ffi::CStr::from_ptr(text.cast()) }.to_bytes())
     }
 
     /// Inserts an owned `Value` under `key` into this dictionary.
@@ -2314,13 +2356,6 @@ kernel!(dict_item_remove, reovim_tv_dict_item_remove, (d: *mut Dict, item: *mut 
         dict_item_free(item);
     }
 });
-kernel!(dict_get_tv, reovim_tv_dict_get_tv, (d: *mut Dict, key: *const u8, tv: *mut Value) -> i32, {
-    // SAFETY: no destination writes on a missing key; found value gains copied ownership.
-    unsafe {
-        let di = dict_find(d, key, -1); if di.is_null() { return 0; }
-        (*di).value.clone_into(&mut *tv); 1
-    }
-});
 pub unsafe fn dict_find_known(
     d: *const Dict,
     key: *const u8,
@@ -2377,42 +2412,6 @@ pub unsafe fn dict_owned_string_known(
         duplicate(s, garray::string_len(s))
     }
 }
-kernel!(dict_get_number, reovim_tv_dict_get_number_def, (d: *const Dict, key: *const u8, default: i32) -> i64, {
-    // SAFETY: tv_get_number uses an initialized error output, affecting type-error return value.
-    unsafe {
-        let di = dict_find(d, key, -1); if di.is_null() { return i64::from(default); }
-        let mut error = false; (*di).value.get_number(Some(&mut error))
-    }
-});
-kernel!(dict_get_bool, reovim_tv_dict_get_bool, (d: *const Dict, key: *const u8, default: i32) -> i64, {
-    // SAFETY: tv_get_bool differs from tv_get_number on invalid types (NULL error output).
-    unsafe {
-        let di = dict_find(d, key, -1); if di.is_null() { return i64::from(default); }
-        (*di).value.get_number(None)
-    }
-});
-kernel!(dict_get_string_buf, reovim_tv_dict_get_string_buf, (d: *const Dict, key: *const u8, buf: *mut u8) -> *const u8, {
-    // SAFETY: typed conversion runs in Rust; uncheckable types become borrowed empty strings.
-    unsafe {
-        let di = dict_find(d, key, -1); if di.is_null() { return ptr::null(); }
-        let s = value_string(ptr::addr_of!((*di).value), buf);
-        if s.is_null() { host::empty() } else { s }
-    }
-});
-kernel!(dict_get_string_checked, reovim_tv_dict_get_string_buf_chk, (d: *const Dict, key: *const u8, len: isize, buf: *mut u8, default: *const u8) -> *const u8, {
-    // SAFETY: checked conversion preserves NULL on type error and supplied default on missing key.
-    unsafe {
-        let di = dict_find(d, key, len); if di.is_null() { return default; }
-        value_string(ptr::addr_of!((*di).value), buf)
-    }
-});
-kernel!(dict_get_string, reovim_tv_dict_get_string, (d: *const Dict, key: *const u8, save: bool, buf: *mut u8) -> *mut u8, {
-    // SAFETY: wrapper supplies C's persistent number buffer; optional duplication is C-owned.
-    unsafe {
-        let s = dict_get_string_buf(d, key, buf);
-        if save && !s.is_null() { duplicate(s, garray::string_len(s)) } else { s.cast_mut() }
-    }
-});
 kernel!(dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32, {
     // SAFETY: scope/function-name validation remains a host service before hash mutation.
     unsafe {

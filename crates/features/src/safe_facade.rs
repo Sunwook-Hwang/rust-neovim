@@ -306,28 +306,34 @@ impl<'a> DictRef<'a> {
         self.find_item_ptr(key).is_some()
     }
 
-    /// Reads an integer entry by NUL-terminated `CStr` key, returning `default` if absent.
+    /// The number under `key`, or `default` without such a key.
     #[inline]
-    pub fn get_number_def(&self, key: &CStr, default: i32) -> i64 {
-        // SAFETY: `self.0` is a valid `Dict` and `key` is a valid NUL-terminated C string.
-        unsafe { value::reovim_tv_dict_get_number_def(self.0, key.as_ptr().cast(), default) }
+    pub fn get_number_def(&self, key: &[u8], default: i32) -> i64 {
+        self.0.number(key).unwrap_or(default.into())
     }
 
-    /// Reads a boolean entry by NUL-terminated `CStr` key, returning `default != 0` if absent.
+    /// Whether the number under `key` is not 0, or `default != 0` without such a key.
     #[inline]
-    pub fn get_bool(&self, key: &CStr, default: i32) -> bool {
-        // SAFETY: `self.0` is a valid `Dict` and `key` is a valid NUL-terminated C string.
-        unsafe { value::reovim_tv_dict_get_bool(self.0, key.as_ptr().cast(), default) != 0 }
+    pub fn get_bool(&self, key: &[u8], default: i32) -> bool {
+        self.0.flag(key).unwrap_or(default.into()) != 0
     }
 
-    /// Reads a string entry via `reovim_tv_dict_get_string`, using `numbuf` for number coercion.
-    ///
-    /// # Safety
-    /// `numbuf` must point to a writable scratch buffer of at least `NUMBUFLEN` bytes.
+    /// The text under `key`, see [`Dict::text_ptr`].
     #[inline]
-    pub unsafe fn get_string_raw(&self, key: &CStr, save: bool, numbuf: *mut u8) -> *mut u8 {
-        // SAFETY: `self.0` is valid, `key` is NUL-terminated, and caller guarantees `numbuf`.
-        unsafe { value::reovim_tv_dict_get_string(self.0, key.as_ptr().cast(), save, numbuf) }
+    pub fn text_ptr(&self, key: &[u8]) -> *mut u8 {
+        self.0.text_ptr(key)
+    }
+
+    /// A copy of the text under `key`, which the caller frees, or null without such a key.
+    #[inline]
+    pub fn text_copy(&self, key: &[u8]) -> *mut u8 {
+        self.0.text_copy(key)
+    }
+
+    /// A copy of the value under `key`.
+    #[inline]
+    pub fn value_copy(&self, key: &[u8]) -> Option<Value> {
+        self.0.find_value(key).map(Value::duplicate)
     }
 }
 
@@ -425,13 +431,6 @@ impl<'a> DictMut<'a> {
             let l = value::reovim_tv_list_alloc(-3);
             value::reovim_tv_dict_add_list(self.0, key.as_ptr(), key.len(), l) != 0
         }
-    }
-
-    /// Copies the value for `key` into `out` via `reovim_tv_dict_get_tv`.
-    #[inline]
-    pub fn get_tv_into(&mut self, key: &CStr, out: &mut Value) -> bool {
-        // SAFETY: `self.0` is valid, `key` is NUL-terminated, and `out` is a valid `Value`.
-        unsafe { value::reovim_tv_dict_get_tv(self.0, key.as_ptr().cast(), out) != 0 }
     }
 }
 

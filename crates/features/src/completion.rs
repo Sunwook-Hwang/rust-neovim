@@ -5276,23 +5276,22 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
     let mut completion=ptr::null();
     let mut callback=Callback::None;
     let mut prompt_buffer=[0u8;65];let mut initial_buffer=[0u8;65];
-    let mut cancel_buffer=[0u8;65];let mut completion_buffer=[0u8;65];let default=[0u8];
+    let mut cancel_buffer=[0u8;65];let mut completion_buffer=[0u8;65];
     let arg0 = TypvalRef::from_ref(&*arguments);
     let arg1 = TypvalRef::from_ref(&*arguments.add(1));
     if arg0.kind() == TypvalKind::Dict {
         if !arg1.is_unknown() { crate::options::retired::error_message(crate::options::retired::translate(crate::options::host::cmdline_input_options_error()));return; }
         let dictionary = arg0.as_dict_ptr().unwrap_or(ptr::null_mut());
         let Some(dict_ref) = DictRef::from_ptr(dictionary) else { return; };
-        prompt=crate::value::reovim_tv_dict_get_string_buf_chk(dictionary,c"prompt".as_ptr().cast(),6,prompt_buffer.as_mut_ptr(),c"".as_ptr().cast());
-        if prompt.is_null() { return; }
-        initial=crate::value::reovim_tv_dict_get_string_buf_chk(dictionary,c"default".as_ptr().cast(),7,initial_buffer.as_mut_ptr(),c"".as_ptr().cast());
-        if initial.is_null() { return; }
+        let Some(text) = dict_ref.find("prompt").map_or(Some(c"".as_ptr().cast()), |value| value.to_cstr_ptr(&mut prompt_buffer)) else { return; };
+        prompt=text;
+        let Some(text) = dict_ref.find("default").map_or(Some(c"".as_ptr().cast()), |value| value.to_cstr_ptr(&mut initial_buffer)) else { return; };
+        initial=text;
         if let Some(cancel_tv) = dict_ref.find("cancelreturn") {
             cancel = cancel_tv.as_raw();
         }
-        completion=crate::value::reovim_tv_dict_get_string_buf_chk(dictionary,c"completion".as_ptr().cast(),10,completion_buffer.as_mut_ptr(),default.as_ptr());
-        if completion.is_null() { return; }
-        if completion==default.as_ptr() { completion=ptr::null(); }
+        let Some(text) = dict_ref.find("completion").map_or(Some(ptr::null()), |value| value.to_cstr_ptr(&mut completion_buffer)) else { return; };
+        completion=text;
         if !crate::value::reovim_tv_dict_get_callback(dictionary,c"highlight".as_ptr().cast(),9,&mut callback) { return; }
     } else {
         let Some(p) = arg0.to_cstr_ptr(&mut prompt_buffer) else { return; };
@@ -5897,7 +5896,7 @@ fn command_prompt_event(
         }
         crate::options::host::command_try_leave(try_state.as_mut_ptr().cast(), error);
         if leaving {
-            if DictRef::from_ptr(dictionary).is_some_and(|d| d.get_number_def(c"abort", 0) != 0) {
+            if DictRef::from_ptr(dictionary).is_some_and(|d| d.get_number_def(b"abort", 0) != 0) {
                 *state_field::<bool>(state, 18) = true;
             }
             crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dictionary, &mut saved);

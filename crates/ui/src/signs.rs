@@ -691,7 +691,7 @@ pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) ->
             }
         }
     }
-    let priority = dict_ref.map_or(-1, |d| d.get_number_def(c"priority", -1) as i32);
+    let priority = dict_ref.map_or(-1, |d| d.get_number_def(b"priority", -1) as i32);
     sign_define_by_name(
         name_cstr,
         SignDefineAttrs {

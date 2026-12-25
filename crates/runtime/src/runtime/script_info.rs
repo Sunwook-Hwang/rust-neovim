@@ -121,12 +121,9 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
             let sid = value::reovim_tv_dict_find(dict, c"sid".as_ptr().cast(), 3);
             let mut buffer = [0u8; 65];
             if sid.is_null() {
-                pat = value::reovim_tv_dict_get_string(
-                    dict,
-                    c"name".as_ptr().cast(),
-                    true,
-                    buffer.as_mut_ptr(),
-                );
+                pat = dict
+                    .as_ref()
+                    .map_or(ptr::null_mut(), |dict| dict.text_copy(b"name"));
                 if !pat.is_null() {
                     matches.prog = reovim_vim_regcomp(pat, 3);
                 }

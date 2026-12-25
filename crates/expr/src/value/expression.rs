@@ -2707,7 +2707,7 @@ pub fn reovim_f_indexof(args: &mut [Value], ret: &mut Value) {
         return;
     }
     let start = args.get(2).and_then(safe_tv::dict_ref).map_or(0, |d| {
-        FacadeDictRef::from_ref(d).get_number_def(c"startidx", 0)
+        FacadeDictRef::from_ref(d).get_number_def(b"startidx", 0)
     });
     let frame = ExpressionFrame::new();
     let _scope = SavedKeyValScope::enter(&frame);

@@ -168,7 +168,6 @@ pub mod native {
     pub(crate) use crate::value::expression::evaluator::vars::get_vim_var_str;
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
-    pub(crate) use crate::value::typval_retired::entry_tv_dict_get_string as tv_dict_get_string;
     use context_builtins::Context;
     use remaining_builtins::TagCursor;
     use search_builtins::Arguments;

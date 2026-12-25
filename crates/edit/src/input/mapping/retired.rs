@@ -125,12 +125,6 @@ pub(crate) mod host_retired {
         (&raw const reovim_message_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn dictionary_number_buffer() -> *mut u8 {
-        crate::value::typval_retired::reovim_dictionary_number_buffer
-            .get()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn illegal_mode_format() -> &'static core::ffi::CStr {
         E_ILLEGAL_MAP_MODE
     }

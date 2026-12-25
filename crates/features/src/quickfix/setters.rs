@@ -1,6 +1,6 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
 use super::{Entry, List, Stack, control, flow, retired};
-use crate::safe_facade::{DictMut, DictRef, TypvalKind, TypvalRef};
+use crate::safe_facade::{DictRef, TypvalKind, TypvalRef};
 use crate::value::TypedPayload;
 use crate::value::list_walk::ListWalk;
 use crate::value::{self, Callback, Dict, DictItem, List as Values, Value};
@@ -130,33 +130,30 @@ fn set_callback(l: &mut List, di: &DictItem) -> i32 {
     1
 }
 
-fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mut bool) -> i32 {
-    // SAFETY: `l` and `d_ptr` are valid main-thread quickfix/dict pointers.
+fn add_dict(l: *mut List, d: DictRef<'_>, first: bool, valid_entry: &mut bool) -> i32 {
+    // SAFETY: `l` is a valid main-thread quickfix list pointer.
     unsafe {
         if first {
             retired::set_buffer_error_seen(false);
         }
-        let mut dict = DictMut::from_mut_ptr(d_ptr).expect("non-null entry dict");
-        let d = dict.as_ref();
-        let numbuf = retired::dict_number_buffer_ptr();
-        let filename = d.get_string_raw(c"filename", true, numbuf);
-        let module = d.get_string_raw(c"module", true, numbuf);
-        let mut buffer = d.get_number_def(c"bufnr", 0) as i32;
-        let line = d.get_number_def(c"lnum", 0) as i32;
-        let end = d.get_number_def(c"end_lnum", 0) as i32;
-        let col = d.get_number_def(c"col", 0) as i32;
-        let endcol = d.get_number_def(c"end_col", 0) as i32;
-        let visual = d.get_number_def(c"vcol", 0) as i8;
-        let nr = d.get_number_def(c"nr", 0) as i32;
-        let kind = d.get_string_raw(c"type", false, numbuf);
-        let pattern = d.get_string_raw(c"pattern", true, numbuf);
-        let mut message = d.get_string_raw(c"text", true, numbuf);
+        let filename = d.text_copy(b"filename");
+        let module = d.text_copy(b"module");
+        let mut buffer = d.get_number_def(b"bufnr", 0) as i32;
+        let line = d.get_number_def(b"lnum", 0) as i32;
+        let end = d.get_number_def(b"end_lnum", 0) as i32;
+        let col = d.get_number_def(b"col", 0) as i32;
+        let endcol = d.get_number_def(b"end_col", 0) as i32;
+        let visual = d.get_number_def(b"vcol", 0) as i8;
+        let nr = d.get_number_def(b"nr", 0) as i32;
+        let kind = d.text_ptr(b"type");
+        let pattern = d.text_copy(b"pattern");
+        let mut message = d.text_copy(b"text");
         if message.is_null() {
             message = crate::allocation::xcalloc(1, 1).cast();
         }
-        let mut user = retired::empty_value();
-        dict.get_tv_into(c"user_data", &mut user);
-        let d = dict.as_ref();
+        let mut user = d
+            .value_copy(b"user_data")
+            .unwrap_or_else(retired::empty_value);
         let mut valid = !((filename.is_null() && buffer == 0) || (line == 0 && pattern.is_null()));
         if buffer != 0 && value::window::reovim_buflist_findnr(buffer).is_null() {
             if !retired::buffer_error_seen() {
@@ -167,7 +164,7 @@ fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mut bool)
             buffer = 0;
         }
         if d.contains("valid") {
-            valid = d.get_bool(c"valid", 0);
+            valid = d.get_bool(b"valid", 0);
         }
         let result = flow::reovim_qf_add_entry(
             l,
@@ -254,7 +251,12 @@ pub(crate) fn reovim_qf_add_entries(
             if added {
                 // The list may lose the entry meanwhile.
                 (*entry).refs += 1;
-                result = add_dict(l, entry, walk.position() == Some(0), &mut valid);
+                result = add_dict(
+                    l,
+                    DictRef::from_ref(&*entry),
+                    walk.position() == Some(0),
+                    &mut valid,
+                );
                 crate::value::reovim_tv_dict_unref(entry);
             }
             if result == 0 {
@@ -293,7 +295,7 @@ fn set_title(s: &mut Stack, index: i32, what: DictRef<'_>, di: &DictItem) -> i32
     unsafe {
         let l = s.list_ptr_mut(index);
         crate::allocation::xfree((*l).title.cast());
-        (*l).title = what.get_string_raw(c"title", true, retired::dict_number_buffer_ptr());
+        (*l).title = what.text_copy(b"title");
         if index == s.current {
             super::buffer::reovim_qf_buffer_titles_native(s);
         }

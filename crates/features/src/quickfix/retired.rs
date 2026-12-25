@@ -27,7 +27,6 @@ use crate::{
     value::{
         Callback, TypedPayload, Value,
         abi_types::{AutoCommandSave, EvalFuncData, ExCleanup, Exarg},
-        typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
     },
 };
 use core::{
@@ -62,11 +61,6 @@ macro_rules! global_ptr {
 }
 global_ptr!(cell iobuff_ptr, IObuff, u8);
 global_ptr!(cell textlock_ptr, textlock, i32);
-
-#[inline]
-pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
-    dict_num_buf.get().cast()
-}
 
 /// Safe read of the global `firstwin` pointer.
 #[inline]

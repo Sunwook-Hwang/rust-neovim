@@ -1169,7 +1169,6 @@ pub(crate) mod host {
     use super::*;
 
     pub(crate) use crate::cursor::check_cursor;
-    pub(crate) use crate::input::mapping::host::dictionary_string;
 
     #[derive(Clone, Copy)]
     pub(super) struct ComplGlobals {
@@ -2093,12 +2092,6 @@ pub(crate) mod host {
                 }
             }
         }
-    }
-
-    #[inline]
-    pub(super) fn dict_get_tv(dict: *mut Dict, key: &CStr, out: &mut Value) {
-        // SAFETY: `dict` is a live `Dict`, `key` is NUL-terminated, and `out` is initialized.
-        unsafe { crate::value::reovim_tv_dict_get_tv(dict, key.as_ptr().cast(), out) };
     }
 
     #[inline]
@@ -3785,18 +3778,6 @@ fn value_list_ptr(v: ValueRef<'_>) -> Option<*mut List> {
     })
 }
 
-fn value_as_dict(v: ValueRef<'_>) -> Option<(DictRef<'_>, *mut Dict)> {
-    if v.kind() != 5 {
-        return None;
-    }
-    // SAFETY: `v.kind() == 5` selects the `data.dict` union variant of `Value`,
-    // which is either null or a live `Dict` for the lifetime of `v`.
-    unsafe {
-        let raw = (*v.as_ptr()).dict_ptr();
-        DictRef::from_raw(raw).map(|dref| (dref, raw))
-    }
-}
-
 fn ins_compl_add_list(list: *mut List) {
     let mut direction = compl_state(|s| s.direction.get());
     host::for_each_list_value(list, |val| {
@@ -4327,7 +4308,7 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
     let mut highlight = [-1i32; 2];
     let mut user_data = Value::unknown();
     let mut numbuf = [0u8; 65];
-    if let Some((dref, dict_ptr)) = value_as_dict(vref) {
+    if let Some(dref) = vref.as_dict() {
         // Every entry is read, and its error given, before an item without a word is refused.
         let word_val = dref.find_value(b"word");
         let wb = word_val
@@ -4367,7 +4348,9 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
                 }
             }
         }
-        host::dict_get_tv(dict_ptr, c"user_data", &mut user_data);
+        if let Some(value) = dref.find_value(b"user_data") {
+            user_data = value.duplicate();
+        }
         if dref.get_number_or(b"icase", 0) != 0 {
             flags |= 16;
         }
@@ -6720,7 +6703,7 @@ fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
         let vref = ValueRef::from_value(&result);
         if let Some(list) = value_list_ptr(vref) {
             ins_compl_add_list(list);
-        } else if let Some((dref, _)) = value_as_dict(vref) {
+        } else if let Some(dref) = vref.as_dict() {
             ins_compl_add_dict(dref);
         }
     }

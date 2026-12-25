@@ -1198,27 +1198,16 @@ fn getchar_common(
             return;
         }
         if options.kind == 5 {
-            let dictionary = options.dict_ptr();
-            let flag = |name: &CStr| {
-                // SAFETY: a Dictionary value holds null or a live dictionary, and null is allowed.
-                unsafe {
-                    crate::value::reovim_tv_dict_get_bool(dictionary, name.as_ptr().cast(), 1) != 0
-                }
-            };
-            // SAFETY: as above.
-            let options = unsafe { dictionary.as_ref() };
-            // SAFETY: as above.
-            let number = unsafe {
-                crate::value::reovim_tv_dict_find(dictionary, c"number".as_ptr().cast(), -1)
-            };
+            let dictionary = options.as_dict();
+            let flag = |name: &[u8]| dictionary.and_then(|d| d.flag(name)).unwrap_or(1) != 0;
+            let has_number = dictionary.is_some_and(|d| d.find_item(b"number").is_some());
             if allow_number {
-                allow_number = flag(c"number");
-            } else if !number.is_null() {
+                allow_number = flag(b"number");
+            } else if has_number {
                 host::invalid_number_option();
             }
-            simplify = flag(c"simplify");
-            let setting =
-                crate::input::complete::host::dictionary_string(options, c"cursor", false);
+            simplify = flag(b"simplify");
+            let setting = dictionary.map_or(ptr::null_mut(), |d| d.text_ptr(b"cursor"));
             if !setting.is_null() {
                 // SAFETY: a string that is not null ends with a NUL.
                 let setting = unsafe { CStr::from_ptr(setting.cast()) };

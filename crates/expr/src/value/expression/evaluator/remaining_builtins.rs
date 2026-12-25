@@ -211,7 +211,7 @@ pub fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
     let silent = !args
         .get(1)
         .and_then(safe_tv::dict_ref)
-        .is_some_and(|dict| DictRef::from_ref(dict).get_bool(c"errmsg", 0));
+        .is_some_and(|dict| DictRef::from_ref(dict).get_bool(b"errmsg", 0));
     let mut buffer = [0u8; 65];
     let text = args
         .first()

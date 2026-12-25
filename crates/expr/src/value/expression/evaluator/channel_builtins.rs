@@ -301,7 +301,7 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
     let address = safe_tv::get_string_buf(arg1, &mut addressbuf).unwrap_or(c"");
     let opts_dict = args.get(2).and_then(safe_tv::dict_ref);
     let mut reader = empty_callback_reader();
-    let rpc = opts_dict.is_some_and(|dict| DictRef::from_ref(dict).get_number_def(c"rpc", 0) != 0);
+    let rpc = opts_dict.is_some_and(|dict| DictRef::from_ref(dict).get_number_def(b"rpc", 0) != 0);
     // SAFETY: `address` is NUL-terminated; `opts_dict` (when `Some`) is a live `Dict` on the main thread.
     let (id, err_msg) = unsafe {
         if let Some(dict) = opts_dict {
@@ -314,7 +314,7 @@ pub fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
             ) {
                 return;
             }
-            reader.buffered = DictRef::from_ref(dict).get_number_def(c"data_buffered", 0) != 0;
+            reader.buffered = DictRef::from_ref(dict).get_number_def(b"data_buffered", 0) != 0;
             if reader.buffered && reader.callback.is_none() {
                 reader.dict = opts_ptr;
             }
@@ -345,7 +345,7 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
     let mut reader = empty_callback_reader();
     let opts_dict = safe_tv::dict_ref(arg0);
     let dref = opts_dict.map(DictRef::from_ref);
-    let rpc = dref.is_some_and(|d| d.get_number_def(c"rpc", 0) != 0);
+    let rpc = dref.is_some_and(|d| d.get_number_def(b"rpc", 0) != 0);
     let opts = opts_dict.map_or(ptr::null_mut(), |d| ptr::from_ref(d).cast_mut());
     // SAFETY: `opts` (when non-null) is a live `Dict` on the main thread; `PRINT_CALLBACK` and `reader` are valid.
     let (id, err_msg) = unsafe {
@@ -365,7 +365,7 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
         ) {
             return;
         }
-        reader.buffered = dref.is_some_and(|d| d.get_number_def(c"stdin_buffered", 0) != 0);
+        reader.buffered = dref.is_some_and(|d| d.get_number_def(b"stdin_buffered", 0) != 0);
         if reader.buffered && reader.callback.is_none() {
             reader.dict = opts;
         }

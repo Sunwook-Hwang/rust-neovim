@@ -65,7 +65,7 @@ pub(crate) fn format_terminal_bufname(
     dst[pos] = 0;
     pos
 }
-fn option(dict: Option<&Dict>, key: &core::ffi::CStr) -> i64 {
+fn option(dict: Option<&Dict>, key: &[u8]) -> i64 {
     dict.map_or(0, |d| FacadeDictRef::from_ref(d).get_number_def(key, 0))
 }
 unsafe fn live_terminal(channel: *mut u8) -> bool {
@@ -113,14 +113,13 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         {
             options = dict_ptr;
             let opts_ref = FacadeDictRef::from_ref(&*dict_ptr);
-            detach = opts_ref.get_number_def(c"detach", 0) != 0;
-            rpc = opts_ref.get_number_def(c"rpc", 0) != 0;
-            term = opts_ref.get_number_def(c"term", 0) != 0;
-            pty = term || opts_ref.get_number_def(c"pty", 0) != 0;
-            clear = opts_ref.get_number_def(c"clear_env", 0) != 0;
-            overlapped = opts_ref.get_number_def(c"overlapped", 0) != 0;
-            let input =
-                funcs_retired::native::tv_dict_get_string(options, c"stdin".as_ptr().cast(), false);
+            detach = opts_ref.get_number_def(b"detach", 0) != 0;
+            rpc = opts_ref.get_number_def(b"rpc", 0) != 0;
+            term = opts_ref.get_number_def(b"term", 0) != 0;
+            pty = term || opts_ref.get_number_def(b"pty", 0) != 0;
+            clear = opts_ref.get_number_def(b"clear_env", 0) != 0;
+            overlapped = opts_ref.get_number_def(b"overlapped", 0) != 0;
+            let input = opts_ref.text_ptr(b"stdin");
             if !input.is_null() {
                 let input_cstr = core::ffi::CStr::from_ptr(input.cast());
                 let text = input_cstr.to_bytes();
@@ -147,8 +146,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
-            let directory =
-                funcs_retired::native::tv_dict_get_string(options, c"cwd".as_ptr().cast(), false);
+            let directory = opts_ref.text_ptr(b"cwd");
             if !directory.is_null() && *directory != 0 {
                 cwd = directory;
                 if !funcs_retired::native::os_isdir(core::ffi::CStr::from_ptr(cwd.cast())) {
@@ -180,8 +178,8 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 return;
             }
         }
-        let mut width = option(options.as_ref(), c"width") as u16;
-        let mut height = option(options.as_ref(), c"height") as u16;
+        let mut width = option(options.as_ref(), b"width") as u16;
+        let mut height = option(options.as_ref(), b"height") as u16;
         let mut term_name: *const u8 = ptr::null();
         if term {
             if funcs_retired::native::text_locked() {
@@ -229,11 +227,9 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         }
         if pty {
             if term_name.is_null() {
-                term_name = funcs_retired::native::tv_dict_get_string(
-                    options,
-                    c"TERM".as_ptr().cast(),
-                    false,
-                );
+                term_name = options
+                    .as_ref()
+                    .map_or(ptr::null_mut(), |options| options.text_ptr(b"TERM"));
             }
             if term_name.is_null() {
                 term_name = c"ansi".as_ptr().cast();

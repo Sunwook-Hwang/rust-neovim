@@ -1016,6 +1016,7 @@ unsafe fn fuzzy_match_in_list(
             capacity = capacity.min(maximum_matches as usize);
         }
         let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
+        let key = (!key.is_null()).then(|| CStr::from_ptr(key.cast()).to_bytes());
         let mut items: Vec<ListMatchItem> = Vec::with_capacity(capacity);
         let mut matches = [0u32; MAX];
         // The callback may change the list.
@@ -1032,13 +1033,11 @@ unsafe fn fuzzy_match_in_list(
             let mut held = ptr::null_mut();
             if value.kind == 2 {
                 text = value.text_ptr();
-            } else if value.kind == 5 && (!key.is_null() || !(*callback).is_none()) {
-                if !key.is_null() {
-                    text = crate::value::typval_retired::entry_tv_dict_get_string(
-                        value.dict_ptr(),
-                        key,
-                        false,
-                    );
+            } else if value.kind == 5 && (key.is_some() || !(*callback).is_none()) {
+                if let Some(key) = key {
+                    text = value
+                        .as_dict()
+                        .map_or(ptr::null_mut(), |dict| dict.text_ptr(key));
                 } else {
                     let dictionary = value.dict_ptr();
                     held = dictionary;

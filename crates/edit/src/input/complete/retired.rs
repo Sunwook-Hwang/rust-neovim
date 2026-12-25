@@ -7,7 +7,6 @@ use super::{
     NextState, Source, reovim_f_complete, reovim_f_complete_check, reovim_f_complete_info,
     tail::{reovim_f_complete_add, reovim_f_preinserted},
 };
-use crate::value::typval_retired::reovim_dictionary_number_buffer;
 use crate::{
     decoration::ApiString,
     input::HistoryFunctionData,
@@ -140,10 +139,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn maximum_line() -> i32 {
         i32::MAX
-    }
-    #[inline(always)]
-    pub fn dictionary_number_buffer() -> *mut u8 {
-        reovim_dictionary_number_buffer.get().cast::<u8>()
     }
     #[inline(always)]
     pub fn completed_item_index() -> i32 {

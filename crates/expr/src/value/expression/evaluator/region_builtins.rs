@@ -229,7 +229,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
             && let Some(dict) = safe_tv::dict_ref(arg2)
         {
             let dict_ref = FacadeDictRef::from_ref(dict);
-            let excl = dict_ref.get_bool(c"exclusive", i32::from(default_excl));
+            let excl = dict_ref.get_bool(b"exclusive", i32::from(default_excl));
             let sel = dict_ref.find("type").map_or(c"v", |tv| {
                 safe_tv::get_string_buf(tv.as_raw(), &mut type_buf).unwrap_or(c"")
             });
@@ -510,7 +510,7 @@ pub fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
             let allow_eol = *allow_eol.get_or_insert_with(|| {
                 args.get(2)
                     .and_then(safe_tv::dict_ref)
-                    .is_some_and(|d| FacadeDictRef::from_ref(d).get_bool(c"eol", 0))
+                    .is_some_and(|d| FacadeDictRef::from_ref(d).get_bool(b"eol", 0))
             });
             let (left, right) = compute_region_range(
                 setup.kind,

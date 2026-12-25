@@ -410,24 +410,7 @@ val_entry!("tv_dict_free_dict", entry_tv_dict_free_dict, reovim_tv_dict_free_dic
 val_entry!("tv_dict_free", entry_tv_dict_free, reovim_tv_dict_free, (d: *mut Dict) -> ());
 val_entry!("tv_dict_unref", entry_tv_dict_unref, reovim_tv_dict_unref, (d: *mut Dict) -> ());
 val_entry!("tv_dict_find", entry_tv_dict_find, reovim_tv_dict_find, (d: *const Dict, key: *const u8, len: isize) -> *mut DictItem);
-val_entry!("tv_dict_get_tv", entry_tv_dict_get_tv, reovim_tv_dict_get_tv, (d: *mut Dict, key: *const u8, tv: *mut Value) -> i32);
-val_entry!("tv_dict_get_number_def", entry_tv_dict_get_number_def, reovim_tv_dict_get_number_def, (d: *const Dict, key: *const u8, default: i32) -> i64);
-val_entry!("tv_dict_get_bool", entry_tv_dict_get_bool, reovim_tv_dict_get_bool, (d: *const Dict, key: *const u8, default: i32) -> i64);
 val_entry!("tv_dict_to_env", entry_tv_dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8);
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn entry_tv_dict_get_string(
-    d: *const Dict,
-    key: *const u8,
-    save: bool,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `d` and `key` are valid; `reovim_dictionary_number_buffer` has `NUMBUFLEN` bytes.
-    unsafe {
-        super::reovim_tv_dict_get_string(d, key, save, reovim_dictionary_number_buffer.get().cast())
-    }
-}
-val_entry!("tv_dict_get_string_buf", entry_tv_dict_get_string_buf, reovim_tv_dict_get_string_buf, (d: *const Dict, key: *const u8, buf: *mut u8) -> *const u8);
-val_entry!("tv_dict_get_string_buf_chk", entry_tv_dict_get_string_buf_chk, reovim_tv_dict_get_string_buf_chk, (d: *const Dict, key: *const u8, len: isize, buf: *mut u8, default: *const u8) -> *const u8);
 val_entry!("tv_dict_get_callback", entry_tv_dict_get_callback, reovim_tv_dict_get_callback, (d: *mut Dict, key: *const u8, len: isize, result: *mut Callback) -> bool);
 val_entry!("tv_dict_add", entry_tv_dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32);
 val_entry!("tv_dict_add_list", entry_tv_dict_add_list, reovim_tv_dict_add_list, (d: *mut Dict, key: *const u8, len: usize, list: *mut List) -> i32);
