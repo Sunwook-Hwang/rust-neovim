@@ -466,12 +466,8 @@ pub fn uv_get_available_memory() -> u64 {
     }
 }
 
-/// # Safety
-/// `rss` must point to writable `usize`.
-pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
-    if rss.is_null() {
-        return -EINVAL;
-    }
+/// Query the current process's resident set size in bytes.
+fn resident_set_memory() -> Result<usize, i32> {
     #[cfg(target_os = "macos")]
     {
         // libuv 1.52.1 (pinned by 0.12.6): `task_info(TASK_BASIC_INFO)` and its `resident_size`.
@@ -493,50 +489,57 @@ pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
             (core::mem::size_of::<TaskBasicInfo64>() / core::mem::size_of::<u32>()) as c_uint;
         // SAFETY: `info` is `task_basic_info_64_data_t` (packed to 4, 10 words) and `count` is
         // `TASK_BASIC_INFO_64_COUNT`.
-        unsafe {
-            if task_info(
+        let kr = unsafe {
+            task_info(
                 task_self_trap(),
                 TASK_BASIC_INFO_64,
                 (&raw mut info).cast(),
                 &mut count,
-            ) != 0
-            {
-                return -EINVAL;
-            }
-            *rss = info.resident_size as usize;
+            )
+        };
+        if kr != 0 {
+            return Err(-EINVAL);
         }
-        0
+        Ok(info.resident_size as usize)
     }
     #[cfg(target_os = "linux")]
     {
         const SC_PAGESIZE: c_int = 30;
         let Ok(content) = std::fs::read_to_string("/proc/self/statm") else {
-            return -ENOENT;
+            return Err(-ENOENT);
         };
         let Some(pages) = content
             .split_whitespace()
             .nth(1)
             .and_then(|s| s.parse::<usize>().ok())
         else {
-            return -EINVAL;
+            return Err(-EINVAL);
         };
         let page_sz = sysconf(SC_PAGESIZE).max(0) as usize;
-        // SAFETY: Caller guarantees `rss` is writable.
-        unsafe {
-            *rss = pages.saturating_mul(page_sz);
+        Ok(pages.saturating_mul(page_sz))
+    }
+}
+
+/// # Safety
+/// `rss` must point to writable `usize`.
+pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
+    if rss.is_null() {
+        return -EINVAL;
+    }
+    match resident_set_memory() {
+        Ok(bytes) => {
+            // SAFETY: Caller guarantees `rss` is aligned and writable.
+            unsafe { *rss = bytes };
+            0
         }
-        0
+        Err(e) => e,
     }
 }
 
 // --- System & Paths ---
 
-/// # Safety
-/// `uptime` must point to writable `f64`.
-pub unsafe fn uv_uptime(uptime: *mut f64) -> i32 {
-    if uptime.is_null() {
-        return -EINVAL;
-    }
+/// Query system uptime in seconds.
+fn uptime() -> Result<f64, i32> {
     #[cfg(target_os = "macos")]
     {
         const CTL_KERN: c_int = 1;
@@ -551,43 +554,51 @@ pub unsafe fn uv_uptime(uptime: *mut f64) -> i32 {
             tv_sec: 0,
             tv_usec: 0,
         };
-        // SAFETY: `boottime`, `now`, and `uptime` are valid writable pointers.
-        unsafe {
-            if sysctl(
+        // SAFETY: `boottime` and `now` are valid writable `Timeval` buffers.
+        let ok = unsafe {
+            sysctl(
                 mib.as_ptr(),
                 2,
                 (&raw mut boottime).cast(),
                 &mut size,
                 ptr::null_mut(),
                 0,
-            ) != 0
-            {
-                return last_errno();
-            }
-            if libc_ext::gettimeofday((&raw mut now).cast(), ptr::null_mut()) != 0 {
-                return last_errno();
-            }
-            let diff = (now.tv_sec - boottime.tv_sec) as f64
-                + (now.tv_usec - boottime.tv_usec) as f64 / 1_000_000.0;
-            *uptime = diff.max(0.0);
+            ) == 0
+                && libc_ext::gettimeofday((&raw mut now).cast(), ptr::null_mut()) == 0
+        };
+        if !ok {
+            return Err(last_errno());
         }
-        0
+        let diff = (now.tv_sec - boottime.tv_sec) as f64
+            + (now.tv_usec - boottime.tv_usec) as f64 / 1_000_000.0;
+        Ok(diff.max(0.0))
     }
     #[cfg(target_os = "linux")]
     {
         let Ok(content) = std::fs::read_to_string("/proc/uptime") else {
-            return -ENOENT;
+            return Err(-ENOENT);
         };
-        let Some(secs) = content
+        content
             .split_whitespace()
             .next()
             .and_then(|s| s.parse::<f64>().ok())
-        else {
-            return -EINVAL;
-        };
-        // SAFETY: `uptime` is writable.
-        unsafe { *uptime = secs };
-        0
+            .ok_or(-EINVAL)
+    }
+}
+
+/// # Safety
+/// `uptime` must point to writable `f64`.
+pub unsafe fn uv_uptime(uptime_out: *mut f64) -> i32 {
+    if uptime_out.is_null() {
+        return -EINVAL;
+    }
+    match uptime() {
+        Ok(secs) => {
+            // SAFETY: Caller guarantees `uptime_out` is aligned and writable.
+            unsafe { *uptime_out = secs };
+            0
+        }
+        Err(e) => e,
     }
 }
 
@@ -1360,6 +1371,8 @@ mod tests {
 
         let mut tru = UvRusage::default();
         assert_eq!(fill_rusage_thread(&mut tru), 0);
+        assert!(resident_set_memory().unwrap() > 0);
+        assert!(uptime().unwrap() > 0.0);
         assert!(os_getpriority(0).is_ok());
     }
 }
