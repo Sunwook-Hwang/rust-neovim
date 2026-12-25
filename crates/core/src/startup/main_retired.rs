@@ -122,11 +122,6 @@ pub(super) fn time_start(mesg: &CStr) {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_start(mesg.as_ptr().cast()) }
 }
 
-pub(super) unsafe fn path_fix_case(name: *mut c_char) {
-    // SAFETY: Caller passes a valid mutable NUL-terminated path C string.
-    unsafe { crate::paths::retired::entry_path_fix_case(name.cast()) }
-}
-
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffcharReadbuff;
 
 #[cfg(unix)]
@@ -486,10 +481,16 @@ pub(super) fn scan_first_argument() -> *const c_char {
     super::early::get_fname().cast_const()
 }
 
-pub(super) unsafe fn scan_add_argument(name: *mut c_char, flag: c_int) {
+pub(super) fn scan_add_argument(name: &CStr, flag: c_int) {
+    let bytes = name.to_bytes_with_nul();
     super::params::with_global_alist_mut(|alist| {
-        // SAFETY: `alist` is `global_alist` and `name` is a valid NUL-terminated C string.
-        unsafe { alist_add(ptr::from_mut(alist).cast(), name.cast(), flag) }
+        // SAFETY: `alist` is `global_alist`; `xmalloc` returns a writable NUL-terminated copy
+        // whose ownership transfers to `alist_add`.
+        unsafe {
+            let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
+            ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
+            alist_add(ptr::from_mut(alist).cast(), copy, flag);
+        }
     });
 }
 

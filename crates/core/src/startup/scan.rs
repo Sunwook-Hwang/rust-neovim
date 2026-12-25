@@ -7,10 +7,7 @@ use super::{
     params::StartupParams,
     parse_number_arg,
 };
-use crate::{
-    allocation::{xfree, xmalloc},
-    filesystem::os_isdir,
-};
+use crate::{allocation::xmalloc, filesystem::os_isdir};
 use core::ffi::{CStr, c_char};
 use core::{ptr, slice};
 
@@ -110,29 +107,34 @@ fn file(params: &mut StartupParams, arg: &CStr) {
     }
     params.edit_type = EDIT_FILE;
     host::scan_reserve_argument();
-    let mut name = owned(arg.to_bytes(), &[]);
     let flag = if edit_stdin_params(params) { 1 } else { 2 };
-    // SAFETY: `name` is a freshly allocated NUL-terminated path string registered into the arglist.
-    unsafe {
-        if params.diff_mode != 0 && os_isdir(arg) {
-            let first = host::scan_first_argument();
-            if !first.is_null() && !os_isdir(CStr::from_ptr(first)) {
-                let tail = crate::paths::native::path_tail_slice(CStr::from_ptr(first).to_bytes());
-                let base = CStr::from_ptr(name).to_bytes();
+    let joined = if params.diff_mode != 0 && os_isdir(arg) {
+        let first = host::scan_first_argument();
+        if !first.is_null() {
+            // SAFETY: `first` is the NUL-terminated first entry name in `global_alist`.
+            let first_cstr = unsafe { CStr::from_ptr(first) };
+            if !os_isdir(first_cstr) {
+                let tail = crate::paths::native::path_tail_slice(first_cstr.to_bytes());
+                let base = arg.to_bytes();
                 let mut buf = Vec::with_capacity(base.len() + 1 + tail.len());
                 buf.extend_from_slice(base);
                 if !base.is_empty() && !base.ends_with(b"/") && !tail.starts_with(b"/") {
                     buf.push(b'/');
                 }
                 buf.extend_from_slice(tail);
-                let joined = owned(&buf, &[]);
-                xfree(name.cast());
-                name = joined;
+                std::ffi::CString::new(buf).ok()
+            } else {
+                None
             }
+        } else {
+            None
         }
-        host::path_fix_case(name);
-        host::scan_add_argument(name, flag);
-    }
+    } else {
+        None
+    };
+    let candidate = joined.as_deref().unwrap_or(arg);
+    let fixed = crate::paths::identity::fix_case(candidate);
+    host::scan_add_argument(fixed.as_deref().unwrap_or(candidate), flag);
 }
 
 fn command(p: &mut StartupParams, value: Arg, is_owned: bool) {
