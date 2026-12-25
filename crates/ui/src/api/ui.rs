@@ -569,7 +569,7 @@ unsafe extern "C" fn flush_callback(buffer: *mut packer::Buffer) {
     }
 }
 
-fn grid_clear(ui: &mut RemoteUi, grid: i64) {
+pub(crate) fn grid_clear(ui: &mut RemoteUi, grid: i64) {
     let mut args = [integer(grid)];
     let (name, a) = if ui.extensions[5] {
         (c"grid_clear", borrowed_array(&mut args))
@@ -579,7 +579,7 @@ fn grid_clear(ui: &mut RemoteUi, grid: i64) {
     push(ui, name, a);
 }
 
-fn grid_resize(ui: &mut RemoteUi, grid: i64, width: i64, height: i64) {
+pub(crate) fn grid_resize(ui: &mut RemoteUi, grid: i64, width: i64, height: i64) {
     let mut args = [integer(grid), integer(width), integer(height)];
     let (name, a) = if ui.extensions[5] {
         (c"grid_resize", borrowed_array(&mut args))
@@ -590,7 +590,7 @@ fn grid_resize(ui: &mut RemoteUi, grid: i64, width: i64, height: i64) {
     push(ui, name, a);
 }
 
-fn grid_scroll(
+pub(crate) fn grid_scroll(
     ui: &mut RemoteUi,
     grid: i64,
     top: i64,
@@ -631,7 +631,14 @@ fn grid_scroll(
     }
 }
 
-fn colors(ui: &mut RemoteUi, mut fg: i64, mut bg: i64, mut sp: i64, cterm_fg: i64, cterm_bg: i64) {
+pub(crate) fn colors(
+    ui: &mut RemoteUi,
+    mut fg: i64,
+    mut bg: i64,
+    mut sp: i64,
+    cterm_fg: i64,
+    cterm_bg: i64,
+) {
     if !ui.extensions[8] {
         let dark = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
         if fg == -1 {
@@ -771,7 +778,7 @@ fn cursor(ui: &mut RemoteUi, row: i64, col: i64) {
     push(ui, c"cursor_goto", borrowed_array(&mut args));
 }
 
-fn grid_cursor(ui: &mut RemoteUi, grid: i64, row: i64, col: i64) {
+pub(crate) fn grid_cursor(ui: &mut RemoteUi, grid: i64, row: i64, col: i64) {
     if ui.extensions[5] {
         let mut args = [integer(grid), integer(row), integer(col)];
         push(ui, c"grid_cursor_goto", borrowed_array(&mut args));
@@ -1009,7 +1016,7 @@ fn raw_line(
     }
 }
 
-fn flush(ui: &mut RemoteUi) {
+pub(crate) fn flush(ui: &mut RemoteUi) {
     if ui.events > 0 || ui.flushed_events {
         if !ui.extensions[5] {
             cursor(ui, ui.cursor_row, ui.cursor_col);
@@ -1917,7 +1924,7 @@ entry!(nvim_ui_send,(id:u64,content:String,e:*mut ApiError)->(),broadcast(id,con
 
 // Retired `ui_events_remote.generated.h` (gen_api_ui_events.lua over api/ui_events.in.h):
 // one `push_call` per non-`remote_impl`/non-`client_impl` event, args in declaration order.
-fn push_event(ui: &mut RemoteUi, name: &'static CStr, args: &mut [Object]) {
+pub(crate) fn push_event(ui: &mut RemoteUi, name: &'static CStr, args: &mut [Object]) {
     // `noargs` is the immutable `ARRAY_DICT_INIT` global.
     let args = if args.is_empty() {
         helpers::empty_array()

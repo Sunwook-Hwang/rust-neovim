@@ -9,7 +9,7 @@
     dead_code
 )]
 
-use super::{EXT_COUNT, RemoteUi, reovim_ui_log_cstr};
+use super::{EXT_COUNT, reovim_ui_log_cstr};
 pub use super::{
     reovim_do_autocmd_uienter_all as do_autocmd_uienter_all, reovim_ui_active as ui_active,
     reovim_ui_add_cb as ui_add_cb, reovim_ui_busy_start as ui_busy_start,
@@ -53,17 +53,13 @@ use crate::compositor::retired::{
     entry_ui_comp_msg_set_pos as ui_comp_msg_set_pos, entry_ui_comp_raw_line as ui_comp_raw_line,
 };
 
-// `remote_ui_*` entry points called by `UI_CALL`.
+// `remote_ui_*` entry points and safe `&mut RemoteUi` kernels called by `UI_CALL`.
+use crate::api::ui as remote_ui;
 pub(super) use crate::api::ui::remote_ui_option_set;
 use crate::api::ui::{
-    remote_ui_bell, remote_ui_busy_start, remote_ui_busy_stop, remote_ui_chdir,
-    remote_ui_default_colors_set, remote_ui_error_exit, remote_ui_flush, remote_ui_grid_clear,
-    remote_ui_grid_cursor_goto, remote_ui_grid_resize, remote_ui_grid_scroll,
-    remote_ui_hl_attr_define, remote_ui_hl_group_set, remote_ui_mode_change,
-    remote_ui_mode_info_set, remote_ui_mouse_off, remote_ui_mouse_on, remote_ui_msg_set_pos,
-    remote_ui_raw_line, remote_ui_screenshot, remote_ui_set_icon, remote_ui_set_title,
-    remote_ui_stop, remote_ui_suspend, remote_ui_update_menu, remote_ui_visual_bell,
-    remote_ui_win_viewport, remote_ui_win_viewport_margins,
+    remote_ui_chdir, remote_ui_hl_attr_define, remote_ui_hl_group_set, remote_ui_mode_change,
+    remote_ui_mode_info_set, remote_ui_msg_set_pos, remote_ui_raw_line, remote_ui_screenshot,
+    remote_ui_set_icon, remote_ui_set_title,
 };
 
 // File-scope state of retired `ui.c` (main-thread-owned thread-local storage).
@@ -485,75 +481,85 @@ impl RemoteUiScalarEvent {
         }
     }
 
-    fn dispatch_to_ui(self, ui: &mut RemoteUi) {
-        let ui = core::ptr::from_mut(ui).cast();
-        // SAFETY: `ui` is a live attached `RemoteUi` and all event fields are pure scalars.
-        unsafe {
-            match self {
-                Self::UpdateMenu => remote_ui_update_menu(ui),
-                Self::BusyStart => remote_ui_busy_start(ui),
-                Self::BusyStop => remote_ui_busy_stop(ui),
-                Self::MouseOn => remote_ui_mouse_on(ui),
-                Self::MouseOff => remote_ui_mouse_off(ui),
-                Self::Bell => remote_ui_bell(ui),
-                Self::VisualBell => remote_ui_visual_bell(ui),
-                Self::Flush => remote_ui_flush(ui),
-                Self::Suspend => remote_ui_suspend(ui),
-                Self::Stop => remote_ui_stop(ui),
-                Self::DefaultColorsSet {
-                    rgb_fg,
-                    rgb_bg,
-                    rgb_sp,
-                    cterm_fg,
-                    cterm_bg,
-                } => remote_ui_default_colors_set(ui, rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg),
-                Self::GridClear { grid } => remote_ui_grid_clear(ui, grid),
-                Self::GridResize {
-                    grid,
-                    width,
-                    height,
-                } => remote_ui_grid_resize(ui, grid, width, height),
-                Self::GridCursorGoto { grid, row, col } => {
-                    remote_ui_grid_cursor_goto(ui, grid, row, col)
-                }
-                Self::GridScroll {
-                    grid,
-                    top,
-                    bot,
-                    left,
-                    right,
-                    rows,
-                    cols,
-                } => remote_ui_grid_scroll(ui, grid, top, bot, left, right, rows, cols),
-                Self::WinViewport {
-                    grid,
-                    win,
-                    topline,
-                    botline,
-                    curline,
-                    curcol,
-                    line_count,
-                    scroll_delta,
-                } => remote_ui_win_viewport(
-                    ui,
-                    grid,
-                    win,
-                    topline,
-                    botline,
-                    curline,
-                    curcol,
-                    line_count,
-                    scroll_delta,
-                ),
-                Self::WinViewportMargins {
-                    grid,
-                    win,
-                    top,
-                    bottom,
-                    left,
-                    right,
-                } => remote_ui_win_viewport_margins(ui, grid, win, top, bottom, left, right),
-                Self::ErrorExit { status } => remote_ui_error_exit(ui, status),
+    fn dispatch_to_ui(self, ui: &mut remote_ui::RemoteUi) {
+        match self {
+            Self::UpdateMenu
+            | Self::BusyStart
+            | Self::BusyStop
+            | Self::MouseOn
+            | Self::MouseOff
+            | Self::Bell
+            | Self::VisualBell
+            | Self::Suspend => remote_ui::push_event(ui, self.name(), &mut []),
+            Self::Flush => remote_ui::flush(ui),
+            Self::Stop => {}
+            Self::DefaultColorsSet {
+                rgb_fg,
+                rgb_bg,
+                rgb_sp,
+                cterm_fg,
+                cterm_bg,
+            } => remote_ui::colors(ui, rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg),
+            Self::GridClear { grid } => remote_ui::grid_clear(ui, grid),
+            Self::GridResize {
+                grid,
+                width,
+                height,
+            } => remote_ui::grid_resize(ui, grid, width, height),
+            Self::GridCursorGoto { grid, row, col } => remote_ui::grid_cursor(ui, grid, row, col),
+            Self::GridScroll {
+                grid,
+                top,
+                bot,
+                left,
+                right,
+                rows,
+                cols,
+            } => remote_ui::grid_scroll(ui, grid, top, bot, left, right, rows, cols),
+            Self::WinViewport {
+                grid,
+                win,
+                topline,
+                botline,
+                curline,
+                curcol,
+                line_count,
+                scroll_delta,
+            } => remote_ui::push_event(
+                ui,
+                c"win_viewport",
+                &mut [
+                    api_int(grid),
+                    api_win(win),
+                    api_int(topline),
+                    api_int(botline),
+                    api_int(curline),
+                    api_int(curcol),
+                    api_int(line_count),
+                    api_int(scroll_delta),
+                ],
+            ),
+            Self::WinViewportMargins {
+                grid,
+                win,
+                top,
+                bottom,
+                left,
+                right,
+            } => remote_ui::push_event(
+                ui,
+                c"win_viewport_margins",
+                &mut [
+                    api_int(grid),
+                    api_win(win),
+                    api_int(top),
+                    api_int(bottom),
+                    api_int(left),
+                    api_int(right),
+                ],
+            ),
+            Self::ErrorExit { status } => {
+                remote_ui::push_event(ui, c"error_exit", &mut [api_int(status)])
             }
         }
     }
@@ -572,7 +578,7 @@ fn broadcast_remote_ui_scalar(target: UiBroadcastTarget, event: RemoteUiScalarEv
     unsafe {
         while let Some(ui) = super::attached_ui_at(i) {
             if target.matches_ui((*ui).composed) {
-                event.dispatch_to_ui(&mut *ui);
+                event.dispatch_to_ui(&mut *ui.cast::<remote_ui::RemoteUi>());
                 any_call = true;
             }
             i += 1;
