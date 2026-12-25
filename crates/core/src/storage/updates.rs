@@ -14,6 +14,7 @@ use crate::{
 use core::{cell::RefCell, ffi::c_void, mem, ptr};
 pub use reovim_base::Vector;
 use reovim_base::{
+    buffer_store::BufferNumber,
     deleted_text::DeletedCounts,
     typed_refs::{LiveBuffer, LiveBufferMut, buf, win},
 };
@@ -65,20 +66,8 @@ fn should_fire_callback(
 }
 
 #[inline(always)]
-fn textlock() -> *mut i32 {
-    crate::startup::globals_retired::textlock
-        .get()
-        .cast::<i32>()
-}
-
-#[inline(always)]
 fn is_preview() -> bool {
-    let preview = crate::startup::globals_retired::cmdpreview
-        .get()
-        .cast_const()
-        .cast::<bool>();
-    // SAFETY: `cmdpreview` is an initialized main-thread global boolean.
-    unsafe { *preview }
+    crate::startup::globals_retired::cmdpreview.flag(0)
 }
 
 fn mutate_updates<R>(
@@ -219,16 +208,16 @@ struct TextlockGuard;
 
 impl TextlockGuard {
     fn enter() -> Self {
-        // SAFETY: `textlock` is an initialized main-thread counter.
-        unsafe { *textlock() += 1 };
+        let lock = &crate::startup::globals_retired::textlock;
+        lock.set_int(0, lock.int(0) + 1);
         Self
     }
 }
 
 impl Drop for TextlockGuard {
     fn drop(&mut self) {
-        // SAFETY: Balances `TextlockGuard::enter` on the main thread.
-        unsafe { *textlock() -= 1 };
+        let lock = &crate::startup::globals_retired::textlock;
+        lock.set_int(0, lock.int(0) - 1);
     }
 }
 
@@ -307,9 +296,8 @@ fn free_callback(cb: Callbacks) {
     }
 }
 
-/// # Safety
-/// Callback references belong to Native's Lua reference table and are released in original field order.
-pub unsafe extern "C-unwind" fn reovim_update_free_callback(cb: Callbacks) {
+/// Releases callback references in original field order.
+pub extern "C-unwind" fn reovim_update_free_callback(cb: Callbacks) {
     free_callback(cb);
 }
 /// Checks whether `b` has any registered update channels or callbacks in pure Safe Rust.
@@ -327,15 +315,6 @@ pub unsafe extern "C" fn reovim_updates_active(b: *mut c_void) -> bool {
 fn send_end_live(buf: LiveBuffer<'_>, channel: u64) {
     let mut items = [api_handle(buf)];
     send_rpc_event(channel, c"nvim_buf_detach_event", &mut items);
-}
-
-/// # Safety
-/// Buffer handle and RPC channel are live for synchronous argument consumption.
-pub unsafe extern "C-unwind" fn reovim_update_end(b: *mut c_void, channel: u64) {
-    // SAFETY: Caller guarantees `b` is null or a live `buf_T`.
-    if let Some(buf) = unsafe { LiveBuffer::from_raw(b) } {
-        send_end_live(buf, channel);
-    }
 }
 
 fn unregister_live(buf: &mut LiveBufferMut<'_>, channel: u64) {
@@ -386,15 +365,6 @@ pub unsafe extern "C-unwind" fn reovim_update_free(b: *mut c_void) {
 fn single_tick_live(buf: LiveBuffer<'_>, channel: u64) {
     let mut items = [api_handle(buf), api_tick(buf)];
     send_rpc_event(channel, c"nvim_buf_changedtick_event", &mut items);
-}
-
-/// # Safety
-/// RPC event arguments are consumed before returning; no dead-channel compaction occurs in this event.
-pub unsafe extern "C-unwind" fn reovim_update_single_tick(b: *mut c_void, channel: u64) {
-    // SAFETY: Caller guarantees `b` is null or a live `buf_T`.
-    if let Some(buf) = unsafe { LiveBuffer::from_raw(b) } {
-        single_tick_live(buf, channel);
-    }
 }
 
 fn register_live(buf: &mut LiveBufferMut<'_>, channel: u64, cb: Callbacks, send: bool) -> bool {
@@ -767,21 +737,7 @@ pub(crate) fn attach_listener(buf: i32, cb: Callbacks) -> bool {
     let live = if buf == 0 {
         crate::value::window::host::curbuf_live_mut()
     } else {
-        let mut e = crate::decoration::ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        // SAFETY: the lookup returns a live buffer or null with `e` set; any error is cleared immediately.
-        unsafe {
-            let b = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_find_buffer_by_handle(
-                buf,
-                (&raw mut e).cast(),
-            );
-            if e.kind != -1 {
-                crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error((&raw mut e).cast());
-            }
-            LiveBufferMut::from_raw(b)
-        }
+        BufferNumber::from(buf).get_mut()
     };
     let attached =
         live.is_some_and(|mut live| register_live(&mut live, NATIVE_LISTENER_CHANNEL, cb, false));
@@ -791,11 +747,9 @@ pub(crate) fn attach_listener(buf: i32, cb: Callbacks) -> bool {
     attached
 }
 
-pub use reovim_update_end as buf_updates_send_end;
 pub use reovim_update_free as buf_free_callbacks;
 pub use reovim_update_free_callback as buffer_update_callbacks_free;
 pub use reovim_update_register as buf_updates_register;
-pub use reovim_update_single_tick as buf_updates_changedtick_single;
 pub use reovim_update_splice as buf_updates_send_splice;
 pub use reovim_update_tick as buf_updates_changedtick;
 pub use reovim_update_unload as buf_updates_unload;
