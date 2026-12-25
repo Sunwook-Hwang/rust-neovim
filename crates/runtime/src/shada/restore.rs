@@ -28,7 +28,7 @@ use crate::{
 use core::mem;
 use reovim_base::change_list::ExtraFields;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, buf, win};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 #[repr(C)]
 pub(super) struct Layout {
     pub(super) args: usize,
@@ -149,48 +149,37 @@ fn register(mut e: Entry, force: bool) {
         }
     }
 }
-fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool) {
-    // SAFETY: Caller supplies a valid global-mark or jump entry on the main thread.
+/// The number of the buffer `mark` is in, or 0 and the name of its file. The name is dropped when
+/// there is a buffer.
+fn mark_file<'m>(files: &mut FileBuffers, mark: &'m mut Mark) -> (i32, Option<&'m CStr>) {
+    // SAFETY: The entry of `mark` owns its NUL-terminated file name; a buffer that is found is live.
     unsafe {
-        let is_global = matches!(e.data, EntryData::GlobalMark(_));
-        let (EntryData::GlobalMark(m) | EntryData::Jump(m)) = &mut e.data else {
-            return;
+        let name = CStr::from_ptr(mark.filename.cast());
+        let Some(buf) = LiveBuffer::from_raw(files.find(name)) else {
+            return (0, Some(name));
         };
-        let buf = reovim_shada_find_buffer(cache, CStr::from_ptr(m.filename.cast()));
-        if !buf.is_null() {
-            xfree(m.filename.cast());
-            m.filename = ptr::null_mut();
-        }
-        let m = *m;
-        let buf_num = LiveBuffer::from_raw(buf).map_or(0, |b| b.read(buf::NUMBER));
-        if !is_global {
-            if let Some(window) = crate::value::window::host::curwin_id() {
-                let name =
-                    (!m.filename.is_null()).then(|| CStr::from_ptr(m.filename.cast()).into());
-                let jump = Jump {
-                    position: position(m.position),
-                    file: buf_num,
-                    timestamp: e.timestamp,
-                    view: empty_view(),
-                    from_shada: from_shada(name, e.extra),
-                };
-                window.with_jumps(|jumps| jumps.insert_by_time(jump));
-            }
-            return;
-        }
-        let fm = ExtendedMark {
-            mark: EditorMark {
-                position: position(m.position),
-                number: buf_num,
-                timestamp: e.timestamp,
-                view: empty_view(),
-                additional: e.extra,
-            },
-            name: m.filename,
-        };
-        if mark_set_global(m.name as i8, fm, !force) {
-            e.disarm();
-        }
+        xfree(mark.filename.cast());
+        mark.filename = ptr::null_mut();
+        (buf.read(buf::NUMBER), None)
+    }
+}
+fn global_mark(files: &mut FileBuffers, mut e: Entry, force: bool) {
+    let EntryData::GlobalMark(m) = &mut e.data else {
+        return;
+    };
+    let fm = ExtendedMark {
+        mark: EditorMark {
+            position: position(m.position),
+            number: mark_file(files, m).0,
+            timestamp: e.timestamp,
+            view: empty_view(),
+            additional: e.extra,
+        },
+        name: m.filename,
+    };
+    // The mark table takes the name and the extra keys when it takes the mark.
+    if mark_set_global(m.name as i8, fm, !force) {
+        e.disarm();
     }
 }
 /// What a jump keeps of its ShaDa entry, if anything.
@@ -231,7 +220,7 @@ fn buffers(mut e: Entry) {
     }
 }
 struct Restore {
-    files: HashMap<Box<[u8]>, Native>,
+    files: FileBuffers,
     changed: HashSet<usize>,
     names: HashSet<Box<[u8]>>,
     oldfiles: *mut List,
@@ -239,8 +228,37 @@ struct Restore {
     marks: bool,
     force: bool,
     histories: [Merger; 5],
+    /// Jumps read but not yet in the list of the window.
+    jumps: Vec<Jump>,
 }
 impl Restore {
+    /// Gives the jumps read so far to the current window. Due before anything that can run a script,
+    /// which may look at them or go to another window.
+    fn add_jumps(&mut self) {
+        if !self.jumps.is_empty()
+            && let Some(window) = crate::value::window::host::curwin_id()
+        {
+            window.with_jumps(|list| {
+                self.jumps
+                    .drain(..)
+                    .for_each(|jump| list.insert_by_time(jump))
+            });
+        }
+    }
+    fn jump(&mut self, mut e: Entry) {
+        let EntryData::Jump(m) = &mut e.data else {
+            return;
+        };
+        let position = position(m.position);
+        let (file, name) = mark_file(&mut self.files, m);
+        self.jumps.push(Jump {
+            position,
+            file,
+            timestamp: e.timestamp,
+            view: empty_view(),
+            from_shada: from_shada(name.map(Into::into), e.extra),
+        });
+    }
     fn local_mark(&mut self, mut e: Entry) {
         // SAFETY: Caller supplies a valid local-mark or change entry on the main thread.
         unsafe {
@@ -263,7 +281,7 @@ impl Restore {
             if !self.marks {
                 return;
             }
-            let b = reovim_shada_find_buffer(&mut self.files, name_cstr);
+            let b = self.files.find(name_cstr);
             let Some(mut live_b) = LiveBufferMut::from_raw(b) else {
                 return;
             };
@@ -299,20 +317,24 @@ impl Restore {
             }
             EntryData::Register(_) => register(e, self.force),
             EntryData::Variable(v) => {
+                self.add_jumps();
                 // SAFETY: Main-thread global variable assignment from a decoded ShaDa `Variable`.
                 unsafe {
                     var_set_global(v.name, v.value);
                 }
                 v.value.kind = 0;
             }
-            EntryData::GlobalMark(_) | EntryData::Jump(_) => {
-                global_mark(&mut self.files, e, self.force)
+            EntryData::GlobalMark(_) => global_mark(&mut self.files, e, self.force),
+            EntryData::Jump(_) => self.jump(e),
+            EntryData::Buffers(_) => {
+                self.add_jumps();
+                buffers(e)
             }
-            EntryData::Buffers(_) => buffers(e),
             EntryData::LocalMark(_) | EntryData::Change(_) => self.local_mark(e),
         }
     }
     fn finish(&mut self, history: bool) {
+        self.add_jumps();
         if history {
             for (idx, h) in self.histories.iter_mut().enumerate() {
                 reovim_shada_hms_insert_whole_neovim_history(h);
@@ -348,7 +370,7 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
     // SAFETY: Main-thread read of editor globals (`oldfiles`, `p_hi`, `curwin` arglist) and history init.
     let (mut state, wanted, history) = unsafe {
         let mut state = Restore {
-            files: HashMap::new(),
+            files: FileBuffers::default(),
             changed: HashSet::new(),
             names: HashSet::new(),
             oldfiles: get_vim_var_list(h.oldfiles),
@@ -356,6 +378,7 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
             marks: flags & 2 != 0,
             get_old: false,
             histories: core::array::from_fn(|_| Merger::default()),
+            jumps: Vec::new(),
         };
         state.get_old = flags & (8 | 4) != 0
             && (state.force || state.oldfiles.is_null() || (*state.oldfiles).len == 0);

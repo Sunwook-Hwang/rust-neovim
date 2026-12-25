@@ -56,10 +56,26 @@ pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(&CStr, &Value) 
         true
     }
 }
-pub(super) fn reovim_shada_find_buffer(
-    cache: &mut HashMap<Box<[u8]>, Native>,
-    filename: &CStr,
-) -> Native {
+/// The buffer of each file that was asked for.
+#[derive(Default)]
+pub(super) struct FileBuffers {
+    known: HashMap<Box<[u8]>, Native>,
+    /// The marks of a file mostly follow each other: its name is compared before one is looked up.
+    last: (Vec<u8>, Native),
+}
+impl FileBuffers {
+    /// The buffer of the file `name`, null when it has none.
+    pub(super) fn find(&mut self, name: &CStr) -> Native {
+        let (last, buffer) = &mut self.last;
+        if last != name.to_bytes() {
+            *buffer = reovim_shada_find_buffer(&mut self.known, name);
+            last.clear();
+            last.extend_from_slice(name.to_bytes());
+        }
+        *buffer
+    }
+}
+fn reovim_shada_find_buffer(cache: &mut HashMap<Box<[u8]>, Native>, filename: &CStr) -> Native {
     let key = filename.to_bytes();
     if let Some(&buf) = cache.get(key) {
         return buf;
