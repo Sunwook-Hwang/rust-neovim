@@ -9,11 +9,10 @@ use crate::runtime_rs::uv::{
 };
 use core::{
     cell::Cell,
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_void},
     mem::MaybeUninit,
 };
 use std::{
-    ffi::CString,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
     ptr,
     rc::Rc,
@@ -370,14 +369,6 @@ pub fn tcp_listen(
     listen(id.0, HandleKind::Tcp, backlog, callback)
 }
 
-pub fn pipe_listen(
-    id: PipeId,
-    backlog: i32,
-    callback: impl FnMut(UvResult<()>) + 'static,
-) -> UvResult<()> {
-    listen(id.0, HandleKind::Pipe, backlog, callback)
-}
-
 fn accept(
     server: HandleId,
     server_kind: HandleKind,
@@ -395,14 +386,6 @@ fn accept(
 
 pub fn tcp_accept(server: TcpId, client: TcpId) -> UvResult<()> {
     accept(server.0, HandleKind::Tcp, client.0, HandleKind::Tcp)
-}
-
-pub fn pipe_accept(server: PipeId, client: PipeId) -> UvResult<()> {
-    accept(server.0, HandleKind::Pipe, client.0, HandleKind::Pipe)
-}
-
-pub fn pipe_accept_tcp(server: PipeId, client: TcpId) -> UvResult<()> {
-    accept(server.0, HandleKind::Pipe, client.0, HandleKind::Tcp)
 }
 
 unsafe extern "C" fn completed(request: *mut c_void, code: i32) {
@@ -458,10 +441,6 @@ pub fn pipe_open(id: PipeId, fd: i32) -> UvResult<()> {
     status(unsafe { ffi::uv_pipe_open(handle, fd) })
 }
 
-pub fn pipe_bind(id: PipeId, name: &CStr) -> UvResult<()> {
-    pipe_bind2(id, name.to_bytes(), 0)
-}
-
 fn connect_pipe(id: PipeId, name: &CStr, flags: u32, completion: Completion) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     Request::submit(UV_CONNECT, completion, |request| {
@@ -490,14 +469,6 @@ pub fn pipe_connect(
         UV_PIPE_NO_TRUNCATE,
         Completion::untracked(Some(Box::new(callback))),
     )
-}
-
-pub fn pipe_connect_tracked(
-    id: PipeId,
-    name: &CStr,
-    callback: Option<StreamCompletion>,
-) -> UvResult<StreamRequest> {
-    Completion::track(callback, |completion| connect_pipe(id, name, 0, completion))
 }
 
 unsafe extern "C" fn allocate(_handle: *mut c_void, suggested: usize, output: *mut c_void) {
@@ -673,77 +644,6 @@ pub fn tcp_close(id: TcpId) {
 
 pub fn pipe_close(id: PipeId) {
     close_handle(id.0, HandleKind::Pipe);
-}
-
-pub fn pipe_get_write_queue_size(id: PipeId) -> UvResult<usize> {
-    stream_get_write_queue_size(id.0, HandleKind::Pipe)
-}
-
-pub fn pipe_bind2(id: PipeId, name: &[u8], flags: u32) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    // SAFETY: `handle` is a live `uv_pipe_t` and `name` is a readable byte slice.
-    status(unsafe { ffi::uv_pipe_bind2(handle, name.as_ptr().cast(), name.len(), flags) })
-}
-
-pub fn pipe_chmod(id: PipeId, flags: i32) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
-    status(unsafe { ffi::uv_pipe_chmod(handle, flags) })
-}
-
-pub fn pipe_connect2(
-    id: PipeId,
-    name: &[u8],
-    flags: u32,
-    callback: Option<StreamCompletion>,
-) -> UvResult<StreamRequest> {
-    let cname = CString::new(name).map_err(|_| UvError(-22))?;
-    Completion::track(callback, |completion| {
-        connect_pipe(id, &cname, flags, completion)
-    })
-}
-
-pub fn pipe_getsockname(id: PipeId) -> UvResult<Vec<u8>> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    let mut buf = [0u8; 2048];
-    let mut len = buf.len();
-    // SAFETY: `handle` is a live `uv_pipe_t` and `buf` holds `len` writable bytes.
-    status(unsafe { ffi::uv_pipe_getsockname(handle, buf.as_mut_ptr().cast(), &mut len) })?;
-    Ok(buf[..len].to_vec())
-}
-
-pub fn pipe_getpeername(id: PipeId) -> UvResult<Vec<u8>> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    let mut buf = [0u8; 2048];
-    let mut len = buf.len();
-    // SAFETY: `handle` is a live `uv_pipe_t` and `buf` holds `len` writable bytes.
-    status(unsafe { ffi::uv_pipe_getpeername(handle, buf.as_mut_ptr().cast(), &mut len) })?;
-    Ok(buf[..len].to_vec())
-}
-
-pub fn pipe_pending_count(id: PipeId) -> UvResult<i32> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
-    Ok(unsafe { ffi::uv_pipe_pending_count(handle) })
-}
-
-pub fn pipe_pending_instances(id: PipeId, count: i32) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
-    unsafe { ffi::uv_pipe_pending_instances(handle, count) };
-    Ok(())
-}
-
-pub fn pipe_pending_type(id: PipeId) -> UvResult<Option<&'static str>> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
-    let kind = unsafe { ffi::uv_pipe_pending_type(handle) };
-    Ok(match kind {
-        7 => Some("pipe"),
-        12 => Some("tcp"),
-        15 => Some("udp"),
-        _ => None,
-    })
 }
 
 #[cfg(test)]
