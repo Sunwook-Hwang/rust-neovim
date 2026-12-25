@@ -293,13 +293,6 @@ pub fn reovim_name_to_mod_mask(c: i32) -> i32 {
     name_to_mod_mask(c)
 }
 
-/// # Safety
-/// `mods` is a valid writable pointer.
-pub unsafe fn reovim_simplify_key(c: i32, mods: *mut i32) -> i32 {
-    // SAFETY: caller provides a valid writable `mods` pointer.
-    simplify_key_safe(c, unsafe { &mut *mods })
-}
-
 pub fn reovim_find_special_key_in_table(c: i32) -> i32 {
     find_special_key_in_table(c)
 }
@@ -332,16 +325,11 @@ pub unsafe fn reovim_get_mouse_button(c: i32, click: *mut bool, drag: *mut bool)
     button
 }
 
-/// # Safety
-/// `dst` has room for the encoded key sequence (at most 21 bytes).
-pub unsafe fn reovim_special_to_buf(c: i32, mods: i32, escape: bool, dst: *mut u8) -> u32 {
+#[inline]
+pub(crate) fn special_to_buf_array(c: i32, mods: i32, escape: bool) -> ([u8; 24], usize) {
     let mut buf = [0u8; 24];
     let n = special_to_buf_slice(c, mods, escape, &mut buf);
-    // SAFETY: caller supplies at least `n` writable bytes at `dst`.
-    unsafe {
-        core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]);
-    }
-    n as u32
+    (buf, n)
 }
 
 fn special_key_name_buf(c: i32, mods: i32) -> ([u8; 33], usize) {
@@ -545,7 +533,9 @@ pub unsafe fn reovim_trans_special(
         if c == 0 {
             0
         } else {
-            reovim_special_to_buf(c, mods, escape, dst)
+            let (buf, n) = special_to_buf_array(c, mods, escape);
+            core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]);
+            n as u32
         }
     }
 }

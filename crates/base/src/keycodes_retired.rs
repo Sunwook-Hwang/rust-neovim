@@ -1246,7 +1246,7 @@ macro_rules! entry {
 entry_safe!("name_to_mod_mask", entry_name_to_mod_mask, (c: i32) -> i32,
     name_to_mod_mask(c));
 entry!("simplify_key", entry_simplify_key, (key: i32, modifiers: *mut i32) -> i32,
-    reovim_simplify_key(key, modifiers));
+    simplify_key_safe(key, &mut *modifiers));
 entry_safe!("handle_x_keys", entry_handle_x_keys, (key: i32) -> i32,
     handle_x_keys(key));
 entry_safe!("get_special_key_name", entry_get_special_key_name, (c: i32, modifiers: i32) -> *mut u8,
@@ -1255,8 +1255,12 @@ entry!("trans_special", entry_trans_special,
     (srcp: *mut *const u8, src_len: usize, dst: *mut u8, flags: i32, escape_ks: bool, did_simplify: *mut bool) -> u32,
     reovim_trans_special(srcp, src_len, dst, flags, escape_ks, did_simplify));
 entry!("special_to_buf", entry_special_to_buf,
-    (key: i32, modifiers: i32, escape_ks: bool, dst: *mut u8) -> u32,
-    reovim_special_to_buf(key, modifiers, escape_ks, dst));
+(key: i32, modifiers: i32, escape_ks: bool, dst: *mut u8) -> u32,
+{
+    let (buf, n) = special_to_buf_array(key, modifiers, escape_ks);
+    core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]);
+    n as u32
+});
 entry!("find_special_key", entry_find_special_key,
     (srcp: *mut *const u8, src_len: usize, modp: *mut i32, flags: i32, did_simplify: *mut bool) -> i32,
     reovim_find_special_key(srcp, src_len, modp, flags, did_simplify));
