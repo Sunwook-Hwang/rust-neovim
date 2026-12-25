@@ -1,6 +1,5 @@
 //! Native entry adapters call grid controllers directly.
 pub use super::grid_alloc as reovim_grid_grid_alloc;
-pub use super::grid_clear as reovim_grid_grid_clear;
 pub use super::grid_del_lines as reovim_grid_grid_del_lines;
 pub use super::grid_free as reovim_grid_grid_free;
 pub use super::grid_ins_lines as reovim_grid_grid_ins_lines;
@@ -12,10 +11,15 @@ pub use super::grid_line_flush_if_valid_row as reovim_grid_grid_line_flush_if_va
 pub use super::grid_line_mirror as reovim_grid_grid_line_mirror;
 pub use super::grid_line_put_schar as reovim_grid_grid_line_put_schar;
 pub use super::grid_put_linebuf as reovim_grid_grid_put_linebuf;
-pub use super::linebuf_mirror as reovim_grid_linebuf_mirror;
 pub use super::schar_from_char as reovim_grid_schar_from_char;
-pub use super::screengrid_line_start as reovim_grid_screengrid_line_start;
 use super::*;
+/// # Safety
+/// `g` is a valid writable `Grid` pointer on the main editor thread.
+pub unsafe extern "C" fn reovim_grid_screengrid_line_start(g: *mut Grid, row: i32, col: i32) {
+    // SAFETY: Caller passes a live mutable `Grid`.
+    unsafe { super::screengrid_line_start(&mut *g, row, col) };
+}
+
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn reovim_grid_grid_line_start(view: *mut View, row: i32) {
@@ -23,7 +27,7 @@ pub unsafe extern "C" fn reovim_grid_grid_line_start(view: *mut View, row: i32) 
         let mut row = row;
         let mut col = 0;
         let g = grid_adjust(view, &mut row, &mut col);
-        screengrid_line_start(g, row, col)
+        screengrid_line_start(&mut *g, row, col)
     }
 }
 pub use super::grid_clear_line as reovim_grid_grid_clear_line;
@@ -76,11 +80,7 @@ pub unsafe extern "C" fn reovim_grid_schar_from_str(str: *const u8) -> u32 {
 }
 pub use super::grid_adjust as reovim_grid_grid_adjust;
 
-pub use super::grid_assign_handle as reovim_grid_grid_assign_handle;
-
 pub use super::grid_line_puts as reovim_grid_grid_line_puts;
-
-pub use super::line_do_arabic_shape as reovim_grid_line_do_arabic_shape;
 
 pub use super::schar_cells as reovim_grid_schar_cells;
 

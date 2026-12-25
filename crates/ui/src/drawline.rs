@@ -1594,7 +1594,7 @@ pub(crate) fn reovim_wlv_put_linebuf(
         let mut clear_width = if clear_end { view_width } else { end };
         debug_assert!(flags & 1 == 0);
         if rightleft {
-            crate::grid::controller::linebuf_mirror_slices(
+            crate::grid::controller::linebuf_mirror(
                 &mut start,
                 &mut end,
                 &mut clear_width,

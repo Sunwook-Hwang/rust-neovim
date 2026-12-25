@@ -1623,14 +1623,19 @@ pub fn reovim_update_screen() -> i32 {
             && !crate::ui::reovim_ui_has(4)
         {
             let rows = host::rows_val();
-            crate::grid::controller::abi::reovim_grid_grid_clear(
-                h.default_view().cast_mut().cast(),
-                rows - host::command_height_val() as i32,
-                rows,
-                0,
-                host::columns_val(),
-                0,
-            );
+            let start_row = rows - host::command_height_val() as i32;
+            if start_row < rows {
+                let view: *mut crate::grid::controller::View = h.default_view().cast_mut().cast();
+                crate::grid::controller::grid_clear(
+                    &*view,
+                    &mut *(*view).target,
+                    start_row,
+                    rows,
+                    0,
+                    host::columns_val(),
+                    0,
+                );
+            }
         }
         crate::compositor::reovim_ui_comp_set_screen_valid(true);
         crate::decoration::reovim_decor_providers_start();

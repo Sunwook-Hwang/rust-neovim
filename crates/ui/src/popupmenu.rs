@@ -2748,7 +2748,7 @@ fn redraw() {
                 }
             }
             (*pum_grid()).blending = reovim_base::option_values::PUMBLEND.get() > 0 || shadow;
-            grid::reovim_grid_grid_assign_handle(pum_grid());
+            crate::grid::controller::grid_assign_handle(&mut *pum_grid());
             s.left_col.set(s.col.get() - col_off);
             s.right_col.set(s.left_col.get() + grid_width);
             let moved = crate::compositor::reovim_ui_comp_put_grid(
@@ -2828,7 +2828,7 @@ fn redraw() {
                     highlights[2]
                 });
                 let attr = combine_safe(window_attribute(highlights[2]), window_attribute(hlfs[0]));
-                grid::reovim_grid_screengrid_line_start(pum_grid(), row, 0);
+                crate::grid::controller::screengrid_line_start(&mut *pum_grid(), row, 0);
                 if extra_space {
                     crate::grid::controller::grid_line_put_schar(
                         if s.rightleft.get() {

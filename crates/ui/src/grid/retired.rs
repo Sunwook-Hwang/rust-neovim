@@ -5,7 +5,7 @@
 //! initializer and every pointer names the same object or function (checked by
 //! `tests/render_retired_grid_compositor_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::controller::{View, abi};
+use super::controller::{self, View, abi};
 use crate::compositor::Grid;
 use core::{
     cell::RefCell,
@@ -160,7 +160,7 @@ entry!(safe "schar_get_first_codepoint",entry_schar_get_first_codepoint,(sc:u32)
     abi::reovim_grid_schar_get_first_codepoint(sc));
 entry!(safe "schar_get_ascii",entry_schar_get_ascii,(sc:u32)->c_char,abi::reovim_grid_schar_get_ascii(sc) as c_char);
 entry!("line_do_arabic_shape",entry_line_do_arabic_shape,(buf:*mut u32,cols:i32)->(),
-    abi::reovim_grid_line_do_arabic_shape(buf,cols));
+    if cols > 0 { controller::line_do_arabic_shape(core::slice::from_raw_parts_mut(buf, cols as usize)); });
 entry!("grid_clear_line",entry_grid_clear_line,(grid:*mut Grid,off:usize,width:i32,valid:bool)->(),
     abi::reovim_grid_grid_clear_line(grid,off,width,valid));
 entry!("grid_invalidate",entry_grid_invalidate,(grid:*mut Grid)->(),abi::reovim_grid_grid_invalidate(grid));
@@ -169,7 +169,7 @@ entry!("grid_getchar",entry_grid_getchar,(grid:*mut Grid,row:i32,col:i32,attrp:*
 entry!("grid_line_start",entry_grid_line_start,(view:*mut View,row:i32)->(),
     abi::reovim_grid_grid_line_start(view,row));
 entry!("screengrid_line_start",entry_screengrid_line_start,(grid:*mut Grid,row:i32,col:i32)->(),
-    abi::reovim_grid_screengrid_line_start(grid,row,col));
+    controller::screengrid_line_start(&mut *grid,row,col));
 entry!(safe "grid_line_put_schar",entry_grid_line_put_schar,(col:i32,schar:u32,attr:i32)->(),
     abi::reovim_grid_grid_line_put_schar(col,schar,attr));
 entry!("grid_line_puts",entry_grid_line_puts,(col:i32,text:*const u8,textlen:i32,attr:i32)->i32,
@@ -182,12 +182,12 @@ entry!(safe "grid_line_cursor_goto",entry_grid_line_cursor_goto,(col:i32)->(),
     abi::reovim_grid_grid_line_cursor_goto(col));
 entry!(safe "grid_line_mirror",entry_grid_line_mirror,(width:i32)->(),abi::reovim_grid_grid_line_mirror(width));
 entry!("linebuf_mirror",entry_linebuf_mirror,(firstp:*mut i32,lastp:*mut i32,clearp:*mut i32,width:i32)->(),
-    abi::reovim_grid_linebuf_mirror(firstp,lastp,clearp,width));
+    controller::linebuf_mirror(&mut *firstp,&mut *lastp,&mut *clearp,width));
 entry!(safe "grid_line_flush",entry_grid_line_flush,()->(),abi::reovim_grid_grid_line_flush());
 entry!(safe "grid_line_flush_if_valid_row",entry_grid_line_flush_if_valid_row,()->(),
     abi::reovim_grid_grid_line_flush_if_valid_row());
 entry!("grid_clear",entry_grid_clear,(grid:*mut View,start_row:i32,end_row:i32,start_col:i32,end_col:i32,attr:i32)->(),
-    abi::reovim_grid_grid_clear(grid,start_row,end_row,start_col,end_col,attr));
+    if start_row < end_row { controller::grid_clear(&*grid,&mut *(*grid).target,start_row,end_row,start_col,end_col,attr); });
 entry!("grid_put_linebuf",entry_grid_put_linebuf,(grid:*mut Grid,row:i32,coloff:i32,col:i32,endcol:i32,
     clear_width:i32,bg_attr:i32,clear_attr:i32,last_vcol:i32,flags:i32)->(),
     abi::reovim_grid_grid_put_linebuf(grid,row,coloff,col,endcol,clear_width,bg_attr,clear_attr,last_vcol,flags));
@@ -198,7 +198,7 @@ entry!("grid_free",entry_grid_free,(grid:*mut Grid)->(),abi::reovim_grid_grid_fr
 entry!(safe "grid_free_all_mem",entry_grid_free_all_mem,()->(),abi::reovim_grid_grid_free_all_mem());
 entry!("win_grid_alloc",entry_win_grid_alloc,(wp:Window)->(),abi::reovim_grid_win_grid_alloc(wp));
 entry!("grid_assign_handle",entry_grid_assign_handle,(grid:*mut Grid)->(),
-    abi::reovim_grid_grid_assign_handle(grid));
+    controller::grid_assign_handle(&mut *grid));
 entry!("grid_ins_lines",entry_grid_ins_lines,(grid:*mut Grid,row:i32,line_count:i32,end:i32,col:i32,width:i32)->(),
     abi::reovim_grid_grid_ins_lines(grid,row,line_count,end,col,width));
 entry!("grid_del_lines",entry_grid_del_lines,(grid:*mut Grid,row:i32,line_count:i32,end:i32,col:i32,width:i32)->(),

@@ -1136,13 +1136,11 @@ fn screengrid_line_start_grid(g: &mut Grid, row: i32, col: i32, debug_invalid: b
     });
 }
 
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn screengrid_line_start(g: *mut Grid, row: i32, col: i32) {
-    // SAFETY: Caller guarantees `g` is a live `Grid`.
-    let (grid, debug) = unsafe { (&mut *g, reovim_base::editor_globals::RDB_FLAGS.get()) };
-    let debug_invalid = reovim_base::editor_globals::full_screen() && (debug & RDB_INVALID) != 0;
-    screengrid_line_start_grid(grid, row, col, debug_invalid);
+/// Starts a buffered line on `g` at `(row, col)`.
+pub(crate) fn screengrid_line_start(g: &mut Grid, row: i32, col: i32) {
+    let debug_invalid = reovim_base::editor_globals::full_screen()
+        && reovim_base::editor_globals::RDB_FLAGS.intersects(RDB_INVALID);
+    screengrid_line_start_grid(g, row, col, debug_invalid);
 }
 /// The character and the attribute that column `col` of the grid line in work shows now.
 pub fn grid_line_cell(col: i32) -> (u32, i32) {
@@ -1191,25 +1189,12 @@ pub fn grid_line_cursor_goto(col: i32) {
     crate::ui::reovim_ui_grid_cursor_goto(handle, row, col);
 }
 /// Mirrors the `[first, last)` active span of `linebuf_*` planes for right-to-left display.
-pub(crate) fn linebuf_mirror_slices(first: &mut i32, last: &mut i32, clear: &mut i32, width: i32) {
+pub(crate) fn linebuf_mirror(first: &mut i32, last: &mut i32, clear: &mut i32, width: i32) {
     with_grid_line(|s| s.mirror_planes(*first, *last, width));
     let (new_first, new_last, new_clear) = mirrored_bounds(*first, *last, *clear, width);
     *first = new_first;
     *last = new_last;
     *clear = new_clear;
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn linebuf_mirror(
-    first: *mut i32,
-    last: *mut i32,
-    clear: *mut i32,
-    width: i32,
-) {
-    // SAFETY: Caller passes valid mutable `first`, `last`, and `clear` pointers within `width`.
-    unsafe {
-        linebuf_mirror_slices(&mut *first, &mut *last, &mut *clear, width);
-    }
 }
 /// Mirrors the active grid line buffer for right-to-left display within `width`.
 pub fn grid_line_mirror(width: i32) {
@@ -1533,7 +1518,7 @@ pub unsafe extern "C" fn grid_put_linebuf(
         with_grid_line(|s| {
             let last = (last as usize).min(s.linebuf_chars.len());
             if let Some(row) = s.linebuf_chars.get_mut(first as usize..last) {
-                line_do_arabic_shape_slice(row);
+                line_do_arabic_shape(row);
             }
         });
     }
@@ -1659,29 +1644,18 @@ fn grid_clear_grid(
     }
 }
 
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_clear(
-    v: *mut View,
+/// Clears `[start_row, end_row) x [start_col, end_col)` on `target` adjusted by `view`.
+pub(crate) fn grid_clear(
+    view: &View,
+    target: &mut Grid,
     start_row: i32,
     end_row: i32,
     start_col: i32,
     end_col: i32,
     attr: i32,
 ) {
-    if start_row >= end_row {
-        return;
-    }
-    // SAFETY: Caller guarantees `v` is a valid `GridView` with a live `target` `Grid`,
-    // and `rdb_flags` is initialized on the main editor thread.
-    let (view, target, debug) = unsafe {
-        (
-            &*v,
-            &mut *(*v).target,
-            reovim_base::editor_globals::RDB_FLAGS.get(),
-        )
-    };
-    let debug_invalid = reovim_base::editor_globals::full_screen() && (debug & RDB_INVALID) != 0;
+    let debug_invalid = reovim_base::editor_globals::full_screen()
+        && reovim_base::editor_globals::RDB_FLAGS.intersects(RDB_INVALID);
     grid_clear_grid(
         view,
         target,
@@ -1705,17 +1679,10 @@ pub fn schar_cells(sc: u32) -> i32 {
     glyph_with_slice(sc, |bytes| with_width_table(|w| slice_ptr2cells(bytes, w)))
 }
 /// Assigns a unique non-zero handle to `g` if it does not already have one.
-pub(crate) fn grid_assign_handle_ref(g: &mut Grid) {
+pub(crate) fn grid_assign_handle(g: &mut Grid) {
     if g.handle == 0 {
         g.handle = with_grid_line(GridLineState::next_handle);
     }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_assign_handle(g: *mut Grid) {
-    // SAFETY: Caller guarantees `g` is a valid writable `Grid` pointer.
-    let grid = unsafe { &mut *g };
-    grid_assign_handle_ref(grid);
 }
 pub(crate) fn grid_line_puts_slice(mut col: i32, bytes: &[u8], bounded: bool, attr: i32) -> i32 {
     let arabic = crate::value::mbyte::arabic_shaping();
@@ -1794,7 +1761,7 @@ pub unsafe extern "C" fn grid_line_puts(col: i32, text: *const u8, len: i32, att
     grid_line_puts_slice(col, bytes, len >= 0, attr)
 }
 /// Performs in-place Arabic glyph shaping over a slice of line-buffer screen characters.
-pub(crate) fn line_do_arabic_shape_slice(cells: &mut [u32]) {
+pub(crate) fn line_do_arabic_shape(cells: &mut [u32]) {
     // Branch-free (vectorizable) prescan: an all-ASCII row has nothing to shape.
     if is_all_ascii_cells(cells) {
         return;
@@ -1845,16 +1812,6 @@ pub(crate) fn line_do_arabic_shape_slice(cells: &mut [u32]) {
         c1 = next1;
         i += 1;
     }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn line_do_arabic_shape(buf: *mut u32, cols: i32) {
-    if cols <= 0 {
-        return;
-    }
-    // SAFETY: Caller passes `cols` mutable linebuf cells starting at `buf`.
-    let cells = unsafe { core::slice::from_raw_parts_mut(buf, cols as usize) };
-    line_do_arabic_shape_slice(cells);
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -2622,7 +2579,7 @@ mod tests {
         );
 
         let mut ascii_row = [b'H' as u32, b'i' as u32, b'!' as u32];
-        line_do_arabic_shape_slice(&mut ascii_row);
+        line_do_arabic_shape(&mut ascii_row);
         assert_eq!(ascii_row, [b'H' as u32, b'i' as u32, b'!' as u32]);
     }
 }
