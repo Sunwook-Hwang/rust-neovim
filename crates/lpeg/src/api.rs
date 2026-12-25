@@ -739,6 +739,7 @@ fn run<S: Stack>(
         depth: 0,
         base,
         accumulated: false,
+        end: 0,
     }
     .eval_range(0, buffers.caps.len())?;
     if stack.top() == base {

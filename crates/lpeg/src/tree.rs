@@ -106,6 +106,15 @@ impl CharSet {
         (0..4).all(|i| self.0[i] & o.0[i] == 0)
     }
 
+    pub fn for_each(&self, mut f: impl FnMut(u8)) {
+        for (i, mut word) in self.0.into_iter().enumerate() {
+            while word != 0 {
+                f((i as u32 * 64 + word.trailing_zeros()) as u8);
+                word &= word - 1;
+            }
+        }
+    }
+
     pub fn count(&self) -> u32 {
         self.0.iter().map(|w| w.count_ones()).sum()
     }
@@ -116,10 +125,8 @@ impl CharSet {
 
     /// The only element, if the set has exactly one.
     pub fn single_char(&self) -> Option<u8> {
-        if self.count() != 1 {
-            return None;
-        }
-        (0..=255u8).find(|&c| self.has(c))
+        let word = self.0.iter().position(|&w| w != 0)?;
+        (self.count() == 1).then(|| (word as u32 * 64 + self.0[word].trailing_zeros()) as u8)
     }
 }
 

@@ -5,6 +5,8 @@
 //! live in the match function's own frame, like the original's: LuaJIT's
 //! limit for one C function is the only limit on their number.
 
+use std::borrow::Cow;
+
 /// A Lua C function's stack frame. Indexes are absolute (from 1).
 pub trait Stack: Copy {
     fn top(self) -> i32;
@@ -80,22 +82,23 @@ impl Type {
     }
 }
 
-/// Why a match stopped with an error.
+/// Why a match stopped with an error. One word, so that a result with a
+/// number in it stays in registers.
 pub enum MatchError {
     /// A `luaL_error` message (the position of the caller is added).
-    Message(String),
+    Message(Box<Cow<'static, str>>),
     /// The error value of a Lua function, on top of the stack.
     Raised,
 }
 
 impl From<String> for MatchError {
     fn from(message: String) -> Self {
-        MatchError::Message(message)
+        MatchError::Message(Box::new(message.into()))
     }
 }
 
-impl From<&str> for MatchError {
-    fn from(message: &str) -> Self {
-        MatchError::Message(message.into())
+impl From<&'static str> for MatchError {
+    fn from(message: &'static str) -> Self {
+        MatchError::Message(Box::new(message.into()))
     }
 }

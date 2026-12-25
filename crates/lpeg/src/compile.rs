@@ -22,6 +22,21 @@
 //!   follow it needs no choice point either;
 //! * repetitions of single characters become `Span`;
 //! * a call of a rule followed by a return becomes a jump (tail call).
+//!
+//! What needs no stack entry is free to differ from LPeg, and takes fewer
+//! instructions than there:
+//!
+//! * tests that follow each other when they fail are one [`Inst::Switch`] on
+//!   the next character;
+//! * a test that is followed by the consumption of the character it has seen
+//!   does both ([`Inst::NextSet`] and the like), and so does the jump back to
+//!   the test of a loop ([`Inst::LoopSet`]);
+//! * the update of a loop's choice point also consumes the character that the
+//!   loop starts with ([`Inst::CommitSet`]);
+//! * a literal that is an alternative or the operand of `-` matches or not as a
+//!   whole, so [`Inst::Try`] takes the place of its choice point;
+//! * a call of a rule whose code keeps nothing on the stack runs a copy of the
+//!   rule at the call ([`Inst::Leaf`]), without the return address.
 
 use std::rc::Rc;
 
@@ -32,6 +47,13 @@ use super::tree::{self, Cap, CharSet, FirstCtx, Grammar, Node, P, too_deep_at};
 
 /// Largest program the compiler produces.
 const MAX_CODE: usize = 1 << 26;
+
+/// Tests that one [`Inst::Switch`] stands for. Each of them, and the default,
+/// has up to two arms, which a byte counts.
+const MAX_TESTS: usize = 126;
+
+/// Longest rule that is copied to its calls.
+const MAX_LEAF: usize = 16;
 
 /// One machine instruction. Targets are instruction indices.
 #[derive(Clone, Copy, Debug)]
@@ -48,6 +70,10 @@ pub(crate) enum Inst {
     /// Consume the first `n` (1 to 8) of the given characters, the ones that
     /// a shift of a little-endian word by `64 - 8 * n` bits leaves.
     Word(u8, u8, [u8; 8]),
+    /// Consume the characters, given like the ones of `Word`, or jump. The
+    /// first character is known to be there. LPeg has a choice point here, so
+    /// there must be room for one above the given number of entries.
+    Try(u8, u8, [u8; 8], u8, u32),
     /// Consume literal `n`.
     Str(u32),
     /// Consume as many characters of set `n` as possible.
@@ -64,16 +90,40 @@ pub(crate) enum Inst {
     Ret,
     /// Successful end of the match.
     End,
+    /// The match fails: where the first entry of the backtrack stack leads.
+    NoMatch,
+    /// Consume a character, or jump if there is none.
+    NextAny(u32),
+    /// The same for the given character.
+    NextChar(u8, u32),
+    /// The same for a character of set `n`.
+    NextSet(u32, u32),
+    /// Consume a character of set `n` and jump, or go on if there is none.
+    LoopSet(u32, u32),
+    /// The same for the given character.
+    LoopChar(u8, u32),
+    /// Go where the next character leads in switch `n`, whose arms start at
+    /// the given index.
+    Switch(u32, u32),
     /// Push a choice point resuming at the target.
     Choice(u32),
     /// Jump.
     Jmp(u32),
     /// Call a rule.
     Call(u32),
+    /// Jump to a copy of a rule that needs no return address, if a call
+    /// had room for one.
+    Leaf(u32),
     /// Drop the top choice point and jump.
     Commit(u32),
     /// Update the top choice point to the current state and jump.
     PartialCommit(u32),
+    /// The same, then consume the given character.
+    CommitChar(u8, u32),
+    /// The same, then consume a character of set `n`.
+    CommitSet(u32, u32),
+    /// The same, then go where a [`Inst::Switch`] leads.
+    CommitSwitch(u32, u32),
     /// Pop the top choice point, restoring its position, and jump.
     BackCommit(u32),
     /// Drop the top choice point and fail.
@@ -96,11 +146,47 @@ pub(crate) struct Program {
     pub sets: Vec<CharSet>,
     pub strs: Vec<Rc<[u8]>>,
     pub caps: Vec<Cap>,
+    /// For each switch, the arm of each character. Arm 0 is for the end of
+    /// the subject.
+    pub switches: Vec<[u8; 256]>,
+    /// The arms of all switches.
+    pub arms: Vec<Arm>,
+    /// Address of a [`Inst::NoMatch`].
+    pub no_match: u32,
+    /// Address of a [`Inst::Fail`].
+    pub fail: u32,
+}
+
+/// Where a switch leads for a character.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Arm {
+    pub target: u32,
+    /// The number of characters consumed on the way: 0 or 1.
+    pub consumed: u8,
+    /// Whether the choice point on top is updated on the way.
+    pub commit: bool,
 }
 
 struct GramCtx {
     addr: Vec<u32>,
     calls: Vec<(usize, u32)>,
+}
+
+/// The targets of a switch: the characters that lead to each of some
+/// addresses, and the address that the others and the end of the subject lead
+/// to.
+struct Targets {
+    tests: Vec<(CharSet, u32)>,
+    last: u32,
+}
+
+impl Targets {
+    fn each(&mut self, mut f: impl FnMut(&mut u32)) {
+        for (_, target) in &mut self.tests {
+            f(target);
+        }
+        f(&mut self.last);
+    }
 }
 
 struct Gen<'a> {
@@ -109,6 +195,9 @@ struct Gen<'a> {
     sets: Vec<CharSet>,
     strs: Vec<Rc<[u8]>>,
     caps: Vec<Cap>,
+    /// First and last instruction of each rule, in the order of the code but
+    /// for nested grammars.
+    rules: Vec<(u32, u32)>,
     grams: Vec<GramCtx>,
     firsts: Vec<FirstCtx>,
 }
@@ -121,6 +210,7 @@ pub(crate) fn compile(lua: &Lua, p: &Node) -> Result<Program, LpErr> {
         sets: Vec::new(),
         strs: Vec::new(),
         caps: Vec::new(),
+        rules: Vec::new(),
         grams: Vec::new(),
         firsts: vec![FirstCtx::new(None)],
     };
@@ -128,11 +218,32 @@ pub(crate) fn compile(lua: &Lua, p: &Node) -> Result<Program, LpErr> {
     g.emit(Inst::End)?;
     let mut code = g.code;
     optimize(&mut code);
+    g.rules.sort_unstable();
+    copy_leaves(&mut code, &g.rules);
+    let mut switches = join_tests(&mut code, &g.sets);
+    join_consumption(&mut code, &mut switches);
+    let (switches, arms) = build_switches(&mut code, &g.sets, &switches);
+    for pc in 0..code.len() {
+        if let Inst::PartialCommit(t) = code[pc] {
+            match code[t as usize] {
+                Inst::Char(c) => code[pc] = Inst::CommitChar(c, t + 1),
+                Inst::Set(i) => code[pc] = Inst::CommitSet(i, t + 1),
+                Inst::Switch(n, start) => code[pc] = Inst::CommitSwitch(n, start),
+                _ => {}
+            }
+        }
+    }
+    let no_match = code.len() as u32;
+    code.extend([Inst::NoMatch, Inst::Fail]);
     Ok(Program {
         code,
         sets: g.sets,
         strs: g.strs,
         caps: g.caps,
+        switches,
+        arms,
+        no_match,
+        fail: no_match + 1,
     })
 }
 
@@ -141,9 +252,16 @@ fn target(i: &Inst) -> Option<u32> {
         Inst::TestAny(t)
         | Inst::TestChar(_, t)
         | Inst::TestSet(_, t)
+        | Inst::NextAny(t)
+        | Inst::NextChar(_, t)
+        | Inst::NextSet(_, t)
+        | Inst::LoopChar(_, t)
+        | Inst::LoopSet(_, t)
+        | Inst::Try(.., t)
         | Inst::Choice(t)
         | Inst::Jmp(t)
         | Inst::Call(t)
+        | Inst::Leaf(t)
         | Inst::Commit(t)
         | Inst::PartialCommit(t)
         | Inst::BackCommit(t) => Some(t),
@@ -156,9 +274,16 @@ fn set_target(i: &mut Inst, t: u32) {
         Inst::TestAny(x)
         | Inst::TestChar(_, x)
         | Inst::TestSet(_, x)
+        | Inst::NextAny(x)
+        | Inst::NextChar(_, x)
+        | Inst::NextSet(_, x)
+        | Inst::LoopChar(_, x)
+        | Inst::LoopSet(_, x)
+        | Inst::Try(.., x)
         | Inst::Choice(x)
         | Inst::Jmp(x)
         | Inst::Call(x)
+        | Inst::Leaf(x)
         | Inst::Commit(x)
         | Inst::PartialCommit(x)
         | Inst::BackCommit(x) => *x = t,
@@ -177,26 +302,322 @@ fn final_target(code: &[Inst], mut t: u32) -> u32 {
     t
 }
 
-/// Jump threading: a jump to an instruction that itself goes elsewhere
-/// becomes that instruction.
+/// The instruction that does what a jump to `t` leads to: a jump to an
+/// instruction that itself goes elsewhere becomes that instruction.
+fn jump(code: &[Inst], t: u32) -> Inst {
+    let t = final_target(code, t);
+    let mut there = code[t as usize];
+    match there {
+        Inst::Ret | Inst::Fail | Inst::FailTwice | Inst::End => there,
+        Inst::Commit(u) | Inst::PartialCommit(u) | Inst::BackCommit(u) => {
+            set_target(&mut there, final_target(code, u));
+            there
+        }
+        _ => Inst::Jmp(t),
+    }
+}
+
+/// Jump threading.
 fn optimize(code: &mut [Inst]) {
     for pc in 0..code.len() {
         let Some(t) = target(&code[pc]) else { continue };
-        let t = final_target(code, t);
-        set_target(&mut code[pc], t);
-        if !matches!(code[pc], Inst::Jmp(_)) {
+        if matches!(code[pc], Inst::Jmp(_)) {
+            code[pc] = jump(code, t);
+        } else {
+            let t = final_target(code, t);
+            set_target(&mut code[pc], t);
+        }
+    }
+}
+
+/// Whether the rule at `start..=end` keeps nothing on the stack while it runs,
+/// and is short.
+fn is_leaf(code: &[Inst], start: u32, end: u32) -> bool {
+    let inside = |t: u32| (start..=end).contains(&t);
+    (end - start) < MAX_LEAF as u32
+        && code[start as usize..=end as usize]
+            .iter()
+            .all(|i| match *i {
+                Inst::Any
+                | Inst::AnyN(_)
+                | Inst::Char(_)
+                | Inst::Set(_)
+                | Inst::UtfRange(..)
+                | Inst::Word(..)
+                | Inst::Str(_)
+                | Inst::Span(_)
+                | Inst::Behind(_)
+                | Inst::Ret
+                | Inst::Fail
+                | Inst::OpenCap(_)
+                | Inst::CloseCap
+                | Inst::FullCap(..) => true,
+                Inst::TestAny(t)
+                | Inst::TestChar(_, t)
+                | Inst::TestSet(_, t)
+                | Inst::Jmp(t)
+                | Inst::Try(.., t) => inside(t),
+                _ => false,
+            })
+}
+
+/// Gives each call of a leaf rule a copy of the rule that goes on after the
+/// call. `rules` is sorted.
+fn copy_leaves(code: &mut Vec<Inst>, rules: &[(u32, u32)]) {
+    for pc in 0..code.len() {
+        let Inst::Call(rule) = code[pc] else { continue };
+        let Ok(n) = rules.binary_search_by_key(&rule, |&(start, _)| start) else {
+            continue;
+        };
+        let (start, end) = rules[n];
+        if !is_leaf(code, start, end) {
             continue;
         }
-        let mut there = code[t as usize];
-        match there {
-            Inst::Ret | Inst::Fail | Inst::FailTwice | Inst::End => code[pc] = there,
-            Inst::Commit(u) | Inst::PartialCommit(u) | Inst::BackCommit(u) => {
-                set_target(&mut there, final_target(code, u));
-                code[pc] = there;
+        let copy = code.len() as u32;
+        let moved = |t: u32| t - start + copy;
+        let back = jump(code, pc as u32 + 1);
+        for at in start..=end {
+            let mut inst = code[at as usize];
+            if matches!(inst, Inst::Ret) {
+                inst = back;
+            } else if let Inst::Try(.., entries, target) = &mut inst {
+                // The return address that is not on the stack.
+                *entries += 1;
+                *target = moved(*target);
+            } else if let Some(t) = target(&inst) {
+                set_target(&mut inst, moved(t));
+            }
+            code.push(inst);
+        }
+        code[pc] = Inst::Leaf(copy);
+    }
+}
+
+/// How many instructions lead to each one, but for the one before it.
+fn references(code: &[Inst]) -> Vec<u32> {
+    let mut counts = vec![0; code.len()];
+    for t in code.iter().filter_map(target) {
+        counts[t as usize] += 1;
+    }
+    counts
+}
+
+/// The characters that pass a test, and where the others lead.
+fn test(inst: Inst, sets: &[CharSet]) -> Option<(CharSet, u32)> {
+    match inst {
+        Inst::TestAny(t) => Some((CharSet::FULL, t)),
+        Inst::TestChar(c, t) => Some((CharSet::single(c), t)),
+        Inst::TestSet(i, t) => Some((sets[i as usize], t)),
+        _ => None,
+    }
+}
+
+/// Where a jump to `t` leads for all of `chars` without another test or
+/// switch, as far as it is the same for them.
+fn after_tests(
+    code: &[Inst],
+    sets: &[CharSet],
+    switches: &[Targets],
+    chars: &CharSet,
+    mut t: u32,
+) -> u32 {
+    let within = |set: &CharSet| chars.minus(set) == CharSet::EMPTY;
+    loop {
+        t = final_target(code, t);
+        if let Inst::Switch(n, _) = code[t as usize] {
+            let Targets { tests, last } = &switches[n as usize];
+            match tests.iter().find(|(set, _)| !chars.disjoint(set)) {
+                Some((set, target)) if within(set) => t = *target,
+                None => t = *last,
+                _ => return t,
+            }
+            continue;
+        }
+        match test(code[t as usize], sets) {
+            Some((passing, _)) if within(&passing) => t += 1,
+            Some((passing, fail)) if chars.disjoint(&passing) => t = fail,
+            _ => return t,
+        }
+    }
+}
+
+/// The characters that an instruction consumes, if it consumes one.
+fn consumed(inst: Inst, sets: &[CharSet]) -> CharSet {
+    match inst {
+        Inst::Any => CharSet::FULL,
+        Inst::Char(c) => CharSet::single(c),
+        Inst::Set(i) => sets[i as usize],
+        _ => CharSet::EMPTY,
+    }
+}
+
+/// Makes a switch of tests that lead to another test or to the consumption of
+/// the character when they fail.
+fn join_tests(code: &mut [Inst], sets: &[CharSet]) -> Vec<Targets> {
+    let references = references(code);
+    let mut joined = vec![false; code.len()];
+    let mut switches = Vec::new();
+    for pc in 0..code.len() {
+        if joined[pc] {
+            continue;
+        }
+        let mut tests = Vec::new();
+        let mut left = CharSet::FULL;
+        let mut last = pc as u32;
+        while tests.len() < MAX_TESTS
+            && let Some((chars, fail)) = test(code[last as usize], sets)
+        {
+            let at = last as usize;
+            // A test that nothing else leads to stays as it is.
+            joined[at] = at > pc && references[at] == 1 && !goes_on(code[at - 1]);
+            tests.push((chars.intersect(&left), last + 1));
+            left = left.minus(&chars);
+            last = fail;
+        }
+        let consumes = consumed(code[last as usize], sets) != CharSet::EMPTY;
+        if tests.len() > 1 || tests.len() == 1 && consumes {
+            code[pc] = Inst::Switch(switches.len() as u32, 0);
+            switches.push(Targets { tests, last });
+        }
+    }
+    switches
+}
+
+/// Whether the instruction after `inst` can be the next one.
+fn goes_on(inst: Inst) -> bool {
+    !matches!(
+        inst,
+        Inst::Ret
+            | Inst::End
+            | Inst::Fail
+            | Inst::FailTwice
+            | Inst::Jmp(_)
+            | Inst::Commit(_)
+            | Inst::PartialCommit(_)
+            | Inst::BackCommit(_)
+            | Inst::Switch(..)
+    )
+}
+
+/// Joins the test of a character with its consumption, if only the test leads
+/// there, and the jump back to such a test, or to a switch, with that.
+fn join_consumption(code: &mut Vec<Inst>, switches: &mut [Targets]) {
+    let mut references = references(code);
+    for targets in &mut *switches {
+        targets.each(|t| references[*t as usize] += 1);
+    }
+    // The address of each instruction without the ones that go.
+    let mut address = Vec::with_capacity(code.len());
+    let mut kept = 0;
+    for pc in 0..code.len() {
+        address.push(kept);
+        kept += 1;
+        let next = pc + 1;
+        let consumes =
+            next < code.len() && matches!(code[next], Inst::Any) && references[next] == 0;
+        match code[pc] {
+            Inst::TestAny(t) if consumes => code[pc] = Inst::NextAny(t),
+            Inst::TestChar(c, t) if consumes => code[pc] = Inst::NextChar(c, t),
+            Inst::TestSet(i, t) if consumes => code[pc] = Inst::NextSet(i, t),
+            Inst::Any
+                if pc > 0
+                    && matches!(
+                        code[pc - 1],
+                        Inst::NextAny(_) | Inst::NextChar(..) | Inst::NextSet(..)
+                    ) =>
+            {
+                kept -= 1;
+            }
+            Inst::Jmp(t) => {
+                let exits = |exit: u32| exit == final_target(code, next as u32);
+                match code[t as usize] {
+                    Inst::NextChar(c, exit) if exits(exit) => code[pc] = Inst::LoopChar(c, t + 1),
+                    Inst::NextSet(i, exit) if exits(exit) => code[pc] = Inst::LoopSet(i, t + 1),
+                    switch @ Inst::Switch(..) => code[pc] = switch,
+                    _ => {}
+                }
             }
             _ => {}
         }
     }
+    let mut pc = 0;
+    code.retain(|_| {
+        pc += 1;
+        address.get(pc) != Some(&address[pc - 1])
+    });
+    for inst in code {
+        if let Some(t) = target(inst) {
+            set_target(inst, address[t as usize]);
+        }
+    }
+    for targets in switches {
+        targets.each(|t| *t = address[*t as usize]);
+    }
+}
+
+/// Makes the tables of all switches. What a target starts with, the consumption
+/// of the character and the update of the choice point, is done on the way.
+fn build_switches(
+    code: &mut [Inst],
+    sets: &[CharSet],
+    switches: &[Targets],
+) -> (Vec<[u8; 256]>, Vec<Arm>) {
+    let mut arms: Vec<Arm> = Vec::new();
+    let mut starts = Vec::with_capacity(switches.len());
+    let mut tables = Vec::with_capacity(switches.len());
+    let arm = |t: u32, consumed: u8| {
+        let t = final_target(code, t);
+        let (target, commit) = match code[t as usize] {
+            Inst::PartialCommit(next) => (next, true),
+            _ => (t, false),
+        };
+        Arm {
+            target,
+            consumed,
+            commit,
+        }
+    };
+    for targets in switches {
+        let start = arms.len();
+        let mut table = [0; 256];
+        // Tests fail at the end of the subject.
+        let mut end = targets.last;
+        while let Some((_, fail)) = test(code[end as usize], sets) {
+            end = fail;
+        }
+        arms.push(arm(end, 0));
+        let mut rest = CharSet::FULL;
+        for (chars, _) in &targets.tests {
+            rest = rest.minus(chars);
+        }
+        for &(chars, t) in targets.tests.iter().chain([&(rest, targets.last)]) {
+            if chars == CharSet::EMPTY {
+                continue;
+            }
+            let t = after_tests(code, sets, switches, &chars, t);
+            let consumed = consumed(code[t as usize], sets).intersect(&chars);
+            let kept = chars.minus(&consumed);
+            for (chars, consumed) in [(consumed, 1), (kept, 0)] {
+                if chars == CharSet::EMPTY {
+                    continue;
+                }
+                let arm = arm(t + u32::from(consumed), consumed);
+                if arm != arms[start] {
+                    let n = (arms.len() - start) as u8;
+                    chars.for_each(|c| table[c as usize] = n);
+                    arms.push(arm);
+                }
+            }
+        }
+        starts.push(start as u32);
+        tables.push(table);
+    }
+    for inst in code {
+        if let Inst::Switch(n, start) = inst {
+            *start = starts[*n as usize];
+        }
+    }
+    (tables, arms)
 }
 
 /// What a pattern is compiled for.
@@ -205,8 +626,8 @@ struct Place {
     /// The choice point on top of the stack may be reused: nothing after the
     /// pattern needs the state it holds.
     reuse: bool,
-    /// The test that succeeded on the character the pattern starts at.
-    tested: Option<usize>,
+    /// The character the pattern starts at is known to be one of these.
+    tested: Option<CharSet>,
     /// The characters that may follow the pattern.
     follow: CharSet,
 }
@@ -219,13 +640,26 @@ impl Place {
         follow: CharSet::FULL,
     };
 
-    fn after_test(tested: Option<usize>, follow: CharSet) -> Place {
+    fn after_test(tested: Option<CharSet>, follow: CharSet) -> Place {
         Place {
             reuse: false,
             tested,
             follow,
         }
     }
+}
+
+/// The operands of [`Inst::Word`] for 1 to 8 characters.
+fn word(s: &[u8]) -> Option<(u8, u8, [u8; 8])> {
+    let mut word = [0; 8];
+    word.get_mut(..s.len())?.copy_from_slice(s);
+    Some((s.len() as u8, 64 - 8 * s.len() as u8, word))
+}
+
+/// [`Inst::Try`] for a pattern that is a literal of a few characters.
+fn try_literal(p: &Node) -> Option<Inst> {
+    let Node::Str(s) = p else { return None };
+    word(s).map(|(length, shift, word)| Inst::Try(length, shift, word, 0, 0))
 }
 
 impl Gen<'_> {
@@ -300,22 +734,15 @@ impl Gen<'_> {
         tree::fixed_len(p, self.grammar(), &mut Vec::new(), 0)
     }
 
-    fn gen_set(&mut self, s: CharSet, tested: Option<usize>) -> Result<(), LpErr> {
-        let i = if s.is_full() {
+    fn gen_set(&mut self, s: CharSet, tested: Option<CharSet>) -> Result<(), LpErr> {
+        let i = if s.is_full() || tested.is_some_and(|known| known.minus(&s) == CharSet::EMPTY) {
             Inst::Any
         } else if s == CharSet::EMPTY {
             Inst::Fail
         } else if let Some(c) = s.single_char() {
-            match tested.map(|t| self.code[t]) {
-                Some(Inst::TestChar(known, _)) if known == c => Inst::Any,
-                _ => Inst::Char(c),
-            }
+            Inst::Char(c)
         } else {
-            let set = self.set_index(s);
-            match tested.map(|t| self.code[t]) {
-                Some(Inst::TestSet(known, _)) if known == set => Inst::Any,
-                _ => Inst::Set(set),
-            }
+            Inst::Set(self.set_index(s))
         };
         self.emit(i)?;
         Ok(())
@@ -323,10 +750,8 @@ impl Gen<'_> {
 
     /// The characters `s` one after the other.
     fn gen_literal(&mut self, s: &[u8]) -> Result<(), LpErr> {
-        let mut word = [0; 8];
-        if let Some(start) = word.get_mut(..s.len()) {
-            start.copy_from_slice(s);
-            self.emit(Inst::Word(s.len() as u8, 64 - 8 * s.len() as u8, word))?;
+        if let Some((length, shift, word)) = word(s) {
+            self.emit(Inst::Word(length, shift, word))?;
         } else {
             self.strs.push(s.into());
             self.emit(Inst::Str((self.strs.len() - 1) as u32))?;
@@ -363,6 +788,10 @@ impl Gen<'_> {
                 let test = self.emit_test_unless(f, empty)?;
                 if self.headfail(b) {
                     self.emit(Inst::Fail)?;
+                } else if let Some(inst) = try_literal(b) {
+                    let at = self.emit(inst)?;
+                    self.emit(Inst::Fail)?;
+                    self.patch_here(at);
                 } else {
                     let choice = self.emit(Inst::Choice(0))?;
                     self.emit_node(b, Place::ANY, depth + 1)?;
@@ -496,7 +925,7 @@ impl Gen<'_> {
             let (f, empty) = self.first(&[a], CharSet::FULL)?;
             if self.headfail(a) || (!empty && f.disjoint(&later[k])) {
                 let t = self.emit_test(f)?;
-                self.emit_node(a, Place::after_test(Some(t), place.follow), depth + 1)?;
+                self.emit_node(a, Place::after_test(Some(f), place.follow), depth + 1)?;
                 if !last_is_empty {
                     ends.push(self.emit(Inst::Jmp(0))?);
                 }
@@ -511,10 +940,19 @@ impl Gen<'_> {
                 self.emit_node(a, inner, depth + 1)?;
             } else {
                 let test = self.emit_test_unless(f, empty)?;
+                if let Some(test) = test
+                    && let Some(inst) = try_literal(a)
+                {
+                    let at = self.emit(inst)?;
+                    ends.push(self.emit(Inst::Jmp(0))?);
+                    self.patch_here(at);
+                    self.patch_here(test);
+                    continue;
+                }
                 let choice = self.emit(Inst::Choice(0))?;
                 let inner = Place {
                     reuse: last_is_empty,
-                    ..Place::after_test(test, CharSet::FULL)
+                    ..Place::after_test(test.map(|_| f), CharSet::FULL)
                 };
                 self.emit_node(a, inner, depth + 1)?;
                 ends.push(self.emit(Inst::Commit(0))?);
@@ -546,7 +984,7 @@ impl Gen<'_> {
         if self.headfail(b) || (!empty && f.disjoint(&place.follow)) {
             // A failure in the body would only lead to one after the loop.
             let test = self.emit_test(f)?;
-            self.emit_node(b, Place::after_test(Some(test), CharSet::FULL), depth + 1)?;
+            self.emit_node(b, Place::after_test(Some(f), CharSet::FULL), depth + 1)?;
             self.emit(Inst::Jmp(test as u32))?;
             self.patch_here(test);
             return Ok(());
@@ -595,7 +1033,7 @@ impl Gen<'_> {
                 let t = self.emit_test(f)?;
                 tests.push(t);
                 let follow = if k + 1 < n { more } else { place.follow };
-                self.emit_node(b, Place::after_test(Some(t), follow), depth + 1)?;
+                self.emit_node(b, Place::after_test(Some(f), follow), depth + 1)?;
             }
             for t in tests {
                 self.patch_here(t);
@@ -626,7 +1064,7 @@ impl Gen<'_> {
             // The last `b` ends the pattern, so it may reuse the choice point.
             let inner = Place {
                 reuse: k + 1 == n,
-                tested: if k == 0 { test } else { None },
+                tested: if k == 0 { test.map(|_| f) } else { None },
                 follow: CharSet::FULL,
             };
             self.emit_node(b, inner, depth + 1)?;
@@ -656,7 +1094,8 @@ impl Gen<'_> {
                 ctx.addr[i] = h;
             }
             self.emit_node(&r.body, Place::ANY, depth + 1)?;
-            self.emit(Inst::Ret)?;
+            let end = self.emit(Inst::Ret)?;
+            self.rules.push((h, end as u32));
         }
         self.patch_here(jmp);
         self.firsts.pop();
