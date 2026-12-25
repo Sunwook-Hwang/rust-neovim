@@ -1,5 +1,5 @@
 //! Ex output redirection and file creation preserve Native resource ownership.
-use super::{ranges::Exarg, services::format_single_string};
+use super::ranges::Exarg;
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
     environment::expand::expand_env_save,
@@ -203,24 +203,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(name: *const u8, mode: i32) -> 
             1
         }
     }
-}
-/// # Safety
-/// Output has DIALOG_MSG_SIZE bytes; format/name are Native terminated strings.
-pub unsafe extern "C" fn reovim_cmd_dialog_message(
-    output: *mut u8,
-    format: *const u8,
-    name: *const u8,
-) {
-    format_single_string(
-        output,
-        1000,
-        format,
-        if name.is_null() {
-            c"Untitled".as_ptr().cast()
-        } else {
-            name
-        },
-    );
 }
 
 #[cfg(test)]

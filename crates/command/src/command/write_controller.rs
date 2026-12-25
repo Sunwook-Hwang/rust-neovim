@@ -68,17 +68,17 @@ fn confirmed() -> bool {
     reovim_base::option_values::CONFIRM.get()
         || super::buffer_commands::modifier_flags() & id(0) != 0
 }
-fn prompt(kind: i32, name: *mut u8) -> bool {
+fn format_prompt(kind: i32, name: Option<&CStr>) -> [u8; 1000] {
     let mut storage = [0u8; 1000];
-    // SAFETY: `storage` holds the 1000 bytes that `dialog_msg` may write; `name` is NUL-terminated.
-    unsafe {
-        super::ex_cmds_retired::dialog_msg(
-            storage.as_mut_ptr(),
-            prompt_text(kind).as_ptr().cast_mut().cast(),
-            name,
-        );
-    }
-    core::ffi::CStr::from_bytes_until_nul(&storage).is_ok_and(|text| confirm_dialog(text) == id(1))
+    super::services::format_single_string_into(
+        &mut storage,
+        prompt_text(kind).to_bytes(),
+        Some(name.unwrap_or(c"Untitled").to_bytes()),
+    );
+    storage
+}
+fn confirm_prompt(storage: &[u8; 1000]) -> bool {
+    CStr::from_bytes_until_nul(storage).is_ok_and(|text| confirm_dialog(text) == id(1))
 }
 /// Checks that `buffer` is not read-only, asking the user when that is on. Returns the "force" flag
 /// to write with, or `None` when the write is refused; the user knows why.
@@ -94,16 +94,15 @@ fn check_readonly(force: bool, buffer: LiveBuffer<'_>) -> Option<bool> {
     if !protected {
         return Some(false);
     }
-    let name = buffer.read(buf::FNAME);
-    if confirmed() && !name.is_null() {
-        return prompt(if readonly { 2 } else { 3 }, name).then_some(true);
+    let name = buffer.read_cstr(buf::FNAME);
+    if confirmed() && name.is_some() {
+        let storage = format_prompt(if readonly { 2 } else { 3 }, name);
+        return confirm_prompt(&storage).then_some(true);
     }
     if readonly {
         write_ctrl_error(0, crate::message::FormatArg::Null, 0);
     } else {
-        // SAFETY: a buffer name is null or a NUL-terminated string the buffer owns.
-        let name = unsafe { crate::message::FormatArg::from_ptr(name) };
-        write_ctrl_error(1, name, 0);
+        write_ctrl_error(1, name.into(), 0);
     }
     None
 }
@@ -139,7 +138,8 @@ fn check_overwrite_live(
                     return None;
                 }
                 if confirmed() {
-                    if !prompt(0, name_ptr) {
+                    let storage = format_prompt(0, name);
+                    if !confirm_prompt(&storage) {
                         return None;
                     }
                     force = true;
@@ -162,18 +162,21 @@ fn check_overwrite_live(
                     super::ranges::cur_buffer(),
                     dir_buf.as_mut_ptr(),
                 );
-                if !swap.is_null() && crate::filesystem::os_path_exists(CStr::from_ptr(swap.cast()))
-                {
-                    if confirmed() {
-                        if !prompt(1, swap) {
+                if !swap.is_null() {
+                    let swap_cstr = CStr::from_ptr(swap.cast());
+                    if crate::filesystem::os_path_exists(swap_cstr) {
+                        if confirmed() {
+                            let storage = format_prompt(1, Some(swap_cstr));
+                            if !confirm_prompt(&storage) {
+                                reovim_xfree(swap.cast());
+                                return None;
+                            }
+                            force = true;
+                        } else {
+                            write_ctrl_error(4, crate::message::FormatArg::Str(swap_cstr), 0);
                             reovim_xfree(swap.cast());
                             return None;
                         }
-                        force = true;
-                    } else {
-                        write_ctrl_error(4, crate::message::FormatArg::from_ptr(swap), 0);
-                        reovim_xfree(swap.cast());
-                        return None;
                     }
                 }
                 reovim_xfree(swap.cast());

@@ -1743,7 +1743,6 @@ use crate::command::ranges::{
     reovim_cmd_all_range, reovim_cmd_default_range, reovim_cmd_invalid_range,
     reovim_cmd_set_address, reovim_cmd_set_count,
 };
-use crate::command::redirection::reovim_cmd_dialog_message;
 use crate::completion::user::reovim_ends_excmd;
 pub(super) use crate::event::multiqueue::entry_multiqueue_process_events as multiqueue_process_events;
 pub(super) use crate::event::rpc_channel::retired::rpc_send_call;
@@ -1841,8 +1840,7 @@ pub use crate::command::parser::{
     reovim_parse_modifiers as parse_command_modifiers,
 };
 pub use crate::command::redirection::{
-    reovim_cmd_dialog_message as dialog_msg, reovim_cmd_mkdir as vim_mkdir_emsg,
-    reovim_cmd_open_output as open_exfile,
+    reovim_cmd_mkdir as vim_mkdir_emsg, reovim_cmd_open_output as open_exfile,
 };
 pub use crate::command::services::do_cmdline_cmd;
 pub use crate::command::settings::{
