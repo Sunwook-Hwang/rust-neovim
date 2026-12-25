@@ -188,16 +188,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_shellescape(a: U, b: B, c: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_strcase_save(a: U, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_f_charclass(a: V, b: V, c: *const u64, d: crate::unicode::Property);
-    pub fn reovim_upcall_l4e_t_byteidx_common(a: V, b: V, c: B);
-    pub fn reovim_upcall_l4e_t_strchar_common(a: V, b: V, c: B);
-    pub fn reovim_upcall_l4e_t_f_strwidth(
-        a: V,
-        b: V,
-        c: *const crate::unicode::WidthOptions,
-        d: crate::unicode::Property,
-        e: unsafe extern "C" fn(i32, i32, *mut i32) -> bool,
-        f: B,
-    );
     pub fn reovim_upcall_l4e_t_transstr(a: U, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
     pub fn reovim_upcall_l4e_t_chartab_init() -> B;
@@ -221,7 +211,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_check_ro(a: N, b: U, c: usize) -> B;
     pub fn reovim_upcall_l4e_p_do_unlet(a: U, b: usize, c: B) -> N;
     pub fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
-    pub fn reovim_upcall_l4e_p_f_string(a: *mut crate::value::Value, b: *mut crate::value::Value);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_p_encode_list_write(a: V, b: U, c: usize);
     pub fn reovim_upcall_l4e_p_get_v_event(a: *mut SavedEvent) -> *mut crate::value::Dict;

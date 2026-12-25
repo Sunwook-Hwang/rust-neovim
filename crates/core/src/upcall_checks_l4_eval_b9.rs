@@ -79,19 +79,6 @@ c!(
     reovim_upcall_l4e_t_f_charclass,
     (V, V, *const u64, crate::unicode::Property)
 );
-c!(reovim_upcall_l4e_t_byteidx_common, (V, V, B));
-c!(reovim_upcall_l4e_t_strchar_common, (V, V, B));
-c!(
-    reovim_upcall_l4e_t_f_strwidth,
-    (
-        V,
-        V,
-        *const crate::unicode::WidthOptions,
-        crate::unicode::Property,
-        unsafe extern "C" fn(i32, i32, *mut i32) -> bool,
-        B
-    )
-);
 c!(reovim_upcall_l4e_t_transstr, (U, B) -> *mut u8);
 c!(reovim_upcall_l4e_t_transchar_buf, () -> *mut u8);
 c!(reovim_upcall_l4e_t_chartab_init, () -> B);
@@ -117,10 +104,6 @@ c!("Rust" reovim_upcall_l4e_v_spellword, (*mut crate::value::List, *mut U) -> N)
 c!(reovim_upcall_l4e_v_check_ro, (N, U, usize) -> B);
 c!(reovim_upcall_l4e_p_do_unlet, (U, usize, B) -> N);
 c!(reovim_upcall_l4e_p_var_redir_str, (U, N));
-c!(
-    reovim_upcall_l4e_p_f_string,
-    (*mut crate::value::Value, *mut crate::value::Value)
-);
 c!(reovim_upcall_l4e_p_tv_tostring, (*mut crate::value::Value, B) -> *mut u8);
 c!(reovim_upcall_l4e_p_encode_list_write, (V, U, usize));
 c!(reovim_upcall_l4e_p_get_v_event, (*mut SavedEvent) -> *mut crate::value::Dict);

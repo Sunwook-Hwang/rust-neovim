@@ -37,8 +37,6 @@ unsafe extern "C" {
     fn f_assert_notmatch(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_assert_report(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_assert_true(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_byteidx(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_byteidxcomp(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_chdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_cindent(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_cmdcomplete_info(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -121,11 +119,8 @@ unsafe extern "C" {
     fn f_setloclist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_setqflist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_simplify(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_strcharlen(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_strftime(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_string(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_strptime(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_strwidth(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_tagfiles(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_tempname(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_termopen(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -487,8 +482,8 @@ const fn body(function: Function) -> Body {
         F::AssertReport => Raw(f_assert_report),
         F::AssertTrue => Raw(f_assert_true),
         F::Blob2list => Raw(typval_retired::f_blob2list),
-        F::Byteidx => Raw(f_byteidx),
-        F::Byteidxcomp => Raw(f_byteidxcomp),
+        F::Byteidx => Takes(|args, ret| text::reovim_byteidx_common(args, ret, false)),
+        F::Byteidxcomp => Takes(|args, ret| text::reovim_byteidx_common(args, ret, true)),
         F::Charclass => Raw(mbyte_retired::f_charclass),
         F::Chdir => Raw(f_chdir),
         F::Cindent => Raw(f_cindent),
@@ -592,11 +587,11 @@ const fn body(function: Function) -> Body {
         F::Simplify => Raw(f_simplify),
         F::Slice => Reads(evaluator::parser::reovim_f_slice),
         F::Sort => Raw(typval_retired::f_sort),
-        F::Strcharlen => Raw(f_strcharlen),
+        F::Strcharlen => Takes(|args, ret| text::reovim_strchar_common(args, ret, true)),
         F::Strftime => Raw(f_strftime),
-        F::String => Raw(f_string),
+        F::String => Takes(evaluator::parser::reovim_f_string),
         F::Strptime => Raw(f_strptime),
-        F::Strwidth => Raw(f_strwidth),
+        F::Strwidth => Takes(text::reovim_f_strwidth),
         F::System => Takes(|args, ret| evaluator::system::reovim_system_output(args, ret, false)),
         F::Systemlist => {
             Takes(|args, ret| evaluator::system::reovim_system_output(args, ret, true))

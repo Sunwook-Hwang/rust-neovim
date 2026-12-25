@@ -149,9 +149,6 @@ mod c6b {
     e!(reovim_upcall_l4e_t_shellescape, (a: U, b: B, c: B) -> *mut u8, et::reovim_vim_strsave_shellescape(a, b, c));
     e!(reovim_upcall_l4e_t_strcase_save, (a: U, b: B) -> *mut u8, et::reovim_strcase_save(a, b));
     e!(reovim_upcall_l4e_t_f_charclass, (a: V, b: V, c: *const u64, d: crate::unicode::Property), et::reovim_f_charclass(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b.cast(), c, d));
-    e!(reovim_upcall_l4e_t_byteidx_common, (a: V, b: V, c: B), et::reovim_byteidx_common(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b.cast(), c));
-    e!(reovim_upcall_l4e_t_strchar_common, (a: V, b: V, c: B), et::reovim_strchar_common(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b.cast(), c));
-    e!(reovim_upcall_l4e_t_f_strwidth, (a: V, b: V, c: *const crate::unicode::WidthOptions, d: crate::unicode::Property, e: unsafe extern "C" fn(i32, i32, *mut i32) -> bool, f: B), et::reovim_f_strwidth(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b.cast(), c, d, e, f));
     e!(reovim_upcall_l4e_t_transstr, (a: U, b: B) -> *mut u8, et::reovim_transstr(a, b));
     e!(reovim_upcall_l4e_t_transchar_buf, () -> *mut u8, et::translate_buf());
     e!(reovim_upcall_l4e_t_chartab_init, () -> B, *et::initialized());
@@ -192,7 +189,6 @@ mod c6b {
     e!(reovim_upcall_l4e_v_check_ro, (a: N, b: U, c: usize) -> B, ee::reovim_var_check_ro(a, b, c));
     e!(reovim_upcall_l4e_p_do_unlet, (a: U, b: usize, c: B) -> N, ep2::reovim_do_unlet(a, b, c));
     e!(reovim_upcall_l4e_p_var_redir_str, (a: U, b: N), ep2::reovim_var_redir_str(a, b));
-    e!(reovim_upcall_l4e_p_f_string, (a: *mut crate::value::Value, b: *mut crate::value::Value), ep2::reovim_f_string(a, b));
     e!(reovim_upcall_l4e_p_tv_tostring, (a: *mut crate::value::Value, b: B) -> *mut u8, ep2::reovim_typval_tostring(a, b));
     e!(reovim_upcall_l4e_p_encode_list_write, (a: V, b: U, c: usize), ep2::reovim_encode_list_write(a, b, c));
     e!(reovim_upcall_l4e_p_get_v_event, (a: *mut SavedEvent) -> *mut crate::value::Dict, ep2::reovim_get_v_event(a));

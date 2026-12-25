@@ -3194,17 +3194,9 @@ parser_export!(eval_to_string_safe, reovim_eval_to_string_safe, (source:*mut u8,
 parser_export!(eval_foldexpr, reovim_eval_foldexpr, (window:*const c_void, prefix:*mut i32) -> i32);
 parser_export!(eval_foldtext, reovim_eval_foldtext, (window:*const c_void, output:*mut c_void) -> ());
 
-/// # Safety
-/// `args` is a live `Value` and `ret` is writable.
-pub unsafe extern "C-unwind" fn reovim_f_string(args: *mut Value, ret: *mut Value) {
-    // SAFETY: `args` is a live `Value` and `ret` is writable.
-    unsafe {
-        ValueMut::from_raw(ret).set_owned_string(encode_result(
-            &mut *args,
-            None,
-            EncodeKind::String,
-        ));
-    }
+/// `string()`.
+pub fn reovim_f_string(args: &mut [Value], ret: &mut Value) {
+    ret.set_owned_string(encode_result(&mut args[0], None, EncodeKind::String));
 }
 
 /// Pure Safe Rust parser for `->v:lua.<name>` method targets.

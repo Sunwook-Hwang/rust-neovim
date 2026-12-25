@@ -2704,29 +2704,18 @@ pub unsafe fn reovim_f_charclass(
     safe_tv::set_number(ret, i64::from(class));
 }
 
-/// # Safety
-/// `options`, `property`, and `breaks` must satisfy `reovim_string_cells` invariants.
-pub unsafe fn reovim_f_strwidth(
-    args: &mut [Value],
-    ret: &mut Value,
-    options: *const crate::unicode::WidthOptions,
-    property: crate::unicode::Property,
-    breaks: crate::grapheme::Break,
-    arabic: bool,
-) {
-    let s = super::safe_tv::get_string(&args[0]);
-    // SAFETY: `s` is NUL-terminated; `options`, `property`, and `breaks` are valid host arguments.
-    let width = unsafe {
-        crate::unicode::reovim_string_cells(
-            s.as_ptr().cast(),
-            0,
-            false,
-            options,
-            property,
-            breaks,
-            arabic,
+/// `strwidth()`.
+pub fn reovim_f_strwidth(args: &mut [Value], ret: &mut Value) {
+    let text = super::safe_tv::get_string(&args[0]).to_bytes();
+    let width = crate::value::mbyte::with_width_table(|table| {
+        crate::unicode::string_cells_slice::<false>(
+            text,
+            table,
+            reovim_base::utf8proc::unicode_property_bits,
+            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+            reovim_base::live_state::arabic_shaping(),
         )
-    };
+    });
     super::safe_tv::set_number(ret, width as i64);
 }
 
