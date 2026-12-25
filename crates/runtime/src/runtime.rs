@@ -198,52 +198,45 @@ fn reovim_stacktrace_push_item(
     line: i32,
     file: Option<&CStr>,
 ) {
-    // SAFETY: `list` is valid and `reovim_tv_dict_*` / `reovim_tv_list_append_tv` operate on main-thread `Dict`/`List`.
-    unsafe {
-        let d = value::reovim_tv_dict_alloc_lock(2);
-        if let Some(name) = function_name {
-            value::reovim_tv_dict_add_func(
-                d,
-                c"funcref".as_ptr().cast(),
-                7,
-                name.as_ptr(),
-                name.len(),
-            );
+    let Some(d) = value::Dict::alloc_with_lock(2) else {
+        return;
+    };
+    if let Some(name) = function_name {
+        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        let name = &name[..end];
+        if d.add_owned(
+            b"funcref",
+            Value::new(TypedPayload::Func(value::duplicate_bytes(name))),
+        ) != 0
+            && let Ok(cstr) = std::ffi::CString::new(name)
+        {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(&cstr);
         }
-        if let Some(event) = event {
-            value::reovim_tv_dict_add_str_len(
-                d,
-                c"event".as_ptr().cast(),
-                5,
-                event.as_ptr().cast(),
-                -1,
-            );
-        }
-        value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, i64::from(line));
-        value::reovim_tv_dict_add_str_len(
-            d,
-            c"filepath".as_ptr().cast(),
-            8,
-            file.map_or(ptr::null(), |s| s.as_ptr().cast()),
-            -1,
-        );
-        let tv = Value::with_lock(TypedPayload::Dict(d), 1);
-        value::reovim_tv_list_append_tv(list, &tv);
     }
+    if let Some(event) = event {
+        d.add_allocated_string(b"event", value::duplicate_bytes(event.to_bytes()));
+    }
+    d.add_number(b"lnum", i64::from(line));
+    d.add_allocated_string(
+        b"filepath",
+        file.map_or(ptr::null_mut(), |s| value::duplicate_bytes(s.to_bytes())),
+    );
+    let tv = Value::with_lock(TypedPayload::Dict(d), 1);
+    list.append_clone(&tv);
 }
 
-pub(crate) fn reovim_stacktrace_create() -> *mut List {
+fn build_stacktrace() -> Option<&'static mut List> {
     // SAFETY: `exestack` is valid on the main thread.
     unsafe {
         let entries = core::slice::from_raw_parts(
             (*exestack.get()).data.cast::<StackEntry>(),
             (*exestack.get()).len as usize,
         );
-        let list = value::reovim_tv_list_alloc(entries.len() as isize);
+        let list = List::alloc_new(entries.len() as isize)?;
         for &entry in entries {
             match entry.kind {
                 1 => reovim_stacktrace_push_item(
-                    &mut *list,
+                    list,
                     None,
                     None,
                     entry.line,
@@ -273,7 +266,7 @@ pub(crate) fn reovim_stacktrace_create() -> *mut List {
                         )
                     };
                     reovim_stacktrace_push_item(
-                        &mut *list,
+                        list,
                         function_name,
                         event,
                         entry.line + ctx.line,
@@ -283,12 +276,17 @@ pub(crate) fn reovim_stacktrace_create() -> *mut List {
                 _ => {}
             }
         }
-        list
+        Some(list)
     }
 }
+
+pub(crate) fn reovim_stacktrace_create() -> *mut List {
+    build_stacktrace().map_or(ptr::null_mut(), |list| list)
+}
+
 pub fn reovim_f_getstacktrace(result: &mut Value) {
-    // SAFETY: `result` points to a valid output `Value`.
-    unsafe {
-        value::headers::reovim_header_list_result(result, reovim_stacktrace_create());
+    if let Some(list) = build_stacktrace() {
+        list.refs = list.refs.wrapping_add(1);
+        result.set_payload(TypedPayload::List(list));
     }
 }
