@@ -35,9 +35,6 @@ pub(super) use crate::value::mbyte::retired::utf_char2cells;
 pub(super) use crate::value::mbyte::retired::utf_ptr2cells;
 
 const BUF_B_CHARTAB: usize = 5592;
-const BUF_B_P_ISK: usize = 10448;
-const BUF_B_P_LISP: usize = 10544;
-use crate::options::ids::{K_OPT_ISFNAME, K_OPT_ISIDENT, K_OPT_ISPRINT};
 const K_OPT_DY_FLAG_UHEX: u32 = 0x4;
 const MAXCOL: i32 = i32::MAX;
 const CT_PRINT_CHAR: u8 = 0x10;
@@ -67,28 +64,6 @@ pub(super) fn transchar_charbuf_ptr() -> *mut u8 {
     TRANSCHAR_CHARBUF.with(core::cell::UnsafeCell::get).cast()
 }
 
-#[repr(transparent)]
-pub(super) struct TypeNamePtr(*const u8);
-// SAFETY: pointers refer to static NUL-terminated byte literals.
-unsafe impl Sync for TypeNamePtr {}
-
-pub(super) static TYPE_NAMES: [TypeNamePtr; 14] = [
-    TypeNamePtr(c"unknown".as_ptr().cast()),
-    TypeNamePtr(c"int".as_ptr().cast()),
-    TypeNamePtr(c"long int".as_ptr().cast()),
-    TypeNamePtr(c"long long int".as_ptr().cast()),
-    TypeNamePtr(c"signed size_t".as_ptr().cast()),
-    TypeNamePtr(c"unsigned int".as_ptr().cast()),
-    TypeNamePtr(c"unsigned long int".as_ptr().cast()),
-    TypeNamePtr(c"unsigned long long int".as_ptr().cast()),
-    TypeNamePtr(c"size_t".as_ptr().cast()),
-    TypeNamePtr(c"pointer".as_ptr().cast()),
-    TypeNamePtr(c"percent".as_ptr().cast()),
-    TypeNamePtr(c"char".as_ptr().cast()),
-    TypeNamePtr(c"string".as_ptr().cast()),
-    TypeNamePtr(c"float".as_ptr().cast()),
-];
-
 /// The option that says which characters are identifier (0), printable (1) or file name characters.
 pub(super) fn text_option(kind: i32) -> reovim_base::option_values::OptionTextRef {
     match kind {
@@ -100,21 +75,6 @@ pub(super) fn text_option(kind: i32) -> reovim_base::option_values::OptionTextRe
 
 pub(super) fn text_uhex() -> bool {
     reovim_base::editor_globals::DY_FLAGS.intersects(K_OPT_DY_FLAG_UHEX)
-}
-
-pub(super) unsafe extern "C" fn text_buffer_table(buffer: *mut c_void) -> *mut u64 {
-    // SAFETY: Caller supplies a live `buf_T*` whose `b_chartab` sits at `BUF_B_CHARTAB`.
-    unsafe { buffer.cast::<u8>().add(BUF_B_CHARTAB).cast::<u64>() }
-}
-
-pub(super) unsafe extern "C" fn text_buffer_keyword(buffer: *mut c_void) -> *const u8 {
-    // SAFETY: Caller supplies a live `buf_T*` whose `b_p_isk` sits at `BUF_B_P_ISK`.
-    unsafe { *(buffer.cast::<u8>().add(BUF_B_P_ISK).cast::<*const u8>()) }
-}
-
-pub(super) unsafe extern "C" fn text_buffer_lisp(buffer: *mut c_void) -> bool {
-    // SAFETY: Caller supplies a live `buf_T*` whose `b_p_lisp` sits at `BUF_B_P_LISP`.
-    unsafe { *(buffer.cast::<u8>().add(BUF_B_P_LISP).cast::<i32>()) != 0 }
 }
 
 pub(super) use crate::filesystem::buffered::errno_ptr as text_errno;
@@ -172,24 +132,6 @@ macro_rules! entry {
     };
 }
 
-entry!(internal "init_chartab", entry_init_chartab, () -> i32,
-    reovim_buf_init_chartab((*curbuf()).cast(), true));
-entry!(internal "buf_init_chartab", entry_buf_init_chartab, (buf: *mut c_void, global: bool) -> i32,
-    reovim_buf_init_chartab(buf, global));
-entry!(internal "check_isopt", entry_check_isopt, (var: *mut u8) -> i32,
-    reovim_parse_isopt(var, ptr::null_mut(), true));
-entry!(internal "trans_characters", entry_trans_characters, (buf: *mut u8, bufsize: i32) -> (),
-    reovim_trans_characters(buf, bufsize));
-entry!(internal "transstr_len", entry_transstr_len, (s: *const u8, untab: bool) -> usize,
-    reovim_transstr_len(s, untab));
-entry!(internal "transstr_buf", entry_transstr_buf,
-    (s: *const u8, slen: isize, buf: *mut u8, buflen: usize, untab: bool) -> usize,
-    reovim_transstr_buf(s, slen, buf, buflen, untab));
-entry!(internal "transstr", entry_transstr, (s: *const u8, untab: bool) -> *mut u8,
-    reovim_transstr(s, untab));
-entry!(internal "str_foldcase", entry_str_foldcase,
-    (s: *mut u8, orglen: i32, buf: *mut u8, buflen: i32) -> *mut u8,
-    reovim_str_foldcase(s, orglen, buf, buflen));
 entry!(internal "transchar", entry_transchar, (c: i32) -> *mut u8,
     entry_transchar_buf((*curbuf()).cast_const().cast(), c));
 entry!("transchar_buf", entry_transchar_buf, (buf: *const c_void, c: i32) -> *mut u8,
@@ -201,10 +143,6 @@ crate::text::reovim_text_translate(
     reovim_base::typed_refs::buffer_file_format(reovim_base::typed_refs::LiveBuffer::from_raw(buf.cast_mut())),
     text_uhex(),
 ));
-entry!(internal "transchar_byte", entry_transchar_byte, (c: i32) -> *mut u8,
-    reovim_transchar_byte_buf((*curbuf()).cast(), c));
-entry!(internal "transchar_byte_buf", entry_transchar_byte_buf, (buf: *const c_void, c: i32) -> *mut u8,
-    reovim_transchar_byte_buf(buf, c));
 entry!("transchar_nonprint", entry_transchar_nonprint,
 (buf: *const c_void, charbuf: *mut u8, c: i32) -> (),
 crate::text::reovim_text_nonprint(
@@ -256,22 +194,12 @@ crate::unicode::reovim_isword(
 entry!("vim_iswordc_tab", entry_vim_iswordc_tab, (c: i32, chartab: *const u64) -> bool, {
     reovim_base::unicode::iswordc_tab(c, &*chartab.cast::<[u64; 4]>())
 });
-entry!(internal "vim_iswordc_buf", entry_vim_iswordc_buf, (c: i32, buf: *mut c_void) -> bool,
-crate::unicode::reovim_isword(
-    c,
-    buf.cast::<u8>().add(BUF_B_CHARTAB).cast(),
-    crate::value::mbyte::retired::reovim_unicode_property,
-));
 entry!(internal "vim_iswordp", entry_vim_iswordp, (p: *const u8) -> bool,
     reovim_vim_iswordp_buf(p, (*curbuf()).cast()));
-entry!(internal "vim_iswordp_buf", entry_vim_iswordp_buf, (p: *const u8, buf: *mut c_void) -> bool,
-    reovim_vim_iswordp_buf(p, buf));
 entry!("vim_isfilec", entry_vim_isfilec, (c: i32) -> bool,
     crate::text::reovim_text_chartab(c, G_CHARTAB.get().cast_const().cast(), CT_FNAME_CHAR, true));
 entry!("vim_is_fname_char", entry_vim_is_fname_char, (c: i32) -> bool,
     crate::text::reovim_text_fname(c, G_CHARTAB.get().cast_const().cast()));
-entry!(internal "vim_isfilec_or_wc", entry_vim_isfilec_or_wc, (c: i32) -> bool,
-    reovim_vim_isfilec_or_wc(c));
 entry!("vim_isprintc", entry_vim_isprintc, (c: i32) -> bool, {
     if c < 0x100 {
         return c > 0 && ((*G_CHARTAB.get())[c as usize] & CT_PRINT_CHAR) != 0;
@@ -284,19 +212,6 @@ entry!(internal "getwhitecols", entry_getwhitecols, (p: *const u8) -> isize,
     crate::text::reovim_text_white_columns(p));
 entry!("skiptowhite_esc", entry_skiptowhite_esc, (p: *const u8) -> *mut u8,
     crate::text::reovim_text_skip_escaped(p));
-entry!(internal "skip_to_newline", entry_skip_to_newline, (p: *const u8) -> *mut u8,
-    crate::text::reovim_text_to_newline(p));
-entry!(internal "try_getdigits", entry_try_getdigits, (pp: *mut *mut u8, nr: *mut i64) -> bool,
-    reovim_try_getdigits(pp, nr));
-entry!(internal "getdigits", entry_getdigits, (pp: *mut *mut u8, strict: bool, def: i64) -> i64,
-    reovim_getdigits(pp, strict, def));
-entry!(internal "getdigits_int", entry_getdigits_int, (pp: *mut *mut u8, strict: bool, def: i32) -> i32,
-    reovim_getdigits_int(pp, strict, def));
-entry!(internal "getdigits_long", entry_getdigits_long,
-    (pp: *mut *mut u8, strict: bool, def: core::ffi::c_long) -> core::ffi::c_long,
-    reovim_getdigits_long(pp, strict, def));
-entry!(internal "getdigits_int32", entry_getdigits_int32, (pp: *mut *mut u8, strict: bool, def: i32) -> i32,
-    reovim_getdigits_int32(pp, strict, def));
 entry!("vim_isblankline", entry_vim_isblankline, (lbuf: *mut u8) -> bool,
     crate::text::reovim_text_blank(lbuf));
 entry!("vim_str2nr", entry_vim_str2nr,
