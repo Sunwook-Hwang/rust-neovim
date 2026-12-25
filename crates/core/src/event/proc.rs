@@ -1,16 +1,16 @@
 //! Process lifetime, wait/kill policy and exit event sequencing.
 use super::{
+    libuv_proc_host,
     loop_state::{self, LiveEventLoop, read, write},
     multiqueue as q, proc_host, rstream_host, runtime as event_runtime, stream, stream_host,
 };
 use crate::runtime_rs::uv::legacy;
 use crate::{allocation::reovim_xrealloc, os_shell::reovim_shell_free_argv};
 use core::{
+    cell::{Cell, UnsafeCell},
     ffi::c_void,
-    marker::PhantomData,
-    mem,
-    ptr::{self, NonNull},
-    slice,
+    mem::{self, MaybeUninit, offset_of},
+    ptr, slice,
 };
 use reovim_base::typed_refs::TypedRef;
 
@@ -46,66 +46,140 @@ impl ProcKind {
     }
 }
 
-/// Borrowed typed handle over a live native `Proc`.
-#[derive(Clone, Copy)]
-pub(crate) struct LiveProc<'a> {
-    ptr: NonNull<c_void>,
-    _life: PhantomData<&'a mut c_void>,
+pub(crate) type Internal = unsafe extern "C" fn(*mut c_void);
+type Exit = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
+
+#[repr(C)]
+pub(crate) struct NativeProc {
+    pub(crate) kind: Cell<i32>,
+    _pad0: i32,
+    pub(crate) loop_: Cell<*mut c_void>,
+    pub(crate) data: Cell<*mut c_void>,
+    pub(crate) pid: Cell<i32>,
+    pub(crate) status: Cell<i32>,
+    pub(crate) refcount: Cell<i32>,
+    pub(crate) exit_signal: Cell<u8>,
+    _pad1: [u8; 3],
+    pub(crate) stopped_time: Cell<u64>,
+    pub(crate) cwd: Cell<*mut c_void>,
+    pub(crate) argv: Cell<*mut c_void>,
+    pub(crate) exepath: Cell<*mut c_void>,
+    pub(crate) env: Cell<*mut c_void>,
+    input: UnsafeCell<[MaybeUninit<u8>; 400]>,
+    out: UnsafeCell<[MaybeUninit<u8>; 464]>,
+    err: UnsafeCell<[MaybeUninit<u8>; 464]>,
+    pub(crate) cb: Cell<Option<Exit>>,
+    _pad2: [MaybeUninit<u8>; 8],
+    pub(crate) internal_exit_cb: Cell<Option<Internal>>,
+    pub(crate) internal_close_cb: Cell<Option<Internal>>,
+    pub(crate) closed: Cell<bool>,
+    pub(crate) detach: Cell<bool>,
+    pub(crate) overlapped: Cell<bool>,
+    pub(crate) fwd_err: Cell<bool>,
+    pub(crate) noinherit: Cell<bool>,
+    _pad3: [u8; 3],
+    pub(crate) events: Cell<*mut q::Queue>,
 }
 
-impl<'a> LiveProc<'a> {
-    /// # Safety
-    /// If non-null, `ptr` must point to a live `Proc` for `'a`.
-    #[inline(always)]
-    pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
-        NonNull::new(ptr).map(|ptr| Self {
-            ptr,
-            _life: PhantomData,
-        })
+const _: () = {
+    assert!(mem::size_of::<NativeProc>() == 1456 && mem::align_of::<NativeProc>() == 8);
+    assert!(offset_of!(NativeProc, kind) == proc_host::KIND);
+    assert!(offset_of!(NativeProc, loop_) == proc_host::LOOP);
+    assert!(offset_of!(NativeProc, data) == proc_host::DATA);
+    assert!(offset_of!(NativeProc, pid) == proc_host::PID);
+    assert!(offset_of!(NativeProc, status) == proc_host::STATUS);
+    assert!(offset_of!(NativeProc, refcount) == proc_host::REFCOUNT);
+    assert!(offset_of!(NativeProc, exit_signal) == proc_host::EXIT_SIGNAL);
+    assert!(offset_of!(NativeProc, stopped_time) == proc_host::STOPPED_TIME);
+    assert!(offset_of!(NativeProc, cwd) == libuv_proc_host::PROC_CWD);
+    assert!(offset_of!(NativeProc, argv) == proc_host::ARGV);
+    assert!(offset_of!(NativeProc, exepath) == libuv_proc_host::PROC_EXEPATH);
+    assert!(offset_of!(NativeProc, env) == libuv_proc_host::PROC_ENV);
+    assert!(offset_of!(NativeProc, input) == proc_host::INPUT);
+    assert!(offset_of!(NativeProc, out) == proc_host::OUT);
+    assert!(offset_of!(NativeProc, err) == proc_host::ERR);
+    assert!(offset_of!(NativeProc, cb) == proc_host::CB);
+    assert!(offset_of!(NativeProc, internal_exit_cb) == proc_host::INTERNAL_EXIT_CB);
+    assert!(offset_of!(NativeProc, internal_close_cb) == proc_host::INTERNAL_CLOSE_CB);
+    assert!(offset_of!(NativeProc, closed) == proc_host::CLOSED);
+    assert!(offset_of!(NativeProc, detach) == proc_host::DETACH);
+    assert!(offset_of!(NativeProc, fwd_err) == proc_host::FWD_ERR);
+    assert!(offset_of!(NativeProc, events) == proc_host::EVENTS);
+};
+
+mod sealed {
+    use super::NativeProc;
+    use core::{ffi::c_void, ptr::NonNull};
+
+    /// Borrowed typed handle over a live native `Proc`.
+    #[derive(Clone, Copy)]
+    pub(crate) struct LiveProc<'a> {
+        inner: &'a NativeProc,
     }
 
+    impl<'a> LiveProc<'a> {
+        /// # Safety
+        /// If non-null, `ptr` must point to a live `NativeProc` for `'a`.
+        #[inline(always)]
+        pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+            NonNull::new(ptr.cast::<NativeProc>()).map(|p| Self {
+                // SAFETY: Caller guarantees `ptr` points to a live `NativeProc` for `'a`.
+                inner: unsafe { &*p.as_ptr() },
+            })
+        }
+
+        #[inline(always)]
+        pub(crate) const fn raw(self) -> &'a NativeProc {
+            self.inner
+        }
+    }
+}
+pub(crate) use sealed::LiveProc;
+
+impl<'a> LiveProc<'a> {
     #[inline(always)]
     pub(crate) fn as_ptr(self) -> *mut c_void {
-        self.ptr.as_ptr()
+        ptr::from_ref(self.raw()).cast_mut().cast()
     }
 
     #[inline(always)]
     fn field_ptr(self, offset: usize) -> *mut c_void {
-        self.ptr.as_ptr().cast::<u8>().wrapping_add(offset).cast()
+        self.as_ptr().cast::<u8>().wrapping_add(offset).cast()
     }
 
     #[inline(always)]
     pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
-        // SAFETY: `LiveProc<'a>` guarantees `self.ptr` is a live `Proc`.
-        unsafe { read(self.ptr.as_ptr(), offset) }
+        // SAFETY: `LiveProc<'a>` guarantees `self` is a live `Proc`.
+        unsafe { read(self.as_ptr(), offset) }
     }
 
     #[inline(always)]
     pub(crate) fn write_field<T>(self, offset: usize, value: T) {
-        // SAFETY: `LiveProc<'a>` guarantees `self.ptr` is a live writable `Proc`.
-        unsafe { write(self.ptr.as_ptr(), offset, value) }
+        // SAFETY: `LiveProc<'a>` guarantees `self` is a live writable `Proc`.
+        unsafe { write(self.as_ptr(), offset, value) }
     }
 
     #[inline(always)]
     fn kind(self) -> Option<ProcKind> {
-        ProcKind::from_raw(self.read_field(proc_host::KIND))
+        ProcKind::from_raw(self.raw().kind.get())
     }
 
     #[inline(always)]
     fn inc_ref(self) {
-        let next = self.read_field::<i32>(proc_host::REFCOUNT).wrapping_add(1);
-        self.write_field(proc_host::REFCOUNT, next);
+        let r = &self.raw().refcount;
+        r.set(r.get().wrapping_add(1));
     }
 
     #[inline(always)]
     fn dec_ref(self) -> i32 {
-        let next = self.read_field::<i32>(proc_host::REFCOUNT).wrapping_sub(1);
-        self.write_field(proc_host::REFCOUNT, next);
+        let r = &self.raw().refcount;
+        let next = r.get().wrapping_sub(1);
+        r.set(next);
         next
     }
 
     #[inline(always)]
-    fn stream(self, offset: usize) -> Option<stream::LiveStream<'a>> {
+    pub(crate) fn stream(self, offset: usize) -> Option<stream::LiveStream<'a>> {
         // SAFETY: `LiveProc<'a>` guarantees embedded stdio `Stream` storage at `offset`.
         unsafe { stream::LiveStream::from_raw(self.field_ptr(offset)) }
     }
@@ -113,12 +187,9 @@ impl<'a> LiveProc<'a> {
     #[inline(always)]
     fn loop_handle(self) -> Option<LiveEventLoop<'a>> {
         // SAFETY: `LiveProc<'a>` guarantees its `loop` pointer is a live `Loop`.
-        unsafe { LiveEventLoop::from_raw(self.read_field(proc_host::LOOP)) }
+        unsafe { LiveEventLoop::from_raw(self.raw().loop_.get()) }
     }
 }
-
-type Internal = unsafe extern "C" fn(*mut c_void);
-type Exit = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
 
 fn advance_wait_remaining(remaining: i64, before_ns: u64, now_ns: u64) -> Option<i64> {
     if remaining == 0 {
