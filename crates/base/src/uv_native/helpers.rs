@@ -16,7 +16,7 @@ use std::os::unix::fs::FileTypeExt;
 use crate::ffi::libc_ext;
 
 const EINVAL: i32 = 22;
-const UV_NONBLOCK_PIPE: i32 = 64;
+pub(super) const UV_NONBLOCK_PIPE: i32 = 64;
 
 const F_GETFD: c_int = 1;
 const F_SETFD: c_int = 2;
@@ -147,7 +147,7 @@ pub unsafe fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32 {
     0
 }
 
-fn pipe_owned(read_flags: i32, write_flags: i32) -> Result<[OwnedFd; 2], i32> {
+pub(super) fn pipe_owned(read_flags: i32, write_flags: i32) -> Result<[OwnedFd; 2], i32> {
     if (read_flags & !UV_NONBLOCK_PIPE) != 0 || (write_flags & !UV_NONBLOCK_PIPE) != 0 {
         return Err(-EINVAL);
     }

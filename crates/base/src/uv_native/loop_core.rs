@@ -7,10 +7,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::AsRawFd;
 use std::sync::{Arc, Mutex};
-
-use crate::ffi::libc_ext;
 
 use super::callbacks::{NativeAsync, NativeCheck, NativeIdle, NativePrepare};
 use super::handle::{HANDLE_CLOSED, NativeHandleHeader};
@@ -26,17 +24,9 @@ const UV_RUN_DEFAULT: i32 = 0;
 const UV_RUN_ONCE: i32 = 1;
 const UV_RUN_NOWAIT: i32 = 2;
 
+#[cfg(test)]
 const UV_METRICS_IDLE_TIME: i32 = 1;
 const TOKEN_WAKEUP: usize = usize::MAX;
-
-#[cfg(target_os = "macos")]
-const O_NONBLOCK: c_int = 0x0004;
-#[cfg(target_os = "linux")]
-const O_NONBLOCK: c_int = 0o4000;
-const F_GETFL: c_int = 3;
-const F_SETFL: c_int = 4;
-const F_SETFD: c_int = 2;
-const FD_CLOEXEC: c_int = 1;
 
 pub struct Completion {
     pub req: usize,
@@ -311,22 +301,11 @@ impl Default for NativeWorkReq {
 }
 
 fn create_nonblock_pipe() -> Result<(File, File), i32> {
-    let mut fds = [0 as c_int; 2];
-    // SAFETY: `pipe` initializes `fds[0..2]`; we immediately configure `FD_CLOEXEC`/`O_NONBLOCK`
-    // and transfer ownership of both fresh descriptors to `File`.
-    unsafe {
-        if libc_ext::pipe(fds.as_mut_ptr()) != 0 {
-            return Err(-EINVAL);
-        }
-        for fd in fds {
-            let _ = libc_ext::fcntl(fd, F_SETFD, FD_CLOEXEC);
-            let flags = libc_ext::fcntl(fd, F_GETFL, 0);
-            if flags >= 0 {
-                let _ = libc_ext::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-            }
-        }
-        Ok((File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])))
-    }
+    let [rd, wr] = super::helpers::pipe_owned(
+        super::helpers::UV_NONBLOCK_PIPE,
+        super::helpers::UV_NONBLOCK_PIPE,
+    )?;
+    Ok((File::from(rd), File::from(wr)))
 }
 
 impl NativeLoop {
@@ -390,6 +369,17 @@ impl NativeLoop {
     #[cfg(test)]
     pub fn timer_heap_len(&self) -> usize {
         self.inner().timers.len()
+    }
+
+    #[cfg(test)]
+    fn configure_option(&mut self, option: i32) -> i32 {
+        match option {
+            UV_METRICS_IDLE_TIME => {
+                self.inner_mut().track_idle_time = true;
+                0
+            }
+            _ => -EINVAL,
+        }
     }
 
     pub fn inc_active_handles(&mut self) {
@@ -848,25 +838,6 @@ pub unsafe fn uv_walk(
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub unsafe fn uv_loop_configure_option(loop_: *mut c_void, option: i32) -> i32 {
-    if loop_.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller supplies an initialized `NativeLoop`.
-    unsafe {
-        let lp = &mut *loop_.cast::<NativeLoop>();
-        match option {
-            UV_METRICS_IDLE_TIME => {
-                lp.inner_mut().track_idle_time = true;
-                0
-            }
-            _ => -EINVAL,
-        }
-    }
-}
-
-/// # Safety
-/// `loop_` must point to an initialized `NativeLoop`.
 pub unsafe fn uv_metrics_idle_time(loop_: *mut c_void) -> u64 {
     if loop_.is_null() {
         return 0;
@@ -1057,6 +1028,9 @@ mod tests {
 
         // SAFETY: All stack handles outlive `uv_run` and `uv_loop_close`.
         unsafe {
+            assert_eq!(uv_loop_init((&raw mut lp).cast()), 0);
+            assert_eq!(lp.configure_option(UV_METRICS_IDLE_TIME), 0);
+
             let lp_ptr = (&raw mut lp).cast::<c_void>();
             let timer_ptr = (&raw mut timer).cast::<c_void>();
             let idle_ptr = (&raw mut idle).cast::<c_void>();
@@ -1065,8 +1039,6 @@ mod tests {
             let async_ptr = (&raw mut async_h).cast::<c_void>();
             let work_ptr = (&raw mut work).cast::<c_void>();
 
-            assert_eq!(uv_loop_init(lp_ptr), 0);
-            assert_eq!(uv_loop_configure_option(lp_ptr, UV_METRICS_IDLE_TIME), 0);
             assert!(uv_backend_fd(lp_ptr) >= 0);
 
             assert_eq!(uv_timer_init(lp_ptr, timer_ptr), 0);
