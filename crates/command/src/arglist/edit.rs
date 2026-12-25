@@ -150,12 +150,11 @@ fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
                 if reovim_vim_regexec_string(&mut m, item, 0, false) {
                     found = true;
                     delete_range(j, j + 1, h);
-                    let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                        *crate::value::window::host::current_win(),
-                    )
-                    .field(reovim_state::typed_refs::win::ARG_INDEX);
-                    if *index > j {
-                        *index -= 1;
+                    if let Some(mut win) = crate::value::window::host::curwin_live_mut() {
+                        let index = win.read(reovim_state::typed_refs::win::ARG_INDEX);
+                        if index > j {
+                            win.write(reovim_state::typed_refs::win::ARG_INDEX, index - 1);
+                        }
                     }
                 } else {
                     j += 1;
@@ -184,9 +183,9 @@ pub(super) fn reovim_arglist_edit(
         }
         let mut escaped = true;
         if action == ArglistAction::Add && *text == 0 {
-            let curbuf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
-            );
+            let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+                return 0;
+            };
             if curbuf
                 .read(reovim_state::typed_refs::buf::FULL_NAME)
                 .is_null()

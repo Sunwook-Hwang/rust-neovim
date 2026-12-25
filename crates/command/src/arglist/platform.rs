@@ -3,22 +3,15 @@ use super::{Host, list_of, retired};
 use crate::allocation::{reovim_xmalloc, reovim_xstrdup};
 use core::ptr;
 
-pub(crate) fn reovim_arglist_expand_startup(
-    numbers: *const i32,
-    number_count: i32,
-    suffixes: *mut *mut u8,
-    empty: *mut u8,
-    h: &Host,
-) {
-    // SAFETY: Startup arglist and `suffixes` option pointer are live on the editor main thread.
+pub(crate) fn reovim_arglist_expand_startup(numbers: *const i32, number_count: i32, h: &Host) {
+    let _suffixes = reovim_base::option_values::SUFFIXES.blank();
+    // SAFETY: Startup arglist is live on the editor main thread.
     unsafe {
-        let saved = *suffixes;
         let global = h.global;
         let old =
             reovim_xmalloc(size_of::<*mut u8>() * (*global).entries.len as usize).cast::<*mut u8>();
-        *suffixes = empty;
         for (i, item) in (*global).entries().iter().enumerate() {
-            *old.add(i) = reovim_xstrdup(item.name);
+            *old.add(i) = reovim_xstrdup(item.name_ptr());
         }
         let count = (*global).entries.len;
         let mut expanded = ptr::null_mut();
@@ -35,7 +28,6 @@ pub(crate) fn reovim_arglist_expand_startup(
             retired::alist_set(global, n, expanded, 1, numbers, number_count);
             crate::paths::native::free_wild(count, old);
         }
-        *suffixes = saved;
     }
 }
 
