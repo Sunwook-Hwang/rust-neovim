@@ -2,13 +2,21 @@
 use super::*;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as buffer;
 use crate::value::arg_check::ArgType;
-use crate::value::{UNKNOWN, Value, ValueMut};
+use crate::value::{UNKNOWN, Value, ValueMut, ValueRef};
 use reovim_features::safe_facade::{DictRef, ListRef, TypvalKind, TypvalRef};
 
 fn get_cstr<'a>(tv: TypvalRef<'a>, buf: &'a mut [u8; 65]) -> Option<&'a CStr> {
-    let ptr = tv.to_cstr_ptr(buf)?;
-    // SAFETY: `to_cstr_ptr` returns a non-null NUL-terminated string backed by `tv` or `buf` for `'a`.
-    Some(unsafe { CStr::from_ptr(ptr.cast()) })
+    if tv.kind() == TypvalKind::String {
+        return Some(tv.as_raw().as_text().unwrap_or(c""));
+    }
+    let mut tmp = [0u8; 65];
+    let bytes = ValueRef::from_value(tv.as_raw()).str_bytes(&mut tmp)?;
+    if bytes.len() >= buf.len() {
+        return None;
+    }
+    buf[..bytes.len()].copy_from_slice(bytes);
+    buf[bytes.len()] = 0;
+    CStr::from_bytes_until_nul(&buf[..=bytes.len()]).ok()
 }
 
 fn resolve_buffer_arg(tv: &mut Value) -> Option<BufferRef> {
@@ -22,8 +30,7 @@ fn resolve_buffer(tv: TypvalRef<'_>) -> Option<BufferRef> {
 }
 
 fn get_lnum(tv: TypvalRef<'_>) -> i32 {
-    // SAFETY: `tv` is a live `Value` reference on the main editor thread.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(tv.as_raw()) }
+    reovim_expr::value::expression::tv_get_lnum(tv.as_raw())
 }
 
 fn check_str_arg(args: &[Value], index: usize) -> bool {
