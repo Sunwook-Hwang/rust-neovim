@@ -4256,13 +4256,32 @@ impl MpackParser {
         }
     }
 }
-#[repr(C)]
-pub struct ListReader {
-    list: *const List,
-    /// The index of the value that is read.
-    at: usize,
-    offset: usize,
-    len: usize,
+/// The text of a List of Strings: a NL between its lines, and a NUL for each NL in them.
+struct ListReader<'a, I: Iterator<Item = &'a Value>> {
+    lines: core::iter::Peekable<I>,
+    /// What is left of the line that is read.
+    rest: &'a [u8],
+}
+impl<'a, I: Iterator<Item = &'a Value>> ListReader<'a, I> {
+    /// Fills `out` and gives the number of bytes, and whether there are more. `None` when a value
+    /// of the List is no String.
+    fn read(&mut self, out: &mut [u8]) -> Option<(usize, bool)> {
+        let mut used = 0;
+        loop {
+            let copied = parser::copy_vim_line_chunk(self.rest, &mut out[used..]);
+            self.rest = &self.rest[copied..];
+            used += copied;
+            if used == out.len() {
+                return Some((used, !self.rest.is_empty() || self.lines.peek().is_some()));
+            }
+            let Some(next) = self.lines.next() else {
+                return Some((used, false));
+            };
+            out[used] = b'\n';
+            used += 1;
+            self.rest = TypvalRef::from_ref(next).as_str_bytes()?;
+        }
+    }
 }
 pub fn reovim_f_msgpackparse(args: &mut [Value], ret: &mut Value) {
     if !matches!(args[0].kind, LIST | BLOB) {
@@ -4320,20 +4339,18 @@ fn msgpackparse_unpack_blob(blob_val: &Value, output: &mut ListMut<'_>) {
     }
 }
 fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
-    let Some(first_item) = safe_tv::list_values(list_val).next() else {
+    let mut lines = safe_tv::list_values(list_val).peekable();
+    let Some(first_item) = lines.next() else {
         return;
     };
-    if first_item.kind != STRING {
+    let Some(rest) = TypvalRef::from_ref(first_item).as_str_bytes() else {
         safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"List item is not a string");
         return;
-    }
-    let Some(list) = TypvalRef::from_ref(list_val).as_list_ptr() else {
-        return;
     };
+    let mut reader = ListReader { lines, rest };
+    let mut block = [0u8; 4096];
     // SAFETY: parser and token storage stay on the stack; partial read/parse states retain the same compaction and cleanup branches.
     unsafe {
-        let mut reader = eval_host::list_reader_init(list);
-        let buffer = crate::allocation::reovim_alloc_block().cast::<u8>();
         let mut size = 0usize;
         let mut current = empty_value();
         let mut parser = MpackParser::empty();
@@ -4345,19 +4362,16 @@ fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
         let mut status = 0;
         let mut read_failed = false;
         loop {
-            let mut read = 0;
-            let result =
-                eval_host::list_read(&mut reader, buffer.add(size), 4096 - size, &mut read);
-            if result == 0 {
+            let Some((read, more)) = reader.read(&mut block[size..]) else {
                 safe_tv::emit_string_error(
                     c"E475: Invalid argument: %s",
                     c"List item is not a string",
                 );
                 read_failed = true;
                 break;
-            }
+            };
             size += read;
-            let mut p = buffer.cast_const();
+            let mut p = block.as_ptr();
             while size != 0 {
                 status = crate::value::expression::evaluator::vars::retired::reovim_evaluator_parse_value(
                     ptr::addr_of_mut!(parser).cast(),
@@ -4371,13 +4385,12 @@ fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
                     break;
                 }
             }
-            if result == 1 {
+            if !more {
                 break;
             }
             if status == 1 {
-                if size != 0 && p > buffer.cast_const() {
-                    ptr::copy(p, buffer, size);
-                }
+                let parsed = p.offset_from(block.as_ptr()) as usize;
+                block.copy_within(parsed..parsed + size, 0);
             } else if status != 0 {
                 break;
             }
@@ -4388,7 +4401,6 @@ fn msgpackparse_unpack_list(list_val: &Value, output: &mut ListMut<'_>) {
             );
             emsg_mpack_error(status);
         }
-        eval_host::free_block(buffer.cast());
     }
 }
 #[inline]
@@ -5335,9 +5347,6 @@ pub mod eval_host {
     pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
     pub(crate) use parser::reovim_check_luafunc_name as lua_name_check;
     pub(crate) use parser::reovim_encode_tv2string as encode_string;
-    pub(crate) use parser::{
-        reovim_encode_init_lrstate as list_reader_init, reovim_encode_read_from_list as list_read,
-    };
     pub(crate) use userfunc::reovim_user_emsg_funcname as function_error;
     pub(crate) use userfunc::reovim_user_translated_function_exists as translated_exists;
 }

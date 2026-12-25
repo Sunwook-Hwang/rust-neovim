@@ -55,9 +55,7 @@ struct ConversionStack {
 pub use super::super::{
     reovim_encode_blob_write as retired_encode_blob_write,
     reovim_encode_check_json_key as retired_encode_check_json_key,
-    reovim_encode_init_lrstate as retired_encode_init_lrstate,
     reovim_encode_list_write as retired_encode_list_write,
-    reovim_encode_read_from_list as retired_encode_read_from_list,
     reovim_encode_tv2echo as retired_encode_tv2echo,
     reovim_encode_tv2json as retired_encode_tv2json,
     reovim_encode_tv2string as retired_encode_tv2string,

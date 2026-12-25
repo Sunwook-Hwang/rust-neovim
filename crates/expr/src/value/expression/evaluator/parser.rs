@@ -2513,22 +2513,6 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
         }
     }
 });
-parser!(encode_init_lrstate, (e, list:*const List)->ListReader, {
-    // SAFETY: `list` is a non-empty live `List` whose first item holds a `STRING` `Value`.
-    unsafe {
-        let _ = e;
-        let len = (*list)
-            .front()
-            .and_then(|first| TypvalRef::from_ref(first).as_nonnull_str_bytes())
-            .map_or(0, <[u8]>::len);
-        ListReader {
-            list,
-            at: 0,
-            offset: 0,
-            len,
-        }
-    }
-});
 /// Pure Safe Rust copy of up to `min(src.len(), dst.len())` bytes from `src` into `dst`,
 /// translating Vim's internal `\n` (`0x0a`) line-embedded NUL representation back to `0x00`.
 #[inline]
@@ -2540,51 +2524,6 @@ pub fn copy_vim_line_chunk(src: &[u8], dst: &mut [u8]) -> usize {
     n
 }
 
-parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capacity:usize, read:*mut usize)->i32, {
-    // SAFETY: `state` is an initialized `ListReader`, `output` is writable for `capacity` bytes, `read` is writable.
-    unsafe {
-        let _ = e;
-        let out_buf = core::slice::from_raw_parts_mut(output, capacity);
-        let mut used = 0usize;
-        while used < capacity {
-            if (*state).offset < (*state).len {
-                let line_bytes = (*(*state).list)
-                    .items
-                    .get((*state).at)
-                    .and_then(|line| TypvalRef::from_ref(line).as_nonnull_str_bytes())
-                    .unwrap_or(&[]);
-                let end = (*state).len.min(line_bytes.len());
-                let copied = copy_vim_line_chunk(
-                    &line_bytes[(*state).offset..end],
-                    &mut out_buf[used..],
-                );
-                (*state).offset += copied;
-                used += copied;
-            }
-            if used < capacity {
-                (*state).at += 1;
-                let Some(next) = (*(*state).list).items.get((*state).at) else {
-                    *read = used;
-                    return 1;
-                };
-                out_buf[used] = b'\n';
-                used += 1;
-                let Some(next_bytes) = TypvalRef::from_ref(next).as_str_bytes() else {
-                    *read = used;
-                    return 0;
-                };
-                (*state).offset = 0;
-                (*state).len = next_bytes.len();
-            }
-        }
-        *read = capacity;
-        if (*state).offset < (*state).len || (*state).at + 1 < (*(*state).list).items.len() {
-            2
-        } else {
-            1
-        }
-    }
-});
 /// Pure Safe Rust encoder for a list of Vimscript lines into `\n`-separated bytes
 /// (translating internal `\n` to `\0`). Returns `None` if any item is not a `STRING`.
 pub(super) fn encode_vim_list_ref_to_vec(list: ListRef<'_>) -> Option<Vec<u8>> {
@@ -3191,8 +3130,6 @@ pub extern "C-unwind" fn reovim_var_redir_stop() {
 parser_export!(fname_trans_sid, reovim_fname_trans_sid, (name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8);
 parser_export!(deref_func_name, reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
 parser_export!(encode_list_write, reovim_encode_list_write, (data:*mut c_void, source:*const u8, len:usize) -> ());
-parser_export!(encode_init_lrstate, reovim_encode_init_lrstate, (list:*const List) -> ListReader);
-parser_export!(encode_read_from_list, reovim_encode_read_from_list, (state:*mut ListReader, output:*mut u8, capacity:usize, read:*mut usize) -> i32);
 parser_export!(eval_to_string_safe, reovim_eval_to_string_safe, (source:*mut u8, sandbox:bool, simple:bool) -> *mut u8);
 parser_export!(eval_foldexpr, reovim_eval_foldexpr, (window:*const c_void, prefix:*mut i32) -> i32);
 parser_export!(eval_foldtext, reovim_eval_foldtext, (window:*const c_void, output:*mut c_void) -> ());
