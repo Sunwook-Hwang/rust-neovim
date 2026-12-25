@@ -115,6 +115,7 @@ c!(
     (V, N, N, N, N, isize, N, N, isize, N)
 );
 c!(reovim_upcall_l4d_em_splice_cols, (V, N, N, N, N, N));
+c!(reovim_upcall_l4d_em_replace_bytes, (N, N, N));
 c!(reovim_upcall_l4d_em_adjust, (V, N, N, N, N, N));
 c!(
     reovim_upcall_l4d_em_apply_undo,

@@ -509,7 +509,9 @@ impl JoinLineBuilder {
 
 /// Result of assembling a block-mode replacement line in `op_replace`.
 struct BlockReplaceLine {
-    line: XmallocLineBuf,
+    /// Takes the place of the bytes from the text column to `end`.
+    text: Vec<u8>,
+    end: usize,
     /// Trailing split line (NUL-terminated) when replacing with a literal CR/NL split.
     split_tail: Option<Vec<u8>>,
     newrows: i32,
@@ -531,48 +533,31 @@ struct BlockReplaceSpec<'a> {
 
 /// Pure Safe Rust builder for block-mode `op_replace` lines.
 fn build_block_replace_line(spec: BlockReplaceSpec<'_>) -> BlockReplaceLine {
-    let prefix_end = spec.textcol.min(spec.old_line.len());
-    let tail_start = (spec.textcol + spec.textlen).min(spec.old_line.len());
-    let tail = &spec.old_line[tail_start..];
-    let repeat_count = spec.num_chars.max(0) as usize;
-
+    let mut text = vec![b' '; spec.startspaces];
     if spec.replace_chars {
-        let mut out = XmallocLineBuf::with_capacity(
-            prefix_end
-                + spec.startspaces
-                + repeat_count * spec.replacement_char.len()
-                + if spec.is_short {
-                    0
-                } else {
-                    spec.endspaces + tail.len()
-                },
-        );
-        out.push_slice(&spec.old_line[..prefix_end]);
-        out.push_repeat(b' ', spec.startspaces);
-        for _ in 0..repeat_count {
-            out.push_slice(spec.replacement_char);
-        }
-        let newp_len = out.len() + if spec.is_short { 0 } else { spec.endspaces };
+        text.extend_from_slice(&spec.replacement_char.repeat(spec.num_chars.max(0) as usize));
         if !spec.is_short {
-            out.push_repeat(b' ', spec.endspaces);
-            out.push_slice(tail);
+            text.resize(text.len() + spec.endspaces, b' ');
         }
+        let prefix_end = spec.textcol.min(spec.old_line.len());
         BlockReplaceLine {
-            line: out,
+            newcols: (prefix_end + text.len()) as i32 - spec.textcol as i32,
+            text,
+            end: if spec.is_short {
+                spec.old_line.len()
+            } else {
+                spec.textcol + spec.textlen
+            },
             split_tail: None,
             newrows: 0,
-            newcols: (newp_len - spec.textcol) as i32,
         }
     } else {
-        let mut out = XmallocLineBuf::with_capacity(prefix_end + spec.startspaces);
-        out.push_slice(&spec.old_line[..prefix_end]);
-        out.push_repeat(b' ', spec.startspaces);
-        let mut split_tail = Vec::with_capacity(tail.len() + 1);
-        split_tail.extend_from_slice(tail);
-        split_tail.push(0);
+        let tail_start = (spec.textcol + spec.textlen).min(spec.old_line.len());
+        let tail = &spec.old_line[tail_start..];
         BlockReplaceLine {
-            line: out,
-            split_tail: Some(split_tail),
+            text,
+            end: spec.old_line.len(),
+            split_tail: Some([tail, b"\0"].concat()),
             newrows: 1,
             newcols: 0,
         }
@@ -1379,8 +1364,7 @@ export!(reovim_mb_adjust_opend,(oap:*mut c_void) -> () => mb_adjust_opend(&mut *
 
 /// put byte 'c' at position 'lp', but verify that the position is valid
 fn pbyte(mut lp: Position, c: i32) {
-    let b = crate::cursor::curbuf();
-    crate::cursor::with_buf_line_cstr_mut(b, lp.line, |bytes_with_nul| {
+    crate::cursor::with_curbuf_line_cstr_mut(lp.line, |bytes_with_nul| {
         let len = bytes_with_nul.len() as i32;
 
         // safety check
@@ -1391,8 +1375,13 @@ fn pbyte(mut lp: Position, c: i32) {
             *slot = c as u8;
         }
     });
+    splice_replaced_bytes(lp.line, lp.col, 1);
+}
+
+/// Reports that each of the `count` bytes from `col` on in line `line` was replaced by one byte.
+fn splice_replaced_bytes(line: i32, col: i32, count: i32) {
     if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
-        ops_hf::splice_cols(lp.line - 1, lp.col, 1, 1);
+        crate::upcalls_l4_display::reovim_upcall_l4d_em_replace_bytes(line - 1, col, count);
     }
 }
 export!(safe reovim_pbyte,pbyte,(lp:Position,c:i32) -> ());
@@ -1415,6 +1404,7 @@ fn op_tilde(oap: &mut OperatorArguments) {
     let line_count = oap.line_count;
     let mut bd = BlockDef::default();
     let mut did_change = false;
+    let mut case = CaseOperator::new(op_type);
 
     if !u_save(oap.start.line - 1, oap.end.line + 1) {
         return;
@@ -1426,7 +1416,7 @@ fn op_tilde(oap: &mut OperatorArguments) {
         while pos.line <= oap.end.line {
             block_prep(oap, &mut bd, pos.line, false);
             pos.col = bd.textcol;
-            let one_change = swapchars(op_type, &mut pos, bd.textlen) != 0;
+            let one_change = swapchars(&mut case, &mut pos, bd.textlen);
             did_change |= one_change;
             pos.line += 1;
         }
@@ -1446,7 +1436,7 @@ fn op_tilde(oap: &mut OperatorArguments) {
 
         if pos.line == oap.end.line {
             let len = oap.end.col - pos.col + 1;
-            did_change = swapchars(op_type, &mut pos, len) != 0;
+            did_change = swapchars(&mut case, &mut pos, len);
         } else {
             loop {
                 let length = if pos.line == oap.end.line {
@@ -1454,7 +1444,7 @@ fn op_tilde(oap: &mut OperatorArguments) {
                 } else {
                     pos_line_tail_len(pos)
                 };
-                did_change |= swapchars(op_type, &mut pos, length) != 0;
+                did_change |= swapchars(&mut case, &mut pos, length);
                 if pos_le(oap.end, pos) || ml_inc(&mut pos) == -1 {
                     break;
                 }
@@ -1485,25 +1475,142 @@ fn op_tilde(oap: &mut OperatorArguments) {
 }
 export!(reovim_op_tilde,(oap:*mut c_void) -> () => op_tilde(&mut *oap.cast()));
 
-/// Invoke swapchar() on "length" bytes at position "pos".
+/// What the length of a [`CaseOperator::run`] counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaseUnit {
+    /// Bytes, rounded up to include the whole last character.
+    Bytes,
+    Chars,
+}
+
+/// A stretch of one line for a case operator: where it ends and what is left of the length.
+#[derive(Debug, PartialEq, Eq)]
+struct CaseRun {
+    end: usize,
+    left: i32,
+}
+
+/// Walks `line` from `col` over the characters that the case operator `op_type` leaves alone or
+/// changes in place, and adds the bytes that change to `changed`. It stops before a character
+/// whose other form is not one ASCII byte for another; with `single`, after the first change.
+fn scan_case_run(
+    line: &[u8],
+    col: usize,
+    op_type: i32,
+    (mut left, unit): (i32, CaseUnit),
+    single: bool,
+    arabic_shaping: bool,
+    changed: &mut Vec<core::ops::Range<usize>>,
+) -> CaseRun {
+    let mut end = col;
+    while left > 0
+        && let Some(&byte) = line.get(end)
+        && byte != 0
+    {
+        let ascii = byte < 0x80 && line.get(end + 1).is_none_or(|&next| next < 0x80);
+        let (c, len) = if ascii {
+            (i32::from(byte), 1)
+        } else {
+            (
+                crate::utf8::decode_with_length_slice(&line[end..]).1,
+                cluster_len_in_slice(line, end, arabic_shaping).max(1),
+            )
+        };
+        let nc = other_case(op_type, c);
+        if nc != c {
+            if c >= 0x80 || nc >= 0x80 {
+                break;
+            }
+            match changed.last_mut() {
+                Some(range) if range.end == end => range.end += 1,
+                _ => changed.push(end..end + 1),
+            }
+        }
+        end += len;
+        left -= if unit == CaseUnit::Bytes {
+            len as i32
+        } else {
+            1
+        };
+        if single && nc != c {
+            break;
+        }
+    }
+    CaseRun { end, left }
+}
+
+/// One case operator at work, with the list of changed bytes its lines share.
+pub(crate) struct CaseOperator {
+    op_type: i32,
+    changed: Vec<core::ops::Range<usize>>,
+}
+
+impl CaseOperator {
+    pub(crate) fn new(op_type: i32) -> Self {
+        Self {
+            op_type,
+            changed: Vec::new(),
+        }
+    }
+
+    /// Changes the text of the line of `pos` from there on, up to `left` in `unit`, with one write
+    /// to the line. `pos` and `left` move on by what was handled: less than all of it at the end
+    /// of the line, before a character that [`swapchar`] has to replace, and after each change
+    /// when a listener looks at the text in between.
+    ///
+    /// @return  true if some character was changed.
+    pub(crate) fn run(&mut self, pos: &mut Position, left: &mut i32, unit: CaseUnit) -> bool {
+        let Ok(col) = usize::try_from(pos.col) else {
+            return false;
+        };
+        let op_type = self.op_type;
+        let single = curbuf_live().updates_active();
+        let arabic = crate::value::mbyte::arabic_shaping();
+        let changed = &mut self.changed;
+        changed.clear();
+        let run = crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
+            scan_case_run(line, col, op_type, (*left, unit), single, arabic, changed)
+        });
+        if !changed.is_empty() {
+            crate::cursor::with_curbuf_line_cstr_mut(pos.line, |line| {
+                for byte in changed.iter().flat_map(Clone::clone) {
+                    line[byte] = other_case(op_type, i32::from(line[byte])) as u8;
+                }
+            });
+            for range in changed.iter() {
+                splice_replaced_bytes(pos.line, range.start as i32, range.len() as i32);
+            }
+        }
+        pos.col = run.end as i32;
+        *left = run.left;
+        !changed.is_empty()
+    }
+}
+
+/// Changes the case of "length" bytes at position "pos".
 ///
 /// @param pos     is advanced to just after the changed characters.
 /// @param length  is rounded up to include the whole last multi-byte character.
 /// Also works correctly when the number of bytes changes.
 ///
 /// @return  true if some character was changed.
-fn swapchars(op_type: i32, pos: &mut Position, length: i32) -> i32 {
-    let mut did_change = 0;
+fn swapchars(case: &mut CaseOperator, pos: &mut Position, length: i32) -> bool {
+    let mut did_change = false;
 
     let mut todo = length;
     while todo > 0 {
+        let col = pos.col;
+        did_change |= case.run(pos, &mut todo, CaseUnit::Bytes);
+        if pos.col != col {
+            continue;
+        }
         let len = cluster_len_at_pos(*pos);
 
         // we're counting bytes, not characters
         if len > 0 {
             todo -= len - 1;
         }
-        did_change |= i32::from(swapchar(op_type, pos));
+        did_change |= swapchar(case.op_type, pos);
         if ml_inc(pos) == -1 {
             // at end of file
             break;
@@ -1511,6 +1618,33 @@ fn swapchars(op_type: i32, pos: &mut Position, length: i32) -> i32 {
         todo -= 1;
     }
     did_change
+}
+
+/// The character that the case operator `op_type` puts in the place of `c`.
+fn other_case(op_type: i32, c: i32) -> i32 {
+    // Only do rot13 encoding for ASCII characters.
+    if c >= 0x80 && op_type == OP_ROT13 {
+        return c;
+    }
+
+    let rot13 = |a: u8| ((c - i32::from(a) + 13) % 26) + i32::from(a);
+    let upper = crate::value::mbyte::reovim_mb_toupper(c);
+    if upper != c {
+        return match op_type {
+            OP_ROT13 => rot13(b'a'),
+            OP_LOWER => c,
+            _ => upper,
+        };
+    }
+    let lower = crate::value::mbyte::reovim_mb_tolower(c);
+    if lower != c {
+        return match op_type {
+            OP_ROT13 => rot13(b'A'),
+            OP_UPPER => c,
+            _ => lower,
+        };
+    }
+    c
 }
 
 /// @param op_type
@@ -1523,26 +1657,7 @@ fn swapchars(op_type: i32, pos: &mut Position, length: i32) -> i32 {
 pub(crate) fn swapchar(op_type: i32, pos: &Position) -> bool {
     let (c, len) = base_char_at_pos(*pos);
 
-    // Only do rot13 encoding for ASCII characters.
-    if c >= 0x80 && op_type == OP_ROT13 {
-        return false;
-    }
-
-    let rot13 = |c: i32, a: u8| ((c - i32::from(a) + 13) % 26) + i32::from(a);
-    let mut nc = c;
-    if crate::value::mbyte::reovim_mb_islower(c) {
-        if op_type == OP_ROT13 {
-            nc = rot13(c, b'a');
-        } else if op_type != OP_LOWER {
-            nc = crate::value::mbyte::reovim_mb_toupper(c);
-        }
-    } else if crate::value::mbyte::reovim_mb_isupper(c) {
-        if op_type == OP_ROT13 {
-            nc = rot13(c, b'A');
-        } else if op_type != OP_UPPER {
-            nc = crate::value::mbyte::reovim_mb_tolower(c);
-        }
-    }
+    let nc = other_case(op_type, c);
     if nc != c {
         if c >= 0x80 || nc >= 0x80 {
             let sp = cursor();
@@ -3404,6 +3519,58 @@ fn pos_le(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) <= (b.line, b.col, b.extra)
 }
 
+/// How many bytes at the start of `text`, at most `limit`, are characters of one byte other than
+/// a TAB: those that another byte can take the place of.
+fn replaceable_len(text: &[u8], limit: usize) -> usize {
+    let plain = |byte: u8| byte < 0x80 && byte != 0 && byte != TAB;
+    let len = text
+        .iter()
+        .take(limit)
+        .take_while(|&&byte| plain(byte))
+        .count();
+    // A character with composing characters is longer than its first byte.
+    if text.get(len).is_some_and(|&next| next >= 0x80) {
+        len.saturating_sub(1)
+    } else {
+        len
+    }
+}
+
+/// Puts `c` over the characters from the cursor to the end of the line or up to `end`, with one
+/// write to the line, and moves the cursor behind them. It stops before a character that needs
+/// more than its byte replaced and before the one at `end`, and after one character when a
+/// listener looks at the text in between.
+///
+/// @return  false when that leaves nothing to replace.
+fn replace_run(c: u8, end: Position) -> bool {
+    let start = cursor();
+    let Ok(col) = usize::try_from(start.col) else {
+        return false;
+    };
+    if c == 0 {
+        return false;
+    }
+    let mut limit = if start.line == end.line {
+        usize::try_from(end.col - start.col).unwrap_or(0)
+    } else {
+        usize::MAX
+    };
+    if curbuf_live().updates_active() {
+        limit = limit.min(1);
+    }
+    let len = crate::cursor::with_buf_line(crate::cursor::curbuf(), start.line, |line| {
+        line.get(col..)
+            .map_or(0, |text| replaceable_len(text, limit))
+    });
+    if len == 0 {
+        return false;
+    }
+    crate::cursor::with_curbuf_line_cstr_mut(start.line, |line| line[col..col + len].fill(c));
+    splice_replaced_bytes(start.line, start.col, len as i32);
+    set_cursor_col(start.col + len as i32);
+    true
+}
+
 /// Replace the whole area with one character.
 fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
     let mut bd = BlockDef::default();
@@ -3499,7 +3666,12 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                     });
                 let newrows = built.newrows;
                 let newcols = built.newcols;
-                ml_replace_line(cur_line, built.line);
+                crate::storage::memline::splice_line(
+                    &mut curbuf_live_mut(),
+                    cur_line,
+                    bd.textcol as usize..built.end,
+                    &built.text,
+                );
                 reovim_base::editor_globals::set_curbuf_splice_pending(
                     reovim_base::editor_globals::curbuf_splice_pending() + 1,
                 );
@@ -3547,6 +3719,9 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
 
         let new_byte_len = crate::value::mbyte::retired::utf_char2len(c);
         while pos_le(cursor(), oap.end) {
+            if new_byte_len == 1 && replace_run(c as u8, oap.end) {
+                continue;
+            }
             let mut done = false;
             let n = crate::cursor::reovim_gchar_cursor();
             if n != 0 {
@@ -5268,7 +5443,7 @@ mod tests {
             replacement_char: "é".as_bytes(),
             num_chars: 2,
         });
-        assert_eq!(rep.line.as_slice(), "a éé  ef".as_bytes());
+        assert_eq!((rep.text, rep.end), (" éé  ".into(), 4));
         assert!(rep.split_tail.is_none());
         assert_eq!(rep.newrows, 0);
         assert_eq!(rep.newcols, 1 + 4 + 2);
@@ -5285,7 +5460,7 @@ mod tests {
             replacement_char: b"X",
             num_chars: 2,
         });
-        assert_eq!(short_rep.line.as_slice(), b"ab  XX");
+        assert_eq!((short_rep.text, short_rep.end), (b"  XX".to_vec(), 2));
         assert_eq!(short_rep.newcols, 4);
 
         // Block replace with CR/NL splits into prefix+startspaces and NUL-terminated tail.
@@ -5300,7 +5475,7 @@ mod tests {
             replacement_char: b"",
             num_chars: 0,
         });
-        assert_eq!(split.line.as_slice(), b"ab ");
+        assert_eq!((split.text, split.end), (b" ".to_vec(), 6));
         assert_eq!(split.split_tail.as_deref(), Some(b"ef\0".as_slice()));
         assert_eq!(split.newrows, 1);
         assert_eq!(split.newcols, 0);
@@ -5517,5 +5692,51 @@ mod tests {
             resolve_forced_motion(MT_CHAR_WISE, false, i32::from(b'V')),
             (MT_LINE_WISE, false)
         );
+    }
+
+    #[test]
+    fn case_run_covers_whole_characters_up_to_the_length_or_the_line_end() {
+        let scan = |line: &[u8], col, op, left, unit, single| {
+            let mut changed = Vec::new();
+            let run = scan_case_run(line, col, op, (left, unit), single, false, &mut changed);
+            (
+                (run.end, run.left),
+                changed.into_iter().flatten().collect::<Vec<_>>(),
+            )
+        };
+        let bytes = |line, col, op, left| scan(line, col, op, left, CaseUnit::Bytes, false);
+
+        assert_eq!(
+            bytes(b"ab Cd e", 0, OP_UPPER, 100),
+            ((7, 93), vec![0, 1, 4, 6])
+        );
+        assert_eq!(bytes(b"abcd", 1, OP_UPPER, 2), ((3, 0), vec![1, 2]));
+        assert_eq!(bytes(b"abcd", 9, OP_UPPER, 2), ((9, 2), vec![]));
+        assert_eq!(
+            bytes("a\u{e9}b".as_bytes(), 0, OP_ROT13, 9),
+            ((4, 5), vec![0, 3])
+        );
+        // The base character changes and the composing one stays; the length counts both.
+        let composed = "e\u{301}x".as_bytes();
+        assert_eq!(bytes(composed, 0, OP_UPPER, 1), ((3, -2), vec![0]));
+        assert_eq!(
+            scan(composed, 0, OP_UPPER, 1, CaseUnit::Chars, false),
+            ((3, 0), vec![0])
+        );
+        assert_eq!(
+            scan(b" abc", 0, OP_UPPER, 9, CaseUnit::Bytes, true),
+            ((2, 7), vec![1])
+        );
+    }
+
+    #[test]
+    fn replaceable_len_leaves_tabs_and_longer_characters() {
+        assert_eq!(replaceable_len(b"abc", usize::MAX), 3);
+        assert_eq!(replaceable_len(b"abc", 2), 2);
+        assert_eq!(replaceable_len(b"ab\tc", usize::MAX), 2);
+        assert_eq!(replaceable_len("abe\u{301}".as_bytes(), usize::MAX), 2);
+        assert_eq!(replaceable_len("abe\u{301}".as_bytes(), 3), 2);
+        assert_eq!(replaceable_len("\u{e9}".as_bytes(), 1), 0);
+        assert_eq!(replaceable_len(b"", usize::MAX), 0);
     }
 }

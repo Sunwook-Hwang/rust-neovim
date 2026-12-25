@@ -39,6 +39,10 @@ fn buf_marktree_offset() -> FieldOffset<BufferTag, Tree> {
     FieldOffset::new(decoration::Decorations.buf_marktree())
 }
 #[inline]
+fn buf_mark_count_offset() -> FieldOffset<BufferTag, usize> {
+    FieldOffset::new(decoration::Decorations.buf_marktree() + mem::offset_of!(Tree, key_count))
+}
+#[inline]
 fn buf_sign_max_offset() -> FieldOffset<BufferTag, i32> {
     FieldOffset::new(decoration::Decorations.buf_sign_max())
 }
@@ -52,6 +56,9 @@ fn buf_sign_auto_offset() -> FieldOffset<BufferTag, bool> {
 }
 fn tree(buf: LiveBuffer<'_>) -> *mut Tree {
     buf.field_ptr(buf_marktree_offset())
+}
+fn has_marks(buf: LiveBuffer<'_>) -> bool {
+    buf.read(buf_mark_count_offset()) != 0
 }
 fn namespaces(buf: LiveBuffer<'_>) -> *mut Map {
     buf.field_ptr(BUF_NAMESPACES)
@@ -917,10 +924,7 @@ pub unsafe extern "C" fn extmark_splice(
     // SAFETY: b is a live loaded buffer per the caller contract, so memline offset lookup and the splice fields it reads are valid.
     unsafe {
         let mut buf = LiveBufferMut::from_raw(b).expect("non-null buffer");
-        let mut offset = memline::reovim_ml_find_offset(b, row + 1, ptr::null_mut(), true);
-        if offset < 0 && (*lines(buf.as_ref())).chunks.is_none() {
-            offset = 0;
-        }
+        let offset = memline::ml_line_start(&mut buf, row + 1);
         extmark_splice_impl(
             &mut buf,
             Splice {
@@ -992,7 +996,7 @@ fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, op: i32) {
             b, row, col, byte, old_row, old_col, old_byte, new_row, new_col, new_byte,
         );
         let t = tree(buf.as_ref());
-        let has_marks = !t.is_null() && (*t).key_count != 0;
+        let has_marks = has_marks(buf.as_ref());
         let deletes = old_row > 0 || old_col > 0;
         // Deleted text takes an undo header, and with it an undo number, marks or not (#600).
         let kept = if deletes {
@@ -1065,6 +1069,40 @@ pub unsafe extern "C" fn extmark_splice_cols(
             new_col as isize,
             op,
         )
+    }
+}
+/// Each of the `count` bytes from `col` on in line `row` of the current buffer was replaced by one
+/// byte, from left to right. Marks, listeners and the undo records get what one
+/// [`extmark_splice_cols`] per byte gives them; the start of the line is looked up once.
+pub fn extmark_replace_bytes(row: i32, col: i32, count: i32) {
+    let Some(mut buf) = reovim_base::live_state::current_buffer_mut() else {
+        return;
+    };
+    if count <= 0 {
+        return;
+    }
+    let start = memline::ml_line_start(&mut buf, row + 1);
+    let splices = (col..col.saturating_add(count)).map(|col| Splice {
+        start_row: row,
+        start_col: col,
+        old_row: 0,
+        old_col: 1,
+        new_row: 0,
+        new_col: 1,
+        start_byte: (start + col) as isize,
+        old_byte: 1,
+        new_byte: 1,
+    });
+    if buf.as_ref().updates_active() || has_marks(buf.as_ref()) {
+        splices.for_each(|splice| extmark_splice_impl(&mut buf, splice, 1));
+        return;
+    }
+    buf.update(buf_fields::DELETED, |deleted| {
+        deleted.restart(DeletedText::Extmarks)
+    });
+    // A splice that takes a byte and gives a byte never merges with the one before.
+    if let Some(objects) = undo_objects(buf.as_ref()) {
+        objects.extend(splices.map(UndoObject::Splice));
     }
 }
 /// # Safety

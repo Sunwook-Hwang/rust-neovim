@@ -75,6 +75,7 @@ unsafe extern "C-unwind" {
         new_col: N,
         undo: N,
     );
+    pub safe fn reovim_upcall_l4d_em_replace_bytes(row: N, col: N, count: N);
     pub fn reovim_upcall_l4d_em_adjust(
         buf: V,
         line1: N,
@@ -183,6 +184,7 @@ mod link_test_stubs {
         reovim_upcall_l2_extmark_clear(V, u32, N, N, N, N) -> B;
         reovim_upcall_l4d_em_splice(V, N, N, N, N, isize, N, N, isize, N);
         reovim_upcall_l4d_em_splice_cols(V, N, N, N, N, N);
+        reovim_upcall_l4d_em_replace_bytes(N, N, N);
         reovim_upcall_l4d_em_adjust(V, N, N, N, N, N);
         reovim_upcall_l4d_em_apply_undo(reovim_storage::undo::UndoObject, B);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);

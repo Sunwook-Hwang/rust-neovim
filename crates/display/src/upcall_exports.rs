@@ -139,6 +139,7 @@ e!(reovim_upcall_l2_extmark_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_ro
 // L4 display (`extmark`) upcall exports.
 e!(reovim_upcall_l4d_em_splice, (buf: V, start_row: N, start_col: N, old_row: N, old_col: N, old_byte: isize, new_row: N, new_col: N, new_byte: isize, undo: N), crate::extmark::native::extmark_splice(buf, start_row, start_col, old_row, old_col, old_byte, new_row, new_col, new_byte, undo));
 e!(reovim_upcall_l4d_em_splice_cols, (buf: V, start_row: N, start_col: N, old_col: N, new_col: N, undo: N), crate::extmark::native::extmark_splice_cols(buf, start_row, start_col, old_col, new_col, undo));
+e!(safe reovim_upcall_l4d_em_replace_bytes, (row: N, col: N, count: N), crate::extmark::extmark_replace_bytes(row, col, count));
 e!(reovim_upcall_l4d_em_adjust, (buf: V, line1: N, line2: N, amount: N, amount_after: N, undo: N), crate::extmark::native::extmark_adjust(buf, line1, line2, amount, amount_after, undo));
 e!(reovim_upcall_l4d_em_apply_undo, (undo_info: reovim_storage::undo::UndoObject, undo: B), crate::extmark::native::extmark_apply_undo(undo_info, undo));
 

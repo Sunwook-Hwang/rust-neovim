@@ -2451,6 +2451,8 @@ use reovim_v_swap_corners as v_swap_corners;
 
 /// Handle "~" command: swap case of characters.
 pub fn reovim_n_swapchar(cap: &mut Command) {
+    use crate::value::operators::{CaseOperator, CaseUnit};
+
     let mut did_change = false;
 
     if check_clear_cap_opq(cap) {
@@ -2473,10 +2475,20 @@ pub fn reovim_n_swapchar(cap: &mut Command) {
     let startpos = cursor();
     let mut n = cap.count_one;
     let op = op_type(cap);
+    let mut case = CaseOperator::new(op);
     while n > 0 {
-        let cur = cursor();
-        did_change |= crate::value::operators::swapchar(op, &cur);
-        crate::cursor::reovim_inc_cursor();
+        let start = cursor();
+        let mut pos = start;
+        let mut left = n;
+        did_change |= case.run(&mut pos, &mut left, CaseUnit::Chars);
+        if left < n {
+            update_cursor(|c| c.col = pos.col);
+            // The last of these characters is counted below.
+            n = left + 1;
+        } else {
+            did_change |= crate::value::operators::swapchar(op, &start);
+            crate::cursor::reovim_inc_cursor();
+        }
         if crate::cursor::reovim_gchar_cursor() == 0 {
             if retired::callbacks::whichwrap_has(i32::from(b'~')) && cursor().line < line_count() {
                 let line = update_cursor(|c| {

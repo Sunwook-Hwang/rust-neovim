@@ -8,7 +8,7 @@ use crate::upcalls::{
 };
 use reovim_base::{
     Position,
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdup, reovim_xmemdupz, reovim_xrealloc},
+    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xrealloc},
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
     garray::string_len,
     text_unicode::utflen_slice,
@@ -125,11 +125,6 @@ fn sha256_update(ctx: &mut reovim_base::sha256::Context, bytes: &[u8]) {
 }
 
 #[inline]
-fn dup_bytes(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `bytes` is readable for `bytes.len()` bytes and `reovim_xmemdup` allocates an owned copy.
-    unsafe { reovim_xmemdup(bytes.as_ptr().cast(), bytes.len()).cast() }
-}
-
 /// A new line in the allocator of the line cache: the `parts` one behind the other, then a NUL.
 fn new_line(parts: &[&[u8]]) -> *mut u8 {
     let len = parts.iter().map(|part| part.len()).sum::<usize>();
@@ -957,6 +952,32 @@ pub(crate) fn ml_get_line_bytes<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &
     &line[..line.len() - 1]
 }
 
+/// Line `n` with the NUL that ends it, for changes in place that keep its length. `None` when there
+/// is no such line.
+pub fn ml_line_mut<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> Option<&'a mut [u8]> {
+    let text = ml_get_impl_live(buf, n, true);
+    let l = lines_mut(buf);
+    let held = !l.file.is_null() && n <= l.count() && l.number == n.max(1) && l.text == text;
+    let len = usize::try_from(l.text_length).ok()?;
+    if !held || text.is_null() || len == 0 {
+        return None;
+    }
+    // SAFETY: The cache holds line `n`, just made writable, in `text_length` bytes, and `buf` is
+    // borrowed for as long as the slice is.
+    Some(unsafe { core::slice::from_raw_parts_mut(text, len) })
+}
+
+/// The byte offset of the start of line `n`, as the splices of the line give it: 0 when the buffer
+/// has no text to count.
+pub fn ml_line_start(buf: &mut LiveBufferMut<'_>, n: i32) -> i32 {
+    let offset = ml_find_offset_live(buf, n, None, true, 0);
+    if offset < 0 && lines_mut(buf).chunks.is_none() {
+        0
+    } else {
+        offset
+    }
+}
+
 /// Line `n` with the NUL that ends it, for the character functions that stop at that NUL.
 pub(crate) fn ml_get_line_with_nul<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8] {
     ml_get_impl_live(buf, n, false);
@@ -988,17 +1009,17 @@ pub(crate) fn head_offset(line: &[u8], at: usize) -> i32 {
     unsafe { reovim_upcall_l3_utf_head_off(line.as_ptr(), rest.as_ptr()) }
 }
 
-/// Duplicates line `n` as a newly allocated NUL-terminated `xmemdup` C string.
+/// Duplicates line `n` as a newly allocated NUL-terminated C string.
 pub(crate) fn ml_dup_line(buf: &mut LiveBufferMut<'_>, n: i32) -> *mut u8 {
     ml_get_impl_live(buf, n, false);
     let l = lines_mut(buf);
     if l.file.is_null() {
-        return dup_bytes(b"\0");
+        return new_line(&[b""]);
     }
     if n > l.count() {
-        return dup_bytes(b"???\0");
+        return new_line(&[b"???"]);
     }
-    dup_bytes(l.cached_line())
+    new_line(&[l.cached_text()])
 }
 
 fn ml_get_impl_live(buf: &mut LiveBufferMut<'_>, n: i32, change: bool) -> *mut u8 {
@@ -1108,7 +1129,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
                 !l.cache_is(CacheFlags::OWNED)
             };
             if need_dup {
-                let duped = dup_bytes(lines_mut(buf).cached_bytes());
+                let duped = new_line(&[lines_mut(buf).cached_text()]);
                 lines_mut(buf).text = duped;
             }
             lines_mut(buf).set_cache(CacheFlags::OWNED | CacheFlags::BLOCK_CHANGED);
@@ -1173,7 +1194,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         ml_deleted_cached_line(buf);
     }
     if allocate_lines() && !lines_mut(buf).cache_is(CacheFlags::OWNED) {
-        let duped = dup_bytes(lines_mut(buf).cached_bytes());
+        let duped = new_line(&[lines_mut(buf).cached_text()]);
         let l = lines_mut(buf);
         l.text = duped;
         l.set_cache(CacheFlags::ALLOCATED);

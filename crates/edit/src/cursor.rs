@@ -534,17 +534,14 @@ pub(crate) fn with_buf_line_cstr<R>(b: BufferRef, line: i32, f: impl FnOnce(&[u8
     with_buf_line_cstr_raw(b, line, |cstr, _| f(cstr))
 }
 
+/// Lets `f` change line `line` of the current buffer in place, with the NUL that ends it.
 #[inline]
-pub(crate) fn with_buf_line_cstr_mut(b: BufferRef, line: i32, f: impl FnOnce(&mut [u8])) {
-    // SAFETY: `BufferRef` carries a live `buf_T` pointer; `reovim_ml_get_mut` caches `line` as writable.
-    let ptr = unsafe { crate::storage::memline::reovim_ml_get_mut(b.as_ptr(), line) };
-    if ptr.is_null() {
-        return;
+pub(crate) fn with_curbuf_line_cstr_mut(line: i32, f: impl FnOnce(&mut [u8])) {
+    if let Some(mut b) = crate::value::window::host::curbuf_live_mut()
+        && let Some(line_cstr) = crate::storage::memline::ml_line_mut(&mut b, line)
+    {
+        f(line_cstr);
     }
-    let len = buf_line_len(b, line);
-    // SAFETY: `reovim_ml_get_mut` and `buf_line_len` yield `len + 1` writable bytes for `line`.
-    let bytes_with_nul = unsafe { core::slice::from_raw_parts_mut(ptr, len.max(0) as usize + 1) };
-    f(bytes_with_nul);
 }
 
 #[inline]
@@ -1063,7 +1060,7 @@ pub fn reovim_pchar_cursor(character: u8) {
     let Ok(col) = usize::try_from(pos.col) else {
         return;
     };
-    with_buf_line_cstr_mut(curbuf(), pos.line, |line_cstr| {
+    with_curbuf_line_cstr_mut(pos.line, |line_cstr| {
         if let Some(slot) = line_cstr.get_mut(col) {
             *slot = character;
         }
