@@ -115,12 +115,7 @@ fn format_lua_error_line(fmt: &[u8], text: &[u8]) -> Vec<u8> {
 
 pub(super) fn report(lua: LuaStack, message: &CStr) {
     let text = get_error_bytes(&lua);
-    // SAFETY: `in_script` is a main-thread `SyncCell<bool>` initialized before Lua execution.
-    let in_script = unsafe {
-        *crate::lua::converter::executor::retired::in_script
-            .get()
-            .cast::<bool>()
-    };
+    let in_script = crate::lua::converter::executor::retired::in_script.load(Ordering::Relaxed);
     if in_script {
         let line = format_lua_error_line(message.to_bytes(), text.unwrap_or(&[]));
         let _ = std::io::stderr().write_all(&line);
@@ -1159,7 +1154,7 @@ runtime!(reovim_lua_require,(h,state:*mut State)->i32,{
         return 1;
     }
     lua.pop(2);
-    reovim_lua_push_ref(state, *crate::lua::converter::executor::retired::require_ref.get().cast::<i32>());
+    reovim_lua_push_ref(state, crate::lua::converter::executor::retired::require_ref.load(Ordering::Relaxed));
     lua.insert(1);
     if (*crate::startup::globals_retired::time_fd.get().cast_const().cast::<*mut core::ffi::c_void>()).is_null() {
         lua.get_field(GLOBALS, c"require");
@@ -1626,12 +1621,12 @@ extern "C-unwind" fn on_key_lookup(lua: LuaStack) -> i32 {
     1
 }
 runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
-    if *crate::lua::converter::executor::retired::reovim_lua_key_recursive.get().cast::<bool>() {
+    if crate::lua::converter::executor::retired::reovim_lua_key_recursive.load(Ordering::Relaxed) {
         return false;
     }
     entry_trace::record("nlua_execute_on_key", None);
     ON_KEY_LUA_ROUNDTRIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    *crate::lua::converter::executor::retired::reovim_lua_key_recursive.get().cast::<bool>() = true;
+    crate::lua::converter::executor::retired::reovim_lua_key_recursive.store(true, Ordering::Relaxed);
     let mut buffer = [0u8; 67];
     let length = retired::special_to_buf(key, reovim_base::editor_globals::mod_mask(), false, buffer.as_mut_ptr()) as usize;
     retired::vim_unescape_ks(typed);
@@ -1665,7 +1660,7 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
         lua.pop(1);
     }
     reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | interrupted);
-    *crate::lua::converter::executor::retired::reovim_lua_key_recursive.get().cast::<bool>() = false;
+    crate::lua::converter::executor::retired::reovim_lua_key_recursive.store(false, Ordering::Relaxed);
     discard
 });
 runtime!(reovim_lua_init_defaults,(_h)->(),{
@@ -1966,7 +1961,7 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
     reovim_lua_common_vim_init(state, false, false);
     if !(*crate::startup::globals_retired::time_fd.get().cast_const().cast::<*mut core::ffi::c_void>()).is_null() {
         lua.get_field(GLOBALS, c"require");
-        *crate::lua::converter::executor::retired::require_ref.get().cast::<i32>() = reovim_lua_ref_global(state, -1);
+        crate::lua::converter::executor::retired::require_ref.store(reovim_lua_ref_global(state, -1), Ordering::Relaxed);
         lua.pop(1);
         lua.register_raw_fn(GLOBALS, c"require", retired::nlua_require);
     }
@@ -1987,7 +1982,8 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
     reovim_lua_init_packages(state, false)
 });
 runtime!(reovim_lua_init_state,(h,thread:bool)->*mut State,{
-    if !*crate::lua::converter::executor::retired::in_script.get().cast::<bool>() && retired::reovim_lua_main_thread_current() {
+    let in_script = crate::lua::converter::executor::retired::in_script.load(Ordering::Relaxed);
+    if !in_script && retired::reovim_lua_main_thread_current() {
         crate::runtime::reovim_runtime_search_path_validate();
     }
     let Some(vm) = OwnedLuaState::try_new() else {
@@ -1996,21 +1992,21 @@ runtime!(reovim_lua_init_state,(h,thread:bool)->*mut State,{
     vm.open_libs();
     let lua = vm.stack();
     let state = lua.as_ptr();
-    if !*crate::lua::converter::executor::retired::in_script.get().cast::<bool>() {
+    if !in_script {
         lua.register_raw_fn(GLOBALS, c"print", retired::nlua_print);
     }
     lua.push_integer(0);
     lua.set_field(REGISTRY, c"nlua.refcount");
     lua.create_table(0, 0);
-    reovim_lua_common_vim_init(state, thread, *crate::lua::converter::executor::retired::in_script.get().cast::<bool>());
+    reovim_lua_common_vim_init(state, thread, in_script);
     super::stdlib::reovim_lua_std_add_stdlib(state, true);
-    if !*crate::lua::converter::executor::retired::in_script.get().cast::<bool>() {
+    if !in_script {
         lua.create_table(0, 0);
         lua.register_raw_fn(-2, c"nvim__get_runtime", retired::nlua_thr_api_nvim__get_runtime);
         lua.set_field(-2, c"api");
     }
     lua.set_field(GLOBALS, c"vim");
-    reovim_lua_init_packages(state, *crate::lua::converter::executor::retired::in_script.get().cast::<bool>());
+    reovim_lua_init_packages(state, in_script);
     lua.get_field(GLOBALS, c"package");
     lua.get_field(-1, c"loaded");
     lua.get_field(GLOBALS, c"vim");
@@ -2041,7 +2037,7 @@ runtime!(reovim_lua_free_all_mem,(h)->(),{
         return;
     }
     let state = *crate::lua::converter::executor::retired::global_lstate.get().cast::<*mut crate::lua::converter::State>();
-    reovim_lua_unref_global(state, *crate::lua::converter::executor::retired::require_ref.get().cast::<i32>());
+    reovim_lua_unref_global(state, crate::lua::converter::executor::retired::require_ref.load(Ordering::Relaxed));
     reovim_lua_common_free_all_mem(state);
     retired::nlua_treesitter_free();
 });
@@ -2234,7 +2230,7 @@ runtime!(reovim_lua_luv_error_event,(_h,args:*mut *mut c_void)->(),{
     }
 });
 runtime!(reovim_lua_run_script,(h,args:*mut *mut u8,count:i32,arg0:i32)->!,{
-    *crate::lua::converter::executor::retired::in_script.get().cast::<bool>() = true;
+    crate::lua::converter::executor::retired::in_script.store(true, Ordering::Relaxed);
     *crate::lua::converter::executor::retired::global_lstate.get().cast::<*mut crate::lua::converter::State>() = reovim_lua_init_state(false);
     retired::reovim_lua_set_thread_callbacks();
     reovim_lua_init_argv(*crate::lua::converter::executor::retired::global_lstate.get().cast::<*mut crate::lua::converter::State>(), args, count, arg0);

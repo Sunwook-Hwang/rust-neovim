@@ -15,6 +15,7 @@ use crate::runtime_rs::uv::os::ThreadId;
 use crate::startup::globals_retired as globals;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use core::mem::size_of;
+use core::sync::atomic::{AtomicBool, AtomicI32};
 use reovim_base::SyncCell;
 
 pub(super) use crate::event::multiqueue::{
@@ -163,8 +164,8 @@ pub(crate) fn main_loop_at(offset: usize) -> *mut c_void {
 /// `lua_State *active_lstate = NULL;`
 pub static active_lstate: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());
 pub(crate) use crate::script::lua_abi::{global_lstate, in_fast_callback};
-pub(crate) static in_script: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static require_ref: SyncCell<i32> = SyncCell::new(LUA_REFNIL);
+pub(crate) static in_script: AtomicBool = AtomicBool::new(false);
+pub(crate) static require_ref: AtomicI32 = AtomicI32::new(LUA_REFNIL);
 static main_thread: std::sync::Mutex<ThreadId> = std::sync::Mutex::new(ThreadId::UNRECORDED);
 /// `static garray_T expand_result_array = GA_EMPTY_INIT_VALUE;`
 pub(crate) static expand_result_array: SyncCell<GArray> = SyncCell::new(GArray {
@@ -174,7 +175,7 @@ pub(crate) static expand_result_array: SyncCell<GArray> = SyncCell::new(GArray {
     growsize: 1,
     data: ptr::null_mut(),
 });
-pub(crate) static reovim_lua_key_recursive: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static reovim_lua_key_recursive: AtomicBool = AtomicBool::new(false);
 
 /// `static ModuleDef builtin_modules[]` (lua/vim_module.generated.h), embedded by `build.rs`.
 #[repr(transparent)]
