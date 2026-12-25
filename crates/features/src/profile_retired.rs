@@ -15,7 +15,6 @@ use reovim_base::SyncCell;
 // C functions and globals the profile owners and entry points call directly.
 pub(crate) use crate::allocation::xcalloc;
 pub(crate) use crate::allocation::xfree;
-pub(crate) use crate::allocation::xmalloc;
 pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
@@ -43,8 +42,6 @@ const ESTACK_SIZE: usize = 32;
 const ESTACK_LNUM: usize = 0;
 /// `VV_PROFILING` (eval_defs.h).
 const VV_PROFILING: i32 = 37;
-/// `_IOFBF` (stdio.h).
-pub(crate) const IOFBF: i32 = 0;
 /// `IOSIZE` (globals.h).
 pub const IOSIZE: i32 = 1025;
 /// `offsetof(expand_T, xp_context)`, `offsetof(expand_T, xp_pattern)`.
@@ -81,7 +78,6 @@ pub(crate) fn add_profile_wait_time(delta: u64) {
 /// Editor-thread-local runtime state for `:profile` and `--startuptime`.
 pub(crate) struct ProfileRuntimeState {
     pub message_buffer: [u8; 50],
-    pub startuptime_buf: *mut u8,
     pub profile_fname: *mut u8,
     pub g_start_time: u64,
     pub g_prev_time: u64,
@@ -92,7 +88,6 @@ impl ProfileRuntimeState {
     const fn new() -> Self {
         Self {
             message_buffer: [0; 50],
-            startuptime_buf: ptr::null_mut(),
             profile_fname: ptr::null_mut(),
             g_start_time: 0,
             g_prev_time: 0,
@@ -120,16 +115,6 @@ pub(crate) fn profile_fname() -> *mut u8 {
 #[inline]
 pub(crate) fn set_profile_fname(ptr: *mut u8) {
     with_profile_state(|s| s.profile_fname = ptr);
-}
-
-#[inline]
-pub(crate) fn startuptime_buf() -> *mut u8 {
-    with_profile_state(|s| s.startuptime_buf)
-}
-
-#[inline]
-pub(crate) fn set_startuptime_buf(ptr: *mut u8) {
-    with_profile_state(|s| s.startuptime_buf = ptr);
 }
 
 #[inline]

@@ -1,15 +1,21 @@
 //! Startup report timing, buffer ownership and cleanup remain on the editor thread.
 use super::*;
-use crate::ffi::libc_ext::{fclose, fopen, fprintf, setvbuf};
+use crate::ffi::libc_ext::fprintf;
 use crate::profile_retired::{
-    IOFBF, g_prev_time, g_start_time, os_hrtime, reovim_profile_stderr, reovim_text_gettext,
-    set_g_prev_time, set_g_start_time, set_startuptime_buf, startuptime_buf, xfree, xmalloc,
+    g_prev_time, g_start_time, os_hrtime, reovim_profile_stderr, reovim_text_gettext,
+    set_g_prev_time, set_g_start_time,
 };
-use crate::runtime_rs::uv::error::UvError;
+use core::cell::RefCell;
 use core::ffi::CStr;
-use std::io::Write as _;
+use std::fs::{File, OpenOptions};
+use std::io::{BufWriter, Write as _};
 
-const STARTUP_HEADER: &CStr = c"\ntimes in msec\n clock   self+sourced   self:  sourced script\n clock   elapsed:              other lines\n\n";
+const STARTUP_HEADER: &[u8] = b"\ntimes in msec\n clock   self+sourced   self:  sourced script\n clock   elapsed:              other lines\n\n";
+const STARTUP_BUF_CAPACITY: usize = 8192;
+
+thread_local! {
+    static STARTUP_LOG: RefCell<Option<BufWriter<File>>> = const { RefCell::new(None) };
+}
 
 #[inline]
 fn time_fd_slot() -> *mut *mut c_void {
@@ -18,7 +24,33 @@ fn time_fd_slot() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 
-/// Pure Safe Rust formatter for one `--startuptime` report line (NUL-terminated).
+/// Updates the global `time_fd` active sentinel. External callers only check `.is_null()`.
+fn set_time_fd_active(active: bool) {
+    let value = if active {
+        core::ptr::dangling_mut::<c_void>()
+    } else {
+        core::ptr::null_mut()
+    };
+    // SAFETY: `time_fd` is owned by the editor main thread; all external readers only check `.is_null()`.
+    unsafe {
+        *time_fd_slot() = value;
+    }
+}
+
+fn open_startup_file(path: &[u8]) -> std::io::Result<File> {
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::path::Path::new(std::ffi::OsStr::from_bytes(path))
+    };
+    #[cfg(not(unix))]
+    let owned = String::from_utf8_lossy(path);
+    #[cfg(not(unix))]
+    let path = std::path::Path::new(owned.as_ref());
+    OpenOptions::new().create(true).append(true).open(path)
+}
+
+/// Pure Safe Rust formatter for one `--startuptime` report line.
 fn format_startup_line(
     start_time: u64,
     prev_time: u64,
@@ -37,8 +69,34 @@ fn format_startup_line(
     let _ = write!(out, "  {delta_ms:07.3}: ");
     out.extend_from_slice(message);
     out.push(b'\n');
-    out.push(0);
     out
+}
+
+fn write_startup_message(message: &[u8], start: Option<u64>) {
+    STARTUP_LOG.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(writer) = guard.as_mut() else {
+            return;
+        };
+        let now = os_hrtime();
+        let line = format_startup_line(g_start_time(), g_prev_time(), now, start, message);
+        set_g_prev_time(now);
+        let _ = writer.write_all(&line);
+    });
+}
+
+fn init_startup_log(path: &[u8], process: &[u8]) -> bool {
+    let Ok(file) = open_startup_file(path) else {
+        return false;
+    };
+    let mut writer = BufWriter::with_capacity(STARTUP_BUF_CAPACITY, file);
+    let _ = writer.write_all(b"--- Startup times for process: ");
+    let _ = writer.write_all(process);
+    let _ = writer.write_all(b" ---\n");
+    STARTUP_LOG.with(|cell| {
+        *cell.borrow_mut() = Some(writer);
+    });
+    true
 }
 
 pub(crate) fn reovim_startup_push(relative: *mut u64, start: *mut u64) {
@@ -54,19 +112,17 @@ pub(crate) fn reovim_startup_push(relative: *mut u64, start: *mut u64) {
 /// # Safety
 /// `message` is a valid NUL-terminated C string and `start` is null or readable.
 pub(crate) fn startup_message_internal(message: *const u8, start: *const u64) {
-    // SAFETY: `message` is a valid NUL-terminated C string and `start` is null or readable.
-    unsafe {
-        let fd = *time_fd_slot();
-        if fd.is_null() {
-            return;
-        }
-        let now = os_hrtime();
-        let src_start = if start.is_null() { None } else { Some(*start) };
-        let msg_bytes = CStr::from_ptr(message.cast()).to_bytes();
-        let line = format_startup_line(g_start_time(), g_prev_time(), now, src_start, msg_bytes);
-        set_g_prev_time(now);
-        fprintf(fd, c"%s".as_ptr().cast(), line.as_ptr());
+    if STARTUP_LOG.with(|cell| cell.borrow().is_none()) {
+        return;
     }
+    // SAFETY: `message` is a valid NUL-terminated C string and `start` is null or readable.
+    let (msg_bytes, src_start) = unsafe {
+        (
+            CStr::from_ptr(message.cast()).to_bytes(),
+            start.as_ref().copied(),
+        )
+    };
+    write_startup_message(msg_bytes, src_start);
 }
 
 /// # Safety
@@ -76,72 +132,53 @@ pub unsafe fn reovim_startup_message(message: *const u8, start: *const u64) {
 }
 
 pub(crate) fn reovim_startup_start(message: *const u8) {
-    // SAFETY: `message` is a valid NUL-terminated C string and `time_fd` is editor-thread owned.
-    unsafe {
-        let fd = *time_fd_slot();
-        if fd.is_null() {
-            return;
-        }
+    let active = STARTUP_LOG.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(writer) = guard.as_mut() else {
+            return false;
+        };
         let now = os_hrtime();
         set_g_start_time(now);
         set_g_prev_time(now);
-        fprintf(fd, STARTUP_HEADER.as_ptr().cast());
-        reovim_startup_message(message, core::ptr::null());
+        let _ = writer.write_all(STARTUP_HEADER);
+        true
+    });
+    if active {
+        startup_message_internal(message, core::ptr::null());
     }
 }
 
 pub(crate) fn reovim_startup_init(path: *const u8, process: *const u8) {
     // SAFETY: `path` and `process` are valid NUL-terminated C strings on the editor thread.
-    unsafe {
-        let slot = time_fd_slot();
-        *slot = fopen(path, c"a".as_ptr().cast());
-        if (*slot).is_null() {
+    let ok = unsafe {
+        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
+        let process_bytes = CStr::from_ptr(process.cast()).to_bytes();
+        if init_startup_log(path_bytes, process_bytes) {
+            true
+        } else {
             fprintf(
                 reovim_profile_stderr(),
                 reovim_text_gettext(reovim_base::errors::E_NOTOPEN.as_ptr().cast()),
                 path,
             );
-            return;
+            false
         }
-        let buf: *mut u8 = xmalloc(8193).cast();
-        set_startuptime_buf(buf);
-        let result = setvbuf(*slot, buf, IOFBF, 8193);
-        if result != 0 {
-            xfree(startuptime_buf().cast());
-            set_startuptime_buf(core::ptr::null_mut());
-            fclose(*slot);
-            *slot = core::ptr::null_mut();
-            fprintf(
-                reovim_profile_stderr(),
-                c"time_init: setvbuf failed: %d %s".as_ptr().cast(),
-                result,
-                UvError(result).name_ptr(),
-            );
-            return;
-        }
-        fprintf(
-            *slot,
-            c"--- Startup times for process: %s ---\n".as_ptr().cast(),
-            process,
-        );
+    };
+    if ok {
+        set_time_fd_active(true);
     }
 }
 
-/// Flushes, closes, and frees the `--startuptime` stream and buffer installed by `reovim_startup_init`.
+/// Flushes and closes the `--startuptime` log installed by `reovim_startup_init`.
 pub extern "C" fn reovim_startup_finish() {
-    // SAFETY: Closes and frees the stream/buffer installed by `reovim_startup_init`.
-    unsafe {
-        let slot = time_fd_slot();
-        if (*slot).is_null() {
-            return;
-        }
-        debug_assert!(!startuptime_buf().is_null());
-        reovim_startup_message(c"--- NVIM STARTED ---\n".as_ptr().cast(), core::ptr::null());
-        fclose(*slot);
-        *slot = core::ptr::null_mut();
-        xfree(startuptime_buf().cast());
-        set_startuptime_buf(core::ptr::null_mut());
+    if STARTUP_LOG.with(|cell| cell.borrow().is_none()) {
+        return;
     }
+    write_startup_message(b"--- NVIM STARTED ---\n", None);
+    STARTUP_LOG.with(|cell| {
+        cell.borrow_mut().take();
+    });
+    set_time_fd_active(false);
 }
 
 pub(crate) use reovim_startup_push as time_push;
@@ -153,7 +190,7 @@ mod tests {
     #[test]
     fn format_startup_line_matches_neovim_startuptime_columns() {
         let plain = format_startup_line(1_000_000, 1_500_000, 2_250_000, None, b"init");
-        assert_eq!(plain, b"001.250  000.750: init\n\0");
+        assert_eq!(plain, b"001.250  000.750: init\n");
 
         let sourced = format_startup_line(
             1_000_000,
@@ -162,6 +199,6 @@ mod tests {
             Some(1_250_000),
             b"sourcing init.lua",
         );
-        assert_eq!(sourced, b"002.500  002.250  002.000: sourcing init.lua\n\0");
+        assert_eq!(sourced, b"002.500  002.250  002.000: sourcing init.lua\n");
     }
 }

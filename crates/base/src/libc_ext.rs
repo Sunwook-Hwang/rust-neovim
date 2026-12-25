@@ -462,7 +462,6 @@ unsafe extern "C" {
         format: *const u8,
         args: core::ffi::VaList<'_>,
     ) -> i32;
-    pub fn setvbuf(file: *mut c_void, buffer: *mut u8, mode: i32, size: usize) -> i32;
     pub fn isdigit(c: i32) -> i32;
     pub fn ungetc(c: i32, fd: *mut c_void) -> i32;
     #[cfg(unix)]
