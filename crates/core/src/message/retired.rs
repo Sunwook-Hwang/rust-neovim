@@ -160,39 +160,21 @@ pub(super) use crate::event::multiqueue::entry_multiqueue_process_events as mult
 
 pub(super) use crate::environment::home::home_replace_save_c as home_replace_save;
 
-/// Takes the scheduled text out of the arguments of a loop event.
-///
-/// # Safety
-/// The first argument is the text that `reovim_message_schedule` handed over.
-unsafe fn scheduled_text(argv: *mut *mut c_void) -> std::ffi::CString {
-    // SAFETY: the event owns its text, an allocated NUL-terminated string.
-    unsafe {
-        let text = (*argv).cast::<u8>();
-        let copy = core::ffi::CStr::from_ptr(text.cast()).to_owned();
-        reovim_base::allocation::ops::free(text.cast());
-        copy
-    }
-}
-
 unsafe extern "C" fn msg_semsg_event_handler(argv: *mut *mut c_void) {
-    // SAFETY: the loop passes the arguments of the event.
-    let text = unsafe { scheduled_text(argv) };
+    // SAFETY: `reovim_message_schedule` stores an owned NUL-terminated allocation in `argv[0]`
+    // and the `multiline` flag encoded as a null/non-null provenance-free pointer in `argv[1]`.
+    let (text, multiline) = unsafe {
+        let raw = (*argv).cast::<u8>();
+        let copy = core::ffi::CStr::from_ptr(raw.cast()).to_owned();
+        reovim_base::allocation::ops::free(raw.cast());
+        let multiline = !(*argv.add(1)).is_null();
+        (copy, multiline)
+    };
     super::reovim_emsg_multiline(
         &text,
         Some(MessageKind::Emsg.into()),
         host::error_highlight(),
-        false,
-    );
-}
-
-unsafe extern "C" fn msg_semsg_multiline_event_handler(argv: *mut *mut c_void) {
-    // SAFETY: the loop passes the arguments of the event.
-    let text = unsafe { scheduled_text(argv) };
-    super::reovim_emsg_multiline(
-        &text,
-        Some(MessageKind::Emsg.into()),
-        host::error_highlight(),
-        true,
+        multiline,
     );
 }
 
@@ -203,12 +185,9 @@ pub(super) fn reovim_message_schedule(text: &[u8], multiline: bool) {
         let owned = crate::allocation::reovim_xmemdupz(text.as_ptr().cast(), text.len());
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = owned;
+        argv[1] = ptr::without_provenance_mut(usize::from(multiline));
         let event = Event {
-            handler: Some(if multiline {
-                msg_semsg_multiline_event_handler
-            } else {
-                msg_semsg_event_handler
-            }),
+            handler: Some(msg_semsg_event_handler),
             argv,
         };
         entry_loop_schedule_deferred(main_loop.get().cast(), event);
