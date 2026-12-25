@@ -1,6 +1,6 @@
 //! Retired `lua/stdlib.c` (REOVIM_RUST_CORE): its C entry points (`nlua_str_utfindex`,
-//! `nlua_str_byteindex`, `nlua_regex`, `nlua_getvar`, `nlua_setvar`,
-//! the variadic `nlua_push_errstr`), the `static` Lua C functions
+//! `nlua_str_byteindex`, `nlua_regex`, `nlua_getvar`, `nlua_setvar`),
+//! the `static` Lua C functions
 //! the stdlib registers (and the `regex_meta` table naming four of them), and the
 //! `static` callbacks live here.
 #![allow(non_upper_case_globals)]
@@ -9,7 +9,6 @@ pub(super) use crate::api::incoming::{
     reovim_api_direct_api_clear_error, reovim_api_direct_dict_check_writable,
     reovim_api_indirect_reovim_std_try_enter, reovim_api_indirect_reovim_std_try_leave,
 };
-pub(super) use core::ffi::VaList;
 
 pub(super) use super::super::base64::entry_luaopen_base64 as luaopen_base64;
 pub(super) use super::super::spell::entry_luaopen_spell as luaopen_spell;
@@ -18,7 +17,6 @@ pub(super) use crate::ex_eval::retired::c_aborting as aborting;
 pub(super) use crate::startup::globals_retired::cmdmod;
 
 // External C / LuaJIT / vendored library functions.
-pub(super) use crate::ffi::luajit::lua_pushvfstring;
 pub(super) use crate::mpack::lua::luaopen_mpack;
 
 /// `CMOD_SANDBOX`, `CMOD_SILENT`, `CMOD_ERRSILENT`, `CMOD_UNSILENT`, `CMOD_NOAUTOCMD`,
@@ -33,15 +31,12 @@ pub(super) const REGCOMP_FLAGS: i32 = 8 | 1 | 4 | 16;
 #[repr(C, align(16))]
 struct TryStorage([u8; 512]);
 
-pub(super) unsafe extern "C-unwind" fn reovim_lua_std_regcomp(
-    text: *const u8,
-    error: *mut ApiError,
-) -> *mut c_void {
-    // SAFETY: `TryStorage` satisfies `TryState` size/alignment and `text`/`error` are caller-validated.
+pub(super) fn reovim_lua_std_regcomp(text: &core::ffi::CStr, error: &mut ApiError) -> *mut c_void {
+    let mut state = TryStorage([0u8; 512]);
+    // SAFETY: `TryStorage` satisfies `TryState` size/alignment; `text` is NUL-terminated and `error` is live.
     unsafe {
-        let mut state = TryStorage([0u8; 512]);
         reovim_api_indirect_reovim_std_try_enter(state.0.as_mut_ptr().cast());
-        let result = crate::regex::entry_vim_regcomp(text, REGCOMP_FLAGS).cast();
+        let result = crate::regex::entry_vim_regcomp(text.as_ptr().cast(), REGCOMP_FLAGS).cast();
         reovim_api_indirect_reovim_std_try_leave(state.0.as_mut_ptr().cast(), error);
         result
     }
@@ -80,17 +75,3 @@ entry!("nlua_setvar", entry_nlua_setvar, |s| reovim_lua_std_setvar(
 entry!("nlua_getvar", entry_nlua_getvar, |s| reovim_lua_std_getvar(
     s
 ));
-
-/// `void nlua_push_errstr(lua_State *L, const char *fmt, ...)`: like `luaL_error`, but
-/// allows cleanup.
-///
-/// # Safety
-/// Retains the original `lua/stdlib.c` entry point contract.
-pub unsafe extern "C" fn entry_nlua_push_errstr(
-    state: *mut State,
-    format: *const u8,
-    mut args: ...
-) {
-    // SAFETY: `state` and `format` satisfy the Lua/printf contract for `reovim_lua_std_push_error_va`.
-    unsafe { reovim_lua_std_push_error_va(state, format, (&raw mut args).cast()) }
-}

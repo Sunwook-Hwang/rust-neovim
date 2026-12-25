@@ -31,10 +31,6 @@ fn aborting() -> unsafe extern "C-unwind" fn() -> bool {
     retired::aborting
 }
 #[inline(always)]
-fn regcomp() -> unsafe extern "C-unwind" fn(*const u8, *mut ApiError) -> *mut c_void {
-    retired::reovim_lua_std_regcomp
-}
-#[inline(always)]
 fn command_modifiers() -> *mut c_void {
     retired::cmdmod.get().cast()
 }
@@ -147,6 +143,14 @@ unsafe fn match_text(lua: LuaStack, program: *mut *mut c_void, text: *mut u8) ->
         }
     }
 }
+/// Pushes the position of the caller, `prefix` and `text` as one string (`nlua_push_errstr`).
+/// A missing text reads "(null)", as in a Lua format.
+fn push_errstr(lua: LuaStack, prefix: &[u8], text: Option<&core::ffi::CStr>) {
+    lua.push_where(1);
+    lua.push_bytes(prefix);
+    lua.push_bytes(text.unwrap_or(c"(null)").to_bytes());
+    lua.concat(3);
+}
 fn scope(lua: LuaStack) -> *mut Dict {
     let key = lua.check_lstring(1);
     let handle = lua.check_integer(2) as i32;
@@ -161,11 +165,9 @@ fn scope(lua: LuaStack) -> *mut Dict {
             lua.raise_error("invalid scope")
         };
         if error.kind != super::ERROR_NONE {
-            retired::entry_nlua_push_errstr(
-                lua.as_ptr(),
-                c"scoped variable: %s".as_ptr().cast(),
-                error.message,
-            );
+            let text =
+                (!error.message.is_null()).then(|| core::ffi::CStr::from_ptr(error.message.cast()));
+            push_errstr(lua, b"scoped variable: ", text);
             (clear_error())(&mut error);
             lua.rethrow_error();
         }
@@ -446,23 +448,17 @@ stdlib!(reovim_lua_std_regex,(state:*mut State)->i32,{
         kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
-    let text = lua.check_lstring(1).as_ptr();
-    let program = (regcomp())(text, &mut error);
+    let text = core::ffi::CStr::from_ptr(lua.check_lstring(1).as_ptr().cast());
+    let program = retired::reovim_lua_std_regcomp(text, &mut error);
     if error.kind != super::ERROR_NONE {
-        retired::entry_nlua_push_errstr(
-            state,
-            c"couldn't parse regex: %s".as_ptr().cast(),
-            error.message,
-        );
+        let text = (!error.message.is_null())
+            .then(|| core::ffi::CStr::from_ptr(error.message.cast()));
+        push_errstr(lua, b"couldn't parse regex: ", text);
         (clear_error())(&mut error);
         lua.rethrow_error();
     }
     if program.is_null() {
-        retired::entry_nlua_push_errstr(
-            state,
-            c"couldn't parse regex".as_ptr().cast(),
-            ptr::null::<u8>(),
-        );
+        push_errstr(lua, b"couldn't parse regex", Some(c""));
         lua.rethrow_error();
     }
     lua.push_copy_userdata(program);
@@ -508,7 +504,9 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
         &mut error,
     );
     if error.kind != super::ERROR_NONE {
-        retired::entry_nlua_push_errstr(state, c"%s".as_ptr().cast(), error.message);
+        let text = (!error.message.is_null())
+            .then(|| core::ffi::CStr::from_ptr(error.message.cast()));
+        push_errstr(lua, b"", text);
         (clear_error())(&mut error);
         lua.rethrow_error();
     }
@@ -708,7 +706,9 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
         lua.rethrow_error();
     }
     if error.kind != super::ERROR_NONE {
-        retired::entry_nlua_push_errstr(state, c"%s".as_ptr().cast(), error.message);
+        let text = (!error.message.is_null())
+            .then(|| core::ffi::CStr::from_ptr(error.message.cast()));
+        push_errstr(lua, b"", text);
         (clear_error())(&mut error);
         lua.rethrow_error();
     }
@@ -771,16 +771,6 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
         lua.set_top(top);
     }
 });
-crate::foundations::layout!(
-    reovim_lua_stdlib_layout,
-    Match {
-        program,
-        starts,
-        ends,
-        column,
-        ignore_case
-    }
-);
 stdlib!(reovim_lua_std_iconv,(state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     if lua.get_top() < 3 {
@@ -832,13 +822,6 @@ stdlib!(reovim_lua_std_iconv,(state:*mut State)->i32,{
         lua.push_bytes(core::slice::from_raw_parts(output.as_ptr(), length));
     }
     1
-});
-
-stdlib!(reovim_lua_std_push_error_va,(state:*mut State,format:*const u8,args:*mut c_void)->(),{
-    let lua = LuaStack::from_raw(state);
-    lua.push_where(1);
-    retired::lua_pushvfstring(state, format, args.cast::<retired::VaList<'_>>().read());
-    lua.concat(2);
 });
 
 #[cfg(test)]
