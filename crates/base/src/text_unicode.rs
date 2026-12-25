@@ -775,24 +775,6 @@ pub fn reverse_clusters_into(
     dst[n] = 0;
 }
 
-/// # Safety
-/// p is terminated; allocator follows host allocation semantics and does not retain inputs.
-pub unsafe fn reovim_text_reverse_clusters(
-    p: *const u8,
-    breaks: Break,
-    arabic: bool,
-    alloc: crate::text::Alloc,
-) -> *mut u8 {
-    // SAFETY: `p` is NUL-terminated; `alloc` returns `n + 1` writable bytes; `breaks` obeys the host contract.
-    unsafe {
-        let n = crate::text::length(p);
-        let out = alloc(n + 1);
-        let src = core::slice::from_raw_parts(p, n);
-        let dst = core::slice::from_raw_parts_mut(out, n + 1);
-        reverse_clusters_into(src, dst, arabic, |a, b, state| breaks(a, b, state));
-        out
-    }
-}
 /// Safe slice equivalent of `vim_strchr`: finds the byte offset of Unicode codepoint `c` in `haystack`.
 pub fn find_char_offset(haystack: &[u8], c: i32) -> Option<usize> {
     if c <= 0 {
@@ -1087,7 +1069,6 @@ pub unsafe fn reovim_text_escape(
     }
 }
 
-pub use crate::text::reovim_text_ascii_compare as entry_vim_strnicmp_asc;
 pub use crate::text::reovim_text_trim_end as entry_del_trailing_spaces;
 
 #[cfg(windows)]

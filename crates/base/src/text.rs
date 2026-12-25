@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use crate::ffi::libc_ext::{memchr, qsort, strchr, strcmp, strnlen, tolower};
+use crate::ffi::libc_ext::{memchr, qsort, strcmp, strnlen, tolower};
 
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
 type RemoveSlash = unsafe extern "C" fn(*const u8) -> bool;
@@ -443,27 +443,6 @@ pub unsafe fn reovim_text_upper(dst: *mut u8, src: *const u8, n: usize, terminat
                 terminated,
             );
         }
-    }
-}
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn reovim_text_ascii_compare(a: *const u8, b: *const u8, n: usize) -> i32 {
-    // SAFETY: caller supplies the original C memory and callback contracts.
-    unsafe {
-        for i in 0..n {
-            // TOLOWER_ASC preserves the host's signed char value outside ASCII.
-            let x = (*a.add(i)).to_ascii_lowercase() as std::ffi::c_char as i32;
-            let y = (*b.add(i)).to_ascii_lowercase() as std::ffi::c_char as i32;
-            if x != y {
-                return x - y;
-            }
-            if *a.add(i) == 0 {
-                break;
-            }
-        }
-        0
     }
 }
 #[inline]
@@ -1046,19 +1025,6 @@ pub unsafe fn reovim_text_byte_cells(byte: i32, table: *const u8) -> i32 {
 pub unsafe fn reovim_text_white_columns(text: *const u8) -> isize {
     // SAFETY: `reovim_text_skipwhite` returns a pointer within the same NUL-terminated string.
     unsafe { reovim_text_skipwhite(text).offset_from(text) }
-}
-/// # Safety
-/// Text is NUL terminated.
-pub unsafe fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
-    // SAFETY: caller guarantees `text` is NUL-terminated.
-    unsafe {
-        let found = strchr(text, i32::from(b'\n'));
-        if found.is_null() {
-            text.add(length(text)).cast_mut()
-        } else {
-            found
-        }
-    }
 }
 
 /// # Safety
