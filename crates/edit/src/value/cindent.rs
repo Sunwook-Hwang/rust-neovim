@@ -28,9 +28,7 @@ use core::ffi::{CStr, c_void};
 use core::ops::ControlFlow;
 use core::ptr;
 use reovim_base::window_cursor::{cursor, set_cursor, set_cursor_col, set_cursor_line};
-use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf, win,
-};
+use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf, win};
 
 const BUF_P_CINO: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_CINO);
 const BUF_P_CINK: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_CINK);
@@ -66,12 +64,6 @@ fn curbuf_live<'a>() -> LiveBuffer<'a> {
 }
 
 #[inline]
-fn live_buf_mut<'a>(buf: BufferRef) -> LiveBufferMut<'a> {
-    // SAFETY: `BufferRef` guarantees a non-null, live writable `buf_T` on the main editor thread.
-    unsafe { LiveBufferMut::from_raw(buf.as_ptr()) }.expect("BufferRef is non-null")
-}
-
-#[inline]
 fn pos_vcol(mut pos: Position) -> i32 {
     let mut col = 0;
     crate::cursor::plines::vcol(
@@ -87,9 +79,7 @@ fn pos_vcol(mut pos: Position) -> i32 {
 /// Returns an owned copy of buffer line `lnum` (1-based) without trailing NUL.
 /// Returning an owned `Vec<u8>` isolates callers from memline's single-slot pointer invalidation.
 fn line_bytes(lnum: i32) -> Vec<u8> {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `ml_get` returns a NUL-terminated line.
-    let cstr = unsafe { CStr::from_ptr(retired::ml_get(lnum).cast()) };
-    cstr.to_bytes().to_vec()
+    crate::storage::memline::native::with_buf_line(curbuf_live(), lnum, |bytes| bytes.to_vec())
 }
 
 fn cursor_line_bytes() -> Vec<u8> {
@@ -2261,13 +2251,12 @@ fn parse_cino_live(buf: &mut LiveBufferMut<'_>) {
     });
 }
 
-/// Parse 'cinoptions' and set the values in `buf`.
-/// Must be called when 'cinoptions', 'shiftwidth' and/or 'tabstop' changes.
-fn parse_cino(buf: BufferRef) {
-    let mut live = live_buf_mut(buf);
+// Parse 'cinoptions' and set the values in `buf`.
+// Must be called when 'cinoptions', 'shiftwidth' and/or 'tabstop' changes.
+export!(reovim_parse_cino,(buf:*mut c_void) -> () => {
+    let mut live = LiveBufferMut::from_raw(buf).expect("live buf_T");
     parse_cino_live(&mut live);
-}
-export!(reovim_parse_cino,(buf:*mut c_void) -> () => parse_cino(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)));
+});
 
 const MAXCOL: i32 = i32::MAX;
 const MODE_INSERT: i32 = 0x10;
