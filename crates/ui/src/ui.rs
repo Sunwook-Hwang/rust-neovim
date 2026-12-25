@@ -227,16 +227,23 @@ impl UiRuntimeState {
         self.attached_uis.attach(ui)
     }
 
-    fn detach_ui(&mut self, ui: *mut FullRemoteUi) -> Option<(usize, [bool; EXT_COUNT])> {
+    fn detach_ui_by_channel(
+        &mut self,
+        channel: u64,
+    ) -> Option<(AttachedUi, usize, [bool; EXT_COUNT])> {
         assert!(
             !self.iterating_mut,
             "cannot detach a UI while mutably iterating attached UIs"
         );
-        let nn = core::ptr::NonNull::new(ui)?;
-        let attached = AttachedUi(nn);
+        let attached = self
+            .attached_uis
+            .as_slice()
+            .iter()
+            .copied()
+            .find(|ui| ui.as_ref().channel == channel)?;
         let extensions = attached.as_ref().extensions;
         let count = self.attached_uis.detach(attached)?;
-        Some((count, extensions))
+        Some((attached, count, extensions))
     }
 
     fn attached_count(&self) -> usize {
@@ -944,23 +951,24 @@ pub unsafe fn reovim_ui_attach_impl(ui: *mut FullRemoteUi, channel: u64) {
         retired::do_autocmd_uienter(channel, true);
     }
 }
-/// # Safety
-/// UI is an attached native client; host points to native client and compositor state.
-pub unsafe extern "C" fn reovim_ui_detach_impl(ui: *mut FullRemoteUi, channel: u64) {
+/// Detaches the attached UI for `channel` from UI state and the compositor.
+pub fn reovim_ui_detach_impl(channel: u64) {
     if with_ui_state(|s| s.attached_count()) > MAX_UI_COUNT {
         std::process::abort();
     }
-    let Some((new_count, ui_ext)) = with_ui_state(|s| s.detach_ui(ui)) else {
+    let Some((attached, new_count, ui_ext)) = with_ui_state(|s| s.detach_ui_by_channel(channel))
+    else {
         std::process::abort();
     };
-    // SAFETY: `ui` is a live attached `RemoteUi` pointer on the main editor thread.
+    retired::set_ui_count(new_count);
+    if new_count != 0 && !reovim_base::editor_globals::exiting() {
+        reovim_ui_schedule_refresh();
+    }
+    // SAFETY: `attached` was just removed from `UI_STATE` and remains live on the main
+    // editor thread until the owning channel drops its `Box<RemoteUi>`.
     unsafe {
-        retired::set_ui_count(new_count);
-        if new_count != 0 && !reovim_base::editor_globals::exiting() {
-            reovim_ui_schedule_refresh();
-        }
         if !ui_ext[6] && !ui_ext[9] {
-            crate::compositor::reovim_ui_comp_detach(ui.cast());
+            crate::compositor::reovim_ui_comp_detach(attached.as_prefix_ptr());
         }
         retired::do_autocmd_uienter(channel, false);
     }
@@ -1125,16 +1133,28 @@ pub unsafe extern "C" fn reovim_ui_line(
         let Some(offset) = row_cell_offset(offsets, row, start) else {
             return;
         };
+        let ncells = (end - start).max(0) as usize;
+        let (chunk, attrs) =
+            if ncells == 0 || grid_ref.chars.is_null() || grid_ref.attributes.is_null() {
+                (&[][..], &[][..])
+            } else {
+                (
+                    core::slice::from_raw_parts(grid_ref.chars.add(offset), ncells),
+                    core::slice::from_raw_parts(grid_ref.attributes.add(offset), ncells),
+                )
+            };
         retired::ui_call_raw_line(
-            i64::from(grid_ref.handle),
-            i64::from(row),
-            i64::from(start),
-            i64::from(end),
-            i64::from(clear),
-            i64::from(attribute),
-            flags,
-            grid_ref.chars.add(offset),
-            grid_ref.attributes.add(offset),
+            retired::RawLineArgs {
+                grid: i64::from(grid_ref.handle),
+                row: i64::from(row),
+                startcol: i64::from(start),
+                endcol: i64::from(end),
+                clearcol: i64::from(clear),
+                clearattr: i64::from(attribute),
+                flags,
+            },
+            chunk,
+            attrs,
         );
         let wd = reovim_base::option_values::WRITEDELAY.get();
         if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_LINE) {

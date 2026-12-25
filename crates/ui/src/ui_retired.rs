@@ -786,41 +786,51 @@ pub fn ui_call_grid_destroy(grid: i64) {
     );
 }
 
-pub unsafe extern "C" fn ui_call_raw_line(
-    grid: i64,
-    row: i64,
-    startcol: i64,
-    endcol: i64,
-    clearcol: i64,
-    clearattr: i64,
-    flags: i32,
-    chunk: *const u32,
-    attrs: *const i32,
-) {
-    let ncells = (endcol - startcol).max(0) as usize;
-    let (chunk_slice, attrs_slice) = unsafe {
+/// Typed scalar parameters for `ui_call_raw_line`.
+#[derive(Clone, Copy)]
+pub struct RawLineArgs {
+    pub grid: i64,
+    pub row: i64,
+    pub startcol: i64,
+    pub endcol: i64,
+    pub clearcol: i64,
+    pub clearattr: i64,
+    pub flags: i32,
+}
+
+pub fn ui_call_raw_line(line: RawLineArgs, chunk: &[u32], attrs: &[i32]) {
+    let ncells = (line.endcol - line.startcol).max(0) as usize;
+    assert!(
+        chunk.len() >= ncells && attrs.len() >= ncells,
+        "ui_call_raw_line cell slices shorter than endcol - startcol"
+    );
+    let chunk_slice = &chunk[..ncells];
+    let attrs_slice = &attrs[..ncells];
+    // SAFETY: `chunk_slice` and `attrs_slice` both have `ncells` readable elements,
+    // and `ui_comp_raw_line` runs on the main editor thread.
+    unsafe {
         ui_comp_raw_line(
-            grid, row, startcol, endcol, clearcol, clearattr, flags, chunk, attrs,
+            line.grid,
+            line.row,
+            line.startcol,
+            line.endcol,
+            line.clearcol,
+            line.clearattr,
+            line.flags,
+            chunk_slice.as_ptr(),
+            attrs_slice.as_ptr(),
         );
-        if ncells == 0 || chunk.is_null() || attrs.is_null() {
-            (&[][..], &[][..])
-        } else {
-            (
-                core::slice::from_raw_parts(chunk, ncells),
-                core::slice::from_raw_parts(attrs, ncells),
-            )
-        }
-    };
+    }
     broadcast_remote_ui(UiBroadcastTarget::Uncomposed, c"raw_line", |ui| {
         remote_ui::raw_line(
             ui,
-            grid,
-            row,
-            startcol,
-            endcol,
-            clearcol,
-            clearattr,
-            flags,
+            line.grid,
+            line.row,
+            line.startcol,
+            line.endcol,
+            line.clearcol,
+            line.clearattr,
+            line.flags,
             chunk_slice,
             attrs_slice,
         );

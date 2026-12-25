@@ -1335,9 +1335,9 @@ pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
     }
     let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
     let ui_ptr = owned.as_ptr();
+    crate::ui::reovim_ui_detach_impl(id);
     // SAFETY: `ui_ptr` was removed from `CONNECTED_UIS` and remains valid on the main thread until `into_box` drops it.
     unsafe {
-        crate::ui::reovim_ui_detach_impl(ui_ptr, id);
         let channel = crate::event::channel::find(id);
         if !channel.is_null() {
             let rpc = channel
