@@ -21,6 +21,11 @@ unsafe extern "C-unwind" {
         handle: *mut c_void,
         callback: Option<unsafe extern "C-unwind" fn(*mut c_void)>,
     );
+    #[link_name = "uv_tcp_close_reset"]
+    pub fn uv_tcp_close_reset_unwind(
+        handle: *mut c_void,
+        callback: Option<unsafe extern "C-unwind" fn(*mut c_void)>,
+    ) -> i32;
     #[link_name = "uv_signal_start"]
     pub fn uv_signal_start_unwind(
         handle: *mut c_void,

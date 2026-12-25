@@ -196,8 +196,7 @@ unsafe extern "C-unwind" fn walk_cb(raw: RawHandle, arg: *mut c_void) {
 
         s.push_value(1);
         handle::push_handle(s, &*data);
-        let slot = s.inner().to_userdata(-1).cast::<RawHandle>();
-        if slot.is_null() || s.obj_len(-1) != size_of::<RawHandle>() || slot.read() != raw {
+        if s.inner().read_copy_userdata::<RawHandle>(-1) != Some(raw) {
             s.set_top(2);
             return;
         }

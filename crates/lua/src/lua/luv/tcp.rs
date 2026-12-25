@@ -236,13 +236,6 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
     }
 }
 
-unsafe extern "C" fn tcp_close_reset_cb(raw: *mut c_void) {
-    // SAFETY: `raw` is an initialized `uv_tcp_t` whose data was set by `handle::setup`.
-    // Delegate to `handle::close_cb` so close callback dispatch, `unref_handle`, and early-GC
-    // `free_handle` share the single unified handle-close lifecycle invariant.
-    unsafe { handle::close_cb(raw) };
-}
-
 fn luv_tcp_close_reset(s: LuvStack) -> i32 {
     let raw = handle::check_kind(s, 1, HandleKind::Tcp);
     let has_cb = s.get_top() >= 2 && s.type_at(2) > 0;
@@ -255,7 +248,7 @@ fn luv_tcp_close_reset(s: LuvStack) -> i32 {
         if crate::runtime_rs::uv::luv_handle::handle_is_closing(raw) != 0 {
             return s.push_error(-libc::EBADF);
         }
-        let status = libuv::uv_tcp_close_reset(raw, Some(tcp_close_reset_cb));
+        let status = libuv::uv_tcp_close_reset_unwind(raw, Some(handle::close_cb));
         if status >= 0 && has_cb {
             handle::set_callback(s, &mut *handle::data(raw), CallbackSlot::Close, 2);
         }
