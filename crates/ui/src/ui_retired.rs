@@ -56,10 +56,7 @@ use crate::compositor::retired::{
 // `remote_ui_*` entry points and safe `&mut RemoteUi` kernels called by `UI_CALL`.
 use crate::api::ui as remote_ui;
 pub(super) use crate::api::ui::remote_ui_option_set;
-use crate::api::ui::{
-    remote_ui_chdir, remote_ui_hl_attr_define, remote_ui_hl_group_set, remote_ui_msg_set_pos,
-    remote_ui_raw_line,
-};
+use crate::api::ui::remote_ui_raw_line;
 
 // File-scope state of retired `ui.c` (main-thread-owned thread-local storage).
 thread_local! {
@@ -673,35 +670,15 @@ pub fn ui_call_screenshot(path: ApiString) {
 }
 
 pub fn ui_call_option_set(name: ApiString, value: ApiObject) {
-    let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
-        unsafe {
-            remote_ui_option_set(ui.cast(), name, value);
-        }
-        any_call = true;
-        i += 1;
-    }
-    if any_call {
-        reovim_ui_log_cstr(c"option_set");
-    }
+    broadcast_remote_ui(UiBroadcastTarget::All, c"option_set", |ui| {
+        remote_ui::push_event(ui, c"option_set", &mut [api_str(name), value]);
+    });
 }
 
 pub fn ui_call_chdir(path: ApiString) {
-    let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
-        unsafe {
-            remote_ui_chdir(ui.cast(), path);
-        }
-        any_call = true;
-        i += 1;
-    }
-    if any_call {
-        reovim_ui_log_cstr(c"chdir");
-    }
+    broadcast_remote_ui(UiBroadcastTarget::All, c"chdir", |ui| {
+        remote_ui::push_event(ui, c"chdir", &mut [api_str(path)]);
+    });
 }
 
 pub fn ui_call_stop() {
@@ -741,35 +718,15 @@ pub(crate) fn any_ui_has_hlstate() -> bool {
 }
 
 pub fn ui_call_hl_attr_define(id: i64, rgb_attrs: HlAttrs, cterm_attrs: HlAttrs, info: ApiArray) {
-    let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
-        unsafe {
-            remote_ui_hl_attr_define(ui.cast(), id, rgb_attrs, cterm_attrs, info);
-        }
-        any_call = true;
-        i += 1;
-    }
-    if any_call {
-        reovim_ui_log_cstr(c"hl_attr_define");
-    }
+    broadcast_remote_ui(UiBroadcastTarget::All, c"hl_attr_define", |ui| {
+        remote_ui::attr_define(ui, id, rgb_attrs, cterm_attrs, info);
+    });
 }
 
 pub fn ui_call_hl_group_set(name: ApiString, id: i64) {
-    let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
-        unsafe {
-            remote_ui_hl_group_set(ui.cast(), name, id);
-        }
-        any_call = true;
-        i += 1;
-    }
-    if any_call {
-        reovim_ui_log_cstr(c"hl_group_set");
-    }
+    broadcast_remote_ui(UiBroadcastTarget::All, c"hl_group_set", |ui| {
+        remote_ui::push_event(ui, c"hl_group_set", &mut [api_str(name), api_int(id)]);
+    });
 }
 
 pub fn ui_call_grid_resize(grid: i64, width: i64, height: i64) {
@@ -1027,22 +984,21 @@ pub fn ui_call_msg_set_pos(
     zindex: i64,
     compindex: i64,
 ) {
-    // SAFETY: Main-thread UI dispatch; `attached_ui_at` yields live `RemoteUi` pointers.
-    unsafe {
-        ui_comp_msg_set_pos(grid, row, scrolled, sep_char, zindex, compindex);
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if !(*ui).composed {
-                remote_ui_msg_set_pos(ui.cast(), grid, row, scrolled, sep_char, zindex, compindex);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log_cstr(c"msg_set_pos");
-        }
-    }
+    ui_comp_msg_set_pos(grid, row, scrolled, sep_char, zindex, compindex);
+    broadcast_remote_ui(UiBroadcastTarget::Uncomposed, c"msg_set_pos", |ui| {
+        remote_ui::push_event(
+            ui,
+            c"msg_set_pos",
+            &mut [
+                api_int(grid),
+                api_int(row),
+                api_bool(scrolled),
+                api_str(sep_char),
+                api_int(zindex),
+                api_int(compindex),
+            ],
+        );
+    });
 }
 
 /// Typed parameters for the `win_viewport` UI event.
