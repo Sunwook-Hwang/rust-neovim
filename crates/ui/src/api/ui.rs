@@ -91,7 +91,7 @@ pub struct RemoteUi {
 }
 
 impl RemoteUi {
-    fn new(channel: u64, width: i32, height: i32) -> Self {
+    pub(crate) fn new(channel: u64, width: i32, height: i32) -> Self {
         Self {
             rgb: true,
             override_capabilities: false,
@@ -902,7 +902,7 @@ impl LineEncoder {
     }
 }
 
-fn raw_line(
+pub(crate) fn raw_line(
     ui: &mut RemoteUi,
     grid: i64,
     row: i64,
@@ -1316,6 +1316,7 @@ fn with_ui_mut<R>(
     f: impl FnOnce(&mut RemoteUi, Option<&mut ApiError>) -> R,
 ) -> Option<R> {
     let mut ui = lookup(id, e.as_deref_mut())?;
+    crate::ui::assert_not_iterating_mut();
     // SAFETY: `lookup` returns an `OwnedUiPtr` live in `CONNECTED_UIS` on the main thread;
     // `f` runs synchronously without destroying the same channel's `RemoteUi`.
     Some(f(unsafe { ui.0.as_mut() }, e))
@@ -1336,7 +1337,7 @@ pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
     let ui_ptr = owned.as_ptr();
     // SAFETY: `ui_ptr` was removed from `CONNECTED_UIS` and remains valid on the main thread until `into_box` drops it.
     unsafe {
-        crate::ui::reovim_ui_detach_impl(ui_ptr.cast(), id);
+        crate::ui::reovim_ui_detach_impl(ui_ptr, id);
         let channel = crate::event::channel::find(id);
         if !channel.is_null() {
             let rpc = channel
@@ -1699,7 +1700,7 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
     unsafe {
         (*ui_ptr).packer.data = ui_ptr.cast();
         reovim_base::editor_globals::set_current_ui(id);
-        crate::ui::reovim_ui_attach_impl(ui_ptr.cast(), id);
+        crate::ui::reovim_ui_attach_impl(ui_ptr, id);
         let ch = crate::event::channel::find(id);
         if !ch.is_null() {
             (*ch.byte_add(crate::event::channel::RPC_OFFSET)
@@ -1838,13 +1839,7 @@ fn popup_bounds(id: u64, width: f64, height: f64, row: f64, col: f64, e: &mut Ap
 }
 
 fn broadcast(_id: u64, content: String, _e: &mut ApiError) {
-    let mut any = false;
-    for ui_ptr in (0..).map_while(crate::ui::attached_ui_at) {
-        // SAFETY: `attached_ui_at` returns live attached `RemoteUi` pointers on the main thread.
-        unsafe { ui_send(&mut *ui_ptr.cast::<RemoteUi>(), content) };
-        any = true;
-    }
-    if any {
+    if crate::ui::for_each_attached_ui_mut(|ui| ui_send(ui, content)) {
         crate::ui::reovim_ui_log_cstr(c"ui_send");
     }
 }

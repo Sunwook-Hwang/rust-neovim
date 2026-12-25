@@ -130,17 +130,20 @@ impl<T: Copy + PartialEq> OrderedClientSlots<T> {
     }
 }
 
+/// Full remote UI state owned by `crate::api::ui`.
+type FullRemoteUi = crate::api::ui::RemoteUi;
+
 /// Typed handle to a live main-thread `RemoteUi` attached via `reovim_ui_attach_impl`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct AttachedUi(core::ptr::NonNull<RemoteUi>);
+struct AttachedUi(core::ptr::NonNull<FullRemoteUi>);
 
 impl AttachedUi {
     /// Wraps a live main-thread `RemoteUi` pointer at the attach FFI boundary.
     ///
     /// # Safety
-    /// `ui` must point to a valid, aligned `RemoteUi` that stays alive on the main
+    /// `ui` must point to a valid, aligned `crate::api::ui::RemoteUi` that stays alive on the main
     /// thread until `reovim_ui_detach_impl` removes it from `UiRuntimeState`.
-    unsafe fn from_ffi(ui: *mut RemoteUi) -> Self {
+    unsafe fn from_ffi(ui: *mut FullRemoteUi) -> Self {
         let Some(nn) = core::ptr::NonNull::new(ui) else {
             std::process::abort();
         };
@@ -148,12 +151,17 @@ impl AttachedUi {
     }
 
     #[inline]
-    const fn as_ptr(self) -> *mut RemoteUi {
+    const fn as_ptr(self) -> *mut FullRemoteUi {
         self.0.as_ptr()
     }
 
     #[inline]
-    fn as_ref(&self) -> &RemoteUi {
+    const fn as_prefix_ptr(self) -> *mut RemoteUi {
+        self.0.as_ptr().cast()
+    }
+
+    #[inline]
+    fn as_ref(&self) -> &FullRemoteUi {
         // SAFETY: `AttachedUi` is constructed only for live main-thread `RemoteUi`
         // instances and removed before detachment/freeing.
         unsafe { self.0.as_ref() }
@@ -180,6 +188,7 @@ struct UiRuntimeState {
     uilog: UiLogCoalescer,
     ui_ext: [bool; EXT_COUNT],
     attached_uis: OrderedClientSlots<AttachedUi>,
+    iterating_mut: bool,
 }
 
 impl UiRuntimeState {
@@ -202,6 +211,7 @@ impl UiRuntimeState {
             uilog: UiLogCoalescer::new(),
             ui_ext: [false; EXT_COUNT],
             attached_uis: OrderedClientSlots::new(),
+            iterating_mut: false,
         }
     }
 
@@ -217,7 +227,11 @@ impl UiRuntimeState {
         self.attached_uis.attach(ui)
     }
 
-    fn detach_ui(&mut self, ui: *mut RemoteUi) -> Option<(usize, [bool; EXT_COUNT])> {
+    fn detach_ui(&mut self, ui: *mut FullRemoteUi) -> Option<(usize, [bool; EXT_COUNT])> {
+        assert!(
+            !self.iterating_mut,
+            "cannot detach a UI while mutably iterating attached UIs"
+        );
         let nn = core::ptr::NonNull::new(ui)?;
         let attached = AttachedUi(nn);
         let extensions = attached.as_ref().extensions;
@@ -229,20 +243,16 @@ impl UiRuntimeState {
         self.attached_uis.len()
     }
 
-    fn attached_ui_at(&self, index: usize) -> Option<*mut RemoteUi> {
-        self.attached_uis.get(index).map(AttachedUi::as_ptr)
+    fn attached_handle_at(&self, index: usize) -> Option<AttachedUi> {
+        self.attached_uis.get(index)
     }
 
-    fn attached_ptrs(&self) -> Vec<*mut RemoteUi> {
-        self.attached_uis
-            .as_slice()
-            .iter()
-            .map(|ui| ui.as_ptr())
-            .collect()
-    }
-
-    fn with_clients<R>(&self, f: impl FnOnce(&[&RemoteUi]) -> R) -> R {
-        let refs: Vec<&RemoteUi> = self
+    fn with_clients<R>(&self, f: impl FnOnce(&[&FullRemoteUi]) -> R) -> R {
+        assert!(
+            !self.iterating_mut,
+            "cannot read attached UIs while mutably iterating attached UIs"
+        );
+        let refs: Vec<&FullRemoteUi> = self
             .attached_uis
             .as_slice()
             .iter()
@@ -490,20 +500,70 @@ fn with_ui_state<R>(f: impl FnOnce(&mut UiRuntimeState) -> R) -> R {
 }
 
 #[inline]
-fn with_ui_clients<R>(f: impl FnOnce(&[&RemoteUi]) -> R) -> R {
+fn with_ui_clients<R>(f: impl FnOnce(&[&FullRemoteUi]) -> R) -> R {
     UI_STATE.with(|state| state.borrow().with_clients(f))
 }
 
 /// Whether `f` holds for an attached UI. Runs for every new highlight id, so it builds no list.
-pub(crate) fn any_attached_ui(f: impl Fn(&RemoteUi) -> bool) -> bool {
+pub(crate) fn any_attached_ui(f: impl Fn(&FullRemoteUi) -> bool) -> bool {
     UI_STATE.with(|state| {
         let state = state.borrow();
+        assert!(
+            !state.iterating_mut,
+            "cannot read attached UIs while mutably iterating attached UIs"
+        );
         state
             .attached_uis
             .as_slice()
             .iter()
             .any(|ui| f(ui.as_ref()))
     })
+}
+
+struct AttachedUiIterMutGuard;
+
+impl AttachedUiIterMutGuard {
+    fn enter() -> Self {
+        with_ui_state(|s| {
+            assert!(
+                !s.iterating_mut,
+                "re-entrant mutable iteration over attached UIs"
+            );
+            s.iterating_mut = true;
+        });
+        Self
+    }
+}
+
+impl Drop for AttachedUiIterMutGuard {
+    fn drop(&mut self) {
+        with_ui_state(|s| s.iterating_mut = false);
+    }
+}
+
+pub(crate) fn assert_not_iterating_mut() {
+    with_ui_state(|s| {
+        assert!(
+            !s.iterating_mut,
+            "cannot borrow RemoteUi while mutably iterating attached UIs"
+        );
+    });
+}
+
+/// Visits every attached remote UI mutably, returning `true` if at least one UI was visited.
+pub(crate) fn for_each_attached_ui_mut(mut f: impl FnMut(&mut FullRemoteUi)) -> bool {
+    let _guard = AttachedUiIterMutGuard::enter();
+    let mut any = false;
+    let mut i = 0usize;
+    while let Some(mut attached) = with_ui_state(|s| s.attached_handle_at(i)) {
+        // SAFETY: `AttachedUi` points to a live main-thread `FullRemoteUi` that cannot be
+        // detached or aliased while `AttachedUiIterMutGuard` holds `iterating_mut = true`.
+        let ui = unsafe { attached.0.as_mut() };
+        f(ui);
+        any = true;
+        i += 1;
+    }
+    any
 }
 
 #[inline]
@@ -553,7 +613,7 @@ fn mouse_mode_for_state(state: i32, visual_active: bool) -> u8 {
 }
 
 /// Pure Safe Rust capability and dimension negotiation across attached UIs.
-fn negotiate_ui_dimensions_and_ext(clients: &[&RemoteUi]) -> (i32, i32, [bool; EXT_COUNT]) {
+fn negotiate_ui_dimensions_and_ext(clients: &[&FullRemoteUi]) -> (i32, i32, [bool; EXT_COUNT]) {
     let mut width = i32::MAX;
     let mut height = i32::MAX;
     let inclusive = clients.iter().any(|ui| ui.override_capabilities);
@@ -577,14 +637,14 @@ fn merge_ui_extensions(
 }
 
 /// Pure Safe Rust check for whether any attached non-TTY client supports RGB color.
-fn has_rgb_client(clients: &[&RemoteUi]) -> bool {
+fn has_rgb_client(clients: &[&FullRemoteUi]) -> bool {
     clients
         .iter()
         .any(|ui| !(ui.stdin_tty || ui.stdout_tty) && ui.rgb)
 }
 
 /// Pure Safe Rust minimum non-zero popupmenu height across attached UIs.
-fn pum_min_height(clients: &[&RemoteUi]) -> i32 {
+fn pum_min_height(clients: &[&FullRemoteUi]) -> i32 {
     clients
         .iter()
         .map(|ui| ui.popup_lines)
@@ -594,7 +654,7 @@ fn pum_min_height(clients: &[&RemoteUi]) -> i32 {
 }
 
 /// Pure Safe Rust first reported popupmenu geometry across attached UIs.
-fn pum_first_pos(clients: &[&RemoteUi]) -> Option<(f64, f64, f64, f64)> {
+fn pum_first_pos(clients: &[&FullRemoteUi]) -> Option<(f64, f64, f64, f64)> {
     clients
         .iter()
         .find(|ui| ui.popup_position)
@@ -640,9 +700,6 @@ const fn api_string(s: &core::ffi::CStr) -> ApiString {
     }
 }
 
-pub(crate) fn attached_ui_at(index: usize) -> Option<*mut RemoteUi> {
-    with_ui_state(|s| s.attached_ui_at(index))
-}
 fn boolean(value: bool) -> ApiObject {
     ApiObject {
         kind: 1,
@@ -753,28 +810,17 @@ fn classify_ext_option(extension: usize, active: bool) -> ExtOptionAction {
     }
 }
 
-fn set_extension(ui: AttachedUi, extension: usize, active: bool) {
-    match classify_ext_option(extension, active) {
-        ExtOptionAction::Invalid => {}
-        ExtOptionAction::RefreshGlobal => refresh(),
-        ExtOptionAction::Remote {
-            option_name,
-            reset_default_colors,
-        } => {
-            if let Some(name) = option_name {
-                // SAFETY: `ui` is a live attached `RemoteUi` handle on the main editor thread.
-                unsafe {
-                    retired::remote_ui_option_set(
-                        ui.as_ptr().cast(),
-                        api_string(name),
-                        boolean(active),
-                    );
-                }
-            }
-            if reset_default_colors {
-                default_colors();
-            }
-        }
+fn push_extension_option(
+    ui: &mut FullRemoteUi,
+    option_name: Option<&core::ffi::CStr>,
+    active: bool,
+) {
+    if let Some(name) = option_name {
+        crate::api::ui::push_event(
+            ui,
+            c"option_set",
+            &mut [string_obj(api_string(name)), boolean(active)],
+        );
     }
 }
 /// Updates the pending UI cursor position on `grid`.
@@ -851,7 +897,7 @@ pub fn reovim_ui_cursor_is_behind_floatwin() -> bool {
 }
 /// # Safety
 /// UI and host point to native clients; channel identifies that native UI.
-pub unsafe extern "C" fn reovim_ui_attach_impl(ui: *mut RemoteUi, channel: u64) {
+pub unsafe fn reovim_ui_attach_impl(ui: *mut FullRemoteUi, channel: u64) {
     if with_ui_state(|s| s.attached_count()) >= MAX_UI_COUNT {
         std::process::abort();
     }
@@ -861,7 +907,7 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(ui: *mut RemoteUi, channel: u64) 
         let attached = AttachedUi::from_ffi(ui);
         let ui_ext = attached.as_ref().extensions;
         if !ui_ext[6] && !ui_ext[9] && reovim_base::editor_globals::ui_client_channel_id() == 0 {
-            crate::compositor::reovim_ui_comp_attach(attached.as_ptr());
+            crate::compositor::reovim_ui_comp_attach(attached.as_prefix_ptr());
         }
         retired::set_ui_count(with_ui_state(|s| s.attach_ui(attached)));
         crate::options::reovim_ui_refresh_options();
@@ -873,7 +919,19 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(ui: *mut RemoteUi, channel: u64) 
             });
         }
         for (i, &active) in ui_ext.iter().enumerate().skip(GLOBAL_COUNT) {
-            set_extension(attached, i, active);
+            match classify_ext_option(i, active) {
+                ExtOptionAction::Invalid => {}
+                ExtOptionAction::RefreshGlobal => refresh(),
+                ExtOptionAction::Remote {
+                    option_name,
+                    reset_default_colors,
+                } => {
+                    push_extension_option(&mut *ui, option_name, active);
+                    if reset_default_colors {
+                        default_colors();
+                    }
+                }
+            }
         }
         let mut sent = false;
         if ui_ext[7] {
@@ -888,7 +946,7 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(ui: *mut RemoteUi, channel: u64) 
 }
 /// # Safety
 /// UI is an attached native client; host points to native client and compositor state.
-pub unsafe extern "C" fn reovim_ui_detach_impl(ui: *mut RemoteUi, channel: u64) {
+pub unsafe extern "C" fn reovim_ui_detach_impl(ui: *mut FullRemoteUi, channel: u64) {
     if with_ui_state(|s| s.attached_count()) > MAX_UI_COUNT {
         std::process::abort();
     }
@@ -902,7 +960,7 @@ pub unsafe extern "C" fn reovim_ui_detach_impl(ui: *mut RemoteUi, channel: u64) 
             reovim_ui_schedule_refresh();
         }
         if !ui_ext[6] && !ui_ext[9] {
-            crate::compositor::reovim_ui_comp_detach(ui);
+            crate::compositor::reovim_ui_comp_detach(ui.cast());
         }
         retired::do_autocmd_uienter(channel, false);
     }
@@ -1010,18 +1068,8 @@ pub unsafe fn reovim_ui_call_event(name: &'static core::ffi::CStr, args: ApiArra
         *crate::startup::globals_retired::textlock
             .get()
             .cast::<i32>() = text_lock;
-        if !handled {
-            let ptrs = with_ui_state(|s| s.attached_ptrs());
-            for ui_ptr in &ptrs {
-                crate::api::incoming::reovim_api_direct_remote_ui_event(
-                    (*ui_ptr).cast(),
-                    name_ptr,
-                    args,
-                );
-            }
-            if !ptrs.is_empty() {
-                reovim_ui_log_cstr(c"event");
-            }
+        if !handled && for_each_attached_ui_mut(|ui| crate::api::ui::event(ui, name, args)) {
+            reovim_ui_log_cstr(c"event");
         }
     }
     reovim_ui_log_cstr(name);
@@ -1217,7 +1265,7 @@ struct UiInfoSnapshot {
 }
 
 impl UiInfoSnapshot {
-    fn from_ui(ui: &RemoteUi) -> Self {
+    fn from_ui(ui: &FullRemoteUi) -> Self {
         let term_name = (!ui.term_name.is_null()).then(|| {
             // SAFETY: A non-null `term_name` is the UI's owned NUL-terminated `xmalloc` copy.
             unsafe { core::ffi::CStr::from_ptr(ui.term_name.cast()) }.to_owned()
@@ -1538,27 +1586,19 @@ pub(crate) use reovim_vim_beep as vim_beep;
 mod tests {
     use super::*;
 
-    fn test_ui(width: i32, height: i32, override_cap: bool, exts: [bool; EXT_COUNT]) -> RemoteUi {
-        RemoteUi {
-            rgb: true,
-            override_capabilities: override_cap,
-            composed: false,
-            extensions: exts,
-            width,
-            height,
-            popup_lines: 0,
-            popup_position: false,
-            popup_row: 0.0,
-            popup_col: 0.0,
-            popup_height: 0.0,
-            popup_width: 0.0,
-            term_name: core::ptr::null_mut(),
-            term_background: core::ptr::null_mut(),
-            term_colors: 256,
-            stdin_tty: true,
-            stdout_tty: true,
-            channel: 1,
-        }
+    fn test_ui(
+        width: i32,
+        height: i32,
+        override_cap: bool,
+        exts: [bool; EXT_COUNT],
+    ) -> FullRemoteUi {
+        let mut ui = FullRemoteUi::new(1, width, height);
+        ui.override_capabilities = override_cap;
+        ui.extensions = exts;
+        ui.term_colors = 256;
+        ui.stdin_tty = true;
+        ui.stdout_tty = true;
+        ui
     }
 
     #[test]

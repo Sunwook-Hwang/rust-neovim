@@ -53,10 +53,8 @@ use crate::compositor::retired::{
     entry_ui_comp_msg_set_pos as ui_comp_msg_set_pos, entry_ui_comp_raw_line as ui_comp_raw_line,
 };
 
-// `remote_ui_*` entry points and safe `&mut RemoteUi` kernels called by `UI_CALL`.
+// `remote_ui_*` safe `&mut RemoteUi` kernels called by `UI_CALL`.
 use crate::api::ui as remote_ui;
-pub(super) use crate::api::ui::remote_ui_option_set;
-use crate::api::ui::remote_ui_raw_line;
 
 // File-scope state of retired `ui.c` (main-thread-owned thread-local storage).
 thread_local! {
@@ -543,17 +541,12 @@ fn broadcast_remote_ui(
     mut f: impl FnMut(&mut remote_ui::RemoteUi),
 ) {
     let mut any_call = false;
-    let mut i = 0usize;
-    while let Some(ui) = super::attached_ui_at(i) {
-        // SAFETY: Every pointer returned by `attached_ui_at` is a live attached `RemoteUi`
-        // on the main thread.
-        let ui = unsafe { &mut *ui.cast::<remote_ui::RemoteUi>() };
+    super::for_each_attached_ui_mut(|ui| {
         if target.matches_ui(ui.composed) {
             f(ui);
             any_call = true;
         }
-        i += 1;
-    }
+    });
     if any_call {
         reovim_ui_log_cstr(name);
     }
@@ -804,34 +797,34 @@ pub unsafe extern "C" fn ui_call_raw_line(
     chunk: *const u32,
     attrs: *const i32,
 ) {
-    unsafe {
+    let ncells = (endcol - startcol).max(0) as usize;
+    let (chunk_slice, attrs_slice) = unsafe {
         ui_comp_raw_line(
             grid, row, startcol, endcol, clearcol, clearattr, flags, chunk, attrs,
         );
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if !(*ui).composed {
-                remote_ui_raw_line(
-                    ui.cast(),
-                    grid,
-                    row,
-                    startcol,
-                    endcol,
-                    clearcol,
-                    clearattr,
-                    flags,
-                    chunk,
-                    attrs,
-                );
-                any_call = true;
-            }
-            i += 1;
+        if ncells == 0 || chunk.is_null() || attrs.is_null() {
+            (&[][..], &[][..])
+        } else {
+            (
+                core::slice::from_raw_parts(chunk, ncells),
+                core::slice::from_raw_parts(attrs, ncells),
+            )
         }
-        if any_call {
-            reovim_ui_log_cstr(c"raw_line");
-        }
-    }
+    };
+    broadcast_remote_ui(UiBroadcastTarget::Uncomposed, c"raw_line", |ui| {
+        remote_ui::raw_line(
+            ui,
+            grid,
+            row,
+            startcol,
+            endcol,
+            clearcol,
+            clearattr,
+            flags,
+            chunk_slice,
+            attrs_slice,
+        );
+    });
 }
 
 pub unsafe extern "C" fn ui_composed_call_raw_line(
@@ -845,31 +838,32 @@ pub unsafe extern "C" fn ui_composed_call_raw_line(
     chunk: *const u32,
     attrs: *const i32,
 ) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if (*ui).composed {
-                remote_ui_raw_line(
-                    ui.cast(),
-                    grid,
-                    row,
-                    startcol,
-                    endcol,
-                    clearcol,
-                    clearattr,
-                    flags,
-                    chunk,
-                    attrs,
-                );
-                any_call = true;
-            }
-            i += 1;
+    let ncells = (endcol - startcol).max(0) as usize;
+    let (chunk_slice, attrs_slice) = if ncells == 0 || chunk.is_null() || attrs.is_null() {
+        (&[][..], &[][..])
+    } else {
+        // SAFETY: Caller supplies `ncells` readable entries in `chunk` and `attrs`.
+        unsafe {
+            (
+                core::slice::from_raw_parts(chunk, ncells),
+                core::slice::from_raw_parts(attrs, ncells),
+            )
         }
-        if any_call {
-            reovim_ui_log_cstr(c"raw_line");
-        }
-    }
+    };
+    broadcast_remote_ui(UiBroadcastTarget::Composed, c"raw_line", |ui| {
+        remote_ui::raw_line(
+            ui,
+            grid,
+            row,
+            startcol,
+            endcol,
+            clearcol,
+            clearattr,
+            flags,
+            chunk_slice,
+            attrs_slice,
+        );
+    });
 }
 
 pub fn ui_call_win_pos(grid: i64, win: i32, startrow: i64, startcol: i64, width: i64, height: i64) {
