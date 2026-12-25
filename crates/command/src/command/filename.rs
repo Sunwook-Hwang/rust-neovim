@@ -193,7 +193,6 @@ pub unsafe extern "C" fn reovim_cmdline_variable(src: *const u8, used: *mut usiz
     }
 }
 /// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
-#[unsafe(export_name = "reovim_upcall_l4e_expand_argopt")]
 pub fn reovim_expand_argopt(
     typed: &CStr,
     xp: &Expand,

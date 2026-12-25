@@ -129,7 +129,15 @@ e!(reovim_upcall_l4e_write_rename, (a: *mut u8) -> N, cwr::reovim_write_rename(a
 e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
 e!(reovim_upcall_l4e_excmd_get_cmdidx, (a: U, b: usize) -> N, edr::excmd_get_cmdidx(a, b));
 e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(a.cast(), b, c));
-pub use crate::command::filename::reovim_expand_argopt as reovim_upcall_l4e_expand_argopt;
+/// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_argopt(
+    typed: &core::ffi::CStr,
+    xp: &reovim_base::expand::Expand,
+    matches: &mut reovim_base::found_names::NameMatches<'_>,
+) -> Option<reovim_base::found_names::FoundNames> {
+    cfn::reovim_expand_argopt(typed, xp, matches)
+}
 /// The names that `'findfunc'` gives for `pattern`.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_expand_findfunc(
