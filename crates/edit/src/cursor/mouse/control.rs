@@ -152,26 +152,22 @@ pub fn reovim_ins_mousescroll(dir: i32) {
     let Some(guard) = MouseWindowGuard::try_select() else {
         return;
     };
-    // SAFETY: Single-threaded editor runtime; `curwin`, cursor, and insert arrow state are live.
-    unsafe {
-        if *crate::value::window::host::current_win() == guard.old {
-            if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible() {
-                return;
-            }
-            crate::input::edit::ui::reovim_undisplay_dollar();
+    let cur = crate::value::window::host::curwin_live().expect("live curwin");
+    if cur.as_ptr() == guard.old {
+        if crate::input::complete::host::popup_visible() {
+            return;
         }
-        let original = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        ));
-        scroll(&mut cap);
-        guard.restore();
-        let now = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        ));
-        if now.line != original.line || now.col != original.col || now.extra != original.extra {
-            crate::input::edit::arrow::start_arrow(crate::input::edit::InsertEnd::At(original));
-            crate::input::edit::reovim_set_can_cindent(true);
-        }
+        crate::input::edit::ui::reovim_undisplay_dollar();
+    }
+    let original = cur.read(reovim_state::typed_refs::win::CURSOR);
+    scroll(&mut cap);
+    guard.restore();
+    let now = crate::value::window::host::curwin_live()
+        .expect("live curwin")
+        .read(reovim_state::typed_refs::win::CURSOR);
+    if now.line != original.line || now.col != original.col || now.extra != original.extra {
+        crate::input::edit::arrow::start_arrow(crate::input::edit::InsertEnd::At(original));
+        crate::input::edit::reovim_set_can_cindent(true);
     }
 }
 /// Close the clicked tab page (`999` closes the current tab page).
