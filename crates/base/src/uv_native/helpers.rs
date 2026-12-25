@@ -133,31 +133,38 @@ pub fn uv_disable_stdio_inheritance() {
 /// # Safety
 /// `fds` must point to writable storage for 2 `i32` file descriptors.
 pub unsafe fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32 {
-    if fds.is_null()
-        || (read_flags & !UV_NONBLOCK_PIPE) != 0
-        || (write_flags & !UV_NONBLOCK_PIPE) != 0
-    {
+    if fds.is_null() {
         return -EINVAL;
+    }
+    let [fd0, fd1] = match pipe_owned(read_flags, write_flags) {
+        Ok(pair) => pair,
+        Err(rc) => return rc,
+    };
+    // SAFETY: Caller guarantees `fds` has room for 2 `i32` values.
+    let out = unsafe { core::slice::from_raw_parts_mut(fds, 2) };
+    out[0] = fd0.into_raw_fd();
+    out[1] = fd1.into_raw_fd();
+    0
+}
+
+fn pipe_owned(read_flags: i32, write_flags: i32) -> Result<[OwnedFd; 2], i32> {
+    if (read_flags & !UV_NONBLOCK_PIPE) != 0 || (write_flags & !UV_NONBLOCK_PIPE) != 0 {
+        return Err(-EINVAL);
     }
     let mut raw = [-1i32; 2];
     // SAFETY: `raw` is a writable `[i32; 2]`; on success both fresh fds are immediately
     // wrapped in `OwnedFd` so any subsequent error automatically closes them.
     let pair = unsafe {
         if libc_ext::pipe(raw.as_mut_ptr()) != 0 {
-            return last_neg_errno();
+            return Err(last_neg_errno());
         }
         [OwnedFd::from_raw_fd(raw[0]), OwnedFd::from_raw_fd(raw[1])]
     };
     let rc = configure_fd_pair(&pair, read_flags, write_flags);
     if rc != 0 {
-        return rc;
+        return Err(rc);
     }
-    let [fd0, fd1] = pair;
-    // SAFETY: Caller guarantees `fds` has room for 2 `i32` values.
-    let out = unsafe { core::slice::from_raw_parts_mut(fds, 2) };
-    out[0] = fd0.into_raw_fd();
-    out[1] = fd1.into_raw_fd();
-    0
+    Ok(pair)
 }
 
 /// # Safety
@@ -169,18 +176,35 @@ pub unsafe fn uv_socketpair(
     flags0: i32,
     flags1: i32,
 ) -> i32 {
-    if socket_vector.is_null()
-        || (flags0 & !UV_NONBLOCK_PIPE) != 0
-        || (flags1 & !UV_NONBLOCK_PIPE) != 0
-    {
+    if socket_vector.is_null() {
         return -EINVAL;
+    }
+    let [fd0, fd1] = match socketpair_owned(kind, protocol, flags0, flags1) {
+        Ok(pair) => pair,
+        Err(rc) => return rc,
+    };
+    // SAFETY: Caller guarantees `socket_vector` has room for 2 `i32` values.
+    let out = unsafe { core::slice::from_raw_parts_mut(socket_vector, 2) };
+    out[0] = fd0.into_raw_fd();
+    out[1] = fd1.into_raw_fd();
+    0
+}
+
+fn socketpair_owned(
+    kind: i32,
+    protocol: i32,
+    flags0: i32,
+    flags1: i32,
+) -> Result<[OwnedFd; 2], i32> {
+    if (flags0 & !UV_NONBLOCK_PIPE) != 0 || (flags1 & !UV_NONBLOCK_PIPE) != 0 {
+        return Err(-EINVAL);
     }
     let mut raw = [-1i32; 2];
     // SAFETY: `raw` is a writable `[i32; 2]`; on success both fresh sockets are wrapped in
     // `OwnedFd` (closing automatically on error) and marked `SO_NOSIGPIPE` on macOS.
     let pair = unsafe {
         if libc_ext::socketpair(AF_UNIX, kind, protocol, raw.as_mut_ptr()) != 0 {
-            return last_neg_errno();
+            return Err(last_neg_errno());
         }
         #[cfg(target_os = "macos")]
         {
@@ -199,14 +223,9 @@ pub unsafe fn uv_socketpair(
     };
     let rc = configure_fd_pair(&pair, flags0, flags1);
     if rc != 0 {
-        return rc;
+        return Err(rc);
     }
-    let [fd0, fd1] = pair;
-    // SAFETY: Caller guarantees `socket_vector` has room for 2 `i32` values.
-    let out = unsafe { core::slice::from_raw_parts_mut(socket_vector, 2) };
-    out[0] = fd0.into_raw_fd();
-    out[1] = fd1.into_raw_fd();
-    0
+    Ok(pair)
 }
 
 pub fn uv_guess_handle(fd: i32) -> i32 {
@@ -334,17 +353,27 @@ pub unsafe fn uv_random_sync(buf: *mut c_void, buflen: usize, flags: u32) -> i32
     if buf.is_null() {
         return -EINVAL;
     }
+    // SAFETY: `buf` is non-null and writable for `buflen` bytes.
+    let slice = unsafe { core::slice::from_raw_parts_mut(buf.cast::<u8>(), buflen) };
+    random_fill(slice, flags)
+}
+
+fn random_fill(slice: &mut [u8], flags: u32) -> i32 {
+    if flags != 0 {
+        return -EINVAL;
+    }
+    if slice.is_empty() {
+        return 0;
+    }
     #[cfg(target_os = "macos")]
     {
-        // SAFETY: `buf` is non-null and writable for `buflen` bytes.
-        unsafe { libc_ext::arc4random_buf(buf, buflen) };
+        // SAFETY: `slice` is a valid writable slice of `slice.len()` bytes.
+        unsafe { libc_ext::arc4random_buf(slice.as_mut_ptr().cast(), slice.len()) };
         0
     }
     #[cfg(not(target_os = "macos"))]
     {
         use std::io::Read;
-        // SAFETY: `buf` is non-null and writable for `buflen` bytes.
-        let slice = unsafe { core::slice::from_raw_parts_mut(buf.cast::<u8>(), buflen) };
         match File::open("/dev/urandom").and_then(|mut f| f.read_exact(slice)) {
             Ok(()) => 0,
             Err(e) => -e.raw_os_error().unwrap_or(EINVAL),
@@ -355,7 +384,6 @@ pub unsafe fn uv_random_sync(buf: *mut c_void, buflen: usize, flags: u32) -> i32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::ffi::CStr;
 
     #[test]
     fn type_names_match_libuv() {
@@ -373,35 +401,18 @@ mod tests {
 
     #[test]
     fn pipe_socketpair_guess_handle_and_random_sync() {
-        let mut fds = [-1i32; 2];
-        // SAFETY: Valid 2-element array.
-        unsafe {
-            assert_eq!(
-                uv_pipe(fds.as_mut_ptr(), UV_NONBLOCK_PIPE, UV_NONBLOCK_PIPE),
-                0
-            );
-            assert_eq!(uv_guess_handle(fds[0]), UV_NAMED_PIPE);
-            assert_eq!(uv_guess_handle(fds[1]), UV_NAMED_PIPE);
-            libc_ext::close(fds[0]);
-            libc_ext::close(fds[1]);
+        let pipe_fds = pipe_owned(UV_NONBLOCK_PIPE, UV_NONBLOCK_PIPE).unwrap();
+        assert_eq!(uv_guess_handle(pipe_fds[0].as_raw_fd()), UV_NAMED_PIPE);
+        assert_eq!(uv_guess_handle(pipe_fds[1].as_raw_fd()), UV_NAMED_PIPE);
 
-            assert_eq!(
-                uv_socketpair(SOCK_STREAM, 0, fds.as_mut_ptr(), UV_NONBLOCK_PIPE, 0),
-                0
-            );
-            assert_eq!(uv_guess_handle(fds[0]), UV_NAMED_PIPE);
-            libc_ext::close(fds[0]);
-            libc_ext::close(fds[1]);
+        let sock_fds = socketpair_owned(SOCK_STREAM, 0, UV_NONBLOCK_PIPE, 0).unwrap();
+        assert_eq!(uv_guess_handle(sock_fds[0].as_raw_fd()), UV_NAMED_PIPE);
 
-            assert_eq!(uv_kill(std::process::id() as i32, 0), 0);
+        assert_eq!(uv_kill(std::process::id() as i32, 0), 0);
 
-            let mut buf = [0u8; 32];
-            assert_eq!(uv_random_sync(buf.as_mut_ptr().cast(), buf.len(), 0), 0);
-            assert!(buf.iter().any(|&b| b != 0));
-            assert_eq!(
-                uv_random_sync(buf.as_mut_ptr().cast(), buf.len(), 1),
-                -EINVAL
-            );
-        }
+        let mut buf = [0u8; 32];
+        assert_eq!(random_fill(&mut buf, 0), 0);
+        assert!(buf.iter().any(|&b| b != 0));
+        assert_eq!(random_fill(&mut buf, 1), -EINVAL);
     }
 }

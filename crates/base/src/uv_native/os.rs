@@ -4,7 +4,6 @@
 use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use core::ptr;
 use std::os::unix::ffi::OsStrExt;
-use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::ffi::libc_ext;
@@ -13,12 +12,10 @@ const EINVAL: i32 = 22;
 const ENOENT: i32 = 2;
 const ENOMEM: i32 = 12;
 const ERANGE: i32 = 34;
-const ENOSYS: i32 = if cfg!(target_os = "macos") { 78 } else { 38 };
 const ENOBUFS: i32 = if cfg!(target_os = "macos") { 55 } else { 105 };
 const ENXIO: i32 = 6;
 
 const UV_VERSION_HEX: u32 = 0x01_34_01; // 1.52.1, pinned by Neovim 0.12.6 (cmake.deps/deps.txt)
-const UV_VERSION_STR: &CStr = c"1.52.1";
 
 fn raw_errno() -> i32 {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
@@ -255,12 +252,6 @@ struct UvPasswd {
     homedir: *mut c_char,
 }
 
-#[repr(C)]
-struct UvEnvItem {
-    name: *mut c_char,
-    value: *mut c_char,
-}
-
 #[cfg(target_os = "macos")]
 use crate::ffi::libc_ext::{
     _NSGetExecutablePath, clock_gettime_nsec_np, host_statistics64, mach_host_self, sysctl,
@@ -275,10 +266,6 @@ use crate::ffi::libc_ext::{
 
 pub fn uv_version() -> u32 {
     UV_VERSION_HEX
-}
-
-pub fn uv_version_string() -> *const c_char {
-    UV_VERSION_STR.as_ptr()
 }
 
 // --- Time ---
@@ -989,78 +976,6 @@ pub unsafe fn uv_os_unsetenv(name: *const u8) -> i32 {
         } else {
             0
         }
-    }
-}
-
-/// # Safety
-/// `envitems` and `count` must be writable out-pointers; freed via [`uv_os_free_environ`].
-pub unsafe fn uv_os_environ(envitems: *mut *mut c_void, count: *mut i32) -> i32 {
-    if envitems.is_null() || count.is_null() {
-        return -EINVAL;
-    }
-    let pairs: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars_os()
-        .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
-        .collect();
-    let n = pairs.len();
-    // SAFETY: Allocates C-heap `UvEnvItem` array and NUL-terminated string copies freed via
-    // `uv_os_free_environ`, and writes the validated non-null `envitems`/`count` out-pointers.
-    unsafe {
-        if n == 0 {
-            *envitems = ptr::null_mut();
-            *count = 0;
-            return 0;
-        }
-        let arr = libc_ext::calloc(n, core::mem::size_of::<UvEnvItem>()).cast::<UvEnvItem>();
-        if arr.is_null() {
-            return -ENOMEM;
-        }
-        for (i, (k, v)) in pairs.into_iter().enumerate() {
-            let kb = libc_ext::malloc(k.len() + 1).cast::<u8>();
-            let vb = libc_ext::malloc(v.len() + 1).cast::<u8>();
-            if kb.is_null() || vb.is_null() {
-                if !kb.is_null() {
-                    libc_ext::free(kb.cast());
-                }
-                if !vb.is_null() {
-                    libc_ext::free(vb.cast());
-                }
-                uv_os_free_environ(arr.cast(), i as i32);
-                return -ENOMEM;
-            }
-            ptr::copy_nonoverlapping(k.as_ptr(), kb, k.len());
-            *kb.add(k.len()) = 0;
-            ptr::copy_nonoverlapping(v.as_ptr(), vb, v.len());
-            *vb.add(v.len()) = 0;
-            arr.add(i).write(UvEnvItem {
-                name: kb.cast(),
-                value: vb.cast(),
-            });
-        }
-        *envitems = arr.cast();
-        *count = n as i32;
-        0
-    }
-}
-
-/// # Safety
-/// `envitems` must have been returned by [`uv_os_environ`] with `count`.
-pub unsafe fn uv_os_free_environ(envitems: *mut c_void, count: i32) {
-    if envitems.is_null() {
-        return;
-    }
-    // SAFETY: Frees each `name`/`value` buffer and the array allocated by `uv_os_environ`.
-    unsafe {
-        let arr = envitems.cast::<UvEnvItem>();
-        for i in 0..count.max(0) as usize {
-            let item = &*arr.add(i);
-            if !item.name.is_null() {
-                libc_ext::free(item.name.cast());
-            }
-            if !item.value.is_null() {
-                libc_ext::free(item.value.cast());
-            }
-        }
-        libc_ext::free(envitems);
     }
 }
 
