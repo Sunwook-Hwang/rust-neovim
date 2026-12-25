@@ -1002,18 +1002,20 @@ binding!(reovim_ts_querymatch_info, (s), {
 binding!(reovim_ts_querymatch_captures, (s), {
     let lua = LuaStack::from_raw(s);
     let m = &*check_udata(lua, 1, TsMeta::QueryMatch).cast::<QueryMatch>();
-    // Use a bounded array hint for the final capture ID, leaving sparse IDs in the hash.
-    let array = if m.count == 0 {
-        0
+    let captures = if m.count == 0 || m.captures.is_null() {
+        &[]
     } else {
-        let index = (*m.captures.add(m.count as usize - 1)).index;
-        if index < 3 { (index + 1) as i32 } else { 0 }
+        core::slice::from_raw_parts(m.captures, m.count as usize)
     };
+    // Use a bounded array hint for the final capture ID, leaving sparse IDs in the hash.
+    let array = captures
+        .last()
+        .map_or(0, |c| if c.index < 3 { (c.index + 1) as i32 } else { 0 });
     lua.create_table(array, 0);
     let mut lengths = [0i32; 16];
     let mut i = 0;
-    while i < m.count as usize {
-        let capture = *m.captures.add(i);
+    while i < captures.len() {
+        let capture = captures[i];
         let index = (capture.index as i32).wrapping_add(1);
         lua.raw_geti(-1, index);
         let mut next = if lua.type_at(-1) == NIL {
@@ -1028,12 +1030,12 @@ binding!(reovim_ts_querymatch_captures, (s), {
         // Keep only this group's table on the stack while consecutive captures append.
         // Each node still owns a userdata and the original tree environment.
         loop {
-            let capture = *m.captures.add(i);
+            let capture = captures[i];
             push_node(lua, capture.node, 1);
             lua.raw_seti(-2, next);
             next = next.wrapping_add(1);
             i += 1;
-            if i == m.count as usize || (*m.captures.add(i)).index != capture.index {
+            if i == captures.len() || captures[i].index != capture.index {
                 break;
             }
         }
@@ -1044,7 +1046,6 @@ binding!(reovim_ts_querymatch_captures, (s), {
     }
     1
 });
-/// # Safety
 /// Pushes a Tree-sitter `QueryMatch` userdata borrowing its parent tree via `index`'s Lua fenv.
 fn push_querymatch(lua: LuaStack, matched: QueryMatch, index: i32) {
     let _ = lua.push_copy_userdata(matched);
@@ -1070,7 +1071,14 @@ binding!(reovim_ts_querycursor_next_capture, (s), {
     if !ts_query_cursor_next_capture(c, &mut matched, &mut index) {
         return 0;
     }
-    let capture = *matched.captures.add(index as usize);
+    let captures = if matched.count == 0 || matched.captures.is_null() {
+        &[]
+    } else {
+        core::slice::from_raw_parts(matched.captures, matched.count as usize)
+    };
+    let Some(&capture) = captures.get(index as usize) else {
+        return 0;
+    };
     lua.push_integer(capture.index.wrapping_add(1) as isize);
     push_node(lua, capture.node, 1);
     push_querymatch(lua, matched, 1);
@@ -1094,16 +1102,16 @@ binding!(reovim_ts_query_inspect, (s), {
     lua.create_table(patterns as i32, 1);
     for i in 0..patterns {
         let mut length = 0;
-        let steps = ts_query_predicates_for_pattern(q, i, &mut length);
-        if length == 0 {
+        let raw_steps = ts_query_predicates_for_pattern(q, i, &mut length);
+        if raw_steps.is_null() || length == 0 {
             continue;
         }
+        let steps = core::slice::from_raw_parts(raw_steps, length as usize);
         lua.create_table(length as i32 / 4, 1);
         lua.create_table(3, 0);
         let mut nextpred = 1;
         let mut nextitem = 1;
-        for k in 0..length as usize {
-            let step = &*steps.add(k);
+        for step in steps {
             match step.kind {
                 0 => {
                     lua.raw_seti(-2, nextpred);
