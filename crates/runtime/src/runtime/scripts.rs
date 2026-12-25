@@ -9,6 +9,8 @@ use crate::{
 use core::{
     ffi::c_void,
     fmt,
+    mem::offset_of,
+    ptr,
     sync::atomic::{AtomicI32, Ordering},
 };
 
@@ -32,6 +34,37 @@ fn format_anonymous_scriptname(buf: &mut [u8], id: i32) {
     write_fmt_cstr(buf, format_args!("anonymous :source (script id {id})"));
 }
 
+/// Layout-verified header prefix of C `scriptitem_T` (bytes `0..72` before `sn_prl_ga`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct ScriptHeader {
+    _vars: *mut c_void,
+    pub(super) name: *mut u8,
+    pub(super) lua: bool,
+    pub(super) prof_on: bool,
+    _pr_force: bool,
+    _pad: [core::mem::MaybeUninit<u8>; 17],
+    _pr_count: i32,
+    pub(super) pr_total: u64,
+    pub(super) pr_self: u64,
+    pub(super) pr_start: u64,
+    pub(super) pr_children: u64,
+}
+
+const _: () = {
+    assert!(offset_of!(ScriptHeader, _vars) == retired::SCRIPTITEM_SN_VARS_OFF);
+    assert!(offset_of!(ScriptHeader, name) == 8);
+    assert!(offset_of!(ScriptHeader, lua) == retired::SCRIPTITEM_SN_LUA_OFF);
+    assert!(offset_of!(ScriptHeader, prof_on) == retired::SCRIPTITEM_SN_PROF_ON_OFF);
+    assert!(offset_of!(ScriptHeader, _pr_force) == retired::SCRIPTITEM_SN_PR_FORCE_OFF);
+    assert!(offset_of!(ScriptHeader, _pr_count) == retired::SCRIPTITEM_SN_PR_COUNT_OFF);
+    assert!(offset_of!(ScriptHeader, pr_total) == retired::SCRIPTITEM_SN_PR_TOTAL_OFF);
+    assert!(offset_of!(ScriptHeader, pr_self) == retired::SCRIPTITEM_SN_PR_SELF_OFF);
+    assert!(offset_of!(ScriptHeader, pr_start) == retired::SCRIPTITEM_SN_PR_START_OFF);
+    assert!(offset_of!(ScriptHeader, pr_children) == retired::SCRIPTITEM_SN_PR_CHILDREN_OFF);
+    assert!(size_of::<ScriptHeader>() == retired::SCRIPTITEM_SN_PRL_GA_OFF);
+};
+
 pub(super) fn script(id: i32) -> *mut c_void {
     // SAFETY: Caller passes an in-bounds 1-based script ID into `script_items` on the main thread.
     unsafe {
@@ -42,9 +75,38 @@ pub(super) fn script(id: i32) -> *mut c_void {
     }
 }
 
+/// Bounds-checked by-value snapshot of a `scriptitem_T` header; holds no borrow across calls.
+pub(super) fn read_header(id: i32) -> Option<ScriptHeader> {
+    // SAFETY: Main-thread bounds-checked read of `script_items` slot `id - 1`.
+    unsafe {
+        let ga = &*script_items.get();
+        if !(1..=ga.len).contains(&id) || ga.data.is_null() {
+            return None;
+        }
+        let item = *ga.data.cast::<*const ScriptHeader>().add(id as usize - 1);
+        (!item.is_null()).then(|| item.read())
+    }
+}
+
+/// Bounds-checked update of a script item's profiling timers (`pr_start`, `pr_total`, `pr_self`).
+pub(super) fn write_profile_timers(id: i32, start: u64, total: u64, own: u64) {
+    // SAFETY: Main-thread bounds-checked write to `script_items` slot `id - 1`.
+    unsafe {
+        let ga = &*script_items.get();
+        if !(1..=ga.len).contains(&id) || ga.data.is_null() {
+            return;
+        }
+        let item = *ga.data.cast::<*mut ScriptHeader>().add(id as usize - 1);
+        if !item.is_null() {
+            (&raw mut (*item).pr_start).write(start);
+            (&raw mut (*item).pr_total).write(total);
+            (&raw mut (*item).pr_self).write(own);
+        }
+    }
+}
+
 pub(super) fn name(id: i32) -> *mut u8 {
-    // SAFETY: `script(id)` points to a live script item with a valid `script_name` field.
-    unsafe { load(script(id), retired::stack_fields().script_name) }
+    read_header(id).map_or(ptr::null_mut(), |h| h.name)
 }
 
 pub(crate) fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *mut c_void {
@@ -76,12 +138,7 @@ pub(crate) fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *m
 }
 
 pub(crate) fn reovim_script_is_lua(id: i32) -> bool {
-    // SAFETY: Main-thread read of `script_items`.
-    unsafe {
-        id == -8
-            || ((1..=(*script_items.get()).len).contains(&id)
-                && load(script(id), retired::SCRIPTITEM_SN_LUA_OFF))
-    }
+    id == -8 || read_header(id).is_some_and(|h| h.lua)
 }
 
 pub(crate) fn reovim_find_script_by_name(filename: *const u8) -> i32 {

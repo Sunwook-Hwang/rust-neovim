@@ -146,11 +146,7 @@ pub(crate) fn reovim_estack_sfile(which: i32) -> *mut u8 {
                         if sid <= 0 {
                             return ptr::null_mut();
                         }
-                        let script = *(*script_items.get())
-                            .data
-                            .cast::<*mut c_void>()
-                            .add(sid as usize - 1);
-                        load(script, retired::stack_fields().script_name)
+                        scripts::name(sid)
                     }
                     1 => entry.name,
                     _ => continue,

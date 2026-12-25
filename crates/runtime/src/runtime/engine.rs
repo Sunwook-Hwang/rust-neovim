@@ -127,32 +127,22 @@ fn start_profile(item: *mut c_void, sid: i32) {
         }
     }
 }
-fn finish_profile(item: *mut c_void, wait: u64) {
-    // SAFETY: `item` points to a live script item on the main thread.
-    unsafe {
-        if load::<bool>(item, retired::SCRIPTITEM_SN_PROF_ON_OFF) {
-            let elapsed = crate::upcalls_features::reovim_upcall_feat_prof_sub_wait(
-                wait,
-                crate::upcalls_features::reovim_upcall_feat_prof_end(load(
-                    item,
-                    retired::SCRIPTITEM_SN_PR_START_OFF,
-                )),
-            );
-            field::<u64>(item, retired::SCRIPTITEM_SN_PR_START_OFF).write(elapsed);
-            field::<u64>(item, retired::SCRIPTITEM_SN_PR_TOTAL_OFF).write(
-                crate::upcalls_features::reovim_upcall_feat_prof_add(
-                    load(item, retired::SCRIPTITEM_SN_PR_TOTAL_OFF),
-                    elapsed,
-                ),
-            );
-            field::<u64>(item, retired::SCRIPTITEM_SN_PR_SELF_OFF).write(
-                crate::upcalls_features::reovim_upcall_feat_prof_self(
-                    load(item, retired::SCRIPTITEM_SN_PR_SELF_OFF),
-                    elapsed,
-                    load(item, retired::SCRIPTITEM_SN_PR_CHILDREN_OFF),
-                ),
-            );
-        }
+fn finish_profile(sid: i32, wait: u64) {
+    let Some(hdr) = scripts::read_header(sid) else {
+        return;
+    };
+    if hdr.prof_on {
+        let elapsed = crate::upcalls_features::reovim_upcall_feat_prof_sub_wait(
+            wait,
+            crate::upcalls_features::reovim_upcall_feat_prof_end(hdr.pr_start),
+        );
+        let total = crate::upcalls_features::reovim_upcall_feat_prof_add(hdr.pr_total, elapsed);
+        let own = crate::upcalls_features::reovim_upcall_feat_prof_self(
+            hdr.pr_self,
+            elapsed,
+            hdr.pr_children,
+        );
+        scripts::write_profile_timers(sid, elapsed, total, own);
     }
 }
 
@@ -437,7 +427,7 @@ pub(crate) fn reovim_do_source_ext(
 
         if profiling && !item.is_null() {
             // A recursive source may grow the script table.
-            finish_profile(scripts::script(retired::current_sctx().id), wait);
+            finish_profile(retired::current_sctx().id, wait);
         }
         if reovim_base::editor_globals::got_int() {
             retired::source_message(4, None);
