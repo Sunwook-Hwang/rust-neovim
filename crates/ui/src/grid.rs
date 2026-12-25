@@ -63,44 +63,6 @@ pub(crate) fn update_cells(
     delta
 }
 
-/// Apply a buffered row and return the changed range for the host's UI events.
-///
-/// # Safety
-/// The three destination arrays must each contain `width` writable elements,
-/// and be disjoint from each other and from the three source arrays. The source
-/// arrays must each contain `end` readable elements. `start <= end <= width`,
-/// and `width <= c_int::MAX`. All pointers must be aligned and nonnull, even
-/// for an empty row. The host owns allocation, glyph decoding and UI events.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_grid_update(
-    chars: *mut u32,
-    attrs: *mut i32,
-    vcols: *mut i32,
-    width: usize,
-    next_chars: *const u32,
-    next_attrs: *const i32,
-    next_vcols: *const i32,
-    start: usize,
-    end: usize,
-    force: bool,
-) -> GridDelta {
-    // SAFETY: the host guarantees the array lengths, alignment and disjointness.
-    unsafe {
-        update_cells(
-            std::slice::from_raw_parts_mut(chars, width),
-            std::slice::from_raw_parts_mut(attrs, width),
-            std::slice::from_raw_parts_mut(vcols, width),
-            std::slice::from_raw_parts(next_chars, end),
-            std::slice::from_raw_parts(next_attrs, end),
-            std::slice::from_raw_parts(next_vcols, end),
-            start,
-            end,
-            force,
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
