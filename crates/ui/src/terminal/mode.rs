@@ -174,16 +174,29 @@ fn reovim_terminal_unset_terminal_winopts(s: &mut Mode) {
         s.win_handle = 0;
     }
 }
-unsafe fn retain(term: Terminal) {
-    unsafe {
+/// RAII refcount guard keeping a `TermData` alive across autocmds and event dispatch.
+struct TermRetainGuard<'a>(requests::LiveTerminal<'a>);
+
+impl<'a> TermRetainGuard<'a> {
+    fn new(term: requests::LiveTerminal<'a>) -> Self {
         let off = retired::mode_host().refcount;
-        write(term, off, read::<usize>(term, off) + 1);
+        let ptr = term.as_ptr();
+        // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle; `off` is its `refcount` field.
+        unsafe {
+            write(ptr, off, read::<usize>(ptr, off) + 1);
+        }
+        Self(term)
     }
 }
-unsafe fn release(term: Terminal) {
-    unsafe {
+
+impl Drop for TermRetainGuard<'_> {
+    fn drop(&mut self) {
         let off = retired::mode_host().refcount;
-        write(term, off, read::<usize>(term, off) - 1);
+        let ptr = self.0.as_ptr();
+        // SAFETY: `self.0` was retained in `new` and remains live until `refcount` is decremented.
+        unsafe {
+            write(ptr, off, read::<usize>(ptr, off) - 1);
+        }
     }
 }
 unsafe fn close_terminal(term: Terminal) {
@@ -255,10 +268,11 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         ui_cursor_shape();
         reovim_terminal_focus(requests::LiveTerminal::from_raw(term), true);
         mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
-        retain(term);
-        autocmd(h.enter);
-        may_trigger_modechanged();
-        release(term);
+        {
+            let _retain = TermRetainGuard::new(requests::LiveTerminal::from_raw(term));
+            autocmd(h.enter);
+            may_trigger_modechanged();
+        }
         if reovim_terminal_buf(term) == 0 {
             s.close = true;
         }
@@ -284,12 +298,12 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
             unshowmode(true);
         }
         ui_cursor_shape();
-        if s.close {
-            retain(s.term);
-        }
+        let _leave_retain = s
+            .close
+            .then(|| TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term)));
         autocmd(h.leave);
+        drop(_leave_retain);
         if s.close {
-            release(s.term);
             let handle = reovim_terminal_buf(s.term);
             close_terminal(s.term);
             if handle != 0 {
@@ -340,13 +354,14 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
         let curwin =
             crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
         validate_cursor(curwin);
-        retain(s.term);
-        if has_event(h.text) && curbuf_changed_since_last_check() {
-            autocmd(h.text);
-            mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
+        {
+            let _retain = TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term));
+            if has_event(h.text) && curbuf_changed_since_last_check() {
+                autocmd(h.text);
+                mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
+            }
+            may_trigger_win_scrolled_resized();
         }
-        may_trigger_win_scrolled_resized();
-        release(s.term);
         if reovim_terminal_buf(s.term) == 0 {
             s.close = true;
         }
@@ -387,9 +402,10 @@ unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> 
         if k == h.paste {
             paste_repeat(1);
         } else if k == h.event {
-            retain(s.term);
-            state_handle_k_event();
-            release(s.term);
+            {
+                let _retain = TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term));
+                state_handle_k_event();
+            }
             if reovim_terminal_buf(s.term) == 0 {
                 s.close = true;
             }
