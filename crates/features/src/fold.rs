@@ -1358,7 +1358,7 @@ fn create_fold_in_list_safe(
     mut first: i32,
     mut last: i32,
     foldlevel: i64,
-) -> (bool, bool) {
+) -> (bool, Option<i32>) {
     let mut use_level = false;
     let mut closed = false;
     let mut depth = 0;
@@ -1406,7 +1406,22 @@ fn create_fold_in_list_safe(
     fold.flags = 1;
     fold.small = NONE;
     let needs_close = use_level && !closed && i64::from(depth) < foldlevel;
-    (use_level, needs_close)
+    (use_level, needs_close.then_some(depth))
+}
+
+/// Closes the fold that holds `line` below `depth` others.
+fn close_fold_at(mut list: FoldListMut<'_>, mut line: i32, depth: i32) {
+    for _ in 0..depth {
+        let Ok(index) = list.find(line) else { return };
+        let fold = &mut list.into_mut_slice()[index];
+        line -= fold.top;
+        list = FoldListMut::from_mut(&mut fold.nested);
+    }
+    if let Ok(index) = list.find(line) {
+        let fold = &mut list.into_mut_slice()[index];
+        fold.flags = 1;
+        fold.small = NONE;
+    }
 }
 
 fn create_fold(window: *mut c_void, mut start: Position, mut end: Position) {
@@ -1420,14 +1435,17 @@ fn create_fold(window: *mut c_void, mut start: Position, mut end: Position) {
     check_update(window);
     let mut w = live_window_mut(window);
     let foldlevel = w.read(reovim_state::typed_refs::win::FOLDLEVEL);
-    let (use_level, needs_close) = create_fold_in_list_safe(
+    let (use_level, open_depth) = create_fold_in_list_safe(
         FoldListMut::from_window(&mut w),
         start.line,
         end.line,
         foldlevel,
     );
-    if needs_close {
+    if let Some(depth) = open_depth {
+        // That opens the folds above 'foldlevel' on the way down, the new one too.
         repeat(start, 1, false);
+        w = live_window_mut(window);
+        close_fold_at(FoldListMut::from_window(&mut w), start.line, depth);
     }
     if !use_level {
         w.write(reovim_state::typed_refs::win::FOLD_MANUAL, true);
