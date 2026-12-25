@@ -134,8 +134,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_log_cloexec_err(
 #[cfg(windows)]
 #[unsafe(export_name = "reovim_upcall_l2_fs_replace_stdin_to_conin")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_replace_stdin_to_conin() {
-    // SAFETY: called during stdin duplication on Windows.
-    unsafe { crate::os_win_console::reovim_os_replace_stdin_to_conin() }
+    crate::os_win_console::reovim_os_replace_stdin_to_conin()
 }
 
 /// Reports a memline internal error for `reovim-storage::memline`.

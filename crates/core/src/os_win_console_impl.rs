@@ -85,7 +85,8 @@ pub(crate) extern "C" fn reovim_os_open_conin_fd() -> i32 {
         fd
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_replace_stdin_to_conin() {
+pub(crate) extern "C" fn reovim_os_replace_stdin_to_conin() {
+    // SAFETY: plain CRT calls on descriptor 0, which belongs to the whole process.
     unsafe {
         _close(0);
         let fd = reovim_os_open_conin_fd();
