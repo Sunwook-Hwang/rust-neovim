@@ -2,7 +2,7 @@
 use super::{
     current_diff, current_slot, diff_redraw,
     retired::{diff_command_host, diff_update_host},
-    status::reovim_diff_check_with_linestatus,
+    status::{LineState, line_state},
     transfer::reovim_diffgetput,
     update::reovim_ex_diffupdate,
 };
@@ -100,32 +100,27 @@ fn select_other(e: &Exarg) -> Option<usize> {
 }
 
 fn include_neighbor(e: &mut Exarg) {
-    // SAFETY: Main-thread current buffer and window for range adjustment.
-    unsafe {
-        let mut status = 0;
-        if e.line1
-            == reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
-            )
-            .read(reovim_state::typed_refs::buf::LINES)
-            && reovim_diff_check_with_linestatus(
-                *crate::value::window::host::current_win(),
-                e.line1,
-                &mut status,
-            ) == 0
-            && status == 0
-            && (e.line1 == 1
-                || (reovim_diff_check_with_linestatus(
-                    *crate::value::window::host::current_win(),
-                    e.line1 - 1,
-                    &mut status,
-                ) >= 0
-                    && status == 0))
+    let check = |line| {
+        reovim_base::live_state::current_window()
+            .map_or_else(LineState::default, |win| line_state(win, line, true))
+    };
+    let at_end =
+        reovim_base::live_state::current_buffer().is_some_and(|buf| e.line1 == buf.line_count());
+    if at_end {
+        let cur = check(e.line1);
+        if cur.fill == 0
+            && cur.status == 0
+            && (e.line1 == 1 || {
+                let prev = check(e.line1 - 1);
+                prev.fill >= 0 && prev.status == 0
+            })
         {
             e.line2 += 1;
-        } else if e.line1 > 0 {
-            e.line1 -= 1;
+            return;
         }
+    }
+    if e.line1 > 0 {
+        e.line1 -= 1;
     }
 }
 

@@ -11,7 +11,7 @@ use super::{
     windows::{self, SavedOptions},
 };
 use crate::value::abi_types::EvalFuncData as Data;
-use crate::{options::option_variable, storage::memfile, value::Value, value::abi_types::Exarg};
+use crate::{storage::memfile, value::Value, value::abi_types::Exarg};
 use core::{
     ffi::{CStr, c_void},
     mem::size_of,
@@ -28,11 +28,7 @@ const DIFF_LINEMATCH: i32 = 0x1000;
 const DIFF_INLINE_CHAR: i32 = 0x8000;
 const XDF_INDENT_HEURISTIC: i32 = 1 << 23;
 const EVENT_DIFFUPDATED: i32 = 43;
-use crate::options::ids::{
-    K_OPT_DIFF, K_OPT_DIFFANCHORS, K_OPT_DIFFEXPR, K_OPT_DIFFOPT, K_OPT_SHELLREDIR,
-};
-const OPT_GLOBAL: i32 = 0x01;
-const OPT_LOCAL: i32 = 0x02;
+use crate::options::ids::K_OPT_DIFF;
 const CMD_SPLIT: i32 = 420;
 const CMD_DIFFGET: i32 = 119;
 const CMD_DIFFPUT: i32 = 122;
@@ -225,36 +221,29 @@ static COMMANDS: Commands = Commands {
 };
 
 fn diff_files() -> &'static Files {
-    FILES.get_or_init(|| {
-        // SAFETY: Main-thread option lookup for `'diffexpr'` and `'shellredir'`.
-        unsafe {
-            let expr = option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast();
-            let redirect = option_variable(K_OPT_SHELLREDIR, OPT_GLOBAL).cast();
-            Files {
-                format: crate::options::BUFFER_FORMAT,
-                mem_flags: 40_usize,
-                modifiers: crate::startup::globals_retired::cmdmod.get().cast(),
-                expr,
-                redirect,
-                error: diff_file_error,
-            }
-        }
+    FILES.get_or_init(|| Files {
+        format: crate::options::BUFFER_FORMAT,
+        mem_flags: 40_usize,
+        modifiers: crate::startup::globals_retired::cmdmod.get().cast(),
+        expr: reovim_base::option_values::DIFFEXPR
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        redirect: reovim_base::option_values::SHELLREDIR
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        error: diff_file_error,
     })
 }
 
 fn diff_anchors() -> &'static Anchors {
-    ANCHORS.get_or_init(|| {
-        // SAFETY: Main-thread option lookup for `'diffanchors'` against `curbuf`.
-        unsafe {
-            let curbuf = *crate::value::window::host::current_buf() as usize;
-            let dia_ptr = option_variable(K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
-            let global = option_variable(K_OPT_DIFFANCHORS, OPT_GLOBAL).cast();
-            Anchors {
-                local: dia_ptr - curbuf,
-                global,
-                error: diff_anchor_error,
-            }
-        }
+    ANCHORS.get_or_init(|| Anchors {
+        local: crate::value::window::CLEANUP_B_P_DIA,
+        global: reovim_base::option_values::DIFFANCHORS
+            .as_ptr()
+            .cast_const(),
+        error: diff_anchor_error,
     })
 }
 
@@ -314,7 +303,7 @@ pub unsafe extern "C" fn diff_buf_add(buf: *mut c_void) {
     }
 }
 
-pub unsafe extern "C" fn diff_invalidate(buf: *mut c_void) {
+pub extern "C" fn diff_invalidate(buf: *mut c_void) {
     if let Some(buffer) = BufferRef::from_raw(buf) {
         super::reovim_diff_invalidate(buffer);
     }
@@ -340,7 +329,7 @@ pub use super::{
     windows::{reovim_diff_win_options as diff_win_options, reovim_ex_diffsplit as ex_diffsplit},
 };
 
-pub unsafe extern "C-unwind" fn ex_diffthis(_eap: *mut Exarg) {
+pub extern "C-unwind" fn ex_diffthis(_eap: *mut Exarg) {
     windows::reovim_ex_diffthis()
 }
 
@@ -357,12 +346,9 @@ pub extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
     anchors::reovim_diffanchors_changed(buflocal, diff_anchors())
 }
 
-pub unsafe extern "C" fn diffopt_changed() -> i32 {
-    // SAFETY: Main-thread option lookup for `'diffopt'`.
-    unsafe {
-        let dip = *option_variable(K_OPT_DIFFOPT, OPT_GLOBAL).cast::<*const u8>();
-        i32::from(options::reovim_diffopt_changed(dip))
-    }
+pub extern "C" fn diffopt_changed() -> i32 {
+    let dip = reovim_base::option_values::DIFFOPT.read();
+    i32::from(options::reovim_diffopt_changed(dip.as_ptr().cast()))
 }
 
 pub extern "C" fn diffopt_horizontal() -> bool {
@@ -381,15 +367,11 @@ pub extern "C" fn diffopt_filler() -> bool {
     options::reovim_diffopt_filler(DIFF_FLAGS.load(Ordering::Relaxed))
 }
 
-pub unsafe extern "C" fn diff_internal() -> i32 {
-    // SAFETY: Main-thread option lookup for `'diffexpr'`.
-    unsafe {
-        let dex = *option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast::<*const u8>();
-        i32::from(options::reovim_diff_internal(
-            DIFF_FLAGS.load(Ordering::Relaxed),
-            dex,
-        ))
-    }
+pub extern "C" fn diff_internal() -> i32 {
+    i32::from(
+        DIFF_FLAGS.load(Ordering::Relaxed) & DIFF_INTERNAL != 0
+            && reovim_base::option_values::DIFFEXPR.first_byte() == 0,
+    )
 }
 
 /// The filler lines above the lines `first..=last` of `win` together.
@@ -408,7 +390,7 @@ pub extern "C" fn diff_move_to(dir: i32, count: i32) -> i32 {
     i32::from(super::reovim_diff_move_to(dir, count))
 }
 
-pub unsafe extern "C" fn diff_get_corresponding_line(buf1: *mut c_void, lnum1: i32) -> i32 {
+pub extern "C" fn diff_get_corresponding_line(buf1: *mut c_void, lnum1: i32) -> i32 {
     BufferRef::from_raw(buf1).map_or(lnum1, |buffer| {
         super::reovim_diff_get_corresponding_line(buffer, lnum1)
     })

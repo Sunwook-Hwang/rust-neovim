@@ -12,9 +12,9 @@ use core::{ffi::c_void, ptr};
 use reovim_base::arena::TabpageId;
 use reovim_base::diff_store::{OutOfDate, TabDiff};
 use reovim_base::tabpage_store::read_current_diff;
-use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveWindow};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 
-pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
+pub extern "C" fn reovim_diff_update_line(line: i32) {
     if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
         return;
     }
@@ -109,11 +109,11 @@ fn fill_above(
 pub(super) struct LineState {
     /// Filler lines above the line. The query that lines the block of the line up ('diffopt'
     /// "linematch") still counts them for the first part of the block only.
-    fill: i32,
+    pub(super) fill: i32,
     /// Filler lines above the line with its block lined up: `fill` of every later query.
     pub(super) settled_fill: i32,
     /// -1 for a changed line, -2 for an added line, else 0.
-    status: i32,
+    pub(super) status: i32,
 }
 
 /// Whether `line` is in a block of buffer `slot`, or right below one.
@@ -265,22 +265,13 @@ pub unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> 
 }
 
 pub(super) fn reovim_diff_fold_update(block: &BlockSpan, skip: usize) {
-    // SAFETY: Main-thread window list and current tabpage diff buffers are live editor state.
-    unsafe {
-        let mut win = *crate::value::window::host::first_win();
-        while !win.is_null() {
-            let buffer = BufferRef::from_raw(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::BUFFER)
-                    .cast(),
-            );
-            let slot = buffer.and_then(current_slot).filter(|&slot| slot != skip);
-            if let Some(slot) = slot {
-                fold::reovim_fold_update(win, block.line[slot], block.end(slot));
-            }
-            win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::NEXT)
-                .cast();
+    for win in reovim_base::live_state::windows() {
+        let slot = win
+            .buffer()
+            .and_then(|buffer| current_slot(buffer.raw()))
+            .filter(|&slot| slot != skip);
+        if let Some(slot) = slot {
+            fold::reovim_fold_update(win.as_ptr(), block.line[slot], block.end(slot));
         }
     }
 }

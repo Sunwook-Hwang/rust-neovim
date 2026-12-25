@@ -1,7 +1,6 @@
 //! Adjust the diff block list when an edit inserts or removes buffer lines.
 use super::{
     Block, BlockSpan, Buffers, active_slots, compare::reovim_diff_check_unchanged, current_tab,
-    options::reovim_diff_internal, retired::diff_update_host,
 };
 use core::ffi::c_void;
 use reovim_base::arena::TabpageId;
@@ -91,10 +90,7 @@ impl Edit {
 }
 
 fn diff_mark_adjust_tp(tab: TabpageId, slot: usize, mut edit: Edit) {
-    let update = diff_update_host();
-    // SAFETY: 'diffexpr' is a NUL-terminated option string.
-    let internal =
-        unsafe { reovim_diff_internal(super::retired::diff_flags(), *update.files.expr) };
+    let internal = super::retired::diff_internal() != 0;
     // Comparing lines reads buffer text, so the blocks are out of the tab page meanwhile.
     let (mut blocks, buffers) = tab.update_diff(|diff| {
         if internal {
