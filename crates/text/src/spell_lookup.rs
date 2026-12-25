@@ -346,7 +346,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                         m.mi_prefarridx,
                         flags as i32,
                         m.mi_word.add(m.mi_cprefixlen as usize),
-                        &mut *p,
+                        m.mi_lp.slang(),
                         false,
                     );
                     if result == 0 {

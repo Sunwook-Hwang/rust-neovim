@@ -283,7 +283,7 @@ fn word_safe(
 
 #[allow(clippy::too_many_arguments)]
 fn prefixes_safe(
-    lang: &mut Slang,
+    lang: &Slang,
     input: &[u8],
     pattern: Option<&[u8]>,
     mut direction: Option<&mut i32>,
@@ -446,8 +446,7 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
         do_region = false;
     }
     for lp in langs {
-        // SAFETY: `lp_slang` of each language entry is a live, uniquely-borrowed `Slang` on the main thread.
-        let slang = unsafe { &mut *lp.lp_slang };
+        let slang = lp.slang();
         if slang.sl_ftrie.is_empty() {
             continue;
         }
@@ -767,7 +766,7 @@ pub unsafe extern "C-unwind" fn reovim_spell_output_prefixes(
     // SAFETY: `s` is live, `w` and optional `p` are NUL-terminated, and optional `d` is valid.
     let (lang, input, pattern, direction) = unsafe {
         (
-            &mut *s,
+            &*s,
             CStr::from_ptr(w.cast()).to_bytes(),
             (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes()),
             (!d.is_null()).then(|| &mut *d),

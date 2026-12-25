@@ -338,7 +338,8 @@ fn prefcond(r: &mut Reader, slang: &mut Slang) -> i32 {
             b[z as usize + 1] = 0;
             *slot = CStr::from_bytes_until_nul(&b)
                 .ok()
-                .and_then(|pat| CompiledRegex::compile(pat, 3));
+                .and_then(|pat| CompiledRegex::compile(pat, 3))
+                .map(core::cell::RefCell::new);
         }
     }
     0

@@ -493,7 +493,7 @@ fn trie_walk(
                                     n,
                                     flags,
                                     tword.add(usize::from((*sp).splitoff)),
-                                    &mut *slang,
+                                    &*slang,
                                     false,
                                 );
                                 if c == 0 {

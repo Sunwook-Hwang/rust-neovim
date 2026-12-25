@@ -185,7 +185,7 @@ pub struct Slang {
     pub sl_nobreak: bool,
     pub sl_syllable: Option<Vec<u8>>,
     pub sl_syl_items: Vec<Syllable>,
-    pub sl_prefprog: Vec<Option<crate::regex_engine::CompiledRegex>>,
+    pub sl_prefprog: Vec<Option<core::cell::RefCell<crate::regex_engine::CompiledRegex>>>,
     pub sl_rep: Vec<RepEntry>,
     pub sl_rep_first: [i16; 256],
     pub sl_sal: SalTable,

@@ -422,7 +422,7 @@ pub(crate) fn prefix(
     index: i32,
     flags: i32,
     word: *const u8,
-    slang: &mut Slang,
+    slang: &Slang,
     required: bool,
 ) -> i32 {
     let id = ((flags as u32) >> 24) as i32;
@@ -433,9 +433,9 @@ pub(crate) fn prefix(
         if id != value & 255 || (flags & 0x100 != 0 && value & 0x0200_0000 != 0) {
             continue;
         }
-        if let Some(prog) = slang.sl_prefprog[(((value as u32) >> 8) & 0xffff) as usize].as_mut() {
+        if let Some(prog) = slang.sl_prefprog[(((value as u32) >> 8) & 0xffff) as usize].as_ref() {
             // SAFETY: `word` is a NUL-terminated C string from the spell lookup caller.
-            if !unsafe { prog.is_match_at(word) } {
+            if !unsafe { prog.borrow_mut().is_match_at(word) } {
                 continue;
             }
         } else if required {
