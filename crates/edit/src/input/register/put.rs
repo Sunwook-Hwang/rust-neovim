@@ -1,4 +1,5 @@
 //! Character, line and block puts own their mutation sequence in Rust.
+use crate::storage::memline::TerminatedLines as _;
 use crate::{
     input::{buffer, edit, edit::lifecycle::cursor_character as character},
     storage::{change, memline, undo},
@@ -8,8 +9,7 @@ use crate::{
         operators::{XmallocLineBuf, reovim_adjust_cursor_eol as adjust_eol},
     },
 };
-use core::ops::Range;
-use core::{ffi::CStr, ptr};
+use core::ptr;
 use reovim_base::{
     registers,
     window_cursor::{cursor, set_cursor, set_cursor_line, update_cursor},
@@ -19,7 +19,6 @@ use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     WindowRef, buf, win,
 };
-use std::borrow::Cow;
 use std::ffi::CString;
 
 const BUF_VISUAL_START: FieldOffset<BufferTag, Position> =
@@ -170,20 +169,6 @@ fn cluster_len(bytes: &[u8]) -> usize {
 }
 
 #[inline]
-fn append_lines(after_line: i32, lines: &[&CStr]) -> usize {
-    if lines.is_empty() {
-        return 0;
-    }
-    // SAFETY: `curbuf` is live on the editor thread.
-    unsafe { memline::reovim_ml_append_bulk_lines(curbuf_live().as_ptr(), after_line, lines, 0) }
-}
-
-#[inline]
-fn append_one(after_line: i32, line: &CStr) -> i32 {
-    append_lines(after_line, &[line]) as i32
-}
-
-#[inline]
 fn replace(n: i32, line: XmallocLineBuf) {
     let raw = line.into_xmalloc_cstr();
     // SAFETY: `raw` is a fresh xmalloc-owned NUL-terminated line transferred to `ml_replace`.
@@ -284,8 +269,12 @@ struct BlockWidthScan {
 }
 
 enum BlockScanTarget<'a> {
-    CurbufLine { line: i32, limit_col: i32 },
-    RegisterLine(&'a CStr),
+    CurbufLine {
+        line: i32,
+        limit_col: i32,
+    },
+    /// The text of a line to put, with its NUL.
+    RegisterLine(&'a [u8]),
 }
 
 fn scan_block_columns(
@@ -302,7 +291,7 @@ fn scan_block_columns(
     unsafe {
         let text = match target {
             BlockScanTarget::CurbufLine { line, .. } => memline::reovim_ml_get(line),
-            BlockScanTarget::RegisterLine(line) => line.as_ptr().cast_mut().cast(),
+            BlockScanTarget::RegisterLine(line) => line.as_ptr().cast_mut(),
         };
         if text.is_null() {
             return BlockWidthScan {
@@ -569,7 +558,7 @@ fn build_charwise_head_line(old_prefix: &[u8], first_yank: &[u8]) -> XmallocLine
 #[derive(Clone, Copy)]
 enum PutLines<'a> {
     Register(&'a [RegisterLine]),
-    Texts(&'a [&'a CStr]),
+    Texts(&'a [&'a [u8]]),
 }
 
 impl<'a> PutLines<'a> {
@@ -583,21 +572,17 @@ impl<'a> PutLines<'a> {
     fn bytes(self, index: usize) -> &'a [u8] {
         match self {
             Self::Register(lines) => lines[index].as_bytes(),
-            Self::Texts(lines) => lines[index].to_bytes(),
-        }
-    }
-
-    fn c_str(self, index: usize) -> &'a CStr {
-        match self {
-            Self::Register(lines) => lines[index].as_c_str(),
             Self::Texts(lines) => lines[index],
         }
     }
+}
 
-    fn c_strs(self, range: Range<usize>) -> Cow<'a, [&'a CStr]> {
+impl memline::TerminatedLines for PutLines<'_> {
+    #[inline]
+    fn terminated<'b>(&'b self, index: usize, built: &'b mut memline::LineBuffer) -> &'b [u8] {
         match self {
-            Self::Register(lines) => lines[range].iter().map(RegisterLine::as_c_str).collect(),
-            Self::Texts(lines) => Cow::Borrowed(&lines[range]),
+            Self::Register(lines) => lines[index].as_c_str().to_bytes_with_nul(),
+            Self::Texts(lines) => built.terminate(lines[index]),
         }
     }
 }
@@ -775,11 +760,12 @@ fn put_blockwise(
     });
 
     let mut context = crate::input::empty_character_size_context();
+    let mut built = memline::LineBuffer::new();
     for index in 0..entries.len() {
         let mut appended = 0;
         let total_lines = line_count();
         if cursor().line > total_lines {
-            if append_one(total_lines, c"") == 0 {
+            if !memline::append_current_terminated(total_lines, b"\0") {
                 break;
             }
             added += 1;
@@ -800,7 +786,7 @@ fn put_blockwise(
         text_col = scan.byte_offset as i32;
         let short = scan.virtual_col < col || (scan.virtual_col == col && scan.at_end);
         let padding = if flags & 64 == 0 {
-            let target = BlockScanTarget::RegisterLine(entries.c_str(index));
+            let target = BlockScanTarget::RegisterLine(entries.terminated(index, &mut built));
             let entry_width = scan_block_columns(win, &mut context, target).virtual_col;
             (width + 1 - entry_width).max(0)
         } else {
@@ -1020,7 +1006,7 @@ fn put_multiline_or_linewise(entries: PutLines<'_>, params: MultiLinePutParams) 
                         build_charwise_head_line(&old_bytes[..split_col], first_yank),
                     )
                 });
-            append_one(number, &tail_line);
+            memline::append_current_terminated(number, tail_line.to_bytes_with_nul());
             new_line += 1;
             replace(number, head_line);
             set_cursor_line(number);
@@ -1029,8 +1015,8 @@ fn put_multiline_or_linewise(entries: PutLines<'_>, params: MultiLinePutParams) 
         if flags & 1 == 0 && index < size {
             let end_idx = if motion != 0 { size } else { size - 1 };
             if end_idx > index {
-                let bulk = entries.c_strs(index..end_idx);
-                let inserted = append_lines(number, &bulk);
+                let bulk = index..end_idx;
+                let inserted = memline::append_current_lines(number, &entries, bulk.clone());
                 new_line += inserted as i32;
                 number += inserted as i32;
                 added += inserted as i32;
@@ -1047,7 +1033,7 @@ fn put_multiline_or_linewise(entries: PutLines<'_>, params: MultiLinePutParams) 
         }
         while index < size {
             if motion != 0 || index < size - 1 {
-                if append_one(number, entries.c_str(index)) == 0 {
+                if memline::append_current_lines(number, &entries, index..index + 1) == 0 {
                     break 'copies;
                 }
                 new_line += 1;
@@ -1195,7 +1181,7 @@ pub fn do_put(name: i32, register: Option<&YankRegister>, direction: i32, count:
 }
 
 /// Puts `lines` once, as if a register of the type `motion` and the width `width` held them.
-pub fn put_texts(lines: &[&CStr], motion: i32, width: i32, direction: i32, flags: i32) {
+pub fn put_texts(lines: &[&[u8]], motion: i32, width: i32, direction: i32, flags: i32) {
     let text = PutText {
         motion,
         width,
@@ -1253,7 +1239,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
             match entries {
                 PutLines::Register(lines) => terminal_paste(count, lines),
                 PutLines::Texts(texts) => {
-                    let lines = texts.iter().map(|text| RegisterLine::new(text.to_bytes()));
+                    let lines = texts.iter().map(|text| RegisterLine::new(text));
                     terminal_paste(count, &lines.collect::<Vec<_>>());
                 }
             }
@@ -1280,7 +1266,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                         )
                     });
                 split = split_idx as i32;
-                append_one(pos.line, &tail_buf);
+                memline::append_current_terminated(pos.line, tail_buf.to_bytes_with_nul());
                 replace(pos.line, head_buf);
                 added += 1;
                 direction = 1;

@@ -1452,51 +1452,38 @@ fn put_text(lines: Array, type_: String, after: bool, follow: bool, err: &mut Er
     if src_lines.is_empty() {
         return;
     }
-    let mut size = 0;
+    // Every line is checked before one is put.
+    let mut has_nul = false;
     for line in src_lines {
         let Some(text) = helpers::expect_string(line, c"line", err) else {
             return;
         };
-        size += text.size + 1;
+        has_nul |= memchr::memchr(0, helpers::string_bytes(text)).is_some();
     }
-    // The lines one after the other, each with a NUL. Most puts are small and need no allocation.
-    let (mut small, mut large) = ([0u8; 512], Vec::new());
-    let buffer = if size <= small.len() {
-        &mut small[..size]
-    } else {
-        large.resize(size, 0);
-        &mut large[..]
+    let text = |line| match ApiValue::decode(line) {
+        Some(ApiValue::String(text)) => helpers::string_bytes(text),
+        _ => &[],
     };
-    let mut rest = &mut *buffer;
-    for line in src_lines {
-        if let Some(ApiValue::String(text)) = ApiValue::decode(line) {
-            let (line, after) = rest.split_at_mut(text.size + 1);
-            let line = &mut line[..text.size];
-            line.copy_from_slice(helpers::string_bytes(text));
-            // A NUL in the text is kept as a line break, as in the text of a buffer.
-            if let Some(first) = memchr::memchr(0, line) {
-                for byte in line[first..].iter_mut().filter(|byte| **byte == 0) {
-                    *byte = b'\n';
-                }
-            }
-            rest = after;
+    let (mut few, many, mut changed);
+    let texts: &[&[u8]] = if has_nul {
+        // A NUL in the text is kept as a line break, as in the text of a buffer.
+        changed = src_lines
+            .iter()
+            .map(|line| text(line).to_vec())
+            .collect::<Vec<_>>();
+        for byte in changed.iter_mut().flatten().filter(|byte| **byte == 0) {
+            *byte = b'\n';
         }
-    }
-    let mut rest = &*buffer;
-    let mut texts = core::iter::from_fn(|| {
-        let line = CStr::from_bytes_until_nul(rest).ok()?;
-        rest = &rest[line.count_bytes() + 1..];
-        Some(line)
-    });
-    let (mut few, many);
-    let texts: &[&CStr] = if src_lines.len() <= 8 {
-        few = [c""; 8];
+        many = changed.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        &many
+    } else if src_lines.len() <= 4 {
+        few = [&[][..]; 4];
         few.iter_mut()
-            .zip(&mut texts)
-            .for_each(|(at, line)| *at = line);
+            .zip(src_lines)
+            .for_each(|(at, line)| *at = text(line));
         &few[..src_lines.len()]
     } else {
-        many = texts.collect::<Vec<_>>();
+        many = src_lines.iter().map(text).collect::<Vec<_>>();
         &many
     };
     let mut saved = helpers::TryState::default();

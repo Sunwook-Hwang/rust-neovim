@@ -620,12 +620,12 @@ pub(super) fn finish_register(register: &mut YankRegister, clipboard_adjust: boo
 }
 
 /// Puts `lines` as the register type `regtype` says (`nvim_put`).
-pub fn put_as(regtype: (i32, i32), lines: &[&CStr], direction: i32, flags: i32) {
+pub fn put_as(regtype: (i32, i32), lines: &[&[u8]], direction: i32, flags: i32) {
     let last_empty = lines.last().is_some_and(|line| line.is_empty());
     let (motion, kept) = finish_yankreg_plan(regtype.0, lines.len(), last_empty, false);
     let lines = &lines[..kept];
     let width = if motion == 2 {
-        let widest = lines.iter().map(|line| host::cells(line.to_bytes())).max();
+        let widest = lines.iter().map(|line| host::cells(line)).max();
         regtype.1.max(widest.unwrap_or(0) as i32 - 1)
     } else {
         regtype.1

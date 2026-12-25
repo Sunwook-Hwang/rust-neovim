@@ -3535,48 +3535,75 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
     ml_delete_range_live(&mut buf, first, count, flags)
 }
 
-/// Appends `lines` after 0-based `after_lnum` with a single upfront flush and open check
-/// (`RS-097`/`RS-130`). Returns the number of lines successfully appended.
-/// # Safety
-/// `b` is a live `buf_T`.
-pub unsafe fn reovim_ml_append_bulk_lines(
-    b: *mut c_void,
-    after_lnum: i32,
-    lines: &[&CStr],
-    flags: i32,
+/// Lines for [`append_current_lines`].
+pub trait TerminatedLines {
+    /// The line `index` with the NUL that ends it. A source that does not hold it like that
+    /// builds it in `built`, which is the same for all lines.
+    fn terminated<'b>(&'b self, index: usize, built: &'b mut LineBuffer) -> &'b [u8];
+}
+
+/// Where a line gets its NUL. A short one needs no allocation.
+pub struct LineBuffer {
+    short: [u8; 128],
+    long: Vec<u8>,
+}
+
+impl LineBuffer {
+    pub const fn new() -> Self {
+        Self {
+            short: [0; 128],
+            long: Vec::new(),
+        }
+    }
+
+    /// `text` with a NUL behind it. Not inlined, so that a source that holds its lines with
+    /// their NULs stays small enough for that.
+    #[inline(never)]
+    pub fn terminate(&mut self, text: &[u8]) -> &[u8] {
+        if let Some(line) = self.short.get_mut(..=text.len()) {
+            let (nul, copy) = line.split_last_mut().expect("it has a byte for the NUL");
+            copy.copy_from_slice(text);
+            *nul = 0;
+            return line;
+        }
+        self.long.clear();
+        self.long.extend_from_slice(text);
+        self.long.push(0);
+        &self.long
+    }
+}
+
+impl Default for LineBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Adds the lines `range` of `lines` below line `after` of the current buffer, with one flush and
+/// open check for all of them (`RS-097`/`RS-130`). Returns how many were added.
+pub fn append_current_lines(
+    after: i32,
+    lines: &impl TerminatedLines,
+    range: core::ops::Range<usize>,
 ) -> usize {
-    if lines.is_empty() {
+    let Some(mut buf) = current_live_mut().filter(|_| !range.is_empty()) else {
+        return 0;
+    };
+    if !ensure_open(&mut buf) || after > lines_mut(&mut buf).count() {
         return 0;
     }
-    // SAFETY: Caller guarantees a live `b`; open/flush callbacks keep the buffer live.
-    unsafe {
-        let Some(mut buf) = LiveBufferMut::from_raw(b) else {
-            return 0;
-        };
-        if lines_mut(&mut buf).file.is_none() {
-            if current_live_mut().is_some_and(|cur| cur.as_ptr() == b) {
-                if reovim_upcall_l2_ml_open_buffer() == 0 {
-                    return 0;
-                }
-            } else {
-                return 0;
-            }
-        }
-        if after_lnum > lines_mut(&mut buf).count() {
-            return 0;
-        }
-        if lines_mut(&mut buf).number != 0 {
-            ml_flush_live(&mut buf, false);
-        }
-        let mut appended = 0usize;
-        for (n, line) in (after_lnum..).zip(lines) {
-            if ml_append_live(&mut buf, n, line.to_bytes_with_nul(), flags) == 0 {
-                break;
-            }
-            appended += 1;
-        }
-        appended
+    if lines_mut(&mut buf).number != 0 {
+        ml_flush_live(&mut buf, false);
     }
+    let mut built = LineBuffer::new();
+    (after..)
+        .zip(range)
+        .take_while(|&(n, index)| {
+            let line = lines.terminated(index, &mut built);
+            assert_eq!(line.last(), Some(&0), "a line ends with its NUL");
+            ml_append_live(&mut buf, n, line, 0) != 0
+        })
+        .count()
 }
 
 fn ml_append_flush_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) -> i32 {
@@ -3949,15 +3976,26 @@ pub fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Opti
 #[cfg(test)]
 mod tests {
     use super::{
-        DATA, DATA_HEADER_BYTES, DataBlock, DataHeader, ENTRY_BYTES, Entry, LockedDataBlock,
-        LockedPointerBlock, NewDataSize, POINTER, POINTER_HEADER_BYTES, PointerBlock,
-        PointerHeader, new_data_block, new_pointer_block,
+        DATA, DATA_HEADER_BYTES, DataBlock, DataHeader, ENTRY_BYTES, Entry, LineBuffer,
+        LockedDataBlock, LockedPointerBlock, NewDataSize, POINTER, POINTER_HEADER_BYTES,
+        PointerBlock, PointerHeader, new_data_block, new_pointer_block,
     };
     use crate::memfile::{MemFile, OpenMode};
     use core::mem::offset_of;
 
     fn memory_file() -> MemFile {
         MemFile::open(None, OpenMode::Create).unwrap()
+    }
+
+    #[test]
+    fn a_line_buffer_ends_every_text_with_a_nul() {
+        let mut buffer = LineBuffer::new();
+        for length in [0, 5, 127, 128, 300, 3, 0] {
+            let mut line = vec![b'x'; length];
+            assert_eq!(buffer.terminate(&line).split_last(), Some((&0, &line[..])));
+            line.push(0);
+            assert_eq!(buffer.terminate(&line[..length]), line);
+        }
     }
 
     #[test]
