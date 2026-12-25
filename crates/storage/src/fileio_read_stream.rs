@@ -195,6 +195,34 @@ impl Default for Output {
         }
     }
 }
+#[derive(Clone, Copy)]
+enum PendingEncodings {
+    Empty,
+    Static(&'static CStr, usize),
+    FileEncodings(usize),
+}
+
+impl PendingEncodings {
+    fn is_empty(self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    fn next(&mut self, fileencodings: &CStr) -> (*mut u8, bool) {
+        let maybe = match self {
+            Self::Empty => None,
+            Self::Static(list, offset) => next_encoding_from_list(list, offset),
+            Self::FileEncodings(offset) => next_encoding_from_list(fileencodings, offset),
+        };
+        match maybe {
+            Some(enc) => (enc, true),
+            None => {
+                *self = Self::Empty;
+                (c"".as_ptr().cast_mut().cast(), false)
+            }
+        }
+    }
+}
+
 pub struct Stream<'a> {
     pub input: &'a mut Input,
     pub state: Output,
@@ -202,9 +230,9 @@ pub struct Stream<'a> {
     buffer_line: i32,
     buffer_col: i32,
     skip: i32,
-    /// Keeps the text `next` points into: 'charconvert' can set 'fileencodings' between two tries.
-    _fileencodings: reovim_base::option_values::OptionTextRef,
-    next: *mut u8,
+    /// Keeps `'fileencodings'` pinned across retries even if `'charconvert'` mutates the option.
+    fileencodings: reovim_base::option_values::OptionTextRef,
+    next: PendingEncodings,
     fio: i32,
     forced: bool,
     advance: bool,
@@ -224,7 +252,7 @@ enum FastPathEnc {
 struct FastPathEncoding {
     bom_len: usize,
     enc: FastPathEnc,
-    next_cursor: *mut u8,
+    next_cursor: PendingEncodings,
 }
 
 #[cfg(unix)]
@@ -283,8 +311,7 @@ impl<'a> Stream<'a> {
         // SAFETY: Upheld by caller; current buffer and global pointers are live on the main thread.
         unsafe {
             let mut current =
-                LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                    .expect("curbuf must be non-null");
+                reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
             let mut state = Output {
                 fd: input.fd,
                 line: input.from,
@@ -312,20 +339,22 @@ impl<'a> Stream<'a> {
             }
             let forced = !force_enc_ptr.is_null();
             let fileencodings = reovim_base::option_values::FILEENCODINGS.read();
-            let mut next = ptr::null_mut();
+            let mut next = PendingEncodings::Empty;
             if forced {
                 state.encoding = reovim_enc_canonize(force_enc_ptr);
                 state.owned = true;
             } else if current.read(buf::BINARY) != 0 {
                 state.encoding = c"".as_ptr().cast_mut().cast();
             } else if current.read(buf::HELP) {
-                next = c"latin1".as_ptr().cast_mut().cast();
+                next = PendingEncodings::Static(c"latin1", 0);
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
             } else if fileencodings.is_empty() {
                 state.encoding = current.read(buf::FILEENCODING);
             } else {
-                next = fileencodings.as_ptr().cast_mut().cast();
-                state.encoding = reovim_fileio_next_encoding(&mut next, &mut state.owned);
+                next = PendingEncodings::FileEncodings(0);
+                let (enc, owned) = next.next(&fileencodings);
+                state.encoding = enc;
+                state.owned = owned;
             }
             Self {
                 input,
@@ -334,7 +363,7 @@ impl<'a> Stream<'a> {
                 buffer_line: 1,
                 buffer_col: 0,
                 skip: 0,
-                _fileencodings: fileencodings,
+                fileencodings,
                 next,
                 fio: 0,
                 forced,
@@ -349,8 +378,8 @@ impl<'a> Stream<'a> {
     fn prepare(&mut self) -> Action {
         // SAFETY: `Stream` was constructed on the main thread with a live current buffer and valid `Input`.
         unsafe {
-            let mut curbuf = LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                .expect("curbuf must be non-null");
+            let mut curbuf =
+                reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
             let mut _bad_char = 0i32;
             let mut force_ff = 0i32;
             let mut _force_enc_ptr = ptr::null_mut();
@@ -410,11 +439,13 @@ impl<'a> Stream<'a> {
                     s.not_converted = true;
                     self.block.conv_error = 0;
                 }
-                if self.forced || self.next.is_null() {
+                if self.forced || self.next.is_empty() {
                     s.encoding = c"".as_ptr().cast_mut().cast();
                     s.owned = false;
                 } else {
-                    s.encoding = reovim_fileio_next_encoding(&mut self.next, &mut s.owned);
+                    let (enc, owned) = self.next.next(&self.fileencodings);
+                    s.encoding = enc;
+                    s.owned = owned;
                 }
                 if !s.temp.is_null() {
                     reovim_os_remove(CStr::from_ptr(s.temp.cast()));
@@ -492,8 +523,7 @@ impl<'a> Stream<'a> {
                 self.buffer_line += 1;
                 if self.buffer_line > self.input.from {
                     let curbuf =
-                        LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
-                            .expect("curbuf must be non-null");
+                        reovim_base::live_state::current_buffer().expect("curbuf must be non-null");
                     if curbuf.read(buf::EOL) == 0 {
                         total -= 1;
                     }
@@ -506,8 +536,8 @@ impl<'a> Stream<'a> {
     fn refill(&mut self, can_retry: bool) -> Action {
         // SAFETY: Current buffer, file descriptor, and block pointers satisfy the Stream invariants.
         unsafe {
-            let mut curbuf = LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                .expect("curbuf must be non-null");
+            let mut curbuf =
+                reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
             let b = &mut self.block;
             if !self.reuse {
                 b.size = (0x10000 + b.linerest).min(0x100000);
@@ -697,14 +727,13 @@ impl<'a> Stream<'a> {
                         enc.enc = FastPathEnc::Static(cstr);
                     }
                 } else if self.fio == UCS_BOM {
-                    if self.forced || enc.next_cursor.is_null() {
+                    if self.forced || enc.next_cursor.is_empty() {
                         if reovim_fileio_need_conversion(c"".as_ptr().cast()) {
                             return None;
                         }
                         enc.enc = FastPathEnc::Static(c"");
                     } else {
-                        let mut owned = false;
-                        let raw = reovim_fileio_next_encoding(&mut enc.next_cursor, &mut owned);
+                        let (raw, owned) = enc.next_cursor.next(&self.fileencodings);
                         let needs_conv = reovim_fileio_need_conversion(raw);
                         let copied = if !needs_conv && owned {
                             Some(CStr::from_ptr(raw.cast()).to_bytes().to_vec())
@@ -974,8 +1003,7 @@ impl<'a> Stream<'a> {
                     self.state.remaining = self.input.count;
                     self.block.carry_len = 0;
                     let curbuf =
-                        LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
-                            .expect("curbuf must be non-null");
+                        reovim_base::live_state::current_buffer().expect("curbuf must be non-null");
                     let b_ffname = curbuf.read(buf::FULL_NAME);
                     self.state.read_undo = self.input.newfile()
                         && self.input.flags & 0x20 == 0

@@ -1,7 +1,6 @@
 //! Input encoding selection and Unicode byte-order marks.
 use crate::upcalls::{reovim_upcall_l2_fileio_enc_canon_props, reovim_upcall_l3_enc_canonize};
-use core::{ffi::CStr, ptr, slice};
-use reovim_base::text::length;
+use core::ffi::CStr;
 
 pub const LATIN1: i32 = 1;
 pub const UTF8: i32 = 2;
@@ -95,28 +94,24 @@ fn split_next_encoding(bytes: &[u8]) -> Option<(&[u8], usize)> {
     }
 }
 
-pub(crate) fn reovim_fileio_next_encoding(cursor: &mut *mut u8, owned: &mut bool) -> *mut u8 {
-    *owned = false;
-    let start = *cursor;
-    // SAFETY: Caller passes a non-null `cursor` pointing into a NUL-terminated comma-separated encoding list.
-    unsafe {
-        let bytes = slice::from_raw_parts(start, length(start));
-        let Some((part, advance)) = split_next_encoding(bytes) else {
-            *cursor = ptr::null_mut();
-            return c"".as_ptr().cast_mut().cast();
-        };
-        let name = if part.len() < bytes.len() {
-            let mut portion = Vec::with_capacity(part.len() + 1);
-            portion.extend_from_slice(part);
-            portion.push(0);
-            reovim_upcall_l3_enc_canonize(portion.as_ptr())
-        } else {
-            reovim_upcall_l3_enc_canonize(start)
-        };
-        *cursor = start.add(advance);
-        *owned = true;
-        name
-    }
+pub(crate) fn next_encoding_from_list(list: &CStr, offset: &mut usize) -> Option<*mut u8> {
+    let bytes = list.to_bytes().get(*offset..)?;
+    let (part, advance) = split_next_encoding(bytes)?;
+    let owned = if part.len() < bytes.len() {
+        let mut portion = Vec::with_capacity(part.len() + 1);
+        portion.extend_from_slice(part);
+        portion.push(0);
+        Some(portion)
+    } else {
+        None
+    };
+    let ptr = match &owned {
+        Some(portion) => portion.as_ptr(),
+        None => list.to_bytes_with_nul()[*offset..].as_ptr(),
+    };
+    *offset += advance;
+    // SAFETY: `ptr` points to a NUL-terminated byte slice (`owned` or a suffix of `list`).
+    Some(unsafe { reovim_upcall_l3_enc_canonize(ptr) })
 }
 
 #[cfg(test)]
