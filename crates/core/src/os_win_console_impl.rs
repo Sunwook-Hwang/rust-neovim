@@ -8,14 +8,15 @@ use crate::{
 use core::{
     ffi::{CStr, c_void},
     ptr,
+    sync::atomic::{AtomicPtr, Ordering},
 };
-use reovim_base::SyncCell;
+use std::sync::Mutex;
 
 type Handle = *mut c_void;
-static WINDOW: SyncCell<Handle> = SyncCell::new(ptr::null_mut());
-static SMALL_ICON: SyncCell<Handle> = SyncCell::new(ptr::null_mut());
-static BIG_ICON: SyncCell<Handle> = SyncCell::new(ptr::null_mut());
-static ORIGINAL_TITLE: SyncCell<[u8; 256]> = SyncCell::new([0; 256]);
+static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static SMALL_ICON: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static BIG_ICON: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static ORIGINAL_TITLE: Mutex<[u8; 256]> = Mutex::new([0; 256]);
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -56,7 +57,7 @@ unsafe extern "system" {
 use crate::ffi::libc_ext::snprintf;
 
 use crate::ffi::libc_ext::{_close, _get_osfhandle, _open_osfhandle};
-unsafe fn device(name: &CStr) -> Handle {
+fn device(name: &CStr) -> Handle {
     unsafe {
         // GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
         let h = CreateFileA(
@@ -72,12 +73,12 @@ unsafe fn device(name: &CStr) -> Handle {
         h
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_enable_ctrl_c() {
+pub(crate) extern "C" fn reovim_os_enable_ctrl_c() {
     unsafe {
         SetConsoleCtrlHandler(None, 0);
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_open_conin_fd() -> i32 {
+pub(crate) extern "C" fn reovim_os_open_conin_fd() -> i32 {
     unsafe {
         let fd = _open_osfhandle(device(c"CONIN$") as isize, 0);
         debug_assert_ne!(fd, -1);
@@ -91,7 +92,7 @@ pub(crate) unsafe extern "C" fn reovim_os_replace_stdin_to_conin() {
         debug_assert_eq!(fd, 0);
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_replace_stdout_and_stderr_to_conout() {
+pub(crate) extern "C" fn reovim_os_replace_stdout_and_stderr_to_conout() {
     unsafe {
         let h = device(c"CONOUT$");
         for target in [1, 2] {
@@ -101,7 +102,7 @@ pub(crate) unsafe extern "C" fn reovim_os_replace_stdout_and_stderr_to_conout() 
         }
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_swap_to_hidden_console() {
+pub(crate) extern "C" fn reovim_os_swap_to_hidden_console() {
     unsafe {
         FreeConsole();
         AllocConsole();
@@ -111,17 +112,17 @@ pub(crate) unsafe extern "C" fn reovim_os_swap_to_hidden_console() {
         reovim_os_replace_stdout_and_stderr_to_conout();
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_clear_hwnd() {
-    unsafe {
-        *WINDOW.get() = ptr::null_mut();
-    }
+pub(crate) extern "C" fn reovim_os_clear_hwnd() {
+    WINDOW.store(ptr::null_mut(), Ordering::Relaxed);
 }
 pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
+    let window = WINDOW.load(Ordering::Relaxed);
     unsafe {
-        if !(*WINDOW.get()).is_null() {
-            for (kind, icon) in [(0, *SMALL_ICON.get()), (1, *BIG_ICON.get())] {
+        if !window.is_null() {
+            for (kind, slot) in [(0, &SMALL_ICON), (1, &BIG_ICON)] {
+                let icon = slot.load(Ordering::Relaxed);
                 if !icon.is_null() {
-                    SendMessageA(*WINDOW.get(), 0x80, kind, icon as isize);
+                    SendMessageA(window, 0x80, kind, icon as isize);
                 }
             }
         }
@@ -129,8 +130,9 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
 }
 pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize) {
     unsafe {
-        *WINDOW.get() = GetConsoleWindow();
-        if (*WINDOW.get()).is_null() {
+        let window = GetConsoleWindow();
+        WINDOW.store(window, Ordering::Relaxed);
+        if window.is_null() {
             return;
         }
         let runtime = reovim_os_getenv(c"VIMRUNTIME".as_ptr().cast());
@@ -138,8 +140,10 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
             snprintf(buffer, size, c"%s/neovim.ico".as_ptr().cast(), runtime);
             if os_path_exists(CStr::from_ptr(buffer.cast())) {
                 let icon = LoadImageA(ptr::null_mut(), buffer, 1, 64, 64, 0x1010);
-                *SMALL_ICON.get() = SendMessageA(*WINDOW.get(), 0x80, 0, icon as isize) as Handle;
-                *BIG_ICON.get() = SendMessageA(*WINDOW.get(), 0x80, 1, icon as isize) as Handle;
+                let small = SendMessageA(window, 0x80, 0, icon as isize) as Handle;
+                let big = SendMessageA(window, 0x80, 1, icon as isize) as Handle;
+                SMALL_ICON.store(small, Ordering::Relaxed);
+                BIG_ICON.store(big, Ordering::Relaxed);
             } else {
                 crate::logging::log_line(
                     3,
@@ -156,14 +160,18 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
         }
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_title_save() {
+pub(crate) extern "C" fn reovim_os_title_save() {
+    let mut title = ORIGINAL_TITLE.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: `title` is a writable 256-byte buffer.
     unsafe {
-        GetConsoleTitleA(ORIGINAL_TITLE.get().cast(), 256);
+        GetConsoleTitleA(title.as_mut_ptr(), title.len() as u32);
     }
 }
 pub(crate) unsafe extern "C" fn reovim_os_title_reset() {
+    let title = ORIGINAL_TITLE.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: `title` is a NUL-terminated 256-byte buffer.
     unsafe {
-        SetConsoleTitleA(ORIGINAL_TITLE.get().cast_const().cast());
+        SetConsoleTitleA(title.as_ptr());
     }
 }
 pub(crate) unsafe extern "C" fn reovim_os_tty_guess_term(

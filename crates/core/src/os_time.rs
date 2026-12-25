@@ -1,10 +1,13 @@
 //! Editor clocks, event-aware delays, and calendar conversions.
 use crate::event::loop_state::reovim_event_loop_loop_poll_events;
 use crate::runtime_rs::uv::os;
-use crate::text::{reovim_text_strlcat, reovim_text_strlcpy};
 #[cfg(unix)]
 use core::cell::RefCell;
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use reovim_base::text::{strlcat_bytes, strlcpy_bytes};
 
 const LOGLVL_ERR: i32 = 4;
 
@@ -16,8 +19,8 @@ type TimeT = i64;
 #[cfg(windows)]
 const WIN_TM_SIZE: usize = 9 * size_of::<i32>();
 
-pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
-    crate::text::strings_retired::reovim_text_gettext(message).cast_const()
+fn gettext_cstr(message: &CStr) -> *const u8 {
+    crate::text::strings_retired::reovim_text_gettext(message.as_ptr().cast()).cast_const()
 }
 
 #[cfg(windows)]
@@ -157,34 +160,19 @@ pub unsafe extern "C" fn reovim_os_localtime(result: *mut c_void) -> *mut c_void
     unsafe { reovim_os_localtime_r(calendar_seconds(), result) }
 }
 
-unsafe extern "C" fn reovim_os_ctime_r(
-    seconds: i64,
-    out: *mut u8,
-    capacity: usize,
-    newline: bool,
-    local: *mut c_void,
-    format: *const u8,
-    invalid: *const u8,
-) -> *mut u8 {
-    // SAFETY: Caller provides writable `out` of `capacity` bytes, `local` `tm` storage, and NUL-terminated format strings.
-    unsafe {
-        let clock = reovim_os_localtime_r(seconds, local);
-        if capacity == 0 {
-            return out;
+fn finish_ctime_buf(out: &mut [u8], formatted: bool, newline: bool, invalid: &[u8]) {
+    let cap = out.len();
+    if cap <= 1 {
+        if cap == 1 && newline {
+            out[0] = 0;
         }
-        if capacity == 1 {
-            if newline {
-                *out = 0;
-            }
-            return out;
-        }
-        if clock.is_null() || strftime(out, capacity - 1, format, clock) == 0 {
-            reovim_text_strlcpy(out, invalid, capacity - 1);
-        }
-        if newline {
-            reovim_text_strlcat(out, c"\n".as_ptr().cast(), capacity);
-        }
-        out
+        return;
+    }
+    if !formatted {
+        strlcpy_bytes(&mut out[..cap - 1], invalid);
+    }
+    if newline {
+        strlcat_bytes(out, b"\n");
     }
 }
 
@@ -244,15 +232,22 @@ pub unsafe extern "C" fn entry_os_ctime_r(
     unsafe {
         let mut local = [0u64; 16];
         #[allow(clippy::unnecessary_cast)]
-        reovim_os_ctime_r(
-            *clock as i64,
-            result,
-            result_len,
-            add_newline,
-            local.as_mut_ptr().cast(),
-            reovim_text_gettext(c"%a %b %d %H:%M:%S %Y".as_ptr().cast()),
-            reovim_text_gettext(c"(Invalid)".as_ptr().cast()),
-        )
+        let local_tm = reovim_os_localtime_r(*clock as i64, local.as_mut_ptr().cast());
+        if result_len == 0 {
+            return result;
+        }
+        let out = core::slice::from_raw_parts_mut(result, result_len);
+        let formatted = result_len > 1
+            && !local_tm.is_null()
+            && strftime(
+                out.as_mut_ptr(),
+                result_len - 1,
+                gettext_cstr(c"%a %b %d %H:%M:%S %Y"),
+                local_tm,
+            ) != 0;
+        let invalid = CStr::from_ptr(gettext_cstr(c"(Invalid)").cast()).to_bytes();
+        finish_ctime_buf(out, formatted, add_newline, invalid);
+        result
     }
 }
 
@@ -280,5 +275,17 @@ mod tests {
         assert!(update_tz_cache(&mut cache, &long));
         assert!(!update_tz_cache(&mut cache, &long));
         assert_eq!(cache.len(), 80);
+    }
+
+    #[test]
+    fn ctime_buf_handles_small_caps_and_newline() {
+        let mut one = *b"x";
+        finish_ctime_buf(&mut one, false, false, b"(Invalid)");
+        assert_eq!(one, [b'x']);
+        finish_ctime_buf(&mut one, false, true, b"(Invalid)");
+        assert_eq!(one, [0]);
+        let mut small = [0u8; 6];
+        finish_ctime_buf(&mut small, false, true, b"(Invalid)");
+        assert_eq!(&small, b"(Inv\n\0");
     }
 }
