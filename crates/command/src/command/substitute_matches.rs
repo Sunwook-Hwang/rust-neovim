@@ -12,12 +12,14 @@ use super::{
 use crate::{
     decoration::MarkPos,
     storage::{
-        memline::{line_text, native::with_buf_line, replace_current_line},
+        memline::{native::with_buf_line, replace_current_line},
         undo::reovim_undo_save_range,
     },
     upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
-use reovim_base::{editor_globals, grapheme, live_state::arabic_shaping, utf8proc};
+use reovim_base::{
+    editor_globals, grapheme, live_state::arabic_shaping, text::stored_text, utf8proc,
+};
 use reovim_features::ex_eval::reovim_aborting;
 use reovim_state::typed_refs::win;
 use std::ffi::{CStr, CString};
@@ -137,7 +139,7 @@ impl LineEdit {
         let text = &mut self.text;
         with_buf_line(live_buffer(), self.source, |line| {
             text.clear();
-            text.extend_from_slice(line_text(line));
+            text.extend_from_slice(stored_text(line));
         });
         self.loaded = true;
     }

@@ -3,11 +3,32 @@
 pub mod case_compare;
 use std::borrow::Cow;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crate::ffi::libc_ext::{memchr, qsort, strchr, strcmp, strnlen, tolower};
 
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
 type RemoveSlash = unsafe extern "C" fn(*const u8) -> bool;
+
+/// Whether a file was read whose last line kept, behind a NUL, bytes that `++bad=drop` dropped.
+static DROPPED_TAIL: AtomicBool = AtomicBool::new(false);
+
+/// Tells `stored_text` about the last line of a file, without its terminator.
+pub fn note_last_line(line: &[u8]) {
+    if ::memchr::memchr(0, line).is_some() {
+        DROPPED_TAIL.store(true, Relaxed);
+    }
+}
+
+/// The text of a line of a buffer: it ends at the first NUL, and what is behind that was dropped when
+/// the file was read. No line is searched for a NUL before a file with such a line was read.
+#[inline]
+pub fn stored_text(line: &[u8]) -> &[u8] {
+    if !DROPPED_TAIL.load(Relaxed) {
+        return line;
+    }
+    &line[..::memchr::memchr(0, line).unwrap_or(line.len())]
+}
 
 #[inline]
 pub unsafe fn length(p: *const u8) -> usize {

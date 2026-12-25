@@ -61,6 +61,10 @@ impl Reader {
                 {
                     s.error = true;
                 } else {
+                    reovim_base::text::note_last_line(core::slice::from_raw_parts(
+                        s.start,
+                        len as usize - 1,
+                    ));
                     if s.read_undo {
                         reovim_sha256_update(&mut s.hash, s.start, len as usize);
                     }
