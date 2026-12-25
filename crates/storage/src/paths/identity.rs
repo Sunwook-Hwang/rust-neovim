@@ -1,16 +1,15 @@
 //! Path comparisons and rewrites that depend on filesystem identity.
 use super::compare::reovim_path_fnamecmp;
 use super::resolve::reovim_path_full_name;
-use super::retired::{
-    MAXPATHL, expand_env, os_fileid, os_scandir, path_link_id, utf8proc_grapheme_break_stateful,
-};
-use super::{BACKSLASH, UNIX, reovim_path_after_separator, reovim_path_next, separator};
+use super::retired::{MAXPATHL, expand_env, os_fileid, os_scandir, path_link_id};
+use super::{BACKSLASH, UNIX, ends_with_separator, next_offset, separator};
 use core::{
     ffi::{CStr, c_void},
     slice,
 };
-use reovim_base::grapheme::reovim_cluster_len;
+use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::text::{length, reovim_text_strlcpy};
+use reovim_base::utf8proc::grapheme_break_stateful;
 use std::ffi::CString;
 
 /// Which file a path leads to: equal for two names of the same file.
@@ -136,60 +135,51 @@ pub unsafe extern "C" fn reovim_path_simplify(
     // SAFETY: Caller passes a valid writable NUL-terminated path string `name`.
     unsafe {
         let arabic = crate::upcalls::arabic_shaping();
-        let sep = |i| separator(i32::from(*name.add(i)), flags, false);
-        let skip_separators = |mut i| {
-            while sep(i) {
-                i += reovim_cluster_len(
-                    name.add(i),
-                    0,
-                    false,
-                    utf8proc_grapheme_break_stateful,
-                    arabic,
-                ) as usize;
+        let mut end = length(name);
+        let buf = slice::from_raw_parts_mut(name, end + 1);
+        let sep = |b: &[u8], i: usize| separator(i32::from(b[i]), flags, false);
+        let skip_separators = |b: &[u8], end: usize, mut i: usize| {
+            while sep(b, i) {
+                i += cluster_len_slice::<false>(&b[i..=end], arabic, |a, b, state| {
+                    grapheme_break_stateful(a, b, Some(state))
+                });
             }
             i
         };
-        let mut end = length(name);
-        let mut p = drive_prefix_len(slice::from_raw_parts(name, end), flags);
-        let relative = !sep(p);
-        while sep(p) {
+        let mut p = drive_prefix_len(&buf[..end], flags);
+        let relative = !sep(buf, p);
+        while sep(buf, p) {
             p += 1;
         }
         if flags & UNIX != 0 && p > 2 {
-            let len = end + 1;
-            remove_range(slice::from_raw_parts_mut(name, len), &mut end, 1, p);
+            remove_range(buf, &mut end, 1, p);
             p = 1;
         }
         let start = p;
         let mut components = 0;
         let mut disabled = false;
-        while *name.add(p) != 0 {
-            let rest = name.add(p);
-            if sep(p) {
-                let len = end + 1;
-                remove_range(slice::from_raw_parts_mut(name, len), &mut end, p, p + 1);
-            } else if *rest == b'.' && (*rest.add(1) == 0 || sep(p + 1)) {
+        while buf[p] != 0 {
+            if sep(buf, p) {
+                remove_range(buf, &mut end, p, p + 1);
+            } else if buf[p] == b'.' && (buf[p + 1] == 0 || sep(buf, p + 1)) {
                 let next = p + 1;
                 if p == start && relative {
-                    p = next + usize::from(*name.add(next) != 0);
+                    p = next + usize::from(buf[next] != 0);
                 } else {
-                    let tail = skip_separators(next);
-                    if *name.add(next) == 0 && p > start {
+                    let tail = skip_separators(buf, end, next);
+                    if buf[next] == 0 && p > start {
                         p -= 1;
                     }
-                    let len = end + 1;
-                    remove_range(slice::from_raw_parts_mut(name, len), &mut end, p, tail);
+                    remove_range(buf, &mut end, p, tail);
                 }
-            } else if *rest == b'.' && *rest.add(1) == b'.' && (*rest.add(2) == 0 || sep(p + 2)) {
-                let mut tail = skip_separators(p + 2);
+            } else if buf[p] == b'.' && buf[p + 1] == b'.' && (buf[p + 2] == 0 || sep(buf, p + 2)) {
+                let mut tail = skip_separators(buf, end, p + 2);
                 if components == 0 {
                     if p == start && !relative {
-                        let len = end + 1;
-                        remove_range(slice::from_raw_parts_mut(name, len), &mut end, p, tail);
+                        remove_range(buf, &mut end, p, tail);
                     } else {
-                        if p == start + 2 && *name.add(start) == b'.' {
-                            let len = end + 1;
-                            remove_range(slice::from_raw_parts_mut(name, len), &mut end, p - 2, p);
+                        if p == start + 2 && buf[start] == b'.' {
+                            remove_range(buf, &mut end, p - 2, p);
                             tail -= 2;
                         }
                         p = tail;
@@ -201,31 +191,22 @@ pub unsafe extern "C" fn reovim_path_simplify(
                 // been removed together, leaving a parent at the path head.
                 let mut strip = !disabled && p == start;
                 if !disabled && p > start {
-                    let existed = prefix_identity(
-                        slice::from_raw_parts_mut(name, end + 1),
-                        p - 1,
-                        path_link_id,
-                    )
-                    .is_some();
+                    let existed = prefix_identity(buf, p - 1, path_link_id).is_some();
                     p -= 1;
-                    while p > start
-                        && reovim_path_after_separator(name.add(start), name.add(p), flags) == 0
-                    {
+                    while p > start && !ends_with_separator(&buf[start..p], flags) {
                         p -= 1;
                         p -= crate::upcalls::reovim_upcall_l3_utf_head_off(
-                            name.add(start),
-                            name.add(p),
+                            buf[start..].as_ptr(),
+                            buf[p..].as_ptr(),
                         ) as usize;
                     }
                     if !existed {
                         strip = true;
-                    } else if let Some(parent) =
-                        prefix_identity(slice::from_raw_parts_mut(name, end + 1), tail, os_fileid)
-                    {
+                    } else if let Some(parent) = prefix_identity(buf, tail, os_fileid) {
                         let stripped = if p == start && relative {
                             os_fileid(c".")
                         } else {
-                            prefix_identity(slice::from_raw_parts_mut(name, end + 1), p, os_fileid)
+                            prefix_identity(buf, p, os_fileid)
                         };
                         strip = stripped.as_ref() == Some(&parent);
                     } else {
@@ -237,22 +218,21 @@ pub unsafe extern "C" fn reovim_path_simplify(
                     components = 0;
                     continue;
                 }
-                if p == start && relative && *name.add(tail - 1) == b'.' {
+                if p == start && relative && buf[tail - 1] == b'.' {
                     // Preserve the original returned end even when "dir/.." becomes ".".
-                    *name.add(p) = b'.';
+                    buf[p] = b'.';
                     p += 1;
-                    *name.add(p) = 0;
+                    buf[p] = 0;
                 } else {
-                    if p > start && *name.add(tail - 1) == b'.' {
+                    if p > start && buf[tail - 1] == b'.' {
                         p -= 1;
                     }
-                    let len = end + 1;
-                    remove_range(slice::from_raw_parts_mut(name, len), &mut end, p, tail);
+                    remove_range(buf, &mut end, p, tail);
                 }
                 components -= 1;
             } else {
                 components += 1;
-                p = reovim_path_next(rest, flags).offset_from(name) as usize;
+                p += next_offset(&buf[p..end], flags);
             }
         }
         end
