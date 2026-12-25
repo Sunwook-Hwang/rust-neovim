@@ -1,9 +1,5 @@
 //! Prepare marks, search patterns, registers and the list of persisted buffers.
 use super::{history::*, parse::dupz_bytes, *};
-use crate::upcalls_l5_edit::{
-    reovim_upcall_l5e_m_cleanup_jumplist as cleanup_jumplist,
-    reovim_upcall_l5e_m_setpcmark as setpcmark,
-};
 use crate::{
     search::patterns::state::remembered_pattern,
     storage::buffer::{BufferTypeKind, buffer_type_live},
@@ -241,14 +237,14 @@ pub(super) fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: &
     }
 }
 pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usize>) -> usize {
+    let Some(win_ref) = crate::value::window::host::curwin_live().map(|w| w.raw()) else {
+        return 0;
+    };
+    reovim_edit::value::marks::reovim_setpcmark();
+    reovim_edit::value::marks::reovim_cleanup_jumplist(win_ref, false);
     let Some(window) = crate::value::window::host::curwin_id() else {
         return 0;
     };
-    // SAFETY: the current window is live.
-    unsafe {
-        setpcmark();
-        cleanup_jumplist(window.as_ptr(), false);
-    }
     let jumps = window.with_jumps(|jumps| jumps.clone());
     let jumps = jumps.jumps();
     if jumps.is_empty() {
