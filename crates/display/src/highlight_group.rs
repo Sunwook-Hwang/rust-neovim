@@ -448,32 +448,31 @@ fn resolve_special_or_hex_color(name: &[u8], normal_fg: i32, normal_bg: i32) -> 
     None
 }
 
+fn name_to_color_bytes(name_bytes: &[u8]) -> (i32, i32) {
+    if let Some(pair) = resolve_special_or_hex_color(
+        name_bytes,
+        reovim_base::editor_globals::normal_fg(),
+        reovim_base::editor_globals::normal_bg(),
+    ) {
+        return pair;
+    }
+    match retired::color_name_table
+        .binary_search_by(|entry| cmp_ascii_ignore_case(entry.name.to_bytes(), name_bytes))
+    {
+        Ok(mid) => (retired::color_name_table[mid].color, mid as i32),
+        Err(_) => (-1, -1),
+    }
+}
+
 /// # Safety
 /// Name is NUL-terminated, index is writable and host references native colors.
 pub unsafe extern "C" fn reovim_name_to_color(name: *const u8, index: *mut i32) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated name, writable `index`, and live host globals.
+    // SAFETY: Caller passes a valid NUL-terminated name and writable `index`.
     unsafe {
         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        if let Some((color, color_idx)) = resolve_special_or_hex_color(
-            name_bytes,
-            reovim_base::editor_globals::normal_fg(),
-            reovim_base::editor_globals::normal_bg(),
-        ) {
-            *index = color_idx;
-            return color;
-        }
-        match retired::color_name_table
-            .binary_search_by(|entry| cmp_ascii_ignore_case(entry.name.to_bytes(), name_bytes))
-        {
-            Ok(mid) => {
-                *index = mid as i32;
-                retired::color_name_table[mid].color
-            }
-            Err(_) => {
-                *index = -1;
-                -1
-            }
-        }
+        let (color, color_idx) = name_to_color_bytes(name_bytes);
+        *index = color_idx;
+        color
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -609,28 +608,23 @@ fn lookup_color_safe(index: usize, foreground: bool, terminal_colors: i32) -> (i
     (color, bold)
 }
 
-/// # Safety
-/// Index is within the native terminal color tables; bold is writable.
-pub unsafe extern "C" fn reovim_lookup_color(index: i32, foreground: bool, bold: *mut i32) -> i32 {
+pub fn reovim_lookup_color(index: i32, foreground: bool, bold: &mut i32) -> i32 {
     let (color, bold_flag) = lookup_color_safe(
         index as usize,
         foreground,
         reovim_base::editor_globals::t_colors(),
     );
     if let Some(flag) = bold_flag {
-        // SAFETY: Caller passes a writable `bold` whenever a bold flag is produced.
-        unsafe { *bold = flag };
+        *bold = flag;
     }
     color
 }
-/// # Safety
-/// Index names a live native group; color/index are writable native slots.
-pub unsafe extern "C" fn reovim_set_gui_color(
+pub fn reovim_set_gui_color(
     index: i32,
     initialize: bool,
-    arg: *const u8,
-    color: *mut i32,
-    color_index: *mut i32,
+    arg: &[u8],
+    color: &mut i32,
+    color_index: &mut i32,
 ) -> bool {
     let blocked = host::update_group(index, |g| {
         if initialize && g.set & 4 != 0 {
@@ -645,18 +639,15 @@ pub unsafe extern "C" fn reovim_set_gui_color(
     if blocked {
         return false;
     }
-    // SAFETY: Caller passes valid NUL-terminated `arg` and writable `color`/`color_index`.
-    unsafe {
-        let old_color = *color;
-        let old_index = *color_index;
-        if core::ffi::CStr::from_ptr(arg.cast()).to_bytes() != b"NONE" {
-            *color = reovim_name_to_color(arg, color_index);
-        } else {
-            *color = -1;
-            *color_index = -1;
-        }
-        *color != old_color || *color_index != old_index
+    let old_color = *color;
+    let old_index = *color_index;
+    if arg != b"NONE" {
+        (*color, *color_index) = name_to_color_bytes(arg);
+    } else {
+        *color = -1;
+        *color_index = -1;
     }
+    *color != old_color || *color_index != old_index
 }
 pub unsafe extern "C" fn set_attr(index: i32) {
     let g = host::get_group(index);
@@ -1859,15 +1850,15 @@ fn parse_attr_list(mut input: &[u8]) -> Option<i32> {
     Some(attr)
 }
 
-pub unsafe extern "C" fn list_argument(
+pub unsafe fn list_argument(
     id: i32,
     did_header: bool,
     kind: i32,
     integer: i32,
     text: *const u8,
-    name: *const u8,
+    name: &core::ffi::CStr,
 ) -> bool {
-    // SAFETY: `name` and optional `text` are valid NUL-terminated strings; message globals are live.
+    // SAFETY: Optional `text` is a valid NUL-terminated string when `kind == 2`; message globals are live.
     unsafe {
         if reovim_base::editor_globals::got_int() {
             return false;
@@ -1886,7 +1877,8 @@ pub unsafe extern "C" fn list_argument(
         } else {
             format_attr_list(integer, &mut buffer);
         }
-        let name_length = core::ffi::CStr::from_ptr(name.cast()).count_bytes() as i32;
+        let name_bytes = name.to_bytes();
+        let name_length = name_bytes.len() as i32;
         list_header(
             did_header,
             crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width(value) + name_length + 1,
@@ -1894,9 +1886,8 @@ pub unsafe extern "C" fn list_argument(
             false,
         );
         if !reovim_base::editor_globals::got_int() {
-            let name = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-            if !name.is_empty() {
-                crate::message::msg_puts_hl_bytes(name, host::display_highlight(), false);
+            if !name_bytes.is_empty() {
+                crate::message::msg_puts_hl_bytes(name_bytes, host::display_highlight(), false);
                 crate::message::msg_puts_hl_bytes(b"=", host::display_highlight(), false);
             }
             crate::message::msg_outtrans_bytes(
@@ -1927,52 +1918,24 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32) {
             return;
         }
         let mut did_header = false;
-        did_header = list_argument(
-            id,
-            did_header,
-            1,
-            g.cterm,
-            ptr::null(),
-            c"cterm".as_ptr().cast(),
-        );
-        did_header = list_argument(
-            id,
-            did_header,
-            3,
-            g.cterm_fg,
-            ptr::null(),
-            c"ctermfg".as_ptr().cast(),
-        );
-        did_header = list_argument(
-            id,
-            did_header,
-            3,
-            g.cterm_bg,
-            ptr::null(),
-            c"ctermbg".as_ptr().cast(),
-        );
-        did_header = list_argument(
-            id,
-            did_header,
-            1,
-            g.gui,
-            ptr::null(),
-            c"gui".as_ptr().cast(),
-        );
+        did_header = list_argument(id, did_header, 1, g.cterm, ptr::null(), c"cterm");
+        did_header = list_argument(id, did_header, 3, g.cterm_fg, ptr::null(), c"ctermfg");
+        did_header = list_argument(id, did_header, 3, g.cterm_bg, ptr::null(), c"ctermbg");
+        did_header = list_argument(id, did_header, 1, g.gui, ptr::null(), c"gui");
         let mut hex = [0u8; 8];
         let color = reovim_coloridx_to_name(g.rgb_fg_index, g.rgb_fg, hex.as_mut_ptr());
-        did_header = list_argument(id, did_header, 2, 0, color, c"guifg".as_ptr().cast());
+        did_header = list_argument(id, did_header, 2, 0, color, c"guifg");
         let color = reovim_coloridx_to_name(g.rgb_bg_index, g.rgb_bg, hex.as_mut_ptr());
-        did_header = list_argument(id, did_header, 2, 0, color, c"guibg".as_ptr().cast());
+        did_header = list_argument(id, did_header, 2, 0, color, c"guibg");
         let color = reovim_coloridx_to_name(g.rgb_sp_index, g.rgb_sp, hex.as_mut_ptr());
-        did_header = list_argument(id, did_header, 2, 0, color, c"guisp".as_ptr().cast());
+        did_header = list_argument(id, did_header, 2, 0, color, c"guisp");
         did_header = list_argument(
             id,
             did_header,
             3,
             g.blend.wrapping_add(1),
             ptr::null(),
-            c"blend".as_ptr().cast(),
+            c"blend",
         );
         if g.link != 0 && !reovim_base::editor_globals::got_int() {
             list_header(did_header, 0, id, true);
@@ -1987,14 +1950,7 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32) {
             );
         }
         if !did_header {
-            list_argument(
-                id,
-                did_header,
-                2,
-                0,
-                c"cleared".as_ptr().cast(),
-                c"".as_ptr().cast(),
-            );
+            list_argument(id, did_header, 2, 0, c"cleared".as_ptr().cast(), c"");
         }
         if reovim_base::option_values::VERBOSE.get() > 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(g.script_context);
@@ -2027,13 +1983,13 @@ fn put_dict(
     }
     dict.size += 1;
 }
-pub unsafe extern "C" fn group_dict(
-    dict: *mut crate::decoration::ApiDict,
+pub unsafe fn group_dict(
+    dict: &mut crate::decoration::ApiDict,
     namespace: i32,
     id: i32,
     arena: *mut crate::script::api_object::UiArena,
 ) -> bool {
-    // SAFETY: `dict` is writable, `arena` outlives the returned dictionary, and `id` names a valid group.
+    // SAFETY: `arena` outlives the returned dictionary, and `id` names a valid group.
     unsafe {
         let g = host::get_group(id - 1);
         let mut ns = namespace;
@@ -2057,7 +2013,7 @@ pub unsafe extern "C" fn group_dict(
         *dict = host::make_dict(arena, host::attribute_dict_size() + 1);
         if attr.rgb_ae_attr & 0x2000 != 0 {
             put_dict(
-                &mut *dict,
+                dict,
                 c"default",
                 crate::decoration::ApiObject {
                     kind: 1,
@@ -2070,7 +2026,7 @@ pub unsafe extern "C" fn group_dict(
             let name = host::get_group(link - 1).name;
             let size = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
             put_dict(
-                &mut *dict,
+                dict,
                 c"link",
                 crate::decoration::ApiObject {
                     kind: 4,
@@ -2085,7 +2041,7 @@ pub unsafe extern "C" fn group_dict(
         crate::highlight::core::dictionary::hlattrs2dict(dict, &mut cterm, attr, false, true);
         if cterm.size != 0 {
             put_dict(
-                &mut *dict,
+                dict,
                 c"cterm",
                 crate::decoration::ApiObject {
                     kind: 6,
@@ -2538,8 +2494,13 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                             b"GUIBG" => (cur.rgb_bg, cur.rgb_bg_index),
                             _ => (cur.rgb_sp, cur.rgb_sp_index),
                         };
-                        did_change =
-                            reovim_set_gui_color(index, init, arg, &mut color, &mut color_index);
+                        did_change = reovim_set_gui_color(
+                            index,
+                            init,
+                            &argument[..argument_length],
+                            &mut color,
+                            &mut color_index,
+                        );
                         host::update_group(index, |g| match key_bytes {
                             b"GUIFG" => {
                                 g.rgb_fg = color;
