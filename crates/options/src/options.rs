@@ -3,8 +3,8 @@
 use crate::ffi::libc_ext::getuid;
 use crate::ffi::libc_ext::{fprintf, fputs, snprintf};
 use crate::typed_refs::{
-    BufferIter, BufferRef, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowIter,
-    WindowRef, WindowTag, buf, win,
+    BufferIter, BufferRef, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, SynBlockTag,
+    WindowIter, WindowRef, WindowTag, buf, synblock, win,
 };
 use crate::value::TypedPayload;
 use crate::value::abi_types::PopupItem;
@@ -30,7 +30,7 @@ pub(crate) use reovim_base::option_slot::OptionSlot;
 pub use reovim_base::option_table::{
     ContextCell, DefaultValue, OptionDefault, OptionKind, OptionScope, OptionVariable, VimOption,
 };
-pub use reovim_base::option_values::{NumberOption, OptionText, StringOption};
+pub use reovim_base::option_values::{BoolOption, NumberOption, OptionText, StringOption};
 pub use reovim_base::options_consts as consts;
 pub use reovim_base::options_consts::*;
 mod direct;
@@ -229,7 +229,7 @@ fn store_global_words(index: i32) -> bool {
 }
 /// Checks a text option whose characters are flags against the flags that `allowed` names.
 fn check_flags(args: &OptionSet<'_>, allowed: &[u8]) -> *const u8 {
-    match option_text(args).first_outside(allowed) {
+    match args.text().first_outside(allowed) {
         Some(character) => illegal_char_error(args.error, character),
         None => ptr::null(),
     }
@@ -267,20 +267,6 @@ export!(reovim_check_stl_option, (value:*const u8) -> *const u8, {
 });
 
 // OptionString, OptionData, OptionSet moved to reovim_base::options_consts.
-/// The value that was set, in the callback of a text option.
-fn option_text<'a>(args: &OptionSet<'a>) -> &'a StringOption {
-    let OptionSlot::Text(text) = args.variable else {
-        unreachable!("the option is not a text");
-    };
-    text
-}
-/// The value that was set, in the callback of a number option.
-fn option_number<'a>(args: &OptionSet<'a>) -> &'a NumberOption {
-    let OptionSlot::Number(number) = args.variable else {
-        unreachable!("the option is not a number");
-    };
-    number
-}
 /// Whether the callback runs for the local value of the current buffer or window.
 fn sets_local_value(args: &OptionSet<'_>) -> bool {
     is_local_slot(args.index, args.variable)
@@ -293,7 +279,7 @@ pub unsafe fn free_option(value: *mut u8) {
 }
 pub extern "C" fn reovim_did_set_str_generic(args: &mut OptionSet<'_>) -> *const u8 {
     let option = lifecycle::reovim_get_option(args.index);
-    if store_option_words(option, option_text(args).read().to_bytes()) {
+    if store_option_words(option, args.text().read().to_bytes()) {
         ptr::null()
     } else {
         crate::options::host::invalid_argument()
@@ -341,14 +327,14 @@ fn store_breakat() {
 option_cb!(reovim_did_set_breakindentopt, (args:&mut OptionSet<'_>) -> *const u8, {
     let window = args.window.as_ptr();
     let local = sets_local_value(args);
-    if !crate::upcalls_l5_edit::reovim_upcall_l5e_i_briopt_check(option_text(args).read().as_ptr().cast_mut().cast(), if local { window } else { ptr::null_mut() }) {
+    if !crate::upcalls_l5_edit::reovim_upcall_l5e_i_briopt_check(args.text().read().as_ptr().cast_mut().cast(), if local { window } else { ptr::null_mut() }) {
         return crate::options::host::invalid_argument();
     }
     if local && WindowRef::from_raw_unchecked(window).read(win::BRIOPT_LIST) != 0 { crate::options::host::all_redraw(40); }
     ptr::null()
 });
 pub extern "C" fn reovim_did_set_comments(args: &mut OptionSet<'_>) -> *const u8 {
-    match parse::validate_comments(option_text(args).read().to_bytes()) {
+    match parse::validate_comments(args.text().read().to_bytes()) {
         Ok(()) => ptr::null(),
         Err(parse::CommentsError::IllegalChar(ch)) => illegal_char_error(args.error, ch),
         Err(parse::CommentsError::MissingColon) => c"E524: Missing colon".as_ptr().cast(),
@@ -356,7 +342,7 @@ pub extern "C" fn reovim_did_set_comments(args: &mut OptionSet<'_>) -> *const u8
     }
 }
 pub extern "C" fn reovim_did_set_commentstring(args: &mut OptionSet<'_>) -> *const u8 {
-    if !parse::is_valid_commentstring(option_text(args).read().to_bytes()) {
+    if !parse::is_valid_commentstring(args.text().read().to_bytes()) {
         c"E537: 'commentstring' must be empty or contain %s"
             .as_ptr()
             .cast()
@@ -364,18 +350,36 @@ pub extern "C" fn reovim_did_set_commentstring(args: &mut OptionSet<'_>) -> *con
         ptr::null()
     }
 }
-option_cb!(reovim_did_set_completeopt, (args:&mut OptionSet<'_>) -> *const u8, {
-    let buffer = BufferRef::from_raw_unchecked(args.buffer.as_ptr());
+pub extern "C" fn reovim_did_set_completeopt(args: &mut OptionSet<'_>) -> *const u8 {
     let local = args.flags & 2 != 0;
-    let global = reovim_base::option_values::COMPLETEOPT.read();
-    let value = if local { buffer.as_live().read_cstr_bytes(buf::COMPLETE) } else { global.to_bytes() };
-    if !local && args.flags & 1 == 0 { buffer.write(buf::COMPLETE_FLAGS, 0); }
-    let Some(parsed) = string_flags(value, COMPLETE_VALUES, true) else { return crate::options::host::invalid_argument(); };
-    if local { buffer.write(buf::COMPLETE_FLAGS, parsed); } else { COT_FLAGS.set(parsed); }
+    if !local && args.flags & 1 == 0 {
+        args.buffer.write(buf::COMPLETE_FLAGS, 0);
+    }
+    let parsed = if local {
+        string_flags(
+            args.buffer.read_cstr_bytes(buf::COMPLETE),
+            COMPLETE_VALUES,
+            true,
+        )
+    } else {
+        string_flags(
+            reovim_base::option_values::COMPLETEOPT.read().to_bytes(),
+            COMPLETE_VALUES,
+            true,
+        )
+    };
+    let Some(parsed) = parsed else {
+        return crate::options::host::invalid_argument();
+    };
+    if local {
+        args.buffer.write(buf::COMPLETE_FLAGS, parsed);
+    } else {
+        COT_FLAGS.set(parsed);
+    }
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_cursorlineopt, (args:&mut OptionSet<'_>) -> *const u8, {
-    let value = option_text(args).read();
+    let value = args.text().read();
     if value.is_empty() || reovim_fill_culopt_flags(value.as_ptr().cast_mut().cast(), args.window.as_ptr()) == 0 {
         crate::options::host::invalid_argument()
     } else { ptr::null() }
@@ -391,17 +395,19 @@ option_cb!(reovim_did_set_display, (args:&mut OptionSet<'_>) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_eventignore, (args:&mut OptionSet<'_>) -> *const u8, {
-    if crate::options::retired::check_ei(option_text(args).read().as_ptr().cast_mut().cast()) == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
+    if crate::options::retired::check_ei(args.text().read().as_ptr().cast_mut().cast()) == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
 });
-option_cb!(reovim_did_set_filetype_or_syntax, (args:&mut OptionSet<'_>) -> *const u8, {
-    let value = option_text(args).read();
-    if !parse::is_valid_option_name(value.to_bytes(), b".-_") { return crate::options::host::invalid_argument(); }
-    args.value_changed = bytes(args.old.string.data) != value.to_bytes();
+pub extern "C" fn reovim_did_set_filetype_or_syntax(args: &mut OptionSet<'_>) -> *const u8 {
+    let value = args.text().read();
+    if !parse::is_valid_option_name(value.to_bytes(), b".-_") {
+        return crate::options::host::invalid_argument();
+    }
+    args.value_changed = args.old.text() != value.to_bytes();
     args.value_checked = true;
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_optexpr, (args:&mut OptionSet<'_>) -> *const u8, {
-    let option = option_text(args);
+    let option = args.text();
     let name = crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_get_scriptlocal_funcname(option.read().as_ptr().cast_mut().cast());
     if !name.is_null() { drop(option.replace(OptionText::from_raw(name))); }
     ptr::null()
@@ -417,7 +423,7 @@ option_cb!(reovim_did_set_foldignore, (args:&mut OptionSet<'_>) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_foldmarker, (args:&mut OptionSet<'_>) -> *const u8, {
-    match parse::validate_foldmarker(option_text(args).read().to_bytes()) {
+    match parse::validate_foldmarker(args.text().read().to_bytes()) {
         Err(parse::FoldmarkerError::MissingComma) => return COMMA_ERROR,
         Err(parse::FoldmarkerError::InvalidArgument) => return crate::options::host::invalid_argument(),
         Ok(()) => {}
@@ -441,7 +447,7 @@ pub extern "C" fn reovim_did_set_helplang(_args: &mut OptionSet<'_>) -> *const u
     }
 }
 option_cb!(reovim_did_set_highlight, (args:&mut OptionSet<'_>) -> *const u8, {
-    if option_text(args).read().to_bytes() != bytes(crate::options::host::highlight_initial()) { crate::options::host::unsupported_option() } else { ptr::null() }
+    if args.text().read().to_bytes() != bytes(crate::options::host::highlight_initial()) { crate::options::host::unsupported_option() } else { ptr::null() }
 });
 option_cb!(reovim_did_set_inccommand, (args:&mut OptionSet<'_>) -> *const u8, {
     if *crate::options::host::preview_active() { crate::options::host::invalid_argument() } else { reovim_did_set_str_generic(args) }
@@ -454,7 +460,7 @@ option_cb!(reovim_did_set_isopt, (args:&mut OptionSet<'_>) -> *const u8, {
 });
 option_cb!(reovim_did_set_iskeyword, (args:&mut OptionSet<'_>) -> *const u8, {
     if args.variable == OptionSlot::Text(&reovim_base::option_values::ISKEYWORD) {
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_t_parse_isopt(option_text(args).read().as_ptr().cast_mut().cast(), ptr::null_mut(), true) == 0 { return crate::options::host::invalid_argument(); }
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_t_parse_isopt(args.text().read().as_ptr().cast_mut().cast(), ptr::null_mut(), true) == 0 { return crate::options::host::invalid_argument(); }
         ptr::null()
     } else { reovim_did_set_isopt(args) }
 });
@@ -469,7 +475,7 @@ pub extern "C" fn reovim_did_set_keymodel(args: &mut OptionSet<'_>) -> *const u8
     ptr::null()
 }
 pub extern "C" fn reovim_did_set_lispoptions(args: &mut OptionSet<'_>) -> *const u8 {
-    if !parse::is_valid_lispoptions(option_text(args).read().to_bytes()) {
+    if !parse::is_valid_lispoptions(args.text().read().to_bytes()) {
         crate::options::host::invalid_argument()
     } else {
         ptr::null()
@@ -550,7 +556,7 @@ fn display_width_with(
 
 option_cb!(reovim_did_set_matchpairs, (args:&mut OptionSet<'_>) -> *const u8, {
     let valid = validate_matchpairs_with(
-        option_text(args).read().to_bytes(),
+        args.text().read().to_bytes(),
         |slice| crate::options::host::cluster_length(slice.as_ptr()) as usize,
         |slice| crate::options::host::character(slice.as_ptr()),
     );
@@ -580,15 +586,15 @@ pub extern "C" fn reovim_did_set_selection(args: &mut OptionSet<'_>) -> *const u
     }
     ptr::null()
 }
-option_cb!(reovim_did_set_shellpipe_redir, (args:&mut OptionSet<'_>) -> *const u8, {
-    if parse::is_valid_shellpipe_redir(bytes(args.new.string.data)) {
+pub extern "C" fn reovim_did_set_shellpipe_redir(args: &mut OptionSet<'_>) -> *const u8 {
+    if parse::is_valid_shellpipe_redir(args.text().read().to_bytes()) {
         ptr::null()
     } else {
         crate::options::host::percent_error()
     }
-});
+}
 option_cb!(reovim_did_set_showbreak, (args:&mut OptionSet<'_>) -> *const u8, {
-    let ok = every_cluster_single_cell_with(option_text(args).read().to_bytes(), |slice| {
+    let ok = every_cluster_single_cell_with(args.text().read().to_bytes(), |slice| {
         (
             crate::options::retired::ptr2cells(slice.as_ptr()),
             crate::options::host::cluster_length(slice.as_ptr()) as usize,
@@ -605,10 +611,9 @@ pub extern "C" fn reovim_did_set_showcmdloc(args: &mut OptionSet<'_>) -> *const 
 }
 option_cb!(reovim_did_set_signcolumn, (args:&mut OptionSet<'_>) -> *const u8, {
     let window = args.window.as_ptr();
-    let old = args.old.string.data;
-    if reovim_check_signcolumn(option_text(args).read().as_ptr().cast_mut().cast(), if sets_local_value(args) { window } else { ptr::null_mut() }) == 0 { return crate::options::host::invalid_argument(); }
-    if bytes(old).starts_with(b"nu") || WindowRef::from_raw_unchecked(window).read(win::MIN_SIGN_WIDTH) == -2 {
-        *WindowRef::from_raw_unchecked(window).field(win::NRWIDTH_LINES) = 0;
+    if reovim_check_signcolumn(args.text().read().as_ptr().cast_mut().cast(), if sets_local_value(args) { window } else { ptr::null_mut() }) == 0 { return crate::options::host::invalid_argument(); }
+    if args.old.text().starts_with(b"nu") || args.window.read(win::MIN_SIGN_WIDTH) == -2 {
+        args.window.write(win::NRWIDTH_LINES, 0);
     }
     ptr::null()
 });
@@ -734,64 +739,95 @@ pub extern "C" fn reovim_did_set_completeitemalign(_args: &mut OptionSet<'_>) ->
     CIA_FLAGS.set(flags);
     ptr::null()
 }
-option_cb!(reovim_did_set_backupcopy, (args:&mut OptionSet<'_>) -> *const u8, {
-    let buffer = BufferRef::from_raw_unchecked(args.buffer.as_ptr());
+pub extern "C" fn reovim_did_set_backupcopy(args: &mut OptionSet<'_>) -> *const u8 {
     let local = args.flags & 2 != 0;
-    let global = reovim_base::option_values::BACKUPCOPY.read();
-    let value = if local { bytes(buffer.read(buf::BACKUPCOPY).cast_const()) } else { global.to_bytes() };
-    let store = |flags: u32| if local { buffer.write(buf::BACKUP_FLAGS, flags) } else { BKC_FLAGS.set(flags) };
-    if !local && args.flags & 1 == 0 { buffer.write(buf::BACKUP_FLAGS, 0); }
-    if local && value.is_empty() { store(0); }
-    else {
-        let Some(parsed) = string_flags(value,BACKUP_VALUES,true) else { return crate::options::host::invalid_argument(); };
-        store(parsed);
-        if (parsed & 7).count_ones() != 1 {
-            if let Some(old) = string_flags(bytes(args.old.string.data),BACKUP_VALUES,true) { store(old); }
-            return crate::options::host::invalid_argument();
-        }
+    if !local && args.flags & 1 == 0 {
+        args.buffer.write(buf::BACKUP_FLAGS, 0);
     }
-    ptr::null()
-});
-option_cb!(reovim_did_set_tagcase, (args:&mut OptionSet<'_>) -> *const u8, {
-    let buffer = BufferRef::from_raw_unchecked(args.buffer.as_ptr());
-    let local = args.flags & 2 != 0;
-    let global = reovim_base::option_values::TAGCASE.read();
-    let value = if local { bytes(buffer.read(buf::TAGCASE).cast_const()) } else { global.to_bytes() };
-    let flags = if local && value.is_empty() { 0 }
-    else {
-        let Some(parsed) = string_flags(value,TAG_VALUES,false) else { return crate::options::host::invalid_argument(); };
-        parsed
+    let global = reovim_base::option_values::BACKUPCOPY.read();
+    let value = if local {
+        args.buffer.read_cstr_bytes(buf::BACKUPCOPY)
+    } else {
+        global.to_bytes()
     };
-    if local { buffer.write(buf::TAG_FLAGS, flags); } else { TC_FLAGS.set(flags); }
-    ptr::null()
-});
-option_cb!(reovim_did_set_sessionoptions, (args:&mut OptionSet<'_>) -> *const u8, {
-    let error = reovim_did_set_str_generic(args);
-    if !error.is_null() { return error; }
-    if SSOP_FLAGS.get() & 0x1800 == 0x1800 {
-        if let Some(old) = string_flags(bytes(args.old.string.data),SESSION_VALUES,true) { SSOP_FLAGS.set(old); }
+    let (is_empty, parsed) = (value.is_empty(), string_flags(value, BACKUP_VALUES, true));
+    let mut store = |flags: u32| {
+        if local {
+            args.buffer.write(buf::BACKUP_FLAGS, flags);
+        } else {
+            BKC_FLAGS.set(flags);
+        }
+    };
+    if local && is_empty {
+        store(0);
+        return ptr::null();
+    }
+    let Some(parsed) = parsed else {
+        return crate::options::host::invalid_argument();
+    };
+    store(parsed);
+    if (parsed & 7).count_ones() != 1 {
+        if let Some(old) = string_flags(args.old.text(), BACKUP_VALUES, true) {
+            store(old);
+        }
         return crate::options::host::invalid_argument();
     }
     ptr::null()
-});
-option_cb!(reovim_did_set_spelloptions, (args:&mut OptionSet<'_>) -> *const u8, {
-    let value = args.new.string.data;
-    let flags = args.flags;
-    if flags & 2 == 0 {
-        let Some(parsed) = string_flags(bytes(value),SPELL_VALUES,true) else { return crate::options::host::invalid_argument(); };
-        SPO_FLAGS.set(parsed);
-    }
-    if flags & 1 == 0 {
-        let block = load::<*mut c_void>(args.window.as_ptr(),crate::value::window::WIN_SYNTAX);
-        let Some(parsed) = string_flags(bytes(value),SPELL_VALUES,true) else { return crate::options::host::invalid_argument(); };
-        *field::<u32>(block,SYNTAX_SPELL_FLAGS) = parsed;
+}
+pub extern "C" fn reovim_did_set_tagcase(args: &mut OptionSet<'_>) -> *const u8 {
+    let local = args.flags & 2 != 0;
+    let global = reovim_base::option_values::TAGCASE.read();
+    let value = if local {
+        args.buffer.read_cstr_bytes(buf::TAGCASE)
+    } else {
+        global.to_bytes()
+    };
+    let flags = if local && value.is_empty() {
+        0
+    } else {
+        let Some(parsed) = string_flags(value, TAG_VALUES, false) else {
+            return crate::options::host::invalid_argument();
+        };
+        parsed
+    };
+    if local {
+        args.buffer.write(buf::TAG_FLAGS, flags);
+    } else {
+        TC_FLAGS.set(flags);
     }
     ptr::null()
-});
+}
+pub extern "C" fn reovim_did_set_sessionoptions(args: &mut OptionSet<'_>) -> *const u8 {
+    let error = reovim_did_set_str_generic(args);
+    if !error.is_null() {
+        return error;
+    }
+    if SSOP_FLAGS.get() & 0x1800 == 0x1800 {
+        if let Some(old) = string_flags(args.old.text(), SESSION_VALUES, true) {
+            SSOP_FLAGS.set(old);
+        }
+        return crate::options::host::invalid_argument();
+    }
+    ptr::null()
+}
+pub extern "C" fn reovim_did_set_spelloptions(args: &mut OptionSet<'_>) -> *const u8 {
+    let Some(parsed) = string_flags(args.text().read().to_bytes(), SPELL_VALUES, true) else {
+        return crate::options::host::invalid_argument();
+    };
+    if args.flags & 2 == 0 {
+        SPO_FLAGS.set(parsed);
+    }
+    if args.flags & 1 == 0
+        && let Some(mut block) = args.window.linked_mut::<SynBlockTag>(win::SYNTAX)
+    {
+        block.write(synblock::SPELL_OPTIONS, parsed);
+    }
+    ptr::null()
+}
 unsafe fn set_variable_tabstops(args: &mut OptionSet<'_>, offset: usize, fold: bool) -> *const u8 {
     // SAFETY: Caller guarantees `args` has valid `variable`, `buffer`, and `window` pointers.
     unsafe {
-        let value = option_text(args).read();
+        let value = args.text().read();
         let slot = field::<*mut i32>(args.buffer.as_ptr(), offset);
         let value_bytes = value.to_bytes();
         if value_bytes.is_empty() || value_bytes == b"0" {
@@ -821,7 +857,7 @@ option_cb!(reovim_did_set_vartabstop, (args:&mut OptionSet<'_>) -> *const u8, {
     set_variable_tabstops(args,BUFFER_TABSTOPS,true)
 });
 export!(reovim_did_set_titleiconstring, (args:&mut OptionSet<'_>, flag:i32) -> *const u8, {
-    let value = option_text(args).read();
+    let value = args.text().read();
     if value.to_bytes().contains(&b'%') && reovim_check_stl_option(value.as_ptr().cast_mut().cast()).is_null() { reovim_base::editor_globals::set_stl_syntax(reovim_base::editor_globals::stl_syntax() | flag); }
     else { reovim_base::editor_globals::set_stl_syntax(reovim_base::editor_globals::stl_syntax() & !flag); }
     lifecycle::reovim_did_set_title();
@@ -1030,14 +1066,18 @@ pub extern "C" fn reovim_option_has_scope(index: i32, scope: i32) -> bool {
     lifecycle::reovim_get_option(index).scopes & (1u8 << scope) != 0
 }
 
-option_cb!(reovim_did_set_binary, (args:&mut OptionSet<'_>) -> *const u8, {
-    reovim_set_options_bin(args.old.boolean,args.buffer.read(buf::BINARY),args.flags);
+pub extern "C" fn reovim_did_set_binary(args: &mut OptionSet<'_>) -> *const u8 {
+    reovim_set_options_bin(
+        args.old.boolean(),
+        args.buffer.read(buf::BINARY),
+        args.flags,
+    );
     lifecycle::reovim_redraw_titles();
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_buflisted, (args:&mut OptionSet<'_>) -> *const u8, {
     let listed=args.buffer.read(buf::LISTED);
-    if args.old.boolean!=listed {
+    if args.old.boolean()!=listed {
         crate::autocmd::dispatch::reovim_autocmd_apply(if listed!=0 { 0 } else { 2 }, ptr::null_mut(), ptr::null_mut(), true, args.buffer.as_ptr());
     }
     ptr::null()
@@ -1049,7 +1089,7 @@ option_cb!(reovim_did_set_diff, (args:&mut OptionSet<'_>) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_equalalways, (args:&mut OptionSet<'_>) -> *const u8, {
-    if reovim_base::option_values::EQUALALWAYS.get() && args.old.boolean==0 { crate::value::window::reovim_win_equal(args.window.as_ptr(), false, 0); }
+    if reovim_base::option_values::EQUALALWAYS.get() && args.old.boolean()==0 { crate::value::window::reovim_win_equal(args.window.as_ptr(), false, 0); }
     ptr::null()
 });
 option_cb!(reovim_did_set_foldnestmax, (args:&mut OptionSet<'_>) -> *const u8, {
@@ -1075,9 +1115,9 @@ pub extern "C" fn reovim_did_set_iminsert(_args: &mut OptionSet<'_>) -> *const u
 }
 option_cb!(reovim_did_set_modified, (args:&mut OptionSet<'_>) -> *const u8, {
     let buffer=args.buffer.as_ptr();
-    if args.new.boolean==0 { crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(buffer); }
+    if i32::from(args.boolean().get())==0 { crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(buffer); }
     lifecycle::reovim_redraw_titles();
-    *BufferRef::from_raw_unchecked(buffer).field(buf::MODIFIED_WAS_SET)=args.new.boolean!=0;
+    *BufferRef::from_raw_unchecked(buffer).field(buf::MODIFIED_WAS_SET)=i32::from(args.boolean().get())!=0;
     ptr::null()
 });
 option_cb!(reovim_did_set_number_relativenumber, (args:&mut OptionSet<'_>) -> *const u8, {
@@ -1086,37 +1126,41 @@ option_cb!(reovim_did_set_number_relativenumber, (args:&mut OptionSet<'_>) -> *c
     reovim_check_signcolumn(ptr::null_mut(),window);
     ptr::null()
 });
-option_cb!(reovim_did_set_numberwidth, (args:&mut OptionSet<'_>) -> *const u8, {
-    *field::<i32>(args.window.as_ptr(),WINDOW_NRWIDTH_LINES)=0;
+pub extern "C" fn reovim_did_set_numberwidth(args: &mut OptionSet<'_>) -> *const u8 {
+    args.window.write(win::NRWIDTH_LINES, 0);
     ptr::null()
-});
-option_cb!(reovim_did_set_previewwindow, (args:&mut OptionSet<'_>) -> *const u8, {
-    let window=args.window.as_ptr();
-    if WindowRef::from_raw_unchecked(window).read(win::PREVIEW)==0 { return ptr::null(); }
-    for other in WindowIter::from_raw(*crate::value::window::host::first_win()) {
-        if other.read(win::PREVIEW) != 0 && other.as_ptr() != window {
-            *WindowRef::from_raw_unchecked(window).field(win::PREVIEW) = 0;
-            return crate::options::host::preview_window_error();
-        }
+}
+pub extern "C" fn reovim_did_set_previewwindow(args: &mut OptionSet<'_>) -> *const u8 {
+    if args.window.read(win::PREVIEW) == 0 {
+        return ptr::null();
+    }
+    if reovim_base::live_state::windows()
+        .any(|other| other.read(win::PREVIEW) != 0 && other != args.window.as_ref())
+    {
+        args.window.write(win::PREVIEW, 0);
+        return crate::options::host::preview_window_error();
     }
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_pumblend, (_args:&mut OptionSet<'_>) -> *const u8, {
     crate::upcalls_l2::reovim_upcall_l2_hl_invalidate_blends();
     if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() { crate::options::retired::pum_redraw(); }
     ptr::null()
 });
-option_cb!(reovim_did_set_readonly, (args:&mut OptionSet<'_>) -> *const u8, {
-    let buffer=args.buffer.as_ptr();
-    let readonly=BufferRef::from_raw_unchecked(buffer).read(buf::READONLY)!=0;
-    if !readonly && args.flags&2==0 { reovim_base::editor_globals::set_readonlymode(false); }
-    if readonly { *BufferRef::from_raw_unchecked(buffer).field(buf::WARNED)=false; }
+pub extern "C" fn reovim_did_set_readonly(args: &mut OptionSet<'_>) -> *const u8 {
+    let readonly = args.buffer.read(buf::READONLY) != 0;
+    if !readonly && args.flags & 2 == 0 {
+        reovim_base::editor_globals::set_readonlymode(false);
+    }
+    if readonly {
+        args.buffer.write(buf::WARNED, false);
+    }
     lifecycle::reovim_redraw_titles();
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_scrollback, (args:&mut OptionSet<'_>) -> *const u8, {
     let terminal=load::<*mut c_void>(args.buffer.as_ptr(),BUFFER_TERMINAL);
-    if !terminal.is_null() && args.new.number<args.old.number { crate::options::retired::on_scrollback_option_changed(terminal); }
+    if !terminal.is_null() && args.number().get()<args.old.number() { crate::options::retired::on_scrollback_option_changed(terminal); }
     ptr::null()
 });
 option_cb!(reovim_did_set_scrollbind, (args:&mut OptionSet<'_>) -> *const u8, {
@@ -1133,11 +1177,12 @@ option_cb!(reovim_did_set_shiftwidth_tabstop, (args:&mut OptionSet<'_>) -> *cons
     if (args.index==ids::K_OPT_SHIFTWIDTH && sets_local_value(args)) || BufferRef::from_raw_unchecked(buffer).read(buf::SHIFTWIDTH)==0 { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(buffer); }
     ptr::null()
 });
-option_cb!(reovim_did_set_smoothscroll, (args:&mut OptionSet<'_>) -> *const u8, {
-    let win = WindowRef::from_raw_unchecked(args.window.as_ptr());
-    if win.read(win::SMOOTHSCROLL)==0 { win.write(win::SKIPCOL, 0); }
+pub extern "C" fn reovim_did_set_smoothscroll(args: &mut OptionSet<'_>) -> *const u8 {
+    if args.window.read(win::SMOOTHSCROLL) == 0 {
+        args.window.write(win::SKIPCOL, 0);
+    }
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_spell, (args:&mut OptionSet<'_>) -> *const u8, {
     let win = WindowRef::from_raw_unchecked(args.window.as_ptr());
     if win.read(win::SPELL)!=0 { crate::upcalls_l3::reovim_upcall_l3_spell_option_language(win.as_ptr()) } else { ptr::null() }
@@ -1153,10 +1198,12 @@ option_cb!(reovim_did_set_textwidth, (_args:&mut OptionSet<'_>) -> *const u8, {
     }
     ptr::null()
 });
-option_cb!(reovim_did_set_titlelen, (args:&mut OptionSet<'_>) -> *const u8, {
-    if reovim_base::editor_globals::starting()!=2 && args.old.number!= reovim_base::option_values::TITLELEN.get() { reovim_base::editor_globals::set_need_maketitle(1); }
+pub extern "C" fn reovim_did_set_titlelen(args: &mut OptionSet<'_>) -> *const u8 {
+    if reovim_base::editor_globals::starting() != 2 && args.old.number() != args.number().get() {
+        reovim_base::editor_globals::set_need_maketitle(1);
+    }
     ptr::null()
-});
+}
 export!(reovim_did_set_global_undolevels, (value:i64,old:i64) -> *const u8, {
     reovim_base::option_values::UNDOLEVELS.set(old);
     crate::options::host::undo_sync(true);
@@ -1170,16 +1217,16 @@ export!(reovim_did_set_buflocal_undolevels, (buffer:*mut c_void,value:i64,old:i6
     ptr::null()
 });
 option_cb!(reovim_did_set_undolevels, (args:&mut OptionSet<'_>) -> *const u8, {
-    if args.variable==OptionSlot::Number(&reovim_base::option_values::UNDOLEVELS) { reovim_did_set_global_undolevels(args.new.number,args.old.number); }
-    else if sets_local_value(args) { reovim_did_set_buflocal_undolevels(args.buffer.as_ptr(),args.new.number,args.old.number); }
+    if args.variable==OptionSlot::Number(&reovim_base::option_values::UNDOLEVELS) { reovim_did_set_global_undolevels(args.number().get(),args.old.number()); }
+    else if sets_local_value(args) { reovim_did_set_buflocal_undolevels(args.buffer.as_ptr(),args.number().get(),args.old.number()); }
     ptr::null()
 });
 option_cb!(reovim_did_set_updatecount, (args:&mut OptionSet<'_>) -> *const u8, {
-    if reovim_base::option_values::UPDATECOUNT.get()!=0 && args.old.number==0 { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_all(0, false); }
+    if reovim_base::option_values::UPDATECOUNT.get()!=0 && args.old.number()==0 { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_all(0, false); }
     ptr::null()
 });
 pub extern "C" fn reovim_did_set_wildchar(args: &mut OptionSet<'_>) -> *const u8 {
-    let character = option_number(args).get();
+    let character = args.number().get();
     if matches!(character, 3 | 10 | 13) || character == KEY_ENTER as i64 {
         crate::options::host::invalid_argument()
     } else {
@@ -1187,7 +1234,7 @@ pub extern "C" fn reovim_did_set_wildchar(args: &mut OptionSet<'_>) -> *const u8
     }
 }
 option_cb!(reovim_did_set_winblend, (args:&mut OptionSet<'_>) -> *const u8, {
-    if args.new.number!=args.old.number {
+    if args.number().get()!=args.old.number() {
         let window=args.window.as_ptr();
         *WindowRef::from_raw_unchecked(window).field(win::BLEND)=WindowRef::from_raw_unchecked(window).read(win::BLEND).clamp(0,100);
         *WindowRef::from_raw_unchecked(window).field(win::HIGHLIGHT_UPDATE)=1;
@@ -1195,10 +1242,13 @@ option_cb!(reovim_did_set_winblend, (args:&mut OptionSet<'_>) -> *const u8, {
     }
     ptr::null()
 });
-option_cb!(reovim_did_set_window, (_args:&mut OptionSet<'_>) -> *const u8, {
-    if reovim_base::option_values::WINDOW.get()<1 || reovim_base::option_values::WINDOW.get()>= *SCREEN_ROWS as i64 { reovim_base::option_values::WINDOW.set(*SCREEN_ROWS as i64-1); }
+pub extern "C" fn reovim_did_set_window(args: &mut OptionSet<'_>) -> *const u8 {
+    let rows = i64::from(reovim_base::live_state::screen_rows());
+    if !(1..rows).contains(&args.number().get()) {
+        args.number().set(rows - 1);
+    }
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_winheight, (_args:&mut OptionSet<'_>) -> *const u8, {
     if *crate::value::window::host::first_win()!= *crate::value::window::host::last_win() && (WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::HEIGHT) as i64)<reovim_base::option_values::WINHEIGHT.get() { crate::value::window::reovim_win_setheight_win(reovim_base::option_values::WINHEIGHT.get() as i32, *crate::value::window::host::current_win()); }
     ptr::null()
@@ -1207,12 +1257,14 @@ option_cb!(reovim_did_set_winwidth, (_args:&mut OptionSet<'_>) -> *const u8, {
     if *crate::value::window::host::first_win()!= *crate::value::window::host::last_win() && (WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::WIDTH) as i64)<reovim_base::option_values::WINWIDTH.get() { crate::value::window::reovim_win_setwidth_win(reovim_base::option_values::WINWIDTH.get() as i32, *crate::value::window::host::current_win()); }
     ptr::null()
 });
-option_cb!(reovim_did_set_wrap, (args:&mut OptionSet<'_>) -> *const u8, {
-    let window=args.window.as_ptr();
-    if WindowRef::from_raw_unchecked(window).read(win::WRAP)!=0 { *WindowRef::from_raw_unchecked(window).field(win::LEFTCOL)=0; }
-    else { *WindowRef::from_raw_unchecked(window).field(win::SKIPCOL)=0; }
+pub extern "C" fn reovim_did_set_wrap(args: &mut OptionSet<'_>) -> *const u8 {
+    if args.window.read(win::WRAP) != 0 {
+        args.window.write(win::LEFTCOL, 0);
+    } else {
+        args.window.write(win::SKIPCOL, 0);
+    }
     ptr::null()
-});
+}
 
 option_cb!(reovim_did_set_mousescroll, (_args:&mut OptionSet<'_>) -> *const u8, {
     match parse::parse_mousescroll(reovim_base::option_values::MOUSESCROLL.read().to_bytes()) {
@@ -1226,7 +1278,7 @@ option_cb!(reovim_did_set_mousescroll, (_args:&mut OptionSet<'_>) -> *const u8, 
     }
 });
 option_cb!(reovim_did_set_complete, (args:&mut OptionSet<'_>) -> *const u8, {
-    match parse::validate_complete(option_text(args).read().to_bytes()) {
+    match parse::validate_complete(args.text().read().to_bytes()) {
         Ok(()) => {}
         Err(parse::CompleteError::IllegalChar(ch)) => {
             return illegal_char_error(args.error, ch);
@@ -1363,13 +1415,13 @@ option_cb!(reovim_did_set_helpfile, (_args:&mut OptionSet<'_>) -> *const u8, {
 });
 option_cb!(reovim_did_set_fileformat, (args:&mut OptionSet<'_>) -> *const u8, {
     let buffer=args.buffer.as_ptr();
-    let old=args.old.string.data;
+    let old=args.old.text();
     if BufferRef::from_raw_unchecked(buffer).read(buf::MODIFIABLE)==0 && args.flags&1==0 {return crate::options::host::modifiable_error();}
     let error=reovim_did_set_str_generic(args);
     if !error.is_null(){return error;}
     lifecycle::reovim_redraw_titles();
     crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_flags(buffer);
-    if reovim_get_fileformat(buffer)==2 || *old==b'm'{crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer,40);}
+    if reovim_get_fileformat(buffer)==2 || old.first()==Some(&b'm'){crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer,40);}
     ptr::null()
 });
 pub extern "C" fn reovim_did_set_guicursor(_args: &mut OptionSet<'_>) -> *const u8 {
@@ -1388,10 +1440,10 @@ pub extern "C" fn reovim_did_set_guicursor(_args: &mut OptionSet<'_>) -> *const 
     ptr::null()
 }
 option_cb!(reovim_did_set_spellfile, (args:&mut OptionSet<'_>) -> *const u8, {
-    if !crate::upcalls_l3::reovim_upcall_l3_spell_valid_file(option_text(args).read().as_ptr().cast_mut().cast()){crate::options::host::invalid_argument()}else{crate::upcalls_l3::reovim_upcall_l3_spell_option()}
+    if !crate::upcalls_l3::reovim_upcall_l3_spell_valid_file(args.text().read().as_ptr().cast_mut().cast()){crate::options::host::invalid_argument()}else{crate::upcalls_l3::reovim_upcall_l3_spell_option()}
 });
 option_cb!(reovim_did_set_spelllang, (args:&mut OptionSet<'_>) -> *const u8, {
-    if !crate::upcalls_l3::reovim_upcall_l3_spell_valid_language(option_text(args).read().as_ptr().cast_mut().cast()){crate::options::host::invalid_argument()}else{crate::upcalls_l3::reovim_upcall_l3_spell_option()}
+    if !crate::upcalls_l3::reovim_upcall_l3_spell_valid_language(args.text().read().as_ptr().cast_mut().cast()){crate::options::host::invalid_argument()}else{crate::upcalls_l3::reovim_upcall_l3_spell_option()}
 });
 option_cb!(reovim_did_set_virtualedit, (args:&mut OptionSet<'_>) -> *const u8, {
     let window=args.window.as_ptr();
@@ -1403,7 +1455,7 @@ option_cb!(reovim_did_set_virtualedit, (args:&mut OptionSet<'_>) -> *const u8, {
     else {
         let Some(parsed)=string_flags(value,VIRTUAL_VALUES,true) else {return crate::options::host::invalid_argument();};
         store(parsed);
-        if value!=bytes(args.old.string.data){
+        if value!=args.old.text(){
             crate::value::window::host::validate_virtual_column(window);
             crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(window,WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_COLUMN));
         }
@@ -1521,7 +1573,7 @@ option_cb!(reovim_did_set_chars_option, (args:&mut OptionSet<'_>) -> *const u8, 
     let result = if args.variable == OptionSlot::Text(option.global()) {
         let set_local = args.flags & 1 == 0;
         let result = did_set_global_chars(window, option, set_local);
-        if set_local && result.is_ok() && let Some(local) = OptionField::text(option.local()).of(args.window).text() && !local.is_empty() { drop(local.replace(OptionText::unset())); }
+        if set_local && result.is_ok() && let Some(local) = OptionField::text(option.local()).of(args.window.as_ref()).text() && !local.is_empty() { drop(local.replace(OptionText::unset())); }
         result
     } else {
         set_window_chars(&mut window, option)
@@ -2131,7 +2183,7 @@ option_safe!(reovim_get_option_default, (index:i32, flags:i32) -> OptionValue, {
 
 option_cb!(reovim_did_set_encoding, (args:&mut OptionSet<'_>) -> *const u8, {
     let buffer = args.buffer.as_ptr();
-    let option = option_text(args);
+    let option = args.text();
     if args.index == ids::K_OPT_FILEENCODING {
         if BufferRef::from_raw_unchecked(buffer).read(buf::MODIFIABLE) == 0 && args.flags != 1 { return crate::options::host::modifiable_error(); }
         if option.has_flag(b',') { return crate::options::host::invalid_argument(); }
@@ -2150,7 +2202,7 @@ option_cb!(reovim_did_set_encoding, (args:&mut OptionSet<'_>) -> *const u8, {
 option_cb!(reovim_did_set_keymap, (args:&mut OptionSet<'_>) -> *const u8, {
     let buffer = args.buffer.as_ptr();
     let flags = args.flags;
-    if !parse::is_valid_option_name(option_text(args).read().to_bytes(), b".-_") { return crate::options::host::invalid_argument(); }
+    if !parse::is_valid_option_name(args.text().read().to_bytes(), b".-_") { return crate::options::host::invalid_argument(); }
     let secure = reovim_base::editor_globals::secure();
     reovim_base::editor_globals::set_secure(0);
     let result = crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init();
@@ -2175,7 +2227,7 @@ option_cb!(reovim_did_set_keymap, (args:&mut OptionSet<'_>) -> *const u8, {
 option_cb!(reovim_did_set_background, (args:&mut OptionSet<'_>) -> *const u8, {
     let result = reovim_did_set_str_generic(args);
     if !result.is_null() { return result; }
-    if *args.old.string.data == reovim_base::option_values::BACKGROUND.first_byte() { return ptr::null(); }
+    if args.old.text().first() == Some(&reovim_base::option_values::BACKGROUND.first_byte()) { return ptr::null(); }
     let dark = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
     crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
     if dark != (reovim_base::option_values::BACKGROUND.first_byte() == b'd') && !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(c"g:colors_name".as_ptr().cast()).is_null() {
@@ -2193,7 +2245,7 @@ option_cb!(reovim_did_set_background, (args:&mut OptionSet<'_>) -> *const u8, {
 option_cb!(reovim_did_set_winhighlight, (args:&mut OptionSet<'_>) -> *const u8, {
     let window = args.window.as_ptr();
     let target = if sets_local_value(args) { window } else { ptr::null_mut() };
-    if !reovim_parse_winhl_opt(option_text(args).read().as_ptr().cast(),target) { crate::options::host::invalid_argument() } else { ptr::null() }
+    if !reovim_parse_winhl_opt(args.text().read().as_ptr().cast(),target) { crate::options::host::invalid_argument() } else { ptr::null() }
 });
 
 option_cb!(reovim_did_set_buftype, (args:&mut OptionSet<'_>) -> *const u8, {
@@ -2365,7 +2417,7 @@ fn parse_rulerformat_width(text: &[u8]) -> Option<i32> {
 
 export!(reovim_did_set_statustabline_rulerformat, (args:&mut OptionSet<'_>, ruler:bool, column:bool) -> *const u8, {
     let window = args.window.as_ptr();
-    let option = option_text(args);
+    let option = args.text();
     if ruler { reovim_base::editor_globals::set_ru_wid(0); }
     else if column { *WindowRef::from_raw_unchecked(window).field(win::NRWIDTH_LINES) = 0; }
     let mut result = ptr::null();
@@ -3036,11 +3088,18 @@ export!(reovim_did_set_option, (index:i32, slot:OptionSlot, old:OptionValue, new
     let mut restore_chartab = false;
     let mut changed = false;
     let mut checked = false;
-    let mut args = OptionSet{variable:slot,index,flags,old:old.data,new:new.data,value_checked:false,value_changed:false,restore_chartab:false,error:ErrorRoom::new(if error.is_null() { &[] } else { core::slice::from_raw_parts(error.cast(),capacity) }),window:WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).as_live(),buffer:BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).as_live()};
     if direct {} else if option.immutable && !reovim_optval_equal(old,new) { result = crate::options::host::unsupported_option(); }
     else if (reovim_base::editor_globals::secure() != 0 || reovim_base::editor_globals::sandbox() != 0) && option.flags() & (1<<14) != 0 { result = crate::options::host::secure_error(); }
     else if new.kind == 2 && reovim_check_illegal_path_names(new.data.string.data,option.flags()) { result = crate::options::host::invalid_argument(); }
     else if let Some(callback) = option.did_set {
+        // The kind tells the member; `old` keeps its text until it is stored back or freed below.
+        let old_value = match old.kind {
+            0 => OldValue::Boolean(old.data.boolean),
+            1 => OldValue::Number(old.data.number),
+            2 if !old.data.string.data.is_null() => OldValue::Text(OldText::new(core::slice::from_raw_parts(old.data.string.data, old.data.string.size))),
+            _ => OldValue::Unset,
+        };
+        let mut args = OptionSet{variable:slot,index,flags,old:old_value,value_checked:false,value_changed:false,restore_chartab:false,error:ErrorRoom::new(if error.is_null() { &[] } else { core::slice::from_raw_parts(error.cast(),capacity) }),window:WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).as_live_mut(),buffer:BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).as_live_mut()};
         result = callback(&mut args);
         changed = args.value_changed;
         checked = args.value_checked;
@@ -3257,7 +3316,7 @@ export!(reovim_vimrc_found, (filename:*mut u8, environment:*mut u8) -> (), {
     } else { crate::allocation::xfree(value.cast()); }
 });
 option_cb!(reovim_did_set_xhistory, (args:&mut OptionSet<'_>) -> *const u8, {
-    let size = option_number(args).get() as i32;
+    let size = args.number().get() as i32;
     if args.variable == OptionSlot::Number(&reovim_base::option_values::CHISTORY) { crate::upcalls_features::reovim_upcall_feat_qf_resize_stack(size); }
     else { crate::upcalls_features::reovim_upcall_feat_qf_ll_resize_stack(args.window.as_ptr(),size); }
     ptr::null()
@@ -3285,8 +3344,8 @@ export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::va
 });
 
 option_cb!(reovim_did_set_laststatus, (args:&mut OptionSet<'_>) -> *const u8, {
-    let old = args.old.number;
-    let new = args.new.number;
+    let old = args.old.number();
+    let new = args.number().get();
     if new == 3 && old != 3 {
         if let Some(top) = reovim_base::frame_store::topframe() {
             crate::value::window::frame_new_height_live(top, top.height() - STATUS_HEIGHT, false, false, false);
@@ -3308,7 +3367,7 @@ option_cb!(reovim_did_set_laststatus, (args:&mut OptionSet<'_>) -> *const u8, {
 option_cb!(reovim_did_set_cmdheight, (args:&mut OptionSet<'_>) -> *const u8, {
     let maximum = *crate::value::window::host::rows() as i64 - crate::value::window::control::current_min_rows() as i64 + 1;
     if reovim_base::option_values::CMDHEIGHT.get() > maximum { reovim_base::option_values::CMDHEIGHT.set(*crate::value::window::host::rows() as i64 - crate::value::window::control::current_min_rows() as i64 + 1); }
-    if (reovim_base::option_values::CMDHEIGHT.get() != args.old.number
+    if (reovim_base::option_values::CMDHEIGHT.get() != args.old.number()
         || (crate::value::window::reovim_tabline_height()+crate::value::window::reovim_global_stl_height()+reovim_base::frame_store::topframe().map_or(0, reovim_base::arena::FrameId::height)) as i64 != *crate::value::window::host::rows() as i64 - reovim_base::option_values::CMDHEIGHT.get())
         && reovim_base::editor_globals::full_screen() { crate::value::window::reovim_command_height(); }
     ptr::null()
@@ -3316,7 +3375,7 @@ option_cb!(reovim_did_set_cmdheight, (args:&mut OptionSet<'_>) -> *const u8, {
 option_cb!(reovim_did_set_lines_or_columns, (args:&mut OptionSet<'_>) -> *const u8, {
     if reovim_base::option_values::LINES.get() != *crate::value::window::host::rows() as i64 || reovim_base::option_values::COLUMNS.get() != *crate::value::window::host::columns() as i64 {
         if reovim_base::editor_globals::updating_screen() {
-            option_number(args).set(args.old.number);
+            args.number().set(args.old.number());
         } else if reovim_base::editor_globals::full_screen() { crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize(reovim_base::option_values::COLUMNS.get() as i32,reovim_base::option_values::LINES.get() as i32); }
         else {
             *crate::value::window::host::rows().cast_mut() = reovim_base::option_values::LINES.get() as i32;

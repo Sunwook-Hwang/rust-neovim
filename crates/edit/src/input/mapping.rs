@@ -1441,7 +1441,7 @@ export!(reovim_did_set_langmap,(arguments:&mut crate::options::OptionSet<'_>)->*
     match res {
         Ok(()) => ptr::null(),
         Err(LangmapError::MissingCharacter(from)) => {
-            let format = reovim_base::typed_refs::buffer_file_format(Some(arguments.buffer));
+            let format = reovim_base::typed_refs::buffer_file_format(Some(arguments.buffer.as_ref()));
             let shown = crate::value::expression::text::transchar(from, format);
             arguments.error.write(c"E357: 'langmap': Matching character missing for %s",
                 cstr_prefix(&shown).0,

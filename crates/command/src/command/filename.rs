@@ -1133,7 +1133,7 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
 pub(crate) extern "C" fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> *const u8 {
     // SAFETY: the callback slot belongs to the live buffer; the name is an owned allocation.
     unsafe {
-        let buf = optset.buffer;
+        let buf = optset.buffer.as_ref();
         let cb_slot = buf.field_ptr(FieldOffset::new(crate::value::window::CLEANUP_B_FFU_CB));
         let status = if optset.flags & id(36) != 0 {
             native::set_callback(buf.read(buf::FIND_FUNCTION), cb_slot)

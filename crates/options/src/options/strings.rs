@@ -14,9 +14,16 @@ option_cb!(reovim_check_ff_value,(value:*mut u8)->i32,{i32::from(string_flags(by
 option_cb!(reovim_check_string_option,(slot:*mut *mut u8)->(),{if (*slot).is_null() {*slot=crate::options::host::empty()}});
 option_cb!(reovim_free_string_option,(value:*mut u8)->(),{free_option(value)});
 option_cb!(reovim_valid_filetype,(value:*const u8)->bool,{super::parse::is_valid_option_name(bytes(value),b".-_")});
-option_cb!(reovim_did_set_bufhidden,(args:&mut OptionSet<'_>)->*const u8,{if string_flags(bytes(args.buffer.read(buf::HIDDEN).cast_const()),super::option_retired::table::OPT_BH_VALUES,false).is_some() {ptr::null()} else {crate::options::host::invalid_argument()}});
+pub extern "C" fn reovim_did_set_bufhidden(args: &mut OptionSet<'_>) -> *const u8 {
+    let value = args.buffer.read_cstr_bytes(buf::HIDDEN);
+    if string_flags(value, super::option_retired::table::OPT_BH_VALUES, false).is_some() {
+        ptr::null()
+    } else {
+        crate::options::host::invalid_argument()
+    }
+}
 option_cb!(reovim_did_set_cinoptions,(args:&mut OptionSet<'_>)->*const u8,{crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(args.buffer.as_ptr());ptr::null()});
-option_cb!(reovim_did_set_colorcolumn,(args:&mut OptionSet<'_>)->*const u8,{crate::value::window::reovim_check_colorcolumn(option_text(args).read().as_ptr().cast(),if sets_local_value(args) {args.window.as_ptr()} else {ptr::null_mut()})});
+option_cb!(reovim_did_set_colorcolumn,(args:&mut OptionSet<'_>)->*const u8,{crate::value::window::reovim_check_colorcolumn(args.text().read().as_ptr().cast(),if sets_local_value(args) {args.window.as_ptr()} else {ptr::null_mut()})});
 option_cb!(reovim_did_set_completeslash,(args:&mut OptionSet<'_>)->*const u8,{let slash_global: *mut *mut u8 = ptr::null_mut(); let slash_values: *const *const u8 = ptr::null(); if reovim_opt_strings_flags(*slash_global,slash_values,ptr::null_mut(),false)!=1 || reovim_opt_strings_flags(load(args.buffer.as_ptr(),SLASH_OFFSET),slash_values,ptr::null_mut(),false)!=1 {crate::options::host::invalid_argument()} else {ptr::null()}});
 option_cb!(reovim_did_set_diffopt,(args:&mut OptionSet<'_>)->*const u8,{let _=args;if crate::upcalls_l2::reovim_upcall_l2_diffopt_changed()==0 {crate::options::host::invalid_argument()} else {ptr::null()}});
 option_cb!(reovim_did_set_spellcapcheck,(args:&mut OptionSet<'_>)->*const u8,{super::retired::reovim_spell_compile_cap_direct(args.window.read(win::SYNTAX))});

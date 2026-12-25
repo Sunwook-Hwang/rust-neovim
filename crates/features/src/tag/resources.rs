@@ -19,10 +19,11 @@ pub(crate) fn reovim_tag_option_set(args: &mut OptionSet<'_>) -> *const u8 {
     // SAFETY: Caller passes a live `OptionSet*` with valid buffer/string fields on the main thread.
     unsafe {
         let buffer = args.buffer.as_ptr();
+        let value = args.text().read();
         let result;
         if args.flags & 2 != 0 {
             result = crate::options::reovim_option_set_callback_func(
-                args.new.string.data,
+                value.as_ptr().cast_mut().cast(),
                 buffer
                     .cast::<u8>()
                     .add(super::function::BUFFER_CALLBACK)
@@ -30,7 +31,7 @@ pub(crate) fn reovim_tag_option_set(args: &mut OptionSet<'_>) -> *const u8 {
             );
         } else {
             result = crate::options::reovim_option_set_callback_func(
-                args.new.string.data,
+                value.as_ptr().cast_mut().cast(),
                 super::retired::tfu_cb_ptr(),
             );
             if result == 1 && args.flags & 1 == 0 {

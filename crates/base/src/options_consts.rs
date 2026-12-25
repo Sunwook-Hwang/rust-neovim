@@ -5,10 +5,11 @@ use core::cell::Cell;
 use core::ffi::CStr;
 use core::marker::PhantomData;
 
-use crate::typed_refs::{LiveBuffer, LiveWindow};
+use crate::typed_refs::{LiveBufferMut, LiveWindowMut};
 
 use crate::char_options::GlyphRun;
 use crate::option_slot::OptionSlot;
+use crate::option_values::{BoolOption, NumberOption, StringOption};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -30,47 +31,128 @@ pub struct OptionSet<'a> {
     pub variable: OptionSlot<'a>,
     pub index: i32,
     pub flags: i32,
-    pub old: OptionData,
-    pub new: OptionData,
+    pub old: OldValue<'a>,
     pub value_checked: bool,
     pub value_changed: bool,
     pub restore_chartab: bool,
     /// For the message of a callback that builds one.
     pub error: ErrorRoom<'a>,
-    pub window: LiveWindow<'a>,
-    pub buffer: LiveBuffer<'a>,
+    pub window: LiveWindowMut<'a>,
+    pub buffer: LiveBufferMut<'a>,
 }
-/// Room for an error message, without any when nobody reads the message. It is made of cells because
-/// a callback that sets another option may write to the same static buffer.
+impl<'a> OptionSet<'a> {
+    /// The value that was set, in the callback of a text option.
+    pub fn text(&self) -> &'a StringOption {
+        let OptionSlot::Text(text) = self.variable else {
+            unreachable!("the option is not a text");
+        };
+        text
+    }
+
+    /// The value that was set, in the callback of a number option.
+    pub fn number(&self) -> &'a NumberOption {
+        let OptionSlot::Number(number) = self.variable else {
+            unreachable!("the option is not a number");
+        };
+        number
+    }
+
+    /// The value that was set, in the callback of a boolean option.
+    pub fn boolean(&self) -> &'a BoolOption {
+        let OptionSlot::Boolean(boolean) = self.variable else {
+            unreachable!("the option is not a boolean");
+        };
+        boolean
+    }
+}
+/// The value that an option had before it was set.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct ErrorRoom<'a> {
-    start: *const Cell<u8>,
-    size: usize,
-    cells: PhantomData<&'a [Cell<u8>]>,
+pub enum OldValue<'a> {
+    /// No value, or a text without an allocation.
+    Unset,
+    Boolean(i32),
+    Number(i64),
+    Text(OldText<'a>),
 }
-impl<'a> ErrorRoom<'a> {
-    pub const fn new(cells: &'a [Cell<u8>]) -> Self {
-        Self {
-            start: cells.as_ptr(),
-            size: cells.len(),
-            cells: PhantomData,
+impl<'a> OldValue<'a> {
+    /// The value of a boolean option: -1 when a local value was not set.
+    pub fn boolean(self) -> i32 {
+        match self {
+            Self::Boolean(value) => value,
+            _ => unreachable!("the option is not a boolean"),
         }
     }
 
-    pub const fn is_empty(self) -> bool {
-        self.size == 0
+    pub fn number(self) -> i64 {
+        match self {
+            Self::Number(value) => value,
+            _ => unreachable!("the option is not a number"),
+        }
     }
 
-    fn cells(self) -> &'a [Cell<u8>] {
-        // SAFETY: `new` took the two from a slice of cells that is borrowed for `'a`.
+    pub fn text(self) -> &'a [u8] {
+        match self {
+            Self::Text(text) => text.0.get(),
+            Self::Unset => b"",
+            _ => unreachable!("the option is not a text"),
+        }
+    }
+}
+/// `&'a [T]` in the form that `OptionSet` can pass between the crates.
+#[repr(C)]
+struct SharedSlice<'a, T> {
+    start: *const T,
+    size: usize,
+    items: PhantomData<&'a [T]>,
+}
+impl<T> Clone for SharedSlice<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for SharedSlice<'_, T> {}
+impl<'a, T> SharedSlice<'a, T> {
+    const fn new(items: &'a [T]) -> Self {
+        Self {
+            start: items.as_ptr(),
+            size: items.len(),
+            items: PhantomData,
+        }
+    }
+
+    const fn get(self) -> &'a [T] {
+        // SAFETY: `new` took the two from a slice that is borrowed for `'a`.
         unsafe { core::slice::from_raw_parts(self.start, self.size) }
+    }
+}
+/// The text that an option had before it was set.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct OldText<'a>(SharedSlice<'a, u8>);
+impl<'a> OldText<'a> {
+    pub const fn new(text: &'a [u8]) -> Self {
+        Self(SharedSlice::new(text))
+    }
+}
+/// Room for an error message, without any when nobody reads the message. It is made of cells because
+/// a callback that sets another option may write to the same static buffer.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ErrorRoom<'a>(SharedSlice<'a, Cell<u8>>);
+impl<'a> ErrorRoom<'a> {
+    pub const fn new(cells: &'a [Cell<u8>]) -> Self {
+        Self(SharedSlice::new(cells))
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0.size == 0
     }
 
     /// Writes `format` with `argument` in the place of its `%s` or `%c`, cut to the room, and
     /// returns the message: the empty text when there is no room.
     pub fn write(self, format: &CStr, argument: &[u8]) -> *const u8 {
-        let cells = self.cells();
+        let cells = self.0.get();
         let Some((end, room)) = cells.split_last() else {
             return c"".as_ptr().cast();
         };

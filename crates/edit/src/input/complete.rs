@@ -3632,32 +3632,18 @@ pub unsafe fn reovim_set_buflocal_cpt_callbacks(buffer: *mut c_void) {
     compl_state(|s| *s.cached_cpt_callbacks.borrow_mut() = cached);
 }
 
-struct OptionSetView<'a> {
-    buffer: Option<BufferRef>,
-    flags: i32,
-    new_string: &'a [u8],
-}
-
-fn option_set_view<'a>(args: &'a crate::options::OptionSet<'_>) -> OptionSetView<'a> {
-    // SAFETY: the new value of a text option is a NUL-terminated string while its callback runs.
-    let new_string = unsafe { cstr_bytes_opt(args.new.string.data) }.unwrap_or(&[]);
-    OptionSetView {
-        buffer: BufferRef::from_raw(args.buffer.as_ptr()),
-        flags: args.flags,
-        new_string,
-    }
-}
-
 fn set_option_callback(args: &mut crate::options::OptionSet<'_>, index: usize) -> *const u8 {
-    let view = option_set_view(args);
-    let Some(buffer) = view.buffer else {
+    let Some(buffer) = BufferRef::from_raw(args.buffer.as_ptr()) else {
         return host::invalid_argument();
     };
-    let result = if view.flags & 2 != 0 {
-        host::set_callback_func_bytes(view.new_string, local_callback(buffer, index))
+    let result = if args.flags & 2 != 0 {
+        host::set_callback_func_bytes(args.text().read().to_bytes(), local_callback(buffer, index))
     } else {
-        let res = host::set_callback_func_bytes(view.new_string, host::global_callbacks()[index]);
-        if res == 1 && view.flags & 1 == 0 {
+        let res = host::set_callback_func_bytes(
+            args.text().read().to_bytes(),
+            host::global_callbacks()[index],
+        );
+        if res == 1 && args.flags & 1 == 0 {
             copy_global_to_buflocal_cb(buffer, index);
         }
         res
@@ -3684,11 +3670,10 @@ pub unsafe fn reovim_did_set_omnifunc(args: &mut crate::options::OptionSet<'_>) 
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
 pub unsafe fn reovim_did_set_thesaurusfunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
-    let view = option_set_view(args);
-    let Some(buffer) = view.buffer else {
+    let Some(buffer) = BufferRef::from_raw(args.buffer.as_ptr()) else {
         return host::invalid_argument();
     };
-    let flags = view.flags;
+    let flags = args.flags;
     let result = if flags & 2 != 0 {
         let local_bytes = local_function_bytes(buffer, 2);
         host::set_callback_func_bytes(local_bytes, local_callback(buffer, 2))
