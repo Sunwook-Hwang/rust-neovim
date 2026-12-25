@@ -16,7 +16,7 @@ use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as 
 use crate::{
     allocation::{
         Arena, reovim_arena_alloc, reovim_arena_finish, reovim_arena_mem_free, reovim_arena_strdup,
-        reovim_xcalloc, reovim_xfree, reovim_xmemdup, reovim_xstrdup,
+        reovim_xfree, reovim_xmemdup, reovim_xstrdup,
     },
     autocmd::dispatch::direct::has_event,
     garray,
@@ -31,6 +31,7 @@ use crate::{
     },
 };
 use core::{
+    cell::UnsafeCell,
     ffi::{CStr, c_void},
     marker::PhantomData,
     mem,
@@ -39,9 +40,11 @@ use core::{
 use reovim_base::typed_refs::{LiveBufferMut, buf as buf_fields};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 thread_local! {
-    static CHANNELS: RefCell<BTreeMap<u64, Channel>> = const { RefCell::new(BTreeMap::new()) };
+    static CHANNELS: RefCell<BTreeMap<u64, Rc<UnsafeCell<ChannelRepr>>>> =
+        const { RefCell::new(BTreeMap::new()) };
 }
 type Channel = *mut c_void;
 const CHANNEL_SIZE: usize = 2008;
@@ -250,7 +253,48 @@ impl PayloadBytes {
     }
 }
 
+fn empty_reader() -> Reader {
+    Reader {
+        callback: Callback::None,
+        dict: ptr::null_mut(),
+        buffer: garray::GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: 0,
+            growsize: 0,
+            data: ptr::null_mut(),
+        },
+        eof: false,
+        buffered: false,
+        forward_error: false,
+        kind: ptr::null(),
+    }
+}
+
 impl ChannelRepr {
+    fn new(id: u64, kind: i32, events: *mut q::Queue) -> Self {
+        Self {
+            id,
+            refs: 1,
+            events,
+            kind,
+            _pad_kind: 0,
+            payload: PayloadBytes([0; 1720]),
+            is_rpc: false,
+            detach: false,
+            _pad_rpc: [0; 6],
+            rpc: rpc::State::empty(),
+            term: ptr::null_mut(),
+            data_reader: empty_reader(),
+            err_reader: empty_reader(),
+            exit_callback: Callback::None,
+            exit_status: -1,
+            busy: false,
+            scheduled: false,
+            _pad_tail: [0; 2],
+        }
+    }
+
     #[inline]
     fn raw_ptr(&mut self) -> *mut c_void {
         (&raw mut *self).cast()
@@ -551,7 +595,10 @@ pub(crate) fn alloc_channel_id(kind: i32, next_id: u64) -> (u64, u64) {
     }
 }
 pub(crate) fn find(id: u64) -> Channel {
-    CHANNELS.with_borrow(|m| m.get(&id).copied().unwrap_or(ptr::null_mut()))
+    CHANNELS.with_borrow(|m| {
+        m.get(&id)
+            .map_or(ptr::null_mut(), |ch| ch.get().cast::<c_void>())
+    })
 }
 pub(super) fn find_open_rpc(id: u64) -> Channel {
     let ch = find(id);
@@ -564,12 +611,13 @@ pub(super) fn find_open_rpc(id: u64) -> Channel {
     if open { ch } else { ptr::null_mut() }
 }
 pub(crate) fn for_each(cb: extern "C" fn(*mut c_void, *mut c_void), ctx: *mut c_void) {
-    let snapshot: Vec<Channel> = CHANNELS.with_borrow(|m| m.values().copied().collect());
+    let snapshot: Vec<Channel> =
+        CHANNELS.with_borrow(|m| m.values().map(|ch| ch.get().cast::<c_void>()).collect());
     for ch in snapshot {
         cb(ch, ctx);
     }
 }
-fn put(id: u64, ch: Channel) {
+fn put(id: u64, ch: Rc<UnsafeCell<ChannelRepr>>) {
     CHANNELS.with_borrow_mut(|m| {
         m.insert(id, ch);
     });
@@ -582,7 +630,7 @@ fn remove(id: u64) {
 pub(super) fn snapshot_rpc() -> Vec<Channel> {
     CHANNELS.with_borrow(|m| {
         m.values()
-            .copied()
+            .map(|ch| ch.get().cast::<c_void>())
             .filter(|&ch| {
                 // SAFETY: Every pointer in `CHANNELS` is a live registered `Channel` on the main thread.
                 unsafe { LiveChannel::from_raw(ch) }.is_some_and(|live| live.with(|c| c.is_rpc))
@@ -592,7 +640,7 @@ pub(super) fn snapshot_rpc() -> Vec<Channel> {
 }
 #[cfg(test)]
 fn snapshot() -> Vec<Channel> {
-    CHANNELS.with_borrow(|m| m.values().copied().collect())
+    CHANNELS.with_borrow(|m| m.values().map(|ch| ch.get().cast::<c_void>()).collect())
 }
 fn sorted_ids() -> Vec<u64> {
     CHANNELS.with_borrow(|m| m.keys().copied().collect())
@@ -630,20 +678,12 @@ pub(crate) fn alloc(kind: i32) -> Channel {
     let (id, next) = alloc_channel_id(kind, channel_hf::next_id());
     channel_hf::set_next_id(next);
     assert!(id <= i64::MAX as u64);
-    // SAFETY: Main thread; allocates a zeroed `ChannelRepr` and initializes its fields.
-    let ch = unsafe {
-        let raw = reovim_xcalloc(1, CHANNEL_SIZE);
-        let ch_ref = &mut *raw.cast::<ChannelRepr>();
-        ch_ref.id = id;
-        ch_ref.events = q::reovim_multiqueue_new_child(*channel_hf::events());
-        ch_ref.refs = 1;
-        ch_ref.exit_status = -1;
-        ch_ref.kind = kind;
-        ch_ref.detach = false;
-        raw
-    };
-    put(id, ch);
-    ch
+    // SAFETY: Main thread; creates a child multiqueue from `main_loop.events`.
+    let events = unsafe { q::reovim_multiqueue_new_child(*channel_hf::events()) };
+    let rc = Rc::new(UnsafeCell::new(ChannelRepr::new(id, kind, events)));
+    put(id, Rc::clone(&rc));
+    // Retain one strong ref for the raw `Channel` refcount lifecycle until `destroy`.
+    Rc::into_raw(rc).cast_mut().cast()
 }
 pub(crate) fn incref(ch: Channel) {
     // SAFETY: `ch` is a live `Channel` pointer.
@@ -687,8 +727,9 @@ fn reader_start(r: &mut Reader, name: &'static CStr) {
 fn destroy(ch: Channel) {
     // SAFETY: `ch` is a channel being torn down with zero remaining references.
     unsafe {
+        let ch_rc = Rc::from_raw(ch.cast::<UnsafeCell<ChannelRepr>>());
         let (is_rpc, kind, process, data_reader, err_reader, exit_cb, events) = {
-            let ch_ref = &mut *ch.cast::<ChannelRepr>();
+            let ch_ref = &mut *ch_rc.get();
             (
                 ch_ref.is_rpc,
                 ch_ref.kind,
@@ -709,7 +750,7 @@ fn destroy(ch: Channel) {
         reader_free(err_reader);
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *exit_cb);
         q::reovim_multiqueue_free(events);
-        reovim_xfree(ch);
+        drop(ch_rc);
     }
 }
 unsafe extern "C" fn free_event(argv: *mut *mut c_void) {
@@ -1900,15 +1941,27 @@ mod tests {
 
     #[test]
     fn safe_channel_registry_lookup_order_and_removal() {
-        let mut a = 1u8;
-        let mut b = 2u8;
-        let mut c = 3u8;
-        let pa = (&raw mut a).cast::<c_void>();
-        let pb = (&raw mut b).cast::<c_void>();
-        let pc = (&raw mut c).cast::<c_void>();
-        put(9002, pb);
-        put(9001, pa);
-        put(9003, pc);
+        let a = Rc::new(UnsafeCell::new(ChannelRepr::new(
+            9001,
+            StreamKind::Socket as i32,
+            ptr::null_mut(),
+        )));
+        let b = Rc::new(UnsafeCell::new(ChannelRepr::new(
+            9002,
+            StreamKind::Socket as i32,
+            ptr::null_mut(),
+        )));
+        let c = Rc::new(UnsafeCell::new(ChannelRepr::new(
+            9003,
+            StreamKind::Socket as i32,
+            ptr::null_mut(),
+        )));
+        let pa = a.get().cast::<c_void>();
+        let pb = b.get().cast::<c_void>();
+        let pc = c.get().cast::<c_void>();
+        put(9002, Rc::clone(&b));
+        put(9001, Rc::clone(&a));
+        put(9003, Rc::clone(&c));
         assert_eq!(find(9001), pa);
         assert_eq!(find(9002), pb);
         assert_eq!(find(9999), ptr::null_mut());

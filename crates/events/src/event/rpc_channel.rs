@@ -100,6 +100,31 @@ pub struct State {
     pub info: Dict,
     pub client: i32,
 }
+impl State {
+    #[inline]
+    pub(super) fn empty() -> Self {
+        Self {
+            closed: false,
+            unpacker: ptr::null_mut(),
+            ui: ptr::null_mut(),
+            next_request: 0,
+            frames: Frames::empty(),
+            info: empty_dict(),
+            client: 0,
+        }
+    }
+}
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    assert!(size_of::<State>() == 88);
+    assert!(offset_of!(State, closed) == 0);
+    assert!(offset_of!(State, unpacker) == 8);
+    assert!(offset_of!(State, ui) == 16);
+    assert!(offset_of!(State, next_request) == 24);
+    assert!(offset_of!(State, frames) == 32);
+    assert!(offset_of!(State, info) == 56);
+    assert!(offset_of!(State, client) == 80);
+};
 #[repr(C)]
 pub struct Request {
     pub kind: i32,
