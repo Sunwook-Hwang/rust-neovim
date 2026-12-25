@@ -977,7 +977,7 @@ pub(crate) fn vvcol(
         *e = col + endadd;
     }
 }
-fn fill(win: WindowRef, n: i32) -> i32 {
+pub(crate) fn fill(win: WindowRef, n: i32) -> i32 {
     let w = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef`; decoration and diff filler state are live.
     unsafe {
@@ -998,7 +998,7 @@ fn fill(win: WindowRef, n: i32) -> i32 {
         count
     }
 }
-fn nofill(win: WindowRef, n: i32, limit: bool) -> i32 {
+pub(crate) fn nofill(win: WindowRef, n: i32, limit: bool) -> i32 {
     let w = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef`; decoration state is live on the main thread.
     let concealed =
@@ -1092,7 +1092,7 @@ fn nofold_limited(win: WindowRef, n: i32, limit_lines: Option<i32>) -> i32 {
     }
     compute_wrapped_line_count(col, width, width2)
 }
-fn full(
+pub(crate) fn full(
     win: WindowRef,
     mut n: i32,
     next: Option<&mut i32>,
@@ -1225,13 +1225,16 @@ export!(reovim_getvcols,(w:*mut c_void,p1:*mut Position,p2:*mut Position,left:*m
     *left=l;
     *right=r;
 });
-export!(reovim_win_may_fill,(w:*mut c_void)->bool,{
-    let win=WindowRef::from_raw_unchecked(w);
-    (super::win_read(win,win::DIFF)!=0&&self::retired::diffopt_filler())
-        ||win_buffer(win).read(buf::MARKTREE_META_ROOT)[1]!=0
-});
+pub(crate) fn may_fill(win: WindowRef) -> bool {
+    (super::win_read(win, win::DIFF) != 0 && self::retired::diffopt_filler())
+        || super::live_buf(win_buffer(win)).read(buf::MARKTREE_META_ROOT)[1] != 0
+}
+pub(crate) fn plines_win(win: WindowRef, n: i32, limit: bool) -> i32 {
+    nofill(win, n, limit) + fill(win, n)
+}
+export!(reovim_win_may_fill,(w:*mut c_void)->bool,{may_fill(WindowRef::from_raw_unchecked(w))});
 export!(reovim_win_get_fill,(w:*mut c_void,n:i32)->i32,{fill(WindowRef::from_raw_unchecked(w),n)});
-export!(reovim_plines_win,(w:*mut c_void,n:i32,limit:bool)->i32,{let win=WindowRef::from_raw_unchecked(w);nofill(win,n,limit)+fill(win,n)});
+export!(reovim_plines_win,(w:*mut c_void,n:i32,limit:bool)->i32,{plines_win(WindowRef::from_raw_unchecked(w),n,limit)});
 export!(reovim_plines_win_nofill,(w:*mut c_void,n:i32,limit:bool)->i32,{nofill(WindowRef::from_raw_unchecked(w),n,limit)});
 export!(reovim_plines_win_nofold,(w:*mut c_void,n:i32)->i32,{nofold_limited(WindowRef::from_raw_unchecked(w),n,None)});
 export!(reovim_plines_win_full,(w:*mut c_void,n:i32,next:*mut i32,folded:*mut bool,cache:bool,limit:bool)->i32,{full(WindowRef::from_raw_unchecked(w),n,next.as_mut(),folded.as_mut(),cache,limit)});
