@@ -4328,17 +4328,6 @@ mod indent_host_tests {
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_skip_regexp_err(
-    startp: *mut u8,
-    delim: i32,
-    magic: i32,
-) -> *mut u8 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { skip_regexp_err(startp, delim, magic) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
 pub unsafe extern "C" fn reovim_skip_regexp_ex(
     startp: *mut u8,
     dirc: i32,
@@ -5650,9 +5639,6 @@ pub unsafe extern "C" fn reovim_vim_regexec_multi(
 fn submatch_line(n: i32) -> *mut u8 {
     getline_ptr(n, true)
 }
-fn submatch_length(n: i32) -> i32 {
-    getline_len(n, true)
-}
 fn reg_submatch(no: i32) -> *mut u8 {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
@@ -6302,10 +6288,6 @@ pub unsafe extern "C" fn entry_skip_regexp(startp: *mut u8, delim: i32, magic: i
 pub unsafe extern "C" fn entry_skip_regexp_err(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
     unsafe { skip_regexp_err(startp, delim, magic) }
-}
-/// Retains Neovim's C `reg_submatch_list` entry point contract.
-pub extern "C" fn entry_reg_submatch_list_raw(no: i32) -> *mut c_void {
-    reg_submatch_list(no)
 }
 /// # Safety
 /// Retains Neovim's C `vim_regcomp` entry point contract.

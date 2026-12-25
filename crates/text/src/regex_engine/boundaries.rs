@@ -32,7 +32,6 @@ pub fn reovim_regex_cpo_flags() {
     super::reg_cpo_lit_set(i32::from(super::cpo_literal()));
 }
 export!(reovim_regex_multiline,(prog:*const Prog)->i32,_r,{((*prog).flags&4)as i32});
-export!(reovim_regex_submatch_line_len,(line:i32)->i32,r,{super::submatch_length(line)});
 pub fn reovim_regex_word(character: i32) -> bool {
     super::reovim_regex_is_word_buf(character, super::rex_get().buf)
 }
