@@ -23,24 +23,12 @@ pub use crate::allocation::reovim_xstrnsave as xstrnsave;
 /// `string` and `esc_chars` are NUL-terminated strings.
 pub unsafe extern "C" fn vim_strsave_escaped(string: *const u8, esc_chars: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees `string` and `esc_chars` are valid NUL-terminated strings.
-    unsafe { vim_strsave_escaped_ext(string, esc_chars, b'\\' as c_char, false) }
-}
-
-/// # Safety
-/// `string` and `esc_chars` are NUL-terminated strings.
-pub unsafe extern "C" fn vim_strsave_escaped_ext(
-    string: *const u8,
-    esc_chars: *const u8,
-    cc: c_char,
-    bsl: bool,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `string` and `esc_chars` are valid NUL-terminated strings.
     unsafe {
         crate::text_unicode::reovim_text_escape(
             string,
             esc_chars,
-            cc,
-            bsl,
+            b'\\' as c_char,
+            false,
             rem_backslash_c,
             utf8proc_grapheme_break_stateful,
             reovim_base::live_state::arabic_shaping(),
@@ -54,19 +42,6 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save as strcase_save
 pub use reovim_base::text::concat_str_cstr as concat_str;
 
 pub use super::reovim_sort_strings as sort_strings;
-
-unsafe extern "C" fn striequal_compare(a: *const u8, b: *const u8, _len: usize) -> i32 {
-    // SAFETY: Caller guarantees `a` and `b` are valid NUL-terminated strings.
-    unsafe { super::case_compare::strcasecmp(a, b) }
-}
-
-/// # Safety
-/// `a` and `b` are nullable NUL-terminated strings.
-pub unsafe extern "C" fn striequal(a: *const u8, b: *const u8) -> bool {
-    // SAFETY: Caller guarantees `a` and `b` are nullable NUL-terminated strings.
-    unsafe { super::reovim_striequal(a, b, striequal_compare) }
-}
-
 pub use reovim_base::text::strrep_cstr as strrep;
 
 // --- Vimscript string builtins ---------------------------------------------------------
