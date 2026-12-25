@@ -429,17 +429,6 @@ pub fn fold_with(a: i32, mut decompose: impl FnMut(i32) -> Option<i32>) -> i32 {
     decompose(a).unwrap_or(a)
 }
 
-/// # Safety
-/// decompose obeys utf8proc_decompose_char's ABI and output/state contracts.
-pub unsafe fn reovim_text_fold(a: i32, flags: i32, decompose: Decompose) -> i32 {
-    fold_with(a, |ch| {
-        let mut out = 0;
-        // SAFETY: callback writes at most one result and does not retain it.
-        let n = unsafe { decompose(ch, &mut out, 1, flags, ptr::null_mut()) };
-        (n == 1).then_some(out)
-    })
-}
-
 #[inline]
 fn compare_nul_bounded_bytes(a: &[u8], b: &[u8]) -> i32 {
     let mut ai = a.iter().copied().take_while(|&x| x != 0);
@@ -459,6 +448,47 @@ fn compare_nul_bounded_bytes(a: &[u8], b: &[u8]) -> i32 {
     }
 }
 
+/// Safe slice case-folded UTF-8 comparison matching Neovim's `utf_strnicmp`.
+pub fn utf_compare_slice(
+    mut a_slice: &[u8],
+    mut b_slice: &[u8],
+    mut decompose: impl FnMut(i32) -> Option<i32>,
+) -> i32 {
+    let (ca, cb) = loop {
+        let ca = read_adv(&mut a_slice);
+        let cb = read_adv(&mut b_slice);
+        if ca <= 0 || cb <= 0 {
+            break (ca, cb);
+        }
+        if ca != cb {
+            let diff = fold_with(ca, &mut decompose) - fold_with(cb, &mut decompose);
+            if diff != 0 {
+                return diff;
+            }
+        }
+    };
+    if ca == 0 || cb == 0 {
+        return if ca == cb {
+            0
+        } else if ca == 0 {
+            -1
+        } else {
+            1
+        };
+    }
+    let mut buffer = [0u8; 6];
+    let (a_tail, b_tail) = if ca != -1 && cb == -1 {
+        let n = char2bytes_slice(fold_with(ca, &mut decompose), &mut buffer);
+        (&buffer[..n], b_slice)
+    } else if cb != -1 && ca == -1 {
+        let n = char2bytes_slice(fold_with(cb, &mut decompose), &mut buffer);
+        (a_slice, &buffer[..n])
+    } else {
+        (a_slice, b_slice)
+    };
+    compare_nul_bounded_bytes(a_tail, b_tail)
+}
+
 /// # Safety
 /// a/b are terminated or readable for na/nb; decompose is the host utf8proc callback.
 pub unsafe fn reovim_text_utf_compare(
@@ -470,52 +500,26 @@ pub unsafe fn reovim_text_utf_compare(
     decompose: Decompose,
 ) -> i32 {
     // SAFETY: byte traversal uses original bounds and stops at the first invalid byte/NUL.
-    unsafe {
-        let mut a_slice = if na == 0 || a.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(a, na)
-        };
-        let mut b_slice = if nb == 0 || b.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(b, nb)
-        };
-        let (ca, cb) = loop {
-            let ca = read_adv(&mut a_slice);
-            let cb = read_adv(&mut b_slice);
-            if ca <= 0 || cb <= 0 {
-                break (ca, cb);
-            }
-            if ca != cb {
-                let diff =
-                    reovim_text_fold(ca, flags, decompose) - reovim_text_fold(cb, flags, decompose);
-                if diff != 0 {
-                    return diff;
-                }
-            }
-        };
-        if ca == 0 || cb == 0 {
-            return if ca == cb {
-                0
-            } else if ca == 0 {
-                -1
+    let (a_slice, b_slice) = unsafe {
+        (
+            if na == 0 || a.is_null() {
+                &[][..]
             } else {
-                1
-            };
-        }
-        let mut buffer = [0u8; 6];
-        let (a_tail, b_tail) = if ca != -1 && cb == -1 {
-            let n = char2bytes_slice(reovim_text_fold(ca, flags, decompose), &mut buffer);
-            (&buffer[..n], b_slice)
-        } else if cb != -1 && ca == -1 {
-            let n = char2bytes_slice(reovim_text_fold(cb, flags, decompose), &mut buffer);
-            (a_slice, &buffer[..n])
-        } else {
-            (a_slice, b_slice)
-        };
-        compare_nul_bounded_bytes(a_tail, b_tail)
-    }
+                core::slice::from_raw_parts(a, na)
+            },
+            if nb == 0 || b.is_null() {
+                &[][..]
+            } else {
+                core::slice::from_raw_parts(b, nb)
+            },
+        )
+    };
+    utf_compare_slice(a_slice, b_slice, |ch| {
+        let mut out = 0;
+        // SAFETY: `decompose` obeys `utf8proc_decompose_char`'s ABI and writes at most one `i32`.
+        let n = unsafe { decompose(ch, &mut out, 1, flags, ptr::null_mut()) };
+        (n == 1).then_some(out)
+    })
 }
 
 /// Safe slice unescaping of a single multibyte mapping sequence.
@@ -1152,5 +1156,15 @@ mod wrapper_tests {
         assert_eq!(encoding_skip_len(b"8bit-iso-8859-1"), 5);
         assert_eq!(encoding_skip_len(b"utf-8"), 0);
         assert_eq!(encoding_skip_len(b"2byte"), 0);
+
+        assert_eq!(utf_compare_slice(b"AbC", b"abc", |_| None), 0);
+        assert_eq!(utf_compare_slice(b"abc", b"abd", |_| None), -1);
+        assert_eq!(utf_compare_slice(b"ab", b"abc", |_| None), -1);
+        assert_eq!(
+            utf_compare_slice("\u{00c9}".as_bytes(), "\u{00e9}".as_bytes(), |c| {
+                (c == 0x00c9).then_some(0x00e9)
+            }),
+            0
+        );
     }
 }
