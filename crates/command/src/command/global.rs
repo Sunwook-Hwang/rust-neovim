@@ -12,14 +12,11 @@ use crate::{
     message::{emsg_cstr, msg_cstr, smsg_bytes},
     regex::split_pattern,
     storage::memline::{reovim_ml_clear_marked, reovim_ml_first_marked, reovim_ml_mark},
-    value::reovim_tv_list_find_str,
+    value::{List, ValueRef},
 };
-use core::{
-    ffi::{CStr, c_int},
-    ptr,
-};
+use core::{ffi::c_int, ptr};
 use reovim_base::editor_globals::{got_int, set_got_int};
-use reovim_features::{ex_command::ExCommand, safe_facade::ListRef};
+use reovim_features::ex_command::ExCommand;
 use std::ffi::CString;
 
 /// `:browse`.
@@ -228,25 +225,32 @@ pub(super) fn run_on_marked(mut marked: MarkedLines, command: &LineCommand) {
     }
 }
 
+/// Runs `f` with a shared reference to `v:oldfiles`, if it holds a live list.
+fn with_old_files<R>(f: impl FnOnce(&List) -> R) -> Option<R> {
+    // SAFETY: `v:oldfiles` is null or a live list on the editor main thread; `f` does not re-enter.
+    unsafe { super::ex_docmd_retired::reovim_filename_oldfiles().as_ref() }.map(f)
+}
+
 /// The number of names in `v:oldfiles`, `None` when it has no list.
 fn old_file_count() -> Option<i32> {
-    // SAFETY: `v:oldfiles` is null or a live list, and only its length is read.
-    unsafe { ListRef::from_ptr(super::ex_docmd_retired::reovim_filename_oldfiles()) }
-        .map(|list| list.len())
+    with_old_files(List::len)
 }
 
 /// The name at `index` in `v:oldfiles` as it is now: showing a name can run a callback that
 /// changes the list.
 fn old_file(index: i32) -> Option<CString> {
-    if !(0..old_file_count()?).contains(&index) {
-        return None;
-    }
-    // SAFETY: `v:oldfiles` has an item at `index`; its text is copied before anything else runs.
-    unsafe {
-        let name =
-            reovim_tv_list_find_str(super::ex_docmd_retired::reovim_filename_oldfiles(), index);
-        (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned())
-    }
+    with_old_files(|list| {
+        if !(0..list.len()).contains(&index) {
+            return None;
+        }
+        let value = list.find(index)?;
+        let mut numbuf = [0u8; 65];
+        let bytes = ValueRef::from_value(value)
+            .str_bytes(&mut numbuf)
+            .unwrap_or(b"");
+        Some(CString::new(bytes).unwrap_or_default())
+    })
+    .flatten()
 }
 
 /// `:oldfiles`: lists `v:oldfiles`. With `:browse` it then asks for a number and edits that file.
