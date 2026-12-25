@@ -75,12 +75,6 @@ struct Timeval {
 }
 
 #[repr(C)]
-struct UvTimeval64 {
-    tv_sec: i64,
-    tv_usec: i32,
-}
-
-#[repr(C)]
 struct UvTimespec64 {
     tv_sec: i64,
     tv_nsec: i32,
@@ -329,30 +323,6 @@ pub unsafe fn uv_clock_gettime(clock_id: i32, ts: *mut c_void) -> i32 {
         ts.cast::<UvTimespec64>().write(UvTimespec64 {
             tv_sec: raw.tv_sec,
             tv_nsec: raw.tv_nsec as i32,
-        });
-    }
-    0
-}
-
-/// # Safety
-/// `tv` must point to writable `uv_timeval64_t` (`{ i64, i32 }`).
-pub unsafe fn uv_gettimeofday(tv: *mut c_void) -> i32 {
-    if tv.is_null() {
-        return -EINVAL;
-    }
-    let mut raw = Timeval {
-        tv_sec: 0,
-        tv_usec: 0,
-    };
-    // SAFETY: `raw` and `tv` are valid writable pointers.
-    unsafe {
-        if libc_ext::gettimeofday((&raw mut raw).cast(), ptr::null_mut()) != 0 {
-            return last_errno();
-        }
-        #[allow(clippy::unnecessary_cast)]
-        tv.cast::<UvTimeval64>().write(UvTimeval64 {
-            tv_sec: raw.tv_sec,
-            tv_usec: raw.tv_usec as i32,
         });
     }
     0

@@ -542,23 +542,22 @@ mod tests {
     #[test]
     fn thread_create_join_name_and_priority() {
         static RAN: AtomicI32 = AtomicI32::new(0);
-        unsafe extern "C" fn worker(arg: *mut c_void) {
-            // SAFETY: `arg` points to `RAN` and name is a valid C literal.
+        extern "C" fn worker(_arg: *mut c_void) {
+            let mut self_tid = uv_thread_self();
+            let mut buf = [0 as c_char; 32];
+            let mut prio = 0i32;
+            // SAFETY: Stack buffers `buf`, `self_tid`, `prio`, and C literal are valid.
             unsafe {
                 let _ = uv_thread_setname(c"rvi-test-th".as_ptr());
-                let mut self_tid = uv_thread_self();
-                let mut buf = [0 as c_char; 32];
                 assert_eq!(
                     uv_thread_getname(&raw mut self_tid, buf.as_mut_ptr(), buf.len()),
                     0
                 );
                 let got = core::ffi::CStr::from_ptr(buf.as_ptr()).to_str().unwrap();
                 assert_eq!(got, "rvi-test-th");
-                let mut prio = 0i32;
                 assert_eq!(uv_thread_getpriority(self_tid, &raw mut prio), 0);
-                let flag = &*arg.cast::<AtomicI32>();
-                flag.store(42, Ordering::SeqCst);
             }
+            RAN.store(42, Ordering::SeqCst);
         }
 
         let mut tid = 0usize;
@@ -566,14 +565,14 @@ mod tests {
             flags: UV_THREAD_HAS_STACK_SIZE,
             stack_size: 256 * 1024,
         };
-        // SAFETY: Valid `tid`, `opts`, `worker`, and static `RAN`.
+        // SAFETY: Valid `tid`, `opts`, and `worker`.
         unsafe {
             assert_eq!(
                 uv_thread_create_ex(
                     &raw mut tid,
                     (&raw const opts).cast(),
                     worker,
-                    (&raw const RAN).cast_mut().cast(),
+                    ptr::null_mut(),
                 ),
                 0
             );
