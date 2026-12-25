@@ -101,41 +101,27 @@ fn format_tag_lookup_message(dst: &mut [u8], kind: TagLookupMessage, name: Optio
     pos
 }
 
-fn formatted(code: i32, name: *const u8) {
-    // SAFETY: `name` is null or NUL-terminated and main-thread IO buffer is initialized.
-    unsafe {
-        let cap = crate::message::host::io_capacity();
-        if cap == 0 {
+fn formatted(code: i32, name: Option<&[u8]>) {
+    let cap = crate::message::host::io_capacity();
+    if cap == 0 {
+        return;
+    }
+    if code == 0 || code == 1 {
+        if crate::message::reovim_emsg_not_now() != 0 {
             return;
         }
-        let name_bytes =
-            (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()).to_bytes());
-        if code == 0 || code == 1 {
-            if crate::message::reovim_emsg_not_now() != 0 {
-                return;
-            }
-            let dst = core::slice::from_raw_parts_mut(crate::message::host::error_buffer(), cap);
-            let kind = if code == 0 {
-                TagLookupMessage::NotFound
-            } else {
-                TagLookupMessage::FileMissingError
-            };
-            format_tag_lookup_message(dst, kind, name_bytes);
-            crate::message::semsg_bytes(
-                core::ffi::CStr::from_bytes_until_nul(dst)
-                    .unwrap_or(c"")
-                    .to_bytes(),
-            );
+        let mut dst = vec![0u8; cap];
+        let kind = if code == 0 {
+            TagLookupMessage::NotFound
         } else {
-            let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
-            format_tag_lookup_message(dst, TagLookupMessage::FileMissingNotice, name_bytes);
-            crate::message::smsg_bytes(
-                0,
-                core::ffi::CStr::from_bytes_until_nul(dst)
-                    .unwrap_or(c"")
-                    .to_bytes(),
-            );
-        }
+            TagLookupMessage::FileMissingError
+        };
+        let n = format_tag_lookup_message(&mut dst, kind, name);
+        crate::message::semsg_bytes(&dst[..n]);
+    } else {
+        let mut dst = vec![0u8; cap];
+        let n = format_tag_lookup_message(&mut dst, TagLookupMessage::FileMissingNotice, name);
+        crate::message::smsg_bytes(0, &dst[..n]);
     }
 }
 fn format_tag_count_message(
@@ -165,28 +151,18 @@ fn format_tag_count_message(
     pos
 }
 
-fn count_message(current: i32, count: i32, more: bool, ic: bool) {
-    // SAFETY: Main-thread `IObuff` and message output are initialized.
-    unsafe {
-        let cap = crate::message::host::io_capacity();
-        let io = super::retired::iobuff_ptr();
-        if cap == 0 {
-            return;
-        }
-        let dst = core::slice::from_raw_parts_mut(io, cap);
-        let suffix_ptr = if more {
-            super::display::translate(c" or more".as_ptr().cast())
-        } else {
-            super::display::translate(c"".as_ptr().cast())
-        };
-        let suffix = core::ffi::CStr::from_ptr(suffix_ptr.cast()).to_bytes();
-        let ic_note = ic.then(|| {
-            let ptr =
-                super::display::translate(c"  Using tag with different case!".as_ptr().cast());
-            core::ffi::CStr::from_ptr(ptr.cast()).to_bytes()
-        });
-        format_tag_count_message(dst, current, count, suffix, ic_note);
+fn count_message(dst: &mut [u8], current: i32, count: i32, more: bool, ic: bool) -> &CStr {
+    if dst.is_empty() {
+        return c"";
     }
+    let suffix = if more {
+        b" or more".as_slice()
+    } else {
+        b"".as_slice()
+    };
+    let ic_note = ic.then_some(b"  Using tag with different case!".as_slice());
+    let n = format_tag_count_message(dst, current, count, suffix, ic_note);
+    CStr::from_bytes_until_nul(&dst[..=n]).unwrap_or(c"")
 }
 fn format_swap_message(dst: &mut [u8], name: Option<&[u8]>) -> usize {
     if dst.is_empty() {
@@ -202,19 +178,6 @@ fn format_swap_message(dst: &mut [u8], name: Option<&[u8]>) -> usize {
     }
     dst[written] = 0;
     written
-}
-
-fn swap_message(name: Option<&[u8]>) -> usize {
-    // SAFETY: `IObuff` and message IO capacity are valid on the editor main thread.
-    unsafe {
-        let cap = crate::message::host::io_capacity();
-        let io = super::retired::iobuff_ptr();
-        if cap == 0 {
-            return 0;
-        }
-        let dst = core::slice::from_raw_parts_mut(io, cap);
-        format_swap_message(dst, name)
-    }
 }
 /// The numbers of the tag at `index`.
 fn slot_at(window: WindowId, index: i32) -> TagSlot {
@@ -242,7 +205,6 @@ pub(crate) fn reovim_tag_control(
 ) {
     unsafe {
         let cache = cache_ptr();
-        let io = super::retired::iobuff_ptr();
         let Some(window) = super::current_window() else {
             return;
         };
@@ -567,7 +529,9 @@ pub(crate) fn reovim_tag_control(
                 }
                 if (*cache).count <= 0 {
                     if verbose {
-                        formatted(0, name);
+                        let name_bytes =
+                            (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_bytes());
+                        formatted(0, name_bytes);
                     }
                     reovim_base::editor_globals::set_g_do_tagpreview(0);
                 } else {
@@ -646,30 +610,28 @@ pub(crate) fn reovim_tag_control(
                         });
                     }
                     if error_match != current
-                        && let Some(mut nofile) = super::retired::clone_nofile_fname()
+                        && let Some(nofile) = super::retired::clone_nofile_fname()
                     {
-                        formatted(2, nofile.as_mut_ptr());
+                        let nofile_bytes = CStr::from_bytes_until_nul(&nofile)
+                            .map(CStr::to_bytes)
+                            .unwrap_or(&nofile);
+                        formatted(2, Some(nofile_bytes));
                     }
                     let ic = *(*(*cache).matches.add(current as usize)) & 4 != 0;
                     if !matches!(kind, 1 | 7 | 9) && ((*cache).count > 1 || ic) && !skip_message {
-                        count_message(
+                        let mut msg_buf = vec![0u8; crate::message::host::io_capacity()];
+                        let msg = count_message(
+                            &mut msg_buf,
                             current + 1,
                             (*cache).count,
                             (*cache).maximum != i32::MAX,
                             ic,
                         );
                         if ((*cache).count > previous_count || new_tag) && (*cache).count > 1 {
-                            crate::message::msg_cstr(
-                                core::ffi::CStr::from_ptr(io.cast()),
-                                if ic { WARNING_HIGHLIGHT } else { 0 },
-                            );
+                            crate::message::msg_cstr(msg, if ic { WARNING_HIGHLIGHT } else { 0 });
                             reovim_base::editor_globals::set_msg_scroll(1);
                         } else {
-                            crate::message::give_warning_cstr(
-                                core::ffi::CStr::from_ptr(io.cast()),
-                                ic,
-                                true,
-                            );
+                            crate::message::give_warning_cstr(msg, ic, true);
                         }
                         if ic
                             && reovim_base::editor_globals::msg_scrolled() == 0
@@ -680,10 +642,11 @@ pub(crate) fn reovim_tag_control(
                     }
                     let name_bytes = (!name.is_null())
                         .then(|| core::ffi::CStr::from_ptr(name.cast()).to_bytes());
-                    let n = swap_message(name_bytes);
+                    let mut swap_buf = vec![0u8; crate::message::host::io_capacity().max(1)];
+                    let n = format_swap_message(&mut swap_buf, name_bytes);
                     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                         SWAP_VARIABLE,
-                        io,
+                        swap_buf.as_ptr(),
                         n as isize,
                     );
                     let status = super::jump::reovim_tag_jump(
@@ -713,10 +676,13 @@ pub(crate) fn reovim_tag_control(
                             }
                             continue;
                         }
-                        if let Some(mut nofile) = super::retired::clone_nofile_fname() {
-                            formatted(1, nofile.as_mut_ptr());
+                        if let Some(nofile) = super::retired::clone_nofile_fname() {
+                            let nofile_bytes = CStr::from_bytes_until_nul(&nofile)
+                                .map(CStr::to_bytes)
+                                .unwrap_or(&nofile);
+                            formatted(1, Some(nofile_bytes));
                         } else {
-                            formatted(1, ptr::null_mut());
+                            formatted(1, None);
                         }
                     } else if use_stack {
                         // The jump can have ended in another window, with fewer tags.

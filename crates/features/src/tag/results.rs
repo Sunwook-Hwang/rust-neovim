@@ -104,20 +104,12 @@ fn build_expanded_tag_prefix(name: &[u8], kind: Option<u8>, out: &mut Vec<u8>) {
 }
 
 fn duplicate(field: Option<&[u8]>) {
-    // SAFETY: Message IO buffer and verbose hooks are live on the editor main thread.
-    unsafe {
-        crate::message::reovim_verbose_enter();
-        let cap = crate::message::host::io_capacity();
-        if cap > 0 {
-            let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
-            format_duplicate_field(dst, field);
-        }
-        crate::message::smsg_bytes(
-            0,
-            core::ffi::CStr::from_ptr(crate::message::host::io_buffer().cast()).to_bytes(),
-        );
-        crate::message::reovim_verbose_leave();
-    }
+    crate::message::reovim_verbose_enter();
+    let cap = crate::message::host::io_capacity();
+    let mut dst = vec![0u8; cap];
+    let n = format_duplicate_field(&mut dst, field);
+    crate::message::smsg_bytes(0, &dst[..n]);
+    crate::message::reovim_verbose_leave();
 }
 pub(crate) fn reovim_tag_expand(
     names: bool,

@@ -36,7 +36,6 @@ macro_rules! global_ptr {
 global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
 global_ptr!(cell curwin_ptr, curwin, *mut c_void);
 global_ptr!(cell state_ptr, State, i32);
-global_ptr!(cell iobuff_ptr, IObuff, u8);
 
 #[inline]
 pub(super) fn dict_number_buffer_ptr() -> *mut u8 {

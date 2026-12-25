@@ -7,10 +7,6 @@ use std::ffi::CString;
 pub(super) const BUFFER_NUMBER: usize = 0;
 const PRIORITY_MASK: usize = 7;
 const COMMAND_SIZE: i32 = 1024;
-#[inline]
-pub(crate) fn translate(text: *const u8) -> *const u8 {
-    text
-}
 #[derive(Debug, Clone, Copy)]
 enum TagDisplayRow<'a> {
     StackEntry {
