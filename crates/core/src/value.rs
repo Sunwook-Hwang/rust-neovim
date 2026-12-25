@@ -1361,6 +1361,18 @@ impl Blob {
 }
 
 impl Dict {
+    /// Returns the number of entries in this dictionary.
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.table.used
+    }
+
+    /// Returns `true` if this dictionary contains zero entries.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.table.used == 0
+    }
+
     /// Gives back the references that keep the dictionary of a scope alive, all but one, which the
     /// caller releases with `tv_dict_unref()`.
     pub(crate) fn leave_scope(&mut self) {
@@ -2194,11 +2206,6 @@ pub unsafe fn dict_slot_item(slot: *const HashItem) -> *mut DictItem {
     unsafe { (*slot).key.sub(offset_of!(DictItem, key)).cast_mut().cast() }
 }
 #[inline]
-pub unsafe fn dict_len(d: *const Dict) -> usize {
-    // SAFETY: nullable live dictionary.
-    unsafe { if d.is_null() { 0 } else { (*d).table.used } }
-}
-#[inline]
 pub unsafe fn each_dict(d: *const Dict, mut f: impl FnMut(*mut HashItem, *mut DictItem) -> bool) {
     // SAFETY: mirrors HASHTAB_ITER's initial live count and raw slot progression.
     unsafe {
@@ -2971,7 +2978,7 @@ fn format_env_entry(key: &[u8], value: &[u8]) -> Vec<u8> {
 kernel!(dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8, {
     // SAFETY: each key=value gets an independent terminated C allocation; final slot is NULL.
     unsafe {
-        let count = dict_len(d);
+        let count = d.as_ref().map_or(0, Dict::len);
         let env = crate::allocation::xmalloc((count + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
         let slots = core::slice::from_raw_parts_mut(env, count + 1);
         let mut i = 0;
@@ -3075,8 +3082,10 @@ kernel!(dict_equal, reovim_tv_dict_equal, (d1: *mut Dict, d2: *mut Dict, ic: boo
     // SAFETY: empty/null equivalence is decided before iteration; comparisons do not resize dictionaries.
     unsafe {
         if d1 == d2 { return true; }
-        if dict_len(d1) != dict_len(d2) { return false; }
-        if dict_len(d1) == 0 { return true; }
+        let len1 = d1.as_ref().map_or(0, Dict::len);
+        let len2 = d2.as_ref().map_or(0, Dict::len);
+        if len1 != len2 { return false; }
+        if len1 == 0 { return true; }
         if d1.is_null() || d2.is_null() { return false; }
         let mut equal = true;
         each_dict(d1, |_, di1| {
