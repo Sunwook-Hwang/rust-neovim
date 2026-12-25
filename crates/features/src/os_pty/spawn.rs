@@ -9,7 +9,6 @@ use crate::ffi::libc_ext::{
     _exit, cfsetispeed, cfsetospeed, dup, execvp, fcntl, forkpty, kill, setsid, signal, strerror,
     waitpid,
 };
-use crate::filesystem::buffered::errno_ptr;
 use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::{
     event::{
@@ -17,7 +16,7 @@ use crate::{
         loop_state::{read, write},
         proc_host, runtime, stream_host,
     },
-    filesystem::reovim_os_set_cloexec,
+    filesystem::descriptors::os_set_cloexec,
 };
 use core::{
     ffi::c_void,
@@ -41,9 +40,6 @@ pub struct Config {
     pub(super) getfl: i32,
     pub(super) setfl: i32,
     pub(super) nonblock: i32,
-    pub(super) getfd: i32,
-    pub(super) setfd: i32,
-    pub(super) cloexec: i32,
 }
 
 #[inline]
@@ -365,14 +361,6 @@ fn init_child(proc: LivePtyProc<'_>) -> ! {
     }
 }
 
-fn cloexec(fd: i32) -> i32 {
-    // SAFETY: Setting FD_CLOEXEC on a file descriptor via libc fcntl.
-    unsafe {
-        let h = &reovim_unix_pty_spawn;
-        reovim_os_set_cloexec(fd, h.getfd, h.setfd, h.cloexec, errno_ptr())
-    }
-}
-
 fn duplicate_descriptor_to_pipe(fd: i32, pipe: *mut c_void) -> Result<(), i32> {
     // SAFETY: `fd` is a valid open descriptor and `pipe` points to an initialized `uv_pipe_t`.
     unsafe {
@@ -386,7 +374,7 @@ fn duplicate_descriptor_to_pipe(fd: i32, pipe: *mut c_void) -> Result<(), i32> {
             );
             return Err(-err);
         }
-        let err = if cloexec(copy) == -1 {
+        let err = if os_set_cloexec(copy) == -1 {
             let err = last_errno();
             error!(
                 c"set_duplicating_descriptor",
@@ -432,7 +420,7 @@ fn attach_master(proc: LivePtyProc<'_>, fd: i32) -> Result<(), i32> {
             );
             return Err(-err);
         }
-        if cloexec(fd) == -1 {
+        if os_set_cloexec(fd) == -1 {
             let err = last_errno();
             error!(
                 c"pty_proc_spawn",

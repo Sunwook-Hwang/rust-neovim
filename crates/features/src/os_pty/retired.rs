@@ -73,7 +73,4 @@ pub static reovim_unix_pty_spawn: SpawnConfig = SpawnConfig {
     nonblock: 4,
     #[cfg(target_os = "linux")]
     nonblock: 2048,
-    getfd: 1,
-    setfd: 2,
-    cloexec: 1,
 };
