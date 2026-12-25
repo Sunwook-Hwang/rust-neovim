@@ -130,9 +130,8 @@ const fn theme_response(dark: bool) -> &'static [u8] {
     if dark { b"\x1b[997;1n" } else { b"\x1b[997;2n" }
 }
 
-unsafe extern "C" fn reovim_terminal_send(term: Terminal, data: *const u8, len: usize) {
-    // SAFETY: `term` is a live `TermData` handle on the main thread; when `len > 0`, `data` is
-    // valid for `len` bytes.
+unsafe fn reovim_terminal_send(term: Terminal, data: &[u8]) {
+    // SAFETY: `term` is a live `TermData` handle on the main thread.
     unsafe {
         let h = retired::transport();
         if read::<bool>(term, h.closed) {
@@ -140,9 +139,9 @@ unsafe extern "C" fn reovim_terminal_send(term: Terminal, data: *const u8, len: 
         }
         let pending = read::<*mut Vec<u8>>(term, h.pending_send);
         if pending.is_null() {
-            read::<Writer>(term, h.write_cb)(data, len, read(term, h.data));
-        } else if len != 0 && !data.is_null() {
-            (&mut *pending).extend_from_slice(slice::from_raw_parts(data, len));
+            read::<Writer>(term, h.write_cb)(data.as_ptr(), data.len(), read(term, h.data));
+        } else if !data.is_empty() {
+            (&mut *pending).extend_from_slice(data);
         }
     }
 }
@@ -178,7 +177,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_paste(
         for _ in 0..count {
             for (j, line) in raw_lines.iter().enumerate() {
                 if j != 0 {
-                    reovim_terminal_send(current(), eol.as_ptr(), eol.len());
+                    reovim_terminal_send(current(), eol);
                 }
                 let bytes = if line.data.is_null() || line.size == 0 {
                     &[]
@@ -186,7 +185,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_paste(
                     slice::from_raw_parts(line.data.cast_const(), line.size)
                 };
                 filter_paste_line(bytes, flags, &mut buffer);
-                reovim_terminal_send(current(), buffer.as_ptr(), buffer.len());
+                reovim_terminal_send(current(), &buffer);
             }
         }
         if !read::<bool>(current(), stream) {
@@ -273,8 +272,7 @@ pub unsafe extern "C" fn reovim_terminal_notify_theme(term: Terminal, dark: bool
     // SAFETY: `term` is a live `TermData` handle on the main thread.
     unsafe {
         if read::<bool>(term, retired::transport().theme) {
-            let response = theme_response(dark);
-            reovim_terminal_send(term, response.as_ptr(), response.len());
+            reovim_terminal_send(term, theme_response(dark));
         }
     }
 }
@@ -299,15 +297,6 @@ unsafe extern "C" fn reovim_terminal_is_focused(term: Terminal) -> bool {
 }
 extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
     vim_beep(retired::transport().bell);
-    1
-}
-unsafe extern "C" fn reovim_term_theme(dark: *mut bool, _: Terminal) -> i32 {
-    if !dark.is_null() {
-        // SAFETY: `dark` is a non-null writable `bool` out-pointer.
-        unsafe {
-            *dark = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
-        }
-    }
     1
 }
 

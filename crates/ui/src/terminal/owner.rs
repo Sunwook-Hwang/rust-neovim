@@ -107,12 +107,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_alloc(
         term
     }
 }
-unsafe extern "C" fn reovim_terminal_get_config_string(buf: Terminal, key: *const u8) -> *mut u8 {
+unsafe fn get_config_string(buf: Terminal, key: &[u8]) -> *mut u8 {
     unsafe {
         let h = retired::owner();
-        let len = CStr::from_ptr(key.cast()).to_bytes().len() as isize;
         for dict in [read(buf, h.buf_vars), get_globvar_dict()] {
-            let item = tv_dict_find(dict, key, len);
+            let item = tv_dict_find(dict, key.as_ptr(), key.len() as isize);
             if item.is_null() {
                 continue;
             }
@@ -164,8 +163,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
         if !name.is_null() {
             requests::reovim_terminal_buf_set_term_title(
                 buf,
-                name,
-                CStr::from_ptr(name.cast()).to_bytes().len(),
+                CStr::from_ptr(name.cast()).to_bytes(),
             );
         }
         let curwin =
@@ -192,7 +190,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
                 17
             };
             key[n] = 0;
-            let name = reovim_terminal_get_config_string(buf, key.as_ptr());
+            let name = get_config_string(buf, &key[..n]);
             if !name.is_null() {
                 let mut index = 0;
                 let rgb = name_to_color(name, &raw mut index);

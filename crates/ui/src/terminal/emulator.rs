@@ -14,7 +14,7 @@
 //!   reports failure); a refresh reschedules itself.
 //! - Freeing the emulator ([`free`]) is deferred until the current call ends.
 use super::{
-    Terminal, cells, refresh, reovim_term_theme, reovim_terminal_send, requests, retired,
+    Terminal, cells, refresh, reovim_terminal_send, requests, retired,
     vterm::{
         parser::{StringFragment, Terminator},
         screen::{DamageSize, ScreenCallbacks, ScreenCell, Vterm},
@@ -245,16 +245,13 @@ impl ScreenCallbacks for TermCallbacks {
         unsafe { refresh::reovim_term_movecursor(self.term, pos.row, pos.col) }
     }
     fn settermprop(&mut self, prop: Prop, val: &PropValue<'_>) -> bool {
-        let (value, p, len, first, last) = match *val {
-            PropValue::Str(f) if prop == Prop::Title => {
-                (0, f.bytes.as_ptr(), f.bytes.len(), f.initial, f.final_)
-            }
-            _ => (val.int(), ptr::null(), 0, false, false),
+        let (value, bytes, first, last) = match *val {
+            PropValue::Str(f) if prop == Prop::Title => (0, f.bytes, f.initial, f.final_),
+            _ => (val.int(), &[][..], false, false),
         };
-        // SAFETY: `p` is null or points to `f.bytes` (`len` bytes) valid for this synchronous call,
-        // and `self.term` is a live `Terminal` handle.
+        // SAFETY: `self.term` is a live `Terminal` handle.
         unsafe {
-            requests::reovim_term_settermprop(prop as i32, value, p, len, first, last, self.term)
+            requests::reovim_term_settermprop(prop as i32, value, bytes, first, last, self.term)
                 != 0
         }
     }
@@ -262,12 +259,7 @@ impl ScreenCallbacks for TermCallbacks {
         crate::ui::vim_beep(retired::transport().bell);
     }
     fn theme(&mut self) -> Option<bool> {
-        let mut dark = false;
-        // SAFETY: `&raw mut dark` is valid writable storage and `self.term` is a live `Terminal`.
-        unsafe {
-            reovim_term_theme(&raw mut dark, self.term);
-        }
-        Some(dark)
+        Some(reovim_base::option_values::BACKGROUND.first_byte() == b'd')
     }
     fn sb_pushline(&mut self, cells: &[ScreenCell]) {
         // SAFETY: `cells` is a valid slice and `self.term` is a live `Terminal` handle.
@@ -287,51 +279,53 @@ impl ScreenCallbacks for TermCallbacks {
         true
     }
     fn fallback_osc(&mut self, command: i32, frag: StringFragment<'_>) -> bool {
-        // SAFETY: `frag.bytes` is a valid slice, `&mut self.uri` is exclusive, and `self.term` is live.
+        // SAFETY: `self.term` is a live `Terminal` handle.
         unsafe {
-            requests::reovim_terminal_on_osc(
-                command,
+            requests::collect(
+                requests::Request::Osc(command),
+                self.term,
                 frag.bytes,
                 frag.initial,
                 frag.final_,
                 terminator(frag.terminator),
-                self.term,
                 &mut self.uri,
             ) != 0
         }
     }
     fn fallback_dcs(&mut self, command: &[u8], frag: StringFragment<'_>) -> bool {
-        // SAFETY: `command` and `frag.bytes` are valid slices and `self.term` is a live `Terminal`.
+        // SAFETY: `self.term` is a live `Terminal` handle.
         unsafe {
-            requests::reovim_terminal_on_dcs(
-                command,
+            requests::collect(
+                requests::Request::Dcs(command),
+                self.term,
                 frag.bytes,
                 frag.initial,
                 frag.final_,
                 terminator(frag.terminator),
-                self.term,
+                &mut None,
             ) != 0
         }
     }
     fn fallback_apc(&mut self, frag: StringFragment<'_>) -> bool {
-        // SAFETY: `frag.bytes` is a valid slice and `self.term` is a live `Terminal`.
+        // SAFETY: `self.term` is a live `Terminal` handle.
         unsafe {
-            requests::reovim_terminal_on_apc(
+            requests::collect(
+                requests::Request::Apc,
+                self.term,
                 frag.bytes,
                 frag.initial,
                 frag.final_,
                 terminator(frag.terminator),
-                self.term,
+                &mut None,
             ) != 0
         }
     }
     fn selection_set(&mut self, mask: u16, frag: StringFragment<'_>) {
-        // SAFETY: `frag.bytes` is valid for `frag.bytes.len()` bytes and `self.term` is live.
+        // SAFETY: `self.term` is a live `Terminal` handle.
         unsafe {
             requests::reovim_term_selection_set(
                 i32::from(mask),
-                frag.bytes.as_ptr(),
-                frag.bytes.len(),
+                frag.bytes,
                 frag.initial,
                 frag.final_,
                 self.term,
@@ -339,8 +333,8 @@ impl ScreenCallbacks for TermCallbacks {
         }
     }
     fn output(&mut self, bytes: &[u8]) {
-        // SAFETY: `bytes` is valid for `bytes.len()` bytes and `self.term` is a live `Terminal`.
-        unsafe { reovim_terminal_send(self.term, bytes.as_ptr(), bytes.len()) }
+        // SAFETY: `self.term` is a live `Terminal` handle.
+        unsafe { reovim_terminal_send(self.term, bytes) }
     }
     fn take_pen_uri(&mut self) -> Option<i32> {
         self.uri.take()
