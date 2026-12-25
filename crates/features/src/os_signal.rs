@@ -50,7 +50,6 @@ const SIGNAL_NUMBERS: [i32; 9] = [13, 1, 2, 3, 15, 20, 30, 10, 28];
 const SIGNAL_NUMBERS: [i32; 9] = [-1, 1, 2, -1, 15, -1, -1, -1, -1];
 
 const IOSIZE: usize = 1025;
-const BUF_FNAME_OFFSET: usize = 176;
 const VV_DYING: i32 = 29;
 const EVENT_SIGNAL: i32 = 102;
 
@@ -267,18 +266,18 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
                 }
             }
             Some(k @ (USR1 | WINCH)) => {
-                let curbuf = *crate::startup::globals_retired::curbuf
-                    .get()
-                    .cast_const()
-                    .cast::<*mut c_void>();
-                let fname = curbuf.byte_add(BUF_FNAME_OFFSET).cast::<*const u8>().read();
-                crate::autocmd::apply_autocmds(
-                    EVENT_SIGNAL,
-                    NAMES[k].as_ptr().cast(),
-                    fname,
-                    true,
-                    curbuf,
-                );
+                if let Some(curbuf) = crate::value::window::host::curbuf_live() {
+                    let fname = curbuf
+                        .read(reovim_state::typed_refs::buf::FNAME)
+                        .cast_const();
+                    crate::autocmd::apply_autocmds(
+                        EVENT_SIGNAL,
+                        NAMES[k].as_ptr().cast(),
+                        fname,
+                        true,
+                        curbuf.as_ptr(),
+                    );
+                }
             }
             _ => {
                 crate::logging::log_line(

@@ -1,29 +1,31 @@
 //! API metadata for user commands, with Native arena and Lua-reference ownership.
-use super::registry::Command;
+use super::registry::{Command, cmd_name_bytes, commands_slice};
 use super::user::reovim_get_command_complete;
 use super::user_context::usercmd_retired as retired;
 use super::*;
 use crate::decoration::{ApiData, ApiDict, ApiObject, ApiPair, ApiString};
-fn borrowed_cstr(value: &core::ffi::CStr) -> ApiString {
+fn borrowed_bytes(value: &[u8]) -> ApiString {
     ApiString {
-        data: value.as_ptr().cast_mut().cast(),
-        size: value.to_bytes().len(),
+        data: value.as_ptr().cast_mut(),
+        size: value.len(),
     }
+}
+fn borrowed_cstr(value: &core::ffi::CStr) -> ApiString {
+    borrowed_bytes(value.to_bytes())
 }
 fn borrowed_cstr_object(value: &core::ffi::CStr) -> ApiObject {
     string(borrowed_cstr(value))
 }
-fn borrowed(value: *const u8) -> ApiString {
-    // SAFETY: Caller passes a valid NUL-terminated byte string.
-    unsafe {
-        ApiString {
-            data: value.cast_mut(),
-            size: bytes(value).len(),
-        }
-    }
+fn borrowed_bytes_object(value: &[u8]) -> ApiObject {
+    string(borrowed_bytes(value))
 }
 fn put_key(dictionary: &mut ApiDict, key: ApiString, value: ApiObject) {
-    // SAFETY: Caller ensures `dictionary.items` has capacity for `dictionary.size + 1` entries.
+    assert!(
+        dictionary.size < dictionary.capacity,
+        "ApiDict capacity exceeded"
+    );
+    // SAFETY: `dictionary.items` is arena-allocated for `dictionary.capacity` entries, and
+    // `dictionary.size < dictionary.capacity` was just checked above.
     unsafe {
         ptr::write(
             dictionary.items.add(dictionary.size),
@@ -47,8 +49,13 @@ fn string(value: ApiString) -> ApiObject {
         data: ApiData { string: value },
     }
 }
-fn borrowed_object(value: *const u8) -> ApiObject {
-    string(borrowed(value))
+fn command_array(buffer: Option<LiveBuffer<'_>>) -> *const crate::garray::GArray {
+    match buffer {
+        Some(buf) => buf
+            .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
+            .cast(),
+        None => retired::ucmds_ptr(),
+    }
 }
 /// A new reference to a stored `complete`/`preview` Lua function.
 fn function_reference(slot: i32) -> ApiObject {
@@ -85,26 +92,18 @@ fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
 pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> ApiDict {
     // SAFETY: Buffer/command storage, arena and Lua-ref services obey commands_array's Native contract.
     unsafe {
-        let array: *mut crate::garray::GArray = if buffer.is_null() {
-            retired::ucmds_ptr()
-        } else {
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                .field(reovim_state::typed_refs::buf::USER_COMMANDS)
-                .cast()
-        };
-        let mut result = retired::reovim_api_indirect_reovim_metadata_dictionary(
-            arena.cast(),
-            (*array).len as usize,
-        );
-        for index in 0..(*array).len {
-            let cmd = (*array).data.cast::<Command>().offset(index as isize);
+        let commands = commands_slice(command_array(LiveBuffer::from_raw(buffer)));
+        let mut result =
+            retired::reovim_api_indirect_reovim_metadata_dictionary(arena.cast(), commands.len());
+        for cmd in commands {
+            let cmd_name = cmd_name_bytes(cmd);
             let mut item =
                 retired::reovim_api_indirect_reovim_metadata_dictionary(arena.cast(), 16);
-            put(&mut item, c"name", borrowed_object((*cmd).name));
+            put(&mut item, c"name", borrowed_bytes_object(cmd_name));
             put(
                 &mut item,
                 c"definition",
-                borrowed_object((*cmd).replacement),
+                borrowed_bytes_object(bytes(cmd.replacement)),
             );
             put(
                 &mut item,
@@ -112,7 +111,7 @@ pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                 ApiObject {
                     kind: retired::OBJECT_KINDS[2],
                     data: ApiData {
-                        integer: (*cmd).context.id as i64,
+                        integer: cmd.context.id as i64,
                     },
                 },
             );
@@ -128,26 +127,26 @@ pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                     ApiObject {
                         kind: retired::OBJECT_KINDS[1],
                         data: ApiData {
-                            boolean: (*cmd).flags & retired::ATTRIBUTE_MASKS[mask] != 0,
+                            boolean: cmd.flags & retired::ATTRIBUTE_MASKS[mask] != 0,
                         },
                     },
                 );
             }
-            if (*cmd).preview_reference != retired::LUA_NOREF {
+            if cmd.preview_reference != retired::LUA_NOREF {
                 put(
                     &mut item,
                     c"preview",
-                    function_reference((*cmd).preview_reference),
+                    function_reference(cmd.preview_reference),
                 );
             }
-            if (*cmd).native_reference != 0 {
+            if cmd.native_reference != 0 {
                 use crate::script::{self, ScriptEngine, api_object::script_ref_object};
 
                 let engine = ScriptEngine::Native;
-                let reference = script::copy_ref(engine, (*cmd).native_reference);
+                let reference = script::copy_ref(engine, cmd.native_reference);
                 put(&mut item, c"callback", script_ref_object(engine, reference));
-            } else if (*cmd).lua_reference != retired::LUA_NOREF {
-                let reference = retired::api_new_luaref((*cmd).lua_reference);
+            } else if cmd.lua_reference != retired::LUA_NOREF {
+                let reference = retired::api_new_luaref(cmd.lua_reference);
                 put(
                     &mut item,
                     c"callback",
@@ -157,7 +156,7 @@ pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                     },
                 );
             }
-            let flags = (*cmd).flags;
+            let flags = cmd.flags;
             let extra = retired::ATTRIBUTE_MASKS[4];
             let single = retired::ATTRIBUTE_MASKS[5];
             let required = retired::ATTRIBUTE_MASKS[6];
@@ -184,31 +183,31 @@ pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                 },
             );
             put(&mut item, c"nargs", string(copied));
-            let completion = if (*cmd).completion_reference != retired::LUA_NOREF {
-                function_reference((*cmd).completion_reference)
+            let completion = if cmd.completion_reference != retired::LUA_NOREF {
+                function_reference(cmd.completion_reference)
             } else {
-                let name = reovim_get_command_complete((*cmd).completion);
+                let name = reovim_get_command_complete(cmd.completion);
                 if name.is_null() {
                     nil()
                 } else {
-                    borrowed_object(name)
+                    borrowed_bytes_object(bytes(name))
                 }
             };
             put(&mut item, c"complete", completion);
-            let completion_argument = (*cmd).completion_argument;
+            let completion_argument = cmd.completion_argument;
             put(
                 &mut item,
                 c"complete_arg",
                 if completion_argument.is_null() {
                     nil()
                 } else {
-                    borrowed_object(completion_argument)
+                    borrowed_bytes_object(bytes(completion_argument))
                 },
             );
             let count = if flags & retired::ATTRIBUTE_MASKS[10] == 0 {
                 nil()
-            } else if (*cmd).default >= 0 {
-                string(copy_number(arena, (*cmd).default))
+            } else if cmd.default >= 0 {
+                string(copy_number(arena, cmd.default))
             } else {
                 borrowed_cstr_object(c"0")
             };
@@ -217,8 +216,8 @@ pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                 nil()
             } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
                 borrowed_cstr_object(c"%")
-            } else if (*cmd).default >= 0 {
-                string(copy_number(arena, (*cmd).default))
+            } else if cmd.default >= 0 {
+                string(copy_number(arena, cmd.default))
             } else {
                 borrowed_cstr_object(c".")
             };
@@ -226,17 +225,16 @@ pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
             let mut address = nil();
             for j in 0..super::attributes::ADDRESS_COUNT {
                 let candidate = &retired::addr_type_complete.0[j];
-                if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1]
-                    && candidate.kind == (*cmd).address
+                if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1] && candidate.kind == cmd.address
                 {
-                    address = borrowed_object(candidate.name);
+                    address = borrowed_bytes_object(bytes(candidate.name));
                     break;
                 }
             }
             put(&mut item, c"addr", address);
             put_key(
                 &mut result,
-                borrowed((*cmd).name),
+                borrowed_bytes(cmd_name),
                 ApiObject {
                     kind: retired::OBJECT_KINDS[4],
                     data: ApiData { dict: item },
@@ -276,16 +274,8 @@ pub struct CommandView {
 /// Caller passes null or a valid `buf_T*` on the main thread.
 pub unsafe fn commands_count(buffer: *mut c_void) -> usize {
     // SAFETY: Caller passes null or a valid `buf_T*` on the main thread.
-    unsafe {
-        let array: *mut crate::garray::GArray = if buffer.is_null() {
-            retired::ucmds_ptr()
-        } else {
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                .field(reovim_state::typed_refs::buf::USER_COMMANDS)
-                .cast()
-        };
-        (*array).len as usize
-    }
+    let array = command_array(unsafe { LiveBuffer::from_raw(buffer) });
+    commands_slice(array).len()
 }
 
 /// # Safety
@@ -293,19 +283,16 @@ pub unsafe fn commands_count(buffer: *mut c_void) -> usize {
 pub unsafe fn for_each_command(buffer: *mut c_void, mut f: impl FnMut(&CommandView)) {
     // SAFETY: Caller passes null or a valid `buf_T*` on the main thread.
     unsafe {
-        let array: *mut crate::garray::GArray = if buffer.is_null() {
-            retired::ucmds_ptr()
-        } else {
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                .field(reovim_state::typed_refs::buf::USER_COMMANDS)
-                .cast()
-        };
         let extra = retired::ATTRIBUTE_MASKS[4];
         let single = retired::ATTRIBUTE_MASKS[5];
         let required = retired::ATTRIBUTE_MASKS[6];
-        for index in 0..(*array).len {
-            let cmd = (*array).data.cast::<Command>().offset(index as isize);
-            let flags = (*cmd).flags;
+        let array = command_array(LiveBuffer::from_raw(buffer));
+        let mut index = 0;
+        // `f` allocates Lua objects, and a finalizer may add or delete a command: look the
+        // entry up again in every round.
+        while let Some(cmd) = commands_slice(array).get(index) {
+            index += 1;
+            let flags = cmd.flags;
             let arguments = flags & (extra | single | required);
             let nargs = if arguments == 0 {
                 b'0'
@@ -320,15 +307,15 @@ pub unsafe fn for_each_command(buffer: *mut c_void, mut f: impl FnMut(&CommandVi
             } else {
                 0
             };
-            let complete_name = if (*cmd).completion_reference != retired::LUA_NOREF {
+            let complete_name = if cmd.completion_reference != retired::LUA_NOREF {
                 ptr::null()
             } else {
-                reovim_get_command_complete((*cmd).completion)
+                reovim_get_command_complete(cmd.completion)
             };
             let count = if flags & retired::ATTRIBUTE_MASKS[10] == 0 {
                 None
-            } else if (*cmd).default >= 0 {
-                Some((*cmd).default)
+            } else if cmd.default >= 0 {
+                Some(cmd.default)
             } else {
                 Some(-1)
             };
@@ -336,36 +323,35 @@ pub unsafe fn for_each_command(buffer: *mut c_void, mut f: impl FnMut(&CommandVi
                 (0, 0)
             } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
                 (1, 0)
-            } else if (*cmd).default >= 0 {
-                (3, (*cmd).default)
+            } else if cmd.default >= 0 {
+                (3, cmd.default)
             } else {
                 (2, 0)
             };
             let mut addr = ptr::null();
             for j in 0..super::attributes::ADDRESS_COUNT {
                 let candidate = &retired::addr_type_complete.0[j];
-                if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1]
-                    && candidate.kind == (*cmd).address
+                if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1] && candidate.kind == cmd.address
                 {
                     addr = candidate.name;
                     break;
                 }
             }
             let view = CommandView {
-                name: (*cmd).name,
-                definition: (*cmd).replacement,
-                script_id: (*cmd).context.id as i64,
+                name: cmd.name,
+                definition: cmd.replacement,
+                script_id: cmd.context.id as i64,
                 bang: flags & retired::ATTRIBUTE_MASKS[0] != 0,
                 bar: flags & retired::ATTRIBUTE_MASKS[3] != 0,
                 register: flags & retired::ATTRIBUTE_MASKS[1] != 0,
                 keepscript: flags & retired::ATTRIBUTE_MASKS[2] != 0,
-                preview_ref: (*cmd).preview_reference,
-                lua_ref: (*cmd).lua_reference,
-                native_ref: (*cmd).native_reference,
+                preview_ref: cmd.preview_reference,
+                lua_ref: cmd.lua_reference,
+                native_ref: cmd.native_reference,
                 nargs,
-                completion_ref: (*cmd).completion_reference,
+                completion_ref: cmd.completion_reference,
                 complete_name,
-                complete_arg: (*cmd).completion_argument,
+                complete_arg: cmd.completion_argument,
                 count,
                 range_kind,
                 range_num,

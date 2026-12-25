@@ -75,9 +75,9 @@ fn parse_delcommand_arg(arg: &[u8]) -> DelCommandArg<'_> {
     }
 }
 pub(super) fn commands_slice<'a>(array: *const GArray) -> &'a [Command] {
-    // SAFETY: `array` is a valid `garray_T*` of initialized `Command` entries on the editor thread.
+    // SAFETY: `array` is null or a valid `garray_T*` of initialized `Command` entries on the editor thread.
     unsafe {
-        if (*array).len <= 0 || (*array).data.is_null() {
+        if array.is_null() || (*array).len <= 0 || (*array).data.is_null() {
             &[]
         } else {
             core::slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize)
@@ -99,19 +99,11 @@ pub(crate) fn local_commands() -> *mut GArray {
         })
 }
 fn current() -> Option<*mut GArray> {
-    // SAFETY: Main-thread `curbuf` is valid (or null before startup / after exit).
-    unsafe {
-        let buf = *globals_retired::curbuf.get().cast::<*mut c_void>();
-        if buf.is_null() {
-            None
-        } else {
-            Some(
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                    .field(reovim_state::typed_refs::buf::USER_COMMANDS)
-                    .cast(),
-            )
-        }
-    }
+    curbuf_live().map(|buffer| {
+        buffer
+            .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
+            .cast()
+    })
 }
 fn release_reference(reference: &mut i32) {
     if *reference != retired::LUA_NOREF {
