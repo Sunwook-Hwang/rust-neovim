@@ -77,8 +77,7 @@ pub fn reovim_event_teardown() -> bool {
     // SAFETY: Exit-time L2 highlight stats dump has no preconditions.
     unsafe { crate::upcalls_l2::reovim_upcall_l2_dump_hl_inspect_stats() };
     crate::options::dump_set_option_copy_stats();
-    // SAFETY: Exit-time L6 API dispatch stats dump has no preconditions.
-    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_dump_dispatch_stats() };
+    crate::upcalls_l6_api::reovim_upcall_l6a_dump_dispatch_stats();
     crate::autocmd::engine::dump_fire_stats();
     crate::upcalls_l5_edit::reovim_upcall_l5e_ci_dump_cinkeys_stats();
     let main_loop: *mut c_void = crate::startup::globals_retired::main_loop.get().cast();

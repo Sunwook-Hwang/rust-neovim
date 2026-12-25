@@ -267,7 +267,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_remote_ui_hl_group_set(ui: V, name: String, id: i64);
     pub fn reovim_upcall_l6a_remote_ui_wait_for_attach();
     pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(value: *mut u8, e: E) -> bool;
-    pub fn reovim_upcall_l6a_dump_dispatch_stats();
+    pub safe fn reovim_upcall_l6a_dump_dispatch_stats();
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -276,9 +276,12 @@ mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
+        safe:
+        reovim_upcall_l6a_dump_dispatch_stats();
+    }
+    crate::upcall_link_test_stubs! {
         reovim_upcall_l6a_api_clear_error(E);
         reovim_upcall_l6a_call_script_ref(ScriptEngine, i32, i32, T, T);
-        reovim_upcall_l6a_dump_dispatch_stats();
         reovim_upcall_l6a_entry_copy_object(Object, A) -> Object;
         reovim_upcall_l6a_entry_cstr_as_string(*const u8) -> String;
         reovim_upcall_l6a_entry_find_buffer_by_handle(i32, E) -> V;
