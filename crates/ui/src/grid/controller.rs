@@ -1937,10 +1937,10 @@ fn chunk_attr(chunk: &BorderChunk) -> i32 {
     let named = chunk.highlights.iter().filter(|&&id| id >= 0);
     named.fold(-1, |attr, &id| match id {
         0 => attr.max(0),
-        // SAFETY: Highlight group tables are live on the main editor thread.
-        _ => crate::highlight::core::hl_combine_attr_safe(attr.max(0), unsafe {
-            crate::highlight_group::boundary::reovim_group_syn_id2attr(id)
-        }),
+        _ => crate::highlight::core::hl_combine_attr_safe(
+            attr.max(0),
+            crate::highlight_group::boundary::reovim_group_syn_id2attr(id),
+        ),
     })
 }
 struct BorderTextParams<'a> {

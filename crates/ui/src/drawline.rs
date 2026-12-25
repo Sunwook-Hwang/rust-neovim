@@ -744,8 +744,7 @@ pub(crate) fn reovim_draw_sign(
         } else {
             2
         };
-        // SAFETY: Highlight table host is live on the main editor thread.
-        let attr = unsafe {
+        let attr = {
             let fg = if line.sign_cursorline_attribute != 0 {
                 line.sign_cursorline_attribute
             } else if highlight != 0 {
@@ -1779,17 +1778,14 @@ pub(crate) fn reovim_draw_statuscol(
             67 => 0,
             _ => number_attr,
         };
-        // SAFETY: Highlight table host is live on the main editor thread.
-        attr = unsafe {
-            combine(
-                base,
-                if record.user_highlight < 0 {
-                    group_attribute(-record.user_highlight)
-                } else {
-                    0
-                },
-            )
-        };
+        attr = combine(
+            base,
+            if record.user_highlight < 0 {
+                group_attribute(-record.user_highlight)
+            } else {
+                0
+            },
+        );
         fold_columns = if record.item == 67 {
             Some(column.fold_columns.as_slice())
         } else {

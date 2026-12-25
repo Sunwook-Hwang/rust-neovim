@@ -350,9 +350,7 @@ fn compute_size_cached(changed: bool) {
         if size <= 0 || state.array.get().is_null() {
             return;
         }
-        // SAFETY: Width/property/grapheme callbacks only inspect tables; no editor callbacks
-        // run in this scan, so options and item storage remain stable until it ends.
-        let widths = unsafe { crate::value::mbyte::retired::reovim_width_options() };
+        let widths = crate::value::mbyte::retired::reovim_width_options();
         let arabic = crate::value::mbyte::arabic_shaping();
         let uhex = reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX);
         let opts_key = crate::unicode::DisplayWidthKey::from_options(&widths, arabic, uhex);

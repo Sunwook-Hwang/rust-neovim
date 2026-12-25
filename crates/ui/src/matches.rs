@@ -489,8 +489,7 @@ fn draw_match(of: Rc<Match>, buffer: *mut c_void) -> DrawnMatch {
     search.end = last.end;
     search.positional = last.positional;
     if of.group != 0 {
-        // SAFETY: `of.group` is a valid highlight group id on the main editor thread.
-        search.attr = unsafe { boundary::reovim_group_syn_id2attr(of.group) };
+        search.attr = boundary::reovim_group_syn_id2attr(of.group);
     }
     search.deadline = reovim_features::profile::reovim_profile_setlimit(
         reovim_base::option_values::REDRAWTIME.get(),

@@ -950,8 +950,7 @@ fn syn_set_timeout(tm: *mut u64) {
 export!(safe_entry_raw "syn_set_timeout", entry_syn_set_timeout, reovim_syn_set_timeout, syn_set_timeout,(tm:*mut u64)->());
 #[inline]
 fn syn_id_attr(id: i32) -> i32 {
-    // SAFETY: Highlight group table is live on the main editor thread.
-    unsafe { reovim_syntax_id_attr(id) }
+    reovim_syntax_id_attr(id)
 }
 
 fn syn_extmatch_equal(ic: bool, left: Option<&ExtMatch>, right: Option<&ExtMatch>) -> bool {
@@ -3495,8 +3494,7 @@ fn reovim_syntax_subcommand_call(
         15 => {
             with_command_line(args, |args, line| command_next(args, line.check_nextcmd(0)));
             if !command_skipped(args) {
-                // SAFETY: `reovim_syntax_init_highlight` runs on the main editor thread.
-                unsafe { reovim_syntax_init_highlight(true, true) };
+                reovim_syntax_init_highlight(true, true);
             }
         }
         16 => syn_cmd_toggle(args, SynToggleCmd::Spell),
