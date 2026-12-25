@@ -985,20 +985,27 @@ fn translated_copy(code: i32, byte: bool, out: &mut [u8; 16]) -> usize {
 }
 
 fn unicode_cells_slice(bytes: &[u8]) -> i32 {
-    if bytes.first().copied().unwrap_or(0) < 128 {
+    let Some(&first) = bytes.first() else {
+        return 1;
+    };
+    if first < 128 {
         return 1;
     }
-    let mut tmp = [0u8; 16];
-    let n = bytes.len().min(tmp.len() - 1);
-    tmp[..n].copy_from_slice(&bytes[..n]);
-    // SAFETY: `tmp` is stack-allocated and NUL-terminated at `tmp[n]`; width tables are main-thread static.
-    unsafe {
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_unicode_ptr2cells(
-            tmp.as_ptr(),
-            &widths,
-            crate::options::host::unicode_property(),
-        )
+    let head = &bytes[..bytes.len().min(15)];
+    let slice = match head.iter().position(|&b| b == 0) {
+        Some(pos) => &head[..pos],
+        None => head,
+    };
+    match crate::utf8::decode_bounded_slice(slice) {
+        None | Some((1, _)) => 4,
+        Some((length, character)) => crate::value::mbyte::with_width_table(|table| {
+            crate::unicode::decoded_cells_with(
+                character,
+                table,
+                crate::utf8proc::unicode_property_bits,
+                || crate::utf8::decode_with_length_slice(&slice[length..]).1 == 0xfe0f,
+            )
+        }),
     }
 }
 
@@ -2096,22 +2103,19 @@ fn string_cells_slice(bytes: &[u8]) -> i32 {
     if bytes.iter().all(|&b| b < 128) {
         return bytes.len() as i32;
     }
-    let mut nul_buf = Vec::with_capacity(bytes.len() + 1);
-    nul_buf.extend_from_slice(bytes);
-    nul_buf.push(0);
-    // SAFETY: `nul_buf` is NUL-terminated; `reovim_width_options` and callbacks are main-thread static.
-    unsafe {
-        let width = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_string_cells(
-            nul_buf.as_ptr(),
-            bytes.len(),
-            true,
-            &width,
-            crate::options::host::unicode_property(),
-            host::breaks(),
+    let slice = match bytes.iter().position(|&b| b == 0) {
+        Some(pos) => &bytes[..=pos],
+        None => bytes,
+    };
+    crate::value::mbyte::with_width_table(|table| {
+        crate::unicode::string_cells_slice::<true>(
+            slice,
+            table,
+            crate::utf8proc::unicode_property_bits,
+            |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
             host::arabic_bidi_active(),
         ) as i32
-    }
+    })
 }
 
 enum DisplaySource<'a> {
@@ -5547,14 +5551,8 @@ pub mod host {
     }
 
     #[inline]
-    fn chartab() -> &'static [u8; 256] {
-        // SAFETY: `reovim_upcall_l4e_t_chartab()` returns the live 256-byte `g_chartab` table.
-        unsafe { &*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().cast::<[u8; 256]>() }
-    }
-
-    #[inline]
     pub(super) fn isprint(code: i32) -> bool {
-        crate::unicode::isprint_with_chartab(code, chartab())
+        crate::value::mbyte::isprintc_direct(code)
     }
 
     #[inline]
@@ -5568,7 +5566,7 @@ pub mod host {
 
     #[inline]
     pub(super) fn chartab_byte(b: u8) -> u8 {
-        chartab()[b as usize]
+        crate::value::mbyte::with_chartab(|chartab| chartab[b as usize])
     }
 
     #[inline]

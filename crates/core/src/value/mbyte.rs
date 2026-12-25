@@ -5,11 +5,14 @@ pub mod retired;
 use super::*;
 use crate::{grapheme, unicode, utf8, utf8proc};
 #[inline]
+pub(crate) fn with_chartab<R>(f: impl FnOnce(&[u8; 256]) -> R) -> R {
+    // SAFETY: only `init_chartab()` writes the table, on this thread, and no lookup calls it.
+    let chartab = unsafe { &*abi_types::G_CHARTAB.get() };
+    f(chartab)
+}
+#[inline]
 pub fn isprintc_direct(c: i32) -> bool {
-    // SAFETY: `reovim_upcall_l4e_t_chartab()` returns the live 256-byte `g_chartab` table.
-    let chartab =
-        unsafe { &*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().cast::<[u8; 256]>() };
-    unicode::isprint_with_chartab(c, chartab)
+    with_chartab(|chartab| unicode::isprint_with_chartab(c, chartab))
 }
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells_direct;
 #[inline]
@@ -48,14 +51,14 @@ pub fn arabic_shaping() -> bool {
 }
 /// Lends `f` the tables that give a character its width: 'isprint', setcellwidths(), 'ambiwidth' and 'emoji'.
 pub fn with_width_table<R>(f: impl FnOnce(&unicode::WidthTable<'_>) -> R) -> R {
-    // SAFETY: only `init_chartab()` writes the table, on this thread, and no width lookup calls it.
-    let chartab = unsafe { &*abi_types::G_CHARTAB.get() };
-    retired::with_cellwidths(|intervals| {
-        f(&unicode::WidthTable {
-            chartab,
-            intervals,
-            ambiguous: reovim_base::option_values::AMBIWIDTH.first_byte() == b'd',
-            emoji: reovim_base::option_values::EMOJI.get(),
+    with_chartab(|chartab| {
+        retired::with_cellwidths(|intervals| {
+            f(&unicode::WidthTable {
+                chartab,
+                intervals,
+                ambiguous: reovim_base::option_values::AMBIWIDTH.first_byte() == b'd',
+                emoji: reovim_base::option_values::EMOJI.get(),
+            })
         })
     })
 }
