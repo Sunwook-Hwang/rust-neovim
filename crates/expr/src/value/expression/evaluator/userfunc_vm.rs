@@ -638,6 +638,8 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
         || fc.state.breakpoint.get() != 0
         // `:debug` or a debugger step: each line is stopped at.
         || reovim_base::editor_globals::debug_break_level() >= 0
+        // The caller was interrupted: every line is read and skipped.
+        || reovim_base::editor_globals::got_int()
     {
         return false;
     }
