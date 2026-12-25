@@ -99,7 +99,7 @@ pub(crate) fn reovim_tag_find(
                 buf.push(0);
                 let ptr = buf.as_mut_ptr();
                 saved_pat = Some(buf);
-                s.language_find = pat.add(len - 2);
+                s.language_find = Some([*pat.add(len - 2), *pat.add(len - 1)]);
                 s.pattern.pattern = ptr;
                 s.pattern.len -= 3;
             }
@@ -121,7 +121,7 @@ pub(crate) fn reovim_tag_find(
             if callback != 2 {
                 return callback;
             }
-            if flags & 128 != 0 && s.language_find.is_null() {
+            if flags & 128 != 0 && s.language_find.is_none() {
                 let name = *(*super::retired::curbuf_ptr())
                     .cast::<u8>()
                     .add(super::stream::BUFFER_NAME)

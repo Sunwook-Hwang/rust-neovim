@@ -75,7 +75,7 @@ pub struct State {
     pub conversion: Conversion,
     pub language: [u8; 3],
     pub priority: i32,
-    pub language_find: *mut u8,
+    pub language_find: Option<[u8; 2]>,
     pub text: bool,
     pub count: i32,
     pub arrays: [GArray; 16],
@@ -122,7 +122,7 @@ impl State {
             conversion: Conversion::default(),
             language: [0; 3],
             priority: 0,
-            language_find: ptr::null_mut(),
+            language_find: None,
             text: false,
             count: 0,
             arrays,
@@ -379,14 +379,12 @@ pub(crate) fn reovim_tag_help_init(s: &mut State) -> bool {
     s.language = extract_help_lang_bytes(name_bytes, s.text);
     let lang = [s.language[0], s.language[1]];
     let wanted = s.language_find;
-    if !wanted.is_null() {
-        // SAFETY: `s.language_find` points to a NUL-terminated language suffix in the search pattern.
-        let wanted_bytes = unsafe { CStr::from_ptr(wanted.cast()).to_bytes() };
-        if !lang.eq_ignore_ascii_case(wanted_bytes) {
-            return false;
-        }
+    if let Some(wanted_bytes) = wanted
+        && !lang.eq_ignore_ascii_case(&wanted_bytes)
+    {
+        return false;
     }
-    let buf_name = if s.flags & 128 != 0 && wanted.is_null() {
+    let buf_name = if s.flags & 128 != 0 && wanted.is_none() {
         crate::value::window::host::curbuf_live()
             .and_then(|buf| buf.read_cstr(reovim_base::typed_refs::buf::FNAME))
             .map(CStr::to_bytes)
