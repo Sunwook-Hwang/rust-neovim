@@ -229,6 +229,7 @@ pub struct Typeahead {
     silent: i32,
     no_abbreviation: i32,
     changed: i32,
+    room: Room,
 }
 
 impl Typeahead {
@@ -241,6 +242,7 @@ impl Typeahead {
             silent: 0,
             no_abbreviation: 0,
             changed,
+            room: Room::new(),
         }
     }
 
@@ -293,6 +295,14 @@ impl Typeahead {
         self.bytes[self.start + at] = byte;
     }
 
+    /// How many bytes one read of typed keys may add, with their escapes and a NUL: always one key.
+    pub fn read_room(&self) -> usize {
+        self.room
+            .size
+            .saturating_sub(self.room.start + self.text().len())
+            .max(4)
+    }
+
     /// Adds keys that were just typed.
     pub fn append_typed(&mut self, keys: &[u8]) {
         self.drop_read_text();
@@ -336,6 +346,7 @@ impl Typeahead {
         if keys.len() > MAX_TYPEAHEAD || length > MAX_TYPEAHEAD - keys.len() {
             return false;
         }
+        self.room.insert(keys.len(), length, offset);
         if offset <= length - offset {
             self.make_front_room(keys.len());
             let from = self.start;
@@ -376,6 +387,7 @@ impl Typeahead {
         let offset = offset.min(waiting);
         let length = length.min(waiting - offset);
         let at = self.start + offset;
+        self.room.delete(length, offset);
         if offset <= waiting - offset - length {
             if offset > 0 {
                 self.bytes.copy_within(self.start..at, self.start + length);
@@ -412,13 +424,58 @@ impl Typeahead {
 
     /// Drops the text, or only what mappings put at its start.
     pub fn flush(&mut self, only_mapped: bool) {
-        let length = if only_mapped {
-            self.mapped.max(0) as usize
-        } else {
-            self.text().len()
-        };
-        self.delete(length, 0);
+        let mapped = only_mapped.then_some(self.mapped.max(0) as usize);
+        let Room { size, start } = self.room;
+        self.delete(mapped.unwrap_or(self.text().len()), 0);
+        self.room = Room { size, start };
+        self.room.flush(mapped);
         (self.mapped, self.silent, self.no_abbreviation) = (0, 0, 0);
+    }
+}
+
+/// The place of the typeahead in the buffer that nvim has for it.
+///
+/// What is free after the text is what one read of typed keys may take, and that decides which keys of
+/// a burst are typeahead already when a prompt or an error comes. `Typeahead` keeps its bytes elsewhere.
+struct Room {
+    size: usize,
+    start: usize,
+}
+
+impl Room {
+    const fn new() -> Self {
+        Self {
+            size: 5 * (MAX_MAPPING as usize + 3),
+            start: FRONT_ROOM,
+        }
+    }
+
+    /// `ins_typebuf()`: `added` bytes go in at `offset` of the `waiting` ones.
+    fn insert(&mut self, added: usize, waiting: usize, offset: usize) {
+        if offset == 0 && added <= self.start {
+            self.start -= added;
+        } else if waiting == 0 && self.size >= added + 3 * FRONT_ROOM {
+            self.start = (self.size - added - 3 * FRONT_ROOM) / 2;
+        } else {
+            *self = Self {
+                size: waiting + added + 5 * FRONT_ROOM,
+                start: FRONT_ROOM,
+            };
+        }
+    }
+
+    /// `del_typebuf()`: `length` bytes at `offset` go.
+    fn delete(&mut self, length: usize, offset: usize) {
+        if offset == 0 && self.size >= self.start + length + 3 * MAX_MAPPING as usize + 3 {
+            self.start += length;
+        } else {
+            self.start = self.start.min(MAX_MAPPING as usize);
+        }
+    }
+
+    /// `flush_buffers()`: `mapped` bytes at the start go, or all of the text.
+    fn flush(&mut self, mapped: Option<usize>) {
+        self.start = mapped.map_or(MAX_MAPPING as usize, |length| self.start + length);
     }
 }
 
@@ -784,6 +841,37 @@ mod tests {
         }
         assert_eq!(keys.text(), b"cc");
         assert!(keys.bytes.len() < 4 * FRONT_ROOM);
+    }
+
+    #[test]
+    fn a_read_takes_what_fits_in_the_buffer_of_nvim() {
+        let mut keys = Typeahead::new(1);
+        assert_eq!(keys.read_room(), 211);
+        keys.append_typed(b"abc");
+        assert_eq!(keys.read_room(), 208);
+        keys.delete(1, 0);
+        assert_eq!(keys.read_room(), 208);
+        // Keys that are read move the text to the end of the buffer, until it goes back to the start.
+        keys.delete(2, 0);
+        for _ in 0..55 {
+            keys.append_typed(b"x");
+            keys.delete(1, 0);
+        }
+        assert_eq!(keys.read_room(), 153);
+        keys.append_typed(b"x");
+        keys.delete(1, 0);
+        assert_eq!(keys.read_room(), 215);
+        // A text that does not fit in front of the waiting one makes the buffer larger.
+        keys.append_typed(b"x");
+        assert!(keys.insert(&[b'm'; 400], 0, 0, true, false));
+        assert_eq!(keys.read_room(), 216);
+        keys.flush(true);
+        assert_eq!((keys.text(), keys.read_room()), (&b"x"[..], 216));
+        keys.flush(false);
+        assert_eq!(keys.read_room(), 621);
+        // One that fits in an empty buffer goes to its middle.
+        assert!(keys.insert(&[b'm'; 60], 0, 0, true, false));
+        assert_eq!(keys.read_room(), 387);
     }
 
     #[test]

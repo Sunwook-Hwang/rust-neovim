@@ -579,8 +579,8 @@ fn column_after_text(window: LiveWindow<'_>, pos: Position) -> i32 {
     })
 }
 
-/// Room for the keys of one read, with their escapes.
-const READ_SIZE: usize = 211;
+/// Room for the keys of one read, with their escapes, unless a long mapping made the typeahead larger.
+const READ_SIZE: usize = buffer::INITIAL_LENGTH as usize;
 
 fn typeahead_length() -> i32 {
     key_input::with(|keys| keys.typeahead.len())
@@ -858,10 +858,19 @@ fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<Nothi
                 } else {
                     reovim_base::option_values::TIMEOUTLEN.get() as i32
                 };
-                let mut typed = [0; READ_SIZE];
+                let room = key_input::with(|keys| keys.typeahead.read_room());
+                let mut usual = [0; READ_SIZE];
+                let mut long = Vec::new();
+                let typed = match usual.get_mut(..room) {
+                    Some(typed) => typed,
+                    None => {
+                        long.resize(room, 0);
+                        &mut long[..]
+                    }
+                };
                 // A peek did nothing since the poll.
                 let polled = if advance { None } else { polled };
-                character = buffer::inchar_slice(&mut typed, wait as isize, polled);
+                character = buffer::inchar_slice(typed, wait as isize, polled);
                 if show_index != 0 {
                     pop_show();
                 }
@@ -887,7 +896,7 @@ fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<Nothi
                         continue;
                     }
                 } else {
-                    append_typed(&typed, character);
+                    append_typed(typed, character);
                 }
             }
         }
