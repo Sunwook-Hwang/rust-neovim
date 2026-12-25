@@ -176,14 +176,18 @@ impl ListItems {
         self.moved_up(at, 1);
     }
 
-    /// Puts `values` before the one at `at`, in their order. The values behind move once.
+    /// Puts `values` before the one at `at`, in their order. Costs the length of `values` and of the
+    /// shorter side of the list, which moves as a block.
     pub fn insert_all(&mut self, at: usize, values: impl IntoIterator<Item = Value>) {
         self.join();
         let old = self.values.len();
+        // What lies before the place goes behind the rest, then the new values follow it, and the
+        // ring turns back.
+        self.values.rotate_left(at);
         self.values.extend(values);
         let count = self.values.len() - old;
+        self.values.rotate_right(at + count);
         if at < old && count > 0 {
-            self.values.make_contiguous()[at..].rotate_right(count);
             self.moved_up(at, count);
         }
     }
