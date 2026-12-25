@@ -2619,6 +2619,31 @@ fn replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
     true
 }
 
+/// Adds lines below line `n`, which exists, of a buffer with a `LargeFileStore`. Not inlined, so
+/// that the callers for one line in a data block keep a small stack frame.
+#[inline(never)]
+fn append_large_file_lines(
+    buf: &mut LiveBufferMut<'_>,
+    n: i32,
+    lines: &(impl TerminatedLines + ?Sized),
+    range: core::ops::Range<usize>,
+) -> i32 {
+    let added = large_file::insert_lines(buf.as_ref(), n, lines, range);
+    if added == 0 {
+        return 0;
+    }
+    if buf.read(buf::PREV_LINE_COUNT) == 0 {
+        let count = lines_mut(buf).count();
+        buf.write(buf::PREV_LINE_COUNT, count);
+    }
+    let l = lines_mut(buf);
+    l.set_cache(CacheFlags::BLOCK_CHANGED);
+    l.lines_added(added);
+    l.number = 0;
+    l.drop_chunks();
+    added
+}
+
 fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) -> i32 {
     let len = text.len() as i32;
     {
@@ -2632,22 +2657,11 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
     }
     if is_large_file(buf) {
         ml_flush_live(buf, false);
-        if !crate::large_file::insert_line(buf.as_ref(), n, text) {
-            return 0;
-        }
-        if flags & 2 != 0 {
+        let added = append_large_file_lines(buf, n, &[text][..], 0..1);
+        if added != 0 && flags & 2 != 0 {
             crate::large_file::set_marked(buf.as_ref(), n + 1, true);
         }
-        if buf.read(buf::PREV_LINE_COUNT) == 0 {
-            let count = lines_mut(buf).count();
-            buf.write(buf::PREV_LINE_COUNT, count);
-        }
-        let l = lines_mut(buf);
-        l.set_cache(CacheFlags::BLOCK_CHANGED);
-        l.line_added();
-        l.number = 0;
-        l.drop_chunks();
-        return 1;
+        return added;
     }
     let mut needed = i64::from(len) + 4;
     let mut handle = match find_in_tree(buf, if n == 0 { 1 } else { n }, 0x12) {
@@ -2689,7 +2703,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
     if buf.read(buf::PREV_LINE_COUNT) == 0 {
         buf.write(buf::PREV_LINE_COUNT, total);
     }
-    lines_mut(buf).line_added();
+    lines_mut(buf).lines_added(1);
     if fits_in_block {
         let l = lines_mut(buf);
         l.set_cache(CacheFlags::BLOCK_DIRTY);
@@ -3559,6 +3573,12 @@ pub trait TerminatedLines {
     fn terminated<'b>(&'b self, index: usize, built: &'b mut LineBuffer) -> &'b [u8];
 }
 
+impl TerminatedLines for [&[u8]] {
+    fn terminated<'b>(&'b self, index: usize, _built: &'b mut LineBuffer) -> &'b [u8] {
+        self[index]
+    }
+}
+
 /// Where a line gets its NUL. A short one needs no allocation.
 pub struct LineBuffer {
     short: [u8; 128],
@@ -3571,6 +3591,12 @@ impl LineBuffer {
             short: [0; 128],
             long: Vec::new(),
         }
+    }
+
+    /// An empty line to write the text and the NUL to.
+    pub fn empty(&mut self) -> &mut Vec<u8> {
+        self.long.clear();
+        &mut self.long
     }
 
     /// `text` with a NUL behind it. Not inlined, so that a source that holds its lines with
@@ -3612,6 +3638,9 @@ pub fn append_current_lines(
     if lines_mut(&mut buf).number != 0 {
         ml_flush_live(&mut buf, false);
     }
+    if let Some(added) = append_lines_at_once(&mut buf, after, lines, range.clone()) {
+        return added;
+    }
     let mut built = LineBuffer::new();
     (after..)
         .zip(range)
@@ -3621,6 +3650,27 @@ pub fn append_current_lines(
             ml_append_live(&mut buf, n, line, 0) != 0
         })
         .count()
+}
+
+/// Adds the lines `range` of `lines` below line `after` in one operation, and returns how many.
+/// `None` if the text of `buf` is in data blocks, which take their lines one by one.
+pub fn append_lines_at_once(
+    buf: &mut LiveBufferMut<'_>,
+    after: i32,
+    lines: &(impl TerminatedLines + ?Sized),
+    range: core::ops::Range<usize>,
+) -> Option<usize> {
+    if !is_large_file(buf) {
+        return None;
+    }
+    if after > lines_mut(buf).count() {
+        return Some(0);
+    }
+    if lowest() != 0 && lowest() > after {
+        set_lowest(after + 1);
+    }
+    ml_flush_live(buf, false);
+    Some(append_large_file_lines(buf, after, lines, range) as usize)
 }
 
 fn ml_append_flush_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) -> i32 {

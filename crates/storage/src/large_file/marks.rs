@@ -82,12 +82,13 @@ impl MarkedLines {
         (before + gap) as i32
     }
 
-    pub(super) fn shift_insert(&mut self, after_lnum: i32) {
+    /// `count` lines were inserted after line `after_lnum`.
+    pub(super) fn shift_insert(&mut self, after_lnum: i32, count: i32) {
         let after = unsigned(after_lnum);
         if after < self.gaps.total()
             && let Some((path, ..)) = self.find_from(after + 1)
         {
-            self.gaps.update(&path, |gap| gap.0 += 1);
+            self.gaps.update(&path, |gap| gap.0 += unsigned(count));
         }
     }
 
@@ -158,9 +159,12 @@ mod tests {
                     assert_eq!(marks.pop_first_ge(lnum), first.unwrap_or(0));
                 }
                 6 => {
-                    let after = lnum - 1;
-                    marks.shift_insert(after);
-                    model = model.iter().map(|&m| m + i32::from(m > after)).collect();
+                    let (after, count) = (lnum - 1, random(5));
+                    marks.shift_insert(after, count);
+                    model = model
+                        .iter()
+                        .map(|&m| if m > after { m + count } else { m })
+                        .collect();
                 }
                 _ => {
                     let end = lnum + random(9) - 1;

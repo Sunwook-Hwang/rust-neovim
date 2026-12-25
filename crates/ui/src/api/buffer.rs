@@ -48,8 +48,8 @@ use core::{ffi::c_void, mem, ptr};
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
 
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, buf as buf_fields,
-    win as win_fields,
+    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
+    buf as buf_fields, win as win_fields,
 };
 
 const ML_NUMBER: FieldOffset<BufferTag, i32> =
@@ -284,6 +284,13 @@ impl NewLines<'_> {
             line.truncate(memline::line_text(line).len());
         }
         line.push(0);
+    }
+}
+impl memline::TerminatedLines for NewLines<'_> {
+    fn terminated<'b>(&'b self, index: usize, built: &'b mut memline::LineBuffer) -> &'b [u8] {
+        let line = built.empty();
+        self.write(index, line);
+        line
     }
 }
 
@@ -706,7 +713,18 @@ fn mutate_after_undo(
                 return None;
             }
         }
-        for i in replace..new_len {
+        let mut first = replace;
+        if new_len > replace + 1
+            && let Some(mut buf) = LiveBufferMut::from_raw(raw_b)
+        {
+            let after = start + replace as i64 - 1;
+            let room = crate::api::helpers::helpers_hf::max_line().saturating_sub(after);
+            let end = new_len.min(replace + room.max(0) as usize);
+            let added = memline::append_lines_at_once(&mut buf, after as i32, lines, replace..end);
+            first += added.unwrap_or(0);
+            extra += added.unwrap_or(0) as i32;
+        }
+        for i in first..new_len {
             let n = start + i as i64 - 1;
             if n >= crate::api::helpers::helpers_hf::max_line() {
                 invalid(e, b"Index out of bounds");

@@ -134,8 +134,8 @@ impl Lines {
     }
 
     #[inline]
-    pub(super) fn line_added(&mut self) {
-        self.count += 1;
+    pub(super) fn lines_added(&mut self, added: i32) {
+        self.count += added;
         self.holds_line();
     }
 
@@ -189,7 +189,7 @@ mod tests {
         let mut lines = Lines::cached(1, 0, None);
         lines.open_without_lines();
         assert_eq!((lines.count(), lines.has_no_lines()), (1, true));
-        lines.line_added();
+        lines.lines_added(1);
         assert_eq!((lines.count(), lines.has_no_lines()), (2, false));
         lines.lines_deleted(1);
         assert_eq!((lines.count(), lines.has_no_lines()), (1, false));

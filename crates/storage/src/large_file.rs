@@ -16,6 +16,7 @@ mod blocks;
 mod marks;
 mod pages;
 mod recent;
+mod sizes;
 mod swap_image;
 
 use core::ffi::c_void;
@@ -24,13 +25,14 @@ use std::cell::RefCell;
 use std::fs::File;
 use std::io::{Seek, Write};
 use std::mem::ManuallyDrop;
-use std::ops::{AddAssign, RangeInclusive, SubAssign};
+use std::ops::{AddAssign, Range, RangeInclusive, SubAssign};
 use std::os::unix::fs::{DirBuilderExt, FileExt};
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::memline::{LineBuffer, TerminatedLines};
 use crate::sum_tree::{Item, Path as SpanPath, SumTree};
 pub use blocks::Replacements;
 use blocks::{BlockLayout, Edit, FileLines, Loader};
@@ -262,6 +264,27 @@ impl OwnedPage {
         u64::from(len)
     }
 
+    /// Inserts lines at `idx` until the page is full, and returns how many.
+    fn fill<L: TerminatedLines + ?Sized>(
+        &mut self,
+        idx: usize,
+        lines: &mut NewLines<'_, L>,
+    ) -> usize {
+        self.version = next_page_version();
+        let behind = self.lines.split_off(idx);
+        while self.lines.len() + behind.len() < OWNED_PAGE_MAX
+            && self.byte_len < OWNED_PAGE_BYTES
+            && let Some(line) = lines.next()
+        {
+            let (start, len) = self.append_bytes_nul(line);
+            self.lines.push((start, len));
+            self.byte_len += u64::from(len);
+        }
+        let count = self.lines.len() - idx;
+        self.lines.extend(behind);
+        count
+    }
+
     /// Replaces line `idx` and returns `(old_len_with_nul, new_len_with_nul)`.
     /// Overwrites in-place when `new_len <= old_len` to avoid arena growth and compaction.
     #[inline]
@@ -315,9 +338,13 @@ impl OwnedPage {
 
     /// Splits this page into two balanced halves, returning the right half.
     fn split_half(&mut self) -> OwnedPage {
+        self.split_off(self.lines.len() / 2)
+    }
+
+    /// Takes the lines from `idx` on.
+    fn split_off(&mut self, idx: usize) -> OwnedPage {
         self.version = next_page_version();
-        let mid = self.lines.len() / 2;
-        let right_desc = self.lines.split_off(mid);
+        let right_desc = self.lines.split_off(idx);
         let mut right_bytes = 0u64;
         for &(_, l) in &right_desc {
             right_bytes += u64::from(l);
@@ -371,6 +398,31 @@ impl OwnedPage {
             byte_len: bytes,
             version: next_page_version(),
         }
+    }
+}
+
+/// Lines on their way into the store. The block layout is told about each one that is taken.
+struct NewLines<'a, L: ?Sized> {
+    lines: &'a L,
+    range: Range<usize>,
+    built: LineBuffer,
+    /// The line that the next one goes behind.
+    after: u32,
+    layout: &'a mut BlockLayout,
+    too_many_wait: &'a mut bool,
+}
+
+impl<L: TerminatedLines + ?Sized> NewLines<'_, L> {
+    fn is_empty(&self) -> bool {
+        self.range.is_empty()
+    }
+
+    fn next(&mut self) -> Option<&[u8]> {
+        let line = self.lines.terminated(self.range.next()?, &mut self.built);
+        let (after, size) = (self.after, line.len() as u32);
+        *self.too_many_wait |= self.layout.wait(Edit::Insert { after, size });
+        self.after += 1;
+        Some(line)
     }
 }
 
@@ -1276,7 +1328,56 @@ impl LargeFileStore {
             }
         };
         self.insert_into_span(&path, at, after_lnum, bytes_with_nul);
-        self.marked.shift_insert(after_lnum);
+        self.marked.shift_insert(after_lnum, 1);
+    }
+
+    /// Inserts lines after `after_lnum`, which exists, and returns how many. Only the lines around
+    /// the place are looked up: the others go straight into pages of their own.
+    fn insert_lines<L: TerminatedLines + ?Sized>(
+        &mut self,
+        after_lnum: i32,
+        mut lines: NewLines<'_, L>,
+    ) -> i32 {
+        let Some(first) = lines.next() else {
+            return 0;
+        };
+        self.insert_line(after_lnum, first);
+        if lines.is_empty() {
+            return 1;
+        }
+        let mut last = after_lnum + 1;
+        let Some((path, line)) = self.locate(last) else {
+            return 1;
+        };
+        // The page that took the first line also takes the next ones.
+        let filled = self.edit_page(&path, |page| {
+            let count = page.fill(line + 1, &mut lines);
+            let behind = line + 1 + count;
+            let cut = !lines.is_empty() && behind < page.len();
+            (count as i32, cut.then(|| page.split_off(behind)))
+        });
+        self.recent.clear();
+        if let Some((count, behind)) = filled {
+            last += count;
+            if let Some(behind) = behind {
+                self.insert_page(&path.behind(), behind);
+            }
+        }
+        // One buffer grows for all pages; each page gets a copy without spare room.
+        let mut page = OwnedPage::default();
+        while !lines.is_empty() {
+            page.drain_range(0, page.len());
+            page.data.clear();
+            let count = page.fill(0, &mut lines);
+            let Some((path, _)) = self.locate(last) else {
+                break;
+            };
+            self.insert_page(&path.behind(), page.clone());
+            last += count as i32;
+        }
+        self.marked
+            .shift_insert(after_lnum + 1, last - after_lnum - 1);
+        last - after_lnum
     }
 
     fn insert_into_span(
@@ -2303,14 +2404,44 @@ pub(crate) fn replace_line(
     })?
 }
 
-/// Inserts a line after `after_lnum` (`0` = before line 1) in `buf`'s `LargeFileStore`.
-pub fn insert_line(buf: LiveBuffer<'_>, after_lnum: i32, bytes_with_nul: &[u8]) -> bool {
+/// Inserts the lines `range` of `lines` after line `after_lnum` (`0` = before line 1) in `buf`'s
+/// `LargeFileStore`. Returns how many.
+pub(crate) fn insert_lines(
+    buf: LiveBuffer<'_>,
+    after_lnum: i32,
+    lines: &(impl TerminatedLines + ?Sized),
+    range: Range<usize>,
+) -> i32 {
     with_store(StoreKey::of(buf), |s| {
-        let (after, size) = (after_lnum as u32, bytes_with_nul.len() as u32);
-        s.log_edit(Edit::Insert { after, size });
-        s.insert_line(after_lnum, bytes_with_nul);
+        if range.len() == 1 {
+            let mut built = LineBuffer::new();
+            let line = lines.terminated(range.start, &mut built);
+            let (after, size) = (after_lnum as u32, line.len() as u32);
+            s.log_edit(Edit::Insert { after, size });
+            s.insert_line(after_lnum, line);
+            return 1;
+        }
+        // The layout only reads the file, so it may learn of a line before the spans have it.
+        s.with_layout(|layout, s| {
+            let mut too_many_wait = false;
+            let count = s.insert_lines(
+                after_lnum,
+                NewLines {
+                    lines,
+                    range,
+                    built: LineBuffer::new(),
+                    after: after_lnum as u32,
+                    layout,
+                    too_many_wait: &mut too_many_wait,
+                },
+            );
+            if too_many_wait {
+                layout.apply_waiting(s);
+            }
+            count
+        })
     })
-    .is_some()
+    .unwrap_or(0)
 }
 
 /// Deletes 1-based inclusive range `start..=end` from `buf`'s `LargeFileStore`.
@@ -2487,6 +2618,18 @@ mod tests {
         (source, LargeFileStore::from_indexed(1, idx))
     }
 
+    fn insert(s: &mut LargeFileStore, after: usize, lines: &[&[u8]]) -> i32 {
+        let new = NewLines {
+            lines,
+            range: 0..lines.len(),
+            built: LineBuffer::new(),
+            after: after as u32,
+            layout: &mut BlockLayout::default(),
+            too_many_wait: &mut false,
+        };
+        s.insert_lines(after as i32, new)
+    }
+
     fn line(s: &mut LargeFileStore, lnum: i32) -> Vec<u8> {
         s.get_line(lnum);
         let page = s.build_search_snapshot(lnum, lnum).expect("snapshot");
@@ -2562,9 +2705,23 @@ mod tests {
                     s.replace_line(at as i32 + 1, &with_nul);
                     model[at] = new;
                 }
-                3 | 4 => {
+                3 => {
                     s.insert_line(at as i32 + 1, &with_nul);
                     model.insert(at + 1, new);
+                }
+                4 => {
+                    let count = random(if round % 20 == 0 { 1_500 } else { 4 });
+                    let short: Vec<Vec<u8>> = (0..count)
+                        .map(|i| format!("{round} {i}\0").into_bytes())
+                        .collect();
+                    let lines: Vec<&[u8]> = [&with_nul[..]]
+                        .into_iter()
+                        .chain(short.iter().map(Vec::as_slice))
+                        .collect();
+                    let after = at + usize::from(round % 3 != 0);
+                    assert_eq!(insert(&mut s, after, &lines), lines.len() as i32);
+                    let added = lines.iter().map(|line| line[..line.len() - 1].to_vec());
+                    model.splice(after..after, added);
                 }
                 5 => {
                     let at = if at % 2 == 0 { 0 } else { model.len() };

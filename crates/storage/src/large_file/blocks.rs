@@ -5,14 +5,14 @@
 //! more. Only the sizes are kept here, and changed by the rules of `ml_append_int`,
 //! `ml_delete_int` and `ml_flush_line`.
 
+use super::sizes::{INDEX_BYTES, Sizes};
 use crate::memline::DATA_HEADER_BYTES;
 use crate::sum_tree::{Item, Path, SumTree};
 use reovim_base::deleted_text::DeletedText;
+use std::iter::Peekable;
 
 /// The block size of a memfile (`MEMFILE_PAGE_SIZE`).
 const PAGE_BYTES: u32 = 4096;
-/// What the index of a block takes for one line.
-const INDEX_BYTES: u32 = 4;
 /// Edits that wait until somebody asks for the blocks are kept in chunks of this many ...
 const WAITING_CHUNK: usize = 1 << 10;
 /// ... and at most this many chunks wait (12 MB). Then the whole file is read.
@@ -22,7 +22,7 @@ const WAITING_CHUNKS_MAX: usize = 1 << 10;
 enum LineSizes {
     /// Nothing changed in the block since it was filled from the file, starting at this line.
     File(u32),
-    Known(Vec<u32>),
+    Known(Sizes),
 }
 
 struct DataBlock {
@@ -40,10 +40,6 @@ impl Item for DataBlock {
     }
 }
 
-fn space(sizes: &[u32]) -> u32 {
-    sizes.iter().map(|size| size + INDEX_BYTES).sum()
-}
-
 /// The room in a new block that is made for `needed` bytes.
 fn new_block_room(needed: u32) -> u32 {
     let header = DATA_HEADER_BYTES as u32;
@@ -51,21 +47,24 @@ fn new_block_room(needed: u32) -> u32 {
 }
 
 impl DataBlock {
-    fn new(sizes: Vec<u32>, room: u32) -> Self {
+    /// A new block for these lines.
+    fn new(sizes: Sizes) -> Self {
+        let space = sizes.space();
         Self {
-            lines: sizes.len() as u32,
-            free: room - space(&sizes),
+            lines: space.lines,
+            free: new_block_room(space.bytes) - space.bytes,
             sizes: LineSizes::Known(sizes),
         }
     }
 
     /// Changes the lines of a block whose sizes are known.
-    fn edit(&mut self, change: impl FnOnce(&mut Vec<u32>)) {
+    fn edit(&mut self, change: impl FnOnce(&mut Sizes)) {
         if let LineSizes::Known(sizes) = &mut self.sizes {
-            let room = self.free + space(sizes);
+            let room = self.free + sizes.space().bytes;
             change(sizes);
-            self.lines = sizes.len() as u32;
-            self.free = room - space(sizes);
+            let space = sizes.space();
+            self.lines = space.lines;
+            self.free = room - space.bytes;
         }
     }
 }
@@ -184,7 +183,7 @@ impl Blocks {
         let (path, index) = self.0.find(|&lines| lines.into(), i64::from(line) - 1)?;
         let block = self.0.get(&path)?;
         if let LineSizes::File(first) = block.sizes {
-            let sizes = file.sizes(first, block.lines);
+            let sizes = Sizes::new(&file.sizes(first, block.lines));
             self.0
                 .update(&path, |block| block.sizes = LineSizes::Known(sizes));
         }
@@ -208,25 +207,54 @@ impl Blocks {
                 .update(&path, |block| block.edit(|sizes| sizes.insert(at, size)));
         }
         if at == 0 {
-            let new = DataBlock::new(vec![size], new_block_room(needed));
-            self.0.splice(&path, 0, [new]);
+            self.0
+                .splice(&path, 0, [DataBlock::new(Sizes::new(&[size]))]);
             return Some(());
         }
-        let mut moved = Vec::new();
+        let mut moved = Sizes::default();
         self.0.update(&path, |block| {
             block.edit(|sizes| moved = sizes.split_off(at));
         })?;
         let free = self.0.get(&path)?.free;
-        if !moved.is_empty() && free >= needed {
+        if moved.space().lines > 0 && free >= needed {
             self.0
-                .update(&path, |block| block.edit(|sizes| sizes.push(size)))?;
+                .update(&path, |block| block.edit(|sizes| sizes.insert(at, size)))?;
         } else {
             moved.insert(0, size);
         }
-        let room = new_block_room(space(&moved));
-        self.0
-            .splice(&path.behind(), 0, [DataBlock::new(moved, room)]);
+        self.0.splice(&path.behind(), 0, [DataBlock::new(moved)]);
         Some(())
+    }
+
+    /// Applies the edits that go on with inserting lines behind `last`, the line inserted last, as
+    /// long as its block has room: many lines often come at once, and only the first one of a block
+    /// has to be looked up.
+    fn insert_more(
+        &mut self,
+        mut last: u32,
+        edits: &mut Peekable<impl Iterator<Item = Edit>>,
+        file: &mut impl FileLines,
+    ) {
+        if !matches!(edits.peek(), Some(Edit::Insert { after, .. }) if *after == last) {
+            return;
+        }
+        let Some((path, index)) = self.find(last, file) else {
+            return;
+        };
+        let mut free = self.0.get(&path).map_or(0, |block| block.free);
+        let sizes: Vec<u32> = std::iter::from_fn(|| {
+            let fits = |edit: &Edit| matches!(edit, Edit::Insert { after, size } if *after == last && size + INDEX_BYTES <= free);
+            let Edit::Insert { size, .. } = edits.next_if(fits)? else {
+                return None;
+            };
+            last += 1;
+            free -= size + INDEX_BYTES;
+            Some(size)
+        })
+        .collect();
+        self.0.update(&path, |block| {
+            block.edit(|known| known.insert_behind(index, &sizes));
+        });
     }
 
     /// `ml_delete_int`
@@ -240,9 +268,7 @@ impl Blocks {
             } else {
                 let (path, index) = self.find(first, file)?;
                 self.0.update(&path, |block| {
-                    block.edit(|sizes| {
-                        sizes.drain(index..index + here as usize);
-                    });
+                    block.edit(|sizes| sizes.remove(index..index + here as usize));
                 })?;
             }
             count -= here;
@@ -257,10 +283,11 @@ impl Blocks {
         let LineSizes::Known(sizes) = &block.sizes else {
             return None;
         };
-        let old = *sizes.get(index)?;
+        let old = sizes.get(index)?;
         if block.free + old >= size {
-            self.0
-                .update(&path, |block| block.edit(|sizes| sizes[index] = size))?;
+            self.0.update(&path, |block| {
+                block.edit(|sizes| sizes.replace(index, size))
+            })?;
             return None;
         }
         self.insert(line, size, file)?;
@@ -361,8 +388,12 @@ impl BlockLayout {
         });
         let chunks = std::mem::take(&mut self.waiting_chunks);
         let last = std::mem::take(&mut self.waiting);
-        for edit in chunks.into_iter().flatten().chain(last) {
+        let mut edits = chunks.into_iter().flatten().chain(last).peekable();
+        while let Some(edit) = edits.next() {
             let old = blocks.apply(edit, file);
+            if let Edit::Insert { after, .. } = edit {
+                blocks.insert_more(after + 1, &mut edits, file);
+            }
             if let Edit::Replace { counted: true, .. } = edit {
                 self.moved.extend(old.map(|old| (self.applied, old)));
                 self.applied += 1;
@@ -414,9 +445,9 @@ impl BlockLayout {
 mod tests {
     use super::*;
 
-    struct Sizes(Vec<u32>);
+    struct Text(Vec<u32>);
 
-    impl FileLines for Sizes {
+    impl FileLines for Text {
         fn load(&mut self, loader: &mut Loader) {
             self.0.iter().for_each(|&size| loader.add(size));
         }
@@ -444,7 +475,7 @@ mod tests {
             .collect()
     }
 
-    fn all(blocks: &mut Blocks, file: &mut Sizes) -> Vec<(u32, Vec<u32>)> {
+    fn all(blocks: &mut Blocks, file: &mut Text) -> Vec<(u32, Vec<u32>)> {
         let mut out = Vec::new();
         let mut line = 1;
         while line <= blocks.0.total() {
@@ -454,9 +485,9 @@ mod tests {
             let LineSizes::Known(sizes) = &block.sizes else {
                 panic!("the sizes are known after find()");
             };
-            assert_eq!(block.lines as usize, sizes.len());
+            assert_eq!(block.lines, sizes.space().lines);
             line += block.lines;
-            out.push((block.free, sizes.clone()));
+            out.push((block.free, sizes.to_vec()));
         }
         out
     }
@@ -465,11 +496,8 @@ mod tests {
     fn loading_is_appending_in_front_of_the_empty_line() {
         let mut seed = 9;
         for count in (0..60).chain([5_000]) {
-            let mut file = Sizes(random_sizes(&mut seed, count));
-            let mut appended = Blocks(SumTree::new(vec![DataBlock::new(
-                vec![1],
-                new_block_room(0),
-            )]));
+            let mut file = Text(random_sizes(&mut seed, count));
+            let mut appended = Blocks(SumTree::new(vec![DataBlock::new(Sizes::new(&[1]))]));
             for (line, &size) in file.0.clone().iter().enumerate() {
                 appended.insert(line as u32, size, &mut file);
             }
@@ -483,7 +511,7 @@ mod tests {
     #[test]
     fn edits_that_waited_give_the_same_blocks() {
         let mut seed = 3;
-        let mut file = Sizes(random_sizes(&mut seed, 3_000));
+        let mut file = Text(random_sizes(&mut seed, 3_000));
         let (mut late, mut early) = (BlockLayout::default(), BlockLayout::default());
         let mut lines = 3_001;
         let mut replacements = Vec::new();
@@ -501,10 +529,23 @@ mod tests {
                     size,
                     counted: true,
                 },
-                2 => Edit::Insert {
-                    after: line - 1,
-                    size,
-                },
+                2 => {
+                    // Some go on behind the line inserted before.
+                    let runs = if round % 64 == 2 { 900 } else { 3 };
+                    for after in line - 1..line + runs {
+                        let edit = Edit::Insert {
+                            after,
+                            size: 1 + size % 300,
+                        };
+                        assert!(!late.wait(edit));
+                        early.catch_up(&mut file).apply(edit, &mut file);
+                        lines += 1;
+                    }
+                    Edit::Insert {
+                        after: line - 1,
+                        size,
+                    }
+                }
                 _ => Edit::Delete {
                     first: line,
                     count: (1 + round as u32 % 3).min(lines - line + 1),
@@ -542,7 +583,7 @@ mod tests {
     #[test]
     fn a_line_moves_when_it_outgrows_its_block() {
         // Room for 4096 - header bytes; three lines of 1000 leave less than 1100.
-        let mut file = Sizes(vec![1000; 3]);
+        let mut file = Text(vec![1000; 3]);
         let mut layout = BlockLayout::default();
         let mut replace = |line, size| {
             let counted = true;

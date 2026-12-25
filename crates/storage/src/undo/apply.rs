@@ -5,6 +5,9 @@ use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
 
+/// This many lines of an entry are put back into the large-file store in one operation.
+const RESTORED_AT_ONCE: i32 = 4096;
+
 #[inline]
 fn compute_header_flags(changed: bool, buf_empty_flag: bool, old_flags: i32) -> i32 {
     i32::from(changed) | if buf_empty_flag { 2 } else { 0 } | (old_flags & 4)
@@ -24,6 +27,18 @@ fn update_op_end_line(end_line: i32, top: i32, new_size: i32) -> i32 {
         top + new_size
     };
     end_line.max(candidate)
+}
+
+/// Adds `texts` below line `line` of a buffer in the large-file store.
+#[inline(never)]
+fn restore_at_once<'a>(
+    buf: &mut LiveBufferMut<'_>,
+    line: i32,
+    texts: impl Iterator<Item = &'a [u8]>,
+) -> Vec<&'a [u8]> {
+    let texts: Vec<&[u8]> = texts.collect();
+    memline::append_lines_at_once(buf, line, &texts[..], 0..texts.len());
+    texts
 }
 
 pub fn undo_apply(undo: bool, event: bool) {
@@ -123,7 +138,10 @@ pub fn undo_apply(undo: bool, event: bool) {
                 ptr::null_mut()
             };
             retired::check_cursor_lnum(crate::change::curwin());
-            for i in 0..new_size {
+            // The large-file store takes all lines behind the first one in a few operations.
+            let at_once = new_size > 1 && crate::large_file::is_active(buf.as_ref());
+            let one_by_one = if at_once { 1 } else { new_size };
+            for i in 0..one_by_one {
                 let (line, text) = (top + i, text_at(i));
                 if empty && line == 0 {
                     memline::reovim_ml_replace_current(1, text.as_ptr().cast_mut().cast(), true);
@@ -131,6 +149,17 @@ pub fn undo_apply(undo: bool, event: bool) {
                     memline::append_line(&mut buf, line, text);
                 }
                 allocation::reovim_xfree(text.as_ptr().cast_mut().cast());
+            }
+            let mut i = one_by_one;
+            while i < new_size {
+                let run = i..new_size.min(i + RESTORED_AT_ONCE);
+                let texts = run.map(|i| text_at(i).to_bytes_with_nul());
+                let texts = restore_at_once(&mut buf, top + i, texts);
+                i += texts.len() as i32;
+                // The old copies of a run are freed before the next one is added.
+                for text in texts {
+                    allocation::reovim_xfree(text.as_ptr().cast_mut().cast());
+                }
             }
             if new_size > 0 && !kept_array {
                 allocation::reovim_xfree((*entry).lines.cast());
