@@ -4,7 +4,6 @@ use crate::{
     event::packer::{self, Buffer as Packer},
     filesystem::buffered::entry_file_flush,
     maps::{self, Set},
-    value::{Value, control::clear::tv_clear, tv_copy},
 };
 use core::mem;
 use reovim_expr::value::expression::evaluator::parser::encoding::retired::retired_encode_vim_to_msgpack;
@@ -513,24 +512,16 @@ pub(crate) fn reovim_shada_encode_gvars() -> ApiString {
     let mut out = Vec::new();
     for_each_shada_var(7, |name, value| {
         if !matches!(value.kind, 3 | 9) {
-            let mut target = empty_value();
-            // SAFETY: Main-thread snapshot copy/clear of a live global variable `Value`.
-            unsafe {
-                tv_copy(value, &raw mut target);
-                let mut e = Entry {
-                    timestamp,
-                    owned: false,
-                    extra: ptr::null_mut(),
-                    data: EntryData::Variable(Variable {
-                        name: name.as_ptr().cast_mut().cast(),
-                        value: target,
-                    }),
-                };
-                pack_entry_into_vec(&mut out, &mut e);
-                if let EntryData::Variable(var) = &mut e.data {
-                    tv_clear(&raw mut var.value);
-                }
-            }
+            let mut e = Entry {
+                timestamp,
+                owned: false,
+                extra: ptr::null_mut(),
+                data: EntryData::Variable(Variable {
+                    name: name.as_ptr().cast_mut().cast(),
+                    value: *value,
+                }),
+            };
+            pack_entry_into_vec(&mut out, &mut e);
         }
         true
     });
