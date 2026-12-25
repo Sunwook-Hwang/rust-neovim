@@ -47,6 +47,13 @@ impl Store {
         files.iter().rev().copied().find(is_wanted)
     }
 
+    fn find_by_ptr(&self, target: NonNull<Slang>) -> Option<SpellFile> {
+        self.files
+            .iter()
+            .copied()
+            .find(|&file| self.arena.get(file.0) == Some(&target))
+    }
+
     /// `file` when it has the wanted items, else the first of `files` for the same language that has
     /// them; null when there is none.
     fn with_items(
@@ -162,6 +169,17 @@ impl SpellFile {
         }
         self.change(|listed| *listed = slang);
     }
+}
+
+/// Calls `change` on the loaded spell file at `slang` (from a live `Language`);
+/// returns `None` when `slang` is null or no longer in the store.
+pub(crate) fn with_slang_mut<R>(
+    slang: *mut Slang,
+    change: impl FnOnce(&mut Slang) -> R,
+) -> Option<R> {
+    let target = NonNull::new(slang)?;
+    let file = STORE.with_borrow(|store| store.find_by_ptr(target))?;
+    file.change(change)
 }
 
 /// The entries of `files` and their regions for the language list of a window. `free_all` clears those
@@ -296,5 +314,27 @@ mod tests {
             assert!(error.starts_with(&start), "{error}");
         }
         assert_eq!(take_all().count(), 1);
+    }
+
+    #[test]
+    fn with_slang_mut_validates_liveness() {
+        assert_eq!(
+            with_slang_mut(ptr::null_mut(), |slang| slang.sl_nobreak),
+            None
+        );
+        let file = insert(b"en");
+        let lang = entries(&[(file, 255)])[0];
+        let was_nobreak = with_slang_mut(lang.lp_slang, |slang| {
+            let prev = slang.sl_nobreak;
+            slang.sl_nobreak = true;
+            prev
+        });
+        assert_eq!(was_nobreak, Some(false));
+        assert_eq!(file.read(|slang| slang.sl_nobreak), Some(true));
+        assert_eq!(take_all().count(), 1);
+        assert_eq!(
+            with_slang_mut(lang.lp_slang, |slang| slang.sl_nobreak),
+            None
+        );
     }
 }

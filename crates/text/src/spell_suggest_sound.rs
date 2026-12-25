@@ -1,6 +1,7 @@
 //! Sound-based spelling suggestions: walking the sound-folded trie, mapping a sound-folded
 //! word back to the words that fold to it, and finding the keep-case form of a word.
 use crate::spell_characters as characters;
+use crate::spell_files;
 use crate::spell_models::{Language, Slang, SpellTrie, child_at};
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
@@ -35,11 +36,11 @@ fn has_sound_tree(slang: &Slang) -> bool {
 
 fn clear_sounddone() {
     for lp in SpellBlock::current().languages() {
-        // SAFETY: The spell file of a listed language is loaded, and no other borrow of it is live.
-        let slang = unsafe { &mut *lp.lp_slang };
-        if has_sound_tree(slang) {
-            slang.sl_sounddone.clear();
-        }
+        spell_files::with_slang_mut(lp.lp_slang, |slang| {
+            if has_sound_tree(slang) {
+                slang.sl_sounddone.clear();
+            }
+        });
     }
 }
 
@@ -283,8 +284,10 @@ pub fn lookup_ftrie_word_by_nr(
 /// and add them as suggestions.
 pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &Language) {
     let slang_ptr = lp.lp_slang;
-    // SAFETY: `lp.lp_slang` is a live dictionary `Slang` on the main thread.
-    if !unsafe { (*slang_ptr).record_sounddone(good_bytes, score as i16) } {
+    let recorded = spell_files::with_slang_mut(slang_ptr, |slang| {
+        slang.record_sounddone(good_bytes, score as i16)
+    });
+    if !recorded.unwrap_or(false) {
         return;
     }
     let slang = lp.slang();
