@@ -190,9 +190,7 @@ unsafe extern "C-unwind" fn work_call(l: *mut State) -> i32 {
         }
 
         let (nargs, cloned) = push_args(s, &payload.args);
-        let vm_ctx = context(s);
-        let completed = (*vm_ctx)
-            .thread_pcall
+        let completed = super::with_ctx(s, |ctx| ctx.thread_pcall)
             .is_some_and(|pcall| pcall(l, nargs, -1, NO_EXIT) >= 0);
         let captured = completed.then(|| capture_args(s, 1, s.get_top(), false));
         clear_pushed_userdata(s, &cloned);
@@ -214,11 +212,10 @@ unsafe extern "C" fn work_worker_cb(raw_req: *mut c_void) {
         if payload.is_null() {
             return;
         }
-        if let Some(l) = (*payload).pool.state() {
-            let ctx = context(LuvStack::from_raw(l));
-            if let Some(pcall) = (*ctx).thread_cpcall {
-                pcall(l, work_call, raw_req, NO_EXIT);
-            }
+        if let Some(l) = (*payload).pool.state()
+            && let Some(pcall) = super::with_ctx(LuvStack::from_raw(l), |ctx| ctx.thread_cpcall)
+        {
+            pcall(l, work_call, raw_req, NO_EXIT);
         }
     }
 }
@@ -264,13 +261,13 @@ fn luv_queue_work(s: LuvStack) -> i32 {
         release_parent_refs(s, &captured.parent_refs);
         return s.push_error(-libc::EINVAL);
     };
-    // SAFETY: `s` is a live Lua state; `uv_queue_work` owns `payload` (and its `_req_storage`) until `after_work_cb`.
-    unsafe {
-        let ctx = context(s);
+    let ctx = context(s);
+    s.push_value(1);
+    let work_ctx_ref = s.ref_registry();
+    // SAFETY: `ctx` is the live context of this VM; `uv_queue_work` owns `payload` (and its `_req_storage`) until `after_work_cb`.
+    let ret = unsafe {
         let mut req_storage = OwnedUvStorage::new_zeroed(libuv::uv_req_size(ReqKind::Work as i32));
         let raw_req = req_storage.as_mut_ptr();
-        s.push_value(1);
-        let work_ctx_ref = s.ref_registry();
         let payload = Box::into_raw(Box::new(WorkPayload {
             pool,
             code,
@@ -290,9 +287,12 @@ fn luv_queue_work(s: LuvStack) -> i32 {
             if reclaimed.work_ctx_ref != NOREF {
                 s.inner().unref_registry(REGISTRY, reclaimed.work_ctx_ref);
             }
-            return s.push_error(ret);
         }
-        s.push_bool(true);
-        1
+        ret
+    };
+    if ret < 0 {
+        return s.push_error(ret);
     }
+    s.push_bool(true);
+    1
 }

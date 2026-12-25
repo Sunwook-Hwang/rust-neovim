@@ -13,7 +13,7 @@ use super::thread_arg::{
     ThreadArg, capture_args, clear_pushed_userdata, push_args, raise_arg_error, release_parent_refs,
 };
 use super::work::dump_lua_function;
-use super::{HandleKind, LuaRef, LuvStack, NOREF, OwnedUvStorage, REGISTRY, SafeMethod, context};
+use super::{HandleKind, LuaRef, LuvStack, NOREF, OwnedUvStorage, REGISTRY, SafeMethod};
 
 const THREAD_MT: &core::ffi::CStr = c"uv_thread";
 const SEM_MT: &core::ffi::CStr = c"uv_sem";
@@ -233,8 +233,7 @@ unsafe extern "C" fn run_thread(start: *mut c_void) {
             let s = LuvStack::from_lua(vm.stack());
             if s.inner().load_buffer(&start.code, c"=thread") == 0 {
                 let (nargs, cloned) = push_args(s, &start.args);
-                let ctx = context(s);
-                if let Some(pcall) = (*ctx).thread_pcall {
+                if let Some(pcall) = super::with_ctx(s, |ctx| ctx.thread_pcall) {
                     pcall(l, nargs, 0, 0);
                 }
                 clear_pushed_userdata(s, &cloned);
@@ -270,75 +269,82 @@ fn parse_thread_options(s: LuvStack) -> (i32, ThreadOptions) {
 fn luv_new_thread(s: LuvStack) -> i32 {
     let (cbidx, options) = parse_thread_options(s);
     let top = s.get_top();
-    // SAFETY: Lua owns the thread userdata; `notify_raw` is an initialized `uv_async_t`
-    // and `args` is transferred to `run_thread` on success.
-    unsafe {
-        let Ok(code) = dump_lua_function(s, cbidx) else {
-            s.raise_error("Error: unable to dump given function");
-        };
-        let captured = match capture_args(s, cbidx + 1, top, true) {
-            Ok(c) => c,
-            Err((ty, pos)) => {
-                drop(code);
-                raise_arg_error(s, ty, pos);
-            }
-        };
-        let ctx = context(s);
-        let thread = new_thread_userdata(s, 0);
-        let mut notify_storage =
-            OwnedUvStorage::new_zeroed(libuv::uv_handle_size(HandleKind::Async as i32));
-        let notify_raw = notify_storage.as_mut_ptr();
-        let init_rc = libuv::uv_async_init((*ctx).loop_, notify_raw, thread_exit_cb);
-        if init_rc < 0 {
-            release_parent_refs(s, &captured.parent_refs);
-            return s.push_error(init_rc);
+    let Ok(code) = dump_lua_function(s, cbidx) else {
+        s.raise_error("Error: unable to dump given function");
+    };
+    let captured = match capture_args(s, cbidx + 1, top, true) {
+        Ok(c) => c,
+        Err((ty, pos)) => {
+            drop(code);
+            raise_arg_error(s, ty, pos);
         }
-        // Leave libuv handle data NULL so `loop_gc` walk can safely close/free without `HandleData`.
-        libuv::uv_handle_set_data(notify_raw, ptr::null_mut());
-
-        let args = Box::into_raw(Box::new(ThreadStart {
-            code,
-            args: captured.args,
-            notify: notify_raw,
-        }));
-        let status = native_thread::uv_thread_create_ex(
-            &raw mut (*thread).tid,
-            (&raw const options).cast(),
-            run_thread,
-            args.cast(),
-        );
-        if status < 0 {
-            drop(Box::from_raw(args));
+    };
+    let (loop_, owner_l) = super::with_ctx(s, |ctx| (ctx.loop_, ctx.state));
+    let thread = new_thread_userdata(s, 0);
+    let mut notify_storage =
+        OwnedUvStorage::new_zeroed(libuv::uv_handle_size(HandleKind::Async as i32));
+    let notify_raw = notify_storage.as_mut_ptr();
+    // SAFETY: `loop_` is live, `thread` is the freshly pushed `ThreadHandle` userdata,
+    // `notify_raw` is backed by `notify_storage`, and `args` transfers to `run_thread` on success.
+    let spawn_result: Result<OwnedUvStorage, i32> = unsafe {
+        let init_rc = libuv::uv_async_init(loop_, notify_raw, thread_exit_cb);
+        if init_rc < 0 {
+            Err(init_rc)
+        } else {
+            // Leave libuv handle data NULL so `loop_gc` walk can safely close/free without `HandleData`.
+            libuv::uv_handle_set_data(notify_raw, ptr::null_mut());
+            let args = Box::into_raw(Box::new(ThreadStart {
+                code,
+                args: captured.args,
+                notify: notify_raw,
+            }));
+            let status = native_thread::uv_thread_create_ex(
+                &raw mut (*thread).tid,
+                (&raw const options).cast(),
+                run_thread,
+                args.cast(),
+            );
+            if status < 0 {
+                drop(Box::from_raw(args));
+                NOTIFICATIONS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(ThreadNotify {
+                        handle: notify_raw.addr(),
+                        thread: ptr::null_mut(),
+                        owner_l,
+                        thread_ref: NOREF,
+                        parent_refs: Vec::new(),
+                        _storage: notify_storage,
+                    });
+                libuv::uv_close(notify_raw, Some(thread_notify_close_cb));
+                Err(status)
+            } else {
+                Ok(notify_storage)
+            }
+        }
+    };
+    let notify_storage = match spawn_result {
+        Ok(storage) => storage,
+        Err(status) => {
             release_parent_refs(s, &captured.parent_refs);
-            NOTIFICATIONS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(ThreadNotify {
-                    handle: notify_raw.addr(),
-                    thread: ptr::null_mut(),
-                    owner_l: (*ctx).state,
-                    thread_ref: NOREF,
-                    parent_refs: Vec::new(),
-                    _storage: notify_storage,
-                });
-            libuv::uv_close(notify_raw, Some(thread_notify_close_cb));
             return s.push_error(status);
         }
-        s.push_value(-1);
-        let thread_ref = s.ref_registry();
+    };
+    s.push_value(-1);
+    let thread_ref = s.ref_registry();
 
-        NOTIFICATIONS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(ThreadNotify {
-                handle: notify_raw.addr(),
-                thread,
-                owner_l: (*ctx).state,
-                thread_ref,
-                parent_refs: captured.parent_refs,
-                _storage: notify_storage,
-            });
-    }
+    NOTIFICATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(ThreadNotify {
+            handle: notify_raw.addr(),
+            thread,
+            owner_l,
+            thread_ref,
+            parent_refs: captured.parent_refs,
+            _storage: notify_storage,
+        });
     1
 }
 
