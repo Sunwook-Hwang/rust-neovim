@@ -183,9 +183,18 @@ pub(crate) fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
     );
 }
 
-pub fn reovim_server_primary() -> *const u8 {
-    // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; returns borrowed NUL-terminated string.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_SEND_SERVER).cast_const() }
+pub(crate) fn with_server_primary<R>(f: impl FnOnce(&core::ffi::CStr) -> R) -> R {
+    // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; the returned NUL-terminated string
+    // remains valid for the duration of `f` (which only inspects bytes on the main thread).
+    let s = unsafe {
+        let ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_SEND_SERVER);
+        if ptr.is_null() {
+            c""
+        } else {
+            core::ffi::CStr::from_ptr(ptr.cast())
+        }
+    };
+    f(s)
 }
 
 pub(crate) fn reovim_server_primary_set(value: Option<&core::ffi::CStr>) {

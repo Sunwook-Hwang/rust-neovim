@@ -272,7 +272,7 @@ fn start(endpoint: Option<&CStr>) -> i32 {
             return result;
         }
         SERVERS.with(|s| s.borrow_mut().push(w, w_addr_cstr.to_owned()));
-        if *super::libuv_proc::retired::reovim_server_primary() == 0 {
+        if super::libuv_proc::retired::with_server_primary(|s| s.is_empty()) {
             set_primary();
         }
         0
@@ -340,16 +340,11 @@ fn stop(endpoint: Option<&CStr>, keep: bool) -> bool {
         );
         return false;
     };
-    // SAFETY: `w` was exclusively removed from `SERVERS` on the main thread;
-    // `reovim_server_primary()` returns a valid NUL-terminated C string.
-    let reset_primary = unsafe {
+    // SAFETY: `w` was exclusively removed from `SERVERS` on the main thread.
+    unsafe {
         socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
-        !keep
-            && target
-                == CStr::from_ptr(super::libuv_proc::retired::reovim_server_primary().cast())
-                    .to_bytes()
-    };
-    if reset_primary {
+    }
+    if !keep && super::libuv_proc::retired::with_server_primary(|s| target == s.to_bytes()) {
         set_primary();
     }
     true

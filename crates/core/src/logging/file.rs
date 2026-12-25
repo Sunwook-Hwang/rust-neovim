@@ -132,14 +132,10 @@ fn timestamp() -> Option<(Vec<u8>, i32)> {
 /// The names of the parent instance and of the server of this one, without their directories.
 fn identity() -> (Vec<u8>, Vec<u8>) {
     let parent = getenv_bytes(c"NVIM").unwrap_or_default();
-    // SAFETY: `v:servername` is a NUL-terminated string that lives until it is set again.
-    let server = unsafe {
-        CStr::from_ptr(crate::event::libuv_proc::retired::reovim_server_primary().cast())
-    };
-    (
-        path_tail_slice(&parent).to_vec(),
-        path_tail_slice(server.to_bytes()).to_vec(),
-    )
+    let server_tail = crate::event::libuv_proc::retired::with_server_primary(|server| {
+        path_tail_slice(server.to_bytes()).to_vec()
+    });
+    (path_tail_slice(&parent).to_vec(), server_tail)
 }
 
 fn write_record(file: Option<File>, record: &Record<'_>) -> bool {
