@@ -287,8 +287,7 @@ pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &L
     if !unsafe { (*slang_ptr).record_sounddone(good_bytes, score as i16) } {
         return;
     }
-    // SAFETY: `record_sounddone` finished mutating `sl_sounddone`; remaining accesses to `slang` are read-only.
-    let slang = unsafe { &*slang_ptr };
+    let slang = lp.slang();
 
     // Find the word nr in the soundfold tree.
     let sfwordnr = soundfold_find(slang, good_bytes);
