@@ -288,7 +288,8 @@ fn start_live(mut sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i3
             );
             if result == socket_host::ACCESS || result == socket_host::IN_USE {
                 let loop_ = legacy::handle_loop_owner(handle);
-                let mut stream_scratch = [0u64; 58];
+                let mut stream_scratch =
+                    [0u64; socket_host::READ_SIZE / core::mem::size_of::<u64>()];
                 let mut req_scratch = [0u64; 12];
                 let is_alive = stream::LiveStream::from_raw(stream_scratch.as_mut_ptr().cast())
                     .is_some_and(|st| {
@@ -333,14 +334,11 @@ fn start_live(mut sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i3
     }
     result
 }
-fn accept_live(sw: LiveSocketWatcher<'_>, s: *mut c_void) -> i32 {
+fn accept_live(sw: LiveSocketWatcher<'_>, st: stream::LiveStream<'_>) -> i32 {
     let parent = sw.read_field::<*mut c_void>(socket_host::STREAM);
-    // SAFETY: `sw` is a listening `SocketWatcher` and `s` is writable `Stream` storage.
-    let (st, status) = unsafe {
-        let Some(st) = stream::LiveStream::from_raw(s) else {
-            return socket_host::INVALID;
-        };
-        let client = st.uv_ptr();
+    let client = st.uv_ptr();
+    // SAFETY: `sw` is a listening `SocketWatcher` and `st` is live writable `Stream` storage.
+    let status = unsafe {
         let loop_ = legacy::handle_loop(sw.uv_ptr());
         if legacy::handle_kind(parent) == socket_host::TCP_TYPE {
             legacy::init_tcp(loop_, client);
@@ -352,12 +350,12 @@ fn accept_live(sw: LiveSocketWatcher<'_>, s: *mut c_void) -> i32 {
         if status != 0 {
             legacy::close_handle(client, None);
         }
-        (st, status)
+        status
     };
     if status != 0 {
         return status;
     }
-    stream::init_live(ptr::null_mut(), st, -1, st.uv_ptr());
+    stream::init_live(ptr::null_mut(), st, -1, client);
     0
 }
 fn close_live(sw: LiveSocketWatcher<'_>, cb: Option<Close>) {
@@ -633,7 +631,24 @@ pub unsafe extern "C" fn entry_socket_watcher_init(
 pub use entry_socket_watcher_init as reovim_event_socket_socket_watcher_init;
 
 export!(op_ret "socket_watcher_start", entry_socket_watcher_start, reovim_event_socket_socket_watcher_start, start_live, (backlog: i32, cb: Connection) -> i32, socket_host::INVALID);
-export!(op_ret "socket_watcher_accept", entry_socket_watcher_accept, reovim_event_socket_socket_watcher_accept, accept_live, (s: *mut c_void) -> i32, socket_host::INVALID);
+
+/// # Safety
+/// Retains Neovim's C `socket_watcher_accept` entry point contract.
+#[unsafe(export_name = "socket_watcher_accept")]
+pub unsafe extern "C" fn entry_socket_watcher_accept(w: *mut c_void, s: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a live initialized `SocketWatcher` and writable `Stream` storage.
+    let (Some(sw), Some(st)) = (unsafe {
+        (
+            LiveSocketWatcher::from_raw(w),
+            stream::LiveStream::from_raw(s),
+        )
+    }) else {
+        return socket_host::INVALID;
+    };
+    accept_live(sw, st)
+}
+pub use entry_socket_watcher_accept as reovim_event_socket_socket_watcher_accept;
+
 export!(op_void "socket_watcher_close", entry_socket_watcher_close, reovim_event_socket_socket_watcher_close, close_live, (cb: Option<Close>));
 
 /// # Safety
