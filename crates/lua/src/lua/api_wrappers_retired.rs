@@ -116,14 +116,14 @@ unsafe fn nlua_read_Boolean(state: *mut State, idx: i32) -> bool {
 
 #[cold]
 #[inline(never)]
-unsafe fn nlua_api_prologue_wrong_argc(nargs: i32, err: *mut ApiError) -> bool {
-    // SAFETY: `err` is a valid ApiError pointer.
+fn nlua_api_prologue_wrong_argc(nargs: i32, err: &mut ApiError) -> bool {
+    let fmt = if nargs == 1 {
+        c"Expected %d argument"
+    } else {
+        c"Expected %d arguments"
+    };
+    // SAFETY: `err` is a live mutable reference and `fmt` matches the single `i32` argument.
     unsafe {
-        let fmt = if nargs == 1 {
-            c"Expected %d argument"
-        } else {
-            c"Expected %d arguments"
-        };
         api_set_error(err, 1, fmt.as_ptr().cast(), nargs);
     }
     false
@@ -190,18 +190,19 @@ impl Drop for ActiveLstateGuard {
 
 #[cold]
 #[inline(never)]
-unsafe fn nlua_api_prologue_flags_slow(
-    lstate: *mut State,
-    api_name: *const u8,
+fn nlua_api_prologue_flags_slow(
+    lua: LuaStack,
+    api_name: &core::ffi::CStr,
     flags: u8,
-    err: *mut ApiError,
+    err: &mut ApiError,
 ) -> bool {
-    // SAFETY: Valid Lua state, static NUL-terminated `api_name`, and valid `ApiError` pointer.
+    if (flags & 1) != 0 && !nlua_is_deferred_safe() {
+        let name = api_name.to_string_lossy();
+        lua.raise_fast_api_disabled(&name);
+    }
+    // SAFETY: `err` is a live mutable reference, `textlock` is thread-confined on the main
+    // editor thread, and both error message pointers are static NUL-terminated C strings.
     unsafe {
-        if (flags & 1) != 0 && !nlua_is_deferred_safe() {
-            let name = core::ffi::CStr::from_ptr(api_name.cast()).to_string_lossy();
-            LuaStack::from_raw(lstate).raise_fast_api_disabled(&name);
-        }
         if (flags & 2) != 0 && text_locked() {
             api_set_error(err, 0, c"%s".as_ptr().cast(), get_text_locked_msg());
             return false;
@@ -231,16 +232,17 @@ unsafe fn nlua_api_prologue(
     // SAFETY: Called from generated `nlua_api_*` wrappers on the main editor thread with valid
     // Lua state, `ApiError` pointer, and static NUL-terminated `api_name`.
     unsafe {
-        if LuaStack::from_raw(lstate).get_top() != nargs {
-            return nlua_api_prologue_wrong_argc(nargs, err);
+        let lua = LuaStack::from_raw(lstate);
+        if lua.get_top() != nargs {
+            return nlua_api_prologue_wrong_argc(nargs, &mut *err);
         }
-        if flags != 0 {
-            if (flags & 1) != 0 && !nlua_is_deferred_safe() {
-                return nlua_api_prologue_flags_slow(lstate, api_name, flags, err);
-            }
-            if (flags & 6) != 0 {
-                return nlua_api_prologue_flags_slow(lstate, api_name, flags, err);
-            }
+        if flags != 0 && (((flags & 1) != 0 && !nlua_is_deferred_safe()) || (flags & 6) != 0) {
+            return nlua_api_prologue_flags_slow(
+                lua,
+                core::ffi::CStr::from_ptr(api_name.cast()),
+                flags,
+                &mut *err,
+            );
         }
     }
     true
@@ -248,24 +250,22 @@ unsafe fn nlua_api_prologue(
 
 #[cold]
 #[inline(never)]
-unsafe fn nlua_api_error_cold(lstate: *mut State, err: *mut ApiError, err_param: *const u8) -> i32 {
-    // SAFETY: Valid Lua state, `ApiError` with `kind != -1`, and optional static `err_param`.
-    let (lua, msg) = unsafe {
-        let lua = LuaStack::from_raw(lstate);
+fn nlua_api_error_cold(lua: LuaStack, err: &mut ApiError, err_param: Option<&[u8]>) -> i32 {
+    // SAFETY: `err.message` is null or a valid NUL-terminated heap string; `api_clear_error`
+    // frees it and resets `err.kind = -1`.
+    let msg = unsafe {
         // The message may quote the caller's own bytes, which need not be UTF-8.
-        let raw_msg = if (*err).message.is_null() {
+        let raw_msg = if err.message.is_null() {
             &[]
         } else {
-            core::ffi::CStr::from_ptr((*err).message.cast()).to_bytes()
+            core::ffi::CStr::from_ptr(err.message.cast()).to_bytes()
         };
-        let formatted = if !err_param.is_null() {
-            let param = core::ffi::CStr::from_ptr(err_param.cast()).to_bytes();
-            [b"Invalid '", param, b"': ", raw_msg].concat()
-        } else {
-            raw_msg.to_vec()
+        let formatted = match err_param {
+            Some(param) => [b"Invalid '", param, b"': ", raw_msg].concat(),
+            None => raw_msg.to_vec(),
         };
         api_clear_error(err);
-        (lua, formatted)
+        formatted
     };
     lua.raise_error(&msg);
 }
@@ -285,7 +285,12 @@ unsafe fn nlua_api_finish(
             crate::allocation::reovim_arena_mem_free(crate::allocation::reovim_arena_finish(arena));
         }
         if (*err).kind != -1 {
-            return nlua_api_error_cold(lstate, err, err_param);
+            let param = if err_param.is_null() {
+                None
+            } else {
+                Some(core::ffi::CStr::from_ptr(err_param.cast()).to_bytes())
+            };
+            return nlua_api_error_cold(LuaStack::from_raw(lstate), &mut *err, param);
         }
         ret_count
     }
@@ -323,6 +328,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_list_runtime_paths(lstate: *mut State)
             kind: -1,
             message: core::ptr::null_mut(),
         };
+        let lua = LuaStack::from_raw(lstate);
         if !nlua_api_prologue(
             lstate,
             0,
@@ -330,9 +336,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_list_runtime_paths(lstate: *mut State)
             1,
             &mut err,
         ) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
-        let lua = LuaStack::from_raw(lstate);
         lua.create_table(16, 0);
         let mut ctx = LuaRtpCtx { lua, idx: 1 };
         let _active = ActiveLstateGuard::enter(lstate);
@@ -343,7 +348,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_list_runtime_paths(lstate: *mut State)
         );
         drop(_active);
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
         1
     }
@@ -385,6 +390,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
             kind: -1,
             message: core::ptr::null_mut(),
         };
+        let lua = LuaStack::from_raw(lstate);
         if !nlua_api_prologue(
             lstate,
             2,
@@ -392,13 +398,12 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
             1,
             &mut err,
         ) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
         let mut opts = reovim_ui::api::autocmd::GroupOptions {
             present: 0,
             clear: false,
         };
-        let lua = LuaStack::from_raw(lstate);
         if lua.type_at(1) == LUA_TSTRING && try_parse_augroup_opts(lua, 2, &mut opts) {
             let name_bytes = lua.bytes_at(1);
             let _active = ActiveLstateGuard::enter(lstate);
@@ -413,7 +418,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
             );
             drop(_active);
             if err.kind != -1 {
-                return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+                return nlua_api_error_cold(lua, &mut err, None);
             }
             lua.push_number(ret as f64);
             return 1;
@@ -465,14 +470,14 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_mode(lstate: *mut State) -> i32 {
             kind: -1,
             message: core::ptr::null_mut(),
         };
+        let lua = LuaStack::from_raw(lstate);
         if !nlua_api_prologue(lstate, 0, c"nvim_get_mode".as_ptr().cast(), 0, &mut err) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
         let mut text = [0u8; 8];
         reovim_edit::input::state::reovim_get_mode(text.as_mut_ptr());
         let blocking = reovim_edit::input::os::reovim_input_blocking();
         let mode_len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-        let lua = LuaStack::from_raw(lstate);
         lua.create_table(0, 2);
         lua.push_bytes(b"mode");
         lua.push_bytes(&text[..mode_len]);
@@ -491,10 +496,10 @@ unsafe extern "C-unwind" fn nlua_api_nvim_list_bufs(lstate: *mut State) -> i32 {
             kind: -1,
             message: core::ptr::null_mut(),
         };
-        if !nlua_api_prologue(lstate, 0, c"nvim_list_bufs".as_ptr().cast(), 1, &mut err) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
-        }
         let lua = LuaStack::from_raw(lstate);
+        if !nlua_api_prologue(lstate, 0, c"nvim_list_bufs".as_ptr().cast(), 1, &mut err) {
+            return nlua_api_error_cold(lua, &mut err, None);
+        }
         lua.create_table(8, 0);
         let mut idx: i32 = 1;
         let mut b = *crate::value::window::host::first_buffer();
@@ -519,6 +524,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_add_highlight(lstate: *mut State) 
             kind: -1,
             message: core::ptr::null_mut(),
         };
+        let lua = LuaStack::from_raw(lstate);
         if !nlua_api_prologue(
             lstate,
             6,
@@ -526,39 +532,39 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_add_highlight(lstate: *mut State) 
             1,
             &mut err,
         ) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
         let col_end = nlua_read_Integer(lstate, 6, &mut err);
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, c"col_end".as_ptr().cast());
+            return nlua_api_error_cold(lua, &mut err, Some(b"col_end"));
         }
         let col_start = nlua_read_Integer(lstate, 5, &mut err);
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, c"col_start".as_ptr().cast());
+            return nlua_api_error_cold(lua, &mut err, Some(b"col_start"));
         }
         let line = nlua_read_Integer(lstate, 4, &mut err);
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, c"line".as_ptr().cast());
+            return nlua_api_error_cold(lua, &mut err, Some(b"line"));
         }
         let hl_group = nlua_read_String(lstate, 3, &mut err);
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, c"hl_group".as_ptr().cast());
+            return nlua_api_error_cold(lua, &mut err, Some(b"hl_group"));
         }
         let ns = nlua_read_Integer(lstate, 2, &mut err);
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, c"ns_id".as_ptr().cast());
+            return nlua_api_error_cold(lua, &mut err, Some(b"ns_id"));
         }
         let buf = nlua_read_handle(lstate, 1, &mut err);
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, c"buffer".as_ptr().cast());
+            return nlua_api_error_cold(lua, &mut err, Some(b"buffer"));
         }
         let ret = reovim_ui::api::deprecated::entry_nvim_buf_add_highlight(
             buf, ns, hl_group, line, col_start, col_end, &mut err,
         );
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
-        LuaStack::from_raw(lstate).push_number(ret as f64);
+        lua.push_number(ret as f64);
         1
     }
 }
@@ -631,10 +637,10 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
             kind: -1,
             message: core::ptr::null_mut(),
         };
-        if !nlua_api_prologue(lstate, 3, c"nvim_echo".as_ptr().cast(), 1, &mut err) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
-        }
         let lua = LuaStack::from_raw(lstate);
+        if !nlua_api_prologue(lstate, 3, c"nvim_echo".as_ptr().cast(), 1, &mut err) {
+            return nlua_api_error_cold(lua, &mut err, None);
+        }
         let mut opts = empty_echo_options();
         if lua.type_at(1) == LUA_TTABLE
             && lua.type_at(2) == LUA_TBOOLEAN
@@ -726,7 +732,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
                         reovim_ui::api::vim::nvim_echo(chunks_arr, history, &opts, &mut err);
                     drop(_active);
                     if err.kind != -1 {
-                        return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+                        return nlua_api_error_cold(lua, &mut err, None);
                     }
                     match ret.kind {
                         0 => lua.push_nil(),
@@ -783,6 +789,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut Stat
             kind: -1,
             message: core::ptr::null_mut(),
         };
+        let lua = LuaStack::from_raw(lstate);
         if !nlua_api_prologue(
             lstate,
             0,
@@ -790,9 +797,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut Stat
             1,
             &mut err,
         ) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
-        let lua = LuaStack::from_raw(lstate);
         lua.check_stack(32);
         let base = lua.get_top();
         // Pin outer table at `base + 1` so we can simply `lua.set_top(base + 1)` at exit.
@@ -953,11 +959,10 @@ fn set_empty_dict_metatable(lua: LuaStack) {
     lua.set_metatable(-2);
 }
 
-unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
-    // SAFETY: Caller verified `lstate` is valid and `buffer` is null or a valid `buf_T*`.
-    // Pushes one Lua table onto `lstate` using 15 stack-pinned field keys and `lua_rawset`.
+unsafe fn push_commands_dict(lua: LuaStack, buffer: *mut c_void) {
+    // SAFETY: Caller verified `buffer` is null or a valid `buf_T*`.
+    // Pushes one Lua table onto `lua` using 15 stack-pinned field keys and `lua_rawset`.
     unsafe {
-        let lua = LuaStack::from_raw(lstate);
         lua.check_stack(32);
         let base = lua.get_top();
         let count = reovim_features::completion::metadata::commands_count(buffer);
@@ -1041,7 +1046,7 @@ unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
             // preview
             if v.preview_ref != -2 {
                 lua.push_value(k_base + 7);
-                super::executor::retired::nlua_pushref(lstate, v.preview_ref);
+                super::executor::retired::nlua_pushref(lua.as_ptr(), v.preview_ref);
                 lua.raw_set(-3);
             }
 
@@ -1051,12 +1056,12 @@ unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
                 let copied = crate::script::copy_ref(engine, v.native_ref);
                 let mut obj = crate::script::api_object::script_ref_object(engine, copied);
                 lua.push_value(k_base + 8);
-                nlua_push_Object(lstate, &mut obj, 3);
+                nlua_push_Object(lua.as_ptr(), &mut obj, 3);
                 lua.raw_set(-3);
                 api_luarefs_free_object(obj);
             } else if v.lua_ref != -2 {
                 lua.push_value(k_base + 8);
-                super::executor::retired::nlua_pushref(lstate, v.lua_ref);
+                super::executor::retired::nlua_pushref(lua.as_ptr(), v.lua_ref);
                 lua.raw_set(-3);
             }
 
@@ -1074,7 +1079,7 @@ unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
             // complete
             if v.completion_ref != -2 {
                 lua.push_value(k_base + 10);
-                super::executor::retired::nlua_pushref(lstate, v.completion_ref);
+                super::executor::retired::nlua_pushref(lua.as_ptr(), v.completion_ref);
                 lua.raw_set(-3);
             } else if !v.complete_name.is_null() {
                 lua.push_value(k_base + 10);
@@ -1147,12 +1152,13 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_commands(lstate: *mut State) -> i3
             kind: -1,
             message: core::ptr::null_mut(),
         };
+        let lua = LuaStack::from_raw(lstate);
         if !nlua_api_prologue(lstate, 1, c"nvim_get_commands".as_ptr().cast(), 1, &mut err) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
         let mut builtin = false;
-        if try_parse_get_commands_opts(LuaStack::from_raw(lstate), 1, &mut builtin) && !builtin {
-            push_commands_dict(lstate, core::ptr::null_mut());
+        if try_parse_get_commands_opts(lua, 1, &mut builtin) && !builtin {
+            push_commands_dict(lua, core::ptr::null_mut());
             return 1;
         }
         let mut arena = Arena {
@@ -1193,6 +1199,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
             kind: -1,
             message: core::ptr::null_mut(),
         };
+        let lua = LuaStack::from_raw(lstate);
         if !nlua_api_prologue(
             lstate,
             2,
@@ -1200,9 +1207,8 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
             1,
             &mut err,
         ) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
-        let lua = LuaStack::from_raw(lstate);
         let mut builtin = false;
         if lua.type_at(1) == LUA_TNUMBER && try_parse_get_commands_opts(lua, 2, &mut builtin) {
             let num = lua.to_number(1);
@@ -1210,7 +1216,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
                 let handle = num as i32;
                 if handle == -1 {
                     if !builtin {
-                        push_commands_dict(lstate, core::ptr::null_mut());
+                        push_commands_dict(lua, core::ptr::null_mut());
                         return 1;
                     }
                     // `handle == -1` with `builtin == true` falls through to `entry_nvim_buf_get_commands`
@@ -1219,13 +1225,13 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
                     let buf =
                         crate::api::helpers::reovim_api_find_buffer_by_handle(handle, &mut err);
                     if buf.is_null() {
-                        return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+                        return nlua_api_error_cold(lua, &mut err, None);
                     }
                     if builtin {
                         lua.create_table(0, 0);
                         set_empty_dict_metatable(lua);
                     } else {
-                        push_commands_dict(lstate, buf);
+                        push_commands_dict(lua, buf);
                     }
                     return 1;
                 }
@@ -1275,6 +1281,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_set_current_buf(lstate: *mut State) ->
             kind: -1,
             message: core::ptr::null_mut(),
         };
+        let lua = LuaStack::from_raw(lstate);
         if !nlua_api_prologue(
             lstate,
             1,
@@ -1282,17 +1289,17 @@ unsafe extern "C-unwind" fn nlua_api_nvim_set_current_buf(lstate: *mut State) ->
             3,
             &mut err,
         ) {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
         let buf = nlua_read_handle(lstate, 1, &mut err);
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, c"buf".as_ptr().cast());
+            return nlua_api_error_cold(lua, &mut err, Some(b"buf"));
         }
         let _active = ActiveLstateGuard::enter(lstate);
         reovim_ui::api::vim::nvim_set_current_buf(buf, &mut err);
         drop(_active);
         if err.kind != -1 {
-            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            return nlua_api_error_cold(lua, &mut err, None);
         }
         0
     }
