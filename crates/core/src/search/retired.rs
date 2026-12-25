@@ -402,18 +402,17 @@ pub fn last_char() -> &'static AtomicU8 {
 pub fn char_bytes() -> *mut u8 {
     lastc_bytes.with(|cell| cell.as_ptr().cast())
 }
-pub(super) fn set_last_char_bytes(bytes: &[u8]) {
+/// Keeps the bytes of one character and gives their number. The last byte of the buffer stays NUL;
+/// what an earlier, longer character left behind the new one stays too, as in nvim.
+pub(super) fn set_last_char_bytes(character: &[u8]) -> usize {
     lastc_bytes.with_borrow_mut(|buf| {
-        if bytes.is_empty() {
+        if character.is_empty() {
             buf.fill(0);
-        } else {
-            let n = bytes.len().min(buf.len());
-            buf[..n].copy_from_slice(&bytes[..n]);
         }
-    });
-}
-pub(super) fn clear_last_char_bytes() {
-    lastc_bytes.with_borrow_mut(|buf| buf.fill(0));
+        let n = character.len().min(buf.len() - 1);
+        buf[..n].copy_from_slice(&character[..n]);
+        n
+    })
 }
 pub(super) fn set_last_char_from_code(c: i32) -> i32 {
     lastc_bytes.with_borrow_mut(|buf| crate::unicode::char2bytes_slice(c, buf) as i32)
@@ -670,7 +669,7 @@ mod tests {
     fn last_char_utf8_encoding_and_slice_round_trip() {
         let saved: [u8; 33] = lastc_bytes.with_borrow(|buf| *buf);
 
-        clear_last_char_bytes();
+        assert_eq!(set_last_char_bytes(b""), 0);
         with_last_char_bytes(4, |bytes| assert_eq!(bytes, &[0, 0, 0, 0]));
 
         let ascii_len = set_last_char_from_code(i32::from(b'a'));
@@ -693,6 +692,8 @@ mod tests {
         with_last_char_bytes(2, |bytes| assert_eq!(bytes, b"xy"));
         set_last_char_bytes(b"");
         with_last_char_bytes(2, |bytes| assert_eq!(bytes, &[0, 0]));
+        assert_eq!(set_last_char_bytes(&[b'z'; 40]), 32);
+        with_last_char_bytes(33, |bytes| assert_eq!(bytes[31..], [b'z', 0]));
 
         lastc_bytes.with_borrow_mut(|buf| *buf = saved);
     }

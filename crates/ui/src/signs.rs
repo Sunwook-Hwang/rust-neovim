@@ -683,12 +683,13 @@ pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) ->
             .iter()
             .enumerate()
         {
-            if let Some(tv) = d.find(key)
-                && let Some(bytes) =
-                    value::ValueRef::from_value(tv.as_raw()).str_bytes(&mut attr_bufs[i])
-            {
-                attrs[i] = Some(bytes.to_vec());
-            }
+            // A value that has no text gives an error message and counts as "".
+            attrs[i] = d.find(key).map(|tv| {
+                value::ValueRef::from_value(tv.as_raw())
+                    .str_bytes(&mut attr_bufs[i])
+                    .unwrap_or(b"")
+                    .to_vec()
+            });
         }
     }
     let priority = dict_ref.map_or(-1, |d| d.get_number_def(b"priority", -1) as i32);

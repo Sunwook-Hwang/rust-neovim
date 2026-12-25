@@ -205,14 +205,11 @@ fn restore_last_search_pattern() {
     );
 }
 export_safe_abi!(reovim_restore_last_search_pattern,restore_last_search_pattern,() -> ());
-fn set_last_csearch_bytes(c: i32, bytes: &[u8], len: i32) {
+/// Keeps `character`, the bytes of one character, for the commands that repeat `f` and `t`.
+fn set_last_csearch_bytes(c: i32, character: &[u8]) {
     retired::last_char().store(c as u8, core::sync::atomic::Ordering::Relaxed);
-    retired::char_len().store(len, core::sync::atomic::Ordering::Relaxed);
-    if len != 0 {
-        retired::set_last_char_bytes(bytes);
-    } else {
-        retired::clear_last_char_bytes();
-    }
+    let len = retired::set_last_char_bytes(character);
+    retired::char_len().store(len as i32, core::sync::atomic::Ordering::Relaxed);
 }
 /// # Safety
 /// `s` must be readable for `len` bytes when `len != 0` on the editor main thread.
@@ -223,7 +220,7 @@ pub unsafe fn reovim_set_last_csearch(c: i32, s: *mut u8, len: i32) {
     } else {
         &[]
     };
-    set_last_csearch_bytes(c, bytes, len);
+    set_last_csearch_bytes(c, bytes);
 }
 fn apply_last_search_pat(
     pat_bytes: &[u8],
@@ -4096,12 +4093,11 @@ fn set_char_search_from_args(eval_args: crate::value::EvalArgs<'_>) {
         return;
     };
     let mut number_buffer = [0u8; 65];
-    if let Some(val) = dict.find_value(b"char")
-        && let Some(bytes) = val.str_bytes(&mut number_buffer)
-    {
-        let code = decode_utf8_char(bytes);
-        let len = cluster_len(bytes) as i32;
-        set_last_csearch_bytes(code, bytes, len);
+    if let Some(val) = dict.find_value(b"char") {
+        // A value that has no text gives an error message and counts as "".
+        let bytes = val.str_bytes(&mut number_buffer).unwrap_or(b"");
+        let len = cluster_len(bytes);
+        set_last_csearch_bytes(decode_utf8_char(bytes), bytes.get(..len).unwrap_or(bytes));
     }
     for (key, until) in [(b"forward".as_slice(), false), (b"until".as_slice(), true)] {
         if let Some(val) = dict.find_value(key) {

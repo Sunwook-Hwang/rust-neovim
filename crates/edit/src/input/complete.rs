@@ -4356,8 +4356,12 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
         }
         let allow_duplicate = dref.get_number_or(b"dup", 0) != 0;
         let empty = dref.get_number_or(b"empty", 0) != 0;
-        if dref.get_number(b"equal").is_some_and(|n| n != 0) {
-            flags |= 8;
+        // Read as text before it is read as a number: a List gives E730.
+        if let Some(value) = dref.find_value(b"equal") {
+            value.str_bytes(&mut numbuf);
+            if value.number_checked().is_some_and(|n| n != 0) {
+                flags |= 8;
+            }
         }
         if word_val.is_none() || (!empty && word_range.1 == 0) {
             host::clear_tv(&mut user_data);
