@@ -514,10 +514,6 @@ pub const COMPLETION_TITLE_HIGHLIGHT: i32 = 23;
 pub const SEARCH_VALID_CURSOR: usize = 544;
 /// `EXPAND_SIGN`
 pub const COMPLETION_SIGN_TYPE: i32 = 34;
-/// `offsetof(exarg_T,ea_getline)`
-pub const SCRIPT_GETLINE: usize = 168;
-/// `offsetof(exarg_T,skip)`
-pub const SCRIPT_SKIP: usize = 72;
 /// `REMAP_NONE`
 pub const CMDLINE_REMAP_NONE: i32 = -1;
 /// `offsetof(buf_T,b_p_ep)`

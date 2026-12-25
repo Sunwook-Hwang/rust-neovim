@@ -3511,15 +3511,15 @@ safe_export!(reovim_may_add_char_to_search, (first:i32,character:*mut i32,state:
 });
 
 safe_export!(reovim_script_get, (command:*mut c_void,length:*mut usize) -> *mut u8, {
-    let text = load::<*mut u8>(command,crate::value::window::EX_ARGUMENT);
+    let record = &*command.cast::<crate::value::abi_types::Exarg>();
+    let (text, skip, has_source) = (record.arg, record.skip != 0, record.source.get().is_some());
     let text_bytes = bytes(text);
-    if !text_bytes.starts_with(b"<<") || load::<*const c_void>(command,crate::options::SCRIPT_GETLINE).is_null() {
+    if !text_bytes.starts_with(b"<<") || !has_source {
         *length = text_bytes.len();
-        return if load::<i32>(command,crate::options::SCRIPT_SKIP) != 0 { ptr::null_mut() } else { copy_text(text) };
+        return if skip { ptr::null_mut() } else { copy_text(text) };
     }
     let list = crate::options::host::script_heredoc(command,text.add(2),true);
     let Some(list_ref) = ListRef::from_ptr(list) else { return ptr::null_mut(); };
-    let skip = load::<i32>(command, crate::options::SCRIPT_SKIP) != 0;
     let mut buf: Vec<u8> = Vec::new();
     if !skip {
         let mut temporary = [0u8; 65];
