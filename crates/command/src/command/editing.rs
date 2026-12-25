@@ -22,8 +22,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem,
-    ptr::{self, NonNull},
+    mem, ptr,
 };
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
@@ -261,31 +260,9 @@ pub fn reovim_do_exmode() {
         reovim_base::editor_globals::set_msg_scroll(saved);
     }
 }
-/// A file name the search for `:find` allocated.
-struct FoundFile(NonNull<u8>);
-
-impl FoundFile {
-    /// The name with its NUL.
-    fn text_mut(&mut self) -> &mut [u8] {
-        // SAFETY: The name is owned, writable and NUL-terminated.
-        unsafe {
-            let len = CStr::from_ptr(self.0.as_ptr().cast())
-                .to_bytes_with_nul()
-                .len();
-            core::slice::from_raw_parts_mut(self.0.as_ptr(), len)
-        }
-    }
-}
-
-impl Drop for FoundFile {
-    fn drop(&mut self) {
-        // SAFETY: The name is owned and freed once.
-        unsafe { reovim_xfree(self.0.as_ptr().cast()) };
-    }
-}
-
 /// Match number `nth` of the argument in 'findfunc' or 'path'. A failure is reported.
-fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<FoundFile> {
+/// Returns the NUL-terminated path bytes owned as a `Vec<u8>`.
+fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<Vec<u8>> {
     let name = if reovim_features::completion::findfunc_is_set() {
         let count = if e.addr_count > 0 { e.line2 } else { 1 };
         findfunc_file(e.arg(), count)
@@ -320,7 +297,16 @@ fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<FoundFile> {
             name
         }
     };
-    NonNull::new(name).map(FoundFile)
+    if name.is_null() {
+        return None;
+    }
+    // SAFETY: `name` is an owned NUL-terminated allocation from `findfunc_file` or `find_file_in_path`, freed once here.
+    let owned = unsafe {
+        let bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul().to_vec();
+        reovim_xfree(name.cast());
+        bytes
+    };
+    Some(owned)
 }
 
 pub(crate) fn reovim_ex_find(e: &mut ExCommand<'_>) {
@@ -329,7 +315,7 @@ pub(crate) fn reovim_ex_find(e: &mut ExCommand<'_>) {
     }
     let nth = if e.addr_count > 0 { e.line2 } else { 1 };
     if let Some(mut file) = find_command_file(e, nth) {
-        e.with_arg(file.text_mut(), |e| edit_command(e, ptr::null_mut()));
+        e.with_arg(&mut file, |e| edit_command(e, ptr::null_mut()));
     }
 }
 pub(crate) fn reovim_ex_preview_edit(e: &mut ExCommand<'_>) {
@@ -539,7 +525,7 @@ pub(crate) fn reovim_ex_splitview(e: &mut ExCommand<'_>) {
     let open = if tab { open_in_tab } else { open_in_split };
     if matches_command(e.cmdidx, &[31, 30]) {
         if let Some(mut file) = find_command_file(e, 1) {
-            e.with_arg(file.text_mut(), |e| open(e, old));
+            e.with_arg(&mut file, |e| open(e, old));
         }
     } else {
         open(e, old);
