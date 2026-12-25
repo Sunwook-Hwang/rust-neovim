@@ -459,9 +459,7 @@ pub fn pipe_open(id: PipeId, fd: i32) -> UvResult<()> {
 }
 
 pub fn pipe_bind(id: PipeId, name: &CStr) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    // SAFETY: the registry retains the live pipe, and bind borrows the name for this call.
-    status(unsafe { ffi::uv_pipe_bind2(handle, name.as_ptr().cast(), name.to_bytes().len(), 0) })
+    pipe_bind2(id, name.to_bytes(), 0)
 }
 
 fn connect_pipe(id: PipeId, name: &CStr, flags: u32, completion: Completion) -> UvResult<()> {
