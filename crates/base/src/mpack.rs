@@ -1325,6 +1325,7 @@ mod tests {
             pos += step;
             while !slice.is_empty() {
                 let (st, n, tok) = read_slice(&mut reader, slice);
+                let consumed = &slice[..n];
                 slice = &slice[n..];
                 if st == MPACK_EOF {
                     break;
@@ -1366,13 +1367,10 @@ mod tests {
                         }
                     }
                     MPACK_TOKEN_CHUNK => {
-                        // SAFETY: `read_slice` set `chunk_ptr` into the live `slice` with `tok.length` bytes.
-                        let chunk = unsafe {
-                            core::slice::from_raw_parts(tok.data.chunk_ptr, tok.length as usize)
-                        };
+                        assert_eq!(tok.length as usize, consumed.len());
                         let (rem, buf) = cur_bytes.as_mut().expect("chunk without header");
-                        buf.extend_from_slice(chunk);
-                        *rem -= chunk.len();
+                        buf.extend_from_slice(consumed);
+                        *rem -= consumed.len();
                         if *rem == 0 {
                             let (_, done) = cur_bytes.take().unwrap();
                             events.push(DecodedEvent::Bytes(done));

@@ -13,7 +13,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::editor_globals::SharedCStr;
+use reovim_base::{editor_globals::SharedCStr, typed_refs::LiveBuffer};
 fn borrowed(text: Option<&CStr>) -> ApiString {
     match text {
         None => ApiString {
@@ -237,18 +237,13 @@ pub(super) fn stack_entry() -> *mut u8 {
     }
 }
 #[inline]
-fn match_pattern(pat: &mut Pattern, fname: *mut u8, short: *mut u8, tail: *mut u8) -> bool {
-    // SAFETY: `pat` is a live `Pattern` with `len` pattern bytes; each path pointer is null or a
-    // NUL-terminated string that outlives the call.
-    let (pat_bytes, fname, short, tail) = unsafe {
-        let path = |p: *mut u8| (!p.is_null()).then(|| CStr::from_ptr(p.cast()));
-        (
-            core::slice::from_raw_parts(pat.pattern, pat.len as usize),
-            path(fname),
-            path(short),
-            path(tail),
-        )
-    };
+fn match_pattern(
+    pat: &mut Pattern,
+    pat_bytes: &[u8],
+    fname: Option<&CStr>,
+    short: Option<&CStr>,
+    tail: Option<&CStr>,
+) -> bool {
     let ic = reovim_base::live_state::file_ignore_case();
     let whole_path = pat.allow_dirs > 0;
     if pat.allow_dirs < 0 {
@@ -300,6 +295,9 @@ pub(super) fn next(apc: &mut ActiveCommand) {
     // SAFETY: Main-thread autocmd execution with live `ActiveCommand` and `COMMANDS` table.
     unsafe {
         let entry = stack_entry();
+        let fname = super::groups::opt_cstr(apc.filename);
+        let short = super::groups::opt_cstr(apc.shortname);
+        let tail = super::groups::opt_cstr(apc.tail);
         let found = registry::with_event_commands(apc.event, |commands| {
             debug_assert!(apc.size <= commands.len());
             let mut i = apc.index;
@@ -315,7 +313,9 @@ pub(super) fn next(apc: &mut ActiveCommand) {
                         continue;
                     }
                     let matches = if (*pat).buffer == 0 {
-                        match_pattern(&mut *pat, apc.filename, apc.shortname, apc.tail)
+                        let pat_bytes =
+                            core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
+                        match_pattern(&mut *pat, pat_bytes, fname, short, tail)
                     } else {
                         (*pat).buffer == apc.buffer
                     };
@@ -582,17 +582,18 @@ fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
             super::retired::forward_slash(fname);
             short
         };
-        let target_buf = if buf.is_null() {
-            None
-        } else {
-            Some(*field::<i32>(buf, super::BUFFER_NUMBER))
-        };
+        let fname_cstr = super::groups::opt_cstr(fname);
+        let short_cstr = super::groups::opt_cstr(short);
+        let tail_cstr = super::groups::opt_cstr(tail);
+        let target_buf = LiveBuffer::from_raw(buf).map(LiveBuffer::number);
         let result = registry::with_event_commands(event, |commands| {
             commands.iter().any(|ac| {
                 let pat = ac.pattern;
                 !pat.is_null()
                     && if (*pat).buffer == 0 {
-                        match_pattern(&mut *pat, fname, short, tail)
+                        let pat_bytes =
+                            core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
+                        match_pattern(&mut *pat, pat_bytes, fname_cstr, short_cstr, tail_cstr)
                     } else {
                         target_buf.is_some_and(|n| (*pat).buffer == n)
                     }
@@ -604,16 +605,19 @@ fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
         result
     }
 }
-macro_rules! export {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Host/editor states and input pointers follow Native active autocommand lifetime rules.
-pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{$body}}
- };
+
+/// # Safety
+/// `cookie` must point to a live `ActiveCommand` for the duration of the call.
+pub unsafe fn reovim_autocmd_getnext(
+    _c: i32,
+    cookie: *mut c_void,
+    _indent: i32,
+    _concat: bool,
+    _h: *const c_void,
+) -> *mut u8 {
+    // SAFETY: Caller guarantees `cookie` is a valid `ActiveCommand` pointer.
+    getnext(unsafe { &mut *cookie.cast() })
 }
-export!(reovim_autocmd_next,(apc:*mut ActiveCommand)->(),{next(&mut *apc)});
-export!(reovim_autocmd_callback,(ac:*const Command,apc:*const ActiveCommand)->bool,{callback(&mut callback_snapshot(&*ac),&*apc)});
-export!(reovim_autocmd_getnext,(_c:i32,cookie:*mut c_void,_indent:i32,_concat:bool)->*mut u8,{getnext(&mut *cookie.cast())});
 pub fn reovim_autocmd_has_match(
     event: i32,
     short: *mut u8,
