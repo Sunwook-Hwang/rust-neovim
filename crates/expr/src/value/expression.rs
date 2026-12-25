@@ -72,7 +72,7 @@ impl ExpressionFrame {
     }
     #[inline]
     fn clear_var(&self, which: usize) {
-        self.with_var(which, clear_val);
+        self.with_var(which, release);
     }
 }
 /// Safe `const` unknown `Value` (replaces `MaybeUninit::<Value>::uninit()`).
@@ -2270,6 +2270,23 @@ fn filter_map_one_str<const MODE: i32>(
     e.set_var_string_bytes(1, cluster_bytes);
     filter_map_eval_body::<MODE>(e, expr, newtv, remove)
 }
+/// Releases what `value` owns. A number or the like, which most values here are, owns nothing and
+/// stays what it is: nobody reads the value again but for its kind.
+#[inline]
+fn release(value: &mut Value) {
+    if !matches!(value.kind, UNKNOWN | NUMBER | FLOAT | BOOL | SPECIAL) {
+        value.clear();
+    }
+}
+/// Evaluates `expr` for `v:key` and `v:val`. Only a function gets the two as arguments.
+#[inline]
+fn eval_with_vars(e: &ExpressionFrame, expr: &mut Value, ret: &mut Value) -> bool {
+    if matches!(expr.kind, FUNC | PARTIAL) {
+        let mut argv = [e.read_var(0), e.read_var(1), empty_value()];
+        return eval_expr(expr, false, &mut argv, ret);
+    }
+    crate::value::expression::evaluator::eval_text_of(expr, ret)
+}
 #[inline(always)]
 fn filter_map_eval_body<const MODE: i32>(
     e: &ExpressionFrame,
@@ -2288,8 +2305,7 @@ fn filter_map_eval_body<const MODE: i32>(
         );
         reovim_base::editor_globals::did_emsg() == 0
     } else {
-        let mut argv = [e.read_var(0), e.read_var(1), empty_value()];
-        if !eval_expr(expr, false, &mut argv, newtv) {
+        if !eval_with_vars(e, expr, newtv) {
             false
         } else if MODE == 0 {
             let (number, error) = match newtv.scalar_snapshot() {
@@ -2299,7 +2315,7 @@ fn filter_map_eval_body<const MODE: i32>(
                 _ => safe_tv::get_number_checked(newtv),
             };
             *remove = number == 0;
-            clear_val(newtv);
+            release(newtv);
             !error
         } else {
             if MODE == 3 {
@@ -2352,18 +2368,18 @@ fn filter_map_list_mode<const MODE: i32>(
             }
             if MODE == 1 {
                 newtv.lock = 0;
-                clear_val(&mut walk.replace(newtv));
+                release(&mut walk.replace(newtv));
             } else if MODE == 2
                 && let Some(new_list) = &mut new_list
             {
                 new_list.append_value(newtv);
             }
-            if MODE == 0 && remove {
-                if let Some(mut value) = walk.take() {
-                    clear_val(&mut value);
+            if MODE == 0 {
+                if !remove {
+                    walk.keep();
+                } else if let Some(mut value) = walk.take() {
+                    release(&mut value);
                 }
-            } else {
-                walk.keep();
             }
             index = index.wrapping_add(1);
         }
@@ -2617,13 +2633,15 @@ pub fn reovim_filter_map(args: &mut [Value], ret: &mut Value, mode: i32) {
     }
 }
 fn indexof_eval_expr(e: &ExpressionFrame, expr: &mut Value) -> i64 {
-    let mut argv = [e.read_var(0), e.read_var(1), empty_value()];
     let mut result = empty_value();
-    if !eval_expr(expr, false, &mut argv, &mut result) {
+    if !eval_with_vars(e, expr, &mut result) {
         return 0;
     }
-    let (found, error) = safe_tv::get_number_checked(&result);
-    clear_val(&mut result);
+    let (found, error) = match result.as_number() {
+        Some(number) => (number, false),
+        None => safe_tv::get_number_checked(&result),
+    };
+    release(&mut result);
     if error { 0 } else { found }
 }
 fn indexof_blob(e: &ExpressionFrame, blob_val: &Value, start: i64, expr: &mut Value) -> i64 {

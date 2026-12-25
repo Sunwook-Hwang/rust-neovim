@@ -1821,10 +1821,21 @@ fn eval_expr_callable(
         i32::from(eval_host::call_func(name, -1, ret, argc, argv, &mut call) != 0)
     }
 }
+/// Evaluates the text of `expr`, which is no function, as an expression.
+pub(crate) fn eval_text_of(expr: &Value, ret: &mut Value) -> bool {
+    eval_expr_string(&EvaluatorFrame::new(), expr, ret) != 0
+}
+#[inline]
 fn eval_expr_string(e: &EvaluatorFrame, expr: &Value, ret: &mut Value) -> i32 {
-    let mut buf = [0u8; 65];
-    let Some(text) = safe_tv::get_string_buf(expr, &mut buf) else {
-        return 0;
+    let mut buf;
+    let text = if let Some(text) = expr.as_text() {
+        text
+    } else {
+        buf = [0u8; 65];
+        let Some(text) = safe_tv::get_string_buf(expr, &mut buf) else {
+            return 0;
+        };
+        text
     };
     let mut cursor = Cursor::new(text);
     cursor.skip_white();
