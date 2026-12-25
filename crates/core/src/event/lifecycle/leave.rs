@@ -80,7 +80,9 @@ fn leave_buffers() {
                     next = reovim_base::tabpage_store::first();
                     break;
                 }
-                win_ptr = win_ref.read(win::NEXT);
+                win_ptr = win_ref
+                    .next()
+                    .map_or(core::ptr::null_mut(), |win| win.as_ptr());
             }
             cur = next;
         }

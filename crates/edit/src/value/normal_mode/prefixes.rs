@@ -518,9 +518,9 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                                 .as_live(),
                         );
                     }
-                    other = reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
-                        .read(reovim_state::typed_refs::win::NEXT)
-                        .cast();
+                    other = reovim_state::typed_refs::LiveWindow::from_raw(other)
+                        .and_then(|win| win.next())
+                        .map_or(core::ptr::null_mut(), |win| win.as_ptr());
                 }
             }
             viewport::changed_window_setting(curwin());

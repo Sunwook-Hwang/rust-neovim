@@ -23,7 +23,7 @@ use reovim_base::{
 };
 use reovim_state::typed_refs::{
     BufferIter, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut,
-    LiveWindow, TypedRef, WindowIter, WindowRef, WindowTag, buf, win,
+    LiveWindow, TypedRef, WindowRef, WindowTag, buf, win,
 };
 use std::{
     cell::{Cell, RefCell},

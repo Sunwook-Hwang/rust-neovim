@@ -14,7 +14,10 @@ use crate::{
 use core::{ffi::c_void, ptr};
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
-use reovim_base::{tabpage_store, typed_refs::LiveBuffer};
+use reovim_base::{
+    tabpage_store,
+    typed_refs::{LiveBuffer, LiveWindow},
+};
 use reovim_features::ex_command::ExCommand;
 
 #[repr(C)]
@@ -50,34 +53,15 @@ fn starting_window() -> *mut c_void {
     }
 }
 
-fn next_window(win: *mut c_void) -> *mut c_void {
-    // SAFETY: `win` is a live `win_T*` on the editor main thread.
-    unsafe {
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::FLOATING)
-        {
-            let prev = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::PREV)
-                .cast();
-            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(prev)
-                .read(reovim_state::typed_refs::win::FLOATING)
-            {
-                prev
-            } else {
-                *crate::value::window::host::first_win()
-            }
-        } else {
-            let next = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::NEXT);
-            if next.is_null()
-                || reovim_state::typed_refs::WindowRef::from_raw_unchecked(next)
-                    .read(reovim_state::typed_refs::win::FLOATING)
-            {
-                ptr::null_mut()
-            } else {
-                next
-            }
-        }
+/// The window to look at after `win`: floating windows are walked backwards, then the others from
+/// the first one on.
+fn next_window<'a>(win: LiveWindow<'a>) -> Option<LiveWindow<'a>> {
+    if win.is_floating() {
+        win.prev()
+            .filter(|prev| prev.is_floating())
+            .or_else(|| reovim_base::live_state::windows().next())
+    } else {
+        win.next().filter(|next| !next.is_floating())
     }
 }
 
@@ -162,7 +146,9 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
             let next_tab = reovim_base::live_state::current_tab().and_then(TabpageId::next);
             let mut win = starting_window();
             while !win.is_null() {
-                let mut next = next_window(win);
+                let mut next = LiveWindow::from_raw(win)
+                    .and_then(next_window)
+                    .map_or(ptr::null_mut(), |next| next.as_ptr());
                 let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::BUFFER)
                     .cast();
@@ -263,9 +249,9 @@ fn move_open(s: &mut State, i: i32, a: &AllCfg) -> bool {
                 }
                 break;
             }
-            win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::NEXT)
-                .cast();
+            win = LiveWindow::from_raw(win)
+                .and_then(|win| win.next())
+                .map_or(core::ptr::null_mut(), |win| win.as_ptr());
         }
         true
     }

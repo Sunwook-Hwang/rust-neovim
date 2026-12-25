@@ -149,7 +149,10 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                     crate::cursor::reovim_set_leftcol(left);
                 }
             }
-            win_ptr = win_ref.read(win::NEXT).cast();
+            win_ptr = win_ref
+                .read(win::NEXT)
+                .and_then(reovim_base::arena::WindowId::live)
+                .map_or(core::ptr::null_mut(), |win| win.as_ptr());
         }
     }
 }

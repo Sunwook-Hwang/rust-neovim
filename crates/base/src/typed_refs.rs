@@ -10,7 +10,7 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
-use crate::arena::FrameId;
+use crate::arena::{FrameId, WindowId};
 
 /// Marker tag for Neovim `buf_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -614,10 +614,6 @@ impl LinkedListTag for BufferTag {
     const NEXT: FieldOffset<Self, *mut c_void> = buf::NEXT;
 }
 
-impl LinkedListTag for WindowTag {
-    const NEXT: FieldOffset<Self, *mut c_void> = win::NEXT;
-}
-
 /// Safe iterator over a native intrusive linked list (`buf_T` or `win_T`).
 ///
 /// The safety invariant is established once at construction (`from_raw` / `from_ref` / `iter`):
@@ -688,9 +684,6 @@ impl<Tag: LinkedListTag> TypedRef<Tag> {
 
 /// Iterator over a `buf_T` linked list (`b_next`).
 pub type BufferIter = ListIter<BufferTag>;
-
-/// Iterator over a `win_T` linked list (`w_next`).
-pub type WindowIter = ListIter<WindowTag>;
 
 impl<'a, Tag> LiveRef<'a, Tag> {
     /// Wraps a raw pointer as a live read-only handle, returning `None` if null.
@@ -1186,12 +1179,12 @@ impl<'a> LiveWindow<'a> {
 
     #[inline(always)]
     pub fn next(self) -> Option<LiveWindow<'a>> {
-        self.read_linked(win::NEXT)
+        self.read(win::NEXT)?.live()
     }
 
     #[inline(always)]
     pub fn prev(self) -> Option<LiveWindow<'a>> {
-        self.read_linked(win::PREV)
+        self.read(win::PREV)?.live()
     }
 
     #[inline(always)]
@@ -1264,19 +1257,13 @@ impl<'a> LiveWindowMut<'a> {
     }
 
     #[inline(always)]
-    pub fn set_next(&mut self, next: Option<WindowRef>) {
-        self.write(
-            win::NEXT,
-            next.map_or(core::ptr::null_mut(), WindowRef::as_ptr),
-        );
+    pub fn set_next(&mut self, next: Option<WindowId>) {
+        self.write(win::NEXT, next);
     }
 
     #[inline(always)]
-    pub fn set_prev(&mut self, prev: Option<WindowRef>) {
-        self.write(
-            win::PREV,
-            prev.map_or(core::ptr::null_mut(), WindowRef::as_ptr),
-        );
+    pub fn set_prev(&mut self, prev: Option<WindowId>) {
+        self.write(win::PREV, prev);
     }
 
     #[inline(always)]
@@ -1286,12 +1273,12 @@ impl<'a> LiveWindowMut<'a> {
 
     #[inline(always)]
     pub fn into_next(self) -> Option<LiveWindowMut<'a>> {
-        self.into_linked_mut(win::NEXT)
+        self.read(win::NEXT)?.live_mut()
     }
 
     #[inline(always)]
     pub fn into_prev(self) -> Option<LiveWindowMut<'a>> {
-        self.into_linked_mut(win::PREV)
+        self.read(win::PREV)?.live_mut()
     }
 }
 
@@ -1367,20 +1354,6 @@ impl BufferRef {
 }
 
 impl WindowRef {
-    typed_getter!(opt_ref
-        /// Returns the next window in the window linked list (`w_next`), if any.
-        ///
-        /// # Safety
-        /// `self` must point to a live `win_T`.
-        next -> WindowRef, win::NEXT
-    );
-    typed_getter!(opt_ref
-        /// Returns the previous window in the window linked list (`w_prev`), if any.
-        ///
-        /// # Safety
-        /// `self` must point to a live `win_T`.
-        prev -> WindowRef, win::PREV
-    );
     typed_getter!(opt_ref
         /// Returns the buffer displayed by this window (`w_buffer`), if non-null.
         ///
@@ -1809,7 +1782,7 @@ pub mod w_valid {
 }
 
 pub mod win {
-    use super::{FieldOffset, FrameId, WindowTag};
+    use super::{FieldOffset, FrameId, WindowId, WindowTag};
     use crate::char_options::GlyphRun;
     use crate::options_consts as oc;
     use crate::window_consts as window;
@@ -1822,8 +1795,9 @@ pub mod win {
     /// Behind the facts, still inside nvim's `w_config`.
     pub const BORDER_LOOK: FieldOffset<WindowTag, crate::float_config::BorderLook> =
         FieldOffset::new(10_440);
-    pub const NEXT: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_NEXT);
-    pub const PREV: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_PREV);
+    /// The window links are IDs, not the pointers nvim keeps here.
+    pub const NEXT: FieldOffset<WindowTag, Option<WindowId>> = FieldOffset::new(window::WIN_NEXT);
+    pub const PREV: FieldOffset<WindowTag, Option<WindowId>> = FieldOffset::new(window::WIN_PREV);
     pub const HANDLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HANDLE);
     pub const BUFFER: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_BUFFER);
     pub const TOPLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_TOPLINE);
@@ -2259,12 +2233,10 @@ mod tests {
         let mut buf1 = vec![0u64; 1500];
         let mut buf2 = vec![0u64; 1500];
         let mut win1 = vec![0u64; 1500];
-        let mut win2 = vec![0u64; 1500];
 
         let b1 = BufferRef::from_raw(buf1.as_mut_ptr().cast()).unwrap();
         let b2 = BufferRef::from_raw(buf2.as_mut_ptr().cast()).unwrap();
         let w1 = WindowRef::from_raw(win1.as_mut_ptr().cast()).unwrap();
-        let w2 = WindowRef::from_raw(win2.as_mut_ptr().cast()).unwrap();
 
         // SAFETY: Synthetic buffers are 8-byte aligned and larger than all tested field offsets.
         unsafe {
@@ -2297,8 +2269,6 @@ mod tests {
             w1.write(win::VIEW_HEIGHT, 40);
             w1.write(win::VIEW_WIDTH, 120);
             w1.write(win::BUFFER, b1.as_ptr());
-            w1.write(win::NEXT, w2.as_ptr());
-            w2.write(win::PREV, w1.as_ptr());
 
             assert_eq!(w1.read(win::BLEND), 42);
             assert!(w1.is_floating());
@@ -2310,16 +2280,10 @@ mod tests {
             assert_eq!(w1.view_height(), 40);
             assert_eq!(w1.view_width(), 120);
             assert_eq!(w1.buffer(), Some(b1));
-            assert_eq!(w1.next(), Some(w2));
-            assert_eq!(w2.prev(), Some(w1));
-            assert_eq!(w2.next(), None);
 
             let bufs: Vec<BufferRef> = BufferIter::from_raw(b1.as_ptr()).collect();
             assert_eq!(bufs, vec![b1, b2]);
             assert_eq!(BufferIter::from_raw(core::ptr::null_mut()).count(), 0);
-
-            let wins: Vec<WindowRef> = w1.iter().collect();
-            assert_eq!(wins, vec![w1, w2]);
         }
     }
 

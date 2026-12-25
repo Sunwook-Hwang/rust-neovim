@@ -44,7 +44,6 @@ pub(super) struct Owner {
     pub(super) cursor_row: usize,
     pub(super) colors: usize,
     pub(super) win_buf: usize,
-    pub(super) win_next: usize,
     pub(super) status: usize,
     pub(super) cursor: usize,
     pub(super) scb: usize,
@@ -268,13 +267,16 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
                 read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(term, t.data));
             }
         } else if !only_destroy {
-            let mut win =
-                crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-            while !win.is_null() {
-                if read::<Terminal>(win, h.win_buf) == buf {
-                    write(win, h.status, true);
+            let mut next = crate::value::window::host::firstwin_live_mut();
+            while let Some(mut win) = next {
+                if win
+                    .as_ref()
+                    .buffer()
+                    .is_some_and(|shown| shown.as_ptr() == buf)
+                {
+                    win.set_redr_status(true);
                 }
-                win = read(win, h.win_next);
+                next = win.into_next();
             }
             pos = pos.min(cells::reovim_terminal_row_to_linenr(
                 term,

@@ -346,12 +346,8 @@ pub(super) fn apply(
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&ENGINE_FLAGS`
 pub(crate) const FLAGS: *const u16 = (&raw const crate::autocmd::retired::ENGINE_FLAGS).cast();
-/// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw), offsetof(win_T, w_next)}`
-pub(crate) const WINDOW: [usize; 3] = [
-    reovim_base::typed_refs::win::BUFFER.offset(),
-    840,
-    reovim_base::typed_refs::win::NEXT.offset(),
-];
+/// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw)}`
+pub(crate) const WINDOW: [usize; 2] = [reovim_base::typed_refs::win::BUFFER.offset(), 840];
 /// `&firstwin`
 pub(crate) const FIRST_WINDOW: *const *mut c_void = crate::startup::globals_retired::firstwin
     .get()

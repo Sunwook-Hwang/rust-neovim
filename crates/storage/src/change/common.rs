@@ -30,7 +30,7 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
     unsafe {
         let buffer = buf_ref.as_ptr();
         notify::reovim_change_modified(buffer);
-        for win in WindowIter::from_raw(reovim_base::live_state::first_window_ptr()) {
+        for win in reovim_base::live_state::windows().map(|win| win.raw()) {
             if win.read(win::BUFFER) == buffer
                 && win.read(win::DIFF) != 0
                 && retired::diff_internal() != 0
@@ -71,7 +71,7 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
             });
             let index = newest.index as i32;
             if newest.added {
-                for win in reovim_base::live_state::all_windows().map(LiveWindow::raw) {
+                for win in reovim_base::live_state::all_windows().map(|win| win.raw()) {
                     if win.read(win::BUFFER) == buffer {
                         let at = win.field(win::CHANGELIST_INDEX);
                         if newest.shifted && *at > 0 {

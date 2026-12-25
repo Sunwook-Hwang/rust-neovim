@@ -41,17 +41,14 @@ fn sync_reference(p: LiveWindow<'_>) {
         if s.is_null() {
             return;
         }
-        let mut w = *crate::value::window::host::first_win();
-        while !w.is_null() {
-            let win_ref = WindowRef::from_raw_unchecked(w);
+        for win_ref in reovim_base::live_state::windows() {
             if win_ref.read(win::LLIST_REF).cast::<Stack>() == s
                 && LiveBuffer::from_raw(win_ref.read(win::BUFFER).cast())
                     .is_some_and(|b| open::is_type(b, BufType::Quickfix))
             {
-                win_ref.write(win::LHISTORY, p.read(win::LHISTORY));
+                win_ref.raw().write(win::LHISTORY, p.read(win::LHISTORY));
                 return;
             }
-            w = win_ref.read(win::NEXT).cast();
         }
     }
 }

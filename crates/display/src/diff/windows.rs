@@ -255,9 +255,9 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
             any |= reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .read(reovim_state::typed_refs::win::DIFF)
                 != 0;
-            win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::NEXT)
-                .cast();
+            win = reovim_state::typed_refs::LiveWindow::from_raw(win)
+                .and_then(|win| win.next())
+                .map_or(core::ptr::null_mut(), |win| win.as_ptr());
         }
         if force {
             reovim_diff_buf_clear();

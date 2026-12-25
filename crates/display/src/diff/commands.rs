@@ -154,9 +154,9 @@ fn finish() {
                             .as_live_mut(),
                     );
                 }
-                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::NEXT)
-                    .cast();
+                win = reovim_state::typed_refs::LiveWindow::from_raw(win)
+                    .and_then(|win| win.next())
+                    .map_or(core::ptr::null_mut(), |win| win.as_ptr());
             }
         }
         if super::retired::diff_pending() {

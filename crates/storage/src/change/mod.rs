@@ -11,7 +11,7 @@ use reovim_base::{
     garray::string_len,
     typed_refs::{
         BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
-        WindowIter, buf, win,
+        buf, win,
     },
     window_cursor,
 };

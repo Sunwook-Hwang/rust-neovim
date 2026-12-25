@@ -118,7 +118,9 @@ pub(super) fn create_windows(p: &mut StartupParams) {
                 }
                 goto_tabpage(0);
             } else {
-                let next = win_host::curwin_live().map_or(ptr::null_mut(), |w| w.read(wf::NEXT));
+                let next = win_host::curwin_live()
+                    .and_then(|w| w.next())
+                    .map_or(ptr::null_mut(), |w| w.as_ptr());
                 if next.is_null() {
                     break;
                 }
@@ -206,8 +208,9 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                         saved_shortmess = Some(current);
                     }
                 } else {
-                    let next =
-                        win_host::curwin_live().map_or(ptr::null_mut(), |w| w.read(wf::NEXT));
+                    let next = win_host::curwin_live()
+                        .and_then(|w| w.next())
+                        .map_or(ptr::null_mut(), |w| w.as_ptr());
                     if next.is_null() {
                         break;
                     }
@@ -275,7 +278,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
             if live_w.read(wf::PREVIEW) == 0 {
                 break;
             }
-            win = live_w.read(wf::NEXT);
+            win = live_w.next().map_or(ptr::null_mut(), |w| w.as_ptr());
             if win.is_null() {
                 win = firstwin;
                 break;

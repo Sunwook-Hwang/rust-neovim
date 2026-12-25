@@ -49,7 +49,7 @@ use crate::{
 };
 use core::ffi::{CStr, c_char};
 use core::ptr;
-use reovim_base::typed_refs::{LiveWindow, win};
+use reovim_base::typed_refs::win;
 
 type Argv = *mut *mut c_char;
 
@@ -397,13 +397,10 @@ fn open_buffers(params: &mut Params, tag: Option<&CStr>) {
         }
         windows::edit_buffers(params);
         if params.diff_mode != 0 {
-            let mut win_ptr =
-                crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-            while let Some(win_ref) = LiveWindow::from_raw(win_ptr) {
+            for win_ref in reovim_base::live_state::windows() {
                 if win_ref.read(win::ARG_IDX_INVALID) == 0 {
                     diff_win_options(win_ref.as_ptr(), true);
                 }
-                win_ptr = win_ref.read(win::NEXT);
             }
         }
         shorten_fnames(0);

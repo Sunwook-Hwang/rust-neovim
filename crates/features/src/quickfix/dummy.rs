@@ -57,24 +57,11 @@ pub(super) fn wipe(b: *mut c_void, start: *mut u8) {
         let nw = jump::BUFFER_WINDOWS;
         while *field::<i32>(b, nw) > 0 {
             let mut did = false;
-            if !(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::first_win(),
-            )
-            .field(reovim_state::typed_refs::win::NEXT))
-            .is_null()
-            {
-                let mut p = *crate::value::window::host::first_win();
-                while !p.is_null() {
-                    if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                        .field(reovim_state::typed_refs::win::BUFFER)
-                        == b
-                    {
-                        did = window::reovim_win_close(p, false, false) == 1;
-                        break;
-                    }
-                    p = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                        .field(reovim_state::typed_refs::win::NEXT)
-                        .cast();
+            if reovim_base::live_state::windows().nth(1).is_some() {
+                let shown = reovim_base::live_state::windows()
+                    .find(|win| win.buffer().is_some_and(|buffer| buffer.as_ptr() == b));
+                if let Some(win) = shown {
+                    did = window::reovim_win_close(win.as_ptr(), false, false) == 1;
                 }
             }
             if !did {

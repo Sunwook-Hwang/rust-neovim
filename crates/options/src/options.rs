@@ -4,7 +4,7 @@ use crate::ffi::libc_ext::getuid;
 use crate::ffi::libc_ext::{fprintf, fputs, snprintf};
 use crate::typed_refs::{
     BufferIter, BufferRef, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, SynBlockTag,
-    WindowIter, WindowRef, WindowTag, buf, synblock, win,
+    WindowRef, WindowTag, buf, synblock, win,
 };
 use crate::value::TypedPayload;
 use crate::value::abi_types::PopupItem;
@@ -4055,7 +4055,7 @@ export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_
         };
         let slot = scoped_slot(option, flags, owners);
         let shown = window.is_null()
-            && WindowIter::from_raw(*crate::value::window::host::first_win()).any(|win_cur| win_cur.read(win::BUFFER) == buffer);
+            && reovim_base::live_state::windows().map(|win| win.raw()).any(|win_cur| win_cur.read(win::BUFFER) == buffer);
         if window.is_null() && !shown {
             let current = *crate::value::window::host::current_buf();
             if *BufferRef::from_raw_unchecked(current).read(buf::TYPE) == b'p' {

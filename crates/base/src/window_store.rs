@@ -395,6 +395,21 @@ mod tests {
     }
 
     #[test]
+    fn a_link_ends_at_a_freed_window() {
+        let (first, second) = (WindowId::alloc(), WindowId::alloc());
+        first.live_mut().unwrap().set_next(Some(second));
+        second.live_mut().unwrap().set_prev(Some(first));
+        let next = first.live().unwrap().next().unwrap();
+        assert_eq!(next.as_ptr(), second.as_ptr());
+        assert_eq!(next.prev().unwrap().as_ptr(), first.as_ptr());
+        assert!(next.next().is_none());
+        second.free();
+        let reused = WindowId::alloc();
+        assert_eq!(reused.index(), second.index());
+        assert!(first.live().unwrap().next().is_none());
+    }
+
+    #[test]
     fn the_next_window_takes_the_place_of_the_one_closed_first() {
         let (first, second) = (WindowId::alloc(), WindowId::alloc());
         let place = first.as_ptr();

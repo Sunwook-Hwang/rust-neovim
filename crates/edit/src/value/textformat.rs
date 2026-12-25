@@ -990,7 +990,7 @@ fn adjust_visual_windows_after_format(line_delta: i32) {
                 wp.write(win::OLD_VISUAL_LNUM, old_visual + line_delta);
             }
         }
-        wp_opt = wp.into_linked_mut(win::NEXT);
+        wp_opt = wp.into_next();
     }
 }
 
