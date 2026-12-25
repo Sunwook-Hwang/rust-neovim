@@ -139,7 +139,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool;
     pub fn reovim_upcall_ev_ac_do_termresponse_autocmd(sequence: ApiString);
     pub safe fn reovim_upcall_ev_ac_dump_fire_stats();
-    pub safe fn reovim_upcall_ev_ac_autocmd_window_needed(buf: *mut c_void) -> bool;
 
     // --- F4: event/{channel,rpc_channel} ---
     pub safe fn reovim_upcall_ev_ch_init();
@@ -382,7 +381,6 @@ mod test_stubs {
         reovim_upcall_ev_ch_teardown();
         reovim_upcall_ev_ch_alloc(i32) -> *mut c_void;
         reovim_upcall_ev_ch_job_running_native(u64) -> bool;
-        reovim_upcall_ev_ac_autocmd_window_needed(*mut c_void) -> bool;
         reovim_upcall_ev_ac_augroup_name(i32) -> *mut u8;
         reovim_upcall_ev_ac_free_all_autocmds();
         reovim_upcall_ev_ac_trigger_cursorhold() -> bool;

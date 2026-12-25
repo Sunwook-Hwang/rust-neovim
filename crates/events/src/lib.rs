@@ -162,11 +162,6 @@ mod upcall_exports {
         crate::autocmd::engine::dump_fire_stats();
     }
 
-    #[unsafe(export_name = "reovim_upcall_ev_ac_autocmd_window_needed")]
-    pub extern "C-unwind" fn reovim_upcall_ev_ac_autocmd_window_needed(buf: *mut c_void) -> bool {
-        crate::autocmd::context::autocmd_window_needed(buf)
-    }
-
     // --- F4: event/{channel,rpc_channel} ---
     use crate::allocation::{Arena, Block};
     use crate::event::channel as ch;

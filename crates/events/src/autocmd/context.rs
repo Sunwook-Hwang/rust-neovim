@@ -63,19 +63,6 @@ fn window_showing(buf: *mut c_void) -> *mut c_void {
         .find(|win| win.buffer().is_some_and(|b| b.as_ptr() == buf))
         .map_or(ptr::null_mut(), |win| win.as_ptr())
 }
-/// Whether entering `buf` with `aucmd_prepbuf` would allocate a new autocmd window (which takes
-/// a window handle). Option reads that skip the context switch take the switching path in that
-/// case, so the window is created exactly when it would have been and handles handed out later
-/// stay the same.
-pub(crate) fn autocmd_window_needed(buf: *mut c_void) -> bool {
-    if buf == reovim_base::live_state::current_buffer_ptr() || !window_showing(buf).is_null() {
-        return false;
-    }
-    windows_slots()
-        .iter()
-        .find(|slot| !slot.used)
-        .is_none_or(|slot| slot.window.is_null())
-}
 /// Directories taken while an autocommand window runs, so that its commands see neither the
 /// `:cd` nor the `:tcd` directory.
 struct StashedDirs {

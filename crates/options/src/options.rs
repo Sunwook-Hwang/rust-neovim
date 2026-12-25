@@ -4006,69 +4006,28 @@ fn copies_buffer_options(initialized: bool, entering: bool) -> bool {
     }
 }
 export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::script::api_object::ApiError) -> OptionValue, {
-    // Fast path: resolve the option slot directly without switching windows/buffers when the
-    // switch does not decide the answer (see docs/optimization/t2-option-get-direct.md).
+    // The option of another window is read without the switch to it, which leaves nothing behind.
+    // The switch to a buffer does: the previous window, the cursor and the view of the current
+    // window, the options of a buffer without values, and the handle of the autocommand window.
     let direct: Option<OptionValue> = (|| {
-        if index == -1 || from.is_null() {
+        if scope != 1 || index == -1 || from.is_null() {
             return None;
         }
+        let current = *crate::value::window::host::current_win();
         // A command can leave the buffer of a closed window current. Coming back from the switch
         // makes the buffer of the current window current again (#257).
-        let current_window = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
-        if current_window.read(win::BUFFER) != *crate::value::window::host::current_buf() {
-            return None;
-        }
-        let option = lifecycle::reovim_get_option(index);
-        let (buffer, window) = match scope {
-            1 => {
-                if from == *crate::value::window::host::current_win() {
-                    return None;
-                }
-                (WindowRef::from_raw_unchecked(from).read(win::BUFFER), from)
-            }
-            2 => {
-                if from == *crate::value::window::host::current_buf() {
-                    return None;
-                }
-                let scopes = option.scopes;
-                if scopes != 1
-                    && (scopes & 2 != 0
-                        || !matches!(LOCAL_VARIABLES[index as usize], LocalVariable::Buffer(..)))
-                {
-                    return None;
-                }
-                let initialized = BufferRef::from_raw_unchecked(from).read(buf::OPTIONS_INITIALIZED);
-                if copies_buffer_options(initialized, true)
-                    || crate::autocmd::context::autocmd_window_needed(from)
-                {
-                    return None;
-                }
-                (from, ptr::null_mut())
-            }
-            _ => return None,
-        };
-        if index == ids::K_OPT_MODIFIED && flags & 1 == 0 {
+        if from == current
+            || WindowRef::from_raw_unchecked(current).read(win::BUFFER)
+                != *crate::value::window::host::current_buf()
+            || index == ids::K_OPT_MODIFIED && flags & 1 == 0
+        {
             return None;
         }
         let owners = OptionOwners {
-            buffer: LiveBuffer::from_raw(buffer),
-            window: LiveWindow::from_raw(window),
+            buffer: LiveBuffer::from_raw(WindowRef::from_raw_unchecked(from).read(win::BUFFER)),
+            window: LiveWindow::from_raw(from),
         };
-        let slot = scoped_slot(option, flags, owners);
-        let shown = window.is_null()
-            && reovim_base::live_state::windows().map(|win| win.raw()).any(|win_cur| win_cur.read(win::BUFFER) == buffer);
-        if window.is_null() && !shown {
-            let current = *crate::value::window::host::current_buf();
-            if *BufferRef::from_raw_unchecked(current).read(buf::TYPE) == b'p' {
-                return None;
-            }
-            if reovim_base::option_values::SPLITKEEP.first_byte() == b'c' {
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(crate::value::window::host::curwin_live()?);
-            }
-            *WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::REDR_STATUS) = true;
-            reovim_base::editor_globals::set_redraw_tabline(true);
-            reovim_base::editor_globals::set_need_maketitle(1);
-        }
+        let slot = scoped_slot(lifecycle::reovim_get_option(index), flags, owners);
         Some(reovim_optval_copy(slot_value(index, slot)))
     })();
     if let Some(value) = direct { return value; }

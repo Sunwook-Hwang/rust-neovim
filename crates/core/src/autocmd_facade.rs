@@ -109,8 +109,6 @@ pub mod context {
 
     pub use ue::reovim_upcall_ev_ac_aucmd_defer as reovim_autocmd_defer;
 
-    pub use ue::reovim_upcall_ev_ac_autocmd_window_needed as autocmd_window_needed;
-
     pub use ue::reovim_upcall_ev_ac_aucmd_prepbuf as aucmd_prepbuf;
 
     pub use ue::reovim_upcall_ev_ac_aucmd_restbuf as aucmd_restbuf;
