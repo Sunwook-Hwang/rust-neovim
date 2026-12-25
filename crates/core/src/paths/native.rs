@@ -57,11 +57,6 @@ pub fn native_separator() -> u8 {
     PATHSEP_BYTE
 }
 
-pub unsafe fn full_into(name: *const u8, dst: *mut u8, capacity: usize) -> i32 {
-    // SAFETY: Caller passes a NUL-terminated `name` and writable `dst` of `capacity` bytes.
-    unsafe { super::resolve::reovim_path_full_name(name, dst, capacity, false, PLATFORM) }
-}
-
 pub unsafe fn after_separator(base: *const u8, end: *const u8) -> bool {
     // SAFETY: Caller guarantees `base` and `end` point within the same path buffer.
     unsafe { super::reovim_path_after_separator(base, end, PLATFORM) != 0 }
