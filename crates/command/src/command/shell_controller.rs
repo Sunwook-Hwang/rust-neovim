@@ -507,14 +507,8 @@ pub(crate) fn reovim_ex_terminal(e: &mut ExCommand<'_>) {
     let mut command = [0u8; 1024];
     let len = if super::buffer_commands::modifier_tab() > 0 || super::navigation::split() != 0 {
         let mut multiple = false;
-        // SAFETY: The modifiers of the running command, written out, fit in `command`.
-        let len = unsafe {
-            super::ex_cmds_retired::add_win_cmd_modifiers(
-                command.as_mut_ptr(),
-                &*native::modifiers(),
-                &mut multiple,
-            )
-        };
+        let len =
+            super::ex_docmd_retired::add_current_win_cmd_modifiers(&mut command, &mut multiple);
         assert!(len < command.len());
         let added = bounded_write_slice(&mut command[len..], &[b" new"]);
         assert!(added > 0);

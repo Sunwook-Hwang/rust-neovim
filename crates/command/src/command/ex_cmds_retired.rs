@@ -72,21 +72,6 @@ pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_got
 pub(super) use crate::value::expression::text::retired::is_id_char as vim_isIDc;
 pub(super) use crate::value::expression::text::retired::transchar_nonprint;
 pub(super) use crate::value::expression::text::retired::vim_isprintc;
-#[inline]
-pub(super) fn add_win_cmd_modifiers(
-    buf: *mut u8,
-    cmod: *const NativeModifiers,
-    multi_mods: *mut bool,
-) -> usize {
-    // SAFETY: `buf`, `cmod`, and `multi_mods` are valid main-thread pointers.
-    unsafe {
-        crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
-            buf,
-            cmod.cast(),
-            multi_mods,
-        )
-    }
-}
 pub(super) use crate::storage::buffer_retired::bt_dontwrite;
 pub(super) use crate::storage::buffer_retired::buf_clear_file;
 pub(super) use crate::storage::buffer_retired::buf_hide;

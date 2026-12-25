@@ -460,16 +460,13 @@ pub(crate) use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 #[inline]
-pub(super) extern "C" fn add_win_cmd_modifiers(
-    buf: *mut u8,
-    cmod: *mut c_void,
-    multi_mods: *mut bool,
-) -> usize {
-    // SAFETY: Caller passes valid output buffer, `cmdmod_T`, and `multi_mods` pointers.
+pub(super) fn add_current_win_cmd_modifiers(buf: &mut [u8; 1024], multi_mods: &mut bool) -> usize {
+    // SAFETY: `buf` is a writable `MAX_MOD_LEN`-sized buffer, `cmdmod` holds the modifiers of
+    // the running command on the main thread, and `multi_mods` is an exclusive `bool` reference.
     unsafe {
         crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
-            buf,
-            cmod.cast_const().cast(),
+            buf.as_mut_ptr(),
+            crate::startup::globals_retired::cmdmod.get().cast_const().cast(),
             multi_mods,
         )
     }
