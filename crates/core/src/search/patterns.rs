@@ -703,14 +703,15 @@ pub unsafe fn reovim_search_regcomp(
     options: i32,
     matched: *mut crate::regex::MultiMatch,
 ) -> i32 {
-    // SAFETY: Caller passes a null or NUL-terminated pattern and a valid `MultiMatch`.
-    let (bytes, matched) = unsafe {
+    // SAFETY: Caller passes a null or NUL-terminated pattern, a valid `MultiMatch`,
+    // and a null or writable `used` output slot.
+    let (bytes, matched, used) = unsafe {
         let bytes = if pat.is_null() {
             &[]
         } else {
             core::ffi::CStr::from_ptr(pat.cast()).to_bytes()
         };
-        (bytes, &mut *matched)
+        (bytes, &mut *matched, used.as_mut())
     };
     let pattern = PatternText {
         bytes,
@@ -719,14 +720,12 @@ pub unsafe fn reovim_search_regcomp(
     let Some(text) = search_regcomp(pattern, save, which, options, matched) else {
         return 0;
     };
-    if !used.is_null() {
-        let used_pat = if bytes.is_empty() {
+    if let Some(used_slot) = used {
+        *used_slot = if bytes.is_empty() {
             text.as_c_ptr()
         } else {
             pat
         };
-        // SAFETY: Caller passes a null or writable `used`; a remembered pattern stays in its slot.
-        unsafe { *used = used_pat };
     }
     1
 }
