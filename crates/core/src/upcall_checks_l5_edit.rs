@@ -1,7 +1,7 @@
 //! Compile-time signature verification for L5 edit downcalls (`R1b`).
 use crate::upcalls_l5_edit as decls;
 use crate::value::DictMut;
-use crate::value::abi_types::{ExtendedMark, Mark, MarkView, OperatorArguments};
+use crate::value::abi_types::{BlockSpan, ExtendedMark, Mark, MarkView, OperatorArguments};
 use crate::value::marks::upcall_exports as defs;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char, c_void};
@@ -91,10 +91,13 @@ c!(reovim_upcall_l5e_op_get_region_bytecount, (LiveBuffer<'_>, N, N, N, N) -> I)
 c!(reovim_upcall_l5e_op_free_operatorfunc, ());
 c!(reovim_upcall_l5e_op_reset_lbr, () -> B);
 c!(reovim_upcall_l5e_op_restore_lbr, (B));
-c!(reovim_upcall_l5e_op_block_prep, (V, V, N, B));
+c!(
+    reovim_upcall_l5e_op_block_prep,
+    (&OperatorArguments, N, B) -> BlockSpan
+);
 c!(
     reovim_upcall_l5e_op_charwise_block_prep,
-    (Position, Position, V, N, B)
+    (Position, Position, N, B) -> BlockSpan
 );
 c!(reovim_upcall_l5e_op_set_ref_in_opfunc, (N) -> B);
 c!(reovim_upcall_l5e_tf_comp_textwidth, (B) -> N);

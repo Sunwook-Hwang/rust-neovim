@@ -11,7 +11,7 @@ use crate::input::{
     },
 };
 use crate::value::List;
-pub use crate::value::abi_types::{BlockDefinition, YankRegister};
+pub use crate::value::abi_types::YankRegister;
 use crate::value::operators::xmalloc_cstr;
 use core::{
     array,

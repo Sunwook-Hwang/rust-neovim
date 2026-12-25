@@ -1,5 +1,5 @@
 //! L5 (`value/{marks,indent,cindent,operators,textformat}`) link-time downcall shims.
-use crate::value::abi_types::{ExtendedMark, Mark, MarkView, OperatorArguments};
+use crate::value::abi_types::{BlockSpan, ExtendedMark, Mark, MarkView, OperatorArguments};
 use crate::value::cindent::retired as cir;
 use crate::value::indent as ind;
 use crate::value::indent::retired as ir;
@@ -135,8 +135,8 @@ e!(
 e!(safe reovim_upcall_l5e_op_free_operatorfunc, (), opr::reovim_ops_opfunc_free());
 e!(safe reovim_upcall_l5e_op_reset_lbr, () -> B, op::reset_lbr());
 e!(safe reovim_upcall_l5e_op_restore_lbr, (a: B), op::restore_lbr(a));
-e!(reovim_upcall_l5e_op_block_prep, (a: V, b: V, c: N, d: B), op::block_prep(&mut *a.cast(), &mut *b.cast(), c, d));
-e!(reovim_upcall_l5e_op_charwise_block_prep, (a: Position, b: Position, c: V, d: N, e: B), op::charwise_block_prep(a, b, &mut *c.cast(), d, e));
+e!(safe reovim_upcall_l5e_op_block_prep, (operator: &OperatorArguments, lnum: N, is_del: B) -> BlockSpan, op::block_prep(operator, lnum, is_del));
+e!(safe reovim_upcall_l5e_op_charwise_block_prep, (start: Position, end: Position, lnum: N, inclusive: B) -> BlockSpan, op::charwise_block_prep(start, end, lnum, inclusive));
 e!(safe reovim_upcall_l5e_op_set_ref_in_opfunc, (a: N) -> B, opr::reovim_ops_opfunc_set_ref(a));
 e!(safe reovim_upcall_l5e_tf_comp_textwidth, (a: B) -> N, tfr::entry_comp_textwidth(a));
 e!(safe reovim_upcall_l5e_tf_has_format_option, (a: N) -> B, tfr::entry_has_format_option(a));

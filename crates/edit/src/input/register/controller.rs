@@ -1,5 +1,5 @@
 //! Register operations own allocation and dispatch, borrowing buffer and hook state.
-use super::{BlockDefinition, YankRegister};
+use super::YankRegister;
 use crate::input::complete::{
     VEventGuard,
     host::{DictField, dict_set, dict_set_readonly},
@@ -8,7 +8,7 @@ use crate::value::List;
 use crate::{
     input::buffer::OperatorArguments,
     storage::memline,
-    value::{self, mbyte::Position},
+    value::{self, abi_types::BlockSpan, operators},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -19,42 +19,6 @@ use reovim_base::{
     yank_register::RegisterLine,
 };
 use reovim_state::typed_refs::buf;
-#[inline]
-pub(crate) fn block_prepare(
-    oap: &mut OperatorArguments,
-    bdp: &mut BlockDefinition,
-    lnum: i32,
-    is_del: bool,
-) {
-    // SAFETY: `oap` and `bdp` are valid mutable references; editor state is live on the main thread.
-    unsafe {
-        crate::value::operators::block_prep(
-            oap,
-            &mut *(bdp as *mut BlockDefinition).cast(),
-            lnum,
-            is_del,
-        )
-    }
-}
-#[inline]
-pub(crate) fn character_prepare(
-    start: Position,
-    end: Position,
-    bdp: &mut BlockDefinition,
-    lnum: i32,
-    inclusive: bool,
-) {
-    // SAFETY: `bdp` is a valid mutable reference; editor state is live on the main thread.
-    unsafe {
-        crate::value::operators::charwise_block_prep(
-            start,
-            end,
-            &mut *(bdp as *mut BlockDefinition).cast(),
-            lnum,
-            inclusive,
-        )
-    }
-}
 #[inline]
 pub(crate) fn has_event() -> bool {
     crate::autocmd::dispatch::reovim_autocmd_has_event(super::retired::RECORDING_EVENTS[2])
@@ -197,16 +161,8 @@ fn concat_cstr_bytes_into(out: &mut [u8], prefix: &[u8], suffix: &[u8]) {
     out[p_len + suffix.len()] = 0;
 }
 
-const EMPTY_BLOCK_DEF: BlockDefinition = BlockDefinition {
-    start_spaces: 0,
-    end_spaces: 0,
-    text_length: 0,
-    text: ptr::null_mut(),
-    remaining_fields: [0; 10],
-};
-
 /// The text of the operator as a new register.
-fn yanked_text(o: &mut OperatorArguments) -> YankRegister {
+fn yanked_text(o: &OperatorArguments) -> YankRegister {
     let mut motion = o.motion;
     let mut last = o.end.line;
     let sel_is_old = reovim_base::option_values::SELECTION.first_byte() == b'o';
@@ -229,45 +185,31 @@ fn yanked_text(o: &mut OperatorArguments) -> YankRegister {
             width -= 1;
         }
     }
-    let mut block = EMPTY_BLOCK_DEF;
     let time = crate::os_time::entry_os_time();
-    let lines = (o.start.line..last + 1).map(|line| match motion {
-        2 => {
-            block_prepare(o, &mut block, line, false);
-            block_text(&block, o.exclude_whitespace)
-        }
-        1 => {
-            let size = memline::reovim_ml_length(line) as usize;
-            let text = memline::reovim_ml_get(line);
-            // SAFETY: the line has `size` bytes, which are copied before the next line is read.
-            RegisterLine::new(unsafe { core::slice::from_raw_parts(text, size) })
-        }
-        0 => {
-            character_prepare(o.start, o.end, &mut block, line, o.inclusive);
-            // SAFETY: the text lies in the line that is read now, which ends with a NUL.
-            let text = unsafe { CStr::from_ptr(block.text.cast()) }.to_bytes();
-            let text = &text[..text.len().min(block.text_length as usize)];
-            let (start, end) = (block.start_spaces as usize, block.end_spaces as usize);
-            super::yanked_line(text, start, end, false)
-        }
-        _ => std::process::abort(),
+    let buffer = crate::cursor::curbuf();
+    let lines = (o.start.line..last + 1).map(|lnum| {
+        crate::cursor::with_buf_line_cstr(buffer, lnum, |line| match motion {
+            2 => {
+                let span = operators::block_span(o, lnum, false, line);
+                yanked_span(&span, line, o.exclude_whitespace)
+            }
+            1 => RegisterLine::new(&line[..line.len() - 1]),
+            0 => {
+                let span = operators::charwise_span(o.start, o.end, lnum, o.inclusive, line);
+                yanked_span(&span, line, false)
+            }
+            _ => std::process::abort(),
+        })
     });
     YankRegister::new(motion, width, time, lines)
 }
 
-/// The part of a line that `block` covers.
-fn block_text(block: &BlockDefinition, exclude_whitespace: bool) -> RegisterLine {
-    let length = block.text_length as usize;
-    let text = if length == 0 {
-        &[][..]
-    } else {
-        // SAFETY: the block was just prepared: its text lies in the line that is read now.
-        unsafe { core::slice::from_raw_parts(block.text, length) }
-    };
+/// The part `span` of `line`, a line with its NUL.
+fn yanked_span(span: &BlockSpan, line: &[u8], exclude_whitespace: bool) -> RegisterLine {
     super::yanked_line(
-        text,
-        block.start_spaces as usize,
-        block.end_spaces as usize,
+        span.text(&line[..line.len() - 1]),
+        span.startspaces as usize,
+        span.endspaces as usize,
         exclude_whitespace,
     )
 }

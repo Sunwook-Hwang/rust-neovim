@@ -1,7 +1,7 @@
 //! Link-time downcalls from L1–L4 into L5 (`value/{marks,indent,cindent,operators,textformat}`).
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
 use crate::value::DictMut;
-use crate::value::abi_types::{ExtendedMark, Mark, MarkView, OperatorArguments};
+use crate::value::abi_types::{BlockSpan, ExtendedMark, Mark, MarkView, OperatorArguments};
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char, c_void};
 use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, LiveWindowMut, WindowRef};
@@ -72,8 +72,17 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_op_free_operatorfunc();
     pub safe fn reovim_upcall_l5e_op_reset_lbr() -> B;
     pub safe fn reovim_upcall_l5e_op_restore_lbr(a: B);
-    pub fn reovim_upcall_l5e_op_block_prep(a: V, b: V, c: N, d: B);
-    pub fn reovim_upcall_l5e_op_charwise_block_prep(a: Position, b: Position, c: V, d: N, e: B);
+    pub safe fn reovim_upcall_l5e_op_block_prep(
+        operator: &OperatorArguments,
+        lnum: N,
+        is_del: B,
+    ) -> BlockSpan;
+    pub safe fn reovim_upcall_l5e_op_charwise_block_prep(
+        start: Position,
+        end: Position,
+        lnum: N,
+        inclusive: B,
+    ) -> BlockSpan;
     pub safe fn reovim_upcall_l5e_op_set_ref_in_opfunc(a: N) -> B;
     pub safe fn reovim_upcall_l5e_tf_comp_textwidth(a: B) -> N;
     pub safe fn reovim_upcall_l5e_tf_has_format_option(a: N) -> B;
@@ -182,8 +191,8 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_setmark_pos(N, *mut Position, N, *mut MarkView) -> N;
         reovim_upcall_l5e_m_view_make(CV, Position) -> MarkView;
         reovim_upcall_l5e_m_view_restore(*mut Mark);
-        reovim_upcall_l5e_op_block_prep(V, V, N, B);
-        reovim_upcall_l5e_op_charwise_block_prep(Position, Position, V, N, B);
+        reovim_upcall_l5e_op_block_prep(&OperatorArguments, N, B) -> BlockSpan;
+        reovim_upcall_l5e_op_charwise_block_prep(Position, Position, N, B) -> BlockSpan;
         reovim_upcall_l5e_op_delete(&mut OperatorArguments) -> N;
         reovim_upcall_l5e_op_do_join(usize, B, B, B, B) -> N;
         reovim_upcall_l5e_op_get_region_bytecount(LiveBuffer<'_>, N, N, N, N) -> I;

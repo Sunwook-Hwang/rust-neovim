@@ -376,13 +376,43 @@ pub struct HistoryEntry {
 
 pub use reovim_base::yank_register::YankRegister;
 
+/// The part of one line that an operator works on: columns of a block, or the text between two
+/// positions.
 #[repr(C)]
-pub struct BlockDefinition {
-    pub start_spaces: i32,
-    pub end_spaces: i32,
-    pub text_length: i32,
-    pub text: *mut u8,
-    pub remaining_fields: [i32; 10],
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockSpan {
+    /// Extra cells before the first and after the last character.
+    pub startspaces: i32,
+    pub endspaces: i32,
+    /// Bytes of the text and the column it starts at.
+    pub textlen: i32,
+    pub textcol: i32,
+    /// Screen columns of the first character in the block and after the last one.
+    pub start_vcol: i32,
+    pub end_vcol: i32,
+    /// The line is too short to fit in the block.
+    pub is_short: bool,
+    /// The block lies within one character.
+    pub is_one_char: bool,
+    /// Cells and bytes of the white space before the block.
+    pub pre_whitesp: i32,
+    pub pre_whitesp_c: i32,
+    /// Cells of the last and of the first character.
+    pub end_char_vcols: i32,
+    pub start_char_vcols: i32,
+}
+
+impl BlockSpan {
+    /// Offset of the text in a line of `length` bytes; a column past the line counts from its start.
+    pub fn offset(&self, length: usize) -> usize {
+        usize::try_from(self.textcol).map_or(0, |col| if col <= length { col } else { 0 })
+    }
+
+    /// The text in `line`, a line without its NUL. A span can end past the line; its text cannot.
+    pub fn text<'a>(&self, line: &'a [u8]) -> &'a [u8] {
+        let from = &line[self.offset(line.len())..];
+        &from[..from.len().min(usize::try_from(self.textlen).unwrap_or(0))]
+    }
 }
 
 pub const LINE_COUNT_OFFSET: usize = reovim_base::typed_refs::buf::LINES.offset();
@@ -603,7 +633,22 @@ pub static G_CHARTAB: SyncCell<[u8; 256]> = SyncCell::new([0; 256]);
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandArguments, OperatorArguments};
+    use super::{BlockSpan, CommandArguments, OperatorArguments};
+
+    #[test]
+    fn span_text_stays_in_the_line() {
+        let span = |textcol, textlen| BlockSpan {
+            textcol,
+            textlen,
+            ..BlockSpan::default()
+        };
+        assert_eq!(span(1, 2).text(b"abcd"), b"bc");
+        assert_eq!(span(2, 9).text(b"abcd"), b"cd");
+        assert_eq!(span(4, 1).text(b"abcd"), b"");
+        // A column past the line reads from its start.
+        assert_eq!(span(5, 2).text(b"abcd"), b"ab");
+        assert_eq!(span(0, 1).text(b""), b"");
+    }
 
     #[test]
     fn next_command_keeps_the_operator_only() {

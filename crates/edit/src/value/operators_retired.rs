@@ -7,7 +7,6 @@
     clippy::too_many_arguments
 )]
 
-use super::BlockDef;
 use crate::cursor::mouse::control::Command;
 use crate::input::buffer::OperatorArguments;
 use crate::options::OptionSet;
@@ -142,7 +141,6 @@ use crate::value::indent::retired::entry_may_do_si as may_do_si;
 use crate::value::indent::retired::entry_op_reindent as op_reindent;
 pub(crate) use crate::value::indent::retired::entry_preprocs_left as preprocs_left;
 use crate::value::indent::retired::entry_set_indent as set_indent;
-pub(crate) use crate::value::indent::retired::entry_tabstop_fromto as tabstop_fromto;
 use crate::value::indent::retired::entry_use_indentexpr_for_lisp as use_indentexpr_for_lisp;
 pub(crate) use crate::value::mbyte::retired::bomb_size;
 pub(crate) use crate::value::mbyte::retired::mb_islower;
@@ -265,73 +263,6 @@ fn ascii_iswhite(c: i32) -> bool {
     c == b' ' as i32 || c == b'\t' as i32
 }
 
-#[inline]
-/// `p` stays a pointer: a caller walks a line with it, and may not measure the rest at every step.
-fn win_charsize(
-    cstype: bool,
-    vcol: i32,
-    p: *const u8,
-    chr: i32,
-    csarg: &mut CharsizeArg,
-) -> CharSize {
-    // SAFETY: Caller passes a place `p` in a NUL-terminated line, and `csarg` is a valid mutable `CharsizeArg`.
-    unsafe {
-        if cstype {
-            charsize_fast(csarg, p, vcol, chr)
-        } else {
-            charsize_regular(csarg, p, vcol, chr)
-        }
-    }
-}
-
-/// Pure Safe Rust initial grapheme-cluster `StrCharInfo` decoder over a NUL-terminated line slice.
-fn decode_cstr_char_info(bytes: &[u8], ptr: *mut u8) -> StrCharInfo {
-    const CORRECTIONS: [u32; 7] = [
-        1 << 31,
-        1 << 31,
-        (0x80u32 + (0xc0 << 6)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0xe0 << 12)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0xf0 << 18)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0xf8 << 24)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0x80 << 24)).wrapping_neg(),
-    ];
-    let first = bytes.first().copied().unwrap_or(0);
-    if first < 0x80 {
-        return StrCharInfo {
-            ptr,
-            chr: CharInfo {
-                value: i32::from(first),
-                len: 1,
-            },
-        };
-    }
-    let len = crate::utf8::lead_length(first);
-    let check_count = len.max(2);
-    let mut code = u32::from(first);
-    let value = if let Some(seq) = bytes.get(1..check_count)
-        && seq.iter().all(|&b| b & 0xc0 == 0x80)
-    {
-        for &b in seq {
-            code = (code << 6).wrapping_add(u32::from(b));
-        }
-        code.wrapping_add(CORRECTIONS[len]) as i32
-    } else {
-        -1
-    };
-    StrCharInfo {
-        ptr,
-        chr: CharInfo {
-            value,
-            len: if value < 0 { 1 } else { len as i32 },
-        },
-    }
-}
-
-#[inline]
-fn utf_ptr2_str_char_info(p: &CStr) -> StrCharInfo {
-    decode_cstr_char_info(p.to_bytes(), p.as_ptr().cast_mut().cast::<u8>())
-}
-
 // File-scope statics previously owned by `ops.c`.
 
 static opchars: [[u8; 3]; 30] = [
@@ -434,79 +365,6 @@ pub(crate) fn reovim_ops_shift_message(line_count: i32, right: bool, amount: i32
     format_shift_message_into(&mut buf, line_count, right, amount);
     if let Ok(text) = CStr::from_bytes_until_nul(&buf) {
         crate::message::msg_keep_cstr(text, 0, true, false);
-    }
-}
-
-pub(crate) use utfc_ptr2len as reovim_ops_ptr2len;
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_right(
-    textstart: *mut u8,
-    vcol: *mut i32,
-    total: *mut i32,
-) -> *mut u8 {
-    let mut csarg = crate::input::empty_character_size_context();
-    let win = super::curwin_live();
-    let lnum = win.read(win::CURSOR).line;
-    let cstype = crate::cursor::plines::init(&mut csarg, win, lnum, textstart);
-    // SAFETY: Caller supplies a NUL-terminated `textstart` and valid mutable `vcol`/`total` pointers.
-    unsafe {
-        let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(textstart.cast()));
-        while ascii_iswhite(ci.chr.value) {
-            let incr = win_charsize(cstype, *vcol, ci.ptr, ci.chr.value, &mut csarg).width;
-            ci = crate::cursor::plines::next(ci);
-            *total += incr;
-            *vcol += incr;
-        }
-        ci.ptr
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_left(
-    textstart: *mut u8,
-    mut non_white: *mut u8,
-    non_white_col: *mut i32,
-) -> *mut u8 {
-    let mut csarg = crate::input::empty_character_size_context();
-    let win = super::curwin_live();
-    let lnum = win.read(win::CURSOR).line;
-    let cstype = crate::cursor::plines::init(&mut csarg, win, lnum, textstart);
-    // SAFETY: Caller supplies NUL-terminated `textstart`/`non_white` and a valid mutable `non_white_col`.
-    unsafe {
-        while ascii_iswhite(i32::from(*non_white)) {
-            let incr = win_charsize(
-                cstype,
-                *non_white_col,
-                non_white,
-                i32::from(*non_white),
-                &mut csarg,
-            )
-            .width;
-            *non_white_col += incr;
-            non_white = non_white.add(1);
-        }
-        non_white
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
-    textstart: *mut u8,
-    width: *mut i32,
-    destination_col: i32,
-) -> *mut u8 {
-    let mut csarg = crate::input::empty_character_size_context();
-    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live(), 0, textstart);
-    // SAFETY: Caller supplies a NUL-terminated `textstart` and valid mutable `width` pointer.
-    unsafe {
-        let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(textstart.cast()));
-        while *width < destination_col {
-            let incr = win_charsize(cstype, *width, ci.ptr, ci.chr.value, &mut csarg).width;
-            if *width + incr > destination_col {
-                break;
-            }
-            *width += incr;
-            ci = crate::cursor::plines::next(ci);
-        }
-        ci.ptr
     }
 }
 
@@ -950,66 +808,6 @@ pub(crate) extern "C-unwind" fn reovim_ops_auto_format() {
     auto_format(false, true);
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
-    lnum: i32,
-    line: *mut u8,
-    target: i32,
-    bdp: *mut BlockDef,
-    incrp: *mut i32,
-    prev_pstart: *mut *mut u8,
-) -> *mut u8 {
-    let mut csarg = crate::input::empty_character_size_context();
-    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live(), lnum, line);
-    // SAFETY: Caller supplies a NUL-terminated `line` and valid mutable `bdp`/`incrp`/`prev_pstart` pointers.
-    unsafe {
-        let bd = &mut *bdp;
-        let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(line.cast()));
-        let mut vcol = bd.start_vcol;
-        while vcol < target && *ci.ptr != 0 {
-            let incr = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, &mut csarg).width;
-            *incrp = incr;
-            vcol += incr;
-            if ascii_iswhite(ci.chr.value) {
-                bd.pre_whitesp += incr;
-                bd.pre_whitesp_c += 1;
-            } else {
-                bd.pre_whitesp = 0;
-                bd.pre_whitesp_c = 0;
-            }
-            *prev_pstart = ci.ptr;
-            ci = crate::cursor::plines::next(ci);
-        }
-        bd.start_vcol = vcol;
-        ci.ptr
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
-    lnum: i32,
-    line: *mut u8,
-    pend: *mut u8,
-    target: i32,
-    vcolp: *mut i32,
-    incrp: *mut i32,
-    prev_pend: *mut *mut u8,
-) -> *mut u8 {
-    let mut csarg = crate::input::empty_character_size_context();
-    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live(), lnum, line);
-    // SAFETY: Caller supplies NUL-terminated `line`/`pend` and valid mutable out-pointers.
-    unsafe {
-        let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(pend.cast()));
-        let mut vcol = *vcolp;
-        while vcol <= target && *ci.ptr != 0 {
-            *prev_pend = ci.ptr;
-            *incrp = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, &mut csarg).width;
-            vcol += *incrp;
-            ci = crate::cursor::plines::next(ci);
-        }
-        *vcolp = vcol;
-        ci.ptr
-    }
-}
-
 fn opfunc_motion_label(motion_type: i32) -> &'static CStr {
     match motion_type {
         0 => c"char",
@@ -1113,16 +911,11 @@ pub(crate) mod ops_hf {
     pub(crate) use super::reovim_ops_op_format as op_format;
     pub(crate) use super::reovim_ops_op_formatexpr as op_formatexpr;
     pub(crate) use super::reovim_ops_op_reindent_internal as op_reindent_internal;
-    pub(crate) use super::reovim_ops_ptr2len as ptr2len;
     pub(crate) use super::reovim_ops_redo_append_cmd as redo_append_cmd;
     pub(crate) use super::reovim_ops_save_visual_for_gv as save_visual_for_gv;
     pub(crate) use super::reovim_ops_shift_message as shift_message;
     pub(crate) use super::reovim_ops_splice_cols as splice_cols;
     pub(crate) use super::reovim_ops_update_screen as update_screen;
-    pub(crate) use super::reovim_ops_verbatim_end as verbatim_end;
-    pub(crate) use super::reovim_ops_white_left as white_left;
-    pub(crate) use super::reovim_ops_white_right as white_right;
-    pub(crate) use super::tabstop_fromto;
     pub(crate) use super::u_save;
     #[inline(always)]
     pub(crate) fn eat_space(a0: i32) -> bool {
@@ -1131,8 +924,6 @@ pub(crate) mod ops_hf {
     pub(crate) use super::get_last_leader_offset as last_leader_offset;
     pub(crate) use super::reovim_ops_alpha_upper as alpha_upper;
     pub(crate) use super::reovim_ops_auto_format as auto_format;
-    pub(crate) use super::reovim_ops_block_scan_end as block_scan_end;
-    pub(crate) use super::reovim_ops_block_scan_start as block_scan_start;
     pub(crate) use super::reovim_ops_opfunc_call as opfunc_call;
     pub(crate) use super::reovim_ops_str2nr as str2nr;
     #[inline(always)]
@@ -1157,11 +948,10 @@ pub(super) fn encode_ve_state(f: u32) -> u32 {
 mod operators_retired_safe_tests {
     use super::{
         IndentSource, K_COMMAND, K_LUA, K_OPT_VE_FLAG_ALL, K_OPT_VE_FLAG_ONEMORE, PosInfoCounts,
-        PosInfoMode, STR2NR_BIN, STR2NR_HEX, STR2NR_OCT, decode_cstr_char_info,
-        empty_opfunc_callback, encode_ve_state, format_col_pair, format_pos_info_message,
-        format_shift_message_into, opfunc_cb_ptr, opfunc_motion_label, pos_info_dict_entries,
-        reovim_ops_alpha_upper, reovim_ops_is_command_key, reovim_ops_is_lua_key,
-        select_indent_source, str2nr_flags, utf_ptr2_str_char_info,
+        PosInfoMode, STR2NR_BIN, STR2NR_HEX, STR2NR_OCT, empty_opfunc_callback, encode_ve_state,
+        format_col_pair, format_pos_info_message, format_shift_message_into, opfunc_cb_ptr,
+        opfunc_motion_label, pos_info_dict_entries, reovim_ops_alpha_upper,
+        reovim_ops_is_command_key, reovim_ops_is_lua_key, select_indent_source, str2nr_flags,
     };
 
     #[test]
@@ -1205,32 +995,6 @@ mod operators_retired_safe_tests {
         assert_eq!(reovim_ops_alpha_upper(i32::from(b'5')), -1);
         assert_eq!(reovim_ops_alpha_upper(-1), -1);
         assert_eq!(reovim_ops_alpha_upper(0x100), -1);
-    }
-
-    #[test]
-    fn decode_cstr_char_info_handles_ascii_multibyte_and_invalid_sequences() {
-        let ascii = utf_ptr2_str_char_info(c"abc");
-        assert_eq!(ascii.chr.value, i32::from(b'a'));
-        assert_eq!(ascii.chr.len, 1);
-
-        let empty = utf_ptr2_str_char_info(c"");
-        assert_eq!(empty.chr.value, 0);
-        assert_eq!(empty.chr.len, 1);
-
-        let utf8 = utf_ptr2_str_char_info(c"한글");
-        assert_eq!(utf8.chr.value, 0xD55C);
-        assert_eq!(utf8.chr.len, 3);
-
-        let mut dummy = 0u8;
-        let ptr = &raw mut dummy;
-        let truncated = decode_cstr_char_info(b"\xea\xb0", ptr);
-        assert_eq!(truncated.ptr, ptr);
-        assert_eq!(truncated.chr.value, -1);
-        assert_eq!(truncated.chr.len, 1);
-
-        let orphan_cont = decode_cstr_char_info(b"\x80\x80", ptr);
-        assert!(orphan_cont.chr.value < 0);
-        assert_eq!(orphan_cont.chr.len, 1);
     }
 
     #[test]

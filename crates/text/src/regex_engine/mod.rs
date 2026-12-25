@@ -4140,6 +4140,17 @@ pub unsafe extern "C" fn tabstop_at(col: i32, ts: i64, vts: *const i32, left: bo
 pub unsafe extern "C" fn tabstop_start(col: i32, ts: i32, vts: *mut i32) -> i32 {
     tabstop_start_slice(col, ts, vts_slice(vts))
 }
+/// The TABs and spaces that go from screen column `start` to `end`. `vts` holds the column widths
+/// of 'vartabstop'; without them each column has `ts` cells, or 'tabstop' cells when that is 0.
+pub fn tabs_and_spaces(start: i32, end: i32, ts: i32, vts: &[i32]) -> (i32, i32) {
+    let ts = if ts == 0 {
+        crate::upcalls::reovim_upcall_l5e_i_native_tabstop()
+    } else {
+        ts
+    };
+    debug_assert!(ts != 0);
+    tabstop_fromto_slice(start, end, ts, vts)
+}
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 pub unsafe extern "C" fn tabstop_fromto(
@@ -4152,13 +4163,7 @@ pub unsafe extern "C" fn tabstop_fromto(
 ) {
     // SAFETY: Caller passes valid out pointers for tabs and spaces and valid `vts`.
     unsafe {
-        let ts = if ts == 0 {
-            crate::upcalls::reovim_upcall_l5e_i_native_tabstop()
-        } else {
-            ts
-        };
-        debug_assert!(ts != 0);
-        let (ntabs, nspaces) = tabstop_fromto_slice(start, end, ts, vts_slice(vts));
+        let (ntabs, nspaces) = tabs_and_spaces(start, end, ts, vts_slice(vts));
         *tabs = ntabs;
         *spaces = nspaces;
     }

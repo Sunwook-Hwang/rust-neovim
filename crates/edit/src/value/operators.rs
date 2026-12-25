@@ -2,8 +2,10 @@
 #[path = "operators_retired.rs"]
 pub mod retired;
 use crate::cursor::mouse::control::Command;
+use crate::cursor::plines::LineCells;
 use crate::input::buffer::OperatorArguments;
 use crate::message::emsg_cstr;
+use crate::value::abi_types::BlockSpan;
 use crate::value::mbyte::Position;
 use core::cell::Cell;
 use core::ffi::c_void;
@@ -903,16 +905,6 @@ fn compute_new_vts_indent(
     }
 }
 
-/// # Safety
-/// `vts_array` must point to a valid `'vartabstop'` array whose `[0]` element is the length.
-pub(super) unsafe fn vts_slice_raw<'a>(vts_array: *const i32) -> &'a [i32] {
-    // SAFETY: Caller guarantees `vts_array` points to a length-prefixed `'vartabstop'` array.
-    unsafe {
-        let len = (*vts_array).max(0) as usize;
-        core::slice::from_raw_parts(vts_array.add(1), len)
-    }
-}
-
 /// @param left    true if shift is to the left
 /// @param round   true if new indent is to be to a tabstop
 /// @param amount  number of shifts
@@ -941,291 +933,234 @@ pub(crate) fn shift_line(left: bool, round: bool, amount: i32, call_changed_byte
     let b = curbuf_live();
     let sw_val = b.read(buf::SHIFTWIDTH);
     let ts_val = b.read(buf::TABSTOP_VALUE);
-    let vts_array = b.read(buf::TABSTOPS);
     let vreplace =
         (read_global::<i32, _>(&crate::startup::globals_retired::State) & VREPLACE_FLAG) != 0;
 
-    // SAFETY: Single-threaded editor runtime; `vts_array` (if non-null) and indent state are live.
-    unsafe {
-        let count = if sw_val != 0 {
-            // 'shiftwidth' is not zero; use it as the shift size.
-            get_new_sw_indent(left, round, i64::from(amount), sw_val)
-        } else if vts_array.is_null() {
-            get_new_sw_indent(left, round, i64::from(amount), ts_val)
-        } else {
-            let slice = vts_slice_raw(vts_array);
-            if slice.is_empty() {
-                // 'shiftwidth' is zero and 'vartabstop' is empty; use 'tabstop' as the
-                // shift size.
-                get_new_sw_indent(left, round, i64::from(amount), ts_val)
-            } else {
-                // 'shiftwidth' is zero and 'vartabstop' is defined; use 'vartabstop'
-                // to determine the new indent.
-                get_new_vts_indent(left, round, amount, slice)
-            }
-        };
-
-        // Set new indent
-        if vreplace {
-            crate::value::indent::retired::entry_change_indent(
-                1,
-                trim_to_int(count),
-                0,
-                call_changed_bytes != 0,
-            );
-        } else {
-            let _ = crate::value::indent::reovim_set_indent(
-                trim_to_int(count),
-                i32::from(call_changed_bytes != 0),
-            );
+    // 'shiftwidth' zero: 'vartabstop' gives the new indent, or 'tabstop' when that is empty.
+    let count = if sw_val != 0 {
+        get_new_sw_indent(left, round, i64::from(amount), sw_val)
+    } else {
+        match crate::value::indent_options::tabstops(b) {
+            [] => get_new_sw_indent(left, round, i64::from(amount), ts_val),
+            vts => get_new_vts_indent(left, round, amount, vts),
         }
+    };
+
+    // Set new indent
+    if vreplace {
+        crate::value::indent::retired::entry_change_indent(
+            1,
+            trim_to_int(count),
+            0,
+            call_changed_bytes != 0,
+        );
+    } else {
+        let _ = crate::value::indent::reovim_set_indent(
+            trim_to_int(count),
+            i32::from(call_changed_bytes != 0),
+        );
     }
 }
 
-/// struct block_def
-#[repr(C)]
-pub struct BlockDef {
-    startspaces: i32,
-    endspaces: i32,
-    textlen: i32,
-    textstart: *mut u8,
-    textcol: i32,
-    start_vcol: i32,
-    end_vcol: i32,
-    is_short: i32,
-    is_max: i32,
-    is_one_char: i32,
-    pre_whitesp: i32,
-    pre_whitesp_c: i32,
-    end_char_vcols: i32,
-    start_char_vcols: i32,
-}
-
-impl Default for BlockDef {
-    fn default() -> Self {
-        Self {
-            startspaces: 0,
-            endspaces: 0,
-            textlen: 0,
-            textstart: ptr::null_mut(),
-            textcol: 0,
-            start_vcol: 0,
-            end_vcol: 0,
-            is_short: 0,
-            is_max: 0,
-            is_one_char: 0,
-            pre_whitesp: 0,
-            pre_whitesp_c: 0,
-            end_char_vcols: 0,
-            start_char_vcols: 0,
-        }
-    }
-}
 const MODE_INSERT: i32 = 0x10;
 const TAB: u8 = b'\t';
 
+/// How a line changes when its block is shifted.
+struct ShiftedLine {
+    /// Column of the change, the bytes it takes and the bytes it puts there. The bytes it takes are
+    /// below zero when a left shift keeps a composing character that it also moves, as in nvim.
+    startcol: i32,
+    oldlen: i32,
+    newlen: i32,
+    line: XmallocLineBuf,
+}
+
+/// Shifts the block `span` of `line`, a line with its NUL, `total` cells to the right.
+fn shift_block_right(line: &[u8], span: &BlockSpan, mut total: i32) -> ShiftedLine {
+    //  1. Get start vcol
+    //  2. Total ws vcols
+    //  3. Divvy into TABs & spp
+    //  4. Construct new string
+    total += span.pre_whitesp; // all virtual WS up to & incl a split TAB
+    let mut ws_vcol = span.start_vcol - span.pre_whitesp;
+    let textcol = span.textcol as usize;
+    let mut text = textcol;
+    let mut splits_char = span.startspaces != 0;
+    if splits_char {
+        if cluster_len_in_slice(line, text, crate::value::mbyte::arabic_shaping()) == 1 {
+            text += 1;
+        } else {
+            ws_vcol = 0;
+            splits_char = false;
+        }
+    }
+
+    // TODO(vim): is passing the text for the start of the line OK?
+    let mut vcol = span.start_vcol;
+    let mut cells = LineCells::new(crate::cursor::curwin(), cursor().line, &line[text..], 0);
+    while cells.is_white() {
+        let width = cells.width(vcol);
+        total += width;
+        vcol += width;
+        cells.advance();
+    }
+    text += cells.offset();
+
+    // OK, now total=all the VWS reqd, and text is at the 1st non-ws char in the block.
+    let b = curbuf_live();
+    let (tabs, spaces) = if b.read(buf::EXPANDTAB) == 0 {
+        crate::regex::tabs_and_spaces(
+            ws_vcol,
+            ws_vcol + total,
+            b.read(buf::TABSTOP_VALUE) as i32,
+            crate::value::indent_options::tabstops(b),
+        )
+    } else {
+        (0, total)
+    };
+
+    // if we're splitting a TAB, let's make sure everything before it is
+    // whitespace. A split character that is not a TAB has none before it: the change starts after it.
+    let col_pre = span.pre_whitesp_c - i32::from(splits_char);
+    let startcol = (span.textcol - col_pre) as usize;
+    let old = &line[..line.len() - 1];
+    ShiftedLine {
+        startcol: startcol as i32,
+        oldlen: text as i32 - startcol as i32,
+        newlen: tabs + spaces,
+        line: build_shift_right_line(old, startcol, tabs as usize, spaces as usize, text),
+    }
+}
+
+/// Shifts the block `span` of `line`, a line with its NUL, up to `total` cells to the left.
+/// `start_column` is the screen column of the block.
+fn shift_block_left(line: &[u8], span: &BlockSpan, start_column: i32, total: i32) -> ShiftedLine {
+    let win = crate::cursor::curwin();
+    let textcol = span.textcol as usize;
+    let text = &line[textcol..];
+    // If the block starts within a character, its text starts with that character. The search
+    // for the first non-white character starts at the next one.
+    let from = if span.startspaces != 0 {
+        cluster_len_in_slice(text, 0, crate::value::mbyte::arabic_shaping())
+    } else {
+        0
+    };
+    let mut non_white_col = span.start_vcol;
+    let mut cells = LineCells::new(win, cursor().line, text, from);
+    while cells.is_white() {
+        non_white_col += cells.width(non_white_col);
+        cells.advance_byte(); // a composing character after white space is not white
+    }
+    let non_white = textcol + cells.offset();
+
+    // We will shift by "total" or the width of the white space, whichever is less.
+    // The column to which we will shift the text.
+    let destination_col = non_white_col - (non_white_col - start_column).min(total);
+
+    // Now let's find out how much of the beginning of the line we can reuse without
+    // modification. The width of a character that precedes the block does not count.
+    let mut verbatim_width = span.start_vcol;
+    if span.startspaces != 0 {
+        verbatim_width -= span.start_char_vcols;
+    }
+    let mut cells = LineCells::new(win, 0, text, 0);
+    while verbatim_width < destination_col && cells.byte() != 0 {
+        let width = cells.width(verbatim_width);
+        if verbatim_width + width > destination_col {
+            break;
+        }
+        verbatim_width += width;
+        cells.advance();
+    }
+    let startcol = textcol + cells.offset();
+
+    // If "destination_col" is different from the width of the initial
+    // part of the line that will be copied, it means we encountered a tab
+    // character, which we will have to partly replace with spaces.
+    let fill = (destination_col - verbatim_width) as usize;
+    let old = &line[..line.len() - 1];
+    ShiftedLine {
+        startcol: startcol as i32,
+        oldlen: non_white as i32 - startcol as i32,
+        newlen: fill as i32,
+        line: build_shift_left_line(old, startcol, fill, non_white),
+    }
+}
+
 /// Shift one line of the current block one shiftwidth right or left.
 /// Leaves cursor on first character in block.
-fn shift_block(oap: &mut OperatorArguments, amount: i32) {
-    let cur_pos = cursor();
-    let oldcol = cur_pos.col;
-    let cur_line = cur_pos.line;
+fn shift_block(oap: &OperatorArguments, amount: i32) {
+    let Position { line, col, .. } = cursor();
     let left = oap.operation == OP_LSHIFT;
     let sw_val = crate::value::indent_options::get_sw_value_indent(crate::cursor::curbuf(), left);
-    let (ts_val, et_val, vts_array) = {
-        let b = curbuf_live();
-        (
-            b.read(buf::TABSTOP_VALUE) as i32,
-            b.read(buf::EXPANDTAB),
-            b.read(buf::TABSTOPS),
-        )
-    };
-    let mut bd = BlockDef::default();
     let old_p_ri = reovim_base::option_values::REVINS.replace(false); // don't want revins in indent
     let oldstate = swap_global(&crate::startup::globals_retired::State, MODE_INSERT); // don't want MODE_REPLACE for State
 
-    block_prep(oap, &mut bd, cur_line, true);
-    if bd.is_short != 0 {
+    let span = block_prep(oap, line, true);
+    if span.is_short {
         return;
     }
 
     // total is number of screen columns to be inserted/removed
-    let mut total = (amount as u32).wrapping_mul(sw_val as u32) as i32;
+    let total = (amount as u32).wrapping_mul(sw_val as u32) as i32;
     // A zero "sw_val" divides to zero here, as the C division does on arm64
     // (no trap), so the shift is skipped instead of panicking.
     if total.checked_div(sw_val).unwrap_or(0) != amount {
         return; // multiplication overflow
     }
 
-    let (startcol, oldlen, newlen) = {
-        // SAFETY: `cur_line` and `bd.textstart` point into the live memline buffer line.
-        unsafe {
-            let oldp = ops_hf::line(cur_line);
-            let old_line_len = ops_hf::line_len(cur_line);
-            let (startcol, oldlen, newlen, built) = if !left {
-                //  1. Get start vcol
-                //  2. Total ws vcols
-                //  3. Divvy into TABs & spp
-                //  4. Construct new string
-                total += bd.pre_whitesp; // all virtual WS up to & incl a split TAB
-                let mut ws_vcol = bd.start_vcol - bd.pre_whitesp;
-                let old_textstart = bd.textstart;
-                if bd.startspaces != 0 {
-                    if ops_hf::ptr2len(bd.textstart) == 1 {
-                        bd.textstart = bd.textstart.add(1);
-                    } else {
-                        ws_vcol = 0;
-                        bd.startspaces = 0;
-                    }
-                }
-
-                // TODO(vim): is passing bd.textstart for start of the line OK?
-                let mut vcol = bd.start_vcol;
-                bd.textstart = ops_hf::white_right(bd.textstart, &raw mut vcol, &raw mut total);
-                bd.start_vcol = vcol;
-
-                let mut tabs = 0;
-                let mut spaces = 0;
-                // OK, now total=all the VWS reqd, and textstart points at the 1st
-                // non-ws char in the block.
-                if et_val == 0 {
-                    ops_hf::tabstop_fromto(
-                        ws_vcol,
-                        ws_vcol + total,
-                        ts_val,
-                        vts_array,
-                        &raw mut tabs,
-                        &raw mut spaces,
-                    );
-                } else {
-                    spaces = total;
-                }
-
-                // if we're splitting a TAB, let's make sure everything before it is
-                // whitespace
-                let col_pre = bd.pre_whitesp_c - i32::from(bd.startspaces != 0);
-                bd.textcol -= col_pre;
-
-                let old_slice = core::slice::from_raw_parts(oldp, old_line_len as usize);
-                let tail_offset = bd.textstart.offset_from(oldp) as usize;
-                (
-                    bd.textcol,
-                    bd.textstart.offset_from(old_textstart) as i32 + col_pre,
-                    tabs + spaces,
-                    build_shift_right_line(
-                        old_slice,
-                        bd.textcol as usize,
-                        tabs as usize,
-                        spaces as usize,
-                        tail_offset,
-                    ),
-                )
-            } else {
-                // left
-                // The character column position of the beginning of the block is
-                // the first non-white character after the block's start.
-                let mut non_white = bd.textstart;
-
-                // If "bd.startspaces" is set, "bd.textstart" points to the character,
-                // the part of which is displayed at the block's beginning. Let's start
-                // searching from the next character.
-                if bd.startspaces != 0 {
-                    non_white = non_white.add(ops_hf::ptr2len(non_white) as usize);
-                }
-
-                // The first character is the non-white character's virtual column.
-                let mut non_white_col = bd.start_vcol;
-                non_white = ops_hf::white_left(bd.textstart, non_white, &raw mut non_white_col);
-
-                let block_space_width = non_white_col - oap.start_column;
-                // We will shift by "total" or "block_space_width", whichever is less.
-                let shift_amount = block_space_width.min(total);
-                // The column to which we will shift the text.
-                let destination_col = non_white_col - shift_amount;
-
-                // Now let's find out how much of the beginning of the line we can
-                // reuse without modification.
-                let mut verbatim_copy_width = bd.start_vcol;
-
-                // If "bd.startspaces" is set, "bd.textstart" points to the character
-                // preceding the block. We have to subtract its width to obtain its
-                // column number.
-                if bd.startspaces != 0 {
-                    verbatim_copy_width -= bd.start_char_vcols;
-                }
-                let verbatim_copy_end = ops_hf::verbatim_end(
-                    bd.textstart,
-                    &raw mut verbatim_copy_width,
-                    destination_col,
-                );
-
-                // If "destination_col" is different from the width of the initial
-                // part of the line that will be copied, it means we encountered a tab
-                // character, which we will have to partly replace with spaces.
-                let fill = destination_col - verbatim_copy_width;
-
-                let fixedlen = verbatim_copy_end.offset_from(oldp) as i32;
-                let old_slice = core::slice::from_raw_parts(oldp, old_line_len as usize);
-                let non_white_offset = non_white.offset_from(oldp) as usize;
-                (
-                    fixedlen,
-                    bd.textcol + non_white.offset_from(bd.textstart) as i32 - fixedlen,
-                    fill,
-                    build_shift_left_line(
-                        old_slice,
-                        fixedlen as usize,
-                        fill as usize,
-                        non_white_offset,
-                    ),
-                )
-            };
-            ml_replace_line(cur_line, built);
-            crate::storage::change::views::changed_bytes(cur_line, bd.textcol);
-            (startcol, oldlen, newlen)
+    let shifted = crate::cursor::with_buf_line_cstr(crate::cursor::curbuf(), line, |text| {
+        if left {
+            shift_block_left(text, &span, oap.start_column, total)
+        } else {
+            shift_block_right(text, &span, total)
         }
-    };
-    ops_hf::splice_cols(cur_line - 1, startcol, oldlen, newlen);
+    });
+    let change_col = if left { span.textcol } else { shifted.startcol };
+    ml_replace_line(line, shifted.line);
+    crate::storage::change::views::changed_bytes(line, change_col);
+    ops_hf::splice_cols(line - 1, shifted.startcol, shifted.oldlen, shifted.newlen);
     write_global(&crate::startup::globals_retired::State, oldstate);
-    set_cursor_col(oldcol);
+    set_cursor_col(col);
     reovim_base::option_values::REVINS.set(old_p_ri);
 }
 
 /// Insert string "s" (b_insert ? before : after) block :AKelly
 /// Caller must prepare for undo.
-fn block_insert(oap: &mut OperatorArguments, s_slice: &[u8], b_insert: bool, bdp: &mut BlockDef) {
+fn block_insert(oap: &mut OperatorArguments, s_slice: &[u8], b_insert: bool, is_max: bool) {
     let start = oap.start;
     let end = oap.end;
     let oldstate = swap_global(&crate::startup::globals_retired::State, MODE_INSERT); // don't want MODE_REPLACE for State
 
     for lnum in (start.line + 1)..=end.line {
-        block_prep(oap, bdp, lnum, true);
-        if bdp.is_short != 0 && b_insert {
+        let span = block_prep(oap, lnum, true);
+        if span.is_short && b_insert {
             continue; // OP_INSERT, line ends before block start
         }
 
         let (ts_val, mut spaces, mut offset) = if b_insert {
-            (bdp.start_char_vcols, bdp.startspaces, bdp.textcol)
+            (span.start_char_vcols, span.startspaces, span.textcol)
         } else {
             // append
-            let sp = if bdp.is_short == 0 {
+            let sp = if !span.is_short {
                 // spaces = padding after block
-                if bdp.endspaces != 0 {
-                    bdp.end_char_vcols - bdp.endspaces
+                if span.endspaces != 0 {
+                    span.end_char_vcols - span.endspaces
                 } else {
                     0
                 }
-            } else if bdp.is_max == 0 {
+            } else if !is_max {
                 // spaces = number of spaces after the end of the line
-                (oap.end_column - bdp.end_vcol) + 1
+                (oap.end_column - span.end_vcol) + 1
             } else {
                 0
             };
-            let off = if bdp.is_short == 0 {
-                bdp.textcol + bdp.textlen - i32::from(sp != 0)
+            let off = if !span.is_short {
+                span.textcol + span.textlen - i32::from(sp != 0)
             } else {
-                bdp.textcol + bdp.textlen
+                span.textcol + span.textlen
             };
-            (bdp.end_char_vcols, sp, off)
+            (span.end_char_vcols, sp, off)
         };
 
         let (built, startcol, end_col, skipped) =
@@ -1238,7 +1173,7 @@ fn block_insert(oap: &mut OperatorArguments, s_slice: &[u8], b_insert: bool, bdp
                 }
                 spaces = spaces.max(0); // can happen when the cursor was moved
                 let startcol = offset;
-                let split_tab_width = (bdp.is_short == 0).then_some(ts_val as usize);
+                let split_tab_width = (!span.is_short).then_some(ts_val as usize);
                 let (built, end_col, skipped) = build_block_insert_line(
                     old_slice,
                     startcol as usize,
@@ -1337,7 +1272,6 @@ fn op_tilde(oap: &mut OperatorArguments) {
     let motion_type = oap.motion;
     let op_type = oap.operation;
     let line_count = oap.line_count;
-    let mut bd = BlockDef::default();
     let mut did_change = false;
     let mut case = CaseOperator::new(op_type);
 
@@ -1349,7 +1283,7 @@ fn op_tilde(oap: &mut OperatorArguments) {
     if motion_type == MT_BLOCK_WISE {
         // Visual block mode
         while pos.line <= oap.end.line {
-            block_prep(oap, &mut bd, pos.line, false);
+            let bd = block_prep(oap, pos.line, false);
             pos.col = bd.textcol;
             let one_change = swapchars(&mut case, &mut pos, bd.textlen);
             did_change |= one_change;
@@ -1781,83 +1715,78 @@ fn line_count_info_bytes(
 
 /// Get block text from "start" to "end"
 pub(crate) fn charwise_block_prep(
-    mut start: Position,
-    mut end: Position,
-    bdp: &mut BlockDef,
+    start: Position,
+    end: Position,
     lnum: i32,
     inclusive: bool,
-) {
-    let w = crate::cursor::curwin();
-    let b = crate::cursor::curbuf();
+) -> BlockSpan {
+    crate::cursor::with_buf_line_cstr(crate::cursor::curbuf(), lnum, |line| {
+        charwise_span(start, end, lnum, inclusive, line)
+    })
+}
+
+/// The text from `start` to `end` in `line`, the line `lnum` with its NUL.
+pub(crate) fn charwise_span(
+    mut start: Position,
+    mut end: Position,
+    lnum: i32,
+    inclusive: bool,
+    line: &[u8],
+) -> BlockSpan {
+    let line = &line[..line.len() - 1];
     let virt = reovim_base::editor_globals::virtual_op().is_on();
     let incl = i32::from(inclusive);
     let mut startcol = 0;
     let mut endcol = i32::MAX;
     let mut cs = 0;
     let mut ce = 0;
-
-    bdp.startspaces = 0;
-    bdp.endspaces = 0;
-    bdp.is_one_char = 0;
-    bdp.start_char_vcols = 0;
+    let mut span = BlockSpan::default();
 
     if lnum == start.line {
         startcol = start.col;
         if virt {
+            let w = crate::cursor::curwin();
             crate::cursor::plines::vcol(w, &mut start, Some(&mut cs), None, Some(&mut ce));
             if ce != cs && start.extra > 0 {
                 // Part of a tab selected -- but don't double-count it.
-                bdp.start_char_vcols = ce - cs + 1;
-                bdp.startspaces = (bdp.start_char_vcols - start.extra).max(0);
+                span.start_char_vcols = ce - cs + 1;
+                span.startspaces = (span.start_char_vcols - start.extra).max(0);
                 startcol += 1;
             }
         }
     }
 
-    let mut end_vcol_checked = false;
     if lnum == end.line {
         endcol = end.col;
         if virt {
+            let w = crate::cursor::curwin();
             crate::cursor::plines::vcol(w, &mut end, Some(&mut cs), None, Some(&mut ce));
-            end_vcol_checked = true;
-        }
-    }
-
-    let (plen, line_ptr) = crate::cursor::with_buf_line(b, lnum, |p| {
-        if end_vcol_checked {
             let end_idx = usize::try_from(endcol).ok();
-            let at_end = end_idx.and_then(|i| p.get(i).copied()).unwrap_or(0) == 0;
+            let at_end = end_idx.and_then(|i| line.get(i).copied()).unwrap_or(0) == 0;
             let on_lead =
-                end_idx.is_some_and(|i| crate::value::mbyte::utf_head_off_slice(p, i) == 0);
+                end_idx.is_some_and(|i| crate::value::mbyte::utf_head_off_slice(line, i) == 0);
             if at_end || (cs + end.extra < ce && on_lead) {
                 if start.line == end.line && start.col == end.col {
                     // Special case: inside a single char
-                    bdp.is_one_char = 1;
-                    bdp.startspaces = end.extra - start.extra + incl;
+                    span.is_one_char = true;
+                    span.startspaces = end.extra - start.extra + incl;
                     endcol = startcol;
                 } else {
-                    bdp.endspaces = end.extra + incl;
+                    span.endspaces = end.extra + incl;
                     endcol -= incl;
                 }
             }
         }
-        (p.len() as i32, p.as_ptr().cast_mut())
-    });
+    }
 
     if endcol == i32::MAX {
-        endcol = plen;
+        endcol = line.len() as i32;
     }
-    if startcol > endcol || bdp.is_one_char != 0 {
-        bdp.textlen = 0;
-    } else {
-        bdp.textlen = endcol - startcol + incl;
+    if startcol <= endcol && !span.is_one_char {
+        span.textlen = endcol - startcol + incl;
     }
-    bdp.textcol = startcol;
-    bdp.textstart = if startcol <= plen {
-        line_ptr.wrapping_add(startcol.max(0) as usize)
-    } else {
-        line_ptr
-    };
+    span.textcol = startcol;
+    span
 }
 
 /// Return true if a `'comments'` flag prefix contains `COM_END` (`'e'`) before `':'`.
@@ -2113,112 +2042,115 @@ const OP_APPEND: i32 = 18;
 /// - textlen includes the first/last char to be wholly yanked
 /// - start/endspaces is the number of columns of the first/last yanked char
 ///   that are to be yanked.
-pub(crate) fn block_prep(oap: &mut OperatorArguments, bdp: &mut BlockDef, lnum: i32, is_del: bool) {
+pub(crate) fn block_prep(oap: &OperatorArguments, lnum: i32, is_del: bool) -> BlockSpan {
+    crate::cursor::with_buf_line_cstr(crate::cursor::curbuf(), lnum, |line| {
+        block_span(oap, lnum, is_del, line)
+    })
+}
+
+/// [`block_prep`] for `line`, the line `lnum` with its NUL.
+pub(crate) fn block_span(
+    oap: &OperatorArguments,
+    lnum: i32,
+    is_del: bool,
+    line: &[u8],
+) -> BlockSpan {
     let op_type = oap.operation;
     let o_start_vcol = oap.start_column;
     let o_end_vcol = oap.end_column;
-    let virt = reovim_base::editor_globals::virtual_op().is_on();
-    let mut incr = 0;
     // Avoid a problem with unwanted linebreaks.
     let lbr_saved = reset_lbr();
+    let mut span = BlockSpan::default();
 
-    // `is_max` is the caller's input ('$' block, curswant == MAXCOL), recorded
-    // before edit() changes curswant; everything else is recomputed here.
-    *bdp = BlockDef {
-        is_max: bdp.is_max,
-        ..BlockDef::default()
-    };
-
-    // SAFETY: `bdp` is a valid mutable ref, and `line`/`pstart`/`pend` point into live memline `lnum`.
-    unsafe {
-        let line = ops_hf::line(lnum);
-        let mut prev_pstart = line;
-
-        // Scan up to the block start; the charsize loop stays in C and fills
-        // start_vcol, pre_whitesp and pre_whitesp_c.
-        let mut pstart = ops_hf::block_scan_start(
-            lnum,
-            line,
-            o_start_vcol,
-            bdp,
-            &raw mut incr,
-            &raw mut prev_pstart,
-        );
-        bdp.start_char_vcols = incr;
-        if bdp.start_vcol < o_start_vcol {
-            // line too short
-            bdp.end_vcol = bdp.start_vcol;
-            bdp.is_short = 1;
-            if !is_del || op_type == OP_APPEND {
-                bdp.endspaces = o_end_vcol - o_start_vcol + 1;
+    // Cells of the character that was passed last, and where it starts.
+    let mut incr = 0;
+    let mut prev_pstart = 0;
+    let mut cells = LineCells::new(crate::cursor::curwin(), lnum, line, 0);
+    while span.start_vcol < o_start_vcol && cells.byte() != 0 {
+        incr = cells.width(span.start_vcol);
+        span.start_vcol += incr;
+        if cells.is_white() {
+            span.pre_whitesp += incr;
+            span.pre_whitesp_c += 1;
+        } else {
+            span.pre_whitesp = 0;
+            span.pre_whitesp_c = 0;
+        }
+        prev_pstart = cells.offset();
+        cells.advance();
+    }
+    let mut pstart = cells.offset();
+    span.start_char_vcols = incr;
+    if span.start_vcol < o_start_vcol {
+        // line too short
+        span.end_vcol = span.start_vcol;
+        span.is_short = true;
+        if !is_del || op_type == OP_APPEND {
+            span.endspaces = o_end_vcol - o_start_vcol + 1;
+        }
+    } else {
+        // notice: this converts partly selected Multibyte characters to
+        // spaces, too.
+        span.startspaces = span.start_vcol - o_start_vcol;
+        if is_del && span.startspaces != 0 {
+            span.startspaces = span.start_char_vcols - span.startspaces;
+        }
+        let mut pend = pstart;
+        span.end_vcol = span.start_vcol;
+        if span.end_vcol > o_end_vcol {
+            // it's all in one character
+            span.is_one_char = true;
+            if op_type == OP_INSERT {
+                span.endspaces = span.start_char_vcols - span.startspaces;
+            } else if op_type == OP_APPEND {
+                span.startspaces += o_end_vcol - o_start_vcol + 1;
+                span.endspaces = span.start_char_vcols - span.startspaces;
+            } else {
+                span.startspaces = o_end_vcol - o_start_vcol + 1;
+                if is_del && op_type != OP_LSHIFT {
+                    // just putting the sum of those two into
+                    // startspaces doesn't work for Visual replace,
+                    // so we have to split the tab in two
+                    span.startspaces = span.start_char_vcols - (span.start_vcol - o_start_vcol);
+                    span.endspaces = span.end_vcol - o_end_vcol - 1;
+                }
             }
         } else {
-            // notice: this converts partly selected Multibyte characters to
-            // spaces, too.
-            bdp.startspaces = bdp.start_vcol - o_start_vcol;
-            if is_del && bdp.startspaces != 0 {
-                bdp.startspaces = bdp.start_char_vcols - bdp.startspaces;
+            let mut prev_pend = pend;
+            while span.end_vcol <= o_end_vcol && cells.byte() != 0 {
+                prev_pend = cells.offset();
+                incr = cells.width(span.end_vcol);
+                span.end_vcol += incr;
+                cells.advance();
             }
-            let mut pend = pstart;
-            bdp.end_vcol = bdp.start_vcol;
-            if bdp.end_vcol > o_end_vcol {
-                // it's all in one character
-                bdp.is_one_char = 1;
-                if op_type == OP_INSERT {
-                    bdp.endspaces = bdp.start_char_vcols - bdp.startspaces;
-                } else if op_type == OP_APPEND {
-                    bdp.startspaces += o_end_vcol - o_start_vcol + 1;
-                    bdp.endspaces = bdp.start_char_vcols - bdp.startspaces;
-                } else {
-                    bdp.startspaces = o_end_vcol - o_start_vcol + 1;
-                    if is_del && op_type != OP_LSHIFT {
-                        // just putting the sum of those two into
-                        // bdp->startspaces doesn't work for Visual replace,
-                        // so we have to split the tab in two
-                        bdp.startspaces = bdp.start_char_vcols - (bdp.start_vcol - o_start_vcol);
-                        bdp.endspaces = bdp.end_vcol - o_end_vcol - 1;
-                    }
+            pend = cells.offset();
+            if span.end_vcol <= o_end_vcol
+                && (!is_del || op_type == OP_APPEND || op_type == OP_REPLACE)
+            {
+                // line too short
+                span.is_short = true;
+                if op_type == OP_APPEND || reovim_base::editor_globals::virtual_op().is_on() {
+                    span.endspaces = o_end_vcol - span.end_vcol + i32::from(oap.inclusive);
                 }
-            } else {
-                let mut vcol = bdp.end_vcol;
-                let mut prev_pend = pend;
-                pend = ops_hf::block_scan_end(
-                    lnum,
-                    line,
-                    pend,
-                    o_end_vcol,
-                    &raw mut vcol,
-                    &raw mut incr,
-                    &raw mut prev_pend,
-                );
-                bdp.end_vcol = vcol;
-                if bdp.end_vcol <= o_end_vcol
-                    && (!is_del || op_type == OP_APPEND || op_type == OP_REPLACE)
-                {
-                    bdp.is_short = 1;
-                    if op_type == OP_APPEND || virt {
-                        bdp.endspaces = o_end_vcol - bdp.end_vcol + i32::from(oap.inclusive);
-                    }
-                } else if bdp.end_vcol > o_end_vcol {
-                    bdp.endspaces = bdp.end_vcol - o_end_vcol - 1;
-                    if !is_del && bdp.endspaces != 0 {
-                        bdp.endspaces = incr - bdp.endspaces;
-                        if pend != pstart {
-                            pend = prev_pend;
-                        }
+            } else if span.end_vcol > o_end_vcol {
+                span.endspaces = span.end_vcol - o_end_vcol - 1;
+                if !is_del && span.endspaces != 0 {
+                    span.endspaces = incr - span.endspaces;
+                    if pend != pstart {
+                        pend = prev_pend;
                     }
                 }
             }
-            bdp.end_char_vcols = incr;
-            if is_del && bdp.startspaces != 0 {
-                pstart = prev_pstart;
-            }
-            bdp.textlen = pend.offset_from(pstart) as i32;
         }
-        bdp.textcol = pstart.offset_from(line) as i32;
-        bdp.textstart = pstart;
+        span.end_char_vcols = incr;
+        if is_del && span.startspaces != 0 {
+            pstart = prev_pstart;
+        }
+        span.textlen = pend as i32 - pstart as i32;
     }
+    span.textcol = pstart as i32;
     restore_lbr(lbr_saved);
+    span
 }
 
 /// Handle a change operation
@@ -2229,7 +2161,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
     let motion_type = oap.motion;
     let mut pre_textlen = 0;
     let mut pre_indent = 0;
-    let mut bd = BlockDef::default();
+    let mut textcol = 0;
 
     let mut l = ostart.col;
     if motion_type == MT_LINE_WISE {
@@ -2268,7 +2200,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
         pre_indent = crate::cursor::with_buf_line(crate::cursor::curbuf(), ostart.line, |s| {
             leading_ascii_blanks(s) as i32
         });
-        bd.textcol = cursor().col;
+        textcol = cursor().col;
     }
 
     if motion_type == MT_LINE_WISE {
@@ -2291,13 +2223,13 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
     {
         // Auto-indenting may have changed the indent.  If the cursor was past
         // the indent, exclude that indent change from the inserted text.
-        if bd.textcol > pre_indent {
+        if textcol > pre_indent {
             let new_indent =
                 crate::cursor::with_buf_line(crate::cursor::curbuf(), ostart.line, |s| {
                     leading_ascii_blanks(s) as i32
                 });
             pre_textlen += new_indent - pre_indent;
-            bd.textcol += new_indent - pre_indent;
+            textcol += new_indent - pre_indent;
         }
 
         let ins_len =
@@ -2307,13 +2239,13 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
             // Safe Rust copy of the inserted text.
             let ins_text =
                 crate::cursor::with_buf_line(crate::cursor::curbuf(), ostart.line, |s| {
-                    let start_idx = bd.textcol.max(0) as usize;
+                    let start_idx = textcol.max(0) as usize;
                     let end_idx = start_idx.saturating_add(ins_len as usize).min(s.len());
                     s.get(start_idx..end_idx).unwrap_or(&[]).to_vec()
                 });
             for linenr in (ostart.line + 1)..=oend.line {
-                block_prep(oap, &mut bd, linenr, true);
-                if bd.is_short == 0 || reovim_base::editor_globals::virtual_op().is_on() {
+                let bd = block_prep(oap, linenr, true);
+                if !bd.is_short || reovim_base::editor_globals::virtual_op().is_on() {
                     let mut vpos = Position {
                         line: 0,
                         col: 0,
@@ -2322,7 +2254,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
 
                     // If the block starts in virtual space, count the
                     // initial coladd offset as part of "startspaces"
-                    if bd.is_short != 0 {
+                    if bd.is_short {
                         vpos.line = linenr;
                         let _ = crate::cursor::reovim_getvpos(
                             crate::cursor::curwin(),
@@ -2363,7 +2295,6 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
 pub(crate) fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) {
     let op_type = oap.operation;
     let motion_type = oap.motion;
-    let mut bd = BlockDef::default();
     let mut change_cnt = 0i64;
     let mut amount = prenum1;
 
@@ -2400,7 +2331,7 @@ pub(crate) fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) 
         while pos.line <= oap.end.line {
             if motion_type == MT_BLOCK_WISE {
                 // Visual block mode
-                block_prep(oap, &mut bd, pos.line, false);
+                let bd = block_prep(oap, pos.line, false);
                 pos.col = bd.textcol;
                 length = bd.textlen;
             } else if motion_type == MT_LINE_WISE {
@@ -3200,7 +3131,6 @@ pub(crate) fn cursor_pos_info(dict: Option<DictMut<'_>>) {
     let mut min_pos = zero;
     let mut max_pos = zero;
     let mut oparg = OperatorArguments::empty();
-    let mut bd = BlockDef::default();
     let l_visual_active = reovim_base::editor_globals::visual_active();
     let l_visual_mode = reovim_base::editor_globals::visual_mode();
     let arabic = crate::value::mbyte::arabic_shaping();
@@ -3280,14 +3210,12 @@ pub(crate) fn cursor_pos_info(dict: Option<DictMut<'_>>) {
                         reovim_base::editor_globals::set_virtual_op(
                             crate::input::state::reovim_virtual_active(curwin_ref).into(),
                         );
-                        block_prep(&mut oparg, &mut bd, lnum, false);
+                        let bd = block_prep(&oparg, lnum, false);
                         reovim_base::editor_globals::set_virtual_op(
                             reovim_base::editor_globals::VirtualOp::Unset,
                         );
-                        if !bd.textstart.is_null() {
-                            sel_start = Some(bd.textcol.max(0) as usize);
-                            len = bd.textlen;
-                        }
+                        sel_start = Some(bd.textcol.max(0) as usize);
+                        len = bd.textlen;
                     } else if l_visual_mode == i32::from(b'V') {
                         sel_start = Some(0);
                         len = i32::MAX;
@@ -3456,7 +3384,6 @@ fn replace_run(c: u8, end: Position) -> bool {
 
 /// Replace the whole area with one character.
 fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
-    let mut bd = BlockDef::default();
     let mut had_ctrl_v_cr = false;
 
     if curbuf_live().has_no_lines() || oap.empty {
@@ -3482,17 +3409,17 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
     if oap.motion == MT_BLOCK_WISE {
         let o_start_vcol = oap.start_column;
         let o_end_vcol = oap.end_column;
-        bd.is_max = i32::from(curwin_live().read(win::CURSWANT) == i32::MAX);
+        let is_max = curwin_live().read(win::CURSWANT) == i32::MAX;
         while cursor().line <= oap.end.line {
             set_cursor_col(0); // make sure cursor position is valid
             let cur_line = cursor().line;
-            block_prep(oap, &mut bd, cur_line, true);
+            let mut bd = block_prep(oap, cur_line, true);
             let virt = reovim_base::editor_globals::virtual_op().is_on();
-            if !(bd.textlen == 0 && (!virt || bd.is_max != 0)) {
+            if !(bd.textlen == 0 && (!virt || is_max)) {
                 // If the range starts in virtual space, count the initial
                 // coladd offset as part of "startspaces"
                 if virt
-                    && bd.is_short != 0
+                    && bd.is_short
                     && crate::cursor::with_buf_line(crate::cursor::curbuf(), cur_line, |s| {
                         s.get(bd.textcol.max(0) as usize).copied().unwrap_or(0) == 0
                     })
@@ -3512,14 +3439,14 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
 
                 // Figure out how many characters to replace.
                 let mut numc = o_end_vcol - o_start_vcol + 1;
-                if bd.is_short != 0 && (!virt || bd.is_max != 0) {
+                if bd.is_short && (!virt || is_max) {
                     numc -= (o_end_vcol - bd.end_vcol) + 1;
                 }
 
                 // A double-wide character can be replaced only up to half the
                 // times.
                 if crate::value::mbyte::retired::utf_char2cells(c) > 1 {
-                    if (numc & 1) != 0 && bd.is_short == 0 {
+                    if (numc & 1) != 0 && !bd.is_short {
                         bd.endspaces += 1;
                     }
                     numc /= 2;
@@ -3541,7 +3468,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                             textlen: bd.textlen as usize,
                             startspaces: bd.startspaces as usize,
                             endspaces: bd.endspaces as usize,
-                            is_short: bd.is_short != 0,
+                            is_short: bd.is_short,
                             replace_chars,
                             replacement_char: &char_buf[..char_len],
                             num_chars: numc,
@@ -3702,10 +3629,8 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
     let mut ind_pre_col = 0;
     let mut ind_pre_vcol = 0;
     // edit() changes this - record it for OP_APPEND
-    let mut bd = BlockDef {
-        is_max: i32::from(curwin_live().read(win::CURSWANT) == i32::MAX),
-        ..BlockDef::default()
-    };
+    let is_max = curwin_live().read(win::CURSWANT) == i32::MAX;
+    let mut bd = BlockSpan::default();
 
     // vis block is still marked. Get rid of it now.
     set_cursor_line(oap.start.line);
@@ -3731,7 +3656,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
             }
         }
         // Get the info about the block before entering the text
-        block_prep(oap, &mut bd, oap.start.line, true);
+        bd = block_prep(oap, oap.start.line, true);
         // Get indent information
         ind_pre_col = crate::cursor::with_buf_line(crate::cursor::curbuf(), cursor().line, |s| {
             leading_ascii_blanks(s) as i32
@@ -3764,7 +3689,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
                     col
                 });
             set_cursor_col(next_col);
-            if bd.is_short != 0 && bd.is_max == 0 {
+            if bd.is_short && !is_max {
                 // First line was too short, make it longer and adjust the
                 // values in "bd".
                 if !u_save_cursor() {
@@ -3809,7 +3734,6 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
 
     if motion_type == MT_BLOCK_WISE {
         let mut ind_post_vcol = 0;
-        let mut bd2 = BlockDef::default();
         let mut did_indent = false;
 
         // if indent kicked in, the firstline might have changed
@@ -3829,7 +3753,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
         // of the first line.  Adjust for it: only if the line itself didn't
         // change and it isn't a "$" block.
         let orig = curbuf_live().read(BUF_OP_START_ORIG);
-        if oap.start.line == orig.line && bd.is_max == 0 && !did_indent {
+        if oap.start.line == orig.line && !is_max && !did_indent {
             let t = crate::cursor::reovim_getviscol2(orig.col, orig.extra);
 
             if oap.operation == OP_INSERT
@@ -3859,7 +3783,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
             oap.end.col += ind_post_col - ind_pre_col;
             oap.end_column += ind_post_vcol - ind_pre_vcol;
         }
-        block_prep(oap, &mut bd2, oap.start.line, true);
+        let mut bd2 = block_prep(oap, oap.start.line, true);
         if shift {
             // undo for where "oap" is used below
             oap.start.col -= ind_post_col - ind_pre_col;
@@ -3867,7 +3791,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
             oap.end.col -= ind_post_col - ind_pre_col;
             oap.end_column -= ind_post_vcol - ind_pre_vcol;
         }
-        if bd.is_max == 0 || bd2.textlen < bd.textlen {
+        if !is_max || bd2.textlen < bd.textlen {
             if oap.operation == OP_APPEND {
                 pre_textlen += bd2.textlen - bd.textlen;
                 if bd2.endspaces != 0 {
@@ -3886,7 +3810,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
             add += bd.textlen;
             // account for pressing cursor in insert mode when '$' was used
             let ins: Position = reovim_base::editor_globals::INSSTART.get();
-            if bd.is_max != 0 && start_insert.line == ins.line && start_insert.col > ins.col {
+            if is_max && start_insert.line == ins.line && start_insert.col > ins.col {
                 offset = start_insert.col - ins.col;
                 add -= offset;
                 if oap.end_column > offset {
@@ -3916,7 +3840,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
         if let Some(ins_text) = ins_text {
             // block handled here
             if u_save(oap.start.line, oap.end.line + 1) {
-                block_insert(oap, &ins_text, oap.operation == OP_INSERT, &mut bd);
+                block_insert(oap, &ins_text, oap.operation == OP_INSERT, is_max);
             }
 
             set_cursor_col(oap.start.col);
@@ -3934,7 +3858,6 @@ const MT_CHAR_WISE: i32 = 0;
 /// @return  FAIL if undo failed, OK otherwise.
 #[allow(clippy::cognitive_complexity)]
 pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
-    let mut bd = BlockDef::default();
     let old_lcount = curbuf_live().line_count();
 
     if curbuf_live().has_no_lines() {
@@ -4023,7 +3946,7 @@ pub(crate) fn op_delete(oap: &mut OperatorArguments) -> i32 {
                 }
 
                 for lnum in cursor().line..=oap.end.line {
-                    block_prep(oap, &mut bd, lnum, true);
+                    let bd = block_prep(oap, lnum, true);
                     if bd.textlen == 0 {
                         // nothing to delete
                         continue;
@@ -5354,30 +5277,6 @@ mod tests {
         assert_eq!(split.split_tail.as_deref(), Some(b"ef\0".as_slice()));
         assert_eq!(split.newrows, 1);
         assert_eq!(split.newcols, 0);
-    }
-
-    #[test]
-    fn block_def_default_is_zeroed() {
-        let bd = BlockDef::default();
-        assert!(bd.textstart.is_null());
-        assert_eq!(
-            [
-                bd.startspaces,
-                bd.endspaces,
-                bd.textlen,
-                bd.textcol,
-                bd.start_vcol,
-                bd.end_vcol,
-                bd.is_short,
-                bd.is_max,
-                bd.is_one_char,
-                bd.pre_whitesp,
-                bd.pre_whitesp_c,
-                bd.end_char_vcols,
-                bd.start_char_vcols,
-            ],
-            [0; 13]
-        );
     }
 
     #[test]

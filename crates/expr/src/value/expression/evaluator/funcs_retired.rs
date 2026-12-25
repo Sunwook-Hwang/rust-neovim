@@ -153,7 +153,7 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get as menu_get;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_cmd_modes as get_menu_cmd_modes;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached as ui_rgb_attached;
-    use crate::value::abi_types::{BlockDefinition, OperatorArguments};
+    use crate::value::abi_types::OperatorArguments;
     pub(crate) use crate::value::context::ctx_size;
     pub(crate) use crate::value::context::kCtxAll;
     pub(crate) use crate::value::control::reovim_value_get_string as tv_get_string;

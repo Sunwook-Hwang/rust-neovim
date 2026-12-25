@@ -2,7 +2,7 @@
 #[allow(unused_imports)]
 use self::region_builtins_funcs_retired::*;
 use super::*;
-use crate::value::abi_types::{BlockDefinition, OperatorArguments};
+use crate::value::abi_types::OperatorArguments;
 use crate::value::mbyte::{self};
 use reovim_features::safe_facade::DictRef as FacadeDictRef;
 use reovim_state::typed_refs::{LiveBuffer, win};
@@ -356,79 +356,43 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
 fn for_each_region_line(
     args: &mut [Value],
     need_block: impl Fn(RegionKind, Pos, Pos, i32) -> bool,
-    need_line: impl Fn(bool) -> bool,
     mut visit: impl FnMut(&[Value], &RegionSetup, i32, &[u8], Option<&RegionBlock<'_>>),
 ) {
-    // SAFETY: Saves/restores main-thread `curbuf`/`virtual_op` around region traversal and
-    // reads valid memline buffers and `BlockDefinition` pointers for each validated line.
+    // SAFETY: Saves/restores main-thread `curbuf`/`virtual_op` around region traversal.
     unsafe {
         let saved = *BUFFER;
         let virtual_saved = reovim_base::editor_globals::virtual_op();
-        let Some(mut setup) = resolve_region_setup(args) else {
+        let Some(setup) = resolve_region_setup(args) else {
             return;
         };
         for line_number in setup.first.line..=setup.last.line {
-            let mut storage = empty_block_def();
-            let has_block = need_block(setup.kind, setup.first, setup.last, line_number);
-            if has_block {
+            let span = need_block(setup.kind, setup.first, setup.last, line_number).then(|| {
                 if matches!(setup.kind, RegionKind::Blockwise { .. }) {
-                    funcs_retired::native::block_prep(
-                        (&raw mut setup.operator).cast(),
-                        (&raw mut storage).cast(),
-                        line_number,
-                        false,
-                    );
+                    funcs_retired::native::block_prep(&setup.operator, line_number, false)
                 } else {
                     funcs_retired::native::charwise_block_prep(
                         setup.first,
                         setup.last,
-                        (&raw mut storage).cast(),
                         line_number,
                         setup.inclusive,
-                    );
-                }
-            }
-            let (line_ptr, line_bytes) = if need_line(has_block) {
-                let ptr = funcs_retired::native::ml_get(line_number);
-                let len = funcs_retired::native::ml_get_len(line_number).max(0) as usize;
-                let slice = if ptr.is_null() || len == 0 {
-                    &[][..]
-                } else {
-                    core::slice::from_raw_parts(ptr, len)
-                };
-                (ptr, slice)
-            } else {
-                (ptr::null_mut(), &[][..])
-            };
-            let block = has_block.then(|| {
-                let text_len = usize::try_from(storage.text_length).unwrap_or(0);
-                let text_bytes = if storage.text.is_null() || text_len == 0 {
-                    &[][..]
-                } else {
-                    core::slice::from_raw_parts(storage.text, text_len)
-                };
-                let text_offset = if !line_ptr.is_null()
-                    && !storage.text.is_null()
-                    && storage.text.cast_const() > line_ptr.cast_const()
-                {
-                    (storage.text.cast_const().offset_from(line_ptr.cast_const()) as usize)
-                        .min(line_bytes.len())
-                } else {
-                    0
-                };
-                RegionBlock {
-                    start_spaces: storage.start_spaces,
-                    end_spaces: storage.end_spaces,
-                    text_length: storage.text_length,
-                    text_col: storage.remaining_fields[0],
-                    start_vcol: storage.remaining_fields[1],
-                    is_one_char: storage.remaining_fields[5] != 0,
-                    start_char_vcols: storage.remaining_fields[9],
-                    text_bytes,
-                    text_offset,
+                    )
                 }
             });
-            visit(args, &setup, line_number, line_bytes, block.as_ref());
+            let buffer = crate::value::window::host::curbuf_live().expect("live curbuf");
+            crate::storage::memline::native::with_buf_line(buffer, line_number, |line| {
+                let block = span.map(|span| RegionBlock {
+                    start_spaces: span.startspaces,
+                    end_spaces: span.endspaces,
+                    text_length: span.textlen,
+                    text_col: span.textcol,
+                    start_vcol: span.start_vcol,
+                    is_one_char: span.is_one_char,
+                    start_char_vcols: span.start_char_vcols,
+                    text_bytes: span.text(line),
+                    text_offset: span.offset(line.len()),
+                });
+                visit(args, &setup, line_number, line, block.as_ref());
+            });
         }
         *BUFFER = saved;
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
@@ -446,7 +410,6 @@ pub fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
             matches!(kind, RegionKind::Blockwise { .. })
                 || (kind == RegionKind::Charwise && (line == first.line || line == last.line))
         },
-        |has_block| !has_block,
         |_, _, _, line_bytes, block| {
             let Some(list) = out_list.as_mut() else {
                 return;
@@ -454,8 +417,11 @@ pub fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
             match block {
                 None => list.append_bytes(line_bytes),
                 Some(block) => {
+                    // A block that takes the end of the line too is cut there, as a C string.
+                    let cut = (block.text_bytes.len() as i32) < block.text_length;
+                    let end_spaces = if cut { 0 } else { block.end_spaces };
                     let bytes =
-                        format_block_bytes(block.start_spaces, block.text_bytes, block.end_spaces);
+                        format_block_bytes(block.start_spaces, block.text_bytes, end_spaces);
                     list.append_bytes(&bytes);
                 }
             }
@@ -487,24 +453,12 @@ const fn empty_operator_args() -> OperatorArguments {
     }
 }
 
-#[inline]
-const fn empty_block_def() -> BlockDefinition {
-    BlockDefinition {
-        start_spaces: 0,
-        end_spaces: 0,
-        text_length: 0,
-        text: ptr::null_mut(),
-        remaining_fields: [0; 10],
-    }
-}
-
 pub fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
     let mut allow_eol = None;
     safe_tv::ListOut::alloc_ret(result, -3);
     for_each_region_line(
         args,
         |kind, _, _, _| kind != RegionKind::Linewise,
-        |_| true,
         |args, setup, line_number, line_bytes, block| {
             // Read once, after the other arguments are found valid.
             let allow_eol = *allow_eol.get_or_insert_with(|| {

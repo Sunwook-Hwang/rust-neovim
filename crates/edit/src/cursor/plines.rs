@@ -94,6 +94,71 @@ pub(crate) fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo
         )
     }
 }
+/// A walk over the characters of a line, with the cells each takes at a screen column.
+pub(crate) struct LineCells<'a> {
+    line: &'a [u8],
+    context: Context,
+    fast: bool,
+    at: crate::render::StrCharInfo,
+}
+
+impl<'a> LineCells<'a> {
+    /// Starts at the byte `from` of `line`, a line with its NUL. Inline virtual text of the line
+    /// `lnum` counts; 0 is for text without any.
+    pub(crate) fn new(win: LiveWindow<'_>, lnum: i32, line: &'a [u8], from: usize) -> Self {
+        assert_eq!(line.last(), Some(&0));
+        let mut context = crate::input::empty_character_size_context();
+        let start = line.as_ptr().cast_mut();
+        let fast = init(&mut context, win, lnum, start);
+        Self {
+            line,
+            context,
+            fast,
+            at: Self::character(line, from),
+        }
+    }
+
+    fn character(line: &[u8], offset: usize) -> crate::render::StrCharInfo {
+        let (len, value) = crate::render::char_info_slice(&line[offset..]);
+        crate::render::StrCharInfo {
+            ptr: line.as_ptr().wrapping_add(offset).cast_mut(),
+            chr: crate::render::CharInfo {
+                value,
+                len: len as i32,
+            },
+        }
+    }
+
+    /// Goes one byte on, also into the composing characters of a character of one byte.
+    pub(crate) fn advance_byte(&mut self) {
+        self.at = Self::character(self.line, self.offset() + 1);
+    }
+
+    pub(crate) fn offset(&self) -> usize {
+        self.at.ptr.addr() - self.line.as_ptr().addr()
+    }
+
+    /// The first byte of the character; the NUL at the end of the line.
+    pub(crate) fn byte(&self) -> u8 {
+        self.line[self.offset()]
+    }
+
+    pub(crate) fn is_white(&self) -> bool {
+        matches!(self.byte(), b' ' | b'\t')
+    }
+
+    /// Cells of the character when it starts at screen column `column`.
+    pub(crate) fn width(&mut self, column: i32) -> i32 {
+        size_decoded(&mut self.context, self.fast, self.at, column).width
+    }
+
+    /// Goes to the next character; stays at the end of the line.
+    pub(crate) fn advance(&mut self) {
+        if self.byte() != 0 {
+            self.at = next(self.at);
+        }
+    }
+}
 pub(crate) fn init(ctx: &mut Context, win: LiveWindow<'_>, n: i32, text: *mut u8) -> bool {
     let w = win.as_ptr();
     // The iterator remains uninitialized when there is no inline text, as in C.
