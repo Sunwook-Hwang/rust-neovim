@@ -380,22 +380,12 @@ impl<'a> InputCursor<'a> {
         Self { bytes }
     }
 
-    /// Borrows `(data, size)` as a safe slice for `f`, returning `(result, remaining_ptr, remaining_len)`.
-    ///
-    /// # Safety
-    /// When `size > 0`, `data` must point to at least `size` readable bytes for the duration of `f`.
+    /// Borrows `slice` as an `InputCursor` for `f`, returning `(result, remaining_ptr, remaining_len)`.
     #[inline]
-    unsafe fn with_bytes<R>(
-        data: *const u8,
-        size: usize,
+    fn with_slice<R>(
+        slice: &[u8],
         f: impl FnOnce(&mut InputCursor<'_>) -> R,
     ) -> (R, *const u8, usize) {
-        let slice = if size == 0 {
-            &[]
-        } else {
-            // SAFETY: Caller guarantees `data[..size]` is readable for the duration of `f`.
-            unsafe { core::slice::from_raw_parts(data, size) }
-        };
         let mut cursor = InputCursor::new(slice);
         let result = f(&mut cursor);
         (result, cursor.as_ptr(), cursor.remaining())
@@ -776,8 +766,13 @@ fn header(u: &mut Unpacker) -> bool {
     let size = u.size;
     // SAFETY: `u` is an initialized `Unpacker` with a valid input buffer `data[..size]`.
     unsafe {
+        let slice = if size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(data, size)
+        };
         let (parsed, next_ptr, next_len) =
-            InputCursor::with_bytes(data, size, |cursor| -> Result<(), i32> {
+            InputCursor::with_slice(slice, |cursor| -> Result<(), i32> {
                 let t = cursor.next_token(&mut u.reader)?;
                 if t.kind != ARRAY || !(3..=4).contains(&t.length) {
                     return Err(0);
@@ -847,7 +842,12 @@ fn redraw(u: &mut Unpacker) -> bool {
     let g = &mut u.line;
     // SAFETY: `u` is an initialized `Unpacker` on the main thread with valid input `data[..size]`.
     unsafe {
-        let (parsed, _, _) = InputCursor::with_bytes(data, size, |cursor| -> Result<(), i32> {
+        let slice = if size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(data, size)
+        };
+        let (parsed, _, _) = InputCursor::with_slice(slice, |cursor| -> Result<(), i32> {
             if u.state == 10 {
                 u.events = cursor.read_typed(ARRAY)?.length as i32;
             }

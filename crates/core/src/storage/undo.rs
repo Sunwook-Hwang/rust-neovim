@@ -19,31 +19,31 @@ pub mod metadata {
         }
     }
 
-    fn eval_tree(live_b: LiveBuffer<'_>, mut header: *const Header) -> *mut List {
+    fn eval_tree(live_b: LiveBuffer<'_>, mut header: Option<&Header>) -> *mut List {
         let newhead = live_b.read(buf::U_NEWHEAD).cast::<Header>().cast_const();
         let curhead = live_b.read(buf::U_CURHEAD).cast::<Header>().cast_const();
         // SAFETY: `live_b` is a live `buf_T` whose undo header chain is valid on the main thread.
         unsafe {
             let list = value::reovim_tv_list_alloc(-3);
-            while !header.is_null() {
+            while let Some(h) = header {
                 let d = value::reovim_tv_dict_alloc();
-                number(&mut *d, b"seq", i64::from((*header).sequence));
-                number(&mut *d, b"time", (*header).time);
-                if header == newhead {
+                number(&mut *d, b"seq", i64::from(h.sequence));
+                number(&mut *d, b"time", h.time);
+                if core::ptr::eq(h, newhead) {
                     number(&mut *d, b"newhead", 1);
                 }
-                if header == curhead {
+                if core::ptr::eq(h, curhead) {
                     number(&mut *d, b"curhead", 1);
                 }
-                if (*header).save_number > 0 {
-                    number(&mut *d, b"save", i64::from((*header).save_number));
+                if h.save_number > 0 {
+                    number(&mut *d, b"save", i64::from(h.save_number));
                 }
-                if !(*header).alternate.pointer.is_null() {
-                    let alt = eval_tree(live_b, (*header).alternate.pointer);
+                if let Some(alt_hdr) = h.alternate.pointer.as_ref() {
+                    let alt = eval_tree(live_b, Some(alt_hdr));
                     value::reovim_tv_dict_add_list(d, b"alt".as_ptr(), 3, alt);
                 }
                 value::reovim_tv_list_append_dict(list, d);
-                header = (*header).previous.pointer;
+                header = h.previous.pointer.as_ref();
             }
             list
         }
@@ -102,7 +102,10 @@ pub mod metadata {
                 b"save_cur",
                 i64::from(live_b.read(buf::U_SAVE_NR_CUR)),
             );
-            let tree = eval_tree(live_b, live_b.read(buf::U_OLDHEAD).cast::<Header>());
+            let tree = eval_tree(
+                live_b,
+                live_b.read(buf::U_OLDHEAD).cast::<Header>().as_ref(),
+            );
             value::reovim_tv_dict_add_list(d, b"entries".as_ptr(), 7, tree);
         }
     }

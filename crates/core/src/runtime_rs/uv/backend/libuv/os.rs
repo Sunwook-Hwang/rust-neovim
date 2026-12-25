@@ -2,7 +2,9 @@
 
 use super::{
     ffi,
-    handles::{Request, can_dispatch, fast_callback_boundary, stream::decode_sockaddr, with_loop},
+    handles::{
+        Request, can_dispatch, fast_callback_boundary, stream::decode_sockaddr_bytes, with_loop,
+    },
     luv_req::UvGetAddrInfo,
 };
 use crate::runtime_rs::uv::error::{UvError, UvResult};
@@ -468,10 +470,14 @@ pub fn interface_addresses() -> UvResult<Vec<InterfaceAddr>> {
         let addresses = native
             .iter()
             .filter_map(|entry| {
-                let address =
-                    decode_sockaddr(entry.address.as_ptr().cast(), size_of_val(&entry.address))?;
-                let netmask =
-                    decode_sockaddr(entry.netmask.as_ptr().cast(), size_of_val(&entry.netmask))?;
+                let address = decode_sockaddr_bytes(core::slice::from_raw_parts(
+                    entry.address.as_ptr().cast::<u8>(),
+                    size_of_val(&entry.address),
+                ))?;
+                let netmask = decode_sockaddr_bytes(core::slice::from_raw_parts(
+                    entry.netmask.as_ptr().cast::<u8>(),
+                    size_of_val(&entry.netmask),
+                ))?;
                 Some(InterfaceAddr {
                     name: CStr::from_ptr(entry.name).to_owned(),
                     mac: entry.mac,
@@ -523,7 +529,10 @@ impl ResolvedAddresses {
             // SAFETY: all nodes are valid until ResolvedAddresses is dropped.
             let info = unsafe { &*next };
             // SAFETY: libuv provides a sockaddr pointer valid for ai_addrlen bytes.
-            if let Some(addr) = unsafe { decode_sockaddr(info.address, info.length as usize) } {
+            let addr_bytes = (!info.address.is_null()).then(|| unsafe {
+                core::slice::from_raw_parts(info.address.cast::<u8>(), info.length as usize)
+            });
+            if let Some(addr) = addr_bytes.and_then(decode_sockaddr_bytes) {
                 let canonname = if info.canonname.is_null() {
                     None
                 } else {

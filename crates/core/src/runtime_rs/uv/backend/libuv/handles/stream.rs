@@ -137,7 +137,7 @@ const AF_INET6: u16 = 26;
 )))]
 const AF_INET6: u16 = 10;
 
-fn decode_sockaddr_bytes(bytes: &[u8]) -> Option<SocketAddr> {
+pub(in crate::runtime_rs::uv) fn decode_sockaddr_bytes(bytes: &[u8]) -> Option<SocketAddr> {
     if bytes.len() < 2 {
         return None;
     }
@@ -166,20 +166,6 @@ fn decode_sockaddr_bytes(bytes: &[u8]) -> Option<SocketAddr> {
         ))),
         _ => None,
     }
-}
-
-/// # Safety
-/// address must be null or point to a readable, initialized sockaddr of length bytes.
-pub(in crate::runtime_rs::uv) unsafe fn decode_sockaddr(
-    address: *const c_void,
-    length: usize,
-) -> Option<SocketAddr> {
-    if address.is_null() || length < 2 {
-        return None;
-    }
-    // SAFETY: the caller guarantees the sockaddr is readable for `length` initialized bytes.
-    let bytes = unsafe { slice::from_raw_parts(address.cast::<u8>(), length) };
-    decode_sockaddr_bytes(bytes)
 }
 
 #[repr(C)]
