@@ -1280,11 +1280,9 @@ fn dispatch_decoded_event(ui: &mut RemoteUi, decoded: DecodedEvent<'_>, raw_args
     }
 }
 
-pub(crate) fn event(ui: &mut RemoteUi, name: *mut u8, args: Array) {
-    // SAFETY: Caller supplies a NUL-terminated live `name` string for the duration of `event`.
-    let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
+pub(crate) fn event(ui: &mut RemoteUi, name: &CStr, args: Array) {
     let decoded = decode_incoming_event(
-        name_cstr,
+        name,
         args,
         ui.extensions[5],
         ui.extensions[3],
@@ -1753,11 +1751,9 @@ fn detach(id: u64, e: &mut ApiError) {
     disconnect(id, Some(e), false)
 }
 
-pub(crate) fn connect(id: u64, address: *mut u8, e: &mut ApiError) {
-    // SAFETY: `address` is a NUL-terminated C string from the RPC/API boundary.
-    let addr_cstr = unsafe { CStr::from_ptr(address.cast()) };
+pub(crate) fn connect(id: u64, address: &CStr, e: &mut ApiError) {
     with_ui_mut(id, Some(e), |ui, _| {
-        let mut args = [object_string(api_string(addr_cstr))];
+        let mut args = [object_string(api_string(address))];
         push(ui, c"connect", borrowed_array(&mut args));
     });
 }
@@ -1888,7 +1884,7 @@ entry!(nvim_ui_attach,(id:u64,width:i64,height:i64,options:Dict,e:*mut ApiError)
 entry!(ui_attach,(id:u64,width:i64,height:i64,rgb:bool,e:*mut ApiError)->(),legacy_attach(id,width,height,rgb,&mut *e));
 entry!(nvim_ui_set_focus,(id:u64,gained:bool,e:*mut ApiError)->(),focus(id,gained,&mut *e));
 entry!(nvim_ui_detach,(id:u64,e:*mut ApiError)->(),detach(id,&mut *e));
-entry!(remote_ui_connect,(id:u64,address:*mut u8,e:*mut ApiError)->(),connect(id,address,&mut *e));
+entry!(remote_ui_connect,(id:u64,address:*mut u8,e:*mut ApiError)->(),connect(id,CStr::from_ptr(address.cast()),&mut *e));
 entry!(remote_ui_stop,safe,(ui:*mut RemoteUi)->(),stop(ui));
 entry!(nvim_ui_try_resize,(id:u64,width:i64,height:i64,e:*mut ApiError)->(),resize(id,width,height,&mut *e));
 entry!(nvim_ui_set_option,(id:u64,name:String,value:Object,e:*mut ApiError)->(),option(id,name,value,&mut *e));
@@ -1916,7 +1912,7 @@ entry!(remote_ui_raw_line,(ui:*mut RemoteUi,grid:i64,row:i64,start:i64,end:i64,c
 entry!(remote_ui_flush,(ui:*mut RemoteUi)->(),flush(&mut *ui));
 entry!(remote_ui_ui_send,(ui:*mut RemoteUi,content:String)->(),ui_send(&mut *ui,content));
 entry!(remote_ui_flush_pending_data,(ui:*mut RemoteUi)->(),pending(&mut *ui));
-entry!(remote_ui_event,(ui:*mut RemoteUi,name:*mut u8,args:Array)->(),event(&mut *ui,name,args));
+entry!(remote_ui_event,(ui:*mut RemoteUi,name:*mut u8,args:Array)->(),event(&mut *ui,CStr::from_ptr(name.cast()),args));
 entry!(nvim_ui_send,(id:u64,content:String,e:*mut ApiError)->(),broadcast(id,content,&mut *e));
 
 // Retired `ui_events_remote.generated.h` (gen_api_ui_events.lua over api/ui_events.in.h):
