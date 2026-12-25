@@ -350,9 +350,7 @@ fn luv_thread_self(s: LuvStack) -> i32 {
 fn luv_thread_equal(s: LuvStack) -> i32 {
     let left = check_thread_tid(s, 1);
     let right = check_thread_tid(s, 2);
-    // SAFETY: Both arguments were validated as `uv_thread` userdata and copied by value.
-    let eq = unsafe { native_thread::uv_thread_equal(&left, &right) != 0 };
-    s.push_bool(eq);
+    s.push_bool(left == right);
     1
 }
 

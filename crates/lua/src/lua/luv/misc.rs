@@ -11,7 +11,7 @@ use std::ffi::{CString, OsStr};
 use std::net::IpAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::runtime_rs::uv::os;
+use crate::runtime_rs::uv::{error::UvError, os};
 
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
@@ -152,16 +152,23 @@ pub(super) fn luv_chdir(s: LuvStack) -> i32 {
 
 /// `uv.exepath() -> string | (nil, err, name)`
 pub(super) fn luv_exepath(s: LuvStack) -> i32 {
-    const CAPACITY: usize = 2048;
-    let mut buf = [0u8; CAPACITY];
-    let mut size = CAPACITY;
-    // SAFETY: `buf` is writable for `CAPACITY` bytes; on success `exepath_into` writes `size` bytes.
-    let status = unsafe { os::exepath_into(buf.as_mut_ptr(), &mut size) };
-    if status < 0 {
-        return s.push_uv_error(status as c_int, None);
+    match std::env::current_exe() {
+        Ok(path) => {
+            #[cfg(target_os = "macos")]
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
+            #[cfg(unix)]
+            s.push_bytes(path.as_os_str().as_bytes());
+            #[cfg(not(unix))]
+            s.push_bytes(path.to_string_lossy().as_bytes());
+            1
+        }
+        Err(err) => {
+            let err = err
+                .raw_os_error()
+                .map_or(UvError::INVALID, UvError::from_sys_error);
+            s.push_uv_err(err, None)
+        }
     }
-    s.push_bytes(&buf[..size]);
-    1
 }
 
 /// `uv.os_homedir() -> string | (nil, err, name)`
