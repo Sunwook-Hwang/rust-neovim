@@ -13,115 +13,70 @@ local function collect_async_error(errors, err)
   errors[#errors + 1] = err
 end
 
-local function flush_async_errors(errors)
-  if #errors == 0 then
-    return
-  end
-  for i = 2, #errors do
-    local e = errors[i]
-    vim.schedule(function()
-      error(e, 0)
-    end)
-  end
-  error(errors[1], 0)
+--- Runs `fn` outside the main loop, as the callback of a pipe or a process does.
+--- @param fn fun()
+local function run_in_loop(fn)
+  local timer = assert(vim.uv.new_timer())
+  timer:start(0, 0, function()
+    timer:close()
+    fn()
+  end)
 end
 
-local function drain_parsed_publish_jobs()
-  if not rvim_diag or not rvim_diag.diag_poll_parsed then
-    return
+--- Raises errors as the callback that reads from the server does.
+local function flush_async_errors(errors)
+  for _, err in ipairs(errors) do
+    run_in_loop(function()
+      error(err, 0)
+    end)
   end
+end
+
+--- @param job_id integer
+--- @return { client: vim.lsp.rpc.Client, body: string }?
+local function take_async_job(job_id)
+  local entry = async_pending_jobs[job_id]
+  async_pending_jobs[job_id] = nil
+  return entry
+end
+
+local function drain_parsed_jobs()
   local errors = {}
-  while true do
+  while rvim_diag.diag_poll_parsed do
     local job_id, ok, uri, count = rvim_diag.diag_poll_parsed()
     if not job_id then
       break
     end
-    local entry = async_pending_jobs[job_id]
-    async_pending_jobs[job_id] = nil
+    local entry = take_async_job(job_id)
     if entry then
-      local client = entry.client
-      client.pending_async = math.max(0, (client.pending_async or 1) - 1)
-      if client.terminated then
-        if ok and rvim_diag.diag_drop_parsed then
-          rvim_diag.diag_drop_parsed(job_id)
-        end
-        client:_clear_deferred()
-      else
-        local handled = false
-        if ok and client.dispatchers._on_parsed_publish_diagnostics then
-          local call_ok, res =
-            pcall(client.dispatchers._on_parsed_publish_diagnostics, uri, job_id, count)
-          if call_ok and res then
-            handled = true
-          end
-        end
-        if not handled then
-          if ok and rvim_diag.diag_drop_parsed then
-            rvim_diag.diag_drop_parsed(job_id)
-          end
-          local sync_ok, sync_err = pcall(client._handle_body_sync, client, entry.body)
-          if not sync_ok then
-            collect_async_error(errors, sync_err)
-          end
-        end
-        if client.pending_async == 0 then
-          local drain_ok, drain_err = pcall(client._drain_deferred, client)
-          if not drain_ok then
-            collect_async_error(errors, drain_err)
-          end
-        end
-      end
-    elseif ok and rvim_diag.diag_drop_parsed then
+      -- The callbacks of the messages before this one are scheduled: run after them. The client holds
+      -- back the events after this one until then.
+      vim.schedule(function()
+        entry.client:_handle_parsed_publish(entry.body, job_id, ok, uri, count)
+      end)
+    elseif ok then
       rvim_diag.diag_drop_parsed(job_id)
     end
   end
-  if rvim_diag.lsp_poll_json then
-    while true do
-      local job_id, ok = rvim_diag.lsp_poll_json()
-      if not job_id then
-        break
-      end
-      local entry = async_pending_jobs[job_id]
-      async_pending_jobs[job_id] = nil
-      if entry then
-        local client = entry.client
-        client.pending_async = math.max(0, (client.pending_async or 1) - 1)
-        if client.terminated then
-          if ok and rvim_diag.lsp_drop_parsed_json then
-            rvim_diag.lsp_drop_parsed_json(job_id)
-          end
-          client:_clear_deferred()
-        else
-          local handled = false
-          if ok and rvim_diag.lsp_take_parsed_json then
-            local decoded = rvim_diag.lsp_take_parsed_json(job_id)
-            if decoded ~= nil then
-              handled = true
-              local dec_ok, dec_err = pcall(client._handle_decoded, client, decoded)
-              if not dec_ok then
-                collect_async_error(errors, dec_err)
-              end
-            end
-          end
-          if not handled then
-            if ok and rvim_diag.lsp_drop_parsed_json then
-              rvim_diag.lsp_drop_parsed_json(job_id)
-            end
-            local sync_ok, sync_err = pcall(client._handle_body_sync, client, entry.body)
-            if not sync_ok then
-              collect_async_error(errors, sync_err)
-            end
-          end
-          if client.pending_async == 0 then
-            local drain_ok, drain_err = pcall(client._drain_deferred, client)
-            if not drain_ok then
-              collect_async_error(errors, drain_err)
-            end
-          end
+  while rvim_diag.lsp_poll_json do
+    local job_id, ok = rvim_diag.lsp_poll_json()
+    if not job_id then
+      break
+    end
+    local entry = take_async_job(job_id)
+    if entry then
+      local client = entry.client
+      local decoded = ok and rvim_diag.lsp_take_parsed_json(job_id) or nil
+      if decoded ~= nil then
+        client:_finish_async(errors, client._handle_decoded, decoded)
+      else
+        if ok then
+          rvim_diag.lsp_drop_parsed_json(job_id)
         end
-      elseif ok and rvim_diag.lsp_drop_parsed_json then
-        rvim_diag.lsp_drop_parsed_json(job_id)
+        client:_finish_async(errors, client._handle_body_sync, entry.body)
       end
+    elseif ok then
+      rvim_diag.lsp_drop_parsed_json(job_id)
     end
   end
   flush_async_errors(errors)
@@ -129,7 +84,7 @@ end
 
 local function get_async_wake()
   if not async_wake and vim.uv and vim.uv.new_async then
-    async_wake = vim.uv.new_async(vim.schedule_wrap(drain_parsed_publish_jobs))
+    async_wake = vim.uv.new_async(vim.schedule_wrap(drain_parsed_jobs))
     if async_wake and async_wake.unref then
       async_wake:unref()
     end
@@ -391,6 +346,11 @@ end
 ---@field notify_reply_callbacks table<integer, function> dict of message_id to callback
 ---@field transport vim.lsp.rpc.Transport
 ---@field dispatchers vim.lsp.rpc.Dispatchers
+---@field busy boolean whether an event that arrived earlier is still being handled
+---@field in_event boolean whether a deferred event that is not a message is running
+---@field deferred table<integer, string|fun()> events that arrived while the client was busy
+---@field deferred_head integer
+---@field deferred_tail integer
 local Client = {}
 
 ---@private
@@ -501,121 +461,150 @@ end
 -- time and log them. This would require storing the timestamp. I could call
 -- them with an error then, perhaps.
 
---- @private
---- @param body string
-function Client:_enqueue_deferred(body)
-  local tail = self.deferred_tail + 1
-  self.deferred_tail = tail
-  self.deferred_bodies[tail] = body
-end
+-- Everything the server causes is one event: a message body (string), or a broken header, the end of
+-- the stream, its exit (function). Events are handled in arrival order. A large body is parsed on a
+-- worker thread; the client is then busy, and the events that arrive wait in `deferred`.
 
 --- @private
---- @return string?
+--- @return (string|fun())?
 function Client:_pop_deferred()
   local head = self.deferred_head
   if head > self.deferred_tail then
     return nil
   end
-  local body = self.deferred_bodies[head]
-  self.deferred_bodies[head] = nil
-  head = head + 1
-  if head > self.deferred_tail then
+  local event = self.deferred[head]
+  self.deferred[head] = nil
+  if head == self.deferred_tail then
     self.deferred_head = 1
     self.deferred_tail = 0
   else
-    self.deferred_head = head
+    self.deferred_head = head + 1
   end
-  return body
+  return event
 end
 
 --- @private
-function Client:_clear_deferred()
-  if self.deferred_head <= self.deferred_tail then
-    self.deferred_bodies = {}
-    self.deferred_head = 1
-    self.deferred_tail = 0
+--- Starts to parse a large body on a worker thread.
+--- @param body string
+--- @return boolean started
+function Client:_parse_async(body)
+  if
+    #body < ASYNC_PUBLISH_MIN_BYTES
+    or not rvim_diag
+    or vim.json.decode ~= orig_json_decode
+    or log.get_level() <= log.levels.DEBUG
+  then
+    return false
   end
+  local parse = rvim_diag.lsp_parse_json_async
+  if
+    rvim_diag.diag_parse_publish_async
+    and self.dispatchers._on_parsed_publish_diagnostics
+    and body:find('"textDocument/publishDiagnostics"', 1, true)
+  then
+    parse = rvim_diag.diag_parse_publish_async
+  end
+  local wake = parse and get_async_wake()
+  local job_id = wake and parse(body, wake)
+  if not job_id then
+    return false
+  end
+  async_pending_jobs[job_id] = { client = self, body = body }
+  return true
+end
+
+--- @private
+--- Handles the deferred events until one keeps the client busy.
+--- @param errors any[] receives the errors raised
+function Client:_drain_deferred(errors)
+  while true do
+    local event = self:_pop_deferred()
+    if event == nil then
+      self.busy = false
+      return
+    elseif type(event) == 'function' then
+      -- Not a message: its effects are immediate, so it runs after the callbacks scheduled so far,
+      -- and outside the main loop like an event that does not wait.
+      vim.schedule(function()
+        run_in_loop(function()
+          self.in_event = true
+          local ok, err = pcall(event)
+          self.in_event = false
+          local event_errors = {}
+          if not ok then
+            collect_async_error(event_errors, err)
+          end
+          self:_drain_deferred(event_errors)
+          flush_async_errors(event_errors)
+        end)
+      end)
+      return
+    elseif self:_parse_async(event) then
+      return
+    end
+    local ok, err = pcall(self._handle_body_sync, self, event)
+    if not ok then
+      collect_async_error(errors, err)
+    end
+  end
+end
+
+--- @private
+--- Handles the body that was parsed on a worker thread, then the events that arrived after it.
+--- @param errors any[] receives the errors raised
+--- @param handler fun(self: vim.lsp.rpc.Client, arg: any)
+--- @param arg any
+function Client:_finish_async(errors, handler, arg)
+  local ok, err = pcall(handler, self, arg)
+  if not ok then
+    collect_async_error(errors, err)
+  end
+  self:_drain_deferred(errors)
 end
 
 --- @private
 --- @param body string
-function Client:_dispatch_body(body)
-  if
-    not self.terminated
-    and #body >= ASYNC_PUBLISH_MIN_BYTES
-    and rvim_diag
-    and vim.json.decode == orig_json_decode
-    and log.get_level() > log.levels.DEBUG
-  then
-    if
-      rvim_diag.diag_parse_publish_async
-      and self.dispatchers._on_parsed_publish_diagnostics
-      and body:find('"textDocument/publishDiagnostics"', 1, true)
-    then
-      local wake = get_async_wake()
-      if wake then
-        local job_id = rvim_diag.diag_parse_publish_async(body, wake)
-        if job_id then
-          self.pending_async = (self.pending_async or 0) + 1
-          async_pending_jobs[job_id] = { client = self, body = body }
-          return
-        end
-      end
-    elseif rvim_diag.lsp_parse_json_async then
-      local wake = get_async_wake()
-      if wake then
-        local job_id = rvim_diag.lsp_parse_json_async(body, wake)
-        if job_id then
-          self.pending_async = (self.pending_async or 0) + 1
-          async_pending_jobs[job_id] = { client = self, body = body }
-          return
-        end
-      end
-    end
-  end
-  self:_handle_body_sync(body)
-end
-
---- @private
-function Client:_drain_deferred()
-  if self.draining_deferred then
-    return
-  end
-  self.draining_deferred = true
+--- @param job_id integer
+--- @param ok boolean whether the worker parsed the body
+--- @param uri string
+--- @param count integer
+function Client:_handle_parsed_publish(body, job_id, ok, uri, count)
   local errors = {}
-  while (self.pending_async or 0) == 0 and self.deferred_head <= self.deferred_tail do
-    if self.terminated then
-      self:_clear_deferred()
-      break
-    end
-    local body = self:_pop_deferred()
-    if body ~= nil then
-      local ok, err = pcall(self._dispatch_body, self, body)
-      if not ok then
-        collect_async_error(errors, err)
+  self:_finish_async(errors, function()
+    if ok then
+      local call_ok, handled =
+        pcall(self.dispatchers._on_parsed_publish_diagnostics, uri, job_id, count)
+      if call_ok and handled then
+        return
+      end
+      rvim_diag.diag_drop_parsed(job_id)
+      if not call_ok then
+        vim.schedule(function()
+          error(handled, 0)
+        end)
+        return
       end
     end
-  end
-  self.draining_deferred = false
+    self:_handle_body_sync(body)
+  end)
   flush_async_errors(errors)
 end
 
 --- @package
---- @param body string
-function Client:handle_body(body)
-  if self.terminated then
-    return
+--- Handles an event from the server, after the events that arrived before it.
+--- @param event string|fun()
+function Client:handle_event(event)
+  -- An event can cause another one (a broken header closes the connection): that one is part of it.
+  if self.busy and not self.in_event then
+    self.deferred_tail = self.deferred_tail + 1
+    self.deferred[self.deferred_tail] = event
+  elseif type(event) == 'function' then
+    event()
+  elseif self:_parse_async(event) then
+    self.busy = true
+  else
+    self:_handle_body_sync(event)
   end
-  if (self.pending_async or 0) > 0 or self.draining_deferred then
-    self:_enqueue_deferred(body)
-    return
-  end
-  if self.deferred_head <= self.deferred_tail then
-    self:_enqueue_deferred(body)
-    self:_drain_deferred()
-    return
-  end
-  self:_dispatch_body(body)
 end
 
 --- @private
@@ -763,12 +752,11 @@ local function new_client(dispatchers, transport)
     notify_reply_callbacks = {},
     transport = transport,
     dispatchers = dispatchers,
-    pending_async = 0,
-    deferred_bodies = {},
+    busy = false,
+    in_event = false,
+    deferred = {},
     deferred_head = 1,
     deferred_tail = 0,
-    draining_deferred = false,
-    terminated = false,
   }
   return setmetatable(state, { __index = Client })
 end
@@ -802,8 +790,6 @@ local function public_client(client)
 
   ---@private
   function result.terminate()
-    client.terminated = true
-    client:_clear_deferred()
     client.transport:terminate()
   end
 
@@ -860,19 +846,31 @@ local function merge_dispatchers(dispatchers)
 end
 
 --- @param client vim.lsp.rpc.Client
+--- @return fun(code: integer, signal: integer)
+local function create_client_on_exit(client)
+  return function(code, signal)
+    client:handle_event(function()
+      client.dispatchers.on_exit(code, signal)
+    end)
+  end
+end
+
+--- @param client vim.lsp.rpc.Client
 --- @param on_exit? fun()
 local function create_client_read_loop(client, on_exit)
   --- @param body string
   local function handle_body(body)
-    client:handle_body(body)
+    client:handle_event(body)
   end
 
   --- @param errkind vim.lsp.rpc.ClientErrors
   local function on_error(err, errkind)
-    client:on_error(errkind, err)
-    if errkind == M.client_errors.INVALID_SERVER_MESSAGE then
-      client.transport:terminate()
-    end
+    client:handle_event(function()
+      client:on_error(errkind, err)
+      if errkind == M.client_errors.INVALID_SERVER_MESSAGE then
+        client.transport:terminate()
+      end
+    end)
   end
 
   return M.create_read_loop(handle_body, on_exit, on_error)
@@ -902,9 +900,11 @@ function M.connect(host_or_path, port)
     local transport = lsp_transport.TransportConnect.new()
     local client = new_client(dispatchers, transport)
     local on_read = create_client_read_loop(client, function()
-      transport:terminate()
+      client:handle_event(function()
+        transport:terminate()
+      end)
     end)
-    transport:connect(host_or_path, port, on_read, dispatchers.on_exit)
+    transport:connect(host_or_path, port, on_read, create_client_on_exit(client))
 
     return public_client(client)
   end
@@ -936,7 +936,7 @@ function M.start(cmd, dispatchers, extra_spawn_params)
   local transport = lsp_transport.TransportRun.new()
   local client = new_client(dispatchers, transport)
   local on_read = create_client_read_loop(client)
-  transport:run(cmd, extra_spawn_params, on_read, dispatchers.on_exit)
+  transport:run(cmd, extra_spawn_params, on_read, create_client_on_exit(client))
 
   return public_client(client)
 end

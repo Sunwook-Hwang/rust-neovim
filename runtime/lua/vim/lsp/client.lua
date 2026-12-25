@@ -470,9 +470,6 @@ function Client.create(config)
       self:_notification(...)
     end,
     _on_parsed_publish_diagnostics = function(uri, job_id, count)
-      if self:is_stopped() then
-        return true
-      end
       if
         self.handlers['textDocument/publishDiagnostics'] ~= nil
         or lsp.handlers['textDocument/publishDiagnostics'] ~= lsp.handlers._orig_publish_diagnostics
