@@ -2944,6 +2944,12 @@ fn win_rotate(upwards: bool, mut count: i32) {
         super::host::move_error(1);
         return;
     }
+    // The windows are where they were after as many steps as there are windows. One such round is
+    // kept, in which each of them moves.
+    let round = parent.children().count() as i32;
+    if count / 2 > round {
+        count = round + count % round;
+    }
     let mut moved: Option<WindowId> = None;
     let mut last: Option<WindowId> = None;
     while count != 0 {
