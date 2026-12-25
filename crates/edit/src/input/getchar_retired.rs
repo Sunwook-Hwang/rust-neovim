@@ -183,8 +183,8 @@ impl GetcharRuntimeState {
             no_reduce_keys: 0,
             script_count: 0,
             previous_normal_key: 0,
-            recording: EMPTY_RECORDING,
-            showcmd: EMPTY_RECORDING,
+            recording: RecordingState::EMPTY,
+            showcmd: RecordingState::EMPTY,
             redo_block: ptr::null_mut(),
             redo_pointer: ptr::null_mut(),
         }
@@ -291,14 +291,6 @@ const EMPTY_TYPE_BUFFER: TypeBuffer = TypeBuffer {
     silent: 0,
     no_abbreviation: 0,
     changed: 0,
-};
-
-const EMPTY_RECORDING: RecordingState = RecordingState {
-    bytes: [0; 22],
-    previous: 0,
-    length: 0,
-    special: 0,
-    multibyte: 0,
 };
 
 const fn s(text: &CStr) -> *const u8 {

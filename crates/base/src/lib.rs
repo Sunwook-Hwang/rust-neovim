@@ -58,6 +58,7 @@ pub mod help_subject;
 pub mod help_tags;
 pub mod hlf;
 pub mod jump_list;
+pub mod key_text;
 pub mod key_trace;
 pub mod keycodes;
 pub mod layout;
