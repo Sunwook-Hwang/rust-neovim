@@ -62,19 +62,16 @@ fn current() -> Terminal {
     })
 }
 /// `vterm_keyboard_start_paste` / `vterm_keyboard_end_paste`.
-unsafe fn paste_bracket(term: Terminal, start: bool) {
-    // SAFETY: `term` is a live `TermData` handle on the main thread.
-    unsafe {
-        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
-            vt.with_dispatch(host, |st, d| {
-                if start {
-                    st.keyboard_start_paste(d);
-                } else {
-                    st.keyboard_end_paste(d);
-                }
-            });
+fn paste_bracket(term: requests::LiveTerminal<'_>, start: bool) {
+    emulator::with(term, |vt, host| {
+        vt.with_dispatch(host, |st, d| {
+            if start {
+                st.keyboard_start_paste(d);
+            } else {
+                st.keyboard_end_paste(d);
+            }
         });
-    }
+    });
 }
 const fn filter_char_flag(c: i32) -> u32 {
     match c {
@@ -128,8 +125,9 @@ const fn theme_response(dark: bool) -> &'static [u8] {
     if dark { b"\x1b[997;1n" } else { b"\x1b[997;2n" }
 }
 
-unsafe fn reovim_terminal_send(term: Terminal, data: &[u8]) {
-    // SAFETY: `term` is a live `TermData` handle on the main thread.
+fn reovim_terminal_send(term: requests::LiveTerminal<'_>, data: &[u8]) {
+    let term = term.as_ptr();
+    // SAFETY: `term` is a proof-carrying live `TermData` handle on the main thread.
     unsafe {
         let h = retired::transport();
         if read::<bool>(term, h.closed) {
@@ -148,7 +146,10 @@ pub unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, stre
     unsafe {
         let field = retired::transport().stream;
         if read::<bool>(term, field) != streamed {
-            paste_bracket(current(), streamed);
+            let cur = current();
+            if !cur.is_null() {
+                paste_bracket(requests::LiveTerminal::from_raw(cur), streamed);
+            }
         }
         write(term, field, streamed);
     }
@@ -168,14 +169,17 @@ pub(crate) unsafe extern "C" fn reovim_terminal_paste(
     unsafe {
         let stream = retired::transport().stream;
         if !read::<bool>(current(), stream) {
-            paste_bracket(current(), true);
+            paste_bracket(requests::LiveTerminal::from_raw(current()), true);
         }
         let raw_lines = slice::from_raw_parts(lines, n);
         let mut buffer = Vec::with_capacity(raw_lines[0].size);
         for _ in 0..count {
             for (j, line) in raw_lines.iter().enumerate() {
                 if j != 0 {
-                    reovim_terminal_send(current(), eol);
+                    let cur = current();
+                    if !cur.is_null() {
+                        reovim_terminal_send(requests::LiveTerminal::from_raw(cur), eol);
+                    }
                 }
                 let bytes = if line.data.is_null() || line.size == 0 {
                     &[]
@@ -183,11 +187,15 @@ pub(crate) unsafe extern "C" fn reovim_terminal_paste(
                     slice::from_raw_parts(line.data.cast_const(), line.size)
                 };
                 filter_paste_line(bytes, flags, &mut buffer);
-                reovim_terminal_send(current(), &buffer);
+                let cur = current();
+                if !cur.is_null() {
+                    reovim_terminal_send(requests::LiveTerminal::from_raw(cur), &buffer);
+                }
             }
         }
-        if !read::<bool>(current(), stream) {
-            paste_bracket(current(), false);
+        let cur = current();
+        if !cur.is_null() && !read::<bool>(cur, stream) {
+            paste_bracket(requests::LiveTerminal::from_raw(cur), false);
         }
     }
 }
@@ -233,12 +241,11 @@ pub(crate) unsafe extern "C" fn reovim_terminal_receive(
             slice::from_raw_parts(data, len)
         };
         let input = normalize_crlf(raw, read::<bool>(term, h.crlf));
-        if !emulator::input(term, &input) {
+        let live_term = requests::LiveTerminal::from_raw(term);
+        if !emulator::input(live_term, &input) {
             return;
         }
-        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
-            vt.screen.flush_damage(host)
-        });
+        emulator::with(live_term, |vt, host| vt.screen.flush_damage(host));
         if read::<bool>(term, h.sync_pending) {
             write(term, h.sync_pending, false);
             let height = emulator::size(term).map_or(0, |(rows, _)| rows);
@@ -272,23 +279,20 @@ pub unsafe extern "C" fn reovim_terminal_notify_theme(term: Terminal, dark: bool
     // SAFETY: `term` is a live `TermData` handle on the main thread.
     unsafe {
         if read::<bool>(term, retired::transport().theme) {
-            reovim_terminal_send(term, theme_response(dark));
+            reovim_terminal_send(requests::LiveTerminal::from_raw(term), theme_response(dark));
         }
     }
 }
-unsafe extern "C" fn reovim_terminal_focus(term: Terminal, focus: bool) {
-    // SAFETY: `term` is a live `TermData` handle on the main thread.
-    unsafe {
-        emulator::with(requests::LiveTerminal::from_raw(term), |vt, host| {
-            vt.with_dispatch(host, |st, d| {
-                if focus {
-                    st.focus_in(d);
-                } else {
-                    st.focus_out(d);
-                }
-            });
+fn reovim_terminal_focus(term: requests::LiveTerminal<'_>, focus: bool) {
+    emulator::with(term, |vt, host| {
+        vt.with_dispatch(host, |st, d| {
+            if focus {
+                st.focus_in(d);
+            } else {
+                st.focus_out(d);
+            }
         });
-    }
+    });
 }
 unsafe extern "C" fn reovim_terminal_is_focused(term: Terminal) -> bool {
     // SAFETY: `STATE` is a main-thread-owned global `i32` state bitmask.

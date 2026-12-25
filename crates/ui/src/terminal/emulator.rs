@@ -208,15 +208,16 @@ pub(super) fn busy(term: Terminal) -> bool {
 
 /// `vterm_input_write`. Input that arrives while the emulator is in use runs
 /// after the current write; returns false in that case.
-pub(super) unsafe fn input(term: Terminal, bytes: &[u8]) -> bool {
-    let Some(slot) = lookup(term) else {
+pub(super) fn input(term: requests::LiveTerminal<'_>, bytes: &[u8]) -> bool {
+    let raw = term.as_ptr();
+    let Some(slot) = lookup(raw) else {
         return false;
     };
     if slot.busy.get() {
         slot.deferred.borrow_mut().extend_from_slice(bytes);
         return false;
     }
-    with_slot(term, slot, |vt, host| vt.input_write(bytes, host));
+    with_slot(raw, slot, |vt, host| vt.input_write(bytes, host));
     true
 }
 
@@ -335,8 +336,7 @@ impl ScreenCallbacks for TermCallbacks {
         );
     }
     fn output(&mut self, bytes: &[u8]) {
-        // SAFETY: `self.term` is a live `Terminal` handle.
-        unsafe { reovim_terminal_send(self.term, bytes) }
+        reovim_terminal_send(self.live_term_mut().0, bytes)
     }
     fn take_pen_uri(&mut self) -> Option<i32> {
         self.uri.take()

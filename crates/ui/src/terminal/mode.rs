@@ -253,7 +253,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         refresh::reovim_terminal_adjust_topline_cursor(term, buf, 0);
         showmode();
         ui_cursor_shape();
-        reovim_terminal_focus(term, true);
+        reovim_terminal_focus(requests::LiveTerminal::from_raw(term), true);
         mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
         retain(term);
         autocmd(h.enter);
@@ -273,7 +273,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         }
         parse_shape_opt(h.shape);
         reovim_terminal_unset_terminal_winopts(&mut s);
-        reovim_terminal_focus(s.term, false);
+        reovim_terminal_focus(requests::LiveTerminal::from_raw(s.term), false);
         mark_curbuf_tick_seen(buf::LAST_TICK);
         if current() == s.term && !s.close {
             refresh::reovim_terminal_check_cursor();
@@ -315,7 +315,7 @@ fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
             set_terminal_winopts(s);
         }
         if s.term != current() {
-            reovim_terminal_focus(s.term, false);
+            reovim_terminal_focus(requests::LiveTerminal::from_raw(s.term), false);
             if s.close {
                 close_terminal(s.term);
                 s.close = false;
@@ -323,7 +323,7 @@ fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
             s.term = current();
             write(s.term, h.want_cursor, true);
             refresh::reovim_terminal_invalidate_terminal(s.term, -1, -1);
-            reovim_terminal_focus(s.term, true);
+            reovim_terminal_focus(requests::LiveTerminal::from_raw(s.term), true);
         }
         true
     }

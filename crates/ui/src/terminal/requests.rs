@@ -183,7 +183,7 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
         write(term, t.pending_send, ptr::null_mut::<Vec<u8>>());
         let pending_buf = Box::from_raw(pending);
         if !pending_buf.is_empty() {
-            reovim_terminal_send(term, &pending_buf);
+            reovim_terminal_send(LiveTerminal::from_raw(term), &pending_buf);
         }
         if saved != pending {
             write(term, t.pending_send, saved);
