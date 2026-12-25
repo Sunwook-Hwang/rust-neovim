@@ -620,7 +620,9 @@ pub fn reovim_ui_client_event_raw_line(line: &GridEvent) {
         tui.raw_line(row, start, clear as i32, line.attr, line.wrap, cells)
     });
 }
-ffi_entry!(reovim_ui_client_event_connect, (args: ApiArray) -> (), {
+/// # Safety
+/// `args` is a valid `ApiArray` from the UI event unpacker on the main thread.
+pub unsafe extern "C" fn reovim_ui_client_event_connect(args: ApiArray) {
     let Some(text) = leading_text(&args) else {
         retired::reovim_ui_client_log(6, Some("connect"), None, 0);
         return;
@@ -628,7 +630,7 @@ ffi_entry!(reovim_ui_client_event_connect, (args: ApiArray) -> (), {
     OWN_SERVER.store(false, Relaxed);
     retired::reovim_ui_client_enqueue_connect(string_bytes(text));
     reovim_base::editor_globals::set_ui_client_channel_id(u64::MAX);
-});
+}
 ffi_entry!(reovim_ui_client_event_restart,(args:ApiArray)->(),{let copied=crate::api::incoming::reovim_api_direct_copy_array(args,ptr::null_mut());let prev=with_client_state(|s|s.schedule_restart(copied));crate::api::incoming::reovim_api_direct_api_free_array(prev);});
 pub fn reovim_ui_client_attach_to_restarted_server() {
     restart();

@@ -248,7 +248,7 @@ pub(super) fn reovim_ui_client_replace_stdin(fd: i32) {
     }
 }
 
-pub(super) unsafe fn reovim_ui_client_enqueue_connect(address: &[u8]) {
+pub(super) fn reovim_ui_client_enqueue_connect(address: &[u8]) {
     // SAFETY: `address` is a readable byte slice; `reovim_xmemdupz` allocates a fresh
     // NUL-terminated copy transferred to `reovim_channel_connect_callback`, and `main_loop`
     // is initialized on the main thread with its fast-event `Queue*` at `LOOP_FAST_EVENTS`.
