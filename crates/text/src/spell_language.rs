@@ -274,7 +274,7 @@ impl ParsedWindow {
     fn exists(&self) -> bool {
         let buffer = |number| live_state::buffers().any(|b| b.number() == number);
         self.buffer.is_some_and(buffer)
-            && live_state::all_windows().any(|w| w.handle() == self.window)
+            && reovim_base::window_store::by_handle(self.window).is_some()
     }
 }
 

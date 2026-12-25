@@ -60,7 +60,7 @@ impl<Tag> SlotId<Tag> {
     }
 
     #[inline]
-    fn from_parts(index: u32, generation: u32) -> Self {
+    pub(crate) fn from_parts(index: u32, generation: u32) -> Self {
         debug_assert!(generation != 0, "SlotId generation must be non-zero");
         let raw = (u64::from(generation) << 32) | u64::from(index);
         let nz = NonZeroU64::new(raw).expect("non-zero generation guarantees non-zero SlotId");

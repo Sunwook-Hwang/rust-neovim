@@ -90,6 +90,7 @@ pub mod os_pty_fallback;
 pub mod os_shell_argv;
 pub mod os_win_pty_quote;
 pub mod paths;
+mod place_index;
 pub mod registers;
 pub mod render;
 pub mod sha256;

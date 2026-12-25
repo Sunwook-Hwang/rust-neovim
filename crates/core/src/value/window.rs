@@ -882,11 +882,9 @@ fn get_tabpage_info_live(tp: TabpageId, index: i32) -> Option<DictMut<'static>> 
     let mut d = DictMut::alloc()?;
     d.add_number(b"tabnr", i64::from(index));
     d.add_new_list(b"windows", -2, |list| {
-        let mut wp = first_win_live(tp);
-        while let Some(win) = wp {
-            list.append_number(i64::from(win.handle()));
-            wp = win.next();
-        }
+        reovim_base::tabpage_store::visit_windows_of(tp, |win| {
+            list.append_number(i64::from(win.as_ref().handle()));
+        });
     });
     d.add_vars(b"variables", tp);
     Some(d)
@@ -1322,6 +1320,11 @@ pub struct SwitchWin {
     visual: bool,
 }
 
+/// `target` when it is a window of the current tab page.
+fn find_shown_win<'a>(target: WindowRef) -> Option<LiveWindow<'a>> {
+    reovim_base::live_state::windows().find(|window| window.raw() == target)
+}
+
 /// Safe kernel switching the active window/tabpage without blocking window autocommands.
 pub fn switch_win_noblock(
     s: &mut SwitchWin,
@@ -1348,9 +1351,7 @@ pub fn switch_win_noblock(
             host::goto_tabpage_live(tab, false, false);
         }
     }
-    let Some(live_w) = target_win.and_then(|wref| {
-        reovim_base::live_state::current_tab().and_then(|tp| find_tabpage_win_live(tp, wref))
-    }) else {
+    let Some(live_w) = target_win.and_then(find_shown_win) else {
         return 0;
     };
     host::set_current_win_and_buf(live_w);
@@ -1372,12 +1373,7 @@ pub fn restore_win_noblock(s: &mut SwitchWin, no_display: bool) {
     if let Some(tab) = s.tab.and_then(TabpageId::listed_in_place) {
         if no_display {
             let cur_tab = reovim_base::live_state::current_tab().expect("live curtab");
-            // The tab page that was only visited keeps its current window.
-            let current_win = cur_tab.layout().current_win;
-            cur_tab.set_layout(TabLayout {
-                current_win,
-                ..current_layout()
-            });
+            cur_tab.set_layout_after_visit(topframe(), reovim_base::live_state::window_ends());
             use_tabpage(Some(tab));
         } else {
             host::goto_tabpage_live(tab, false, false);
@@ -1386,9 +1382,7 @@ pub fn restore_win_noblock(s: &mut SwitchWin, no_display: bool) {
     if !s.same {
         reovim_base::editor_globals::set_visual_active(s.visual);
     }
-    if let Some(live_w) = s.window.and_then(|wref| {
-        reovim_base::live_state::current_tab().and_then(|tp| find_tabpage_win_live(tp, wref))
-    }) {
+    if let Some(live_w) = s.window.and_then(find_shown_win) {
         host::set_current_win_and_buf(live_w);
     }
 }
@@ -1707,8 +1701,7 @@ fn current_layout() -> TabLayout {
     TabLayout {
         frame: topframe(),
         current_win: host::curwin_id(),
-        first_win: reovim_base::live_state::first_window_id(),
-        last_win: reovim_base::live_state::last_window_id(),
+        windows: reovim_base::live_state::window_ends(),
     }
 }
 
@@ -1717,8 +1710,7 @@ pub fn use_tabpage(live_tp: Option<TabpageId>) {
     if let Some(tp) = live_tp {
         let layout = tp.layout();
         set_topframe(layout.frame);
-        reovim_base::live_state::set_first_window(layout.first_win);
-        reovim_base::live_state::set_last_window(layout.last_win);
+        reovim_base::live_state::set_window_ends(layout.windows);
         host::set_current_win(
             layout
                 .current_win

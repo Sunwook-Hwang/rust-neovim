@@ -83,33 +83,55 @@ pub fn current_buffer_ptr() -> *mut c_void {
     object_slot(&globals::curbuf)
 }
 
+/// First and last window of a tab page, floating windows included.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowEnds {
+    pub first: Option<WindowId>,
+    pub last: Option<WindowId>,
+}
+
 std::thread_local! {
-    /// First window of the current tab page (nvim's `firstwin`).
-    static FIRST_WINDOW: Cell<Option<WindowId>> = const { Cell::new(None) };
-    /// Last window of the current tab page (nvim's `lastwin`).
-    static LAST_WINDOW: Cell<Option<WindowId>> = const { Cell::new(None) };
+    /// The list of the current tab page.
+    static WINDOWS: Cell<WindowEnds> = const { Cell::new(WindowEnds { first: None, last: None }) };
     /// The window `CTRL-W p` goes to (nvim's `prevwin`).
     static PREVIOUS_WINDOW: Cell<Option<WindowId>> = const { Cell::new(None) };
+}
+
+/// Both ends of the window list of the current tab page.
+#[inline]
+pub fn window_ends() -> WindowEnds {
+    WINDOWS.get()
+}
+
+#[inline]
+pub fn set_window_ends(ends: WindowEnds) {
+    WINDOWS.set(ends);
 }
 
 /// First window of the current tab page, `None` before there is one and between two tab pages.
 #[inline]
 pub fn first_window_id() -> Option<WindowId> {
-    FIRST_WINDOW.get()
+    window_ends().first
 }
 
 pub fn set_first_window(window: Option<WindowId>) {
-    FIRST_WINDOW.set(window);
+    set_window_ends(WindowEnds {
+        first: window,
+        ..window_ends()
+    });
 }
 
 /// Last window of the current tab page, floating windows included.
 #[inline]
 pub fn last_window_id() -> Option<WindowId> {
-    LAST_WINDOW.get()
+    window_ends().last
 }
 
 pub fn set_last_window(window: Option<WindowId>) {
-    LAST_WINDOW.set(window);
+    set_window_ends(WindowEnds {
+        last: window,
+        ..window_ends()
+    });
 }
 
 /// The window that was current before this one. nvim can keep the address of a window that an
@@ -181,7 +203,7 @@ pub fn windows_from<'a>(first: Option<LiveWindow<'a>>) -> impl Iterator<Item = L
     core::iter::from_fn(move || {
         let window = match last {
             None => first.take(),
-            Some(last) => last.live()?.next(),
+            Some(last) => last.live_successor(),
         }?;
         last = window.id();
         Some(window)

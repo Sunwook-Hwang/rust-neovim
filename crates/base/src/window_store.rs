@@ -18,6 +18,7 @@ use crate::drawn_lines::DrawnLines;
 use crate::float_config::{FloatConfig, FloatFacts};
 use crate::handle_index::HandleIndex;
 use crate::jump_list::JumpList;
+use crate::place_index::PlaceIndex;
 use crate::tag_stack::TagStack;
 use crate::typed_refs::{self, LiveWindow, LiveWindowMut, WindowRef, win};
 
@@ -66,6 +67,8 @@ std::thread_local! {
     static DEFAULT_CONFIG: Rc<FloatConfig> = Rc::new(FloatConfig::default());
     static STORE: RefCell<SlotArena<WindowTag, Window>> = const { RefCell::new(SlotArena::new()) };
     /// Windows closed while an autocommand runs that may still read them.
+    /// Where the C block of each window is.
+    static PLACES: PlaceIndex<WindowTag> = const { PlaceIndex::new() };
     static FREE_LATER: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -149,6 +152,23 @@ pub fn fit_drawn_lines(window: &mut LiveWindowMut<'_>, rows: i32) {
     });
 }
 
+/// Calls `visit` for the windows of each list, from the first window named to the last.
+pub(crate) fn visit_lists(
+    lists: impl Iterator<Item = Option<WindowId>>,
+    mut visit: impl FnMut(&mut LiveWindowMut<'_>),
+) {
+    PLACES.with(|places| {
+        for first in lists {
+            let mut next = first;
+            while let Some(raw) = next.and_then(|id| WindowRef::from_raw(places.get(id))) {
+                let mut window = typed_refs::listed_window_mut(raw);
+                visit(&mut window);
+                next = window.read(typed_refs::win::NEXT);
+            }
+        }
+    });
+}
+
 #[inline]
 fn read_from<T>(window: LiveWindow<'_>, read: impl FnOnce(&Window) -> T) -> Option<T> {
     let address = window.as_ptr().addr();
@@ -171,6 +191,9 @@ impl WindowId {
                 drawn_lines: DrawnLines::default(),
             })
         });
+        let block =
+            STORE.with_borrow(|windows| windows.get(id).map(|window| window.c_fields.get()));
+        PLACES.with(|places| places.list(id, block.map_or(core::ptr::null_mut(), <*mut _>::cast)));
         if let Some(mut window) = id.live_mut() {
             window.write(win::ID, Some(id));
         }
@@ -188,6 +211,7 @@ impl WindowId {
     /// Drops the window and everything it still owns.
     #[track_caller]
     pub fn free(self) {
+        PLACES.with(|places| places.unlist(self));
         // What a window owns is plain data: dropping it does not come back to the store.
         if !STORE.with_borrow_mut(|windows| windows.discard(self)) {
             report_stale("window freed", self);
@@ -207,39 +231,50 @@ impl WindowId {
     /// The C handle of the window: the address of its C layout block.
     #[track_caller]
     pub fn as_ptr(self) -> *mut c_void {
-        let block = STORE.with_borrow(|windows| Some(windows.get(self)?.c_fields.get()));
-        block.map_or_else(
-            || {
-                report_stale("window read", self);
-                core::ptr::null_mut()
-            },
-            <*mut _>::cast,
-        )
+        let block = PLACES.with(|places| places.get(self));
+        if block.is_null() {
+            report_stale("window read", self);
+        }
+        block
     }
 
     /// The window in the place of this one: itself until it is freed, then the one that was opened
     /// in its place. nvim compares addresses where it keeps a window that may be gone, so the new
     /// window counts as the old one there.
+    #[inline]
     pub fn in_place(self) -> Option<Self> {
-        STORE.with_borrow(|windows| windows.id_in_place_of(self))
+        PLACES.with(|places| places.in_place(self))
     }
 
+    /// The window behind this one now, `None` when this one was freed.
+    #[inline]
+    pub(crate) fn live_successor(self) -> Option<LiveWindow<'static>> {
+        PLACES.with(|places| {
+            let block = |id| WindowRef::from_raw(places.get(id)).map(typed_refs::listed_window);
+            block(block(self)?.read(typed_refs::win::NEXT)?)
+        })
+    }
+
+    #[inline]
     fn live_ref(self) -> Option<WindowRef> {
-        let block = STORE.with_borrow(|windows| Some(windows.get(self)?.c_fields.get()))?;
-        WindowRef::from_raw(block.cast())
+        WindowRef::from_raw(PLACES.with(|places| places.get(self)))
     }
 
     /// The window, `None` once it is freed.
+    #[inline]
     pub fn live(self) -> Option<LiveWindow<'static>> {
         self.live_ref().map(typed_refs::listed_window)
     }
 
     /// The window that is now in the place of this one: see [`Self::in_place`].
+    #[inline]
     pub fn live_in_place(self) -> Option<LiveWindow<'static>> {
-        self.in_place()?.live()
+        let block = PLACES.with(|places| places.address_in_place(self));
+        WindowRef::from_raw(block).map(typed_refs::listed_window)
     }
 
     /// [`Self::live`] with field write access.
+    #[inline]
     pub fn live_mut(self) -> Option<LiveWindowMut<'static>> {
         self.live_ref().map(typed_refs::listed_window_mut)
     }

@@ -907,36 +907,30 @@ fn check_lnums_both(current: bool, nested: bool) {
     let cur_buf_ref = cur_buf.raw();
     let cur_win_ref = super::host::curwin_live().map(|w| w.raw());
     let lines = cur_buf.line_count();
-    let mut cur_tab = reovim_base::tabpage_store::first();
-    while let Some(tp) = cur_tab {
-        let mut cur_win = first_win_live_mut(tp);
-        while let Some(mut live_wp) = cur_win {
-            if (current || Some(live_wp.raw()) != cur_win_ref)
-                && live_wp.as_ref().buffer().map(|b| b.raw()) == Some(cur_buf_ref)
-            {
-                let mut cursor = live_wp.read(win::CURSOR);
-                let mut top = live_wp.as_ref().topline();
-                if !nested {
-                    live_wp.write(win::SAVED_CURSOR, cursor);
-                    live_wp.write(win::SAVED_TOPLINE, top);
-                }
-                let (new_line, adjust) = clamp_lnum_for_lines(cursor.line, lines);
-                cursor.line = new_line;
-                live_wp.write(win::CURSOR, cursor);
-                if adjust || !nested {
-                    live_wp.write(win::CORRECTED_CURSOR, cursor);
-                }
-                let (new_top, adjust) = clamp_lnum_for_lines(top, lines);
-                top = new_top;
-                live_wp.write(win::TOPLINE, top);
-                if adjust || !nested {
-                    live_wp.write(win::CORRECTED_TOPLINE, top);
-                }
+    reovim_base::tabpage_store::visit_windows(|live_wp| {
+        if (current || Some(live_wp.raw()) != cur_win_ref)
+            && live_wp.as_ref().buffer().map(|b| b.raw()) == Some(cur_buf_ref)
+        {
+            let mut cursor = live_wp.read(win::CURSOR);
+            let mut top = live_wp.as_ref().topline();
+            if !nested {
+                live_wp.write(win::SAVED_CURSOR, cursor);
+                live_wp.write(win::SAVED_TOPLINE, top);
             }
-            cur_win = live_wp.into_next();
+            let (new_line, adjust) = clamp_lnum_for_lines(cursor.line, lines);
+            cursor.line = new_line;
+            live_wp.write(win::CURSOR, cursor);
+            if adjust || !nested {
+                live_wp.write(win::CORRECTED_CURSOR, cursor);
+            }
+            let (new_top, adjust) = clamp_lnum_for_lines(top, lines);
+            top = new_top;
+            live_wp.write(win::TOPLINE, top);
+            if adjust || !nested {
+                live_wp.write(win::CORRECTED_TOPLINE, top);
+            }
         }
-        cur_tab = tp.next();
-    }
+    });
 }
 pub fn reovim_check_lnums_both(current: bool, nested: bool) {
     check_lnums_both(current, nested);
@@ -944,37 +938,31 @@ pub fn reovim_check_lnums_both(current: bool, nested: bool) {
 fn reset_lnums() {
     use reovim_base::typed_refs::win;
     let cur_buf_ref = super::host::curbuf_live().map(|b| b.raw());
-    let mut cur_tab = reovim_base::tabpage_store::first();
-    while let Some(tp) = cur_tab {
-        let mut cur_win = first_win_live_mut(tp);
-        while let Some(mut live_wp) = cur_win {
-            if live_wp.as_ref().buffer().map(|b| b.raw()) == cur_buf_ref {
-                let corrected = live_wp.read(win::CORRECTED_CURSOR);
-                let cursor = live_wp.read(win::CURSOR);
-                let saved = live_wp.read(win::SAVED_CURSOR);
-                if (corrected.line, corrected.col, corrected.extra)
-                    == (cursor.line, cursor.col, cursor.extra)
-                    && saved.line != 0
-                {
-                    live_wp.write(win::CURSOR, saved);
-                }
-                let top = live_wp.read(win::SAVED_TOPLINE);
-                if live_wp.read(win::CORRECTED_TOPLINE) == live_wp.as_ref().topline() && top != 0 {
-                    live_wp.write(win::TOPLINE, top);
-                }
-                if live_wp
-                    .as_ref()
-                    .buffer()
-                    .is_some_and(|b| top > b.line_count())
-                {
-                    let valid = live_wp.as_ref().valid() & !0x80;
-                    live_wp.write(win::VALID, valid);
-                }
+    reovim_base::tabpage_store::visit_windows(|live_wp| {
+        if live_wp.as_ref().buffer().map(|b| b.raw()) == cur_buf_ref {
+            let corrected = live_wp.read(win::CORRECTED_CURSOR);
+            let cursor = live_wp.read(win::CURSOR);
+            let saved = live_wp.read(win::SAVED_CURSOR);
+            if (corrected.line, corrected.col, corrected.extra)
+                == (cursor.line, cursor.col, cursor.extra)
+                && saved.line != 0
+            {
+                live_wp.write(win::CURSOR, saved);
             }
-            cur_win = live_wp.into_next();
+            let top = live_wp.read(win::SAVED_TOPLINE);
+            if live_wp.read(win::CORRECTED_TOPLINE) == live_wp.as_ref().topline() && top != 0 {
+                live_wp.write(win::TOPLINE, top);
+            }
+            if live_wp
+                .as_ref()
+                .buffer()
+                .is_some_and(|b| top > b.line_count())
+            {
+                let valid = live_wp.as_ref().valid() & !0x80;
+                live_wp.write(win::VALID, valid);
+            }
         }
-        cur_tab = tp.next();
-    }
+    });
 }
 pub fn reovim_reset_lnums() {
     reset_lnums();
@@ -2455,17 +2443,17 @@ fn leave_tabpage(
     }
     crate::upcalls_l5_cursor::reovim_upcall_l5c_reset_dragwin();
     if let Some(live_tab) = reovim_base::live_state::current_tab() {
-        live_tab.set_current_win(super::host::curwin_id());
-        live_tab.set_prev_win(live_state::previous_window_id());
-        live_tab.set_first_win(live_state::first_window_id());
-        live_tab.set_last_win(live_state::last_window_id());
+        live_tab.set_windows(
+            super::host::curwin_id(),
+            live_state::previous_window_id(),
+            live_state::window_ends(),
+        );
         live_tab.set_old_rows(rows_available() as i32);
         if live_tab.old_columns() != -1 {
             live_tab.set_old_columns(super::host::columns_val());
         }
     }
-    live_state::set_first_window(None);
-    live_state::set_last_window(None);
+    live_state::set_window_ends(live_state::WindowEnds::default());
     1
 }
 export!(live_buf reovim_leave_tabpage,leave_tabpage,(trigger:bool)->i32);
@@ -4448,8 +4436,7 @@ pub fn win_new_tabpage(
             if let Some(ct) = reovim_base::live_state::current_tab() {
                 ct.set_old_rows(rows_available() as i32);
             }
-            live_state::set_first_window(None);
-            live_state::set_last_window(None);
+            live_state::set_window_ends(live_state::WindowEnds::default());
         }
         let old_ref = old_ref.and_then(TabpageId::in_place);
         if let Some(old_tab) = old_ref.filter(|tab| tab.is_listed()) {

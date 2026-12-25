@@ -19,7 +19,7 @@ use std::mem::ManuallyDrop;
 
 use crate::arena::{FrameId, SlotArena, TabpageId, TabpageTag, WindowId, report_stale};
 use crate::diff_store::TabDiff;
-use crate::live_state;
+use crate::live_state::{self, WindowEnds};
 use crate::typed_refs::{LiveWindow, LiveWindowMut};
 
 /// Tab pages from left to right. Slot 0 is the leftmost one.
@@ -94,6 +94,8 @@ const SNAPSHOTS: usize = 3;
 
 /// One tab page. A C handle to it is the address of this value, which nothing reads through.
 struct Tabpage {
+    /// Whether [`TabOrder`] has it, which would be a search there.
+    listed: bool,
     fields: Fields,
     directories: Directories,
     diff: TabDiff,
@@ -116,8 +118,7 @@ pub struct TabLayout {
     /// Root of the layout tree.
     pub frame: Option<FrameId>,
     pub current_win: Option<WindowId>,
-    pub first_win: Option<WindowId>,
-    pub last_win: Option<WindowId>,
+    pub windows: WindowEnds,
 }
 
 /// The typed fields of a tab page.
@@ -167,6 +168,12 @@ struct TabStore {
     last_handle: i32,
     /// Every live tab page, listed or not, by its API handle.
     handles: BTreeMap<i32, TabpageId>,
+}
+
+impl TabStore {
+    fn is_listed(&self, tab: TabpageId) -> bool {
+        self.arena.get(tab).is_some_and(|tab| tab.listed)
+    }
 }
 
 std::thread_local! {
@@ -222,6 +229,34 @@ pub(crate) fn first_windows() -> impl Iterator<Item = Option<WindowId>> {
     .fuse()
 }
 
+/// Calls `visit` for the windows of every tab page, in tab page order. The list of tab pages is held
+/// meanwhile, for walks that run at each autocommand: `visit` reads and writes window fields only.
+/// See [`live_state::for_each_window_mut`] for a body that does more.
+pub fn visit_windows(visit: impl FnMut(&mut LiveWindowMut<'_>)) {
+    STORE.with_borrow(|store| {
+        let (current, first) = (current(), live_state::first_window_id());
+        // The list of the current tab page is not in its own record.
+        let lists = store.order.tabs.iter().map(|&tab| {
+            if Some(tab) == current {
+                first
+            } else {
+                store.arena.get(tab)?.fields.first_win
+            }
+        });
+        crate::window_store::visit_lists(lists, visit);
+    });
+}
+
+/// [`visit_windows`] for one tab page.
+pub fn visit_windows_of(tab: TabpageId, visit: impl FnMut(&mut LiveWindowMut<'_>)) {
+    let first = if current() == Some(tab) {
+        live_state::first_window_id()
+    } else {
+        tab.first_win_id()
+    };
+    crate::window_store::visit_lists(core::iter::once(first), visit);
+}
+
 /// Leftmost tab page.
 pub fn first() -> Option<TabpageId> {
     STORE.with_borrow(|store| store.order.tabs.first().copied())
@@ -274,6 +309,7 @@ impl TabpageId {
             let mut diff = TabDiff::default();
             diff.invalid.set(true);
             let id = store.arena.insert(Tabpage {
+                listed: false,
                 fields,
                 directories: Directories::default(),
                 diff,
@@ -320,7 +356,10 @@ impl TabpageId {
 
     /// [`Self::in_place`] when that tab page is in the list (nvim's `valid_tabpage()`).
     pub fn listed_in_place(self) -> Option<Self> {
-        self.in_place().filter(|tab| tab.is_listed())
+        STORE.with_borrow(|store| {
+            let tab = store.arena.id_in_place_of(self)?;
+            store.is_listed(tab).then_some(tab)
+        })
     }
 
     /// Returns `true` until the tab page is freed.
@@ -376,7 +415,7 @@ impl TabpageId {
 
     /// Whether the tab page is in the list (nvim's `valid_tabpage()`). `false` for a freed one.
     pub fn is_listed(self) -> bool {
-        self.slot().is_some()
+        STORE.with_borrow(|store| store.is_listed(self))
     }
 
     /// Slot in the list, counted from 0, or `None` when it is not listed.
@@ -387,16 +426,25 @@ impl TabpageId {
     /// Lists the tab page so that it gets `slot`, or the last slot when there are fewer.
     #[track_caller]
     pub fn insert_at(self, slot: usize) {
-        if self.is_live() {
-            STORE.with_borrow_mut(|store| store.order.insert_at(slot, self));
-        } else {
+        let live = STORE.with_borrow_mut(|store| {
+            let tab = store.arena.get_mut(self)?;
+            tab.listed = true;
+            store.order.insert_at(slot, self);
+            Some(())
+        });
+        if live.is_none() {
             report_stale("tab page listed", self);
         }
     }
 
     /// Takes the tab page off the list; `false` when it was not listed.
     pub fn unlist(self) -> bool {
-        STORE.with_borrow_mut(|store| store.order.remove(self))
+        STORE.with_borrow_mut(|store| {
+            if let Some(tab) = store.arena.get_mut(self) {
+                tab.listed = false;
+            }
+            store.order.remove(self)
+        })
     }
 
     /// `:tabmove`: puts the tab page behind the first `count` tab pages, counted before the
@@ -527,10 +575,12 @@ impl TabpageId {
     #[track_caller]
     pub fn layout(self) -> TabLayout {
         self.read(|fields| TabLayout {
-            frame: fields.frame.filter(|frame| frame.is_live()),
+            frame: fields.frame,
             current_win: fields.current_win,
-            first_win: fields.first_win,
-            last_win: fields.last_win,
+            windows: WindowEnds {
+                first: fields.first_win,
+                last: fields.last_win,
+            },
         })
     }
 
@@ -539,8 +589,34 @@ impl TabpageId {
         self.update(|fields| {
             fields.frame = layout.frame;
             fields.current_win = layout.current_win;
-            fields.first_win = layout.first_win;
-            fields.last_win = layout.last_win;
+            fields.first_win = layout.windows.first;
+            fields.last_win = layout.windows.last;
+        });
+    }
+
+    /// Stores the windows of the current tab page when it is left. Its frame is up to date.
+    #[track_caller]
+    pub fn set_windows(
+        self,
+        current: Option<WindowId>,
+        previous: Option<WindowId>,
+        ends: WindowEnds,
+    ) {
+        self.update(|fields| {
+            fields.current_win = current;
+            fields.prev_win = previous;
+            fields.first_win = ends.first;
+            fields.last_win = ends.last;
+        });
+    }
+
+    /// Stores the layout of a tab page that was only visited: it keeps its current window.
+    #[track_caller]
+    pub fn set_layout_after_visit(self, frame: Option<FrameId>, windows: WindowEnds) {
+        self.update(|fields| {
+            fields.frame = frame;
+            fields.first_win = windows.first;
+            fields.last_win = windows.last;
         });
     }
 
@@ -852,6 +928,20 @@ mod tests {
         assert_eq!((tab.ch_used(), tab.closed_pre()), (4, true));
         assert_eq!((other.first_win(), other.last_win()), (None, None));
         assert_eq!((other.ch_used(), other.closed_pre()), (1, false));
+    }
+
+    #[test]
+    fn a_tab_page_is_listed_from_its_insertion_until_it_is_taken_off() {
+        let tab = TabpageId::alloc(1);
+        assert!(!tab.is_listed() && tab.listed_in_place().is_none());
+        tab.insert_at(0);
+        assert!(tab.is_listed() && tab.slot().is_some());
+        assert!(tab.unlist() && !tab.unlist());
+        assert!(!tab.is_listed() && tab.slot().is_none() && tab.is_live());
+        tab.insert_at(0);
+        assert_eq!(tab.listed_in_place(), Some(tab));
+        tab.free();
+        assert!(!tab.is_listed());
     }
 
     #[test]
