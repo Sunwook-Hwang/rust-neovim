@@ -61,25 +61,22 @@ pub(crate) fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
 }
 /// Updates the quickfix window cursor position when the active list entry changed.
 pub(crate) fn reovim_qf_buffer_position(s: *mut Stack, old: i32) -> bool {
-    // SAFETY: `s` is a valid `Stack` and `curwin`/`firstwin` are live on the editor thread.
-    unsafe {
-        let n = retired::stack_ref(s)
-            .and_then(Stack::current_slot)
-            .map_or(0, |l| l.index);
-        let found = properties::find_window_live(s);
-        if let Some(live) = found
-            && n <= (*lines(retired::win_buffer(live))).count()
-            && old != n
-        {
-            let w = live.as_ptr();
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::REDRAW_TOP) = old.min(n);
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::REDRAW_BOT) = old.max(n);
-            reovim_qf_buffer_goto(w, n);
+    let n = super::StackHandle::new(s)
+        .and_then(|h| h.with(|st| st.current_slot().map(|l| l.index)))
+        .unwrap_or(0);
+    let Some(live) = properties::find_window_live(s) else {
+        return false;
+    };
+    if live.buffer().is_some_and(|b| n <= b.line_count()) && old != n {
+        let w = live.as_ptr();
+        // SAFETY: `w` is the live window found above; no other borrow of its fields is held here.
+        if let Some(mut win) = unsafe { reovim_state::typed_refs::LiveWindowMut::from_raw(w) } {
+            win.write(reovim_state::typed_refs::win::REDRAW_TOP, old.min(n));
+            win.write(reovim_state::typed_refs::win::REDRAW_BOT, old.max(n));
         }
-        found.is_some()
+        reovim_qf_buffer_goto(w, n);
     }
+    true
 }
 /// Refreshes `w:quickfix_title` across all windows showing `s`.
 pub(crate) fn reovim_qf_buffer_titles(s: *mut Stack) {
