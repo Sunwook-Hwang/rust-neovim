@@ -555,6 +555,13 @@ const NO_HOST: *const c_void = ptr::null();
 /// The C entry points of the retired file: each one forwards to its Rust kernel with the
 /// host the C body passed.
 macro_rules! entry_fn {
+    (safe $c:ident ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+        #[allow(clippy::too_many_arguments)]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $c($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
     ($c:ident ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         entry_fn!(extern "C" $c($($arg: $ty),*) -> $ret, $body);
     };
@@ -580,7 +587,7 @@ macro_rules! entries {
 }
 
 entry_fn!(
-    event_nr2name(event: i32) -> *const u8,
+    safe event_nr2name(event: i32) -> *const u8,
     super::reovim_autocmd_event_name(event, NO_HOST)
 );
 entry_fn!(
@@ -588,23 +595,23 @@ entry_fn!(
     groups::reovim_autocmd_event_no_group(xp, idx, win, NO_HOST)
 );
 entry_fn!(
-    augroup_name(group: i32) -> *mut u8,
+    safe augroup_name(group: i32) -> *mut u8,
     groups::reovim_autocmd_group_name(group, NO_HOST)
 );
 entry_fn!(
-    expand_get_augroup_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
+    safe expand_get_augroup_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
     groups::reovim_autocmd_expand_group(idx)
 );
 entry_fn!(
-    expand_get_event_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
+    safe expand_get_event_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
     groups::reovim_autocmd_expand_event(idx)
 );
 entry_fn!(
-    block_autocmds() -> (),
+    safe block_autocmds() -> (),
     dispatch::reovim_autocmd_block()
 );
 entry_fn!(
-    is_autocmd_blocked() -> bool,
+    safe is_autocmd_blocked() -> bool,
     dispatch::reovim_autocmd_is_blocked()
 );
 entry_fn!(
@@ -616,7 +623,7 @@ entry_fn!(
     registry::reovim_autocmd_commands(event, NO_HOST)
 );
 entry_fn!(
-    free_all_autocmds() -> (),
+    safe free_all_autocmds() -> (),
     registry::reovim_autocmd_free_all(NO_HOST)
 );
 entry_fn!(
@@ -624,19 +631,19 @@ entry_fn!(
     context::reovim_autocmd_is_window(win)
 );
 entry_fn!(
-    has_event(event: i32) -> bool,
+    safe has_event(event: i32) -> bool,
     dispatch::reovim_autocmd_has_event(event)
 );
 entry_fn!(
-    trigger_cursorhold() -> bool,
+    safe trigger_cursorhold() -> bool,
     dispatch::reovim_autocmd_trigger_cursorhold()
 );
 entry_fn!(
-    unblock_autocmds() -> (),
+    safe unblock_autocmds() -> (),
     dispatch::reovim_autocmd_unblock()
 );
 entry_fn!(
-    autocmd_delete_id(id: i64) -> bool,
+    safe autocmd_delete_id(id: i64) -> bool,
     registry::reovim_autocmd_delete_id(id, NO_HOST)
 );
 entry_fn!(

@@ -37,6 +37,13 @@ mod upcall_exports {
     use core::ffi::c_void;
 
     macro_rules! ac_export {
+        (safe $up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
+            #[allow(clippy::too_many_arguments)]
+            #[unsafe(export_name = stringify!($up))]
+            pub extern "C-unwind" fn $up($($arg: $ty),*) $(-> $ret)? {
+                $target($($arg),*)
+            }
+        };
         ($up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
             #[allow(clippy::too_many_arguments)]
             #[unsafe(export_name = stringify!($up))]
@@ -59,11 +66,11 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_augroup_add, ar::augroup_add, (name: *const u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_augroup_del, ar::augroup_del, (name: *const u8, stupid_legacy_mode: bool));
     ac_export!(reovim_upcall_ev_ac_augroup_find, ar::augroup_find, (name: *const u8) -> i32);
-    ac_export!(reovim_upcall_ev_ac_augroup_name, ar::augroup_name, (group: i32) -> *mut u8);
+    ac_export!(safe reovim_upcall_ev_ac_augroup_name, ar::augroup_name, (group: i32) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_augroup_exists, ar::augroup_exists, (name: *const u8) -> bool);
     ac_export!(reovim_upcall_ev_ac_do_augroup, ar::do_augroup, (arg: *mut u8, del_group: bool));
     ac_export!(
-        reovim_upcall_ev_ac_free_all_autocmds,
+        safe reovim_upcall_ev_ac_free_all_autocmds,
         ar::free_all_autocmds,
         ()
     );
@@ -94,10 +101,10 @@ mod upcall_exports {
     pub extern "C-unwind" fn reovim_upcall_ev_ac_has_event(event: i32) -> bool {
         crate::autocmd::dispatch::reovim_autocmd_has_event(event)
     }
-    ac_export!(reovim_upcall_ev_ac_trigger_cursorhold, ar::trigger_cursorhold, () -> bool);
-    ac_export!(reovim_upcall_ev_ac_block_autocmds, ar::block_autocmds, ());
+    ac_export!(safe reovim_upcall_ev_ac_trigger_cursorhold, ar::trigger_cursorhold, () -> bool);
+    ac_export!(safe reovim_upcall_ev_ac_block_autocmds, ar::block_autocmds, ());
     ac_export!(
-        reovim_upcall_ev_ac_unblock_autocmds,
+        safe reovim_upcall_ev_ac_unblock_autocmds,
         ar::unblock_autocmds,
         ()
     );
@@ -106,9 +113,9 @@ mod upcall_exports {
         crate::autocmd::dispatch::is_blocked()
     }
     ac_export!(reovim_upcall_ev_ac_has_autocmd, ar::has_autocmd, (event: i32, sfname: *mut u8, buf: *mut c_void) -> bool);
-    ac_export!(reovim_upcall_ev_ac_expand_get_augroup_name, ar::expand_get_augroup_name, (xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8);
+    ac_export!(safe reovim_upcall_ev_ac_expand_get_augroup_name, ar::expand_get_augroup_name, (xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_set_context_in_autocmd, ar::set_context_in_autocmd, (xp: *mut c_void, arg: *mut u8, doautocmd: bool) -> *mut u8);
-    ac_export!(reovim_upcall_ev_ac_expand_get_event_name, ar::expand_get_event_name, (xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8);
+    ac_export!(safe reovim_upcall_ev_ac_expand_get_event_name, ar::expand_get_event_name, (xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_get_event_name_no_group, ar::get_event_name_no_group, (xp: *mut c_void, idx: i32, win: bool) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_autocmd_supported, ar::autocmd_supported, (event: *const u8) -> bool);
     ac_export!(reovim_upcall_ev_ac_au_exists, ar::au_exists, (arg: *const u8) -> bool);
