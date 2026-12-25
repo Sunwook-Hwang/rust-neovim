@@ -1081,10 +1081,7 @@ pub fn schar_from_char(c: i32) -> u32 {
 }
 /// Clears the screen-character glyph cache and re-validates char options.
 pub fn schar_cache_clear() {
-    // SAFETY: Main-thread decoration and option globals are initialized.
-    unsafe {
-        crate::decoration::reovim_decor_check_invalid_glyphs();
-    }
+    crate::decoration::reovim_decor_check_invalid_glyphs();
     super::retired::glyph_clear();
     if !crate::options::reovim_check_chars_options().is_null() {
         std::process::abort();

@@ -759,18 +759,12 @@ fn set_highlight_ns(ns: i64, err: &mut Error) {
         return;
     }
     reovim_base::editor_globals::set_ns_hl_global(ns as i32);
-    // SAFETY: Highlight namespace update runs on the main thread.
-    unsafe {
-        hlcore::namespace::hl_check_ns();
-    }
+    hlcore::namespace::hl_check_ns();
     screen::reovim_redraw_all_later(UPD_NOT_VALID);
 }
 fn set_highlight_ns_fast(ns: i64, _err: &mut Error) {
     reovim_base::editor_globals::set_ns_hl_fast(ns as i32);
-    // SAFETY: Highlight namespace update runs on the main thread.
-    unsafe {
-        hlcore::namespace::hl_check_ns();
-    }
+    hlcore::namespace::hl_check_ns();
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FeedkeysMode {

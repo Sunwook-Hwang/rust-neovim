@@ -234,9 +234,7 @@ pub fn ns_get_hl(ns: &mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
     }
     result
 }
-/// # Safety
-/// Global namespace pointers and attribute caches are Native-owned and live.
-pub unsafe extern "C" fn hl_check_ns() -> bool {
+pub extern "C" fn hl_check_ns() -> bool {
     // SAFETY: Namespace globals and maps are initialized and live for the editor process.
     unsafe {
         let ns = resolve_active_namespace(

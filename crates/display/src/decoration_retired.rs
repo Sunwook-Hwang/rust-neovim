@@ -235,10 +235,10 @@ safe_entry!("decor_check_to_be_deleted",decor_check_to_be_deleted,()->(),decorat
 entry!("decor_state_free",decor_state_free,(state:*mut DecorState),lifecycle::reovim_decor_state_free(&mut *state));
 entry!("clear_virttext",clear_virttext,(text:*mut NativeVec<VirtChunk>),decoration::reovim_clear_virttext(text));
 entry!("clear_virtlines",clear_virtlines,(lines:*mut NativeVec<VirtLine>),decoration::clear_virtlines(&mut *lines));
-entry!(
+safe_entry!(
     "decor_check_invalid_glyphs",
     decor_check_invalid_glyphs,
-    (),
+    () -> (),
     decoration::reovim_decor_check_invalid_glyphs()
 );
 entry!("next_virt_text_chunk",next_virt_text_chunk,(vt:NativeVec<VirtChunk>,pos:*mut usize,attr:*mut i32)->*mut u8,decoration::next_virt_chunk(&vt,&mut *pos,&mut *attr).map_or(ptr::null_mut(),|text|text.as_ptr().cast_mut().cast()));

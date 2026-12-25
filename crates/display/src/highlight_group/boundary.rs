@@ -30,17 +30,14 @@ pub extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
     crate::message::msg_puts_hl_bytes(&LIST_PROGRESS[offset..], id, false);
     crate::message::reovim_msg_clr_eos();
     crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    // SAFETY: Delay helper is invoked on the main editor thread.
-    unsafe {
-        super::retired::os_delay(
-            if count == 99 {
-                40
-            } else {
-                (count as u64).wrapping_mul(50)
-            },
-            false,
-        );
-    }
+    super::retired::os_delay(
+        if count == 99 {
+            40
+        } else {
+            (count as u64).wrapping_mul(50)
+        },
+        false,
+    );
 }
 pub extern "C" fn reovim_group_highlight_num_groups() -> i32 {
     super::group_count()
@@ -48,9 +45,7 @@ pub extern "C" fn reovim_group_highlight_num_groups() -> i32 {
 /// # Safety
 /// Current window and namespace/group services obey their Native lifetimes.
 pub use super::current_final_id as reovim_group_syn_get_final_id;
-/// # Safety
-/// ID names a valid Native group.
-pub unsafe extern "C" fn reovim_group_syn_id2attr(id: i32) -> i32 {
+pub extern "C" fn reovim_group_syn_id2attr(id: i32) -> i32 {
     let mut optional = false;
     syn_ns_id2attr_ref(-1, id, &mut optional)
 }

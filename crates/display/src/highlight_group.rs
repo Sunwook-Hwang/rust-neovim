@@ -1293,9 +1293,7 @@ pub extern "C-unwind" fn apply_init_cmdline(reset: bool, init: bool) {
     }
 }
 
-/// # Safety
-/// Host owns live highlight state, initialization tables and synchronous callbacks.
-pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool) {
+pub extern "C" fn reovim_init_highlight(both: bool, reset: bool) {
     // SAFETY: Main-thread highlight initialization with live editor globals and static `init_tables`.
     unsafe {
         let name = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(
@@ -2067,7 +2065,7 @@ fn group_dict(
         true
     }
 }
-pub unsafe extern "C" fn current_final_id(mut id: i32) -> i32 {
+pub extern "C" fn current_final_id(mut id: i32) -> i32 {
     let mut ns = crate::value::window::host::curwin_live()
         .expect("live curwin")
         .read(reovim_state::typed_refs::FieldOffset::<

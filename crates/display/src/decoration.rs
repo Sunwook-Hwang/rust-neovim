@@ -694,8 +694,7 @@ pub extern "C" fn reovim_decor_provider_invalidate_hl() {
     crate::decoration_provider::invalidate_all_provider_hl_caches();
     if reovim_base::editor_globals::ns_hl_active() != 0 {
         reovim_base::editor_globals::set_ns_hl_active(-1);
-        // SAFETY: Main-thread re-resolve of the active highlight namespace.
-        let _ = unsafe { crate::highlight_core::abi::reovim_hlcore_hl_check_ns() };
+        let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
     }
 }
 /// `namespace` is any number: `nvim_set_hl()` takes one that was never created, as nvim does.
@@ -738,9 +737,7 @@ pub fn reset_decor_provider(namespace: i32, refs: &mut [i32; 9]) {
         unsafe { crate::upcalls::reovim_lua_free_ref(r) };
     }
 }
-/// # Safety
-/// Host points to the native editor during teardown.
-pub unsafe extern "C" fn reovim_decor_free_all_mem() {
+pub extern "C" fn reovim_decor_free_all_mem() {
     for mut p in crate::decoration_provider::drain_all_providers() {
         p.as_mut().clear_lua_refs(|r| {
             // SAFETY: Editor teardown frees live Lua refs on the main thread.
@@ -1062,9 +1059,7 @@ fn sanitize_sign_glyphs(
     }
 }
 
-/// # Safety
-/// Host points to live native glyph and sign storage.
-pub unsafe extern "C" fn reovim_decor_check_invalid_glyphs() {
+pub extern "C" fn reovim_decor_check_invalid_glyphs() {
     let items = decor_items_slice_mut();
     // SAFETY: Grid glyph upcalls run on the main thread for valid `schar_T` values.
     unsafe {

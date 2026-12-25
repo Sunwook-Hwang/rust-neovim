@@ -224,7 +224,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_diffgetput(e: *mut Exarg) {
     }
 }
 
-pub unsafe extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
+pub extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
     // SAFETY: Main-thread Normal-mode `do`/`dp` handler on `curbuf`/`curwin`.
     unsafe {
         let h = diff_command_host();

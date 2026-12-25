@@ -247,8 +247,7 @@ pub(crate) fn reovim_diff_buf_add(buffer: BufferRef) -> bool {
         return false;
     };
     tab.update_diff(|diff| diff.set_slot(slot, Some(buffer)));
-    // SAFETY: Redraw runs on the main thread after updating the live current tabpage.
-    unsafe { diff_redraw(true) };
+    diff_redraw(true);
     true
 }
 
@@ -270,8 +269,7 @@ fn reovim_diff_buf_adjust(win: LiveWindow<'_>) -> bool {
         && let Some(slot) = tab.with_diff(|diff| diff.slot(buffer))
     {
         tab.update_diff(|diff| diff.set_slot(slot, None));
-        // SAFETY: Redraw runs on the main thread after updating the live current tabpage.
-        unsafe { diff_redraw(true) };
+        diff_redraw(true);
     }
     true
 }
@@ -286,8 +284,7 @@ fn reovim_diff_buf_clear() {
             used
         });
         if removed {
-            // SAFETY: Redraw runs on the main thread after updating the live current tabpage.
-            unsafe { diff_redraw(true) };
+            diff_redraw(true);
         }
     }
 }
@@ -316,8 +313,7 @@ pub(crate) fn reovim_diff_invalidate(buffer: BufferRef) {
         }
         tab.update_diff(|diff| diff.invalid.set(true));
         if current_tab() == Some(tab) {
-            // SAFETY: Redraw runs on the main thread after invalidating the live current tabpage.
-            unsafe { diff_redraw(true) };
+            diff_redraw(true);
         }
     }
 }

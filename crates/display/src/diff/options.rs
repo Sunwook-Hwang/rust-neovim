@@ -23,11 +23,9 @@ pub(super) fn reovim_diffopt_changed(option: *const u8) -> bool {
     reovim_base::editor_globals::set_diff_foldcolumn(values.foldcolumn);
     super::retired::set_linematch_lines(values.linematch);
     super::retired::set_diff_algorithm(values.algorithm);
-    // SAFETY: Main-thread redraw of the diff windows; every diff option above is already stored.
-    unsafe {
-        diff_redraw(true);
-        crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_scrollbind(0, 0);
-    }
+    diff_redraw(true);
+    crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_scrollbind(0, 0);
+
     true
 }
 

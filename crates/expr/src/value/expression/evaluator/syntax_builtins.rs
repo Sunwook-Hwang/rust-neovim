@@ -188,8 +188,7 @@ pub fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
 pub fn reovim_f_synIDtrans(args: &mut [Value], ret: &mut Value) {
     let id = TypvalRef::from_ref(&args[0]).get_number_or_zero() as i32;
     let final_id = if id > 0 {
-        // SAFETY: `syn_get_final_id` queries highlight table for valid positive `id`.
-        unsafe { funcs_retired::native::syn_get_final_id(id) }
+        funcs_retired::native::syn_get_final_id(id)
     } else {
         0
     };

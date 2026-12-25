@@ -289,7 +289,7 @@ pub(super) fn reovim_diff_fold_update(block: &BlockSpan, skip: usize) {
     }
 }
 
-pub unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
+pub extern "C" fn reovim_diff_redraw(folds: bool) {
     // SAFETY: Main-thread diff redraw across live windows of the current tabpage.
     unsafe {
         let mut other = ptr::null_mut();

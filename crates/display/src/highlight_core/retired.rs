@@ -61,7 +61,7 @@ entry!("ns_hl_def",entry_ns_hl_def,(ns_id:i32,hl_id:i32,attrs:HlAttrs,link_id:i3
     dict:*mut KeyHighlight)->(),namespace::ns_hl_def(ns_id,hl_id,attrs,link_id,dict));
 entry!("ns_get_hl",entry_ns_get_hl,(ns_hl:*mut i32,hl_id:i32,link:bool,nodefault:bool)->i32,
     namespace::ns_get_hl(&mut *ns_hl,hl_id,link,nodefault));
-entry!("hl_check_ns",entry_hl_check_ns,()->bool,namespace::hl_check_ns());
+safe_entry!("hl_check_ns",entry_hl_check_ns,()->bool,namespace::hl_check_ns());
 entry!("win_check_ns_hl",entry_win_check_ns_hl,(wp:*mut c_void)->bool,
     namespace::win_check_ns_hl(wp));
 entry!("hl_ns_get_attrs",entry_hl_ns_get_attrs,(ns_id:i32,hl_id:i32,optional:*mut bool,
