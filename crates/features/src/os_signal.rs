@@ -2,7 +2,6 @@
 #![allow(dead_code)]
 use crate::event::{
     lifecycle::leave::reovim_preserve_exit,
-    runtime::native_host,
     watchers::{
         reovim_event_signal_signal_watcher_close as close,
         reovim_event_signal_signal_watcher_init as init,
@@ -96,30 +95,28 @@ fn watcher_ptr(index: usize) -> *mut c_void {
     WATCHERS.with(|slots| slots[index].get().cast())
 }
 
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const SIG_SETMASK: i32 = 3;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SIG_SETMASK: i32 = 2;
+
 fn unblock_signals() -> i32 {
     #[cfg(windows)]
     {
         0
     }
-    #[cfg(any(
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly"
-    ))]
+    #[cfg(not(windows))]
     // SAFETY: the mask is a local array larger than sigset_t, and pthread_sigmask with a null old-set pointer only reads it.
     unsafe {
         let mut mask = [0u64; 16];
         sigemptyset(mask.as_mut_ptr().cast());
-        pthread_sigmask(3, mask.as_ptr().cast(), ptr::null_mut())
-    }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: the mask is a local array larger than sigset_t, and pthread_sigmask with a null old-set pointer only reads it.
-    unsafe {
-        let mut mask = [0u64; 16];
-        sigemptyset(mask.as_mut_ptr().cast());
-        pthread_sigmask(2, mask.as_ptr().cast(), ptr::null_mut())
+        pthread_sigmask(SIG_SETMASK, mask.as_ptr().cast(), ptr::null_mut())
     }
 }
 
