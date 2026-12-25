@@ -12,29 +12,61 @@ use crate::{
     },
 };
 use core::ffi::CStr;
-use core::marker::PhantomData;
 use reovim_state::typed_refs::LiveBuffer;
 
-/// Proof-carrying handle to a live main-thread `TermData` instance.
-#[derive(Clone, Copy)]
-pub(super) struct LiveTerminal<'a> {
-    raw: Terminal,
-    _life: PhantomData<&'a ()>,
-}
+mod sealed {
+    use super::Terminal;
+    use core::marker::PhantomData;
 
-impl<'a> LiveTerminal<'a> {
-    /// # Safety
-    /// `raw` must point to a live `TermData` on the main editor thread for `'a`.
-    pub(super) unsafe fn from_raw(raw: Terminal) -> Self {
-        Self {
-            raw,
-            _life: PhantomData,
-        }
+    /// Proof-carrying handle to a live main-thread `TermData` instance.
+    #[derive(Clone, Copy)]
+    pub(in crate::terminal) struct LiveTerminal<'a> {
+        raw: Terminal,
+        _life: PhantomData<&'a ()>,
     }
 
-    #[inline]
-    pub(super) fn as_ptr(self) -> Terminal {
-        self.raw
+    impl<'a> LiveTerminal<'a> {
+        /// # Safety
+        /// `raw` must point to a live `TermData` on the main editor thread for `'a`.
+        pub(in crate::terminal) unsafe fn from_raw(raw: Terminal) -> Self {
+            Self {
+                raw,
+                _life: PhantomData,
+            }
+        }
+
+        #[inline]
+        pub(in crate::terminal) fn as_ptr(self) -> Terminal {
+            self.raw
+        }
+    }
+}
+
+pub(super) use sealed::LiveTerminal;
+
+/// RAII refcount guard keeping a `TermData` alive across autocmds and event dispatch.
+pub(super) struct TermRetainGuard<'a>(LiveTerminal<'a>);
+
+impl<'a> TermRetainGuard<'a> {
+    pub(super) fn new(term: LiveTerminal<'a>) -> Self {
+        let off = retired::requests().refcount;
+        let ptr = term.as_ptr();
+        // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle; `off` is its `refcount` field.
+        unsafe {
+            write(ptr, off, read::<usize>(ptr, off) + 1);
+        }
+        Self(term)
+    }
+}
+
+impl Drop for TermRetainGuard<'_> {
+    fn drop(&mut self) {
+        let off = retired::requests().refcount;
+        let ptr = self.0.as_ptr();
+        // SAFETY: `self.0` was retained in `new` and remains live until `refcount` is decremented.
+        unsafe {
+            write(ptr, off, read::<usize>(ptr, off) - 1);
+        }
     }
 }
 
@@ -96,41 +128,40 @@ pub(super) fn integer(value: i64) -> ApiObject {
     }
 }
 fn fire(term: LiveTerminal<'_>, buf: LiveBuffer<'_>, seq: &[u8], row: i64, col: i64, bel: bool) {
-    let term = term.as_ptr();
-    // SAFETY: `term` and `buf` are proof-carrying live main-thread handles, and `items`/`cursor`
-    // outlive the synchronous `apply_autocmds_group` call.
-    unsafe {
-        let h = retired::requests();
-        let mut cursor = [integer(row), integer(col)];
-        let bytes = if bel { c"\x07" } else { c"\x1b\\" };
-        let mut items = [
-            pair(c"sequence", obj_string(seq)),
-            pair(
-                c"cursor",
-                ApiObject {
-                    kind: 5,
-                    data: ApiData {
-                        array: ApiArray {
-                            size: 2,
-                            capacity: 2,
-                            items: cursor.as_mut_ptr(),
-                        },
+    let h = retired::requests();
+    let mut cursor = [integer(row), integer(col)];
+    let bytes = if bel { c"\x07" } else { c"\x1b\\" };
+    let mut items = [
+        pair(c"sequence", obj_string(seq)),
+        pair(
+            c"cursor",
+            ApiObject {
+                kind: 5,
+                data: ApiData {
+                    array: ApiArray {
+                        size: 2,
+                        capacity: 2,
+                        items: cursor.as_mut_ptr(),
                     },
                 },
-            ),
-            pair(c"terminator", obj_string(bytes.to_bytes())),
-        ];
-        let mut data = ApiObject {
-            kind: 6,
-            data: ApiData {
-                dict: ApiDict {
-                    size: 3,
-                    capacity: 3,
-                    items: items.as_mut_ptr(),
-                },
             },
-        };
-        write(term, h.refcount, read::<usize>(term, h.refcount) + 1);
+        ),
+        pair(c"terminator", obj_string(bytes.to_bytes())),
+    ];
+    let mut data = ApiObject {
+        kind: 6,
+        data: ApiData {
+            dict: ApiDict {
+                size: 3,
+                capacity: 3,
+                items: items.as_mut_ptr(),
+            },
+        },
+    };
+    let _retain = TermRetainGuard::new(term);
+    // SAFETY: `term` is retained by `_retain`, `buf` is a proof-carrying live main-thread handle,
+    // and `items`/`cursor` outlive the synchronous `apply_autocmds_group` call.
+    unsafe {
         crate::autocmd::apply_autocmds_group(
             h.event,
             ptr::null(),
@@ -141,7 +172,6 @@ fn fire(term: LiveTerminal<'_>, buf: LiveBuffer<'_>, seq: &[u8], row: i64, col: 
             ptr::null_mut(),
             &raw mut data,
         );
-        write(term, h.refcount, read::<usize>(term, h.refcount) - 1);
     }
 }
 unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
@@ -190,8 +220,7 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
         }
         drop(pending_buf);
         if reovim_terminal_buf(term) == 0 && read::<usize>(term, h.refcount) == 0 {
-            write(term, h.destroy, true);
-            read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(term, t.data));
+            super::mode::close_terminal(LiveTerminal::from_raw(term));
         }
     }
 }

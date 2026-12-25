@@ -174,32 +174,11 @@ fn reovim_terminal_unset_terminal_winopts(s: &mut Mode) {
         s.win_handle = 0;
     }
 }
-/// RAII refcount guard keeping a `TermData` alive across autocmds and event dispatch.
-struct TermRetainGuard<'a>(requests::LiveTerminal<'a>);
-
-impl<'a> TermRetainGuard<'a> {
-    fn new(term: requests::LiveTerminal<'a>) -> Self {
-        let off = retired::mode_host().refcount;
-        let ptr = term.as_ptr();
-        // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle; `off` is its `refcount` field.
-        unsafe {
-            write(ptr, off, read::<usize>(ptr, off) + 1);
-        }
-        Self(term)
-    }
-}
-
-impl Drop for TermRetainGuard<'_> {
-    fn drop(&mut self) {
-        let off = retired::mode_host().refcount;
-        let ptr = self.0.as_ptr();
-        // SAFETY: `self.0` was retained in `new` and remains live until `refcount` is decremented.
-        unsafe {
-            write(ptr, off, read::<usize>(ptr, off) - 1);
-        }
-    }
-}
-unsafe fn close_terminal(term: Terminal) {
+/// # Safety
+/// `term` must have `refcount == 0` and must not be accessed after teardown.
+pub(super) unsafe fn close_terminal(term: requests::LiveTerminal<'_>) {
+    let term = term.as_ptr();
+    // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle.
     unsafe {
         let h = retired::mode_host();
         write(term, h.destroy, true);
@@ -269,7 +248,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         reovim_terminal_focus(requests::LiveTerminal::from_raw(term), true);
         mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
         {
-            let _retain = TermRetainGuard::new(requests::LiveTerminal::from_raw(term));
+            let _retain = requests::TermRetainGuard::new(requests::LiveTerminal::from_raw(term));
             autocmd(h.enter);
             may_trigger_modechanged();
         }
@@ -300,12 +279,12 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         ui_cursor_shape();
         let _leave_retain = s
             .close
-            .then(|| TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term)));
+            .then(|| requests::TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term)));
         autocmd(h.leave);
         drop(_leave_retain);
         if s.close {
             let handle = reovim_terminal_buf(s.term);
-            close_terminal(s.term);
+            close_terminal(requests::LiveTerminal::from_raw(s.term));
             if handle != 0 {
                 do_buffer(h.wipe, h.first, h.forward, handle, 1);
             }
@@ -331,7 +310,7 @@ fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
         if s.term != current() {
             reovim_terminal_focus(requests::LiveTerminal::from_raw(s.term), false);
             if s.close {
-                close_terminal(s.term);
+                close_terminal(requests::LiveTerminal::from_raw(s.term));
                 s.close = false;
             }
             s.term = current();
@@ -355,7 +334,7 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
             crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
         validate_cursor(curwin);
         {
-            let _retain = TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term));
+            let _retain = requests::TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term));
             if has_event(h.text) && curbuf_changed_since_last_check() {
                 autocmd(h.text);
                 mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
@@ -403,7 +382,8 @@ unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> 
             paste_repeat(1);
         } else if k == h.event {
             {
-                let _retain = TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term));
+                let _retain =
+                    requests::TermRetainGuard::new(requests::LiveTerminal::from_raw(s.term));
                 state_handle_k_event();
             }
             if reovim_terminal_buf(s.term) == 0 {
