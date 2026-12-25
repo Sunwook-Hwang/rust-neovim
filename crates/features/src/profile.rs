@@ -618,27 +618,18 @@ fn script_restore_wait(saved_wait: u64) {
     }
 }
 
-/// # Safety
-/// Current script storage and output timer are valid on the editor thread.
-pub unsafe extern "C" fn reovim_profile_script_save(time: *mut u64) {
+/// Saves the current profiled script's wait timer into `time`, if provided.
+pub(crate) fn reovim_profile_script_save(time: Option<&mut u64>) {
     let wait = script_save_wait();
-    if time.is_null() {
-        return;
-    }
-    // SAFETY: `time` is writable on the editor thread.
-    unsafe {
-        *time = wait;
+    if let Some(slot) = time {
+        *slot = wait;
     }
 }
-/// # Safety
-/// Timer corresponds to script_save; script scope may have changed as in Native.
-pub unsafe extern "C" fn reovim_profile_script_restore(time: *const u64) {
-    if time.is_null() {
-        return;
+/// Restores the current profiled script's wait timer from `time`, if provided.
+pub(crate) fn reovim_profile_script_restore(time: Option<&u64>) {
+    if let Some(&saved) = time {
+        script_restore_wait(saved);
     }
-    // SAFETY: `time` is readable on the editor thread.
-    let saved = unsafe { *time };
-    script_restore_wait(saved);
 }
 /// Begins line timing for the current profiled script line.
 pub extern "C" fn reovim_profile_script_line_start() {
@@ -812,29 +803,20 @@ pub(crate) fn parse_profile_completion_context(arg: &[u8]) -> (usize, usize) {
     }
 }
 
-/// # Safety
-/// `expansion` and `arg` are valid main-thread `expand_T` and NUL-terminated argument pointers.
-pub(crate) unsafe fn reovim_profile_completion_context(
-    expansion: *mut c_void,
-    arg: *const u8,
+/// Sets completion context and pattern slice for `:profile` command-line completion.
+pub(crate) fn reovim_profile_completion_context(
+    expansion: &reovim_base::expand::Expand,
+    arg: &core::ffi::CStr,
     mode: &mut i32,
-    offsets: &[usize; 2],
     contexts: &[i32; 4],
 ) {
-    if expansion.is_null() || arg.is_null() {
-        return;
-    }
     *mode = 0;
-    // SAFETY: Caller passes valid `expand_T` and NUL-terminated `arg`; `offsets` and `contexts`
-    // match the audited `expand_T` layout and `EXPAND_*` table.
-    unsafe {
-        let context = expansion.byte_add(offsets[0]).cast::<i32>();
-        let pattern = expansion.byte_add(offsets[1]).cast::<*mut u8>();
-        let slice = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        let (ctx_index, pat_offset) = parse_profile_completion_context(slice);
-        *context = contexts[ctx_index];
-        *pattern = arg.add(pat_offset).cast_mut();
-    }
+    let slice = arg.to_bytes();
+    let (ctx_index, pat_offset) = parse_profile_completion_context(slice);
+    expansion.context.set(contexts[ctx_index]);
+    expansion
+        .pattern
+        .set(arg.to_bytes_with_nul()[pat_offset..].as_ptr());
 }
 
 pub(crate) mod report;

@@ -280,14 +280,21 @@ pub extern "C-unwind" fn get_profile_name(_xp: &reovim_base::expand::Expand, idx
         &pexpand_cmds.0,
     )
 }
-entry!("set_context_in_profile_cmd", set_context_in_profile_cmd, (xp: *mut c_void, arg: *const u8) -> (),
-with_profile_state(|s| owner::reovim_profile_completion_context(
-    xp,
-    arg,
-    &mut s.pexpand_what,
-    &EXPAND_OFFSETS,
-    &EXPAND_CONTEXTS,
-)));
+entry!("set_context_in_profile_cmd", set_context_in_profile_cmd, (xp: *mut c_void, arg: *const u8) -> (), {
+    if let Some(expansion) = xp.cast::<reovim_base::expand::Expand>().as_ref()
+        && !arg.is_null()
+    {
+        let arg_cstr = core::ffi::CStr::from_ptr(arg.cast());
+        with_profile_state(|s| {
+            owner::reovim_profile_completion_context(
+                expansion,
+                arg_cstr,
+                &mut s.pexpand_what,
+                &EXPAND_CONTEXTS,
+            )
+        });
+    }
+});
 entry_safe!("prof_input_start", prof_input_start, () -> (), {
     // SAFETY: Editor-thread input wait counter is initialized and owned by the main thread.
     unsafe {
@@ -320,9 +327,9 @@ entry!("func_line_end", func_line_end, (cookie: *mut c_void) -> (),
 entry_safe!("profile_init", profile_init, (si: *mut c_void) -> (),
     owner::reovim_profile_script_init(si));
 entry!("script_prof_save", script_prof_save, (tm: *mut u64) -> (),
-    owner::reovim_profile_script_save(tm));
+    owner::reovim_profile_script_save(tm.as_mut()));
 entry!("script_prof_restore", script_prof_restore, (tm: *const u64) -> (),
-    owner::reovim_profile_script_restore(tm));
+    owner::reovim_profile_script_restore(tm.as_ref()));
 entry_safe!("profile_dump", profile_dump, () -> (), reovim_profile_dump());
 entry_safe!("script_line_start", script_line_start, () -> (),
     owner::reovim_profile_script_line_start());
