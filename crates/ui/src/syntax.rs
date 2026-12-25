@@ -341,6 +341,15 @@ macro_rules! export {
  pub fn $symbol($($n:$ty),*)->$ret {
   $kernel($($n),*)
  }
+ #[unsafe(export_name = $c_name)]
+ pub extern "C" fn $entry($($n:$ty),*)->$ret {
+  $kernel($($n),*)
+ }
+ };
+ (safe_entry_raw $c_name:literal, $entry:ident, $symbol:ident, $kernel:ident, ($($n:ident:$ty:ty),*)->$ret:ty) => {
+ pub fn $symbol($($n:$ty),*)->$ret {
+  $kernel($($n),*)
+ }
  /// # Safety
  /// Retains Neovim's C syntax.c entry point contract.
  #[unsafe(export_name = $c_name)]
@@ -868,7 +877,7 @@ const HL_CONCEAL: i32 = 0x20000;
 fn syn_set_timeout(tm: *mut u64) {
     syn_hf::set_syn_tm(tm);
 }
-export!(safe_entry "syn_set_timeout", entry_syn_set_timeout, reovim_syn_set_timeout, syn_set_timeout,(tm:*mut u64)->());
+export!(safe_entry_raw "syn_set_timeout", entry_syn_set_timeout, reovim_syn_set_timeout, syn_set_timeout,(tm:*mut u64)->());
 #[inline]
 fn syn_id_attr(id: i32) -> i32 {
     // SAFETY: Highlight group table is live on the main editor thread.
@@ -5169,7 +5178,7 @@ fn get_syntax_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
         _ => ptr::null_mut(),
     }
 }
-export!(safe_entry "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:&reovim_base::expand::Expand,index:i32)->*mut u8);
+export!(safe_entry_raw "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:&reovim_base::expand::Expand,index:i32)->*mut u8);
 fn parse_syn_offset_int(bytes: &[u8]) -> (i32, usize) {
     let mut idx = 0;
     while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {

@@ -157,7 +157,12 @@ macro_rules! entry {
         }
     };
     (safe $(#[$meta:meta])* $c:ident => $rust:path, ($($arg:ident : $ty:ty),*) $(-> $ret:ty)?) => {
-        entry!(@emit $(#[$meta])* $c, ($($arg: $ty),*) $(-> $ret)?, $rust($($arg),*));
+        #[doc = concat!("`", stringify!($c), "` of the retired `drawscreen.c`.")]
+        #[unsafe(export_name = stringify!($c))]
+        $(#[$meta])*
+        pub extern "C" fn $c($($arg: $ty),*) $(-> $ret)? {
+            $rust($($arg),*)
+        }
     };
     ($(#[$meta:meta])* $c:ident => $rust:path, ($($arg:ident : $ty:ty),*) $(-> $ret:ty)?) => {
         entry!(@emit $(#[$meta])* $c, ($($arg: $ty),*) $(-> $ret)?, {
@@ -196,7 +201,7 @@ entry!(redraw_later => reovim_redraw_later, (wp: *mut c_void, kind: i32));
 entry!(safe redraw_all_later => reovim_redraw_all_later, (kind: i32));
 entry!(safe set_must_redraw => reovim_set_must_redraw, (kind: i32));
 entry!(safe screen_invalidate_highlights => super::reovim_screen_invalidate_highlights, ());
-entry!(safe redraw_curbuf_later => reovim_redraw_curbuf_later, (kind: i32));
+entry!(@emit redraw_curbuf_later, (kind: i32), reovim_redraw_curbuf_later(kind));
 entry!(@emit redraw_buf_later, (buf: *mut c_void, kind: i32), {
     if let Some(b) = reovim_state::typed_refs::BufferRef::from_raw(buf) {
         reovim_redraw_buf_later(b, kind);
