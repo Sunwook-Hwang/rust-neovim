@@ -2,6 +2,8 @@
 use super::expr_types::Partial;
 use super::*;
 use crate::value::TypedPayload;
+use crate::value::list_items::Held;
+use crate::value::list_walk::ListWalk;
 /// Pure Safe Rust lock mutation preserving `VAR_FIXED` (2) immutability.
 fn change_lock(value: &mut i32, lock: bool) {
     if *value != 2 {
@@ -342,19 +344,10 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
         stable_result(a, b, result, keep_zero)
     }
 }
-pub unsafe extern "C" fn item_compare_function(
-    a: *const c_void,
-    b: *const c_void,
-    keep_zero: bool,
-) -> i32 {
+/// What the function of the script says about the two values that `fill` puts into its arguments,
+/// which this releases. The function may change the list.
+unsafe fn call_compare(info: *mut SortInfo, fill: impl FnOnce(&mut [Value; 3])) -> i32 {
     unsafe {
-        let info = *crate::value::typval_retired::ctrl_hf::sort_info();
-        if (*info).error {
-            return 0;
-        }
-        let (a, b) = (*a.cast::<usize>(), *b.cast::<usize>());
-        let items = &raw const (*(*info).list).items;
-        let layout = (*items).layout();
         let partial = (*info).partial;
         let name = if partial.is_null() {
             (*info).function
@@ -362,11 +355,7 @@ pub unsafe extern "C" fn item_compare_function(
             crate::upcalls_l4_eval::reovim_upcall_l4e_x_partial_name(partial).cast_const()
         };
         let mut argv = [Value::new(TypedPayload::Unknown); 3];
-        for (arg, at) in argv.iter_mut().zip([a, b]) {
-            if let Some(value) = (*items).get(at) {
-                value.clone_into(arg);
-            }
-        }
+        fill(&mut argv);
         let mut value = Value::new(TypedPayload::Unknown);
         let mut execution = expr_types::FuncExec::evaluated();
         execution.partial = partial;
@@ -381,35 +370,20 @@ pub unsafe extern "C" fn item_compare_function(
         );
         crate::value::typval_retired::entry_tv_clear(&mut argv[0]);
         crate::value::typval_retired::entry_tv_clear(&mut argv[1]);
-        let mut result;
+        let mut result = 0;
         if status == 0 {
-            result = crate::value::typval_retired::ctrl_hf::compare_fail();
             (*info).error = true;
         } else {
             let number = reovim_tv_get_number_chk(&value, ptr::addr_of_mut!((*info).error));
-            result = if number > 0 {
-                1
-            } else if number < 0 {
-                -1
-            } else {
-                0
-            };
+            result = number.signum() as i32;
         }
-        // The function took values out of the list or moved them: the indices mean other values now.
-        (*info).error |= (*items).layout() != layout;
         if (*info).error {
             result = crate::value::typval_retired::ctrl_hf::compare_fail();
         }
         crate::value::typval_retired::entry_tv_clear(&mut value);
-        stable_result(a, b, result, keep_zero)
+        result
     }
 }
-/// # Safety
-/// Sort info is active; uniq passes item pointers and never reads the absent index.
-pub use self::item_compare as reovim_value_compare;
-/// # Safety
-/// User comparator state, items and function-call hosts follow Native ownership.
-pub use self::item_compare_function as reovim_value_compare_function;
 unsafe extern "C" fn compare_plain(
     _context: *const c_void,
     a: *const c_void,
@@ -417,12 +391,27 @@ unsafe extern "C" fn compare_plain(
 ) -> i32 {
     unsafe { item_compare(a, b, false) }
 }
+/// Compares two values that `context` holds, by the places they had when the sort began.
 unsafe extern "C" fn compare_function(
-    _context: *const c_void,
+    context: *const c_void,
     a: *const c_void,
     b: *const c_void,
 ) -> i32 {
-    unsafe { item_compare_function(a, b, false) }
+    unsafe {
+        let info = *crate::value::typval_retired::ctrl_hf::sort_info();
+        if (*info).error {
+            return 0;
+        }
+        let held = &*context.cast::<Held>();
+        let (a, b) = (*a.cast::<usize>(), *b.cast::<usize>());
+        let result = call_compare(info, |argv| {
+            let items = &(*(*info).list).items;
+            for (arg, at) in argv.iter_mut().zip([a, b]) {
+                items.held(held, at, |value| value.clone_into(arg));
+            }
+        });
+        stable_result(a, b, result, false)
+    }
 }
 pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
     unsafe {
@@ -440,30 +429,40 @@ pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
                     .partial_cmp(&rank(b))
                     .unwrap_or(core::cmp::Ordering::Equal)
             });
-        } else {
+        } else if plain {
             (crate::value::typval_retired::ctrl_hf::sort_array())(
                 order.as_mut_ptr().cast(),
                 length,
                 core::mem::size_of::<usize>(),
                 ptr::null(),
-                if plain {
-                    compare_plain
-                } else {
-                    compare_function
-                },
+                compare_plain,
             );
+        } else {
+            // The function may change the list. The values it had before are sorted, those that
+            // left it meanwhile too, and what came to it does not stay.
+            let held = (*list).items.hold();
+            (crate::value::typval_retired::ctrl_hf::sort_array())(
+                order.as_mut_ptr().cast(),
+                length,
+                core::mem::size_of::<usize>(),
+                ptr::from_ref(&held).cast(),
+                compare_function,
+            );
+            if (*info).error {
+                (*list).items.unhold(&held);
+            } else {
+                let mut added = (*list).items.settle(&held, &order);
+                while let Some(mut value) = added.pop() {
+                    value.clear();
+                }
+                return;
+            }
         }
         if (*info).error {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E702: Sort compare function failed".as_ptr().cast(),
             );
             return;
-        }
-        // What the function added behind the last value is not sorted and does not stay.
-        while (*list).items.len() > length
-            && let Some(mut added) = (*list).items.pop()
-        {
-            added.clear();
         }
         (*list).items.reorder(&order);
     }
@@ -477,34 +476,46 @@ pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
         let integer_equality =
             !(*info).locale && !(*info).numeric && !(*info).numbers && !(*info).floating;
         (*info).list = list;
-        let items = &raw mut (*list).items;
-        let mut at = 1;
-        while at < (*items).len() {
-            let previous = at - 1;
-            let number = |at| {
-                let value = (*items).get(at).filter(|value| value.kind == NUMBER);
-                value.map(Value::as_number)
-            };
-            let first = ptr::from_ref(&previous).cast();
-            let second = ptr::from_ref(&at).cast();
-            let result = if user {
-                item_compare_function(first, second, true)
-            } else if integer_equality
-                && let (Some(first), Some(second)) = (number(previous), number(at))
-            {
-                // Integer string representations are unique, and uniq only needs
-                // equality. Keep callbacks and non-default comparison modes intact.
-                i32::from(first != second)
-            } else {
-                item_compare(first, second, true)
-            };
+        let Some(mut walk) = ListWalk::starting_at(&Value::new(TypedPayload::List(list)), 1) else {
+            return;
+        };
+        while walk.step_to_new(|_| ()).is_some() {
+            // The first value of the list has none before it that could be the same.
+            let places = walk
+                .position()
+                .and_then(|at| Some((at.checked_sub(1)?, at)));
+            let items = &raw const (*list).items;
+            let result = places.map_or(1, |(previous, at)| {
+                let number = |at| {
+                    let value = (*items).get(at).filter(|value| value.kind == NUMBER);
+                    value.map(Value::as_number)
+                };
+                if user {
+                    call_compare(info, |argv| {
+                        for (arg, at) in argv.iter_mut().zip([previous, at]) {
+                            if let Some(value) = (*items).get(at) {
+                                value.clone_into(arg);
+                            }
+                        }
+                    })
+                } else if integer_equality
+                    && let (Some(first), Some(second)) = (number(previous), number(at))
+                {
+                    // Integer string representations are unique, and uniq only needs
+                    // equality. Keep callbacks and non-default comparison modes intact.
+                    i32::from(first != second)
+                } else {
+                    let first = ptr::from_ref(&previous).cast();
+                    let second = ptr::from_ref(&at).cast();
+                    item_compare(first, second, true)
+                }
+            });
             if result == 0 {
-                if let Some(mut same) = (*items).remove_in_walk(at) {
+                if let Some(mut same) = walk.take() {
                     same.clear();
                 }
             } else {
-                (*items).keep_in_walk(at);
-                at += 1;
+                walk.keep();
             }
             if (*info).error {
                 (crate::value::typval_retired::reovim_value_message)(
@@ -513,7 +524,6 @@ pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
                 break;
             }
         }
-        (*items).join();
     }
 }
 pub unsafe extern "C" fn sort_uniq(args: *mut Value, result: *mut Value, sort: bool) {

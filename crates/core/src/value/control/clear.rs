@@ -7,6 +7,7 @@
 //! together with the container that holds it.
 use super::*;
 use crate::hashtab::HashItem;
+use core::ops::ControlFlow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PartialClearStage {
@@ -98,7 +99,13 @@ fn release_dict(stack: &mut Vec<ClearFrame>, dict: &mut Dict, copy_id: i32) {
 /// when one is not. On its own, so that a shared container does not pay for the loop.
 #[inline(never)]
 fn release_leaves(list: &mut List) -> bool {
-    let flat = list.iter().all(Value::holds_nothing);
+    let flat = list
+        .iter()
+        .try_each(|value| match value.holds_nothing() {
+            true => ControlFlow::Continue(()),
+            false => ControlFlow::Break(()),
+        })
+        .is_continue();
     if flat {
         // SAFETY: the caller gives up its reference to the live list.
         unsafe { reovim_tv_list_unref(list) };

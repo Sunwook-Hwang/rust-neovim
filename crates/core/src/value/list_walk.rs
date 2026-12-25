@@ -1,6 +1,6 @@
 //! A walk of a list whose body can run script code, which may change the list.
 
-use super::list_items::WatchId;
+use super::list_items::Watch;
 use super::{List, Value, ValueRef};
 
 /// Goes from value to value like a pointer to a linked item would: it stays on its value when others
@@ -9,9 +9,17 @@ use super::{List, Value, ValueRef};
 pub struct ListWalk {
     /// A list that is not null, with a reference that is counted for this walk.
     list: Value,
-    id: WatchId,
+    watch: Watch,
     /// The list had no counted reference when the walk began: whoever made it frees it.
     freed_by_maker: bool,
+}
+
+/// The list of a walk.
+#[inline]
+fn list_of(list: &mut Value) -> &mut List {
+    // SAFETY: the counted reference keeps the list, which is not null. The walk hands out no
+    // reference to its values but to a closure that runs no script code.
+    unsafe { &mut *list.list_ptr() }
 }
 
 impl ListWalk {
@@ -23,13 +31,13 @@ impl ListWalk {
     /// Starts at the value at `at`.
     pub fn starting_at(list: &Value, at: usize) -> Option<Self> {
         let freed_by_maker = list.as_list()?.refs == 0;
-        let mut walk = Self {
-            list: list.duplicate(),
-            id: WatchId::default(),
+        let mut list = list.duplicate();
+        let watch = list_of(&mut list).items.watch_from(at);
+        Some(Self {
+            list,
+            watch,
             freed_by_maker,
-        };
-        walk.id = walk.list().items.watch_from(at);
-        Some(walk)
+        })
     }
 
     /// Stands on the value at `at`.
@@ -39,33 +47,31 @@ impl ListWalk {
         Some(walk)
     }
 
-    #[inline]
-    fn list(&mut self) -> &mut List {
-        // SAFETY: the counted reference keeps the list, which is not null. The walk hands out no
-        // reference to its values but to a closure that runs no script code.
-        unsafe { &mut *self.list.list_ptr() }
-    }
-
     /// Goes to the next value and lets `read` look at it. `read` runs no script code. The walk is
     /// over once it stood on the last value, also when others are added behind that later on.
     #[inline]
     pub fn step<R>(&mut self, read: impl FnOnce(&Value) -> R) -> Option<R> {
-        let id = self.id;
-        self.list().items.step(id).map(read)
+        self.list.as_list()?.items.step(&self.watch).map(read)
     }
 
     /// As [`Self::step`], but also goes to a value that came behind the last one meanwhile.
     #[inline]
     pub fn step_to_new<R>(&mut self, read: impl FnOnce(&Value) -> R) -> Option<R> {
-        let id = self.id;
-        self.list().items.look_ahead(id);
+        self.look_ahead();
         self.step(read)
+    }
+
+    #[inline]
+    fn look_ahead(&self) {
+        if let Some(list) = self.list.as_list() {
+            list.items.look_ahead(&self.watch);
+        }
     }
 
     /// The index of the value that the walk stands on, while the list has it.
     #[inline]
     pub fn position(&self) -> Option<usize> {
-        self.list.as_list()?.items.stands_on(self.id)
+        self.list.as_list()?.items.stands_on(&self.watch)
     }
 
     /// Lets `read` look at the value that the walk stands on, while the list has it.
@@ -84,7 +90,9 @@ impl ListWalk {
     /// `value` back when the list has no such place any more.
     #[inline]
     pub fn replace(&mut self, value: Value) -> Value {
-        let slot = self.position().and_then(|at| self.list().items.get_mut(at));
+        let slot = self
+            .position()
+            .and_then(|at| list_of(&mut self.list).items.get_mut(at));
         slot.map_or(value, |slot| std::mem::replace(slot, value))
     }
 
@@ -92,17 +100,16 @@ impl ListWalk {
     /// walk when each step ends with this or with [`Self::keep`].
     #[inline]
     pub fn take(&mut self) -> Option<Value> {
-        let id = self.id;
-        self.list().items.look_ahead(id);
+        self.look_ahead();
         let at = self.position()?;
-        self.list().items.remove_in_walk(at)
+        list_of(&mut self.list).items.remove_in_walk(at)
     }
 
     /// Leaves the value that the walk stands on where it is; see [`Self::take`].
     #[inline]
     pub fn keep(&mut self) {
         if let Some(at) = self.position() {
-            self.list().items.keep_in_walk(at);
+            list_of(&mut self.list).items.keep_in_walk(at);
         }
     }
 }
@@ -116,11 +123,11 @@ impl ValueRef<'_> {
 
 impl Drop for ListWalk {
     fn drop(&mut self) {
-        let id = self.id;
-        self.list().items.join();
-        self.list().items.unwatch(id);
+        let list = list_of(&mut self.list);
+        list.items.join();
+        list.items.unwatch(&self.watch);
         if self.freed_by_maker {
-            self.list().refs -= 1;
+            list.refs -= 1;
         } else {
             self.list.clear();
         }
