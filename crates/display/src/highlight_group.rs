@@ -1188,100 +1188,97 @@ fn apply_init_rgb_channels(
 }
 
 fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
-    // SAFETY: Main-thread highlight initialization with static `InitDef` entries.
-    unsafe {
-        let name_bytes = entry.name.to_bytes();
-        let id = check_group(name_bytes.as_ptr(), name_bytes.len());
-        if id == 0 {
-            return;
-        }
-        let index = id - 1;
-        let default = entry.flags & init_tables::FLAG_DEFAULT != 0;
-        if default && has_settings(index, true) {
-            return;
-        }
-        let before = host::get_group(index);
-        let normal = entry.flags & init_tables::FLAG_NORMAL != 0;
-        if force && init {
-            reovim_highlight_clear(index);
-            host::update_group(index, |g| g.set = 0);
-        }
-        if entry.flags & init_tables::FLAG_HAS_CTERM != 0 {
-            host::update_group(index, |g| {
-                if !init || g.set & 2 == 0 {
-                    if !init {
-                        g.set |= 2;
-                    }
-                    g.cterm = entry.cterm;
-                    g.cterm_bold = false;
-                }
-            });
-        }
-        if entry.flags & init_tables::FLAG_HAS_GUI != 0 {
-            host::update_group(index, |g| {
-                if !init || g.set & 4 == 0 {
-                    if !init {
-                        g.set |= 4;
-                    }
-                    g.gui = entry.gui;
-                }
-            });
-        }
-        if entry.cterm_fg != init_tables::CTERM_UNSET {
-            apply_init_cterm_color(
-                index,
-                init,
-                normal,
-                true,
-                entry.cterm_fg,
-                entry.flags & init_tables::FLAG_CTERMFG_NAMED != 0,
-            );
-        }
-        if entry.cterm_bg != init_tables::CTERM_UNSET {
-            apply_init_cterm_color(
-                index,
-                init,
-                normal,
-                false,
-                entry.cterm_bg,
-                entry.flags & init_tables::FLAG_CTERMBG_NAMED != 0,
-            );
-        }
-        let did_change = apply_init_rgb_channels(index, init, normal, entry);
+    let name_bytes = entry.name.to_bytes();
+    let id = check_group_bytes(name_bytes);
+    if id == 0 {
+        return;
+    }
+    let index = id - 1;
+    let default = entry.flags & init_tables::FLAG_DEFAULT != 0;
+    if default && has_settings(index, true) {
+        return;
+    }
+    let before = host::get_group(index);
+    let normal = entry.flags & init_tables::FLAG_NORMAL != 0;
+    if force && init {
+        reovim_highlight_clear(index);
+        host::update_group(index, |g| g.set = 0);
+    }
+    if entry.flags & init_tables::FLAG_HAS_CTERM != 0 {
         host::update_group(index, |g| {
-            if entry.flags & init_tables::FLAG_HAS_BLEND != 0 {
-                g.blend = entry.blend as i32;
-            }
-            g.cleared = false;
-            if !init || g.set & 8 == 0 {
-                g.link = 0;
+            if !init || g.set & 2 == 0 {
+                if !init {
+                    g.set |= 2;
+                }
+                g.cterm = entry.cterm;
+                g.cterm_bold = false;
             }
         });
-        let mut changed_highlight = false;
-        if normal {
-            reovim_highlight_attr_set_all();
-            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(5)
-                && reovim_base::editor_globals::starting() == 0
-            {
-                crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
-            } else {
-                crate::upcalls_l6_ui::reovim_upcall_l6u_default_colors_set();
+    }
+    if entry.flags & init_tables::FLAG_HAS_GUI != 0 {
+        host::update_group(index, |g| {
+            if !init || g.set & 4 == 0 {
+                if !init {
+                    g.set |= 4;
+                }
+                g.gui = entry.gui;
             }
-            changed_highlight = true;
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
+        });
+    }
+    if entry.cterm_fg != init_tables::CTERM_UNSET {
+        apply_init_cterm_color(
+            index,
+            init,
+            normal,
+            true,
+            entry.cterm_fg,
+            entry.flags & init_tables::FLAG_CTERMFG_NAMED != 0,
+        );
+    }
+    if entry.cterm_bg != init_tables::CTERM_UNSET {
+        apply_init_cterm_color(
+            index,
+            init,
+            normal,
+            false,
+            entry.cterm_bg,
+            entry.flags & init_tables::FLAG_CTERMBG_NAMED != 0,
+        );
+    }
+    let did_change = apply_init_rgb_channels(index, init, normal, entry);
+    host::update_group(index, |g| {
+        if entry.flags & init_tables::FLAG_HAS_BLEND != 0 {
+            g.blend = entry.blend as i32;
+        }
+        g.cleared = false;
+        if !init || g.set & 8 == 0 {
+            g.link = 0;
+        }
+    });
+    let mut changed_highlight = false;
+    if normal {
+        reovim_highlight_attr_set_all();
+        if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(5)
+            && reovim_base::editor_globals::starting() == 0
+        {
+            crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
         } else {
-            set_attr(index);
+            crate::upcalls_l6_ui::reovim_upcall_l6u_default_colors_set();
         }
-        let mut ctx = host::get_group(index).script_context;
-        update_script(&mut ctx);
-        host::update_group(index, |g| g.script_context = ctx);
-        let after = host::get_group(index);
-        if (did_change || !after.same_fields(&before)) && !changed_highlight {
-            if !reovim_base::editor_globals::updating_screen() {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
-            }
-            reovim_base::editor_globals::set_need_highlight_changed(true);
+        changed_highlight = true;
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
+    } else {
+        set_attr(index);
+    }
+    let mut ctx = host::get_group(index).script_context;
+    update_script(&mut ctx);
+    host::update_group(index, |g| g.script_context = ctx);
+    let after = host::get_group(index);
+    if (did_change || !after.same_fields(&before)) && !changed_highlight {
+        if !reovim_base::editor_globals::updating_screen() {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
         }
+        reovim_base::editor_globals::set_need_highlight_changed(true);
     }
 }
 
