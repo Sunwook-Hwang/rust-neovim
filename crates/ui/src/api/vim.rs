@@ -2204,9 +2204,9 @@ fn eval_statusline(
             let room = [const { core::cell::Cell::new(0) };
                 reovim_base::options_consts::STATUS_ERROR_CAPACITY];
             // The format is drawn as a C string: what follows a NUL is not looked at.
-            let format = text_bytes.split(|&byte| byte == 0).next();
+            let end = memchr::memchr(0, text_bytes).unwrap_or(text_bytes.len());
             let error = crate::options::check_stl_option(
-                reovim_base::options_consts::SharedSlice::new(format.unwrap_or_default()),
+                reovim_base::options_consts::SharedSlice::new(&text_bytes[..end]),
                 reovim_base::options_consts::ErrorRoom::new(&room),
             );
             if !error.is_null() {
