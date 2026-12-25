@@ -558,7 +558,7 @@ pub mod retired {
         let msg = if command_window {
             c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits"
         } else {
-            c"E1159: Cannot split a window when closing the buffer"
+            c"E249: Window layout changed unexpectedly"
         };
         emit_emsg(msg);
     }
