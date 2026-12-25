@@ -136,7 +136,7 @@ upcall_export!(
 );
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error, (error: *mut Error, kind: i32, text: *const u8), super::incoming::reovim_api_indirect_reovim_unpacker_error(error, kind, text));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer, (error: *mut Error) -> i32, super::incoming::reovim_api_indirect_reovim_window_create_preview_buffer(error));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window, (handle: i32) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_window_find_api_window(handle));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window, safe, (handle: i32) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_window_find_api_window(handle));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float, (handle: i32, error: *mut Error) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_window_find_for_float(handle, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer, (handle: i32, error: *mut Error) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_window_find_preview_buffer(handle, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error, (error: *mut Error, last: bool), super::incoming::reovim_api_indirect_reovim_window_float_error(error, last));

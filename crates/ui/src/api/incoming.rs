@@ -56,7 +56,7 @@ callback!(reovim_api_indirect_reovim_window_try_leave,(state:*mut core::ffi::c_v
 callback!(reovim_api_indirect_reovim_lua_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
 callback!(reovim_api_indirect_reovim_std_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
 callback!(reovim_api_indirect_reovim_command_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
-callback!(reovim_api_indirect_reovim_window_find_api_window,(handle:i32)->*mut core::ffi::c_void,{let mut error=Error{kind:-1,message:core::ptr::null_mut()};let window=helpers::reovim_api_find_window_by_handle(handle,&mut error);helpers::reovim_api_api_clear_error_native(&mut error);window});
+callback!(reovim_api_indirect_reovim_window_find_api_window,safe,(handle:i32)->*mut core::ffi::c_void,{let mut error=Error{kind:-1,message:core::ptr::null_mut()};let window=helpers::find_window_live(handle,&mut error).map_or(core::ptr::null_mut(),|w|w.as_ptr());helpers::clear_error_ref(&mut error);window});
 callback!(reovim_api_indirect_reovim_window_find_for_float,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_window_by_handle(handle,error)});
 callback!(reovim_api_indirect_reovim_window_find_preview_buffer,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(handle,error)});
 callback!(reovim_api_indirect_reovim_mapping_find_buffer,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(handle,error)});
