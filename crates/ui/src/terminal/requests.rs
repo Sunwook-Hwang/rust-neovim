@@ -39,36 +39,41 @@ mod sealed {
         pub(in crate::terminal) fn as_ptr(self) -> Terminal {
             self.raw
         }
-    }
-}
 
-pub(super) use sealed::LiveTerminal;
-
-/// RAII refcount guard keeping a `TermData` alive across autocmds and event dispatch.
-pub(super) struct TermRetainGuard<'a>(LiveTerminal<'a>);
-
-impl<'a> TermRetainGuard<'a> {
-    pub(super) fn new(term: LiveTerminal<'a>) -> Self {
-        let off = retired::requests().refcount;
-        let ptr = term.as_ptr();
-        // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle; `off` is its `refcount` field.
-        unsafe {
-            write(ptr, off, read::<usize>(ptr, off) + 1);
-        }
-        Self(term)
-    }
-}
-
-impl Drop for TermRetainGuard<'_> {
-    fn drop(&mut self) {
-        let off = retired::requests().refcount;
-        let ptr = self.0.as_ptr();
-        // SAFETY: `self.0` was retained in `new` and remains live until `refcount` is decremented.
-        unsafe {
-            write(ptr, off, read::<usize>(ptr, off) - 1);
+        /// Private to this module: only `TermRetainGuard` pairs the two updates.
+        #[inline]
+        fn adjust_refcount(self, delta: isize) {
+            let off = super::retired::requests().refcount;
+            // SAFETY: `self` is a proof-carrying live main-thread `TermData` handle;
+            // `off` is its `refcount` field.
+            unsafe {
+                super::write(
+                    self.raw,
+                    off,
+                    super::read::<usize>(self.raw, off).wrapping_add_signed(delta),
+                );
+            }
         }
     }
+
+    /// RAII refcount guard keeping a `TermData` alive across autocmds and event dispatch.
+    pub(in crate::terminal) struct TermRetainGuard<'a>(LiveTerminal<'a>);
+
+    impl<'a> TermRetainGuard<'a> {
+        pub(in crate::terminal) fn new(term: LiveTerminal<'a>) -> Self {
+            term.adjust_refcount(1);
+            Self(term)
+        }
+    }
+
+    impl Drop for TermRetainGuard<'_> {
+        fn drop(&mut self) {
+            self.0.adjust_refcount(-1);
+        }
+    }
 }
+
+pub(super) use sealed::{LiveTerminal, TermRetainGuard};
 
 #[repr(C)]
 pub(super) struct Requests {
