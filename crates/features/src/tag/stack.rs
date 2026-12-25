@@ -38,33 +38,24 @@ const BUFNR_HASH: usize = key_hash(b"bufnr");
 const MATCHNR_HASH: usize = key_hash(b"matchnr");
 const USER_DATA_HASH: usize = key_hash(b"user_data");
 
-fn details(tag: &Tag, slot: &TagSlot, out: &mut DictMut<'_>) {
-    // SAFETY: The names are NUL-terminated and copied; `list` is owned by `out`.
-    unsafe {
-        out.add_cstr_ptr("tagname", tag.name.as_ptr().cast());
-        out.add_number("matchnr", i64::from(slot.current.wrapping_add(1)));
-        out.add_number("bufnr", i64::from(slot.number));
-        if let Some(data) = &tag.user_data {
-            out.add_cstr_ptr("user_data", data.as_ptr().cast());
-        }
-        let list = value::reovim_tv_list_alloc(4);
-        out.add_list_ptr("from", list);
-        let position = slot.position;
-        value::reovim_tv_list_append_number(
-            list,
-            i64::from(if slot.file != -1 { slot.file } else { 0 }),
-        );
-        value::reovim_tv_list_append_number(list, i64::from(position.line));
-        value::reovim_tv_list_append_number(
-            list,
-            i64::from(if position.col == i32::MAX {
-                i32::MAX
-            } else {
-                position.col.wrapping_add(1)
-            }),
-        );
-        value::reovim_tv_list_append_number(list, i64::from(position.extra));
+fn details(tag: &Tag, slot: &TagSlot, out: &mut value::DictMut<'_>) {
+    out.add_string(b"tagname", tag.name.as_bytes());
+    out.add_number(b"matchnr", i64::from(slot.current.wrapping_add(1)));
+    out.add_number(b"bufnr", i64::from(slot.number));
+    if let Some(data) = &tag.user_data {
+        out.add_string(b"user_data", data.as_bytes());
     }
+    out.add_new_list(b"from", 4, |list| {
+        let position = slot.position;
+        list.append_number(i64::from(if slot.file != -1 { slot.file } else { 0 }));
+        list.append_number(i64::from(position.line));
+        list.append_number(i64::from(if position.col == i32::MAX {
+            i32::MAX
+        } else {
+            position.col.wrapping_add(1)
+        }));
+        list.append_number(i64::from(position.extra));
+    });
 }
 
 pub(crate) fn reovim_tag_stack_get(w: *mut c_void, out_ptr: *mut Dict) {
@@ -77,13 +68,12 @@ pub(crate) fn reovim_tag_stack_get(w: *mut c_void, out_ptr: *mut Dict) {
         let mut out = DictMut::from_mut_ptr(out_ptr).expect("non-null output dict");
         out.add_number("length", tags.len() as i64);
         out.add_number("curidx", tags.index() as i64 + 1);
-        let list = value::reovim_tv_list_alloc(2);
-        out.add_list_ptr("items", list);
+        let mut list = value::ListMut::alloc(2).expect("tv_list_alloc non-null");
+        out.add_list_ptr("items", list.as_ptr());
         for (tag, slot) in tags.iter() {
-            let d_ptr = value::reovim_tv_dict_alloc();
-            value::reovim_tv_list_append_dict(list, d_ptr);
-            let mut item_dict = DictMut::from_mut_ptr(d_ptr).expect("tv_dict_alloc non-null");
+            let mut item_dict = value::DictMut::alloc().expect("tv_dict_alloc non-null");
             details(tag, slot, &mut item_dict);
+            list.append_dict(item_dict);
         }
     });
 }
