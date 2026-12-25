@@ -1,5 +1,5 @@
 //! List and jump messages preserve filtering, scratch lifetime and scroll order.
-use super::{Entry, Stack, StackHandle, command, render, retired};
+use super::{Entry, StackHandle, command, render, retired};
 use crate::{ex_command::ExCommand, message, text, value::window};
 use core::{ffi::c_void, ptr};
 const FALLBACK: [i32; 3] = [5, 12, 58];
@@ -299,16 +299,15 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
         render::scratch_clear();
     }
 }
-/// # Safety
-/// Native entries, scratch buffers, message state and live windows obey their original contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
-    s: *mut Stack,
+/// Prints the quickfix jump status line after jumping to entry `e` at 1-based `index`.
+pub(super) fn reovim_qf_display_jump(
+    s: StackHandle,
     index: i32,
-    e: *mut Entry,
-    old: *mut c_void,
+    e: &Entry,
+    old: *const c_void,
     line: i32,
 ) {
-    // SAFETY: `s`, `e`, and `old` are valid main-thread quickfix/buffer pointers.
+    // SAFETY: `e` strings, message state, and current window/buffer globals are live on the editor thread.
     unsafe {
         let mut buf = render::ScratchBuf::take();
         if reovim_base::editor_globals::msg_scrolled() == 0 {
@@ -322,21 +321,15 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
         let io = retired::iobuff_ptr();
         let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
         let mut type_buf = [0u8; 32];
-        let type_len =
-            render::format_qf_type_label(i32::from((*e).kind), (*e).number, &mut type_buf);
-        let count = (&*s).lists[(*s).current as usize].count;
-        let length = format_qf_jump_header(
-            io_buf,
-            index,
-            count,
-            (*e).cleared != 0,
-            &type_buf[..type_len],
-        );
+        let type_len = render::format_qf_type_label(i32::from(e.kind), e.number, &mut type_buf);
+        let count = s.with(|stack| stack.lists[stack.current as usize].count);
+        let length =
+            format_qf_jump_header(io_buf, index, count, e.cleared != 0, &type_buf[..type_len]);
         buf.extend_from_slice(&io_buf[..length]);
-        render::append_collapsed_cstr(&mut buf, text::reovim_text_skipwhite((*e).text));
+        render::append_collapsed_cstr(&mut buf, text::reovim_text_skipwhite(e.text));
         buf.push(0);
         let scroll = reovim_base::editor_globals::msg_scroll();
-        if *crate::value::window::host::current_buf() == old
+        if (*crate::value::window::host::current_buf()).cast_const() == old
             && (*field::<crate::value::mbyte::Position>(
                 *crate::value::window::host::current_win(),
                 crate::value::window::host::win_cursor(),

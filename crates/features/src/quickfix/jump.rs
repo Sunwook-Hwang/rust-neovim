@@ -513,7 +513,13 @@ fn to_buffer(
             fold::reovim_fold_open_cursor();
         }
         if opts.print {
-            display::reovim_qf_display_jump(stack.as_ptr(), index, entry.ptr, old_buf, old_line);
+            display::reovim_qf_display_jump(
+                stack,
+                index,
+                &*entry.ptr,
+                old_buf.cast_const(),
+                old_line,
+            );
         }
     }
     JumpStepStatus::Ok

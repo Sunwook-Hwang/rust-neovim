@@ -1,7 +1,7 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
 use super::{Entry, List, Stack, control, retired};
 use crate::safe_facade::{DictMut, DictRef};
-use crate::value::{self, Dict, DictItem, List as Values, Value, window};
+use crate::value::{self, DictItem, List as Values, Value, window};
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::LiveWindow;
 
@@ -369,21 +369,18 @@ fn write_callback(l: &mut List, out: &mut DictMut<'_>) -> i32 {
     }
 }
 
-/// # Safety
-/// Borrowed Native state and arguments retain the original Quickfix query contract.
-pub(crate) unsafe fn reovim_qf_query_properties(
+/// Queries quickfix/location-list properties requested in `what_ref` into `out`.
+pub(crate) fn reovim_qf_query_properties(
     w: Option<LiveWindow<'_>>,
-    what: *mut Dict,
-    out_ptr: *mut Dict,
+    what_ref: DictRef<'_>,
+    out: &mut DictMut<'_>,
 ) -> i32 {
-    // SAFETY: `what`, `out_ptr`, and optional `w` obey Neovim quickfix query contracts.
+    // SAFETY: Global/window quickfix stacks and optional `w` are live on the editor main thread.
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
-        let what_ref = DictRef::from_ptr(what).expect("what dict is non-null");
-        let mut out = DictMut::from_mut_ptr(out_ptr).expect("out dict is non-null");
         if let Some(di) = what_ref.find_item_ptr("lines") {
-            return lines(what_ref, di, &mut out);
+            return lines(what_ref, di, out);
         }
         if w.is_some() {
             s = stack(w);
@@ -401,7 +398,7 @@ pub(crate) unsafe fn reovim_qf_query_properties(
             return write_defaults(
                 mask,
                 local,
-                &mut out,
+                out,
                 || winid(s_ref),
                 || buffer_number_val(s_ref),
             );
@@ -427,16 +424,16 @@ pub(crate) unsafe fn reovim_qf_query_properties(
                         out.add_list_ptr("items", list);
                         1
                     }
-                    16 => write_context(l, &mut out),
+                    16 => write_context(l, out),
                     32 => i32::from(out.add_number("id", l.id as i64)),
-                    64 => write_entry_index(l, eidx, &mut out),
+                    64 => write_entry_index(l, eidx, out),
                     128 => i32::from(out.add_number("size", l.count as i64)),
                     256 => i32::from(out.add_number("changedtick", l.changed as i64)),
                     512 => i32::from(out.add_number("filewinid", filewinid_val(w, &*s) as i64)),
                     1024 => {
                         i32::from(out.add_number("qfbufnr", buffer_number_val(Some(&*s)) as i64))
                     }
-                    2048 => write_callback(l, &mut out),
+                    2048 => write_callback(l, out),
                     _ => unreachable!(),
                 };
             }

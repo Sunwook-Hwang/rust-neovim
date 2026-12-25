@@ -137,14 +137,13 @@ fn get(quick: bool, w: Option<LiveWindow<'_>>, what: *const Value, ret: *mut Val
             value::reovim_tv_dict_alloc_ret(ret);
             if quick || w.is_some() {
                 if what_ref.kind() == TypvalKind::Dict {
-                    if let Some(d) = what_ref.as_dict_ptr() {
-                        properties::reovim_qf_query_properties(
-                            w,
-                            d,
-                            TypvalRef::from_ref(&*ret)
-                                .as_dict_ptr()
-                                .unwrap_or(ptr::null_mut()),
-                        );
+                    if let Some(d) = what_ref.as_dict_ptr()
+                        && let Some(what_dict) = crate::safe_facade::DictRef::from_ptr(d)
+                        && let Some(mut out_dict) = TypvalRef::from_ref(&*ret)
+                            .as_dict_ptr()
+                            .and_then(|p| crate::safe_facade::DictMut::from_mut_ptr(p))
+                    {
+                        properties::reovim_qf_query_properties(w, what_dict, &mut out_dict);
                     }
                 } else {
                     emit_error(QfCommandError::DictRequired);

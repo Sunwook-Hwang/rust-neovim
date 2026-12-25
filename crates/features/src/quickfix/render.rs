@@ -1,11 +1,8 @@
 //! Quickfix display bytes and callback ownership use an owned `Vec<u8>` scratch buffer.
 use super::{Entry, List, retired};
 use crate::value::{self, Callback, TypedPayload, Value};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
-use reovim_state::typed_refs::{BufferRef, buf};
+use core::{ffi::CStr, ptr};
+use reovim_state::typed_refs::{BufferRef, LiveBuffer, buf};
 const PATH_FLAGS: u32 = 1;
 const SCRATCH_INITIAL_CAP: usize = 256;
 const SCRATCH_MAX_RETAIN_CAP: usize = 1000;
@@ -187,25 +184,21 @@ pub(super) fn append_qf_range(out: &mut Vec<u8>, e: &Entry) {
     out.extend_from_slice(&buf[..len]);
 }
 
-/// # Safety
-/// The entry strings and buffer are live; append retains Native line ownership.
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_qf_render_line(
-    _l: *mut List,
-    b: *mut c_void,
+/// Formats and appends one quickfix entry line into buffer `b`.
+pub(super) fn reovim_qf_render_line(
+    b: LiveBuffer<'_>,
     n: i32,
-    e: *const Entry,
+    entry: &Entry,
     directory: &mut [u8],
-    custom: *const u8,
+    custom: Option<&[u8]>,
     first: bool,
 ) -> i32 {
-    // SAFETY: Caller passes valid main-thread buffer, quickfix entry, and optional C-string pointers.
+    // SAFETY: `entry` strings and `b` are live on the editor main thread.
     unsafe {
         let mut buf = ScratchBuf::take();
-        if !custom.is_null() && *custom != 0 {
-            buf.extend_from_slice(CStr::from_ptr(custom.cast()).to_bytes());
+        if let Some(custom_bytes) = custom.filter(|s| !s.is_empty()) {
+            buf.extend_from_slice(custom_bytes);
         } else {
-            let entry = &*e;
             if !entry.module.is_null() {
                 buf.extend_from_slice(CStr::from_ptr(entry.module.cast()).to_bytes());
             } else if entry.buffer != 0 {
@@ -260,7 +253,7 @@ pub(super) unsafe fn reovim_qf_render_line(
         buf.push(0);
         i32::from(
             crate::storage::memline::reovim_ml_append_buffer(
-                b,
+                b.as_ptr(),
                 n,
                 buf.as_mut_ptr(),
                 buf.len() as i32,

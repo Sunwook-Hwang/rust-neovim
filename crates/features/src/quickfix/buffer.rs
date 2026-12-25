@@ -145,7 +145,11 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
             let custom = render::reovim_qf_render_callback(l, win, n + 1, (*l).count);
             let mut custom_texts = custom.as_ref().map(|list| list.iter());
             let mut previous = -1;
+            let live_buf = reovim_state::typed_refs::LiveBuffer::from_raw(b);
             while n < (*l).count {
+                let Some(live_buf) = live_buf else {
+                    break;
+                };
                 let mut text = ptr::null();
                 if let Some(value) = custom_texts.as_mut().and_then(Iterator::next) {
                     text = retired::tv_get_string_chk(value);
@@ -153,13 +157,14 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
                         custom_texts = None;
                     }
                 }
+                let custom_bytes =
+                    (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()).to_bytes());
                 if render::reovim_qf_render_line(
-                    l,
-                    b,
+                    live_buf,
                     n,
-                    e,
+                    &*e,
                     &mut directory,
-                    text,
+                    custom_bytes,
                     previous != (*e).buffer,
                 ) == 0
                 {
