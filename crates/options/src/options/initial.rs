@@ -52,9 +52,11 @@ option_cb!(reovim_set_init_default_shell,()->(),{
     if !shell.is_null() {
         let source=bytes(shell);
         if source.contains(&b' ') {
-            let text=crate::allocation::xmalloc(source.len()+3).cast::<u8>();
-            *text=b'"';ptr::copy_nonoverlapping(source.as_ptr(),text.add(1),source.len());*text.add(source.len()+1)=b'"';*text.add(source.len()+2)=0;
-            lifecycle::change_option_default(SHELL_INDEX,DefaultValue::Text(OptionText::from_raw(text)));
+            let mut quoted=Vec::with_capacity(source.len()+2);
+            quoted.push(b'"');
+            quoted.extend_from_slice(source);
+            quoted.push(b'"');
+            lifecycle::change_option_default(SHELL_INDEX,DefaultValue::Text(OptionText::copy_of(&quoted)));
         }else {lifecycle::change_option_default(SHELL_INDEX,DefaultValue::Text(OptionText::copy_of(source)));}
         crate::allocation::xfree(shell.cast());
     }
@@ -62,13 +64,14 @@ option_cb!(reovim_set_init_default_shell,()->(),{
 option_cb!(reovim_set_init_default_cdpath,()->(),{
     let value=crate::options::retired::vim_getenv(c"CDPATH".as_ptr().cast());
     if value.is_null() {return;}
-    let source=bytes(value);let text=crate::allocation::xmalloc(source.len()*2+2).cast::<u8>();*text=b',';let mut length=1;
+    let source=bytes(value);
+    let mut text=Vec::with_capacity(source.len()+1);
+    text.push(b',');
     for &character in source {
-        if crate::paths::reovim_path_list_separator(character as i32,PATH_FLAGS) {*text.add(length)=b',';length+=1;}
-        else {if matches!(character,b' '|b',') {*text.add(length)=b'\\';length+=1;}*text.add(length)=character;length+=1;}
+        if crate::paths::reovim_path_list_separator(character as i32,PATH_FLAGS) {text.push(b',');}
+        else {if matches!(character,b' '|b',') {text.push(b'\\');}text.push(character);}
     }
-    *text.add(length)=0;
-    lifecycle::change_option_default(CDPATH_INDEX,DefaultValue::Text(OptionText::from_raw(text)));
+    lifecycle::change_option_default(CDPATH_INDEX,DefaultValue::Text(OptionText::copy_of(&text)));
     crate::allocation::xfree(value.cast());
 });
 option_cb!(reovim_set_init_default_backupskip,()->(),{
