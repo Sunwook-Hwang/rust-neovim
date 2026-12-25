@@ -187,8 +187,7 @@ impl FileInputKind {
 
 pub(super) fn file_restore_stdin() {
     #[cfg(unix)]
-    // SAFETY: Duplicates stderr (fd 2) to restore a closed stdin descriptor after reading stdin.
-    unsafe {
+    {
         let _ = dup(2);
     }
 }
@@ -328,8 +327,7 @@ pub unsafe extern "C-unwind" fn directory_error(path: *const u8) {
 
 pub(crate) fn temp_mask(mask: u32) -> u32 {
     #[cfg(unix)]
-    // SAFETY: `umask` is always safe to call and returns the previous process creation mask.
-    unsafe {
+    {
         u32::from(umask(mask as u16))
     }
     #[cfg(not(unix))]

@@ -79,8 +79,7 @@ use reovim_base::libc_ext::_errno as platform_errno_ptr;
 
 /// Returns a pointer to the current thread's `errno` location.
 pub extern "C" fn errno_ptr() -> *mut i32 {
-    // SAFETY: Platform libc/CRT returns a valid pointer to thread-local `errno`.
-    unsafe { platform_errno_ptr() }
+    platform_errno_ptr()
 }
 
 /// Returns the current thread's `errno` value safely.
@@ -327,8 +326,7 @@ impl Descriptor {
         let writing = flags & WRITING != 0;
         let nonblocking = flags & NONBLOCK != 0;
         debug_assert!(!writing || !nonblocking);
-        // SAFETY: `reovim_alloc_block` returns an `ARENA_BLOCK_SIZE`-byte arena block.
-        let buffer = unsafe { reovim_alloc_block().cast() };
+        let buffer = reovim_alloc_block().cast();
         Self {
             fd,
             buffer,

@@ -124,18 +124,26 @@ macro_rules! entry {
         }
     )*};
 }
-/// `try_malloc` of `memory.h`; safe, because it takes a plain size.
-#[unsafe(no_mangle)]
-pub extern "C" fn try_malloc(size: usize) -> *mut c_void {
-    reovim_try_malloc(size)
+/// The entry points that take plain sizes: no argument can break the kernel, so they are safe.
+macro_rules! entry_safe {
+    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $kernel($($arg),*)
+        }
+    )*};
 }
-entry! {
+entry_safe! {
+    try_malloc => reovim_try_malloc(size: usize) -> *mut c_void;
     verbose_try_malloc => reovim_verbose_try_malloc(size: usize) -> *mut c_void;
     xmalloc => reovim_xmalloc(size: usize) -> *mut c_void;
-    xfree => reovim_xfree(ptr: *mut c_void) -> ();
     xcalloc => reovim_xcalloc(count: usize, size: usize) -> *mut c_void;
-    xrealloc => reovim_xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     xmallocz => reovim_xmallocz(size: usize) -> *mut c_void;
+    alloc_block => reovim_alloc_block() -> *mut c_void;
+}
+entry! {
+    xfree => reovim_xfree(ptr: *mut c_void) -> ();
+    xrealloc => reovim_xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     xmemdupz => reovim_xmemdupz(data: *const c_void, len: usize) -> *mut c_void;
     xmemcpyz => reovim_xmemcpyz(dst: *mut c_void, src: *const c_void, len: usize) -> *mut c_void;
     xstpcpy => reovim_xstpcpy(dst: *mut u8, src: *const u8) -> *mut u8;
@@ -150,7 +158,6 @@ entry! {
     mergesort_list => reovim_mergesort_list(head: *mut c_void, get_next: Get, set_next: Set,
         get_prev: Get, set_prev: Set, compare: Compare) -> *mut c_void;
     arena_finish => reovim_arena_finish(arena: *mut Arena) -> *mut Block;
-    alloc_block => reovim_alloc_block() -> *mut c_void;
     arena_alloc_block => reovim_arena_alloc_block(arena: *mut Arena) -> ();
     arena_alloc => reovim_arena_alloc(arena: *mut Arena, size: usize, align: bool) -> *mut c_void;
     free_block => reovim_free_block(block: *mut c_void) -> ();

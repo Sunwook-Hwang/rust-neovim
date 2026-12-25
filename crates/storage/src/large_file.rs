@@ -595,8 +595,7 @@ pub fn index_fd_streaming(
     want_dos: bool,
     allow_unix_fallback: bool,
 ) -> Option<IndexedFile> {
-    // SAFETY: `dup` safely returns `-1` (`EBADF`) if `fd` is not open, or a fresh fd owned by `File`.
-    let dup_fd = unsafe { reovim_base::libc_ext::dup(fd) };
+    let dup_fd = reovim_base::libc_ext::dup(fd);
     if dup_fd < 0 {
         return None;
     }

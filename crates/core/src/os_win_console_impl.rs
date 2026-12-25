@@ -79,11 +79,9 @@ pub(crate) extern "C" fn reovim_os_enable_ctrl_c() {
     }
 }
 pub(crate) extern "C" fn reovim_os_open_conin_fd() -> i32 {
-    unsafe {
-        let fd = _open_osfhandle(device(c"CONIN$") as isize, 0);
-        debug_assert_ne!(fd, -1);
-        fd
-    }
+    let fd = _open_osfhandle(device(c"CONIN$") as isize, 0);
+    debug_assert_ne!(fd, -1);
+    fd
 }
 pub(crate) extern "C" fn reovim_os_replace_stdin_to_conin() {
     // SAFETY: plain CRT calls on descriptor 0, which belongs to the whole process.

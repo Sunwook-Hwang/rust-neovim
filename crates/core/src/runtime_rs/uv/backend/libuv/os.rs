@@ -388,14 +388,12 @@ pub fn getpid() -> i32 {
 
 #[cfg(unix)]
 pub fn getuid() -> u32 {
-    // SAFETY: This system query returns the real user ID on Unix.
-    unsafe { crate::ffi::libc_ext::getuid() }
+    crate::ffi::libc_ext::getuid()
 }
 
 #[cfg(unix)]
 pub fn getgid() -> u32 {
-    // SAFETY: This system query returns the real group ID on Unix.
-    unsafe { crate::ffi::libc_ext::getgid() }
+    crate::ffi::libc_ext::getgid()
 }
 
 #[repr(C)]

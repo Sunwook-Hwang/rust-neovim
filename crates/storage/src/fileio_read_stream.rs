@@ -29,8 +29,7 @@ const BAD_CHAR: FieldOffset<BufferTag, i32> =
     FieldOffset::new(buf::START_ENCODING.offset() + core::mem::size_of::<*mut c_void>());
 
 fn seek_fd(fd: i32, whence: i32) -> i64 {
-    // SAFETY: `lseek` takes no pointers; an invalid `fd` only yields `-1` (`EBADF`).
-    unsafe { reovim_base::libc_ext::lseek(fd, 0, whence) }
+    reovim_base::libc_ext::lseek(fd, 0, whence)
 }
 
 fn read_rewind(fd: i32) -> bool {

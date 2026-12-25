@@ -78,32 +78,29 @@ pub mod ops {
     use super::Block;
     use core::ffi::{CStr, c_void};
     #[inline(always)]
-    pub unsafe fn malloc(n: usize) -> *mut c_void {
-        // SAFETY: Forwards to the configured editor allocator.
-        unsafe {
-            #[cfg(feature = "alloc-hooks")]
-            {
-                (*crate::foundations::memory_retired::mem_malloc.get())(n)
-            }
-            #[cfg(not(feature = "alloc-hooks"))]
-            {
-                crate::ffi::libc_ext::malloc(n)
-            }
+    pub fn malloc(n: usize) -> *mut c_void {
+        #[cfg(feature = "alloc-hooks")]
+        {
+            // SAFETY: The hook has the contract of `malloc`; tests set it before they allocate.
+            unsafe { (*crate::foundations::memory_retired::mem_malloc.get())(n) }
+        }
+        #[cfg(not(feature = "alloc-hooks"))]
+        {
+            // SAFETY: `malloc()` takes any size.
+            unsafe { crate::ffi::libc_ext::malloc(n) }
         }
     }
 
     #[inline(always)]
-    pub unsafe fn calloc(n: usize, size: usize) -> *mut c_void {
-        // SAFETY: Forwards to the configured editor allocator.
-        unsafe {
-            #[cfg(feature = "alloc-hooks")]
-            {
-                (*crate::foundations::memory_retired::mem_calloc.get())(n, size)
-            }
-            #[cfg(not(feature = "alloc-hooks"))]
-            {
-                crate::ffi::libc_ext::calloc(n, size)
-            }
+    pub fn calloc(n: usize, size: usize) -> *mut c_void {
+        #[cfg(feature = "alloc-hooks")]
+        {
+            // SAFETY: The hook has the contract of `calloc`; tests set it before they allocate.
+            unsafe { (*crate::foundations::memory_retired::mem_calloc.get())(n, size) }
+        }
+        #[cfg(not(feature = "alloc-hooks"))]
+        {
+            crate::ffi::libc_ext::calloc(n, size)
         }
     }
 
@@ -144,8 +141,7 @@ pub mod ops {
 
     #[inline(always)]
     pub fn release_memfiles() -> bool {
-        // SAFETY: Caller invokes OOM recovery on the main editor thread.
-        unsafe { crate::upcalls::mf_release_all() }
+        crate::upcalls::mf_release_all()
     }
 
     #[inline(always)]
@@ -270,7 +266,7 @@ pub mod ops {
         if is_mock() { &MOCK_STATE } else { &TEST_STATE }
     }
     #[inline(always)]
-    pub(crate) unsafe fn malloc(n: usize) -> *mut c_void {
+    pub(crate) fn malloc(n: usize) -> *mut c_void {
         if is_mock() {
             ptr::null_mut()
         } else {
@@ -280,12 +276,11 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn calloc(n: usize, size: usize) -> *mut c_void {
+    pub(crate) fn calloc(n: usize, size: usize) -> *mut c_void {
         if is_mock() {
             ptr::null_mut()
         } else {
-            // SAFETY: Test host forwards to `libc_ext::calloc`.
-            unsafe { libc_ext::calloc(n, size) }
+            libc_ext::calloc(n, size)
         }
     }
 
@@ -551,20 +546,15 @@ pub fn reovim_do_outofmem_msg(size: usize) {
 /// Allocates `size` bytes (normalized to at least 1), retrying once after OOM recovery.
 pub fn reovim_try_malloc(size: usize) -> *mut c_void {
     let allocated = normalize_alloc_size(size);
-    // SAFETY: `ops::malloc` accepts any non-zero byte count and returns null when it fails; the
-    // recovery between the two calls is a safe function.
-    unsafe {
-        let mut result = ops::malloc(allocated);
-        if result.is_null() {
-            reovim_try_to_free_memory();
-            result = ops::malloc(allocated);
-        }
-        result
+    let mut result = ops::malloc(allocated);
+    if result.is_null() {
+        reovim_try_to_free_memory();
+        result = ops::malloc(allocated);
     }
+    result
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
+/// [`reovim_try_malloc`], reporting the failure when it returns null.
+pub fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
     let result = reovim_try_malloc(size);
     if result.is_null() {
         reovim_do_outofmem_msg(size);
@@ -580,9 +570,8 @@ fn alloc_or_exit(size: usize) -> *mut c_void {
     }
     result
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xmalloc(size: usize) -> *mut c_void {
+/// Allocates `size` bytes for [`reovim_xfree`] to release, exiting on OOM.
+pub fn reovim_xmalloc(size: usize) -> *mut c_void {
     alloc_or_exit(size)
 }
 /// # Safety
@@ -593,19 +582,14 @@ pub unsafe fn reovim_xfree(allocation: *mut c_void) {
         ops::free(allocation);
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
+/// Allocates `count * size` zeroed bytes for [`reovim_xfree`] to release, exiting on OOM.
+pub fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
     let (count, size) = normalize_calloc_args(count, size);
-    // SAFETY: Allocates zeroed `count * size` bytes via the configured editor allocator.
-    let result = unsafe {
-        let mut result = ops::calloc(count, size);
-        if result.is_null() {
-            reovim_try_to_free_memory();
-            result = ops::calloc(count, size);
-        }
-        result
-    };
+    let mut result = ops::calloc(count, size);
+    if result.is_null() {
+        reovim_try_to_free_memory();
+        result = ops::calloc(count, size);
+    }
     if result.is_null() {
         ops::exit(ops::out_of_memory());
     }
@@ -629,9 +613,8 @@ pub unsafe fn reovim_xrealloc(allocation: *mut c_void, size: usize) -> *mut c_vo
     }
     result
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xmallocz(size: usize) -> *mut c_void {
+/// Allocates `size` bytes and a NUL after them, exiting on OOM.
+pub fn reovim_xmallocz(size: usize) -> *mut c_void {
     let Some(total) = checked_nul_alloc_size(size) else {
         ops::exit(ops::too_large());
     };
@@ -806,9 +789,8 @@ pub unsafe fn reovim_arena_finish(arena: *mut Arena) -> *mut Block {
         result
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_alloc_block() -> *mut c_void {
+/// Takes one arena block from the reuse list, or allocates it.
+pub fn reovim_alloc_block() -> *mut c_void {
     if let Some(result) = ops::pop_reuse_block() {
         result.cast()
     } else {

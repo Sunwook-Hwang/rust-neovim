@@ -9,8 +9,7 @@ pub use reovim_base::allocation;
 /// # Safety
 /// Delegates to the editor allocator; caller owns the returned buffer and must free it with `xfree`.
 pub unsafe extern "C" fn xmalloc_u8(size: usize) -> *mut u8 {
-    // SAFETY: `xmalloc` allocates `size` bytes via the editor allocator.
-    unsafe { allocation::xmalloc(size).cast() }
+    allocation::xmalloc(size).cast()
 }
 pub mod autocmd_facade;
 pub use autocmd_facade as autocmd;

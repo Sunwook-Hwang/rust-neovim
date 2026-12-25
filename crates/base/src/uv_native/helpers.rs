@@ -114,8 +114,7 @@ fn configure_fd_pair(pair: &[OwnedFd; 2], flags0: i32, flags1: i32) -> i32 {
 }
 
 pub fn uv_kill(pid: i32, signum: i32) -> i32 {
-    // SAFETY: POSIX `kill` validates `pid` and `signum`.
-    if unsafe { libc_ext::kill(pid, signum) } != 0 {
+    if libc_ext::kill(pid, signum) != 0 {
         last_neg_errno()
     } else {
         0

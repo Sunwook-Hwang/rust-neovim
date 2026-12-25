@@ -474,8 +474,7 @@ fn finish_event(ui: &mut RemoteUi) {
 }
 
 fn alloc(ui: &mut RemoteUi) {
-    // SAFETY: `reovim_alloc_block` returns a `UI_BUF_SIZE`-byte block owned by `ui.packer`.
-    let block = unsafe { allocation::reovim_alloc_block().cast::<u8>() };
+    let block = allocation::reovim_alloc_block().cast::<u8>();
     ui.packer.start = block;
     ui.packer.cursor = block;
     ui.packer.end = block.wrapping_add(UI_BUF_SIZE);

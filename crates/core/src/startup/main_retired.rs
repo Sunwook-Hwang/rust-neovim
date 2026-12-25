@@ -399,10 +399,7 @@ fn event_teardown() -> bool {
 
 #[cfg(unix)]
 fn drain_tty_fd(fd: c_int) {
-    // SAFETY: `fd` is an open standard descriptor (`1` or `2`) verified to be a TTY.
-    unsafe {
-        tcdrain(fd);
-    }
+    tcdrain(fd);
 }
 
 #[cfg(not(unix))]

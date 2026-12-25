@@ -293,8 +293,7 @@ fn take_uv_errno() -> i32 {
 
 fn reovim_os_dup(fd: i32) -> i32 {
     loop {
-        // SAFETY: `dup` safely returns `-1` if `fd` is invalid.
-        let new = unsafe { dup(fd) };
+        let new = dup(fd);
         if new >= 0 {
             return new;
         }

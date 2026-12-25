@@ -65,7 +65,9 @@ pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
-retired_shim!(xmalloc(a0: usize) -> *mut u8 => crate::allocation::xmalloc(a0).cast());
+pub extern "C" fn xmalloc(a0: usize) -> *mut u8 {
+    crate::allocation::xmalloc(a0).cast()
+}
 pub(crate) use crate::autocmd::retired::check_ei;
 pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
 pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;

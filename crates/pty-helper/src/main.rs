@@ -23,18 +23,15 @@ fn main() {
     let mut raw_args = std::env::args_os();
     let _helper = raw_args.next();
     let Some(program_os) = raw_args.next() else {
-        // SAFETY: `_exit` terminates the child immediately without running atexit handlers.
-        unsafe { _exit(122) };
+        _exit(122);
     };
     let Ok(program) = CString::new(program_os.as_bytes()) else {
-        // SAFETY: `_exit` terminates the child immediately without running atexit handlers.
-        unsafe { _exit(122) };
+        _exit(122);
     };
     let mut c_args: Vec<CString> = Vec::new();
     for arg in raw_args {
         let Ok(cs) = CString::new(arg.as_bytes()) else {
-            // SAFETY: `_exit` terminates the child immediately without running atexit handlers.
-            unsafe { _exit(122) };
+            _exit(122);
         };
         c_args.push(cs);
     }

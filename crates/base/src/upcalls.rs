@@ -12,7 +12,7 @@ unsafe extern "C-unwind" {
     /// `clear_sb_text(all)` of `message.c`: drop the scrollback to free memory.
     pub safe fn clear_sb_text(all: bool);
     /// `mf_release_all()` of `memfile.c`: release unused memfile blocks.
-    pub fn mf_release_all() -> bool;
+    pub safe fn mf_release_all() -> bool;
     /// `emsg(text)` of `message.c`.
     pub fn emsg(text: *const u8) -> bool;
     /// `preserve_exit(errmsg)` of `main.c`. Defined as `extern "C"`; it never returns or

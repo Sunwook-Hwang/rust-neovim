@@ -188,8 +188,7 @@ pub fn current_username(out: &mut [u8]) -> i32 {
         return 0;
     }
     #[cfg(unix)]
-    // SAFETY: `getuid` is always safe to call on Unix and takes no pointers.
-    let uid = unsafe { getuid() };
+    let uid = getuid();
     #[cfg(not(unix))]
     let uid = 0;
 

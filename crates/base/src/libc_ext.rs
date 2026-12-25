@@ -20,26 +20,26 @@ pub struct Limit {
 #[allow(clashing_extern_declarations, dead_code)]
 #[cfg_attr(all(test, target_os = "macos"), link(name = "iconv"))]
 unsafe extern "C" {
-    pub fn abort() -> !;
-    pub fn atan2(a: f64, b: f64) -> f64;
+    pub safe fn abort() -> !;
+    pub safe fn atan2(a: f64, b: f64) -> f64;
     pub fn atoi(s: *const u8) -> i32;
     pub fn atol(s: *const u8) -> c_long;
-    pub fn calloc(count: usize, size: usize) -> *mut c_void;
+    pub safe fn calloc(count: usize, size: usize) -> *mut c_void;
     pub fn close(fd: i32) -> i32;
     #[cfg(not(windows))]
-    pub fn dup(fd: i32) -> i32;
+    pub safe fn dup(fd: i32) -> i32;
     pub fn exit(status: i32) -> !;
     pub fn fclose(file: *mut c_void) -> i32;
     pub fn fileno(stream: *mut c_void) -> i32;
-    pub fn fmod(a: f64, b: f64) -> f64;
+    pub safe fn fmod(a: f64, b: f64) -> f64;
     pub fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
     pub fn fprintf(file: *mut c_void, fmt: *const u8, ...) -> i32;
     pub fn fputs(text: *const u8, stream: *mut c_void) -> i32;
     pub fn free(ptr: *mut c_void);
     #[cfg(unix)]
-    pub fn setuid(uid: u32) -> c_int;
+    pub safe fn setuid(uid: u32) -> c_int;
     #[cfg(unix)]
-    pub fn setgid(gid: u32) -> c_int;
+    pub safe fn setgid(gid: u32) -> c_int;
 
     #[cfg(unix)]
     pub fn fseeko(stream: *mut c_void, offset: i64, whence: i32) -> i32;
@@ -47,9 +47,9 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn access(path: *const c_char, amode: c_int) -> c_int;
     #[cfg(unix)]
-    pub fn getgid() -> u32;
+    pub safe fn getgid() -> u32;
     #[cfg(unix)]
-    pub fn getuid() -> u32;
+    pub safe fn getuid() -> u32;
     pub fn iconv(
         cd: *mut c_void,
         inbuf: *mut *const u8,
@@ -64,13 +64,13 @@ unsafe extern "C" {
     pub fn isspace(c: i32) -> i32;
     pub fn isupper(c: i32) -> i32;
     #[cfg(unix)]
-    pub fn kill(pid: i32, signal: i32) -> i32;
+    pub safe fn kill(pid: i32, signal: i32) -> i32;
     pub fn malloc(size: usize) -> *mut c_void;
     pub fn memchr(data: *const c_void, byte: i32, length: usize) -> *mut c_void;
     pub fn mktime(tm: *mut c_void) -> i64;
     #[cfg(unix)]
-    pub fn nl_langinfo(item: i32) -> *const u8;
-    pub fn pow(a: f64, b: f64) -> f64;
+    pub safe fn nl_langinfo(item: i32) -> *const u8;
+    pub safe fn pow(a: f64, b: f64) -> f64;
     pub fn qsort(
         base: *mut c_void,
         length: usize,
@@ -105,22 +105,22 @@ unsafe extern "C" {
     pub fn time(tloc: *mut i64) -> i64;
     pub fn tolower(c: i32) -> i32;
     pub fn toupper(c: i32) -> i32;
-    pub fn towlower(c: u32) -> u32;
-    pub fn towupper(c: u32) -> u32;
+    pub safe fn towlower(c: u32) -> u32;
+    pub safe fn towupper(c: u32) -> u32;
     #[cfg(windows)]
     pub fn wcslen(s: *const u16) -> usize;
     #[cfg(target_vendor = "apple")]
     pub fn _NSGetEnviron() -> *mut *mut *mut u8;
     #[cfg(target_os = "macos")]
-    pub fn __error() -> *mut i32;
+    pub safe fn __error() -> *mut i32;
     #[cfg(target_os = "linux")]
-    pub fn __errno_location() -> *mut i32;
+    pub safe fn __errno_location() -> *mut i32;
     #[cfg(any(target_os = "ios", target_os = "freebsd"))]
-    pub fn __error() -> *mut i32;
+    pub safe fn __error() -> *mut i32;
     #[cfg(target_os = "android")]
-    pub fn __errno_location() -> *mut i32;
+    pub safe fn __errno_location() -> *mut i32;
     #[cfg(windows)]
-    pub fn _errno() -> *mut i32;
+    pub safe fn _errno() -> *mut i32;
     #[cfg(windows)]
     pub fn _fseeki64(stream: *mut c_void, offset: i64, whence: i32) -> i32;
     #[cfg(windows)]
@@ -133,12 +133,12 @@ unsafe extern "C" {
     pub fn getc(f: *mut c_void) -> i32;
     pub fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
     pub fn fflush(f: *mut c_void) -> i32;
-    pub fn strerror(code: i32) -> *mut u8;
+    pub safe fn strerror(code: i32) -> *mut u8;
     #[cfg(not(windows))]
-    pub fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+    pub safe fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
     #[cfg(windows)]
     #[link_name = "_lseeki64"]
-    pub fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+    pub safe fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
     #[cfg(unix)]
     pub fn open(path: *const c_char, flags: i32, ...) -> i32;
     #[cfg(unix)]
@@ -148,7 +148,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn tcsetattr(fd: i32, action: i32, termios: *const c_void) -> i32;
     #[cfg(unix)]
-    pub fn setsid() -> i32;
+    pub safe fn setsid() -> i32;
     pub fn getrlimit(resource: i32, limit: *mut Limit) -> i32;
     pub fn setrlimit(resource: i32, limit: *const Limit) -> i32;
     #[cfg(unix)]
@@ -156,7 +156,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn execvp(path: *const u8, argv: *mut *mut u8) -> i32;
     #[cfg(unix)]
-    pub fn _exit(code: i32) -> !;
+    pub safe fn _exit(code: i32) -> !;
     #[cfg(unix)]
     pub fn waitpid(pid: i32, status: *mut i32, opts: i32) -> i32;
     #[cfg(unix)]
@@ -229,7 +229,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn gethostname(name: *mut c_char, len: usize) -> i32;
     #[cfg(target_vendor = "apple")]
-    pub fn task_self_trap() -> u32;
+    pub safe fn task_self_trap() -> u32;
     #[cfg(target_vendor = "apple")]
     pub fn task_policy_set(task: u32, flavor: i32, policy: *const i32, count: u32) -> i32;
     #[cfg(target_vendor = "apple")]
@@ -258,7 +258,7 @@ unsafe extern "C" {
     pub static stdout: *mut c_void;
     pub fn setbuf(stream: *mut c_void, buf: *mut c_char);
     #[cfg(unix)]
-    pub fn tcdrain(fd: c_int) -> c_int;
+    pub safe fn tcdrain(fd: c_int) -> c_int;
     #[cfg(target_os = "linux")]
     pub fn listxattr(path: *const u8, list: *mut u8, size: usize) -> isize;
     #[cfg(target_os = "linux")]
@@ -272,12 +272,12 @@ unsafe extern "C" {
         flags: i32,
     ) -> i32;
     #[cfg(target_os = "dragonfly")]
-    pub fn __error() -> *mut i32;
+    pub safe fn __error() -> *mut i32;
     #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-    pub fn __errno() -> *mut i32;
+    pub safe fn __errno() -> *mut i32;
     #[cfg(windows)]
     #[link_name = "_dup"]
-    pub fn dup(fd: i32) -> i32;
+    pub safe fn dup(fd: i32) -> i32;
     #[cfg(unix)]
     pub fn read(fd: i32, buf: *mut c_void, len: usize) -> isize;
     #[cfg(unix)]
@@ -289,13 +289,13 @@ unsafe extern "C" {
     #[cfg(windows)]
     pub fn _write(fd: i32, buf: *const u8, len: u32) -> i32;
     #[cfg(windows)]
-    pub fn _open_osfhandle(handle: isize, flags: i32) -> i32;
+    pub safe fn _open_osfhandle(handle: isize, flags: i32) -> i32;
     #[cfg(windows)]
-    pub fn _get_osfhandle(fd: i32) -> isize;
+    pub safe fn _get_osfhandle(fd: i32) -> isize;
     #[cfg(windows)]
     pub fn _close(fd: i32) -> i32;
     #[cfg(windows)]
-    pub fn _getdrive() -> i32;
+    pub safe fn _getdrive() -> i32;
     pub fn fgetc(stream: *mut c_void) -> i32;
     pub fn fputc(byte: i32, stream: *mut c_void) -> i32;
     pub fn fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> *mut u8;
@@ -303,13 +303,13 @@ unsafe extern "C" {
     pub fn feof(stream: *mut c_void) -> i32;
     pub fn rewind(stream: *mut c_void);
     #[cfg(unix)]
-    pub fn umask(mask: u16) -> u16;
+    pub safe fn umask(mask: u16) -> u16;
     #[cfg(unix)]
     pub fn opendir(path: *const u8) -> *mut c_void;
     #[cfg(unix)]
     pub fn dirfd(dirp: *mut c_void) -> i32;
     #[cfg(unix)]
-    pub fn flock(fd: i32, op: i32) -> i32;
+    pub safe fn flock(fd: i32, op: i32) -> i32;
     #[cfg(unix)]
     pub fn closedir(dirp: *mut c_void) -> i32;
     #[cfg(unix)]
@@ -346,7 +346,7 @@ unsafe extern "C" {
     pub fn strpbrk(text: *const u8, accept: *const u8) -> *mut u8;
     pub fn putc(character: i32, file: *mut c_void) -> i32;
     #[cfg(not(windows))]
-    pub fn killpg(pid: i32, signal: i32) -> i32;
+    pub safe fn killpg(pid: i32, signal: i32) -> i32;
     #[cfg(not(windows))]
     pub fn poll(fds: *mut c_void, count: c_ulong, timeout: i32) -> i32;
     #[cfg(any(
@@ -467,7 +467,7 @@ unsafe extern "C" {
     #[cfg(windows)]
     pub fn _ftelli64(stream: *mut c_void) -> i64;
     #[cfg(target_os = "macos")]
-    pub fn kqueue() -> c_int;
+    pub safe fn kqueue() -> c_int;
     #[cfg(target_os = "macos")]
     pub fn kevent(
         kq: c_int,
@@ -478,7 +478,7 @@ unsafe extern "C" {
         timeout: *const c_void,
     ) -> c_int;
     #[cfg(target_os = "linux")]
-    pub fn epoll_create1(flags: c_int) -> c_int;
+    pub safe fn epoll_create1(flags: c_int) -> c_int;
     #[cfg(target_os = "linux")]
     pub fn epoll_ctl(epfd: c_int, op: c_int, fd: c_int, event: *mut c_void) -> c_int;
     #[cfg(target_os = "linux")]
@@ -506,7 +506,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn chdir(path: *const c_char) -> c_int;
     #[cfg(unix)]
-    pub fn getpid() -> c_int;
+    pub safe fn getpid() -> c_int;
     #[cfg(unix)]
     pub safe fn getppid() -> c_int;
     pub fn getenv(name: *const c_char) -> *const c_char;
@@ -541,7 +541,7 @@ unsafe extern "C" {
     #[cfg(target_os = "macos")]
     pub fn _NSGetExecutablePath(buf: *mut c_char, bufsize: *mut u32) -> c_int;
     #[cfg(target_os = "macos")]
-    pub fn mach_host_self() -> c_uint;
+    pub safe fn mach_host_self() -> c_uint;
     #[cfg(target_os = "macos")]
     pub fn host_statistics64(
         host: c_uint,
@@ -552,7 +552,7 @@ unsafe extern "C" {
     #[cfg(target_os = "macos")]
     pub fn task_info(task: c_uint, flavor: c_uint, info: *mut c_void, count: *mut c_uint) -> c_int;
     #[cfg(target_os = "macos")]
-    pub fn mach_thread_self() -> c_uint;
+    pub safe fn mach_thread_self() -> c_uint;
     #[cfg(target_os = "macos")]
     pub fn thread_info(
         target_act: c_uint,

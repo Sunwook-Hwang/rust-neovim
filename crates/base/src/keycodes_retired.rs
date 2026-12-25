@@ -1199,8 +1199,7 @@ pub(crate) mod host {
     }
     #[inline(always)]
     pub(crate) fn malloc(size: usize) -> *mut c_void {
-        // SAFETY: Allocates from the editor's live global allocator.
-        unsafe { crate::allocation::xmalloc(size) }
+        crate::allocation::xmalloc(size)
     }
     #[inline(always)]
     pub(crate) fn variable(name: &core::ffi::CStr) -> *mut u8 {

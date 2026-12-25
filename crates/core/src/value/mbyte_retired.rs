@@ -419,13 +419,11 @@ fn arabic_shape() -> bool {
 }
 
 pub extern "C" fn reovim_mbyte_wide_upper(c: i32) -> i32 {
-    // SAFETY: `towupper` takes a `wint_t` scalar with no memory preconditions.
-    unsafe { towupper(c as u32) as i32 }
+    towupper(c as u32) as i32
 }
 
 pub extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
-    // SAFETY: `towlower` takes a `wint_t` scalar with no memory preconditions.
-    unsafe { towlower(c as u32) as i32 }
+    towlower(c as u32) as i32
 }
 
 pub(crate) extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
@@ -435,8 +433,7 @@ pub(crate) extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
 pub extern "C" fn reovim_mbyte_codeset() -> *const u8 {
     #[cfg(unix)]
     {
-        // SAFETY: `nl_langinfo(CODESET)` returns a static/locale-owned C string on Unix.
-        unsafe { nl_langinfo(CODESET) }
+        nl_langinfo(CODESET)
     }
     #[cfg(not(unix))]
     {
