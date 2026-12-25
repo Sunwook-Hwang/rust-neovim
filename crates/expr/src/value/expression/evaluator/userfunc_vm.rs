@@ -632,6 +632,8 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
         || super::host_verbose() >= 12
         || reovim_base::editor_globals::debug_tick() != 0
         || fc.breakpoint != 0
+        // `:debug` or a debugger step: each line is stopped at.
+        || reovim_base::editor_globals::debug_break_level() >= 0
     {
         return false;
     }
