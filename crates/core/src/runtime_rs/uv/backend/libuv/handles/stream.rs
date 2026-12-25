@@ -293,10 +293,14 @@ pub fn tcp_getpeername(id: TcpId) -> UvResult<SocketAddr> {
     })
 }
 
-pub fn tcp_get_write_queue_size(id: TcpId) -> UvResult<usize> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    // SAFETY: the registry validated a live TCP stream on the main loop.
+fn stream_get_write_queue_size(id: HandleId, kind: HandleKind) -> UvResult<usize> {
+    let handle = handle_ptr(id, kind)?;
+    // SAFETY: the registry validated a live `uv_stream_t` on the main loop.
     Ok(unsafe { ffi::uv_stream_get_write_queue_size(handle) })
+}
+
+pub fn tcp_get_write_queue_size(id: TcpId) -> UvResult<usize> {
+    stream_get_write_queue_size(id.0, HandleKind::Tcp)
 }
 
 unsafe extern "C" fn connection_ready(handle: *mut c_void, code: i32) {
@@ -752,22 +756,22 @@ pub fn tcp_close_reset(id: TcpId) -> UvResult<()> {
     status(rc)
 }
 
-pub fn tcp_set_blocking(id: TcpId, blocking: bool) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Tcp)?;
-    // SAFETY: `handle` is a live `uv_tcp_t` (subtype of `uv_stream_t`).
+fn stream_set_blocking(id: HandleId, kind: HandleKind, blocking: bool) -> UvResult<()> {
+    let handle = handle_ptr(id, kind)?;
+    // SAFETY: `handle` is a live `uv_stream_t` owned by the registry.
     status(unsafe { ffi::uv_stream_set_blocking(handle, i32::from(blocking)) })
+}
+
+pub fn tcp_set_blocking(id: TcpId, blocking: bool) -> UvResult<()> {
+    stream_set_blocking(id.0, HandleKind::Tcp, blocking)
 }
 
 pub fn pipe_set_blocking(id: PipeId, blocking: bool) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    // SAFETY: `handle` is a live `uv_pipe_t` (subtype of `uv_stream_t`).
-    status(unsafe { ffi::uv_stream_set_blocking(handle, i32::from(blocking)) })
+    stream_set_blocking(id.0, HandleKind::Pipe, blocking)
 }
 
 pub fn pipe_get_write_queue_size(id: PipeId) -> UvResult<usize> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    // SAFETY: `handle` is a live `uv_pipe_t` (subtype of `uv_stream_t`).
-    Ok(unsafe { ffi::uv_stream_get_write_queue_size(handle) })
+    stream_get_write_queue_size(id.0, HandleKind::Pipe)
 }
 
 pub fn pipe_bind2(id: PipeId, name: &[u8], flags: u32) -> UvResult<()> {
