@@ -159,28 +159,12 @@ pub(super) fn reovim_path_resolve(
     use_match: bool,
     parent: Option<&CStr>,
 ) -> *mut u8 {
-    let text_ptr = text.as_ptr().cast_mut().cast();
-    let parent_ptr = parent.map_or(ptr::null_mut(), |p| p.as_ptr().cast_mut().cast());
-    // SAFETY: `text` and optional `parent` are valid NUL-terminated CStr references on the main thread.
-    unsafe {
-        if use_match {
-            crate::paths::file_search::find_file_name_in_path(
-                text_ptr,
-                len,
-                FNAME_PATH_FLAGS,
-                1,
-                parent_ptr,
-            )
-        } else {
-            crate::paths::file_search::file_name_in_line(
-                text_ptr,
-                0,
-                FNAME_PATH_FLAGS,
-                1,
-                parent_ptr,
-                ptr::null_mut(),
-            )
-        }
+    if use_match {
+        let bytes = text.to_bytes();
+        let slice = &bytes[..len.min(bytes.len())];
+        crate::paths::file_search::find_file_name_in_path(slice, FNAME_PATH_FLAGS, 1, parent)
+    } else {
+        crate::paths::file_search::file_name_in_line(text, 0, FNAME_PATH_FLAGS, 1, parent, None)
     }
 }
 

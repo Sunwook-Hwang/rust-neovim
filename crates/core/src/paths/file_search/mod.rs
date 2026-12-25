@@ -390,44 +390,52 @@ pub unsafe extern "C-unwind" fn file_name_at_cursor(
     }
 }
 
-pub unsafe extern "C-unwind" fn file_name_in_line(
-    line: *mut u8,
+pub(crate) fn file_name_in_line(
+    line: &core::ffi::CStr,
     col: i32,
     options: i32,
     count: i32,
-    rel_fname: *mut u8,
-    file_lnum: *mut i32,
+    rel_fname: Option<&core::ffi::CStr>,
+    file_lnum: Option<&mut i32>,
 ) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `line` and optional out-pointers on the main thread.
+    // The search may temporarily write a NUL into the line buffer when formatting errors.
+    let mut buf = line.to_bytes_with_nul().to_vec();
+    let rel_ptr = rel_fname.map_or(core::ptr::null_mut(), |p| p.as_ptr().cast_mut().cast());
+    let lnum_ptr = file_lnum.map_or(core::ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `buf` owns a writable NUL-terminated line; `rel_ptr` is read-only and valid for the call.
     unsafe {
         cursor::reovim_file_search_in_line(
-            line,
+            buf.as_mut_ptr(),
             col,
             options,
             count,
-            rel_fname,
-            file_lnum,
+            rel_ptr,
+            lnum_ptr,
             PLATFORM_FLAGS,
             &CURSOR_HOST,
         )
     }
 }
 
-pub unsafe extern "C-unwind" fn find_file_name_in_path(
-    ptr: *mut u8,
-    len: usize,
+pub(crate) fn find_file_name_in_path(
+    text: &[u8],
     options: i32,
     count: core::ffi::c_long,
-    rel_fname: *mut u8,
+    rel_fname: Option<&core::ffi::CStr>,
 ) -> *mut u8 {
-    // SAFETY: Caller passes valid `ptr[..len]` and optional `rel_fname` on the main thread.
+    // The search may temporarily write a NUL at `buf[text.len()]` when formatting errors.
+    let mut buf = Vec::with_capacity(text.len() + 1);
+    buf.extend_from_slice(text);
+    buf.push(0);
+    let rel_ptr = rel_fname.map_or(core::ptr::null_mut(), |p| p.as_ptr().cast_mut().cast());
+    // SAFETY: `buf` owns `text.len() + 1` writable bytes; `rel_ptr` is read-only and valid for the call.
     unsafe {
         cursor::reovim_file_search_name(
-            ptr,
-            len,
+            buf.as_mut_ptr(),
+            text.len(),
             options,
             count,
-            rel_fname,
+            rel_ptr,
             PLATFORM_FLAGS,
             &CURSOR_HOST,
         )
