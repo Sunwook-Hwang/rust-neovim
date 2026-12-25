@@ -373,8 +373,6 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn pthread_self() -> usize;
     #[cfg(unix)]
-    pub fn pthread_equal(t1: usize, t2: usize) -> c_int;
-    #[cfg(unix)]
     pub fn pthread_create(
         thread: *mut usize,
         attr: *const c_void,

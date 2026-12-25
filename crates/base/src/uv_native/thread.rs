@@ -100,7 +100,7 @@ pub unsafe fn uv_mutex_unlock(mutex: *mut c_void) {
 }
 
 // ---------------------------------------------------------------------------
-// Thread lifecycle (`uv_thread_self/equal/create_ex/join/detach`)
+// Thread lifecycle (`uv_thread_self/create_ex/join/detach`)
 // ---------------------------------------------------------------------------
 
 struct ThreadStartPayload {
@@ -164,16 +164,6 @@ unsafe extern "C" fn thread_trampoline(raw: *mut c_void) -> *mut c_void {
 
 pub fn uv_thread_self() -> usize {
     libc_ext::pthread_self()
-}
-
-/// # Safety
-/// `left` and `right` must be valid pointers to `usize` thread IDs.
-pub unsafe fn uv_thread_equal(left: *const usize, right: *const usize) -> i32 {
-    if left.is_null() || right.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller provides valid pointers to `pthread_t`-sized IDs.
-    unsafe { libc_ext::pthread_equal(*left, *right) }
 }
 
 /// # Safety
@@ -576,7 +566,6 @@ mod tests {
                 ),
                 0
             );
-            assert_eq!(uv_thread_equal(&raw const tid, &raw const tid), 1);
             assert_eq!(uv_thread_join(&raw mut tid), 0);
         }
         assert_eq!(RAN.load(Ordering::SeqCst), 42);
