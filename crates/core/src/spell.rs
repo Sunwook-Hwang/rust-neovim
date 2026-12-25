@@ -16,15 +16,13 @@ pub mod output {
         reovim_spell_output_dump, reovim_spell_output_prefixes, reovim_spell_output_word,
     };
 
-    /// # Safety
-    /// Matches C `ex_spellrepall` ABI contract.
-    pub unsafe extern "C-unwind" fn reovim_spell_output_replace(_e: *mut Exarg) {
+    /// Matches C `ex_spellrepall` ABI contract; ignores `_e`.
+    pub extern "C-unwind" fn reovim_spell_output_replace(_e: *mut Exarg) {
         reovim_text::spell_output::reovim_spell_output_replace_inner()
     }
 
-    /// # Safety
-    /// Matches C `ex_spellinfo` ABI contract.
-    pub unsafe extern "C-unwind" fn reovim_spell_output_info(_e: *mut Exarg) {
+    /// Matches C `ex_spellinfo` ABI contract; ignores `_e`.
+    pub extern "C-unwind" fn reovim_spell_output_info(_e: *mut Exarg) {
         reovim_text::spell_output::reovim_spell_output_info_inner()
     }
 
