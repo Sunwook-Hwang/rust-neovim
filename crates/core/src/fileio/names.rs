@@ -4,7 +4,6 @@ use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
     paths::reovim_path_with_url,
     storage::memfile::{MemFile, reovim_mf_fullname},
-    text::length,
     upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
     value::window::bt_nofilename,
 };
@@ -91,46 +90,64 @@ pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i
 
 pub(super) fn shorten_all(force: i32, dir: &mut [u8]) {
     use reovim_base::typed_refs::{LiveBuffer, buf as bf};
-    // SAFETY: `dir` provides `dir.len()` writable scratch bytes on the main thread.
+    let dir = crate::runtime_rs::uv::os::current_dir(dir).unwrap_or_else(|why| why.text());
+    let mut cur = crate::value::window::host::firstbuf_live();
+    // SAFETY: Iterates the live buffer list on the main thread with NUL-terminated `dir`.
     unsafe {
-        let dir = crate::runtime_rs::uv::os::current_dir(dir).unwrap_or_else(|why| why.text());
-        let mut buf = *crate::value::window::host::first_buffer();
-        while let Some(live_buf) = LiveBuffer::from_raw(buf) {
-            shorten(buf, dir.as_ptr().cast_mut().cast(), force);
+        while let Some(live_buf) = cur {
+            shorten(live_buf.as_ptr(), dir.as_ptr().cast_mut().cast(), force);
             reovim_mf_fullname(live_buf.read(bf::MEMFILE).cast::<MemFile>());
-            buf = live_buf.read(bf::NEXT);
+            cur = LiveBuffer::from_raw(live_buf.read(bf::NEXT));
         }
         reovim_upcall_l6s_status_redraw_all();
-        reovim_base::editor_globals::set_redraw_tabline(true);
     }
+    reovim_base::editor_globals::set_redraw_tabline(true);
 }
 
-pub unsafe extern "C" fn modname(
-    name: *const u8,
-    extension: *const u8,
-    mut prepend: bool,
-) -> *mut u8 {
+fn append_pathsep_to_dir(dir: &[u8], max_len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(dir.len() + 1);
+    out.extend_from_slice(dir);
+    if !dir.is_empty()
+        && !crate::paths::native::is_after_pathsep_slice(dir, dir.len())
+        && dir.len() + 2 <= max_len
+    {
+        out.push(crate::paths::native::separator_byte());
+    }
+    out
+}
+
+fn modname_bytes(name: Option<&[u8]>, ext: &[u8], prepend: bool) -> Option<Vec<u8>> {
+    let cwd_dir;
+    let (base_path, orig_name, prepend) = match name {
+        None | Some(b"") => {
+            let mut cwd_buf = vec![0u8; retired::MAXPATHL];
+            let dir = crate::runtime_rs::uv::os::current_dir(&mut cwd_buf).ok()?;
+            let dir_bytes = dir.to_bytes();
+            if dir_bytes.is_empty() {
+                return None;
+            }
+            cwd_dir = append_pathsep_to_dir(dir_bytes, retired::MAXPATHL);
+            (cwd_dir.as_slice(), None, false)
+        }
+        Some(bytes) => (bytes, Some(bytes), prepend),
+    };
+    Some(build_modname_bytes(
+        base_path,
+        ext,
+        prepend,
+        orig_name,
+        crate::paths::native::is_separator,
+    ))
+}
+
+pub unsafe extern "C" fn modname(name: *const u8, extension: *const u8, prepend: bool) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `extension` and nullable `name` pointer.
     unsafe {
+        let name = (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_bytes());
         let ext = CStr::from_ptr(extension.cast()).to_bytes();
-        let mut cwd_buf;
-        let (base_path, orig_name) = if name.is_null() || *name == 0 {
-            cwd_buf = vec![0u8; retired::MAXPATHL + 2];
-            let cwd = crate::runtime_rs::uv::os::current_dir(&mut cwd_buf[..retired::MAXPATHL]);
-            if !cwd.is_ok_and(|dir| !dir.is_empty()) {
-                return ptr::null_mut();
-            }
-            crate::paths::native::add_pathsep(cwd_buf.as_mut_ptr());
-            prepend = false;
-            let len = length(cwd_buf.as_ptr());
-            (&cwd_buf[..len], None)
-        } else {
-            let bytes = CStr::from_ptr(name.cast()).to_bytes();
-            (bytes, Some(bytes))
+        let Some(result) = modname_bytes(name, ext, prepend) else {
+            return ptr::null_mut();
         };
-        let result = build_modname_bytes(base_path, ext, prepend, orig_name, |b| {
-            crate::paths::native::is_separator(b)
-        });
         let buf = reovim_xmalloc(result.len() + 1).cast::<u8>();
         ptr::copy_nonoverlapping(result.as_ptr(), buf, result.len());
         *buf.add(result.len()) = 0;
@@ -186,6 +203,22 @@ mod tests {
         assert_eq!(
             build_modname_bytes(b"/dir/___", b"", false, Some(b"/dir/___"), is_sep),
             b"/dir/v__"
+        );
+    }
+
+    #[test]
+    fn append_pathsep_respects_trailing_sep_and_max_len() {
+        let sep = crate::paths::native::separator_byte();
+        assert_eq!(append_pathsep_to_dir(b"", 64), b"");
+        assert_eq!(
+            append_pathsep_to_dir(b"/tmp/work", 64),
+            [b"/tmp/work".as_slice(), &[sep]].concat()
+        );
+        assert_eq!(append_pathsep_to_dir(b"/tmp/work/", 64), b"/tmp/work/");
+        assert_eq!(append_pathsep_to_dir(b"/tmp/work", 10), b"/tmp/work");
+        assert_eq!(
+            modname_bytes(Some(b"/dir/file.txt"), b".swp", true),
+            Some(b"/dir/.file.txt.swp".to_vec())
         );
     }
 }

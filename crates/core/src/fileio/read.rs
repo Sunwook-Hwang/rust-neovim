@@ -18,7 +18,6 @@ use crate::{
         change::reovim_change_save_format, memfile::MemFile,
         memline::lifecycle::reovim_storage_check_swap,
     },
-    text::length,
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::abi_types::Exarg,
     value::window::reovim_bt_dontwrite,
@@ -46,18 +45,12 @@ struct Names {
 }
 impl Names {
     fn changed(&self) -> bool {
-        use reovim_base::typed_refs::{LiveBuffer, buf};
-        // SAFETY: Called on the editor main thread while `curbuf` is valid.
-        unsafe {
-            let b = *crate::value::window::host::current_buf();
-            if b != self.buf {
-                return true;
-            }
-            LiveBuffer::from_raw(b).is_none_or(|lb| {
-                (self.uses_full && self.full != lb.read(buf::FULL_NAME))
-                    || (self.uses_short && self.short != lb.read(buf::FNAME))
-            })
-        }
+        use reovim_base::typed_refs::buf;
+        crate::value::window::host::curbuf_live().is_none_or(|lb| {
+            lb.as_ptr() != self.buf
+                || (self.uses_full && self.full != lb.read(buf::FULL_NAME))
+                || (self.uses_short && self.short != lb.read(buf::FNAME))
+        })
     }
 }
 impl Reader {
@@ -89,32 +82,26 @@ impl Reader {
         );
     }
     pub(super) fn end(&self, status: i32) -> i32 {
-        use reovim_base::typed_refs::{LiveBuffer, buf};
-        // SAFETY: Called on the editor main thread while `curbuf` is valid.
-        unsafe {
-            let mf = LiveBuffer::from_raw(*crate::value::window::host::current_buf())
-                .map_or(ptr::null_mut(), |b| b.read(buf::MEMFILE).cast::<MemFile>());
-            if !mf.is_null() && (*mf).dirty == crate::value::window::MEMFILE_DIRTY_NOSYNC {
-                (*mf).dirty = crate::value::window::MEMFILE_DIRTY_YES;
+        use reovim_base::typed_refs::buf;
+        let mf = crate::value::window::host::curbuf_live()
+            .map_or(ptr::null_mut(), |b| b.read(buf::MEMFILE).cast::<MemFile>());
+        if !mf.is_null() {
+            // SAFETY: `curbuf`'s non-null `b_ml.ml_mfp` points to a live `MemFile` on the main thread.
+            unsafe {
+                if (*mf).dirty == crate::value::window::MEMFILE_DIRTY_NOSYNC {
+                    (*mf).dirty = crate::value::window::MEMFILE_DIRTY_YES;
+                }
             }
-            status
         }
+        status
     }
     fn read_formats(&self) -> Formats {
-        // SAFETY: `'fileformats'` global option string is initialized and NUL-terminated on the main thread.
-        let f = unsafe {
-            CStr::from_ptr(
-                reovim_base::option_values::FILEFORMATS
-                    .as_ptr()
-                    .read()
-                    .cast(),
-            )
-            .to_bytes()
-        };
+        let formats = reovim_base::option_values::FILEFORMATS.read();
+        let bytes = formats.to_bytes();
         Formats {
-            unix: i32::from(f.contains(&b'x')),
-            dos: i32::from(f.contains(&b'd')),
-            mac: i32::from(f.contains(&b'm')),
+            unix: i32::from(bytes.contains(&b'x')),
+            dos: i32::from(bytes.contains(&b'd')),
+            mac: i32::from(bytes.contains(&b'm')),
         }
     }
     fn prepare(&mut self) -> Result<(), i32> {
@@ -221,13 +208,15 @@ impl Reader {
                 reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                 Err(status)
             };
-            if !name.is_null() && *name != 0 {
-                let len = length(name);
-                if len >= super::retired::MAXPATHL {
-                    return reject(FileInputMsg::IllegalFileName, 0);
-                }
-                if crate::paths::native::after_separator(name, name.add(len)) {
-                    return reject(FileInputMsg::IsDirectory, 2);
+            if !name.is_null() {
+                let bytes = CStr::from_ptr(name.cast()).to_bytes();
+                if !bytes.is_empty() {
+                    if bytes.len() >= super::retired::MAXPATHL {
+                        return reject(FileInputMsg::IllegalFileName, 0);
+                    }
+                    if crate::paths::native::is_after_pathsep_slice(bytes, bytes.len()) {
+                        return reject(FileInputMsg::IsDirectory, 2);
+                    }
                 }
             }
             let perm = if self.i.stdin() || name.is_null() {
