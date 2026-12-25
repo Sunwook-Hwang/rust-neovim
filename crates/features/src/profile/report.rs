@@ -210,14 +210,14 @@ fn write_c_stream(file: *mut c_void, bytes: &[u8]) {
     }
 }
 
-struct FuncSummary {
-    name: Vec<u8>,
+struct FuncSummary<'a> {
+    name: &'a [u8],
     time_count: i32,
     time_total: u64,
     time_self: u64,
 }
 
-fn append_sorted_summaries(summaries: &mut [FuncSummary], out: &mut Vec<u8>) {
+fn append_sorted_summaries(summaries: &mut [FuncSummary<'_>], out: &mut Vec<u8>) {
     if summaries.is_empty() {
         return;
     }
@@ -225,7 +225,7 @@ fn append_sorted_summaries(summaries: &mut [FuncSummary], out: &mut Vec<u8>) {
     let total_rows: Vec<(i32, u64, u64, &[u8])> = summaries
         .iter()
         .take(20)
-        .map(|f| (f.time_count, f.time_total, f.time_self, f.name.as_slice()))
+        .map(|f| (f.time_count, f.time_total, f.time_self, f.name))
         .collect();
     format_sorted_table("TOTAL", &total_rows, false, out);
 
@@ -233,13 +233,13 @@ fn append_sorted_summaries(summaries: &mut [FuncSummary], out: &mut Vec<u8>) {
     let self_rows: Vec<(i32, u64, u64, &[u8])> = summaries
         .iter()
         .take(20)
-        .map(|f| (f.time_count, f.time_total, f.time_self, f.name.as_slice()))
+        .map(|f| (f.time_count, f.time_total, f.time_self, f.name))
         .collect();
     format_sorted_table("SELF", &self_rows, true, out);
 }
 
 fn append_profile_report_functions(out: &mut Vec<u8>) {
-    let mut summaries: Vec<FuncSummary> = Vec::new();
+    let mut summaries: Vec<FuncSummary<'_>> = Vec::new();
     // SAFETY: The function hash table and its `Function` entries are live on the main thread.
     unsafe {
         let table = func_tbl_get();
@@ -259,7 +259,7 @@ fn append_profile_report_functions(out: &mut Vec<u8>) {
             }
             let raw_name = CStr::from_ptr(slot.key.cast()).to_bytes();
             summaries.push(FuncSummary {
-                name: raw_name.to_vec(),
+                name: raw_name,
                 time_count: fp.time_count,
                 time_total: fp.time_total,
                 time_self: fp.time_self,
@@ -533,13 +533,13 @@ mod profile_report_safe_tests {
     fn append_sorted_summaries_orders_total_and_self_descending() {
         let mut summaries = vec![
             FuncSummary {
-                name: b"LowTotalHighSelf".to_vec(),
+                name: b"LowTotalHighSelf",
                 time_count: 1,
                 time_total: 1_000_000_000,
                 time_self: 900_000_000,
             },
             FuncSummary {
-                name: b"HighTotalLowSelf".to_vec(),
+                name: b"HighTotalLowSelf",
                 time_count: 2,
                 time_total: 3_000_000_000,
                 time_self: 100_000_000,
