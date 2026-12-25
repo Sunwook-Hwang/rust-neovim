@@ -73,28 +73,26 @@ fn folded_line(source: &CStr, destination: &mut [u8]) {
             i += 1;
             continue;
         }
-        // SAFETY: `source` comes from a `&CStr` (NUL-terminated editor line), so
-        // `source.as_ptr().add(i)` is valid for UTF-8 cluster and case-fold inspection.
-        unsafe {
-            let p = source.as_ptr().add(i);
-            let cluster = crate::upcalls::reovim_upcall_l2_diff_cluster(p) as usize;
-            let code = if byte == b'\n' {
-                0
-            } else {
-                reovim_base::utf8::reovim_utf_ptr2char(p)
-            };
-            let mut bytes = [0u8; 8];
-            let len = reovim_base::unicode::reovim_utf_char2bytes(
+        let code = if byte == b'\n' {
+            0
+        } else {
+            reovim_base::utf8::decode_with_length_slice(&source[i..]).1
+        };
+        // SAFETY: `source` comes from a NUL-terminated `&CStr`, so `source[i..].as_ptr()` is valid.
+        let (cluster, folded) = unsafe {
+            (
+                crate::upcalls::reovim_upcall_l2_diff_cluster(source[i..].as_ptr()) as usize,
                 crate::upcalls::reovim_upcall_l2_diff_fold(code),
-                bytes.as_mut_ptr(),
-            );
-            destination[i..i + cluster].copy_from_slice(&source[i..i + cluster]);
-            if len == reovim_text_charlen(code) {
-                let n = cluster.min(len as usize);
-                destination[i..i + n].copy_from_slice(&bytes[..n]);
-            }
-            i += cluster;
+            )
+        };
+        let mut bytes = [0u8; 6];
+        let len = reovim_base::unicode::char2bytes_slice(folded, &mut bytes) as i32;
+        destination[i..i + cluster].copy_from_slice(&source[i..i + cluster]);
+        if len == reovim_text_charlen(code) {
+            let n = cluster.min(len as usize);
+            destination[i..i + n].copy_from_slice(&bytes[..n]);
         }
+        i += cluster;
     }
 }
 
