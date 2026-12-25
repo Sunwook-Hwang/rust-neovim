@@ -783,19 +783,11 @@ pub unsafe extern "C" fn arena_string(arena: *mut Arena, s: String) -> String {
     // SAFETY: Caller supplies null or valid writable `Arena` and valid `ApiString`.
     arena_bytes(unsafe { arena.as_mut() }, string_bytes(&s))
 }
-/// # Safety
-/// Retains Neovim's `copy_string` C entry point contract (`s` is a valid `ApiString`, `arena` is null or valid writable `Arena`).
-pub unsafe extern "C" fn copy_string(s: String, arena: *mut Arena) -> String {
-    // SAFETY: Caller supplies valid `ApiString` and null or valid writable `Arena`.
-    unsafe {
-        if s.data.is_null() {
-            empty_string()
-        } else {
-            String {
-                data: allocation::reovim_arena_memdupz(arena, s.data.cast(), s.size).cast(),
-                size: s.size,
-            }
-        }
+fn copy_string_in(s: &String, arena: Option<&mut Arena>) -> String {
+    if s.data.is_null() {
+        empty_string()
+    } else {
+        arena_bytes(arena, string_bytes(s))
     }
 }
 fn cbuf_slice(bytes: &[u8]) -> String {
@@ -1052,7 +1044,7 @@ pub unsafe extern "C" fn copy_object(o: Object, arena: *mut Arena) -> Object {
     // SAFETY: `o` is a live `ApiObject` and `arena` is valid or null (heap allocation).
     unsafe {
         match ApiValue::decode(&o) {
-            Some(ApiValue::String(s)) => string(copy_string(*s, arena)),
+            Some(ApiValue::String(s)) => string(copy_string_in(s, arena.as_mut())),
             Some(ApiValue::Array(a)) => Object {
                 kind: 5,
                 data: ApiData {
@@ -1113,7 +1105,7 @@ pub unsafe extern "C" fn copy_dict(d: Dict, arena: *mut Arena) -> Dict {
         if !src.is_empty() && !result.items.is_null() {
             let dst = core::slice::from_raw_parts_mut(result.items, src.len());
             for (slot, &pair) in dst.iter_mut().zip(src.iter()) {
-                let key = copy_string(pair.key, arena);
+                let key = copy_string_in(&pair.key, arena.as_mut());
                 *slot = Pair {
                     key: borrowed(key.data),
                     value: copy_object(pair.value, arena),
@@ -1698,9 +1690,6 @@ pub use crate::script::api_object::borrowed as reovim_api_cstr_as_string;
 /// Host and arguments follow the original Native API's layout and ownership contract.
 pub use arena_dict as reovim_api_arena_dict;
 /// # Safety
-/// Host and arguments follow the original Native API's layout and ownership contract.
-pub use copy_string as reovim_api_copy_string;
-/// # Safety
 /// Host/current handle/error pointers follow the original Native API.
 pub use entry_find_buffer_by_handle as reovim_api_find_buffer_by_handle;
 /// # Safety
@@ -1798,10 +1787,6 @@ pub use clear_error as api_clear_error;
 pub use free_dict as api_free_dict;
 pub use free_object as api_free_object;
 pub use reovim_api_api_free_string as api_free_string;
-
-pub(crate) mod direct {
-    pub(crate) use super::copy_string;
-}
 
 #[cfg(test)]
 mod tests {
@@ -2178,5 +2163,25 @@ mod tests {
     fn nil_is_const_zeroed_kind_zero() {
         const NIL_OBJ: Object = nil();
         assert_eq!(NIL_OBJ.kind, 0);
+    }
+
+    #[test]
+    fn copy_string_in_preserves_null_and_empty_arena_strings() {
+        let copied_null = copy_string_in(&empty_string(), None);
+        assert!(copied_null.data.is_null());
+        assert_eq!(copied_null.size, 0);
+
+        let mut arena = Arena {
+            block: ptr::null_mut(),
+            position: 0,
+            size: 0,
+        };
+        let empty_non_null = String {
+            data: c"".as_ptr().cast_mut().cast(),
+            size: 0,
+        };
+        let copied_empty = copy_string_in(&empty_non_null, Some(&mut arena));
+        assert!(!copied_empty.data.is_null());
+        assert_eq!(copied_empty.size, 0);
     }
 }
