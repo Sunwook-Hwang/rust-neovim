@@ -6,9 +6,7 @@
 //! `tests/misc_retired_menu_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::completion::{reovim_get_menu_completion, reovim_set_context_in_menu_cmd};
-use super::execution::{
-    reovim_ex_emenu, reovim_execute_menu, reovim_get_menu_mode_flag, reovim_show_popupmenu,
-};
+use super::execution::{reovim_ex_emenu, reovim_get_menu_mode_flag, reovim_show_popupmenu};
 use super::metadata::reovim_f_menu_info;
 pub(crate) use super::metadata::reovim_menu_get as menu_get;
 use super::ownership::Menu;
@@ -21,7 +19,6 @@ pub use super::{
     reovim_menu_is_toolbar as menu_is_toolbar,
 };
 use crate::popupmenu::retired::pum_show_popupmenu as dn_pum_show_popupmenu;
-use crate::startup::globals_retired;
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 // passb-adapter:pum_show_popupmenu
@@ -261,36 +258,21 @@ pub fn get_menu_names(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
 }
 /// `int get_menu_mode_flag(void)`
 pub fn get_menu_mode_flag() -> i32 {
-    // SAFETY: Reads main-thread editor mode globals.
-    unsafe {
-        reovim_get_menu_mode_flag(
-            *globals_retired::State.get().cast_const().cast::<i32>(),
-            reovim_base::editor_globals::visual_active(),
-            reovim_base::editor_globals::visual_select(),
-            reovim_base::editor_globals::finish_op(),
-        )
-    }
+    reovim_get_menu_mode_flag(
+        reovim_base::live_state::mode_state(),
+        reovim_base::editor_globals::visual_active(),
+        reovim_base::editor_globals::visual_select(),
+        reovim_base::editor_globals::finish_op(),
+    )
 }
 /// `void show_popupmenu(void)`
 pub fn show_popupmenu() {
-    // SAFETY: Reads main-thread editor mode globals.
-    let (state, active, select, finish) = unsafe {
-        (
-            *globals_retired::State.get().cast_const().cast::<i32>(),
-            reovim_base::editor_globals::visual_active(),
-            reovim_base::editor_globals::visual_select(),
-            reovim_base::editor_globals::finish_op(),
-        )
-    };
-    reovim_show_popupmenu(state, active, select, finish);
-}
-/// `void execute_menu(const exarg_T *eap, vimmenu_T *menu, int mode_idx)`
-///
-/// # Safety
-/// Arguments follow the C contract (`eap` may be NULL).
-pub unsafe extern "C" fn execute_menu(eap: *const c_void, menu: *mut Menu, mode_idx: i32) {
-    // SAFETY: the caller upholds the C contract.
-    unsafe { reovim_execute_menu(eap, menu, mode_idx) }
+    reovim_show_popupmenu(
+        reovim_base::live_state::mode_state(),
+        reovim_base::editor_globals::visual_active(),
+        reovim_base::editor_globals::visual_select(),
+        reovim_base::editor_globals::finish_op(),
+    );
 }
 /// `void ex_emenu(exarg_T *eap)`
 ///
