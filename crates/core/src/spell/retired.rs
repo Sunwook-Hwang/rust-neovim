@@ -133,7 +133,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards
     crate::message::give_warning_cstr(text, true, false);
 }
 
-pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
+pub(crate) extern "C" fn reovim_spell_wordtree_compressing() {
     reovim_msg_start();
     crate::message::msg_puts_bytes(b"Compressing word tree...");
     reovim_msg_clr_eos();

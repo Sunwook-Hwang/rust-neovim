@@ -10,12 +10,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i
     unsafe { crate::os_shell::utfc_ptr2len(p) }
 }
 
-/// # Safety
 /// Forwards `reovim_spell_wordtree_compressing` for `reovim-text::spell_wordtree`.
 #[unsafe(export_name = "reovim_upcall_l3_spell_wordtree_compressing")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordtree_compressing() {
-    // SAFETY: editor message and UI hosts are initialized before spell compression.
-    unsafe { crate::spell::retired::reovim_spell_wordtree_compressing() }
+pub extern "C-unwind" fn reovim_upcall_l3_spell_wordtree_compressing() {
+    crate::spell::retired::reovim_spell_wordtree_compressing();
 }
 
 /// # Safety

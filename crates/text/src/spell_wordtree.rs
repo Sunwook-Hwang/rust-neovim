@@ -453,10 +453,7 @@ pub fn add_word_slice(
         spin.arena.blocks_cnt -= inc;
         spin.compress_cnt = added;
         if spin.verbose {
-            // SAFETY: Emits compression progress message on the main editor thread.
-            unsafe {
-                reovim_spell_wordtree_compressing();
-            }
+            reovim_spell_wordtree_compressing();
         }
         let foldroot = spin.foldroot;
         compress(spin, foldroot, c"case-folded");
