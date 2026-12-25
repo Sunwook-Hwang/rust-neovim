@@ -22,9 +22,6 @@ use std::{
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TcpId(pub(in crate::runtime_rs::uv) HandleId);
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct PipeId(pub(in crate::runtime_rs::uv) HandleId);
-
 pub type StreamCompletion = Box<dyn FnOnce(UvResult<()>)>;
 #[derive(Clone)]
 pub struct StreamRequest(Rc<Cell<bool>>);
@@ -84,7 +81,6 @@ const UV_CONNECT: i32 = 2;
 const UV_WRITE: i32 = 3;
 const UV_SHUTDOWN: i32 = 4;
 const UV_EOF: isize = -4095;
-const UV_PIPE_NO_TRUNCATE: u32 = 1;
 
 #[repr(C, align(16))]
 struct SocketStorage([u8; 128]);
@@ -275,54 +271,6 @@ pub fn tcp_connect_tracked(
     })
 }
 
-pub fn pipe_new() -> UvResult<PipeId> {
-    pipe_new_with_ipc(false)
-}
-
-pub fn pipe_new_with_ipc(ipc: bool) -> UvResult<PipeId> {
-    register_handle(HandleKind::Pipe, |loop_, pipe| {
-        // SAFETY: register_handle provides a live loop and stable pipe storage.
-        unsafe { ffi::uv_pipe_init(loop_, pipe, i32::from(ipc)) }
-    })
-    .map(PipeId)
-}
-
-pub fn pipe_open(id: PipeId, fd: i32) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    // SAFETY: the registry keeps handle live. Libuv validates and takes the descriptor on success.
-    status(unsafe { ffi::uv_pipe_open(handle, fd) })
-}
-
-fn connect_pipe(id: PipeId, name: &CStr, flags: u32, completion: Completion) -> UvResult<()> {
-    let handle = handle_ptr(id.0, HandleKind::Pipe)?;
-    Request::submit(UV_CONNECT, completion, |request| {
-        // SAFETY: the active pipe and connect storage outlive submission; libuv copies name.
-        unsafe {
-            ffi::uv_pipe_connect2(
-                request,
-                handle,
-                name.as_ptr(),
-                name.to_bytes().len(),
-                flags,
-                completed,
-            )
-        }
-    })
-}
-
-pub fn pipe_connect(
-    id: PipeId,
-    name: &CStr,
-    callback: impl FnOnce(UvResult<()>) + 'static,
-) -> UvResult<()> {
-    connect_pipe(
-        id,
-        name,
-        UV_PIPE_NO_TRUNCATE,
-        Completion::untracked(Some(Box::new(callback))),
-    )
-}
-
 unsafe extern "C" fn allocate(_handle: *mut c_void, suggested: usize, output: *mut c_void) {
     fast_callback_boundary(|| {
         // Returning a smaller buffer than suggested is allowed by libuv.
@@ -373,7 +321,7 @@ unsafe extern "C" fn read_result(handle: *mut c_void, read: isize, input: *const
         } else {
             return;
         };
-        if let Some(kind @ (HandleKind::Tcp | HandleKind::Pipe)) = active_kind(id) {
+        if let Some(kind @ HandleKind::Tcp) = active_kind(id) {
             dispatch(
                 id,
                 kind,
@@ -456,13 +404,6 @@ pub fn tcp_read_start(
     read_start(id.0, HandleKind::Tcp, callback)
 }
 
-pub fn pipe_read_start(
-    id: PipeId,
-    callback: impl FnMut(UvResult<Option<&[u8]>>) + 'static,
-) -> UvResult<()> {
-    read_start(id.0, HandleKind::Pipe, callback)
-}
-
 pub fn tcp_write_tracked(
     id: TcpId,
     bytes: &[u8],
@@ -486,16 +427,8 @@ pub fn tcp_is_closing(id: TcpId) -> bool {
     is_closing_handle(id.0, HandleKind::Tcp)
 }
 
-pub fn pipe_is_closing(id: PipeId) -> bool {
-    is_closing_handle(id.0, HandleKind::Pipe)
-}
-
 pub fn tcp_close(id: TcpId) {
     close_handle(id.0, HandleKind::Tcp);
-}
-
-pub fn pipe_close(id: PipeId) {
-    close_handle(id.0, HandleKind::Pipe);
 }
 
 #[cfg(test)]

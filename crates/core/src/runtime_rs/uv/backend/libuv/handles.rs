@@ -33,7 +33,6 @@ pub fn status(code: i32) -> UvResult<()> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub(in crate::runtime_rs::uv) enum HandleKind {
-    Pipe = 7,
     Tcp = 12,
     Timer = 13,
     Signal = 16,
