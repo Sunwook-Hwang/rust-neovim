@@ -1200,8 +1200,7 @@ pub(crate) mod host {
     }
     #[inline(always)]
     pub(crate) fn print(c: i32) -> bool {
-        // SAFETY: `vim_isprintc` is an exported C/Rust upcall accepting any `i32`.
-        unsafe { vim_isprintc(c) }
+        vim_isprintc(c)
     }
     #[inline(always)]
     pub(crate) fn compose_fn() -> unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool {
