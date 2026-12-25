@@ -320,26 +320,6 @@ pub(super) fn prepare_path_window(action: PathPrepareAction) {
 pub(crate) fn io_buffer() -> *mut u8 {
     globals::IObuff.get().cast()
 }
-#[inline(always)]
-fn read_global<T: Copy, const N: usize>(
-    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<N>>,
-) -> T {
-    const { assert!(size_of::<T>() <= N && align_of::<T>() <= 8) };
-    // SAFETY: Retired editor globals are aligned to 8 bytes and exclusively accessed on the main thread.
-    unsafe { *cell.get().cast::<T>() }
-}
-
-#[inline(always)]
-fn write_global<T: Copy, const N: usize>(
-    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<N>>,
-    val: T,
-) {
-    const { assert!(size_of::<T>() <= N && align_of::<T>() <= 8) };
-    // SAFETY: Retired editor globals are aligned to 8 bytes and exclusively mutated on the main thread.
-    unsafe {
-        *cell.get().cast::<T>() = val;
-    }
-}
 
 /// The slot as it is now. It shares its text with the slot, so searching again meanwhile is fine.
 #[inline]
@@ -502,28 +482,28 @@ pub fn match_endcol() -> *mut i32 {
 }
 #[inline(always)]
 pub(super) fn set_match_span(lines: i32, endcol: i32) {
-    write_global(&globals::search_match_lines, lines);
-    write_global(&globals::search_match_endcol, endcol);
+    globals::search_match_lines.set_int(0, lines);
+    globals::search_match_endcol.set_int(0, endcol);
 }
 #[inline(always)]
 pub(super) fn save_incremental_match() {
     saved_search_match_endcol.store(
-        read_global(&globals::search_match_endcol),
+        globals::search_match_endcol.int(0),
         core::sync::atomic::Ordering::Relaxed,
     );
     saved_search_match_lines.store(
-        read_global(&globals::search_match_lines),
+        globals::search_match_lines.int(0),
         core::sync::atomic::Ordering::Relaxed,
     );
 }
 #[inline(always)]
 pub(super) fn restore_incremental_match() {
-    write_global(
-        &globals::search_match_endcol,
+    globals::search_match_endcol.set_int(
+        0,
         saved_search_match_endcol.load(core::sync::atomic::Ordering::Relaxed),
     );
-    write_global(
-        &globals::search_match_lines,
+    globals::search_match_lines.set_int(
+        0,
         saved_search_match_lines.load(core::sync::atomic::Ordering::Relaxed),
     );
 }
@@ -580,11 +560,11 @@ pub(super) fn matchtime_val() -> i64 {
 }
 #[inline(always)]
 pub(super) fn editor_state() -> i32 {
-    read_global(&globals::State)
+    globals::State.int(0)
 }
 #[inline(always)]
 pub(super) fn set_editor_state(val: i32) {
-    write_global(&globals::State, val);
+    globals::State.set_int(0, val);
 }
 #[inline(always)]
 pub(super) fn fold_flags_val() -> u32 {
@@ -600,15 +580,15 @@ pub(super) fn maxmempattern_val() -> i64 {
 }
 #[inline(always)]
 pub(super) fn cmd_flags_val() -> i32 {
-    read_global(&globals::cmdmod)
+    globals::cmdmod.int(0)
 }
 #[inline(always)]
 pub(super) fn rows_val() -> i32 {
-    read_global(&globals::Rows)
+    globals::Rows.int(0)
 }
 #[inline(always)]
 pub(super) fn columns_val() -> i32 {
-    read_global(&globals::Columns)
+    globals::Columns.int(0)
 }
 macro_rules! search_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
