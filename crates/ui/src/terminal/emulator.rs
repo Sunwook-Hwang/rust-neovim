@@ -21,7 +21,6 @@ use super::{
         state::{Pos, Prop, PropValue, Rect, State},
     },
 };
-use crate::value::mbyte::retired::utf_ptr2cells_len;
 use core::{
     cell::{Cell, RefCell},
     mem, ptr,
@@ -341,8 +340,16 @@ impl ScreenCallbacks for TermCallbacks {
         )
     }
     fn cells(&mut self, grapheme: &[u8]) -> i32 {
-        // SAFETY: `grapheme` is a valid UTF-8 slice readable for `grapheme.len()` bytes.
-        unsafe { utf_ptr2cells_len(grapheme.as_ptr(), grapheme.len() as i32) }
+        if grapheme.first().is_none_or(|&b| b < 0x80) {
+            return 1;
+        }
+        crate::value::mbyte::with_width_table(|table| {
+            crate::unicode::bounded_cells_slice(
+                grapheme,
+                table,
+                crate::utf8proc::unicode_property_bits,
+            )
+        })
     }
     fn schar_from_buf(&mut self, grapheme: &[u8]) -> u32 {
         crate::grid::controller::schar_from_slice(grapheme)
