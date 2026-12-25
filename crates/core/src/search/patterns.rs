@@ -687,6 +687,11 @@ pub fn compile_line_pattern(
     let pattern = PatternText::whole(pattern.to_bytes());
     search_regcomp(pattern, save, which, options, matched)
 }
+/// The pattern compiled last as messages show it: from its end when the window displays
+/// right-to-left and 'rightleftcmd' says so.
+pub fn displayed_pattern() -> Vec<u8> {
+    retired::compiled().map_or_else(Vec::new, |text| text.as_cstr().to_bytes().to_vec())
+}
 /// # Safety
 /// Arguments and C-owned pattern slots satisfy the pinned search compilation contract.
 pub unsafe fn reovim_search_regcomp(

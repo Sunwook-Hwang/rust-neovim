@@ -298,7 +298,7 @@ fn finish_replaced(flags: Flags, keeps_line_end: bool, previews: bool) {
 }
 
 /// Tells why nothing was replaced. `:global` does that itself.
-fn finish_unreplaced(found: bool, reports: bool, regex: &LinePattern) {
+fn finish_unreplaced(found: bool, reports: bool) {
     if editor_globals::global_busy() != 0 {
         return;
     }
@@ -311,7 +311,7 @@ fn finish_unreplaced(found: bool, reports: bool, regex: &LinePattern) {
             crate::message::msg_cstr(c"", 0);
         }
     } else if reports {
-        SubError::NotFound(regex.text().to_bytes().to_vec()).report();
+        SubError::NotFound(crate::search::patterns::displayed_pattern()).report();
     }
 }
 
@@ -375,7 +375,7 @@ pub(super) fn reovim_do_sub(e: &mut ExCommand<'_>, time: u64, target: Option<Tar
         }
         finish_replaced(flags, command.keeps_line_end, previews);
     } else {
-        finish_unreplaced(changes.found, flags.do_error, &command.regex);
+        finish_unreplaced(changes.found, flags.do_error);
     }
     if flags.do_ask {
         redraw_folds();
