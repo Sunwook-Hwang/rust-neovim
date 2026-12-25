@@ -23,7 +23,6 @@ use reovim_base::line_source::BodyState;
 pub(super) struct Cookie {
     pub(super) file: Option<super::script_bytes::ScriptReader>,
     pub(super) next: *mut u8,
-    pub(super) line: i32,
     pub(super) from_memory: bool,
     pub(super) buffer_line: i32,
     pub(super) lines: GArray,
@@ -41,7 +40,6 @@ impl Cookie {
         Self {
             file: None,
             next: ptr::null_mut(),
-            line: 0,
             from_memory: false,
             buffer_line: 0,
             lines: GArray {
@@ -314,6 +312,8 @@ pub(crate) fn reovim_do_source_ext(
         {
             cookie.fileformat = if retired::ffs_is_empty() { 1 } else { -1 };
         }
+        // A range of a buffer starts at the line before its first one.
+        let line = cookie.state.line.take();
         cookie.state = BodyState::start(
             reovim_expr::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(
                 true,
@@ -321,6 +321,7 @@ pub(crate) fn reovim_do_source_ext(
                 0,
             ),
         );
+        cookie.state.line.set(line);
         cookie.filename = name.as_mut_ptr();
 
         let timed = retired::time_fd_active();

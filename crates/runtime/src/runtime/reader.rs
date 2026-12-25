@@ -35,7 +35,7 @@ fn reovim_get_one_sourceline(cookie: &mut Cookie) -> *mut u8 {
     unsafe {
         let mut arr = byte_array(250);
         let mut have_read = false;
-        cookie.line += 1;
+        cookie.state.line.update(|line| line + 1);
         loop {
             ga_grow(&mut arr, 120);
             let len = if cookie.from_memory {
@@ -102,7 +102,7 @@ fn reovim_get_one_sourceline(cookie: &mut Cookie) -> *mut u8 {
                     .take_while(|&&c| c == 22)
                     .count();
                 if controls % 2 == 1 {
-                    cookie.line += 1;
+                    cookie.state.line.update(|line| line + 1);
                     continue;
                 }
                 bytes[len as usize - 1] = 0;
@@ -146,20 +146,20 @@ pub(crate) fn reovim_getsourceline(
         if reovim_base::editor_globals::do_profiling() == 1 {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_end();
         }
-        source_line(Some(cookie.line + 1));
+        source_line(Some(cookie.state.line.get() + 1));
         let mut line = if cookie.state.finished.get() || (!from_buffer && cookie.file.is_none()) {
             ptr::null_mut()
         } else if cookie.next.is_null() {
             reovim_get_one_sourceline(cookie)
         } else {
-            cookie.line += 1;
+            cookie.state.line.update(|line| line + 1);
             core::mem::replace(&mut cookie.next, ptr::null_mut())
         };
         if !line.is_null() && reovim_base::editor_globals::do_profiling() == 1 {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_start();
         }
         if !line.is_null() && concat && !super::retired::cpo_has_c() {
-            cookie.line -= 1;
+            cookie.state.line.update(|line| line - 1);
             cookie.next = reovim_get_one_sourceline(cookie);
             if !cookie.next.is_null() && continued(CStr::from_ptr(cookie.next.cast()).to_bytes()) {
                 let mut arr = byte_array(400);

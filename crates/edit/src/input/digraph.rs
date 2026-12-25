@@ -80,15 +80,7 @@ fn boolean(value: &Value) -> i64 {
 #[inline]
 fn command(text: &CStr) -> i32 {
     // do_cmdline_cmd(): DOCMD_VERBOSE | DOCMD_NOWAIT | DOCMD_KEYTYPED.
-    // SAFETY: `text` is a valid NUL-terminated `&CStr`; `reovim_do_cmdline` does not mutate it.
-    unsafe {
-        crate::command::commandline::reovim_do_cmdline(
-            text.as_ptr().cast_mut().cast(),
-            None,
-            ptr::null_mut(),
-            0x01 | 0x02 | 0x08,
-        )
-    }
+    crate::command::commandline::run_lines(Some(text), None, 0x01 | 0x02 | 0x08)
 }
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as redraw;
 #[inline]
@@ -97,11 +89,8 @@ pub(crate) fn evaluate_string(source: &CStr, join: bool, simple: bool) -> *mut u
 }
 #[inline]
 fn source_getter(command: &crate::command::ranges::Exarg) -> bool {
-    // SAFETY: `command` is a valid `Exarg` reference on the main editor thread.
-    unsafe {
-        let source = crate::command::lines::innermost_source(command.ea_getline, command.cookie);
-        source.0 == retired::getsourceline as *const c_void
-    }
+    crate::command::lines::command_source(command)
+        .is_some_and(|source| source.kind() == reovim_base::line_source::SourceKind::Script)
 }
 #[repr(C)]
 pub struct KeymapEntry {

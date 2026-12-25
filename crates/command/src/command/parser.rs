@@ -7,7 +7,7 @@ use super::{
     },
     dispatch::{NativeModifiers, reovim_undo_cmdmod},
     filename::{reovim_append_command, reovim_separate_nextcmd},
-    lines::innermost_source,
+    lines::command_source,
     lookup::reovim_cmd_after_range,
     operations::cursor,
     ranges::{
@@ -24,6 +24,7 @@ use crate::{
     value::window::host,
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::line_source::SourceKind;
 use reovim_state::typed_refs::win;
 #[repr(C)]
 pub struct ParseInfo {
@@ -87,7 +88,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
             }
             if *(*e).cmd == 0
                 && reovim_base::editor_globals::exmode_active()
-                && innermost_source((*e).ea_getline, (*e).cookie).0 == native::ex_getter()
+                && command_source(&*e).is_some_and(|source| source.kind() == SourceKind::ExPrompt)
                 && has_next_line()
             {
                 (*e).cmd = dispatch_native::exmode_plus();

@@ -1,7 +1,7 @@
 //! Command-line loops, conditional unwinding and error environments remain in Rust.
 use super::{
     execution::reovim_do_one_cmd,
-    lines::{Cookie, Getter, StoredLine, innermost_source},
+    lines::{Getter, GetterSource, LoopSource, StoredLine, getter_kind, source_of_getter},
     normal::{
         DebugState, reovim_handle_did_throw, reovim_restore_debug, reovim_save_debug,
         reovim_verbose_command,
@@ -10,9 +10,8 @@ use super::{
 };
 use crate::command::ex_docmd_retired::{commandline_native, normal_native};
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
-use crate::value::expression::evaluator::userfunc::running_function;
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc},
+    allocation::reovim_xfree,
     ex_eval::{
         Message, RewindTarget,
         cleanup::{cleanup_conditionals, reovim_do_throw},
@@ -25,10 +24,13 @@ use crate::{
     garray::string_len,
 };
 use core::{
+    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::line_source::{BodyKind, RunningBody};
+use reovim_base::line_source::{
+    BodyKind, LineSource, RunningBody, SourceCookie, SourceKind, SourceLine,
+};
 fn commandline_error_text(kind: i32) -> &'static CStr {
     match kind {
         0 => c"E169: Command too recursive",
@@ -41,72 +43,38 @@ fn commandline_error_text(kind: i32) -> &'static CStr {
     }
 }
 /// The line whose commands run now. They write into it, and may put another allocation in its place.
+#[derive(Default)]
 struct WorkingLine {
-    text: *mut u8,
+    text: Option<SourceLine>,
     /// The size of the allocation when it is known; a line of a loop goes where the last one was.
     capacity: usize,
-    in_use: bool,
 }
 impl WorkingLine {
-    const NONE: Self = Self {
-        text: ptr::null_mut(),
-        capacity: 0,
-        in_use: false,
-    };
+    fn start(&mut self) -> *mut u8 {
+        self.text
+            .as_mut()
+            .map_or(ptr::null_mut(), SourceLine::as_mut_ptr)
+    }
     /// Puts a copy of `line` here, and returns its start and the NUL that ends it.
     fn hold(&mut self, line: &CStr) -> (*mut u8, *mut u8) {
-        let line = line.to_bytes_with_nul();
+        let size = line.to_bytes_with_nul().len();
+        if self.capacity < size {
+            self.text = Some(SourceLine::copy_of(line.to_bytes()));
+            self.capacity = size;
+            let start = self.start();
+            return (start, start.wrapping_add(size - 1));
+        }
+        let start = self.start();
         // SAFETY: `text` is this line's own allocation of `capacity` bytes, and `line` lies outside it.
-        unsafe {
-            if self.capacity < line.len() {
-                reovim_xfree(self.text.cast());
-                self.text = reovim_xmalloc(line.len()).cast();
-                self.capacity = line.len();
-            }
-            ptr::copy_nonoverlapping(line.as_ptr(), self.text, line.len());
-            self.in_use = true;
-            (self.text, self.text.add(line.len() - 1))
-        }
+        unsafe { ptr::copy_nonoverlapping(line.as_ptr().cast(), start, size) };
+        (start, start.wrapping_add(size - 1))
     }
-    /// Takes over the `xmalloc` allocation `text` when it is not the one held already.
-    fn adopt(&mut self, text: *mut u8) {
-        if text != self.text {
-            *self = Self { text, ..Self::NONE };
-        }
-        self.in_use = true;
+    /// Takes over `text` and returns its start.
+    fn adopt(&mut self, text: SourceLine) -> *mut u8 {
+        self.capacity = 0;
+        self.text.insert(text).as_mut_ptr()
     }
 }
-impl Drop for WorkingLine {
-    fn drop(&mut self) {
-        // SAFETY: The allocation is this line's own.
-        unsafe { reovim_xfree(self.text.cast()) };
-    }
-}
-/// The script or function whose lines `getter` and `cookie` read, seen through the loops in it.
-///
-/// # Safety
-/// `cookie` belongs to `getter`, and what it reads is not freed during `'a`.
-pub(super) unsafe fn running_body<'a>(
-    getter: Option<Getter>,
-    cookie: *mut c_void,
-) -> Option<RunningBody<'a>> {
-    let raw = getter.map_or(ptr::null(), |g| g as *const c_void);
-    // SAFETY: A script getter comes with the cookie of a script, a function getter with a call.
-    unsafe {
-        let (source, cookie) = innermost_source(raw, cookie);
-        if source == normal_native::function_getter() {
-            Some(running_function(&*cookie.cast()))
-        } else if source == commandline_native::source_getter() {
-            Some(RunningBody {
-                kind: BodyKind::Script,
-                state: &*crate::runtime::lines::script_state(cookie),
-            })
-        } else {
-            None
-        }
-    }
-}
-
 /// Whether no more lines of `body` run: `:finish`, `:return`, or an error in an `abort` function.
 fn has_ended(body: &RunningBody) -> bool {
     body.state.finished.get()
@@ -133,17 +101,38 @@ fn find_next_breakpoint(body: &RunningBody, line: i32) {
         ));
 }
 
+/// Runs command lines for callers whose source is a getter and its cookie.
+///
 /// # Safety
-/// Native command/error globals and callback cookies remain live; every stack/cookie passed to a recursive callback has function scope lifetime.
+/// `cmdline` is null or a NUL-terminated text; `cookie` belongs to `getter`, and both stay valid
+/// while the commands run.
 pub unsafe fn reovim_do_cmdline(
     cmdline: *mut u8,
     getter: Option<Getter>,
     cookie: *mut c_void,
     flags: i32,
 ) -> i32 {
-    // SAFETY: Caller satisfies `reovim_do_cmdline` invariants; main-thread globals are live.
+    // SAFETY: As required above.
     unsafe {
-        let mut copy = WorkingLine::NONE;
+        let cmdline = (!cmdline.is_null()).then(|| CStr::from_ptr(cmdline.cast()));
+        let Some(getter) = getter else {
+            return run_lines(cmdline, None, flags);
+        };
+        // A command that hands on its own source.
+        if let Some(source) = source_of_getter(getter as *const c_void, cookie) {
+            return run_lines(cmdline, Some(source), flags);
+        }
+        let cookie = SourceCookie::new(getter_kind(getter), cookie);
+        run_lines(cmdline, Some(&GetterSource::new(getter, cookie)), flags)
+    }
+}
+
+/// Runs the commands of `cmdline`, or of `source` when there is none, and those that `source` adds.
+///
+pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags: i32) -> i32 {
+    // SAFETY: Main-thread globals are live.
+    unsafe {
+        let mut copy = WorkingLine::default();
         let mut used_getter = false;
         let mut output_before = false;
         let mut count = 0;
@@ -151,11 +140,10 @@ pub unsafe fn reovim_do_cmdline(
         let mut did_block = false;
         let mut result = 1;
         let mut stack = ConditionalStack::default();
-        let mut lines: Vec<StoredLine> = Vec::new();
-        let mut current_line = 0;
+        let lines: RefCell<Vec<StoredLine>> = RefCell::default();
+        let mut current_line: usize = 0;
         let mut saved_debug = DebugState::default();
         let mut private_messages: *mut Message = ptr::null_mut();
-        let mut loop_cookie = Cookie::default();
         let saved_messages = *ex_exc::messages();
         *ex_exc::messages() = &mut private_messages;
         if reovim_do_cmdline_start() == 0 {
@@ -215,13 +203,14 @@ pub unsafe fn reovim_do_cmdline(
             did_block: &raw const did_block,
             armed: true,
         };
-        let raw = getter.map_or(ptr::null(), |g| g as *const c_void);
-        let (source, real_cookie) = innermost_source(raw, cookie);
-        let body = running_body(getter, cookie);
+        let kind = source.map_or(SourceKind::Other, LineSource::kind);
+        let body = source.and_then(LineSource::body);
         let body = body.as_ref();
+        let function_cookie =
+            || source.map_or(ptr::null_mut(), |s| s.cookie().of(SourceKind::Function));
         let aborts = body.is_some_and(RunningBody::aborts);
-        let is_script = body.is_some_and(RunningBody::is_script);
-        let is_function = body.is_some_and(RunningBody::is_function);
+        let is_script = kind == SourceKind::Script;
+        let is_function = kind == SourceKind::Function;
         if is_function
             && body.is_some_and(|body| {
                 body.state.level.get() == reovim_base::editor_globals::ex_nesting_level()
@@ -241,14 +230,13 @@ pub unsafe fn reovim_do_cmdline(
         let initial_try = reovim_base::editor_globals::trylevel();
         reovim_base::editor_globals::set_did_throw(false);
         reovim_base::editor_globals::set_did_emsg(0);
-        let from_ex_prompt =
-            source == normal_native::ex_getter().map_or(ptr::null(), |g| g as *const c_void);
+        let from_ex_prompt = kind == SourceKind::ExPrompt;
         if flags & 8 == 0 && !from_ex_prompt {
             reovim_base::editor_globals::set_key_typed(false);
         }
         // `next` is the rest of the line `copy` has in use; it ends at `line_end`, null when not known.
-        let mut next = cmdline;
-        let mut line_end: *mut u8 = ptr::null_mut();
+        let (mut next, mut line_end) =
+            cmdline.map_or((ptr::null_mut(), ptr::null_mut()), |line| copy.hold(line));
         loop {
             if next.is_null()
                 && !reovim_base::editor_globals::force_abort()
@@ -257,10 +245,10 @@ pub unsafe fn reovim_do_cmdline(
             {
                 reovim_base::editor_globals::set_did_emsg(0);
             }
-            if stack.loop_level > 0 && current_line < lines.len() as i32 {
+            if stack.loop_level > 0 && current_line < lines.borrow().len() {
                 if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
                     if is_function {
-                        super::ex_docmd_retired::func_line_end(real_cookie);
+                        super::ex_docmd_retired::func_line_end(function_cookie());
                     } else if is_script {
                         super::ex_docmd_retired::script_line_end();
                     }
@@ -277,10 +265,14 @@ pub unsafe fn reovim_do_cmdline(
                         );
                     }
                 }
-                let stored = &lines[current_line as usize];
-                (next, line_end) = copy.hold(stored.text());
-                *super::ex_docmd_retired::reovim_commandline_source_line() = stored.number;
-                if let Some(body) = body.filter(|body| body.state.stops_at(|| stored.number)) {
+                let number = {
+                    let lines = lines.borrow();
+                    let stored = &lines[current_line];
+                    (next, line_end) = copy.hold(stored.text());
+                    stored.number
+                };
+                *super::ex_docmd_retired::reovim_commandline_source_line() = number;
+                if let Some(body) = body.filter(|body| body.state.stops_at(|| number)) {
                     commandline_native::breakpoint(
                         debugger_name(body),
                         *super::ex_docmd_retired::reovim_commandline_source_line(),
@@ -292,7 +284,7 @@ pub unsafe fn reovim_do_cmdline(
                 }
                 if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
                     if is_function {
-                        super::ex_docmd_retired::func_line_start(real_cookie);
+                        super::ex_docmd_retired::func_line_start(function_cookie());
                     } else if is_script {
                         super::ex_docmd_retired::script_line_start();
                     }
@@ -316,11 +308,9 @@ pub unsafe fn reovim_do_cmdline(
                     }
                     reovim_base::editor_globals::set_msg_didout(true);
                 }
-                next = if let Some(get) = getter {
-                    get(b':' as i32, cookie, indent, true)
-                } else {
-                    ptr::null_mut()
-                };
+                next = source
+                    .and_then(|source| source.next_line(i32::from(b':'), indent, true))
+                    .map_or(ptr::null_mut(), |line| copy.adopt(line));
                 if next.is_null() {
                     if reovim_base::editor_globals::key_typed() && flags & 4 == 0 {
                         reovim_base::editor_globals::set_need_wait_return(false);
@@ -340,37 +330,36 @@ pub unsafe fn reovim_do_cmdline(
                         (count == 0).then(|| core::ffi::CStr::from_ptr(next.cast()).to_owned()),
                     );
                 }
-                copy.adopt(next);
-            } else if !copy.in_use {
-                (next, line_end) = copy.hold(CStr::from_ptr(next.cast()));
             }
             if line_end.is_null() {
                 line_end = next.add(string_len(next));
             }
             let mut before = 0;
-            let (command_getter, command_cookie) = if stack.loop_level > 0
+            let in_loop = stack.loop_level > 0
                 || has_loop_cmd(core::slice::from_raw_parts(
                     next,
                     line_end.offset_from(next) as usize,
-                )) {
-                loop_cookie.lines = &mut lines;
-                loop_cookie.current = current_line;
-                loop_cookie.getter = getter;
-                loop_cookie.cookie = cookie;
-                loop_cookie.repeating = (current_line < lines.len() as i32) as i32;
-                if current_line == lines.len() as i32 {
-                    lines.push(StoredLine::new(
+                ));
+            let loop_source = in_loop.then(|| {
+                let mut kept = lines.borrow_mut();
+                let repeating = current_line < kept.len();
+                if !repeating {
+                    kept.push(StoredLine::new(
                         CStr::from_ptr(next.cast()),
                         *super::ex_docmd_retired::reovim_commandline_source_line(),
                     ));
                 }
-                before = current_line;
-                (
-                    commandline_native::loop_getter(),
-                    (&mut loop_cookie as *mut Cookie).cast(),
-                )
-            } else {
-                (getter, cookie)
+                before = current_line as i32;
+                LoopSource {
+                    lines: &lines,
+                    current: Cell::new(current_line),
+                    repeating,
+                    inner: source,
+                }
+            });
+            let command_source = match &loop_source {
+                Some(in_loop) => Some(in_loop as &dyn LineSource),
+                None => source,
             };
             reovim_base::editor_globals::set_did_endif(false);
             let previous_count = count;
@@ -396,23 +385,17 @@ pub unsafe fn reovim_do_cmdline(
             *commandline_native::recursive() += 1;
             let kept = next;
             let mut line = next;
-            next = reovim_do_one_cmd(
-                &mut line,
-                &mut line_end,
-                flags,
-                &mut stack,
-                command_getter,
-                command_cookie,
-            );
-            if line != kept {
-                copy.adopt(line);
+            next = reovim_do_one_cmd(&mut line, &mut line_end, flags, &mut stack, command_source);
+            if line != kept && line != copy.start() {
+                // The command put a text of its own in place of the line.
+                copy.text = SourceLine::from_raw(line);
+                copy.capacity = 0;
             }
             *commandline_native::recursive() -= 1;
-            if command_cookie == (&mut loop_cookie as *mut Cookie).cast() {
-                current_line = loop_cookie.current;
+            if let Some(in_loop) = &loop_source {
+                current_line = in_loop.current.get();
             }
             if next.is_null() {
-                copy.in_use = false;
                 line_end = ptr::null_mut();
                 if from_ex_prompt
                     && let Some(new_last) = reovim_base::editor_globals::NEW_LAST_CMDLINE.take()
@@ -420,8 +403,8 @@ pub unsafe fn reovim_do_cmdline(
                     reovim_base::editor_globals::LAST_CMDLINE.replace(Some(new_last));
                 }
             } else if line_end.is_null() {
-                ptr::copy(next, copy.text, string_len(next) + 1);
-                next = copy.text;
+                ptr::copy(next, copy.start(), string_len(next) + 1);
+                next = copy.start();
             }
             if reovim_base::editor_globals::did_emsg() != 0
                 && !reovim_base::editor_globals::force_abort()
@@ -439,13 +422,14 @@ pub unsafe fn reovim_do_cmdline(
                         && !reovim_base::editor_globals::did_throw()
                         && let Some(start) = stack.top().and_then(Conditional::next_round)
                     {
-                        current_line = start;
+                        current_line = start as usize;
                         stack.loop_flags |= loop_flag::HAD_LOOP;
                         super::ex_docmd_retired::line_breakcheck();
+                        let first = lines.borrow().get(current_line).map(|line| line.number);
                         if let Some(body) = body
-                            && lines.len() as i32 > current_line
+                            && let Some(number) = first
                         {
-                            find_next_breakpoint(body, lines[current_line as usize].number - 1);
+                            find_next_breakpoint(body, number - 1);
                         }
                     } else if !stack.is_empty() {
                         let keep = stack.len() - 1;
@@ -459,9 +443,10 @@ pub unsafe fn reovim_do_cmdline(
                 }
             }
             if stack.loop_level == 0 {
-                if let Some(last) = lines.last() {
+                let mut kept = lines.borrow_mut();
+                if let Some(last) = kept.last() {
                     *super::ex_docmd_retired::reovim_commandline_source_line() = last.number;
-                    lines.clear();
+                    kept.clear();
                 }
                 current_line = 0;
             }
@@ -502,7 +487,7 @@ pub unsafe fn reovim_do_cmdline(
         }
         drop(copy);
         reovim_base::editor_globals::set_did_emsg_syntax(false);
-        lines.clear();
+        lines.borrow_mut().clear();
         if let Some(open) = stack.top().map(|level| level.flags) {
             if !reovim_base::editor_globals::got_int()
                 && !reovim_base::editor_globals::did_throw()
@@ -603,11 +588,6 @@ pub use self::reovim_do_cmdline as do_cmdline;
 
 pub fn source_getter() -> *const c_void {
     commandline_native::source_getter()
-}
-
-pub(crate) fn source_getter_fn() -> Getter {
-    // SAFETY: `source_getter()` returns the `Getter` function pointer for sourced scripts.
-    unsafe { core::mem::transmute::<*const c_void, Getter>(source_getter()) }
 }
 
 /// `do_cmdline`'s shell around a user-function body for the compiled runner (RS-044):

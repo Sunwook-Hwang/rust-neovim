@@ -1,14 +1,7 @@
 //! One-command execution composes Rust parsing, range, argument and dispatch controllers.
 use super::{
-    arguments::*,
-    dispatch::*,
-    filename::*,
-    lines::{Getter, innermost_source},
-    lookup::*,
-    normal::reovim_ex_profile_command,
-    operations::cursor,
-    parser::*,
-    ranges::*,
+    arguments::*, dispatch::*, filename::*, lines::command_getter, lookup::*,
+    normal::reovim_ex_profile_command, operations::cursor, parser::*, ranges::*,
 };
 use crate::command::ex_docmd_retired::dispatch_native;
 use crate::command::ex_docmd_retired::normal_native;
@@ -24,6 +17,7 @@ use crate::{
     text::reovim_text_skipwhite,
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::line_source::{LineSource, SourceKind};
 use reovim_features::ex_command::ExCommand;
 fn error_text(kind: i32) -> *const u8 {
     match kind {
@@ -86,27 +80,25 @@ impl CommandFrame {
 /// `*line_end` is the NUL that ends `*cmdline`; it is left as the end of the returned command, or null
 /// when that is not known. The caller frees `*cmdline`, and also what the command replaced it with.
 /// Command bytes and Native globals remain live throughout synchronous callbacks; modifiers are copied as raw bytes to preserve inactive capture storage.
-pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
+pub(super) unsafe fn reovim_do_one_cmd(
     cmdline: *mut *mut u8,
     line_end: &mut *mut u8,
     flags: i32,
     stack: *mut ConditionalStack,
-    getter: Option<Getter>,
-    cookie: *mut c_void,
+    source: Option<&dyn LineSource>,
 ) -> *mut u8 {
     unsafe {
         let frame = CommandFrame::enter();
         let mut e = super::ex_docmd_retired::empty_exarg();
         e.line1 = 1;
         e.line2 = 1;
-        let raw_getter = getter.map_or(ptr::null(), |g| g as *const c_void);
-        if *super::lifecycle::quit_more() != 0 {
-            let (source, _) = innermost_source(raw_getter, cookie);
-            if source != normal_native::function_getter()
-                && source != crate::autocmd::retired::getnextac as *const c_void
-            {
-                *super::lifecycle::quit_more() -= 1;
-            }
+        if *super::lifecycle::quit_more() != 0
+            && !matches!(
+                source.map(LineSource::kind),
+                Some(SourceKind::Function | SourceKind::Autocommand)
+            )
+        {
+            *super::lifecycle::quit_more() -= 1;
         }
         let mut saved_mods = super::ex_docmd_retired::empty_native_modifiers();
         ptr::copy_nonoverlapping(dispatch_native::modifiers(), &raw mut saved_mods, 1);
@@ -121,8 +113,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             e.cmdlinep = cmdline;
             e.line_end = *line_end;
             e.line_kept = *cmdline;
-            e.ea_getline = raw_getter;
-            e.cookie = cookie;
+            (e.ea_getline, e.cookie) = command_getter(&source);
             e.cstack = stack.cast();
             if reovim_parse_modifiers(&mut e, &mut error, dispatch_native::modifiers(), false) == 0
             {
@@ -136,7 +127,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 || (*stack).top().is_some_and(|level| !level.is(flag::ACTIVE)))
                 as i32;
             let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast());
-            reovim_ex_profile_command(&e, &*stack, getter, cookie);
+            reovim_ex_profile_command(&e, &*stack, source);
             if !reovim_base::editor_globals::exiting() {
                 super::ex_docmd_retired::dbg_check_breakpoint(&*(&raw const e).cast());
             }
@@ -415,7 +406,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if reovim_base::editor_globals::need_rethrow() {
                 reovim_do_throw(&mut *stack);
             } else if reovim_base::editor_globals::check_cstack() {
-                let body = super::commandline::running_body(getter, cookie);
+                let body = source.and_then(LineSource::body);
                 if body.is_some_and(|body| body.is_script() && body.state.finished.get()) {
                     super::ex_docmd_retired::do_finish(&mut e, true);
                 } else if body.is_some_and(|body| body.is_function())

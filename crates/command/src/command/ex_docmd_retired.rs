@@ -1250,9 +1250,6 @@ pub(crate) mod line_native {
     }
     pub(crate) const STACK_ENTRY_SIZE: usize = 32;
     pub(crate) const STACK_LINE_OFFSET: usize = 0;
-    pub(crate) fn loop_getter() -> *const c_void {
-        get_loop_line as *const c_void
-    }
 }
 
 /// Former `SettingHost` callback and scalar fields, called or read directly at their use sites.
@@ -1605,9 +1602,6 @@ pub(crate) mod parser_native {
         reovim_parser_skip_flags[i]
     }
     pub(crate) const SKIP_COUNT: usize = CMD_SIZE as usize;
-    pub(crate) fn ex_getter() -> *const c_void {
-        getexline as *const c_void
-    }
     pub(crate) use super::check_cursor;
     pub(crate) use super::mark_check;
     pub(crate) use super::mark_get;
@@ -1639,10 +1633,6 @@ pub(crate) mod commandline_native {
     #[inline]
     pub(crate) fn source_getter() -> *const c_void {
         getsourceline as *const c_void
-    }
-    #[inline]
-    pub(crate) fn loop_getter() -> Option<Getter> {
-        Some(get_loop_line)
     }
     #[inline]
     pub(crate) fn recursive() -> *mut i32 {
@@ -1698,7 +1688,6 @@ use crate::command::files::reovim_set_pressedreturn;
 use crate::command::lifecycle::reovim_cmd_before_quit_all;
 use crate::command::lifecycle::reovim_cmd_expression_locked;
 use crate::command::lifecycle::reovim_cmd_sleep;
-use crate::command::lines::reovim_cmd_loop_line;
 use crate::command::lookup::reovim_cmd_get_argt;
 use crate::command::lookup::reovim_cmd_get_cmdidx;
 use crate::command::lookup::reovim_cmd_get_name;
@@ -1816,7 +1805,6 @@ pub use crate::command::files::{
     reovim_get_pressedreturn as get_pressedreturn, reovim_set_pressedreturn as set_pressedreturn,
 };
 pub use crate::command::lifecycle::reovim_cmd_expression_locked as expr_map_locked;
-use crate::command::lines::reovim_cmd_loop_line as get_loop_line;
 pub use crate::command::lookup::{
     reovim_cmd_get_argt as excmd_get_argt, reovim_cmd_get_cmdidx as excmd_get_cmdidx,
     reovim_cmd_get_name as get_command_name,

@@ -96,9 +96,7 @@ pub fn run_command(text: &CStr) -> i32 {
 }
 /// Runs the Ex commands in `text` with the `DOCMD_` flags `flags`.
 pub(crate) fn run_command_with(text: &CStr, flags: i32) -> i32 {
-    let line = text.as_ptr().cast_mut().cast();
-    // SAFETY: `text` is NUL-terminated and not written to; there is no getter to read more lines.
-    unsafe { super::commandline::do_cmdline(line, None, ptr::null_mut(), flags) }
+    super::commandline::run_lines(Some(text), None, flags)
 }
 /// # Safety
 /// Message/argument are terminated; the returned error buffer is shared Native storage.

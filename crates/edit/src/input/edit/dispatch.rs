@@ -35,15 +35,7 @@ fn command() {
 }
 #[inline]
 fn quickfix(text: &core::ffi::CStr) -> i32 {
-    // SAFETY: `text` is a valid NUL-terminated ex command string; editor command loop is live.
-    unsafe {
-        crate::command::commandline::reovim_do_cmdline(
-            text.as_ptr().cast_mut().cast(),
-            None,
-            core::ptr::null_mut(),
-            QUICKFIX_FLAGS,
-        )
-    }
+    crate::command::commandline::run_lines(Some(text), None, QUICKFIX_FLAGS)
 }
 // Like Native getcmdkeycmd, this getter is neither source/function/autocmd/loop input.
 // Its cookie borrows the process-lifetime input Host and is not retained after do_cmdline.

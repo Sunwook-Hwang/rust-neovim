@@ -1,11 +1,7 @@
 //! Ex Normal execution, saved typeahead and debugger state on Native-owned storage.
 use super::{
-    arguments::check_nextcmd_offset,
-    ex_docmd_retired::normal_native as native,
-    filename::filename_error_cstr,
-    lifecycle::reovim_cmd_expression_locked,
-    lines::{Getter, innermost_source},
-    ranges::Exarg,
+    arguments::check_nextcmd_offset, ex_docmd_retired::normal_native as native,
+    filename::filename_error_cstr, lifecycle::reovim_cmd_expression_locked, ranges::Exarg,
 };
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::value::abi_types::OperatorArguments;
@@ -19,6 +15,7 @@ use core::{
     ptr,
 };
 use native::id;
+use reovim_base::line_source::{LineSource, SourceKind};
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{buf, win};
 
@@ -562,13 +559,11 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) 
         reovim_base::editor_globals::adjust_no_wait_return(-1);
     }
 }
-/// # Safety
-/// `cookie` belongs to `getter`, the line getter of the running source.
-pub(crate) unsafe fn reovim_ex_profile_command(
+/// Counts the command `ex` in the profile of the script or function that runs.
+pub(super) fn reovim_ex_profile_command(
     ex: &Exarg,
     cstack: &crate::ex_eval::conditionals::ConditionalStack,
-    getter: Option<Getter>,
-    cookie: *mut c_void,
+    source: Option<&dyn LineSource>,
 ) {
     if reovim_base::editor_globals::do_profiling() != id(9) {
         return;
@@ -577,14 +572,14 @@ pub(crate) unsafe fn reovim_ex_profile_command(
         || reovim_base::editor_globals::got_int()
         || reovim_base::editor_globals::did_throw();
     if should_profile_command(ex.cmdidx, ex.skip != 0, cstack, exc_aborting) {
-        let getter = getter.map_or(ptr::null(), |f| f as *const c_void);
-        // SAFETY: `cookie` belongs to `getter`, as the caller guarantees.
-        let (source, cookie) = unsafe { innermost_source(getter, cookie) };
-        if source == native::function_getter() {
-            // SAFETY: `cookie` is the active function getter cookie for `func_line_exec`.
-            unsafe { super::ex_docmd_retired::func_line_exec(cookie) };
-        } else if source == native::source_getter() {
-            super::ex_docmd_retired::script_line_exec();
+        match source.map(LineSource::kind) {
+            Some(SourceKind::Function) => {
+                let call = source.map_or(ptr::null_mut(), |s| s.cookie().of(SourceKind::Function));
+                // SAFETY: It is null or the call that runs.
+                unsafe { super::ex_docmd_retired::func_line_exec(call) };
+            }
+            Some(SourceKind::Script) => super::ex_docmd_retired::script_line_exec(),
+            _ => {}
         }
     }
 }

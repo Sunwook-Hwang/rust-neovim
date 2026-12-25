@@ -10,30 +10,29 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::line_source::BodyState;
-use reovim_command::command::{commandline::source_getter, lines::innermost_source};
+use reovim_base::line_source::{BodyState, LineSource, SourceKind};
+use reovim_command::command::lines::{command_source, source_of_getter};
 /// What the line loop keeps about the script that `cookie` reads.
 pub(crate) fn script_state(cookie: *mut c_void) -> *const BodyState {
     // SAFETY: `cookie` points to a valid `Cookie`.
     unsafe { &raw const (*cookie.cast::<Cookie>()).state }
 }
 pub(crate) fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_void) -> i32 {
-    if getter.is_some_and(|g| core::ptr::eq(g as *const c_void, source_getter())) {
-        // SAFETY: `cookie` points to a valid `Cookie` when `getter` is `source_getter`.
-        unsafe { (*cookie.cast::<Cookie>()).line }
-    } else {
-        retired::exestack_top(None).map_or(0, |(line, _)| line)
-    }
+    // SAFETY: Callers pass the pair of a running command.
+    getter
+        .and_then(|getter| unsafe { source_of_getter(getter as *const c_void, cookie) })
+        .and_then(LineSource::line_number)
+        .unwrap_or_else(|| retired::exestack_top(None).map_or(0, |(line, _)| line))
 }
-/// Returns the innermost script `Cookie` pointer if `e` is sourcing a script, or `None`.
+/// The reader of the script that `e` is a command of.
 pub(super) fn source_cookie(e: &Exarg) -> Option<*mut c_void> {
-    // SAFETY: `e` has the `(ea_getline, cookie)` pair of a running command.
-    let (getter, cookie) = unsafe { innermost_source(e.ea_getline, e.cookie) };
-    (getter == source_getter()).then_some(cookie)
+    let cookie = command_source(e)?.cookie();
+    (cookie.kind() == SourceKind::Script).then(|| cookie.as_ptr())
 }
 pub(crate) fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
-    // SAFETY: `e` points to a valid `Exarg`.
-    unsafe { i32::from(source_cookie(&*e).is_some()) }
+    // SAFETY: `e` is the record of a running command.
+    let source = command_source(unsafe { &*e });
+    i32::from(source.is_some_and(|source| source.kind() == SourceKind::Script))
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LineContinuation<'a> {
@@ -112,7 +111,7 @@ pub(super) fn buffer_lines(cookie: &mut super::engine::Cookie) -> &mut GArray {
 pub(super) fn start_buffer(cookie: &mut super::engine::Cookie, first: i32) {
     cookie.buffer_line = 0;
     cookie.from_memory = true;
-    cookie.line = first;
+    cookie.state.line.set(first);
 }
 
 pub(super) fn set_finished(cookie: &super::engine::Cookie, value: bool) {

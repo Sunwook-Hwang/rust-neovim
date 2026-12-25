@@ -20,7 +20,7 @@ use core::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use crate::allocation::{xfree, xmemdupz};
+use crate::allocation::xfree;
 
 /// Number of live [`OptionTextRef`]s, over all options and threads.
 static READERS: AtomicUsize = AtomicUsize::new(0);
@@ -56,10 +56,9 @@ pub struct OptionText(AtomicPtr<u8>);
 impl OptionText {
     /// A heap copy of `text`. C readers see it up to the first NUL.
     pub fn copy_of(text: &[u8]) -> Self {
-        // SAFETY: `text` is readable for its length; the copy gets a terminating NUL.
-        Self(AtomicPtr::new(unsafe {
-            xmemdupz(text.as_ptr().cast(), text.len())
-        }))
+        Self(AtomicPtr::new(
+            crate::line_source::SourceLine::copy_of(text).into_raw(),
+        ))
     }
 
     /// The shared empty text that C uses for "not set".
