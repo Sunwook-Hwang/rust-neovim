@@ -21,7 +21,7 @@ use crate::upcalls_l6_ui::{
 use crate::{
     allocation::{
         Arena, Block, reovim_arena_finish, reovim_arena_mem_free, reovim_arena_strdup,
-        reovim_xfree, reovim_xmalloc, reovim_xrealloc,
+        reovim_xfree, reovim_xmalloc,
     },
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
@@ -34,6 +34,7 @@ use core::{
     fmt::{self, Write},
     mem, ptr,
 };
+use std::rc::Rc;
 type Channel = *mut c_void;
 const EMPTY: Object = Object {
     kind: 0,
@@ -72,39 +73,12 @@ impl Frame {
     }
 }
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Frames {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut *mut Frame,
-}
-impl Frames {
-    #[inline]
-    pub const fn empty() -> Self {
-        Self {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        }
-    }
-
-    #[inline]
-    pub const fn is_empty(&self) -> bool {
-        self.size == 0
-    }
-
-    #[inline]
-    fn pop_one(&mut self) {
-        self.size = self.size.saturating_sub(1);
-    }
-}
-#[repr(C)]
 pub struct State {
     pub closed: bool,
     pub unpacker: *mut unpacker::Unpacker,
     pub ui: *mut c_void,
     pub next_request: u32,
-    pub frames: Frames,
+    pub frames: Cell<Vec<Rc<Frame>>>,
     pub info: Dict,
     pub client: i32,
 }
@@ -116,10 +90,23 @@ impl State {
             unpacker: ptr::null_mut(),
             ui: ptr::null_mut(),
             next_request: 0,
-            frames: Frames::empty(),
+            frames: Cell::new(Vec::new()),
             info: empty_dict(),
             client: 0,
         }
+    }
+
+    #[inline]
+    fn with_frames<R>(&self, f: impl FnOnce(&mut Vec<Rc<Frame>>) -> R) -> R {
+        let mut frames = self.frames.take();
+        let out = f(&mut frames);
+        self.frames.set(frames);
+        out
+    }
+
+    #[inline]
+    fn find_frame(&self, request: u32) -> Option<Rc<Frame>> {
+        self.with_frames(|f| f.iter().rev().find(|fr| fr.request == request).cloned())
     }
 }
 const _: () = {
@@ -183,12 +170,6 @@ pub(crate) fn client_type_from_bytes(name: &[u8]) -> i32 {
 pub(crate) fn next_request_id(current: u32) -> (u32, u32) {
     let request = current.max(1);
     (request, request.wrapping_add(1))
-}
-
-/// Computes the next frame-stack capacity when growing an RPC channel's call stack.
-#[inline]
-pub(crate) fn next_frame_capacity(current: usize) -> usize {
-    if current == 0 { 2 } else { current * 2 }
 }
 
 /// Returns the 2-byte msgpack-rpc framing prefix for a request (`request != 0`)
@@ -417,7 +398,7 @@ pub(crate) fn start(ch: Channel) {
                 unpacker,
                 ui: ch_ref.rpc.ui,
                 next_request: 1,
-                frames: Frames::empty(),
+                frames: Cell::new(Vec::new()),
                 info: empty_dict(),
                 client: ch_ref.rpc.client,
             };
@@ -485,31 +466,11 @@ pub(crate) fn send_call(
         });
         let method = opt_cstr(name);
         serialize_request(core::slice::from_ref(&ch), request, method, args);
-        let mut frame = Frame::pending(request);
-        let frame_ptr = &raw mut frame;
-        let (mut items, mut size, mut capacity) = live.with(|ch_ref| {
-            (
-                ch_ref.rpc.frames.items,
-                ch_ref.rpc.frames.size,
-                ch_ref.rpc.frames.capacity,
-            )
-        });
-        if size == capacity {
-            capacity = next_frame_capacity(capacity);
-            items = reovim_xrealloc(items.cast(), capacity * mem::size_of::<*mut Frame>()).cast();
-        }
-        items.add(size).write(frame_ptr);
-        size += 1;
-        live.with_mut(|ch_ref| {
-            ch_ref.rpc.frames = Frames {
-                size,
-                capacity,
-                items,
-            };
-        });
+        let frame = Rc::new(Frame::pending(request));
+        live.with(|ch_ref| ch_ref.rpc.with_frames(|f| f.push(Rc::clone(&frame))));
         loop {
             let (closed, events) = live.with(|ch_ref| (ch_ref.rpc.closed, ch_ref.events));
-            if (*frame_ptr).returned.get() || closed {
+            if frame.returned.get() || closed {
                 break;
             }
             if !events.is_null() && !q::reovim_multiqueue_empty(events) {
@@ -518,7 +479,7 @@ pub(crate) fn send_call(
                 super::loop_state::reovim_event_loop_loop_poll_events(retired::main_loop_ptr(), -1);
             }
         }
-        live.with_mut(|ch_ref| ch_ref.rpc.frames.pop_one());
+        live.with(|ch_ref| ch_ref.rpc.with_frames(|f| f.pop()));
         if !frame.returned.get() {
             invalid(&mut *err, channel_id);
             channel::decref(ch);
@@ -591,20 +552,6 @@ unsafe extern "C" fn receive(
     channel::decref(ch);
     consumed
 }
-fn find_frame(frames: &Frames, request: u32) -> *mut Frame {
-    if frames.items.is_null() || frames.size == 0 {
-        return ptr::null_mut();
-    }
-    // SAFETY: `frames.items` points to `frames.size` valid `Frame*` entries on the active call stack.
-    unsafe {
-        core::slice::from_raw_parts(frames.items, frames.size)
-            .iter()
-            .rev()
-            .copied()
-            .find(|&f| (*f).request == request)
-            .unwrap_or(ptr::null_mut())
-    }
-}
 fn parse(live: LiveChannel<'_>) {
     let p = live.with(|c| c.rpc.unpacker);
     // SAFETY: `live` is a live RPC `Channel` with an initialized unpacker `p`.
@@ -626,19 +573,16 @@ fn parse(live: LiveChannel<'_>) {
                 }
                 UnpackedKind::Response => {
                     let req_id = (*p).request;
-                    let (ch_id, client, frames) =
-                        live.with(|ch_ref| (ch_ref.id, ch_ref.rpc.client, ch_ref.rpc.frames));
-                    let frame = if client == ClientType::MsgpackRpc as i32 {
-                        find_frame(&frames, req_id)
-                    } else if !frames.items.is_null() && frames.size > 0 {
-                        core::slice::from_raw_parts(frames.items, frames.size)
-                            .last()
-                            .copied()
-                            .unwrap_or(ptr::null_mut())
-                    } else {
-                        ptr::null_mut()
-                    };
-                    if frame.is_null() || (*p).request != (*frame).request {
+                    let (ch_id, client, frame) = live.with(|ch_ref| {
+                        let client = ch_ref.rpc.client;
+                        let frame = if client == ClientType::MsgpackRpc as i32 {
+                            ch_ref.rpc.find_frame(req_id)
+                        } else {
+                            ch_ref.rpc.with_frames(|f| f.last().cloned())
+                        };
+                        (ch_ref.id, client, frame)
+                    });
+                    let Some(frame) = frame.filter(|f| f.request == req_id) else {
                         let mut msg = Message::new();
                         let _ = write!(
                             msg,
@@ -648,10 +592,10 @@ fn parse(live: LiveChannel<'_>) {
                         );
                         close_error(live, Some(msg.as_cstr()), 4);
                         return;
-                    }
+                    };
                     let errored = (*p).error.kind != 0;
                     let result = if errored { (*p).error } else { (*p).result };
-                    (*frame).complete(errored, result, reovim_arena_finish(&raw mut (*p).arena));
+                    frame.complete(errored, result, reovim_arena_finish(&raw mut (*p).arena));
                 }
                 UnpackedKind::RequestOrNotify => {
                     if (*p).result.kind != API_ARRAY {
@@ -903,37 +847,36 @@ pub(crate) fn free(ch: Channel) {
     // SAFETY: `ch` is an RPC `Channel` being destroyed with zero remaining references.
     unsafe {
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
-        let (unpacker, frames_items, info) = live.with_mut(|c| {
+        let (unpacker, info) = live.with_mut(|c| {
             let unpacker = mem::replace(&mut c.rpc.unpacker, ptr::null_mut());
-            let frames_items = mem::replace(&mut c.rpc.frames, Frames::empty()).items;
+            let _ = c.rpc.frames.take();
             let info = mem::replace(&mut c.rpc.info, empty_dict());
-            (unpacker, frames_items, info)
+            (unpacker, info)
         });
         if !unpacker.is_null() {
             unpacker::reovim_unpacker_teardown(unpacker);
             drop(Box::from_raw(unpacker));
         }
-        reovim_xfree(frames_items.cast());
         reovim_api_api_free_dict_native(info);
     }
 }
 fn close_error(live: LiveChannel<'_>, message: Option<&CStr>, level: i32) {
-    let (ch_id, frames_items, frames_size, unpacker) =
-        live.with(|c| (c.id, c.rpc.frames.items, c.rpc.frames.size, c.rpc.unpacker));
-    if !frames_items.is_null() && frames_size > 0 {
+    let (ch_id, frames, unpacker) =
+        live.with(|c| (c.id, c.rpc.with_frames(|f| f.clone()), c.rpc.unpacker));
+    if !frames.is_empty() {
         let value = string(message);
-        // SAFETY: `frames_items` holds `frames_size` live `Frame*` entries and `unpacker` is initialized.
+        // SAFETY: `unpacker` is initialized on this live RPC channel.
         unsafe {
             let arena = ptr::addr_of_mut!((*unpacker).arena);
-            for &frame in core::slice::from_raw_parts(frames_items, frames_size) {
-                if (*frame).returned.get() {
+            for frame in frames {
+                if frame.returned.get() {
                     continue;
                 }
                 let data = match message {
                     Some(s) if !s.is_empty() => reovim_arena_strdup(arena, s.as_ptr().cast()),
                     _ => c"".as_ptr().cast_mut().cast(),
                 };
-                (*frame).complete(
+                frame.complete(
                     true,
                     obj_string(String {
                         data,
@@ -1176,25 +1119,19 @@ mod tests {
         assert_eq!(next_request_id(1), (1, 2));
         assert_eq!(next_request_id(u32::MAX), (u32::MAX, 0));
 
-        assert_eq!(next_frame_capacity(0), 2);
-        assert_eq!(next_frame_capacity(2), 4);
-        assert_eq!(next_frame_capacity(8), 16);
-
         assert_eq!(request_header_bytes(1), [0x94, 0]);
         assert_eq!(request_header_bytes(0), [0x93, 2]);
 
         assert_eq!(close_error_log_level(retired::UV_EPIPE), 2);
         assert_eq!(close_error_log_level(retired::UV_EPIPE - 1), 4);
 
-        let mut frames = Frames::empty();
-        assert!(frames.is_empty());
-        assert_eq!(frames.capacity, 0);
-        assert!(frames.items.is_null());
-        assert!(find_frame(&frames, 1).is_null());
-        frames.size = 1;
-        frames.pop_one();
-        assert!(frames.is_empty());
-        let pending = Frame::pending(7);
+        let state = State::empty();
+        assert!(state.find_frame(1).is_none());
+        let pending = Rc::new(Frame::pending(7));
+        state.with_frames(|f| f.push(Rc::clone(&pending)));
+        assert_eq!(state.find_frame(7).map(|f| f.request), Some(7));
+        state.with_frames(|f| f.pop());
+        assert!(state.find_frame(7).is_none());
         assert_eq!(pending.request, 7);
         assert!(!pending.returned.get());
         assert!(!pending.errored.get());
