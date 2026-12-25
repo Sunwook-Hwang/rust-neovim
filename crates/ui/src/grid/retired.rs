@@ -165,7 +165,7 @@ entry!("grid_clear_line",entry_grid_clear_line,(grid:*mut Grid,off:usize,width:i
     abi::reovim_grid_grid_clear_line(grid,off,width,valid));
 entry!("grid_invalidate",entry_grid_invalidate,(grid:*mut Grid)->(),abi::reovim_grid_grid_invalidate(grid));
 entry!("grid_getchar",entry_grid_getchar,(grid:*mut Grid,row:i32,col:i32,attrp:*mut i32)->u32,
-    abi::reovim_grid_grid_getchar(grid,row,col,attrp));
+    controller::grid_getchar(&*grid, row, col, attrp.as_mut()));
 entry!("grid_line_start",entry_grid_line_start,(view:*mut View,row:i32)->(),
     abi::reovim_grid_grid_line_start(view,row));
 entry!("screengrid_line_start",entry_screengrid_line_start,(grid:*mut Grid,row:i32,col:i32)->(),

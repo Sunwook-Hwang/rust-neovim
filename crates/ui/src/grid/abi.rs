@@ -31,7 +31,6 @@ pub unsafe extern "C" fn reovim_grid_grid_line_start(view: *mut View, row: i32) 
     }
 }
 pub use super::grid_clear_line as reovim_grid_grid_clear_line;
-pub use super::grid_getchar as reovim_grid_grid_getchar;
 pub use super::grid_invalidate as reovim_grid_grid_invalidate;
 /// Returns the ASCII byte of `sc`, or `0` if non-ASCII.
 pub fn reovim_grid_schar_get_ascii(sc: u32) -> i8 {

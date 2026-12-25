@@ -1130,15 +1130,15 @@ pub unsafe extern "C" fn grid_invalidate(g: *mut Grid) {
         planes.invalidate_attrs();
     }
 }
-/// # Safety
-/// Arguments retain the corresponding Native grid controller contract.
-pub unsafe extern "C" fn grid_getchar(g: *mut Grid, row: i32, col: i32, attr: *mut i32) -> u32 {
-    // SAFETY: Caller guarantees `g` is a live `Grid` and `attr` is writable if non-null.
-    let (planes, attr_out) = unsafe { (borrow_grid_planes_ref(&*g), attr.as_mut()) };
-    let Some((ch, a)) = planes.and_then(|p| p.read_cell(row, col)) else {
+/// Returns the screen character at `(row, col)` in `g`, writing its attribute to `attr` if
+/// present, or `0` when out of bounds or unallocated.
+pub(crate) fn grid_getchar(g: &Grid, row: i32, col: i32, attr: Option<&mut i32>) -> u32 {
+    // SAFETY: `g` is a live `Grid` on the main editor thread.
+    let Some((ch, a)) = unsafe { borrow_grid_planes_ref(g) }.and_then(|p| p.read_cell(row, col))
+    else {
         return 0;
     };
-    if let Some(slot) = attr_out {
+    if let Some(slot) = attr {
         *slot = a;
     }
     ch
