@@ -36,7 +36,7 @@ pub unsafe extern "C-unwind" fn nvim_ui_term_event(
         let Some(&response) = helpers::expect_string(&value, c"termresponse", &mut *error) else {
             return;
         };
-        crate::value::expression::evaluator::reovim_set_vim_var_string(
+        crate::value::expression::evaluator::vars::retired::set_vim_var_string(
             VV_TERMRESPONSE,
             response.data,
             response.size as isize,

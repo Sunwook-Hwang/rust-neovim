@@ -85,7 +85,7 @@ use crate::value::expression::evaluator::reovim_restore_vimvar as restore_vimvar
 use crate::value::expression::evaluator::reovim_var_check_fixed as var_check_fixed;
 use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;
-use crate::value::expression::evaluator::vars::reovim_vars_set_number as set_vim_var_nr;
+use crate::value::expression::evaluator::vars::set_vim_number as set_vim_var_nr;
 
 /// `aucmdwin_T`: `{ win_T *auc_win; bool auc_win_used; }`.
 #[repr(C)]
@@ -444,8 +444,7 @@ pub(crate) unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
     }
 }
 pub(crate) fn reovim_system_shell_error(status: i64) {
-    // SAFETY: Sets `v:shell_error` on the editor main thread.
-    unsafe { set_vim_var_nr(VV_SHELL_ERROR, status) }
+    set_vim_var_nr(VV_SHELL_ERROR, status);
 }
 
 /// `static inline bool proc_is_stopped(Proc *proc)` (event/proc.h):

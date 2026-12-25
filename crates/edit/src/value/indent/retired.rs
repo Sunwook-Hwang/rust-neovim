@@ -177,8 +177,7 @@ pub(super) extern "C" fn native_edit_insecure() -> bool {
     unsafe { was_set_insecurely(curwin(), OPT_INDENTEXPR, OPT_LOCAL) != 0 }
 }
 pub(super) extern "C" fn native_edit_set_lnum(n: i64) {
-    // SAFETY: Single-threaded editor runtime; `v:lnum` is a valid vimvar slot.
-    unsafe { set_vim_var_nr(VV_LNUM, n) }
+    set_vim_var_nr(VV_LNUM, n);
 }
 pub(crate) extern "C" fn native_edit_findmatch(c: i32) -> *mut Position {
     // SAFETY: Single-threaded editor runtime; `findmatch` accepts null start position.

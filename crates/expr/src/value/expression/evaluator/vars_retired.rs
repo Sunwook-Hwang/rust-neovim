@@ -262,7 +262,8 @@ static msgpack_type_names: [SyncConstU8; 8] = [
 pub use crate::value::abi_types::eval_msgpack_type_lists;
 
 static reovim_variable_indices: [i32; 6] = [32, 30, 31, 2, 0, 1];
-static reovim_vars_option_reset: [i32; 6] = [62, 63, 64, 65, 66, 67];
+/// `v:option_new` to `v:option_type`.
+pub(super) const OPTION_VARIABLES: [i32; 6] = [62, 63, 64, 65, 66, 67];
 static reovim_vars_init_indices: [i32; 12] = [8, 86, 96, 61, 85, 68, 106, 72, 73, 74, 92, 87];
 static reovim_vars_init_seeds: [InitSeed; 16] = [
     InitSeed {
@@ -361,6 +362,17 @@ fn script_item_slot(id: i32) -> *mut *mut ScriptVars {
 pub(crate) fn reovim_evaluator_script_dict(id: i32) -> *mut Dict {
     // SAFETY: `script_item_slot(id)` points to an initialized `ScriptVars` entry.
     unsafe { ptr::addr_of_mut!((**script_item_slot(id)).dict) }
+}
+
+/// The `s:` dictionary of the running script, null outside a script.
+pub(super) fn current_script_dict() -> *mut Dict {
+    // SAFETY: a global of the editor thread, read once.
+    let id = unsafe { (*var_runtime_host::script_context()).id };
+    if id > 0 && id <= reovim_gc_script_count() {
+        reovim_evaluator_script_dict(id)
+    } else {
+        ptr::null_mut()
+    }
 }
 
 pub(crate) fn reovim_evaluator_resolve_context() {
@@ -637,10 +649,6 @@ pub mod var_runtime_host {
         VIMVARS.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
-    pub(crate) fn reset_indices() -> *const i32 {
-        (&raw const reovim_vars_option_reset).cast()
-    }
-    #[inline(always)]
     pub(crate) fn locals_used() -> *mut *mut bool {
         super::super::super::retired::eval_lavars_used_ptr()
     }
@@ -735,9 +743,19 @@ pub unsafe extern "C-unwind" fn ex_let(command: *mut crate::value::abi_types::Ex
 /// `set_vim_var_string()`: stores a copy of a text in a `v:` variable.
 ///
 /// # Safety
-/// `index` is the index of a `v:` variable; `string` is null, a C string, or readable for `len` bytes.
+/// `string` is null, a C string when `len` is -1, or readable up to its first NUL or `len` bytes.
 #[unsafe(export_name = "set_vim_var_string")]
 pub unsafe extern "C-unwind" fn set_vim_var_string(index: i32, string: *const u8, len: isize) {
-    // SAFETY: the caller's contract is that of the callee.
-    unsafe { super::super::reovim_set_vim_var_string(index, string, len) }
+    let text = (!string.is_null()).then(|| {
+        // SAFETY: the caller's contract.
+        unsafe {
+            let length = if len == -1 {
+                crate::value::garray::string_len(string)
+            } else {
+                crate::ffi::libc_ext::strnlen(string.cast(), len as usize)
+            };
+            core::slice::from_raw_parts(string, length)
+        }
+    });
+    super::set_vim_string(index, text);
 }

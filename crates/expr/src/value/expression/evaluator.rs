@@ -2657,23 +2657,6 @@ unsafe fn tv_list_unlet_range(
         list_remove_items(list, begin, last);
     }
 }
-evaluation!(set_vim_var_string, reovim_set_vim_var_string, (_e, index: i32, string: *const u8, len: isize) -> (), {
-    // SAFETY: old ownership clears before duplication; explicit length matches xstrndup's NUL bound.
-    unsafe {
-        let tv = &mut (*eval_host::variable_slot(index)).value;
-        TypvalMut::from_mut(tv).clear();
-        tv.set_payload(TypedPayload::Text(if string.is_null() {
-            ptr::null_mut()
-        } else {
-            let n = if len == -1 {
-                garray::string_len(string)
-            } else {
-                crate::ffi::libc_ext::strnlen(string.cast(), len as usize)
-            };
-            duplicate(string, n)
-        }));
-    }
-});
 evaluation!(set_vim_var_list, reovim_set_vim_var_list, (_e, index: i32, list: *mut List) -> (), {
     // SAFETY: references are changed in C order, including self-assignment behavior.
     unsafe {
@@ -5559,7 +5542,7 @@ pub mod eval_host {
 pub mod direct {
     pub use super::{
         next_copy_id as get_copy_id, reovim_set_vim_var_list as set_vim_var_list,
-        reovim_set_vim_var_string as set_vim_var_string,
+        vars::retired::set_vim_var_string,
     };
 }
 #[cfg(test)]

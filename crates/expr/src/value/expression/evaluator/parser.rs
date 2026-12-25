@@ -563,8 +563,7 @@ pub(super) fn variable_value(
 }
 /// Tells the lambda being parsed, if any, that its body names this variable or function.
 fn note_local_use(text: &CStr, len: usize) {
-    // SAFETY: `text` is NUL-terminated and at least `len` bytes long.
-    unsafe { vars::reovim_vars_check(text.as_ptr().cast(), len) };
+    vars::note_local_use(text, len);
 }
 /// Calls the function `name` with the arguments at the cursor; `base` is a method's receiver.
 fn eval_func(
@@ -1411,7 +1410,7 @@ parser!(get_v_event, (e, saved: *mut SavedEvent) -> *mut Dict, {
     // SAFETY: `saved` is a writable `SavedEvent`; `v:event` dict is initialized by runtime.
     unsafe {
         let _ = e;
-        let event = vars::reovim_vars_get_dict(*super::vars::retired::var_runtime_host::init_indices().add(4));
+        let event = vars::vim_var_dict(*super::vars::retired::var_runtime_host::init_indices().add(4));
         let table = ptr::addr_of_mut!((*event).table);
         (*saved).saved = (*table).used > 0;
         if (*saved).saved {

@@ -1639,7 +1639,7 @@ fn build_statuscol_str(
 ) -> i32 {
     // SAFETY: Statusline variable and builder APIs run on the main editor thread with valid `buffer`.
     unsafe {
-        crate::value::expression::evaluator::vars::reovim_vars_set_number(
+        crate::value::expression::evaluator::vars::set_vim_number(
             crate::statusline::status_hf::virtual_line_variable(),
             virtual_line,
         );

@@ -698,17 +698,14 @@ pub fn reovim_comp_col() {
     let status = crate::value::window::reovim_last_stl_height(false) > 0;
     let ru_wid = reovim_base::editor_globals::ru_wid();
     let columns = host::columns_val();
-    // SAFETY: Screen showcmd and echo space globals are live on the main editor thread.
-    let (sc_col, ru_col) = unsafe {
-        let showcmd_last = reovim_base::option_values::SHOWCMD.get()
-            && reovim_base::option_values::SHOWCMDLOC.first_byte() == b'l';
-        let cols = compute_ruler_and_showcmd_cols(columns, ruler, ru_wid, showcmd_last, status);
-        crate::value::expression::evaluator::vars::reovim_vars_set_number(
-            ECHO_SPACE_INDEX,
-            (cols.0 - 1) as i64,
-        );
-        cols
-    };
+    let showcmd_last = reovim_base::option_values::SHOWCMD.get()
+        && reovim_base::option_values::SHOWCMDLOC.first_byte() == b'l';
+    let (sc_col, ru_col) =
+        compute_ruler_and_showcmd_cols(columns, ruler, ru_wid, showcmd_last, status);
+    crate::value::expression::evaluator::vars::set_vim_number(
+        ECHO_SPACE_INDEX,
+        (sc_col - 1) as i64,
+    );
     reovim_base::editor_globals::set_sc_col(sc_col);
     reovim_base::editor_globals::set_ru_col(ru_col);
 }

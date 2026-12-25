@@ -731,7 +731,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(command: *mut u8, 
         let Some(formatted) = format_swapcommand(cmd_bytes, line) else {
             return false;
         };
-        crate::value::expression::evaluator::reovim_set_vim_var_string(
+        crate::value::expression::evaluator::vars::retired::set_vim_var_string(
             id(10),
             formatted.as_ptr(),
             (formatted.len() - 1) as isize,

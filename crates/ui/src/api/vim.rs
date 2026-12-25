@@ -2288,15 +2288,15 @@ fn eval_statusline(
                 win_live.read(win::CURSOR).line,
                 &vim_hf::statusline_groups(),
             );
-            crate::value::expression::evaluator::vars::reovim_vars_set_number(
+            crate::value::expression::evaluator::vars::set_vim_number(
                 crate::statusline::status_hf::line_variable(),
                 line as i64,
             );
-            crate::value::expression::evaluator::vars::reovim_vars_set_number(
+            crate::value::expression::evaluator::vars::set_vim_number(
                 crate::statusline::status_hf::relative_line_variable(),
                 (crate::cursor::reovim_get_cursor_rel_lnum(win, line) as i64).abs(),
             );
-            crate::value::expression::evaluator::vars::reovim_vars_set_number(
+            crate::value::expression::evaluator::vars::set_vim_number(
                 crate::statusline::status_hf::virtual_line_variable(),
                 0,
             );

@@ -4397,21 +4397,14 @@ function!(get_user_func_name,reovim_user_get_user_func_name,(context:&reovim_bas
         fn_host::io_buffer()
     }
 });
-function!(list_func_vars,reovim_user_list_func_vars,(first:*mut i32)->(),{
+/// Lists the local variables of the running function.
+pub(super) fn list_func_vars(first: &mut i32) {
     with_current_call(|fc| {
         if fc.locals.refs > 0 {
-            // SAFETY: `fc.locals.table` is a valid local `HashTable` and `first` is a valid `*mut i32`.
-            unsafe {
-                vars::reovim_vars_list_table(
-                    &raw mut fc.locals.table,
-                    c"l:".as_ptr().cast(),
-                    0,
-                    first,
-                );
-            }
+            vars::list_dict_vars(&fc.locals, c"l:", false, first);
         }
     });
-});
+}
 
 pub mod direct {
     pub(crate) use super::{

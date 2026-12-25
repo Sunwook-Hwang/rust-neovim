@@ -180,7 +180,7 @@ pub(crate) mod host {
         }
     }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as cursor;
-    pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_number as set_variable;
+    pub(crate) use crate::value::expression::evaluator::vars::set_vim_number as set_variable;
 }
 
 use crate::ffi::libc_ext::fputc;
@@ -1276,8 +1276,7 @@ fn getchar_common(
         host::busy(false);
     }
     for variable in buffer_hf::mouse_variables() {
-        // SAFETY: `variable` is one of the `v:mouse_` variables.
-        unsafe { host::set_variable(variable, 0) };
+        host::set_variable(variable, 0);
     }
     if number != 0 && (!allow_number || number < 0 || reovim_base::editor_globals::mod_mask() != 0)
     {
@@ -1326,8 +1325,7 @@ fn getchar_common(
                         i64::from(line),
                         i64::from(column + 1),
                     ]) {
-                        // SAFETY: as above.
-                        unsafe { host::set_variable(variable, value) };
+                        host::set_variable(variable, value);
                     }
                 }
             }

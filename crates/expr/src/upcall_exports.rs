@@ -53,7 +53,7 @@ e!(reovim_upcall_l4e_x_func_tbl_get, () -> *mut HashTable, eu::reovim_user_func_
 e!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
 e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eu::reovim_user_do_return(cmd, reanimate, is_cmd, value));
 e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: &reovim_base::expand::Expand, idx: N) -> *mut u8, eu::reovim_user_get_user_func_name(ctx, idx));
-e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::reovim_vars_set_char(c));
+e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::set_vim_char(c));
 e!(reovim_upcall_l4e_x_get_user_var_name, (expand: &reovim_base::expand::Expand, idx: N) -> *mut u8, evv::reovim_vars_complete(expand, idx));
 e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand),
     ee::debugger::ex_breakadd(reovim_features::ex_command::ExCommand::new(&mut *eap.cast())));
@@ -189,10 +189,10 @@ mod c6b {
     e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, ev::get_vim_var_str(a));
     e!(reovim_upcall_l4e_v_get_list, (a: N) -> *mut crate::value::List, ev::get_vim_var_list(a));
     e!(reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
-    e!(reovim_upcall_l4e_v_set_str, (a: N, b: U, c: isize), ee::reovim_set_vim_var_string(a, b, c));
-    e!(reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::reovim_vars_set_type(a, b));
-    e!(reovim_upcall_l4e_v_set_tv, (a: N, b: *mut crate::value::Value), ev::reovim_vars_set_value(a, b));
-    e!(reovim_upcall_l4e_v_set_char, (a: N), ev::reovim_vars_set_char(a));
+    e!(reovim_upcall_l4e_v_set_str, (a: N, b: U, c: isize), ev::retired::set_vim_var_string(a, b, c));
+    e!(reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::set_vim_type(a, b));
+    e!(reovim_upcall_l4e_v_set_tv, (a: N, b: *mut crate::value::Value), ev::set_vim_value(a, &*b));
+    e!(reovim_upcall_l4e_v_set_char, (a: N), ev::set_vim_char(a));
     e!(reovim_upcall_l4e_v_clear, (a: *mut crate::hashtab::HashTable), ev::reovim_vars_clear(a));
     e!(reovim_upcall_l4e_v_unref_dict, (a: *mut crate::value::Dict), ev::reovim_vars_unref_dict(a));
     e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::reovim_vars_diff(a, b, c));
@@ -202,7 +202,7 @@ mod c6b {
     e!(
         reovim_upcall_l4e_v_reset_options,
         (),
-        ev::reovim_vars_reset_options()
+        ev::reset_option_variables()
     );
     e!(reovim_upcall_l4e_v_heredoc, (a: V, b: *mut u8, c: B) -> *mut crate::value::List, ev::reovim_vars_heredoc(a.cast(), b, c));
     e!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict, ev::reovim_vars_get_global_dict());

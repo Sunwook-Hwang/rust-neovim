@@ -468,7 +468,7 @@ pub(crate) mod host {
         }
     }
     pub(crate) use crate::input::prompt::prompt_hf::translate;
-    pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_char as set_character;
+    pub(crate) use crate::value::expression::evaluator::vars::set_vim_char as set_character;
     pub(crate) fn warn_mapping(from: &[u8], to: &[u8]) {
         // SAFETY: `io_buffer()` has `IO_CAPACITY` bytes on the main thread, and nothing else uses it until the warning is shown.
         unsafe {

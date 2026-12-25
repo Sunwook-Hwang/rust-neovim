@@ -624,8 +624,8 @@ export!(reovim_build_statuscol_str, (win: *mut c_void, line: i32, relative: i32,
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
     let fill_click = relative >= 0 && (*column).width > 0 && line == win_live.topline();
     if relative >= 0 {
-        crate::value::expression::evaluator::vars::reovim_vars_set_number(status_hf::line_variable(), line as i64);
-        crate::value::expression::evaluator::vars::reovim_vars_set_number(status_hf::relative_line_variable(), relative as i64);
+        crate::value::expression::evaluator::vars::set_vim_number(status_hf::line_variable(), line as i64);
+        crate::value::expression::evaluator::vars::set_vim_number(status_hf::relative_line_variable(), relative as i64);
     }
     let mut records = Vec::new();
     let src = win_live.read_cstr_bytes(win::STATUSCOLUMN);

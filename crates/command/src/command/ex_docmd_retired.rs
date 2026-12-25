@@ -400,8 +400,7 @@ pub(crate) use crate::value::window::retired::win_setwidth_win;
 pub(crate) use crate::value::window::retired::window_layout_locked;
 #[inline]
 fn get_vim_var_list(index: i32) -> *mut List {
-    // SAFETY: Main-thread v: variable index is valid.
-    unsafe { (crate::value::expression::evaluator::vars::get_vim_var_list(index)).cast() }
+    crate::value::expression::evaluator::vars::get_vim_var_list(index).cast()
 }
 pub(super) use crate::arglist::retired::arg_all;
 pub(super) use crate::os_time::entry_os_hrtime as os_hrtime;
