@@ -213,7 +213,11 @@ pub unsafe fn reovim_utf_ptr2len_len(p: *const u8, size: c_int) -> c_int {
     unsafe { byte_length(p, size.max(1) as usize) as c_int }
 }
 
-/// Safe slice core for [`reovim_utf_skip_valid`].
+/// Skip the bytes that file reading accepts as UTF-8 without further work:
+/// ASCII, and every sequence whose `reovim_utf_ptr2len_len` length is above
+/// one and fits before the end of `bytes`. Returns `bytes.len()` or the first
+/// byte offset that needs the caller's illegal-byte or incomplete-sequence
+/// handling.
 pub fn skip_valid_utf8(bytes: &[u8]) -> usize {
     const NONASCII: u64 = u64::from_ne_bytes([0x80; 8]);
     let mut i = 0;
@@ -240,22 +244,6 @@ pub fn skip_valid_utf8(bytes: &[u8]) -> usize {
             return i;
         }
         i += len;
-    }
-}
-
-/// Skip the bytes that file reading accepts as UTF-8 without further work:
-/// ASCII, and every sequence whose `reovim_utf_ptr2len_len` length is above
-/// one and fits before `end`. Returns `end` or the first byte that needs the
-/// caller's illegal-byte or incomplete-sequence handling.
-///
-/// # Safety
-/// `p..end` must be one readable range with `p <= end`.
-pub unsafe fn reovim_utf_skip_valid(p: *const u8, end: *const u8) -> *const u8 {
-    // SAFETY: `p..end` is a single readable range with `p <= end`.
-    unsafe {
-        let len = end.offset_from(p) as usize;
-        let bytes = core::slice::from_raw_parts(p, len);
-        p.add(skip_valid_utf8(bytes))
     }
 }
 

@@ -387,19 +387,6 @@ pub fn append_bytes(
     1
 }
 
-#[inline]
-pub unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
-    if p.is_null() {
-        return c"".as_ptr().cast();
-    }
-    // SAFETY: `p` is non-null and NUL-terminated; `alpha` obeys the host predicate contract.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        p.add(tail_start_offset(bytes, flags, |b| {
-            alpha(i32::from(b)) != 0
-        }))
-    }
-}
 /// # Safety
 /// p is readable through NUL; alpha is the host's unsigned-byte isalpha predicate.
 pub unsafe fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
@@ -454,8 +441,18 @@ pub unsafe fn path_tail_with_sep_cstr(p: *mut u8) -> *mut u8 {
 /// # Safety
 /// p is null or terminated; alpha has the same host predicate contract.
 pub unsafe fn reovim_path_tail(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
-    // SAFETY: the result aliases the pathname or a static empty string.
-    unsafe { tail(p, flags, alpha).cast_mut() }
+    if p.is_null() {
+        return c"".as_ptr().cast_mut().cast();
+    }
+    // SAFETY: `p` is non-null and NUL-terminated; `alpha` obeys the host predicate contract.
+    // The result aliases the pathname.
+    unsafe {
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        p.add(tail_start_offset(bytes, flags, |b| {
+            alpha(i32::from(b)) != 0
+        }))
+        .cast_mut()
+    }
 }
 /// # Safety
 /// p is terminated and nonnull; alpha has the same predicate contract.
