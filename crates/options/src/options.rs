@@ -26,7 +26,7 @@ pub(crate) use reovim_base::option_slot::OptionSlot;
 pub use reovim_base::option_table::{
     ContextCell, DefaultValue, OptionDefault, OptionKind, OptionScope, OptionVariable, VimOption,
 };
-pub use reovim_base::option_values::{OptionText, StringOption};
+pub use reovim_base::option_values::{NumberOption, OptionText, StringOption};
 pub use reovim_base::options_consts as consts;
 pub use reovim_base::options_consts::*;
 mod direct;
@@ -271,6 +271,13 @@ fn option_text<'a>(args: &OptionSet<'a>) -> &'a StringOption {
         unreachable!("the option is not a text");
     };
     text
+}
+/// The value that was set, in the callback of a number option.
+fn option_number<'a>(args: &OptionSet<'a>) -> &'a NumberOption {
+    let OptionSlot::Number(number) = args.variable else {
+        unreachable!("the option is not a number");
+    };
+    number
 }
 /// Whether the callback runs for the local value of the current buffer or window.
 fn sets_local_value(args: &OptionSet<'_>) -> bool {
@@ -1149,7 +1156,7 @@ option_cb!(reovim_did_set_updatecount, (args:*mut OptionSet) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_wildchar, (args:*mut OptionSet) -> *const u8, {
-    let character = *(*args).variable.as_ptr().cast::<i64>();
+    let character = option_number(&*args).get();
     if matches!(character,3|10|13) || character==KEY_ENTER as i64 { crate::options::host::invalid_argument() } else { ptr::null() }
 });
 option_cb!(reovim_did_set_winblend, (args:*mut OptionSet) -> *const u8, {
@@ -3234,9 +3241,9 @@ export!(reovim_vimrc_found, (filename:*mut u8, environment:*mut u8) -> (), {
     } else { crate::allocation::xfree(value.cast()); }
 });
 option_cb!(reovim_did_set_xhistory, (args:*mut OptionSet) -> *const u8, {
-    let variable = (*args).variable.as_ptr().cast::<i64>();
-    if variable == reovim_base::option_values::CHISTORY.as_ptr() { crate::upcalls_features::reovim_upcall_feat_qf_resize_stack(reovim_base::option_values::CHISTORY.get() as i32); }
-    else { crate::upcalls_features::reovim_upcall_feat_qf_ll_resize_stack((*args).window,*variable as i32); }
+    let size = option_number(&*args).get() as i32;
+    if (*args).variable == OptionSlot::Number(&reovim_base::option_values::CHISTORY) { crate::upcalls_features::reovim_upcall_feat_qf_resize_stack(size); }
+    else { crate::upcalls_features::reovim_upcall_feat_qf_ll_resize_stack((*args).window,size); }
     ptr::null()
 });
 export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::value::Callback) -> i32, {
@@ -3293,7 +3300,7 @@ option_cb!(reovim_did_set_cmdheight, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_lines_or_columns, (args:*mut OptionSet) -> *const u8, {
     if reovim_base::option_values::LINES.get() != *crate::value::window::host::rows() as i64 || reovim_base::option_values::COLUMNS.get() != *crate::value::window::host::columns() as i64 {
         if reovim_base::editor_globals::updating_screen() {
-            *(*args).variable.as_ptr().cast::<i64>()=(*args).old.number;
+            option_number(&*args).set((*args).old.number);
         } else if reovim_base::editor_globals::full_screen() { crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize(reovim_base::option_values::COLUMNS.get() as i32,reovim_base::option_values::LINES.get() as i32); }
         else {
             *crate::value::window::host::rows().cast_mut() = reovim_base::option_values::LINES.get() as i32;
