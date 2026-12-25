@@ -11,6 +11,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
+    marker::PhantomData,
     mem::MaybeUninit,
     ptr,
 };
@@ -43,12 +44,68 @@ pub struct DirEntry {
     pub kind: i32,
 }
 
-unsafe fn entries(req: *mut c_void) -> UvResult<Vec<DirEntry>> {
+struct AnyReq;
+struct StatReq;
+struct LinkReq;
+struct PathReq;
+struct ScandirReq;
+
+/// Borrowed handle to a completed, not-yet-cleaned-up `uv_fs_t` of request kind `K`.
+struct CompletedReq<'a, K = AnyReq> {
+    ptr: *mut c_void,
+    _marker: PhantomData<(&'a mut c_void, K)>,
+}
+
+impl<'a, K> CompletedReq<'a, K> {
+    /// # Safety
+    /// `ptr` must point to a completed, not-yet-cleaned-up `uv_fs_t` whose operation matches `K`,
+    /// remaining valid for `'a`.
+    unsafe fn from_raw(ptr: *mut c_void) -> Self {
+        Self {
+            ptr,
+            _marker: PhantomData,
+        }
+    }
+
+    fn result(&self) -> UvResult<usize> {
+        // SAFETY: `CompletedReq` guarantees `self.ptr` is a completed `uv_fs_t`.
+        let status = unsafe { ffi::uv_fs_get_result(self.ptr) };
+        usize::try_from(status).map_err(|_| UvError(status as i32))
+    }
+
+    fn scalar(self) -> UvResult<i32> {
+        self.result().map(|value| value as i32)
+    }
+}
+
+fn scalar(req: CompletedReq<'_, AnyReq>) -> UvResult<i32> {
+    req.scalar()
+}
+
+fn metadata(req: CompletedReq<'_, StatReq>) -> UvResult<Stat> {
+    req.result()?;
+    // SAFETY: `StatReq` guarantees a succeeded stat request with an initialized `uv_stat_t`.
+    Ok(unsafe { ffi::uv_fs_get_statbuf(req.ptr).read() })
+}
+
+fn link_target(req: CompletedReq<'_, LinkReq>) -> UvResult<CString> {
+    req.result()?;
+    // SAFETY: `LinkReq` guarantees a succeeded readlink/realpath with a NUL-terminated ptr.
+    Ok(unsafe { CStr::from_ptr(ffi::uv_fs_get_ptr(req.ptr).cast()).to_owned() })
+}
+
+fn created_path(req: CompletedReq<'_, PathReq>) -> UvResult<CString> {
+    req.result()?;
+    // SAFETY: `PathReq` guarantees a succeeded mkdtemp with a NUL-terminated generated path.
+    Ok(unsafe { CStr::from_ptr(ffi::uv_fs_get_path(req.ptr).cast()).to_owned() })
+}
+
+fn entries(req: &CompletedReq<'_, ScandirReq>) -> UvResult<Vec<DirEntry>> {
     let mut found = Vec::new();
     loop {
         let mut out = MaybeUninit::<Dirent>::uninit();
-        // SAFETY: the caller completed a successful scandir and out has uv_dirent_t layout.
-        let status = unsafe { ffi::uv_fs_scandir_next(req, out.as_mut_ptr().cast()) };
+        // SAFETY: `ScandirReq` guarantees a succeeded scandir and `out` has `uv_dirent_t` layout.
+        let status = unsafe { ffi::uv_fs_scandir_next(req.ptr, out.as_mut_ptr().cast()) };
         if status == UV_EOF {
             return Ok(found);
         }
@@ -62,39 +119,10 @@ unsafe fn entries(req: *mut c_void) -> UvResult<Vec<DirEntry>> {
     }
 }
 
-unsafe fn result(req: *mut c_void) -> UvResult<usize> {
-    // SAFETY: the caller supplies a completed request.
-    let status = unsafe { ffi::uv_fs_get_result(req) };
-    usize::try_from(status).map_err(|_| UvError(status as i32))
-}
-
-unsafe fn scalar(req: *mut c_void) -> UvResult<i32> {
-    // SAFETY: the request has completed and these operations return either a status or an fd.
-    unsafe { result(req) }.map(|value| value as i32)
-}
-
-unsafe fn metadata(req: *mut c_void) -> UvResult<Stat> {
-    // SAFETY: the request has completed and exposes an initialized stat if it succeeded.
-    unsafe {
-        result(req)?;
-        Ok(ffi::uv_fs_get_statbuf(req).read())
-    }
-}
-
-unsafe fn link_target(req: *mut c_void) -> UvResult<CString> {
-    // SAFETY: a successful readlink stores a NUL-terminated target valid until cleanup.
-    unsafe {
-        result(req)?;
-        Ok(CStr::from_ptr(ffi::uv_fs_get_ptr(req).cast()).to_owned())
-    }
-}
-
-unsafe fn created_path(req: *mut c_void) -> UvResult<CString> {
-    // SAFETY: a successful mkdtemp stores a NUL-terminated generated path valid until cleanup.
-    unsafe {
-        result(req)?;
-        Ok(CStr::from_ptr(ffi::uv_fs_get_path(req).cast()).to_owned())
-    }
+/// Decode a completed scan, including the error result before attempting to iterate.
+fn scan_result(req: CompletedReq<'_, ScandirReq>) -> UvResult<Vec<DirEntry>> {
+    req.result()?;
+    entries(&req)
 }
 
 pub fn mkdtemp_owned(template: &CStr) -> UvResult<CString> {
@@ -102,7 +130,7 @@ pub fn mkdtemp_owned(template: &CStr) -> UvResult<CString> {
     unsafe {
         with_request(|req| {
             ffi::uv_fs_mkdtemp(ptr::null_mut(), req, template.as_ptr().cast(), None);
-            created_path(req)
+            created_path(CompletedReq::from_raw(req))
         })
     }
 }
@@ -142,7 +170,8 @@ pub fn read(fd: i32, len: usize, offset: i64) -> UvResult<Vec<u8>> {
                 offset,
                 ptr::null(),
             );
-            result(req)
+            let completed: CompletedReq<'_, AnyReq> = CompletedReq::from_raw(req);
+            completed.result()
         })
     }?;
     bytes.truncate(actual);
@@ -163,7 +192,8 @@ pub fn write(fd: i32, bytes: &[u8], offset: i64) -> UvResult<usize> {
                 offset,
                 ptr::null(),
             );
-            result(req)
+            let completed: CompletedReq<'_, AnyReq> = CompletedReq::from_raw(req);
+            completed.result()
         })
     }
 }
@@ -200,7 +230,7 @@ pub fn readlink(path: &CStr) -> UvResult<CString> {
     unsafe {
         with_request(|req| {
             ffi::uv_fs_readlink(ptr::null_mut(), req, path.as_ptr().cast(), None);
-            link_target(req)
+            link_target(CompletedReq::from_raw(req))
         })
     }
 }
@@ -221,12 +251,19 @@ pub fn scan(path: &CStr) -> UvResult<Vec<DirEntry>> {
                 0,
                 None,
             ))?;
-            entries(req)
+            entries(&CompletedReq::from_raw(req))
         })
     }
 }
 
 struct Cleanup(*mut c_void);
+
+impl Cleanup {
+    fn as_any(&self) -> CompletedReq<'_, AnyReq> {
+        // SAFETY: `Cleanup` owns a completed `uv_fs_t` until `Drop::drop` cleans it up.
+        unsafe { CompletedReq::from_raw(self.0) }
+    }
+}
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
@@ -253,7 +290,7 @@ impl Drop for ActiveRequest {
     }
 }
 
-type Finish = Box<dyn FnOnce(*mut c_void, Cleanup)>;
+type Finish = Box<dyn FnOnce(Cleanup)>;
 type Call = unsafe extern "C" fn(*mut c_void);
 
 struct Pending {
@@ -263,7 +300,7 @@ struct Pending {
 
 fn submit(
     call: impl FnOnce(*mut c_void, *mut c_void, Call) -> i32,
-    finish: impl FnOnce(*mut c_void, Cleanup) + 'static,
+    finish: impl FnOnce(Cleanup) + 'static,
 ) -> UvResult<FsRequest> {
     with_loop(|loop_| {
         let request = FsRequest(Rc::new(Cell::new(true)));
@@ -289,21 +326,23 @@ unsafe extern "C" fn complete(req: *mut c_void) {
         let request = unsafe { Request::<Pending>::take(req) };
         let Pending { active, finish } = request.data;
         drop(active);
-        finish(req, Cleanup(req));
+        finish(Cleanup(req));
     });
 }
 
-type Decode<T> = unsafe fn(*mut c_void) -> UvResult<T>;
+type Decode<K, T> = fn(CompletedReq<'_, K>) -> UvResult<T>;
 
-fn queue<T: 'static>(
+/// # Safety
+/// `call` submits the request it is given, and the operation it submits matches `K`.
+unsafe fn queue<K: 'static, T: 'static>(
     call: impl FnOnce(*mut c_void, *mut c_void, Call) -> i32,
-    decode: Decode<T>,
+    decode: Decode<K, T>,
     callback: impl FnOnce(UvResult<T>) + 'static,
 ) -> UvResult<FsRequest> {
-    submit(call, move |req, cleanup| {
+    submit(call, move |cleanup| {
         if can_dispatch() {
-            // SAFETY: decode runs only for a completed request and before cleanup.
-            let value = unsafe { decode(req) };
+            // SAFETY: the caller pairs `call` with `K`; `cleanup` keeps the completed request live until dropped below.
+            let value = decode(unsafe { CompletedReq::from_raw(cleanup.0) });
             drop(cleanup);
             callback(value);
         }
@@ -321,9 +360,8 @@ pub fn open_async(
         |loop_, req, done| unsafe {
             ffi::uv_fs_open(loop_, req, path.as_ptr().cast(), flags, mode, Some(done))
         },
-        move |req, cleanup| {
-            // SAFETY: the open request is complete and its result is an fd or error.
-            let fd = unsafe { scalar(req) };
+        move |cleanup| {
+            let fd = cleanup.as_any().scalar();
             drop(cleanup);
             if can_dispatch() {
                 callback(fd);
@@ -349,10 +387,9 @@ pub fn read_async(
         |loop_, req, done| unsafe {
             ffi::uv_fs_read(loop_, req, fd, native, 1, offset, done as *const c_void)
         },
-        move |req, cleanup| {
+        move |cleanup| {
             if can_dispatch() {
-                // SAFETY: the read request has completed and no longer writes to bytes.
-                let value = unsafe { result(req) }.map(|count| {
+                let value = cleanup.as_any().result().map(|count| {
                     bytes.truncate(count);
                     bytes
                 });
@@ -378,10 +415,9 @@ pub fn write_async(
         |loop_, req, done| unsafe {
             ffi::uv_fs_write(loop_, req, fd, native, 1, offset, done as *const c_void)
         },
-        move |req, cleanup| {
+        move |cleanup| {
             if can_dispatch() {
-                // SAFETY: libuv completed the request and stored the written byte count.
-                let value = unsafe { result(req) };
+                let value = cleanup.as_any().result();
                 drop(cleanup);
                 drop(buf);
                 drop(bytes);
@@ -389,15 +425,6 @@ pub fn write_async(
             }
         },
     )
-}
-
-/// Decode a completed scan, including the error result before attempting to iterate.
-unsafe fn scan_result(req: *mut c_void) -> UvResult<Vec<DirEntry>> {
-    // SAFETY: on success this scan owns a live directory listing until cleanup.
-    unsafe {
-        result(req)?;
-        entries(req)
-    }
 }
 
 // These operations use the same callback signature and differ only in their arguments
@@ -411,12 +438,12 @@ macro_rules! fs_request {
             $($arg: $ty,)+
             callback: impl FnOnce(UvResult<$result>) + 'static,
         ) -> UvResult<FsRequest> {
-            queue(
+            let call = |loop_: *mut c_void, req: *mut c_void, done: Call| {
                 // SAFETY: the request and supplied C strings remain live through submission.
-                |loop_, req, done| unsafe { $native(loop_, req, $($value,)+ Some(done)) },
-                $decode,
-                callback,
-            )
+                unsafe { $native(loop_, req, $($value,)+ Some(done)) }
+            };
+            // SAFETY: `$decode` takes the kind of request that `$native` completes.
+            unsafe { queue(call, $decode, callback) }
         }
     };
 }
