@@ -59,12 +59,6 @@ pub(super) use crate::filesystem::tempdir::tempname as vim_tempname;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
 
 pub use crate::os_shell::reovim_text_gettext;
-pub(super) fn free(p: *mut u8) {
-    // SAFETY: `p` is null or an `xmalloc`-owned shell string buffer.
-    unsafe {
-        xfree(p.cast());
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ShellIoPlan {
     enter_extern_mode: bool,
@@ -131,15 +125,15 @@ fn os_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
     };
     let emsg_silent = reovim_base::editor_globals::emsg_silent();
     // SAFETY: `cmd` and `extra` are `Option<&CStr>` (null or valid NUL-terminated strings),
-    // and `input.items[..input.size]` was initialized locally by `reovim_read_input` and is
-    // neither mutated nor freed until after `run_system` returns.
+    // and `input.items[..input.size]` was initialized locally by `reovim_read_input`, remains
+    // live throughout `run_system`, and is freed once right after `run_system` returns.
     let (code, mut output) = unsafe {
         let input_slice = if input.items.is_null() || input.size == 0 {
             &[]
         } else {
             core::slice::from_raw_parts(input.items, input.size)
         };
-        run_system(
+        let result = run_system(
             reovim_shell_build_argv(
                 cmd.map_or(ptr::null(), |s| s.as_ptr().cast()),
                 extra.map_or(ptr::null(), |s| s.as_ptr().cast()),
@@ -147,9 +141,10 @@ fn os_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
             input_slice,
             output_mode,
             emsg_silent != 0,
-        )
+        );
+        xfree(input.items.cast());
+        result
     };
-    free(input.items);
     if !output.is_empty() {
         reovim_write_output(&mut output, true);
     }
@@ -262,9 +257,9 @@ pub unsafe extern "C" fn reovim_get_cmd_output(
         reovim_base::editor_globals::set_no_check_timestamps(
             reovim_base::editor_globals::no_check_timestamps() - 1,
         );
-        free(command);
+        xfree(command.cast());
         let output = read_temp(CStr::from_ptr(temp.cast()), ret_len.as_mut());
-        free(temp);
+        xfree(temp.cast());
         output
     }
 }

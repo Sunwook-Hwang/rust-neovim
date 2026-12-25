@@ -1,6 +1,6 @@
 use super::command::*;
 use crate::{
-    allocation::{xmalloc, xstrdup},
+    allocation::{xfree, xmalloc, xstrdup},
     filesystem::os_can_exe,
     message,
     os_time::reovim_os_delay,
@@ -28,18 +28,6 @@ const SPECIAL: &[u8] = b"\t \"&'$;<>()\\|\n";
 const VIMGLOB: &[u8] = b"vimglob() { while [ $# -ge 1 ]; do echo \"$1\"; shift; done }; vimglob >";
 const GLOBSTAR: &[u8] = b"[[ ${BASH_VERSINFO[0]} -ge 4 ]] && shopt -s globstar; ";
 
-fn patterns<'a>(count: i32, list: *mut *mut u8) -> Vec<&'a CStr> {
-    if count <= 0 {
-        Vec::new()
-    } else {
-        // SAFETY: Caller guarantees `list` holds `count` NUL-terminated C strings live for `'a`.
-        unsafe { slice::from_raw_parts(list, count as usize) }
-            .iter()
-            // SAFETY: Each entry of `list` is a NUL-terminated C string (caller contract above).
-            .map(|&p| unsafe { CStr::from_ptr(p.cast()) })
-            .collect()
-    }
-}
 /// Copy `items` into a fresh `xmalloc`-owned C pointer array the caller frees.
 fn export_list(items: &[*mut u8]) -> *mut *mut u8 {
     // SAFETY: `xmalloc` never returns null (it exits on OOM) and the fresh block holds
@@ -421,7 +409,14 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
     unsafe {
         *num = 0;
         *out = ptr::null_mut();
-        let pats = patterns(count, list);
+        let pats: Vec<&CStr> = if count <= 0 {
+            Vec::new()
+        } else {
+            slice::from_raw_parts(list, count as usize)
+                .iter()
+                .map(|&p| CStr::from_ptr(p.cast()))
+                .collect()
+        };
         if !pats
             .iter()
             .any(|p| wild_bytes(p.to_bytes(), HOST_PATH_FLAGS, 0))
@@ -458,14 +453,14 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
         }
         if code != 0 {
             let _ = fs::unlink(name_cstr);
-            free(name);
+            xfree(name.cast());
             wild_error(true, flags);
             if style == Style::Backtick {
                 return 0;
             }
         } else {
             let result = read_output(name_cstr);
-            free(name);
+            xfree(name.cast());
             match result {
                 Ok(buf) => {
                     if select_files(buf, style, flags, &mut *num, &mut *out) {
