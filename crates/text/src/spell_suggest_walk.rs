@@ -414,11 +414,11 @@ fn trie_walk(
                                     characters::arabic_shaping(),
                                 )
                                 .min(badline.len());
-                                let badlen_u =
-                                    (su.badlen.max(0) as usize).max(n_u).min(badline.len());
-                                let flags = suggest_score::badword_captype(&badline[..n_u]);
-                                su.badflags =
-                                    suggest_score::badword_captype(&badline[n_u..badlen_u]);
+                                let flags = suggest_score::badword_captype(badline, n_u);
+                                su.badflags = suggest_score::badword_captype(
+                                    &badline[n_u..],
+                                    (su.badlen.max(0) as usize).saturating_sub(n_u),
+                                );
                                 go_deeper!(0);
                                 depth += 1;
                                 sp = stack.add(depth as usize);
@@ -943,10 +943,10 @@ fn trie_walk(
                                         characters::arabic_shaping(),
                                     )
                                     .min(badline.len());
-                                    let badlen_u =
-                                        (su.badlen.max(0) as usize).max(n_u).min(badline.len());
-                                    su.badflags =
-                                        suggest_score::badword_captype(&badline[n_u..badlen_u]);
+                                    su.badflags = suggest_score::badword_captype(
+                                        &badline[n_u..],
+                                        (su.badlen.max(0) as usize).saturating_sub(n_u),
+                                    );
 
                                     // Restart at top of the tree.
                                     (*sp).arridx = 0;

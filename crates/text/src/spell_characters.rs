@@ -107,16 +107,6 @@ pub(crate) fn decode_first_char(bytes: &[u8]) -> (usize, i32) {
     }
 }
 
-/// The end of the character of `text` that has byte `len - 1`.
-pub(crate) fn char_end(text: &[u8], len: usize) -> usize {
-    let arabic = arabic_shaping();
-    let mut end = 0;
-    while end < len.min(text.len()) {
-        end += cluster_len_spell(&text[end..], arabic).max(1);
-    }
-    end.min(text.len())
-}
-
 /// Where the character that ends at `end` of `text` starts, its composing characters included.
 pub(crate) fn char_before(text: &[u8], end: usize) -> usize {
     let codepoint_before = |end: usize| {
@@ -316,8 +306,14 @@ pub(crate) fn casefold_curwin(input: &[u8], out: &mut [u8]) -> i32 {
 
 /// Safe main-thread capitalization classification (`WF_ALLCAP`/`WF_ONECAP`/`WF_KEEPCAP`) of `bytes`.
 pub(crate) fn caps_slice(bytes: &[u8]) -> i32 {
+    caps_until(bytes, bytes.len())
+}
+
+/// [`caps_bytes`] with the word characters of the current window.
+pub(crate) fn caps_until(text: &[u8], end: usize) -> i32 {
     caps_bytes(
-        bytes,
+        text,
+        end,
         arabic_shaping(),
         |rest| is_word_char_curwin(decode_first_char(rest).1),
         upper,
@@ -535,28 +531,29 @@ pub fn casefold_bytes(
     true
 }
 
-/// Classify capitalization flags of `word`: `0` (lower), `2` (onecap), `4` (allcap), `0x80` (mixed).
+/// Classify capitalization flags of the word in `text` that stops at `end`: `0` (lower), `2` (onecap),
+/// `4` (allcap), `0x80` (mixed). A word without a letter, also an empty one, is classified by the
+/// letter that follows it; `text` goes on after `end` for that.
 pub fn caps_bytes(
-    word: &[u8],
+    text: &[u8],
+    end: usize,
     arabic: bool,
     mut is_word_at: impl FnMut(&[u8]) -> bool,
     mut is_upper: impl FnMut(i32) -> bool,
 ) -> i32 {
-    let mut rest = word;
-    while !rest.is_empty() && !is_word_at(rest) {
-        let step = cluster_len_spell(rest, arabic);
-        rest = &rest[step..];
+    let after = text.len().saturating_sub(end);
+    let mut rest = text;
+    while !is_word_at(rest) {
+        if rest.len() <= after {
+            return 0;
+        }
+        rest = &rest[cluster_len_spell(rest, arabic)..];
     }
-    if rest.is_empty() {
-        return 0;
-    }
-    let (_, c) = decode_first_char(rest);
-    let step = cluster_len_spell(rest, arabic);
-    rest = &rest[step..];
-    let first = is_upper(c);
+    let first = is_upper(decode_first_char(rest).1);
+    rest = &rest[cluster_len_spell(rest, arabic)..];
     let mut all = first;
     let mut second = false;
-    while !rest.is_empty() {
+    while rest.len() > after {
         if is_word_at(rest) {
             let (_, ch) = decode_first_char(rest);
             if !is_upper(ch) {
@@ -569,8 +566,7 @@ pub fn caps_bytes(
             }
             second = true;
         }
-        let step = cluster_len_spell(rest, arabic);
-        rest = &rest[step..];
+        rest = &rest[cluster_len_spell(rest, arabic)..];
     }
     if all {
         4
@@ -829,15 +825,14 @@ pub unsafe extern "C-unwind" fn reovim_spell_isword_nmw(p: *const u8, w: *const 
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_caps(word: *const u8, end: *const u8) -> i32 {
-    // SAFETY: Caller passes valid `word` (bounded by `end` if non-null, else NUL-terminated).
-    let bytes = unsafe {
-        if end.is_null() {
-            CStr::from_ptr(word.cast()).to_bytes()
-        } else {
-            core::slice::from_raw_parts(word, end.offset_from(word).max(0) as usize)
-        }
+    // SAFETY: Caller passes NUL-terminated `word` and `end` null or in it.
+    let text = unsafe { CStr::from_ptr(word.cast()).to_bytes() };
+    let end = if end.is_null() {
+        text.len()
+    } else {
+        end.addr().saturating_sub(word.addr())
     };
-    caps_slice(bytes)
+    caps_until(text, end)
 }
 
 /// # Safety
@@ -1002,11 +997,11 @@ mod spell_characters_safe_tests {
         let t = ascii_table();
         let is_w = |s: &[u8]| s.first().is_some_and(u8::is_ascii_alphabetic);
         let is_up = |c: i32| (65..=90).contains(&c);
-        assert_eq!(caps_bytes(b"hello", false, is_w, is_up), 0);
-        assert_eq!(caps_bytes(b"Hello", false, is_w, is_up), 2);
-        assert_eq!(caps_bytes(b"HELLO", false, is_w, is_up), 4);
-        assert_eq!(caps_bytes(b"HeLLo", false, is_w, is_up), 0x80);
-        assert_eq!(caps_bytes(b"hEllo", false, is_w, is_up), 0x80);
+        assert_eq!(caps_bytes(b"hello", 5, false, is_w, is_up), 0);
+        assert_eq!(caps_bytes(b"Hello", 5, false, is_w, is_up), 2);
+        assert_eq!(caps_bytes(b"HELLO", 5, false, is_w, is_up), 4);
+        assert_eq!(caps_bytes(b"HeLLo", 5, false, is_w, is_up), 0x80);
+        assert_eq!(caps_bytes(b"hEllo", 5, false, is_w, is_up), 0x80);
 
         let mut out = [0u8; 64];
         one_cap_bytes(b"hello", &mut out, |c| i32::from(t.capitals[c as usize]));

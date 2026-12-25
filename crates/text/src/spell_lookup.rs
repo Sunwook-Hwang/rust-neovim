@@ -312,9 +312,9 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                 true
             };
             let mut prefix_found = false;
+            let word_bytes = word_text(m.mi_word);
             if mode != KEEP {
                 let input_bytes = word_text(input);
-                let word_bytes = word_text(m.mi_word);
                 length = corresponding_offset(
                     input_bytes,
                     word_bytes,
@@ -331,7 +331,7 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                 if mode == FOLD {
                     if m.mi_cend != m.mi_word.add(length as usize) {
                         m.mi_cend = m.mi_word.add(length as usize);
-                        m.mi_capflags = characters::reovim_spell_caps(m.mi_word, m.mi_cend);
+                        m.mi_capflags = characters::caps_until(word_bytes, length.max(0) as usize);
                     }
                     if m.mi_capflags == 0x80
                         || !characters::reovim_spell_valid_case(m.mi_capflags, flags as i32)
@@ -404,23 +404,23 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                         continue;
                     }
                     if mode == COMPOUND {
-                        let word_bytes = word_text(m.mi_word);
                         let off = corresponding_offset(
                             input_bytes,
                             word_bytes,
                             m.mi_compoff.max(0) as usize,
                             characters::arabic_shaping(),
                         );
-                        let mut original = m.mi_word.add(off);
-                        let caps =
-                            characters::reovim_spell_caps(original, m.mi_word.add(length as usize));
+                        let caps = characters::caps_until(
+                            word_bytes.get(off..).unwrap_or_default(),
+                            (length.max(0) as usize).saturating_sub(off),
+                        );
                         if caps == 0x80 || (caps == 4 && flags & 0x40 != 0) {
                             continue;
                         }
                         if caps != 4 {
                             let prev =
                                 characters::char_before(word_bytes, off.min(word_bytes.len()));
-                            original = m.mi_word.add(prev);
+                            let original = m.mi_word.add(prev);
                             if if word_nmw(original, m.mi_win.as_ptr()) {
                                 caps == 2
                             } else {

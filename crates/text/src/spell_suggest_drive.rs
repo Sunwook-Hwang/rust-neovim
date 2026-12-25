@@ -373,8 +373,7 @@ pub(crate) fn find_suggest(
 
         // get caps flags for bad word
         let su_ref = &mut *su;
-        // Visual mode can end inside a character: its case is the one of the whole character.
-        su_ref.badflags = suggest_score::badword_captype(&text[..characters::char_end(text, len)]);
+        su_ref.badflags = suggest_score::badword_captype(text, len);
         if need_cap {
             su_ref.badflags |= WF_ONECAP;
         }

@@ -93,7 +93,8 @@ pub fn wordcount_adj(slang: &Slang, score: i32, word: &[u8], split: bool) -> i32
 
 /// Pure Safe Rust refinement of `KEEPCAP` flags into `ALLCAP`/`ONECAP`/`MIXCAP`.
 pub fn badword_captype_bytes(
-    word: &[u8],
+    text: &[u8],
+    end: usize,
     mut flags: i32,
     arabic: bool,
     mut is_upper: impl FnMut(i32) -> bool,
@@ -104,8 +105,8 @@ pub fn badword_captype_bytes(
     let (mut l, mut u) = (0i32, 0i32);
     let mut first = false;
     let mut pos = 0usize;
-    while pos < word.len() {
-        let (_, ch) = utf8::decode_with_length_slice(&word[pos..]);
+    while pos < end.min(text.len()) {
+        let (_, ch) = utf8::decode_with_length_slice(&text[pos..]);
         if is_upper(ch) {
             u += 1;
             if pos == 0 {
@@ -114,7 +115,7 @@ pub fn badword_captype_bytes(
         } else {
             l += 1;
         }
-        let step = grapheme::cluster_len_slice::<false>(&word[pos..], arabic, |a, b, state| {
+        let step = grapheme::cluster_len_slice::<false>(&text[pos..], arabic, |a, b, state| {
             utf8proc::grapheme_break_stateful(a, b, Some(state))
         })
         .max(1);
@@ -136,13 +137,14 @@ pub fn badword_captype_bytes(
 }
 
 /// Like captype() but for a KEEPCAP word add ONECAP if the word starts with a capital, and
-/// ALLCAP/MIXCAP by counting upper and lower case letters.
-pub fn badword_captype(word: &[u8]) -> i32 {
-    let flags = characters::caps_slice(word);
+/// ALLCAP/MIXCAP by counting upper and lower case letters. The word is the part of `text` before
+/// `end`; what follows decides for a word without a letter.
+pub fn badword_captype(text: &[u8], end: usize) -> i32 {
+    let flags = characters::caps_until(text, end);
     if flags & WF_KEEPCAP == 0 {
         return flags;
     }
-    badword_captype_bytes(word, flags, characters::arabic_shaping(), isupper)
+    badword_captype_bytes(text, end, flags, characters::arabic_shaping(), isupper)
 }
 /// Pure Safe Rust decoder for suggestion-table word offsets (exact inverse of
 /// `spell_sugtable::encode_sug_offset`). Returns `(decoded_offset, bytes_consumed)`.
@@ -633,13 +635,13 @@ mod spell_suggest_score_safe_tests {
     fn badword_captype_bytes_classifies_allcap_onecap_and_mixcap() {
         let is_up = |c: i32| (65..=90).contains(&c);
         assert_eq!(
-            badword_captype_bytes(b"HEllo", WF_KEEPCAP, false, is_up),
+            badword_captype_bytes(b"HEllo", 5, WF_KEEPCAP, false, is_up),
             WF_KEEPCAP | WF_ONECAP | WF_MIXCAP
         );
         assert_eq!(
-            badword_captype_bytes(b"HELLo", WF_KEEPCAP, false, is_up),
+            badword_captype_bytes(b"HELLo", 5, WF_KEEPCAP, false, is_up),
             WF_KEEPCAP | WF_ALLCAP
         );
-        assert_eq!(badword_captype_bytes(b"hello", 0, false, is_up), 0);
+        assert_eq!(badword_captype_bytes(b"hello", 5, 0, false, is_up), 0);
     }
 }
