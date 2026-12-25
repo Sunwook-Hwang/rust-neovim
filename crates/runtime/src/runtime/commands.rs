@@ -197,17 +197,17 @@ pub(super) fn reovim_do_source_buffer_init(
 pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
-        if lines::reovim_sourcing_a_script(e) == 0 {
+        let Some(raw_cookie) = lines::source_cookie(&*e) else {
             retired::source_command_error(3, None);
             return;
-        }
+        };
         let arg = (*e).arg;
         let name = if *arg != 0 {
             reovim_enc_canonize(arg)
         } else {
             arg
         };
-        let cookie = &mut *lines::cookie(&*e).cast::<super::engine::Cookie>();
+        let cookie = &mut *raw_cookie.cast::<super::engine::Cookie>();
         reovim_convert_setup_ext(
             &raw mut cookie.conversion,
             name,
@@ -228,7 +228,10 @@ pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
 pub(crate) fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
-        let cookie = &mut *lines::cookie(&*e).cast::<super::engine::Cookie>();
+        let Some(raw_cookie) = lines::source_cookie(&*e) else {
+            return;
+        };
+        let cookie = &mut *raw_cookie.cast::<super::engine::Cookie>();
         if reanimate {
             lines::set_finished(cookie, false);
         }

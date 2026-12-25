@@ -25,13 +25,15 @@ pub(crate) fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_voi
         retired::exestack_top(None).map_or(0, |(line, _)| line)
     }
 }
-fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {
-    // SAFETY: Callers pass the pair of a running command.
-    unsafe { innermost_source(getter, cookie).0 == source_getter() }
+/// Returns the innermost script `Cookie` pointer if `e` is sourcing a script, or `None`.
+pub(super) fn source_cookie(e: &Exarg) -> Option<*mut c_void> {
+    // SAFETY: `e` has the `(ea_getline, cookie)` pair of a running command.
+    let (getter, cookie) = unsafe { innermost_source(e.ea_getline, e.cookie) };
+    (getter == source_getter()).then_some(cookie)
 }
 pub(crate) fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
     // SAFETY: `e` points to a valid `Exarg`.
-    unsafe { i32::from(is_source((*e).ea_getline, (*e).cookie)) }
+    unsafe { i32::from(source_cookie(&*e).is_some()) }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LineContinuation<'a> {
@@ -101,11 +103,6 @@ pub(super) fn reovim_do_source_str_init(cookie: &mut super::engine::Cookie, text
     }
     cookie.buffer_line = 0;
     cookie.from_memory = true;
-}
-
-pub(super) fn cookie(e: &Exarg) -> *mut c_void {
-    // SAFETY: `e` has the pair of a running command.
-    unsafe { innermost_source(e.ea_getline, e.cookie).1 }
 }
 
 pub(super) fn buffer_lines(cookie: &mut super::engine::Cookie) -> &mut GArray {
