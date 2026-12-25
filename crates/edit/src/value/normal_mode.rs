@@ -2008,7 +2008,7 @@ pub fn reovim_nv_right(cap: &mut Command) {
     let mut n = cap.count_one;
     let keys = keys_table();
     while n > 0 {
-        if (!past_line && !oneright()) || (past_line && crate::cursor::reovim_gchar_cursor() == 0) {
+        if (!past_line && !oneright()) || (past_line && crate::cursor::byte_at_cursor() == 0) {
             //    <Space> wraps to next line if 'whichwrap' has 's'.
             //        'l' wraps to next line if 'whichwrap' has 'l'.
             // CURS_RIGHT wraps to next line if 'whichwrap' has '>'.
@@ -2602,12 +2602,12 @@ pub fn reovim_nv_edit(cap: &mut Command) {
             // "a"ppend is like "i"nsert on the next character.
             // increment coladd when in virtual space, increment the
             // column otherwise, also to append after an unprintable char
-            let ch = crate::cursor::reovim_gchar_cursor();
+            let byte = crate::cursor::byte_at_cursor();
             if retired::callbacks::virtual_is_active()
-                && (cursor().extra > 0 || ch == 0 || ch == TAB)
+                && (cursor().extra > 0 || matches!(byte, 0 | b'\t'))
             {
                 update_cursor(|cur| cur.extra += 1);
-            } else if ch != 0 {
+            } else if byte != 0 {
                 crate::cursor::reovim_inc_cursor();
             }
         }

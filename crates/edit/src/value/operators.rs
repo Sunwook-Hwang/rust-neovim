@@ -1382,6 +1382,10 @@ fn scan_case_run(
                 cluster_len_in_slice(line, end, arabic_shaping).max(1),
             )
         };
+        // "~" stops where the next character decodes to 0, also at an overlong NUL.
+        if c == 0 && end != col && unit == CaseUnit::Chars {
+            break;
+        }
         let nc = other_case(op_type, c);
         if nc != c {
             if c >= 0x80 || nc >= 0x80 {

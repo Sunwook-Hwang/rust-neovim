@@ -1020,6 +1020,19 @@ pub fn reovim_gchar_cursor() -> i32 {
     let pos = cursor_pos(curwin());
     with_buf_line(curbuf(), pos.line, |line| gchar_at_col(line, pos.col))
 }
+/// The byte at `pos`, 0 at the end of the line only: [`reovim_gchar_cursor`] also gives 0 for an
+/// overlong NUL (`C0 80`).
+pub(crate) fn byte_at_pos(pos: Position) -> u8 {
+    let Ok(col) = usize::try_from(pos.col) else {
+        return 0;
+    };
+    with_buf_line(curbuf(), pos.line, |line| {
+        line.get(col).copied().unwrap_or(0)
+    })
+}
+pub(crate) fn byte_at_cursor() -> u8 {
+    byte_at_pos(cursor_pos(curwin()))
+}
 pub fn reovim_pchar_cursor(character: u8) {
     let pos = cursor_pos(curwin());
     let Ok(col) = usize::try_from(pos.col) else {

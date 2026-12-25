@@ -35,6 +35,7 @@ use crate::cursor::has_folding;
 use crate::cursor::reovim_dec_cursor as dec_cursor;
 use crate::cursor::reovim_gchar_cursor as gchar_cursor;
 use crate::cursor::reovim_inc_cursor as inc_cursor;
+use crate::cursor::{byte_at_cursor, byte_at_pos};
 
 const FORWARD: i32 = 1;
 const BACKWARD: i32 = -1;
@@ -140,19 +141,6 @@ fn gchar_at_pos(pos: Position) -> i32 {
             crate::utf8::decode_with_length_slice(&line[col..]).1
         }
     })
-}
-
-fn byte_at_pos(pos: Position) -> u8 {
-    let Ok(col) = usize::try_from(pos.col) else {
-        return 0;
-    };
-    crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
-        line.get(col).copied().unwrap_or(0)
-    })
-}
-
-fn byte_at_cursor() -> u8 {
-    byte_at_pos(cursor())
 }
 
 fn ml_inc(pos: &mut Position) -> i32 {
