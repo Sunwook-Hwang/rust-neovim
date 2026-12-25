@@ -12,13 +12,7 @@ pub extern "C" fn reovim_text_gettext(message: *const u8) -> *const u8 {
 /// `p` must point to a NUL-terminated UTF-8 byte string while the message host is live.
 pub unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
     // SAFETY: caller guarantees `p` is NUL-terminated and the global message host is live.
-    unsafe {
-        crate::grapheme::cluster_len_with(
-            p,
-            crate::message::host::breaks(),
-            reovim_base::live_state::arabic_shaping(),
-        )
-    }
+    unsafe { crate::grapheme::cluster_len_with(p, reovim_base::live_state::arabic_shaping()) }
 }
 
 pub use crate::upcalls_l4_display::reovim_upcall_l4d_os_call_shell as reovim_call_shell;

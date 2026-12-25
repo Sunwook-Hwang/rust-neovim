@@ -11,7 +11,6 @@ pub fn curbuf_fileformat() -> reovim_base::text::FileFormat {
 #[cfg(windows)]
 use crate::autocmd::retired::p_ssl;
 pub(super) use crate::ffi::libc_ext::isspace;
-use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 use crate::options::option_retired::c_fish_like_shell as fish_like_shell;
 pub(super) use crate::options::option_retired::c_skip_to_option_part as skip_to_option_part;
@@ -136,7 +135,6 @@ pub unsafe extern "C" fn vim_strnsize(s: *const u8, len: i32) -> i32 {
             len,
             &raw const options,
             crate::value::mbyte::retired::reovim_unicode_property,
-            utf8proc_grapheme_break_stateful,
             reovim_base::live_state::arabic_shaping(),
         )
     }

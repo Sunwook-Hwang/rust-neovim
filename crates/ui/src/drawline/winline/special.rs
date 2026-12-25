@@ -67,7 +67,6 @@ pub(super) unsafe fn kernel_special(
                         text.as_ptr().cast(),
                         0,
                         false,
-                        crate::grapheme::utf8proc_grapheme_break_stateful,
                         crate::value::mbyte::arabic_shaping(),
                     )
                 });

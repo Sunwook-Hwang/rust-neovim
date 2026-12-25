@@ -10,7 +10,6 @@ use core::ffi::CStr;
 pub(super) extern "C" fn isalpha(c: i32) -> i32 {
     i32::from(u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic()))
 }
-pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 
 pub(super) const MAXPATHL: usize = 4096;
 
@@ -96,7 +95,6 @@ reovim_path_invocation(
     len,
     PLATFORM,
     isalpha,
-    utf8proc_grapheme_break_stateful,
     reovim_base::live_state::arabic_shaping(),
 ));
 safe_entry!("path_head_length", entry_path_head_length, () -> i32,
@@ -111,7 +109,6 @@ reovim_path_shorten_dir(
     1,
     PLATFORM,
     isalpha,
-    utf8proc_grapheme_break_stateful,
     reovim_base::live_state::arabic_shaping(),
 ));
 entry!("dir_of_file_exists", entry_dir_of_file_exists, (fname: *mut u8) -> bool,
@@ -139,7 +136,6 @@ entry!("gettail_dir", entry_gettail_dir, (fname: *const u8) -> *const u8,
 directory::reovim_path_directory_end(
     fname,
     PLATFORM,
-    utf8proc_grapheme_break_stateful,
     reovim_base::live_state::arabic_shaping(),
 ));
 entry_unwind!("gen_expand_wildcards", entry_gen_expand_wildcards,

@@ -9,7 +9,6 @@
 //! expressions.
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
-pub use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::FormatArg::{self, Signed, Str};
 use crate::message::{semsg_fmt, smsg_fmt};
 use crate::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};

@@ -1,10 +1,7 @@
 //! Path operations using the running editor's platform, options and allocator.
 use super::directory::reovim_path_add_separator;
 use super::generate::reovim_path_generate;
-use super::retired::{
-    MAXPATHL, PATHSEP_BYTE, PATHSEP_CHAR, PATHSEP_STR, PLATFORM, isalpha,
-    utf8proc_grapheme_break_stateful,
-};
+use super::retired::{MAXPATHL, PATHSEP_BYTE, PATHSEP_CHAR, PATHSEP_STR, PLATFORM, isalpha};
 
 use core::ffi::CStr;
 use std::ffi::CString;
@@ -80,7 +77,6 @@ pub unsafe fn shorten_dir(path: *mut u8, trim: i32) {
             trim,
             PLATFORM,
             isalpha,
-            utf8proc_grapheme_break_stateful,
             crate::value::mbyte::arabic_shaping(),
         );
     }
@@ -175,13 +171,8 @@ pub fn is_separator_no_colon(byte: u8) -> bool {
 pub unsafe fn character_len(path: *const u8) -> usize {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 path string on the main thread.
     unsafe {
-        crate::grapheme::reovim_cluster_len(
-            path,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::arabic_shaping(),
-        ) as usize
+        crate::grapheme::reovim_cluster_len(path, 0, false, crate::value::mbyte::arabic_shaping())
+            as usize
     }
 }
 

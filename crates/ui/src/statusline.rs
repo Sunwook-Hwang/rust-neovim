@@ -1078,7 +1078,6 @@ export!(reovim_draw_tabline, () -> (), {
                     1,
                     status_hf::path_flags(),
                     status_hf::path_alpha(),
-                    crate::options::retired::utf8proc_grapheme_break_stateful,
                     arabic,
                 );
                 let name_bytes = core::ffi::CStr::from_ptr(status_hf::name_buffer().cast()).to_bytes_with_nul();

@@ -164,7 +164,6 @@ pub(super) mod host_fns {
                 p,
                 0,
                 false,
-                crate::options::retired::utf8proc_grapheme_break_stateful,
                 reovim_base::live_state::arabic_shaping(),
             )
         }

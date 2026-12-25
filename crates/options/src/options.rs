@@ -3798,7 +3798,7 @@ option_safe!(reovim_get_winbuf_options, (buffer_options:i32) -> *mut crate::valu
 
 // OptionCompletionState moved to reovim_base::options_consts.
 export!(reovim_escape_option_str_cmdline, (value:*mut u8) -> *mut u8, {
-    crate::text_unicode::reovim_text_escape(value,reovim_base::editor_globals::ESCAPE_CHARS.as_ptr().cast(),92,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,reovim_base::live_state::arabic_shaping(),crate::options::retired::xmalloc)
+    crate::text_unicode::reovim_text_escape(value,reovim_base::editor_globals::ESCAPE_CHARS.as_ptr().cast(),92,false,crate::options::retired::rem_backslash,reovim_base::live_state::arabic_shaping(),crate::options::retired::xmalloc)
 });
 export!(reovim_option_value2string, (option:&VimOption, flags:i32) -> (), {
     let name_buf = core::slice::from_raw_parts_mut(crate::options::host::name_buffer(), PATH_CAPACITY);

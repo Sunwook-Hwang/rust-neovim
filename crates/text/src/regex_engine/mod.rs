@@ -50,7 +50,6 @@ pub fn dump_regcomp_stats_if_requested() {
 }
 pub use substitute::{Matched, Replacement, SubOptions, append_replacement};
 
-pub use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
 use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 pub(crate) use crate::upcalls::reovim_upcall_l2s_ml_get_buf as get_line;
@@ -782,10 +781,6 @@ pub const WINDOW_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 /// `offsetof(win_T, w_buffer)`.
 pub const WINDOW_BUFFER: usize = reovim_base::typed_refs::win::BUFFER.offset();
 
-#[inline(always)]
-pub fn grapheme_break() -> grapheme::Break {
-    utf8proc_grapheme_break_stateful
-}
 /// Atomic regex pattern parser cursor state (replaces 7 scattered `SyncCell<i32>` globals).
 pub(crate) struct ParserCursor {
     prev_len: AtomicI32,
@@ -2159,13 +2154,7 @@ pub unsafe fn cluster(p: *const u8) -> usize {
         if (1..128).contains(&*p) && *p.add(1) < 128 {
             return 1;
         }
-        grapheme::reovim_cluster_len(
-            p,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            arabic_enabled(),
-        ) as usize
+        grapheme::reovim_cluster_len(p, 0, false, arabic_enabled()) as usize
     }
 }
 #[inline]
@@ -2184,17 +2173,9 @@ fn compose_slice(first: &[u8], second: &[u8], state: &mut i32, arabic: bool) -> 
         )
 }
 #[inline]
-fn compose(first: *const u8, second: *const u8, state: *mut i32) -> bool {
-    // SAFETY: Caller supplies valid UTF-8 pointers and writable grapheme state.
-    unsafe {
-        grapheme::reovim_composinglike(
-            first,
-            second,
-            state,
-            utf8proc_grapheme_break_stateful,
-            arabic_enabled(),
-        )
-    }
+fn compose(first: *const u8, second: *const u8, state: &mut i32) -> bool {
+    // SAFETY: Caller supplies valid UTF-8 pointers.
+    unsafe { grapheme::reovim_composinglike(first, second, state, arabic_enabled()) }
 }
 #[inline]
 fn char_bytes(c: i32) -> usize {
@@ -4958,7 +4939,6 @@ fn cluster_len(input: *const u8, char_len: usize, current: i32) -> usize {
             input,
             usize::MAX,
             (char_len, current),
-            crate::regex_engine::utf8proc_grapheme_break_stateful,
             arabic_enabled(),
         )
     }

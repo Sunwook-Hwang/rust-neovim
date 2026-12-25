@@ -15,7 +15,6 @@ pub unsafe fn vim_strsize(s: *const u8) -> i32 {
             i32::MAX,
             &width,
             crate::options::host::unicode_property(),
-            crate::message::host::breaks(),
             reovim_base::live_state::arabic_shaping(),
         )
     }

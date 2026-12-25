@@ -101,19 +101,11 @@ pub unsafe fn reovim_utfc_ptr2len_len(p: *const u8, size: c_int, compose: Compos
 }
 
 /// utf8proc's stateful break predicate. The state pointer may be null.
-pub type Break = unsafe extern "C" fn(i32, i32, *mut i32) -> bool;
-
-/// Pure-Rust `utf8proc_grapheme_break_stateful` (2.11.3) behind the [`Break`] callback ABI.
-///
-/// # Safety
-/// `state` is null or points to a writable `int32_t` grapheme state, as in utf8proc.
-pub unsafe extern "C" fn utf8proc_grapheme_break_stateful(
-    c1: i32,
-    c2: i32,
-    state: *mut i32,
-) -> bool {
-    // SAFETY: the caller passes null or a valid exclusive state pointer (utf8proc contract).
-    crate::utf8proc::grapheme_break_stateful(c1, c2, unsafe { state.as_mut() })
+/// The grapheme rule of utf8proc (2.11.3) with the state of the text so far: whether a cluster ends
+/// between `first` and `second`.
+#[inline(always)]
+pub fn stateful_break(first: i32, second: i32, state: &mut i32) -> bool {
+    crate::utf8proc::grapheme_break_stateful(first, second, Some(state))
 }
 
 /// Pure-Rust `utf8proc_grapheme_break` (2.11.3) for callback slots taking a pair predicate.
@@ -189,38 +181,27 @@ pub fn cluster_len_slice<const BOUNDED: bool>(
     len
 }
 
+/// Whether `second` continues the cluster that `first` is in.
 #[inline(always)]
-pub unsafe fn composes(
-    first: i32,
-    second: i32,
-    state: *mut i32,
-    breaks: Break,
-    arabic: bool,
-) -> bool {
-    // SAFETY: the host predicate accepts these codes and the caller's state.
-    unsafe { !breaks(first, second, state) || (first == 0x0644 && maycombine(second, arabic)) }
+pub fn composes(first: i32, second: i32, state: &mut i32, arabic: bool) -> bool {
+    composes_with(first, second, state, arabic, stateful_break)
 }
 
-pub use composes as reovim_iscomposing;
-
 /// # Safety
-/// first/second are terminated through their first decoding boundary; breaks and
-/// state obey reovim_iscomposing's contract.
+/// first/second are terminated through their first decoding boundary.
 pub unsafe fn reovim_composinglike(
     first: *const u8,
     second: *const u8,
-    state: *mut i32,
-    breaks: Break,
+    state: &mut i32,
     arabic: bool,
 ) -> bool {
-    // SAFETY: caller supplies readable character boundaries and valid callback.
+    // SAFETY: caller supplies readable character boundaries.
     unsafe {
         *second >= 128
             && composes(
                 crate::utf8::reovim_utf_ptr2char(first),
                 crate::utf8::reovim_utf_ptr2char(second),
                 state,
-                breaks,
                 arabic,
             )
     }
@@ -232,7 +213,6 @@ pub unsafe fn decoded_cluster<const BOUNDED: bool>(
     p: *const u8,
     size: usize,
     first: (usize, i32),
-    breaks: Break,
     arabic: bool,
 ) -> usize {
     // SAFETY: caller supplies the first decode and bounded/terminated bytes.
@@ -249,7 +229,7 @@ pub unsafe fn decoded_cluster<const BOUNDED: bool>(
             ) else {
                 break;
             };
-            if !composes(previous, next, &mut state, breaks, arabic) {
+            if !composes(previous, next, &mut state, arabic) {
                 break;
             }
             previous = next;
@@ -261,14 +241,8 @@ pub unsafe fn decoded_cluster<const BOUNDED: bool>(
 
 /// # Safety
 /// For bounded traversal, p has size readable bytes or an earlier NUL; unbounded
-/// traversal requires a NUL-terminated cluster. breaks obeys the host rules.
-pub unsafe fn reovim_cluster_len(
-    p: *const u8,
-    size: i32,
-    bounded: bool,
-    breaks: Break,
-    arabic: bool,
-) -> i32 {
+/// traversal requires a NUL-terminated cluster.
+pub unsafe fn reovim_cluster_len(p: *const u8, size: i32, bounded: bool, arabic: bool) -> i32 {
     // SAFETY: reads stay within the bound or first terminated cluster.
     unsafe {
         if bounded && size <= 0 {
@@ -282,16 +256,16 @@ pub unsafe fn reovim_cluster_len(
             return 1;
         };
         if bounded {
-            decoded_cluster::<true>(p, max, first, breaks, arabic) as i32
+            decoded_cluster::<true>(p, max, first, arabic) as i32
         } else {
-            decoded_cluster::<false>(p, max, first, breaks, arabic) as i32
+            decoded_cluster::<false>(p, max, first, arabic) as i32
         }
     }
 }
 
 /// # Safety
-/// `p` is a readable NUL-terminated string; `breaks` obeys the host grapheme break contract.
-pub unsafe fn cluster_len_with(p: *const u8, breaks: Break, arabic: bool) -> i32 {
+/// `p` is a readable NUL-terminated string.
+pub unsafe fn cluster_len_with(p: *const u8, arabic: bool) -> i32 {
     // SAFETY: `p` is NUL-terminated; checking `*p.add(1)` only occurs when `*p != 0`.
     unsafe {
         if *p == 0 {
@@ -300,7 +274,7 @@ pub unsafe fn cluster_len_with(p: *const u8, breaks: Break, arabic: bool) -> i32
         if *p < 0x80 && *p.add(1) < 0x80 {
             return 1;
         }
-        reovim_cluster_len(p, 0, false, breaks, arabic)
+        reovim_cluster_len(p, 0, false, arabic)
     }
 }
 

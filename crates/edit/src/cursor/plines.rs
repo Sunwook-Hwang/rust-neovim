@@ -87,11 +87,7 @@ pub(crate) fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo
         if *following < 0x80 {
             return crate::render::char_info(following);
         }
-        crate::render::reovim_utfc_next_direct(
-            ci,
-            crate::grapheme::utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::arabic_shaping(),
-        )
+        crate::render::reovim_utfc_next_direct(ci, crate::value::mbyte::arabic_shaping())
     }
 }
 /// A walk over the characters of a line, with the cells each takes at a screen column.
@@ -379,7 +375,6 @@ fn indent(ctx: &mut Context, win: LiveWindow<'_>) -> i32 {
                     false,
                     &width_options(),
                     crate::value::mbyte::retired::reovim_unicode_property,
-                    crate::grapheme::utf8proc_grapheme_break_stateful,
                     crate::value::mbyte::arabic_shaping(),
                 ) as i32
             });
@@ -645,7 +640,6 @@ fn linesize(ctx: &mut Context, fast_type: bool, mut column: i32, limit: i32) -> 
                 &options,
                 &wopts,
                 crate::value::mbyte::retired::reovim_unicode_property,
-                crate::grapheme::utf8proc_grapheme_break_stateful,
                 crate::value::mbyte::arabic_shaping(),
             );
         }

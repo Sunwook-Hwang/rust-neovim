@@ -1655,7 +1655,6 @@ fn preview_line_width(window: LiveWindow<'_>, text: &CStr) -> i32 {
             &line,
             &widths,
             crate::options::host::unicode_property(),
-            crate::grapheme::utf8proc_grapheme_break_stateful,
             crate::value::mbyte::arabic_shaping(),
         )
     }

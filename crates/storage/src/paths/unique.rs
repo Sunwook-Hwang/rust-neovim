@@ -3,9 +3,7 @@ use super::compare::{reovim_path_fnamecmp, reovim_path_fnamencmp};
 use super::directory::reovim_path_directory_end;
 use super::file_search::CBytes;
 use super::identity::reovim_path_simplify;
-use super::retired::{
-    MAXPATHL, PATHSEP_BYTE, os_dirname, path_breakcheck, utf8proc_grapheme_break_stateful,
-};
+use super::retired::{MAXPATHL, PATHSEP_BYTE, os_dirname, path_breakcheck};
 use super::search::{cutoff_offset, expand_option, is_unique_suffix, previous_separator};
 use super::{is_absolute_bytes, separator, shorten_offset};
 use core::{ffi::CStr, ptr};
@@ -72,13 +70,8 @@ pub(super) fn reovim_path_uniquefy(
             if reovim_base::editor_globals::got_int() {
                 break;
             }
-            let dir_len = reovim_path_directory_end(
-                paths[i].as_ptr(),
-                platform,
-                utf8proc_grapheme_break_stateful,
-                arabic,
-            )
-            .offset_from(paths[i].as_ptr()) as usize;
+            let dir_len = reovim_path_directory_end(paths[i].as_ptr(), platform, arabic)
+                .offset_from(paths[i].as_ptr()) as usize;
             if dir_len == cwd.count_bytes()
                 && reovim_path_fnamencmp(cwd.as_ptr().cast(), paths[i].as_ptr(), dir_len, platform)
                     == 0

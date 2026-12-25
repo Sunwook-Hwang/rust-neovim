@@ -262,7 +262,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                         status = NO;
                     }
                     if status != NO
-                        && compose((*r).input, (*r).input.offset(n as isize), ptr::null_mut())
+                        && compose((*r).input, (*r).input.offset(n as isize), &mut 0)
                         && !(*r).icombine
                         && **next != 209
                     {

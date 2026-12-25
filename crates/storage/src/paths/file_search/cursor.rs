@@ -136,7 +136,6 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
 ) -> *mut u8 {
     // SAFETY: Caller passes valid NUL-terminated `line`, nullable `related`/`lnum`, and live `CursorCfg`.
     unsafe {
-        let state = &*h.state;
         let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
         let arabic = crate::upcalls::arabic_shaping();
         let chartab = crate::upcalls::reovim_upcall_l4e_t_chartab();
@@ -145,7 +144,7 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
             col as usize,
             flags & HYP != 0,
             |c| reovim_text_chartab(c.into(), chartab, 64, true),
-            |off| reovim_cluster_len(line.add(off), 0, false, state.breaks, arabic) as usize,
+            |off| reovim_cluster_len(line.add(off), 0, false, arabic) as usize,
             |off| crate::upcalls::reovim_upcall_l3_utf_head_off(line, line.add(off)) as usize,
         ) else {
             if flags & MESS != 0 {

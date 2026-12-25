@@ -120,8 +120,6 @@ use crate::event::loop_state::entry_loop_schedule_deferred;
 use crate::event::multiqueue::Event;
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
-#[cfg(not(test))]
-use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, main_loop, msg_grid_adj,
@@ -300,19 +298,6 @@ pub mod host_fns {
     }
     pub(crate) fn set_previous_verbose_kind(kind: Option<PendingKind>) {
         super::PRE_VERBOSE_KIND.set(kind);
-    }
-    #[inline(always)]
-    #[cfg(not(test))]
-    pub fn breaks() -> crate::grapheme::Break {
-        utf8proc_grapheme_break_stateful
-    }
-    #[cfg(test)]
-    #[inline(always)]
-    pub(crate) fn breaks() -> crate::grapheme::Break {
-        extern "C" fn test_breaks(_a: i32, _b: i32, _state: *mut i32) -> bool {
-            true
-        }
-        test_breaks
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {

@@ -1,7 +1,7 @@
 //! Path byte operations. ASCII separators cannot occur inside a Neovim cluster.
 pub mod directory;
 
-use crate::grapheme::{Break, cluster_len_slice};
+use crate::grapheme::{cluster_len_slice, stateful_break};
 use crate::text::length;
 use std::ptr;
 pub type Alpha = unsafe extern "C" fn(i32) -> i32;
@@ -461,7 +461,6 @@ pub unsafe fn reovim_path_invocation(
     len: *mut usize,
     flags: u32,
     alpha: Alpha,
-    breaks: Break,
     arabic: bool,
 ) -> *const u8 {
     // SAFETY: `p` is NUL-terminated; `len` is null or writable; `alpha` and `breaks` obey host contracts.
@@ -472,7 +471,7 @@ pub unsafe fn reovim_path_invocation(
             flags,
             |b| alpha(i32::from(b)) != 0,
             arabic,
-            |a, b, state| breaks(a, b, state),
+            stateful_break,
         );
         if let Some(out) = len.as_mut() {
             *out = range.len();
@@ -572,7 +571,6 @@ pub unsafe fn reovim_path_shorten_dir(
     trim: i32,
     flags: u32,
     alpha: Alpha,
-    breaks: Break,
     arabic: bool,
 ) {
     // SAFETY: `p` is writable and NUL-terminated; `alpha` and `breaks` obey host contracts.
@@ -585,7 +583,7 @@ pub unsafe fn reovim_path_shorten_dir(
             flags,
             |b| alpha(i32::from(b)) != 0,
             arabic,
-            |a, b, state| breaks(a, b, state),
+            stateful_break,
         );
         buf[new_len] = 0;
     }

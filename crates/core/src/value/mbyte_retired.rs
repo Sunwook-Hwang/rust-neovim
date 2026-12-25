@@ -28,7 +28,6 @@ use reovim_base::typed_refs::{buf, win};
 #[cfg(unix)]
 use crate::ffi::libc_ext::nl_langinfo;
 use crate::ffi::libc_ext::{setlocale, strcmp, towlower, towupper};
-use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::emsg_cstr;
 pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
@@ -617,18 +616,15 @@ pub extern "C" fn utf_iscomposing_first(c: i32) -> bool {
 
 #[cfg(not(test))]
 pub unsafe extern "C" fn utf_composinglike(p1: *const u8, p2: *const u8, state: *mut i32) -> bool {
-    // SAFETY: Caller passes valid UTF-8 pointers `p1`/`p2` and grapheme state pointer.
+    // Without a state, as with one that is still 0: only the two characters count.
+    let mut fresh = 0;
+    // SAFETY: Caller passes valid UTF-8 pointers `p1`/`p2`, and null or a grapheme state.
     unsafe {
         if *p2 < 128 {
             return false;
         }
-        grapheme::reovim_composinglike(
-            p1,
-            p2,
-            state,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
+        let state = state.as_mut().unwrap_or(&mut fresh);
+        grapheme::reovim_composinglike(p1, p2, state, arabic_shape())
     }
 }
 
@@ -661,7 +657,6 @@ pub unsafe extern "C" fn utfc_ptr2schar(p: *const u8, firstc: *mut i32) -> u32 {
             p,
             firstc,
             utf_iscomposing_first,
-            utf8proc_grapheme_break_stateful,
             arabic_shape(),
             schar_from_buf,
         )
@@ -701,13 +696,7 @@ pub unsafe extern "C" fn utfc_ptr2len(p: *const u8) -> i32 {
         if b0 < 0x80 && *p.add(1) < 0x80 {
             return 1;
         }
-        grapheme::reovim_cluster_len(
-            p,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
+        grapheme::reovim_cluster_len(p, 0, false, arabic_shape())
     }
 }
 
@@ -721,13 +710,7 @@ pub unsafe extern "C" fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
         if let Some(len) = ascii_utfc_fast_len(head) {
             return len;
         }
-        grapheme::reovim_cluster_len(
-            p,
-            size,
-            true,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
+        grapheme::reovim_cluster_len(p, size, true, arabic_shape())
     }
 }
 
@@ -812,7 +795,7 @@ pub extern "C" fn utf_allow_break(cc: i32, ncc: i32) -> bool {
 pub unsafe extern "C" fn mb_copy_char(fp: *mut *const u8, tp: *mut *mut u8) {
     // SAFETY: Caller passes valid source and destination UTF-8 cursor pointers.
     unsafe {
-        reovim_text_copy_char(fp, tp, utf8proc_grapheme_break_stateful, arabic_shape());
+        reovim_text_copy_char(fp, tp, arabic_shape());
     }
 }
 
@@ -842,28 +825,12 @@ pub use super::{
 
 pub unsafe extern "C" fn mb_charlen(str_: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 C string.
-    unsafe {
-        reovim_text_clusters(
-            str_,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
+    unsafe { reovim_text_clusters(str_, 0, false, arabic_shape()) }
 }
 
 pub unsafe extern "C" fn mb_charlen_len(str_: *const u8, len: i32) -> i32 {
     // SAFETY: Caller passes a valid UTF-8 pointer readable for `len` bytes.
-    unsafe {
-        reovim_text_clusters(
-            str_,
-            len,
-            true,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
+    unsafe { reovim_text_clusters(str_, len, true, arabic_shape()) }
 }
 
 pub use super::{

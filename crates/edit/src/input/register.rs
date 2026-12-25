@@ -284,7 +284,6 @@ pub(crate) mod host {
                 true,
                 &widths,
                 crate::options::host::unicode_property(),
-                crate::options::retired::utf8proc_grapheme_break_stateful,
                 reovim_base::live_state::arabic_shaping(),
             )
         }

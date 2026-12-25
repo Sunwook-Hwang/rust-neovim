@@ -5,7 +5,6 @@
 //! object or function (checked by `tests/input_retired_mapping_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::MapBlock;
-use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::startup::globals_retired as globals;
 use crate::{
     decoration::{ApiArray, ApiError, ApiString},
@@ -82,10 +81,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn current_buffer() -> *const *mut c_void {
         globals::curbuf.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn grapheme_break() -> crate::grapheme::Break {
-        utf8proc_grapheme_break_stateful
     }
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {

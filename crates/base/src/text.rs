@@ -650,7 +650,6 @@ pub unsafe fn reovim_text_screen_size(
     limit: i32,
     o: *const crate::unicode::WidthOptions,
     property: crate::unicode::Property,
-    breaks: crate::grapheme::Break,
     arabic: bool,
 ) -> i32 {
     if p.is_null() || limit <= 0 {
@@ -672,7 +671,7 @@ pub unsafe fn reovim_text_screen_size(
                 crate::unicode::decoded_cells(q, first.1, first.0 as i32, &*o, property)
             };
             width = width.wrapping_add(cells);
-            offset += crate::grapheme::decoded_cluster::<false>(q, rem, first, breaks, arabic);
+            offset += crate::grapheme::decoded_cluster::<false>(q, rem, first, arabic);
         }
         width
     }

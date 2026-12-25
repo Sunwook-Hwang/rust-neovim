@@ -1,5 +1,5 @@
 //! Unicode traversal for byte strings, preserving Neovim's legacy and invalid inputs.
-use crate::grapheme::{Break, cluster_len_slice, decoded_cluster};
+use crate::grapheme::{cluster_len_slice, decoded_cluster, stateful_break};
 use crate::render::decode_bounded;
 use crate::unicode::{char_encoded_len, char2bytes_slice};
 use crate::utf8::{
@@ -99,13 +99,7 @@ fn read_adv(bytes: &mut &[u8]) -> i32 {
 /// # Safety
 /// p is terminated; for bounded=true limit bounds starting positions, not cluster
 /// reads (as in mb_charlen_len). A null p is allowed only for the unbounded call.
-pub unsafe fn reovim_text_clusters(
-    p: *const u8,
-    limit: i32,
-    bounded: bool,
-    breaks: Break,
-    arabic: bool,
-) -> i32 {
+pub unsafe fn reovim_text_clusters(p: *const u8, limit: i32, bounded: bool, arabic: bool) -> i32 {
     // SAFETY: the host supplies each complete terminated cluster.
     unsafe {
         if !bounded && p.is_null() {
@@ -125,7 +119,7 @@ pub unsafe fn reovim_text_clusters(
         while *p.add(offset) != 0 && (!bounded || (offset as isize) < limit as isize) {
             let q = p.add(offset);
             let first = decode_bounded(q, usize::MAX).unwrap();
-            offset += decoded_cluster::<false>(q, usize::MAX, first, breaks, arabic);
+            offset += decoded_cluster::<false>(q, usize::MAX, first, arabic);
             count = count.wrapping_add(1);
         }
         count
@@ -307,12 +301,7 @@ pub unsafe fn reovim_text_cp_bounds(base: *const u8, p: *const u8, size: i32) ->
 /// # Safety
 /// fp points at a terminated cluster, tp at sufficient writable space. Pointer
 /// outputs are writable/disjoint; underlying source/destination may overlap.
-pub unsafe fn reovim_text_copy_char(
-    fp: *mut *const u8,
-    tp: *mut *mut u8,
-    breaks: Break,
-    arabic: bool,
-) {
+pub unsafe fn reovim_text_copy_char(fp: *mut *const u8, tp: *mut *mut u8, arabic: bool) {
     // SAFETY: caller provides a complete cluster and capacity for its copied bytes.
     unsafe {
         let len = if **fp == 0 {
@@ -322,7 +311,6 @@ pub unsafe fn reovim_text_copy_char(
                 *fp,
                 usize::MAX,
                 decode_bounded(*fp, usize::MAX).unwrap(),
-                breaks,
                 arabic,
             )
         };
@@ -1035,7 +1023,6 @@ pub unsafe fn reovim_text_escape(
     cc: std::ffi::c_char,
     bsl: bool,
     remove: unsafe extern "C" fn(*const u8) -> bool,
-    breaks: Break,
     arabic: bool,
     alloc: crate::text::Alloc,
 ) -> *mut u8 {
@@ -1055,7 +1042,7 @@ pub unsafe fn reovim_text_escape(
             return out;
         }
         let mut rem_cb = |pos: usize| remove(p.add(pos));
-        let mut brk_cb = |a: i32, b: i32, state: &mut i32| breaks(a, b, state);
+        let mut brk_cb = stateful_break;
         if mask[2] | mask[3] == 0 {
             let extra = escape_ascii_extra(src, &mask, bsl, arabic, &mut rem_cb, &mut brk_cb);
             let out = alloc(src_len + extra + 1);

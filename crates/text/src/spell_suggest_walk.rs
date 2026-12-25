@@ -12,10 +12,7 @@ use crate::upcalls::{
 use core::sync::atomic::{AtomicI32, Ordering};
 use core::{ffi::CStr, mem, ptr};
 use reovim_base::grapheme::utf_iscomposing_legacy as utf_iscomposing;
-use reovim_base::{
-    grapheme::{self, utf8proc_grapheme_break_stateful},
-    text_unicode, unicode, utf8,
-};
+use reovim_base::{grapheme, text_unicode, unicode, utf8};
 use std::time::{Duration, Instant};
 
 #[allow(non_upper_case_globals)]
@@ -257,7 +254,6 @@ fn trie_walk(
                 p,
                 0,
                 false,
-                utf8proc_grapheme_break_stateful,
                 reovim_base::live_state::arabic_shaping(),
             )
         };

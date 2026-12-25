@@ -277,7 +277,6 @@ fn cells(s: &String, bounded: bool) -> i32 {
             bounded,
             &widths,
             crate::options::host::unicode_property(),
-            crate::grapheme::utf8proc_grapheme_break_stateful,
             reovim_base::live_state::arabic_shaping(),
         ) as i32
     }

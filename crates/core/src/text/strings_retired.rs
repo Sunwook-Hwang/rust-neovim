@@ -6,7 +6,6 @@ pub extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
     message.cast_mut()
 }
 
-use crate::grapheme::utf8proc_grapheme_break_stateful;
 unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
     // SAFETY: C callback adapter for L4 rem_backslash upcall.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(s) }
@@ -29,7 +28,6 @@ pub unsafe extern "C" fn vim_strsave_escaped(string: *const u8, esc_chars: *cons
             b'\\' as c_char,
             false,
             rem_backslash_c,
-            utf8proc_grapheme_break_stateful,
             reovim_base::live_state::arabic_shaping(),
             alloc_u8,
         )

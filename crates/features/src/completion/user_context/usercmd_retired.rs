@@ -48,7 +48,6 @@ use core::{
 
 // Message and Lua executor entry points, called directly with their Rust hosts.
 pub(in crate::completion) use crate::ffi::libc_ext::{snprintf, strncasecmp};
-pub(in crate::completion) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(in crate::completion) use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 use crate::upcalls as lua;
 pub(in crate::completion) use lua::reovim_lua_do_ucmd as nlua_do_ucmd;

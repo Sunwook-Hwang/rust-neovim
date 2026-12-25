@@ -9,9 +9,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::upcalls::emsg_cstr;
-use reovim_base::{
-    grapheme::utf8proc_grapheme_break_stateful, text, text_unicode, typed_refs::LiveWindow, utf8,
-};
+use reovim_base::{text, text_unicode, typed_refs::LiveWindow, utf8};
 
 const OPT_SPO_FLAG_CAMEL: u32 = 1;
 const HLF_SPB: i32 = 37;
@@ -371,7 +369,6 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                             m.mi_word.add(m.mi_compoff as usize),
                             length - m.mi_compoff,
                             true,
-                            utf8proc_grapheme_break_stateful,
                             reovim_base::live_state::arabic_shaping(),
                         );
                         if count < (*p).sl_compminlen {

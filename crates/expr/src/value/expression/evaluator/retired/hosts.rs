@@ -14,7 +14,6 @@ use core::ptr;
 
 pub(crate) use crate::allocation::xrealloc;
 pub(crate) use crate::ffi::libc_ext::abort;
-pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::emsg_cstr;
 pub(crate) use crate::text::case_compare::strncasecmp;
 

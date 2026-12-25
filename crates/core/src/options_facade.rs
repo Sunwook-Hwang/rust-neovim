@@ -270,7 +270,6 @@ pub mod retired {
     use super::*;
     pub static COMPLETION_CONTEXT_USER_COMMANDS: [i32; 2] = [-1, -2];
     pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
-    pub use crate::grapheme::utf8proc_grapheme_break_stateful;
     pub use crate::options::option_retired::{
         c_csh_like_shell as csh_like_shell, c_get_option as get_option,
     };

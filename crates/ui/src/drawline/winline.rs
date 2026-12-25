@@ -745,7 +745,6 @@ pub(super) unsafe fn reovim_winline_viewport(
                 } else {
                     crate::render::reovim_utfc_next_direct(
                         ci,
-                        crate::grapheme::utf8proc_grapheme_break_stateful,
                         crate::value::mbyte::arabic_shaping(),
                     )
                 };
@@ -1164,15 +1163,7 @@ unsafe fn cluster(p: *const u8, length: &mut i32, first: &mut i32) -> u32 {
             length,
             first,
             crate::grapheme::utf_iscomposing_first,
-            |a, b, state| {
-                crate::grapheme::composes(
-                    a,
-                    b,
-                    state,
-                    crate::grapheme::utf8proc_grapheme_break_stateful,
-                    arabic,
-                )
-            },
+            |a, b, state| crate::grapheme::composes(a, b, state, arabic),
             |p, len| crate::grid::controller::schar_from_buf(p, len),
         )
     }

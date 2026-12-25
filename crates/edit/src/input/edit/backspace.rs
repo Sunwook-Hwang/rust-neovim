@@ -41,13 +41,7 @@ fn word(c: i32) -> bool {
 }
 fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
     // SAFETY: `ci` holds a live grapheme cursor; grapheme break and arabic shaping globals are live.
-    unsafe {
-        crate::render::reovim_utfc_next_direct(
-            ci,
-            crate::grapheme::utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::arabic_shaping(),
-        )
-    }
+    unsafe { crate::render::reovim_utfc_next_direct(ci, crate::value::mbyte::arabic_shaping()) }
 }
 /// Handle `<BS>`, `<C-W>`, and `<C-U>` deletion in Insert/Replace mode.
 pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32) -> bool {

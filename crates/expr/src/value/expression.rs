@@ -412,13 +412,7 @@ pub(crate) unsafe fn cluster(_e: &ExpressionFrame, p: *const u8) -> usize {
         if *p < 0x80 && (*p == 0 || (*p.add(1) < 0x80 && !(*p == b'\r' && *p.add(1) == b'\n'))) {
             return 1;
         }
-        reovim_cluster_len(
-            p,
-            0,
-            false,
-            crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::arabic_shaping(),
-        ) as usize
+        reovim_cluster_len(p, 0, false, crate::value::mbyte::arabic_shaping()) as usize
     }
 }
 #[inline]

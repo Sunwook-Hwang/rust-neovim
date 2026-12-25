@@ -2143,13 +2143,12 @@ pub unsafe fn api_schar<T>(p: *const u8, firstc: *mut i32, _host: *const T) -> u
             *firstc = i32::from(*p);
             return u32::from(*p);
         }
-        let breaks = crate::grapheme::utf8proc_grapheme_break_stateful;
         let arabic = crate::value::mbyte::arabic_shaping();
         crate::render::ptr2schar(
             p,
             firstc,
             |c| c >= 128 && !crate::utf8proc::grapheme_break(32, c),
-            |a, b, state| crate::grapheme::composes(a, b, state, breaks, arabic),
+            |a, b, state| crate::grapheme::composes(a, b, state, arabic),
             |p, n| schar_from_buf(p, n),
         )
     }

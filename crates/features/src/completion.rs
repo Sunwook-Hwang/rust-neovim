@@ -545,7 +545,6 @@ pub(crate) fn escape_text(text: *const u8, characters: *const u8) -> *mut u8 {
             92,
             false,
             crate::options::retired::rem_backslash,
-            crate::options::retired::utf8proc_grapheme_break_stateful,
             reovim_base::live_state::arabic_shaping(),
             crate::options::retired::xmalloc,
         )

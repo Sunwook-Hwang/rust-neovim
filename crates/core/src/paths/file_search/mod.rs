@@ -20,7 +20,6 @@ const PLATFORM_FLAGS: u32 = 1;
 const PLATFORM_FLAGS: u32 = 2 | 4;
 
 use crate::autocmd::apply_autocmds;
-use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::paths::retired::{
     entry_expand_wildcards as expand_wildcards, entry_path_fnamecmp as path_fnamecmp,
     entry_path_fnamencmp as path_fnamencmp, entry_pathcmp as pathcmp,
@@ -176,7 +175,6 @@ unsafe extern "C-unwind" fn fs_find_error(message: *const u8, name: *const u8) {
 static STATE_HOST: StateCfg = StateCfg {
     maxpath: MAXPATHL,
     ignore_case: &reovim_base::option_values::FILEIGNORECASE,
-    breaks: utf8proc_grapheme_break_stateful,
     compare: path_fnamecmp,
     compare_n: path_fnamencmp,
     stat: fs_fileid,

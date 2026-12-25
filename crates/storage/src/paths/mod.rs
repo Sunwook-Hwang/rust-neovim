@@ -16,7 +16,6 @@ pub mod wildcard;
 pub(crate) mod retired {
     use super::compare;
     use super::*;
-    pub(super) use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
     pub(super) use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;

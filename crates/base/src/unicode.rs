@@ -777,7 +777,6 @@ pub unsafe fn reovim_string_cells(
     bounded: bool,
     o: *const WidthOptions,
     property: Property,
-    breaks: crate::grapheme::Break,
     arabic: bool,
 ) -> usize {
     if bounded && size == 0 {
@@ -792,7 +791,7 @@ pub unsafe fn reovim_string_cells(
                 bytes,
                 &table,
                 |ch| property(ch),
-                |a, b, state| breaks(a, b, state),
+                crate::grapheme::stateful_break,
                 arabic,
             );
         }
@@ -809,7 +808,7 @@ pub unsafe fn reovim_string_cells(
             bytes,
             &table,
             |ch| property(ch),
-            |a, b, state| breaks(a, b, state),
+            crate::grapheme::stateful_break,
             arabic,
             |pos| crate::render::decode_bounded(p.add(pos), usize::MAX),
         )

@@ -122,12 +122,11 @@ pub fn ptr2schar_slice(
 }
 
 /// # Safety
-/// `p` is NUL-terminated, `firstc` is writable; `breaks` implements utf8proc.
+/// `p` is NUL-terminated, `firstc` is writable.
 pub unsafe fn reovim_utfc_ptr2schar_direct(
     p: *const u8,
     firstc: *mut i32,
     first_compose: FirstCompose,
-    breaks: crate::grapheme::Break,
     arabic: bool,
     store: Store,
 ) -> u32 {
@@ -137,28 +136,25 @@ pub unsafe fn reovim_utfc_ptr2schar_direct(
             p,
             firstc,
             |c| first_compose(c),
-            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
+            |a, b, s| crate::grapheme::composes(a, b, s, arabic),
             |p, n| store(p, n),
         )
     }
 }
 
-pub unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
+pub unsafe fn ptr2schar<C: FnMut(i32, i32, &mut i32) -> bool>(
     p: *const u8,
     firstc: *mut i32,
     first_compose: impl Fn(i32) -> bool,
-    mut compose: C,
+    compose: C,
     store: impl Fn(*const u8, usize) -> u32,
 ) -> u32 {
     // SAFETY: caller provides NUL-terminated input, writable `firstc`, and valid callbacks.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let (schar, code) = ptr2schar_slice(
-            bytes,
-            first_compose,
-            |a, b, s| compose(a, b, s),
-            |s| store(s.as_ptr(), s.len()),
-        );
+        let (schar, code) = ptr2schar_slice(bytes, first_compose, compose, |s| {
+            store(s.as_ptr(), s.len())
+        });
         *firstc = code;
         schar
     }
@@ -222,23 +218,20 @@ pub fn decode_cluster_slice(
 }
 
 #[inline]
-pub unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
+pub unsafe fn decode_cluster<C: FnMut(i32, i32, &mut i32) -> bool>(
     p: *const u8,
     length: *mut i32,
     firstc: *mut i32,
     first_compose: impl Fn(i32) -> bool,
-    mut compose: C,
+    compose: C,
     store: impl Fn(*const u8, usize) -> u32,
 ) -> u32 {
     // SAFETY: caller supplies NUL-terminated bytes, writable outputs and valid callbacks.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let (schar, len, code) = decode_cluster_slice(
-            bytes,
-            first_compose,
-            |a, b, s| compose(a, b, s),
-            |s| store(s.as_ptr(), s.len()),
-        );
+        let (schar, len, code) = decode_cluster_slice(bytes, first_compose, compose, |s| {
+            store(s.as_ptr(), s.len())
+        });
         *length = len;
         *firstc = code;
         schar
@@ -321,12 +314,8 @@ pub unsafe fn char_info(p: *mut u8) -> StrCharInfo {
 }
 
 /// # Safety
-/// `cur.chr` is its decoded first character and all traversed positions are readable; `breaks` is utf8proc.
-pub unsafe fn reovim_utfc_next_direct(
-    cur: StrCharInfo,
-    breaks: crate::grapheme::Break,
-    arabic: bool,
-) -> StrCharInfo {
+/// `cur.chr` is its decoded first character and all traversed positions are readable.
+pub unsafe fn reovim_utfc_next_direct(cur: StrCharInfo, arabic: bool) -> StrCharInfo {
     // SAFETY: caller supplies readable traversal positions and host predicate.
     unsafe {
         let mut previous = cur.chr.value;
@@ -338,7 +327,7 @@ pub unsafe fn reovim_utfc_next_direct(
             }
             let len = lead_length(*p);
             let value = decode(p, len);
-            if !crate::grapheme::composes(previous, value, &mut state, breaks, arabic) {
+            if !crate::grapheme::composes(previous, value, &mut state, arabic) {
                 return StrCharInfo {
                     ptr: p,
                     chr: CharInfo {
@@ -433,7 +422,7 @@ pub struct LineConfig<'a> {
 }
 
 /// # Safety
-/// `line`/`options` obey the traversal contract; `width_options` has readable tables; `property`/`breaks` implement the host Unicode rules.
+/// `line`/`options` obey the traversal contract; `width_options` has readable tables; `property` implements the host Unicode rules.
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn reovim_linesize_unicode(
     line: *mut u8,
@@ -442,7 +431,6 @@ pub unsafe fn reovim_linesize_unicode(
     options: *const LineOptions,
     width_options: *const crate::unicode::WidthOptions,
     property: crate::unicode::Property,
-    breaks: crate::grapheme::Break,
     arabic: bool,
 ) -> i32 {
     static EMPTY_CHARTAB: [u8; 256] = [0; 256];
@@ -492,7 +480,7 @@ pub unsafe fn reovim_linesize_unicode(
             limit,
             &config,
             |ch| property(ch),
-            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
+            |a, b, s| crate::grapheme::composes(a, b, s, arabic),
         )
     }
 }

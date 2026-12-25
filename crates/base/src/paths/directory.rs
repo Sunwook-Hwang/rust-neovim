@@ -1,7 +1,7 @@
 //! Directory components and construction of editor-owned pathnames.
 use super::{ends_with_separator, separator};
 use crate::allocation::{reovim_xmalloc, reovim_xrealloc};
-use crate::grapheme::{Break, reovim_cluster_len};
+use crate::grapheme::reovim_cluster_len;
 use crate::text::length;
 use std::ffi::c_char;
 
@@ -142,17 +142,12 @@ pub unsafe fn reovim_path_add_separator(
 
 /// # Safety
 /// path is NUL-terminated. breaks is the host Unicode grapheme predicate.
-pub unsafe fn reovim_path_directory_end(
-    path: *const u8,
-    flags: u32,
-    breaks: Break,
-    arabic: bool,
-) -> *const u8 {
+pub unsafe fn reovim_path_directory_end(path: *const u8, flags: u32, arabic: bool) -> *const u8 {
     // SAFETY: `path` is NUL-terminated; `reovim_cluster_len` advances within `0..=bytes.len()`.
     unsafe {
         let bytes = core::slice::from_raw_parts(path, length(path));
         let end = directory_end_offset(bytes, flags, |idx| {
-            reovim_cluster_len(path.add(idx), 0, false, breaks, arabic) as usize
+            reovim_cluster_len(path.add(idx), 0, false, arabic) as usize
         });
         path.add(end)
     }

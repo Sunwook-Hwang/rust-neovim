@@ -1320,7 +1320,6 @@ fn advance_cluster(text: &CStr) -> usize {
             text.as_ptr().cast(),
             0,
             false,
-            host::grapheme_break(),
             reovim_base::live_state::arabic_shaping(),
         ) as usize
     }
@@ -1430,7 +1429,6 @@ export!(reovim_did_set_langmap,(arguments:&mut crate::options::OptionSet<'_>)->*
                 rest.as_ptr(),
                 0,
                 false,
-                host::grapheme_break(),
                 arabic,
             ) as usize
         },
@@ -2090,7 +2088,6 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
                 line.add(idx),
                 0,
                 false,
-                host::grapheme_break(),
                 reovim_base::live_state::arabic_shaping(),
             ) as usize
         },
