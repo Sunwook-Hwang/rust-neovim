@@ -182,14 +182,13 @@ pub fn strip_ascii_spaces_in_place(buf: &mut [u8]) {
 pub fn has_ascii_whitespace(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b == b' ' || b == b'\t')
 }
-/// The first language of the current window that has sound folding.
-fn first_sal_lang() -> Option<*mut Slang> {
-    for lp in SpellBlock::current().languages() {
-        if lp.slang().sl_sal.has_rules() {
-            return Some(lp.lp_slang);
-        }
-    }
-    None
+/// The first language of `block` that has sound folding.
+fn first_sal_lang<'a>(block: &'a SpellBlock<'_>) -> Option<&'a Slang> {
+    block
+        .languages()
+        .iter()
+        .map(crate::spell_models::Language::slang)
+        .find(|slang| slang.sl_sal.has_rules())
 }
 
 /// Sound-alike score of suggestion `stp` against the bad word, whose sound-folded form for
@@ -518,11 +517,10 @@ pub fn score_comp_sal(su: &mut SugInfo) {
     let mut badsound = [0u8; MAXWLEN];
     su.sga.reserve(su.ga.len());
     // Use the sound-folding of the first language that supports it.
-    let Some(slang_ptr) = first_sal_lang() else {
+    let block = SpellBlock::current();
+    let Some(slang) = first_sal_lang(&block) else {
         return;
     };
-    // SAFETY: `first_sal_lang` returned a live `Slang` from the current window's `b_langp`.
-    let slang = unsafe { &*slang_ptr };
     // soundfold the bad word
     phonetic::fold(slang, su.fbadword_bytes(), true, &mut badsound);
     let badsound_bytes = characters::cstr_slice(&badsound);
@@ -557,15 +555,14 @@ pub fn score_combine(su: &mut SugInfo) {
     let mut badsound = [0u8; MAXWLEN];
 
     // Add the alternate score to su_ga.
-    let Some(slang_ptr) = first_sal_lang() else {
+    let block = SpellBlock::current();
+    let Some(slang) = first_sal_lang(&block) else {
         // Using "double" without sound folding.
         let maxscore = su.maxscore;
         let maxcount = su.maxcount;
         cleanup(&mut su.ga, maxscore, maxcount);
         return;
     };
-    // SAFETY: `first_sal_lang` returned a live `Slang` from the current window's `b_langp`.
-    let slang = unsafe { &*slang_ptr };
     // soundfold the bad word
     phonetic::fold(slang, su.fbadword_bytes(), true, &mut badsound);
     let badsound_bytes = characters::cstr_slice(&badsound);
@@ -772,5 +769,30 @@ mod spell_suggest_list_safe_tests {
         assert_eq!(stack[1].curi, 1);
         assert_eq!(stack[1].flags, 0);
         assert_eq!(stack[1].arridx, 5);
+    }
+
+    #[test]
+    fn cleanup_sorts_by_score_altscore_and_word_then_truncates() {
+        let make = |word: &[u8], score: i32, altscore: i32| super::Suggest {
+            word: super::Suggest::owned_word(word),
+            wordlen: word.len() as i32,
+            orglen: word.len() as i32,
+            score,
+            altscore,
+            salscore: false,
+            had_bonus: false,
+            slang: core::ptr::null_mut(),
+        };
+        let mut list = vec![
+            make(b"delta", 200, 10),
+            make(b"beta", 100, 20),
+            make(b"alpha", 100, 20),
+            make(b"gamma", 100, 10),
+        ];
+        let new_max = super::cleanup(&mut list, 999, 3);
+        let words: Vec<&[u8]> = list.iter().map(super::Suggest::word_bytes).collect();
+        assert_eq!(words, [&b"gamma"[..], b"alpha", b"beta"]);
+        assert_eq!(new_max, 100);
+        assert_eq!(super::cleanup(&mut list, 500, 10), 500);
     }
 }

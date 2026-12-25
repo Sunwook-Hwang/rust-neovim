@@ -26,10 +26,10 @@ use core::{
 };
 use reovim_base::{
     editor_globals, live_state,
+    option_values::FILEIGNORECASE,
     paths::{HOST_PATH_FLAGS, tail_bytes},
     text,
     typed_refs::{LiveBuffer, LiveWindow, buf, win},
-    upcalls::path_fnamecmp as fnamecmp,
 };
 
 const UPD_NOT_VALID: i32 = 40;
@@ -345,14 +345,24 @@ pub(crate) fn next_part(list: &mut &[u8], out: &mut [u8]) -> usize {
     len
 }
 
+fn has_spl_extension_bytes(name: &[u8], ignore_case: bool) -> bool {
+    let Some(ext) = name
+        .len()
+        .checked_sub(4)
+        .filter(|&prefix| prefix > 0)
+        .map(|i| &name[i..])
+    else {
+        return false;
+    };
+    if ignore_case {
+        ext.eq_ignore_ascii_case(b".spl")
+    } else {
+        ext == b".spl"
+    }
+}
+
 fn has_spl_extension(name: &CStr) -> bool {
-    let name = name.to_bytes_with_nul();
-    let extension = CStr::from_bytes_with_nul(&name[name.len().saturating_sub(5)..]);
-    name.len() > 5
-        && extension.is_ok_and(|extension| {
-            // SAFETY: both arguments are NUL-terminated.
-            unsafe { fnamecmp(extension.as_ptr().cast(), c".spl".as_ptr().cast()) == 0 }
-        })
+    has_spl_extension_bytes(name.to_bytes(), FILEIGNORECASE.get())
 }
 
 /// The languages `parse` found so far, and what it knows about the regions.
@@ -678,7 +688,10 @@ pub fn stem_before_dot_len(name: &[u8]) -> usize {
 
 #[cfg(test)]
 mod spell_language_safe_tests {
-    use super::{PartName, RegionAt, find_spl_filename_region, next_part, stem_before_dot_len};
+    use super::{
+        PartName, RegionAt, find_spl_filename_region, has_spl_extension_bytes, next_part,
+        stem_before_dot_len,
+    };
 
     #[test]
     fn spl_filename_region_and_dot_stem_parse_safely() {
@@ -736,5 +749,17 @@ mod spell_language_safe_tests {
             parts.push(out[..len].to_vec());
         }
         assert_eq!(parts, [&b"en"[..], b"de,x", b"", b"cjk"]);
+    }
+
+    #[test]
+    fn has_spl_extension_matches_case_setting_and_requires_prefix() {
+        assert!(has_spl_extension_bytes(b"en.utf-8.spl", false));
+        assert!(has_spl_extension_bytes(b"a.spl", false));
+        assert!(!has_spl_extension_bytes(b"a.SPL", false));
+        assert!(has_spl_extension_bytes(b"a.SPL", true));
+        assert!(!has_spl_extension_bytes(b".spl", false));
+        assert!(!has_spl_extension_bytes(b".spl", true));
+        assert!(!has_spl_extension_bytes(b"spl", true));
+        assert!(!has_spl_extension_bytes(b"", true));
     }
 }
