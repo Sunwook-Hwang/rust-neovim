@@ -937,6 +937,16 @@ pub fn number_literal(bytes: &[u8]) -> Option<(i64, usize)> {
     (len > 0).then_some((value, len))
 }
 
+/// Reads an unsigned number literal at the start of `bytes` (stopping at any NUL byte)
+/// using `what` base flags and `strict` trailing-alphanumeric rejection.
+/// Returns `(consumed_len, value)` when a valid number starts `bytes`.
+#[inline]
+pub(crate) fn str2nr_unsigned(bytes: &[u8], what: i32, strict: bool) -> Option<(usize, u64)> {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    let (_, offset, _, unsigned, _) = str2nr_compute(&bytes[..end], what, strict, false)?;
+    Some((offset, unsigned))
+}
+
 /// # Safety
 /// p satisfies vim_str2nr's terminated/prefix lookahead contract. Optional output
 /// pointers are writable; outputs/overflow retain their original write ordering.

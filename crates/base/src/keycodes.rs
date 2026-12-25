@@ -281,22 +281,12 @@ fn parse_mod_prefix(prefix: &[u8]) -> Option<i32> {
 }
 
 fn number(bytes: &[u8], out: &mut u64) -> i32 {
-    let mut len = 0;
-    // SAFETY: `bytes` is readable for `bytes.len()` bytes (passed as `maxlen`) and `out` is writable.
-    unsafe {
-        text::reovim_text_str2nr(
-            bytes.as_ptr(),
-            ptr::null_mut(),
-            &mut len,
-            15,
-            ptr::null_mut(),
-            out,
-            bytes.len().min(i32::MAX as usize) as i32,
-            true,
-            ptr::null_mut(),
-        );
+    if let Some((len, value)) = text::str2nr_unsigned(bytes, 15, true) {
+        *out = value;
+        len as i32
+    } else {
+        0
     }
-    len
 }
 
 pub fn reovim_name_to_mod_mask(c: i32) -> i32 {
