@@ -773,18 +773,19 @@ pub extern "C" fn reovim_profile_reset() {
     }
     set_profile_fname(core::ptr::null_mut());
 }
-/// # Safety
-/// Command-name table and mode use the Native profile completion storage.
-pub unsafe extern "C" fn reovim_profile_completion_name(
+/// Returns the `:profile` subcommand completion name at `index` when completing subcommands.
+pub(crate) fn reovim_profile_completion_name(
     index: i32,
     mode: i32,
-    names: *const *mut u8,
+    names: &[*const u8],
 ) -> *mut u8 {
-    if mode != 0 || index < 0 || names.is_null() {
+    if mode != 0 {
         return core::ptr::null_mut();
     }
-    // SAFETY: Caller passes a valid `names` table indexed by non-negative `index` when `mode == 0`.
-    unsafe { *names.add(index as usize) }
+    usize::try_from(index)
+        .ok()
+        .and_then(|i| names.get(i))
+        .map_or(core::ptr::null_mut(), |&p| p.cast_mut())
 }
 /// Parses `:profile <subcmd> <arg>` completion input into `(context_index, pattern_offset)`.
 ///
@@ -812,30 +813,23 @@ pub(crate) fn parse_profile_completion_context(arg: &[u8]) -> (usize, usize) {
 }
 
 /// # Safety
-/// Expansion offsets and enum values correspond to the Native expand_T layout.
-pub unsafe extern "C" fn reovim_profile_completion_context(
+/// `expansion` and `arg` are valid main-thread `expand_T` and NUL-terminated argument pointers.
+pub(crate) unsafe fn reovim_profile_completion_context(
     expansion: *mut c_void,
     arg: *const u8,
-    mode: *mut i32,
-    offsets: *const usize,
-    contexts: *const i32,
+    mode: &mut i32,
+    offsets: &[usize; 2],
+    contexts: &[i32; 4],
 ) {
-    if expansion.is_null()
-        || arg.is_null()
-        || mode.is_null()
-        || offsets.is_null()
-        || contexts.is_null()
-    {
+    if expansion.is_null() || arg.is_null() {
         return;
     }
-    // SAFETY: Caller passes valid `expand_T`, NUL-terminated `arg`, writable `mode`, 2-element
-    // `offsets` table, and 4-element `contexts` table.
+    *mode = 0;
+    // SAFETY: Caller passes valid `expand_T` and NUL-terminated `arg`; `offsets` and `contexts`
+    // match the audited `expand_T` layout and `EXPAND_*` table.
     unsafe {
-        let offsets = core::slice::from_raw_parts(offsets, 2);
-        let contexts = core::slice::from_raw_parts(contexts, 4);
         let context = expansion.byte_add(offsets[0]).cast::<i32>();
         let pattern = expansion.byte_add(offsets[1]).cast::<*mut u8>();
-        *mode = 0;
         let slice = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
         let (ctx_index, pat_offset) = parse_profile_completion_context(slice);
         *context = contexts[ctx_index];

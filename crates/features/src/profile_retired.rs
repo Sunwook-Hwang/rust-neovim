@@ -5,7 +5,11 @@
 #![allow(non_upper_case_globals)]
 use crate::profile::{self as owner, startup};
 use crate::value::abi_types::ScriptContext;
-use core::{cell::UnsafeCell, ffi::c_void, ptr};
+use core::{
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    ptr,
+};
 use reovim_base::SyncCell;
 
 // C functions and globals the profile owners and entry points call directly.
@@ -81,7 +85,6 @@ pub(crate) struct ProfileRuntimeState {
     pub profile_fname: *mut u8,
     pub g_start_time: u64,
     pub g_prev_time: u64,
-    pub pause_time: u64,
     pub pexpand_what: i32,
 }
 
@@ -93,23 +96,20 @@ impl ProfileRuntimeState {
             profile_fname: ptr::null_mut(),
             g_start_time: 0,
             g_prev_time: 0,
-            pause_time: 0,
             pexpand_what: 0,
         }
     }
 }
 
 thread_local! {
-    static PROFILE_STATE: UnsafeCell<ProfileRuntimeState> =
-        const { UnsafeCell::new(ProfileRuntimeState::new()) };
+    static PROFILE_STATE: RefCell<ProfileRuntimeState> =
+        const { RefCell::new(ProfileRuntimeState::new()) };
+    static PAUSE_TIME: Cell<u64> = const { Cell::new(0) };
 }
 
 #[inline]
 pub(crate) fn with_profile_state<R>(f: impl FnOnce(&mut ProfileRuntimeState) -> R) -> R {
-    PROFILE_STATE.with(|cell| {
-        // SAFETY: `PROFILE_STATE` is thread-local and `f` does not re-enter `with_profile_state`.
-        f(unsafe { &mut *cell.get() })
-    })
+    PROFILE_STATE.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 #[inline]
@@ -159,18 +159,7 @@ pub(crate) fn sub_g_prev_time(delta: u64) {
 
 #[inline]
 fn pause_time_ptr() -> *mut u64 {
-    PROFILE_STATE.with(|cell| {
-        // SAFETY: `PROFILE_STATE` lives for the editor thread; returns raw field pointer for `ex_profile`.
-        unsafe { ptr::addr_of_mut!((*cell.get()).pause_time) }
-    })
-}
-
-#[inline]
-fn pexpand_what_ptr() -> *mut i32 {
-    PROFILE_STATE.with(|cell| {
-        // SAFETY: `PROFILE_STATE` lives for the editor thread; returns raw field pointer for completion.
-        unsafe { ptr::addr_of_mut!((*cell.get()).pexpand_what) }
-    })
+    PAUSE_TIME.with(Cell::as_ptr)
 }
 /// `static char *pexpand_cmds[]`.
 #[repr(transparent)]
@@ -305,16 +294,38 @@ entry_safe!("profile_cmp", profile_cmp, (tm1: u64, tm2: u64) -> i32, owner::reov
 entry_safe!("profile_reset", profile_reset, () -> (), owner::reovim_profile_reset());
 entry!("ex_profile", ex_profile, (eap: *mut crate::value::abi_types::Exarg) -> (),
     reovim_profile_command(eap.cast(), pause_time_ptr()));
-entry!("get_profile_name", get_profile_name, (_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
-    owner::reovim_profile_completion_name(idx, with_profile_state(|s| s.pexpand_what), (&raw const pexpand_cmds).cast()));
+#[unsafe(export_name = "get_profile_name")]
+pub extern "C-unwind" fn get_profile_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
+    owner::reovim_profile_completion_name(
+        idx,
+        with_profile_state(|s| s.pexpand_what),
+        &pexpand_cmds.0,
+    )
+}
 entry!("set_context_in_profile_cmd", set_context_in_profile_cmd, (xp: *mut c_void, arg: *const u8) -> (),
-    owner::reovim_profile_completion_context(xp, arg, pexpand_what_ptr(),
-        EXPAND_OFFSETS.as_ptr(), EXPAND_CONTEXTS.as_ptr()));
-entry!("prof_input_start", prof_input_start, () -> (),
-    owner::reovim_profile_input_start(reovim_profile_input_wait_time.get(), os_hrtime));
-entry!("prof_input_end", prof_input_end, () -> (),
-    owner::reovim_profile_input_end(reovim_profile_input_wait_time.get(),
-        reovim_profile_wait_time.get(), os_hrtime));
+with_profile_state(|s| owner::reovim_profile_completion_context(
+    xp,
+    arg,
+    &mut s.pexpand_what,
+    &EXPAND_OFFSETS,
+    &EXPAND_CONTEXTS,
+)));
+entry_safe!("prof_input_start", prof_input_start, () -> (), {
+    // SAFETY: Editor-thread input wait counter is initialized and owned by the main thread.
+    unsafe {
+        owner::reovim_profile_input_start(reovim_profile_input_wait_time.get(), os_hrtime);
+    }
+});
+entry_safe!("prof_input_end", prof_input_end, () -> (), {
+    // SAFETY: Editor-thread wait counters are initialized and owned by the main thread.
+    unsafe {
+        owner::reovim_profile_input_end(
+            reovim_profile_input_wait_time.get(),
+            reovim_profile_wait_time.get(),
+            os_hrtime,
+        );
+    }
+});
 entry_safe!("prof_def_func", prof_def_func, () -> bool, owner::reovim_profile_script_force());
 entry!("func_do_profile", func_do_profile, (fp: *mut c_void) -> (),
     owner::reovim_profile_function_init(fp.cast()));
