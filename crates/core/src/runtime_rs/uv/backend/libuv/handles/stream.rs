@@ -137,6 +137,37 @@ const AF_INET6: u16 = 26;
 )))]
 const AF_INET6: u16 = 10;
 
+fn decode_sockaddr_bytes(bytes: &[u8]) -> Option<SocketAddr> {
+    if bytes.len() < 2 {
+        return None;
+    }
+    let family = if cfg!(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "aix"
+    )) {
+        u16::from(bytes[1])
+    } else {
+        u16::from_ne_bytes([bytes[0], bytes[1]])
+    };
+    match family {
+        2 if bytes.len() >= 8 => Some(SocketAddr::V4(SocketAddrV4::new(
+            Ipv4Addr::new(bytes[4], bytes[5], bytes[6], bytes[7]),
+            u16::from_be_bytes([bytes[2], bytes[3]]),
+        ))),
+        AF_INET6 if bytes.len() >= 28 => Some(SocketAddr::V6(SocketAddrV6::new(
+            Ipv6Addr::from(<[u8; 16]>::try_from(&bytes[8..24]).ok()?),
+            u16::from_be_bytes([bytes[2], bytes[3]]),
+            u32::from_be_bytes(bytes[4..8].try_into().ok()?),
+            u32::from_ne_bytes(bytes[24..28].try_into().ok()?),
+        ))),
+        _ => None,
+    }
+}
+
 /// # Safety
 /// address must be null or point to a readable, initialized sockaddr of length bytes.
 pub(in crate::runtime_rs::uv) unsafe fn decode_sockaddr(
@@ -146,41 +177,9 @@ pub(in crate::runtime_rs::uv) unsafe fn decode_sockaddr(
     if address.is_null() || length < 2 {
         return None;
     }
-    // SAFETY: the caller guarantees the sockaddr is readable, including its family bytes.
-    let family_bytes = unsafe { address.cast::<[u8; 2]>().read() };
-    let family = if cfg!(any(
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "aix"
-    )) {
-        u16::from(family_bytes[1])
-    } else {
-        u16::from_ne_bytes(family_bytes)
-    };
-    match family {
-        2 if length >= 8 => {
-            // SAFETY: the first eight bytes include family, port and IPv4 address.
-            let bytes = unsafe { address.cast::<[u8; 8]>().read() };
-            Some(SocketAddr::V4(SocketAddrV4::new(
-                Ipv4Addr::new(bytes[4], bytes[5], bytes[6], bytes[7]),
-                u16::from_be_bytes([bytes[2], bytes[3]]),
-            )))
-        }
-        AF_INET6 if length >= 28 => {
-            // SAFETY: 28 bytes is the size of sockaddr_in6 on these targets.
-            let bytes = unsafe { address.cast::<[u8; 28]>().read() };
-            Some(SocketAddr::V6(SocketAddrV6::new(
-                Ipv6Addr::from(<[u8; 16]>::try_from(&bytes[8..24]).ok()?),
-                u16::from_be_bytes([bytes[2], bytes[3]]),
-                u32::from_be_bytes(bytes[4..8].try_into().ok()?),
-                u32::from_ne_bytes(bytes[24..28].try_into().ok()?),
-            )))
-        }
-        _ => None,
-    }
+    // SAFETY: the caller guarantees the sockaddr is readable for `length` initialized bytes.
+    let bytes = unsafe { slice::from_raw_parts(address.cast::<u8>(), length) };
+    decode_sockaddr_bytes(bytes)
 }
 
 #[repr(C)]
@@ -269,8 +268,7 @@ pub fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
             28
         }
     };
-    // SAFETY: the successful libuv parser initialized the selected sockaddr.
-    unsafe { decode_sockaddr(storage.ptr(), len) }.ok_or(INVALID)
+    decode_sockaddr_bytes(&storage.0[..len]).ok_or(INVALID)
 }
 
 pub fn tcp_bind(id: TcpId, address: SocketAddr) -> UvResult<()> {
@@ -288,8 +286,11 @@ fn tcp_name(
     let mut address = SocketStorage([0; 128]);
     let mut len = address.0.len() as i32;
     status(get_name(handle, address.0.as_mut_ptr().cast(), &mut len))?;
-    // SAFETY: libuv reports the initialized address length on success.
-    unsafe { decode_sockaddr(address.ptr(), len as usize) }.ok_or(INVALID)
+    usize::try_from(len)
+        .ok()
+        .and_then(|len| address.0.get(..len))
+        .and_then(decode_sockaddr_bytes)
+        .ok_or(INVALID)
 }
 
 pub fn tcp_getsockname(id: TcpId) -> UvResult<SocketAddr> {
@@ -848,4 +849,74 @@ pub fn pipe_pending_type(id: PipeId) -> UvResult<Option<&'static str>> {
         15 => Some("udp"),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set_family(buf: &mut [u8], family: u16) {
+        if cfg!(any(
+            target_vendor = "apple",
+            target_os = "freebsd",
+            target_os = "dragonfly",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "aix"
+        )) {
+            buf[0] = buf.len() as u8;
+            buf[1] = family as u8;
+        } else {
+            buf[0..2].copy_from_slice(&family.to_ne_bytes());
+        }
+    }
+
+    #[test]
+    fn decode_sockaddr_bytes_ipv4() {
+        let mut buf = [0u8; 16];
+        set_family(&mut buf, 2);
+        buf[2..4].copy_from_slice(&8080u16.to_be_bytes());
+        buf[4..8].copy_from_slice(&[127, 0, 0, 1]);
+        assert_eq!(
+            decode_sockaddr_bytes(&buf),
+            Some(SocketAddr::V4(SocketAddrV4::new(
+                Ipv4Addr::new(127, 0, 0, 1),
+                8080,
+            )))
+        );
+    }
+
+    #[test]
+    fn decode_sockaddr_bytes_ipv6() {
+        let mut buf = [0u8; 28];
+        set_family(&mut buf, AF_INET6);
+        buf[2..4].copy_from_slice(&443u16.to_be_bytes());
+        buf[4..8].copy_from_slice(&0x1234u32.to_be_bytes());
+        buf[23] = 1; // ::1
+        buf[24..28].copy_from_slice(&7u32.to_ne_bytes());
+        assert_eq!(
+            decode_sockaddr_bytes(&buf),
+            Some(SocketAddr::V6(SocketAddrV6::new(
+                Ipv6Addr::LOCALHOST,
+                443,
+                0x1234,
+                7,
+            )))
+        );
+    }
+
+    #[test]
+    fn decode_sockaddr_bytes_rejects_short_or_unknown() {
+        assert_eq!(decode_sockaddr_bytes(&[]), None);
+        assert_eq!(decode_sockaddr_bytes(&[0]), None);
+        let mut short_v4 = [0u8; 7];
+        set_family(&mut short_v4, 2);
+        assert_eq!(decode_sockaddr_bytes(&short_v4), None);
+        let mut short_v6 = [0u8; 27];
+        set_family(&mut short_v6, AF_INET6);
+        assert_eq!(decode_sockaddr_bytes(&short_v6), None);
+        let mut unknown = [0u8; 16];
+        set_family(&mut unknown, 99);
+        assert_eq!(decode_sockaddr_bytes(&unknown), None);
+    }
 }

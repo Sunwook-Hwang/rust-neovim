@@ -20,11 +20,6 @@ pub use uv::{
     uv_tty_init as tty_init, uv_tty_set_mode as tty_set_mode,
 };
 
-pub unsafe fn pipe_bind(h: *mut c_void, name: *const u8) -> i32 {
-    // SAFETY: h is a live UV_NAMED_PIPE handle and name is a NUL-terminated string.
-    unsafe { uv::uv_pipe_bind(h, name.cast()) }
-}
-
 pub unsafe fn pipe_connect2(
     req: *mut c_void,
     h: *mut c_void,
