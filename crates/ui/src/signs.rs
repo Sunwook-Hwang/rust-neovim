@@ -608,13 +608,6 @@ pub fn get_nth_sign_name(index: i32) -> *mut u8 {
     SIGN_DEFINITIONS.with(|reg| reg.borrow().nth_name_ptr(index))
 }
 
-pub(crate) unsafe fn put_text(dict: *mut Dict, key: &CStr, text: *const u8) {
-    // SAFETY: Caller supplies a valid `Dict`, NUL-terminated `key`, and NUL-terminated `text`.
-    unsafe {
-        value::reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), text, -1);
-    }
-}
-
 /// Copy of the name of highlight group `id`, `NONE` when it has none.
 fn highlight_name(id: i32) -> Vec<u8> {
     let name = highlight_group::reovim_get_highlight_name_ext(id - 1, false);

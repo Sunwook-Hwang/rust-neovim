@@ -211,6 +211,9 @@ const MODE_INDEX: [u8; 256] = {
     }
     table
 };
+pub(crate) fn menu_mode_bytes(modes: i32) -> &'static [u8] {
+    MODE_TEXTS[MODE_INDEX[modes as u8 as usize] as usize].to_bytes()
+}
 pub extern "C" fn reovim_get_menu_mode_str(modes: i32) -> *const u8 {
     MODE_TEXTS[MODE_INDEX[modes as u8 as usize] as usize]
         .as_ptr()
