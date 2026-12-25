@@ -293,15 +293,6 @@ pub unsafe fn reovim_hash_lock(table: *mut HashTable) {
     unsafe { (*table).lock() }
 }
 
-/// Release one resize lock. C performs deferred resizing after this call.
-///
-/// # Safety
-/// `table` must point to a writable initialized table with a matching lock call.
-pub unsafe fn reovim_hash_unlock(table: *mut HashTable) {
-    // SAFETY: the caller guarantees a balanced lock and writable storage.
-    unsafe { (*table).unlock() }
-}
-
 /// Find a key or the upstream-selected slot for inserting it.
 ///
 /// # Safety
@@ -492,9 +483,9 @@ pub unsafe fn reovim_hash_remove_full(table: *mut HashTable, item: *mut HashItem
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_hash_unlock_full(table: *mut HashTable) {
-    // SAFETY: caller upholds `reovim_hash_unlock` and `reovim_hash_may_resize` contracts.
+    // SAFETY: caller guarantees a balanced lock, writable storage, and `reovim_hash_may_resize` contract.
     unsafe {
-        reovim_hash_unlock(table);
+        (*table).unlock();
         reovim_hash_may_resize(table, 0);
     }
 }
