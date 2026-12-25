@@ -5,13 +5,12 @@ use super::{
     handles::{
         Request, can_dispatch, fast_callback_boundary, stream::decode_sockaddr_bytes, with_loop,
     },
-    luv_req::UvGetAddrInfo,
 };
 use crate::runtime_rs::uv::error::{UvError, UvResult};
 use core::{
     cell::Cell,
     ffi::{CStr, c_char, c_void},
-    mem::{MaybeUninit, size_of},
+    mem::MaybeUninit,
     ptr,
 };
 use std::{
@@ -619,38 +618,6 @@ pub fn getaddrinfo_async(
         callback(result.map(|items| items.into_iter().map(|item| item.address).collect()));
     })
     .map(drop)
-}
-
-pub fn getaddrinfo_sync(
-    node: Option<&CStr>,
-    service: Option<&CStr>,
-    hints: Option<AddrHints>,
-) -> UvResult<Vec<AddrInfo>> {
-    let node = node.map_or(ptr::null(), |name| name.as_ptr().cast());
-    let service = service.map_or(ptr::null(), |name| name.as_ptr().cast());
-    let hints = hints.map(AddrHints::native);
-    let hints_ptr = hints
-        .as_ref()
-        .map_or(ptr::null(), |hints| ptr::from_ref(hints).cast());
-    assert_eq!(
-        ffi::uv_req_size(GETADDRINFO_REQUEST),
-        size_of::<UvGetAddrInfo>()
-    );
-    let mut request = MaybeUninit::<UvGetAddrInfo>::zeroed();
-    // SAFETY: a null callback selects synchronous lookup. All input and request storage lives
-    // through the call, and the request owns addrinfo after successful resolution.
-    unsafe {
-        UvError::from_status(ffi::uv_getaddrinfo(
-            ptr::null_mut(),
-            request.as_mut_ptr().cast(),
-            ptr::null(),
-            node,
-            service,
-            hints_ptr,
-        ))?;
-        let addresses = ResolvedAddresses((*request.as_ptr()).addrinfo);
-        Ok(addresses.decode())
-    }
 }
 
 pub fn getaddrinfo_details(
