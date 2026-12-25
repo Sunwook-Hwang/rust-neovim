@@ -433,7 +433,9 @@ pub(crate) fn prefix(
         if id != value & 255 || (flags & 0x100 != 0 && value & 0x0200_0000 != 0) {
             continue;
         }
-        if let Some(prog) = slang.sl_prefprog[(((value as u32) >> 8) & 0xffff) as usize].as_ref() {
+        // A damaged file can name a condition that it does not have: no condition, like nvim.
+        let condition = ((value as u32 >> 8) & 0xffff) as usize;
+        if let Some(prog) = slang.sl_prefprog.get(condition).and_then(Option::as_ref) {
             // SAFETY: `word` is a NUL-terminated C string from the spell lookup caller.
             if !unsafe { prog.borrow_mut().is_match_at(word) } {
                 continue;
