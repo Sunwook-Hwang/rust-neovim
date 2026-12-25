@@ -252,11 +252,10 @@ fn start(endpoint: Option<&CStr>) -> i32 {
             super::libuv_proc::retired::log_server_event(
                 super::libuv_proc::retired::ServerLogEvent::AlreadyListening(w_addr_bytes),
             );
-            if let Some(sw) = socket::LiveSocketWatcher::from_raw(w) {
-                let stream = sw.read_field::<*mut c_void>(socket_host::STREAM);
-                if legacy::handle_kind(stream) == socket_host::TCP_TYPE {
-                    legacy::free_addresses(sw.read_field(socket_host::ADDRINFO));
-                }
+            if let Some(sw) = socket::LiveSocketWatcher::from_raw(w)
+                && legacy::handle_kind(sw.stream()) == socket_host::TCP_TYPE
+            {
+                legacy::free_addresses(sw.addrinfo());
             }
             socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
             return 2;

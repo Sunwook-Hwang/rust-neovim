@@ -1,8 +1,5 @@
 //! Socket controller and callbacks own retries, queues and close waiting.
-use super::{
-    loop_state::{self, read},
-    multiqueue as q, socket_host, stream, stream_host,
-};
+use super::{loop_state, multiqueue as q, socket_host, stream, stream_host};
 use crate::runtime_rs::uv::{error::UvError, fs, legacy};
 use core::{
     cell::{Cell, UnsafeCell},
@@ -89,9 +86,13 @@ impl<'a> LiveSocketWatcher<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
-        // SAFETY: `LiveSocketWatcher<'a>` guarantees `self` is a live `SocketWatcher`.
-        unsafe { read(self.as_ptr(), offset) }
+    pub(crate) fn stream(self) -> *mut c_void {
+        self.raw().stream.get()
+    }
+
+    #[inline(always)]
+    pub(crate) fn addrinfo(self) -> *mut c_void {
+        self.raw().addrinfo.get()
     }
 }
 pub(crate) fn is_tcp_address(bytes: &[u8]) -> bool {
