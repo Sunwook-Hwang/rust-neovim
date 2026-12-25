@@ -6,9 +6,7 @@
 //! `tests/display_retired_mouse_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{click, control, jump};
-pub(super) use crate::value::normal_mode::retired::{
-    entry_may_start_select as may_start_select, entry_nv_scroll_line as nv_scroll_line,
-};
+pub(super) use crate::value::normal_mode::retired::entry_may_start_select as may_start_select;
 use crate::{
     input::buffer::OperatorArguments,
     value::{Value, mbyte::Position},

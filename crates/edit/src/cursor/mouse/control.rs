@@ -73,58 +73,43 @@ impl MouseWindowGuard {
 
 /// Perform a mouse scroll command for `cap`.
 pub fn scroll(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `curwin` and scroll option globals are live.
-    unsafe {
-        let cap: *mut Command = core::ptr::from_mut(cap);
-        let modifiers = reovim_base::editor_globals::mod_mask();
-        let state = crate::startup::globals_retired::State
-            .get()
-            .cast_const()
-            .cast::<i32>();
-        let vertical = crate::startup::globals_retired::p_mousescroll_vert
-            .get()
-            .cast_const()
-            .cast::<i64>();
-        let horizontal = crate::startup::globals_retired::p_mousescroll_hor
-            .get()
-            .cast_const()
-            .cast::<i64>();
-        let shifted = modifiers & 6 != 0;
-        if (*cap).argument == 1 || (*cap).argument == 0 {
-            if *state & 1 != 0 && shifted {
-                super::super::viewport::scroll::pagescroll(
-                    if (*cap).argument != 0 { 1 } else { -1 },
-                    1,
-                    false,
-                );
-            } else {
-                let w = *crate::value::window::host::current_win();
-                (*cap).count_one = if shifted {
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .read(reovim_state::typed_refs::win::BOTLINE)
-                        - reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                            .read(reovim_state::typed_refs::win::TOPLINE)
-                } else {
-                    *vertical as i32
-                };
-                if (*cap).count_one > 0 {
-                    (*cap).count = (*cap).count_one;
-                    super::retired::nv_scroll_line(cap.cast());
-                }
-            }
+    let modifiers = reovim_base::editor_globals::mod_mask();
+    let state = crate::startup::globals_retired::State.int(0);
+    let vertical = crate::startup::globals_retired::p_mousescroll_vert.long(0);
+    let horizontal = crate::startup::globals_retired::p_mousescroll_hor.long(0);
+    let shifted = modifiers & 6 != 0;
+    if cap.argument == 1 || cap.argument == 0 {
+        if state & 1 != 0 && shifted {
+            super::super::viewport::scroll::pagescroll(
+                if cap.argument != 0 { 1 } else { -1 },
+                1,
+                false,
+            );
         } else {
-            let w = *crate::value::window::host::current_win();
-            let step = if shifted {
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+            cap.count_one = if shifted {
+                let w = crate::value::window::host::curwin_live().expect("live curwin");
+                w.read(reovim_state::typed_refs::win::BOTLINE)
+                    - w.read(reovim_state::typed_refs::win::TOPLINE)
             } else {
-                *horizontal as i32
+                vertical as i32
             };
-            let left = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::LEFTCOL)
-                + if (*cap).argument == -2 { -step } else { step };
-            super::horizontal(left.max(0));
+            if cap.count_one > 0 {
+                cap.count = cap.count_one;
+                crate::value::normal_mode::reovim_nv_scroll_line(cap);
+            }
         }
+    } else {
+        let left = {
+            let w = crate::value::window::host::curwin_live().expect("live curwin");
+            let step = if shifted {
+                w.read(reovim_state::typed_refs::win::VIEW_WIDTH)
+            } else {
+                horizontal as i32
+            };
+            w.read(reovim_state::typed_refs::win::LEFTCOL)
+                + if cap.argument == -2 { -step } else { step }
+        };
+        super::horizontal(left.max(0));
     }
 }
 /// Handle a Normal/Visual-mode mouse scroll command, restoring the active window/buffer.
