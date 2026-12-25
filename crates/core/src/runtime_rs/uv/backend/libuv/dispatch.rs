@@ -2,7 +2,7 @@
 
 use super::{handles, raw_main_loop};
 use crate::{
-    event::{loop_state, multiqueue, runtime},
+    event::{multiqueue, runtime},
     runtime_rs::uv::error::{UvError, UvResult},
 };
 use core::{cell::RefCell, ffi::c_void, ptr};
@@ -62,42 +62,4 @@ pub fn discard_scheduled() {
     let callbacks =
         SCHEDULED.with(|scheduled| std::mem::take(&mut scheduled.borrow_mut().callbacks));
     drop(callbacks);
-}
-
-pub fn poll_main(timeout_ms: i64) -> UvResult<bool> {
-    handles::with_loop(|_| {
-        let editor_loop = raw_main_loop();
-        // SAFETY: the live main-loop registry guarantees access on this thread. Recursive poll
-        // would abort in loop_state; return an error without polling in that context.
-        unsafe {
-            if editor_loop
-                .byte_add(runtime::RECURSIVE)
-                .cast::<i32>()
-                .read()
-                != 0
-            {
-                return Err(UvError::BUSY);
-            }
-            let queue = editor_loop
-                .byte_add(runtime::LOOP_FAST_EVENTS)
-                .cast::<*mut multiqueue::Queue>()
-                .read();
-            if !reovim_base::editor_globals::got_int() {
-                if multiqueue::entry_multiqueue_empty(queue) {
-                    loop_state::entry_loop_poll_events(editor_loop, timeout_ms);
-                } else {
-                    multiqueue::entry_multiqueue_process_events(queue);
-                }
-            }
-            if reovim_base::editor_globals::take_got_int() {
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc();
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    })
-}
-
-pub fn ensure_main_loop() -> UvResult<()> {
-    handles::with_loop(|_| Ok(()))
 }

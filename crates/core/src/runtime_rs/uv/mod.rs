@@ -20,7 +20,7 @@ pub mod stream;
 pub mod timer;
 pub mod work;
 
-pub use backend::libuv::dispatch::{discard_scheduled, ensure_main_loop, poll_main, schedule};
+pub use backend::libuv::dispatch::{discard_scheduled, schedule};
 pub use backend::libuv::handles::{attach_if_main, close_if_main};
 pub use backend::libuv::legacy;
 pub(crate) use backend::libuv::process::teardown as teardown_processes;
