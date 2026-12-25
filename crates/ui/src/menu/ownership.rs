@@ -1,6 +1,5 @@
 //! Menu string allocation, translations and alias-aware destruction.
 use super::translation;
-use crate::allocation::reovim_xmemdupz;
 use core::{ffi::CStr, ptr};
 #[repr(C)]
 pub struct Menu {
@@ -130,6 +129,17 @@ impl Menu {
         // SAFETY: A non-null `displayed` is a NUL-terminated string owned by the node.
         (!self.displayed.is_null()).then(|| unsafe { CStr::from_ptr(self.displayed.cast()) })
     }
+    /// The command string for mode slot `index`, or empty when unset/out of range.
+    pub(crate) fn string_bytes(&self, index: usize) -> &[u8] {
+        let Some(&ptr) = self.strings.get(index) else {
+            return &[];
+        };
+        if ptr.is_null() {
+            return &[];
+        }
+        // SAFETY: Each non-null `strings[index]` is a NUL-terminated string owned by the node.
+        unsafe { CStr::from_ptr(ptr.cast()) }.to_bytes()
+    }
 }
 impl Menu {
     /// The first submenu or item of this menu.
@@ -154,7 +164,7 @@ impl Menu {
         }
         self.keys = keys;
     }
-    fn english_bytes(&self) -> Option<(&[u8], &[u8])> {
+    pub(crate) fn english_bytes(&self) -> Option<(&[u8], &[u8])> {
         (!self.english.is_null()).then(|| {
             // SAFETY: A non-null `english` and its `english_displayed` are NUL-terminated
             // strings owned by the node.
@@ -285,11 +295,6 @@ pub(crate) fn build_popup_mode_name(name: &[u8], mode: &[u8]) -> Vec<u8> {
     out
 }
 
-fn alloc_nul_bytes(src: &[u8]) -> *mut u8 {
-    // SAFETY: `src` is a valid byte slice; `reovim_xmemdupz` allocates a NUL-terminated copy.
-    unsafe { reovim_xmemdupz(src.as_ptr().cast(), src.len()).cast::<u8>() }
-}
-
 pub(crate) fn reovim_menu_text(
     input: &[u8],
     mnemonic: Option<&mut i32>,
@@ -297,12 +302,12 @@ pub(crate) fn reovim_menu_text(
 ) -> *mut u8 {
     let (displayed, parsed_mnemonic, parsed_accel) = parse_menu_text_bytes(input);
     if let (Some(accel), Some(slot)) = (parsed_accel, accelerator) {
-        *slot = alloc_nul_bytes(accel);
+        *slot = crate::value::duplicate_bytes(accel);
     }
     if let (Some(m), Some(slot)) = (parsed_mnemonic, mnemonic) {
         *slot = m;
     }
-    alloc_nul_bytes(&displayed)
+    crate::value::duplicate_bytes(&displayed)
 }
 
 pub(crate) fn reovim_menutrans_lookup(name: &[u8]) -> *mut u8 {
