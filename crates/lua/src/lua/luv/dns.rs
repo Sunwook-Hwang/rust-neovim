@@ -132,8 +132,9 @@ unsafe extern "C" fn getaddrinfo_cb(raw_req: *mut c_void, status: i32, res: *mut
             2
         };
         req::fulfill(s, &*data, nargs);
-        req::detach(raw_req);
-        req::cleanup(s, data);
+        if let Some(owned) = req::detach(raw_req) {
+            req::cleanup(s, *owned);
+        }
         if !res.is_null() {
             libuv::uv_freeaddrinfo(res);
         }
@@ -254,7 +255,9 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
             if !ai.is_null() {
                 libuv::uv_freeaddrinfo(ai.cast());
             }
-            req::cleanup(s, data);
+            if let Some(owned) = data {
+                req::cleanup(s, *owned);
+            }
         }
     }
     1
@@ -291,8 +294,9 @@ unsafe extern "C" fn getnameinfo_cb(
             3
         };
         req::fulfill(s, &*data, nargs);
-        req::detach(raw_req);
-        req::cleanup(s, data);
+        if let Some(owned) = req::detach(raw_req) {
+            req::cleanup(s, *owned);
+        }
     }
 }
 
@@ -357,7 +361,9 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
             s.set_top(-2);
             s.push_cstr(CStr::from_ptr(gni.host.as_ptr()));
             s.push_cstr(CStr::from_ptr(gni.service.as_ptr()));
-            req::cleanup(s, data);
+            if let Some(owned) = data {
+                req::cleanup(s, *owned);
+            }
             return 2;
         }
     }

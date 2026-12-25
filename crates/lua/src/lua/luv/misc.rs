@@ -753,8 +753,9 @@ unsafe extern "C" fn random_cb(
             2
         };
         super::req::fulfill(s, &*data, nargs);
-        super::req::detach(raw_req);
-        super::req::cleanup(s, data);
+        if let Some(owned) = super::req::detach(raw_req) {
+            super::req::cleanup(s, *owned);
+        }
     }
 }
 

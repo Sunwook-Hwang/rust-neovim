@@ -43,8 +43,9 @@ pub(super) unsafe extern "C-unwind" fn complete(r: RawReq, status: i32) {
         let s = LuvStack::from_raw((*(*data).ctx).state);
         s.push_status(status);
         req::fulfill(s, &*data, 1);
-        req::detach(r);
-        req::cleanup(s, data);
+        if let Some(owned) = req::detach(r) {
+            req::cleanup(s, *owned);
+        }
     }
 }
 

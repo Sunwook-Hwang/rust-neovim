@@ -65,9 +65,10 @@ unsafe fn finish_submission(
             let path = request_path(raw);
             let err_name = push_error(s, uv::result(raw) as i32, path, &*data, kind);
             s.push_bytes(err_name.as_bytes());
-            if kind != uv::kind::SCANDIR {
-                release_request(s, raw, &mut *data, kind);
-                req::cleanup(s, data);
+            if kind != uv::kind::SCANDIR
+                && let Some(owned) = release_request(s, raw, kind)
+            {
+                req::cleanup(s, *owned);
             }
             return 3;
         }
@@ -76,21 +77,22 @@ unsafe fn finish_submission(
             return 1;
         }
         let count = push_result(s, raw, &mut *data, kind);
-        if kind != uv::kind::SCANDIR {
-            release_request(s, raw, &mut *data, kind);
-            req::cleanup(s, data);
+        if kind != uv::kind::SCANDIR
+            && let Some(owned) = release_request(s, raw, kind)
+        {
+            req::cleanup(s, *owned);
         }
         count
     }
 }
 
 #[inline(never)]
-unsafe fn release_request(s: LuvStack, raw: RawReq, data: &mut req::ReqData, kind: i32) {
+unsafe fn release_request(s: LuvStack, raw: RawReq, kind: i32) -> Option<Box<req::ReqData>> {
     // SAFETY: libuv has finished with raw. A readdir request roots its directory until the
     // native entry names are released. Only then may another read or a close start.
     unsafe {
         uv::cleanup(raw);
-        req::detach(raw);
+        let mut data = req::detach(raw)?;
         if kind == uv::kind::READDIR {
             s.raw_geti(REGISTRY, data.single_ref());
             let close_handle = s
@@ -111,6 +113,7 @@ unsafe fn release_request(s: LuvStack, raw: RawReq, data: &mut req::ReqData, kin
             s.pop(1);
             data.unref_payload(s);
         }
+        Some(data)
     }
 }
 
@@ -128,8 +131,9 @@ unsafe extern "C-unwind" fn complete(raw: RawReq) {
             if (*data).callback_ref == NOREF {
                 // The wrapper finalized during shutdown while libuv still owned the request.
                 uv::cleanup(raw);
-                req::detach(raw);
-                req::cleanup(s, data);
+                if let Some(owned) = req::detach(raw) {
+                    req::cleanup(s, *owned);
+                }
                 return;
             }
             // Keep the wrapper alive through the protected call even on error, where it is
@@ -162,9 +166,10 @@ unsafe extern "C-unwind" fn complete(raw: RawReq) {
         };
         // The request must be invalid inside the callback. In particular a readdir
         // callback may close the directory as soon as its result has been copied.
-        release_request(s, raw, &mut *data, kind);
-        req::fulfill(s, &*data, args);
-        req::cleanup(s, data);
+        if let Some(owned) = release_request(s, raw, kind) {
+            req::fulfill(s, &owned, args);
+            req::cleanup(s, *owned);
+        }
     }
 }
 
@@ -688,9 +693,11 @@ pub(super) fn scandir_gc(s: LuvStack) -> i32 {
                 s.inner().unref_registry(REGISTRY, (*data).callback_ref);
                 (*data).callback_ref = NOREF;
             } else {
-                req::detach(raw);
+                let owned = req::detach(raw);
                 uv::cleanup(raw);
-                req::cleanup(s, data);
+                if let Some(owned) = owned {
+                    req::cleanup(s, *owned);
+                }
             }
         }
     }

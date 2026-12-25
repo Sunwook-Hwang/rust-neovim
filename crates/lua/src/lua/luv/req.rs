@@ -122,12 +122,13 @@ pub(super) unsafe fn data(req: RawReq) -> *mut ReqData {
 ///
 /// # Safety
 /// `req` is a live request created by `alloc` on the owning Lua thread.
-pub(super) unsafe fn detach(req: RawReq) -> *mut ReqData {
-    // SAFETY: the caller controls this live request's data slot.
+pub(super) unsafe fn detach(req: RawReq) -> Option<Box<ReqData>> {
+    // SAFETY: the caller controls this live request's data slot; detaching transfers
+    // unique ownership of the `Box<ReqData>` created by `alloc`.
     unsafe {
         let data = data(req);
         native::set_data(req, ptr::null_mut());
-        data
+        (!data.is_null()).then(|| Box::from_raw(data))
     }
 }
 
@@ -172,20 +173,18 @@ pub(super) unsafe fn fulfill(s: LuvStack, data: &ReqData, nargs: i32) {
 pub(super) unsafe fn finish_submit(s: LuvStack, r: RawReq, status: i32) -> i32 {
     if status < 0 {
         // SAFETY: `r` is the top userdata and a synchronous rejection schedules no callback.
-        unsafe { cleanup(s, detach(r)) };
+        if let Some(data) = unsafe { detach(r) } {
+            cleanup(s, *data);
+        }
         s.set_top(-2);
         return s.push_error(status);
     }
     1
 }
 
-/// # Safety
-/// The caller owns `data`, which came from `alloc` in the VM for `s`. The
-/// native request will no longer expose or use this metadata or its payload.
+/// Release registry roots held by detached request metadata.
 #[inline(never)]
-pub(super) unsafe fn cleanup(s: LuvStack, data: *mut ReqData) {
-    // SAFETY: the caller owns the now-detached `Box<ReqData>` created by `alloc`.
-    let mut req_data = unsafe { Box::from_raw(data) };
+pub(super) fn cleanup(s: LuvStack, mut req_data: ReqData) {
     s.inner().unref_registry(REGISTRY, req_data.req_ref);
     s.inner().unref_registry(REGISTRY, req_data.callback_ref);
     req_data.unref_payload(s);
