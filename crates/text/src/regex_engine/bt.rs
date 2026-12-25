@@ -27,10 +27,14 @@ const SIMPLE: i32 = 2;
 const SPSTART: i32 = 4;
 const HASNL: i32 = 8;
 const HASLOOKBH: i32 = 16;
+#[cold]
+#[inline(never)]
 fn error(kind: i32, magic: bool, c: i32) -> Option<usize> {
     super::report_pattern_error(kind, magic, c, true);
     None
 }
+#[cold]
+#[inline(never)]
 fn message(text: &core::ffi::CStr) -> Option<usize> {
     super::emsg_cstr(text);
     super::rc_did_emsg_set(true);
@@ -48,6 +52,9 @@ pub const fn classify_lookaround_op(first: i32, second: Option<i32>) -> Option<i
     }
 }
 
+// A pattern may nest `\%(` thousands deep before it gets E339: `reg`, `regbranch`, `regconcat`,
+// `regpiece`, `regatom` and `percent_atom` call each other once per level. What does not nest is in
+// functions that are never inlined into them, so that it takes no stack at every level.
 fn regpiece(flagp: &mut i32) -> Option<usize> {
     let mut flags = 0;
     let ret = regatom(&mut flags)?;
@@ -56,6 +63,11 @@ fn regpiece(flagp: &mut i32) -> Option<usize> {
         *flagp = flags;
         return Some(ret);
     }
+    repeated_piece(op, ret, flags, flagp)
+}
+/// The multi `op` after the atom at `ret`.
+#[inline(never)]
+fn repeated_piece(op: i32, ret: usize, flags: i32, flagp: &mut i32) -> Option<usize> {
     *flagp = SPSTART | (flags & (HASNL | HASLOOKBH));
     skipchr();
     match op + 256 {
@@ -884,6 +896,8 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn atom_error(text: &core::ffi::CStr, magic: bool) -> Option<usize> {
     crate::spell_affix::semsg_fmt(
         text.to_bytes(),
@@ -1135,10 +1149,28 @@ fn collection_atom(flags: &mut i32, c: i32, extra: i32) -> Option<usize> {
     *flags |= HASWIDTH | SIMPLE;
     Some(ret)
 }
+/// The group of kind `paren` as an atom.
+fn group_atom(paren: i32, flagp: &mut i32) -> Option<usize> {
+    if super::one_exactly_get() != 0 {
+        return one_error();
+    }
+    let mut flags = 0;
+    let ret = reg(paren, &mut flags)?;
+    *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
+    Some(ret)
+}
 fn regatom(flagp: &mut i32) -> Option<usize> {
     *flagp = 0;
     let saved_start = super::PARSER_CURSOR.prev_at_start();
-    let mut c = getchr();
+    match getchr() {
+        -216 => group_atom(1, flagp),
+        -219 => percent_atom(flagp, saved_start),
+        c => plain_atom(flagp, c),
+    }
+}
+/// An atom that starts with `c` and is neither `\(` nor `\%`.
+#[inline(never)]
+fn plain_atom(flagp: &mut i32, mut c: i32) -> Option<usize> {
     let mut extra = 0;
     let underscore = c == 95 - 256;
     if underscore {
@@ -1192,17 +1224,6 @@ fn regatom(flagp: &mut i32) -> Option<usize> {
                 *flagp |= HASWIDTH | HASNL;
                 regnode(18)
             }
-        }
-        -216 => {
-            if super::one_exactly_get() != 0 {
-                return one_error();
-            }
-            let mut flags = 0;
-            let ret = reg(1, &mut flags);
-            if ret.is_some() {
-                *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
-            }
-            ret
         }
         0 | -132 | -218 | -215 => {
             if super::one_exactly_get() != 0 {
@@ -1261,12 +1282,7 @@ fn regatom(flagp: &mut i32) -> Option<usize> {
                     if super::extmatch_flags_get() & 1 == 0 {
                         return message(c"E66: \\z( not allowed here");
                     }
-                    if super::one_exactly_get() != 0 {
-                        return one_error();
-                    }
-                    let mut flags = 0;
-                    let ret = reg(2, &mut flags)?;
-                    *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
+                    let ret = group_atom(2, flagp)?;
                     super::re_has_z_set(1);
                     Some(ret)
                 }
@@ -1288,25 +1304,20 @@ fn regatom(flagp: &mut i32) -> Option<usize> {
                 _ => message(c"E68: Invalid character after \\z"),
             }
         }
-        -219 => percent_atom(flagp, saved_start),
         -165 => collection_atom(flagp, c, extra),
         _ => literal_atom(flagp, c, false),
     }
 }
 fn percent_atom(flagp: &mut i32, saved_start: i32) -> Option<usize> {
-    let mut c = no_Magic(getchr());
+    match no_Magic(getchr()) {
+        40 => group_atom(3, flagp),
+        c => plain_percent_atom(flagp, c, saved_start),
+    }
+}
+/// The atom `\%` and `c` when it is not `\%(`.
+#[inline(never)]
+fn plain_percent_atom(flagp: &mut i32, mut c: i32, saved_start: i32) -> Option<usize> {
     match c {
-        40 => {
-            if super::one_exactly_get() != 0 {
-                return one_error();
-            }
-            let mut flags = 0;
-            let ret = reg(3, &mut flags);
-            if ret.is_some() {
-                *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
-            }
-            ret
-        }
         94 => regnode(201),
         36 => regnode(202),
         35 => {
