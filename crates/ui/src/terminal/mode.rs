@@ -127,7 +127,9 @@ fn set_terminal_winopts(s: &mut Mode) {
     }
     redraw_options(s, live_win);
 }
-unsafe extern "C" fn reovim_terminal_unset_terminal_winopts(s: &mut Mode) {
+fn reovim_terminal_unset_terminal_winopts(s: &mut Mode) {
+    // SAFETY: only `reovim_terminal_enter` builds a `Mode`: `term` is the current buffer's terminal
+    // and is freed only through `close` in this mode; the rest is read from live editor state.
     unsafe {
         let h = retired::mode_host();
         let mut opts: Terminal = ptr::null_mut();
@@ -297,7 +299,9 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         s.got_bsl_o
     }
 }
-unsafe extern "C" fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
+fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
+    // SAFETY: only `reovim_terminal_enter` builds a `Mode`: `term` is the current buffer's terminal
+    // and is freed only through `close` in this mode; the rest is read from live editor state.
     unsafe {
         let h = retired::mode_host();
         if current().is_null() {
