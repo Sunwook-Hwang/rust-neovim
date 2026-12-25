@@ -1,13 +1,10 @@
-//! Retired `match.c`: under REOVIM_RUST_CORE the C file no longer compiles. Its fifteen
-//! exported entry points, `reovim_match_host`, the file-scope conceal scratch buffer, the
+//! Retired `match.c`: under REOVIM_RUST_CORE the C file no longer compiles. Its
+//! exported entry points that have a caller, `reovim_match_host`, the file-scope conceal scratch buffer, the
 //! error-text table and the one static C callback the host named (`folding`) live here.
 //! Every scalar host field is the value of the original C initializer on the build target
 //! (checked by `tests/misc_retired_match_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{
-    Search, builtins, clear_matches, get_prevcol_hl_flag, get_search_match_hl, init_search_hl,
-    prepare_search_hl, prepare_search_hl_line, update_search_hl,
-};
+use super::{builtins, clear_matches};
 use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(super) use crate::startup::globals_retired::curwin;
 use crate::{value::Value, value::abi_types::Exarg};
@@ -16,7 +13,6 @@ use core::ffi::c_void;
 /// `NUMBUFLEN` (vim_defs.h).
 pub(super) const NUMBUFLEN: usize = 65;
 // `win_T` field offsets of the original initializer, in `offsets[]` order.
-pub(super) const W_MATCH_HEAD: usize = 9000;
 pub(super) const W_BUFFER: usize = reovim_base::typed_refs::win::BUFFER.offset();
 pub(super) const W_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 pub(super) const W_TOPLINE: usize = reovim_base::typed_refs::win::TOPLINE.offset();
@@ -67,24 +63,8 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
  }
 }}
 entry!("clear_matches",entry_clear_matches,(wp:*mut c_void)->(),if let Some(mut w)=reovim_state::typed_refs::LiveWindowMut::from_raw(wp){clear_matches(&mut w)});
-entry!("init_search_hl",entry_init_search_hl,(wp:*mut c_void,search_hl:*mut Search)->(),
-    init_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp).as_live(),&mut *search_hl));
 use crate::signs::retired::argvars_slice;
 
-entry!("prepare_search_hl",entry_prepare_search_hl,(wp:*mut c_void,search_hl:*mut Search,lnum:i32)->(),
-    prepare_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp).as_live(),&mut *search_hl,lnum));
-entry!("prepare_search_hl_line",entry_prepare_search_hl_line,(wp:*mut c_void,lnum:i32,mincol:i32,
-    line:*mut *mut u8,search_hl:*mut Search,search_attr:*mut i32,from_match:*mut bool)->bool,
-    prepare_search_hl_line(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp).as_live(),lnum,mincol,&mut *line,&mut *search_hl,&mut *search_attr,&mut *from_match));
-entry!("update_search_hl",entry_update_search_hl,(wp:*mut c_void,lnum:i32,col:i32,line:*mut *mut u8,
-    search_hl:*mut Search,has_match_conc:*mut i32,match_conc:*mut i32,lcs_eol_todo:bool,
-    on_last_col:*mut bool,from_match:*mut bool)->i32,
-    update_search_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp).as_live(),lnum,col,&mut *line,&mut *search_hl,&mut *has_match_conc,&mut *match_conc,lcs_eol_todo,&mut *on_last_col,
-        &mut *from_match));
-entry!("get_prevcol_hl_flag",entry_get_prevcol_hl_flag,(wp:*mut c_void,search_hl:*mut Search,
-    curcol:i32)->bool,get_prevcol_hl_flag(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp).as_live(),&*search_hl,curcol));
-entry!("get_search_match_hl",entry_get_search_match_hl,(wp:*mut c_void,search_hl:*mut Search,col:i32,
-    char_attr:*mut i32)->(),get_search_match_hl(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp).as_live(),&*search_hl,col,&mut *char_attr));
 // `fptr` is the pointer-sized `EvalFuncData` union; the builtins do not read it.
 entry!("f_clearmatches",entry_f_clearmatches,(argvars:*mut Value,rettv:*mut Value,_fptr:*mut c_void)->(),
     builtins::f_clearmatches(argvars_slice(argvars),&mut *rettv));

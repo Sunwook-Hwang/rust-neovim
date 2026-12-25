@@ -1,6 +1,6 @@
 //! Retired `drawline.c` (REOVIM_RUST_CORE): its C entry points and native helper callbacks.
 #![allow(non_upper_case_globals)]
-use crate::screen::{FoldInfo, SpellVars};
+use crate::screen::{FoldInfo, SharedByLines};
 use core::{ffi::c_void, ptr};
 
 pub(super) use crate::terminal::retired::c_terminal_get_line_attributes as terminal_get_line_attributes;
@@ -67,43 +67,33 @@ pub(super) fn format_line_number(out: &mut [u8], left: bool, width: i32, value: 
     out[idx] = 0;
 }
 
-/// `int win_line(win_T *wp, linenr_T lnum, int startrow, int endrow, int col_rows,
-///   bool concealed, spellvars_T *spv, foldinfo_T foldinfo)`
-///
-/// # Safety
-/// Retains the C entry point of the retired `drawline.c`; Native editor state is live.
-#[unsafe(export_name = "win_line")]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C-unwind" fn win_line(
-    wp: *mut c_void,
-    lnum: i32,
-    startrow: i32,
-    endrow: i32,
-    col_rows: i32,
-    concealed: bool,
-    spv: *mut SpellVars,
-    foldinfo: FoldInfo,
+/// The line to draw, and the rows of the window it may use.
+pub(crate) struct LinePlace {
+    pub(crate) line: i32,
+    pub(crate) rows: core::ops::Range<i32>,
+    /// When not 0, only the columns before the text are drawn, for this many rows.
+    pub(crate) column_rows: i32,
+    pub(crate) concealed: bool,
+    pub(crate) fold: FoldInfo,
+}
+
+/// Draws a line of `win` and returns the row behind it.
+pub(crate) fn draw_line(
+    win: reovim_state::typed_refs::WindowRef,
+    place: LinePlace,
+    shared: &mut SharedByLines,
 ) -> i32 {
-    let mut viewport_size = CharsizeScratch::new();
-    let mut check_size = CharsizeScratch::new();
-    // SAFETY: Caller passes a valid non-null `wp` and `spv` on the main editor thread.
-    let (win_ref, spell_ref) = unsafe {
-        (
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp),
-            &mut *spv,
-        )
-    };
     super::winline::controller::reovim_win_line(
-        win_ref,
-        lnum,
-        startrow,
-        endrow,
-        col_rows,
-        concealed,
-        spell_ref,
-        foldinfo,
-        &mut viewport_size.0,
-        &mut check_size.0,
+        win,
+        place.line,
+        place.rows.start,
+        place.rows.end,
+        place.column_rows,
+        place.concealed,
+        shared,
+        place.fold,
+        &mut CharsizeScratch::new().0,
+        &mut CharsizeScratch::new().0,
         &mut None,
     )
 }

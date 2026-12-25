@@ -2246,7 +2246,7 @@ pub(crate) fn reovim_win_update_modified_range(
             let program = *SEARCH_PROGRAM;
             if (!program.is_null()
                 && crate::regex::boundaries::reovim_regex_multiline(program.cast()) != 0)
-                || crate::matches::any_multiline(win.as_ref())
+                || rows.shared.matches.any_multiline()
             {
                 *top_to_modified = true;
             }
@@ -3065,9 +3065,10 @@ pub struct UpdateRows {
     pub top_to_modification: bool,
     pub eof: bool,
     pub did_line: bool,
+    pub(crate) shared: SharedByLines,
 }
 impl UpdateRows {
-    const fn initial() -> Self {
+    fn initial() -> Self {
         Self {
             index: 0,
             row: 0,
@@ -3087,6 +3088,7 @@ impl UpdateRows {
             top_to_modification: false,
             eof: false,
             did_line: false,
+            shared: SharedByLines::default(),
         }
     }
 
@@ -3221,7 +3223,6 @@ fn win_update_rows(
     win: &mut LiveWindowMut<'_>,
     buffer: LiveBuffer<'_>,
     state: &mut UpdateRows,
-    spell: &mut SpellVars,
     cursor_fold: FoldInfo,
     restart: bool,
 ) {
@@ -3263,7 +3264,7 @@ fn win_update_rows(
                                 && ((crate::fold::reovim_fold_method_syntax(win_ptr)
                                     && crate::fold::reovim_fold_any(win_ptr) != 0)
                                     || crate::syntax::reovim_syntax_check_changed(state.line)))
-                            || (crate::matches::has_matches(win.as_ref())
+                            || (!state.shared.matches.is_empty()
                                 && buffer.read(buf::MOD_SET)
                                 && buffer.read(buf::MOD_XLINES) != 0)))));
             let cursor_lnum = win.read(win::CURSOR).line;
@@ -3290,7 +3291,7 @@ fn win_update_rows(
                         state.modified_top += count;
                     }
                     state.line += count;
-                    spell.capital_line = 0;
+                    state.shared.spell.capital_line = 0;
                     continue;
                 }
                 if !state.scrolled_for_modification
@@ -3322,6 +3323,7 @@ fn win_update_rows(
                     crate::matches::prepare_search_hl(
                         win.as_ref(),
                         &mut *SEARCH_HIGHLIGHT,
+                        &mut state.shared.matches,
                         state.line,
                     );
                     if state.syntax_last != 0
@@ -3334,20 +3336,20 @@ fn win_update_rows(
                         && (fold.lines == 0
                             || win.as_ref().read_cstr_bytes(win::FOLDTEXT).is_empty());
                     state.row = retired::reovim_screen_draw_line(
-                        win_ptr,
+                        win.raw(),
                         state.line,
                         state.start_row,
                         view_height,
                         0,
                         concealed,
-                        ptr::from_mut(spell).cast(),
-                        fold,
                         display_buffer_line,
+                        fold,
+                        &mut state.shared,
                     );
                     if display_buffer_line {
                         state.syntax_last = state.line;
                     } else {
-                        spell.capital_line = 0;
+                        state.shared.spell.capital_line = 0;
                     }
                     let fold_end = state.line + fold.lines - i32::from(fold.lines > 0);
                     let mut last_line = fold_end;
@@ -3429,15 +3431,15 @@ fn win_update_rows(
                         .and_then(|i| window_lines_mut(win, i + 1).get(i))
                         .map_or(0, |c| i32::from(c.rows));
                     retired::reovim_screen_draw_line(
-                        win_ptr,
+                        win.raw(),
                         state.line,
                         state.start_row,
                         view_height,
                         cached_rows,
                         false,
-                        ptr::from_mut(spell).cast(),
-                        fold,
                         true,
+                        fold,
+                        &mut state.shared,
                     );
                 }
                 let (rows, last_line) = idx
@@ -3450,7 +3452,7 @@ fn win_update_rows(
                 }
                 state.line = last_line + 1;
                 state.did_update = 1;
-                spell.capital_line = 0;
+                state.shared.spell.capital_line = 0;
             }
             if win.read(win::REDR_STATUSCOL) {
                 restart_statuscolumn(win, state);
@@ -3579,15 +3581,15 @@ pub(crate) fn reovim_win_update_bottom(
                         lines: 0,
                     };
                     state.row = retired::reovim_screen_draw_line(
-                        win_ptr,
+                        win.raw(),
                         botline,
                         state.row,
                         view_height,
                         0,
                         false,
-                        ptr::null_mut(),
-                        fold,
                         false,
+                        fold,
+                        &mut state.shared,
                     );
                     if win.read(win::REDR_STATUSCOL) {
                         state.eof = false;
@@ -3663,6 +3665,14 @@ pub struct SpellVars {
     pub capital_column: i32,
     pub capital_line: i32,
 }
+
+/// What the lines of one redraw of a window hand on to each other.
+#[derive(Default)]
+pub(crate) struct SharedByLines {
+    pub(crate) spell: SpellVars,
+    pub(crate) matches: crate::matches::DrawnMatches,
+}
+
 /// Redraws a single window `win`.
 pub fn reovim_win_update(win_ref: WindowRef) {
     let h = &Screen;
@@ -3716,7 +3726,11 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         }
         h.validate_virtual_column(win.raw());
         redraw_type = win.read(win::REDRAW_TYPE);
-        crate::matches::init_search_hl(win.as_ref(), &mut *SEARCH_HIGHLIGHT);
+        crate::matches::init_search_hl(
+            win.as_ref(),
+            &mut *SEARCH_HIGHLIGHT,
+            &mut rows.shared.matches,
+        );
         reovim_win_update_skip_column(&mut win);
         let number_width_before = win.read(win::NRWIDTH);
         reovim_win_update_modified_range(&mut win, buf_ref, &mut redraw_type, &mut rows);
@@ -3737,23 +3751,15 @@ pub fn reovim_win_update(win_ref: WindowRef) {
             SCREEN_FLAGS.with(|f| f.conceal_cursor_used.set(used));
         }
         crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(win_ptr);
-        let mut spell = SpellVars::default();
         rows.line = win.read(win::TOPLINE);
         if crate::spell::incoming::reovim_spell_window_direct(win_ptr) {
-            spell.has_spell = true;
-            spell.unchanged = rows.modified_top == 0;
+            rows.shared.spell.has_spell = true;
+            rows.shared.spell.unchanged = rows.modified_top == 0;
         }
         let mut restart = false;
         let mut old_bottom = 0;
         loop {
-            win_update_rows(
-                &mut win,
-                buf_ref,
-                &mut rows,
-                &mut spell,
-                cursor_fold,
-                restart,
-            );
+            win_update_rows(&mut win, buf_ref, &mut rows, cursor_fold, restart);
             if !reovim_win_update_bottom(&mut win, buf_ref, &mut rows, &mut old_bottom) {
                 break;
             }

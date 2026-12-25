@@ -2189,8 +2189,6 @@ pub mod win {
     pub const BRIOPT_SBR: FieldOffset<WindowTag, bool> = FieldOffset::new(4108);
     /// `offsetof(win_T, w_briopt_vcol)` (`int`)
     pub const BRIOPT_VCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(4116);
-    /// `offsetof(win_T, w_match_head)` (`matchitem_T *`)
-    pub const MATCH_HEAD: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(9000);
     /// `offsetof(win_T, w_grid_alloc.valid)` (`bool`)
     pub const GRID_VALID: FieldOffset<WindowTag, bool> = FieldOffset::new(10376);
     /// `offsetof(win_T, w_statuscol_line_count)` (`linenr_T` / `i32`)
@@ -3057,7 +3055,6 @@ mod tests {
         assert_aligned(win::BRIOPT_SHIFT);
         assert_aligned(win::BRIOPT_SBR);
         assert_aligned(win::BRIOPT_VCOL);
-        assert_aligned(win::MATCH_HEAD);
         assert_aligned(win::GRID_VALID);
         assert_aligned(win::STATUSCOL_LINE_COUNT);
         assert_aligned(win::NRWIDTH_WIDTH);

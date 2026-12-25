@@ -6,7 +6,7 @@
 //! function (checked by `tests/ui_retired_drawscreen_verify.py`).
 #![allow(non_upper_case_globals, dead_code)]
 use super::{
-    FoldInfo, Screen, SpellVars, reovim_comp_col, reovim_compute_foldcolumn,
+    FoldInfo, Screen, SharedByLines, reovim_comp_col, reovim_compute_foldcolumn,
     reovim_conceal_check_cursor_line, reovim_conceal_cursor_line, reovim_number_width,
     reovim_redraw_all_later, reovim_redraw_buf_later, reovim_redraw_buf_line_later,
     reovim_redraw_buf_range_later, reovim_redraw_buf_status_later, reovim_redraw_curbuf_later,
@@ -111,29 +111,33 @@ pub(super) fn reovim_screen_send_window_extmark(
         i64::from(column),
     );
 }
-/// `spellvars_T zero_spell = { 0 }; return win_line(win, line, start, end, numbers, concealed,
-///   display ? spell : &zero_spell, fold);`
+/// Draws a line of `win` and returns the row behind it. Without `with_spell` the line is not checked,
+/// and the check goes on in the next line as if this one were not there.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe extern "C" fn reovim_screen_draw_line(
-    win: *mut c_void,
+pub(super) fn reovim_screen_draw_line(
+    win: reovim_state::typed_refs::WindowRef,
     line: i32,
     start: i32,
     end: i32,
     numbers: i32,
     concealed: bool,
-    spell: *mut c_void,
+    with_spell: bool,
     fold: FoldInfo,
-    display: bool,
+    shared: &mut SharedByLines,
 ) -> i32 {
-    let mut zero_spell = SpellVars::default();
-    let spell = if display {
-        spell.cast()
-    } else {
-        &raw mut zero_spell
+    let place = crate::drawline::retired::LinePlace {
+        line,
+        rows: start..end,
+        column_rows: numbers,
+        concealed,
+        fold,
     };
-    unsafe {
-        crate::drawline::retired::win_line(win, line, start, end, numbers, concealed, spell, fold)
+    let kept = (!with_spell).then(|| core::mem::take(&mut shared.spell));
+    let end = crate::drawline::retired::draw_line(win, place, shared);
+    if let Some(spell) = kept {
+        shared.spell = spell;
     }
+    end
 }
 
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     decoration::{NativeVec, VirtChunk, VirtLine},
-    screen::{FoldInfo, SpellVars},
+    screen::{FoldInfo, SharedByLines},
 };
 use core::{cell::RefCell, mem, ptr};
 
@@ -106,7 +106,7 @@ pub(crate) fn reovim_win_line(
     end_row: i32,
     column_rows: i32,
     concealed: bool,
-    spell: &mut SpellVars,
+    shared: &mut SharedByLines,
     info: FoldInfo,
     viewport_size: &mut [u8; 256],
     check_size: &mut [u8; 256],
@@ -115,7 +115,7 @@ pub(crate) fn reovim_win_line(
     let w = win_ref.as_ptr();
     let viewport_size = viewport_size.as_mut_ptr().cast::<c_void>();
     let check_size = check_size.as_mut_ptr().cast::<c_void>();
-    // SAFETY: `win_ref` is a live `WindowRef`, `spell` and both 256-byte CharsizeArg buffers are valid on the main thread.
+    // SAFETY: `win_ref` is a live `WindowRef`, `shared` and both 256-byte CharsizeArg buffers are valid on the main thread.
     unsafe {
         let width = *win_ref.field(reovim_state::typed_refs::win::VIEW_WIDTH);
         let height = *win_ref.field(reovim_state::typed_refs::win::VIEW_HEIGHT);
@@ -191,13 +191,13 @@ pub(crate) fn reovim_win_line(
             next_column: 0,
             next_index: 0,
         };
-        let mut spell_nextline_guard = if spell.has_spell && column_rows == 0 && draw_text {
+        let mut spell_nextline_guard = if shared.spell.has_spell && column_rows == 0 && draw_text {
             let mut buf = WinlineByteScratch::acquire();
             preparation.extra = true;
             reovim_winline_spell(
                 win_ref,
                 n,
-                spell,
+                &mut shared.spell,
                 buf.as_mut_slice(),
                 &mut spell_preparation,
             );
@@ -244,7 +244,7 @@ pub(crate) fn reovim_win_line(
             foldtext,
             folded,
             preparation.syntax,
-            spell.has_spell && draw_text,
+            shared.spell.has_spell && draw_text,
             whitespace.leading,
             viewport_size,
             &mut viewport,
@@ -291,6 +291,7 @@ pub(crate) fn reovim_win_line(
                 offset,
                 &mut text,
                 &mut *screen_search(),
+                &mut shared.matches,
                 &mut area.search,
                 &mut area.search_from_match,
             );
@@ -441,7 +442,7 @@ pub(crate) fn reovim_win_line(
                 && !preparation.providers
                 && !visual.area
                 && !visual.in_visual
-                && !spell.has_spell
+                && !shared.spell.has_spell
                 && !folded
                 && !foldtext
                 && !highlights.cursorline_screen
@@ -555,7 +556,8 @@ pub(crate) fn reovim_win_line(
                     area.decoration = 0;
                 }
                 area.extmark = 0;
-                if (*line).filler_todo <= 0 && (visual.area || spell.has_spell || preparation.extra)
+                if (*line).filler_todo <= 0
+                    && (visual.area || shared.spell.has_spell || preparation.extra)
                 {
                     kernel_area(
                         w,
@@ -580,6 +582,7 @@ pub(crate) fn reovim_win_line(
                             offset,
                             &mut text,
                             &mut *screen_search(),
+                            &mut shared.matches,
                             &mut match_conceal,
                             &mut match_character,
                             eol_pending,
@@ -727,7 +730,7 @@ pub(crate) fn reovim_win_line(
                         check::kernel_check(
                             w,
                             &mut *line,
-                            spell,
+                            &mut shared.spell,
                             has_decor,
                             area.extmark,
                             nextline_ptr,
@@ -847,6 +850,7 @@ pub(crate) fn reovim_win_line(
                         folded,
                         eol_pending,
                         &mut eol_offset,
+                        &shared.matches,
                     );
                 }
                 if cell == 0 {

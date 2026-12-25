@@ -124,28 +124,33 @@ pub(crate) fn f_getmatches(args: &mut [Value], ret: &mut Value) {
     let Some(window) = window else {
         return;
     };
-    for item in items(window.as_ref()) {
-        out.append_dict(match_info_dict(item));
+    for item in matches_of(window.as_ref()).into_iter().flatten() {
+        out.append_dict(match_info_dict(&item));
     }
 }
 
 /// The `getmatches()` dictionary describing `item`.
-fn match_info_dict(item: &Item) -> value::DictMut<'static> {
+fn match_info_dict(item: &Match) -> value::DictMut<'static> {
     let mut dict = value::DictMut::alloc().expect("getmatches dict alloc");
-    if item.regexp.prog.is_null() {
-        let set = item.positions.iter().take_while(|p| p.line != 0);
-        for (i, p) in set.enumerate() {
-            let len = if p.col > 0 { 3 } else { 1 };
-            dict.add_new_list(&position_key(i + 1), len, |list| {
-                list.append_number(i64::from(p.line));
-                if p.col > 0 {
-                    list.append_number(i64::from(p.col));
-                    list.append_number(i64::from(p.len));
-                }
-            });
+    match &item.matched {
+        Matched::Pattern { text, program } => {
+            if program.is_ready() {
+                dict.add_string(b"pattern", text.to_bytes());
+            }
         }
-    } else if let Some(pattern) = &item.pattern {
-        dict.add_string(b"pattern", pattern.to_bytes());
+        Matched::Positions { list, .. } => {
+            let set = list.iter().map(Cell::get).take_while(|p| p.line != 0);
+            for (i, p) in set.enumerate() {
+                let len = if p.col > 0 { 3 } else { 1 };
+                dict.add_new_list(&position_key(i + 1), len, |list| {
+                    list.append_number(i64::from(p.line));
+                    if p.col > 0 {
+                        list.append_number(i64::from(p.col));
+                        list.append_number(i64::from(p.len));
+                    }
+                });
+            }
+        }
     }
     dict.add_string(b"group", &group_name(item.group));
     dict.add_number(b"priority", i64::from(item.priority));
@@ -341,11 +346,15 @@ pub(crate) fn f_matcharg(args: &[Value], ret: &mut Value) {
         return;
     }
     let item = live_state::current_window().and_then(|window| get_match(window, id));
-    out.append_bytes(&item.map_or(Vec::new(), |item| group_name(item.group)));
-    out.append_bytes(
-        item.and_then(|item| item.pattern.as_ref())
-            .map_or(b"", |pattern| pattern.to_bytes()),
-    );
+    let (group, pattern) = match item.as_deref() {
+        Some(item) => match &item.matched {
+            Matched::Pattern { text, .. } => (group_name(item.group), text.to_bytes()),
+            Matched::Positions { .. } => (group_name(item.group), &b""[..]),
+        },
+        None => (Vec::new(), &b""[..]),
+    };
+    out.append_bytes(&group);
+    out.append_bytes(pattern);
 }
 
 pub(crate) fn f_matchdelete(args: &mut [Value], ret: &mut Value) {

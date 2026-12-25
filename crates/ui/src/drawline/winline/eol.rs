@@ -6,6 +6,7 @@ use super::{
 use crate::{
     decoration::{NativeVec, VirtChunk},
     drawline::{LineVars, MARGIN_HIGHLIGHT, column_offset, screen_host},
+    matches::DrawnMatches,
     value::mbyte::Position,
 };
 use reovim_state::typed_refs::{BufferRef, WindowRef};
@@ -20,11 +21,16 @@ pub(super) fn reovim_winline_eol_highlight(
     has_fold: bool,
     eol_pending: bool,
     offset: &mut i32,
+    matches: &DrawnMatches,
 ) {
     // SAFETY: `w` is a live `WindowRef`, `line` is valid, and screen line buffers are sized for the window width.
     unsafe {
-        let previous =
-            crate::matches::get_prevcol_hl_flag(w.as_live(), &*screen_search(), column - 1);
+        let previous = crate::matches::get_prevcol_hl_flag(
+            w.as_live(),
+            &*screen_search(),
+            matches,
+            column - 1,
+        );
         if eol_pending
             && ((area != 0
                 && line.virtual_column == line.from_column
@@ -47,8 +53,8 @@ pub(super) fn reovim_winline_eol_highlight(
                 }
                 if area == 0 && !has_fold {
                     crate::matches::get_search_match_hl(
-                        w.as_live(),
                         &*screen_search(),
+                        matches,
                         column,
                         &mut line.character_attribute,
                     );
