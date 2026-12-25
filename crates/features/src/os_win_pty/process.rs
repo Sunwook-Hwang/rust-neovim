@@ -1,5 +1,5 @@
 //! Windows ConPTY process lifetime, pipe connections and completion notification.
-use super::args::{reovim_build_cmd_line, reovim_build_env_block, utf8_to_utf16};
+use super::args::{build_cmd_line, build_env_block, utf8_to_utf16};
 use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::{xfree, xmalloc},
@@ -70,7 +70,7 @@ pub(crate) unsafe extern "C" fn reovim_pty_proc_init(p: Handle, loop_: Handle, d
         write(p, l.height, 24u16);
     }
 }
-unsafe extern "C" fn reovim_pty_proc_terminate_cb(p: Handle, _unused: u8) {
+unsafe extern "system" fn notify(p: Handle, _unused: u8) {
     unsafe {
         // The Windows wait callback runs on a different thread from the editor.
         let mut event = Event {
@@ -83,11 +83,6 @@ unsafe extern "C" fn reovim_pty_proc_terminate_cb(p: Handle, _unused: u8) {
             event,
             runtime::native_host(),
         );
-    }
-}
-unsafe extern "system" fn notify(data: Handle, unused: u8) {
-    unsafe {
-        reovim_pty_proc_terminate_cb(data, unused);
     }
 }
 unsafe extern "C" fn reovim_pty_proc_finish(argv: *mut Handle) {
@@ -178,7 +173,7 @@ struct Startup {
     connects: [Handle; 2],
     cmd: *mut u16,
     cwd: *mut u16,
-    env: *mut u16,
+    env: Option<Vec<u16>>,
 }
 impl Default for Startup {
     fn default() -> Self {
@@ -189,7 +184,7 @@ impl Default for Startup {
             connects: [ptr::null_mut(); 2],
             cmd: ptr::null_mut(),
             cwd: ptr::null_mut(),
-            env: ptr::null_mut(),
+            env: None,
         }
     }
 }
@@ -245,22 +240,25 @@ fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>, i32)>
                 return Err((Some(c"utf8_to_utf16(proc->cwd) failed"), code));
             }
         }
-        let code = reovim_build_cmd_line(
-            argv,
-            &mut s.cmd,
-            libuv_proc_host::reovim_libuv_is_cmd((*argv).cast()),
-        );
-        if code != 0 {
-            return Err((Some(c"build_cmd_line failed"), code));
-        }
+        s.cmd = match build_cmd_line(argv, libuv_proc_host::reovim_libuv_is_cmd((*argv).cast())) {
+            Ok(cmd) => cmd,
+            Err(code) => return Err((Some(c"build_cmd_line failed"), code)),
+        };
         let env: Handle = read(p, libuv_proc_host::PROC_ENV);
         if !env.is_null() {
-            let code = reovim_build_env_block(env, &mut s.env);
-            if code != 0 {
-                return Err((Some(c"build_env_block failed"), code));
-            }
+            s.env = match build_env_block(env) {
+                Ok(block) => Some(block),
+                Err(code) => return Err((Some(c"build_env_block failed"), code)),
+            };
         }
-        if !reovim_os_conpty_spawn(s.conpty, &mut s.process, ptr::null(), s.cmd, s.cwd, s.env) {
+        if !reovim_os_conpty_spawn(
+            s.conpty,
+            &mut s.process,
+            ptr::null(),
+            s.cmd,
+            s.cwd,
+            s.env.as_mut().map_or(ptr::null_mut(), Vec::as_mut_ptr),
+        ) {
             return Err((Some(c"os_conpty_spawn failed"), GetLastError() as i32));
         }
         write(p, proc_host::PID, GetProcessId(s.process) as i32);
@@ -321,7 +319,7 @@ pub unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
             .connects
             .into_iter()
             .chain(startup.names.map(|p| p.cast()))
-            .chain([startup.cwd.cast(), startup.cmd.cast(), startup.env.cast()])
+            .chain([startup.cwd.cast(), startup.cmd.cast()])
         {
             xfree(p);
         }

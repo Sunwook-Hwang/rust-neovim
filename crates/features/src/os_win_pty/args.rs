@@ -1,25 +1,17 @@
 pub(super) use crate::value::mbyte::utf8_to_utf16;
-use crate::{
-    allocation::{xfree, xmalloc},
-    event::libuv_proc_host,
-};
+use crate::{allocation::xfree, event::libuv_proc_host};
 use core::{ffi::c_void, ptr, slice};
 #[path = "quote.rs"]
 use reovim_base::os_win_pty_quote as quote;
-pub(super) unsafe extern "C" fn reovim_build_cmd_line(
-    argv: *mut *mut u8,
-    out: *mut *mut u16,
-    cmdexe: bool,
-) -> i32 {
+pub(super) unsafe fn build_cmd_line(argv: *mut *mut u8, cmdexe: bool) -> Result<*mut u16, i32> {
     unsafe {
         let line = quote::command(argv, cmdexe);
-        utf8_to_utf16(line.as_ptr(), -1, out)
+        let mut out = ptr::null_mut();
+        let code = utf8_to_utf16(line.as_ptr(), -1, &mut out);
+        if code == 0 { Ok(out) } else { Err(code) }
     }
 }
-pub(super) unsafe extern "C" fn reovim_build_env_block(
-    dict: *mut c_void,
-    out: *mut *mut u16,
-) -> i32 {
+pub(super) unsafe fn build_env_block(dict: *mut c_void) -> Result<Vec<u16>, i32> {
     unsafe {
         let env = libuv_proc_host::reovim_libuv_to_env(dict);
         let mut item = env.cast::<*mut u8>();
@@ -42,9 +34,9 @@ pub(super) unsafe extern "C" fn reovim_build_env_block(
         crate::environment::reovim_os_free_fullenv(env.cast());
         if code == 0 {
             block.push(0);
-            *out = xmalloc(size_of_val(block.as_slice())).cast();
-            ptr::copy_nonoverlapping(block.as_ptr(), *out, block.len());
+            Ok(block)
+        } else {
+            Err(code)
         }
-        code
     }
 }
