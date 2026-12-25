@@ -1849,26 +1849,37 @@ pub fn apply_range_offset(
     OffsetRangeResult::Valid([sr, sc, er, ec])
 }
 
-unsafe fn compute_range6_with_offset(
+#[derive(Clone, Copy)]
+struct NodeRange {
+    start: Point,
+    end: Point,
+    start_byte: u32,
+    end_byte: u32,
+}
+
+fn compute_range6_with_offset(
     buf: i32,
-    node: Node,
+    range: NodeRange,
     offset: Option<[i32; 4]>,
 ) -> Option<[u32; 6]> {
-    // SAFETY: `node` belongs to a live `TSTree`; `entry_nvim_buf_get_offset` runs on the main thread.
-    unsafe {
-        let s = ts_node_start_point(node);
-        let e = ts_node_end_point(node);
-        let sb = ts_node_start_byte(node);
-        let eb = ts_node_end_byte(node);
-        if let Some(off) = offset {
-            match apply_range_offset(s.row, s.column, e.row, e.column, off) {
-                OffsetRangeResult::SkipOffset => {}
-                OffsetRangeResult::FallbackToLua => return None,
-                OffsetRangeResult::Valid([sr, sc, er, ec]) => {
-                    let mut err = reovim_state::script::api_object::ApiError {
-                        kind: -1,
-                        message: ptr::null_mut(),
-                    };
+    let NodeRange {
+        start: s,
+        end: e,
+        start_byte: sb,
+        end_byte: eb,
+    } = range;
+    if let Some(off) = offset {
+        match apply_range_offset(s.row, s.column, e.row, e.column, off) {
+            OffsetRangeResult::SkipOffset => {}
+            OffsetRangeResult::FallbackToLua => return None,
+            OffsetRangeResult::Valid([sr, sc, er, ec]) => {
+                let mut err = reovim_state::script::api_object::ApiError {
+                    kind: -1,
+                    message: ptr::null_mut(),
+                };
+                // SAFETY: `entry_nvim_buf_get_offset` and `api_clear_error` run on the main thread
+                // with a valid stack-allocated `ApiError`.
+                let (s_off, e_off, failed) = unsafe {
                     let s_off = if sr == 0 {
                         0
                     } else {
@@ -1881,35 +1892,39 @@ unsafe fn compute_range6_with_offset(
                     } else {
                         reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, er, &mut err)
                     };
-                    if err.kind != -1 {
+                    let failed = err.kind != -1;
+                    if failed {
                         reovim_ui::api::helpers::api_clear_error(&mut err);
-                        return None;
                     }
-                    let sb_new = s_off + sc;
-                    let eb_new = e_off + ec;
-                    let max = i64::from(u32::MAX);
-                    if s_off < 0
-                        || e_off < 0
-                        || sb_new < 0
-                        || eb_new < 0
-                        || sb_new > max
-                        || eb_new > max
-                    {
-                        return None;
-                    }
-                    return Some([
-                        sr as u32,
-                        sc as u32,
-                        sb_new as u32,
-                        er as u32,
-                        ec as u32,
-                        eb_new as u32,
-                    ]);
+                    (s_off, e_off, failed)
+                };
+                if failed {
+                    return None;
                 }
+                let sb_new = s_off + sc;
+                let eb_new = e_off + ec;
+                let max = i64::from(u32::MAX);
+                if s_off < 0
+                    || e_off < 0
+                    || sb_new < 0
+                    || eb_new < 0
+                    || sb_new > max
+                    || eb_new > max
+                {
+                    return None;
+                }
+                return Some([
+                    sr as u32,
+                    sc as u32,
+                    sb_new as u32,
+                    er as u32,
+                    ec as u32,
+                    eb_new as u32,
+                ]);
             }
         }
-        Some([s.row, s.column, sb, e.row, e.column, eb])
     }
+    Some([s.row, s.column, sb, e.row, e.column, eb])
 }
 
 fn push_range6(lua: LuaStack, r: [u32; 6]) {
@@ -2061,7 +2076,13 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
                             .iter()
                             .find(|(c, _)| *c == cap.index)
                             .map(|(_, o)| *o);
-                        let Some(base) = compute_range6_with_offset(buf, cap.node, offset) else {
+                        let range = NodeRange {
+                            start: ts_node_start_point(cap.node),
+                            end: ts_node_end_point(cap.node),
+                            start_byte: ts_node_start_byte(cap.node),
+                            end_byte: ts_node_end_byte(cap.node),
+                        };
+                        let Some(base) = compute_range6_with_offset(buf, range, offset) else {
                             return {
                                 lua.push_nil();
                                 1
