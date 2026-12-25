@@ -12,6 +12,31 @@ use crate::{
     },
 };
 use core::ffi::CStr;
+use core::marker::PhantomData;
+use reovim_state::typed_refs::LiveBuffer;
+
+/// Proof-carrying handle to a live main-thread `TermData` instance.
+#[derive(Clone, Copy)]
+pub(super) struct LiveTerminal<'a> {
+    raw: Terminal,
+    _life: PhantomData<&'a ()>,
+}
+
+impl<'a> LiveTerminal<'a> {
+    /// # Safety
+    /// `raw` must point to a live `TermData` on the main editor thread for `'a`.
+    pub(super) unsafe fn from_raw(raw: Terminal) -> Self {
+        Self {
+            raw,
+            _life: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub(super) fn as_ptr(self) -> Terminal {
+        self.raw
+    }
+}
 
 #[repr(C)]
 pub(super) struct Requests {
@@ -70,7 +95,10 @@ pub(super) fn integer(value: i64) -> ApiObject {
         data: ApiData { integer: value },
     }
 }
-unsafe fn fire(term: Terminal, buf: Terminal, seq: &[u8], row: i64, col: i64, bel: bool) {
+fn fire(term: LiveTerminal<'_>, buf: LiveBuffer<'_>, seq: &[u8], row: i64, col: i64, bel: bool) {
+    let term = term.as_ptr();
+    // SAFETY: `term` and `buf` are proof-carrying live main-thread handles, and `items`/`cursor`
+    // outlive the synchronous `apply_autocmds_group` call.
     unsafe {
         let h = retired::requests();
         let mut cursor = [integer(row), integer(col)];
@@ -109,7 +137,7 @@ unsafe fn fire(term: Terminal, buf: Terminal, seq: &[u8], row: i64, col: i64, be
             ptr::null(),
             true,
             h.group,
-            buf,
+            buf.as_ptr(),
             ptr::null_mut(),
             &raw mut data,
         );
@@ -124,11 +152,12 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
         let seq_ptr = args[1].cast::<Vec<u8>>();
         let pending = args[2].cast::<Vec<u8>>();
         let buf = crate::api::helpers::find_buffer(args[0] as isize as i32);
-        let term = if buf.is_null() {
-            ptr::null_mut()
-        } else {
-            read::<Terminal>(buf, t.buf_term)
+        let Some(live_buf) = LiveBuffer::from_raw(buf) else {
+            drop(Box::from_raw(seq_ptr));
+            drop(Box::from_raw(pending));
+            return;
         };
+        let term = read::<Terminal>(live_buf.as_ptr(), t.buf_term);
         if term.is_null() {
             drop(Box::from_raw(seq_ptr));
             drop(Box::from_raw(pending));
@@ -142,8 +171,8 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
         set_vim_var_string(h.vvar, seq.as_ptr(), seq.len() as isize);
         let diff = read::<usize>(term, h.deleted).wrapping_sub(args[5] as usize) as i64;
         fire(
-            term,
-            buf,
+            LiveTerminal::from_raw(term),
+            live_buf,
             &seq,
             (args[3] as isize as i32 as i64).wrapping_sub(diff),
             args[4] as isize as i32 as i64,
@@ -166,7 +195,10 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
         }
     }
 }
-unsafe extern "C" fn reovim_terminal_schedule_termrequest(term: Terminal) {
+fn schedule_termrequest(term: LiveTerminal<'_>) {
+    let term = term.as_ptr();
+    // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle with initialized
+    // request/transport fields and event queue.
     unsafe {
         let h = retired::requests();
         let t = retired::transport();
@@ -235,16 +267,19 @@ fn dcs_command_prefix(cmd: &[u8]) -> &[u8] {
 
 /// Collects one string fragment. An OSC 8 hyperlink stores its URI attribute
 /// in `uri`, for the emulator to set on the pen.
-pub(super) unsafe fn collect(
+pub(super) fn collect(
     kind: Request<'_>,
-    term: Terminal,
+    term: LiveTerminal<'_>,
     data: &[u8],
     initial: bool,
     last: bool,
     end: i32,
     uri: &mut Option<i32>,
 ) -> i32 {
-    // SAFETY: `term` is a valid terminal handle with live `Vec<u8>` buffer and request state.
+    let live = term;
+    let term = live.as_ptr();
+    // SAFETY: `live` is a proof-carrying live main-thread `TermData` handle with an initialized
+    // `Vec<u8>` request buffer and request state; `url` is NUL-terminated inside `buf`.
     unsafe {
         let h = retired::requests();
         if data.is_empty() && !matches!(kind, Request::Dcs(..)) {
@@ -273,7 +308,7 @@ pub(super) unsafe fn collect(
         if last {
             write(term, h.terminator, end);
             if !matches!(kind, Request::Osc(_)) || has_event(h.event) {
-                reovim_terminal_schedule_termrequest(term);
+                schedule_termrequest(live);
             }
             if matches!(kind, Request::Osc(8)) {
                 buf.push(0);
@@ -318,13 +353,16 @@ unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
         );
     }
 }
-pub(super) unsafe fn reovim_term_selection_set(
+pub(super) fn reovim_term_selection_set(
     mask: i32,
     data: &[u8],
     initial: bool,
     last: bool,
-    term: Terminal,
+    term: LiveTerminal<'_>,
 ) -> i32 {
+    let term = term.as_ptr();
+    // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle with an initialized
+    // `Vec<u8>` selection buffer and transport event queue.
     unsafe {
         let b = &mut *term
             .byte_add(retired::requests().selection)
@@ -385,14 +423,17 @@ pub(super) unsafe fn reovim_terminal_buf_set_term_title(buf: Terminal, title: &[
         status_redraw_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf));
     }
 }
-pub(super) unsafe fn reovim_term_settermprop(
+pub(super) fn reovim_term_settermprop(
     prop: i32,
     value: i32,
     data: &[u8],
     first: bool,
     last: bool,
-    term: Terminal,
+    term: LiveTerminal<'_>,
 ) -> i32 {
+    let term = term.as_ptr();
+    // SAFETY: `term` is a proof-carrying live main-thread `TermData` handle with initialized
+    // property fields and title `Vec<u8>`.
     unsafe {
         let h = retired::properties();
         match prop {

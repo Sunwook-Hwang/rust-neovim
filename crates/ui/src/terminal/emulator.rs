@@ -56,6 +56,15 @@ impl TermCallbacks {
     fn new(term: Terminal) -> Self {
         Self { term, uri: None }
     }
+
+    fn live_term_mut(&mut self) -> (requests::LiveTerminal<'_>, &mut Option<i32>) {
+        // SAFETY: `TermCallbacks` is only constructed inside `new`/`with_slot` from a live
+        // main-thread `Terminal` handle that remains valid for the duration of the callback.
+        (
+            unsafe { requests::LiveTerminal::from_raw(self.term) },
+            &mut self.uri,
+        )
+    }
 }
 
 /// Creates the emulator of `term`, set up as `terminal_alloc` does.
@@ -249,11 +258,14 @@ impl ScreenCallbacks for TermCallbacks {
             PropValue::Str(f) if prop == Prop::Title => (0, f.bytes, f.initial, f.final_),
             _ => (val.int(), &[][..], false, false),
         };
-        // SAFETY: `self.term` is a live `Terminal` handle.
-        unsafe {
-            requests::reovim_term_settermprop(prop as i32, value, bytes, first, last, self.term)
-                != 0
-        }
+        requests::reovim_term_settermprop(
+            prop as i32,
+            value,
+            bytes,
+            first,
+            last,
+            self.live_term_mut().0,
+        ) != 0
     }
     fn bell(&mut self) {
         crate::ui::vim_beep(retired::transport().bell);
@@ -279,58 +291,47 @@ impl ScreenCallbacks for TermCallbacks {
         true
     }
     fn fallback_osc(&mut self, command: i32, frag: StringFragment<'_>) -> bool {
-        // SAFETY: `self.term` is a live `Terminal` handle.
-        unsafe {
-            requests::collect(
-                requests::Request::Osc(command),
-                self.term,
-                frag.bytes,
-                frag.initial,
-                frag.final_,
-                terminator(frag.terminator),
-                &mut self.uri,
-            ) != 0
-        }
+        let (term, uri) = self.live_term_mut();
+        requests::collect(
+            requests::Request::Osc(command),
+            term,
+            frag.bytes,
+            frag.initial,
+            frag.final_,
+            terminator(frag.terminator),
+            uri,
+        ) != 0
     }
     fn fallback_dcs(&mut self, command: &[u8], frag: StringFragment<'_>) -> bool {
-        // SAFETY: `self.term` is a live `Terminal` handle.
-        unsafe {
-            requests::collect(
-                requests::Request::Dcs(command),
-                self.term,
-                frag.bytes,
-                frag.initial,
-                frag.final_,
-                terminator(frag.terminator),
-                &mut None,
-            ) != 0
-        }
+        requests::collect(
+            requests::Request::Dcs(command),
+            self.live_term_mut().0,
+            frag.bytes,
+            frag.initial,
+            frag.final_,
+            terminator(frag.terminator),
+            &mut None,
+        ) != 0
     }
     fn fallback_apc(&mut self, frag: StringFragment<'_>) -> bool {
-        // SAFETY: `self.term` is a live `Terminal` handle.
-        unsafe {
-            requests::collect(
-                requests::Request::Apc,
-                self.term,
-                frag.bytes,
-                frag.initial,
-                frag.final_,
-                terminator(frag.terminator),
-                &mut None,
-            ) != 0
-        }
+        requests::collect(
+            requests::Request::Apc,
+            self.live_term_mut().0,
+            frag.bytes,
+            frag.initial,
+            frag.final_,
+            terminator(frag.terminator),
+            &mut None,
+        ) != 0
     }
     fn selection_set(&mut self, mask: u16, frag: StringFragment<'_>) {
-        // SAFETY: `self.term` is a live `Terminal` handle.
-        unsafe {
-            requests::reovim_term_selection_set(
-                i32::from(mask),
-                frag.bytes,
-                frag.initial,
-                frag.final_,
-                self.term,
-            );
-        }
+        requests::reovim_term_selection_set(
+            i32::from(mask),
+            frag.bytes,
+            frag.initial,
+            frag.final_,
+            self.live_term_mut().0,
+        );
     }
     fn output(&mut self, bytes: &[u8]) {
         // SAFETY: `self.term` is a live `Terminal` handle.
