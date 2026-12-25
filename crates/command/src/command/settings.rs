@@ -8,6 +8,7 @@ use crate::{
     message::{FormatArg, semsg_fmt, smsg_fmt},
 };
 use core::{ptr, slice};
+use reovim_base::typed_refs::buf;
 use reovim_features::ex_command::ExCommand;
 
 /// Parsed `:filetype` command arguments.
@@ -82,15 +83,6 @@ pub(crate) fn parse_setfiletype_fallback(arg: &[u8]) -> (bool, usize) {
     }
 }
 
-fn did_filetype() -> *mut bool {
-    // SAFETY: Current buffer is live and `DID_FILETYPE_OFFSET` matches `buf_T.b_did_filetype`.
-    unsafe {
-        (super::ranges::cur_buffer())
-            .cast::<u8>()
-            .add(sn::DID_FILETYPE_OFFSET)
-            .cast()
-    }
-}
 fn source(i: usize) {
     // SAFETY: Caller passes a valid index into the static filetype runtime script table.
     unsafe {
@@ -234,18 +226,13 @@ pub(crate) fn reovim_ex_highlight(e: &mut ExCommand<'_>) {
     unsafe { super::ex_docmd_retired::do_highlight(e.arg, e.forceit != 0, false) };
 }
 pub(crate) fn reovim_ex_setfiletype(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` is a valid `Exarg` with NUL-terminated `e.arg` on the editor thread.
-    unsafe {
-        if *did_filetype() {
-            return;
-        }
-        let arg_ptr = e.arg;
-        let arg_bytes = slice::from_raw_parts(arg_ptr, string_len(arg_ptr));
-        let (fallback, offset) = parse_setfiletype_fallback(arg_bytes);
-        super::ex_docmd_retired::reovim_ex_setting_filetype(arg_ptr.add(offset));
-        if fallback {
-            *did_filetype() = false;
-        }
+    if super::ranges::live_buffer().read(buf::DID_FILETYPE) {
+        return;
+    }
+    let (fallback, offset) = parse_setfiletype_fallback(e.arg());
+    super::ex_docmd_retired::reovim_ex_setting_filetype(&e.arg_cstr()[offset..]);
+    if fallback && let Some(mut curbuf) = crate::value::window::host::curbuf_live_mut() {
+        curbuf.write(buf::DID_FILETYPE, false);
     }
 }
 /// # Safety

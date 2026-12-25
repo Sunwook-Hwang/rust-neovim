@@ -815,8 +815,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
     }
 }
 
-pub(super) extern "C-unwind" fn reovim_ex_setting_filetype(arg: *const u8) {
-    set_option_value_give_err(OPT_FILETYPE, string_optval(borrowed(arg)), OPT_LOCAL);
+pub(super) fn reovim_ex_setting_filetype(arg: &CStr) {
+    set_option_value_give_err(OPT_FILETYPE, string_optval(borrowed_cstr(arg)), OPT_LOCAL);
 }
 
 pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
@@ -1287,7 +1287,6 @@ pub(crate) mod line_native {
 pub(crate) mod setting_native {
     use super::*;
     /// Former `SettingHost.did_filetype_offset`.
-    pub(crate) const DID_FILETYPE_OFFSET: usize = 7742;
     /// Former `SettingHost.runtime_flags` (`DIP_ALL`).
     pub(crate) const RUNTIME_FLAGS: i32 = 1;
     /// Former `SettingHost.evaluate`.
