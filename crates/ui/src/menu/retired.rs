@@ -37,15 +37,13 @@ use core::{
 
 // C functions and globals the tables name. Other modules declare some of them with other
 // pointee types or the other unwind ABI.
-pub(super) use reovim_command::command::ex_docmd_retired::{
-    exec_normal_cmd, restore_current_state, save_current_state,
-};
+pub(super) use reovim_command::command::ex_docmd_retired::exec_normal_cmd;
+pub(super) use reovim_command::command::normal::{restore_current_state, save_current_state};
 
 pub(super) use crate::autocmd::retired::apply_autocmds;
 pub(super) use crate::message::reovim_msg_outnum as msg_outnum;
 pub(super) use crate::message::{emsg_cstr, msg_putchar};
 pub(super) use crate::ui::retired::ui_call_update_menu;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as get_real_state;
 pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
 pub(super) use crate::value::mbyte::retired::utfc_ptr2len;
@@ -71,9 +69,6 @@ const EA_LINE2: usize = reovim_base::typed_refs::exarg::LAST_LINE.offset();
 /// `expand_T` offsets: `xp_pattern`, `xp_context`.
 const XP_PATTERN: usize = 0;
 const XP_CONTEXT: usize = 8;
-/// `sizeof(save_state_T)`; `execute_menu` and `ex_emenu` keep one on the stack.
-const SAVE_STATE_SIZE: usize = 224;
-
 pub(super) const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
@@ -97,9 +92,7 @@ pub(super) static menu_mode_chars: ModeChars = ModeChars([
     c"t".as_ptr().cast(),
 ]);
 
-// `static` C callbacks of the retired file, ported one to one. `save` and `restore` only
-// cast the argument for `save_current_state` / `restore_current_state`, so the table names
-// those functions.
+// `static` C callbacks of the retired file, ported one to one.
 /// Errors of menu tree lookups and changes.
 #[derive(Clone, Copy)]
 pub(crate) enum MenuTreeError<'a> {
@@ -203,17 +196,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_registry_error(
 
 use crate::screen::load as field;
 
-/// The `save_state_T saved;` scratch of `execute_menu` / `ex_emenu` (size and alignment
-/// of the C type: 224 bytes, pointer aligned).
-#[repr(C, align(8))]
-struct SaveState([u8; SAVE_STATE_SIZE]);
-const _: () = assert!(size_of::<SaveState>() == SAVE_STATE_SIZE);
-
 /// The constants the ported callbacks and entry points use, in this order, for the test:
 /// `HLF_D`, `HLF_8`, `EVENT_MENUPOPUP`, the `exarg_T` offsets of `cmd`, `arg`, `forceit`,
-/// `addr_count`, `line2`, the `expand_T` offsets of `xp_pattern`, `xp_context`, and the
-/// size and alignment of `save_state_T`.
-pub static reovim_menu_native_constants: [usize; 12] = [
+/// `addr_count`, `line2`, the `expand_T` offsets of `xp_pattern` and `xp_context`.
+pub static reovim_menu_native_constants: [usize; 10] = [
     HLF_D as usize,
     HLF_8 as usize,
     EVENT_MENUPOPUP as usize,
@@ -224,8 +210,6 @@ pub static reovim_menu_native_constants: [usize; 12] = [
     EA_LINE2,
     XP_PATTERN,
     XP_CONTEXT,
-    size_of::<SaveState>(),
-    align_of::<SaveState>(),
 ];
 
 // C entry points of the retired file; each calls the Rust kernel with the tables above.
@@ -305,9 +289,8 @@ pub fn show_popupmenu() {
 /// # Safety
 /// Arguments follow the C contract (`eap` may be NULL).
 pub unsafe extern "C" fn execute_menu(eap: *const c_void, menu: *mut Menu, mode_idx: i32) {
-    let mut saved = SaveState([0u8; SAVE_STATE_SIZE]);
-    // SAFETY: `saved` is stack-owned with `save_state_T` layout; caller upholds C contract.
-    unsafe { reovim_execute_menu(eap, menu, mode_idx, (&raw mut saved).cast()) }
+    // SAFETY: the caller upholds the C contract.
+    unsafe { reovim_execute_menu(eap, menu, mode_idx) }
 }
 /// `void ex_emenu(exarg_T *eap)`
 ///
@@ -315,9 +298,8 @@ pub unsafe extern "C" fn execute_menu(eap: *const c_void, menu: *mut Menu, mode_
 /// `eap` is a live Ex command argument.
 pub unsafe extern "C-unwind" fn ex_emenu(eap: *mut crate::value::abi_types::Exarg) {
     let eap: *const c_void = eap.cast();
-    let mut saved = SaveState([0u8; SAVE_STATE_SIZE]);
-    // SAFETY: `saved` is stack-owned with `save_state_T` layout; caller upholds C contract.
-    unsafe { reovim_ex_emenu(eap, (&raw mut saved).cast()) }
+    // SAFETY: the caller upholds the C contract.
+    unsafe { reovim_ex_emenu(eap) }
 }
 /// `void ex_menutranslate(exarg_T *eap)`
 ///

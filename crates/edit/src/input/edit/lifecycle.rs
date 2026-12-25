@@ -194,25 +194,22 @@ pub fn reovim_del_char_after_col(limit: i32) -> bool {
 
 /// Start Select mode from Insert mode when `'keymodel'` includes `startsel`.
 pub fn reovim_ins_start_select(character: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; selection services and input state are live.
-    unsafe {
-        if !reovim_base::editor_globals::km_startsel() {
-            return false;
-        }
-        let shifted_navigation = reovim_base::editor_globals::mod_mask() & 2 != 0
-            && SELECTION_KEYS[..6].contains(&character);
-        if !shifted_navigation && !SELECTION_KEYS[6..].contains(&character) {
-            return false;
-        }
-        selection();
-        super::super::buffer::reovim_stuffcharReadbuff(15);
-        if reovim_base::editor_globals::mod_mask() != 0 {
-            let bytes = [128, 252, reovim_base::editor_globals::mod_mask() as u8, 0];
-            super::super::buffer::reovim_stuffReadbuffLen(bytes.as_ptr(), 3);
-        }
-        super::super::buffer::reovim_stuffcharReadbuff(character);
-        true
+    if !reovim_base::editor_globals::km_startsel() {
+        return false;
     }
+    let shifted_navigation = reovim_base::editor_globals::mod_mask() & 2 != 0
+        && SELECTION_KEYS[..6].contains(&character);
+    if !shifted_navigation && !SELECTION_KEYS[6..].contains(&character) {
+        return false;
+    }
+    selection();
+    super::super::buffer::reovim_stuff_char(15);
+    if reovim_base::editor_globals::mod_mask() != 0 {
+        let modifiers = reovim_base::editor_globals::mod_mask() as u8;
+        super::super::buffer::stuff_bytes(&[128, 252, modifiers]);
+    }
+    super::super::buffer::reovim_stuff_char(character);
+    true
 }
 
 /// Handle `<C-O>` in Insert mode.
@@ -270,7 +267,7 @@ pub fn reovim_ins_eol(character: i32) -> bool {
             let rest = text_length();
             update_cursor(|pos| pos.col += rest);
         }
-        super::super::buffer::reovim_AppendToRedobuff(c"\n".as_ptr().cast());
+        super::super::buffer::append_to_redobuff(b"\n");
         let result = crate::storage::change::open::open_line(
             1,
             if format_option(114) { 2 } else { 0 },

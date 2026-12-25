@@ -24,9 +24,6 @@ impl<const N: usize> Scratch<N> {
     }
 }
 
-/// `sizeof(save_state_T)`: the `save_state_T saved;` scratch.
-const SAVE_STATE_SIZE: usize = 224;
-
 /// Typed offset for `win_T.w_grid_view` (`GridView`).
 const WIN_GRIDVIEW: FieldOffset<WindowTag, crate::grid::controller::View> =
     FieldOffset::new(win::GRIDVIEW.offset());
@@ -1397,11 +1394,10 @@ fn execute_menu(menu: &mut crate::menu::ownership::Menu, mode: i32) {
         return;
     };
     let mut eap = Scratch::<EXARG_SIZE>::new();
-    let mut saved = Scratch::<SAVE_STATE_SIZE>::new();
-    // SAFETY: `entry` is a live node of `menu`'s tree; the scratch buffers are sized for
-    // `exarg_T` and `save_state_T`.
+    // SAFETY: `entry` is a live node of `menu`'s tree; the scratch buffer is sized for
+    // `exarg_T`.
     unsafe {
-        crate::menu::execution::reovim_execute_menu(eap.as_ptr(), entry, -1, saved.as_ptr());
+        crate::menu::execution::reovim_execute_menu(eap.as_ptr(), entry, -1);
     }
 }
 fn show_external<'a>(

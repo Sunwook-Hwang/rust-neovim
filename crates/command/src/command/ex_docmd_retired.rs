@@ -440,24 +440,13 @@ pub(super) extern "C" fn expand_env_esc(
     }
 }
 pub(super) use crate::text_unicode::entry_del_trailing_spaces as del_trailing_spaces;
-pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
-#[inline]
-extern "C" fn save_typeahead(tp: *mut c_void) {
-    // SAFETY: Caller passes valid `tasave_T` storage on the editor main thread.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(tp.cast()) }
-}
-#[inline]
-extern "C" fn restore_typeahead(tp: *mut c_void) {
-    // SAFETY: Caller passes previously saved `tasave_T` storage on the editor main thread.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(tp.cast()) }
-}
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5c_setmouse as setmouse;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_stuff_empty as stuff_empty;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5i_buf_typebuf_typed as typebuf_typed;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit;
 pub(crate) use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
+pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 #[inline]
 pub(super) extern "C" fn add_win_cmd_modifiers(
     buf: *mut u8,
@@ -491,7 +480,6 @@ pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_ns as cmdpr
 pub(super) use crate::paths::file_search::vim_findfile_cleanup;
 pub(crate) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(crate) use crate::storage::buffer_retired::buflist_findpat;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff as stuffReadbuff;
 use crate::upcalls_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
 fn create_environment(
@@ -1520,14 +1508,6 @@ pub mod normal_native {
         crate::startup::globals_retired::State.set_int(0, value);
     }
     #[inline]
-    pub(crate) fn type_buffer() -> *const crate::value::abi_types::TypeBuffer {
-        (crate::startup::globals_retired::typebuf
-            .get()
-            .cast_const()
-            .cast::<u8>())
-        .cast()
-    }
-    #[inline]
     pub(crate) fn modifier_split() -> i32 {
         crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
             crate::command::dispatch::NativeModifiers,
@@ -1540,14 +1520,6 @@ pub mod normal_native {
             crate::command::dispatch::NativeModifiers,
             tab
         ))
-    }
-    #[inline]
-    pub(crate) fn save_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
-        super::save_typeahead(saved.cast())
-    }
-    #[inline]
-    pub(crate) fn restore_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
-        super::restore_typeahead(saved.cast())
     }
     #[inline]
     pub(crate) fn ex_getter() -> Option<Getter> {
@@ -1766,7 +1738,6 @@ use crate::command::arguments::reovim_cmd_get_bad_opt;
 use crate::command::lookup::{
     reovim_cmd_exists, reovim_cmd_find_ex_command, reovim_cmd_fullcommand,
 };
-use crate::command::normal::{reovim_restore_current_state, reovim_save_current_state};
 use crate::command::parser::reovim_verify_command;
 use crate::command::ranges::{
     reovim_cmd_all_range, reovim_cmd_default_range, reovim_cmd_invalid_range,
@@ -1899,12 +1870,6 @@ pub extern "C-unwind" fn f_fullcommand(
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn did_set_findfunc(args: *mut c_void) -> *const u8 {
     reovim_set_findfunc(args)
-}
-pub extern "C-unwind" fn save_current_state(sst: *mut c_void) -> bool {
-    reovim_save_current_state(sst.cast())
-}
-pub extern "C-unwind" fn restore_current_state(sst: *mut c_void) {
-    reovim_restore_current_state(sst.cast());
 }
 
 // ---------------------------------------------------------------------------

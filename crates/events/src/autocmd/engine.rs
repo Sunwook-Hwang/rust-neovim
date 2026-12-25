@@ -4,9 +4,7 @@ use super::{
     registration::{self, ActiveCommand},
     registry,
 };
-use crate::{
-    script::api_object::ApiObject, value::abi_types::SavedCall, value::abi_types::SavedRedo,
-};
+use crate::{script::api_object::ApiObject, value::abi_types::SavedCall};
 use core::{
     ffi::{CStr, c_void},
     mem::MaybeUninit,
@@ -227,13 +225,11 @@ pub(super) fn apply(
             }
             let mut call = MaybeUninit::<SavedCall>::uninit();
             super::retired::save_funccal(call.as_mut_ptr().cast());
-            let mut redo = MaybeUninit::<SavedRedo>::uninit();
-            let mut saved_redo = false;
+            let mut redo = None;
             if reovim_base::editor_globals::autocmd_busy() == 0 {
                 super::retired::save_search_patterns();
                 if !super::retired::ins_compl_active() {
-                    super::retired::saveRedobuff(redo.as_mut_ptr().cast());
-                    saved_redo = true;
+                    redo = Some(reovim_base::key_input::save_redo());
                 }
                 *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) =
                     *field::<bool>(*super::CURRENT_BUFFER, BUFFER[2]);
@@ -327,8 +323,8 @@ pub(super) fn apply(
             super::retired::dec_nesting();
             if reovim_base::editor_globals::autocmd_busy() == 0 {
                 super::retired::restore_search_patterns();
-                if saved_redo {
-                    super::retired::restoreRedobuff(redo.as_mut_ptr().cast());
+                if let Some(redo) = redo {
+                    reovim_base::key_input::restore_redo(redo);
                 }
                 *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = false;
                 free_wiped_out();

@@ -170,8 +170,7 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
                 events,
             );
             if count > 0 {
-                count =
-                    buffer::reovim_fix_input_buffer(bytes.as_mut_ptr().add(length as usize), count);
+                count = buffer::fix_input_buffer_slice(&mut bytes[length as usize..], count);
                 length += count;
             }
             // Preserve the original controller's second assignment, including partial-input behavior.
@@ -213,7 +212,7 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
         };
         reovim_base::editor_globals::set_mapped_ctrl_c(saved);
         let mut m = reovim_base::editor_globals::mod_mask();
-        let merged = buffer::reovim_merge_modifiers(character, &raw mut m);
+        let merged = reovim_base::key_text::merge_ctrl_modifiers(character, &mut m);
         reovim_base::editor_globals::set_mod_mask(m);
         merged
     }
@@ -242,20 +241,8 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             .cast_mut();
         }
         reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
-        struct PromptInputGuard;
-        impl Drop for PromptInputGuard {
-            fn drop(&mut self) {
-                reovim_base::editor_globals::adjust_allow_keys(-1);
-                // SAFETY: Paired with incrementing `no_mapping` on entry.
-                unsafe {
-                    *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-                }
-            }
-        }
         flush();
-        *crate::input::buffer::buffer_hf::no_mapping() += 1;
-        reovim_base::editor_globals::adjust_allow_keys(1);
-        let _input_guard = PromptInputGuard;
+        let keys_as_typed = reovim_base::live_state::UnmappedKeys::enter();
         let response = crate::completion::reovim_getcmdline_prompt(
             -1,
             prompt,
@@ -266,7 +253,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             one_key,
             mouse_used,
         );
-        drop(_input_guard);
+        drop(keys_as_typed);
         if !response.is_null() {
             result = if one_key {
                 *response.cast::<i8>() as i32

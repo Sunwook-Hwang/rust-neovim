@@ -84,19 +84,19 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             reovim_base::editor_globals::set_ai_col(0);
         }
         if (*s).command_character != 0 && reovim_base::editor_globals::restart_edit() == 0 {
-            buffer::reovim_ResetRedobuff();
-            buffer::reovim_AppendNumberToRedobuff((*s).count);
+            buffer::reovim_reset_redobuff();
+            buffer::reovim_append_number_to_redobuff((*s).count);
             if matches!((*s).command_character, 86 | 118) {
-                buffer::reovim_AppendCharToRedobuff(103);
-                buffer::reovim_AppendCharToRedobuff(if (*s).command_character == 118 {
+                buffer::reovim_append_char_to_redobuff(103);
+                buffer::reovim_append_char_to_redobuff(if (*s).command_character == 118 {
                     114
                 } else {
                     82
                 });
             } else {
-                buffer::reovim_AppendCharToRedobuff((*s).command_character);
+                buffer::reovim_append_char_to_redobuff((*s).command_character);
                 if (*s).command_character == 103 {
-                    buffer::reovim_AppendCharToRedobuff(73);
+                    buffer::reovim_append_char_to_redobuff(73);
                 } else if (*s).command_character == 114 {
                     (*s).count = 1;
                 }

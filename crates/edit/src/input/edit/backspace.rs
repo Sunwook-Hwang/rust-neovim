@@ -354,7 +354,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
         if fix {
             crate::value::indent::reovim_fix_indent();
         }
-        crate::input::buffer::reovim_AppendCharToRedobuff(character);
+        crate::input::buffer::reovim_append_char_to_redobuff(character);
         if cursor().line == reovim_base::editor_globals::INSSTART_ORIG.get().line
             && cursor().col < reovim_base::editor_globals::INSSTART_ORIG.get().col
         {

@@ -40,7 +40,6 @@ pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 use crate::startup::globals_retired::textlock;
-use crate::startup::globals_retired::typebuf;
 use crate::startup::globals_retired::wim_flags;
 use crate::value::abi_types::exestack;
 use crate::value::abi_types::script_items;
@@ -1030,10 +1029,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_trigger_key() -> *const u8 {
         CMDLINE_TRIGGER_KEY.as_ptr()
-    }
-    #[inline(always)]
-    pub fn command_typeahead_length() -> *const i32 {
-        typebuf.get().cast_const().wrapping_byte_add(24).cast()
     }
     #[inline(always)]
     pub fn command_mouse_release_keys() -> *const i32 {

@@ -53,14 +53,7 @@ unsafe extern "C-unwind" fn command_key_line(
     indent: i32,
     concatenate: bool,
 ) -> *mut u8 {
-    unsafe {
-        crate::input::buffer::reovim_getcmdkeycmd(
-            prompt,
-            core::ptr::null_mut(),
-            indent,
-            concatenate,
-        )
-    }
+    crate::input::buffer::reovim_getcmdkeycmd(prompt, core::ptr::null_mut(), indent, concatenate)
 }
 
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;
@@ -302,7 +295,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
             K_INS | K_KINS => super::controller::reovim_ins_insert((*s).replace_state),
             K_SELECT => {}
             K_HELP | K_F1 | K_XF1 => {
-                buffer::reovim_stuffcharReadbuff(KEYS[3]);
+                buffer::reovim_stuff_char(KEYS[3]);
                 return 0;
             }
             32 | K_ZERO | 0 | 1 => {
@@ -364,7 +357,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                 if crate::storage::buffer::reovim_buffer_type(super::buffer().cast(), 4)
                     && reovim_base::editor_globals::mod_mask() & 2 == 0
                 {
-                    buffer::reovim_stuffcharReadbuff(23);
+                    buffer::reovim_stuff_char(23);
                     reovim_base::editor_globals::set_restart_edit(65);
                     (*s).no_move = true;
                     (*s).count = 0;

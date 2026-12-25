@@ -120,11 +120,9 @@ unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
         }
         if (*s).character == 28 {
             super::redraw::reovim_ins_redraw(false);
-            *crate::input::buffer::buffer_hf::no_mapping() += 1;
-            reovim_base::editor_globals::adjust_allow_keys(1);
+            let keys_as_typed = reovim_base::live_state::UnmappedKeys::enter();
             (*s).character = buffer::reovim_plain_vgetc();
-            *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-            reovim_base::editor_globals::adjust_allow_keys(-1);
+            drop(keys_as_typed);
             if !matches!((*s).character, 14 | 7 | 15) {
                 buffer::reovim_vungetc((*s).character);
                 (*s).character = 28;
@@ -223,7 +221,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
         {
             reovim_base::editor_globals::set_stop_insert_mode(true);
             reovim_base::editor_globals::set_restart_edit(73);
-            buffer::reovim_stuffcharReadbuff(NO_OP);
+            buffer::reovim_stuff_char(NO_OP);
         }
         if reovim_base::editor_globals::stop_insert_mode()
             && !complete::tail::reovim_ins_compl_active()

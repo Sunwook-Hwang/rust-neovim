@@ -3,10 +3,7 @@
 //! and all file-scope statics and callbacks previously owned by `getchar.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-use super::{
-    Block, Buffer, RecordingState, TypeBuffer, reovim_CancelRedo, reovim_f_getchar,
-    reovim_f_getcharmod, reovim_f_getcharstr, reovim_getcmdkeycmd,
-};
+use super::{RecordingState, reovim_cancel_redo, reovim_getcmdkeycmd};
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
     input::HistoryFunctionData,
@@ -21,12 +18,9 @@ use core::{
 
 use crate::ffi::libc_ext::{fprintf, stderr};
 
-const TYPELEN_INIT: usize = 265;
 const NSCRIPT: usize = 15;
 const ON_KEY_INIT_CAP: usize = 51;
 const FILE_DESCRIPTOR_SIZE: usize = 48;
-
-const _: () = assert!(size_of::<TypeBuffer>() == 48);
 
 #[repr(C, align(8))]
 #[derive(Clone, Copy)]
@@ -76,97 +70,20 @@ impl OnKeyBuffer {
     }
 }
 
-/// Safe Rust state for the single-character `vungetc` pushback slot
-/// (`old_char`, `old_mod_mask`, `old_mouse_grid`, `old_mouse_row`, `old_mouse_col`, `old_KeyStuffed`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct UngetKeyState {
-    pub(crate) character: i32,
-    pub(crate) mod_mask: i32,
-    pub(crate) mouse_grid: i32,
-    pub(crate) mouse_row: i32,
-    pub(crate) mouse_col: i32,
-    pub(crate) stuffed: bool,
-}
-
-impl UngetKeyState {
-    const fn new() -> Self {
-        Self {
-            character: -1,
-            mod_mask: 0,
-            mouse_grid: 0,
-            mouse_row: 0,
-            mouse_col: 0,
-            stuffed: false,
-        }
-    }
-
-    pub(crate) fn can_get(&self, readbufs_empty: bool) -> bool {
-        self.character != -1 && (self.stuffed || readbufs_empty)
-    }
-
-    pub(crate) fn peek(&self, readbufs_empty: bool) -> Option<i32> {
-        self.can_get(readbufs_empty).then_some(self.character)
-    }
-
-    pub(crate) fn save(
-        &mut self,
-        character: i32,
-        mod_mask: i32,
-        mouse_grid: i32,
-        mouse_row: i32,
-        mouse_col: i32,
-        stuffed: bool,
-    ) {
-        self.character = character;
-        self.mod_mask = mod_mask;
-        self.mouse_grid = mouse_grid;
-        self.mouse_row = mouse_row;
-        self.mouse_col = mouse_col;
-        self.stuffed = stuffed;
-    }
-
-    pub(crate) fn take(&mut self) -> (i32, i32, i32, i32, i32) {
-        let ch = self.character;
-        self.character = -1;
-        (
-            ch,
-            self.mod_mask,
-            self.mouse_grid,
-            self.mouse_row,
-            self.mouse_col,
-        )
-    }
-
-    pub(crate) fn save_typeahead(&mut self) -> (i32, i32) {
-        let pair = (self.character, self.mod_mask);
-        self.character = -1;
-        pair
-    }
-
-    pub(crate) fn restore_typeahead(&mut self, character: i32, mod_mask: i32) {
-        self.character = character;
-        self.mod_mask = mod_mask;
-    }
-}
-
 /// Safe Rust runtime state for `getchar` / `input/buffer` / `input/reader`, replacing 18
 /// `SyncCell` globals in `getchar_retired.rs`.
 pub(crate) struct GetcharRuntimeState {
     pub(crate) curscript: i32,
     pub(crate) on_key_ignore_len: usize,
     pub(crate) typeahead_char: i32,
-    pub(crate) block_redo: bool,
     pub(crate) key_noremap: i32,
     pub(crate) last_recorded_len: usize,
     pub(crate) last_get_recorded: usize,
-    pub(crate) unget: UngetKeyState,
     pub(crate) no_reduce_keys: i32,
     pub(crate) script_count: i32,
     pub(crate) previous_normal_key: i32,
     pub(crate) recording: RecordingState,
     pub(crate) showcmd: RecordingState,
-    pub(crate) redo_block: *mut Block,
-    pub(crate) redo_pointer: *mut u8,
 }
 
 impl GetcharRuntimeState {
@@ -175,18 +92,14 @@ impl GetcharRuntimeState {
             curscript: -1,
             on_key_ignore_len: 0,
             typeahead_char: 0,
-            block_redo: false,
             key_noremap: 0,
             last_recorded_len: 0,
             last_get_recorded: 0,
-            unget: UngetKeyState::new(),
             no_reduce_keys: 0,
             script_count: 0,
             previous_normal_key: 0,
             recording: RecordingState::EMPTY,
             showcmd: RecordingState::EMPTY,
-            redo_block: ptr::null_mut(),
-            redo_pointer: ptr::null_mut(),
         }
     }
 
@@ -269,49 +182,13 @@ pub(super) fn on_key_reset_with(used: Vec<u8>) {
     ON_KEY_BUF.with_borrow_mut(|b| b.reset_with(used));
 }
 
-const EMPTY_BUFFER: Buffer = Buffer {
-    first: Block {
-        next: ptr::null_mut(),
-        length: 0,
-        string: [0],
-    },
-    current: ptr::null_mut(),
-    index: 0,
-    space: 0,
-    create_block: false,
-};
-
-const EMPTY_TYPE_BUFFER: TypeBuffer = TypeBuffer {
-    bytes: ptr::null_mut(),
-    noremap: ptr::null_mut(),
-    capacity: 0,
-    offset: 0,
-    length: 0,
-    mapped: 0,
-    silent: 0,
-    no_abbreviation: 0,
-    changed: 0,
-};
-
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
-// Thread-local input/redo/script buffer storage replacing all 9 `SyncCell`s in
-// `getchar_retired.rs` (0 `SyncCell`s remaining in `getchar_retired.rs`).
 thread_local! {
     static SCRIPTIN: UnsafeCell<[FileDescriptor; NSCRIPT]> =
         const { UnsafeCell::new([FileDescriptor([0; FILE_DESCRIPTOR_SIZE]); NSCRIPT]) };
-    static REDOBUFF: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
-    static OLD_REDOBUFF: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
-    static RECORDBUFF: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
-    static READBUF1: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
-    static READBUF2: UnsafeCell<Buffer> = const { UnsafeCell::new(EMPTY_BUFFER) };
-    static TYPEBUF_INIT: UnsafeCell<[u8; TYPELEN_INIT]> = const { UnsafeCell::new([0; TYPELEN_INIT]) };
-    static NOREMAPBUF_INIT: UnsafeCell<[u8; TYPELEN_INIT]> =
-        const { UnsafeCell::new([0; TYPELEN_INIT]) };
-    static SAVED_TYPEBUF: UnsafeCell<[TypeBuffer; NSCRIPT]> =
-        const { UnsafeCell::new([EMPTY_TYPE_BUFFER; NSCRIPT]) };
 }
 
 pub(super) fn reovim_script_stdin_error(name: &core::ffi::CStr, error: i32) {
@@ -327,66 +204,11 @@ pub(super) fn reovim_script_stdin_error(name: &core::ffi::CStr, error: i32) {
 pub mod buffer_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn redo() -> *mut Buffer {
-        REDOBUFF.with(UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn old_redo() -> *mut Buffer {
-        OLD_REDOBUFF.with(UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn recorded() -> *mut Buffer {
-        RECORDBUFF.with(UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn read_one() -> *mut Buffer {
-        READBUF1.with(UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn read_two() -> *mut Buffer {
-        READBUF2.with(UnsafeCell::get)
-    }
-    #[inline(always)]
     pub(crate) fn current_window() -> *const *mut c_void {
         (crate::startup::globals_retired::curwin
             .get()
             .cast::<*mut c_void>())
         .cast_const()
-    }
-    #[inline(always)]
-    pub fn type_buffer() -> *mut TypeBuffer {
-        crate::startup::globals_retired::typebuf
-            .get()
-            .cast::<TypeBuffer>()
-    }
-    #[inline(always)]
-    pub(crate) fn initial_bytes() -> *mut u8 {
-        TYPEBUF_INIT.with(|cell| cell.get().cast())
-    }
-    #[inline(always)]
-    pub(crate) fn initial_noremap() -> *mut u8 {
-        NOREMAPBUF_INIT.with(|cell| cell.get().cast())
-    }
-    #[inline(always)]
-    pub(crate) fn saved_typebuffers() -> *mut TypeBuffer {
-        SAVED_TYPEBUF.with(|cell| cell.get().cast())
-    }
-    #[inline(always)]
-    pub(crate) fn complex_error() -> *const u8 {
-        s(c"E74: Command too complex")
-    }
-    #[inline(always)]
-    pub(crate) fn script_output() -> *const *mut c_void {
-        crate::startup::globals_retired::scriptout
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn no_mapping() -> *mut i32 {
-        crate::startup::globals_retired::no_mapping
-            .get()
-            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 4] {
@@ -397,23 +219,8 @@ pub mod buffer_hf {
         SCRIPTIN.with(|cell| cell.get().cast())
     }
     #[inline(always)]
-    pub(crate) fn name_buffer() -> *mut u8 {
-        crate::startup::globals_retired::NameBuff.get().cast::<u8>()
-    }
-    #[inline(always)]
-    pub(crate) fn nesting_error() -> *const u8 {
-        s(c"E22: Scripts nested too deep")
-    }
-    #[inline(always)]
     pub(crate) fn command_keys() -> [i32; 2] {
         [-26877, -21245]
-    }
-    #[inline(always)]
-    pub(crate) fn command_errors() -> [*const u8; 2] {
-        [
-            s(c"E1255: <Cmd> mapping must end with <CR>"),
-            s(c"E1136: <Cmd> mapping must end with <CR> before second <Cmd>"),
-        ]
     }
     #[inline(always)]
     pub(crate) fn internal_call_mask() -> u64 {
@@ -470,29 +277,20 @@ pub mod buffer_hf {
     pub(crate) fn mouse_variables() -> [i32; 4] {
         [51, 52, 53, 54]
     }
-    #[inline(always)]
-    pub(crate) fn window_mouse_offsets() -> [usize; 2] {
-        [112, 0]
-    }
 }
 
 // Live `getchar.c` entry points re-exported directly without redundant wrappers.
 pub use super::{
-    reovim_AppendCharToRedobuff as AppendCharToRedobuff,
-    reovim_AppendNumberToRedobuff as AppendNumberToRedobuff,
-    reovim_AppendToRedobuff as AppendToRedobuff, reovim_AppendToRedobuffLit as AppendToRedobuffLit,
-    reovim_AppendToRedobuffSpec as AppendToRedobuffSpec, reovim_ResetRedobuff as ResetRedobuff,
+    reovim_append_char_to_redobuff as AppendCharToRedobuff,
+    reovim_append_number_to_redobuff as AppendNumberToRedobuff,
     reovim_before_blocking as before_blocking, reovim_flush_buffers as flush_buffers,
-    reovim_ins_char_typebuf as ins_char_typebuf, reovim_ins_typebuf as ins_typebuf,
-    reovim_map_execute_lua as map_execute_lua, reovim_merge_modifiers as merge_modifiers,
-    reovim_open_scriptin as open_scriptin, reovim_paste_repeat as paste_repeat,
-    reovim_plain_vgetc as plain_vgetc, reovim_restore_typeahead as restore_typeahead,
-    reovim_restoreRedobuff as restoreRedobuff, reovim_save_typeahead as save_typeahead,
-    reovim_saveRedobuff as saveRedobuff, reovim_start_redo as start_redo,
-    reovim_stuff_empty as stuff_empty, reovim_stuffReadbuff as stuffReadbuff,
-    reovim_stuffcharReadbuff as stuffcharReadbuff, reovim_stuffnumReadbuff as stuffnumReadbuff,
-    reovim_typebuf_maplen as typebuf_maplen, reovim_typebuf_typed as typebuf_typed,
-    reovim_ungetchars as ungetchars, reovim_vgetc as vgetc, reovim_vpeekc as vpeekc,
+    reovim_ins_char_typebuf as ins_char_typebuf, reovim_map_execute_lua as map_execute_lua,
+    reovim_paste_repeat as paste_repeat, reovim_plain_vgetc as plain_vgetc,
+    reovim_reset_redobuff as ResetRedobuff, reovim_start_redo as start_redo,
+    reovim_stuff_char as stuffcharReadbuff, reovim_stuff_empty as stuff_empty,
+    reovim_stuff_number as stuffnumReadbuff, reovim_typebuf_maplen as typebuf_maplen,
+    reovim_typebuf_typed as typebuf_typed, reovim_ungetchars as ungetchars, reovim_vgetc as vgetc,
+    reovim_vpeekc as vpeekc,
 };
 pub use crate::input::reader::{
     reovim_beep_flush as beep_flush, reovim_using_script as using_script,
@@ -501,7 +299,7 @@ pub use crate::input::reader::{
 // Exported for plugin `ffi.cdef` callers (mini.nvim).
 #[unsafe(no_mangle)]
 pub extern "C" fn CancelRedo() {
-    reovim_CancelRedo()
+    reovim_cancel_redo()
 }
 
 #[unsafe(no_mangle)]
@@ -511,7 +309,7 @@ pub unsafe extern "C" fn f_getchar(
     fptr: HistoryFunctionData,
 ) {
     // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getchar`.
-    unsafe { reovim_f_getchar(argvars, rettv, fptr) }
+    unsafe { super::getchar_builtin(argvars, rettv, true) }
 }
 
 #[unsafe(no_mangle)]
@@ -521,7 +319,7 @@ pub unsafe extern "C" fn f_getcharstr(
     fptr: HistoryFunctionData,
 ) {
     // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getcharstr`.
-    unsafe { reovim_f_getcharstr(argvars, rettv, fptr) }
+    unsafe { super::getchar_builtin(argvars, rettv, false) }
 }
 
 #[unsafe(no_mangle)]
@@ -531,17 +329,16 @@ pub unsafe extern "C" fn f_getcharmod(
     fptr: HistoryFunctionData,
 ) {
     // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_getcharmod`.
-    unsafe { reovim_f_getcharmod(argvars, rettv, fptr) }
+    unsafe { (*rettv).set_number(i64::from(reovim_base::editor_globals::mod_mask())) }
 }
 
-pub unsafe extern "C" fn getcmdkeycmd(
+pub extern "C" fn getcmdkeycmd(
     promptc: i32,
     cookie: *mut c_void,
     indent: i32,
     do_concat: bool,
 ) -> *mut u8 {
-    // SAFETY: Passed as `extern "C"` getline callback to `do_cmdline`; caller obeys contract.
-    unsafe { reovim_getcmdkeycmd(promptc, cookie, indent, do_concat) }
+    reovim_getcmdkeycmd(promptc, cookie, indent, do_concat)
 }
 
 #[cfg(test)]
@@ -582,25 +379,7 @@ mod on_key_buffer_tests {
 
     #[test]
     fn getchar_runtime_state_unget_and_no_reduce_guard_unwind() {
-        use super::{GetcharRuntimeState, NoReduceGuard, UngetKeyState, with_getchar_state};
-
-        let mut u = UngetKeyState::new();
-        assert!(!u.can_get(true));
-        assert_eq!(u.peek(true), None);
-
-        u.save(b'x' as i32, 4, 1, 2, 3, false);
-        assert!(!u.can_get(false));
-        assert!(u.can_get(true));
-        assert_eq!(u.peek(true), Some(b'x' as i32));
-        assert_eq!(u.take(), (b'x' as i32, 4, 1, 2, 3));
-        assert!(!u.can_get(true));
-
-        u.save(b'y' as i32, 8, 0, 0, 0, true);
-        assert!(u.can_get(false));
-        assert_eq!(u.save_typeahead(), (b'y' as i32, 8));
-        assert_eq!(u.character, -1);
-        u.restore_typeahead(b'z' as i32, 2);
-        assert_eq!((u.character, u.mod_mask), (b'z' as i32, 2));
+        use super::{GetcharRuntimeState, NoReduceGuard, with_getchar_state};
 
         let mut st = GetcharRuntimeState::new();
         st.typeahead_char = b'q' as i32;
@@ -617,8 +396,6 @@ mod on_key_buffer_tests {
         assert!(!st.bump_script_count(0));
         assert!(!st.bump_script_count(2));
         assert!(st.bump_script_count(2));
-        assert!(st.redo_block.is_null());
-        assert!(st.redo_pointer.is_null());
 
         let _ = std::panic::catch_unwind(|| {
             let _guard = NoReduceGuard::enter(true);
@@ -626,28 +403,5 @@ mod on_key_buffer_tests {
             panic!("simulated getchar panic");
         });
         assert_eq!(with_getchar_state(|s| s.no_reduce_keys), 0);
-    }
-
-    #[test]
-    fn getchar_buffer_slots_are_disjoint_and_stable() {
-        let ptrs = [
-            super::buffer_hf::redo() as usize,
-            super::buffer_hf::old_redo() as usize,
-            super::buffer_hf::recorded() as usize,
-            super::buffer_hf::read_one() as usize,
-            super::buffer_hf::read_two() as usize,
-            super::buffer_hf::initial_bytes() as usize,
-            super::buffer_hf::initial_noremap() as usize,
-            super::buffer_hf::saved_typebuffers() as usize,
-            super::buffer_hf::script_files() as usize,
-        ];
-        for (i, &p) in ptrs.iter().enumerate() {
-            assert_ne!(p, 0);
-            for &q in &ptrs[i + 1..] {
-                assert_ne!(p, q);
-            }
-        }
-        assert_eq!(super::buffer_hf::redo() as usize, ptrs[0]);
-        assert_eq!(super::buffer_hf::script_files() as usize, ptrs[8]);
     }
 }

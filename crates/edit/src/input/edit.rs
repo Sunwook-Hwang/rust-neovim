@@ -515,17 +515,24 @@ export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=reovim_s
 export!(safe reovim_prompt_text,()->*mut u8,h,{reovim_buf_prompt_text(buffer().cast())});
 export!(safe reovim_prompt_curpos_editable,()->bool,h,{let p=&*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast()).field(reovim_state::typed_refs::buf::PROMPT_MARK).cast::<Position>();let c=&cursor();c.line>p.line||(c.line==p.line&&c.col>=p.col)});
 export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if *crate::input::state::state_hf::mode()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
-export!(safe reovim_redo_literal,(character:i32)->(),h,{if (48..=57).contains(&character){let text=[b'0',b'0'+(character/10) as u8,b'0'+(character%10) as u8,0];super::buffer::reovim_AppendToRedobuff(text.as_ptr());}else{super::buffer::reovim_AppendCharToRedobuff(character);}});
+/// Adds a character typed with CTRL-V to the redo buffer; a digit is written as its number.
+pub fn reovim_redo_literal(character: i32) {
+    if (48..=57).contains(&character) {
+        super::buffer::append_to_redobuff(format!("{character:03}").as_bytes());
+    } else {
+        super::buffer::reovim_append_char_to_redobuff(character);
+    }
+}
 export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{
     if reovim_base::editor_globals::got_int(){return 3;}
-    *crate::input::buffer::buffer_hf::no_mapping()+=1;
+    let keys_as_typed = reovim_base::live_state::MappingOff::enter();
     let mut decoder = LiteralDecoder::new();
     let mut nc;
     loop {
         nc = super::buffer::reovim_plain_vgetc();
         if !no_simplify {
             let mut m = reovim_base::editor_globals::mod_mask();
-            nc = super::buffer::reovim_merge_modifiers(nc, &raw mut m);
+            nc = reovim_base::key_text::merge_ctrl_modifiers(nc, &mut m);
             reovim_base::editor_globals::set_mod_mask(m);
         }
         if reovim_base::editor_globals::mod_mask() & !2 != 0 {
@@ -556,7 +563,7 @@ export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{
     if cc == 0 {
         cc = 10;
     }
-    *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+    drop(keys_as_typed);
     if nc != 0 {
         super::buffer::reovim_vungetc(nc);
         reovim_base::editor_globals::set_mod_mask(0);

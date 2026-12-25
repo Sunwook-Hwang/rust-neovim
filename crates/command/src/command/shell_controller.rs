@@ -185,9 +185,10 @@ pub(crate) fn reovim_do_bang(
                 *sub::previous(),
                 c"%#".as_ptr().cast(),
             );
-            super::ex_cmds_retired::AppendToRedobuffLit(escaped, -1);
+            let text = core::ffi::CStr::from_ptr(escaped.cast()).to_bytes();
+            reovim_base::key_input::change_redo(|redo| redo.append_literally(text, true));
             reovim_xfree(escaped.cast());
-            super::ex_cmds_retired::AppendToRedobuff(c"\n".as_ptr().cast());
+            reovim_base::key_input::change_redo(|redo| redo.append(b"\n"));
             reovim_base::editor_globals::set_bangredo(false);
         }
         let mut local_cmd = Vec::new();

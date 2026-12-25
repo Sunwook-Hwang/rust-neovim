@@ -2231,13 +2231,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn append_redobuff_lit(bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        // SAFETY: `bytes` is readable for `bytes.len()` bytes.
-        unsafe {
-            super::super::buffer::reovim_AppendToRedobuffLit(bytes.as_ptr(), bytes.len() as i32)
-        }
+        super::super::buffer::append_to_redobuff_literally(bytes);
     }
 
     #[inline]
@@ -2759,9 +2753,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn win_id(win: LiveWindow<'_>) -> i32 {
-        let id_off = FieldOffset::<WindowTag, i32>::new(
-            crate::input::buffer::buffer_hf::window_mouse_offsets()[1],
-        );
+        let id_off = FieldOffset::<WindowTag, i32>::new(0);
         win.read(id_off)
     }
 
@@ -3953,7 +3945,7 @@ fn ins_compl_fix_redo_buf_for_leader(arg: Option<&[u8]>) {
         length = common_cluster_prefix_len(orig_bytes, text);
         let mut idx = length;
         while idx < orig_bytes.len() {
-            super::buffer::reovim_AppendCharToRedobuff(host::backspace());
+            super::buffer::reovim_append_char_to_redobuff(host::backspace());
             let step = advance_cluster(&orig_bytes[idx..]).max(1);
             idx += step;
         }

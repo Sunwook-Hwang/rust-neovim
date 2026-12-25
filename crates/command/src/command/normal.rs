@@ -14,7 +14,6 @@ use crate::{
     message::{FormatArg, emsg_cstr, smsg_fmt},
     os_shell::utfc_ptr2len,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later,
-    value::abi_types::SavedTypeahead,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -209,7 +208,7 @@ fn set_cursor_position(line: i32, reset_col: bool) -> *mut c_void {
     cw.write(win::CURSOR, pos);
     cw.as_ptr()
 }
-#[repr(C)]
+/// What `:normal` and a menu command put back when their keys are done.
 pub struct SavedState {
     pub scroll: i32,
     pub restart: i32,
@@ -218,55 +217,9 @@ pub struct SavedState {
     pub finish: bool,
     pub count: i32,
     pub reg_exec: reovim_base::editor_globals::RegExecState,
-    pub typeahead: SavedTypeahead,
+    pub typeahead: reovim_base::key_input::SavedTypeahead,
 }
 
-impl Default for SavedState {
-    fn default() -> Self {
-        let empty_input_buf = || crate::value::abi_types::InputBuffer {
-            first: crate::value::abi_types::InputBlock {
-                next: ptr::null_mut(),
-                length: 0,
-                string: [0],
-            },
-            current: ptr::null_mut(),
-            index: 0,
-            space: 0,
-            create_block: false,
-        };
-        Self {
-            scroll: 0,
-            restart: 0,
-            did_out: false,
-            state: 0,
-            finish: false,
-            count: 0,
-            reg_exec: reovim_base::editor_globals::RegExecState::default(),
-            typeahead: SavedTypeahead {
-                type_buffer: crate::value::abi_types::TypeBuffer {
-                    bytes: ptr::null_mut(),
-                    noremap: ptr::null_mut(),
-                    capacity: 0,
-                    offset: 0,
-                    length: 0,
-                    mapped: 0,
-                    silent: 0,
-                    no_abbreviation: 0,
-                    changed: 0,
-                },
-                valid: false,
-                old_character: 0,
-                old_modifiers: 0,
-                read_one: empty_input_buf(),
-                read_two: empty_input_buf(),
-                input: crate::options::OptionString {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
-            },
-        }
-    }
-}
 #[repr(C)]
 pub struct DebugState {
     pub try_level: i32,
@@ -299,42 +252,37 @@ impl Default for DebugState {
         }
     }
 }
-pub(crate) extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bool {
-    // SAFETY: `saved` is aligned storage; active editor globals are initialized on the main thread.
-    unsafe {
-        ptr::addr_of_mut!((*saved).scroll).write(reovim_base::editor_globals::msg_scroll());
-        ptr::addr_of_mut!((*saved).restart).write(reovim_base::editor_globals::restart_edit());
-        ptr::addr_of_mut!((*saved).did_out).write(reovim_base::editor_globals::msg_didout());
-        ptr::addr_of_mut!((*saved).state).write(native::state());
-        ptr::addr_of_mut!((*saved).finish).write(reovim_base::editor_globals::finish_op());
-        ptr::addr_of_mut!((*saved).count).write(reovim_base::editor_globals::opcount());
-        ptr::addr_of_mut!((*saved).reg_exec).write(reovim_base::editor_globals::reg_exec_state());
-        reovim_base::editor_globals::set_msg_scroll(0);
-        reovim_base::editor_globals::set_restart_edit(0);
-        native::save_typeahead(ptr::addr_of_mut!((*saved).typeahead));
-        (*saved).typeahead.valid
-    }
+pub fn save_current_state() -> SavedState {
+    let saved = SavedState {
+        scroll: reovim_base::editor_globals::msg_scroll(),
+        restart: reovim_base::editor_globals::restart_edit(),
+        did_out: reovim_base::editor_globals::msg_didout(),
+        state: native::state(),
+        finish: reovim_base::editor_globals::finish_op(),
+        count: reovim_base::editor_globals::opcount(),
+        reg_exec: reovim_base::editor_globals::reg_exec_state(),
+        typeahead: reovim_base::key_input::save_typeahead(),
+    };
+    reovim_base::editor_globals::set_msg_scroll(0);
+    reovim_base::editor_globals::set_restart_edit(0);
+    saved
 }
-pub(crate) extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
-    // SAFETY: `saved` came from `reovim_save_current_state` on the editor main thread.
-    unsafe {
-        let saved = &mut *saved;
-        native::restore_typeahead(&raw mut saved.typeahead);
-        reovim_base::editor_globals::set_msg_scroll(saved.scroll);
-        if reovim_base::editor_globals::force_restart_edit() != 0 {
-            reovim_base::editor_globals::set_force_restart_edit(0);
-        } else {
-            reovim_base::editor_globals::set_restart_edit(saved.restart);
-        }
-        reovim_base::editor_globals::set_finish_op(saved.finish);
-        reovim_base::editor_globals::set_opcount(saved.count);
-        reovim_base::editor_globals::restore_reg_exec_state(saved.reg_exec);
-        reovim_base::editor_globals::set_msg_didout(
-            reovim_base::editor_globals::msg_didout() | saved.did_out,
-        );
-        native::set_state(saved.state);
-        super::ex_docmd_retired::ui_cursor_shape();
+pub fn restore_current_state(saved: SavedState) {
+    reovim_base::key_input::restore_typeahead(saved.typeahead);
+    reovim_base::editor_globals::set_msg_scroll(saved.scroll);
+    if reovim_base::editor_globals::force_restart_edit() != 0 {
+        reovim_base::editor_globals::set_force_restart_edit(0);
+    } else {
+        reovim_base::editor_globals::set_restart_edit(saved.restart);
     }
+    reovim_base::editor_globals::set_finish_op(saved.finish);
+    reovim_base::editor_globals::set_opcount(saved.count);
+    reovim_base::editor_globals::restore_reg_exec_state(saved.reg_exec);
+    reovim_base::editor_globals::set_msg_didout(
+        reovim_base::editor_globals::msg_didout() | saved.did_out,
+    );
+    native::set_state(saved.state);
+    super::ex_docmd_retired::ui_cursor_shape();
 }
 /// # Safety
 /// Debugger state stores each active global; Native variable setters transfer borrowed values as before.
@@ -420,10 +368,7 @@ pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_exec_from_reg(old);
 }
 fn typeahead_len() -> i32 {
-    crate::startup::globals_retired::typebuf.int(core::mem::offset_of!(
-        crate::value::abi_types::TypeBuffer,
-        length
-    ))
+    reovim_base::key_input::with(|keys| keys.typeahead.len())
 }
 /// # Safety
 /// Operator storage is initialized including Native padding; every Normal service may update typeahead/interrupt.
@@ -435,7 +380,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
         loop {
             let available = !super::ex_docmd_retired::stuff_empty()
                 || ((typed || super::ex_docmd_retired::typebuf_typed() == 0)
-                    && (*native::type_buffer()).length > 0)
+                    && typeahead_len() > 0)
                 || (peek && {
                     let c = super::ex_docmd_retired::vpeekc();
                     c != 0 && c != 3
@@ -457,7 +402,13 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
 ) {
     // SAFETY: `cmd` is a NUL-terminated key sequence on the editor main thread.
     unsafe {
-        super::ex_docmd_retired::ins_typebuf(cmd, remap, 0, true, silent);
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_insert_typeahead(
+            core::ffi::CStr::from_ptr(cmd.cast()).to_bytes(),
+            remap,
+            0,
+            true,
+            silent,
+        );
         reovim_execute_normal(false, false);
     }
 }
@@ -485,8 +436,8 @@ pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
             unsafe { utfc_ptr2len(tail.as_ptr()) as usize }
         });
     reovim_base::editor_globals::add_ex_normal_busy(1);
-    let mut saved = SavedState::default();
-    if reovim_save_current_state(&raw mut saved) {
+    let saved = save_current_state();
+    {
         let remap = if e.forceit != 0 { id(6) } else { id(7) };
         loop {
             if e.addr_count != 0 {
@@ -505,7 +456,7 @@ pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
     }
     // SAFETY: The current window is live.
     unsafe { super::ex_docmd_retired::update_topline_cursor() };
-    reovim_restore_current_state(&raw mut saved);
+    restore_current_state(saved);
     reovim_base::editor_globals::add_ex_normal_busy(-1);
     super::ex_docmd_retired::setmouse();
     crate::upcalls_ui::reovim_upcall_l6u_cursor_shape();
@@ -580,8 +531,8 @@ pub extern "C" fn reovim_ex_syncbind() {
             reovim_base::editor_globals::set_did_syncbind(true);
             super::ex_docmd_retired::checkpcmark();
             if old_line != current_cursor_line() {
-                super::ex_docmd_retired::ins_typebuf(
-                    c"\x0f".as_ptr().cast_mut().cast(),
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_insert_typeahead(
+                    b"\x0f",
                     id(6),
                     0,
                     true,

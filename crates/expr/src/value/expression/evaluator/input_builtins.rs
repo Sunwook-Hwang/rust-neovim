@@ -1,48 +1,12 @@
 //! Input builtins use the existing Rust prompt and typeahead implementations directly.
 use self::input_builtins_funcs_retired::{inputsecret_get, inputsecret_set};
 use super::*;
-use crate::value::abi_types::{InputBlock, InputBuffer, SavedTypeahead, TypeBuffer};
 use crate::value::expression::safe_tv;
+use reovim_base::key_input::{SavedTypeahead, restore_typeahead, save_typeahead};
 
 thread_local! {
     static USER_INPUT_STACK: core::cell::RefCell<Vec<SavedTypeahead>> =
         const { core::cell::RefCell::new(Vec::new()) };
-}
-
-fn empty_saved_typeahead() -> SavedTypeahead {
-    let empty_ib = InputBuffer {
-        first: InputBlock {
-            next: ptr::null_mut(),
-            length: 0,
-            string: [0],
-        },
-        current: ptr::null_mut(),
-        index: 0,
-        space: 0,
-        create_block: false,
-    };
-    SavedTypeahead {
-        type_buffer: TypeBuffer {
-            bytes: ptr::null_mut(),
-            noremap: ptr::null_mut(),
-            capacity: 0,
-            offset: 0,
-            length: 0,
-            mapped: 0,
-            silent: 0,
-            no_abbreviation: 0,
-            changed: 0,
-        },
-        valid: false,
-        old_character: 0,
-        old_modifiers: 0,
-        read_one: empty_ib,
-        read_two: empty_ib,
-        input: reovim_base::options_consts::OptionString {
-            data: ptr::null_mut(),
-            size: 0,
-        },
-    }
 }
 
 /// Vim's `vim_strsave_fnameescape(path, VSE_NONE)`.
@@ -111,30 +75,20 @@ pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_inputsave(_args: *mut Value, _ret: *mut Value) {
-    let mut saved = empty_saved_typeahead();
-    // SAFETY: `saved` is a valid writable `SavedTypeahead` populated via L5 input downcall.
-    unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead((&raw mut saved).cast());
-    }
+    let saved = save_typeahead();
     USER_INPUT_STACK.with(|stack| stack.borrow_mut().push(saved));
 }
 
 pub(crate) fn reovim_f_inputrestore(ret: &mut Value) {
-    let mut popped = USER_INPUT_STACK.with(|stack| stack.borrow_mut().pop());
+    let popped = USER_INPUT_STACK.with(|stack| stack.borrow_mut().pop());
     let should_warn = popped.is_none() && reovim_base::option_values::VERBOSE.get() > 1;
     if popped.is_none() && !should_warn {
         return;
     }
-    // SAFETY: Either `popped` holds a valid `SavedTypeahead` from `inputsave()`, or `should_warn`
-    // logs a static NUL-terminated C string via `verb_msg` on the editor main thread.
-    unsafe {
-        if let Some(ref mut saved) = popped {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(
-                (&raw mut *saved).cast(),
-            );
-        } else {
-            crate::message::verb_msg_cstr(c"called inputrestore() more often than inputsave()");
-        }
+    if let Some(saved) = popped {
+        restore_typeahead(saved);
+    } else {
+        crate::message::verb_msg_cstr(c"called inputrestore() more often than inputsave()");
     }
     if should_warn {
         safe_tv::set_number(ret, 1);

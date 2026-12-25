@@ -5,7 +5,7 @@ use crate::{
     autocmd::dispatch::direct::has_event,
     cursor::{shape::parse_shape_opt, viewport::validate_cursor},
     input::{
-        buffer::{map_execute_lua, merge_modifiers, paste_repeat},
+        buffer::{map_execute_lua, paste_repeat},
         state::{VimState, may_trigger_modechanged, state_enter, state_handle_k_event},
     },
     options::strings::free_string_option,
@@ -380,7 +380,7 @@ unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> 
         let s = &mut *state.cast::<Mode>();
         let h = retired::mode_host();
         let mut mask = reovim_base::editor_globals::mod_mask();
-        let k = merge_modifiers(key, &raw mut mask);
+        let k = reovim_base::key_text::merge_ctrl_modifiers(key, &mut mask);
         if keys::button(k).is_some() {
             return i32::from(!keys::reovim_terminal_send_mouse_event(s.term, key));
         }

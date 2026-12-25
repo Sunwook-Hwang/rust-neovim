@@ -209,20 +209,18 @@ pub(super) mod host_fns {
     host_forward!(call completion_lua_pattern(xp: *mut c_void) => crate::upcalls::reovim_lua_expand_pat(xp));
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as completion_beep_flush;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail as completion_character_available;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuff_character;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc as completion_peek_character;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_do as cmdline_digraph;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get as cmdline_get_digraph;
-    host_forward!(cmdline_insert_typeahead(s: *mut u8, noremap: i32, offset: i32, nottyped: bool, silent: bool) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf);
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_map_execute_lua as cmdline_execute_lua;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc as cmdline_plain_character;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty as command_stuff_empty;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuff_character;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc as cmdline_get_character;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc as completion_peek_character;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc_any as command_peek_any;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vungetc as cmdline_unget_character;
-    host_forward!(cmdline_stuff_read_buffer(s: *const u8) => crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff_spec);
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as completion_beep_flush;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_map_execute_lua as cmdline_execute_lua;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_do as cmdline_digraph;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get as cmdline_get_digraph;
     host_forward!(call completion_mappings(pat: *mut u8, regmatch: *mut crate::value::abi_types::Match, count: *mut i32, matches: *mut *mut *mut u8) -> i32 => crate::upcalls_l5_input::reovim_upcall_l5i_map_expand( pat, regmatch.cast(), count, matches, ));
     host_forward!(cmdline_check_abbreviation(c: i32, line: *mut u8, col: i32, mincol: i32) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr);
     host_forward!(command_language_mapping(rhs: *const u8, mode: i32, abbr: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode);

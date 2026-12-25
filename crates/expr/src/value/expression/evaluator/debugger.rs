@@ -335,42 +335,6 @@ fn command_arg_cstr(command: &ExCommand) -> &CStr {
     unsafe { CStr::from_ptr(command.arg.cast()) }
 }
 
-fn empty_typeahead() -> crate::value::abi_types::SavedTypeahead {
-    let empty_ib = crate::value::abi_types::InputBuffer {
-        first: crate::value::abi_types::InputBlock {
-            next: ptr::null_mut(),
-            length: 0,
-            string: [0],
-        },
-        current: ptr::null_mut(),
-        index: 0,
-        space: 0,
-        create_block: false,
-    };
-    crate::value::abi_types::SavedTypeahead {
-        type_buffer: crate::value::abi_types::TypeBuffer {
-            bytes: ptr::null_mut(),
-            noremap: ptr::null_mut(),
-            capacity: 0,
-            offset: 0,
-            length: 0,
-            mapped: 0,
-            silent: 0,
-            no_abbreviation: 0,
-            changed: 0,
-        },
-        valid: false,
-        old_character: 0,
-        old_modifiers: 0,
-        read_one: empty_ib,
-        read_two: empty_ib,
-        input: reovim_base::options_consts::OptionString {
-            data: ptr::null_mut(),
-            size: 0,
-        },
-    }
-}
-
 pub(crate) fn reovim_debug_check_skipped(command: &mut ExCommand) -> bool {
     if !retired::debug_skipped_get() {
         return false;
@@ -1040,8 +1004,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
     let saved_scroll = reovim_base::editor_globals::msg_scroll();
     let saved_silent_command = reovim_base::editor_globals::cmd_silent();
     let saved_silent_message = reovim_base::editor_globals::msg_silent();
-    let mut typeahead = empty_typeahead();
-    let mut typeahead_saved = false;
+    let mut typeahead = None;
     let mut saved_ignore = false;
     let saved_error = reovim_base::editor_globals::take_did_emsg();
     // SAFETY: Debugger loop runs on the main editor thread with live editor globals and valid `cmd_cstr`.
@@ -1076,10 +1039,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
             let busy = reovim_base::editor_globals::ex_normal_busy();
             reovim_base::editor_globals::set_ex_normal_busy(0);
             if !retired::debug_greedy_get() {
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(
-                    (&raw mut typeahead).cast(),
-                );
-                typeahead_saved = true;
+                typeahead = Some(reovim_base::key_input::save_typeahead());
                 saved_ignore = reovim_base::editor_globals::ignore_script();
                 reovim_base::editor_globals::set_ignore_script(true);
             }
@@ -1087,10 +1047,8 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
             reovim_base::editor_globals::set_debug_break_level(-1);
             let line = retired::prompt_line();
             reovim_base::editor_globals::set_debug_break_level(level);
-            if typeahead_saved {
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(
-                    (&raw mut typeahead).cast(),
-                );
+            if let Some(typeahead) = typeahead.take() {
+                reovim_base::key_input::restore_typeahead(typeahead);
                 reovim_base::editor_globals::set_ignore_script(saved_ignore);
             }
             reovim_base::editor_globals::set_ex_normal_busy(busy);

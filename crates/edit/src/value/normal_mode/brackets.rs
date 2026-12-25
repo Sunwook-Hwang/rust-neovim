@@ -240,11 +240,9 @@ pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
     unsafe {
         let undo = key == i32::from(b'u');
         if undo {
-            *crate::input::buffer::buffer_hf::no_mapping() += 1;
-            reovim_base::editor_globals::adjust_allow_keys(1);
+            let keys_as_typed = reovim_base::live_state::UnmappedKeys::enter();
             key = crate::input::reader::language(buffer::reovim_plain_vgetc(), true);
-            *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-            reovim_base::editor_globals::adjust_allow_keys(-1);
+            drop(keys_as_typed);
             showcmd::add_to_showcmd(key);
             if !matches!(u8::try_from(key), Ok(b'g' | b'G' | b'w' | b'W')) {
                 clearopbeep(&mut cap.operator);

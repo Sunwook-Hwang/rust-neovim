@@ -62,7 +62,7 @@ fn read_state_flags() -> StateFlags {
     let (stuff_nonempty, op_pending, compl_active, unsafe_state, scrolled) = unsafe {
         (
             !(crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
-                && *bfr::typebuf_length() == 0
+                && reovim_base::key_input::with(|keys| keys.typeahead.is_empty())
                 && crate::value::expression::evaluator::funcs_retired::native::using_script() == 0),
             crate::upcalls_l5_input::reovim_upcall_l5i_nm_op_pending(),
             crate::value::expression::evaluator::funcs_retired::native::ins_compl_active(),

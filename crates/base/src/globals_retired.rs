@@ -181,7 +181,6 @@ pub static test_disable_char_avail: core::sync::atomic::AtomicBool =
 #[unsafe(no_mangle)]
 pub static textlock: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static typebuf: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static wim_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static windowsVersion: Align8<22> = Align8([0; 22]);
 

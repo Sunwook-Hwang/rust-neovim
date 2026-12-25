@@ -78,12 +78,8 @@ use crate::fold::retired::entry_hasFolding as hasFolding;
 use crate::fold::retired::entry_opFoldRange as opFoldRange;
 pub(crate) use crate::foundations::memory_retired::xfree;
 use crate::foundations::memory_retired::xmalloc;
-use crate::input::buffer::retired::AppendToRedobuff;
-use crate::input::buffer::retired::AppendToRedobuffLit;
-use crate::input::buffer::retired::AppendToRedobuffSpec;
 use crate::input::buffer::retired::CancelRedo;
 pub(crate) use crate::input::buffer::retired::beep_flush;
-pub(crate) use crate::input::buffer::retired::stuffReadbuff;
 pub(crate) use crate::input::buffer::retired::stuffcharReadbuff;
 pub(crate) use crate::input::buffer::retired::stuffnumReadbuff;
 use crate::input::clipboard::set_clipboard;
@@ -554,25 +550,27 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(cmdchar: i32, 
     unsafe {
         if cmdchar == i32::from(b'/') || cmdchar == i32::from(b'?') {
             if !super::cpo_has(super::cpo::REDO) {
-                AppendToRedobuffLit(search, -1);
+                crate::input::buffer::append_to_redobuff_literally(
+                    CStr::from_ptr(search.cast()).to_bytes(),
+                );
             }
-            AppendToRedobuff(s(c"\n"));
+            crate::input::buffer::append_to_redobuff(b"\n");
         } else if cmdchar == i32::from(b':') || cmdchar == K_COMMAND {
             if let Some(repeat) = reovim_base::editor_globals::REPEAT_CMDLINE.take() {
-                let text = repeat.as_ptr().cast::<u8>();
+                let text = repeat.to_bytes();
                 if cmdchar == i32::from(b':') {
-                    AppendToRedobuffLit(text, -1);
+                    crate::input::buffer::append_to_redobuff_literally(text);
                 } else {
-                    AppendToRedobuffSpec(text);
+                    reovim_base::key_input::change_redo(|redo| redo.append_special(text));
                 }
-                AppendToRedobuff(s(c"\n"));
+                crate::input::buffer::append_to_redobuff(b"\n");
             } else {
-                crate::input::buffer::reovim_ResetRedobuff();
+                crate::input::buffer::reovim_reset_redobuff();
             }
         } else if cmdchar == K_LUA {
             let luaref = reovim_base::editor_globals::repeat_luaref();
-            crate::input::buffer::reovim_AppendNumberToRedobuff(luaref);
-            AppendToRedobuff(s(c"\n"));
+            crate::input::buffer::reovim_append_number_to_redobuff(luaref);
+            crate::input::buffer::append_to_redobuff(b"\n");
         }
     }
 }
@@ -1416,8 +1414,8 @@ pub(crate) mod ops_hf {
     }
     pub(crate) use super::get_last_leader_offset as last_leader_offset;
     pub(crate) use super::reovim_ops_stuffnum as stuffnum;
-    pub(crate) use super::stuffReadbuff as stuff;
     pub(crate) use super::stuffcharReadbuff as stuffchar;
+    pub(crate) use crate::input::buffer::stuff_bytes as stuff;
     #[inline(always)]
     pub(crate) fn win_lbr() -> usize {
         WIN_P_LBR

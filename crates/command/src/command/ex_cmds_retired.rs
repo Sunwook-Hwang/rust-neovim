@@ -68,8 +68,6 @@ pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvcol as getvcol;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win as invalidate_botline_win;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_m_win_fill as plines_m_win_fill;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_set_indent as set_indent;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff as AppendToRedobuff;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff_lit as AppendToRedobuffLit;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_goto;
 pub(super) use crate::value::expression::text::retired::entry_rem_backslash as rem_backslash;
 pub(super) use crate::value::expression::text::retired::entry_transchar_nonprint as transchar_nonprint;

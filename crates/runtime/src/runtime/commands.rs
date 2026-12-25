@@ -114,16 +114,11 @@ fn reovim_cmd_source(name: &CStr, e: Option<&Exarg>) {
             let busy = reovim_base::editor_globals::global_busy() != 0
                 || reovim_base::editor_globals::listcmd_busy()
                 || !e.nextcmd.is_null();
-            // SAFETY: `name` is a valid NUL-terminated `CStr` and `e.cstack` is the active Ex cstack on the main thread.
-            unsafe {
-                let direct = busy
-                    || crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())
-                        >= 0;
-                reovim_edit::input::buffer::reovim_openscript(
-                    name.as_ptr().cast_mut().cast(),
-                    direct,
-                );
-            }
+            // SAFETY: `e.cstack` is the active Ex cstack on the main thread.
+            let nested = unsafe {
+                crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())
+            };
+            reovim_edit::input::buffer::reovim_openscript(name, busy || nested >= 0);
             return;
         }
     }

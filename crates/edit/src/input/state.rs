@@ -57,8 +57,10 @@ impl StateGlobals {
                 visual_active: reovim_base::editor_globals::visual_active(),
                 visual_select: reovim_base::editor_globals::visual_select(),
                 finish_operation: reovim_base::editor_globals::finish_op(),
-                typeahead_length: *state_hf::typeahead_length(),
-                typeahead_change: *state_hf::typeahead_change(),
+                typeahead_length: reovim_base::key_input::with(|keys| keys.typeahead.len()),
+                typeahead_change: reovim_base::key_input::with(|keys| {
+                    keys.typeahead.change_count()
+                }),
                 is_terminal_buf,
                 buffer,
                 events: *state_hf::events(),

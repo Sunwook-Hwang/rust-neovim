@@ -77,12 +77,7 @@ pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: boo
 /// Eap is optional Native exarg storage, menu is live, offsets and mutable globals
 /// match the Native ABI. Saved storage is a caller-owned save_state_T, and host
 /// services follow the original save/restore and callback lifetime contracts.
-pub unsafe fn reovim_execute_menu(
-    eap: *const c_void,
-    menu: *mut Menu,
-    mut index: i32,
-    saved: *mut c_void,
-) {
+pub unsafe fn reovim_execute_menu(eap: *const c_void, menu: *mut Menu, mut index: i32) {
     unsafe {
         if index < 0 {
             let state = *crate::startup::globals_retired::State
@@ -160,18 +155,17 @@ pub unsafe fn reovim_execute_menu(
                     != 0
             {
                 reovim_base::editor_globals::add_ex_normal_busy(1);
-                if retired::save_current_state(saved) {
-                    retired::exec_normal_cmd(
-                        (*menu).strings[bit],
-                        (*menu).noremap[bit],
-                        (*menu).silent[bit],
-                    );
-                }
+                let saved = retired::save_current_state();
+                retired::exec_normal_cmd(
+                    (*menu).strings[bit],
+                    (*menu).noremap[bit],
+                    (*menu).silent[bit],
+                );
                 retired::restore_current_state(saved);
                 reovim_base::editor_globals::add_ex_normal_busy(-1);
             } else {
-                retired::ins_typebuf(
-                    (*menu).strings[bit],
+                crate::input::buffer::insert_typeahead(
+                    core::ffi::CStr::from_ptr((*menu).strings[bit].cast()).to_bytes(),
                     (*menu).noremap[bit],
                     0,
                     true,
@@ -194,7 +188,7 @@ pub unsafe fn reovim_execute_menu(
 }
 /// # Safety
 /// Eap/argument/tree/save storage obey ex_emenu and execute_menu contracts.
-pub(crate) unsafe fn reovim_ex_emenu(eap: *const c_void, saved: *mut c_void) {
+pub(crate) unsafe fn reovim_ex_emenu(eap: *const c_void) {
     unsafe {
         let mut arg = load::<*mut u8>(eap, retired::EXECUTION_OFFSETS[6]);
         let mut index = -1;
@@ -219,7 +213,7 @@ pub(crate) unsafe fn reovim_ex_emenu(eap: *const c_void, saved: *mut c_void) {
         }
         let menu = reovim_menu_getbyname(core::ffi::CStr::from_ptr(arg.cast()));
         if !menu.is_null() {
-            reovim_execute_menu(eap, menu, index, saved);
+            reovim_execute_menu(eap, menu, index);
         }
     }
 }

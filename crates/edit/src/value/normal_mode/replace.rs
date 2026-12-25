@@ -105,9 +105,8 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             .field(BUF_OP_START) = cursor();
             let state = *crate::value::normal_mode::host::state();
             if cap.composing_length > 0 {
-                crate::value::normal_mode::retired::AppendToRedobuff(
-                    (&raw const cap.composing).cast(),
-                );
+                let composing = cap.composing.split(|&byte| byte == 0).next();
+                crate::input::buffer::append_to_redobuff(composing.unwrap_or_default());
             } else {
                 crate::value::normal_mode::retired::AppendCharToRedobuff(c);
             }

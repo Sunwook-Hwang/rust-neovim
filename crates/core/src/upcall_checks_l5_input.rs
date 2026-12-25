@@ -7,6 +7,9 @@ type N = i32;
 type V = *mut c_void;
 type U = *const u8;
 macro_rules! c {
+    ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
+        const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
+    };
     ($n:ident, ($($a:ty),* $(,)?) -> $r:ty) => {
         const _: () = { let _: unsafe extern "C-unwind" fn($($a),*) -> $r = decls::$n; let _: unsafe extern "C-unwind" fn($($a),*) -> $r = defs::$n; };
     };
@@ -36,18 +39,9 @@ c!(reovim_upcall_l5i_nm_do_nv_ident, (N, N));
 c!(reovim_upcall_l5i_nm_cursor_line_len, () -> N);
 c!(reovim_upcall_l5i_buf_beep_flush, ());
 c!(reovim_upcall_l5i_buf_stuff_empty, () -> B);
-c!(reovim_upcall_l5i_buf_save_redobuff, (V));
-c!(reovim_upcall_l5i_buf_restore_redobuff, (V));
-c!(reovim_upcall_l5i_buf_append_redobuff, (U));
-c!(reovim_upcall_l5i_buf_append_redobuff_lit, (U, N));
-c!(reovim_upcall_l5i_buf_stuff_readbuff, (U));
-c!(reovim_upcall_l5i_buf_stuff_readbuff_spec, (U));
 c!(reovim_upcall_l5i_buf_stuffchar_readbuff, (N));
-c!(reovim_upcall_l5i_buf_ins_typebuf, (*mut u8, N, N, B, B) -> N);
 c!(reovim_upcall_l5i_buf_ins_char_typebuf, (N, N, B) -> N);
 c!(reovim_upcall_l5i_buf_typebuf_typed, () -> N);
-c!(reovim_upcall_l5i_buf_save_typeahead, (V));
-c!(reovim_upcall_l5i_buf_restore_typeahead, (V));
 c!(reovim_upcall_l5i_buf_vpeekc, () -> N);
 c!(reovim_upcall_l5i_buf_vpeekc_any, () -> N);
 c!(reovim_upcall_l5i_buf_vungetc, (N));
@@ -183,3 +177,4 @@ mod b6 {
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
     c!(reovim_upcall_l5i_h_get_history_arg, (&reovim_base::expand::Expand, N) -> *mut u8);
 }
+c!(reovim_upcall_l5i_buf_insert_typeahead, rust (&[u8], i32, usize, bool, bool) -> bool);

@@ -62,8 +62,6 @@ pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_get_pressedreturn as get_pressedreturn,
     reovim_upcall_l4e_set_pressedreturn as set_pressedreturn,
 };
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_redobuff as restoreRedobuff;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_redobuff as saveRedobuff;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_find_buffer_by_handle as find_buffer_by_handle;
@@ -126,7 +124,6 @@ pub(super) use crate::value::window::frame::entry_win_config_float as win_config
 pub(crate) const NUM_EVENTS: usize = 145;
 // offsetof(Loop, events), offsetof(typebuf_T, tb_len), offsetof(win_T, w_config)
 pub(crate) const LOOP_EVENTS: usize = 1072;
-pub(crate) const TYPEBUF_LEN: usize = 24;
 pub(super) const WINDOW_CONFIG: usize = reovim_base::typed_refs::win::CONFIG.offset();
 // VV_CMDBANG, VV_TERMRESPONSE, kOptEventignore, kOptValTypeString, SID_NONE
 pub(super) const VV_CMDBANG: i32 = 33;

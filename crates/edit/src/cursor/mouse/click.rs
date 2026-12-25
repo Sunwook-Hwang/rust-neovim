@@ -204,12 +204,12 @@ pub unsafe fn reovim_do_mouse(
         }
         if is_click && reovim_base::editor_globals::mod_mask() & 4 != 0 && button == 2 {
             if *state & 0x10 != 0 {
-                input_buffer::reovim_stuffcharReadbuff(15);
+                input_buffer::reovim_stuff_char(15);
             }
             if count > 1 {
-                input_buffer::reovim_stuffnumReadbuff(count);
+                input_buffer::reovim_stuff_number(count);
             }
-            input_buffer::reovim_stuffcharReadbuff(20);
+            input_buffer::reovim_stuff_char(20);
             with_mouse_state(|s| s.got_click = false);
             return false;
         }
@@ -238,13 +238,11 @@ pub unsafe fn reovim_do_mouse(
                 }
                 if reovim_base::editor_globals::visual_active() {
                     if reovim_base::editor_globals::visual_select() {
-                        input_buffer::reovim_stuffcharReadbuff(7);
-                        input_buffer::reovim_stuffReadbuff(c"\"+p".as_ptr().cast());
+                        input_buffer::reovim_stuff_char(7);
+                        input_buffer::stuff_bytes(b"\"+p");
                     } else {
-                        input_buffer::reovim_stuffcharReadbuff(121);
-                        input_buffer::reovim_stuffcharReadbuff(
-                            super::retired::reovim_mouse_keys[6],
-                        );
+                        input_buffer::reovim_stuff_char(121);
+                        input_buffer::reovim_stuff_char(super::retired::reovim_mouse_keys[6]);
                     }
                     return false;
                 }
@@ -271,9 +269,13 @@ pub unsafe fn reovim_do_mouse(
                         register::reovim_insert_reg(regname, reg, true);
                     } else {
                         register::put::reovim_do_put(regname, reg, -1, 1, i32::from(fixindent) | 2);
-                        input_buffer::reovim_AppendCharToRedobuff(18);
-                        input_buffer::reovim_AppendCharToRedobuff(if fixindent { 16 } else { 15 });
-                        input_buffer::reovim_AppendCharToRedobuff(if regname == 0 {
+                        input_buffer::reovim_append_char_to_redobuff(18);
+                        input_buffer::reovim_append_char_to_redobuff(if fixindent {
+                            16
+                        } else {
+                            15
+                        });
+                        input_buffer::reovim_append_char_to_redobuff(if regname == 0 {
                             34
                         } else {
                             regname
@@ -602,7 +604,7 @@ pub unsafe fn reovim_do_mouse(
                 });
             }
         } else if *state & 0x10 != 0 && reovim_base::editor_globals::visual_active() {
-            input_buffer::reovim_stuffcharReadbuff(15);
+            input_buffer::reovim_stuff_char(15);
         }
         if button == 1 {
             if regname == 0
@@ -664,18 +666,18 @@ pub unsafe fn reovim_do_mouse(
                 && reovim_base::editor_globals::mod_mask() & 0x60 == 0x20)
         {
             if *state & 0x10 != 0 {
-                input_buffer::reovim_stuffcharReadbuff(15);
+                input_buffer::reovim_stuff_char(15);
             }
-            input_buffer::reovim_stuffcharReadbuff(29);
+            input_buffer::reovim_stuff_char(29);
             with_mouse_state(|s| s.got_click = false);
         } else if reovim_base::editor_globals::mod_mask() & 2 != 0 {
             if *state & 0x10 != 0
                 || (reovim_base::editor_globals::visual_active()
                     && reovim_base::editor_globals::visual_select())
             {
-                input_buffer::reovim_stuffcharReadbuff(15);
+                input_buffer::reovim_stuff_char(15);
             }
-            input_buffer::reovim_stuffcharReadbuff(if button == 0 { 42 } else { 35 });
+            input_buffer::reovim_stuff_char(if button == 0 { 42 } else { 35 });
         } else if status || separator {
         } else if reovim_base::editor_globals::mod_mask() & 0x60 != 0
             && *state & (1 | 0x10) != 0

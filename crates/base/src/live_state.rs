@@ -239,6 +239,43 @@ pub fn arabic_shaping() -> bool {
     option_values::ARABICSHAPE.get() && !option_values::TERMBIDI.get()
 }
 
+/// While it lives typed keys are read without mappings (`no_mapping`).
+pub struct MappingOff(());
+
+impl MappingOff {
+    pub fn enter() -> Self {
+        add_int(&globals::no_mapping, 1);
+        Self(())
+    }
+
+    /// Whether any part of the editor reads keys without mappings now.
+    pub fn is_active() -> bool {
+        globals::no_mapping.int(0) != 0
+    }
+}
+
+impl Drop for MappingOff {
+    fn drop(&mut self) {
+        add_int(&globals::no_mapping, -1);
+    }
+}
+
+/// Takes one `MappingOff` back while it lives: keys read under it are mapped again.
+pub struct MappingBack(());
+
+impl MappingBack {
+    pub fn enter() -> Self {
+        add_int(&globals::no_mapping, -1);
+        Self(())
+    }
+}
+
+impl Drop for MappingBack {
+    fn drop(&mut self) {
+        add_int(&globals::no_mapping, 1);
+    }
+}
+
 /// While it lives typed keys are read without mappings (`no_mapping`), and special keys are let
 /// through (`allow_keys`).
 pub struct UnmappedKeys(());

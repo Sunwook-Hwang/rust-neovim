@@ -19,16 +19,14 @@ pub fn reovim_ins_reg() {
             super::ui::reovim_edit_putchar(34, true);
             crate::input::edit::text::show_character(18);
         }
-        *crate::input::buffer::buffer_hf::no_mapping() += 1;
-        reovim_base::editor_globals::adjust_allow_keys(1);
+        let keys_as_typed = reovim_base::live_state::UnmappedKeys::enter();
         let mut name = crate::input::reader::language(buffer::reovim_plain_vgetc(), true);
         if matches!(name, 18 | 15 | 16) {
             literal = name;
             crate::input::edit::text::show_character(literal);
             name = crate::input::reader::language(buffer::reovim_plain_vgetc(), true);
         }
-        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-        reovim_base::editor_globals::adjust_allow_keys(-1);
+        drop(keys_as_typed);
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
         if name == 61 {
             let saved = cursor();
@@ -47,9 +45,9 @@ pub fn reovim_ins_reg() {
         } else {
             let source = register::reovim_get_yank_register(name, 0);
             if matches!(literal, 15 | 16) {
-                buffer::reovim_AppendCharToRedobuff(18);
-                buffer::reovim_AppendCharToRedobuff(literal);
-                buffer::reovim_AppendCharToRedobuff(name);
+                buffer::reovim_append_char_to_redobuff(18);
+                buffer::reovim_append_char_to_redobuff(literal);
+                buffer::reovim_append_char_to_redobuff(name);
                 register::put::reovim_do_put(
                     name,
                     ptr::null_mut(),
@@ -58,8 +56,8 @@ pub fn reovim_ins_reg() {
                     if literal == 16 { 3 } else { 2 },
                 );
             } else if (*source).count > 1 && matches!(name,42|43|48..=57|65..=90|97..=122) {
-                buffer::reovim_AppendCharToRedobuff(18);
-                buffer::reovim_AppendCharToRedobuff(name);
+                buffer::reovim_append_char_to_redobuff(18);
+                buffer::reovim_append_char_to_redobuff(name);
                 register::put::reovim_do_put(name, ptr::null_mut(), -1, 1, 2);
             } else if register::reovim_insert_reg(name, ptr::null_mut(), literal != 0) == 0 {
                 crate::input::edit::movement::beep(BEEP_FLAGS);

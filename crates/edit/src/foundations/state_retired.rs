@@ -10,13 +10,11 @@ use crate::input::state::{
 };
 use core::ffi::c_void;
 
-use crate::startup::globals_retired::{State, curbuf, main_loop, typebuf};
+use crate::startup::globals_retired::{State, curbuf, main_loop};
 
 // offsetof(Loop, events)
 const LOOP_EVENTS: usize = 1072;
 // offsetof(typebuf_T, tb_len) / offsetof(typebuf_T, tb_change_cnt)
-const TYPEBUF_LEN: usize = 24;
-const TYPEBUF_CHANGE: usize = 40;
 
 /// `reovim_state_log_safe_transition`: `DLOG(...)` compiles to nothing without
 /// NVIM_LOG_DEBUG (only Debug builds of `nvim_bin` define it).
@@ -34,22 +32,6 @@ pub(crate) mod state_hf {
             .get()
             .cast_const()
             .wrapping_byte_add(LOOP_EVENTS)
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn typeahead_length() -> *const i32 {
-        typebuf
-            .get()
-            .cast_const()
-            .wrapping_byte_add(TYPEBUF_LEN)
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn typeahead_change() -> *const i32 {
-        typebuf
-            .get()
-            .cast_const()
-            .wrapping_byte_add(TYPEBUF_CHANGE)
             .cast()
     }
     #[inline(always)]

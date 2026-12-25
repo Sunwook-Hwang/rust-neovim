@@ -3786,12 +3786,6 @@ impl Default for BufferHeader {
         }
     }
 }
-#[repr(C)]
-#[derive(Default)]
-pub struct SavedRedo {
-    current: BufferHeader,
-    previous: BufferHeader,
-}
 fn verbose_value(value: &mut Value, returning: bool) {
     reovim_base::editor_globals::add_emsg_off(1);
     // SAFETY: `value` is a live value; the encoder returns an owned C string or null.
@@ -3876,8 +3870,8 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
     unsafe {
         let depth = fn_host::depth();
         if i64::from(depth)>=reovim_base::option_values::MAXFUNCDEPTH.get()||reovim_base::main_stack::is_exhausted(){safe_tv::emit_error(c"E132: Function call depth is higher than 'maxfuncdepth'");*result = number_value(-1);return;}
-        fn_host::set_depth(depth + 1);crate::search::patterns::retired::entry_save_search_patterns();let mut redo = SavedRedo::default();let saved_redo=!retired::ins_compl_active();
-        if saved_redo{retired::saveRedobuff(ptr::addr_of_mut!(redo).cast());}
+        fn_host::set_depth(depth + 1);crate::search::patterns::retired::entry_save_search_patterns();
+        let redo=(!retired::ins_compl_active()).then(reovim_base::key_input::save_redo);
         (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp,result);
         (*fc).state=BodyState::start(crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(false, name(fp), 0));
         garray::reovim_ga_init(ptr::addr_of_mut!((*fc).functions),size_of::<*mut Function>() as i32,1);
@@ -4008,7 +4002,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
         reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved_error);fn_host::set_depth(fn_host::depth() - 1);for value in &defaults[..defaults_len]{TypvalMut::from_mut(&mut **value).clear();}cleanup_function_call(fc);
         (*fp).calls-=1;if (*fp).calls<=0 && (*fp).refs<=0{func_clear_free(fp,false);}
-        if saved_redo{retired::restoreRedobuff(ptr::addr_of_mut!(redo).cast());}crate::search::patterns::retired::entry_restore_search_patterns();
+        if let Some(redo)=redo{reovim_base::key_input::restore_redo(redo);}crate::search::patterns::retired::entry_restore_search_patterns();
     }
 });
 

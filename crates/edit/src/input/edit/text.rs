@@ -105,7 +105,7 @@ pub fn reovim_stuff_inserted(command: i32, count: i32, no_escape: bool) -> bool 
         return false;
     };
     if command != 0 {
-        buffer::reovim_stuffcharReadbuff(command);
+        buffer::reovim_stuff_char(command);
     }
     let (text, last) = repeated_text(&inserted, no_escape, count);
     for _ in 0..count.max(1) {
@@ -117,7 +117,7 @@ pub fn reovim_stuff_inserted(command: i32, count: i32, no_escape: bool) -> bool 
         }
     }
     if !no_escape {
-        buffer::reovim_stuffcharReadbuff(ESCAPE);
+        buffer::reovim_stuff_char(ESCAPE);
     }
     true
 }
@@ -330,7 +330,7 @@ pub fn reovim_insertchar(character: i32, flags: i32, second_indent: i32) {
     if flags & LITERAL != 0 && crate::text_unicode::reovim_text_charlen(character) == 1 {
         super::reovim_redo_literal(character);
     } else {
-        buffer::reovim_AppendCharToRedobuff(character);
+        buffer::reovim_append_char_to_redobuff(character);
     }
 }
 
@@ -491,7 +491,7 @@ pub fn reovim_ins_shift(character: i32, last: i32) {
     if !arrow::reovim_stop_arrow() {
         return;
     }
-    buffer::reovim_AppendCharToRedobuff(character);
+    buffer::reovim_append_char_to_redobuff(character);
     let change = if character == 4 && matches!(last, 48 | 94) && cursor().col > 0 {
         update_cursor(|pos| pos.col -= 1);
         lifecycle::delete_character(false);

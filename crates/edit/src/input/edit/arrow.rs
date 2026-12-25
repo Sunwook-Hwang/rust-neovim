@@ -40,8 +40,8 @@ pub(crate) fn start_arrow(end: InsertEnd) {
 pub(crate) fn start_arrow_with_change(end: InsertEnd, end_change: bool) {
     start_arrow_common(end, end_change);
     if !end_change {
-        input_buffer::reovim_AppendCharToRedobuff(7); // CTRL-G
-        input_buffer::reovim_AppendCharToRedobuff(85); // U
+        input_buffer::reovim_append_char_to_redobuff(7); // CTRL-G
+        input_buffer::reovim_append_char_to_redobuff(85); // U
     }
 }
 /// Starts a new insert when a cursor key ended the last one. False when undo cannot be saved.
@@ -65,7 +65,7 @@ pub fn reovim_stop_arrow() -> bool {
             globals::set_orig_line_count(crate::cursor::buf_line_count(crate::cursor::curbuf()));
             globals::set_vr_lines_changed(1);
         }
-        input_buffer::reovim_ResetRedobuff();
+        input_buffer::reovim_reset_redobuff();
         input_buffer::append_to_redobuff(b"1i");
         super::with_edit_state(|s| s.new_insert_skip = 2);
     } else if super::with_edit_state(|s| s.ins_need_undo)

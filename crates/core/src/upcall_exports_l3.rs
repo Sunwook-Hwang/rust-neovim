@@ -518,11 +518,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_apply_replace(
     // SAFETY: caller transfers ownership of `new_line` to `ml_replace_current`.
     unsafe {
         crate::upcalls_l5_input::reovim_upcall_l5i_buf_reset_redobuff();
-        crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff(c"ciw".as_ptr().cast());
-        crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff_lit(
-            new_line.add(col as usize),
-            redo_len,
-        );
+        let changed = core::ffi::CStr::from_ptr(new_line.add(col as usize).cast()).to_bytes();
+        let length = usize::try_from(redo_len).map_or(changed.len(), |len| len.min(changed.len()));
+        reovim_base::key_input::change_redo(|redo| {
+            redo.append(b"ciw");
+            redo.append_literally(&changed[..length], length == changed.len());
+        });
         crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_char_redobuff(27);
         crate::storage::memline::reovim_ml_replace_current(lnum, new_line, false);
     }

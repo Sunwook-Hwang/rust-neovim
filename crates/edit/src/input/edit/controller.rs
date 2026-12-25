@@ -195,7 +195,7 @@ pub fn reovim_ins_insert(replace_state: i32) {
     let next = if mode & 0x100 != 0 { 16 } else { replace_state };
     replace_mode_state(next | (mode & 32));
     super::super::state::reovim_may_trigger_modechanged();
-    super::super::buffer::reovim_AppendCharToRedobuff(INSERT_KEY);
+    super::super::buffer::reovim_append_char_to_redobuff(INSERT_KEY);
     show_mode();
     cursor_shape();
 }
@@ -232,38 +232,33 @@ pub fn reovim_ins_del() {
         reovim_base::editor_globals::set_did_si(false);
         reovim_base::editor_globals::set_can_si(false);
         reovim_base::editor_globals::set_can_si_back(false);
-        super::super::buffer::reovim_AppendCharToRedobuff(DELETE_KEY);
+        super::super::buffer::reovim_append_char_to_redobuff(DELETE_KEY);
     }
 }
 
 /// Handle `<C-G>` prefix commands in Insert mode.
 pub fn reovim_ins_ctrl_g() {
-    // SAFETY: Single-threaded editor runtime; key buffers and undo state are live.
-    unsafe {
-        set_cursor();
-        *crate::input::buffer::buffer_hf::no_mapping() += 1;
-        reovim_base::editor_globals::adjust_allow_keys(1);
-        let character = super::super::buffer::reovim_plain_vgetc();
-        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-        reovim_base::editor_globals::adjust_allow_keys(-1);
-        if character == UP_KEY || matches!(character, 11 | 107) {
-            super::movement::reovim_ins_up(true);
-        } else if character == DOWN_KEY || matches!(character, 10 | 106) {
-            super::movement::reovim_ins_down(true);
-        } else {
-            match character {
-                117 => {
-                    crate::storage::undo::reovim_undo_sync(true);
-                    super::with_edit_state(|s| {
-                        s.ins_need_undo = true;
-                        s.update_insstart_orig = false;
-                    });
-                    reovim_base::editor_globals::INSSTART.set(cursor());
-                }
-                85 => super::with_edit_state(|s| s.undo_sync.arm_skip()),
-                27 => {}
-                _ => crate::input::edit::movement::beep(CONTROL_G_BEEP),
+    set_cursor();
+    let keys_as_typed = reovim_base::live_state::UnmappedKeys::enter();
+    let character = super::super::buffer::reovim_plain_vgetc();
+    drop(keys_as_typed);
+    if character == UP_KEY || matches!(character, 11 | 107) {
+        super::movement::reovim_ins_up(true);
+    } else if character == DOWN_KEY || matches!(character, 10 | 106) {
+        super::movement::reovim_ins_down(true);
+    } else {
+        match character {
+            117 => {
+                crate::storage::undo::reovim_undo_sync(true);
+                super::with_edit_state(|s| {
+                    s.ins_need_undo = true;
+                    s.update_insstart_orig = false;
+                });
+                reovim_base::editor_globals::INSSTART.set(cursor());
             }
+            85 => super::with_edit_state(|s| s.undo_sync.arm_skip()),
+            27 => {}
+            _ => crate::input::edit::movement::beep(CONTROL_G_BEEP),
         }
     }
 }

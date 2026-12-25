@@ -11,7 +11,6 @@ use reovim_state::typed_refs::LiveBuffer;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `offsetof(typebuf_T, tb_len)`.
-const TYPEBUF_LEN: usize = 24;
 /// `SIGINT`.
 pub(crate) const SIGINT: i32 = 2;
 
@@ -64,14 +63,6 @@ pub(super) fn reovim_builtin_find_buffer<'a>(
 ) -> Option<LiveBuffer<'a>> {
     use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired;
     buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff))
-}
-#[inline(always)]
-pub(crate) fn typebuf_length() -> *const i32 {
-    typebuf
-        .get()
-        .cast_const()
-        .wrapping_byte_add(TYPEBUF_LEN)
-        .cast()
 }
 #[inline(always)]
 pub(crate) fn state() -> *const i32 {

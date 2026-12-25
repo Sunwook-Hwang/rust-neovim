@@ -199,13 +199,11 @@ pub(super) use crate::foundations::state_retired::entry_may_trigger_modechanged 
 use crate::foundations::state_retired::entry_state_handle_k_event as state_handle_k_event;
 pub(super) use crate::input::buffer::retired::AppendCharToRedobuff;
 use crate::input::buffer::retired::AppendNumberToRedobuff;
-pub(super) use crate::input::buffer::retired::AppendToRedobuff;
 pub(super) use crate::input::buffer::retired::ResetRedobuff;
 pub(super) use crate::input::buffer::retired::paste_repeat;
 use crate::input::buffer::retired::plain_vgetc;
 use crate::input::buffer::retired::start_redo;
 use crate::input::buffer::retired::stuff_empty;
-pub(super) use crate::input::buffer::retired::stuffReadbuff;
 pub(super) use crate::input::buffer::retired::stuffcharReadbuff;
 pub(super) use crate::input::buffer::retired::stuffnumReadbuff;
 use crate::input::buffer::retired::typebuf_maplen;

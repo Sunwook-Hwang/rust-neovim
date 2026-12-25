@@ -3,51 +3,46 @@ use super::*;
 use crate::{cursor::mouse::control::Command, input::buffer};
 
 pub fn reovim_nv_colon(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; cmdline/message/visual globals are initialized.
-    unsafe {
-        let key = cap.character == 4294940419_usize as i32;
-        let lua = cap.character == 4294940675_usize as i32;
-        if reovim_base::editor_globals::visual_active() && !key && !lua {
-            nv_operator(cap);
-            return;
+    let key = cap.character == 4294940419_usize as i32;
+    let lua = cap.character == 4294940675_usize as i32;
+    if reovim_base::editor_globals::visual_active() && !key && !lua {
+        nv_operator(cap);
+        return;
+    }
+    if cap.operator.operation != OP_NOP {
+        cap.operator.motion = 0;
+        cap.operator.inclusive = false;
+    } else if cap.count != 0 && !key && !lua {
+        crate::value::normal_mode::retired::stuffcharReadbuff(i32::from(b'.'));
+        if cap.count > 1 {
+            crate::input::buffer::stuff_bytes(b",.+");
+            crate::value::normal_mode::retired::stuffnumReadbuff(cap.count - 1);
         }
-        if cap.operator.operation != OP_NOP {
-            cap.operator.motion = 0;
-            cap.operator.inclusive = false;
-        } else if cap.count != 0 && !key && !lua {
-            crate::value::normal_mode::retired::stuffcharReadbuff(i32::from(b'.'));
-            if cap.count > 1 {
-                crate::value::normal_mode::retired::stuffReadbuff(c",.+".as_ptr().cast());
-                crate::value::normal_mode::retired::stuffnumReadbuff(cap.count - 1);
-            }
-        }
-        if reovim_base::editor_globals::key_typed() {
-            crate::message::reovim_msg_ext_set_trigger(Some(
-                reovim_base::message_kind::MessageKind::TypedCmd,
-            ));
-            crate::completion::reovim_compute_cmdrow();
-        }
-        let ok = if lua {
-            buffer::reovim_map_execute_lua(true, false)
-        } else {
-            crate::value::normal_mode::retired::callbacks::ex_input(
-                key,
-                cap.operator.operation != OP_NOP,
-            )
-        };
-        crate::message::reovim_msg_ext_set_trigger(None);
-        if !ok {
-            clearop(&mut cap.operator);
-        } else if cap.operator.operation != OP_NOP
-            && (cap.operator.start.line > line_count()
-                || cap.operator.start.col
-                    > crate::value::normal_mode::retired::callbacks::line_len(
-                        cap.operator.start.line,
-                    )
-                || reovim_base::editor_globals::did_emsg() != 0)
-        {
-            clearopbeep(&mut cap.operator);
-        }
+    }
+    if reovim_base::editor_globals::key_typed() {
+        crate::message::reovim_msg_ext_set_trigger(Some(
+            reovim_base::message_kind::MessageKind::TypedCmd,
+        ));
+        crate::completion::reovim_compute_cmdrow();
+    }
+    let ok = if lua {
+        buffer::reovim_map_execute_lua(true, false)
+    } else {
+        crate::value::normal_mode::retired::callbacks::ex_input(
+            key,
+            cap.operator.operation != OP_NOP,
+        )
+    };
+    crate::message::reovim_msg_ext_set_trigger(None);
+    if !ok {
+        clearop(&mut cap.operator);
+    } else if cap.operator.operation != OP_NOP
+        && (cap.operator.start.line > line_count()
+            || cap.operator.start.col
+                > crate::value::normal_mode::retired::callbacks::line_len(cap.operator.start.line)
+            || reovim_base::editor_globals::did_emsg() != 0)
+    {
+        clearopbeep(&mut cap.operator);
     }
 }
 pub(super) use reovim_nv_colon as nv_colon;
@@ -80,11 +75,9 @@ pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
         }
         let mut count = *key - i32::from(b'0');
         loop {
-            *crate::input::buffer::buffer_hf::no_mapping() += 1;
-            reovim_base::editor_globals::adjust_allow_keys(1);
+            let keys_as_typed = reovim_base::live_state::UnmappedKeys::enter();
             let c = crate::input::reader::language(buffer::reovim_plain_vgetc(), true);
-            *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-            reovim_base::editor_globals::adjust_allow_keys(-1);
+            drop(keys_as_typed);
             showcmd::add_to_showcmd(c);
             if c == *crate::value::normal_mode::host::keys().add(K_DEL)
                 || c == *crate::value::normal_mode::host::keys().add(K_KDEL)

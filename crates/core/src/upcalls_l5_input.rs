@@ -34,18 +34,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_nm_cursor_line_len() -> N;
     pub safe fn reovim_upcall_l5i_buf_beep_flush();
     pub safe fn reovim_upcall_l5i_buf_stuff_empty() -> B;
-    pub fn reovim_upcall_l5i_buf_save_redobuff(a: V);
-    pub fn reovim_upcall_l5i_buf_restore_redobuff(a: V);
-    pub fn reovim_upcall_l5i_buf_append_redobuff(a: U);
-    pub fn reovim_upcall_l5i_buf_append_redobuff_lit(a: U, b: N);
-    pub fn reovim_upcall_l5i_buf_stuff_readbuff(a: U);
-    pub fn reovim_upcall_l5i_buf_stuff_readbuff_spec(a: U);
     pub safe fn reovim_upcall_l5i_buf_stuffchar_readbuff(a: N);
-    pub fn reovim_upcall_l5i_buf_ins_typebuf(a: *mut u8, b: N, c: N, d: B, e: B) -> N;
     pub safe fn reovim_upcall_l5i_buf_ins_char_typebuf(a: N, b: N, c: B) -> N;
     pub safe fn reovim_upcall_l5i_buf_typebuf_typed() -> N;
-    pub fn reovim_upcall_l5i_buf_save_typeahead(a: V);
-    pub fn reovim_upcall_l5i_buf_restore_typeahead(a: V);
     pub safe fn reovim_upcall_l5i_buf_vpeekc() -> N;
     pub safe fn reovim_upcall_l5i_buf_vpeekc_any() -> N;
     pub safe fn reovim_upcall_l5i_buf_vungetc(a: N);
@@ -188,30 +179,45 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_h_get_history_arg(a: &reovim_base::expand::Expand, b: N) -> *mut u8;
 }
 
+// The keys are lent here, so the Rust ABI is used.
+#[cfg(not(test))]
+unsafe extern "Rust" {
+    /// Puts `keys` in the typeahead; returns false after an error when it would become too long.
+    pub safe fn reovim_upcall_l5i_buf_insert_typeahead(
+        keys: &[u8],
+        noremap: i32,
+        offset: usize,
+        not_typed: bool,
+        silent: bool,
+    ) -> bool;
+}
+
+#[cfg(test)]
+pub fn reovim_upcall_l5i_buf_insert_typeahead(
+    _: &[u8],
+    _: i32,
+    _: usize,
+    _: bool,
+    _: bool,
+) -> bool {
+    true
+}
+
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l5i_buf_append_redobuff(U);
-        reovim_upcall_l5i_buf_append_redobuff_lit(U, N);
         reovim_upcall_l5i_buf_beep_flush();
         reovim_upcall_l5i_buf_char_avail() -> B;
         reovim_upcall_l5i_buf_flush_buffers(N);
         reovim_upcall_l5i_buf_getcmdkeycmd(N, V, N, B) -> *mut u8;
         reovim_upcall_l5i_buf_ins_char_typebuf(N, N, B) -> N;
-        reovim_upcall_l5i_buf_ins_typebuf(*mut u8, N, N, B, B) -> N;
         reovim_upcall_l5i_buf_map_execute_lua(B, B) -> B;
         reovim_upcall_l5i_buf_plain_vgetc() -> N;
-        reovim_upcall_l5i_buf_restore_redobuff(V);
-        reovim_upcall_l5i_buf_restore_typeahead(V);
         reovim_upcall_l5i_buf_safe_vgetc() -> N;
-        reovim_upcall_l5i_buf_save_redobuff(V);
-        reovim_upcall_l5i_buf_save_typeahead(V);
         reovim_upcall_l5i_buf_stuff_empty() -> B;
-        reovim_upcall_l5i_buf_stuff_readbuff(U);
-        reovim_upcall_l5i_buf_stuff_readbuff_spec(U);
         reovim_upcall_l5i_buf_stuffchar_readbuff(N);
         reovim_upcall_l5i_buf_typeahead_noflush(N);
         reovim_upcall_l5i_buf_typebuf_maplen() -> N;

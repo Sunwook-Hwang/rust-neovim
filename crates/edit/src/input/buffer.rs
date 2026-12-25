@@ -1,22 +1,18 @@
-//! Stuff, redo and typeahead buffers keep native allocation and byte protocols.
-// Native callbacks can change the interrupt flag through raw host pointers.
+//! Stuffed keys, redo text and typeahead: what is read by `vgetc()`.
 #![allow(clippy::while_immutable_condition, unused_variables)]
 use super::state::reovim_state_no_longer_safe;
 use crate::options::OptionString;
 use crate::runtime_rs::uv::error::UvError;
 use crate::value::TypedPayload;
-pub use crate::value::abi_types::{
-    InputBlock as Block, InputBuffer as Buffer, OperatorArguments, SavedRedo, SavedTypeahead,
-    TypeBuffer,
-};
+pub use crate::value::abi_types::OperatorArguments;
 use crate::value::mbyte::Position;
-use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::key_input::{self, change_redo};
 pub use reovim_base::key_text::RecordingState;
 use reovim_base::key_text::*;
+use reovim_base::live_state::{MappingOff, UnmappedKeys, mode_state, replace_mode_state};
 use reovim_state::typed_refs::win;
-use std::borrow::Cow;
 pub const WINDOW_CURSOR: usize = 136;
 pub(crate) const INITIAL_LENGTH: i32 = 265;
 pub(crate) const MAX_MAPPING: i32 = 50;
@@ -28,143 +24,6 @@ pub(crate) const NONBLOCKING: i32 = 128;
 pub use retired::buffer_hf;
 pub(crate) mod host {
     use super::*;
-
-    /// Private wrapper for read-only scalar globals owned by `buffer_hf`/`state_hf`.
-    #[derive(Clone, Copy)]
-    pub(super) struct ConstGlobal<T: Copy>(*const T);
-
-    impl<T: Copy> ConstGlobal<T> {
-        #[inline(always)]
-        pub(super) fn get(self) -> T {
-            // SAFETY: `ConstGlobal` is private to `buffer::host` and only built from live globals.
-            unsafe { *self.0 }
-        }
-    }
-
-    /// Private wrapper for mutable thread-local / main-thread globals owned by `buffer_hf`/`state_hf`.
-    #[derive(Clone, Copy)]
-    pub(super) struct MutGlobal<T>(*mut T);
-
-    impl<T> MutGlobal<T> {
-        #[inline]
-        pub(super) fn with<R>(self, f: impl FnOnce(&mut T) -> R) -> R {
-            // SAFETY: `MutGlobal` is private to `buffer::host` and only built from live
-            // main-thread / thread-local slots; callers never nest borrows of the same slot.
-            f(unsafe { &mut *self.0 })
-        }
-    }
-
-    impl<T: Copy> MutGlobal<T> {
-        #[inline(always)]
-        pub(super) fn get(self) -> T {
-            self.with(|v| *v)
-        }
-
-        #[inline(always)]
-        pub(super) fn set(self, value: T) {
-            self.with(|v| *v = value);
-        }
-    }
-
-    impl MutGlobal<i32> {
-        #[inline(always)]
-        pub(super) fn add(self, delta: i32) {
-            self.with(|v| *v += delta);
-        }
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    pub(super) enum BufferSlot {
-        Redo,
-        OldRedo,
-        Recorded,
-        ReadOne,
-        ReadTwo,
-    }
-
-    impl BufferSlot {
-        #[inline(always)]
-        pub(super) fn ptr(self) -> *mut Buffer {
-            match self {
-                Self::Redo => buffer_hf::redo(),
-                Self::OldRedo => buffer_hf::old_redo(),
-                Self::Recorded => buffer_hf::recorded(),
-                Self::ReadOne => buffer_hf::read_one(),
-                Self::ReadTwo => buffer_hf::read_two(),
-            }
-        }
-
-        #[inline]
-        pub(super) fn with<R>(self, f: impl FnOnce(&mut Buffer) -> R) -> R {
-            MutGlobal(self.ptr()).with(f)
-        }
-
-        #[inline(always)]
-        pub(super) fn get(self) -> Buffer {
-            MutGlobal(self.ptr()).get()
-        }
-
-        #[inline(always)]
-        pub(super) fn set(self, value: Buffer) {
-            MutGlobal(self.ptr()).set(value);
-        }
-    }
-
-    #[inline(always)]
-    pub(super) fn typebuf() -> MutGlobal<TypeBuffer> {
-        MutGlobal(buffer_hf::type_buffer())
-    }
-
-    #[inline(always)]
-    pub(super) fn saved_typebufs() -> MutGlobal<[TypeBuffer; MAXIMUM_SCRIPTS as usize]> {
-        MutGlobal(buffer_hf::saved_typebuffers().cast())
-    }
-
-    #[inline(always)]
-    pub(super) fn no_mapping() -> MutGlobal<i32> {
-        MutGlobal(buffer_hf::no_mapping())
-    }
-
-    #[inline(always)]
-    pub(super) fn mode() -> MutGlobal<i32> {
-        MutGlobal(crate::input::state::state_hf::mode().cast_mut())
-    }
-
-    #[inline(always)]
-    pub(super) fn script_output() -> ConstGlobal<*mut c_void> {
-        ConstGlobal(buffer_hf::script_output())
-    }
-
-    #[inline(always)]
-    pub(super) fn events() -> ConstGlobal<*mut c_void> {
-        ConstGlobal(crate::input::state::state_hf::events())
-    }
-
-    /// Format a signed 32-bit integer into a NUL-terminated byte buffer, returning the byte count
-    /// written (excluding the trailing NUL).
-    #[inline]
-    pub(crate) fn format_number_buf(out: &mut [u8], number: i32) -> usize {
-        use core::fmt::Write;
-        struct Buf<'a>(&'a mut [u8], usize);
-        impl Write for Buf<'_> {
-            fn write_str(&mut self, s: &str) -> core::fmt::Result {
-                let bytes = s.as_bytes();
-                let avail = self.0.len().saturating_sub(self.1).saturating_sub(1);
-                let n = bytes.len().min(avail);
-                self.0[self.1..self.1 + n].copy_from_slice(&bytes[..n]);
-                self.1 += n;
-                Ok(())
-            }
-        }
-        if out.is_empty() {
-            return 0;
-        }
-        let mut buf = Buf(out, 0);
-        let _ = write!(buf, "{number}");
-        let len = buf.1;
-        out[len] = 0;
-        len
-    }
     pub(crate) use crate::environment::expand::reovim_expand_env as expand_environment;
     #[inline]
     pub(crate) fn open_file(fp: *mut c_void, fname: &CStr, flags: i32, mode: i32) -> i32 {
@@ -325,575 +184,116 @@ pub(crate) mod host {
 }
 
 use crate::ffi::libc_ext::fputc;
-macro_rules! export {
-    (safe $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
-        #[allow(non_snake_case)]
-        pub fn $name($($arg:$typ),*) -> $ret $body
-    };
-    ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
-        /// # Safety
-        /// Native buffers, ownership and arguments satisfy the original getchar contract.
-        #[allow(non_snake_case)]
-        pub unsafe fn $name($($arg:$typ),*) -> $ret {
-            // SAFETY: Caller / single-threaded editor runtime upholds the getchar contract.
-            unsafe { $body }
-        }
-    };
-}
-const EMPTY_BUFFER: Buffer = Buffer {
-    first: Block {
-        next: ptr::null_mut(),
-        length: 0,
-        string: [0],
-    },
-    current: ptr::null_mut(),
-    index: 0,
-    space: 0,
-    create_block: false,
-};
 
-/// Backing store of the stuff, redo and recorded buffers: a queue read from its start and written at
-/// one insertion point, which is either the end or (after `start_prepend`) the start of the unread text.
-///
-/// The text is split at the insertion point, so nothing behind it moves when bytes are read, stuffed
-/// or removed there. A byte moves at most once, from `before` to `after`: every operation is
-/// amortized O(1) per byte, however much text is still waiting.
-#[derive(Clone, Default)]
-struct SafeInputBuffer {
-    /// Text before the insertion point; `before[..read_pos]` has been read.
-    before: Vec<u8>,
-    read_pos: usize,
-    /// Text after the insertion point, last byte first.
-    after: Vec<u8>,
-}
-
-impl SafeInputBuffer {
-    fn is_empty(&self) -> bool {
-        self.unread_before().is_empty() && self.after.is_empty()
-    }
-
-    fn unread_before(&self) -> &[u8] {
-        &self.before[self.read_pos..]
-    }
-
-    fn unread_bytes(&self) -> Cow<'_, [u8]> {
-        if self.after.is_empty() {
-            return Cow::Borrowed(self.unread_before());
-        }
-        let mut bytes = self.unread_before().to_vec();
-        bytes.extend(self.after.iter().rev());
-        Cow::Owned(bytes)
-    }
-
-    /// Moves the insertion point to the start of the unread text.
-    fn start_prepend(&mut self) {
-        self.after.extend(self.before[self.read_pos..].iter().rev());
-        self.before.clear();
-        self.read_pos = 0;
-    }
-
-    fn append(&mut self, bytes: &[u8]) {
-        // Drop the read bytes once they are the larger part, so a buffer that is never read empty
-        // does not grow without bound.
-        if self.read_pos > self.before.len() / 2 {
-            self.before.drain(..self.read_pos);
-            self.read_pos = 0;
-        }
-        self.before.extend_from_slice(bytes);
-    }
-
-    /// Removes `length` bytes before the insertion point, or nothing when there are fewer.
-    fn delete_tail(&mut self, length: i32) {
-        let length = usize::try_from(length).unwrap_or(0);
-        if length <= self.unread_before().len() {
-            self.before.truncate(self.before.len() - length);
-        }
-    }
-
-    fn read_byte(&mut self, advance: bool) -> Option<u8> {
-        let Some(&byte) = self.before.get(self.read_pos) else {
-            let byte = *self.after.last()?;
-            if advance {
-                self.after.pop();
-            }
-            return Some(byte);
-        };
-        if advance {
-            self.read_pos += 1;
-            if self.read_pos == self.before.len() {
-                self.before.clear();
-                self.read_pos = 0;
-            }
-        }
-        Some(byte)
-    }
-}
-
-/// Safe Rust slot table mapping `InputBuffer.index` (1-based; `0` = empty) to `SafeInputBuffer`.
-#[derive(Default)]
-struct BufferPool {
-    slots: Vec<Option<SafeInputBuffer>>,
-    free_ids: Vec<usize>,
-}
-
-impl BufferPool {
-    const fn new() -> Self {
-        Self {
-            slots: Vec::new(),
-            free_ids: Vec::new(),
-        }
-    }
-
-    fn get(&self, id: usize) -> Option<&SafeInputBuffer> {
-        id.checked_sub(1)
-            .and_then(|idx| self.slots.get(idx)?.as_ref())
-    }
-
-    fn get_mut(&mut self, id: usize) -> Option<&mut SafeInputBuffer> {
-        id.checked_sub(1)
-            .and_then(|idx| self.slots.get_mut(idx)?.as_mut())
-    }
-
-    fn insert(&mut self, buf: SafeInputBuffer) -> usize {
-        if let Some(idx) = self.free_ids.pop() {
-            self.slots[idx] = Some(buf);
-            idx + 1
-        } else {
-            self.slots.push(Some(buf));
-            self.slots.len()
-        }
-    }
-
-    fn ensure_mut(&mut self, id: &mut usize) -> &mut SafeInputBuffer {
-        if *id == 0 || self.get(*id).is_none() {
-            *id = self.insert(SafeInputBuffer::default());
-        }
-        self.get_mut(*id).expect("freshly inserted buffer slot")
-    }
-
-    fn release(&mut self, id: usize) {
-        if let Some(idx) = id.checked_sub(1)
-            && let Some(slot) = self.slots.get_mut(idx)
-            && slot.take().is_some()
-        {
-            self.free_ids.push(idx);
-        }
-    }
-}
-
-thread_local! {
-    static BUFFER_POOL: RefCell<BufferPool> = const { RefCell::new(BufferPool::new()) };
-    static REDO_CURSOR: Cell<usize> = const { Cell::new(0) };
-}
-
-fn is_buffer_empty(buffer: &Buffer) -> bool {
-    buffer.index == 0
-        || BUFFER_POOL
-            .with_borrow(|pool| pool.get(buffer.index).is_none_or(SafeInputBuffer::is_empty))
-}
-
-fn clone_buffer(src: &Buffer) -> Buffer {
-    if src.index == 0 {
-        return EMPTY_BUFFER;
-    }
-    BUFFER_POOL.with_borrow_mut(|pool| {
-        let Some(cloned) = pool.get(src.index).filter(|s| !s.is_empty()).cloned() else {
-            return EMPTY_BUFFER;
-        };
-        let mut out = EMPTY_BUFFER;
-        out.index = pool.insert(cloned);
-        out
-    })
-}
-
-fn free(buffer: &mut Buffer) {
-    let id = core::mem::take(&mut buffer.index);
-    if id != 0 {
-        BUFFER_POOL.with_borrow_mut(|pool| pool.release(id));
-    }
-    *buffer = EMPTY_BUFFER;
-}
-fn contents_vec(
-    buffer: &Buffer,
-    zero: i32,
-    trim_recorded: Option<(usize, bool)>,
-) -> Option<Vec<u8>> {
-    let mut out = if buffer.index == 0 {
-        None
-    } else {
-        BUFFER_POOL.with_borrow(|pool| {
-            let slot = pool.get(buffer.index)?;
-            let mut bytes = slot.unread_bytes().into_owned();
-            if let Some(end) = bytes.iter().position(|&byte| byte == 0) {
-                bytes.truncate(end);
-            }
-            (!bytes.is_empty()).then_some(bytes)
-        })
-    };
-    if out.is_none() {
-        if zero == 0 {
-            return None;
-        }
-        out = Some(Vec::new());
-    }
-    let mut vec = out.expect("non-empty or zero-allocated buffer");
-    if let Some((last_recorded, restart_edit)) = trim_recorded {
-        let new_len = trimmed_recorded_len(&vec, last_recorded, restart_edit);
-        vec.truncate(new_len);
-    }
-    Some(vec)
-}
-fn contents(
-    buffer: &Buffer,
-    zero: i32,
-    length: Option<&mut usize>,
-    trim_recorded: Option<(usize, bool)>,
-) -> *mut u8 {
-    let Some(bytes) = contents_vec(buffer, zero, trim_recorded) else {
-        if let Some(len_out) = length {
-            *len_out = 0;
-        }
-        return ptr::null_mut();
-    };
-    let used = bytes.len();
-    // SAFETY: Caller / `xfree` owns the returned NUL-terminated C allocation of `used + 1` bytes.
-    let output = unsafe {
-        let out = crate::input::allocate(used + 1).cast::<u8>();
-        if !bytes.is_empty() {
-            ptr::copy_nonoverlapping(bytes.as_ptr(), out, used);
-        }
-        *out.add(used) = 0;
-        out
-    };
-    if let Some(len_out) = length {
-        *len_out = used;
-    }
-    output
-}
-export!(safe reovim_get_recorded,()->*mut u8,h,{
+/// Takes the recorded text, without the keys that ended the recording.
+pub(crate) fn take_recorded() -> Vec<u8> {
     let last_recorded = retired::with_getchar_state(|s| s.last_recorded_len);
     let restart_edit = reovim_base::editor_globals::restart_edit() != 0;
-    let output = host::BufferSlot::Recorded
-        .with(|b| contents(b, 1, None, Some((last_recorded, restart_edit))));
-    if !output.is_null() {
-        host::BufferSlot::Recorded.with(free);
-    }
-    output
-});
+    let mut text = key_input::with(|keys| keys.recorded.take_text());
+    text.truncate(trimmed_recorded_len(&text, last_recorded, restart_edit));
+    text
+}
 /// The text of the insertion that is going on, from the redo buffer.
 pub(crate) fn inserted_text() -> Option<Vec<u8>> {
-    host::BufferSlot::Redo.with(|buffer| contents_vec(buffer, 0, None))
-}
-fn append_bytes(buffer: &mut Buffer, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    BUFFER_POOL.with_borrow_mut(|pool| {
-        pool.ensure_mut(&mut buffer.index).append(bytes);
-    });
-}
-fn append_bytes_to(slot: host::BufferSlot, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    unshare_redo_if(slot.ptr());
-    slot.with(|b| append_bytes(b, bytes));
-}
-fn delete_tail(buffer: &mut Buffer, length: i32) {
-    if buffer.index == 0 || length <= 0 {
-        return;
-    }
-    BUFFER_POOL.with_borrow_mut(|pool| {
-        let Some(slot) = pool.get_mut(buffer.index) else {
-            return;
-        };
-        slot.delete_tail(length);
-        if slot.is_empty() {
-            pool.release(core::mem::take(&mut buffer.index));
-        }
-    });
-}
-fn append_number_to(slot: host::BufferSlot, number: i32) {
-    let mut text = [0u8; 32];
-    let length = host::format_number_buf(&mut text, number);
-    append_bytes_to(slot, &text[..length]);
-}
-fn append_byte_to(slot: host::BufferSlot, character: i32) {
-    encoded_key(character, |bytes| append_bytes_to(slot, bytes));
-}
-fn append_char_to(slot: host::BufferSlot, character: i32) {
-    encoded_character(character, |bytes| append_bytes_to(slot, bytes));
-}
-fn read(buffer: &mut Buffer, advance: bool) -> i32 {
-    if buffer.index == 0 {
-        return 0;
-    }
-    BUFFER_POOL.with_borrow_mut(|pool| {
-        let Some(slot) = pool.get_mut(buffer.index) else {
-            return 0;
-        };
-        let Some(character) = slot.read_byte(advance) else {
-            pool.release(core::mem::take(&mut buffer.index));
-            return 0;
-        };
-        if advance && slot.is_empty() {
-            pool.release(core::mem::take(&mut buffer.index));
-        }
-        i32::from(character)
+    key_input::with(|keys| {
+        let text = keys.redo.text(false);
+        (!text.is_empty()).then(|| text.to_vec())
     })
 }
-fn read_buffers(advance: bool) -> i32 {
-    let first = host::BufferSlot::ReadOne.with(|b| read(b, advance));
-    if first == 0 {
-        host::BufferSlot::ReadTwo.with(|b| read(b, advance))
-    } else {
-        first
-    }
+pub fn reovim_stuff_empty() -> bool {
+    key_input::with(|keys| keys.nothing_stuffed())
 }
-pub fn reovim_read_readbuffers(advance: bool) -> i32 {
-    read_buffers(advance)
+pub fn reovim_readbuf1_empty() -> bool {
+    key_input::with(|keys| keys.stuffed.is_empty())
 }
-fn start() {
-    for slot in [host::BufferSlot::ReadOne, host::BufferSlot::ReadTwo] {
-        let id = slot.with(|buffer| buffer.index);
-        if id != 0 {
-            BUFFER_POOL.with_borrow_mut(|pool| {
-                if let Some(buf) = pool.get_mut(id) {
-                    buf.start_prepend();
-                }
-            });
-        }
-    }
-}
-pub fn reovim_start_stuff() {
-    start();
-}
-fn readbufs_empty() -> bool {
-    host::BufferSlot::ReadOne.with(|b| is_buffer_empty(b))
-        && host::BufferSlot::ReadTwo.with(|b| is_buffer_empty(b))
-}
-export!(safe reovim_stuff_empty,()->bool,h,{readbufs_empty()});
-export!(safe reovim_readbuf1_empty,()->bool,h,{host::BufferSlot::ReadOne.with(|b| is_buffer_empty(b))});
 pub fn reovim_typeahead_noflush(character: i32) {
     retired::with_getchar_state(|s| s.typeahead_char = character);
 }
-fn move_redo_buffer(from: host::BufferSlot, to: host::BufferSlot) {
-    debug_assert!(from != to);
-    let moved = from.get();
-    from.with(|b| *b = EMPTY_BUFFER);
-    to.with(|b| {
-        free(b);
-        *b = moved;
-    });
+pub fn reovim_reset_redobuff() {
+    change_redo(key_input::Redo::start_command);
 }
-export!(safe reovim_ResetRedobuff,()->(),h,{
-    if retired::with_getchar_state(|s| s.block_redo) { return; }
-    unshare_redo_pending();
-    move_redo_buffer(host::BufferSlot::Redo, host::BufferSlot::OldRedo);
-});
-export!(safe reovim_CancelRedo,()->(),h,{
-    if retired::with_getchar_state(|s| s.block_redo) { return; }
-    unshare_redo_pending();
-    move_redo_buffer(host::BufferSlot::OldRedo, host::BufferSlot::Redo);
-    start();
-    while read_buffers(true) != 0 {}
-});
-thread_local! {
-    /// Innermost save taken while the live redo buffers stayed untouched. Saving is O(1): the
-    /// snapshot is the live state itself, and `unshare_redo` copies it only before a write. Pending
-    /// saves form a list through their own `old.current` field, which is unused until unshared.
-    static SHARED_TOP: Cell<*mut SavedRedo> = const { Cell::new(ptr::null_mut()) };
-}
-#[inline(always)]
-fn shared_top() -> *mut SavedRedo {
-    SHARED_TOP.with(Cell::get)
-}
-#[inline(always)]
-fn set_shared_top(ptr: *mut SavedRedo) {
-    SHARED_TOP.with(|c| c.set(ptr));
-}
-#[inline(always)]
-fn unshare_redo_if(buffer: *mut Buffer) {
-    if !shared_top().is_null() && (buffer == buffer_hf::redo() || buffer == buffer_hf::old_redo()) {
-        unshare_redo();
-    }
-}
-#[inline(always)]
-fn unshare_redo_pending() {
-    if !shared_top().is_null() {
-        unshare_redo();
-    }
-}
-/// Gives every pending save its own snapshot, outermost first, exactly as an eager save would.
-#[inline(never)]
-fn unshare_redo() {
-    // SAFETY: single-threaded editor state; the list is detached before the clone
-    // below runs, and each `SavedRedo` slot is a live stack slot awaiting its LIFO restore.
-    unsafe {
-        let (mut top, mut outer) = (shared_top(), ptr::null_mut::<SavedRedo>());
-        set_shared_top(ptr::null_mut());
-        while !top.is_null() {
-            let next = (*top).old.current.cast::<SavedRedo>();
-            (*top).old.current = outer.cast();
-            (outer, top) = (top, next);
+pub fn reovim_cancel_redo() {
+    key_input::with(|keys| {
+        if !keys.redo_blocked {
+            keys.redo.cancel_command();
+            keys.drop_stuffed();
         }
-        while !outer.is_null() {
-            let saved = outer;
-            outer = (*saved).old.current.cast();
-            (*saved).redo = host::BufferSlot::Redo.get();
-            host::BufferSlot::Redo.with(|b| *b = EMPTY_BUFFER);
-            (*saved).old = host::BufferSlot::OldRedo.get();
-            host::BufferSlot::OldRedo.with(|b| *b = EMPTY_BUFFER);
-            let cloned = clone_buffer(&(*saved).redo);
-            host::BufferSlot::Redo.set(cloned);
-        }
-    }
+    });
 }
-export!(reovim_saveRedobuff,(saved:*mut SavedRedo)->(),_h,{
-    (*saved).old.current = shared_top().cast();
-    set_shared_top(saved);
-});
-export!(reovim_restoreRedobuff,(saved:*mut SavedRedo)->(),h,{
-    if saved == shared_top() {
-        set_shared_top((*saved).old.current.cast());
-        return;
-    }
-    host::BufferSlot::Redo.with(|b| {
-        free(b);
-        *b = (*saved).redo;
-    });
-    (*saved).redo = EMPTY_BUFFER;
-    host::BufferSlot::OldRedo.with(|b| {
-        free(b);
-        *b = (*saved).old;
-    });
-    (*saved).old = EMPTY_BUFFER;
-});
 /// Adds `text` to the redo buffer, unless a redo is blocked.
-pub(crate) fn append_to_redobuff(text: &[u8]) {
-    if !retired::with_getchar_state(|s| s.block_redo) {
-        append_bytes_to(host::BufferSlot::Redo, text);
-    }
+pub fn append_to_redobuff(text: &[u8]) {
+    change_redo(|redo| redo.append(text));
 }
-export!(reovim_AppendToRedobuff,(text:*const u8)->(),h,{append_to_redobuff(CStr::from_ptr(text.cast()).to_bytes())});
-export!(safe reovim_AppendCharToRedobuff,(character:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_char_to(host::BufferSlot::Redo, character); }});
-export!(safe reovim_AppendNumberToRedobuff,(number:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_number_to(host::BufferSlot::Redo, number); }});
+pub fn reovim_append_char_to_redobuff(character: i32) {
+    change_redo(|redo| redo.append_character(character));
+}
+pub fn reovim_append_number_to_redobuff(number: i32) {
+    change_redo(|redo| redo.append_number(number));
+}
 
-/// Adds `bytes` to the redo buffer so that a redo inserts them literally. `ends_at_nul`: nothing
-/// follows them, a digit at the end needs an escape.
-fn append_literal(bytes: &[u8], ends_at_nul: bool) {
-    if retired::with_getchar_state(|s| s.block_redo) {
-        return;
-    }
-    emit_redo_lit_chunks(bytes, ends_at_nul, |chunk| match chunk {
-        StuffChunk::Slice(s) => append_bytes_to(host::BufferSlot::Redo, s),
-        StuffChunk::Char(ch) => append_char_to(host::BufferSlot::Redo, ch),
-    });
-}
 /// Adds typed `text` to the redo buffer, unless a redo is blocked.
 pub(crate) fn append_to_redobuff_literally(text: &[u8]) {
-    append_literal(text, true);
+    change_redo(|redo| redo.append_literally(text, true));
 }
 /// Lets the next keys be read from `text`.
-pub(crate) fn stuff_bytes(text: &[u8]) {
-    append_bytes_to(host::BufferSlot::ReadOne, text);
+pub fn stuff_bytes(text: &[u8]) {
+    key_input::with(|keys| keys.stuffed.append(text));
 }
-export!(reovim_AppendToRedobuffLit,(text:*const u8,length:i32)->(),h,{
-    let full = CStr::from_ptr(text.cast()).to_bytes();
-    let bytes = if length < 0 {
-        full
-    } else {
-        &full[..full.len().min(length as usize)]
-    };
-    append_literal(bytes, bytes.len() == full.len());
-});
-fn stuff_special(bytes: &[u8], redo: bool) {
-    let slot = if redo {
-        host::BufferSlot::Redo
-    } else {
-        host::BufferSlot::ReadOne
-    };
-    emit_stuff_special_chunks(bytes, redo, |chunk| match chunk {
-        StuffChunk::Slice(s) => append_bytes_to(slot, s),
-        StuffChunk::Char(ch) => append_char_to(slot, ch),
+/// Lets keys be read from `text` after all stuffed text.
+pub(crate) fn stuff_repeated_bytes(text: &[u8]) {
+    key_input::with(|keys| keys.repeated.append(text));
+}
+pub fn reovim_stuff_char(character: i32) {
+    key_input::with(|keys| keys.stuffed.append_character(character));
+}
+pub fn reovim_stuff_number(number: i32) {
+    key_input::with(|keys| keys.stuffed.append_number(number));
+}
+/// Lets the next keys be read from `text`, where a control character is typed after CTRL-V when
+/// `literal`.
+pub(crate) fn stuff_escaped(text: &[u8], literal: bool) {
+    key_input::with(|keys| {
+        emit_stuff_escaped_chunks(text, literal, |chunk| match chunk {
+            StuffChunk::Slice(bytes) => keys.stuffed.append(bytes),
+            StuffChunk::Char(character) => keys.stuffed.append_character(character),
+        });
     });
 }
-export!(reovim_AppendToRedobuffSpec,(text:*const u8)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { stuff_special(CStr::from_ptr(text.cast()).to_bytes(),true); }});
-export!(reovim_stuffReadbuffSpec,(text:*const u8)->(),h,{stuff_special(CStr::from_ptr(text.cast()).to_bytes(),false);});
-export!(reovim_stuffReadbuff,(text:*const u8)->(),h,{append_bytes_to(host::BufferSlot::ReadOne, CStr::from_ptr(text.cast()).to_bytes());});
-export!(reovim_stuffRedoReadbuff,(text:*const u8)->(),h,{append_bytes_to(host::BufferSlot::ReadTwo, CStr::from_ptr(text.cast()).to_bytes());});
-export!(reovim_stuffReadbuffLen,(text:*const u8,length:isize)->(),h,{
-    let bytes = if length < 0 { CStr::from_ptr(text.cast()).to_bytes() } else { core::slice::from_raw_parts(text, length as usize) };
-    append_bytes_to(host::BufferSlot::ReadOne, bytes);
-});
-export!(safe reovim_stuffcharReadbuff,(character:i32)->(),h,{append_char_to(host::BufferSlot::ReadOne, character);});
-export!(safe reovim_stuffnumReadbuff,(number:i32)->(),h,{append_number_to(host::BufferSlot::ReadOne, number);});
-export!(reovim_stuffescaped,(text:*const u8,literal:bool)->(),h,{
-    let bytes = CStr::from_ptr(text.cast()).to_bytes();
-    emit_stuff_escaped_chunks(
-        bytes,
-        literal,
-        |chunk| match chunk {
-            StuffChunk::Slice(s) => append_bytes_to(host::BufferSlot::ReadOne, s),
-            StuffChunk::Char(ch) => append_char_to(host::BufferSlot::ReadOne, ch),
-        },
-    );
-});
 
-fn read_redo(initialize: bool, old: bool) -> i32 {
-    if initialize && old {
-        unshare_redo_pending();
-    }
-    let slot = if old {
-        host::BufferSlot::OldRedo
-    } else {
-        host::BufferSlot::Redo
-    };
-    if initialize {
-        REDO_CURSOR.with(|c| c.set(0));
-        return i32::from(!slot.with(|b| is_buffer_empty(b)));
-    }
-    let buffer_id = slot.with(|b| b.index);
-    if buffer_id == 0 {
-        return 0;
-    }
-    BUFFER_POOL.with_borrow(|pool| {
-        let Some(buf) = pool.get(buffer_id) else {
-            return 0;
-        };
-        let mut pos = REDO_CURSOR.with(Cell::get);
-        let ch = read_redo_step(&buf.unread_bytes(), &mut pos);
-        REDO_CURSOR.with(|c| c.set(pos));
-        ch
-    })
-}
-pub fn reovim_read_redo(initialize: bool, old: bool) -> i32 {
-    read_redo(initialize, old)
-}
-fn copy_redo(old: bool) {
-    loop {
-        let character = read_redo(false, old);
-        if character == 0 {
-            break;
+/// Stuffs the redo text, with `count` in place of its own count when that is not 0. Returns false
+/// when there is nothing to repeat.
+pub fn reovim_start_redo(count: i32, old: bool) -> bool {
+    let start = key_input::with(|keys| {
+        if !keys.start_reading_redo(old) {
+            return None;
         }
-        append_char_to(host::BufferSlot::ReadTwo, character);
+        let mut character = keys.read_redo_key(old);
+        let mut expression = false;
+        if character == i32::from(b'"') {
+            keys.repeated.append(b"\"");
+            character = keys.read_redo_key(old);
+            // A numbered register: use the next one.
+            if (49..57).contains(&character) {
+                character += 1;
+            }
+            keys.repeated.append_character(character);
+            // The expression register asks for no new expression.
+            if character == i32::from(b'=') {
+                keys.repeated.append_character(13);
+                expression = true;
+            }
+            character = keys.read_redo_key(old);
+        }
+        Some((character, expression))
+    });
+    let Some((mut character, expression)) = start else {
+        return false;
+    };
+    if expression {
+        reovim_base::editor_globals::set_cmd_silent(true);
     }
-}
-pub fn reovim_copy_redo(old: bool) {
-    copy_redo(old);
-}
-export!(safe reovim_start_redo,(count:i32,old:bool)->i32,h,{
-    if read_redo(true,old)==0 { return 0; }
-    let mut character=read_redo(false,old);
-    if character==34 {
-        append_bytes_to(host::BufferSlot::ReadTwo, b"\"");
-        character=read_redo(false,old);
-        if (49..57).contains(&character) { character+=1; }
-        append_char_to(host::BufferSlot::ReadTwo, character);
-        if character==61 { append_char_to(host::BufferSlot::ReadTwo, 13);reovim_base::editor_globals::set_cmd_silent(true); }
-        character=read_redo(false,old);
-    }
-    if character==118 {
+    let visual = character == i32::from(b'v');
+    if visual {
         let cursor = crate::value::window::host::curwin_live()
             .expect("live curwin")
             .read(win::CURSOR);
@@ -902,435 +302,139 @@ export!(safe reovim_start_redo,(count:i32,old:bool)->i32,h,{
         reovim_base::editor_globals::set_visual_select(false);
         reovim_base::editor_globals::set_visual_reselect(1);
         reovim_base::editor_globals::set_redo_visual_busy(1);
-        character=read_redo(false,old);
     }
-    if count!=0 {
-        while (48..=57).contains(&character) { character=read_redo(false,old); }
-        append_number_to(host::BufferSlot::ReadTwo, count);
-    }
-    append_char_to(host::BufferSlot::ReadTwo, character);copy_redo(old);1
-});
-export!(safe reovim_start_redo_ins,()->i32,h,{
-    if read_redo(true,false)==0 { return 0; }
-    start();
-    loop {
-        let character=read_redo(false,false);
-        if character==0 { break; }
-        if [65,97,73,105,82,114,79,111].contains(&character) {
-            if character==79 || character==111 { append_bytes_to(host::BufferSlot::ReadTwo, b"\n"); }
-            break;
+    key_input::with(|keys| {
+        if visual {
+            character = keys.read_redo_key(old);
         }
-    }
-    copy_redo(false);retired::with_getchar_state(|s| s.block_redo = true);1
-});
+        if count != 0 {
+            while (48..=57).contains(&character) {
+                character = keys.read_redo_key(old);
+            }
+            keys.repeated.append_number(count);
+        }
+        keys.repeated.append_character(character);
+        keys.repeat_rest_of_redo(old);
+    });
+    true
+}
+/// Stuffs the text of the last insert, and blocks changes of the redo text. Returns false when
+/// there is nothing to repeat.
+pub fn reovim_start_redo_ins() -> bool {
+    key_input::with(|keys| {
+        if !keys.start_reading_redo(false) {
+            return false;
+        }
+        keys.start_stuff();
+        loop {
+            let character = keys.read_redo_key(false);
+            if character == 0 {
+                break;
+            }
+            if b"AaIiRrOo".iter().any(|&key| i32::from(key) == character) {
+                if matches!(character, 79 | 111) {
+                    keys.repeated.append(b"\n");
+                }
+                break;
+            }
+        }
+        keys.repeat_rest_of_redo(false);
+        keys.redo_blocked = true;
+        true
+    })
+}
 pub fn reovim_stop_redo_ins() {
-    retired::with_getchar_state(|s| s.block_redo = false);
+    key_input::with(|keys| keys.redo_blocked = false);
 }
-fn initialize_type() {
-    host::typebuf().with(|buffer| {
-        if !buffer.bytes.is_null() {
-            return;
-        }
-        buffer.bytes = buffer_hf::initial_bytes();
-        buffer.noremap = buffer_hf::initial_noremap();
-        buffer.capacity = INITIAL_LENGTH;
-        buffer.length = 0;
-        buffer.offset = MAX_MAPPING + 4;
-        buffer.changed = 1;
-    });
+fn typeahead_change() -> i32 {
+    key_input::with(|keys| keys.typeahead.change_count())
 }
-pub fn reovim_init_typebuf() {
-    initialize_type();
+fn count_typeahead_change() {
+    key_input::with(|keys| keys.typeahead.count_change());
 }
-fn change_type() {
-    host::typebuf().with(|buffer| {
-        buffer.changed = buffer.changed.wrapping_add(1);
-        if buffer.changed == 0 {
-            buffer.changed = 1;
-        }
-    });
+pub fn reovim_typebuf_changed(changed: i32) -> bool {
+    changed != 0
+        && (typeahead_change() != changed || reovim_base::editor_globals::typebuf_was_filled())
 }
-export!(safe reovim_typebuf_changed,(changed:i32)->bool,h,{
-    changed != 0 && (host::typebuf().with(|tb| tb.changed) != changed || reovim_base::editor_globals::typebuf_was_filled())
-});
-export!(safe reovim_typebuf_typed,()->i32,h,{i32::from(host::typebuf().with(|tb| tb.mapped) == 0)});
-export!(safe reovim_typebuf_maplen,()->i32,h,{host::typebuf().with(|tb| tb.mapped)});
+pub fn reovim_typebuf_typed() -> i32 {
+    i32::from(reovim_typebuf_maplen() == 0)
+}
+pub fn reovim_typebuf_maplen() -> i32 {
+    key_input::with(|keys| keys.typeahead.mapped())
+}
 pub fn reovim_noremap_keys() -> bool {
     retired::with_getchar_state(|s| s.key_noremap & 3 != 0)
 }
-fn alloc_typebuf_planes(capacity: usize) -> (*mut u8, *mut u8) {
-    // SAFETY: Main-thread editor allocator returns valid `capacity`-byte buffers for `TypeBuffer`.
-    unsafe {
-        (
-            crate::input::allocate(capacity).cast(),
-            crate::input::allocate(capacity).cast(),
-        )
-    }
-}
-fn free_typebuf_planes(buffer: &mut TypeBuffer, report_initial: bool) {
-    // SAFETY: `buffer.bytes` and `buffer.noremap` are either the static initial buffers or live
-    // heap allocations from `crate::input::allocate`.
-    unsafe {
-        if buffer.bytes == buffer_hf::initial_bytes() {
-            if report_initial {
-                host::internal_error(c"Free typebuf 1");
-            }
-        } else {
-            crate::input::free(buffer.bytes.cast());
-            if report_initial {
-                buffer.bytes = ptr::null_mut();
-            }
-        }
-        if buffer.noremap == buffer_hf::initial_noremap() {
-            if report_initial {
-                host::internal_error(c"Free typebuf 2");
-            }
-        } else {
-            crate::input::free(buffer.noremap.cast());
-            if report_initial {
-                buffer.noremap = ptr::null_mut();
-            }
-        }
-    }
-}
-fn allocate_type() {
-    let (bytes, noremap) = alloc_typebuf_planes(INITIAL_LENGTH as usize);
-    host::typebuf().with(|buffer| {
-        buffer.bytes = bytes;
-        buffer.noremap = noremap;
-        buffer.capacity = INITIAL_LENGTH;
-        buffer.offset = MAX_MAPPING + 4;
-        buffer.length = 0;
-        buffer.mapped = 0;
-        buffer.silent = 0;
-        buffer.no_abbreviation = 0;
-    });
-    change_type();
-    reovim_base::editor_globals::set_typebuf_was_filled(false);
-}
-pub fn reovim_alloc_typebuf() {
-    allocate_type();
-}
-fn free_type() {
-    host::typebuf().with(|buffer| {
-        free_typebuf_planes(buffer, true);
-    });
-}
-pub fn reovim_free_typebuf() {
-    free_type();
-}
-export!(safe reovim_save_typebuf,()->(),h,{
-    let script = retired::with_getchar_state(|s| s.curscript);
-    assert!((0..MAXIMUM_SCRIPTS).contains(&script));
-    initialize_type();
-    let current = host::typebuf().get();
-    host::saved_typebufs().with(|slots| slots[script as usize] = current);
-    allocate_type();
-});
-export!(safe reovim_can_get_old_char,()->bool,h,{
-    let empty = readbufs_empty();
-    retired::with_getchar_state(|s| s.unget.can_get(empty))
-});
-export!(reovim_save_typeahead,(saved:*mut SavedTypeahead)->(),h,{
-    (*saved).type_buffer = host::typebuf().get();
-    allocate_type();
-    (*saved).valid = true;
-    let (old_ch, old_mod) = retired::with_getchar_state(|s| s.unget.save_typeahead());
-    (*saved).old_character = old_ch;
-    (*saved).old_modifiers = old_mod;
-    (*saved).read_one = host::BufferSlot::ReadOne.get();
-    host::BufferSlot::ReadOne.with(|b| *b = EMPTY_BUFFER);
-    (*saved).read_two = host::BufferSlot::ReadTwo.get();
-    host::BufferSlot::ReadTwo.with(|b| *b = EMPTY_BUFFER);
-});
-export!(reovim_restore_typeahead,(saved:*mut SavedTypeahead)->(),h,{
-    if (*saved).valid {
-        free_type();
-        host::typebuf().set((*saved).type_buffer);
-    }
-    let (old_ch, old_mod) = ((*saved).old_character, (*saved).old_modifiers);
-    retired::with_getchar_state(|s| s.unget.restore_typeahead(old_ch, old_mod));
-    host::BufferSlot::ReadOne.with(free);
-    host::BufferSlot::ReadOne.set((*saved).read_one);
-    (*saved).read_one = EMPTY_BUFFER;
-    host::BufferSlot::ReadTwo.with(free);
-    host::BufferSlot::ReadTwo.set((*saved).read_two);
-    (*saved).read_two = EMPTY_BUFFER;
-});
-/// Pure Safe Rust mutable view over the parallel `typebuf` byte and `noremap` planes.
-struct TypebufPlanesMut<'a> {
-    bytes: &'a mut [u8],
-    noremap: &'a mut [u8],
-}
-
-/// Parameters for splicing an inserted byte slice into newly allocated `typebuf` planes.
-struct TypebufSpliceSpec<'a> {
-    old_bytes: &'a [u8],
-    old_noremap: &'a [u8],
-    old_offset: usize,
-    old_len: usize,
-    insert_offset: usize,
-    inserted: &'a [u8],
-    new_offset: usize,
-}
-
-impl<'a> TypebufPlanesMut<'a> {
-    fn write_bytes_at(&mut self, pos: usize, src: &[u8]) {
-        self.bytes[pos..pos + src.len()].copy_from_slice(src);
-    }
-
-    fn splice_from_old(&mut self, spec: TypebufSpliceSpec<'_>) {
-        let added = spec.inserted.len();
-        let dst_prefix = spec.new_offset;
-        let dst_insert = dst_prefix + spec.insert_offset;
-        let dst_tail = dst_insert + added;
-
-        let src_prefix = spec.old_offset;
-        let src_tail = src_prefix + spec.insert_offset;
-
-        self.bytes[dst_prefix..dst_insert].copy_from_slice(&spec.old_bytes[src_prefix..src_tail]);
-        self.bytes[dst_insert..dst_tail].copy_from_slice(spec.inserted);
-        let tail_with_nul = spec.old_len - spec.insert_offset + 1;
-        debug_assert!(tail_with_nul > 0);
-        self.bytes[dst_tail..dst_tail + tail_with_nul]
-            .copy_from_slice(&spec.old_bytes[src_tail..src_tail + tail_with_nul]);
-
-        self.noremap[dst_prefix..dst_insert]
-            .copy_from_slice(&spec.old_noremap[src_prefix..src_tail]);
-        let tail_flags = spec.old_len - spec.insert_offset;
-        self.noremap[dst_tail..dst_tail + tail_flags]
-            .copy_from_slice(&spec.old_noremap[src_tail..src_tail + tail_flags]);
-    }
-
-    fn delete_range(
-        &mut self,
-        cur_offset: &mut i32,
-        new_length: i32,
-        del_offset: i32,
-        del_len: i32,
-        max_mapping: i32,
-    ) {
-        let previous = *cur_offset + del_offset;
-        if *cur_offset > max_mapping {
-            let src = *cur_offset as usize;
-            let dst = max_mapping as usize;
-            let n = del_offset as usize;
-            self.bytes.copy_within(src..src + n, dst);
-            self.noremap.copy_within(src..src + n, dst);
-            *cur_offset = max_mapping;
-        }
-        let src_tail = (previous + del_len) as usize;
-        let dst_tail = (*cur_offset + del_offset) as usize;
-        let rem_bytes = (new_length - del_offset + 1) as usize;
-        debug_assert!(rem_bytes > 0);
-        let rem_flags = (new_length - del_offset) as usize;
-        self.bytes
-            .copy_within(src_tail..src_tail + rem_bytes, dst_tail);
-        self.noremap
-            .copy_within(src_tail..src_tail + rem_flags, dst_tail);
-    }
-}
-
-fn with_typebuf_planes_mut<R>(
-    buffer: &mut TypeBuffer,
-    f: impl FnOnce(i32, i32, &mut TypebufPlanesMut<'_>) -> R,
-) -> R {
-    let cap = buffer.capacity as usize;
-    // SAFETY: `buffer.bytes` and `buffer.noremap` each point to `buffer.capacity` writable bytes.
-    let mut planes = unsafe {
-        TypebufPlanesMut {
-            bytes: core::slice::from_raw_parts_mut(buffer.bytes, cap),
-            noremap: core::slice::from_raw_parts_mut(buffer.noremap, cap),
-        }
-    };
-    f(buffer.offset, buffer.length, &mut planes)
-}
-
-fn realloc_and_splice_typebuf(
-    buffer: &mut TypeBuffer,
-    new_capacity: i32,
-    new_offset: i32,
-    insert_offset: i32,
-    inserted: &[u8],
-) {
-    let old_cap = buffer.capacity as usize;
-    let (bytes, flags) = alloc_typebuf_planes(new_capacity as usize);
-    buffer.capacity = new_capacity;
-    // SAFETY: `buffer.bytes`/`noremap` have `old_cap` readable bytes and `bytes`/`flags`
-    // have `new_capacity` writable bytes freshly allocated above.
-    unsafe {
-        let old_bytes = core::slice::from_raw_parts(buffer.bytes, old_cap);
-        let old_noremap = core::slice::from_raw_parts(buffer.noremap, old_cap);
-        let mut new_planes = TypebufPlanesMut {
-            bytes: core::slice::from_raw_parts_mut(bytes, new_capacity as usize),
-            noremap: core::slice::from_raw_parts_mut(flags, new_capacity as usize),
-        };
-        new_planes.splice_from_old(TypebufSpliceSpec {
-            old_bytes,
-            old_noremap,
-            old_offset: buffer.offset as usize,
-            old_len: buffer.length as usize,
-            insert_offset: insert_offset as usize,
-            inserted,
-            new_offset: new_offset as usize,
-        });
-    }
-    free_typebuf_planes(buffer, false);
-    buffer.bytes = bytes;
-    buffer.noremap = flags;
-    buffer.offset = new_offset;
-}
-
-fn insert_type(inserted: &[u8], noremap: i32, offset: i32, not_typed: bool, silent: bool) -> i32 {
-    initialize_type();
-    change_type();
+/// Puts `keys` in the typeahead at `offset`; returns false after an error when it would become too
+/// long. `noremap`: how many of them are not remapped, or a `REMAP_` value for all.
+pub fn insert_typeahead(
+    keys: &[u8],
+    noremap: i32,
+    offset: usize,
+    not_typed: bool,
+    silent: bool,
+) -> bool {
     reovim_state_no_longer_safe(Some(c"ins_typebuf()"));
-    let added = inserted.len() as i32;
-    let ok = host::typebuf().with(|buffer| {
-        if offset == 0 && added <= buffer.offset {
-            buffer.offset -= added;
-            with_typebuf_planes_mut(buffer, |off, _, planes| {
-                planes.write_bytes_at(off as usize, inserted);
-            });
-        } else if buffer.length == 0 && buffer.capacity >= added + 3 * (MAX_MAPPING + 4) {
-            buffer.offset = (buffer.capacity - added - 3 * (MAX_MAPPING + 4)) / 2;
-            with_typebuf_planes_mut(buffer, |off, _, planes| {
-                planes.write_bytes_at(off as usize, inserted);
-            });
-        } else {
-            let new_offset = MAX_MAPPING + 4;
-            let extra = added + new_offset + 4 * (MAX_MAPPING + 4);
-            if buffer.length > i32::MAX - extra {
-                host::error(c"E74: Command too complex");
-                host::set_cursor();
-                return false;
-            }
-            let new_length = buffer.length + extra;
-            realloc_and_splice_typebuf(buffer, new_length, new_offset, offset, inserted);
-        }
-        buffer.length += added;
-        with_typebuf_planes_mut(buffer, |off, _, planes| {
-            let start = (off + offset) as usize;
-            fill_noremap_flags(&mut planes.noremap[start..start + added as usize], noremap);
-        });
-        if not_typed || buffer.mapped > offset {
-            buffer.mapped += added;
-        }
-        if silent || buffer.silent > offset {
-            buffer.silent += added;
-            reovim_base::editor_globals::set_cmd_silent(true);
-        }
-        if buffer.no_abbreviation != 0 && offset == 0 {
-            buffer.no_abbreviation += added;
-        }
-        true
+    let fits = key_input::with(|input| {
+        input.typeahead.count_change();
+        input
+            .typeahead
+            .insert(keys, noremap, offset, not_typed, silent)
     });
-    i32::from(ok)
+    if !fits {
+        host::error(c"E74: Command too complex");
+        host::set_cursor();
+    }
+    fits
 }
-export!(reovim_ins_typebuf,(string:*mut u8,noremap:i32,offset:i32,not_typed:bool,silent:bool)->i32,h,{
-    insert_type(CStr::from_ptr(string.cast()).to_bytes(),noremap,offset,not_typed,silent)
-});
-export!(safe reovim_ins_char_typebuf,(character:i32,modifiers:i32,ignore:bool)->i32,h,{
+pub fn reovim_ins_char_typebuf(character: i32, modifiers: i32, ignore: bool) -> i32 {
     let mut bytes = [0u8; 24];
     let length = crate::keycodes::special_to_buf_slice(character, modifiers, true, &mut bytes);
     debug_assert!(length < bytes.len());
     let key_noremap = retired::with_getchar_state(|s| s.key_noremap);
     let typed = reovim_base::editor_globals::key_typed();
-    insert_type(&bytes[..length], key_noremap, 0, !typed, reovim_base::editor_globals::cmd_silent());
-    if typed && ignore { retired::with_getchar_state(|s| s.on_key_ignore_len += length); }
+    let silent = reovim_base::editor_globals::cmd_silent();
+    insert_typeahead(&bytes[..length], key_noremap, 0, !typed, silent);
+    if typed && ignore {
+        retired::with_getchar_state(|s| s.on_key_ignore_len += length);
+    }
     length as i32
-});
-export!(safe reovim_del_typebuf,(length:i32,offset:i32)->(),h,{
-    if length==0 { return; }
-    host::typebuf().with(|buffer| {
-        buffer.length -= length;
-        if offset == 0 && buffer.capacity - (buffer.offset + length) >= 3 * MAX_MAPPING + 3 {
-            buffer.offset += length;
-        } else {
-            let mut cur_offset = buffer.offset;
-            let new_length = buffer.length;
-            with_typebuf_planes_mut(buffer, |_, _, planes| {
-                planes.delete_range(&mut cur_offset, new_length, offset, length, MAX_MAPPING);
-            });
-            buffer.offset = cur_offset;
-        }
-        buffer.mapped = adjust_typebuf_counter(buffer.mapped, offset, length);
-        buffer.silent = adjust_typebuf_counter(buffer.silent, offset, length);
-        buffer.no_abbreviation = adjust_typebuf_counter(buffer.no_abbreviation, offset, length);
+}
+/// Takes `length` bytes at `offset` out of the typeahead.
+pub(crate) fn delete_typeahead(length: usize, offset: usize) {
+    if length == 0 {
+        return;
+    }
+    key_input::with(|keys| {
+        keys.typeahead.delete(length, offset);
+        keys.typeahead.count_change();
     });
     reovim_base::editor_globals::set_typebuf_was_filled(false);
-    change_type();
-});
-export!(safe reovim_flush_buffers,(flush:i32)->(),h,{
-    initialize_type();
-    start();
-    while read_buffers(true) != 0 {}
+}
+pub fn reovim_flush_buffers(flush: i32) {
+    key_input::with(|keys| keys.drop_stuffed());
     if flush == 2 {
         let mut discard = [0u8; INITIAL_LENGTH as usize];
         while inchar_slice(&mut discard, 10) != 0 {}
     }
-    let clear_filled = host::typebuf().with(|buffer| {
-        let clear = if flush == 0 {
-            if buffer.offset + buffer.mapped >= buffer.capacity {
-                buffer.offset = MAX_MAPPING;
-                buffer.length = 0;
-            } else {
-                buffer.offset += buffer.mapped;
-                buffer.length -= buffer.mapped;
-            }
-            buffer.length == 0
-        } else {
-            buffer.offset = MAX_MAPPING;
-            buffer.length = 0;
-            true
-        };
-        buffer.mapped = 0;
-        buffer.silent = 0;
-        buffer.no_abbreviation = 0;
-        clear
+    let empty = key_input::with(|keys| {
+        keys.typeahead.flush(flush == 0);
+        keys.typeahead.count_change();
+        keys.typeahead.is_empty()
     });
-    if clear_filled {
+    if empty {
         reovim_base::editor_globals::set_typebuf_was_filled(false);
     }
     reovim_base::editor_globals::set_cmd_silent(false);
-    change_type();
-});
-
-/// Fill a typeahead `noremap` flag slice for `dest.len()` newly inserted bytes.
-fn fill_noremap_flags(dest: &mut [u8], noremap: i32) {
-    let value: u8 = match noremap {
-        -2 => 2,
-        -3 => 4,
-        _ => 1,
-    };
-    let count: usize = if noremap == -3 {
-        1
-    } else if noremap < 0 {
-        dest.len()
-    } else {
-        noremap as usize
-    };
-    let marked = count.min(dest.len());
-    dest[..marked].fill(value);
-    dest[marked..].fill(0);
-}
-
-/// Adjust a typeahead tracking counter (`mapped`, `silent`, `no_abbreviation`) after deleting
-/// `length` bytes starting at `offset`.
-fn adjust_typebuf_counter(value: i32, offset: i32, length: i32) -> i32 {
-    if value > offset {
-        if value < offset + length {
-            offset
-        } else {
-            value - length
-        }
-    } else {
-        value
-    }
 }
 
 fn update_script(character: i32) {
-    let scriptout = host::script_output().get();
+    // SAFETY: `scriptout` holds null or the `FILE*` of `-w`, written at startup on this thread.
+    let scriptout = unsafe {
+        *reovim_base::globals_retired::scriptout
+            .get()
+            .cast::<*mut c_void>()
+    };
     let idle = character == 0;
     let sync = if idle {
         true
@@ -1356,7 +460,7 @@ pub fn reovim_updatescript(character: i32) {
     update_script(character);
 }
 fn sync_undo() {
-    if (host::mode().get() & (16 | 8) == 0 || reovim_base::editor_globals::arrow_used())
+    if (mode_state() & (16 | 8) == 0 || reovim_base::editor_globals::arrow_used())
         && retired::with_getchar_state(|s| s.curscript < 0)
     {
         host::undo_sync(false);
@@ -1365,7 +469,8 @@ fn sync_undo() {
 pub fn reovim_may_sync_undo() {
     sync_undo();
 }
-fn record(characters: &[u8]) {
+/// Notes keys that were read: for `-w`, `vim.on_key()` and the recorded register.
+pub(crate) fn record(characters: &[u8]) {
     for &ch in characters {
         let completed = retired::with_getchar_state(|s| {
             if !recording_byte(&mut s.recording, ch) {
@@ -1388,7 +493,7 @@ fn record(characters: &[u8]) {
             retired::on_key_append(&buf[skip..len]);
         }
         if reovim_base::editor_globals::reg_recording() != 0 {
-            append_bytes_to(host::BufferSlot::Recorded, &buf[..len]);
+            key_input::with(|keys| keys.recorded.append(&buf[..len]));
             retired::with_getchar_state(|s| s.last_recorded_len += len);
         }
     }
@@ -1398,24 +503,18 @@ fn record(characters: &[u8]) {
         reovim_base::editor_globals::maptick().wrapping_add(1),
     );
 }
-export!(reovim_gotchars,(characters:*const u8,length:usize)->(),h,{
-    record(if length == 0 || characters.is_null() { &[] } else { core::slice::from_raw_parts(characters,length) });
-});
 pub fn reovim_gotchars_ignore() {
     let bytes = encode_special_key(buffer_hf::ignored_keys()[0]);
     retired::with_getchar_state(|s| s.on_key_ignore_len += 3);
     record(&bytes);
 }
-export!(safe reovim_ungetchars,(length:i32)->(),h,{
+pub fn reovim_ungetchars(length: i32) {
     if reovim_base::editor_globals::reg_recording() == 0 {
         return;
     }
-    host::BufferSlot::Recorded.with(|b| delete_tail(b, length));
+    key_input::with(|keys| keys.recorded.delete_tail(length.max(0) as usize));
     retired::with_getchar_state(|s| s.last_recorded_len -= length as usize);
-});
-export!(reovim_merge_modifiers,(character:i32,modifiers:*mut i32)->i32,_h,{
-    merge_ctrl_modifiers(character,&mut *modifiers)
-});
+}
 fn safe_get() -> i32 {
     let character = reovim_vgetc();
     if character == 0 {
@@ -1439,9 +538,8 @@ pub fn reovim_plain_vgetc() -> i32 {
 
 pub(crate) use reovim_plain_vgetc as plain_vgetc;
 fn peek() -> i32 {
-    let empty = readbufs_empty();
-    if let Some(ch) = retired::with_getchar_state(|s| s.unget.peek(empty)) {
-        ch
+    if let Some(key) = key_input::with(|keys| keys.ungot_key()) {
+        key.character
     } else {
         super::reader::reovim_vgetorpeek(false)
     }
@@ -1449,37 +547,45 @@ fn peek() -> i32 {
 pub fn reovim_vpeekc() -> i32 {
     peek()
 }
-export!(safe reovim_vpeekc_any,()->i32,h,{
+pub fn reovim_vpeekc_any() -> i32 {
     let character = peek();
-    if character == 0 && host::typebuf().with(|tb| tb.length) > 0 { 27 } else { character }
-});
-export!(safe reovim_char_avail,()->bool,h,{
+    if character == 0 && key_input::with(|keys| !keys.typeahead.is_empty()) {
+        27
+    } else {
+        character
+    }
+}
+pub fn reovim_char_avail() -> bool {
     if reovim_base::editor_globals::char_avail_disabled() {
         return false;
     }
-    host::no_mapping().add(1);
-    let character = peek();
-    host::no_mapping().add(-1);
-    character != 0
-});
-pub fn reovim_vungetc(character: i32) {
-    retired::with_getchar_state(|s| {
-        s.unget.save(
-            character,
-            reovim_base::editor_globals::mod_mask(),
-            reovim_base::editor_globals::mouse_grid(),
-            reovim_base::editor_globals::mouse_row(),
-            reovim_base::editor_globals::mouse_col(),
-            reovim_base::editor_globals::key_stuffed(),
-        );
-    });
+    let _keys_as_typed = MappingOff::enter();
+    peek() != 0
 }
-export!(safe reovim_check_end_reg_executing,(advance:bool)->(),h,{
-    if reovim_base::editor_globals::reg_executing()!=0 && (host::typebuf().with(|tb| tb.mapped)==0 || reovim_base::editor_globals::pending_end_reg_executing()!=0) {
-        if advance { reovim_base::editor_globals::set_reg_executing(0);reovim_base::editor_globals::set_pending_end_reg_executing(0); }
-        else { reovim_base::editor_globals::set_pending_end_reg_executing(1); }
+pub fn reovim_vungetc(character: i32) {
+    let key = key_input::UngotKey {
+        character,
+        modifiers: reovim_base::editor_globals::mod_mask(),
+        mouse_grid: reovim_base::editor_globals::mouse_grid(),
+        mouse_row: reovim_base::editor_globals::mouse_row(),
+        mouse_column: reovim_base::editor_globals::mouse_col(),
+        stuffed: reovim_base::editor_globals::key_stuffed(),
+    };
+    key_input::with(|keys| keys.ungot = Some(key));
+}
+pub fn reovim_check_end_reg_executing(advance: bool) {
+    if reovim_base::editor_globals::reg_executing() != 0
+        && (reovim_typebuf_maplen() == 0
+            || reovim_base::editor_globals::pending_end_reg_executing() != 0)
+    {
+        if advance {
+            reovim_base::editor_globals::set_reg_executing(0);
+            reovim_base::editor_globals::set_pending_end_reg_executing(0);
+        } else {
+            reovim_base::editor_globals::set_pending_end_reg_executing(1);
+        }
     }
-});
+}
 pub fn reovim_before_blocking() {
     update_script(0);
     if reovim_base::editor_globals::may_garbage_collect() {
@@ -1487,7 +593,7 @@ pub fn reovim_before_blocking() {
     }
 }
 
-fn fix_input_buffer_slice(buf: &mut [u8], length: i32) -> i32 {
+pub(super) fn fix_input_buffer_slice(buf: &mut [u8], length: i32) -> i32 {
     if length <= 0 || retired::with_getchar_state(|s| s.curscript < 0) {
         if length >= 0
             && let Some(slot) = buf.get_mut(length as usize)
@@ -1499,40 +605,31 @@ fn fix_input_buffer_slice(buf: &mut [u8], length: i32) -> i32 {
     fix_input_bytes(buf, length as usize) as i32
 }
 
-export!(reovim_fix_input_buffer,(buffer:*mut u8,length:i32)->i32,h,{
-    let slice = if buffer.is_null() || length < 0 {
-        &mut []
-    } else {
-        core::slice::from_raw_parts_mut(buffer, length as usize * 3 + 1)
-    };
-    fix_input_buffer_slice(slice, length)
-});
-fn put_string_in_typebuf(offset: i32, old_length: i32, src: &[u8]) -> i32 {
-    let new_length = src.len() as i32;
-    let extra = new_length - old_length;
-    if extra < 0 {
-        reovim_del_typebuf(-extra, offset);
-    } else if extra > 0 && insert_type(&src[old_length as usize..], 0, offset, false, false) == 0 {
-        return 0;
+/// Replaces `old_length` bytes of the typeahead at `offset` by `keys`.
+fn replace_typeahead(offset: usize, old_length: usize, keys: &[u8]) -> bool {
+    if keys.len() < old_length {
+        delete_typeahead(old_length - keys.len(), offset);
+    } else if keys.len() > old_length
+        && !insert_typeahead(&keys[old_length..], 0, offset, false, false)
+    {
+        return false;
     }
-    host::typebuf().with(|buffer| {
-        with_typebuf_planes_mut(buffer, |tb_offset, _, planes| {
-            planes.write_bytes_at((tb_offset + offset) as usize, src);
-        });
+    key_input::with(|input| {
+        for (at, &byte) in keys.iter().enumerate() {
+            input.typeahead.set_byte(offset + at, byte);
+        }
     });
-    1
+    true
 }
-export!(safe reovim_at_ins_compl_key,()->bool,h,{
-    let key = host::typebuf().with(|buffer| {
-        with_typebuf_planes_mut(buffer, |offset, length, planes| {
-            let start = offset as usize;
-            let len = length.max(0) as usize;
-            let end = (start + len).min(planes.bytes.len());
-            typebuf_leading_key(&planes.bytes[start..end])
-        })
-    });
-    (super::complete::reovim_ctrl_x_mode_not_default() && super::complete::reovim_vim_is_ctrl_x_key(key)) || (super::complete::reovim_compl_status_local() && matches!(key,14|16))
-});
+pub fn reovim_at_ins_compl_key() -> bool {
+    let special = super::complete::reovim_ctrl_x_mode_not_default();
+    let local = super::complete::reovim_compl_status_local();
+    if !special && !local {
+        return false;
+    }
+    let key = key_input::with(|keys| typebuf_leading_key(keys.typeahead.text()));
+    (special && super::complete::reovim_vim_is_ctrl_x_key(key)) || (local && matches!(key, 14 | 16))
+}
 
 fn script_file() -> *mut c_void {
     let idx = retired::with_getchar_state(|s| s.curscript) as usize;
@@ -1542,56 +639,91 @@ fn script_file() -> *mut c_void {
         .wrapping_add(idx * SCRIPT_FILE_STRIDE)
         .cast()
 }
-export!(safe reovim_closescript,()->(),h,{
+pub fn reovim_closescript() {
     let script = retired::with_getchar_state(|s| s.curscript);
     assert!((0..MAXIMUM_SCRIPTS).contains(&script));
-    reovim_free_typebuf();
-    let saved = host::saved_typebufs().with(|slots| slots[script as usize]);
-    host::typebuf().set(saved);
+    key_input::with(|keys| keys.end_script());
     host::close_file(script_file());
     retired::with_getchar_state(|s| s.curscript -= 1);
-});
+}
 pub fn reovim_close_all_scripts() {
     while retired::with_getchar_state(|s| s.curscript >= 0) {
         reovim_closescript();
     }
 }
-export!(reovim_open_scriptin,(name:*mut u8)->bool,h,{
-    assert_eq!(retired::with_getchar_state(|s| s.curscript), -1);retired::with_getchar_state(|s| s.curscript += 1);
-    let name_cstr = CStr::from_ptr(name.cast());
-    let error=if name_cstr.to_bytes()==b"-" {crate::filesystem::buffered::entry_file_open_stdin(buffer_hf::script_files().cast())} else {host::open_file(buffer_hf::script_files(),name_cstr,READ_ONLY|NONBLOCKING,0)};
-    if error!=0 {retired::reovim_script_stdin_error(name_cstr,error);retired::with_getchar_state(|s| s.curscript -= 1);return false;}
-    reovim_save_typebuf();true
-});
-export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
-    if retired::with_getchar_state(|s| s.curscript + 1 == MAXIMUM_SCRIPTS) {host::error(CStr::from_ptr(buffer_hf::nesting_error().cast()));return;}
-    if crate::input::check_secure() || reovim_base::editor_globals::ignore_script() {return;}
-    retired::with_getchar_state(|s| s.curscript += 1);host::expand_environment(name,buffer_hf::name_buffer(),NAME_CAPACITY);
-    let error=host::open_file(script_file(),CStr::from_ptr(buffer_hf::name_buffer().cast()),READ_ONLY,0);
-    if error!=0 {host::open_error(CStr::from_ptr(name.cast()),error);retired::with_getchar_state(|s| s.curscript -= 1);return;}
-    reovim_save_typebuf();
-    if directly {
-        let mut operator = crate::input::buffer::OperatorArguments::empty();
-        let saved_mode = host::mode().get();
-        let saved_restart = reovim_base::editor_globals::restart_edit();
-        let saved_operation = reovim_base::editor_globals::finish_op();
-        let saved_scroll = reovim_base::editor_globals::msg_scroll();
-        host::mode().set(1);
-        reovim_base::editor_globals::set_msg_scroll(0);
-        reovim_base::editor_globals::set_restart_edit(0);
-        crate::value::operators::reovim_clear_oparg((&raw mut operator).cast());
-        reovim_base::editor_globals::set_finish_op(false);
-        let old_script = retired::with_getchar_state(|s| s.curscript);
-        loop {
-            host::update_topline();crate::value::normal_mode::state::reovim_normal_cmd(&mut operator,false);reovim_vpeekc();
-            if retired::with_getchar_state(|s| s.curscript < old_script) {break;}
-        }
-        host::mode().set(saved_mode);
-        reovim_base::editor_globals::set_msg_scroll(saved_scroll);
-        reovim_base::editor_globals::set_restart_edit(saved_restart);
-        reovim_base::editor_globals::set_finish_op(saved_operation);
+/// Reads keys from file `name`, or from stdin for "-" (`-s` and `-` arguments).
+pub fn reovim_open_scriptin(name: &CStr) -> bool {
+    assert_eq!(retired::with_getchar_state(|s| s.curscript), -1);
+    retired::with_getchar_state(|s| s.curscript += 1);
+    let file = buffer_hf::script_files();
+    let error = if name.to_bytes() == b"-" {
+        // SAFETY: `file` is the slot of the first script, which is closed.
+        unsafe { crate::filesystem::buffered::entry_file_open_stdin(file.cast()) }
+    } else {
+        host::open_file(file, name, READ_ONLY | NONBLOCKING, 0)
+    };
+    if error != 0 {
+        retired::reovim_script_stdin_error(name, error);
+        retired::with_getchar_state(|s| s.curscript -= 1);
+        return false;
     }
-});
+    key_input::with(|keys| keys.start_script());
+    true
+}
+/// `:source!`: reads keys from file `name`; `directly`: runs them before it returns.
+pub fn reovim_openscript(name: &CStr, directly: bool) {
+    if retired::with_getchar_state(|s| s.curscript + 1 == MAXIMUM_SCRIPTS) {
+        host::error(c"E22: Scripts nested too deep");
+        return;
+    }
+    if crate::input::check_secure() || reovim_base::editor_globals::ignore_script() {
+        return;
+    }
+    retired::with_getchar_state(|s| s.curscript += 1);
+    let mut expanded = [0u8; NAME_CAPACITY as usize];
+    // SAFETY: `name` ends with a NUL and `expanded` has room for the length given.
+    unsafe {
+        host::expand_environment(
+            name.as_ptr().cast_mut().cast(),
+            expanded.as_mut_ptr(),
+            NAME_CAPACITY,
+        );
+    }
+    let path = CStr::from_bytes_until_nul(&expanded).unwrap_or_default();
+    let error = host::open_file(script_file(), path, READ_ONLY, 0);
+    if error != 0 {
+        host::open_error(name, error);
+        retired::with_getchar_state(|s| s.curscript -= 1);
+        return;
+    }
+    key_input::with(|keys| keys.start_script());
+    if !directly {
+        return;
+    }
+    let mut operator = OperatorArguments::empty();
+    let saved_mode = mode_state();
+    let saved_restart = reovim_base::editor_globals::restart_edit();
+    let saved_operation = reovim_base::editor_globals::finish_op();
+    let saved_scroll = reovim_base::editor_globals::msg_scroll();
+    replace_mode_state(1);
+    reovim_base::editor_globals::set_msg_scroll(0);
+    reovim_base::editor_globals::set_restart_edit(0);
+    reovim_base::editor_globals::set_finish_op(false);
+    let old_script = retired::with_getchar_state(|s| s.curscript);
+    loop {
+        // SAFETY: the current window is live between two commands.
+        unsafe { host::update_topline() };
+        crate::value::normal_mode::state::reovim_normal_cmd(&mut operator, false);
+        reovim_vpeekc();
+        if retired::with_getchar_state(|s| s.curscript < old_script) {
+            break;
+        }
+    }
+    replace_mode_state(saved_mode);
+    reovim_base::editor_globals::set_msg_scroll(saved_scroll);
+    reovim_base::editor_globals::set_restart_edit(saved_restart);
+    reovim_base::editor_globals::set_finish_op(saved_operation);
+}
 
 /// Pure Safe Rust reader for `:map <Cmd>...<CR>` key payloads, returning `None` if aborted.
 fn read_cmdkey_line() -> Option<Vec<u8>> {
@@ -1599,7 +731,7 @@ fn read_cmdkey_line() -> Option<Vec<u8>> {
     let mut character = -1;
     let mut modifiers = 0;
     let mut aborted = false;
-    host::no_mapping().add(1);
+    let keys_as_typed = MappingOff::enter();
     reovim_base::editor_globals::set_got_int(false);
     while character != 0 && !aborted {
         if super::reader::reovim_vgetorpeek(false) == 0 {
@@ -1633,68 +765,74 @@ fn read_cmdkey_line() -> Option<Vec<u8>> {
         }
         modifiers = 0;
     }
-    host::no_mapping().add(-1);
+    drop(keys_as_typed);
     (!aborted).then_some(line)
 }
 
-export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concatenate:bool)->*mut u8,h,{
-    match read_cmdkey_line() {
-        Some(line) => crate::allocation::reovim_xmemdupz(line.as_ptr().cast(), line.len()).cast::<u8>(),
-        None => ptr::null_mut(),
-    }
-});
+/// The command of a `<Cmd>` mapping as an allocated string, null when it is not complete.
+pub fn reovim_getcmdkeycmd(
+    _prompt: i32,
+    _cookie: *mut c_void,
+    _indent: i32,
+    _concatenate: bool,
+) -> *mut u8 {
+    read_cmdkey_line().map_or(ptr::null_mut(), |line| {
+        // SAFETY: the pointer and the length are those of a live Vec.
+        unsafe { crate::allocation::reovim_xmemdupz(line.as_ptr().cast(), line.len()).cast() }
+    })
+}
 
-export!(safe reovim_check_simplify_modifier,(maximum:i32)->i32,h,{
-    if host::mode().get() & 128 != 0 || retired::with_getchar_state(|s| s.no_reduce_keys > 0) {
+pub fn reovim_check_simplify_modifier(maximum: i32) -> i32 {
+    if mode_state() & 128 != 0 || retired::with_getchar_state(|s| s.no_reduce_keys > 0) {
         return 0;
     }
-    let found = host::typebuf().with(|buffer| {
-        with_typebuf_planes_mut(buffer, |tb_offset, tb_len, planes| {
-            for offset in 0..maximum {
-                if offset + 3 >= tb_len {
-                    break;
+    let found = key_input::with(|keys| {
+        let text = keys.typeahead.text();
+        let starts = (0..maximum.max(0) as usize).take_while(|offset| offset + 3 < text.len());
+        for offset in starts {
+            let &[128, 252, modifiers, key] = &text[offset..offset + 4] else {
+                continue;
+            };
+            let mut left = i32::from(modifiers);
+            let merged = merge_ctrl_modifiers(i32::from(key), &mut left);
+            if merged != i32::from(key) {
+                if left != 0 {
+                    keys.typeahead.set_byte(offset + 2, left as u8);
                 }
-                let idx = (tb_offset + offset) as usize;
-                if planes.bytes[idx] == 128 && planes.bytes[idx + 1] == 252 {
-                    let orig_mod = i32::from(planes.bytes[idx + 2]);
-                    let mut modifier = orig_mod;
-                    let character = i32::from(planes.bytes[idx + 3]);
-                    let merged = merge_ctrl_modifiers(character, &mut modifier);
-                    if merged != character {
-                        if offset == 0 {
-                            reovim_base::editor_globals::set_vgetc_char(character);
-                            reovim_base::editor_globals::set_vgetc_mod_mask(orig_mod);
-                        }
-                        let mut encoded = [0u8; 6];
-                        let length = if merged < 0 {
-                            encoded[..3].copy_from_slice(&encode_special_key(merged));
-                            3
-                        } else {
-                            crate::unicode::char2bytes_slice(merged, &mut encoded)
-                        };
-                        if modifier != 0 {
-                            planes.bytes[idx + 2] = modifier as u8;
-                        }
-                        return Some((offset, modifier == 0, encoded, length));
-                    }
-                }
+                return Some((offset, modifiers, key, merged, left));
             }
-            None
-        })
+        }
+        None
     });
-    if let Some((offset, replace_prefix, encoded, length)) = found {
-        let result = if replace_prefix {
-            put_string_in_typebuf(offset, 4, &encoded[..length])
-        } else {
-            put_string_in_typebuf(offset + 3, 1, &encoded[..length])
-        };
-        if result == 0 { -1 } else { length as i32 }
-    } else {
-        0
+    let Some((offset, modifiers, key, merged, left)) = found else {
+        return 0;
+    };
+    if offset == 0 {
+        reovim_base::editor_globals::set_vgetc_char(i32::from(key));
+        reovim_base::editor_globals::set_vgetc_mod_mask(i32::from(modifiers));
     }
-});
-export!(safe reovim_add_byte_to_showcmd,(byte:u8)->(),h,{
-    if !reovim_base::option_values::SHOWCMD.get() || reovim_base::editor_globals::msg_silent() != 0 {
+    let mut encoded = [0u8; 6];
+    let length = if merged < 0 {
+        encoded[..3].copy_from_slice(&encode_special_key(merged));
+        3
+    } else {
+        crate::unicode::char2bytes_slice(merged, &mut encoded)
+    };
+    // The modifier prefix goes when no modifier is left.
+    let (at, replaced) = if left == 0 {
+        (offset, 4)
+    } else {
+        (offset + 3, 1)
+    };
+    if replace_typeahead(at, replaced, &encoded[..length]) {
+        length as i32
+    } else {
+        -1
+    }
+}
+pub fn reovim_add_byte_to_showcmd(byte: u8) {
+    if !reovim_base::option_values::SHOWCMD.get() || reovim_base::editor_globals::msg_silent() != 0
+    {
         return;
     }
     let completed = retired::with_getchar_state(|s| {
@@ -1707,17 +845,19 @@ export!(safe reovim_add_byte_to_showcmd,(byte:u8)->(),h,{
         s.showcmd.length = 0;
         Some((buf, len))
     });
-    let Some((buf, len)) = completed else { return; };
+    let Some((buf, len)) = completed else {
+        return;
+    };
     decode_showcmd_sequence(&buf[..len], |c| {
         let _ = host::show_character(c);
     });
-});
-export!(safe reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
+}
+pub fn reovim_map_execute_lua(may_repeat: bool, discard: bool) -> bool {
     let mut buf = [0u8; 32];
     let mut len = 0usize;
     let mut character = -1;
     let mut aborted = false;
-    host::no_mapping().add(1);
+    let keys_as_typed = MappingOff::enter();
     reovim_base::editor_globals::set_got_int(false);
     while character != 0 && !aborted {
         character = super::reader::reovim_vgetorpeek(true);
@@ -1730,7 +870,7 @@ export!(safe reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
             len += 1;
         }
     }
-    host::no_mapping().add(-1);
+    drop(keys_as_typed);
     if aborted || discard {
         return !aborted;
     }
@@ -1740,13 +880,15 @@ export!(safe reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     }
     host::call_lua_and_report(reference);
     true
-});
-export!(reovim_paste_store,(channel:u64,state:i32,text:crate::decoration::ApiString,crlf:bool)->(),h,{
-    let mode = host::mode().get();
+}
+/// Notes pasted text for a redo and in the recorded register. `state`: 0 where a paste starts, 1
+/// where it ends, -1 for its `text`.
+pub fn reovim_paste_store(channel: u64, state: i32, text: &[u8], crlf: bool) {
+    let mode = mode_state();
     if mode & 8 != 0 {
         return;
     }
-    let redo = !retired::with_getchar_state(|s| s.block_redo);
+    let redo = !key_input::with(|keys| keys.redo_blocked);
     let record = reovim_base::editor_globals::reg_recording() != 0
         && channel & buffer_hf::internal_call_mask() == 0;
     if !redo && !record {
@@ -1760,43 +902,40 @@ export!(reovim_paste_store,(channel:u64,state:i32,text:crate::decoration::ApiStr
         };
         if redo {
             if state == 0 && mode & 16 == 0 {
-                reovim_ResetRedobuff();
+                reovim_reset_redobuff();
             }
-            append_char_to(host::BufferSlot::Redo, character);
+            key_input::with(|keys| keys.redo.append_character(character));
         }
         if record {
-            append_char_to(host::BufferSlot::Recorded, character);
+            key_input::with(|keys| keys.recorded.append_character(character));
         }
         return;
     }
-    let bytes = if text.size == 0 || text.data.is_null() {
-        &[][..]
-    } else {
-        core::slice::from_raw_parts(text.data, text.size)
-    };
-    emit_paste_chunks(bytes, crlf, |chunk| match chunk {
-        StuffChunk::Slice(chunk) => {
-            if redo {
-                append_bytes_to(host::BufferSlot::Redo, chunk);
+    key_input::with(|keys| {
+        emit_paste_chunks(text, crlf, |chunk| match chunk {
+            StuffChunk::Slice(bytes) => {
+                if redo {
+                    keys.redo.append(bytes);
+                }
+                if record {
+                    keys.recorded.append(bytes);
+                }
             }
-            if record {
-                append_bytes_to(host::BufferSlot::Recorded, chunk);
+            StuffChunk::Char(key) => {
+                if redo {
+                    keys.redo.append_key(key);
+                }
+                if record {
+                    keys.recorded.append_key(key);
+                }
             }
-        }
-        StuffChunk::Char(character) => {
-            if redo {
-                append_byte_to(host::BufferSlot::Redo, character);
-            }
-            if record {
-                append_byte_to(host::BufferSlot::Recorded, character);
-            }
-        }
+        });
     });
-});
-export!(safe reovim_paste_repeat,(count:i32)->(),h,{
+}
+pub fn reovim_paste_repeat(count: i32) {
     let mut line: Vec<u8> = Vec::with_capacity(32);
     let mut aborted = false;
-    host::no_mapping().add(1);
+    let keys_as_typed = MappingOff::enter();
     reovim_base::editor_globals::set_got_int(false);
     while !aborted {
         let mut byte = super::reader::reovim_vgetorpeek(true) as u8;
@@ -1822,11 +961,11 @@ export!(safe reovim_paste_repeat,(count:i32)->(),h,{
         }
         aborted = reovim_base::editor_globals::got_int();
     }
-    host::no_mapping().add(-1);
+    drop(keys_as_typed);
     if !aborted && count > 0 {
         host::paste_lines(&mut line, count);
     }
-});
+}
 /// Drain pending raw input bytes after an interrupt until input empties or a bare Ctrl-C arrives.
 fn drain_interrupted_input() {
     let mut discarded = [0u8; 154];
@@ -1843,14 +982,16 @@ fn drain_interrupted_input() {
     }
 }
 
-fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
+/// Reads typed keys, or the keys of a script, into `buf`: at most a third of it, as each may need
+/// an escape. Returns 0 when there are none or when the typeahead changed while it waited.
+pub(super) fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
     let mut length = 0;
     let mut escape = false;
-    let change = host::typebuf().with(|tb| tb.changed);
+    let change = typeahead_change();
     if wait == -1 || wait > 100 {
         host::flush_ui();
     }
-    if host::mode().get() != 8193 {
+    if mode_state() != 8193 {
         reovim_base::editor_globals::set_did_outofmem_msg(false);
         reovim_base::editor_globals::set_did_swapwrite_msg(false);
     }
@@ -1899,19 +1040,10 @@ fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
         return 0;
     }
     if length > 0 {
-        change_type();
+        count_typeahead_change();
     }
     fix_input_buffer_slice(buf, length)
 }
-
-export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
-    let slice = if buffer.is_null() || maximum < 0 {
-        &mut []
-    } else {
-        core::slice::from_raw_parts_mut(buffer, maximum as usize + 1)
-    };
-    inchar_slice(slice, wait)
-});
 
 /// Normalize keypad/Home/End keys and aliases in `vgetc`, clearing `mod_mask` when folded.
 fn normalize_vgetc_key(character: i32, mod_mask: &mut i32) -> i32 {
@@ -1942,20 +1074,24 @@ fn normalize_vgetc_key(character: i32, mod_mask: &mut i32) -> i32 {
     }
 }
 
-export!(safe reovim_vgetc,()->i32,h,{
+pub fn reovim_vgetc() -> i32 {
     if reovim_base::editor_globals::may_garbage_collect()
         && reovim_base::editor_globals::want_garbage_collect()
     {
         host::collect(false);
     }
     let mut character;
-    if reovim_can_get_old_char() {
-        let (ch, mods, mgrid, mrow, mcol) = retired::with_getchar_state(|s| s.unget.take());
-        character = ch;
-        reovim_base::editor_globals::set_mod_mask(mods);
-        reovim_base::editor_globals::set_mouse_grid(mgrid);
-        reovim_base::editor_globals::set_mouse_row(mrow);
-        reovim_base::editor_globals::set_mouse_col(mcol);
+    let ungot = key_input::with(|keys| {
+        let key = keys.ungot_key()?;
+        keys.ungot = None;
+        Some(key)
+    });
+    if let Some(key) = ungot {
+        character = key.character;
+        reovim_base::editor_globals::set_mod_mask(key.modifiers);
+        reovim_base::editor_globals::set_mouse_grid(key.mouse_grid);
+        reovim_base::editor_globals::set_mouse_row(key.mouse_row);
+        reovim_base::editor_globals::set_mouse_col(key.mouse_column);
     } else {
         reovim_base::editor_globals::set_mod_mask(0);
         reovim_base::editor_globals::set_vgetc_mod_mask(0);
@@ -1963,22 +1099,16 @@ export!(safe reovim_vgetc,()->i32,h,{
         retired::with_getchar_state(|s| s.last_recorded_len -= s.last_get_recorded);
         loop {
             let modified = reovim_base::editor_globals::mod_mask() != 0;
-            if modified {
-                host::no_mapping().add(1);
-                reovim_base::editor_globals::adjust_allow_keys(1);
-            }
+            let key_of_modifier = modified.then(UnmappedKeys::enter);
             character = super::reader::reovim_vgetorpeek(true);
-            if modified {
-                host::no_mapping().add(-1);
-                reovim_base::editor_globals::adjust_allow_keys(-1);
-            }
+            drop(key_of_modifier);
             if character == 128 {
                 let allow = reovim_base::editor_globals::allow_keys();
-                host::no_mapping().add(1);
+                let keys_as_typed = MappingOff::enter();
                 reovim_base::editor_globals::set_allow_keys(0);
                 let second = super::reader::reovim_vgetorpeek(true);
                 character = super::reader::reovim_vgetorpeek(true);
-                host::no_mapping().add(-1);
+                drop(keys_as_typed);
                 reovim_base::editor_globals::set_allow_keys(allow);
                 if second == 252 {
                     reovim_base::editor_globals::set_mod_mask(character);
@@ -1993,7 +1123,7 @@ export!(safe reovim_vgetc,()->i32,h,{
             };
             if length > 1 {
                 let mut encoded = [0u8; 7];
-                host::no_mapping().add(1);
+                let keys_as_typed = MappingOff::enter();
                 encoded[0] = character as u8;
                 for byte in encoded.iter_mut().take(length).skip(1) {
                     *byte = super::reader::reovim_vgetorpeek(true) as u8;
@@ -2002,13 +1132,13 @@ export!(safe reovim_vgetc,()->i32,h,{
                         super::reader::reovim_vgetorpeek(true);
                     }
                 }
-                host::no_mapping().add(-1);
+                drop(keys_as_typed);
                 character = crate::utf8::decode_with_length_slice(&encoded[..length]).1;
             }
-            if host::no_mapping().get() == 0
+            if !MappingOff::is_active()
                 && reovim_base::editor_globals::key_typed()
                 && reovim_base::editor_globals::mod_mask() == buffer_hf::modifier_flags()[0]
-                && host::mode().get() & 128 == 0
+                && mode_state() & 128 == 0
                 && !crate::cursor::mouse::reovim_is_mouse_key(character)
             {
                 reovim_base::editor_globals::set_mod_mask(0);
@@ -2049,37 +1179,53 @@ export!(safe reovim_vgetc,()->i32,h,{
         reovim_state_no_longer_safe(Some(c"key typed"));
     }
     character
-});
+}
 
-export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,allow_number:bool)->(),h,{
-    let mut allow_number = allow_number;
+/// `getchar()` and `getcharstr()`: `wait` is the first argument, `options` the second one when
+/// there is a first.
+fn getchar_common(
+    wait: &crate::value::Value,
+    options: Option<&crate::value::Value>,
+    result: &mut crate::value::Value,
+    mut allow_number: bool,
+) {
     let previous_error = reovim_base::editor_globals::called_emsg();
     let mut error = false;
     let mut simplify = true;
     let mut cursor = 0u8;
-    if (*arguments).kind != 0 && !crate::value::arg_check::ArgType::Dict.check_optional(&*arguments.add(1), 1) {
-        return;
-    }
-    if (*arguments).kind != 0 && (*arguments.add(1)).kind == 5 {
-        let dictionary = (*arguments.add(1)).dict_ptr();
-        if allow_number {
-            allow_number =
-                crate::value::reovim_tv_dict_get_bool(dictionary, c"number".as_ptr().cast(), 1)
-                    != 0;
-        } else if !crate::value::reovim_tv_dict_find(dictionary, c"number".as_ptr().cast(), -1)
-            .is_null()
-        {
-            host::invalid_number_option();
+    if let Some(options) = options {
+        if !crate::value::arg_check::ArgType::Dict.check_optional(options, 1) {
+            return;
         }
-        simplify =
-            crate::value::reovim_tv_dict_get_bool(dictionary, c"simplify".as_ptr().cast(), 1) != 0;
-        let setting = crate::input::complete::host::dictionary_string(dictionary.as_ref(), c"cursor", false);
-        if !setting.is_null() {
-            let text = CStr::from_ptr(setting.cast()).to_bytes();
-            if let Some(mode) = parse_getchar_cursor_option(text) {
-                cursor = mode;
-            } else {
-                host::invalid_cursor_option(CStr::from_ptr(setting.cast()));
+        if options.kind == 5 {
+            let dictionary = options.dict_ptr();
+            let flag = |name: &CStr| {
+                // SAFETY: a Dictionary value holds null or a live dictionary, and null is allowed.
+                unsafe {
+                    crate::value::reovim_tv_dict_get_bool(dictionary, name.as_ptr().cast(), 1) != 0
+                }
+            };
+            // SAFETY: as above.
+            let options = unsafe { dictionary.as_ref() };
+            // SAFETY: as above.
+            let number = unsafe {
+                crate::value::reovim_tv_dict_find(dictionary, c"number".as_ptr().cast(), -1)
+            };
+            if allow_number {
+                allow_number = flag(c"number");
+            } else if !number.is_null() {
+                host::invalid_number_option();
+            }
+            simplify = flag(c"simplify");
+            let setting =
+                crate::input::complete::host::dictionary_string(options, c"cursor", false);
+            if !setting.is_null() {
+                // SAFETY: a string that is not null ends with a NUL.
+                let setting = unsafe { CStr::from_ptr(setting.cast()) };
+                match parse_getchar_cursor_option(setting.to_bytes()) {
+                    Some(mode) => cursor = mode,
+                    None => host::invalid_cursor_option(setting),
+                }
             }
         }
     }
@@ -2089,8 +1235,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
     if cursor == b'h' {
         host::busy(true);
     }
-    host::no_mapping().add(1);
-    reovim_base::editor_globals::adjust_allow_keys(1);
+    let keys_as_typed = UnmappedKeys::enter();
     let _no_reduce = retired::NoReduceGuard::enter(!simplify);
     let number = loop {
         if cursor == b'm' || (cursor == 0 && reovim_base::editor_globals::msg_col() > 0) {
@@ -2099,24 +1244,22 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
                 reovim_base::editor_globals::msg_col(),
             );
         }
-        let number = if (*arguments).kind == 0
-            || (*arguments).as_number() == Some(-1)
-        {
+        let number = if wait.kind == 0 || wait.as_number() == Some(-1) {
             if !reovim_char_avail() {
                 host::flush_ui();
-                host::read_input(
-                    None,
-                    -1,
-                    host::typebuf().with(|tb| tb.changed),
-                    host::events().get(),
-                );
+                // SAFETY: this global is set at startup, on this thread.
+                let events = unsafe { *crate::input::state::state_hf::events() };
+                host::read_input(None, -1, typeahead_change(), events);
                 if super::os::reovim_input_available() == 0 && !super::state::main_queue_empty() {
                     super::state::reovim_state_handle_k_event();
                     continue;
                 }
             }
             reovim_safe_vgetc()
-        } else if crate::input::value_number_checked(arguments, &mut error) == 1 {
+        } else if unsafe {
+            // SAFETY: both are references.
+            crate::input::value_number_checked(wait, &mut error) == 1
+        } {
             reovim_vpeekc_any()
         } else if error || reovim_vpeekc_any() == 0 {
             0
@@ -2127,37 +1270,50 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
             break number;
         }
     };
-    host::no_mapping().add(-1);
-    reovim_base::editor_globals::adjust_allow_keys(-1);
+    drop(keys_as_typed);
     drop(_no_reduce);
     if cursor == b'h' {
         host::busy(false);
     }
     for variable in buffer_hf::mouse_variables() {
-        host::set_variable(variable, 0);
+        // SAFETY: `variable` is one of the `v:mouse_` variables.
+        unsafe { host::set_variable(variable, 0) };
     }
-    if number != 0 && (!allow_number || number < 0 || reovim_base::editor_globals::mod_mask() != 0) {
-        let (bytes, length) = encode_getchar_result(number, reovim_base::editor_globals::mod_mask());
-        let text = crate::input::allocate(length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(bytes.as_ptr(), text, length + 1);
-        (*result).set_payload(TypedPayload::Text(text));
+    if number != 0 && (!allow_number || number < 0 || reovim_base::editor_globals::mod_mask() != 0)
+    {
+        let (bytes, length) =
+            encode_getchar_result(number, reovim_base::editor_globals::mod_mask());
+        // SAFETY: the pointer and the length are those of a live array.
+        let text = unsafe {
+            crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), length).cast::<u8>()
+        };
+        result.set_payload(TypedPayload::Text(text));
         if crate::cursor::mouse::reovim_is_mouse_key(number) {
             let mut row = reovim_base::editor_globals::mouse_row();
             let mut column = reovim_base::editor_globals::mouse_col();
             let mut grid = reovim_base::editor_globals::mouse_grid();
             if row >= 0 && column >= 0 {
-                let window =
-                    crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid, &mut row, &mut column);
+                // SAFETY: the windows are live, and the rest are references.
+                let window = unsafe {
+                    crate::cursor::mouse::reovim_mouse_find_win_inner(
+                        &mut grid,
+                        &mut row,
+                        &mut column,
+                    )
+                };
                 if window.is_null() {
                     return;
                 }
                 let mut line = 0;
-                crate::cursor::mouse::reovim_mouse_comp_pos(
-                    window,
-                    &mut row,
-                    &mut column,
-                    &mut line,
-                );
+                // SAFETY: `window` was found above and is live.
+                unsafe {
+                    crate::cursor::mouse::reovim_mouse_comp_pos(
+                        window,
+                        &mut row,
+                        &mut column,
+                        &mut line,
+                    );
+                }
                 if let Some((zero_idx, win)) = crate::value::window::host::windows_live_iter()
                     .enumerate()
                     .find(|(_, w)| w.raw().as_ptr() == window.cast())
@@ -2170,25 +1326,37 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
                         i64::from(line),
                         i64::from(column + 1),
                     ]) {
-                        host::set_variable(variable, value);
+                        // SAFETY: as above.
+                        unsafe { host::set_variable(variable, value) };
                     }
                 }
             }
         }
     } else if !allow_number {
-        (*result).kind = 2;
+        result.kind = 2;
     } else {
-        (*result).set_number(number as i64);
+        result.set_number(number as i64);
     }
-});
-export!(reovim_f_getchar,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,true);});
-export!(reovim_f_getcharstr,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,false);});
-export!(reovim_f_getcharmod,(_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{(*result).set_number(reovim_base::editor_globals::mod_mask() as i64);});
+}
+/// # Safety
+/// `arguments` are those of a builtin function: the first one, which is unknown when there are none,
+/// and after it the second one or an unknown value. `result` is its result.
+pub unsafe fn getchar_builtin(
+    arguments: *mut crate::value::Value,
+    result: *mut crate::value::Value,
+    allow_number: bool,
+) {
+    // SAFETY: the caller's promise.
+    let (wait, options, result) = unsafe {
+        let wait = &*arguments;
+        let options = (wait.kind != 0).then(|| &*arguments.add(1));
+        (wait, options, &mut *result)
+    };
+    getchar_common(wait, options, result, allow_number);
+}
 
 pub use reovim_ins_char_typebuf as ins_char_typebuf;
 pub use reovim_map_execute_lua as map_execute_lua;
-pub use reovim_merge_modifiers as merge_modifiers;
-pub(crate) use reovim_open_scriptin as open_scriptin;
 pub use reovim_paste_repeat as paste_repeat;
 pub use reovim_ungetchars as ungetchars;
 pub(crate) use reovim_vgetc as vgetc;
@@ -2199,127 +1367,6 @@ pub mod retired;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn drain(buffer: &mut SafeInputBuffer) -> Vec<u8> {
-        core::iter::from_fn(|| buffer.read_byte(true)).collect()
-    }
-
-    #[test]
-    fn stuffed_text_is_read_before_the_text_that_was_waiting() {
-        let mut buffer = SafeInputBuffer::default();
-        buffer.append(b"outer");
-        assert_eq!(buffer.read_byte(true), Some(b'o'));
-        buffer.start_prepend();
-        buffer.append(b"in");
-        buffer.append(b"ner-");
-        assert_eq!(buffer.read_byte(false), Some(b'i'));
-        assert_eq!(buffer.read_byte(true), Some(b'i'));
-        buffer.start_prepend();
-        buffer.append(b"<");
-        assert_eq!(&*buffer.unread_bytes(), b"<nner-uter");
-        assert_eq!(drain(&mut buffer), b"<nner-uter");
-        assert!(buffer.is_empty());
-    }
-
-    #[test]
-    fn delete_tail_removes_only_unread_text_before_the_insertion_point() {
-        let mut buffer = SafeInputBuffer::default();
-        buffer.append(b"waiting");
-        buffer.start_prepend();
-        buffer.append(b"abc");
-        buffer.read_byte(true);
-        buffer.delete_tail(3);
-        assert_eq!(&*buffer.unread_bytes(), b"bcwaiting");
-        buffer.delete_tail(2);
-        assert_eq!(&*buffer.unread_bytes(), b"waiting");
-        buffer.append(b"x");
-        assert_eq!(drain(&mut buffer), b"xwaiting");
-    }
-
-    #[test]
-    fn a_buffer_that_is_never_read_empty_stays_small() {
-        let mut buffer = SafeInputBuffer::default();
-        buffer.append(b"ab");
-        for _ in 0..1000 {
-            buffer.append(b"c");
-            buffer.read_byte(true);
-        }
-        assert!(buffer.before.len() < 10);
-        assert_eq!(drain(&mut buffer), b"cc");
-    }
-
-    #[test]
-    fn format_number_buf_formats_and_truncates_with_nul() {
-        let mut buf = [0xAAu8; 16];
-        assert_eq!(host::format_number_buf(&mut buf, -42), 3);
-        assert_eq!(&buf[..4], b"-42\0");
-
-        let mut tiny = [0xAAu8; 3];
-        assert_eq!(host::format_number_buf(&mut tiny, 12345), 2);
-        assert_eq!(&tiny, b"12\0");
-
-        assert_eq!(host::format_number_buf(&mut [], 7), 0);
-    }
-
-    #[test]
-    fn fill_noremap_flags_and_adjust_counter_behavior() {
-        let mut flags = [9u8; 5];
-        fill_noremap_flags(&mut flags, -1);
-        assert_eq!(flags, [1, 1, 1, 1, 1]);
-
-        fill_noremap_flags(&mut flags, -2);
-        assert_eq!(flags, [2, 2, 2, 2, 2]);
-
-        fill_noremap_flags(&mut flags, -3);
-        assert_eq!(flags, [4, 0, 0, 0, 0]);
-
-        fill_noremap_flags(&mut flags, 2);
-        assert_eq!(flags, [1, 1, 0, 0, 0]);
-
-        assert_eq!(adjust_typebuf_counter(10, 2, 3), 7);
-        assert_eq!(adjust_typebuf_counter(4, 2, 3), 2);
-        assert_eq!(adjust_typebuf_counter(2, 2, 3), 2);
-    }
-
-    #[test]
-    fn typebuf_planes_mut_splice_write_and_delete_preserve_nul_and_flags() {
-        let mut old_bytes = [0u8; 24];
-        let mut old_noremap = [0u8; 24];
-        // Existing content "abcdef\0" at offset 4, length 6.
-        old_bytes[4..11].copy_from_slice(b"abcdef\0");
-        old_noremap[4..10].copy_from_slice(&[1, 2, 3, 4, 5, 6]);
-
-        let mut new_bytes = [0u8; 32];
-        let mut new_noremap = [0u8; 32];
-        let mut planes = TypebufPlanesMut {
-            bytes: &mut new_bytes,
-            noremap: &mut new_noremap,
-        };
-        planes.splice_from_old(TypebufSpliceSpec {
-            old_bytes: &old_bytes,
-            old_noremap: &old_noremap,
-            old_offset: 4,
-            old_len: 6,
-            insert_offset: 2,
-            inserted: b"XY",
-            new_offset: 6,
-        });
-        assert_eq!(&planes.bytes[6..15], b"abXYcdef\0");
-        assert_eq!(&planes.noremap[6..8], &[1, 2]);
-        assert_eq!(&planes.noremap[10..14], &[3, 4, 5, 6]);
-
-        // Delete 2 bytes at offset 3 ("Yc") while rebasing offset from 6 down to max_mapping=2.
-        let mut cur_off = 6i32;
-        planes.delete_range(&mut cur_off, 6, 3, 2, 2);
-        assert_eq!(cur_off, 2);
-        assert_eq!(&planes.bytes[2..9], b"abXdef\0");
-        assert_eq!(&planes.noremap[2..4], &[1, 2]);
-        assert_eq!(&planes.noremap[5..8], &[4, 5, 6]);
-
-        // Direct write_bytes_at updates a slice in place.
-        planes.write_bytes_at(3, b"ZZ");
-        assert_eq!(&planes.bytes[2..9], b"aZZdef\0");
-    }
 
     #[test]
     fn normalize_vgetc_key_resolves_home_end_modifiers_and_aliases() {
@@ -2347,44 +1394,6 @@ mod tests {
         let alias = buffer_hf::key_aliases()[0];
         assert_eq!(normalize_vgetc_key(alias[0], &mut mods), alias[1]);
         assert_eq!(normalize_vgetc_key(b'z' as i32, &mut mods), b'z' as i32);
-    }
-
-    #[test]
-    fn safe_input_buffer_append_prepend_read_and_delete_tail() {
-        let mut buf = EMPTY_BUFFER;
-        assert!(is_buffer_empty(&buf));
-        assert_eq!(read(&mut buf, false), 0);
-
-        append_bytes(&mut buf, b"abc");
-        assert!(!is_buffer_empty(&buf));
-        assert_eq!(read(&mut buf, false), i32::from(b'a'));
-        assert_eq!(read(&mut buf, true), i32::from(b'a'));
-        assert_eq!(read(&mut buf, false), i32::from(b'b'));
-
-        // Prepending inserts before remaining unread bytes ("bc") while preserving order.
-        if buf.index != 0 {
-            BUFFER_POOL.with_borrow_mut(|pool| {
-                if let Some(slot) = pool.get_mut(buf.index) {
-                    slot.start_prepend();
-                }
-            });
-        }
-        append_bytes(&mut buf, b"X");
-        append_bytes(&mut buf, b"Y");
-        assert_eq!(
-            contents_vec(&buf, 0, None).as_deref(),
-            Some(b"XYbc".as_slice())
-        );
-
-        delete_tail(&mut buf, 1);
-        assert_eq!(
-            contents_vec(&buf, 0, None).as_deref(),
-            Some(b"XYb".as_slice())
-        );
-
-        free(&mut buf);
-        assert!(is_buffer_empty(&buf));
-        assert_eq!(buf.index, 0);
     }
 
     #[test]

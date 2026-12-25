@@ -176,7 +176,7 @@ unsafe extern "C-unwind" fn getcmdkeycmd_wrap(
     indent: i32,
     do_concat: bool,
 ) -> *mut u8 {
-    unsafe { super::getcmdkeycmd(c, cookie, indent, do_concat) }
+    super::getcmdkeycmd(c, cookie, indent, do_concat)
 }
 
 thread_local! {

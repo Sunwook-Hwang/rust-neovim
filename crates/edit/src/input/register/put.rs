@@ -97,7 +97,7 @@ fn is_buffer_empty() -> bool {
 #[inline]
 fn stuff_ascii_readbuff(bytes: &[u8]) {
     for &b in bytes {
-        buffer::reovim_stuffcharReadbuff(i32::from(b));
+        buffer::reovim_stuff_char(i32::from(b));
     }
 }
 
@@ -674,12 +674,12 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
     );
     if flags & 8 != 0 {
         do_put_inner(95, None, direction, 1, 8);
-        buffer::reovim_stuffcharReadbuff(command);
+        buffer::reovim_stuff_char(command);
         while count > 0 {
             edit::text::reovim_stuff_inserted(0, 1, count != 1);
             if count != 1 {
                 stuff_ascii_readbuff(b"\n ");
-                buffer::reovim_stuffcharReadbuff(21);
+                buffer::reovim_stuff_char(21);
             }
             count -= 1;
         }
@@ -700,7 +700,7 @@ fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
             });
             let eof = line_count() == pos.line && past;
             if ve == 4 || ve == 8 || !(at_end || eof) {
-                buffer::reovim_stuffcharReadbuff(108);
+                buffer::reovim_stuff_char(108);
             }
         }
     } else if flags & 8 != 0 {

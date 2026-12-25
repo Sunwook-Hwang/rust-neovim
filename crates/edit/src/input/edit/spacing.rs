@@ -73,7 +73,7 @@ pub fn reovim_ins_tab() -> bool {
         reovim_base::editor_globals::set_did_si(false);
         reovim_base::editor_globals::set_can_si(false);
         reovim_base::editor_globals::set_can_si_back(false);
-        crate::input::buffer::reovim_AppendToRedobuff(c"\t".as_ptr().cast());
+        crate::input::buffer::append_to_redobuff(b"\t");
         let mut padding = if reovim_base::option_values::SMARTTAB.get() && in_indent {
             let width = shift();
             width - super::ui::reovim_get_nolist_virtcol() % width

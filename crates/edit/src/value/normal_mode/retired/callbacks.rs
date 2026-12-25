@@ -716,7 +716,7 @@ pub(in crate::value::normal_mode) fn suspend() {
     do_cmdline_cmd(c"st");
 }
 pub(in crate::value::normal_mode) fn redo(count: i32, old_redo: bool) -> bool {
-    start_redo(count, old_redo) != 0
+    start_redo(count, old_redo)
 }
 pub(in crate::value::normal_mode) fn read_select_register() {
     let _no_mapping = NoMappingGuard::enter();

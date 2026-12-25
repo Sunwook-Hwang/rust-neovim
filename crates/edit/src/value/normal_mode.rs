@@ -532,10 +532,7 @@ fn prep_redo_cmd(cap: &mut Command) {
     prep_redo(reg, cap.count, 0, cap.character, 0, 0, 0);
     if cap.composing_length > 0 {
         if let Ok(cstr) = core::ffi::CStr::from_bytes_until_nul(&cap.composing) {
-            // SAFETY: `cstr` is a valid NUL-terminated slice within `cap.composing`.
-            unsafe {
-                retired::AppendToRedobuff(cstr.as_ptr().cast());
-            }
+            crate::input::buffer::append_to_redobuff(cstr.to_bytes());
         }
     } else {
         retired::AppendCharToRedobuff(cap.next);
@@ -988,10 +985,7 @@ pub fn reovim_nv_optrans(cap: &mut Command) {
             retired::stuffnumReadbuff(cap.count);
         }
         let seq = translate_optrans_cmd(cap.character as u8);
-        // SAFETY: `seq` is a static NUL-terminated C string.
-        unsafe {
-            retired::stuffReadbuff(seq.as_ptr().cast());
-        }
+        crate::input::buffer::stuff_bytes(seq.to_bytes());
     }
     cap.operator_count = 0;
 }

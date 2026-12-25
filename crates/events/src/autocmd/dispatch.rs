@@ -92,18 +92,15 @@ pub fn reovim_autocmd_has_cursorhold() -> bool {
     cursorhold()
 }
 pub fn reovim_autocmd_trigger_cursorhold() -> bool {
-    // SAFETY: Reads main-thread `typebuf.tb_len`, completion, and real state globals.
-    unsafe {
-        if !reovim_base::editor_globals::did_cursorhold()
-            && cursorhold()
-            && reovim_base::editor_globals::reg_recording() == 0
-            && *TYPE_LENGTH == 0
-            && !super::retired::ins_compl_active()
-        {
-            should_trigger_cursorhold(false, true, 0, 0, false, super::retired::get_real_state())
-        } else {
-            false
-        }
+    if !reovim_base::editor_globals::did_cursorhold()
+        && cursorhold()
+        && reovim_base::editor_globals::reg_recording() == 0
+        && reovim_base::key_input::with(|keys| keys.typeahead.is_empty())
+        && !super::retired::ins_compl_active()
+    {
+        should_trigger_cursorhold(false, true, 0, 0, false, super::retired::get_real_state())
+    } else {
+        false
     }
 }
 pub fn reovim_autocmd_apply(
@@ -210,12 +207,6 @@ pub mod direct {
 
 // Compile-time values that replaced `DispatchHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&typebuf.tb_len`
-pub(crate) const TYPE_LENGTH: *const i32 = crate::startup::globals_retired::typebuf
-    .get()
-    .cast_const()
-    .wrapping_byte_add(crate::autocmd::retired::TYPEBUF_LEN)
-    .cast();
 /// `{EVENT_CURSORHOLD, EVENT_CURSORHOLDI, EVENT_TERMRESPONSE}`
 pub(crate) const EVENTS: [i32; 3] = [37, 38, 123];
 /// `MODE_NORMAL_BUSY`

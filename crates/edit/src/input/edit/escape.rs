@@ -26,7 +26,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
         }
         if !reovim_base::editor_globals::arrow_used() {
             if !matches!(command, 114 | 118) {
-                super::super::buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast());
+                super::super::buffer::append_to_redobuff(b"\x1b");
             }
             if *count > 0 {
                 super::super::os::reovim_line_breakcheck();
@@ -41,7 +41,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
                 }
                 super::super::buffer::reovim_start_redo_ins();
                 if matches!(command, 114 | 118) {
-                    super::super::buffer::reovim_stuffRedoReadbuff(c"\x1b".as_ptr().cast());
+                    super::super::buffer::stuff_repeated_bytes(b"\x1b");
                 }
                 reovim_base::editor_globals::adjust_redrawing_disabled(1);
                 super::with_edit_state(|s| s.escape_disabled = true);

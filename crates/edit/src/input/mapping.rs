@@ -2085,7 +2085,7 @@ fn prepare_abbr_trigger_char(character: i32) -> (bool, i32) {
 }
 
 export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->bool,h,{
-    if (*crate::input::buffer::buffer_hf::type_buffer()).no_abbreviation!=0 || (super::buffer::reovim_noremap_keys() && character!=CTRL_RBRACKET) || column<=0 {return false;}
+    if reovim_base::key_input::with(|keys| keys.typeahead.no_abbreviation()) != 0 || (super::buffer::reovim_noremap_keys() && character!=CTRL_RBRACKET) || column<=0 {return false;}
     let col_usize = column as usize;
     let min_usize = minimum.max(0) as usize;
     let line_slice = core::slice::from_raw_parts(line, col_usize);
@@ -2154,18 +2154,20 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
                 crate::input::free(escaped.cast());
             }
         }
-        typed[size]=0;super::buffer::reovim_ins_typebuf(typed.as_mut_ptr(),1,0,true,(*entry).silent!=0);
+        super::buffer::insert_typeahead(&typed[..size],1,0,true,(*entry).silent!=0);
     }
     // Expression evaluation may delete the mapping; retain only copied flags afterwards.
     let noremap=(*entry).noremap;let silent=(*entry).silent!=0;let expression=(*entry).expression!=0;
     let right=if expression {reovim_eval_map_expr(entry,character)} else {(*entry).text};
     if !right.is_null() {
-        super::buffer::reovim_ins_typebuf(right,noremap,0,true,silent);
-        (*crate::input::buffer::buffer_hf::type_buffer()).no_abbreviation+=CStr::from_ptr(right.cast()).count_bytes() as i32+size as i32+1;
+        let text=CStr::from_ptr(right.cast()).to_bytes();super::buffer::insert_typeahead(text,noremap,0,true,silent);
+        reovim_base::key_input::with(|keys| {
+            let length=keys.typeahead.no_abbreviation()+(text.len()+size) as i32+1;
+            keys.typeahead.set_no_abbreviation(length);
+        });
         if expression {crate::input::free(right.cast());}
     }
-    typed[0]=KEY_BS;typed[1]=0;
-    for _ in 0..characters {super::buffer::reovim_ins_typebuf(typed.as_mut_ptr(),1,0,true,silent);}
+    for _ in 0..characters {super::buffer::insert_typeahead(&[KEY_BS],1,0,true,silent);}
     true
 });
 

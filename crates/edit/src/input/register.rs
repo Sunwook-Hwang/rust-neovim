@@ -557,15 +557,12 @@ fn strip_continuation_prefix(line: &[u8]) -> Option<&[u8]> {
 }
 
 /// Encode `restart_edit` state into NUL-terminated key bytes for typeahead re-entry.
-fn reedit_typebuf_bytes(restart: i32) -> [u8; 3] {
-    let mut bytes = [0u8; 3];
-    if restart == 86 {
-        bytes[0] = b'g';
-        bytes[1] = b'R';
-    } else {
-        bytes[0] = if restart == 73 { b'i' } else { restart as u8 };
+fn reedit_typebuf_bytes(restart: i32) -> Vec<u8> {
+    match restart {
+        86 => b"gR".to_vec(),
+        73 => b"i".to_vec(),
+        _ => vec![restart as u8],
     }
-    bytes
 }
 
 pub fn reovim_valid_yank_reg(register: i32, writing: bool) -> bool {
@@ -869,27 +866,27 @@ export!(safe reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
         .map(|line| core::slice::from_raw_parts(line.data, line.size));
     xmalloc_cstr(&joined_register_lines(lines, (*register).motion == 1)).cast()
 });
-export!(safe reovim_put_reedit_in_typebuf,(silent:i32)->(),h,{
+pub fn reovim_put_reedit_in_typebuf(silent: i32) {
     let restart = reovim_base::editor_globals::restart_edit();
     if restart == 0 {
         return;
     }
-    let mut bytes = reedit_typebuf_bytes(restart);
-    if super::buffer::reovim_ins_typebuf(bytes.as_mut_ptr(), -1, 0, true, silent != 0) == 1 {
+    let bytes = reedit_typebuf_bytes(restart);
+    if super::buffer::insert_typeahead(&bytes, -1, 0, true, silent != 0) {
         reovim_base::editor_globals::set_restart_edit(0);
     }
-});
+}
 export!(reovim_put_in_typebuf,(text:*mut u8,escape:bool,colon:bool,silent:i32)->i32,h,{
     let mut result=1;
     reovim_put_reedit_in_typebuf(silent);
-    if colon {result=super::buffer::reovim_ins_typebuf(c"\n".as_ptr().cast_mut().cast(),-1,0,true,silent!=0);}
+    if colon {result=i32::from(super::buffer::insert_typeahead(b"\n",-1,0,true,silent!=0));}
     if result==1 {
         let value=if escape {crate::text_unicode::reovim_text_escape_keys(text,128,254,88,crate::options::retired::xmalloc)} else {text};
         result=if value.is_null() {0}
-            else {super::buffer::reovim_ins_typebuf(value,if escape {-1} else {0},0,true,silent!=0)};
+            else {i32::from(super::buffer::insert_typeahead(CStr::from_ptr(value.cast()).to_bytes(),if escape {-1} else {0},0,true,silent!=0))};
         if escape {crate::input::free(value.cast());}
     }
-    if colon && result==1 {result=super::buffer::reovim_ins_typebuf(c":".as_ptr().cast_mut().cast(),-1,0,true,silent!=0);}
+    if colon && result==1 {result=i32::from(super::buffer::insert_typeahead(b":",-1,0,true,silent!=0));}
     result
 });
 export!(reovim_execreg_line_continuation,(lines:*mut ApiString,index:*mut usize)->*mut u8,h,{
@@ -962,7 +959,7 @@ export!(safe reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->
     while index!=0 {
         index-=1;
         if ((*register).motion==1 || index<(*register).count-1 || add_newline!=0)
-            && super::buffer::reovim_ins_typebuf(c"\n".as_ptr().cast_mut().cast(),remap,0,true,silent!=0)==0 {return 0;}
+            && !super::buffer::insert_typeahead(b"\n",remap,0,true,silent!=0) {return 0;}
         let mut text=(*(*register).lines.add(index)).data;let mut allocated=false;
         if colon != 0 && index > 0 {
             let line = *(*register).lines.add(index);
@@ -974,9 +971,9 @@ export!(safe reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->
         }
         let escaped=crate::text_unicode::reovim_text_escape_keys(text,128,254,88,crate::options::retired::xmalloc);
         if allocated {crate::input::free(text.cast());}
-        let result=super::buffer::reovim_ins_typebuf(escaped,remap,0,true,silent!=0);
-        crate::input::free(escaped.cast());if result==0 {return 0;}
-        if colon!=0 && super::buffer::reovim_ins_typebuf(c":".as_ptr().cast_mut().cast(),remap,0,true,silent!=0)==0 {return 0;}
+        let fits=super::buffer::insert_typeahead(CStr::from_ptr(escaped.cast()).to_bytes(),remap,0,true,silent!=0);
+        crate::input::free(escaped.cast());if !fits {return 0;}
+        if colon!=0 && !super::buffer::insert_typeahead(b":",remap,0,true,silent!=0) {return 0;}
     }
     reovim_base::editor_globals::set_reg_executing(if name==0 {34} else {name});reovim_base::editor_globals::set_pending_end_reg_executing(0);1
 });
@@ -991,8 +988,10 @@ export!(safe reovim_do_record,(character:i32)->i32,h,{
 
     let mut saved = crate::input::empty_saved_event();
     let event=reovim_get_v_event(&mut saved);
-    let text=super::buffer::reovim_get_recorded();
-    if !text.is_null() {
+    let mut recorded=super::buffer::take_recorded();
+    recorded.push(0);
+    let text=recorded.as_mut_ptr();
+    {
         crate::text_unicode::reovim_text_unescape_keys(text,128,254,88);
         crate::value::reovim_tv_dict_add_str_len(event,c"regcontents".as_ptr().cast(),11,text,-1);
     }
@@ -1003,8 +1002,7 @@ export!(safe reovim_do_record,(character:i32)->i32,h,{
     host::recording_event(false);reovim_restore_v_event(event,&mut saved);
     reovim_base::editor_globals::set_reg_recorded(reovim_base::editor_globals::reg_recording());reovim_base::editor_globals::set_reg_recording(0);
     if reovim_base::option_values::CMDHEIGHT.get()==0 || host::ui_messages() {host::show_mode();} else {crate::message::msg_cstr(c"", 0);}
-    if text.is_null() {return 0;}
-    let previous=previous_reg_get();let result=reovim_stuff_yank(REG_STATE.with(|s| s.recording_name.get()),text);
+    let previous=previous_reg_get();let result=reovim_stuff_yank(REG_STATE.with(|s| s.recording_name.get()),duplicate(CStr::from_ptr(text.cast()).to_bytes()));
     previous_reg_set(previous);result
 });
 
@@ -1057,7 +1055,7 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
     let mut text=ptr::null_mut();let mut allocated=false;
     if reovim_get_spec_reg(name,&mut text,&mut allocated,true) {
         if text.is_null() {return 0;}
-        super::buffer::reovim_stuffescaped(text,literal);
+        super::buffer::stuff_escaped(CStr::from_ptr(text.cast()).to_bytes(),literal);
         if allocated {crate::input::free(text.cast());}return 1;
     }
     let register=if register.is_null() {reovim_get_yank_register(name,0)} else {register};
@@ -1073,12 +1071,12 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
                 if !super::edit::motion::reovim_oneright() {direction=1;}
                 *(*reg_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>()=position;
             }
-            super::buffer::reovim_AppendCharToRedobuff(18);
-            super::buffer::reovim_AppendCharToRedobuff(name);
+            super::buffer::reovim_append_char_to_redobuff(18);
+            super::buffer::reovim_append_char_to_redobuff(name);
             put::reovim_do_put(name,ptr::null_mut(),direction,1,2);
         } else {
-            super::buffer::reovim_stuffescaped((*(*register).lines.add(index)).data,literal);
-            if (*register).motion==1 || index<(*register).count-1 {super::buffer::reovim_stuffcharReadbuff(10);}
+            super::buffer::stuff_escaped(CStr::from_ptr((*(*register).lines.add(index)).data.cast()).to_bytes(),literal);
+            if (*register).motion==1 || index<(*register).count-1 {super::buffer::reovim_stuff_char(10);}
         }
         index+=1;
     }
@@ -1193,9 +1191,9 @@ mod tests {
 
     #[test]
     fn reedit_typebuf_bytes_encodings() {
-        assert_eq!(reedit_typebuf_bytes(86), [b'g', b'R', 0]);
-        assert_eq!(reedit_typebuf_bytes(73), [b'i', 0, 0]);
-        assert_eq!(reedit_typebuf_bytes(i32::from(b'a')), [b'a', 0, 0]);
+        assert_eq!(reedit_typebuf_bytes(86), b"gR");
+        assert_eq!(reedit_typebuf_bytes(73), b"i");
+        assert_eq!(reedit_typebuf_bytes(i32::from(b'a')), b"a");
     }
 
     #[test]

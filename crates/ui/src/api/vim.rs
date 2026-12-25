@@ -869,13 +869,13 @@ pub(crate) fn feedkeys(keys: String, mode: String, escape: bool) {
         if parsed.lowlevel {
             os::reovim_input_enqueue_raw(escaped, helpers::bytes(escaped).len());
         } else {
-            buffer::reovim_ins_typebuf(
-                escaped,
+            buffer::insert_typeahead(
+                helpers::bytes(escaped),
                 vim_hf::remap()[usize::from(!parsed.remap)],
                 if parsed.insert {
                     0
                 } else {
-                    (*crate::input::buffer::buffer_hf::type_buffer()).length
+                    reovim_base::key_input::with(|keys| keys.typeahead.len()) as usize
                 },
                 !parsed.typed,
                 false,
@@ -1430,13 +1430,18 @@ pub(crate) fn paste(
             crate::terminal::retired::c_terminal_set_streamed_paste(term, false);
         }
         if plan.store_start {
-            buffer::reovim_paste_store(id, 0, helpers::empty_string(), crlf);
+            buffer::reovim_paste_store(id, 0, &[], crlf);
         }
         if plan.store_chunk {
-            buffer::reovim_paste_store(id, -1, data, crlf);
+            let text = if data.size == 0 || data.data.is_null() {
+                &[]
+            } else {
+                core::slice::from_raw_parts(data.data.cast_const(), data.size)
+            };
+            buffer::reovim_paste_store(id, -1, text, crlf);
         }
         if plan.store_end {
-            buffer::reovim_paste_store(id, 1, helpers::empty_string(), crlf);
+            buffer::reovim_paste_store(id, 1, &[], crlf);
         }
         plan.result
     }

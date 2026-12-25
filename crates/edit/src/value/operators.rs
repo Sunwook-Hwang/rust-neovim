@@ -1928,22 +1928,17 @@ fn op_colon(oap: &mut OperatorArguments) {
     let start = oap.start;
     let end = oap.end;
     let op_type = oap.operation;
-    let stuff = |bytes: &[u8]| {
-        // SAFETY: `bytes` is a valid readable slice passed to `reovim_stuffReadbuffLen`.
-        unsafe {
-            crate::input::buffer::reovim_stuffReadbuffLen(bytes.as_ptr(), bytes.len() as isize);
-        }
-    };
+    let stuff = crate::input::buffer::stuff_bytes;
 
-    crate::input::buffer::reovim_stuffcharReadbuff(i32::from(b':'));
+    crate::input::buffer::reovim_stuff_char(i32::from(b':'));
     if oap.visual {
         stuff(b"'<,'>");
     } else {
         // Make the range look nice, so it can be repeated.
         if start.line == cur_line {
-            crate::input::buffer::reovim_stuffcharReadbuff(i32::from(b'.'));
+            crate::input::buffer::reovim_stuff_char(i32::from(b'.'));
         } else {
-            crate::input::buffer::reovim_stuffnumReadbuff(start.line);
+            crate::input::buffer::reovim_stuff_number(start.line);
         }
 
         // When using !! on a closed fold the range ".!" works best to operate
@@ -1952,20 +1947,20 @@ fn op_colon(oap: &mut OperatorArguments) {
             crate::fold::finish::closed_fold(start.line).map_or(start.line, |(_, last)| last);
         if end.line != start.line && end.line != end_of_start_fold {
             // Make it a range with the end line.
-            crate::input::buffer::reovim_stuffcharReadbuff(i32::from(b','));
+            crate::input::buffer::reovim_stuff_char(i32::from(b','));
             if end.line == cur_line {
-                crate::input::buffer::reovim_stuffcharReadbuff(i32::from(b'.'));
+                crate::input::buffer::reovim_stuff_char(i32::from(b'.'));
             } else if end.line == curbuf_live().line_count() {
-                crate::input::buffer::reovim_stuffcharReadbuff(i32::from(b'$'));
+                crate::input::buffer::reovim_stuff_char(i32::from(b'$'));
             } else if start.line == cur_line
                 // do not use ".+number" for a closed fold, it would count
                 // folded lines twice
                 && crate::fold::finish::closed_fold(end.line).is_none()
             {
                 stuff(b".+");
-                crate::input::buffer::reovim_stuffnumReadbuff(oap.line_count - 1);
+                crate::input::buffer::reovim_stuff_number(oap.line_count - 1);
             } else {
-                crate::input::buffer::reovim_stuffnumReadbuff(end.line);
+                crate::input::buffer::reovim_stuff_number(end.line);
             }
         }
     }
@@ -4712,7 +4707,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
 
             let beep_cancel = || {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(4096);
-                crate::input::buffer::reovim_CancelRedo();
+                crate::input::buffer::reovim_cancel_redo();
             };
             match oap.operation {
                 OP_LSHIFT | OP_RSHIFT => {
@@ -4804,9 +4799,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     if oap.operation == OP_FILTER {
                         // "!\r" goes to the redo buffer, or bangredo is set
                         if cpo_has(cpo::FILTER) {
-                            crate::input::buffer::retired::AppendToRedobuff(
-                                c"!\r".as_ptr().cast::<u8>(),
-                            );
+                            crate::input::buffer::append_to_redobuff(b"!\r");
                         } else {
                             reovim_base::editor_globals::set_bangredo(true);
                         }

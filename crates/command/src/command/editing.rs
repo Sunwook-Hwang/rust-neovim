@@ -202,7 +202,7 @@ pub fn reovim_do_exmode() {
         crate::message::msg_cstr(editing_error_text(0), 0);
         while reovim_base::editor_globals::exmode_active() {
             if reovim_base::editor_globals::ex_normal_busy() > 0
-                && (*normal_native::type_buffer()).length == 0
+                && reovim_base::key_input::with(|keys| keys.typeahead.is_empty())
             {
                 reovim_base::editor_globals::set_exmode_active(false);
                 break;
@@ -414,7 +414,8 @@ pub(crate) fn edit_command(e: &mut ExCommand<'_>, old: *mut c_void) {
 fn visit_in_normal_mode(e: &mut ExCommand<'_>) {
     if !e.nextcmd.is_null() {
         // SAFETY: The next command is NUL-terminated text.
-        unsafe { super::ex_docmd_retired::stuffReadbuff(e.nextcmd) };
+        let next = unsafe { core::ffi::CStr::from_ptr(e.nextcmd.cast()) };
+        reovim_base::key_input::with(|keys| keys.stuffed.append(next.to_bytes()));
         e.set_next_in_arg(None);
     }
     let disabled = reovim_base::editor_globals::redrawing_disabled();

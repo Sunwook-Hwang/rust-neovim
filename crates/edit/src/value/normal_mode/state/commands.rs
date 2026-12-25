@@ -5,7 +5,7 @@ fn read_composing(s: &mut NormalState) {
     // SAFETY: Single-threaded editor runtime; typebuf, arabic/bidi globals, and UTF-8 tables
     // are initialized, and `s.ca.composing` bounds are checked before writing.
     unsafe {
-        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+        let mapped_keys = reovim_base::live_state::MappingBack::enter();
         let mut state = 0;
         let mut previous = s.ca.next;
         loop {
@@ -48,7 +48,7 @@ fn read_composing(s: &mut NormalState) {
             previous = s.c;
         }
         s.ca.composing[s.ca.composing_length as usize] = 0;
-        *crate::input::buffer::buffer_hf::no_mapping() += 1;
+        drop(mapped_keys);
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
         buffer::reovim_gotchars_ignore();
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
@@ -59,7 +59,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
     // SAFETY: Single-threaded editor runtime; mapping globals, `NV_CMDS` at `s.idx`,
     // `curbuf`, and input buffers are initialized.
     unsafe {
-        *crate::input::buffer::buffer_hf::no_mapping() += 1;
+        let keys_as_typed = reovim_base::live_state::MappingOff::enter();
         reovim_base::editor_globals::adjust_allow_keys(1);
         reovim_base::editor_globals::set_did_cursorhold(true);
         let g = s.ca.character == i32::from(b'g');
@@ -93,14 +93,14 @@ fn normal_get_additional_char(s: &mut NormalState) {
                 >::new(
                     crate::input::digraph::retired::B_P_IMINSERT
                 )) == 1;
+            let mapped_keys = mapped.then(reovim_base::live_state::MappingBack::enter);
             if mapped {
-                *crate::input::buffer::buffer_hf::no_mapping() -= 1;
                 reovim_base::editor_globals::adjust_allow_keys(-1);
                 *crate::value::normal_mode::host::state() = if replace { 0x120 } else { 0x20 };
             }
             *key = buffer::reovim_plain_vgetc();
+            drop(mapped_keys);
             if mapped {
-                *crate::input::buffer::buffer_hf::no_mapping() += 1;
                 reovim_base::editor_globals::adjust_allow_keys(1);
             }
             *crate::value::normal_mode::host::state() = 0x1001;
@@ -154,7 +154,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
                 read_composing(s);
             }
         }
-        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+        drop(keys_as_typed);
         reovim_base::editor_globals::adjust_allow_keys(-1);
     }
 }

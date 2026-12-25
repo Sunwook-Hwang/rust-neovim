@@ -60,55 +60,6 @@ pub struct ExtendedMark {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct InputBlock {
-    pub next: *mut InputBlock,
-    pub length: usize,
-    pub string: [u8; 1],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct InputBuffer {
-    pub first: InputBlock,
-    pub current: *mut InputBlock,
-    pub index: usize,
-    pub space: usize,
-    pub create_block: bool,
-}
-
-#[repr(C)]
-pub struct SavedRedo {
-    pub redo: InputBuffer,
-    pub old: InputBuffer,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct TypeBuffer {
-    pub bytes: *mut u8,
-    pub noremap: *mut u8,
-    pub capacity: i32,
-    pub offset: i32,
-    pub length: i32,
-    pub mapped: i32,
-    pub silent: i32,
-    pub no_abbreviation: i32,
-    pub changed: i32,
-}
-
-#[repr(C)]
-pub struct SavedTypeahead {
-    pub type_buffer: TypeBuffer,
-    pub valid: bool,
-    pub old_character: i32,
-    pub old_modifiers: i32,
-    pub read_one: InputBuffer,
-    pub read_two: InputBuffer,
-    pub input: OptionString,
-}
-
-#[repr(C)]
 pub struct OperatorArguments {
     pub operation: i32,
     pub register: i32,

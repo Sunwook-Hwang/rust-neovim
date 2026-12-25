@@ -64,7 +64,7 @@ fn open_fold_at_cursor() {
 fn leave_text(end: InsertEnd, end_change: bool, key: i32) {
     arrow::start_arrow_with_change(end, end_change);
     if !end_change {
-        super::super::buffer::reovim_AppendCharToRedobuff(key);
+        super::super::buffer::reovim_append_char_to_redobuff(key);
     }
 }
 fn takes_undo_sync() -> bool {
