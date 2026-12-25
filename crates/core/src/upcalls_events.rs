@@ -15,7 +15,7 @@ use core::ffi::c_void;
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_autocmd_init();
     pub fn reovim_upcall_ev_ac_autocmd_free_all_mem();
-    pub fn reovim_upcall_ev_ac_aucmd_del_for_event_and_group(event: i32, group: i32);
+    pub safe fn reovim_upcall_ev_ac_aucmd_del_for_event_and_group(event: i32, group: i32);
     pub fn reovim_upcall_ev_ac_au_get_autocmds_for_event(event: i32) -> *mut Commands;
     pub fn reovim_upcall_ev_ac_aubuflocal_remove(buf: *mut c_void);
     pub fn reovim_upcall_ev_ac_augroup_add(name: *const u8) -> i32;

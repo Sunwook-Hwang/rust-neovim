@@ -23,8 +23,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool;
 
     // --- search::patterns ---
-    pub fn reovim_upcall_l3_save_search_patterns();
-    pub fn reovim_upcall_l3_restore_search_patterns();
+    pub safe fn reovim_upcall_l3_save_search_patterns();
+    pub safe fn reovim_upcall_l3_restore_search_patterns();
     pub safe fn reovim_upcall_l3_last_search_pattern() -> *mut u8;
     pub safe fn reovim_upcall_l3_last_search_pattern_len() -> usize;
     pub safe fn reovim_upcall_l3_search_was_last_used() -> bool;
@@ -32,7 +32,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_search_pattern_cleared(substitute: bool) -> bool;
     pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
-    pub fn reovim_upcall_l3_showmatch(c: i32);
+    pub safe fn reovim_upcall_l3_showmatch(c: i32);
     pub fn reovim_upcall_l3_find_pattern_in_path(
         pattern: *mut u8,
         direction: i32,
@@ -57,7 +57,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_compile_cap(s: *mut c_void) -> *const u8;
     pub safe fn reovim_upcall_l3_spell_table_init();
     pub safe fn reovim_upcall_l3_spell_check_msm() -> i32;
-    pub fn reovim_upcall_l3_spell_check_sps() -> i32;
+    pub safe fn reovim_upcall_l3_spell_check_sps() -> i32;
     pub fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l3_spell_delete_wordlist();
     pub fn reovim_upcall_l3_parse_spelllang(wp: *mut c_void) -> *mut u8;

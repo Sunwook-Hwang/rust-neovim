@@ -34,7 +34,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_add_to_showcmd(a: N) -> B;
     pub fn reovim_upcall_l5i_nm_check_text_or_curbuf_locked(a: V) -> B;
     pub safe fn reovim_upcall_l5i_nm_do_nv_ident(a: N, b: N);
-    pub fn reovim_upcall_l5i_nm_cursor_line_len() -> N;
+    pub safe fn reovim_upcall_l5i_nm_cursor_line_len() -> N;
     pub safe fn reovim_upcall_l5i_buf_beep_flush();
     pub safe fn reovim_upcall_l5i_buf_stuff_empty() -> B;
     pub safe fn reovim_upcall_l5i_buf_stuffchar_readbuff(a: N);
@@ -157,12 +157,12 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_reg_get_yank(a: N, b: N) -> V;
     pub safe fn reovim_upcall_l5i_reg_op_set_previous(a: i8) -> B;
     pub safe fn reovim_upcall_l5i_edit_beginline(a: N);
-    pub fn reovim_upcall_l5i_edit_get_literal(a: B) -> N;
-    pub fn reovim_upcall_l5i_edit_has_event(a: N) -> B;
-    pub fn reovim_upcall_l5i_edit_free_last_insert();
+    pub safe fn reovim_upcall_l5i_edit_get_literal(a: B) -> N;
+    pub safe fn reovim_upcall_l5i_edit_has_event(a: N) -> B;
+    pub safe fn reovim_upcall_l5i_edit_free_last_insert();
     pub fn reovim_upcall_l5i_edit_prompt_text() -> *mut u8;
     pub fn reovim_upcall_l5i_edit_replace_push(a: *mut u8, b: usize);
-    pub fn reovim_upcall_l5i_edit_replace_push_nul();
+    pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
     pub fn reovim_upcall_l5i_edit_buf_prompt_text(a: CV) -> *mut u8;
     pub fn reovim_upcall_l5i_edit_cursor_down_inner(a: V, b: N, c: B);
     pub fn reovim_upcall_l5i_edit_cursor_up_inner(a: V, b: N, c: B);
@@ -175,7 +175,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_st_get_mode(a: *mut u8);
     pub fn reovim_upcall_l5i_tui_input_timeout(a: V);
     pub fn reovim_upcall_l5i_tui_bg_query_timeout(a: V);
-    pub fn reovim_upcall_l5i_st_get_was_safe_state() -> B;
+    pub safe fn reovim_upcall_l5i_st_get_was_safe_state() -> B;
     pub fn reovim_upcall_l5i_h_get_history_arg(a: &reovim_base::expand::Expand, b: N) -> *mut u8;
 }
 

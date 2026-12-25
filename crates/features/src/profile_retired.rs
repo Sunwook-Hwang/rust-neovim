@@ -179,8 +179,7 @@ pub(crate) fn reovim_profile_not_open(name: &core::ffi::CStr) {
     );
 }
 pub(crate) fn reovim_profile_set_flag(value: i64) {
-    // SAFETY: Main-thread v:profiling variable update.
-    unsafe { set_vim_var_nr(VV_PROFILING, value) }
+    set_vim_var_nr(VV_PROFILING, value)
 }
 pub(crate) fn reovim_profile_error(message: &core::ffi::CStr) {
     crate::message::emsg_cstr(message);

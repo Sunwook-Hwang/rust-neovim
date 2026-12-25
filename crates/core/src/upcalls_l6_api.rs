@@ -87,9 +87,9 @@ unsafe extern "C-unwind" {
         hl_name: bool,
         arena: A,
     ) -> Array;
-    pub fn reovim_upcall_l6a_handle_nvim_get_mode() -> Option<Dispatch>;
-    pub fn reovim_upcall_l6a_handle_nvim_paste() -> Option<Dispatch>;
-    pub fn reovim_upcall_l6a_handle_nvim_ui_try_resize() -> Option<Dispatch>;
+    pub safe fn reovim_upcall_l6a_handle_nvim_get_mode() -> Option<Dispatch>;
+    pub safe fn reovim_upcall_l6a_handle_nvim_paste() -> Option<Dispatch>;
+    pub safe fn reovim_upcall_l6a_handle_nvim_ui_try_resize() -> Option<Dispatch>;
     pub fn reovim_upcall_l6a_hl_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
     pub fn reovim_upcall_l6a_hl_cterm_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
     pub fn reovim_upcall_l6a_api_clear_error(err: E);
@@ -117,7 +117,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_reovim_api_direct_api_free_array(value: Array);
     pub fn reovim_upcall_l6a_reovim_api_direct_api_free_object(value: Object);
     pub fn reovim_upcall_l6a_reovim_api_direct_api_free_string(value: String);
-    pub fn reovim_upcall_l6a_reovim_api_direct_api_set_sctx(id: u64) -> ScriptContext;
+    pub safe fn reovim_upcall_l6a_reovim_api_direct_api_set_sctx(id: u64) -> ScriptContext;
     pub fn reovim_upcall_l6a_reovim_api_direct_arena_array(arena: A, size: usize) -> Array;
     pub fn reovim_upcall_l6a_reovim_api_direct_arena_dict(arena: A, size: usize) -> Dict;
     pub fn reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(
@@ -241,8 +241,8 @@ unsafe extern "C-unwind" {
         kind: i32,
         text: *const u8,
     );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error(
         error: E,
         kind: i32,
@@ -265,7 +265,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter(state: V);
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave(state: V, error: E);
     pub fn reovim_upcall_l6a_remote_ui_hl_group_set(ui: V, name: String, id: i64);
-    pub fn reovim_upcall_l6a_remote_ui_wait_for_attach();
+    pub safe fn reovim_upcall_l6a_remote_ui_wait_for_attach();
     pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(value: *mut u8, e: E) -> bool;
     pub safe fn reovim_upcall_l6a_dump_dispatch_stats();
 }

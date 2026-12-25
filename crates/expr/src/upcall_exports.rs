@@ -20,6 +20,12 @@ type CV = *const c_void;
 type U = *const u8;
 
 macro_rules! e {
+    (safe $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+            $body
+        }
+    };
     ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
         e!("C-unwind" $n, ($($a: $t),*) $(-> $r)?, $body);
     };
@@ -38,7 +44,7 @@ pub extern "C-unwind" fn reovim_upcall_l4e_x_get_copy_id() -> N {
     ee::next_copy_id()
 }
 
-e!(reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
+e!(safe reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
 e!(reovim_upcall_l4e_x_tv_dict2list, (args: *mut Tv, ret: *mut Tv, what: N), ex::reovim_tv_dict2list(args, ret, what));
 e!(reovim_upcall_l4e_x_encode_tv2string, (tv: *mut Tv, len: *mut usize) -> *mut u8, ep::reovim_encode_tv2string(tv, len));
 e!(reovim_upcall_l4e_x_partial_name, (partial: *mut Partial) -> *mut u8, ee::reovim_partial_name(partial));
@@ -121,8 +127,8 @@ mod c6b {
 
     use crate::value::expression::text::{self as et, retired as etr};
     e!(reovim_upcall_l4e_t_chartab, () -> U, etr::reovim_chartab());
-    e!(reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::vim_isprintc(a));
-    e!(reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, et::is_word_char(a));
+    e!(safe reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::vim_isprintc(a));
+    e!(safe reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, et::is_word_char(a));
     e!(reovim_upcall_l4e_t_vim_iswordp, (a: U) -> B, et::is_word_char(crate::utf8::reovim_utf_ptr2char(a)));
     e!(reovim_upcall_l4e_t_vim_iswordp_buf, (a: U, b: V) -> B, et::reovim_vim_iswordp_buf(a, b));
     e!(reovim_upcall_l4e_t_ptr2cells, (a: U) -> N, et::reovim_ptr2cells(a));
@@ -140,7 +146,7 @@ mod c6b {
     e!(reovim_upcall_l4e_t_backslash_halve_save, (a: U) -> *mut u8, etr::backslash_halve_save(a));
     e!(reovim_upcall_l4e_t_vim_strsize, (a: U) -> N, etr::vim_strnsize(a, N::MAX));
     e!(reovim_upcall_l4e_t_vim_strnsize, (a: U, b: N) -> N, etr::vim_strnsize(a, b));
-    e!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, et::cursor_line_white_columns());
+    e!(safe reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, et::cursor_line_white_columns());
     #[unsafe(no_mangle)]
     pub extern "C-unwind" fn reovim_upcall_l4e_t_buf_init_chartab(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
@@ -159,21 +165,21 @@ mod c6b {
     e!(reovim_upcall_l4e_t_transchar_buf, () -> *mut u8, et::translate_buf());
     e!(reovim_upcall_l4e_t_chartab_init, () -> B, *et::initialized());
     use crate::value::expression::evaluator::{parser as ep2, vars as ev};
-    e!(reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
+    e!(safe reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
     e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, ev::get_vim_var_str(a));
     e!("Rust" reovim_upcall_l4e_v_get_list, (a: N) -> *mut crate::value::List, ev::get_vim_var_list(a));
-    e!(reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
+    e!(safe reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
     e!(reovim_upcall_l4e_v_set_str, (a: N, b: U, c: isize), ev::retired::set_vim_var_string(a, b, c));
-    e!(reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::set_vim_type(a, b));
+    e!(safe reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::set_vim_type(a, b));
     e!(reovim_upcall_l4e_v_set_tv, (a: N, b: *mut crate::value::Value), ev::set_vim_value(a, &*b));
-    e!(reovim_upcall_l4e_v_set_char, (a: N), ev::set_vim_char(a));
+    e!(safe reovim_upcall_l4e_v_set_char, (a: N), ev::set_vim_char(a));
     e!(reovim_upcall_l4e_v_clear, (a: *mut crate::hashtab::HashTable), ee::reovim_vars_clear_ext(a, true));
     e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), false));
     e!(reovim_upcall_l4e_v_patch, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), true));
     e!(reovim_upcall_l4e_v_charconvert, (a: U, b: U, c: U, d: U) -> N, i32::from(ev::charconvert(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast()), CStr::from_ptr(c.cast()), CStr::from_ptr(d.cast()))));
     e!(reovim_upcall_l4e_v_get_var_value, (a: U) -> *mut u8, ev::variable_text(CStr::from_ptr(a.cast())));
     e!(
-        reovim_upcall_l4e_v_reset_options,
+        safe reovim_upcall_l4e_v_reset_options,
         (),
         ev::reset_option_variables()
     );
@@ -243,36 +249,36 @@ mod c6b {
     e!(reovim_upcall_l4e_e_eval_foldtext, (a: CV, b: V), ep2::reovim_eval_foldtext(a, b));
     e!(reovim_upcall_l4e_e_eval_has_provider, (a: U, b: B) -> B, ee::provider::direct::eval_has_provider(a, b));
     e!(
-        reovim_upcall_l4e_e_eval_init,
+        safe reovim_upcall_l4e_e_eval_init,
         (),
         ee::lifecycle::eval_init()
     );
     e!(reovim_upcall_l4e_e_eval_to_string, (a: V, b: B, c: B) -> V, ee::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(a.cast()), b, c).cast());
     e!(reovim_upcall_l4e_e_eval_to_string_safe, (a: V, b: B, c: B) -> V, ep2::reovim_eval_to_string_safe(a.cast(), b, c).cast());
-    e!(reovim_upcall_l4e_e_get_echo_hl_id, () -> N, ee::message::get_echo_hl_id());
-    e!(reovim_upcall_l4e_e_last_set_msg, (a: ScriptContext), ee::message::last_set_msg(a));
+    e!(safe reovim_upcall_l4e_e_get_echo_hl_id, () -> N, ee::message::get_echo_hl_id());
+    e!(safe reovim_upcall_l4e_e_last_set_msg, (a: ScriptContext), ee::message::last_set_msg(a));
     e!(reovim_upcall_l4e_e_set_argv_var, (a: V, b: N), ee::lifecycle::set_argv_var(if a.is_null() || b <= 0 { &[] } else { core::slice::from_raw_parts(a.cast::<*mut u8>(), b as usize) }));
     e!(reovim_upcall_l4e_e_set_context_for_expr, (a: V, b: V, c: N), ee::completion::reovim_expression_context(a.cast(), b.cast(), c));
     e!(
-        reovim_upcall_l4e_e_timer_teardown,
+        safe reovim_upcall_l4e_e_timer_teardown,
         (),
         ee::timer::reovim_timer_teardown()
     );
-    e!(reovim_upcall_l4e_e_gc_collect, (a: B) -> B, ee::gc::collect(a));
+    e!(safe reovim_upcall_l4e_e_gc_collect, (a: B) -> B, ee::gc::collect(a));
     e!(reovim_upcall_l4e_e_gc_item, (a: *mut Tv, b: N, c: V, d: V) -> B, ee::gc::reovim_gc_item(&*a, b, c.cast::<*mut ee::gc::HashStack>().as_mut(), d.cast::<*mut ee::gc::ListStack>().as_mut()));
-    e!(reovim_upcall_l4e_e_set_reg_var, (a: N), ep2::direct::set_reg_var(a));
+    e!(safe reovim_upcall_l4e_e_set_reg_var, (a: N), ep2::direct::set_reg_var(a));
     e!(
-        reovim_upcall_l4e_e_dump_userfunc_stats,
+        safe reovim_upcall_l4e_e_dump_userfunc_stats,
         (),
         ee::userfunc::dump_userfunc_stats()
     );
     e!(
-        reovim_upcall_l4e_e_invoke_all_defer,
+        safe reovim_upcall_l4e_e_invoke_all_defer,
         (),
         ee::userfunc::invoke_all_defer_native()
     );
     e!(reovim_upcall_l4e_e_user_add_defer, (a: *mut u8, b: N, c: *mut Tv), ee::userfunc::reovim_user_add_defer(a, b, c));
-    e!(reovim_upcall_l4e_e_user_can_add_defer, () -> B, ee::userfunc::reovim_user_can_add_defer());
+    e!(safe reovim_upcall_l4e_e_user_can_add_defer, () -> B, ee::userfunc::reovim_user_can_add_defer());
     e!(reovim_upcall_l4e_e_user_get_scriptlocal_funcname, (a: *mut u8) -> *mut u8, ee::userfunc::reovim_user_get_scriptlocal_funcname(a));
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr) {

@@ -33,7 +33,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_grid_line_start(p0: W, p1: i32);
     pub safe fn reovim_upcall_l6g_grid_line_flush();
     pub safe fn reovim_upcall_l6g_grid_line_flush_if_valid_row();
-    pub fn reovim_upcall_l6g_grid_line_fill(p0: i32, p1: i32, p2: u32, p3: i32) -> i32;
+    pub safe fn reovim_upcall_l6g_grid_line_fill(p0: i32, p1: i32, p2: u32, p3: i32) -> i32;
     pub safe fn reovim_upcall_l6g_grid_line_put_schar(p0: i32, p1: u32, p2: i32);
     pub fn reovim_upcall_l6g_grid_line_puts(p0: i32, p1: *const u8, p2: i32, p3: i32) -> i32;
     pub safe fn reovim_upcall_l6g_grid_line_mirror(p0: i32);
@@ -47,8 +47,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_schar_from_str(p0: *const u8) -> u32;
     pub fn reovim_upcall_l6g_schar_from_buf(p0: *const u8, p1: usize) -> u32;
     pub fn reovim_upcall_l6g_schar_get(p0: *mut u8, p1: u32) -> usize;
-    pub fn reovim_upcall_l6g_schar_high(p0: u32) -> bool;
-    pub fn reovim_upcall_l6g_schar_get_first_codepoint(p0: u32) -> i32;
+    pub safe fn reovim_upcall_l6g_schar_high(p0: u32) -> bool;
+    pub safe fn reovim_upcall_l6g_schar_get_first_codepoint(p0: u32) -> i32;
     pub fn reovim_upcall_l6g_ui_comp_remove_grid(p0: G);
     pub fn reovim_upcall_l6g_ui_comp_put_grid(
         p0: G,
@@ -59,7 +59,7 @@ unsafe extern "C-unwind" {
         p5: bool,
         p6: bool,
     ) -> bool;
-    pub fn reovim_upcall_l6g_ui_comp_layers_adjust(p0: usize, p1: bool);
+    pub safe fn reovim_upcall_l6g_ui_comp_layers_adjust(p0: usize, p1: bool);
     pub fn reovim_upcall_l6g_ui_comp_mouse_focus(p0: i32, p1: i32) -> G;
     pub fn reovim_upcall_l6g_ui_comp_get_grid_at_coord(p0: i32, p1: i32) -> G;
     pub fn reovim_upcall_l6g_stl_string_width(p0: *const u8) -> i32;
@@ -84,13 +84,13 @@ unsafe extern "C-unwind" {
         p11: V,
     ) -> i32;
     pub safe fn reovim_upcall_l6g_pum_visible() -> bool;
-    pub fn reovim_upcall_l6g_pum_drawn() -> bool;
+    pub safe fn reovim_upcall_l6g_pum_drawn() -> bool;
     pub fn reovim_upcall_l6g_pum_get_height() -> i32;
     pub fn reovim_upcall_l6g_pum_clear();
-    pub fn reovim_upcall_l6g_pum_check_clear();
+    pub safe fn reovim_upcall_l6g_pum_check_clear();
     pub fn reovim_upcall_l6g_pum_undisplay(p0: bool);
-    pub fn reovim_upcall_l6g_pum_ui_flush();
-    pub fn reovim_upcall_l6g_pum_redraw();
+    pub safe fn reovim_upcall_l6g_pum_ui_flush();
+    pub safe fn reovim_upcall_l6g_pum_redraw();
     pub fn reovim_upcall_l6g_pum_display(p0: V, p1: i32, p2: i32, p3: bool, p4: i32);
     pub fn reovim_upcall_l6g_pum_set_event_info(p0: *mut Dict);
     pub fn reovim_upcall_l6g_pum_make_popup(p0: *const u8, p1: i32);

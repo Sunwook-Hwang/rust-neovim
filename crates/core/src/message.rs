@@ -2788,8 +2788,7 @@ fn start() {
         reovim_base::editor_globals::set_need_fileinfo(false);
     }
     if reovim_base::editor_globals::need_highlight_changed() {
-        // SAFETY: Main-thread highlight-group change notification upcall.
-        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed() };
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
     }
     if reovim_base::editor_globals::need_clr_eos()
         || (host::command_height_val() == 0 && reovim_base::editor_globals::redrawing_cmdline())
@@ -5536,8 +5535,7 @@ pub mod host {
         if highlight == 0 {
             return 0;
         }
-        // SAFETY: Main-thread highlight lookup upcall (`hg_syn_id2attr`).
-        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(highlight) }
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(highlight)
     }
 
     #[inline]

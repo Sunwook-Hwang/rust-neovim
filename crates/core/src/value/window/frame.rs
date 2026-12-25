@@ -2887,11 +2887,8 @@ fn win_ui_flush(validate: bool) {
         }
         tab = live_tab.next();
     }
-    // SAFETY: Main-thread popup and message UI flushes.
-    unsafe {
-        super::host::popup_flush();
-        super::host::message_flush();
-    }
+    super::host::popup_flush();
+    super::host::message_flush();
 }
 export!(safe reovim_win_ui_flush,win_ui_flush,(validate:bool)->());
 

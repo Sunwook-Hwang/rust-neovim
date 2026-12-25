@@ -931,8 +931,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn deleted_lines(count: i32) {
-        // SAFETY: Updates marks/folds for `count` deleted lines in the current buffer on the main thread.
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_line_marks(1, count, true) }
+        crate::upcalls_l2_storage::reovim_upcall_l2s_change_line_marks(1, count, true)
     }
     #[inline]
     pub(crate) fn unchanged_buffer(buffer: reovim_base::typed_refs::LiveBuffer<'_>) {
@@ -966,8 +965,7 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_storage_preserve as write_preserve;
     #[inline]
     pub(crate) fn sync_undo() {
-        // SAFETY: Synchronizes the current buffer's undo tree on the editor main thread.
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(false) }
+        crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(false)
     }
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_clear_and_free as clear_buffer_undo;
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_save_number as write_undo_save_number;

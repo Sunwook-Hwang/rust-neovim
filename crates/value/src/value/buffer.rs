@@ -449,37 +449,29 @@ pub fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let cur_lines = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::line_count);
     last = last.min(cur_lines);
     let count = last - first + 1;
-    // SAFETY: `live_b` is loaded and active on the editor main thread with `[first..=last]` in bounds.
-    unsafe {
-        if reovim_base::editor_globals::u_sync_once() == 2 {
-            reovim_base::editor_globals::set_u_sync_once(1);
-            retired::u_sync(true);
+    if reovim_base::editor_globals::u_sync_once() == 2 {
+        reovim_base::editor_globals::set_u_sync_once(1);
+        retired::u_sync(true);
+    }
+    if retired::u_save(first - 1, last + 1) != 0 {
+        for _ in first..=last {
+            retired::native_delete_line(first);
         }
-        if retired::u_save(first - 1, last + 1) != 0 {
-            for _ in first..=last {
-                retired::native_delete_line(first);
+        all_windows_mut(|wm| {
+            if let Some(wb) = wm.as_ref().buffer()
+                && wb == live_b
+            {
+                let mut cursor = wm.read(win::CURSOR);
+                cursor.line =
+                    adjust_cursor_after_delete(cursor.line, first, last, count, wb.line_count());
+                wm.write(win::CURSOR, cursor);
             }
-            all_windows_mut(|wm| {
-                if let Some(wb) = wm.as_ref().buffer()
-                    && wb == live_b
-                {
-                    let mut cursor = wm.read(win::CURSOR);
-                    cursor.line = adjust_cursor_after_delete(
-                        cursor.line,
-                        first,
-                        last,
-                        count,
-                        wb.line_count(),
-                    );
-                    wm.write(win::CURSOR, cursor);
-                }
-            });
-            if let Some(cur_win) = crate::value::window::host::curwin_live() {
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
-            }
-            retired::deleted_lines_mark(first, count);
-            ret.set_number(0);
+        });
+        if let Some(cur_win) = crate::value::window::host::curwin_live() {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
         }
+        retired::deleted_lines_mark(first, count);
+        ret.set_number(0);
     }
 }
 
@@ -530,76 +522,73 @@ fn set_buffer_lines(
     let mut walk = lines.walk_list();
     let mut single = (lines.kind() != LIST).then_some(lines);
     let mut succeeded = false;
-    // SAFETY: `live_target`, `lines`, and `result` are live editor values on the main thread.
-    unsafe {
-        while let Some(line_cstr) = match &mut walk {
-            Some(walk) => walk.step(|line| eval_value_to_cstring(ValueRef::from_value(line))),
-            None => single.take().map(|line| eval_value_to_cstring(line)),
-        } {
-            result.set_number(1);
-            succeeded = false;
-            let Some(line_cstr) = line_cstr else {
-                break;
-            };
-            if line_number > curbuf_lines().wrapping_add(1) {
-                break;
-            }
-            if reovim_base::editor_globals::u_sync_once() == 2 {
-                reovim_base::editor_globals::set_u_sync_once(1);
-                retired::u_sync(true);
-            }
-            if !append && line_number <= curbuf_lines() {
-                let old_length = crate::value::window::host::curbuf_live().map_or(0, |cb| {
-                    crate::storage::memline::native::with_buf_line(cb, line_number, |bytes| {
-                        bytes.len() as i32
-                    })
-                });
-                if retired::u_savesub(line_number) != 0
-                    && retired::native_replace(line_number, &line_cstr, true) != 0
-                {
-                    retired::inserted_bytes(
-                        line_number,
-                        0,
-                        old_length,
-                        line_cstr.as_bytes().len() as i32,
-                    );
-                    if current
-                        && let Some(cur_win) = crate::value::window::host::curwin_live()
-                        && cur_win.read(win::CURSOR).line == line_number
-                    {
-                        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
-                    }
-                    result.set_number(0);
-                    succeeded = true;
-                }
-            } else if added > 0 || retired::u_save(line_number - 1, line_number) != 0 {
-                added += 1;
-                if retired::native_append(line_number - 1, &line_cstr, 0, false) != 0 {
-                    result.set_number(0);
-                    succeeded = true;
-                }
-            }
-            line_number = line_number.wrapping_add(1);
+    while let Some(line_cstr) = match &mut walk {
+        Some(walk) => walk.step(|line| eval_value_to_cstring(ValueRef::from_value(line))),
+        None => single.take().map(|line| eval_value_to_cstring(line)),
+    } {
+        result.set_number(1);
+        succeeded = false;
+        let Some(line_cstr) = line_cstr else {
+            break;
+        };
+        if line_number > curbuf_lines().wrapping_add(1) {
+            break;
         }
-        if added > 0 {
-            retired::appended_lines_mark(append_number, added);
-            let cur_b = crate::value::window::host::curbuf_live();
-            let cur_w = crate::value::window::host::curwin_live();
-            all_windows_mut(|wm| {
-                let window = wm.as_ref();
-                if let Some(wb) = window.buffer()
-                    && wb == live_target
-                    && (Some(wb) != cur_b || Some(window) == cur_w)
-                {
-                    let mut cursor = wm.read(win::CURSOR);
-                    cursor.line = adjust_cursor_after_append(cursor.line, append_number, added);
-                    wm.write(win::CURSOR, cursor);
-                }
+        if reovim_base::editor_globals::u_sync_once() == 2 {
+            reovim_base::editor_globals::set_u_sync_once(1);
+            retired::u_sync(true);
+        }
+        if !append && line_number <= curbuf_lines() {
+            let old_length = crate::value::window::host::curbuf_live().map_or(0, |cb| {
+                crate::storage::memline::native::with_buf_line(cb, line_number, |bytes| {
+                    bytes.len() as i32
+                })
             });
-            if let Some(cur_win) = cur_w {
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(cur_win);
+            if retired::u_savesub(line_number) != 0
+                && retired::native_replace(line_number, &line_cstr, true) != 0
+            {
+                retired::inserted_bytes(
+                    line_number,
+                    0,
+                    old_length,
+                    line_cstr.as_bytes().len() as i32,
+                );
+                if current
+                    && let Some(cur_win) = crate::value::window::host::curwin_live()
+                    && cur_win.read(win::CURSOR).line == line_number
+                {
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
+                }
+                result.set_number(0);
+                succeeded = true;
             }
+        } else if added > 0 || retired::u_save(line_number - 1, line_number) != 0 {
+            added += 1;
+            if retired::native_append(line_number - 1, &line_cstr, 0, false) != 0 {
+                result.set_number(0);
+                succeeded = true;
+            }
+        }
+        line_number = line_number.wrapping_add(1);
+    }
+    if added > 0 {
+        retired::appended_lines_mark(append_number, added);
+        let cur_b = crate::value::window::host::curbuf_live();
+        let cur_w = crate::value::window::host::curwin_live();
+        all_windows_mut(|wm| {
+            let window = wm.as_ref();
+            if let Some(wb) = window.buffer()
+                && wb == live_target
+                && (Some(wb) != cur_b || Some(window) == cur_w)
+            {
+                let mut cursor = wm.read(win::CURSOR);
+                cursor.line = adjust_cursor_after_append(cursor.line, append_number, added);
+                wm.write(win::CURSOR, cursor);
+            }
+        });
+        if let Some(cur_win) = cur_w {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cur_win);
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(cur_win);
         }
     }
     succeeded

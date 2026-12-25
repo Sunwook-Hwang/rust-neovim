@@ -202,8 +202,7 @@ pub(crate) fn reovim_window_dirchanged(dir: &core::ffi::CStr, scope: i32, pre: b
     unsafe { do_autocmd_dirchanged(dir.as_ptr().cast_mut().cast(), scope, CD_CAUSE_WINDOW, pre) }
 }
 pub extern "C" fn reovim_window_shorten_names() {
-    // SAFETY: Shortens buffer filenames on the main thread.
-    unsafe { shorten_fnames(1) }
+    shorten_fnames(1)
 }
 const WIN_NS_SET_FIELD: reovim_base::typed_refs::FieldOffset<
     reovim_base::typed_refs::WindowTag,
@@ -522,8 +521,7 @@ pub extern "C" fn reovim_buffer_current_time() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 pub(crate) extern "C" fn reovim_buffer_recover() {
-    // SAFETY: Runs swap-file recovery on the main thread.
-    unsafe { ml_recover(false) }
+    ml_recover(false)
 }
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_open as reovim_buffer_open_memline;
 pub(crate) use prep_exarg as reovim_buffer_prepare_read_arguments;
@@ -577,8 +575,7 @@ pub(crate) fn reovim_write_quoted_name(
     }
 }
 pub(crate) extern "C" fn reovim_write_message_counts(space: bool, lines: i32, chars: i64) {
-    // SAFETY: Appends line/char counts to the main-thread `IObuff` message buffer.
-    unsafe { msg_add_lines(i32::from(space), lines, chars) }
+    msg_add_lines(i32::from(space), lines, chars)
 }
 
 use reovim_storage::filesystem_buffered::errno_ptr as errno;

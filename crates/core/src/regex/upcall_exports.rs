@@ -63,12 +63,12 @@ upcall_export!(
 upcall_export!(
     safe reovim_upcall_l3_save_search_patterns,
     (),
-    crate::search::patterns::retired::entry_save_search_patterns()
+    crate::search::patterns::save_search_patterns()
 );
 upcall_export!(
     safe reovim_upcall_l3_restore_search_patterns,
     (),
-    crate::search::patterns::retired::entry_restore_search_patterns()
+    crate::search::patterns::restore_search_patterns()
 );
 upcall_export!(safe reovim_upcall_l3_last_search_pattern, () -> *mut u8, crate::search::patterns::retired::entry_last_search_pattern());
 upcall_export!(safe reovim_upcall_l3_last_search_pattern_len, () -> usize, crate::search::patterns::retired::entry_last_search_pattern_len());

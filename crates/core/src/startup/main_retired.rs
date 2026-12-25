@@ -108,8 +108,7 @@ fn callback_reader_init() -> CallbackReader {
 
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_isatty as os_isatty;
 pub(super) fn diffopt_horizontal() -> bool {
-    // SAFETY: Reading `diffopt_horizontal` flag has no preconditions.
-    unsafe { crate::upcalls_l2::reovim_upcall_l2_diffopt_horizontal() }
+    crate::upcalls_l2::reovim_upcall_l2_diffopt_horizontal()
 }
 
 pub(super) fn time_init(fname: Option<&CStr>, proc_name: Option<&CStr>) {
@@ -598,8 +597,7 @@ pub(super) fn entry_list_swap_files() {
 // Direct Rust owners for helpers retired from the C side.
 use crate::upcalls_l4_display::reovim_upcall_l4d_diff_win_options as diff_win_options;
 fn set_vim_var_number(idx: c_int, val: i64) {
-    // SAFETY: `idx` is a valid numeric vim variable index on the main thread.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(idx, val) }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(idx, val)
 }
 fn with_vim_var_cstr<R>(idx: c_int, f: impl FnOnce(Option<&CStr>) -> R) -> R {
     // SAFETY: `idx` is a valid string vim variable index; `v_get_str` returns a NUL-terminated pointer or NULL.
@@ -769,10 +767,7 @@ pub unsafe extern "C" fn preserve_exit(errmsg: *const c_char) -> ! {
 }
 
 pub(crate) fn exit_set_status(status: c_int) {
-    // SAFETY: `VV_EXITING` is a valid numeric vim variable index.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_type(VV_EXITING, VAR_NUMBER);
-    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_type(VV_EXITING, VAR_NUMBER);
     set_vim_var_number(VV_EXITING, i64::from(status));
 }
 

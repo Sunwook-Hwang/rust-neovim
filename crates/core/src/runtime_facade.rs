@@ -20,8 +20,7 @@ pub use crate::upcalls_runtime::{
 
 pub mod cache {
     pub fn rtp_generation() -> u64 {
-        // SAFETY: Reads atomic runtimepath generation counter.
-        unsafe { crate::upcalls_runtime::reovim_upcall_rt_rtp_generation() }
+        crate::upcalls_runtime::reovim_upcall_rt_rtp_generation()
     }
 }
 

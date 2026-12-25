@@ -389,10 +389,7 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer as find_buffer;
     #[inline]
     pub(crate) fn set_script(channel: u64) -> MappingScriptContext {
-        // SAFETY: Single-threaded editor runtime; `api_set_sctx` returns a valid `ScriptContext`.
-        let ctx = unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_set_sctx(channel)
-        };
+        let ctx = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_set_sctx(channel);
         MappingScriptContext {
             id: ctx.id,
             sequence: ctx.sequence,

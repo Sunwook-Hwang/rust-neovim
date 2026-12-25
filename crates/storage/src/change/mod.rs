@@ -413,8 +413,7 @@ pub fn delete_characters(count: i32, fix: bool) -> bool {
 
 /// Deletes the character under the cursor (`del_char()`). False at the end of the line.
 pub fn delete_character(fix: bool) -> bool {
-    // SAFETY: The current window, its buffer and the cursor are live.
-    unsafe { retired::mb_adjust_cursor() };
+    retired::mb_adjust_cursor();
     let Position { line, col, .. } = window_cursor::cursor();
     // A NUL in the line ends the text: bytes that a conversion dropped are behind it.
     let under_cursor = memline::ml_get_line_bytes(&mut curbuf_mut(), line)
@@ -553,8 +552,7 @@ pub fn insert_char_bytes(text: &[u8]) {
         && !retired::ins_compl_active()
     {
         let (_, character) = crate::utf8::decode_with_length_slice(text);
-        // SAFETY: Showing the match takes a character and works on the current window, which is live.
-        unsafe { retired::showmatch(character) };
+        retired::showmatch(character);
     }
     if !reovim_base::live_state::revins()
         || reovim_base::live_state::mode_state() & MODE_REPLACE_FLAG != 0

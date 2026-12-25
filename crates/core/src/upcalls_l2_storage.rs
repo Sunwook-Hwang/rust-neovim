@@ -15,13 +15,13 @@ unsafe extern "C-unwind" {
     // --- buffer & buffer_retired ---
     pub fn reovim_upcall_l2s_buffer_type(b: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2s_buffer_init_tick(b: *mut c_void);
-    pub fn reovim_upcall_l2s_buffer_reset_title();
+    pub safe fn reovim_upcall_l2s_buffer_reset_title();
     pub fn reovim_upcall_l2s_buffer_empty(b: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_buffer_next_number() -> *mut i32;
-    pub fn reovim_upcall_l2s_buffer_check_current();
+    pub safe fn reovim_upcall_l2s_buffer_check_current();
     pub fn reovim_upcall_l2s_buffer_last_title_value(icon: bool) -> *mut *mut u8;
     pub fn reovim_upcall_l2s_buflist_findnr(number: i32) -> *mut c_void;
-    pub fn reovim_upcall_l2s_do_modelines(flags: i32);
+    pub safe fn reovim_upcall_l2s_do_modelines(flags: i32);
     pub fn reovim_upcall_l2s_bt_prompt(buffer: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_bt_help(buffer: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_bt_nofilename(buffer: *mut c_void) -> bool;
@@ -40,7 +40,7 @@ unsafe extern "C-unwind" {
 
     // --- change ---
     pub safe fn reovim_upcall_l2s_change_save_format(buffer: &mut LiveBufferMut<'_>);
-    pub fn reovim_upcall_l2s_change_line_marks(line: i32, count: i32, delete: bool);
+    pub safe fn reovim_upcall_l2s_change_line_marks(line: i32, count: i32, delete: bool);
     pub fn reovim_upcall_l2s_change_unchanged(b: *mut c_void, format: bool, always: bool);
     pub fn reovim_upcall_l2s_change_modified(buffer: *mut c_void);
     pub fn reovim_upcall_l2s_changed_lines(
@@ -51,8 +51,8 @@ unsafe extern "C-unwind" {
         xtra: i32,
         do_buf_event: bool,
     );
-    pub fn reovim_upcall_l2s_appended_lines_mark(lnum: i32, count: i32);
-    pub fn reovim_upcall_l2s_deleted_lines_mark(lnum: i32, count: i32);
+    pub safe fn reovim_upcall_l2s_appended_lines_mark(lnum: i32, count: i32);
+    pub safe fn reovim_upcall_l2s_deleted_lines_mark(lnum: i32, count: i32);
     pub safe fn reovim_upcall_l2s_inserted_bytes(
         lnum: i32,
         start_col: i32,
@@ -76,12 +76,12 @@ unsafe extern "C-unwind" {
         copy: bool,
         noalloc: bool,
     ) -> i32;
-    pub fn reovim_upcall_l2s_ml_recover(checkext: bool);
+    pub safe fn reovim_upcall_l2s_ml_recover(checkext: bool);
     pub safe fn reovim_upcall_l2s_ml_forget_lines(buf: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_ml_unloaded(buf: &mut LiveBufferMut<'_>);
     pub fn reovim_upcall_l2s_ml_open(buf: *mut c_void) -> i32;
     pub safe fn reovim_upcall_l2s_storage_open_file(buffer: &mut LiveBufferMut<'_>);
-    pub fn reovim_upcall_l2s_storage_all(mode: i32, delete: bool);
+    pub safe fn reovim_upcall_l2s_storage_all(mode: i32, delete: bool);
     pub fn reovim_upcall_l2s_storage_set_flags(b: *mut c_void);
     pub fn reovim_upcall_l2s_storage_set_name(b: *mut c_void);
     pub fn reovim_upcall_l2s_storage_close(b: *mut c_void, delete: i32);
@@ -96,14 +96,14 @@ unsafe extern "C-unwind" {
         name: *mut u8,
         directory: *mut u8,
     ) -> *mut u8;
-    pub fn reovim_upcall_l2s_ml_close_all(del_file: bool);
-    pub fn reovim_upcall_l2s_ml_close_notmod();
+    pub safe fn reovim_upcall_l2s_ml_close_all(del_file: bool);
+    pub safe fn reovim_upcall_l2s_ml_close_notmod();
     pub fn reovim_upcall_l2s_ml_sync_all(check_file: i32, check_char: i32, dofsync: bool);
     pub safe fn reovim_upcall_l2s_mf_close_file(buffer: &mut LiveBufferMut<'_>, getlines: bool);
 
     // --- undo & updates ---
-    pub fn reovim_upcall_l2s_undo_current_changed() -> bool;
-    pub fn reovim_upcall_l2s_undo_sync(force: bool);
+    pub safe fn reovim_upcall_l2s_undo_current_changed() -> bool;
+    pub safe fn reovim_upcall_l2s_undo_sync(force: bool);
     pub fn reovim_upcall_l2s_undo_clear(b: *mut c_void);
     pub fn reovim_upcall_l2s_undo_clear_and_free(b: *mut c_void);
     pub fn reovim_upcall_l2s_undo_unchanged(b: *mut c_void);
@@ -120,8 +120,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_u_undo_and_forget(count: i32, event: bool) -> bool;
     pub fn reovim_upcall_l2s_buf_is_changed(b: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_undo_fmt_time(out: *mut u8, capacity: usize, stamp: i64);
-    pub fn reovim_upcall_l2s_u_save(top: i32, bot: i32) -> i32;
-    pub fn reovim_upcall_l2s_u_savesub(line: i32) -> i32;
+    pub safe fn reovim_upcall_l2s_u_save(top: i32, bot: i32) -> i32;
+    pub safe fn reovim_upcall_l2s_u_savesub(line: i32) -> i32;
     pub fn reovim_upcall_l2s_update_unload(b: *mut c_void, reload: bool);
     pub fn reovim_upcall_l2s_update_free(b: *mut c_void);
     pub fn reovim_upcall_l2s_attach_listener(buf: i32, cb: UpdateCallbacks) -> bool;

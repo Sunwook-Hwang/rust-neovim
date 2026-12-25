@@ -670,9 +670,13 @@ pub extern "C" fn reovim_did_set_signcolumn(args: &mut OptionSet<'_>) -> *const 
     }
     ptr::null()
 }
-option_cb!(reovim_did_set_spellsuggest, (_args:&mut OptionSet<'_>) -> *const u8, {
-    if crate::upcalls_l3::reovim_upcall_l3_spell_check_sps() == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
-});
+pub extern "C" fn reovim_did_set_spellsuggest(_args: &mut OptionSet<'_>) -> *const u8 {
+    if crate::upcalls_l3::reovim_upcall_l3_spell_check_sps() == 0 {
+        crate::options::host::invalid_argument()
+    } else {
+        ptr::null()
+    }
+}
 pub extern "C" fn reovim_did_set_verbosefile(_args: &mut OptionSet<'_>) -> *const u8 {
     crate::message::reovim_verbose_stop();
     if reovim_base::option_values::VERBOSEFILE.first_byte() != 0
@@ -1079,8 +1083,7 @@ pub(crate) unsafe fn reovim_optval_equal(left: OptionValue, right: OptionValue) 
 pub(crate) fn slot_value(index: i32, slot: OptionSlot<'_>) -> OptionValue {
     // 'modified' of the current buffer is more than its field: the file format can differ too.
     if index == ids::K_OPT_MODIFIED && is_local_slot(index, slot) {
-        // SAFETY: the slot is a field of the current buffer, so there is one.
-        let boolean = i32::from(unsafe { crate::options::host::buffer_is_changed() });
+        let boolean = i32::from(crate::options::host::buffer_is_changed());
         return OptionValue {
             kind: OptionKind::Boolean.code(),
             data: OptionData { boolean },
@@ -1228,11 +1231,13 @@ pub extern "C" fn reovim_did_set_previewwindow(args: &mut OptionSet<'_>) -> *con
     }
     ptr::null()
 }
-option_cb!(reovim_did_set_pumblend, (_args:&mut OptionSet<'_>) -> *const u8, {
+pub extern "C" fn reovim_did_set_pumblend(_args: &mut OptionSet<'_>) -> *const u8 {
     crate::upcalls_l2::reovim_upcall_l2_hl_invalidate_blends();
-    if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() { crate::options::retired::pum_redraw(); }
+    if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() {
+        crate::options::retired::pum_redraw();
+    }
     ptr::null()
-});
+}
 pub extern "C" fn reovim_did_set_readonly(args: &mut OptionSet<'_>) -> *const u8 {
     let readonly = args.buffer.read(buf::READONLY) != 0;
     if !readonly && args.flags & 2 == 0 {
@@ -1300,12 +1305,12 @@ pub extern "C" fn reovim_did_set_titlelen(args: &mut OptionSet<'_>) -> *const u8
     }
     ptr::null()
 }
-export!(reovim_did_set_global_undolevels, (value:i64,old:i64) -> *const u8, {
+fn reovim_did_set_global_undolevels(value: i64, old: i64) -> *const u8 {
     reovim_base::option_values::UNDOLEVELS.set(old);
     crate::options::host::undo_sync(true);
     reovim_base::option_values::UNDOLEVELS.set(value);
     ptr::null()
-});
+}
 export!(reovim_did_set_buflocal_undolevels, (buffer:*mut c_void,value:i64,old:i64) -> *const u8, {
     *BufferRef::from_raw_unchecked(buffer).field(buf::UNDOLEVELS)=old;
     crate::options::host::undo_sync(true);
@@ -1317,10 +1322,12 @@ option_cb!(reovim_did_set_undolevels, (args:&mut OptionSet<'_>) -> *const u8, {
     else if sets_local_value(args) { reovim_did_set_buflocal_undolevels(args.buffer.as_ptr(),args.number().get(),args.old.number()); }
     ptr::null()
 });
-option_cb!(reovim_did_set_updatecount, (args:&mut OptionSet<'_>) -> *const u8, {
-    if reovim_base::option_values::UPDATECOUNT.get()!=0 && args.old.number()==0 { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_all(0, false); }
+pub extern "C" fn reovim_did_set_updatecount(args: &mut OptionSet<'_>) -> *const u8 {
+    if reovim_base::option_values::UPDATECOUNT.get() != 0 && args.old.number() == 0 {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_storage_all(0, false);
+    }
     ptr::null()
-});
+}
 pub extern "C" fn reovim_did_set_wildchar(args: &mut OptionSet<'_>) -> *const u8 {
     let character = args.number().get();
     if matches!(character, 3 | 10 | 13) || character == KEY_ENTER as i64 {

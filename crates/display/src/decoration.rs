@@ -1061,18 +1061,15 @@ fn sanitize_sign_glyphs(
 
 pub extern "C" fn reovim_decor_check_invalid_glyphs() {
     let items = decor_items_slice_mut();
-    // SAFETY: Grid glyph upcalls run on the main thread for valid `schar_T` values.
-    unsafe {
-        sanitize_sign_glyphs(
-            items,
-            |g| crate::upcalls_l6_grid::reovim_upcall_l6g_schar_high(g),
-            |g| {
-                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(
-                    crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get_first_codepoint(g),
-                )
-            },
-        );
-    }
+    sanitize_sign_glyphs(
+        items,
+        |g| crate::upcalls_l6_grid::reovim_upcall_l6g_schar_high(g),
+        |g| {
+            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(
+                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get_first_codepoint(g),
+            )
+        },
+    );
 }
 
 /// Pure Safe Rust accumulation of decoration type flags across a sign chain.

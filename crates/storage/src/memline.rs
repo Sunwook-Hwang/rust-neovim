@@ -2501,9 +2501,8 @@ pub fn replace_current_line(n: i32, text: &[u8]) -> bool {
 /// Whether `buf` has lines to replace. A buffer without them, at startup or after it was unloaded, is
 /// opened when it is the current one; the line cache and block stack of a closed one are freed memory.
 fn ensure_open(buf: &mut LiveBufferMut<'_>) -> bool {
-    // SAFETY: Opening only needs a live current buffer, which it leaves in place.
     lines_mut(buf).file.is_some()
-        || (unsafe { reovim_upcall_l2_ml_open_buffer() } != 0 && lines_mut(buf).file.is_some())
+        || (reovim_upcall_l2_ml_open_buffer() != 0 && lines_mut(buf).file.is_some())
 }
 
 /// Makes `text` line `n` of a buffer that mirrors something else (a terminal screen). A line that

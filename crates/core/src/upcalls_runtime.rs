@@ -51,15 +51,15 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_rt_new_script_item(name: *mut u8, sid_out: *mut i32) -> *mut c_void;
     pub fn reovim_upcall_rt_script_autoload(name: *const u8, name_len: usize, reload: bool)
     -> bool;
-    pub fn reovim_upcall_rt_script_is_lua(sid: i32) -> bool;
+    pub safe fn reovim_upcall_rt_script_is_lua(sid: i32) -> bool;
     pub fn reovim_upcall_rt_source_runtime(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_sourcing_a_script(eap: *mut Exarg) -> i32;
     pub fn reovim_upcall_rt_autoload_name(name: *const u8, len: usize) -> *mut u8;
-    pub fn reovim_upcall_rt_free_scriptnames();
-    pub fn reovim_upcall_rt_free_autoload_scriptnames();
-    pub fn reovim_upcall_rt_search_path_validate();
-    pub fn reovim_upcall_rt_rtp_generation() -> u64;
+    pub safe fn reovim_upcall_rt_free_scriptnames();
+    pub safe fn reovim_upcall_rt_free_autoload_scriptnames();
+    pub safe fn reovim_upcall_rt_search_path_validate();
+    pub safe fn reovim_upcall_rt_rtp_generation() -> u64;
     pub fn reovim_upcall_rt_runtime_inspect(arena: *mut Arena) -> Array;
     pub fn reovim_upcall_rt_runtime_get_named(
         lua: bool,
@@ -105,6 +105,11 @@ mod test_stubs {
     #[unsafe(no_mangle)]
     pub extern "C-unwind" fn reovim_upcall_rt_estack_pop() {}
 
+    #[unsafe(no_mangle)]
+    pub extern "C-unwind" fn reovim_upcall_rt_rtp_generation() -> u64 {
+        0
+    }
+
     macro_rules! stub_zero {
         ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
             #[unsafe(no_mangle)]
@@ -143,7 +148,6 @@ mod test_stubs {
         reovim_upcall_rt_free_scriptnames();
         reovim_upcall_rt_free_autoload_scriptnames();
         reovim_upcall_rt_search_path_validate();
-        reovim_upcall_rt_rtp_generation() -> u64;
         reovim_upcall_rt_runtime_inspect(*mut Arena) -> Array;
         reovim_upcall_rt_runtime_get_named(bool, Array, bool, *mut Arena) -> Array;
         reovim_upcall_rt_runtime_get_named_thread(bool, Array, bool) -> Array;

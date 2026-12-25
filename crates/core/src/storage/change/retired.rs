@@ -63,8 +63,7 @@ pub(super) fn readonly_warning() {
 }
 pub(super) fn open_lisp_indent() {
     extern "C" fn lisp_indent_cb() -> i32 {
-        // SAFETY: Delegates to L5 get_lisp_indent link-time downcall.
-        unsafe { get_lisp_indent() }
+        get_lisp_indent()
     }
     // SAFETY: Passes C-ABI callback into L5 fixthisline link-time downcall.
     unsafe { fixthisline(lisp_indent_cb) }

@@ -147,7 +147,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_fs_replace_stdin_to_conin();
     // PR A4i (`memline` core)
     pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
-    pub fn reovim_upcall_l2_ml_open_buffer() -> i32;
+    pub safe fn reovim_upcall_l2_ml_open_buffer() -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat(buf: *const c_void) -> i32;
     pub fn reovim_upcall_l3_utfc_ptr2len(text: *const u8) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
@@ -271,14 +271,14 @@ unsafe extern "C-unwind" {
     // `storage/change` (107 KB) — reuse Track C + L2 change upcalls
     pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
-    pub fn reovim_upcall_l3_showmatch(c: i32);
-    pub fn reovim_upcall_l4d_diff_internal() -> i32;
-    pub fn reovim_upcall_l4d_diff_update_line(lnum: i32);
+    pub safe fn reovim_upcall_l3_showmatch(c: i32);
+    pub safe fn reovim_upcall_l4d_diff_internal() -> i32;
+    pub safe fn reovim_upcall_l4d_diff_update_line(lnum: i32);
     pub fn reovim_upcall_l4d_diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32;
     pub fn reovim_upcall_l4e_t_ptr2cells(a: *const u8) -> i32;
     pub fn reovim_upcall_l4e_t_vim_strnsize(a: *const u8, b: i32) -> i32;
-    pub fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
-    pub fn reovim_upcall_l5c_check_visual_pos();
+    pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
+    pub safe fn reovim_upcall_l5c_check_visual_pos();
     pub safe fn reovim_upcall_l5c_coladvance_force(a: i32) -> i32;
     pub fn reovim_upcall_l5c_getvcol(
         a: *mut c_void,
@@ -386,7 +386,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_active() -> usize;
     pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;
     pub safe fn reovim_upcall_l2_chg_open_lisp_indent();
-    pub fn reovim_upcall_l2_chg_mb_adjust_cursor();
+    pub safe fn reovim_upcall_l2_chg_mb_adjust_cursor();
     pub fn reovim_upcall_l2_chg_mb_prevptr(base: *mut u8, p: *mut u8) -> *mut u8;
 }
 

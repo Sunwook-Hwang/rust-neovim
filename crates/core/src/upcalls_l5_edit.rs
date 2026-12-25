@@ -42,7 +42,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_i_get_indent_buf(a: V, b: N) -> N;
     pub fn reovim_upcall_l5e_i_get_sw_value(a: V) -> N;
     pub fn reovim_upcall_l5e_i_get_sw_value_col(a: V, b: N, c: B) -> N;
-    pub fn reovim_upcall_l5e_i_get_lisp_indent() -> N;
+    pub safe fn reovim_upcall_l5e_i_get_lisp_indent() -> N;
     pub fn reovim_upcall_l5e_i_fixthisline(a: unsafe extern "C" fn() -> N);
     pub safe fn reovim_upcall_l5e_i_may_do_si() -> B;
     pub safe fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> B;

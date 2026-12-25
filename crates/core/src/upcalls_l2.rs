@@ -27,7 +27,7 @@ unsafe extern "C-unwind" {
         scratch: *mut u8,
         cap: usize,
     ) -> bool;
-    pub fn reovim_upcall_l2_shorten_fnames(force: i32);
+    pub safe fn reovim_upcall_l2_shorten_fnames(force: i32);
     pub fn reovim_upcall_l2_readfile(
         fname: *mut u8,
         sfname: *mut u8,
@@ -53,12 +53,12 @@ unsafe extern "C-unwind" {
         buf: *const c_void,
         fname: *const u8,
     );
-    pub fn reovim_upcall_l2_msg_add_lines(insert_space: i32, lnum: i32, nchars: i64);
+    pub safe fn reovim_upcall_l2_msg_add_lines(insert_space: i32, lnum: i32, nchars: i64);
     pub fn reovim_upcall_l2_buf_store_file_info(buf: *mut c_void, file_info: *const c_void);
     pub fn reovim_upcall_l2_get_fio_flags(name: *const u8) -> i32;
     pub fn reovim_upcall_l2_modname(fname: *const u8, ext: *const u8, prepend_dot: bool)
     -> *mut u8;
-    pub fn reovim_upcall_l2_msg_add_fileformat(eol_type: i32) -> bool;
+    pub safe fn reovim_upcall_l2_msg_add_fileformat(eol_type: i32) -> bool;
     pub fn reovim_upcall_l2_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32;
     pub fn reovim_upcall_l2_vim_rename(from: *const u8, to: *const u8) -> i32;
     pub fn reovim_upcall_l2_vim_tempname() -> *mut u8;
@@ -69,9 +69,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_diff_buf_adjust(window: LiveWindow<'_>);
     pub safe fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;
     pub safe fn reovim_upcall_l2_diffopt_changed() -> i32;
-    pub fn reovim_upcall_l2_diffopt_horizontal() -> bool;
-    pub fn reovim_upcall_l2_diffopt_closeoff() -> bool;
-    pub fn reovim_upcall_l2_diffopt_hiddenoff() -> bool;
+    pub safe fn reovim_upcall_l2_diffopt_horizontal() -> bool;
+    pub safe fn reovim_upcall_l2_diffopt_closeoff() -> bool;
+    pub safe fn reovim_upcall_l2_diffopt_hiddenoff() -> bool;
 
     // --- fold ---
     pub safe fn reovim_upcall_l2_fold_method_expr(window: LiveWindow<'_>) -> bool;
@@ -92,7 +92,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_hl_invalidate_blends();
     /// Links `group` to `target` in the highlight namespace of a window.
     pub safe fn reovim_upcall_l2_ns_link_group(namespace: i32, group: i32, target: i32);
-    pub fn reovim_upcall_l2_dump_hl_inspect_stats();
+    pub safe fn reovim_upcall_l2_dump_hl_inspect_stats();
 
     // --- decoration, extmark, signs, shada ---
     pub safe fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);

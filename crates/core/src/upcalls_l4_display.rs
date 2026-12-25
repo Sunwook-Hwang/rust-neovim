@@ -12,8 +12,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_diff_buf_add(buf: V);
     pub fn reovim_upcall_l4d_diff_invalidate(buf: V);
     pub fn reovim_upcall_l4d_diff_win_options(wp: V, addbuf: B);
-    pub fn reovim_upcall_l4d_diff_internal() -> N;
-    pub fn reovim_upcall_l4d_diff_update_line(lnum: N);
+    pub safe fn reovim_upcall_l4d_diff_internal() -> N;
+    pub safe fn reovim_upcall_l4d_diff_update_line(lnum: N);
     pub fn reovim_upcall_l4d_diff_infold(wp: V, lnum: N) -> B;
     pub fn reovim_upcall_l4d_diff_lnum_win(lnum: N, wp: V) -> N;
     pub fn reovim_upcall_l4d_ex_diffupdate(eap: V);
@@ -40,16 +40,16 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_fuzzy_dump_stats();
     pub fn reovim_upcall_l4d_hg_syn_name2id(name: *const u8) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2id_len(name: *const u8, len: usize) -> N;
-    pub fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
+    pub safe fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
     pub fn reovim_upcall_l4d_hg_syn_ns_id2attr(ns_id: N, hl_id: N, optional: *mut B) -> N;
-    pub fn reovim_upcall_l4d_hg_changed();
+    pub safe fn reovim_upcall_l4d_hg_changed();
     pub fn reovim_upcall_l4d_hg_init(both: B, reset: B);
-    pub fn reovim_upcall_l4d_hg_free_all();
+    pub safe fn reovim_upcall_l4d_hg_free_all();
     pub fn reovim_upcall_l4d_hg_set_context_cmd(xp: *mut u8, arg: *const u8);
     pub fn reovim_upcall_l4d_hg_get_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8;
-    pub fn reovim_upcall_l4d_hl_combine_attr(low: N, high: N) -> N;
-    pub fn reovim_upcall_l4d_hl_init();
-    pub fn reovim_upcall_l4d_hl_clear_tables(reinit: B);
+    pub safe fn reovim_upcall_l4d_hl_combine_attr(low: N, high: N) -> N;
+    pub safe fn reovim_upcall_l4d_hl_init();
+    pub safe fn reovim_upcall_l4d_hl_clear_tables(reinit: B);
     pub fn reovim_upcall_l4d_em_splice(
         buf: V,
         start_row: N,

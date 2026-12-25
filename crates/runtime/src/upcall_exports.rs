@@ -43,13 +43,13 @@ e!(reovim_upcall_l4e_set_ctx_runtime_cmd, (a: *mut c_void, b: *const u8), rtr::s
 e!(reovim_upcall_l4e_runtimepath_default, (a: bool) -> *mut u8, rt::defaults::reovim_runtimepath_default(a));
 e!(reovim_upcall_l4e_do_in_runtimepath, (a: *mut u8, b: i32, c: RtpCb, d: *mut c_void) -> i32, rt::reovim_do_in_runtimepath(a, b, c, d));
 e!(
-    reovim_upcall_l4e_runtime_init,
+    safe reovim_upcall_l4e_runtime_init,
     (),
     rt::cache::reovim_runtime_init()
 );
-e!(reovim_upcall_l4e_estack_init, (), rt::reovim_estack_init());
+e!(safe reovim_upcall_l4e_estack_init, (), rt::reovim_estack_init());
 e!(
-    reovim_upcall_l4e_load_plugins,
+    safe reovim_upcall_l4e_load_plugins,
     (),
     rt::pack::reovim_load_plugins()
 );
@@ -78,28 +78,28 @@ e!(reovim_upcall_rt_get_lib_dir, () -> *mut u8, rt::defaults::reovim_get_lib_dir
 e!(reovim_upcall_rt_get_scriptname, (ctx: ScriptContext, should_free: *mut bool) -> *mut u8, rt::scripts::reovim_get_scriptname(ctx, should_free));
 e!(reovim_upcall_rt_new_script_item, (name: *mut u8, sid_out: *mut i32) -> *mut c_void, rt::scripts::reovim_new_script_item(name, sid_out));
 e!(reovim_upcall_rt_script_autoload, (name: *const u8, name_len: usize, reload: bool) -> bool, rt::autoload::reovim_script_autoload(name, name_len, reload));
-e!(reovim_upcall_rt_script_is_lua, (sid: i32) -> bool, rt::scripts::reovim_script_is_lua(sid));
+e!(safe reovim_upcall_rt_script_is_lua, (sid: i32) -> bool, rt::scripts::reovim_script_is_lua(sid));
 e!(reovim_upcall_rt_source_runtime, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime(name, flags));
 e!(reovim_upcall_rt_source_runtime_vim_lua, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime_vim_lua(name, flags));
 e!(reovim_upcall_rt_sourcing_a_script, (eap: *mut Exarg) -> i32, rt::lines::reovim_sourcing_a_script(eap));
 e!("Rust" reovim_upcall_rt_stacktrace_create, () -> *mut List, rt::reovim_stacktrace_create());
 e!(reovim_upcall_rt_autoload_name, (name: *const u8, len: usize) -> *mut u8, rt::reovim_autoload_name(name, len));
 e!(
-    reovim_upcall_rt_free_scriptnames,
+    safe reovim_upcall_rt_free_scriptnames,
     (),
     rt::reovim_free_scriptnames()
 );
 e!(
-    reovim_upcall_rt_free_autoload_scriptnames,
+    safe reovim_upcall_rt_free_autoload_scriptnames,
     (),
     rt::reovim_free_autoload_scriptnames()
 );
 e!(
-    reovim_upcall_rt_search_path_validate,
+    safe reovim_upcall_rt_search_path_validate,
     (),
     rt::cache::reovim_runtime_search_path_validate()
 );
-e!(reovim_upcall_rt_rtp_generation, () -> u64, rt::cache::rtp_generation());
+e!(safe reovim_upcall_rt_rtp_generation, () -> u64, rt::cache::rtp_generation());
 e!(reovim_upcall_rt_runtime_inspect, (arena: *mut Arena) -> Array, rt::named::reovim_runtime_inspect(arena));
 e!(reovim_upcall_rt_runtime_get_named, (lua: bool, patterns: Array, all: bool, arena: *mut Arena) -> Array, rt::named::reovim_runtime_get_named(lua, patterns, all, arena));
 e!(reovim_upcall_rt_runtime_get_named_thread, (lua: bool, patterns: Array, all: bool) -> Array, rt::named::reovim_runtime_get_named_thread(lua, patterns, all));

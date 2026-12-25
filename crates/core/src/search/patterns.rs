@@ -134,7 +134,7 @@ pub unsafe fn reovim_save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i3
     let text = SharedText::new(unsafe { core::slice::from_raw_parts(pat, len) });
     save_re_pat(slot, &text, magic != 0);
 }
-fn save_search_patterns() {
+pub(crate) fn save_search_patterns() {
     let old = retired::save_level().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     if old != 0 {
         return;
@@ -150,7 +150,7 @@ fn save_search_patterns() {
     );
 }
 export_safe_abi!(reovim_save_search_patterns,save_search_patterns,() -> ());
-fn restore_search_patterns() {
+pub(crate) fn restore_search_patterns() {
     let remaining = retired::save_level().fetch_sub(1, core::sync::atomic::Ordering::Relaxed) - 1;
     if remaining != 0 {
         return;
@@ -1155,7 +1155,7 @@ fn is_zero_width(
     }
     result
 }
-fn showmatch(c: i32) {
+pub(crate) fn showmatch(c: i32) {
     use crate::value::window::host as win_host;
     use reovim_base::typed_refs::{buf, win};
     let w = win_host::curwin_live().expect("live curwin in showmatch");

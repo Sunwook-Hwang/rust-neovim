@@ -3649,8 +3649,7 @@ pub fn maketitle() {
         must_set
     };
     if must_set {
-        // SAFETY: Resets the terminal/window title via L2 storage upcall on the main thread.
-        unsafe { super::host::reset_title() };
+        super::host::reset_title();
     }
 }
 export!(safe reovim_maketitle,maketitle,()->());

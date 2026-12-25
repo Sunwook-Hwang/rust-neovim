@@ -58,17 +58,15 @@ fn build_state_bytes(include: Option<&[u8]>, flags: StateFlags) -> Vec<u8> {
 
 fn read_state_flags() -> StateFlags {
     // SAFETY: Queries main-thread input/completion/message globals and upcalls.
-    let (stuff_nonempty, op_pending, compl_active, unsafe_state, scrolled) = unsafe {
-        (
-            !(crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
-                && reovim_base::key_input::with(|keys| keys.typeahead.is_empty())
-                && crate::value::expression::evaluator::funcs_retired::native::using_script() == 0),
-            crate::upcalls_l5_input::reovim_upcall_l5i_nm_op_pending(),
-            crate::value::expression::evaluator::funcs_retired::native::ins_compl_active(),
-            !crate::value::expression::evaluator::funcs_retired::native::get_was_safe_state(),
-            reovim_base::editor_globals::msg_scrolled() > 0,
-        )
-    };
+    let (stuff_nonempty, op_pending, compl_active, unsafe_state, scrolled) = (
+        !(crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
+            && reovim_base::key_input::with(|keys| keys.typeahead.is_empty())
+            && crate::value::expression::evaluator::funcs_retired::native::using_script() == 0),
+        crate::upcalls_l5_input::reovim_upcall_l5i_nm_op_pending(),
+        crate::value::expression::evaluator::funcs_retired::native::ins_compl_active(),
+        !crate::value::expression::evaluator::funcs_retired::native::get_was_safe_state(),
+        reovim_base::editor_globals::msg_scrolled() > 0,
+    );
     StateFlags {
         stuff_nonempty,
         op_pending,

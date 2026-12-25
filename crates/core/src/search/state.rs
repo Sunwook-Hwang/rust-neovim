@@ -98,13 +98,10 @@ pub fn reovim_search_set_direction(direction: i32) {
 }
 pub fn reovim_search_set_forward() {
     let dir = super::retired::read_slot(PatternSlot::Search, |pat| pat.offset.dir == b'/');
-    // SAFETY: `VV_SEARCHFORWARD` is a valid numeric vim variable index on the main thread.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(
-            super::retired::VV_SEARCHFORWARD,
-            dir.into(),
-        );
-    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(
+        super::retired::VV_SEARCHFORWARD,
+        dir.into(),
+    );
 }
 export!(reovim_search_find_match_default, (oap: *mut c_void, initial: i32) -> *mut crate::value::mbyte::Position, {
     super::reovim_findmatchlimit(oap, initial, 0, 0)

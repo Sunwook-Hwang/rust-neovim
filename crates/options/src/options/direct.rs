@@ -124,12 +124,12 @@ pub(super) mod host_fns {
     // ── Screen / Popup / Grid / Highlight / Indent / Fuzzy / Signs ──────────
     pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as all_redraw;
     host_forward!(completion_grid_puts(col: i32, text: *const u8, len: i32, attr: i32) -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts);
-    host_forward!(popup_height() -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height);
+    pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear as cmdline_popup_check_clear;
     host_forward!(popup_clear() => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear);
+    host_forward!(popup_height() -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height);
     host_forward!(popup_undisplay(immediate: bool) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay);
     host_forward!(cmdwin_hide_popup(immediate: bool) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay);
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as popup_visible;
-    host_forward!(cmdline_popup_check_clear() => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear);
     host_forward!(fuzzy_string_match(text: *mut u8, pattern: *const u8) -> i32 => crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str);
     host_forward!(call fuzzy_string_convert(fuzzy: *mut crate::value::abi_types::FuzzyString, matches: *mut *mut *mut u8, count: i32, functions: bool) => crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches( fuzzy.cast(), matches, count, functions, ));
     host_forward!(completion_word_end(ptr: *mut u8) -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end);
@@ -151,8 +151,8 @@ pub(super) mod host_fns {
 
     // ── Options / Completion / Syntax / Search / Mbyte / Text / UTF8 ────────
     pub use crate::upcalls_l3::reovim_upcall_l3_reset_expand_highlight as reset_highlight_expansion;
-    host_forward!(cmdpreview_save_search() => crate::upcalls_l3::reovim_upcall_l3_save_search_patterns);
-    host_forward!(cmdpreview_restore_search() => crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns);
+    pub use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as cmdpreview_restore_search;
+    pub use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as cmdpreview_save_search;
     host_forward!(character(p: *const u8) -> i32 => crate::utf8::reovim_utf_ptr2char);
     host_forward!(call cluster_length(p: *const u8) -> i32 => {
         if *p == 0 {
@@ -181,7 +181,7 @@ pub(super) mod host_fns {
     });
     host_forward!(call script_heredoc(command: *mut c_void, cmd: *mut u8, script: bool) -> *mut List => crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command.cast(), cmd, script));
     host_forward!(cmdline_color_global_dictionary() -> *mut Dict => crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict);
-    host_forward!(cmdline_set_variable_character(c: i32) => crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char);
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char as cmdline_set_variable_character;
     host_forward!(call call_user_lua(xp: *mut c_void, result: *mut Value) => crate::upcalls::reovim_lua_user_expand(xp, result));
     host_forward!(call completion_lua_matches(count: *mut i32, results: *mut *mut *mut u8) -> i32 => crate::upcalls::reovim_lua_expand_get_matches( count, results, ));
     pub use crate::upcalls::reovim_lua_expand_pat as completion_lua_pattern;
@@ -226,8 +226,8 @@ pub(super) mod host_fns {
     host_forward!(cmdline_history_add(hist_type: i32, text: *const u8, len: usize, mapping: bool, sep: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_h_add);
 
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
-    host_forward!(buffer_is_changed() -> bool => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed);
-    host_forward!(undo_sync(force: bool) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync);
+    pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;
+    pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync as undo_sync;
     host_forward!(read_undo(name: *mut u8, hash: *const u8, orig: *const u8) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_read_file);
     host_forward!(cmdpreview_clear_undo(b: *mut c_void) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_clear);
     host_forward!(cmdpreview_free_blocks(b: *mut c_void) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_block_free);
