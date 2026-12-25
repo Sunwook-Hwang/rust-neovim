@@ -1,7 +1,9 @@
 //! Insert redraw dispatch preserves autocommand state changes and viewport-owner services.
-use super::{buffer, cursor};
+use super::cursor;
 use crate::value::expression::evaluator::AutoCommandSave;
 use core::{ffi::c_void, ptr};
+use reovim_base::live_state;
+use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
 
 /// Every former `RedrawHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&RedrawHost` pointers.
@@ -9,6 +11,8 @@ use core::{ffi::c_void, ptr};
 pub(crate) const INVALID: usize = 212;
 pub(crate) const TICKS: [usize; 2] = [256, 264];
 pub(crate) const EVENTS: [i32; 4] = [41, 125, 126, 8];
+const TICK_FIELDS: [FieldOffset<BufferTag, i64>; 2] =
+    [FieldOffset::new(TICKS[0]), FieldOffset::new(TICKS[1])];
 /// Execute `f` inside a `reovim_autocmd_prepare` / `reovim_autocmd_restore` scope.
 fn with_autocmd_save(buf: reovim_state::typed_refs::BufferRef, f: impl FnOnce()) {
     struct Guard<'a>(&'a mut AutoCommandSave);
@@ -47,16 +51,13 @@ pub fn reovim_ins_redraw(ready: bool) {
         let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
         if ready
             && crate::input::edit::text::has_event(EVENTS[0])
-            && (*crate::startup::globals_retired::last_cursormoved_win
-                .get()
-                .cast::<*mut core::ffi::c_void>()
-                != *crate::input::buffer::buffer_hf::current_window()
+            && (live_state::last_cursormoved_window_ptr() != live_state::current_window_ptr()
                 || last.line != position.line
                 || last.col != position.col
                 || last.extra != position.extra)
             && !crate::input::complete::host::popup_visible()
         {
-            if syntax(*crate::input::buffer::buffer_hf::current_window())
+            if syntax(live_state::current_window_ptr())
                 && reovim_base::editor_globals::must_redraw() != 0
             {
                 screen();
@@ -65,42 +66,37 @@ pub fn reovim_ins_redraw(ready: bool) {
             super::controller::reovim_ins_apply_autocmds(EVENTS[0]);
             *crate::startup::globals_retired::last_cursormoved_win
                 .get()
-                .cast::<*mut core::ffi::c_void>() =
-                *crate::input::buffer::buffer_hf::current_window();
+                .cast::<*mut c_void>() = live_state::current_window_ptr();
             reovim_base::editor_globals::LAST_CURSORMOVED.set(cursor());
         }
-        for index in 0..2 {
-            if ready
-                && crate::input::edit::text::has_event(EVENTS[index + 1])
-                && *buffer().add(TICKS[index]).cast::<i64>()
-                    != *buffer()
-                        .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
-                        .cast::<i64>()
-                && crate::input::complete::host::popup_visible() == (index == 1)
+        for (index, &tick_field) in TICK_FIELDS.iter().enumerate() {
+            if !ready
+                || !crate::input::edit::text::has_event(EVENTS[index + 1])
+                || crate::input::complete::host::popup_visible() != (index == 1)
             {
-                let tick = *buffer()
-                    .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
-                    .cast::<i64>();
-                with_autocmd_save(
-                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast()),
-                    || {
-                        crate::input::edit::controller::autocommands(
-                            EVENTS[index + 1],
-                            ptr::null_mut(),
-                            ptr::null_mut(),
-                            false,
-                            buffer().cast(),
-                        );
-                    },
-                );
-                *buffer().add(TICKS[index]).cast::<i64>() = *buffer()
-                    .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
-                    .cast::<i64>();
-                if tick
-                    != *buffer()
-                        .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
-                        .cast::<i64>()
-                {
+                continue;
+            }
+            let (saved_tick, changed_tick, buf_ref) = {
+                let b = live_state::current_buffer().expect("live curbuf");
+                (b.read(tick_field), b.read(buf::CHANGEDTICK), b.raw())
+            };
+            if saved_tick != changed_tick {
+                with_autocmd_save(buf_ref, || {
+                    crate::input::edit::controller::autocommands(
+                        EVENTS[index + 1],
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                        false,
+                        live_state::current_buffer_ptr(),
+                    );
+                });
+                let new_tick = {
+                    let mut b = live_state::current_buffer_mut().expect("live curbuf");
+                    let now = b.read(buf::CHANGEDTICK);
+                    b.write(tick_field, now);
+                    now
+                };
+                if changed_tick != new_tick {
                     let line = cursor().line;
                     crate::storage::undo::reovim_undo_save_current(line, line + 1);
                 }
@@ -111,17 +107,21 @@ pub fn reovim_ins_redraw(ready: bool) {
         }
         if ready
             && crate::input::edit::text::has_event(EVENTS[3])
-            && *buffer().add(INVALID).cast::<bool>()
             && !crate::input::complete::host::popup_visible()
+            && live_state::current_buffer()
+                .expect("live curbuf")
+                .read(buf::CHANGED_INVALID)
         {
             crate::input::edit::controller::autocommands(
                 EVENTS[3],
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                buffer().cast(),
+                live_state::current_buffer_ptr(),
             );
-            *buffer().add(INVALID).cast::<bool>() = false;
+            live_state::current_buffer_mut()
+                .expect("live curbuf")
+                .write(buf::CHANGED_INVALID, false);
         }
         crate::input::state::reovim_may_trigger_safestate(
             ready
