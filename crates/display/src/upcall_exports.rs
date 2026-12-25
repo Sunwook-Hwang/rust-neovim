@@ -11,6 +11,18 @@ type N = i32;
 type B = bool;
 
 macro_rules! e {
+    (safe $name:ident, ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+    (safe $name:ident, ($($arg:ident: $ty:ty),* $(,)?), $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
+            $body
+        }
+    };
     ($name:ident, ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
         pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
@@ -28,30 +40,30 @@ macro_rules! e {
 }
 
 // Moved L2 diff upcall exports (originally in fileio/upcall_exports.rs + upcall_exports_l2.rs).
-e!(reovim_upcall_l2_diff_mode_buf, (buffer: V) -> B, reovim_base::typed_refs::BufferRef::from_raw(buffer).is_some_and(crate::diff::reovim_diff_mode_buf));
-e!(reovim_upcall_l2_diff_buf_delete, (buffer: V, valid: N), if let Some(buffer) = reovim_base::typed_refs::BufferRef::from_raw(buffer) { crate::diff::reovim_diff_buf_delete(buffer, valid) });
+e!(safe reovim_upcall_l2_diff_mode_buf, (buffer: V) -> B, reovim_base::typed_refs::BufferRef::from_raw(buffer).is_some_and(crate::diff::reovim_diff_mode_buf));
+e!(safe reovim_upcall_l2_diff_buf_delete, (buffer: V, valid: N), if let Some(buffer) = reovim_base::typed_refs::BufferRef::from_raw(buffer) { crate::diff::reovim_diff_buf_delete(buffer, valid) });
 e!(reovim_upcall_l2_diff_buf_adjust, (win: V), crate::diff::retired::diff_buf_adjust(win));
-e!(reovim_upcall_l2_diffanchors_changed, (buflocal: B) -> N, crate::diff::retired::diffanchors_changed(buflocal));
-e!(reovim_upcall_l2_diffopt_changed, () -> N, crate::diff::retired::diffopt_changed());
-e!(reovim_upcall_l2_diffopt_horizontal, () -> B, crate::diff::retired::diffopt_horizontal());
-e!(reovim_upcall_l2_diffopt_closeoff, () -> B, crate::diff::retired::diffopt_closeoff());
-e!(reovim_upcall_l2_diffopt_hiddenoff, () -> B, crate::diff::retired::diffopt_hiddenoff());
-e!(reovim_upcall_l2_diff_cluster, (p: *const u8) -> N, crate::diff::compare::cluster(p));
-e!(reovim_upcall_l2_diff_fold, (code: N) -> N, reovim_base::diff_text::fold(code));
+e!(safe reovim_upcall_l2_diffanchors_changed, (buflocal: B) -> N, crate::diff::retired::diffanchors_changed(buflocal));
+e!(safe reovim_upcall_l2_diffopt_changed, () -> N, crate::diff::retired::diffopt_changed());
+e!(safe reovim_upcall_l2_diffopt_horizontal, () -> B, crate::diff::retired::diffopt_horizontal());
+e!(safe reovim_upcall_l2_diffopt_closeoff, () -> B, crate::diff::retired::diffopt_closeoff());
+e!(safe reovim_upcall_l2_diffopt_hiddenoff, () -> B, crate::diff::retired::diffopt_hiddenoff());
+e!(safe reovim_upcall_l2_diff_cluster, (p: *const u8) -> N, crate::diff::compare::cluster(p));
+e!(safe reovim_upcall_l2_diff_fold, (code: N) -> N, reovim_base::diff_text::fold(code));
 e!(reovim_upcall_l2_diff_xdiff_out, (sa: N, ca: N, sb: N, cb: N, priv_: V) -> N, crate::diff::hunk::reovim_xdiff_out(sa, ca, sb, cb, priv_));
 
 // L4 display (`diff`) upcall exports.
 e!(reovim_upcall_l4d_diff_buf_add, (buf: V), crate::diff::retired::diff_buf_add(buf));
-e!(reovim_upcall_l4d_diff_invalidate, (buf: V), crate::diff::retired::diff_invalidate(buf));
+e!(safe reovim_upcall_l4d_diff_invalidate, (buf: V), crate::diff::retired::diff_invalidate(buf));
 e!(reovim_upcall_l4d_diff_win_options, (wp: V, addbuf: B), crate::diff::windows::diff_win_options(wp, addbuf));
-e!(reovim_upcall_l4d_diff_internal, () -> N, crate::diff::retired::diff_internal());
-e!(reovim_upcall_l4d_diff_update_line, (lnum: N), crate::diff::retired::diff_update_line(lnum));
+e!(safe reovim_upcall_l4d_diff_internal, () -> N, crate::diff::retired::diff_internal());
+e!(safe reovim_upcall_l4d_diff_update_line, (lnum: N), crate::diff::retired::diff_update_line(lnum));
 e!(reovim_upcall_l4d_diff_infold, (wp: V, lnum: N) -> B, crate::diff::retired::diff_infold(wp, lnum));
 e!(reovim_upcall_l4d_diff_lnum_win, (lnum: N, wp: V) -> N, crate::diff::retired::diff_lnum_win(lnum, wp));
 e!(reovim_upcall_l4d_ex_diffupdate, (eap: V), crate::diff::retired::ex_diffupdate(eap.cast()));
 e!(reovim_upcall_l4d_ex_diffpatch, (eap: V), crate::diff::retired::ex_diffpatch(eap.cast()));
 e!(reovim_upcall_l4d_ex_diffsplit, (eap: V), crate::diff::retired::ex_diffsplit(eap.cast()));
-e!(reovim_upcall_l4d_ex_diffthis, (eap: V), crate::diff::retired::ex_diffthis(eap.cast()));
+e!(safe reovim_upcall_l4d_ex_diffthis, (eap: V), crate::diff::retired::ex_diffthis(eap.cast()));
 e!(reovim_upcall_l4d_ex_diffoff, (eap: V), crate::diff::retired::ex_diffoff(eap.cast()));
 e!(reovim_upcall_l4d_ex_diffgetput, (eap: V), crate::diff::retired::ex_diffgetput(eap.cast()));
 e!(reovim_upcall_l4d_f_diff_filler, (a: *mut Value, r: *mut Value), crate::diff::retired::f_diff_filler(a, r, Data { null: core::ptr::null_mut() }));
@@ -75,7 +87,7 @@ e!(reovim_upcall_l4d_fuzzy_match, (text: *mut u8, pattern: *const u8, sequence: 
 e!(reovim_upcall_l4d_fuzzy_match_str, (text: *mut u8, pattern: *const u8) -> N, crate::fuzzy::reovim_fuzzy_match_str(text, pattern));
 e!(reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches, (fuzzy: V, matches: *mut *mut *mut u8, count: N, functions: B), crate::fuzzy::reovim_fuzzymatches_to_strmatches(fuzzy.cast(), matches, count, functions));
 e!(
-    reovim_upcall_l4d_fuzzy_dump_stats,
+    safe reovim_upcall_l4d_fuzzy_dump_stats,
     (),
     crate::fuzzy::dump_fuzzy_stats()
 );
@@ -99,29 +111,29 @@ e!(
     crate::highlight_group::boundary::reovim_group_free_highlight()
 );
 e!(reovim_upcall_l4d_hg_set_context_cmd, (xp: *mut u8, arg: *const u8), crate::highlight_group::retired::set_context_in_highlight_cmd(xp, arg));
-e!(reovim_upcall_l4d_hg_get_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, crate::highlight_group::retired::get_highlight_name(xp, idx));
+e!(safe reovim_upcall_l4d_hg_get_name, (xp: &reovim_base::expand::Expand, idx: N) -> *mut u8, crate::highlight_group::retired::get_highlight_name(xp, idx));
 
 // Moved L2 highlight::core upcall exports.
 e!(
-    reovim_upcall_l2_hl_invalidate_blends,
+    safe reovim_upcall_l2_hl_invalidate_blends,
     (),
     crate::highlight_core::abi::reovim_hlcore_hl_invalidate_blends()
 );
 e!(reovim_upcall_l2_ns_hl_def, (ns_id: N, hl_id: N, attrs: crate::highlight::HlAttrs, link_id: N, dict: V), crate::highlight_core::abi::reovim_hlcore_ns_hl_def(ns_id, hl_id, attrs, link_id, dict.cast()));
 e!(
-    reovim_upcall_l2_dump_hl_inspect_stats,
+    safe reovim_upcall_l2_dump_hl_inspect_stats,
     (),
     crate::highlight_core::dump_hl_inspect_stats()
 );
 
 // L4 display (`highlight_core`) upcall exports.
-e!(reovim_upcall_l4d_hl_combine_attr, (low: N, high: N) -> N, crate::highlight_core::abi::reovim_hlcore_hl_combine_attr(low, high));
+e!(safe reovim_upcall_l4d_hl_combine_attr, (low: N, high: N) -> N, crate::highlight_core::abi::reovim_hlcore_hl_combine_attr(low, high));
 e!(
-    reovim_upcall_l4d_hl_init,
+    safe reovim_upcall_l4d_hl_init,
     (),
     crate::highlight_core::abi::direct::highlight_init()
 );
-e!(reovim_upcall_l4d_hl_clear_tables, (reinit: B), crate::highlight_core::retired::entry_clear_hl_tables(reinit));
+e!(safe reovim_upcall_l4d_hl_clear_tables, (reinit: B), crate::highlight_core::retired::entry_clear_hl_tables(reinit));
 
 // Moved L2 extmark upcall exports.
 e!(reovim_upcall_l2_extmark_free_all, (buf: V), crate::extmark::extmark_free_all(buf));
