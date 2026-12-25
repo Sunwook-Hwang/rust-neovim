@@ -4,10 +4,9 @@ use super::{
     path::{ses_arglist, ses_escape_fname, ses_fname, ses_get_fname, ses_put_fname},
     put_view_curpos,
 };
-use crate::garray::GArray;
-use core::ffi::{CStr, c_void};
+use core::ffi::c_void;
 use reovim_base::arena::{TabpageId, WindowId};
-use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, alist, buf, win};
 use std::io::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +69,7 @@ pub(super) fn put_view(
         } else if !ses_arglist(
             out,
             "arglocal",
-            arguments.map_or(core::ptr::null(), |a| a.as_ptr().cast()),
+            arguments,
             options.is_view()
                 || options.bits() & 4096 == 0
                 || tab.has_local_dir()
@@ -80,7 +79,7 @@ pub(super) fn put_view(
         }
         let argument_index = window.read(win::ARG_INDEX);
         if argument_index != current_argument
-            && arguments.is_some_and(|a| argument_index < (*a.as_ptr().cast::<GArray>()).len)
+            && arguments.is_some_and(|a| argument_index < a.read(alist::COUNT))
             && options.is_session()
         {
             if writeln!(out, "{}argu", i64::from(argument_index) + 1).is_err() {
@@ -264,9 +263,10 @@ pub(super) fn put_view(
                 return false;
             }
         }
-        let localdir = window.read(win::LOCALDIR);
-        if !localdir.is_null() && (!options.is_view() || options.bits() & 4096 != 0) {
-            if !out.put_bytes(b"lcd ") || !ses_put_fname(out, localdir) || !out.put_eol() {
+        if (!options.is_view() || options.bits() & 4096 != 0)
+            && let Some(localdir) = window.read_cstr(win::LOCALDIR)
+        {
+            if !out.put_bytes(b"lcd ") || !ses_put_fname(out, Some(localdir)) || !out.put_eol() {
                 return false;
             }
             super::retired::set_did_lcd(true);

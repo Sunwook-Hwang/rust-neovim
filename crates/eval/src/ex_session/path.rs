@@ -2,7 +2,7 @@
 use crate::garray::GArray;
 use crate::options::bytes;
 use core::{ffi::CStr, ptr};
-use reovim_base::typed_refs::{LiveBuffer, buf};
+use reovim_base::typed_refs::{LiveAlist, LiveBuffer, alist, buf};
 use std::ffi::CString;
 use std::io::Write;
 /// `sizeof(aentry_T)`
@@ -29,30 +29,32 @@ fn normalize_backslashes(bytes: &mut [u8]) {
     }
 }
 
-pub(super) fn ses_get_fname(
-    buffer: LiveBuffer<'_>,
+pub(super) fn ses_get_fname<'a>(
+    buffer: LiveBuffer<'a>,
     is_session: bool,
     ssop_flags: u32,
     autochdir: bool,
-) -> *const u8 {
-    let short = buffer.read(buf::SFNAME);
+) -> Option<&'a CStr> {
+    let short = buffer.read_cstr(buf::SFNAME);
     if should_use_short_name(
-        !short.is_null(),
+        short.is_some(),
         is_session,
         ssop_flags,
         autochdir,
         super::retired::did_lcd(),
     ) {
-        short.cast_const()
+        short
     } else {
-        buffer.read(buf::FULL_NAME).cast_const()
+        buffer.read_cstr(buf::FULL_NAME)
     }
 }
 
-pub(super) fn ses_escape_fname(name: *const u8) -> Option<CString> {
-    // SAFETY: Caller guarantees `name` is null or NUL-terminated and host services are live.
+pub(super) fn ses_escape_fname(name: Option<&CStr>) -> Option<CString> {
+    let raw_name = name.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: `raw_name` is null or a valid NUL-terminated `CStr`; `home` and `escaped`
+    // are owned C allocations freed before returning.
     unsafe {
-        let home = super::retired::home_replace_save_c(ptr::null(), name);
+        let home = super::retired::home_replace_save_c(ptr::null(), raw_name);
         if home.is_null() {
             return None;
         }
@@ -69,7 +71,7 @@ pub(super) fn ses_escape_fname(name: *const u8) -> Option<CString> {
     }
 }
 
-pub(super) fn ses_put_fname(out: &mut impl Write, name: *const u8) -> bool {
+pub(super) fn ses_put_fname(out: &mut impl Write, name: Option<&CStr>) -> bool {
     let Some(escaped) = ses_escape_fname(name) else {
         return false;
     };
@@ -91,40 +93,48 @@ pub(super) fn ses_fname(
 pub(super) fn ses_arglist(
     out: &mut impl Write,
     command: &str,
-    array: *const GArray,
+    alist: Option<LiveAlist<'_>>,
     full: bool,
 ) -> bool {
     if writeln!(out, "{command}\n%argdel").is_err() {
         return false;
     }
-    if array.is_null() {
+    let Some(alist) = alist else {
         return true;
-    }
+    };
+    let count = alist.read(alist::COUNT).max(0) as usize;
     let mut full_buf = [0u8; MAXPATHL];
-    // SAFETY: Caller guarantees non-null `array` points to a live `GArray` of `aentry_T`.
-    unsafe {
-        let count = (*array).len.max(0) as usize;
-        for index in 0..count {
+    for index in 0..count {
+        // SAFETY: `LiveAlist` guarantees a live `alist_T` whose leading `GArray` holds
+        // `count` `aentry_T` records; `full_buf` is a live `MAXPATHL`-byte output buffer.
+        let name = unsafe {
+            let array = alist.as_ptr().cast_const().cast::<GArray>();
             let entry = (*array).data.add(index * AENTRY_SIZE).cast();
             let mut name = super::retired::alist_name(entry).cast_const();
-            if !name.is_null() {
+            if name.is_null() {
+                None
+            } else {
                 if full {
                     super::retired::vim_FullName(name, full_buf.as_mut_ptr(), MAXPATHL, false);
                     name = full_buf.as_ptr();
                 }
-                let Some(escaped) = ses_escape_fname(name) else {
-                    return false;
-                };
-                if out.write_all(b"$argadd ").is_err()
-                    || out.write_all(escaped.to_bytes()).is_err()
-                    || out.write_all(b"\n").is_err()
-                {
-                    return false;
-                }
+                Some(CStr::from_ptr(name.cast()))
             }
+        };
+        let Some(name) = name else {
+            continue;
+        };
+        let Some(escaped) = ses_escape_fname(Some(name)) else {
+            return false;
+        };
+        if out.write_all(b"$argadd ").is_err()
+            || out.write_all(escaped.to_bytes()).is_err()
+            || out.write_all(b"\n").is_err()
+        {
+            return false;
         }
-        true
     }
+    true
 }
 fn count_view_name_extra<const UNIX: bool>(name: &[u8], flags: u32) -> usize {
     name.iter()
@@ -211,15 +221,15 @@ fn build_view_file(
 }
 
 pub(super) fn get_view_file(character: u8) -> Option<CString> {
-    let full = crate::value::window::host::curbuf_live()
-        .map_or(ptr::null(), |buf| buf.read(buf::FULL_NAME).cast_const());
-    // SAFETY: `full` is null or NUL-terminated; `emsg` runs on the main thread.
+    let Some(full) = crate::value::window::host::curbuf_live()
+        .and_then(|buffer| buffer.read_cstr(buf::FULL_NAME))
+    else {
+        let _ = super::retired::emsg_cstr(c"E32: No file name");
+        return None;
+    };
+    // SAFETY: `full` is a valid NUL-terminated `CStr`; `home` is freed before returning.
     let home_bytes = unsafe {
-        if full.is_null() {
-            let _ = super::retired::emsg_cstr(c"E32: No file name");
-            return None;
-        }
-        let home = super::retired::home_replace_save_c(ptr::null(), full);
+        let home = super::retired::home_replace_save_c(ptr::null(), full.as_ptr().cast());
         let home_bytes = bytes(home).to_vec();
         reovim_base::allocation::ops::free(home.cast());
         home_bytes
@@ -237,20 +247,20 @@ pub(super) fn ex_loadview(character: u8) {
     let Some(name) = get_view_file(character) else {
         return;
     };
-    // SAFETY: `name` is a valid NUL-terminated `CString` and source/error services are initialized.
-    unsafe {
-        if super::retired::do_source(
+    // SAFETY: `name` is a valid NUL-terminated `CString` and `do_source` runs on the main thread.
+    let ok = unsafe {
+        super::retired::do_source(
             name.as_ptr().cast_mut().cast(),
             false,
             super::retired::DOSO_NONE,
             ptr::null_mut(),
-        ) == 0
-        {
-            let _ = crate::message::semsg_fmt(
-                c"E484: Can't open file %s",
-                &[crate::message::FormatArg::Str(&name)],
-            );
-        }
+        )
+    };
+    if ok == 0 {
+        let _ = crate::message::semsg_fmt(
+            c"E484: Can't open file %s",
+            &[crate::message::FormatArg::Str(&name)],
+        );
     }
 }
 

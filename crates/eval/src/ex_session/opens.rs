@@ -8,7 +8,9 @@ use super::{
 };
 use core::ffi::{CStr, c_void};
 use reovim_base::arena::TabpageId;
-use reovim_base::typed_refs::{LiveBuffer, LiveWinInfo, LiveWindow, WindowRef, buf, fmark, win};
+use reovim_base::typed_refs::{
+    LiveAlist, LiveBuffer, LiveWinInfo, LiveWindow, WindowRef, buf, fmark, win,
+};
 use std::io::Write;
 
 // No callbacks occur in this predicate. Combine selection with edit eligibility
@@ -51,10 +53,8 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
     unsafe {
         let ssop_flags = reovim_base::editor_globals::SSOP_FLAGS.get();
         let autochdir = reovim_base::option_values::AUTOCHDIR.get();
-        let global_arguments = crate::startup::globals_retired::global_alist
-            .get()
-            .cast_const()
-            .cast();
+        let global_arguments =
+            LiveAlist::from_raw(crate::startup::globals_retired::global_alist.get().cast());
         let show_tabline = reovim_base::option_values::SHOWTABLINE.get();
         let window_height = reovim_base::option_values::WINHEIGHT.get();
         let window_width = reovim_base::option_values::WINWIDTH.get();
@@ -90,7 +90,7 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
                     .as_ref()
                     .map_or(directory, |dir| dir.as_ptr().cast()),
             );
-            let escaped = ses_escape_fname(name);
+            let escaped = ses_escape_fname((!name.is_null()).then(|| CStr::from_ptr(name.cast())));
             reovim_base::allocation::ops::free(name.cast());
             let Some(escaped) = escaped else {
                 return false;
@@ -266,7 +266,7 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
                 && let Some(dir) = tab.local_dir()
             {
                 if !out.put_bytes(b"tcd ")
-                    || !ses_put_fname(out, dir.as_ptr().cast())
+                    || !ses_put_fname(out, Some(dir.as_c_str()))
                     || !out.put_eol()
                 {
                     return false;
