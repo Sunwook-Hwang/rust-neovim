@@ -5585,15 +5585,17 @@ pub mod host {
 
     #[inline]
     pub(super) fn char2cells(code: i32) -> i32 {
-        // SAFETY: Main-thread width options and Unicode property callback uphold `reovim_utf_char2cells` invariants.
-        unsafe {
-            let widths = crate::value::mbyte::retired::reovim_width_options();
-            crate::unicode::reovim_utf_char2cells(
-                code,
-                &widths,
-                crate::options::host::unicode_property(),
-            )
+        if code < 128 {
+            return 1;
         }
+        crate::value::mbyte::with_width_table(|table| {
+            crate::unicode::cells_info_with::<false>(
+                code,
+                table,
+                crate::utf8proc::unicode_property_bits,
+            )
+            .0
+        })
     }
 
     #[inline]
