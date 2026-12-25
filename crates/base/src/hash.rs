@@ -1,7 +1,7 @@
 //! Neovim dictionary key hash functions (`hash_hash` / `hash_hash_len`).
 
 /// Hash a byte slice with Neovim's polynomial rolling hash (`hash * 101 + byte`).
-#[inline]
+#[inline(always)]
 pub fn hash_bytes(bytes: &[u8]) -> usize {
     const BASE: usize = 101;
     let (groups, tail) = bytes.as_chunks::<4>();

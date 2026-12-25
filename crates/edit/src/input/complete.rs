@@ -4288,13 +4288,13 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
             word_range = (0, wb.len());
             scratch.extend_from_slice(wb);
             let mut fbuf = [0u8; 65];
-            for (slot, key) in [
-                (0usize, &b"abbr"[..]),
-                (2usize, b"menu"),
-                (1usize, b"kind"),
-                (3usize, b"info"),
+            for (slot, val) in [
+                (0usize, dref.find_value(b"abbr")),
+                (2usize, dref.find_value(b"menu")),
+                (1usize, dref.find_value(b"kind")),
+                (3usize, dref.find_value(b"info")),
             ] {
-                if let Some(val) = dref.find_value(key) {
+                if let Some(val) = val {
                     let sb = val.str_bytes(&mut fbuf).unwrap_or(&[]);
                     if !sb.is_empty() {
                         let start = scratch.len();
@@ -4304,11 +4304,12 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
                 }
             }
         });
-        for (index, key) in [&b"abbr_hlgroup"[..], b"kind_hlgroup"]
-            .into_iter()
-            .enumerate()
-        {
-            if let Some(val) = dref.find_value(key) {
+        let groups = [
+            dref.find_value(b"abbr_hlgroup"),
+            dref.find_value(b"kind_hlgroup"),
+        ];
+        for (index, val) in groups.into_iter().enumerate() {
+            if let Some(val) = val {
                 let nb = val.str_bytes(&mut numbuf).unwrap_or(&[]);
                 if !nb.is_empty() {
                     highlight[index] = host::highlight_bytes(nb);

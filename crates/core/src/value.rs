@@ -915,19 +915,19 @@ impl<'a> DictRef<'a> {
     }
 
     /// Looks up `key` in the dictionary and returns a borrowed [`ValueRef`] if present.
-    #[inline]
+    #[inline(always)]
     pub fn find_value(self, key: &[u8]) -> Option<ValueRef<'a>> {
         self.0.find_value(key).map(ValueRef::from_value)
     }
 
     /// Looks up `key` and converts its value to `i64` via [`ValueRef::number_or_zero`].
-    #[inline]
+    #[inline(always)]
     pub fn get_number(self, key: &[u8]) -> Option<i64> {
         self.0.number(key)
     }
 
     /// Looks up `key` and returns its numeric value, or `default` if absent.
-    #[inline]
+    #[inline(always)]
     pub fn get_number_or(self, key: &[u8], default: i64) -> i64 {
         self.get_number(key).unwrap_or(default)
     }
@@ -1432,20 +1432,20 @@ impl Dict {
     }
 
     /// Looks up `key` in this dictionary and returns a borrowed `&Value` if present.
-    #[inline]
+    #[inline(always)]
     pub fn find_value(&self, key: &[u8]) -> Option<&Value> {
         self.find_item(key).map(|item| &item.value)
     }
 
     /// The number under `key`. A value that is no number gives an error message and 0.
-    #[inline]
+    #[inline(always)]
     pub fn number(&self, key: &[u8]) -> Option<i64> {
         let mut error = false;
         Some(self.find_value(key)?.get_number(Some(&mut error)))
     }
 
     /// The number under `key`. A value that is no number gives an error message and -1.
-    #[inline]
+    #[inline(always)]
     pub fn flag(&self, key: &[u8]) -> Option<i64> {
         Some(self.find_value(key)?.get_number(None))
     }
@@ -1453,6 +1453,7 @@ impl Dict {
     /// The text under `key`: null without such a key, "" with an error message for a value that has
     /// no text. A number is written into the one buffer that all calls share, as in nvim, so the
     /// next call may change it.
+    #[inline(always)]
     pub fn text_ptr(&self, key: &[u8]) -> *mut u8 {
         let Some(value) = self.find_value(key) else {
             return ptr::null_mut();
@@ -1464,7 +1465,7 @@ impl Dict {
     }
 
     /// What `read` makes of the text under `key`, as [`Self::text_ptr`] finds it.
-    #[inline]
+    #[inline(always)]
     pub fn with_text<R>(&self, key: &[u8], read: impl FnOnce(&core::ffi::CStr) -> R) -> Option<R> {
         let text = self.text_ptr(key);
         // SAFETY: a text that is not null ends with a NUL.
@@ -1472,6 +1473,7 @@ impl Dict {
     }
 
     /// A copy of the text under `key`, which the caller frees, or null without such a key.
+    #[inline(always)]
     pub fn text_copy(&self, key: &[u8]) -> *mut u8 {
         self.with_text(key, |text| duplicate_bytes(text.to_bytes()))
             .unwrap_or(ptr::null_mut())

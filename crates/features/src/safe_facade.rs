@@ -285,43 +285,43 @@ impl<'a> DictRef<'a> {
     }
 
     /// Looks up `key` and returns a safe `TypvalRef` to its value if present.
-    #[inline]
+    #[inline(always)]
     pub fn find(&self, key: &str) -> Option<TypvalRef<'a>> {
         self.0.find_value(key.as_bytes()).map(TypvalRef::from_ref)
     }
 
     /// Returns `true` if `key` is present in the dictionary.
-    #[inline]
+    #[inline(always)]
     pub fn contains(&self, key: &str) -> bool {
         self.0.find_item(key.as_bytes()).is_some()
     }
 
     /// The number under `key`, or `default` without such a key.
-    #[inline]
+    #[inline(always)]
     pub fn get_number_def(&self, key: &[u8], default: i32) -> i64 {
         self.0.number(key).unwrap_or(default.into())
     }
 
     /// Whether the number under `key` is not 0, or `default != 0` without such a key.
-    #[inline]
+    #[inline(always)]
     pub fn get_bool(&self, key: &[u8], default: i32) -> bool {
         self.0.flag(key).unwrap_or(default.into()) != 0
     }
 
     /// The text under `key`, see [`Dict::text_ptr`].
-    #[inline]
+    #[inline(always)]
     pub fn text_ptr(&self, key: &[u8]) -> *mut u8 {
         self.0.text_ptr(key)
     }
 
     /// A copy of the text under `key`, which the caller frees, or null without such a key.
-    #[inline]
+    #[inline(always)]
     pub fn text_copy(&self, key: &[u8]) -> *mut u8 {
         self.0.text_copy(key)
     }
 
     /// A copy of the value under `key`.
-    #[inline]
+    #[inline(always)]
     pub fn value_copy(&self, key: &[u8]) -> Option<Value> {
         self.0.find_value(key).map(Value::duplicate)
     }

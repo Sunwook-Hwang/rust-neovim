@@ -90,7 +90,7 @@ impl Dict {
     }
 
     /// The slot that holds `name`, or the one where it belongs.
-    #[inline]
+    #[inline(always)]
     fn lookup(&self, name: &[u8], hash: usize) -> &HashItem {
         let table = &self.table;
         let (key, len) = (name.as_ptr(), name.len());
@@ -105,29 +105,32 @@ impl Dict {
     }
 
     /// The item with this name.
-    #[inline]
+    ///
+    /// The readers by name are always inlined, down to [`hash_bytes`]: nearly every name is a literal,
+    /// and then the compiler works its hash out. As a hint alone, it depended on the size of the caller.
+    #[inline(always)]
     pub fn find_item(&self, name: &[u8]) -> Option<&DictItem> {
         self.find_hashed(name, hash_bytes(name))
     }
 
     /// The item with this name, whose hash [`Self::items`] of another dictionary gave.
-    #[inline]
+    #[inline(always)]
     pub fn find_hashed(&self, name: &[u8], hash: usize) -> Option<&DictItem> {
         self.item_of(self.lookup(name, hash))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn find_item_mut(&mut self, name: &[u8]) -> Option<&mut DictItem> {
         self.item_at_mut(self.place_of(name)?)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn find_value_mut(&mut self, name: &[u8]) -> Option<&mut Value> {
         self.find_item_mut(name).map(|item| &mut item.value)
     }
 
     /// The place of the item with this name, until the dictionary changes.
-    #[inline]
+    #[inline(always)]
     pub fn place_of(&self, name: &[u8]) -> Option<usize> {
         let slot = self.lookup(name, hash_bytes(name));
         slot.is_live(host::removed()).then(|| self.place(slot))
