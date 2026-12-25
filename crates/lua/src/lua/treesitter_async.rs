@@ -260,24 +260,19 @@ fn snapshot_buffer_text(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> Ve
     let fixed = live_buf.read(buf::FIXEOL);
     let eol = live_buf.read(buf::EOL);
     let no_eol = live_buf.read(buf::NOEOL_LINE);
-    let buffer = live_buf.as_ptr();
 
     let mut out = Vec::with_capacity((count as usize).saturating_mul(48).min(8 * 1024 * 1024));
-    // SAFETY: `live_buf` is a live main-thread `buf_T`; `ml_get_buf` returns a line readable for `len` bytes.
-    unsafe {
-        for lnum in 1..=count {
-            let ptr = crate::storage::memline::native::ml_get_buf(buffer, lnum);
-            let len = crate::storage::memline::native::ml_get_buf_len(buffer, lnum).max(0) as usize;
-            if !ptr.is_null() && len > 0 {
+    for lnum in 1..=count {
+        crate::storage::memline::native::with_buf_line(live_buf, lnum, |src| {
+            if !src.is_empty() {
                 let start = out.len();
-                let src = slice::from_raw_parts(ptr, len);
                 out.extend_from_slice(src);
                 // Translate Vim's internal `\n` (embedded NUL) to `\0`.
-                translate_embedded_newlines_to_nul(&mut out[start..start + len]);
+                translate_embedded_newlines_to_nul(&mut out[start..start + src.len()]);
             }
-            if line_has_eol(lnum, count, binary, fixed, eol, no_eol) {
-                out.push(b'\n');
-            }
+        });
+        if line_has_eol(lnum, count, binary, fixed, eol, no_eol) {
+            out.push(b'\n');
         }
     }
     out
