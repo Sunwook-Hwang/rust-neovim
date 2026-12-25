@@ -235,6 +235,8 @@ pub extern "C" fn reovim_highlight_clear(index: i32) {
         g.script_context = g.default_context;
     });
 }
+// Not a part of `check_group`: nearly every name it gets is known.
+#[inline(never)]
 fn add_group_bytes(bytes: &[u8]) -> i32 {
     for &c in bytes {
         // SAFETY: `reovim_upcall_l4e_t_chartab` returns the live 256-byte chartab table.

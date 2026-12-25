@@ -27,11 +27,11 @@ fn table_ptr() -> *mut Entry {
     super::shape_retired::shape_table.get().cast()
 }
 
-/// The table row of mode `idx`.
-fn entry(idx: usize) -> Entry {
-    assert!(idx < MODE_COUNT);
-    // SAFETY: `idx` is inside the static table; the row is copied, so no reference to it is left.
-    unsafe { table_ptr().add(idx).read() }
+/// Lets `look` read the rows of the table, one per mode, in place. `look` must not set
+/// 'guicursor'.
+fn with_rows<R>(look: impl FnOnce(&[Entry; MODE_COUNT]) -> R) -> R {
+    // SAFETY: the static table has `MODE_COUNT` rows and nothing changes it during `look`.
+    look(unsafe { &*table_ptr().cast() })
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParseError {
@@ -360,26 +360,35 @@ pub unsafe fn reovim_mode_style_array(arena: *mut c_void) -> ApiArray {
     }
 }
 pub fn reovim_cursor_is_block_during_visual(exclusive: bool) -> bool {
-    let row = entry(if exclusive { 8 } else { 1 });
-    row.shape == 0 && row.blinkon == 0
+    with_rows(|rows| {
+        let row = &rows[if exclusive { 8 } else { 1 }];
+        row.shape == 0 && row.blinkon == 0
+    })
 }
 pub fn reovim_cursor_mode_str2int(mode: &CStr) -> i32 {
-    for idx in 0..MODE_COUNT {
-        // SAFETY: `full_name` of every row is a static NUL-terminated string.
-        if unsafe { CStr::from_ptr(entry(idx).full_name.cast()) } == mode {
-            return idx as i32;
+    let found = with_rows(|rows| {
+        rows.iter().position(|row| {
+            // SAFETY: `full_name` of every row is a static NUL-terminated string.
+            unsafe { CStr::from_ptr(row.full_name.cast()) == mode }
+        })
+    });
+    match found {
+        Some(idx) => idx as i32,
+        None => {
+            super::shape_retired::unknown_mode(mode);
+            -1
         }
     }
-    super::shape_retired::unknown_mode(mode);
-    -1
 }
 pub fn reovim_cursor_mode_uses_syn_id(id: i32) -> bool {
     if reovim_base::option_values::GUICURSOR.first_byte() == 0 {
         return false;
     }
-    (0..MODE_COUNT).any(|idx| {
-        let row = entry(idx);
-        row.id == id || row.language_id == id
+    // Nearly always no row has it: without a stop at the first one the rows are compared together.
+    with_rows(|rows| {
+        rows.iter().fold(false, |used, row| {
+            used | (row.id == id) | (row.language_id == id)
+        })
     })
 }
 fn resolve_mode_idx(
