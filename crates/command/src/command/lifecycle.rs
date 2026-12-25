@@ -55,46 +55,39 @@ use reovim_state::typed_refs::{LiveBuffer, LiveWindow, WindowRef, buf, win};
 fn arguments() -> i32 {
     super::ranges::win_arglist_len(window())
 }
-/// # Safety
-/// Current argument-list and confirmation state remain live across dialogs.
 pub fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
-    // SAFETY: Main-thread `curwin` and arglist state are initialized.
-    unsafe {
-        let n = arguments()
-            - crate::command::ranges::live_window().read(reovim_state::typed_refs::win::ARG_INDEX)
-            - 1;
-        if !force
-            && only_one_window()
-            && arguments() > 1
-            && !reovim_base::editor_globals::arg_had_last()
-            && n > 0
-            && *self::quit_more() == 0
-        {
-            if message {
-                if (reovim_base::option_values::CONFIRM.get()
-                    || super::buffer_commands::modifier_flags() & id(0) != 0)
-                    && !crate::command::ranges::live_buffer()
-                        .read(reovim_state::typed_refs::buf::FNAME)
-                        .is_null()
-                {
-                    return i32::from(
-                        super::ex_docmd_retired::reovim_lifecycle_confirm_more(n) == 2,
-                    );
-                }
-                semsg_fmt(
-                    if n == 1 {
-                        c"E173: %llu more file to edit"
-                    } else {
-                        c"E173: %llu more files to edit"
-                    },
-                    &[FormatArg::Unsigned(n as u64)],
-                );
-                *self::quit_more() = 2;
+    let n = arguments()
+        - crate::command::ranges::live_window().read(reovim_state::typed_refs::win::ARG_INDEX)
+        - 1;
+    if !force
+        && only_one_window()
+        && arguments() > 1
+        && !reovim_base::editor_globals::arg_had_last()
+        && n > 0
+        && super::ex_docmd_retired::quitmore() == 0
+    {
+        if message {
+            if (reovim_base::option_values::CONFIRM.get()
+                || super::buffer_commands::modifier_flags() & id(0) != 0)
+                && !crate::command::ranges::live_buffer()
+                    .read(reovim_state::typed_refs::buf::FNAME)
+                    .is_null()
+            {
+                return i32::from(super::ex_docmd_retired::reovim_lifecycle_confirm_more(n) == 2);
             }
-            return 0;
+            semsg_fmt(
+                if n == 1 {
+                    c"E173: %llu more file to edit"
+                } else {
+                    c"E173: %llu more files to edit"
+                },
+                &[FormatArg::Unsigned(n as u64)],
+            );
+            super::ex_docmd_retired::set_quitmore(2);
         }
-        1
+        return 0;
     }
+    1
 }
 /// Leaves the editor.
 pub(crate) fn exit_editor(status: i32) -> ! {

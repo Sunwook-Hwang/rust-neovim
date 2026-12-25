@@ -209,6 +209,16 @@ pub(super) fn quitmore_ptr() -> *mut i32 {
     EX_DOCMD_STATE.with(|s| s.quitmore.as_ptr())
 }
 
+#[inline]
+pub(super) fn quitmore() -> i32 {
+    EX_DOCMD_STATE.with(|s| s.quitmore.get())
+}
+
+#[inline]
+pub(super) fn set_quitmore(value: i32) {
+    EX_DOCMD_STATE.with(|s| s.quitmore.set(value));
+}
+
 pub(super) fn ex_pressedreturn() -> bool {
     EX_DOCMD_STATE.with(|s| s.ex_pressedreturn.get())
 }
