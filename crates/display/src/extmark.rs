@@ -775,10 +775,10 @@ fn resolve_undo_move(m: Move, undoing: bool) -> (i32, i32, isize, i32, i32, isiz
     }
 }
 
-/// # Safety
-/// Object belongs to the current Native buffer's undo header.
-pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
-    // SAFETY: Caller supplies a tagged `UndoObject` from the current buffer's undo header.
+/// Applies an extmark undo or redo record to the current buffer.
+pub extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
+    // SAFETY: `curbuf` is a live buffer on the main editor thread and `info` is a tagged undo
+    // record containing only integer coordinates and mark IDs.
     unsafe {
         let apply_splice = |s: Splice| {
             let (old_row, old_col, old_byte, new_row, new_col, new_byte) =
