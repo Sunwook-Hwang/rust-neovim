@@ -11,10 +11,9 @@ use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
     registry::{HandleId, UvRegistry},
 };
-use core::{ffi::c_void, ptr::NonNull};
+use core::ffi::c_void;
 use std::{
-    alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error},
-    cell::RefCell,
+    cell::{RefCell, UnsafeCell},
     io::Write as _,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr,
@@ -44,31 +43,23 @@ pub(in crate::runtime_rs::uv) enum HandleKind {
     Signal = 16,
 }
 
-struct Storage {
-    ptr: NonNull<c_void>,
-    layout: Layout,
-}
+#[repr(C, align(16))]
+struct Align16(UnsafeCell<[u8; 16]>);
+
+struct Storage(Box<[Align16]>);
 
 impl Storage {
     fn new(len: usize) -> Self {
-        // Libuv requires at least the alignment of its public handle types.
-        let layout = Layout::from_size_align(len, 16).expect("libuv reported invalid storage size");
         assert_ne!(len, 0, "libuv reported empty storage");
-        // SAFETY: layout has positive capacity and valid alignment.
-        let raw = unsafe { alloc_zeroed(layout) };
-        let ptr = NonNull::new(raw.cast()).unwrap_or_else(|| handle_alloc_error(layout));
-        Self { ptr, layout }
+        // Libuv requires at least the alignment of its public handle types.
+        let blocks = len.div_ceil(16);
+        let mut storage = Vec::with_capacity(blocks);
+        storage.resize_with(blocks, || Align16(UnsafeCell::new([0; 16])));
+        Self(storage.into_boxed_slice())
     }
 
     fn ptr(&self) -> *mut c_void {
-        self.ptr.as_ptr()
-    }
-}
-
-impl Drop for Storage {
-    fn drop(&mut self) {
-        // SAFETY: ptr and layout are the unchanged allocation pair, with a single owner.
-        unsafe { dealloc(self.ptr.as_ptr().cast(), self.layout) };
+        self.0.as_ptr().cast_mut().cast()
     }
 }
 
@@ -217,17 +208,18 @@ pub(in crate::runtime_rs::uv) fn register_handle(
 ) -> UvResult<HandleId> {
     with_loop(|loop_| {
         let raw = Storage::new(ffi::uv_handle_size(kind as i32));
-        let ptr = raw.ptr();
-        let id = MAIN
+        let (id, ptr) = MAIN
             .with_borrow_mut(|state| {
-                state.handles.insert(Entry {
+                let id = state.handles.insert(Entry {
                     raw,
                     kind,
                     state: HandleState::Active,
                     event: CallbackSlot::new(),
                     reader: CallbackSlot::new(),
                     close: None,
-                })
+                })?;
+                let ptr = state.handles.get_mut(id)?.raw.ptr();
+                Some((id, ptr))
             })
             .ok_or(NO_SLOTS)?;
         // The backend initializer is synchronous and does not dispatch callbacks before returning.
@@ -370,8 +362,9 @@ pub struct Request<T> {
 impl<T: 'static> Request<T> {
     pub fn submit(kind: i32, data: T, call: impl FnOnce(*mut c_void) -> i32) -> UvResult<()> {
         let raw = Storage::new(ffi::uv_req_size(kind));
-        let req = raw.ptr();
-        let data = Box::into_raw(Box::new(Self { _raw: raw, data }));
+        let boxed = Box::new(Self { _raw: raw, data });
+        let req = boxed._raw.ptr();
+        let data = Box::into_raw(boxed);
         // SAFETY: libuv reserves the data field for users before submission.
         unsafe { ffi::uv_req_set_data(req, data.cast()) };
         let result = status(call(req));
