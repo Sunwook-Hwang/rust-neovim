@@ -299,10 +299,7 @@ fn normal_invert_horizontal(s: &mut NormalState) {
 }
 
 fn check_timestamps_now() {
-    // SAFETY: Single-threaded editor runtime; fileio timestamp state is initialized.
-    unsafe {
-        crate::fileio::retired::c_check_timestamps(0);
-    }
+    crate::fileio::retired::c_check_timestamps(0);
 }
 
 fn wait_return_pending() -> bool {

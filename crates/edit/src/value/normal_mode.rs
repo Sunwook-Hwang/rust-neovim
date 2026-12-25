@@ -1820,10 +1820,7 @@ fn adjust_cursor(o: &mut OperatorArguments) {
     {
         update_cursor(|c| c.col -= 1);
         // prevent cursor from moving on the trail byte
-        // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are live.
-        unsafe {
-            retired::mb_adjust_cursor();
-        }
+        retired::mb_adjust_cursor();
         o.inclusive = true;
     }
 }
@@ -2122,10 +2119,7 @@ pub fn reovim_nv_open(cap: &mut Command) {
     // "do" is ":diffget"
     if op_type(cap) == OP_DELETE && cap.character == i32::from(b'o') {
         clear_cap_op(cap);
-        // SAFETY: Single-threaded editor runtime; diff and window state are live.
-        unsafe {
-            retired::nv_diffgetput(false, cap.operator_count as usize);
-        }
+        retired::nv_diffgetput(false, cap.operator_count as usize);
     } else if reovim_base::editor_globals::visual_active() {
         // switch start and end of visual/
         v_swap_corners(cap.character);

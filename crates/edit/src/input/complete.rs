@@ -1999,8 +1999,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn delay(ms: u64, ignore_input: bool) {
-        // SAFETY: Main-thread delay service is initialized.
-        unsafe { crate::os_time::entry_os_delay(ms, ignore_input) }
+        crate::os_time::entry_os_delay(ms, ignore_input)
     }
 
     #[inline]
