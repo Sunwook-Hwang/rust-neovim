@@ -171,6 +171,7 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
                 if length == 0 { -1 } else { 100 },
                 0,
                 events,
+                None,
             );
             if count > 0 {
                 count = buffer::fix_input_buffer_slice(&mut bytes[length as usize..], count);

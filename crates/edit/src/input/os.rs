@@ -2,6 +2,7 @@
 #[path = "os_retired.rs"]
 pub mod retired;
 
+use crate::event::loop_state::NothingDue;
 use core::{
     cell::RefCell,
     ffi::{CStr, c_void},
@@ -520,14 +521,19 @@ export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{reovim_base::editor_
 pub fn reovim_input_blocking() -> bool {
     with_os_state(|s| s.blocking)
 }
-export!(safe reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut())==1});
+export!(safe reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut(),None)==1});
 pub fn reovim_os_isatty(descriptor: i32) -> bool {
     retired::reovim_os_is_terminal(descriptor)
 }
 pub fn reovim_os_breakcheck() {
-    if !reovim_base::editor_globals::got_int() {
-        crate::event::loop_state::poll_main_loop(0);
+    let _ = breakcheck_due();
+}
+/// `os_breakcheck()`, which tells when there was nothing to do.
+pub(super) fn breakcheck_due() -> Option<NothingDue> {
+    if reovim_base::editor_globals::got_int() {
+        return None;
     }
+    crate::event::loop_state::poll_due()
 }
 fn breakcheck(threshold: i32) {
     if with_os_state(|s| s.record_breakcheck(threshold)) {
@@ -644,7 +650,8 @@ pub fn reovim_input_enqueue_mouse(code: i32, modifier: u8, grid: i32, row: i32, 
     reovim_base::editor_globals::set_mouse_col(column);
     OS_INPUT_BUF.with_borrow_mut(|buf| buf.enqueue_raw(&bytes[..len]));
 }
-export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
+// With `polled`, a poll that does not wait has been done just before.
+export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void,polled:Option<NothingDue>)->i32,h,{
     if reovim_os_input_ready(events) { return 1; }
     if reovim_base::editor_globals::do_profiling() == 1 && milliseconds != 0 {
         os_hf::profile_start();
@@ -660,10 +667,14 @@ export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     let mut remaining = milliseconds as i64;
     let mut before = if remaining > 0 { os_hf::clock() } else { 0 };
     while !reovim_os_input_ready(events) && !with_os_state(|s| s.eof) {
-        crate::event::loop_state::poll_main_loop(remaining);
         if remaining == 0 {
+            if polled.is_none() {
+                crate::event::loop_state::poll_main_loop(0);
+            }
             break;
-        } else if remaining > 0 {
+        }
+        crate::event::loop_state::poll_main_loop(remaining);
+        if remaining > 0 {
             let now = os_hf::clock();
             remaining -= now.wrapping_sub(before).wrapping_div(1_000_000) as i64;
             before = now;
@@ -715,7 +726,7 @@ fn try_read(dst: &mut [u8], change: i32) -> Option<i32> {
     let count = OS_INPUT_BUF.with_borrow_mut(|buf| buf.read_into(dst));
     Some(count as i32)
 }
-export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,events:*mut c_void)->i32,h,{
+export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,events:*mut c_void,polled:Option<NothingDue>)->i32,h,{
     if change != with_os_state(|s| s.cursorhold_tb_change_cnt) {
         reovim_reset_cursorhold_wait(change);
     }
@@ -741,7 +752,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
     }
     let mut result;
     if milliseconds >= 0 {
-        result = reovim_inbuf_poll(milliseconds, events);
+        result = reovim_inbuf_poll(milliseconds, events, polled);
         if result == 0 {
             return 0;
         }
@@ -752,7 +763,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
             s.cursorhold_time = s.cursorhold_time.min(hold_opt);
             hold_opt - s.cursorhold_time
         });
-        result = reovim_inbuf_poll(wait_ms, events);
+        result = reovim_inbuf_poll(wait_ms, events, None);
         if result == 0 {
             if *os_hf::stream_closed() && reovim_base::editor_globals::silent_mode() {
                 reovim_read_error_exit();
@@ -762,7 +773,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
                 reovim_create_cursorhold_event(events == *crate::input::state::state_hf::events());
             } else {
                 super::buffer::reovim_before_blocking();
-                result = reovim_inbuf_poll(-1, events);
+                result = reovim_inbuf_poll(-1, events, None);
             }
         } else {
             let elapsed = (os_hf::clock().wrapping_sub(started) / 1_000_000) as i32;

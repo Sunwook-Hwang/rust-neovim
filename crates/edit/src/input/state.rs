@@ -90,7 +90,7 @@ fn wait_for_input(typeahead_change: i32) {
     // SAFETY: Single-threaded editor runtime; `main_loop.events` multiqueue is live.
     unsafe {
         let events = *state_hf::events();
-        super::os::reovim_input_get(ptr::null_mut(), 0, -1, typeahead_change, events);
+        super::os::reovim_input_get(ptr::null_mut(), 0, -1, typeahead_change, events, None);
     }
 }
 
@@ -108,12 +108,12 @@ pub fn reovim_state_enter(state: &mut VimState) {
                 // vpeekc() moves a typed key into the typeahead buffer and returns NUL while it
                 // only partially matches a mapping; read the globals after it so safe_vgetc()
                 // runs the 'timeoutlen' wait (and 'showcmd') instead of blocking for a new key.
-                let peeked = super::buffer::reovim_vpeekc();
+                let (peeked, polled) = super::buffer::peek_before_get();
                 let (waiting, change) = reovim_base::key_input::with(|keys| {
                     (!keys.typeahead.is_empty(), keys.typeahead.change_count())
                 });
                 if peeked != 0 || waiting {
-                    break super::buffer::reovim_safe_vgetc();
+                    break super::buffer::safe_get_after_peek(polled);
                 }
                 if !main_queue_empty() {
                     flush_ui();

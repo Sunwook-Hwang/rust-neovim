@@ -248,7 +248,7 @@ fn insert_with_typeahead(first: u8, flags: i32, width: i32) {
         0
     };
     while length < TYPEAHEAD_LIMIT {
-        let character = buffer::reovim_vpeekc();
+        let (character, polled) = buffer::peek_before_get();
         // Every character that is not special is one byte of ASCII.
         if is_escaped_when_typed(character) {
             break;
@@ -263,7 +263,7 @@ fn insert_with_typeahead(first: u8, flags: i32, width: i32) {
         if !editor_globals::no_abbr() && !word(character) && word(previous) {
             break;
         }
-        text[length] = buffer::reovim_vgetc() as u8;
+        text[length] = buffer::get_after_peek(polled) as u8;
         length += 1;
     }
     let text = &text[..length];

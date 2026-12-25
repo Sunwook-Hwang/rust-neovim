@@ -1,6 +1,7 @@
 //! Stuffed keys, redo text and typeahead: what is read by `vgetc()`.
 #![allow(clippy::while_immutable_condition, unused_variables)]
 use super::state::reovim_state_no_longer_safe;
+use crate::event::loop_state::NothingDue;
 use crate::options::OptionString;
 use crate::runtime_rs::uv::error::UvError;
 use crate::value::TypedPayload;
@@ -157,13 +158,14 @@ pub(crate) mod host {
         wait: i32,
         change: i32,
         events: *mut c_void,
+        polled: Option<NothingDue>,
     ) -> i32 {
         let (ptr, len) = match bytes {
             Some(slice) => (slice.as_mut_ptr(), slice.len() as i32),
             None => (ptr::null_mut(), 0),
         };
         // SAFETY: `ptr` (when `Some`) is writable for `len` bytes and `events` is null or live.
-        unsafe { super::super::os::reovim_input_get(ptr, len, wait, change, events) }
+        unsafe { super::super::os::reovim_input_get(ptr, len, wait, change, events, polled) }
     }
     #[inline]
     pub(crate) fn on_key(character: i32, typed: &mut [u8]) -> bool {
@@ -415,7 +417,7 @@ pub fn reovim_flush_buffers(flush: i32) {
     key_input::with(|keys| keys.drop_stuffed());
     if flush == 2 {
         let mut discard = [0u8; INITIAL_LENGTH as usize];
-        while inchar_slice(&mut discard, 10) != 0 {}
+        while inchar_slice(&mut discard, 10, None) != 0 {}
     }
     let empty = key_input::with(|keys| {
         keys.typeahead.flush(flush == 0);
@@ -515,8 +517,8 @@ pub fn reovim_ungetchars(length: i32) {
     key_input::with(|keys| keys.recorded.delete_tail(length.max(0) as usize));
     retired::with_getchar_state(|s| s.last_recorded_len -= length as usize);
 }
-fn safe_get() -> i32 {
-    let character = reovim_vgetc();
+fn safe_get(polled: Option<NothingDue>) -> i32 {
+    let character = get(polled);
     if character == 0 {
         // SAFETY: Single-threaded editor runtime; passing null events uses the default wait loop.
         unsafe { super::prompt::reovim_get_keystroke(ptr::null_mut()) }
@@ -525,11 +527,19 @@ fn safe_get() -> i32 {
     }
 }
 pub fn reovim_safe_vgetc() -> i32 {
-    safe_get()
+    safe_get(None)
+}
+/// `vgetc()` right after `peek_before_get()`, which gave `polled`.
+pub(super) fn get_after_peek(polled: Option<NothingDue>) -> i32 {
+    get(polled)
+}
+/// `safe_vgetc()` right after `peek_before_get()`, which gave `polled`.
+pub(super) fn safe_get_after_peek(polled: Option<NothingDue>) -> i32 {
+    safe_get(polled)
 }
 pub fn reovim_plain_vgetc() -> i32 {
     loop {
-        let character = safe_get();
+        let character = safe_get(None);
         if !buffer_hf::ignored_keys().contains(&character) {
             return character;
         }
@@ -538,14 +548,17 @@ pub fn reovim_plain_vgetc() -> i32 {
 
 pub(crate) use reovim_plain_vgetc as plain_vgetc;
 fn peek() -> i32 {
-    if let Some(key) = key_input::with(|keys| keys.ungot_key()) {
-        key.character
-    } else {
-        super::reader::reovim_vgetorpeek(false)
-    }
+    peek_before_get().0
 }
 pub fn reovim_vpeekc() -> i32 {
     peek()
+}
+/// `vpeekc()`, with what `safe_get_after_peek` needs.
+pub(super) fn peek_before_get() -> (i32, Option<NothingDue>) {
+    match key_input::with(|keys| keys.ungot_key()) {
+        Some(key) => (key.character, None),
+        None => super::reader::peek_key(),
+    }
 }
 pub fn reovim_vpeekc_any() -> i32 {
     let character = peek();
@@ -966,6 +979,7 @@ fn drain_interrupted_input() {
             0,
             0,
             ptr::null_mut(),
+            None,
         );
         if count == 0 || (count == 1 && discarded[0] == 3) {
             break;
@@ -974,8 +988,9 @@ fn drain_interrupted_input() {
 }
 
 /// Reads typed keys, or the keys of a script, into `buf`: at most a third of it, as each may need
-/// an escape. Returns 0 when there are none or when the typeahead changed while it waited.
-pub(super) fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
+/// an escape. Returns 0 when there are none or when the typeahead changed while it waited. With `polled`
+/// and no `wait`, the main loop has just been polled.
+pub(super) fn inchar_slice(buf: &mut [u8], wait: isize, polled: Option<NothingDue>) -> i32 {
     let mut length = 0;
     let mut escape = false;
     let change = typeahead_change();
@@ -1025,6 +1040,7 @@ pub(super) fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
             wait as i32,
             change,
             ptr::null_mut(),
+            polled,
         );
     }
     if reovim_typebuf_changed(change) {
@@ -1066,10 +1082,14 @@ fn normalize_vgetc_key(character: i32, mod_mask: &mut i32) -> i32 {
 }
 
 pub fn reovim_vgetc() -> i32 {
+    get(None)
+}
+fn get(mut polled: Option<NothingDue>) -> i32 {
     if reovim_base::editor_globals::may_garbage_collect()
         && reovim_base::editor_globals::want_garbage_collect()
     {
         host::collect(false);
+        polled = None;
     }
     let mut character;
     let ungot = key_input::with(|keys| {
@@ -1091,7 +1111,7 @@ pub fn reovim_vgetc() -> i32 {
         loop {
             let modified = reovim_base::editor_globals::mod_mask() != 0;
             let key_of_modifier = modified.then(UnmappedKeys::enter);
-            character = super::reader::reovim_vgetorpeek(true);
+            character = super::reader::take_key(polled.take());
             drop(key_of_modifier);
             if character == 128 {
                 let allow = reovim_base::editor_globals::allow_keys();
@@ -1229,7 +1249,7 @@ fn getchar_common(
                 host::flush_ui();
                 // SAFETY: this global is set at startup, on this thread.
                 let events = unsafe { *crate::input::state::state_hf::events() };
-                host::read_input(None, -1, typeahead_change(), events);
+                host::read_input(None, -1, typeahead_change(), events, None);
                 if super::os::reovim_input_available() == 0 && !super::state::main_queue_empty() {
                     super::state::reovim_state_handle_k_event();
                     continue;

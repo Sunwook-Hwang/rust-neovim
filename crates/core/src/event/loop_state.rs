@@ -282,7 +282,15 @@ fn event_waits(queue: i32) -> bool {
     crate::runtime_rs::uv::fs::fstat(queue).map_or(true, |stat| stat.size != 0)
 }
 
-fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
+/// How a poll of the loop ended.
+enum Polled {
+    /// The loop turned, or an event of its own queue ran.
+    Turned { expired: bool },
+    /// Nothing was due, so that the turn was left out.
+    NothingDue,
+}
+
+fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> Polled {
     let recursive = lp.recursive();
     lp.set_recursive(recursive.wrapping_add(1));
     if recursive != 0 {
@@ -317,7 +325,7 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
                 });
                 if counts && !event_waits(queue) {
                     lp.set_recursive(recursive);
-                    return false;
+                    return Polled::NothingDue;
                 }
             }
         }
@@ -328,23 +336,53 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
     }
     let expired = timed && is_poll_timer_expired(timer_key);
     lp.set_recursive(lp.recursive().wrapping_sub(1));
-    expired
+    Polled::Turned { expired }
+}
+
+fn poll_and_run(lp: LiveEventLoop<'_>, ms: i64) -> Polled {
+    let polled = poll_uv(lp, ms);
+    // SAFETY: `lp` owns its `LOOP_FAST_EVENTS` queue on the event loop thread.
+    let had_events = unsafe {
+        let had_events = !q::reovim_multiqueue_empty(lp.fast_events());
+        q::reovim_multiqueue_process_events(lp.fast_events());
+        had_events
+    };
+    match polled {
+        Polled::NothingDue if had_events => Polled::Turned { expired: false },
+        polled => polled,
+    }
 }
 
 pub(crate) fn poll_live(lp: LiveEventLoop<'_>, ms: i64) -> bool {
-    let expired = poll_uv(lp, ms);
-    // SAFETY: `lp` owns its `LOOP_FAST_EVENTS` queue on the event loop thread.
-    unsafe { q::reovim_multiqueue_process_events(lp.fast_events()) };
-    expired
+    matches!(poll_and_run(lp, ms), Polled::Turned { expired: true })
 }
 
-/// Polls the editor's main loop for up to `ms` milliseconds (`-1`: until an event) and tells whether
-/// the time ran out. A loop that `loop_init` has not set up yet has no events.
-pub fn poll_main_loop(ms: i64) -> bool {
+/// The editor's main loop; a loop that `loop_init` has not set up yet has no events and is `None`.
+fn main_loop() -> Option<LiveEventLoop<'static>> {
     // SAFETY: The main loop is a static, so its storage is live and zeroed before `loop_init`.
     unsafe { LiveEventLoop::from_raw(crate::startup::globals_retired::main_loop.get().cast()) }
         .filter(|lp| !lp.fast_events().is_null())
-        .is_some_and(|lp| poll_live(lp, ms))
+}
+
+/// Polls the editor's main loop for up to `ms` milliseconds (`-1`: until an event) and tells whether
+/// the time ran out.
+pub fn poll_main_loop(ms: i64) -> bool {
+    main_loop().is_some_and(|lp| poll_live(lp, ms))
+}
+
+/// The main loop was polled and had nothing to do: no callback ran, no timer was due and the kernel had no event.
+///
+/// Until this process does something that can make work, such as run a command, a callback or a script, one more poll
+/// finds only what came from outside in that moment. That has no order with what runs here, so the next key may find
+/// it as well, and whoever holds this may leave that poll out. It is passed on by value for that: nothing that runs
+/// in between can keep it valid by mistake, as it could with a flag. The kernel itself has to be asked once for each key:
+/// only it knows of a descriptor that became ready, also through a process that an earlier key has started or written to.
+#[must_use]
+pub struct NothingDue(());
+
+/// Polls the main loop for what is due.
+pub fn poll_due() -> Option<NothingDue> {
+    matches!(poll_and_run(main_loop()?, 0), Polled::NothingDue).then_some(NothingDue(()))
 }
 
 fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {

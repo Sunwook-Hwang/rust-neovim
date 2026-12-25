@@ -4,6 +4,7 @@ use crate::cursor::{
     curbuf, curwin, ptr2cells_slice, win_read, win_write, with_buf_line, with_buf_line_cstr,
     with_line_walker,
 };
+use crate::event::loop_state::NothingDue;
 use crate::value::mbyte::Position;
 use core::{
     ffi::CStr,
@@ -600,11 +601,27 @@ fn last_key_of_one_cell() -> Option<u8> {
 
 /// Peek or consume the next key from the typeahead/mapping pipeline.
 pub fn reovim_vgetorpeek(advance: bool) -> i32 {
+    next_key(advance, None).0
+}
+
+/// Looks at the next key. The second value is for a `take_key` that follows at once.
+pub(super) fn peek_key() -> (i32, Option<NothingDue>) {
+    next_key(false, None)
+}
+
+/// Takes the next key. With `polled`, the poll of the main loop before it is the one of the `peek_key` just before.
+pub(super) fn take_key(polled: Option<NothingDue>) -> i32 {
+    next_key(true, polled).0
+}
+
+fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<NothingDue>) {
     if reovim_base::editor_globals::vgetc_busy() > 0
         && reovim_base::editor_globals::ex_normal_busy() == 0
     {
-        return 0;
+        return (0, None);
     }
+    // Set when a peek returns the key that waited, with nothing done since the poll.
+    let mut nothing_due = None;
     reovim_base::editor_globals::add_vgetc_busy(1);
     if advance {
         reovim_base::editor_globals::set_key_stuffed(false);
@@ -648,6 +665,7 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
             loop {
                 buffer::reovim_check_end_reg_executing(advance);
                 let mapped = known_mapped.take();
+                let mut polled = polled.take();
                 if mapped.unwrap_or_else(buffer::reovim_typebuf_maplen) != 0 {
                     super::os::reovim_line_breakcheck();
                 } else {
@@ -664,11 +682,11 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
                     {
                         reovim_base::editor_globals::set_ctrl_c_interrupts(false);
                     }
-                    super::os::reovim_os_breakcheck();
+                    polled = polled.or_else(super::os::breakcheck_due);
                     reovim_base::editor_globals::set_ctrl_c_interrupts(true);
                 }
                 if reovim_base::editor_globals::got_int() {
-                    character = buffer::inchar_slice(&mut [0; READ_SIZE], 0);
+                    character = buffer::inchar_slice(&mut [0; READ_SIZE], 0, None);
                     character = if (character != 0 || buffer::reovim_typebuf_maplen() != 0)
                         && mode_state() & 24 != 0
                     {
@@ -721,6 +739,8 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
                                 s.key_noremap = i32::from(key.noremap);
                             });
                             buffer::delete_typeahead(1, 0);
+                        } else {
+                            nothing_due = polled;
                         }
                         break;
                     }
@@ -739,7 +759,7 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
                         || (incomplete_key && reovim_base::option_values::TTIMEOUT.get()))
                 {
                     let mut typed = [0; 4];
-                    character = buffer::inchar_slice(&mut typed, 25);
+                    character = buffer::inchar_slice(&mut typed, 25, None);
                     append_typed(&typed, character);
                     if character == 0 {
                         if reovim_base::editor_globals::mode_displayed() {
@@ -839,7 +859,9 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
                     reovim_base::option_values::TIMEOUTLEN.get() as i32
                 };
                 let mut typed = [0; READ_SIZE];
-                character = buffer::inchar_slice(&mut typed, wait as isize);
+                // A peek did nothing since the poll.
+                let polled = if advance { None } else { polled };
+                character = buffer::inchar_slice(&mut typed, wait as isize, polled);
                 if show_index != 0 {
                     pop_show();
                 }
@@ -901,7 +923,7 @@ pub fn reovim_vgetorpeek(advance: bool) -> i32 {
         buffer::reovim_gotchars_ignore();
     }
     reovim_base::editor_globals::add_vgetc_busy(-1);
-    character
+    (character, nothing_due)
 }
 
 #[cfg(test)]
