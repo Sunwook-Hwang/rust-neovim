@@ -7,9 +7,9 @@ use super::{
     params::StartupParams,
     parse_number_arg,
 };
-use crate::{allocation::xmalloc, filesystem::os_isdir};
+use crate::filesystem::os_isdir;
 use core::ffi::{CStr, c_char};
-use core::{ptr, slice};
+use core::slice;
 
 type Arg = *mut c_char;
 const NONE: Arg = c"NONE".as_ptr().cast_mut();
@@ -90,15 +90,16 @@ fn default_shada() {
 // Session commands and argument-list names outlive this call. Allocate
 // their NUL-terminated strings with the editor's allocator.
 fn owned(first: &[u8], second: &[u8]) -> Arg {
-    // SAFETY: `xmalloc(len + 1)` returns a writable buffer of `len + 1` bytes.
-    unsafe {
-        let len = first.len() + second.len();
-        let result = xmalloc(len + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(first.as_ptr(), result, first.len());
-        ptr::copy_nonoverlapping(second.as_ptr(), result.add(first.len()), second.len());
-        *result.add(len) = 0;
-        result.cast()
+    if second.is_empty() {
+        return crate::value::duplicate_bytes(first).cast();
     }
+    if first.is_empty() {
+        return crate::value::duplicate_bytes(second).cast();
+    }
+    let mut joined = Vec::with_capacity(first.len() + second.len());
+    joined.extend_from_slice(first);
+    joined.extend_from_slice(second);
+    crate::value::duplicate_bytes(&joined).cast()
 }
 
 fn file(params: &mut StartupParams, arg: &CStr) {
