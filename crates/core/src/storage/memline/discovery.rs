@@ -5,6 +5,7 @@ use crate::{
     value::{self, Dict},
 };
 use core::ffi::CStr;
+use reovim_base::found_names::FoundNames;
 use reovim_base::paths;
 use std::ffi::CString;
 
@@ -320,29 +321,23 @@ pub(crate) fn reovim_storage_find_recovery(
                 allocation::reovim_xfree(tail.cast());
                 count
             };
-            let mut files = ptr::null_mut();
-            let mut found = 0;
-            if count != 0
-                && native::expand_wildcards(
-                    count,
-                    names.as_mut_ptr(),
-                    &mut found,
-                    &mut files,
-                    50i32,
-                ) == 0
-            {
-                found = 0;
-            }
-            if rest.is_empty() && total + found == 0 && !filename.is_null() {
+            let patterns: Vec<&CStr> = names[..count as usize]
+                .iter()
+                .map(|&name| CStr::from_ptr(name.cast()))
+                .collect();
+            let mut found = if patterns.is_empty() {
+                FoundNames::default()
+            } else {
+                crate::paths::native::expand_wildcards(&patterns, 50).unwrap_or_default()
+            };
+            if rest.is_empty() && total == 0 && found.is_empty() && !filename.is_null() {
                 let swap = native::modname(name, c".swp".as_ptr().cast(), true);
                 if !swap.is_null() {
-                    if crate::filesystem::os_path_exists(CStr::from_ptr(swap.cast())) {
-                        files = allocation::reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
-                        *files = swap;
-                        found = 1;
-                    } else {
-                        allocation::reovim_xfree(swap.cast());
+                    let swap_name = CStr::from_ptr(swap.cast());
+                    if crate::filesystem::os_path_exists(swap_name) {
+                        found.push(swap_name.to_bytes());
                     }
+                    allocation::reovim_xfree(swap.cast());
                 }
             }
             // Comparing names allocates, so this is a copy.
@@ -351,63 +346,48 @@ pub(crate) fn reovim_storage_find_recovery(
                 && list.is_none()
             {
                 let own = own.as_ptr().cast_mut().cast();
-                let mut i = 0;
-                while i < found {
-                    if native::path_full_compare(own, *files.add(i as usize), true, false) & 1i32
+                let itself = found.names().position(|name| {
+                    native::path_full_compare(own, name.as_ptr().cast_mut().cast(), true, false) & 1
                         != 0
-                    {
-                        allocation::reovim_xfree((*files.add(i as usize)).cast());
-                        found -= 1;
-                        if found == 0 {
-                            allocation::reovim_xfree(files.cast());
-                        } else {
-                            while i < found {
-                                *files.add(i as usize) = *files.add(i as usize + 1);
-                                i += 1;
-                            }
-                        }
-                    }
-                    i += 1;
+                });
+                if let Some(itself) = itself {
+                    found.arrange((0..found.len()).filter(|&other| other != itself));
                 }
             }
+            let new = found.len() as i32;
             if ordinal > 0 {
-                total += found;
+                total += new;
                 if ordinal <= total {
-                    let file = *files.add((ordinal - 1 + found - total) as usize);
-                    *chosen = Some(CStr::from_ptr(file.cast()).to_owned());
+                    *chosen = found
+                        .get((ordinal - 1 + new - total) as usize)
+                        .map(CStr::to_owned);
                     rest = &[];
                 }
             } else if listing {
                 native::recovery_directory(CStr::from_ptr(directory.cast()), filename.is_null());
-                if found != 0 {
-                    for i in 0..found {
+                if !found.is_empty() {
+                    for name in found.names() {
                         total += 1;
-                        native::recovery_file(
-                            total,
-                            CStr::from_ptr((*files.add(i as usize)).cast()),
-                        );
+                        native::recovery_file(total, name);
                     }
                 } else {
                     native::recovery_none();
                 }
                 native::ui_flush();
             } else if let Some(list) = list.as_deref_mut() {
-                for i in 0..found {
+                for file in found.names() {
                     let name = crate::paths::retired::entry_concat_fnames(
                         directory,
-                        *files.add(i as usize),
+                        file.as_ptr().cast(),
                         true,
                     );
                     value::reovim_tv_list_append_allocated_string(list, name);
                 }
             } else {
-                total += found;
+                total += new;
             }
             for name in names.iter().take(count as usize) {
                 allocation::reovim_xfree((*name).cast());
-            }
-            if found > 0 {
-                native::FreeWild(found, files);
             }
         }
         reovim_base::editor_globals::set_msg_ext_skip_flush(false);

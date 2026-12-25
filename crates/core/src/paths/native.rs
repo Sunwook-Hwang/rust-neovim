@@ -1,9 +1,9 @@
 //! Path operations using the running editor's platform, options and allocator.
 use super::directory::reovim_path_add_separator;
-use super::generate::reovim_path_generate;
 use super::retired::{MAXPATHL, PATHSEP_BYTE, PATHSEP_CHAR, PATHSEP_STR, PLATFORM, isalpha};
 
 use core::ffi::CStr;
+use reovim_base::found_names::FoundNames;
 use std::ffi::CString;
 
 pub use tail as path_tail;
@@ -116,17 +116,14 @@ pub unsafe fn fix_name(name: *const u8) -> *mut u8 {
     unsafe { super::resolve::reovim_path_fix_name(name, PLATFORM) }
 }
 
-pub unsafe fn expand_wildcards(
-    count: i32,
-    patterns: *mut *mut u8,
-    num: *mut i32,
-    files: *mut *mut *mut u8,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller provides `count` valid pattern pointers and writable `num`/`files` out-pointers.
-    unsafe {
-        super::expand::reovim_path_expand_wildcards(count, patterns, num, files, flags, PLATFORM)
-    }
+/// The names that `patterns` expand to, with `'wildignore'` and `'suffixes'`.
+pub fn expand_wildcards(patterns: &[&CStr], flags: i32) -> Option<FoundNames> {
+    super::expand::expand_wildcards(patterns, flags, PLATFORM)
+}
+
+/// As [`expand_wildcards`] for one pattern that may start with `%`, `#` or `<cword>` and the like.
+pub fn expand_wildcards_eval(pattern: &CStr, flags: i32) -> Option<FoundNames> {
+    super::expand::expand_eval(pattern, flags, PLATFORM)
 }
 
 pub unsafe fn full_name(name: *const u8, force: bool) -> *mut u8 {
@@ -139,16 +136,9 @@ pub unsafe fn fnamecmp(first: *const u8, second: *const u8) -> i32 {
     unsafe { super::compare::reovim_path_fnamecmp(first, second, PLATFORM) }
 }
 
-// Output storage and names follow gen_expand_wildcards/FreeWild ownership.
-pub unsafe fn gen_expand_wildcards(
-    count: i32,
-    patterns: *mut *mut u8,
-    num: *mut i32,
-    files: *mut *mut *mut u8,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller provides `count` valid pattern pointers and writable `num`/`files` out-pointers.
-    unsafe { reovim_path_generate(count, patterns, num, files, flags, PLATFORM) }
+/// The names that `patterns` expand to, whatever `'wildignore'` and `'suffixes'` say.
+pub fn gen_expand_wildcards(patterns: &[&CStr], flags: i32) -> Option<FoundNames> {
+    super::generate::generate(patterns, flags, PLATFORM)
 }
 
 /// Whether the file `name` ends with one of the suffixes that `option` (`'suffixes'`) lists.

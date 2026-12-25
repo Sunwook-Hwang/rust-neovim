@@ -262,7 +262,14 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_escape_text, (text: *const u8, chars: *const u8) -> *mut u8, co::escape_text(text, chars));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_fuzzy_complete, (text: *const u8) -> bool, co::reovim_cmdline_fuzzy_complete(text));
     cmp_e_safe!(reovim_upcall_feat_cmp_vim_strsave_fnameescape, (filename: *const u8, kind: i32) -> *mut u8, co::reovim_vim_strsave_fnameescape(filename, kind));
-    cmp_e_safe!(reovim_upcall_feat_cmp_tilde_replace, (pattern: *const u8, count: i32, files: *mut *mut u8), co::reovim_tilde_replace(pattern, count, files));
+    /// Shortens the home directory in `files` to `~` when `pattern` starts with `~/`.
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_feat_cmp_tilde_replace(
+        pattern: &core::ffi::CStr,
+        files: &mut reovim_base::found_names::FoundNames,
+    ) {
+        co::tilde_replace(pattern, files);
+    }
     cmp_e_safe!(reovim_upcall_feat_cmp_text_locked, () -> bool, cog::c_text_locked());
     cmp_e_safe!(reovim_upcall_feat_cmp_curbuf_locked, () -> bool, cog::c_curbuf_locked());
     cmp_e_safe!(reovim_upcall_feat_cmp_allbuf_locked, () -> bool, cog::c_allbuf_locked());

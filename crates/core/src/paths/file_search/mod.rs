@@ -21,9 +21,8 @@ const PLATFORM_FLAGS: u32 = 2 | 4;
 
 use crate::autocmd::apply_autocmds;
 use crate::paths::retired::{
-    entry_expand_wildcards as expand_wildcards, entry_path_fnamecmp as path_fnamecmp,
-    entry_path_fnamencmp as path_fnamencmp, entry_pathcmp as pathcmp,
-    entry_simplify_filename as simplify_filename, isalpha,
+    entry_path_fnamecmp as path_fnamecmp, entry_path_fnamencmp as path_fnamencmp,
+    entry_pathcmp as pathcmp, entry_simplify_filename as simplify_filename, isalpha,
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
@@ -231,7 +230,7 @@ static FIND_HOST: find::FindCfg = find::FindCfg {
 static WALK_HOST: iterate::WalkCfg = iterate::WalkCfg {
     options: core::ptr::null(),
     breakcheck: fs_breakcheck,
-    expand: expand_wildcards,
+    expand: crate::paths::native::expand_wildcards,
     suffixes: fs_suffixes,
     simplify: simplify_filename,
     signed_char: core::ffi::c_char::MIN != 0,

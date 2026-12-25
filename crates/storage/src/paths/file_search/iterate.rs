@@ -4,14 +4,15 @@ use super::{
 };
 use crate::paths::{
     compare::fnamecmp_cstr, is_abs_name_bytes, reovim_path_shorten, retired::PLATFORM, separator,
-    wildcard::reovim_path_free_wild, with_url_bytes,
+    with_url_bytes,
 };
 use crate::upcalls::{
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::allocation::reovim_xmemdupz;
-use reovim_base::text::{copy_option_part_bytes, length, skip_to_option_part_offset};
+use reovim_base::found_names::FoundNames;
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 
 /// Bounded, always NUL-terminated path scratch buffer replacing raw `ApiString` (`xmalloc`/`xfree`).
 struct PathScratch {
@@ -103,10 +104,8 @@ fn parent_dir_end(bytes: &[u8], mut end: usize, flags: u32) -> usize {
     }
     end
 }
-type Expand =
-    unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32;
+type Expand = fn(&[&CStr], i32) -> Option<FoundNames>;
 
-#[repr(C)]
 pub struct WalkCfg {
     pub options: *const core::ffi::c_void,
     pub breakcheck: unsafe extern "C-unwind" fn(),
@@ -124,102 +123,80 @@ fn children(
     flags: u32,
     h: &WalkCfg,
 ) -> Result<usize, ()> {
-    // SAFETY: `file` is a valid NUL-terminated `PathScratch` of `maxpath` bytes and `h` holds live `WalkCfg` callbacks.
-    unsafe {
-        let state = state_host();
-        let sep = PATHSEPSTR[0];
-        let cap = state.maxpath;
-        if stack.names.is_some() {
-            return Ok(stack.wild.len());
-        }
-        if !is_abs_name_bytes(stack.fixed.as_bytes(), flags)
-            && let Some(start) = ctx.start.as_ref()
-        {
-            if start.len() + 1 >= cap {
-                return Err(());
-            }
-            file.append_bytes(start.as_bytes());
-            if needs_separator(start.as_bytes(), flags) {
-                file.append_bytes(&[sep]);
-            }
-        }
-        if file.len() + stack.fixed.len() + 1 >= cap {
+    let state = state_host();
+    let sep = PATHSEPSTR[0];
+    let cap = state.maxpath;
+    if stack.names.is_some() {
+        return Ok(stack.wild.len());
+    }
+    if !is_abs_name_bytes(stack.fixed.as_bytes(), flags)
+        && let Some(start) = ctx.start.as_ref()
+    {
+        if start.len() + 1 >= cap {
             return Err(());
         }
-        file.append_bytes(stack.fixed.as_bytes());
-        if needs_separator(stack.fixed.as_bytes(), flags) {
+        file.append_bytes(start.as_bytes());
+        if needs_separator(start.as_bytes(), flags) {
             file.append_bytes(&[sep]);
         }
-        let mut wild_off = 0usize;
-        let mut extra_path = ptr::null_mut();
-        if !stack.wild.is_empty() {
-            if stack.wild.as_bytes().starts_with(b"**") && stack.wild.len() >= 3 {
-                let depth = stack.wild.as_bytes()[2];
-                // The restrict byte is plain C char, including its signedness.
-                if depth != 0 && (!h.signed_char || (depth as i8) > 0) {
-                    stack.wild.as_mut_bytes()[2] = depth - 1;
-                    if !file.push_byte(b'*') {
-                        return Err(());
-                    }
-                }
-                if stack.wild.as_bytes()[2] == 0 {
-                    stack.wild.remove_prefix(3);
-                } else {
-                    wild_off = 3;
-                }
-                if stack.empty_star == 0 {
-                    stack.empty_star = 1;
-                    extra_path = stack.fixed.as_mut_ptr();
-                }
-            }
-            let wild_bytes = stack.wild.as_bytes();
-            while wild_off < wild_bytes.len()
-                && !separator(i32::from(wild_bytes[wild_off]), flags, false)
-            {
-                if !file.push_byte(wild_bytes[wild_off]) {
+    }
+    if file.len() + stack.fixed.len() + 1 >= cap {
+        return Err(());
+    }
+    file.append_bytes(stack.fixed.as_bytes());
+    if needs_separator(stack.fixed.as_bytes(), flags) {
+        file.append_bytes(&[sep]);
+    }
+    let mut wild_off = 0usize;
+    let mut below_start = false;
+    if !stack.wild.is_empty() {
+        if stack.wild.as_bytes().starts_with(b"**") && stack.wild.len() >= 3 {
+            let depth = stack.wild.as_bytes()[2];
+            // The restrict byte is plain C char, including its signedness.
+            if depth != 0 && (!h.signed_char || (depth as i8) > 0) {
+                stack.wild.as_mut_bytes()[2] = depth - 1;
+                if !file.push_byte(b'*') {
                     return Err(());
                 }
-                wild_off += 1;
             }
-            if wild_off < wild_bytes.len()
-                && separator(i32::from(wild_bytes[wild_off]), flags, false)
-            {
-                wild_off += 1;
-            }
-        }
-        if with_url_bytes(file.as_bytes()) != 0 {
-            stack.names = Some(vec![CBytes::from_bytes(file.as_bytes())]);
-        } else {
-            let mut paths = [file.as_mut_ptr(), extra_path];
-            let mut raw_count = 0i32;
-            let mut raw_names = ptr::null_mut();
-            (h.expand)(
-                if paths[1].is_null() { 1 } else { 2 },
-                paths.as_mut_ptr(),
-                &raw mut raw_count,
-                &raw mut raw_names,
-                1 | 8 | 0x20 | 0x400,
-            );
-            stack.names = if raw_names.is_null() {
-                None
+            if stack.wild.as_bytes()[2] == 0 {
+                stack.wild.remove_prefix(3);
             } else {
-                let count = raw_count.max(0) as usize;
-                let mut owned = Vec::with_capacity(count);
-                for i in 0..count {
-                    let p = *raw_names.add(i);
-                    owned.push(CBytes::from_bytes(core::slice::from_raw_parts(
-                        p,
-                        length(p),
-                    )));
-                }
-                reovim_path_free_wild(raw_count, raw_names);
-                Some(owned)
-            };
+                wild_off = 3;
+            }
+            if stack.empty_star == 0 {
+                stack.empty_star = 1;
+                below_start = true;
+            }
         }
-        stack.index = 0;
-        stack.stage = 0;
-        Ok(wild_off)
+        let wild_bytes = stack.wild.as_bytes();
+        while wild_off < wild_bytes.len()
+            && !separator(i32::from(wild_bytes[wild_off]), flags, false)
+        {
+            if !file.push_byte(wild_bytes[wild_off]) {
+                return Err(());
+            }
+            wild_off += 1;
+        }
+        if wild_off < wild_bytes.len() && separator(i32::from(wild_bytes[wild_off]), flags, false) {
+            wild_off += 1;
+        }
     }
+    if with_url_bytes(file.as_bytes()) != 0 {
+        stack.names = Some(vec![CBytes::from_bytes(file.as_bytes())]);
+    } else {
+        let paths = [file.as_c_str(), stack.fixed.as_c_str()];
+        let paths = if below_start { &paths[..] } else { &paths[..1] };
+        stack.names = (h.expand)(paths, 1 | 8 | 0x20 | 0x400).map(|found| {
+            found
+                .names()
+                .map(|name| CBytes::from_bytes(name.to_bytes()))
+                .collect()
+        });
+    }
+    stack.index = 0;
+    stack.stage = 0;
+    Ok(wild_off)
 }
 
 fn check_names(

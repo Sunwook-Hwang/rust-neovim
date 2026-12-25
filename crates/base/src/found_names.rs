@@ -134,6 +134,21 @@ impl FoundNames {
         places.sort_unstable_by(|left, right| order(&text[left.clone()], &text[right.clone()]));
     }
 
+    /// Sorts the names from the position `first` on; the order of equal names is not kept.
+    pub fn sort_from(&mut self, first: usize, mut order: impl FnMut(&[u8], &[u8]) -> Ordering) {
+        let Self { text, places } = self;
+        if let Some(places) = places.get_mut(first..) {
+            places.sort_unstable_by(|left, right| order(&text[left.clone()], &text[right.clone()]));
+        }
+    }
+
+    /// Keeps only the names for which `keep` says so, in their order.
+    pub fn retain(&mut self, mut keep: impl FnMut(&CStr) -> bool) {
+        let mut places = core::mem::take(&mut self.places);
+        places.retain(|place| keep(self.name(place)));
+        self.places = places;
+    }
+
     /// Keeps only the first of names next to each other that are the `same`.
     pub fn drop_repeated(&mut self, mut same: impl FnMut(&CStr, &CStr) -> bool) {
         let mut places = core::mem::take(&mut self.places);
@@ -187,6 +202,18 @@ mod tests {
         assert_eq!(names.iter().collect::<Vec<_>>(), [&b"set"[..], b""]);
         assert_eq!((names.len(), names.is_empty()), (2, false));
         assert_eq!(names.joined(b", "), b"set, ");
+    }
+
+    #[test]
+    fn only_the_last_names_are_sorted_and_names_are_left_out() {
+        let mut names = found(&["z", "c", "a", "b"]);
+        names.sort_from(1, Ord::cmp);
+        assert_eq!(names.joined(b" "), b"z a b c");
+        names.sort_from(9, Ord::cmp);
+        names.retain(|name| name != c"a");
+        assert_eq!(names.joined(b" "), b"z b c");
+        names.retain(|_| false);
+        assert!(names.is_empty());
     }
 
     #[test]

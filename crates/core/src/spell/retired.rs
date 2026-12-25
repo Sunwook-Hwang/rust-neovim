@@ -12,7 +12,6 @@ use crate::{
     startup::globals_retired,
     storage::buffer_retired::buflist_findname_exp as buffer_findname_exp,
     upcalls_l4_eval::{
-        reovim_upcall_l4e_alist_exp as get_arglist_exp,
         reovim_upcall_l4e_v_spell_expr as entry_eval_spell_expr,
         reovim_upcall_l4e_v_spellword as entry_get_spellword,
     },
@@ -106,7 +105,6 @@ pub const HLF_SPL: i32 = 40;
 const OPT_SPELLFILE: i32 = crate::options::ids::K_OPT_SPELLFILE;
 const OPT_LOCAL: i32 = 2;
 const OPT_VAL_STRING: i32 = 2;
-const OK: i32 = 1;
 const FAIL: i32 = 0;
 
 // Struct field offset verified against macOS arm64 Neovim C headers.
@@ -216,15 +214,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugfile_show(text: *const u8
         crate::message::msg_cstr(core::ffi::CStr::from_ptr(text.cast()), 0);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_command_arglist(
-    arg: *mut u8,
-    fcount: *mut i32,
-    fnames: *mut *mut *mut u8,
-) -> bool {
-    // SAFETY: Caller passes a NUL-terminated `arg` and writable `fcount`/`fnames` out-pointers.
-    unsafe { get_arglist_exp(arg, fcount, fnames, false) == OK }
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_builder_conv_reset(spin: *mut c_void) {

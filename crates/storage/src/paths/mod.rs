@@ -54,20 +54,14 @@ pub(crate) mod retired {
 
     pub(super) use crate::upcalls::reovim_upcall_l2_path_link_id as path_link_id;
 
-    pub(super) fn path_sort(names: &mut [*mut u8]) {
-        if names.len() <= 1 {
+    /// Sorts the names that were added to `found` when it had `before` names.
+    pub(super) fn sort_added(found: &mut reovim_base::found_names::FoundNames, before: usize) {
+        if found.len().saturating_sub(before) <= 1 {
             return;
         }
         let ic = compare::ignore_case();
-        names.sort_unstable_by(|&a, &b| {
-            // SAFETY: Caller passes a slice of valid NUL-terminated path string pointers.
-            let (ca, cb) = unsafe {
-                (
-                    core::ffi::CStr::from_ptr(a.cast()),
-                    core::ffi::CStr::from_ptr(b.cast()),
-                )
-            };
-            compare::path_compare_inline(ca.to_bytes(), cb.to_bytes(), -1, PLATFORM, ic).cmp(&0)
+        found.sort_from(before, |left, right| {
+            compare::path_compare_inline(left, right, -1, PLATFORM, ic).cmp(&0)
         });
     }
 

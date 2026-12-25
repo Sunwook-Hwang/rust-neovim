@@ -98,13 +98,6 @@ unsafe extern "C-unwind" {
         flags: N,
         len: *mut usize,
     ) -> *mut u8;
-    pub fn reovim_upcall_l2_path_os_expand_wildcards(
-        num_pat: N,
-        pat: *mut *mut u8,
-        num_file: *mut N,
-        file: *mut *mut *mut u8,
-        flags: N,
-    ) -> N;
     pub fn reovim_upcall_l4d_os_call_shell(cmd: *mut u8, flags: N, extra: *mut u8) -> N;
     pub fn reovim_upcall_l4d_os_system(
         argv: *mut *mut u8,
@@ -211,7 +204,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_decor_clear_virttext(*mut crate::decoration::NativeVec<crate::decoration::VirtChunk>);
         reovim_upcall_l4d_decor_conceal_line(reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B;
         reovim_upcall_l2_path_get_cmd_output(*mut u8, *mut u8, N, *mut usize) -> *mut u8;
-        reovim_upcall_l2_path_os_expand_wildcards(N, *mut *mut u8, *mut N, *mut *mut *mut u8, N) -> N;
         reovim_upcall_l4d_os_call_shell(*mut u8, N, *mut u8) -> N;
         reovim_upcall_l4d_os_system(*mut *mut u8, *const u8, usize, *mut *mut u8, *mut usize) -> N;
     }

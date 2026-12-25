@@ -1,11 +1,9 @@
 //! Recursive directory scans for wildcard path components.
 use super::compare::reovim_path_fnamencmp;
-use super::retired::{
-    MAXPATHL, os_isdir, os_path_exists, path_breakcheck, path_link_exists, path_sort,
-};
+use super::retired::{MAXPATHL, os_isdir, path_breakcheck, sort_added};
 #[cfg(not(unix))]
 use super::retired::{os_file_is_readable, os_scandir};
-use super::wildcard::reovim_path_add_file_known;
+use super::wildcard::{add_file_known, file_exists};
 use super::{UNIX, WINDOWS, separator, wild_bytes};
 use core::{
     ffi::CStr,
@@ -13,7 +11,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 use reovim_base::allocation::reovim_xfree;
-use reovim_base::garray::GArray;
+use reovim_base::found_names::FoundNames;
 use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::text::{halve_with, reovim_text_strlcat, reovim_text_strlcpy};
 use reovim_base::utf8::decode_with_length_slice;
@@ -22,7 +20,6 @@ use reovim_base::utf8proc::grapheme_break_stateful;
 const ICASE: i32 = 0x100;
 const NOERROR: i32 = 0x200;
 const NOTWILD: i32 = 0x400;
-const ALLLINKS: i32 = 0x1000;
 const DODOT: i32 = 0x4000;
 const NOBREAK: i32 = 0x40000;
 
@@ -183,7 +180,7 @@ fn expand_component(
 }
 
 struct Expansion<'a> {
-    gap: &'a mut GArray,
+    found: &'a mut FoundNames,
     flags: i32,
     platform: u32,
 }
@@ -200,9 +197,9 @@ impl Expansion<'_> {
         let path_with_nul = path.to_bytes_with_nul();
         let path_ptr = path.as_ptr().cast::<u8>();
         let cap = path_bytes.len() + MAXPATHL;
-        // SAFETY: `path_ptr` is a valid NUL-terminated CStr, `self.gap` is a live `GArray`, and `buf_vec` has `cap` bytes.
+        // SAFETY: `path_ptr` is a valid NUL-terminated CStr, and `buf_vec` has `cap` bytes.
         unsafe {
-            let before = self.gap.len;
+            let before = self.found.len();
             if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
                 path_breakcheck();
                 if reovim_base::editor_globals::got_int() {
@@ -351,23 +348,18 @@ impl Expansion<'_> {
                     }
                 } else if *tail == 0 {
                     if let Some(dir) = known_dir {
-                        reovim_path_add_file_known(
-                            self.gap,
+                        add_file_known(
+                            self.found,
                             CStr::from_ptr(buf.cast()),
                             self.flags,
                             self.platform,
                             dir,
                         );
                     } else {
-                        let exists = if self.flags & ALLLINKS != 0 {
-                            path_link_exists(CStr::from_ptr(buf.cast()))
-                        } else {
-                            os_path_exists(CStr::from_ptr(buf.cast()))
-                        };
-                        if exists {
+                        if file_exists(CStr::from_ptr(buf.cast()), self.flags) {
                             let dir = os_isdir(CStr::from_ptr(buf.cast()));
-                            reovim_path_add_file_known(
-                                self.gap,
+                            add_file_known(
+                                self.found,
                                 CStr::from_ptr(buf.cast()),
                                 self.flags,
                                 self.platform,
@@ -379,15 +371,10 @@ impl Expansion<'_> {
                     halve_with(rest.add(1), |p| {
                         crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
                     });
-                    let exists = if self.flags & ALLLINKS != 0 {
-                        path_link_exists(CStr::from_ptr(buf.cast()))
-                    } else {
-                        os_path_exists(CStr::from_ptr(buf.cast()))
-                    };
-                    if exists {
+                    if file_exists(CStr::from_ptr(buf.cast()), self.flags) {
                         let dir = os_isdir(CStr::from_ptr(buf.cast()));
-                        reovim_path_add_file_known(
-                            self.gap,
+                        add_file_known(
+                            self.found,
                             CStr::from_ptr(buf.cast()),
                             self.flags,
                             self.platform,
@@ -452,12 +439,9 @@ impl Expansion<'_> {
             if !prog.is_null() {
                 crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
             }
-            let count = (self.gap.len - before) as usize;
+            let count = self.found.len() - before;
             if count > 0 && !reovim_base::editor_globals::got_int() {
-                path_sort(core::slice::from_raw_parts_mut(
-                    self.gap.data.cast::<*mut u8>().add(before as usize),
-                    count,
-                ));
+                sort_added(self.found, before);
             }
             count
         }
@@ -465,13 +449,13 @@ impl Expansion<'_> {
 }
 
 pub(super) fn reovim_path_expand(
-    gap: &mut GArray,
+    found: &mut FoundNames,
     path: &CStr,
     flags: i32,
     platform: u32,
 ) -> usize {
     Expansion {
-        gap,
+        found,
         flags,
         platform,
     }

@@ -63,7 +63,7 @@ pub(super) fn visit_files(pattern: &CStr, flags: i32, all: bool, visit: &mut Vis
     let Some(files) = expand_files(pattern, flags) else {
         return false;
     };
-    let names: Vec<&CStr> = files.iter().map(std::ffi::CString::as_c_str).collect();
+    let names: Vec<&CStr> = files.names().collect();
     visit(&names, all);
     true
 }

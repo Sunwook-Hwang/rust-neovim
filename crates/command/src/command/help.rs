@@ -14,6 +14,7 @@ use core::{
     mem::offset_of,
     ptr,
 };
+use reovim_base::found_names::FoundNames;
 use reovim_base::{
     editor_globals::got_int,
     help_subject::{is_in_language, next_command, split_argument},
@@ -385,7 +386,7 @@ fn checked_path(path: Vec<u8>) -> Option<CString> {
     CString::new(path).ok()
 }
 
-fn help_files(pattern: &CStr) -> Option<Vec<CString>> {
+fn help_files(pattern: &CStr) -> Option<FoundNames> {
     expand_files(pattern, FILES_SILENTLY).filter(|files| !files.is_empty())
 }
 
@@ -403,7 +404,7 @@ fn write_tags_files(directory: &CStr, add: bool, ignore_unwritable: bool) {
         no_match(&pattern);
         return;
     };
-    for language in help_tags::languages(files.iter().map(|file| file.to_bytes())) {
+    for language in help_tags::languages(files.iter()) {
         write_tags_file(directory, language, add, ignore_unwritable);
     }
 }
@@ -444,7 +445,7 @@ fn write_tags_file(directory: &CStr, language: [u8; 2], add: bool, ignore_unwrit
     if add || is_own_help(directory) {
         tags.add_header(&tags_file);
     }
-    for file in files.iter().map(|file| file.to_bytes()) {
+    for file in files.iter() {
         if got_int() {
             break;
         }

@@ -1,32 +1,23 @@
 //! Non-Unix startup expansion and Windows shellslash option changes.
 use super::{Host, list_of, retired};
-use crate::allocation::{reovim_xmalloc, reovim_xstrdup};
-use core::ptr;
+use core::ffi::CStr;
+use std::ffi::CString;
 
 pub(crate) fn reovim_arglist_expand_startup(numbers: *const i32, number_count: i32, h: &Host) {
     let _suffixes = reovim_base::option_values::SUFFIXES.blank();
     // SAFETY: Startup arglist is live on the editor main thread.
     unsafe {
         let global = h.global;
-        let old =
-            reovim_xmalloc(size_of::<*mut u8>() * (*global).entries.len as usize).cast::<*mut u8>();
-        for (i, item) in (*global).entries().iter().enumerate() {
-            *old.add(i) = reovim_xstrdup(item.name_ptr());
-        }
-        let count = (*global).entries.len;
-        let mut expanded = ptr::null_mut();
-        let mut n = 0;
-        if crate::paths::native::expand_wildcards(
-            count,
-            old,
-            &mut n,
-            &mut expanded,
-            2 | 4 | 8 | 0x200,
-        ) != 0
-            && n > 0
+        let names: Vec<CString> = (*global)
+            .entries()
+            .iter()
+            .map(|item| CStr::from_ptr(item.name_ptr().cast()).to_owned())
+            .collect();
+        let patterns: Vec<&CStr> = names.iter().map(CString::as_c_str).collect();
+        if let Some(files) = crate::paths::native::expand_wildcards(&patterns, 2 | 4 | 8 | 0x200)
+            .filter(|files| !files.is_empty())
         {
-            retired::alist_set(global, n, expanded, 1, numbers, number_count);
-            crate::paths::native::free_wild(count, old);
+            retired::alist_set(global, &files, 1, numbers, number_count);
         }
     }
 }

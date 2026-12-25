@@ -1036,36 +1036,21 @@ fn collect_list_strings<'a>(list: ListRef<'a>) -> Vec<&'a [u8]> {
     list.iter().filter_map(|item| item.as_str_bytes()).collect()
 }
 
-/// # Safety
-/// Output matches own duplicated strings; callback result list is consumed once.
-pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
-    pattern: *mut u8,
-    files: *mut *mut *mut u8,
-    count: *mut i32,
-) -> i32 {
-    // SAFETY: `pattern` is NUL-terminated and `files`/`count` are valid writable out-pointers.
+/// The names that `'findfunc'` gives for `pattern`, or `None` when it gives no list or an empty one.
+pub fn reovim_expand_findfunc(pattern: &CStr) -> Option<FoundNames> {
+    let list = call_findfunc(pattern, true);
+    // SAFETY: `list` is null or a list that only this function has; it is freed once.
     unsafe {
-        *count = 0;
-        *files = ptr::null_mut();
-        let list = call_findfunc(CStr::from_ptr(pattern.cast()), true);
-        let Some(list_ref) = ListRef::from_ptr(list) else {
-            return 0;
-        };
-        let len = list_ref.len();
-        if len <= 0 {
-            reovim_tv_list_free(list);
-            return 0;
-        }
-        let strings = collect_list_strings(list_ref);
-        let out_ptr = reovim_xmalloc(mem::size_of::<*mut u8>() * len as usize).cast::<*mut u8>();
-        let out_slice = slice::from_raw_parts_mut(out_ptr, len as usize);
-        for (slot, bytes) in out_slice.iter_mut().zip(&strings) {
-            *slot = reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast();
-        }
-        *files = out_ptr;
-        *count = strings.len() as i32;
+        let names = ListRef::from_ptr(list)?;
+        let found = (!names.is_empty()).then(|| {
+            let mut found = FoundNames::with_room(names.len() as usize);
+            for name in collect_list_strings(names) {
+                found.push(name);
+            }
+            found
+        });
         reovim_tv_list_free(list);
-        1
+        found
     }
 }
 

@@ -2,7 +2,6 @@
 //! Its C entry points live here.
 #![allow(non_upper_case_globals)]
 use super::*;
-use crate::garray::GArray;
 
 use crate::environment::access::getenv_bytes;
 use core::ffi::CStr;
@@ -50,18 +49,6 @@ macro_rules! entry {
         /// Retains the C entry point of the retired `path.c`; same contract as the C function.
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: C entry point caller upholds the retired `path.c` pointer and lifetime contract.
-            unsafe { $body }
-        }
-    };
-}
-
-macro_rules! entry_unwind {
-    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `path.c`; same contract as the C function.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: C entry point caller upholds the retired `path.c` pointer and lifetime contract.
             unsafe { $body }
         }
@@ -138,13 +125,8 @@ directory::reovim_path_directory_end(
     PLATFORM,
     reovim_base::live_state::arabic_shaping(),
 ));
-entry_unwind!("gen_expand_wildcards", entry_gen_expand_wildcards,
-    (num_pat: i32, pat: *mut *mut u8, num_file: *mut i32, file: *mut *mut *mut u8, flags: i32) -> i32,
-    native::gen_expand_wildcards(num_pat, pat, num_file, file, flags));
 entry!("FreeWild", entry_free_wild, (count: i32, files: *mut *mut u8) -> (),
     native::free_wild(count, files));
-entry!("addfile", entry_addfile, (gap: *mut GArray, f: *mut u8, flags: i32) -> (),
-    wildcard::reovim_path_add_file(gap, f, flags, PLATFORM));
 entry!("simplify_filename", entry_simplify_filename, (filename: *mut u8) -> usize,
     identity::reovim_path_simplify(filename, PLATFORM, ptr::null()));
 entry!("path_has_drive_letter", entry_path_has_drive_letter,
@@ -184,12 +166,6 @@ entry!("path_try_shorten_fname", entry_path_try_shorten_fname, (full_path: *mut 
 entry!("path_shorten_fname", entry_path_shorten_fname,
     (full_path: *mut u8, dir_name: *mut u8) -> *mut u8,
     reovim_path_shorten(full_path, dir_name, PLATFORM, isalpha, entry_path_fnamencmp));
-entry_unwind!("expand_wildcards_eval", entry_expand_wildcards_eval,
-    (pat: *mut *mut u8, num_file: *mut i32, file: *mut *mut *mut u8, flags: i32) -> i32,
-    expand::reovim_path_expand_eval(pat, num_file, file, flags, PLATFORM));
-entry_unwind!("expand_wildcards", entry_expand_wildcards,
-    (num_pat: i32, pat: *mut *mut u8, num_files: *mut i32, files: *mut *mut *mut u8, flags: i32) -> i32,
-    expand::reovim_path_expand_wildcards(num_pat, pat, num_files, files, flags, PLATFORM));
 entry!("match_suffix", entry_match_suffix, (fname: *mut u8) -> bool, {
     let su = reovim_base::option_values::SUFFIXES.read();
     compare::reovim_path_match_suffix(fname, su.as_ptr().cast_mut().cast(), PLATFORM)

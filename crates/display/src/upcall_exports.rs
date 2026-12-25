@@ -192,6 +192,13 @@ e!(safe reovim_upcall_l4d_decor_conceal_line, (w: reovim_base::typed_refs::LiveW
 
 // L4 display (`os_shell`) upcall exports.
 e!(reovim_upcall_l2_path_get_cmd_output, (cmd: *mut u8, infile: *mut u8, flags: N, len: *mut usize) -> *mut u8, crate::os_shell::command::entry_get_cmd_output(cmd, infile, flags, len));
-e!(reovim_upcall_l2_path_os_expand_wildcards, (num_pat: N, pat: *mut *mut u8, num_file: *mut N, file: *mut *mut *mut u8, flags: N) -> N, crate::os_shell::wildcard::entry_os_expand_wildcards(num_pat, pat, num_file, file, flags));
+/// What the shell expands `patterns` to.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2_path_os_expand_wildcards(
+    patterns: &[&core::ffi::CStr],
+    flags: N,
+) -> Option<reovim_base::found_names::FoundNames> {
+    crate::os_shell::wildcard::os_expand_wildcards(patterns, flags)
+}
 e!(reovim_upcall_l4d_os_call_shell, (cmd: *mut u8, flags: N, extra: *mut u8) -> N, crate::os_shell::command::reovim_call_shell(cmd, flags, extra));
 e!(reovim_upcall_l4d_os_system, (argv: *mut *mut u8, input: *const u8, len: usize, output: *mut *mut u8, nread: *mut usize) -> N, crate::os_shell::process::entry_os_system(argv, input, len, output, nread));

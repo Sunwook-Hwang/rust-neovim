@@ -20,6 +20,11 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_feat_cmp_find_ucmd(
         name: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch>;
+    /// Shortens the home directory in `files` to `~` when `pattern` starts with `~/`.
+    pub safe fn reovim_upcall_feat_cmp_tilde_replace(
+        pattern: &core::ffi::CStr,
+        files: &mut reovim_base::found_names::FoundNames,
+    );
     /// What the pattern of `xp`, up to byte `column` of its text, completes to; the context as an
     /// error when that has nothing to complete.
     pub safe fn reovim_upcall_feat_cmp_expand_command_line(
@@ -191,12 +196,6 @@ unsafe extern "C-unwind" {
         filename: *const u8,
         kind: i32,
     ) -> *mut u8;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_tilde_replace(
-        pattern: *const u8,
-        count: i32,
-        files: *mut *mut u8,
-    );
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_text_locked() -> bool;
     #[cfg(not(test))]
@@ -522,6 +521,11 @@ mod test_stubs {
         _: &mut ReceiveMatches<'_>,
     ) {
     }
+    pub fn reovim_upcall_feat_cmp_tilde_replace(
+        _: &core::ffi::CStr,
+        _: &mut reovim_base::found_names::FoundNames,
+    ) {
+    }
     pub fn reovim_upcall_feat_cmp_find_ucmd(
         _: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch> {
@@ -666,7 +670,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_escape_text(*const u8, *const u8) -> *mut u8;
         reovim_upcall_feat_cmp_cmdline_fuzzy_complete(*const u8) -> bool;
         reovim_upcall_feat_cmp_vim_strsave_fnameescape(*const u8, i32) -> *mut u8;
-        reovim_upcall_feat_cmp_tilde_replace(*const u8, i32, *mut *mut u8);
         reovim_upcall_feat_cmp_cmdline_paste_str(*const u8, bool);
         reovim_upcall_feat_cmp_addstar(*mut u8, usize, i32) -> *mut u8;
         reovim_upcall_feat_cmp_get_list_range(*mut *mut u8, *mut i32, *mut i32) -> i32;

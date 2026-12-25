@@ -191,13 +191,6 @@ unsafe extern "C-unwind" {
         flags: i32,
         len: *mut usize,
     ) -> *mut u8;
-    pub fn reovim_upcall_l2_path_os_expand_wildcards(
-        num_pat: i32,
-        pat: *mut *mut u8,
-        num_file: *mut i32,
-        file: *mut *mut *mut u8,
-        flags: i32,
-    ) -> i32;
 
     pub safe fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
@@ -390,6 +383,11 @@ pub fn arabic_shaping() -> bool {
 
 // The lists are lent here, so the Rust ABI is used.
 unsafe extern "Rust" {
+    /// What the shell expands `patterns` to.
+    pub safe fn reovim_upcall_l2_path_os_expand_wildcards(
+        patterns: &[&core::ffi::CStr],
+        flags: i32,
+    ) -> Option<reovim_base::found_names::FoundNames>;
     /// Adds the files that `file` matches in each directory of `path`.
     pub safe fn reovim_upcall_l4e_globpath(
         path: &[u8],

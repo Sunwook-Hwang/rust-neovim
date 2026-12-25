@@ -5,17 +5,15 @@ use super::retired::os_expand_wildcards;
 use super::retired::{expand_env_save_opt, path_buffer_file, path_local_option};
 use super::tree::reovim_path_expand;
 use super::unique::reovim_path_uniquefy;
-use super::wildcard::{is_backtick_quoted, reovim_path_add_file, reovim_path_expand_backtick};
+use super::wildcard::{add_file, expand_backtick, is_backtick_quoted, without_backslashes};
 use super::{UNIX, is_absolute_bytes, separator, special_wild_bytes, wild_bytes};
 use core::{
     ffi::CStr,
-    mem::size_of,
-    ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
-use reovim_base::allocation::{reovim_xfree, reovim_xmemdupz};
-use reovim_base::garray::{GArray, reovim_ga_clear_strings};
-use reovim_base::text::halve_with;
+use reovim_base::allocation::reovim_xfree;
+use reovim_base::found_names::FoundNames;
+use std::{borrow::Cow, ffi::CString};
 
 /// Returns `true` if `pat` starts with `./` or `../` (using platform path separators).
 fn is_dot_relative(pat: &[u8], platform: u32) -> bool {
@@ -38,173 +36,149 @@ const EMPTYOK: i32 = 0x8000;
 const NOTENV: i32 = 0x10000;
 const CDPATH: i32 = 0x20000;
 
-pub unsafe extern "C-unwind" fn reovim_path_generate(
-    count: i32,
-    patterns: *mut *mut u8,
-    num: *mut i32,
-    files: *mut *mut *mut u8,
-    flags: i32,
-    platform: u32,
-) -> i32 {
-    // SAFETY: Caller passes `patterns[..count]` of NUL-terminated strings and valid out pointers `num`, `files`.
-    unsafe {
+/// The names that `patterns` expand to, or `None` when there are none (unless `flags` has
+/// `EW_EMPTYOK`) or the search fails.
+pub fn generate(patterns: &[&CStr], flags: i32, platform: u32) -> Option<FoundNames> {
+    #[cfg(unix)]
+    let special: Option<&[u8]> = Some(b"`'{");
+    #[cfg(not(unix))]
+    let special: Option<&[u8]> = None;
+    let shell = |flags| -> Option<FoundNames> {
         #[cfg(unix)]
-        let special: Option<&[u8]> = Some(b"`'{");
+        {
+            os_expand_wildcards(patterns, flags)
+        }
         #[cfg(not(unix))]
-        let special: Option<&[u8]> = None;
-        let shell = |flags| {
-            #[cfg(unix)]
-            {
-                os_expand_wildcards(count, patterns, num, files, flags)
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = flags;
-                0
-            }
-        };
-        if RECURSIVE.load(Relaxed) {
-            return if special.is_none() { 0 } else { shell(flags) };
+        {
+            let _ = flags;
+            None
         }
-        if let Some(chars) = special {
-            for i in 0..count {
-                let pat = *patterns.add(i as usize);
-                let bytes = CStr::from_ptr(pat.cast()).to_bytes();
-                if special_wild_bytes(bytes, chars, flags & NOTFOUND != 0)
-                    && !(is_backtick_quoted(bytes) && bytes[1] == b'=')
-                {
-                    return shell(flags);
-                }
+    };
+    if RECURSIVE.load(Relaxed) {
+        return special.and_then(|_| shell(flags));
+    }
+    if let Some(chars) = special {
+        for pattern in patterns {
+            let bytes = pattern.to_bytes();
+            if special_wild_bytes(bytes, chars, flags & NOTFOUND != 0)
+                && !(is_backtick_quoted(bytes) && bytes[1] == b'=')
+            {
+                return shell(flags);
             }
         }
+    }
 
-        // Expansion may run an expression or an editor event that replaces the
-        // option. Shortening uses the value selected on entry throughout this call.
-        let search_path = if flags & (PATH | CDPATH) != 0 {
-            let local = path_local_option();
-            if local.is_empty() {
-                reovim_base::option_values::PATH.read().to_bytes().to_vec()
-            } else {
-                local
-            }
+    // Expansion may run an expression or an editor event that replaces the
+    // option. Shortening uses the value selected on entry throughout this call.
+    let search_path = if flags & (PATH | CDPATH) != 0 {
+        let local = path_local_option();
+        if local.is_empty() {
+            reovim_base::option_values::PATH.read().to_bytes().to_vec()
         } else {
-            Vec::new()
-        };
-        struct RecursiveGuard;
-        impl Drop for RecursiveGuard {
-            fn drop(&mut self) {
-                RECURSIVE.store(false, Relaxed);
-            }
+            local
         }
-        RECURSIVE.store(true, Relaxed);
-        let _recursive_guard = RecursiveGuard;
-        let mut ga = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: size_of::<*mut u8>() as i32,
-            growsize: 30,
-            data: ptr::null_mut(),
-        };
-        let mut expanded_in_path = false;
-        for i in 0..count {
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            let slot = patterns.add(i as usize);
-            let mut pat = *slot;
-            let mut pat_bytes = CStr::from_ptr(pat.cast()).to_bytes();
-            let mut added = -1;
-            if is_backtick_quoted(pat_bytes) {
-                added = reovim_path_expand_backtick(&mut ga, pat_bytes, flags, platform);
-                if added == -1 {
-                    RECURSIVE.store(false, Relaxed);
-                    reovim_ga_clear_strings(&mut ga);
-                    *num = 0;
-                    *files = ptr::null_mut();
-                    return 0;
-                }
-            } else {
-                if (pat_bytes.first() == Some(&b'~'))
-                    || (wild_bytes(pat_bytes, platform, 2) && flags & NOTENV == 0)
+    } else {
+        Vec::new()
+    };
+    struct RecursiveGuard;
+    impl Drop for RecursiveGuard {
+        fn drop(&mut self) {
+            RECURSIVE.store(false, Relaxed);
+        }
+    }
+    RECURSIVE.store(true, Relaxed);
+    let _recursive_guard = RecursiveGuard;
+    let mut found = FoundNames::default();
+    let mut expanded_in_path = false;
+    for &pattern in patterns {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        let mut pattern = Cow::Borrowed(pattern);
+        let mut added = None;
+        if is_backtick_quoted(pattern.to_bytes()) {
+            added = Some(expand_backtick(
+                &mut found,
+                pattern.to_bytes(),
+                flags,
+                platform,
+            )?);
+        } else {
+            if (pattern.to_bytes().first() == Some(&b'~')
+                || (wild_bytes(pattern.to_bytes(), platform, 2) && flags & NOTENV == 0))
+                && let Some(expanded) = with_environment(&pattern)
+            {
+                pattern = Cow::Owned(expanded);
+                if platform & UNIX != 0
+                    && (wild_bytes(pattern.to_bytes(), platform, 2)
+                        || pattern.to_bytes().first() == Some(&b'~'))
                 {
-                    let expanded = expand_env_save_opt(pat, true);
-                    if !expanded.is_null() {
-                        pat = expanded;
-                        pat_bytes = CStr::from_ptr(pat.cast()).to_bytes();
-                        if platform & UNIX != 0
-                            && (wild_bytes(pat_bytes, platform, 2)
-                                || pat_bytes.first() == Some(&b'~'))
-                        {
-                            reovim_xfree(pat.cast());
-                            reovim_ga_clear_strings(&mut ga);
-                            let result = shell(flags | KEEPDOLLAR);
-                            RECURSIVE.store(false, Relaxed);
-                            return result;
-                        }
-                    }
+                    return shell(flags | KEEPDOLLAR);
                 }
-                if wild_bytes(pat_bytes, platform, 1) || flags & ICASE != 0 {
-                    let dotted = is_dot_relative(pat_bytes, platform);
-                    // These paths poll editor events, which may request another expansion.
-                    RECURSIVE.store(false, Relaxed);
+            }
+            if wild_bytes(pattern.to_bytes(), platform, 1) || flags & ICASE != 0 {
+                let dotted = is_dot_relative(pattern.to_bytes(), platform);
+                // These paths poll editor events, which may request another expansion.
+                RECURSIVE.store(false, Relaxed);
+                added = Some(
                     if flags & (PATH | CDPATH) != 0
-                        && !is_absolute_bytes(pat_bytes, platform)
+                        && !is_absolute_bytes(pattern.to_bytes(), platform)
                         && !dotted
                     {
-                        added = reovim_path_expand_in(
-                            &mut ga,
-                            CStr::from_ptr(pat.cast()),
+                        expanded_in_path = true;
+                        reovim_path_expand_in(
+                            &mut found,
+                            &pattern,
                             flags,
                             platform,
                             &path_local_option(),
                             reovim_base::option_values::PATH.read().to_bytes(),
                             reovim_base::option_values::CDPATH.read().to_bytes(),
                             path_buffer_file().as_deref(),
-                        );
-                        expanded_in_path = true;
+                        )
                     } else {
-                        added = reovim_path_expand(
-                            &mut ga,
-                            CStr::from_ptr(pat.cast()),
-                            flags,
-                            platform,
-                        ) as i32;
-                    }
-                    RECURSIVE.store(true, Relaxed);
-                }
-            }
-
-            if added == -1 || (added == 0 && flags & NOTFOUND != 0) {
-                let literal = reovim_xmemdupz(pat.cast(), pat_bytes.len()).cast::<u8>();
-                halve_with(literal, |p| {
-                    crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
-                });
-                let flags = if flags & NOTFOUND != 0 {
-                    flags | 3
-                } else {
-                    flags
-                };
-                reovim_path_add_file(&mut ga, literal, flags, platform);
-                reovim_xfree(literal.cast());
-            }
-            if expanded_in_path && ga.len != 0 && flags & (PATH | CDPATH) != 0 {
-                RECURSIVE.store(false, Relaxed);
-                reovim_path_uniquefy(
-                    &mut ga,
-                    pat_bytes,
-                    &search_path,
-                    platform,
-                    path_buffer_file().as_deref(),
+                        reovim_path_expand(&mut found, &pattern, flags, platform)
+                    },
                 );
                 RECURSIVE.store(true, Relaxed);
             }
-            if pat != *slot {
-                reovim_xfree(pat.cast());
+        }
+
+        if added.is_none() || (added == Some(0) && flags & NOTFOUND != 0) {
+            let mut literal = without_backslashes(&pattern);
+            literal.push(0);
+            let flags = if flags & NOTFOUND != 0 {
+                flags | 3
+            } else {
+                flags
+            };
+            if let Ok(literal) = CStr::from_bytes_until_nul(&literal) {
+                add_file(&mut found, literal, flags, platform);
             }
         }
-        *num = ga.len;
-        *files = ga.data.cast();
-        RECURSIVE.store(false, Relaxed);
-        i32::from(flags & EMPTYOK != 0 || !ga.data.is_null())
+        if expanded_in_path && !found.is_empty() && flags & (PATH | CDPATH) != 0 {
+            RECURSIVE.store(false, Relaxed);
+            reovim_path_uniquefy(
+                &mut found,
+                pattern.to_bytes(),
+                &search_path,
+                platform,
+                path_buffer_file().as_deref(),
+            );
+            RECURSIVE.store(true, Relaxed);
+        }
+    }
+    (flags & EMPTYOK != 0 || !found.is_empty()).then_some(found)
+}
+
+/// `pattern` with its environment variables and `~` replaced.
+fn with_environment(pattern: &CStr) -> Option<CString> {
+    // SAFETY: `pattern` ends with a NUL and is only read. The result is null or an allocated
+    // string, which is freed after it was copied.
+    unsafe {
+        let expanded = expand_env_save_opt(pattern.as_ptr().cast_mut().cast(), true);
+        let copy = (!expanded.is_null()).then(|| CStr::from_ptr(expanded.cast()).to_owned());
+        reovim_xfree(expanded.cast());
+        copy
     }
 }

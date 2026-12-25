@@ -151,7 +151,6 @@ pub(crate) use crate::paths::retired::{
     entry_vim_full_name as vim_FullName, entry_vim_ispathsep as vim_ispathsep, same_directory,
 };
 pub(super) use crate::paths::retired::{
-    entry_expand_wildcards as expand_wildcards, entry_free_wild as FreeWild,
     entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
 };
 pub(super) use crate::startup::globals_retired::NameBuff;

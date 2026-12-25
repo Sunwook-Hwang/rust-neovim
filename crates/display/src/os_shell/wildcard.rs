@@ -1,6 +1,6 @@
 use super::command::*;
 use crate::{
-    allocation::{xfree, xmalloc},
+    allocation::xfree,
     filesystem::os_can_exe,
     message,
     os_time::reovim_os_delay,
@@ -11,7 +11,8 @@ use crate::{
     },
     runtime_rs::uv::fs,
 };
-use core::{ffi::CStr, mem::size_of_val, ptr, slice};
+use core::{ffi::CStr, ptr};
+use reovim_base::found_names::FoundNames;
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,16 +28,15 @@ const SPECIAL: &[u8] = b"\t \"&'$;<>()\\|\n";
 const VIMGLOB: &[u8] = b"vimglob() { while [ $# -ge 1 ]; do echo \"$1\"; shift; done }; vimglob >";
 const GLOBSTAR: &[u8] = b"[[ ${BASH_VERSINFO[0]} -ge 4 ]] && shopt -s globstar; ";
 
-/// Copy `items` into a fresh `xmalloc`-owned C pointer array the caller frees.
-fn export_list(items: &[*mut u8]) -> *mut *mut u8 {
-    // SAFETY: `xmalloc` never returns null (it exits on OOM) and the fresh block holds
-    // `items.len()` pointers, so it cannot overlap `items`.
-    unsafe {
-        let list = xmalloc(size_of_val(items)).cast::<*mut u8>();
-        ptr::copy_nonoverlapping(items.as_ptr(), list, items.len());
-        list
+/// The patterns themselves, for a search that found nothing.
+fn patterns_as_names(patterns: &[&CStr]) -> FoundNames {
+    let mut names = FoundNames::with_room(patterns.len());
+    for pattern in patterns {
+        names.push(&halve_wildcard_pattern(pattern.to_bytes()));
     }
+    names
 }
+
 fn should_strip_wildcard_backslash(
     tail: &[u8],
     is_windows: bool,
@@ -78,15 +78,6 @@ fn halve_wildcard_pattern(pat: &[u8]) -> Vec<u8> {
     } else {
         halve_wildcard_pattern_with(pat, false, |_| false)
     }
-}
-
-fn reovim_save_patterns(pats: &[&CStr], num: &mut i32, out: &mut *mut *mut u8) {
-    let copies: Vec<*mut u8> = pats
-        .iter()
-        .map(|pat| crate::value::duplicate_bytes(&halve_wildcard_pattern(pat.to_bytes())))
-        .collect();
-    *out = export_list(&copies);
-    *num = pats.len() as i32;
 }
 fn has_dollar_in_patterns(pats: &[&[u8]]) -> bool {
     pats.iter().any(|p| p.contains(&b'$'))
@@ -384,14 +375,9 @@ fn shell_expand_opts(flags: i32) -> i32 {
         }
 }
 
-fn select_files(
-    mut buffer: Vec<u8>,
-    style: Style,
-    flags: i32,
-    num: &mut i32,
-    out: &mut *mut *mut u8,
-) -> bool {
-    let mut matches = Vec::new();
+/// The names in the output `buffer` of the shell that are of the kind `flags` asks for.
+fn select_files(mut buffer: Vec<u8>, style: Style, flags: i32) -> FoundNames {
+    let mut found = FoundNames::default();
     for start in names(&mut buffer, style) {
         let name = CStr::from_bytes_until_nul(&buffer[start..])
             .expect("names() NUL-terminates every entry inside the buffer");
@@ -403,70 +389,44 @@ fn select_files(
         if !matches_entry_type(dir, flags) {
             continue;
         }
-        let raw = name.to_bytes();
-        let add_sep = dir
-            && !raw.is_empty()
-            && !is_separator(raw[raw.len() - 1])
-            && raw.len() + 2 <= MAXPATHL;
         if needs_executable_check(dir, flags) && !os_can_exe(name, flags & SHELLCMD == 0) {
             continue;
         }
-        let copy = if add_sep {
-            let mut with_sep = Vec::with_capacity(raw.len() + 1);
-            with_sep.extend_from_slice(raw);
-            with_sep.push(separator_byte());
-            crate::value::duplicate_bytes(&with_sep)
-        } else {
-            crate::value::duplicate_bytes(raw)
-        };
-        matches.push(copy);
+        let raw = name.to_bytes();
+        let add_separator =
+            dir && raw.last().is_some_and(|&last| !is_separator(last)) && raw.len() + 2 <= MAXPATHL;
+        found.push_with(|text| {
+            text.extend_from_slice(raw);
+            if add_separator {
+                text.push(separator_byte());
+            }
+        });
     }
-    if matches.is_empty() {
-        return false;
-    }
-    *num = matches.len() as i32;
-    *out = export_list(&matches);
-    true
+    found
 }
-/// # Safety
-/// Retains Neovim's `os_expand_wildcards` C entry point contract.
-pub unsafe extern "C" fn reovim_os_expand_wildcards(
-    count: i32,
-    list: *mut *mut u8,
-    num: *mut i32,
-    out: *mut *mut *mut u8,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller satisfies Neovim's `os_expand_wildcards` pointer contracts for `list`, `num`, and `out`.
+/// What the shell expands `patterns` to, or `None` when it fails or finds nothing (unless `flags`
+/// has `EW_NOTFOUND`: then the patterns themselves).
+pub fn os_expand_wildcards(patterns: &[&CStr], flags: i32) -> Option<FoundNames> {
+    if !patterns
+        .iter()
+        .any(|p| wild_bytes(p.to_bytes(), HOST_PATH_FLAGS, 0))
+    {
+        return Some(patterns_as_names(patterns));
+    }
+    // SAFETY: the temporary name is an allocated string that is freed once, and the command and its
+    // extra argument end with a NUL.
     unsafe {
-        *num = 0;
-        *out = ptr::null_mut();
-        let pats: Vec<&CStr> = if count <= 0 {
-            Vec::new()
-        } else {
-            slice::from_raw_parts(list, count as usize)
-                .iter()
-                .map(|&p| CStr::from_ptr(p.cast()))
-                .collect()
-        };
-        if !pats
-            .iter()
-            .any(|p| wild_bytes(p.to_bytes(), HOST_PATH_FLAGS, 0))
-        {
-            reovim_save_patterns(&pats, &mut *num, &mut *out);
-            return 1;
-        }
-        let pat_slices: Vec<&[u8]> = pats.iter().map(|p| p.to_bytes()).collect();
+        let pat_slices: Vec<&[u8]> = patterns.iter().map(|p| p.to_bytes()).collect();
         let sandbox_val = reovim_base::editor_globals::sandbox();
         let secure_val = reovim_base::editor_globals::secure();
         if check_sandbox_or_backtick_secure(sandbox_val, secure_val, &pat_slices) && check_secure()
         {
-            return 0;
+            return None;
         }
         let name = vim_tempname();
         if name.is_null() {
             crate::message::emsg_cstr(reovim_base::errors::E_NOTMP);
-            return 0;
+            return None;
         }
         let shell_option = reovim_base::option_values::SHELL.read();
         let shell = shell_option.to_bytes();
@@ -488,31 +448,25 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             xfree(name.cast());
             wild_error(true, flags);
             if style == Style::Backtick {
-                return 0;
+                return None;
             }
         } else {
             let result = read_output(name_cstr);
             xfree(name.cast());
             match result {
                 Ok(buf) => {
-                    if select_files(buf, style, flags, &mut *num, &mut *out) {
-                        return 1;
+                    let found = select_files(buf, style, flags);
+                    if !found.is_empty() {
+                        return Some(found);
                     }
                 }
                 Err(ReadError::NoFile) => wild_error(false, flags),
-                Err(ReadError::Read) => return 0,
+                Err(ReadError::Read) => return None,
             }
         }
-        if flags & NOTFOUND != 0 {
-            reovim_save_patterns(&pats, &mut *num, &mut *out);
-            1
-        } else {
-            0
-        }
     }
+    (flags & NOTFOUND != 0).then(|| patterns_as_names(patterns))
 }
-
-pub use self::reovim_os_expand_wildcards as entry_os_expand_wildcards;
 
 #[cfg(test)]
 mod tests {

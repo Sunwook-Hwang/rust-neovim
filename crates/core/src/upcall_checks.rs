@@ -402,9 +402,9 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_path_get_cmd_output;
     let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, *mut usize) -> *mut u8 =
         reovim_display::upcall_exports::reovim_upcall_l2_path_get_cmd_output;
-    let _: unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32 =
+    let _: fn(&[&core::ffi::CStr], i32) -> Option<reovim_base::found_names::FoundNames> =
         reovim_storage::upcalls::reovim_upcall_l2_path_os_expand_wildcards;
-    let _: unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32 =
+    let _: fn(&[&core::ffi::CStr], i32) -> Option<reovim_base::found_names::FoundNames> =
         reovim_display::upcall_exports::reovim_upcall_l2_path_os_expand_wildcards;
 
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
@@ -534,10 +534,6 @@ const _: () = {
         unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
         *mut c_void,
     ) = crate::upcall_exports_l3::reovim_upcall_l3_spell_sugdrive_expr_each;
-    let _: unsafe extern "C-unwind" fn(i32, *mut *mut u8) =
-        reovim_text::upcalls::reovim_upcall_l3_free_wild;
-    let _: unsafe extern "C-unwind" fn(i32, *mut *mut u8) =
-        crate::upcall_exports_l3::reovim_upcall_l3_free_wild;
     let _: unsafe extern "C-unwind" fn(i32) -> *mut u8 =
         reovim_text::upcalls::reovim_upcall_l3_get_xdg_home;
     let _: unsafe extern "C-unwind" fn(i32) -> *mut u8 =
@@ -553,10 +549,8 @@ const _: () = {
     let _: fn(&core::ffi::CStr) -> bool = reovim_text::upcalls::reovim_upcall_l3_directory_exists;
     let _: fn(&core::ffi::CStr) -> bool =
         crate::upcall_exports_l3::reovim_upcall_l3_directory_exists;
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut i32, *mut *mut *mut u8) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_spell_command_arglist;
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut i32, *mut *mut *mut u8) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_spell_command_arglist;
+    let _: fn(&core::ffi::CStr, bool) -> Option<reovim_base::found_names::FoundNames> =
+        reovim_text::upcalls::reovim_upcall_l4e_alist_exp;
     let _: unsafe extern "C-unwind" fn(i32, *const u8, *const u8, i32, i32) =
         reovim_text::upcalls::reovim_upcall_l3_spell_wordlist_message;
     let _: unsafe extern "C-unwind" fn(i32, *const u8, *const u8, i32, i32) =

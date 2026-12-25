@@ -17,6 +17,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
+use reovim_base::found_names::FoundNames;
 
 static ARGLIST_LOCKED: AtomicBool = AtomicBool::new(false);
 
@@ -425,9 +426,10 @@ fn set_locked(win: &mut reovim_state::typed_refs::LiveWindowMut<'_>, locked: boo
     win.write(reovim_state::typed_refs::win::LOCKED, locked);
 }
 
-fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edit: bool, h: &Host) {
+fn reovim_arglist_add_list(files: &FoundNames, after: i32, will_edit: bool, h: &Host) {
     let old_count = with_current_list(ArgList::len).unwrap_or(0);
-    if reovim_arglist_check_locked(h) == 0 || count <= 0 || files.is_null() {
+    let count = files.len() as i32;
+    if reovim_arglist_check_locked(h) == 0 || files.is_empty() {
         return;
     }
     let Some(mut win) = crate::value::window::host::curwin_live_mut() else {
@@ -435,7 +437,7 @@ fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edi
     };
     let list: *mut ArgList = win.read(reovim_state::typed_refs::win::ALIST).cast();
     let flags = arg_add_flags(will_edit);
-    // SAFETY: `files` points to `count` NUL-terminated filenames and main-thread window/arglist state is live.
+    // SAFETY: main-thread window/arglist state is live, and the list owns the copy of each name.
     let clamped_after = unsafe {
         grow(&raw mut (*list).entries, count);
         let current = &mut *current_list(h);
@@ -443,8 +445,8 @@ fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edi
         let after = after.clamp(0, len);
         current.view_mut().shift_tail_right(after, count);
         set_locked(&mut win, true);
-        let file_slice = core::slice::from_raw_parts(files, count as usize);
-        for (i, &name) in file_slice.iter().enumerate() {
+        for (i, name) in files.names().enumerate() {
+            let name = crate::value::duplicate_bytes(name.to_bytes());
             let slot_idx = after + i as i32;
             (&mut *current_list(h))
                 .view_mut()
@@ -645,8 +647,7 @@ pub mod retired {
     }
     pub(crate) fn alist_set(
         al: *mut ArgList,
-        count: i32,
-        files: *mut *mut u8,
+        files: &FoundNames,
         use_curbuf: i32,
         fnum_list: *const i32,
         fnum_len: i32,
@@ -656,26 +657,19 @@ pub mod retired {
             return;
         }
         alist_clear(al);
-        // SAFETY: `al`, `files`, and `fnum_list` obey the `alist_set` main-thread contract.
+        // SAFETY: `al` and `fnum_list` obey the `alist_set` main-thread contract.
         unsafe {
-            grow(&raw mut (*al).entries, count);
-            let file_slice = if count > 0 && !files.is_null() {
-                core::slice::from_raw_parts(files, count as usize)
-            } else {
-                &[]
-            };
+            grow(&raw mut (*al).entries, files.len() as i32);
             let fnum_slice = if !fnum_list.is_null() && fnum_len > 0 {
                 core::slice::from_raw_parts(fnum_list, fnum_len as usize)
             } else {
                 &[]
             };
-            for (i, &name) in file_slice.iter().enumerate() {
+            for (i, name) in files.names().enumerate() {
                 if reovim_base::editor_globals::got_int() {
-                    for &remaining in &file_slice[i..] {
-                        reovim_xfree(remaining.cast());
-                    }
                     break;
                 }
+                let name = crate::value::duplicate_bytes(name.to_bytes());
                 if let Some(&fnum) = fnum_slice.get(i) {
                     set_arglist_locked(true);
                     reovim_buf_set_name(fnum, name);
@@ -684,7 +678,6 @@ pub mod retired {
                 alist_add(al, name, if use_curbuf != 0 { 2 } else { 1 });
                 crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck();
             }
-            reovim_xfree(files.cast());
         }
         if al == h.global {
             reovim_base::editor_globals::set_arg_had_last(false);
@@ -698,13 +691,8 @@ pub mod retired {
         with_current_list(|list| list.get(idx).map_or(ptr::null_mut(), entry_name))
             .unwrap_or(ptr::null_mut())
     }
-    pub unsafe extern "C-unwind" fn get_arglist_exp(
-        str_: *mut u8,
-        fcountp: *mut i32,
-        fnamesp: *mut *mut *mut u8,
-        wig: bool,
-    ) -> i32 {
-        edit::reovim_arglist_expand(str_, fcountp, fnamesp, wig, state_host())
+    pub fn get_arglist_exp(text: &core::ffi::CStr, wildignore: bool) -> Option<FoundNames> {
+        edit::reovim_arglist_expand(text, wildignore)
     }
     pub extern "C-unwind" fn set_arglist(str_: *mut u8) {
         edit::reovim_arglist_replace(str_, state_host());

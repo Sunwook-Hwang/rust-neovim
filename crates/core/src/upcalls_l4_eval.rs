@@ -20,7 +20,6 @@ type Clock = extern "C" fn() -> u64;
 type RtpCb = unsafe extern "C" fn(N, *mut *mut u8, B, V) -> B;
 
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_l4e_alist_exp(a: *mut u8, b: *mut N, c: *mut *mut *mut u8, d: B) -> N;
     pub fn reovim_upcall_l4e_alist_init(a: V);
     pub fn reovim_upcall_l4e_alist_name(a: CV) -> *mut u8;
     pub fn reovim_upcall_l4e_alist_add(a: V, b: *mut u8, c: N);
@@ -91,7 +90,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_excmd_get_argt(a: N) -> u32;
     pub fn reovim_upcall_l4e_excmd_get_cmdidx(a: U, b: usize) -> N;
     pub fn reovim_upcall_l4e_execute_cmd(a: V, b: V, c: B) -> N;
-    pub fn reovim_upcall_l4e_expand_findfunc(a: *mut u8, b: *mut *mut *mut u8, c: *mut N) -> N;
     pub fn reovim_upcall_l4e_skip_cmd_arg(a: *mut u8, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_undo_cmdmod(a: V);
     pub safe fn reovim_upcall_l4e_write_secure() -> B;
@@ -379,6 +377,15 @@ unsafe extern "Rust" {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// The files that the arguments in `text` name; `'wildignore'` counts when `wildignore`.
+    pub safe fn reovim_upcall_l4e_alist_exp(
+        text: &core::ffi::CStr,
+        wildignore: B,
+    ) -> Option<reovim_base::found_names::FoundNames>;
+    /// The names that `'findfunc'` gives for `pattern`.
+    pub safe fn reovim_upcall_l4e_expand_findfunc(
+        pattern: &core::ffi::CStr,
+    ) -> Option<reovim_base::found_names::FoundNames>;
     /// Adds the files that `file` matches in each directory of `path`.
     pub safe fn reovim_upcall_l4e_globpath(
         path: &[u8],
@@ -435,6 +442,21 @@ unsafe extern "Rust" {
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
 mod link_test_stubs {
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_alist_exp(
+        _: &core::ffi::CStr,
+        _: B,
+    ) -> Option<reovim_base::found_names::FoundNames> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_expand_findfunc(
+        _: &core::ffi::CStr,
+    ) -> Option<reovim_base::found_names::FoundNames> {
+        None
+    }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_globpath(
@@ -640,7 +662,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_excmd_get_cmdidx(U, usize) -> N;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
         reovim_upcall_l4e_expand_filename(*mut Exarg, *mut *mut u8, *mut U) -> N;
-        reovim_upcall_l4e_expand_findfunc(*mut u8, *mut *mut *mut u8, *mut N) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
         reovim_upcall_l4e_get_address(*mut Exarg, *mut *mut u8, N, B, B, N, N, *mut U) -> N;
         reovim_upcall_l4e_parse_address(V, *mut U, B) -> N;

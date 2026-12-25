@@ -40,7 +40,7 @@ c!(reovim_upcall_l4e_cmd_body_pending_free, (V));
 c!(reovim_upcall_l4e_cmd_body_end, (V));
 
 // Moved from `upcall_exports_l4.rs` (state) with `command`/`arglist`.
-c!(reovim_upcall_l4e_alist_exp, (*mut u8, *mut N, *mut *mut *mut u8, B) -> N);
+r!(reovim_upcall_l4e_alist_exp, (&core::ffi::CStr, B) -> Option<reovim_base::found_names::FoundNames>);
 c!(reovim_upcall_l4e_alist_init, (V));
 c!(reovim_upcall_l4e_alist_name, (CV) -> *mut u8);
 c!(reovim_upcall_l4e_alist_add, (V, *mut u8, N));
@@ -73,7 +73,7 @@ c!(reovim_upcall_l4e_excmd_get_argt, (N) -> u32);
 c!(reovim_upcall_l4e_excmd_get_cmdidx, (U, usize) -> N);
 c!(reovim_upcall_l4e_execute_cmd, (V, V, B) -> N);
 r!(reovim_upcall_l4e_expand_argopt, (&core::ffi::CStr, &reovim_base::expand::Expand, &mut reovim_base::found_names::NameMatches<'_>) -> Option<reovim_base::found_names::FoundNames>);
-c!(reovim_upcall_l4e_expand_findfunc, (*mut u8, *mut *mut *mut u8, *mut N) -> N);
+r!(reovim_upcall_l4e_expand_findfunc, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);
 c!(reovim_upcall_l4e_skip_cmd_arg, (*mut u8, B) -> *mut u8);
 c!(reovim_upcall_l4e_undo_cmdmod, (V));
 c!(reovim_upcall_l4e_write_secure, () -> B);

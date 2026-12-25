@@ -4,6 +4,11 @@ use core::ffi::c_void;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    /// The files that the arguments in `text` name; `'wildignore'` counts when `wildignore`.
+    pub safe fn reovim_upcall_l4e_alist_exp(
+        text: &core::ffi::CStr,
+        wildignore: bool,
+    ) -> Option<reovim_base::found_names::FoundNames>;
     pub safe fn reovim_upcall_l3_sugcmd_msg_puts(text: &[u8]);
     pub safe fn reovim_upcall_l2_undo_msg_ext_set_kind(
         kind: reovim_base::message_kind::MessageKind,
@@ -67,14 +72,8 @@ unsafe extern "C-unwind" {
         ctx: *mut c_void,
     );
     pub safe fn reovim_upcall_l6s_redraw_all_later(kind: i32);
-    pub fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8);
     pub safe fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8;
     pub safe fn reovim_upcall_l3_tempname() -> *mut u8;
-    pub fn reovim_upcall_l3_spell_command_arglist(
-        arg: *mut u8,
-        fcount: *mut i32,
-        fnames: *mut *mut *mut u8,
-    ) -> bool;
     pub fn reovim_upcall_l3_spell_wordlist_message(
         kind: i32,
         fname: *const u8,

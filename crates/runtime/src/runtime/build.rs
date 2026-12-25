@@ -35,7 +35,7 @@ impl Builder {
         }
         // Expand directories without running the editor break check while rebuilding the cache.
         if let Some(directories) = reovim_features::completion::expand_files(dir, 0x40001) {
-            for directory in directories.iter() {
+            for directory in directories.names() {
                 self.push_path(directory, after, position);
             }
         }

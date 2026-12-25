@@ -8,11 +8,9 @@ use crate::spell_models::Slang;
 use crate::spell_wordlist as wordlist;
 use crate::spell_wordtree::{compress_added, compress_inc, compress_start};
 use crate::upcalls::{
-    reovim_upcall_l3_free_wild as free_wild,
-    reovim_upcall_l3_spell_command_arglist as reovim_spell_command_arglist,
+    reovim_upcall_l4e_alist_exp as expand_arguments,
     reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
-use core::ptr;
 use core::sync::atomic::Ordering;
 use reovim_base::{
     live_state,
@@ -115,23 +113,15 @@ pub fn ex_mkspell(command: LiveExarg<'_>) {
         }
         None => (argument, false),
     };
-    // A copy: splitting the arguments writes into them.
-    let mut names = [names, b"\0"].concat();
-    let mut count = 0i32;
-    let mut expanded: *mut *mut u8 = ptr::null_mut();
-    // SAFETY: `names` is NUL-terminated and writable, and both out parameters are writable. The call
-    // expands the names (e.g., $VIMRUNTIME) into `count` strings, which `free_wild` frees.
-    unsafe {
-        if !reovim_spell_command_arglist(names.as_mut_ptr(), &mut count, &mut expanded) {
-            return;
-        }
-        let files: Vec<&core::ffi::CStr> = (0..count.max(0) as usize)
-            .map(|i| core::ffi::CStr::from_ptr((*expanded.add(i)).cast()))
-            .collect();
-        let force = command.read(exarg::COMMAND_FORCE) != 0;
-        builder::build(&files, ascii, force, false);
-        free_wild(count, expanded);
-    }
+    let names = [names, b"\0"].concat();
+    let names = core::ffi::CStr::from_bytes_until_nul(&names).unwrap_or_default();
+    // Expands the names too, `$VIMRUNTIME` in them for one.
+    let Some(expanded) = expand_arguments(names, false) else {
+        return;
+    };
+    let files: Vec<&core::ffi::CStr> = expanded.names().collect();
+    let force = command.read(exarg::COMMAND_FORCE) != 0;
+    builder::build(&files, ascii, force, false);
 }
 
 /// Takes the compression limits from 'mkspellmem'; `FAIL` when it does not parse.

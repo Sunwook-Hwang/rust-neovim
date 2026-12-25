@@ -14,6 +14,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::found_names::FoundNames;
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, LiveWindow, buf};
 use std::ffi::CString;
 
@@ -173,8 +174,7 @@ struct Arguments {
     maximum: i32,
     pattern: *mut u8,
     flags: i32,
-    names: *mut *mut u8,
-    count: i32,
+    names: FoundNames,
     matched: MultiMatch,
     title: Vec<u8>,
 }
@@ -185,8 +185,7 @@ impl Arguments {
             maximum: 0,
             pattern: ptr::null_mut(),
             flags: 0,
-            names: ptr::null_mut(),
-            count: 0,
+            names: FoundNames::default(),
             matched: retired::empty_multi_match(),
             title: Vec::new(),
         }
@@ -534,7 +533,8 @@ fn arguments(e: &ExCommand<'_>, a: &mut Arguments) -> bool {
             VimgrepError::MissingFilename.emit();
             return false;
         }
-        if retired::get_arglist_exp(p, &mut a.count, &mut a.names, true) == 0 || a.count == 0 {
+        a.names = retired::get_arglist_exp(CStr::from_ptr(p.cast()), true).unwrap_or_default();
+        if a.names.is_empty() {
             VimgrepError::NoMatch.emit();
             return false;
         }
@@ -555,15 +555,15 @@ fn files(
     let mut now = vec![0u8; 4096];
     let mut seconds = 0i64;
     let mut status = true;
-    // SAFETY: `s`, `win`, and `a.names[0..a.count]` are valid on the editor main thread.
+    // SAFETY: `s` and `win` are valid on the editor main thread.
     unsafe {
         let mut id = s.as_ref().and_then(Stack::current_slot).map_or(0, |l| l.id);
         dummy::current_directory(&mut start);
-        for i in 0..a.count {
+        for name in a.names.names() {
             if reovim_base::editor_globals::got_int() || a.maximum <= 0 {
                 break;
             }
-            let raw_name = *a.names.add(i as usize);
+            let raw_name = name.as_ptr().cast_mut().cast();
             let fname = super::try_shorten_fname(raw_name);
             let now_time = crate::os_time::reovim_os_time() as i64;
             if now_time > seconds {
@@ -716,7 +716,6 @@ pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
             let mut first: Option<BufferRef> = None;
             let win_live = LiveWindow::from_raw(win);
             let status = files(win_live, s, &mut a, &mut redraw, &mut first, &mut target);
-            crate::paths::retired::entry_free_wild(a.count, a.names);
             if !status {
                 super::reovim_qf_decrement_busy();
             } else {

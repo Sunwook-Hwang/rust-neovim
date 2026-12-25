@@ -1,17 +1,15 @@
 //! Wildcard entry points, result ordering and executable-path discovery.
-use super::compare::reovim_path_match_suffix;
+use super::compare::has_listed_suffix;
 use super::identity::reovim_path_simplify;
 use super::resolve::save_full_name_bytes;
 use super::retired::{MAXPATHL, PATHSEP_BYTE, globpath, os_can_exe, os_dirname};
 use super::search::expand_option;
 use super::{BACKSLASH, is_absolute_bytes};
 use crate::upcalls::reovim_upcall_l4e_eval_filename as reovim_eval_filename;
-use core::{ffi::CStr, mem::size_of, ptr, slice};
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
+use core::{ffi::CStr, ptr};
+use reovim_base::allocation::reovim_xfree;
 use reovim_base::found_names::FoundNames;
-use reovim_base::garray::GArray;
 use reovim_base::text::strlcpy_bytes;
-use reovim_base::text_unicode::equals;
 use std::ffi::CString;
 
 const EW_KEEPALL: i32 = 0x10;
@@ -29,9 +27,11 @@ fn glob_flags_from_expand(expand: i32) -> i32 {
     glob_flags
 }
 
+/// Adds the files that `pattern` matches in the directories of `'path'` or, with `EW_CDPATH`, of
+/// `'cdpath'`. Returns the number of names in `found`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reovim_path_expand_in(
-    gap: &mut GArray,
+    found: &mut FoundNames,
     pattern: &CStr,
     expand: i32,
     platform: u32,
@@ -39,7 +39,7 @@ pub(super) fn reovim_path_expand_in(
     global: &[u8],
     cdpath: &[u8],
     file: Option<&[u8]>,
-) -> i32 {
+) -> usize {
     let cd = expand & 0x20000 != 0; // EW_CDPATH
     let option_bytes = if cd {
         cdpath
@@ -50,157 +50,114 @@ pub(super) fn reovim_path_expand_in(
     };
     let mut cwd = vec![0u8; MAXPATHL];
     let cwd = os_dirname(&mut cwd).unwrap_or_else(|why| why);
-    // SAFETY: `reovim_path_simplify` operates on a NUL-terminated scratch buffer, and `globpath`
-    // receives valid NUL-terminated `paths`/`pattern` pointers and a live `GArray`.
-    unsafe {
-        let dirs = expand_option(
-            cwd.to_bytes(),
-            option_bytes,
-            file,
-            platform,
-            PATHSEP_BYTE,
-            |b| b.is_ascii_alphabetic(),
-            |buf| reovim_path_simplify(buf.as_mut_ptr(), platform, ptr::null()),
-        );
-        if dirs.is_empty() {
-            return 0;
-        }
-        let total_len: usize = dirs.iter().map(|d| d.len()).sum::<usize>() + dirs.len() - 1;
-        let mut paths = Vec::with_capacity(total_len + 1);
-        for (i, d) in dirs.iter().enumerate() {
-            if i > 0 {
-                paths.push(b',');
-            }
-            paths.extend_from_slice(d.as_bytes());
-        }
-        let glob_flags = glob_flags_from_expand(expand);
-        let mut found = FoundNames::default();
-        globpath(&paths, pattern.to_bytes(), &mut found, glob_flags, cd);
-        reovim_base::garray::reovim_ga_grow(gap, found.len() as i32);
-        for name in found.names() {
-            let copy = reovim_base::allocation::reovim_xstrdup(name.as_ptr().cast());
-            gap.data.cast::<*mut u8>().add(gap.len as usize).write(copy);
-            gap.len += 1;
-        }
+    let dirs = expand_option(
+        cwd.to_bytes(),
+        option_bytes,
+        file,
+        platform,
+        PATHSEP_BYTE,
+        |b| b.is_ascii_alphabetic(),
+        // SAFETY: the buffer ends with a NUL, and simplifying a name only makes it shorter.
+        |buf| unsafe { reovim_path_simplify(buf.as_mut_ptr(), platform, ptr::null()) },
+    );
+    if dirs.is_empty() {
+        return 0;
     }
-    gap.len
+    let dirs: Vec<&[u8]> = dirs.iter().map(|dir| dir.as_bytes()).collect();
+    let paths = dirs.join(&b',');
+    globpath(
+        &paths,
+        pattern.to_bytes(),
+        found,
+        glob_flags_from_expand(expand),
+        cd,
+    );
+    found.len()
 }
 
-pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
-    count: i32,
-    patterns: *mut *mut u8,
-    num_files: *mut i32,
-    files: *mut *mut *mut u8,
-    expand: i32,
-    platform: u32,
-) -> i32 {
-    // SAFETY: Caller provides `patterns[..count]` and valid out pointers `num_files`, `files`.
-    unsafe {
-        let ok = super::generate::reovim_path_generate(
-            count,
-            patterns,
-            num_files,
-            files,
-            expand,
-            super::retired::PLATFORM,
-        );
-        if ok == 0 || expand & EW_KEEPALL != 0 {
-            return ok;
-        }
-        let wildignore = reovim_base::option_values::WILDIGNORE.read();
-        if !wildignore.is_empty() {
-            let mut scratch = vec![0u8; MAXPATHL];
-            let mut i = 0;
-            while i < *num_files {
-                let slot = (*files).add(i as usize);
-                let mut full =
-                    save_full_name_bytes(CStr::from_ptr((*slot).cast()), false, platform);
-                if crate::fileio_patterns::matches_list(
+/// The names that `patterns` expand to without those that `'wildignore'` matches, those with a
+/// suffix of `'suffixes'` last. `None` when nothing is left or the search fails.
+pub fn expand_wildcards(patterns: &[&CStr], expand: i32, platform: u32) -> Option<FoundNames> {
+    let mut found = super::generate::generate(patterns, expand, super::retired::PLATFORM)?;
+    if expand & EW_KEEPALL != 0 {
+        return Some(found);
+    }
+    let wildignore = reovim_base::option_values::WILDIGNORE.read();
+    if !wildignore.is_empty() {
+        let mut scratch = vec![0u8; MAXPATHL];
+        found.retain(|name| {
+            let mut full = save_full_name_bytes(name, false, platform);
+            // SAFETY: the option, the name and its full form end with a NUL and are only read;
+            // `scratch` has the given size.
+            unsafe {
+                !crate::fileio_patterns::matches_list(
                     wildignore.as_ptr().cast_mut().cast(),
-                    *slot,
+                    name.as_ptr().cast_mut().cast(),
                     full.as_mut_ptr(),
                     scratch.as_mut_ptr(),
                     MAXPATHL,
-                ) {
-                    reovim_xfree((*slot).cast());
-                    *num_files -= 1;
-                    ptr::copy(slot.add(1), slot, (*num_files - i) as usize);
-                } else {
-                    i += 1;
-                }
+                )
             }
-        }
-        if *num_files > 1 && !reovim_base::editor_globals::got_int() {
-            let mut primary = 0;
-            let suffixes = reovim_base::option_values::SUFFIXES.read();
-            let list = slice::from_raw_parts_mut(*files, *num_files as usize);
-            for i in 0..list.len() {
-                if !reovim_path_match_suffix(list[i], suffixes.as_ptr().cast_mut().cast(), platform)
-                {
-                    list[primary..=i].rotate_right(1);
-                    primary += 1;
-                }
-            }
-        }
-        if *num_files == 0 {
-            reovim_xfree((*files).cast());
-            *files = ptr::null_mut();
-            return 0;
-        }
-        ok
+        });
     }
+    if found.len() > 1 && !reovim_base::editor_globals::got_int() {
+        let suffixes = reovim_base::option_values::SUFFIXES.read();
+        let listed =
+            |name: &CStr| has_listed_suffix(name.to_bytes(), suffixes.to_bytes(), platform);
+        let (last, mut order): (Vec<_>, Vec<_>) =
+            (0..found.len()).partition(|&position| found.get(position).is_some_and(listed));
+        if !last.is_empty() {
+            order.extend(last);
+            found.arrange(order);
+        }
+    }
+    (!found.is_empty()).then_some(found)
 }
 
-pub unsafe extern "C-unwind" fn reovim_path_expand_eval(
-    pattern: *mut *mut u8,
-    num_files: *mut i32,
-    files: *mut *mut *mut u8,
-    expand: i32,
-    platform: u32,
-) -> i32 {
-    // SAFETY: Caller provides valid `pattern` pointer and out pointers `num_files`, `files`.
-    unsafe {
-        let mut p = *pattern;
-        let filename = matches!(*p, b'%' | b'#');
-        let mut evaluated = ptr::null_mut();
-        let mut star = false;
-        if filename || *p == b'<' {
-            let mut used = 0;
-            let mut ignored = ptr::null();
-            reovim_base::editor_globals::add_emsg_off(1);
-            evaluated = reovim_eval_filename(
-                p,
-                p,
-                &mut used,
-                ptr::null_mut(),
-                &mut ignored,
-                ptr::null_mut(),
-                true,
-            );
-            reovim_base::editor_globals::add_emsg_off(-1);
-            if !evaluated.is_null() {
-                star = equals(p.add(used), b"*");
-                p = reovim_base::text::concat_str_cstr(evaluated, p.add(used));
-            }
-        }
-        let mut ok = if p.is_null() {
-            0
-        } else {
-            reovim_path_expand_wildcards(1, &mut p, num_files, files, expand, platform)
-        };
-        if !evaluated.is_null() {
-            if *num_files == 0 && filename && star {
-                *files = reovim_xmalloc(size_of::<*mut u8>()).cast();
-                **files = evaluated;
-                evaluated = ptr::null_mut();
-                *num_files = 1;
-                ok = 1;
-            }
-            reovim_xfree(p.cast());
-            reovim_xfree(evaluated.cast());
-        }
-        ok
+/// As [`expand_wildcards`] for one pattern that may start with `%`, `#` or `<cword>` and the like.
+pub fn expand_eval(pattern: &CStr, expand: i32, platform: u32) -> Option<FoundNames> {
+    let bytes = pattern.to_bytes();
+    let filename = matches!(bytes.first(), Some(b'%' | b'#'));
+    let evaluated = (filename || bytes.first() == Some(&b'<')).then(|| evaluated_start(pattern));
+    let Some((name, used)) = evaluated.flatten() else {
+        return expand_wildcards(&[pattern], expand, platform);
+    };
+    let rest = &bytes[used..];
+    let text = [name.to_bytes(), rest, b"\0"].concat();
+    let text = CStr::from_bytes_until_nul(&text).ok()?;
+    let found = expand_wildcards(&[text], expand, platform);
+    if filename && rest == b"*" && found.as_ref().is_none_or(FoundNames::is_empty) {
+        let mut found = FoundNames::default();
+        found.push(name.to_bytes());
+        return Some(found);
     }
+    found
+}
+
+/// What the special name at the start of `pattern` stands for, and the length of that name.
+fn evaluated_start(pattern: &CStr) -> Option<(CString, usize)> {
+    let start = pattern.as_ptr().cast_mut().cast::<u8>();
+    let mut used = 0;
+    let mut ignored = ptr::null();
+    reovim_base::editor_globals::add_emsg_off(1);
+    // SAFETY: `pattern` ends with a NUL and is only read. The result is null or an allocated
+    // string, which is freed after it was copied.
+    let name = unsafe {
+        let name = reovim_eval_filename(
+            start,
+            start,
+            &mut used,
+            ptr::null_mut(),
+            &mut ignored,
+            ptr::null_mut(),
+            true,
+        );
+        let copy = (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned());
+        reovim_xfree(name.cast());
+        copy
+    };
+    reovim_base::editor_globals::add_emsg_off(-1);
+    Some((name?, used))
 }
 
 /// Writes to `buf` where the program `name` is likely to be: below the current directory when it has a

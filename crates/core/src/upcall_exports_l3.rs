@@ -203,14 +203,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugdrive_expr_each(
     unsafe { crate::spell::retired::reovim_spell_sugdrive_expr_each(badword, expr, visit, ctx) }
 }
 
-/// # Safety
-/// Forwards `crate::paths::native::free_wild` for `reovim-text::spell_commands`.
-#[unsafe(export_name = "reovim_upcall_l3_free_wild")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8) {
-    // SAFETY: caller guarantees `files` came from `get_arglist_exp`.
-    unsafe { crate::paths::native::free_wild(count, files) }
-}
-
 #[unsafe(export_name = "reovim_upcall_l3_get_xdg_home")]
 pub extern "C-unwind" fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8 {
     crate::environment::reovim_get_xdg_home(kind as usize)
@@ -232,18 +224,6 @@ pub extern "C-unwind" fn reovim_upcall_l3_tempname() -> *mut u8 {
 #[unsafe(export_name = "reovim_upcall_l3_directory_exists")]
 pub fn reovim_upcall_l3_directory_exists(path: &core::ffi::CStr) -> bool {
     crate::paths::native::directory_exists(path)
-}
-
-/// # Safety
-/// Forwards `reovim_spell_command_arglist` for `reovim-text::spell_commands`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_command_arglist")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_command_arglist(
-    arg: *mut u8,
-    fcount: *mut i32,
-    fnames: *mut *mut *mut u8,
-) -> bool {
-    // SAFETY: caller guarantees NUL-terminated `arg` and writable out-pointers.
-    unsafe { crate::spell::retired::reovim_spell_command_arglist(arg, fcount, fnames) }
 }
 
 /// # Safety

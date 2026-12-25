@@ -630,14 +630,8 @@ fn escape_matches(xp: &Expand, pattern: &CStr, found: &mut FoundNames) {
     }
 }
 fn change_matches(xp: &Expand, pattern: &CStr, found: &mut FoundNames, options: i32) {
-    if options & 2 != 0 && pattern.to_bytes().starts_with(b"~/") {
-        found.rewrite(|name, text| {
-            let start = text.len();
-            text.resize(start + name.len() + 3, 0);
-            let length =
-                crate::environment::home::home_replace_into(name, &mut text[start..], true);
-            text.truncate(start + length);
-        });
+    if options & 2 != 0 {
+        tilde_replace(pattern, found);
     }
     if options & 0x80 != 0 {
         escape_matches(xp, pattern, found);
@@ -687,16 +681,18 @@ safe_export!(reovim_vim_strsave_fnameescape, (filename:*const u8,kind:i32) -> *m
     let name = escaped_file_name(Cow::Borrowed(bytes(filename)),kind);
     crate::allocation::xmemdupz(name.as_ptr().cast(), name.len())
 });
-safe_export!(reovim_tilde_replace, (pattern:*const u8,count:i32,files:*mut *mut u8) -> (), {
-    if *pattern == b'~' && *pattern.add(1) == b'/' {
-        for index in 0..count as usize {
-            let file = files.add(index);
-            let replacement = crate::value::window::eval_retired::reovim_buffer_replace_home(ptr::null_mut(),*file);
-            crate::allocation::xfree((*file).cast());
-            *file = replacement;
-        }
+/// Shortens the home directory in `files` to `~` when `pattern` starts with `~/`.
+pub(crate) fn tilde_replace(pattern: &CStr, files: &mut FoundNames) {
+    if pattern.to_bytes().starts_with(b"~/") {
+        files.rewrite(|file, text| {
+            let start = text.len();
+            text.resize(start + file.len() + 3, 0);
+            let length =
+                crate::environment::home::home_replace_into(file, &mut text[start..], true);
+            text.truncate(start + length);
+        });
     }
-});
+}
 
 fn special_char(line: &CommandLine) -> Option<(i8, bool)> {
     let character = line.special_char.get();
@@ -1330,25 +1326,6 @@ fn arrange_by_score(found: &mut FoundNames, ranks: &[(bool, i32)], function_sort
     found.arrange(order);
 }
 
-/// Takes over what a producer that still builds a C array found: `count` allocated names in the
-/// allocated array `files`, when `status` is not 0.
-///
-/// # Safety
-/// `files` is null or such an array, which nothing else uses.
-unsafe fn adopted(status: i32, count: i32, files: *mut *mut u8) -> Option<FoundNames> {
-    let mut found = FoundNames::with_room(count.max(0) as usize);
-    // SAFETY: as this function's contract.
-    unsafe {
-        if !files.is_null() {
-            for &name in core::slice::from_raw_parts(files, count.max(0) as usize) {
-                found.push(bytes(name));
-            }
-        }
-        crate::paths::retired::entry_free_wild(count, files);
-    }
-    (status != 0).then_some(found)
-}
-
 /// The options that match, by their full or short name; scored against `fuzzy` when that is given.
 fn expand_settings(
     bool_only: bool,
@@ -1662,31 +1639,8 @@ pub(crate) fn expand_text(
     expand_one(&Expand::of(context), pattern, None, options, mode)
 }
 /// The files that `pattern` matches, or `None` when the search fails. `flags`: the `EW_` ones.
-pub fn expand_files(pattern: &CStr, flags: i32) -> Option<Vec<std::ffi::CString>> {
-    let mut pattern = pattern.as_ptr().cast_mut().cast::<u8>();
-    let (mut count, mut files) = (0, ptr::null_mut());
-    // SAFETY: there is one pattern, which the search does not change. It leaves null or an array of
-    // `count` names, which are copied before the array is freed.
-    unsafe {
-        let found = crate::paths::native::gen_expand_wildcards(
-            1,
-            &mut pattern,
-            &mut count,
-            &mut files,
-            flags,
-        );
-        let names: &[*mut u8] = if files.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(files, count as usize)
-        };
-        let names = names
-            .iter()
-            .map(|&name| CStr::from_ptr(name.cast()).to_owned())
-            .collect();
-        crate::paths::retired::entry_free_wild(count, files);
-        (found == 1).then_some(names)
-    }
+pub fn expand_files(pattern: &CStr, flags: i32) -> Option<FoundNames> {
+    crate::paths::native::gen_expand_wildcards(&[pattern], flags)
 }
 
 /// The directory that `pattern` stands for, or `None` when it stands for none or for more than one.
@@ -2450,20 +2404,15 @@ safe_export!(expand_files_and_directories, (xp:&Expand,pattern:&CStr,flags:i32,o
     let mut text = pattern.to_bytes_with_nul().to_vec();
     let backslash = xp.backslash.get();
     if backslash != 0 { unescape_wild_backslashes_in_place(&mut text, backslash); }
-    let mut pattern = text.as_mut_ptr();
+    let Ok(pattern) = CStr::from_bytes_until_nul(&text) else { return None; };
     let current = xp.context.get();
-    let mut matches = ptr::null_mut();
-    let mut count = 0;
-    let status = if current == crate::options::COMPLETION_FIND_CONTEXT { crate::options::retired::expand_findfunc(pattern,&mut matches,&mut count) }
-    else {
-        if current == expand::FILES { flags |= 2; }
-        else if current == expand::FILES_IN_PATH { flags |= 2 | 0x80; }
-        else if current == expand::DIRS_IN_CDPATH { flags = (flags | 1 | 0x20000) & !2; }
-        else { flags = (flags | 1) & !2; }
-        if options & 0x100 != 0 { flags |= 0x100; }
-        crate::paths::retired::entry_expand_wildcards_eval(&mut pattern,&mut count,&mut matches,flags)
-    };
-    adopted(status,count,matches)
+    if current == crate::options::COMPLETION_FIND_CONTEXT { return crate::options::retired::expand_findfunc(pattern); }
+    if current == expand::FILES { flags |= 2; }
+    else if current == expand::FILES_IN_PATH { flags |= 2 | 0x80; }
+    else if current == expand::DIRS_IN_CDPATH { flags = (flags | 1 | 0x20000) & !2; }
+    else { flags = (flags | 1) & !2; }
+    if options & 0x100 != 0 { flags |= 0x100; }
+    crate::paths::native::expand_wildcards_eval(pattern,flags)
 });
 /// Adds the files that `file` matches in each directory of `path`; only directories when
 /// `directories`.
@@ -2809,12 +2758,10 @@ safe_export!(expand_shell_command, (pattern:&CStr,flags:i32) -> FoundNames, {
             }
             dir
         };
-        if let Some((mut buf, prefix_len)) = build_shellcmd_dir_pattern(dir, &pattern_bytes, crate::options::PATH_CAPACITY) {
-            let mut pat_ptr = buf.as_mut_ptr();
-            let mut files = ptr::null_mut();
-            let mut count = 0;
-            let status = crate::paths::retired::entry_expand_wildcards(1, &mut pat_ptr, &mut count, &mut files, flags);
-            for name in adopted(status, count, files).unwrap_or_default().iter() {
+        if let Some((buf, prefix_len)) = build_shellcmd_dir_pattern(dir, &pattern_bytes, crate::options::PATH_CAPACITY)
+            && let Ok(pattern) = CStr::from_bytes_until_nul(&buf)
+        {
+            for name in crate::paths::native::expand_wildcards(&[pattern], flags).unwrap_or_default().iter() {
                 if name.len() > prefix_len && seen.insert(name[prefix_len..].to_vec()) {
                     names.push(&name[prefix_len..]);
                 }

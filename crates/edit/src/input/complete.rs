@@ -1458,20 +1458,8 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn expand_wildcards_one(
-        pattern: &CStr,
-        count: &mut i32,
-        matches: &mut *mut *mut u8,
-        flags: i32,
-    ) -> i32 {
-        let mut pat = pattern.as_ptr().cast_mut().cast::<u8>();
-        // SAFETY: `pattern` is NUL-terminated and `count`/`matches` are valid mutable out-refs.
-        unsafe { crate::paths::native::expand_wildcards(1, &mut pat, count, matches, flags) }
-    }
-
-    #[inline]
-    pub(crate) fn expand_dictionary(name: &CStr, count: &mut i32, files: &mut *mut *mut u8) -> i32 {
-        expand_wildcards_one(name, count, files, 0x02 | 0x20)
+    pub(crate) fn expand_dictionary(name: &CStr) -> Option<reovim_base::found_names::FoundNames> {
+        crate::paths::native::expand_wildcards(&[name], 0x02 | 0x20)
     }
 
     /// Safe Rust NUL-termination helper using a 256-byte stack buffer with heap fallback.
@@ -1499,13 +1487,16 @@ pub(crate) mod host {
     }
 
     #[inline]
+    /// The files and directories that `pattern` matches, with `~` for the home directory when
+    /// `pattern` has it.
     pub(crate) fn expand_files_bytes(
         pattern: &[u8],
-        count: &mut i32,
-        matches: &mut *mut *mut u8,
-    ) -> i32 {
-        with_nul_terminated(pattern, |cstr| {
-            expand_wildcards_one(cstr, count, matches, 0x02 | 0x01 | 0x08 | 0x20)
+    ) -> Option<reovim_base::found_names::FoundNames> {
+        with_nul_terminated(pattern, |pattern| {
+            let mut found =
+                crate::paths::native::expand_wildcards(&[pattern], 0x02 | 0x01 | 0x08 | 0x20)?;
+            crate::completion::reovim_tilde_replace(pattern, &mut found);
+            Some(found)
         })
     }
 
@@ -2263,12 +2254,6 @@ pub(crate) mod host {
     /// What the pattern of the state, `length` bytes, completes to as a command line.
     pub(super) fn expand_cmdline(length: usize) -> Option<reovim_base::found_names::FoundNames> {
         compl_state(|state| crate::completion::expand_command_line(&state.expand, length)).ok()
-    }
-
-    #[inline]
-    pub(super) fn tilde_replace(pat: *mut u8, count: i32, matches: *mut *mut u8) {
-        // SAFETY: `pat` is NUL-terminated and `matches` holds `count` C strings.
-        unsafe { crate::completion::reovim_tilde_replace(pat, count, matches) }
     }
 
     #[inline]
@@ -6487,24 +6472,18 @@ fn ins_compl_dictionaries(start: &[u8], pattern: &[u8], flags: i32, thesaurus: b
                 host::spell_dump(text, ic, &mut direction);
             } else if !part.contains(&b'`')
                 && let Ok(part_cstr) = core::ffi::CStr::from_bytes_until_nul(&buffer)
+                && let Some(files) = host::expand_dictionary(part_cstr)
+                && !files.is_empty()
             {
-                let mut count = 0;
-                let mut files = ptr::null_mut();
-                if host::expand_dictionary(part_cstr, &mut count, &mut files) == 1 && count > 0 {
-                    let wm = host::WildMatches::from_raw(files, count);
-                    let mut file_slices: Vec<&[u8]> = Vec::with_capacity(wm.len());
-                    for i in 0..wm.len() {
-                        file_slices.push(wm.bytes_at(i));
-                    }
-                    ins_compl_files(
-                        &file_slices,
-                        thesaurus,
-                        flags,
-                        &mut expression,
-                        &mut buffer,
-                        &mut direction,
-                    );
-                }
+                let file_slices: Vec<&[u8]> = files.iter().collect();
+                ins_compl_files(
+                    &file_slices,
+                    thesaurus,
+                    flags,
+                    &mut expression,
+                    &mut buffer,
+                    &mut direction,
+                );
             }
             if flags != 0 {
                 break;
@@ -8857,8 +8836,6 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
 }
 
 fn get_next_filename_completion() {
-    let mut matches = ptr::null_mut();
-    let mut count = 0;
     let original = leader_text();
     let slash_mode = if host::backslash_paths() {
         let slash_off = FieldOffset::<BufferTag, *mut u8>::new(host::complete_slash_offset());
@@ -8898,21 +8875,17 @@ fn get_next_filename_completion() {
             }
         }
     }
-    let pat = compl_pattern();
-    if host::expand_files_bytes(api_bytes(pat), &mut count, &mut matches) != 1 {
+    let Some(found) = host::expand_files_bytes(api_bytes(compl_pattern())) else {
         return;
-    }
-    host::tilde_replace(pat.data, count, matches);
-    let wm = host::WildMatches::from_raw(matches, count);
+    };
     let g = host::ComplGlobals::read();
     let ic = g.file_ignore_case || g.wild_ignore_case;
     if collect {
         let tail_leader = &leader_vec[tail_offset..];
         let mut indices: Vec<i32> = Vec::new();
-        let mut scores = vec![0i32; wm.len()];
+        let mut scores = vec![0i32; found.len()];
         let mut scratch = Vec::new();
-        for (index, slot) in scores.iter_mut().enumerate().take(wm.len()) {
-            let raw = wm.bytes_at(index);
+        for (index, (slot, raw)) in scores.iter_mut().zip(found.iter()).enumerate() {
             let score = if slash_mode == CompleteSlashMode::Default {
                 host::fuzzy_string_slice(raw, tail_leader)
             } else {
@@ -8934,7 +8907,7 @@ fn get_next_filename_completion() {
             });
             let flags = 32 | if ic { 16 } else { 0 };
             for (idx, &matched) in indices.iter().enumerate() {
-                let raw = wm.bytes_at(matched as usize);
+                let raw = found.get(matched as usize).map_or(&[][..], CStr::to_bytes);
                 let text = if slash_mode == CompleteSlashMode::Default {
                     raw
                 } else {
@@ -8963,8 +8936,8 @@ fn get_next_filename_completion() {
         }
         return;
     }
-    if !wm.is_empty() {
-        add_wild_matches(wm.iter(), slash_mode, ic);
+    if !found.is_empty() {
+        add_wild_matches(found.iter(), slash_mode, ic);
     }
 }
 

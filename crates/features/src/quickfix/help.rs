@@ -126,7 +126,7 @@ fn directory(list: *mut List, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
     let Some(names) = crate::completion::expand_files(&glob, FLAGS[0]) else {
         return;
     };
-    for name in names.iter() {
+    for name in names.names() {
         if reovim_base::editor_globals::got_int() {
             break;
         }

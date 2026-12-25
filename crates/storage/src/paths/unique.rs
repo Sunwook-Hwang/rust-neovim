@@ -7,8 +7,8 @@ use super::retired::{MAXPATHL, PATHSEP_BYTE, os_dirname, path_breakcheck};
 use super::search::{cutoff_offset, expand_option, is_unique_suffix, previous_separator};
 use super::{is_absolute_bytes, separator, shorten_offset};
 use core::{ffi::CStr, ptr};
-use reovim_base::allocation::{reovim_xfree, reovim_xmemdupz};
-use reovim_base::garray::{GArray, reovim_ga_remove_duplicate_strings};
+use reovim_base::allocation::reovim_xfree;
+use reovim_base::found_names::FoundNames;
 
 fn build_prefixed_pattern(pattern: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(pattern.len() + 2);
@@ -19,17 +19,16 @@ fn build_prefixed_pattern(pattern: &[u8]) -> Vec<u8> {
 }
 
 pub(super) fn reovim_path_uniquefy(
-    gap: &mut GArray,
+    found: &mut FoundNames,
     pattern_bytes: &[u8],
     option_bytes: &[u8],
     platform: u32,
     file_opt: Option<&[u8]>,
 ) {
-    // SAFETY: `gap` is a live `GArray` of owned NUL-terminated path strings; regex/path FFI calls
-    // receive NUL-terminated buffers and are freed before returning.
+    found.sort_unique_files();
+    // SAFETY: the regex and path calls get text that ends with a NUL, and the program is freed
+    // before returning.
     unsafe {
-        let names = gap.data.cast::<*mut u8>();
-        reovim_ga_remove_duplicate_strings(gap);
         let prefixed = build_prefixed_pattern(pattern_bytes);
         let regex_pattern =
             crate::fileio_patterns::translate(prefixed.as_ptr(), ptr::null(), ptr::null_mut(), 0);
@@ -52,11 +51,11 @@ pub(super) fn reovim_path_uniquefy(
             |b| b.is_ascii_alphabetic(),
             |buf| reovim_path_simplify(buf.as_mut_ptr(), platform, ptr::null()),
         );
-        let count = gap.len as usize;
-        let mut paths: Vec<CBytes> = (0..count)
-            .map(|i| CBytes::from_bytes(CStr::from_ptr((*names.add(i)).cast()).to_bytes()))
+        let mut paths: Vec<CBytes> = found
+            .names()
+            .map(|name| CBytes::from_bytes(name.to_bytes()))
             .collect();
-        let mut current: Vec<Option<CBytes>> = vec![None; count];
+        let mut current: Vec<Option<CBytes>> = vec![None; paths.len()];
         let mut sort = false;
         let recursive_pattern = pattern_bytes.len() >= 3
             && pattern_bytes.starts_with(b"**")
@@ -183,13 +182,13 @@ pub(super) fn reovim_path_uniquefy(
             sort = true;
             path_breakcheck();
         }
-        for (i, entry) in paths.iter().enumerate() {
-            reovim_xfree((*names.add(i)).cast());
-            *names.add(i) = reovim_xmemdupz(entry.as_ptr().cast(), entry.len()).cast();
-        }
         crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
+        *found = FoundNames::with_room(paths.len());
+        for path in &paths {
+            found.push(path.as_bytes());
+        }
         if sort {
-            reovim_ga_remove_duplicate_strings(gap);
+            found.sort_unique_files();
         }
     }
 }

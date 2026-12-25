@@ -270,8 +270,7 @@ pub mod retired {
     pub use crate::options::option_retired::{
         c_csh_like_shell as csh_like_shell, c_get_option as get_option,
     };
-    pub use crate::paths::retired::entry_expand_wildcards as expand_wildcards;
-    pub use crate::paths::retired::entry_expand_wildcards_eval as expand_wildcards_eval;
+    pub use crate::paths::native::{expand_wildcards, expand_wildcards_eval};
     pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
     pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
     pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;

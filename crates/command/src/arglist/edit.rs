@@ -2,11 +2,11 @@
 use super::index::{delete_range, reovim_arglist_check_indices};
 use super::{Host, current_list};
 use crate::allocation::reovim_xfree;
-use crate::garray::string_len;
 use crate::options::reovim_magic_isset;
 use crate::regex::{Match, reovim_vim_regcomp, reovim_vim_regexec_string};
 use crate::value::expression::text::reovim_rem_backslash;
-use core::ptr;
+use core::{ffi::CStr, ptr};
+use reovim_base::found_names::FoundNames;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ArglistAction {
@@ -55,73 +55,49 @@ pub(crate) fn arglist_one_in_place(
     next
 }
 
-fn parse_arglist_tokens(text: *mut u8, escaped: bool) -> Vec<*mut u8> {
-    // SAFETY: `text` is a valid mutable NUL-terminated C string for the duration of parsing.
-    unsafe {
-        let total_len = string_len(text);
-        if total_len == 0 {
-            return Vec::new();
-        }
-        if !escaped {
-            return vec![text];
-        }
-        let mut tokens = Vec::new();
-        let buf = core::slice::from_raw_parts_mut(text, total_len + 1);
-        let mut offset = 0usize;
-        while offset < total_len && buf[offset] != 0 {
-            tokens.push(text.add(offset));
-            let advance =
-                arglist_one_in_place(&mut buf[offset..], |s| reovim_rem_backslash(s.as_ptr()));
-            if advance == 0 {
-                break;
-            }
-            offset += advance;
-        }
-        tokens
+/// The arguments in `text`; all of it is one argument when it is not `escaped`.
+fn parse_arglist_tokens(text: &CStr, escaped: bool) -> FoundNames {
+    let mut tokens = FoundNames::default();
+    if text.is_empty() {
+        return tokens;
     }
+    if !escaped {
+        tokens.push(text.to_bytes());
+        return tokens;
+    }
+    let mut buf = text.to_bytes_with_nul().to_vec();
+    let mut offset = 0usize;
+    while offset < text.count_bytes() && buf[offset] != 0 {
+        // SAFETY: what the call gets is the rest of `buf`, which ends with a NUL.
+        let advance = arglist_one_in_place(&mut buf[offset..], |s| unsafe {
+            reovim_rem_backslash(s.as_ptr())
+        });
+        let token = buf[offset..].split(|&b| b == 0).next().unwrap_or_default();
+        tokens.push(token);
+        if advance == 0 {
+            break;
+        }
+        offset += advance;
+    }
+    tokens
 }
 
 const FILE: i32 = 2;
 const NOTFOUND: i32 = 4;
 
-pub(super) fn reovim_arglist_expand(
-    text: *mut u8,
-    count: *mut i32,
-    files: *mut *mut *mut u8,
-    wildignore: bool,
-    _h: &Host,
-) -> i32 {
-    // SAFETY: `text` is mutable NUL-terminated; `count`/`files` are valid out-pointers.
-    unsafe {
-        let mut names = parse_arglist_tokens(text, true);
-        let names_ptr = if names.is_empty() {
-            ptr::null_mut()
-        } else {
-            names.as_mut_ptr()
-        };
-        let flags = FILE | NOTFOUND | 0x400;
-        if wildignore {
-            crate::paths::native::expand_wildcards(
-                names.len() as i32,
-                names_ptr,
-                count,
-                files,
-                flags,
-            )
-        } else {
-            crate::paths::native::gen_expand_wildcards(
-                names.len() as i32,
-                names_ptr,
-                count,
-                files,
-                flags,
-            )
-        }
+pub(super) fn reovim_arglist_expand(text: &CStr, wildignore: bool) -> Option<FoundNames> {
+    let arguments = parse_arglist_tokens(text, true);
+    let patterns: Vec<&CStr> = arguments.names().collect();
+    let flags = FILE | NOTFOUND | 0x400;
+    if wildignore {
+        crate::paths::native::expand_wildcards(&patterns, flags)
+    } else {
+        crate::paths::native::gen_expand_wildcards(&patterns, flags)
     }
 }
 
-fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
-    // SAFETY: `names` holds valid NUL-terminated patterns and `h` holds live arglist/window state.
+fn delete_arglist_patterns(names: &FoundNames, h: &Host) {
+    // SAFETY: the patterns end with a NUL and `h` holds live arglist/window state.
     unsafe {
         let mut m = Match {
             prog: ptr::null_mut(),
@@ -130,11 +106,16 @@ fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
             col: 0,
             ic: reovim_base::option_values::FILEIGNORECASE.get(),
         };
-        for &name in names {
+        for name in names.names() {
             if reovim_base::editor_globals::got_int() {
                 break;
             }
-            let pat = crate::fileio::patterns::translate(name, ptr::null(), ptr::null_mut(), 0);
+            let pat = crate::fileio::patterns::translate(
+                name.as_ptr().cast(),
+                ptr::null(),
+                ptr::null_mut(),
+                0,
+            );
             if pat.is_null() {
                 break;
             }
@@ -163,7 +144,7 @@ fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
             crate::options::host::completion_free_regex(m.prog);
             reovim_xfree(pat.cast());
             if !found {
-                (h.no_match)(Some(core::ffi::CStr::from_ptr(name.cast()).to_bytes()));
+                (h.no_match)(Some(name.to_bytes()));
             }
         }
     }
@@ -195,37 +176,25 @@ pub(super) fn reovim_arglist_edit(
             text = curbuf.read(reovim_state::typed_refs::buf::FNAME);
             escaped = false;
         }
-        let mut names = parse_arglist_tokens(text, escaped);
+        let names = parse_arglist_tokens(CStr::from_ptr(text.cast()), escaped);
         if action == ArglistAction::Delete {
             delete_arglist_patterns(&names, h);
         } else {
-            let names_ptr = if names.is_empty() {
-                ptr::null_mut()
-            } else {
-                names.as_mut_ptr()
-            };
-            let mut count = 0;
-            let mut files = ptr::null_mut();
-            let ok = crate::paths::native::expand_wildcards(
-                names.len() as i32,
-                names_ptr,
-                &mut count,
-                &mut files,
-                1 | FILE | NOTFOUND | 8,
-            );
-            if ok == 0 || count == 0 {
+            let patterns: Vec<&CStr> = names.names().collect();
+            let Some(files) =
+                crate::paths::native::expand_wildcards(&patterns, 1 | FILE | NOTFOUND | 8)
+                    .filter(|files| !files.is_empty())
+            else {
                 (h.no_match)(None);
                 return 0;
-            }
+            };
             if action == ArglistAction::Add {
-                super::reovim_arglist_add_list(count, files, after, will_edit, h);
-                reovim_xfree(files.cast());
+                super::reovim_arglist_add_list(&files, after, will_edit, h);
             } else {
                 debug_assert_eq!(action, ArglistAction::Set);
                 super::retired::alist_set(
                     current_list(h),
-                    count,
-                    files,
+                    &files,
                     i32::from(will_edit),
                     ptr::null(),
                     0,

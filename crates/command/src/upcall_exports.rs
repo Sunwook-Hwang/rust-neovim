@@ -83,7 +83,14 @@ e_safe!(
     (),
     help::add_local_additions()
 );
-e!(reovim_upcall_l4e_alist_exp, (a: *mut u8, b: *mut N, c: *mut *mut *mut u8, d: B) -> N, ar::get_arglist_exp(a, b, c, d));
+/// The files that the arguments in `text` name; `'wildignore'` counts when `wildignore`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_alist_exp(
+    text: &core::ffi::CStr,
+    wildignore: B,
+) -> Option<reovim_base::found_names::FoundNames> {
+    ar::get_arglist_exp(text, wildignore)
+}
 e!(reovim_upcall_l4e_alist_init, (a: V), ar::alist_init(a.cast()));
 e!(reovim_upcall_l4e_alist_name, (a: CV) -> *mut u8, ar::alist_name(a.cast()));
 e!(reovim_upcall_l4e_alist_add, (a: V, b: *mut u8, c: N), ar::alist_add(a.cast(), b, c));
@@ -123,7 +130,13 @@ e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a))
 e!(reovim_upcall_l4e_excmd_get_cmdidx, (a: U, b: usize) -> N, edr::excmd_get_cmdidx(a, b));
 e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(a.cast(), b, c));
 pub use crate::command::filename::reovim_expand_argopt as reovim_upcall_l4e_expand_argopt;
-e!(reovim_upcall_l4e_expand_findfunc, (a: *mut u8, b: *mut *mut *mut u8, c: *mut N) -> N, edr::expand_findfunc(a, b, c));
+/// The names that `'findfunc'` gives for `pattern`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_findfunc(
+    pattern: &core::ffi::CStr,
+) -> Option<reovim_base::found_names::FoundNames> {
+    edr::expand_findfunc(pattern)
+}
 e!(reovim_upcall_l4e_skip_cmd_arg, (a: *mut u8, b: B) -> *mut u8, edr::skip_cmd_arg(a, b));
 e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(a.cast()));
 e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
