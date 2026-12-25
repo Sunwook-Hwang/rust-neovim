@@ -712,6 +712,8 @@ static VIM_IGNORED: AtomicI32 = AtomicI32::new(0);
 static ARENA_ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 static CALLED_EMSG: AtomicI32 = AtomicI32::new(0);
 static EMSG_ASSERT_FAILS_LNUM: AtomicI64 = AtomicI64::new(0);
+static MOUSE_SCROLL_LINES: AtomicI64 = AtomicI64::new(3);
+static MOUSE_SCROLL_COLUMNS: AtomicI64 = AtomicI64::new(6);
 static GRID_LINE_BUF_SIZE: AtomicUsize = AtomicUsize::new(0);
 static MUST_REDRAW: AtomicI32 = AtomicI32::new(0);
 static TSLUA_QUERY_PARSE_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -944,6 +946,22 @@ pub fn mod_mask() -> i32 {
 #[inline]
 pub fn set_mod_mask(value: i32) {
     MOD_MASK.store(value, Ordering::Relaxed);
+}
+
+/// The lines and columns of one step of the mouse wheel, from 'mousescroll'.
+#[inline]
+pub fn mouse_scroll_steps() -> (i64, i64) {
+    (
+        MOUSE_SCROLL_LINES.load(Ordering::Relaxed),
+        MOUSE_SCROLL_COLUMNS.load(Ordering::Relaxed),
+    )
+}
+
+/// Sets the lines and columns of one step of the mouse wheel.
+#[inline]
+pub fn set_mouse_scroll_steps(lines: i64, columns: i64) {
+    MOUSE_SCROLL_LINES.store(lines, Ordering::Relaxed);
+    MOUSE_SCROLL_COLUMNS.store(columns, Ordering::Relaxed);
 }
 
 /// Whether Ex mode is currently active (`exmode_active`).

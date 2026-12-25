@@ -1353,17 +1353,16 @@ pub extern "C" fn reovim_did_set_wrap(args: &mut OptionSet<'_>) -> *const u8 {
     ptr::null()
 }
 
-option_cb!(reovim_did_set_mousescroll, (_args:&mut OptionSet<'_>) -> *const u8, {
-    match parse::parse_mousescroll(reovim_base::option_values::MOUSESCROLL.read().to_bytes()) {
-        Ok((vertical, horizontal)) => {
-            *MOUSE_VERTICAL = vertical;
-            *MOUSE_HORIZONTAL = horizontal;
+pub extern "C" fn reovim_did_set_mousescroll(args: &mut OptionSet<'_>) -> *const u8 {
+    match parse::parse_mousescroll(args.text().read().to_bytes()) {
+        Ok((lines, columns)) => {
+            reovim_base::editor_globals::set_mouse_scroll_steps(lines, columns);
             ptr::null()
         }
         Err(parse::MousescrollError::InvalidArgument) => crate::options::host::invalid_argument(),
         Err(parse::MousescrollError::DigitExpected) => c"E5080: Digit expected".as_ptr().cast(),
     }
-});
+}
 option_cb!(reovim_did_set_complete, (args:&mut OptionSet<'_>) -> *const u8, {
     match parse::validate_complete(args.text().read().to_bytes()) {
         Ok(()) => {}

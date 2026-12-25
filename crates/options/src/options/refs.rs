@@ -47,12 +47,6 @@ pub(crate) const SESSION_VALUES: &[&CStr] = crate::options::retired::OPT_SSOP_VA
 pub(crate) const SPELL_VALUES: &[&CStr] = crate::options::retired::OPT_SPO_VALUES;
 /// `&Rows`
 pub(crate) const SCREEN_ROWS: *const i32 = crate::options::retired::Rows.get().cast_const().cast();
-/// `&p_mousescroll_vert`
-pub(crate) const MOUSE_VERTICAL: *mut i64 =
-    (crate::options::retired::p_mousescroll_vert.get()).cast();
-/// `&p_mousescroll_hor`
-pub(crate) const MOUSE_HORIZONTAL: *mut i64 =
-    (crate::options::retired::p_mousescroll_hor.get()).cast();
 /// `e_conflicts_with_value_of_listchars`
 pub(crate) const LISTCHARS_CONFLICT: *const u8 =
     crate::options::retired::E_CONFLICTS_WITH_VALUE_OF_LISTCHARS

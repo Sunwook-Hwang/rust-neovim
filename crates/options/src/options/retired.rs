@@ -34,8 +34,6 @@ use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
 
-pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
-pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
 
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;

@@ -66,8 +66,7 @@ impl MouseWindowGuard {
 pub fn scroll(cap: &mut Command) {
     let modifiers = reovim_base::editor_globals::mod_mask();
     let state = crate::startup::globals_retired::State.int(0);
-    let vertical = crate::startup::globals_retired::p_mousescroll_vert.long(0);
-    let horizontal = crate::startup::globals_retired::p_mousescroll_hor.long(0);
+    let (vertical, horizontal) = reovim_base::editor_globals::mouse_scroll_steps();
     let shifted = modifiers & 6 != 0;
     if cap.argument == 1 || cap.argument == 0 {
         if state & 1 != 0 && shifted {
