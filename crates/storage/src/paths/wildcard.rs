@@ -1,6 +1,6 @@
 //! Filter filesystem matches and collect the output of backtick expansion.
 use super::retired::{
-    K_SHELL_OPT_SILENT, PATHSEP_STR, get_cmd_output, os_can_exe, os_isdir, os_path_exists,
+    K_SHELL_OPT_SILENT, PATHSEP_BYTE, get_cmd_output, os_can_exe, os_isdir, os_path_exists,
     path_link_exists,
 };
 use super::{separator, with_url_bytes};
@@ -81,7 +81,7 @@ pub(super) fn reovim_path_add_file_known(
         let out = slice::from_raw_parts_mut(owned, size + 1 + usize::from(add_sep));
         out[..size].copy_from_slice(name_bytes);
         if add_sep {
-            out[size] = *PATHSEP_STR;
+            out[size] = PATHSEP_BYTE;
             out[size + 1] = 0;
         } else {
             out[size] = 0;

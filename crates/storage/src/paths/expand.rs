@@ -2,7 +2,7 @@
 use super::compare::reovim_path_match_suffix;
 use super::identity::reovim_path_simplify;
 use super::resolve::save_full_name_bytes;
-use super::retired::{MAXPATHL, PATHSEP_STR, globpath, os_can_exe, os_dirname};
+use super::retired::{MAXPATHL, PATHSEP_BYTE, globpath, os_can_exe, os_dirname};
 use super::search::expand_option;
 use super::{BACKSLASH, is_absolute_bytes};
 use crate::upcalls::reovim_upcall_l4e_eval_filename as reovim_eval_filename;
@@ -49,16 +49,15 @@ pub(super) fn reovim_path_expand_in(
     };
     let mut cwd = vec![0u8; MAXPATHL];
     let cwd = os_dirname(&mut cwd).unwrap_or_else(|why| why);
-    // SAFETY: `PATHSEP_STR` is a static 1-byte separator string, `reovim_path_simplify`
-    // operates on a NUL-terminated scratch buffer, and `globpath` receives valid NUL-terminated
-    // `paths`/`pattern` pointers and a live `GArray`.
+    // SAFETY: `reovim_path_simplify` operates on a NUL-terminated scratch buffer, and `globpath`
+    // receives valid NUL-terminated `paths`/`pattern` pointers and a live `GArray`.
     unsafe {
         let dirs = expand_option(
             cwd.to_bytes(),
             option_bytes,
             file,
             platform,
-            *PATHSEP_STR,
+            PATHSEP_BYTE,
             |b| b.is_ascii_alphabetic(),
             |buf| reovim_path_simplify(buf.as_mut_ptr(), platform, ptr::null()),
         );

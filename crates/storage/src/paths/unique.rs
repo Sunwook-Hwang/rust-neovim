@@ -4,7 +4,7 @@ use super::directory::reovim_path_directory_end;
 use super::file_search::CBytes;
 use super::identity::reovim_path_simplify;
 use super::retired::{
-    MAXPATHL, PATHSEP_STR, os_dirname, path_breakcheck, utf8proc_grapheme_break_stateful,
+    MAXPATHL, PATHSEP_BYTE, os_dirname, path_breakcheck, utf8proc_grapheme_break_stateful,
 };
 use super::search::{cutoff_offset, expand_option, is_unique_suffix, previous_separator};
 use super::{is_absolute_bytes, separator, shorten_offset};
@@ -50,7 +50,7 @@ pub(super) fn reovim_path_uniquefy(
             option_bytes,
             file_opt,
             platform,
-            *PATHSEP_STR,
+            PATHSEP_BYTE,
             |b| b.is_ascii_alphabetic(),
             |buf| reovim_path_simplify(buf.as_mut_ptr(), platform, ptr::null()),
         );
@@ -146,7 +146,7 @@ pub(super) fn reovim_path_uniquefy(
                 let size = short_bytes.len().min(MAXPATHL - 3);
                 let mut rel = Vec::with_capacity(size + 2);
                 rel.push(b'.');
-                rel.push(*PATHSEP_STR);
+                rel.push(PATHSEP_BYTE);
                 rel.extend_from_slice(&short_bytes[..size]);
                 paths[i] = CBytes::from_bytes(&rel);
             }
@@ -184,7 +184,7 @@ pub(super) fn reovim_path_uniquefy(
             }
             let mut rel = Vec::with_capacity(short_bytes.len() + 2);
             rel.push(b'.');
-            rel.push(*PATHSEP_STR);
+            rel.push(PATHSEP_BYTE);
             rel.extend_from_slice(short_bytes);
             paths[i] = CBytes::from_bytes(&rel);
             sort = true;

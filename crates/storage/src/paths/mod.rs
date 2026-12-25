@@ -32,9 +32,9 @@ pub(crate) mod retired {
     pub(crate) const PLATFORM: u32 = BACKSLASH | WINDOWS;
 
     #[cfg(unix)]
-    pub(super) const PATHSEP_STR: *const u8 = c"/".as_ptr().cast();
+    pub(super) const PATHSEP_BYTE: u8 = b'/';
     #[cfg(windows)]
-    pub(super) const PATHSEP_STR: *const u8 = c"\\".as_ptr().cast();
+    pub(super) const PATHSEP_BYTE: u8 = b'\\';
 
     pub(super) use crate::upcalls::reovim_upcall_l2_path_expand_env_save_opt as expand_env_save_opt;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_fix_case as entry_path_fix_case;
