@@ -5,7 +5,7 @@ use core::{
     ptr,
 };
 // C string primitives preserve terminated/bounded reads, including page boundaries.
-use crate::ffi::libc_ext::{strcmp, strncmp, strncpy};
+use crate::ffi::libc_ext::{strcmp, strncmp, strncpy, strnlen};
 
 #[repr(C)]
 pub struct Block {
@@ -302,8 +302,13 @@ pub mod ops {
     #[inline(always)]
     pub(crate) unsafe fn free(p: *mut c_void) {
         if is_mock() {
-            // SAFETY: Mock host frees test-allocated `Block`.
-            unsafe { super::tests::mock_free_block(p) };
+            super::tests::record_mock_free();
+            if !p.is_null() {
+                // SAFETY: Mock host frees test-allocated `Block` allocated via `Box::into_raw`.
+                unsafe {
+                    drop(Box::from_raw(p.cast::<Block>()));
+                }
+            }
         } else {
             TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
             // SAFETY: Test host forwards to `libc_ext::free`.
@@ -669,18 +674,6 @@ pub unsafe fn reovim_xmemcpyz(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xstrnlen(text: *const u8, maximum: usize) -> usize {
-    // SAFETY: Caller guarantees `text` is readable up to NUL or `maximum` bytes.
-    unsafe {
-        let mut length = 0;
-        while length < maximum && *text.add(length) != 0 {
-            length += 1;
-        }
-        length
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xstpcpy(destination: *mut u8, source: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees NUL-terminated `source` and non-overlapping writable `destination`.
     unsafe {
@@ -726,7 +719,7 @@ pub unsafe fn reovim_xmemrchr(source: *const c_void, character: u8, length: usiz
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xstrndup(text: *const u8, length: usize) -> *mut u8 {
     // SAFETY: Caller guarantees `text` is readable up to NUL or `length` bytes and `host` is live.
-    unsafe { reovim_xmemdupz(text.cast(), reovim_xstrnlen(text, length)).cast() }
+    unsafe { reovim_xmemdupz(text.cast(), strnlen(text.cast(), length)).cast() }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
@@ -1081,7 +1074,7 @@ pub unsafe fn reovim_xstrnsave(text: *const u8, length: usize) -> *mut u8 {
             // Copy and pad together instead of scanning the whole prefix before copying it.
             strncpy(result, text, length);
         } else {
-            let copied = reovim_xstrnlen(text, length);
+            let copied = strnlen(text.cast(), length);
             let src = if copied == 0 {
                 &[]
             } else {
@@ -1102,14 +1095,8 @@ mod tests {
 
     static OOM_EVENTS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
-    pub(super) unsafe fn mock_free_block(p: *mut c_void) {
+    pub(super) fn record_mock_free() {
         OOM_EVENTS.lock().unwrap().push("free");
-        if !p.is_null() {
-            // SAFETY: Test allocates mock blocks via `Box::into_raw(Box::new(Block { .. }))`.
-            unsafe {
-                drop(Box::from_raw(p.cast::<Block>()));
-            }
-        }
     }
     pub(super) fn mock_release_scrollback(force: bool) {
         assert!(force);
