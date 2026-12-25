@@ -4,10 +4,9 @@ use super::ranges::Exarg;
 use crate::{
     allocation::reovim_xfree,
     completion::reovim_script_get,
-    garray::string_len,
     message::{FormatArg, semsg_fmt, smsg_fmt},
 };
-use core::{ptr, slice};
+use core::ptr;
 use reovim_base::typed_refs::buf;
 use reovim_features::ex_command::ExCommand;
 
@@ -94,80 +93,75 @@ fn source(i: usize) {
     }
 }
 pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` is a valid `Exarg` with NUL-terminated `e.arg` on the editor thread.
-    unsafe {
-        let arg_ptr = e.arg;
-        let arg_bytes = slice::from_raw_parts(arg_ptr, string_len(arg_ptr));
-        match parse_filetype_arg(arg_bytes) {
-            FiletypeAction::Status => {
-                let on = c"ON".as_ptr().cast();
-                let off = c"OFF".as_ptr().cast();
-                let dormant = c"(on)".as_ptr().cast();
-                smsg_fmt(
-                    0,
-                    c"filetype detection:%s  plugin:%s  indent:%s",
-                    &[
-                        FormatArg::from_ptr(if sn::detect() == 1 { on } else { off }),
-                        FormatArg::from_ptr(if sn::plugin() == 1 {
-                            if sn::detect() == 1 { on } else { dormant }
-                        } else {
-                            off
-                        }),
-                        FormatArg::from_ptr(if sn::indent() == 1 {
-                            if sn::detect() == 1 { on } else { dormant }
-                        } else {
-                            off
-                        }),
-                    ],
-                );
-            }
-            FiletypeAction::Enable {
-                plugin,
-                indent,
-                detect_now,
-            } => {
-                if !detect_now || sn::detect() != 1 {
-                    source(0);
-                    sn::set_detect(1);
-                    if plugin {
-                        source(1);
-                        sn::set_plugin(1);
-                    }
-                    if indent {
-                        source(2);
-                        sn::set_indent(1);
-                    }
+    match parse_filetype_arg(e.arg()) {
+        FiletypeAction::Status => {
+            let detect = sn::detect() == 1;
+            let label = |enabled: bool| {
+                if enabled {
+                    if detect { c"ON" } else { c"(on)" }
+                } else {
+                    c"OFF"
                 }
-                if detect_now {
+            };
+            smsg_fmt(
+                0,
+                c"filetype detection:%s  plugin:%s  indent:%s",
+                &[
+                    FormatArg::Str(if detect { c"ON" } else { c"OFF" }),
+                    FormatArg::Str(label(sn::plugin() == 1)),
+                    FormatArg::Str(label(sn::indent() == 1)),
+                ],
+            );
+        }
+        FiletypeAction::Enable {
+            plugin,
+            indent,
+            detect_now,
+        } => {
+            if !detect_now || sn::detect() != 1 {
+                source(0);
+                sn::set_detect(1);
+                if plugin {
+                    source(1);
+                    sn::set_plugin(1);
+                }
+                if indent {
+                    source(2);
+                    sn::set_indent(1);
+                }
+            }
+            if detect_now {
+                // SAFETY: Static NUL-terminated autocmd argument on the editor main thread.
+                unsafe {
                     super::ex_docmd_retired::do_doautocmd(
                         c"filetypedetect BufRead".as_ptr().cast_mut().cast(),
                         true,
                         ptr::null_mut(),
                     );
-                    crate::value::window::frame::direct::do_modelines(0);
                 }
+                crate::value::window::frame::direct::do_modelines(0);
             }
-            FiletypeAction::Disable { plugin, indent } => {
-                if plugin || indent {
-                    if plugin {
-                        source(3);
-                        sn::set_plugin(0);
-                    }
-                    if indent {
-                        source(4);
-                        sn::set_indent(0);
-                    }
-                } else {
-                    source(5);
-                    sn::set_detect(0);
+        }
+        FiletypeAction::Disable { plugin, indent } => {
+            if plugin || indent {
+                if plugin {
+                    source(3);
+                    sn::set_plugin(0);
                 }
+                if indent {
+                    source(4);
+                    sn::set_indent(0);
+                }
+            } else {
+                source(5);
+                sn::set_detect(0);
             }
-            FiletypeAction::Invalid { offset } => {
-                semsg_fmt(
-                    c"E475: Invalid argument: %s",
-                    &[FormatArg::from_ptr(arg_ptr.add(offset))],
-                );
-            }
+        }
+        FiletypeAction::Invalid { offset } => {
+            semsg_fmt(
+                c"E475: Invalid argument: %s",
+                &[FormatArg::Bytes(&e.arg()[offset..])],
+            );
         }
     }
 }
