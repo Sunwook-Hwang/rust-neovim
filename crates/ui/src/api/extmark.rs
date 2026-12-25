@@ -995,16 +995,6 @@ fn parse_chunks(chunks: Array, err: &mut Error) -> Option<Vec<ParsedChunk>> {
     Some(parsed)
 }
 
-fn translate_api_str(s: String) -> *mut u8 {
-    let src = if s.size > 0 && !s.data.is_null() {
-        s.data
-    } else {
-        c"".as_ptr().cast()
-    };
-    // SAFETY: `src` is a valid NUL-terminated string pointer on the main editor thread.
-    unsafe { crate::value::expression::text::reovim_transstr(src, false) }
-}
-
 fn materialize_virt_text(parsed: &[ParsedChunk], width: Option<&mut i32>) -> NativeVec<VirtChunk> {
     let mut chunks = Vec::with_capacity(parsed.len());
     let mut w = 0i32;
@@ -1015,16 +1005,11 @@ fn materialize_virt_text(parsed: &[ParsedChunk], width: Option<&mut i32>) -> Nat
                 highlight: c.highlight,
             }),
             Some(s) => {
-                let text = translate_api_str(s);
-                let bytes = if text.is_null() {
-                    b"".as_slice()
-                } else {
-                    // SAFETY: `reovim_transstr` returns a live NUL-terminated heap string.
-                    unsafe { CStr::from_ptr(text.cast()).to_bytes() }
-                };
-                w = w.wrapping_add(text_width(bytes) as i32);
+                let translated =
+                    crate::value::expression::text::transstr_vec(helpers::text_bytes(&s), false);
+                w = w.wrapping_add(text_width(&translated) as i32);
                 chunks.push(VirtChunk {
-                    text,
+                    text: helpers::alloc_nul_bytes(&translated),
                     highlight: c.highlight,
                 });
             }
@@ -1351,8 +1336,7 @@ fn commit_ephemeral_mark(
     if spec.has_hl {
         let mut sh = sign_from_inline(spec.hl);
         if let Some(u) = spec.url_str {
-            // SAFETY: `u` is the `url` option string the parsed `opts` dict holds for this call.
-            sh.url = unsafe { helpers::string_cstr(u) };
+            sh.url = helpers::alloc_nul_bytes(helpers::text_bytes(&u));
         }
         decoration::decor_range_add_owned_sh(start, end, sh, ns, id, sub);
     }
@@ -1393,8 +1377,7 @@ fn commit_persistent_mark(
         allocated = decoration_lifecycle::put_vt(vl, allocated);
     }
     let url = match spec.url_str {
-        // SAFETY: `u` is the `url` option string the parsed `opts` dict holds for this call.
-        Some(u) => unsafe { helpers::string_cstr(u) },
+        Some(u) => helpers::alloc_nul_bytes(helpers::text_bytes(&u)),
         None => ptr::null_mut(),
     };
 
