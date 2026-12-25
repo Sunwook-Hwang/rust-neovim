@@ -59,18 +59,9 @@ const E_MAPPING_EXISTS: &core::ffi::CStr = c"E227: Mapping already exists for %s
 const E_MAPSET_ENTRIES_MISSING: *const u8 = s(c"E460: Entries missing in mapset() dict argument");
 const E_ILLEGAL_MAP_MODE: &core::ffi::CStr = c"E1276: Illegal map mode string: '%s'";
 
-/// `sizeof(estack_T)` and `offsetof(estack_T, es_lnum)` for `SOURCING_LNUM`.
-const ESTACK_SIZE: usize = 32;
-const ESTACK_LNUM: usize = 0;
-
 /// `static linenr_T reovim_mapping_source_line(void) { return SOURCING_LNUM; }`
 pub(super) fn reovim_mapping_source_line() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `exestack` is non-empty when querying `SOURCING_LNUM`.
-    unsafe {
-        let stack = crate::runtime::retired::exestack.get().cast_const();
-        let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
-        entry.add(ESTACK_LNUM).cast::<i32>().read()
-    }
+    crate::value::expression::evaluator::debugger::retired::reovim_debugger_native_source_line()
 }
 
 pub(crate) mod host_retired {
