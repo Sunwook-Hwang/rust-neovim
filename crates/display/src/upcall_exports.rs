@@ -13,13 +13,13 @@ type B = bool;
 macro_rules! e {
     (safe $name:ident, ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+        pub extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
     };
     (safe $name:ident, ($($arg:ident: $ty:ty),* $(,)?), $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
+        pub extern "C-unwind" fn $name($($arg: $ty),*) {
             $body
         }
     };
