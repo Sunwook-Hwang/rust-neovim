@@ -4,7 +4,6 @@ pub(in crate::runtime_rs::uv) mod fs_event;
 pub(in crate::runtime_rs::uv) mod signal;
 pub(in crate::runtime_rs::uv) mod stream;
 pub(in crate::runtime_rs::uv) mod timer;
-pub(in crate::runtime_rs::uv) mod work;
 
 use super::{ffi, raw_main_loop};
 use crate::runtime_rs::uv::{
