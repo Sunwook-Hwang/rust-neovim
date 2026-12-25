@@ -105,6 +105,21 @@ pub(super) struct CdCfg {
 
 static CHANGING: AtomicBool = AtomicBool::new(false);
 
+struct ChangingGuard;
+
+impl ChangingGuard {
+    fn enter() -> Self {
+        CHANGING.store(true, Relaxed);
+        Self
+    }
+}
+
+impl Drop for ChangingGuard {
+    fn drop(&mut self) {
+        CHANGING.store(false, Relaxed);
+    }
+}
+
 pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool) {
     if CHANGING.load(Relaxed) {
         return;
@@ -116,7 +131,7 @@ pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pr
         if !(h.has)(event) {
             return;
         }
-        CHANGING.store(true, Relaxed);
+        let _guard = ChangingGuard::enter();
         let mut saved = MaybeUninit::<SavedEvent>::uninit();
         let dict = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(saved.as_mut_ptr());
         let Some(scope) = CdScope::from_raw(scope) else {
@@ -152,7 +167,6 @@ pub(super) fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pr
         let mut pattern = build_matcher_pattern(cause.matcher_cstr(scope));
         (h.apply)(event, pattern.as_mut_ptr(), dir_ptr);
         crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dict, saved.as_mut_ptr());
-        CHANGING.store(false, Relaxed);
     }
 }
 
@@ -241,5 +255,15 @@ mod tests {
         assert_eq!(cd_event_key(false), c"cwd");
         assert_eq!(&build_matcher_pattern(c"tabpage"), b"tabpage\0");
         assert_eq!(&build_matcher_pattern(c"auto"), b"auto\0\0\0\0");
+    }
+
+    #[test]
+    fn changing_guard_resets_flag_on_drop() {
+        assert!(!CHANGING.load(Relaxed));
+        {
+            let _guard = ChangingGuard::enter();
+            assert!(CHANGING.load(Relaxed));
+        }
+        assert!(!CHANGING.load(Relaxed));
     }
 }
