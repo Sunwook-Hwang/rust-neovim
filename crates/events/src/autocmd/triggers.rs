@@ -86,8 +86,7 @@ fn apply(event: i32, buf: *mut c_void) {
     );
 }
 fn current() -> *mut c_void {
-    // SAFETY: `CURRENT_BUFFER` is the live main-thread `curbuf` global.
-    unsafe { *super::CURRENT_BUFFER }
+    reovim_base::live_state::current_buffer_ptr()
 }
 pub fn reovim_autocmd_resume(_argv: *mut *mut c_void, _h: *const core::ffi::c_void) {
     apply(EVENTS[0], ptr::null_mut());

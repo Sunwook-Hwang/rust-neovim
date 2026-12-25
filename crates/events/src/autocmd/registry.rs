@@ -90,15 +90,6 @@ pub(crate) fn compact_keeping_one_dead<T>(items: &mut [T], is_live: impl Fn(&T) 
     }
 }
 
-pub(super) fn commands_slice(commands: &Commands) -> &[Command] {
-    if commands.size == 0 {
-        &[]
-    } else {
-        // SAFETY: `commands.items` owns `commands.size` initialized `Command` slots.
-        unsafe { core::slice::from_raw_parts(commands.items, commands.size) }
-    }
-}
-
 pub(super) fn commands_slice_mut(commands: &mut Commands) -> &mut [Command] {
     if commands.size == 0 {
         &mut []
@@ -114,7 +105,7 @@ pub(super) fn with_commands<R>(event: i32, f: impl FnOnce(&mut Commands) -> R) -
 }
 
 pub(super) fn with_event_commands<R>(event: i32, f: impl FnOnce(&[Command]) -> R) -> R {
-    with_commands(event, |commands| f(commands_slice(commands)))
+    with_commands(event, |commands| f(commands_slice_mut(commands)))
 }
 
 pub(super) fn with_event_commands_mut<R>(event: i32, f: impl FnOnce(&mut [Command]) -> R) -> R {

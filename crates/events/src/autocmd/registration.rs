@@ -314,7 +314,7 @@ fn register_bytes(
     unsafe {
         registry::with_commands(event, |commands| {
             let mut pat = ptr::null_mut::<Pattern>();
-            for ac in registry::commands_slice(commands).iter().rev() {
+            for ac in registry::commands_slice_mut(commands).iter().rev() {
                 if ac.pattern.is_null() {
                     continue;
                 }
@@ -499,14 +499,6 @@ pub(super) fn all_events_bytes(
         }
     }
 }
-macro_rules! export {
-    ($symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        /// # Safety
-        /// Host, terminated strings and editor-owned storage follow Native registration contracts.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $symbol($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{($body)()}}
-    };
-}
 pub(super) struct RegisterArgs {
     pub(super) id: i64,
     pub(super) event: i32,
@@ -586,15 +578,22 @@ pub(super) fn reovim_autocmd_delete_event(group: i32, event_number: i32, text: *
         group,
     )
 }
-export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
-    let buf_num = *field::<i32>(buffer, super::BUFFER_NUMBER);
-    let mut active = *ACTIVE;
-    while !active.is_null() {
-        if (*active).buffer == buf_num {
-            (*active).buffer = 0;
+/// # Safety
+/// `buffer` must point to a valid live `buf_T`, and this must be called on the main thread.
+pub unsafe fn reovim_autocmd_remove_buffer(buffer: *mut c_void, _h: *const c_void) {
+    // SAFETY: Caller guarantees `buffer` is a valid live `buf_T` on the main thread;
+    // `ACTIVE` is the live main-thread `active_apc_list` head.
+    let buf_num = unsafe {
+        let buf_num = *field::<i32>(buffer, super::BUFFER_NUMBER);
+        let mut active = *ACTIVE;
+        while !active.is_null() {
+            if (*active).buffer == buf_num {
+                (*active).buffer = 0;
+            }
+            active = (*active).next;
         }
-        active = (*active).next;
-    }
+        buf_num
+    };
     for e in 0..crate::autocmd::registry::COUNT {
         registry::visit_matching_commands_mut(
             e,
@@ -604,10 +603,12 @@ export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
                 if reovim_base::option_values::VERBOSE.get() >= 6 {
                     super::retired::verbose_enter();
                     crate::message::smsg_fmt(
-                        0,c"auto-removing autocommand: %s <buffer=%d>",
+                        0,
+                        c"auto-removing autocommand: %s <buffer=%d>",
                         &[
-                            crate::message::FormatArg::from_ptr(
-                                super::retired::EVENT_NAMES[e as usize].name,
+                            crate::message::FormatArg::Str(
+                                super::opt_cstr(super::retired::EVENT_NAMES[e as usize].name)
+                                    .unwrap_or(c""),
                             ),
                             crate::message::FormatArg::Signed(i64::from(buf_num)),
                         ],
@@ -619,7 +620,7 @@ export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
         );
     }
     registry::cleanup();
-});
+}
 crate::foundations::layout!(
     reovim_autocmd_registration_layout,
     ActiveCommand {
