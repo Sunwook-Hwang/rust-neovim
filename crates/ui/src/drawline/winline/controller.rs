@@ -337,6 +337,10 @@ pub(crate) fn reovim_win_line(
         // drawn last can be of filler or of text shown for a special character, and what is put back
         // behind that is from before the decorations of the character.
         let mut text_attribute = (*line).character_attribute;
+        // On a decorated line, the last text column that `text_attribute` holds for: the decorations
+        // of the columns up to there have been looked up and combined into it. The decoration state
+        // itself can be further on, it is also moved over the text left of the first shown column.
+        let mut decor_run_end = -1;
         let mut saved_second = 0;
         let mut saved_third = 0;
         let mut third_count = 0;
@@ -425,16 +429,10 @@ pub(crate) fn reovim_win_line(
                     _ => {}
                 }
             }
-            // On a decorated line, only while the state of the last decoration
-            // column holds (`decor_redraw_col` would return it unchanged): the
-            // run then repeats that column's attribute.
-            let (decor_conceal, decor_col_last) =
-                crate::decoration::with_decor_state(|decor| (decor.conceal, decor.col_last));
+            // On a decorated line, only while the attribute of the last drawn text column holds
+            // (`decor_redraw_col` would return it unchanged): the run then repeats it.
             let decor_idle = !has_decor
-                || (!inline
-                    && !area.recheck
-                    && decor_conceal == 0
-                    && position.offset_from(text) as i32 <= decor_col_last);
+                || (!inline && !area.recheck && position.offset_from(text) as i32 <= decor_run_end);
             if !end_check
                 && !draw_columns
                 && !plain_extra
@@ -474,12 +472,15 @@ pub(crate) fn reovim_win_line(
                 let mut off = (*line).offset;
                 let mut vcol = (*line).virtual_column;
                 let char_attr = text_attribute;
-                let fast_limit = width - 1;
+                // Every byte of the run takes one column.
+                let fast_limit = if has_decor {
+                    let run = decor_run_end - position.offset_from(text) as i32;
+                    (width - 1).min(col.saturating_add(run).saturating_add(1))
+                } else {
+                    width - 1
+                };
                 crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
                     while col < fast_limit {
-                        if has_decor && position.offset_from(text) as i32 > decor_col_last {
-                            break;
-                        }
                         let b = *position;
                         if !(0x20..=0x7e).contains(&b) {
                             break;
@@ -764,6 +765,15 @@ pub(crate) fn reovim_win_line(
                         decoration_saved = check.saved_decoration;
                     }
                     text_attribute = (*line).character_attribute;
+                    if has_decor {
+                        decor_run_end = crate::decoration::with_decor_state(|decor| {
+                            if decor.conceal == 0 {
+                                decor.col_last
+                            } else {
+                                -1
+                            }
+                        });
+                    }
                     let mut special = special::State {
                         position,
                         code,
