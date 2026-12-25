@@ -483,7 +483,7 @@ pub(crate) fn curbuf() -> BufferRef {
         .raw()
 }
 #[inline]
-fn live_win<'a>(w: WindowRef) -> LiveWindow<'a> {
+pub(crate) fn live_win<'a>(w: WindowRef) -> LiveWindow<'a> {
     // SAFETY: `WindowRef` carries a live `win_T` pointer on the main editor thread.
     unsafe { w.as_live() }
 }

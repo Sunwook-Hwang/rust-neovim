@@ -36,11 +36,7 @@ mod host {
     #[inline]
     pub(super) fn vcol(a0: &mut Position) -> i32 {
         let mut col = 0;
-        let win = {
-            // SAFETY: Single-threaded editor runtime; `curwin` is a live `win_T`.
-            unsafe { reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current_win()) }
-        };
-        crate::cursor::plines::vcol(win, a0, Some(&mut col), None, None);
+        crate::cursor::plines::vcol(crate::cursor::curwin(), a0, Some(&mut col), None, None);
         col
     }
 }
@@ -816,62 +812,43 @@ pub(super) fn fixthisline(get: impl FnOnce() -> i32) {
 }
 export!(reovim_fixthisline,(get:unsafe extern "C" fn() -> i32) -> () => fixthisline(|| get()));
 fn fix_indent() {
-    // SAFETY: Single-threaded editor runtime; `curbuf` indent options are live.
-    unsafe {
-        if reovim_base::option_values::PASTE.get() {
-            return;
-        }
-        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
-            .read(reovim_state::typed_refs::buf::LISP)
-            != 0
-            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
-                .read(reovim_state::typed_refs::buf::AUTOINDENT)
-                != 0
-        {
-            if retired::entry_use_indentexpr_for_lisp() {
-                retired::do_c_expr_indent();
-            } else {
-                fixthisline(get_lisp_indent);
-            }
-        } else if retired::cindent_on() {
+    if reovim_base::option_values::PASTE.get() {
+        return;
+    }
+    let cur = crate::value::window::host::curbuf_live().expect("live curbuf");
+    if cur.read(reovim_state::typed_refs::buf::LISP) != 0
+        && cur.read(reovim_state::typed_refs::buf::AUTOINDENT) != 0
+    {
+        if retired::entry_use_indentexpr_for_lisp() {
             retired::do_c_expr_indent();
+        } else {
+            fixthisline(get_lisp_indent);
         }
+    } else if retired::cindent_on() {
+        retired::do_c_expr_indent();
     }
 }
 export!(safe reovim_fix_indent,fix_indent,() -> ());
 fn f_indent(args: &mut Value, ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid mutable `Value` refs; `curbuf` is live.
-    unsafe {
-        let n = retired::native_edit_lnum(args);
-        ret.set_number(
-            if n >= 1
-                && n
-                    <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
-                        .read(reovim_state::typed_refs::buf::LINES)
-            {
-                i64::from(retired::entry_get_indent_lnum(n))
-            } else {
-                -1
-            },
-        );
-    }
+    let n = retired::native_edit_lnum(args);
+    ret.set_number(
+        if n >= 1 && n <= crate::cursor::buf_line_count(crate::cursor::curbuf()) {
+            i64::from(retired::entry_get_indent_lnum(n))
+        } else {
+            -1
+        },
+    );
 }
 export!(reovim_f_indent,(args:*mut Value,ret:*mut Value,_data:*mut c_void) -> () => f_indent(&mut *args, &mut *ret));
 fn f_lispindent(args: &mut Value, ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid mutable `Value` refs; `curbuf` and cursor are live.
-    unsafe {
-        let pos = cursor();
-        let n = retired::native_edit_lnum(args);
-        if n >= 1
-            && n <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
-                .read(reovim_state::typed_refs::buf::LINES)
-        {
-            set_cursor_line(n);
-            ret.set_number(i64::from(retired::entry_get_lisp_indent()));
-            set_cursor(pos);
-        } else {
-            ret.set_number(-1);
-        }
+    let pos = cursor();
+    let n = retired::native_edit_lnum(args);
+    if n >= 1 && n <= crate::cursor::buf_line_count(crate::cursor::curbuf()) {
+        set_cursor_line(n);
+        ret.set_number(i64::from(retired::entry_get_lisp_indent()));
+        set_cursor(pos);
+    } else {
+        ret.set_number(-1);
     }
 }
 export!(reovim_f_lispindent,(args:*mut Value,ret:*mut Value,_data:*mut c_void) -> () => f_lispindent(&mut *args, &mut *ret));
@@ -1296,19 +1273,7 @@ fn set_indent(size: i32, flags: i32) -> bool {
 }
 export!(safe reovim_set_indent,set_indent,(size:i32,flags:i32) -> bool);
 fn next_lisp_char(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
-    // SAFETY: `ci` holds a live grapheme cursor within a NUL-terminated buffer line.
-    unsafe {
-        let next = ci.ptr.add(ci.chr.len as usize);
-        if *next < 0x80 {
-            crate::render::char_info(next)
-        } else {
-            crate::render::reovim_utfc_next_direct(
-                ci,
-                crate::grapheme::utf8proc_grapheme_break_stateful,
-                crate::value::mbyte::arabic_shaping(),
-            )
-        }
-    }
+    crate::cursor::plines::next(ci)
 }
 /// The `(` or `[` around the cursor that is closest to it.
 fn enclosing_lisp_open() -> Option<Position> {

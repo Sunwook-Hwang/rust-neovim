@@ -241,8 +241,7 @@ pub fn reovim_virtual_active(window: WindowRef) -> bool {
     if globals.mode & 0x80 != 0 {
         return true;
     }
-    // SAFETY: `WindowRef` carries a live `win_T` pointer on the main editor thread.
-    let flags = unsafe { virtual_flags(window.as_ptr()) };
+    let flags = crate::cursor::live_win(window).virtual_edit_flags();
     is_virtual_active(
         globals.virtual_operation,
         globals.mode,
