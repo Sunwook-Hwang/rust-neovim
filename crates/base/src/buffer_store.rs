@@ -104,10 +104,13 @@ impl BufferId {
 }
 
 /// Frees what [`BufferId::free_later`] kept. To be called when no autocommand runs.
+///
+/// The one closed last is freed first, as in nvim: it decides whose place the next buffer takes.
 pub fn free_wiped_out() {
     FREE_LATER
         .with_borrow_mut(core::mem::take)
         .into_iter()
+        .rev()
         .for_each(BufferId::free);
 }
 
@@ -258,6 +261,18 @@ mod tests {
 
     fn is_live(buffer: BufferId) -> bool {
         STORE.with_borrow(|buffers| buffers.contains(buffer))
+    }
+
+    #[test]
+    fn the_next_buffer_takes_the_place_of_the_one_closed_first() {
+        let (first, second) = (BufferId::alloc(), BufferId::alloc());
+        first.free_later();
+        second.free_later();
+        free_wiped_out();
+        let next = BufferId::alloc();
+        let in_place = |id| STORE.with_borrow(|buffers| buffers.id_in_place_of(id));
+        assert_eq!((in_place(first), in_place(second)), (Some(next), None));
+        next.free();
     }
 
     #[test]

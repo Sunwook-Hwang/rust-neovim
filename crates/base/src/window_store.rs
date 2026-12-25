@@ -62,10 +62,13 @@ std::thread_local! {
 }
 
 /// Frees what [`WindowId::free_later`] kept. To be called when no autocommand runs.
+///
+/// The one closed last is freed first, as in nvim: it decides whose place the next window takes.
 pub fn free_closed() {
     FREE_LATER
         .with_borrow_mut(core::mem::take)
         .into_iter()
+        .rev()
         .for_each(WindowId::free);
 }
 
@@ -221,6 +224,18 @@ impl WindowId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_window_takes_the_place_of_the_one_closed_first() {
+        let (first, second) = (WindowId::alloc(), WindowId::alloc());
+        let place = first.as_ptr();
+        first.free_later();
+        second.free_later();
+        free_closed();
+        let next = WindowId::alloc();
+        assert_eq!(next.as_ptr(), place);
+        next.free();
+    }
 
     #[test]
     fn automatic_match_ids_stay_above_chosen_ones() {
