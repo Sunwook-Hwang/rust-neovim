@@ -8,16 +8,9 @@ pub type State = c_void;
 #[cfg_attr(test, link(name = "luajit-5.1"))]
 unsafe extern "C-unwind" {
     pub fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
-    pub fn luaL_callmeta(state: *mut State, index: i32, key: *const u8) -> i32;
     pub fn luaL_checkinteger(state: *mut State, index: i32) -> isize;
     pub fn luaL_checklstring(state: *mut State, index: i32, length: *mut usize) -> *const u8;
     pub fn luaL_checknumber(state: *mut State, index: i32) -> f64;
-    pub fn luaL_checkoption(
-        state: *mut State,
-        index: i32,
-        default: *const u8,
-        options: *const *const u8,
-    ) -> i32;
     pub fn luaL_checktype(state: *mut State, index: i32, kind: i32);
     pub fn luaL_checkudata(state: *mut State, index: i32, name: *const u8) -> *mut c_void;
     pub fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
@@ -32,17 +25,10 @@ unsafe extern "C-unwind" {
     pub fn luaL_newstate() -> *mut State;
     pub fn luaL_openlibs(state: *mut State);
     pub fn luaL_ref(state: *mut State, index: i32) -> i32;
-    pub fn luaL_register(state: *mut State, name: *const u8, functions: *const c_void);
-    pub fn luaL_testudata(state: *mut State, index: i32, name: *const u8) -> *mut c_void;
     pub fn luaL_unref(state: *mut State, index: i32, reference: i32);
     pub fn luaL_where(state: *mut State, level: i32);
     pub fn lua_call(state: *mut State, args: i32, results: i32);
     pub fn lua_close(state: *mut State);
-    pub fn lua_cpcall(
-        state: *mut State,
-        callback: unsafe extern "C-unwind" fn(*mut State) -> i32,
-        data: *mut c_void,
-    ) -> i32;
     pub fn lua_concat(state: *mut State, count: i32);
     pub fn lua_error(state: *mut State) -> i32;
     pub fn lua_getfenv(state: *mut State, index: i32);
@@ -52,7 +38,6 @@ unsafe extern "C-unwind" {
     pub fn lua_insert(state: *mut State, index: i32);
     pub fn lua_iscfunction(state: *mut State, index: i32) -> i32;
     pub fn lua_isnumber(state: *mut State, index: i32) -> i32;
-    pub fn lua_isstring(state: *mut State, index: i32) -> i32;
     pub fn lua_newuserdata(state: *mut State, size: usize) -> *mut c_void;
     pub fn lua_objlen(state: *mut State, index: i32) -> usize;
     pub fn lua_pcall(state: *mut State, args: i32, results: i32, error: i32) -> i32;
@@ -81,8 +66,6 @@ unsafe extern "C-unwind" {
     pub fn lua_pushnil(state: *mut State);
     pub fn lua_next(state: *mut State, index: i32) -> i32;
     pub fn lua_type(state: *mut State, index: i32) -> i32;
-    pub fn lua_typename(state: *mut State, kind: i32) -> *const u8;
-    pub fn lua_status(state: *mut State) -> i32;
     pub fn lua_tolstring(state: *mut State, index: i32, length: *mut usize) -> *const u8;
     pub fn lua_tonumber(state: *mut State, index: i32) -> f64;
     pub fn lua_toboolean(state: *mut State, index: i32) -> i32;
@@ -94,7 +77,6 @@ unsafe extern "C-unwind" {
     pub fn lua_pushnumber(state: *mut State, value: f64);
     pub fn lua_pushinteger(state: *mut State, value: isize);
     pub fn lua_pushstring(state: *mut State, value: *const u8);
-    pub fn lua_pushfstring(state: *mut State, format: *const u8, ...) -> *const u8;
     pub fn lua_pushlstring(state: *mut State, text: *const u8, length: usize);
     pub fn lua_createtable(state: *mut State, array: i32, record: i32);
     pub fn lua_rawset(state: *mut State, index: i32);
@@ -107,9 +89,6 @@ unsafe extern "C-unwind" {
         format: *const u8,
         args: core::ffi::VaList<'_>,
     ) -> *const u8;
-    pub fn luaL_buffinit(state: *mut State, buffer: *mut c_void);
-    pub fn luaL_prepbuffer(buffer: *mut c_void) -> *mut u8;
-    pub fn luaL_pushresult(buffer: *mut c_void);
     pub fn lua_dump(
         state: *mut State,
         writer: unsafe extern "C" fn(*mut State, *const c_void, usize, *mut c_void) -> i32,
