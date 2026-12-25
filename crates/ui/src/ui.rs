@@ -623,16 +623,6 @@ pub struct RemoteUi {
 }
 #[allow(unused)]
 pub(crate) mod ui_hf {
-    use super::*;
-    #[inline(always)]
-    pub(crate) fn count() -> *mut usize {
-        retired::ui_count_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn extensions() -> *mut bool {
-        retired::ui_ext_ptr()
-    }
-
     pub(crate) use crate::cursor::shape::reovim_cursor_get_mode_idx as mode_idx;
 }
 use reovim_base::editor_globals::UI_EXT_NAMES;
@@ -684,7 +674,7 @@ pub fn refresh() {
         if reovim_base::editor_globals::ui_client_channel_id() != 0 {
             std::process::abort();
         }
-        *ui_hf::extensions().cast::<[bool; EXT_COUNT]>() = merged_ext;
+        retired::set_ui_ext(merged_ext);
         for (&name, &active) in UI_EXT_NAMES[..GLOBAL_COUNT]
             .iter()
             .zip(&merged_ext[..GLOBAL_COUNT])
@@ -873,7 +863,7 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(ui: *mut RemoteUi, channel: u64) 
         if !ui_ext[6] && !ui_ext[9] && reovim_base::editor_globals::ui_client_channel_id() == 0 {
             crate::compositor::reovim_ui_comp_attach(attached.as_ptr());
         }
-        *ui_hf::count() = with_ui_state(|s| s.attach_ui(attached));
+        retired::set_ui_count(with_ui_state(|s| s.attach_ui(attached)));
         crate::options::reovim_ui_refresh_options();
         crate::storage::buffer::reovim_buffer_reset_title();
         if let Some(mut cwd) = cwd {
@@ -907,7 +897,7 @@ pub unsafe extern "C" fn reovim_ui_detach_impl(ui: *mut RemoteUi, channel: u64) 
     };
     // SAFETY: `ui` is a live attached `RemoteUi` pointer on the main editor thread.
     unsafe {
-        *ui_hf::count() = new_count;
+        retired::set_ui_count(new_count);
         if new_count != 0 && !reovim_base::editor_globals::exiting() {
             reovim_ui_schedule_refresh();
         }
@@ -1087,13 +1077,13 @@ pub unsafe extern "C" fn reovim_ui_line(
         let Some(offset) = row_cell_offset(offsets, row, start) else {
             return;
         };
-        retired::reovim_ui_raw_line(
-            grid_ref.handle,
-            row,
-            start,
-            end,
-            clear,
-            attribute,
+        retired::ui_call_raw_line(
+            i64::from(grid_ref.handle),
+            i64::from(row),
+            i64::from(start),
+            i64::from(end),
+            i64::from(clear),
+            i64::from(attribute),
             flags,
             grid_ref.chars.add(offset),
             grid_ref.attributes.add(offset),

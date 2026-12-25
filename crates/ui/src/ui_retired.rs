@@ -24,7 +24,7 @@ pub use super::{
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::highlight::HlAttrs;
 use core::{ffi::c_void, ptr};
-use std::cell::UnsafeCell;
+use std::cell::Cell;
 
 /// `SHAPE_IDX_N` (`cursor_shape.h`), `DEFAULT_GRID_HANDLE` (`grid.h`).
 const SHAPE_IDX_N: i32 = 0;
@@ -60,16 +60,24 @@ use crate::api::ui::remote_ui_raw_line;
 
 // File-scope state of retired `ui.c` (main-thread-owned thread-local storage).
 thread_local! {
-    static UI_EXT: UnsafeCell<[bool; EXT_COUNT]> = const { UnsafeCell::new([false; EXT_COUNT]) };
-    static UI_COUNT: UnsafeCell<usize> = const { UnsafeCell::new(0) };
+    static UI_EXT: Cell<[bool; EXT_COUNT]> = const { Cell::new([false; EXT_COUNT]) };
+    static UI_COUNT: Cell<usize> = const { Cell::new(0) };
 }
 
 pub(crate) fn ui_ext_ptr() -> *mut bool {
-    UI_EXT.with(|e| e.get().cast())
+    UI_EXT.with(|e| e.as_ptr().cast())
 }
 
 pub(crate) fn ui_count_ptr() -> *mut usize {
-    UI_COUNT.with(|c| c.get())
+    UI_COUNT.with(Cell::as_ptr)
+}
+
+pub(super) fn set_ui_ext(ext: [bool; EXT_COUNT]) {
+    UI_EXT.with(|e| e.set(ext));
+}
+
+pub(super) fn set_ui_count(count: usize) {
+    UI_COUNT.with(|c| c.set(count));
 }
 
 // Static C callbacks of retired `ui.c`.
@@ -82,32 +90,6 @@ pub(super) fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
             col: column as i64,
         },
     );
-}
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_ui_raw_line(
-    grid: i32,
-    row: i32,
-    start: i32,
-    end: i32,
-    clear: i32,
-    attr: i32,
-    flags: i32,
-    chars: *const u32,
-    attrs: *const i32,
-) {
-    unsafe {
-        ui_call_raw_line(
-            grid as i64,
-            row as i64,
-            start as i64,
-            end as i64,
-            clear as i64,
-            attr as i64,
-            flags,
-            chars,
-            attrs,
-        )
-    }
 }
 pub(super) fn reovim_ui_log_repeated(name: &core::ffi::CStr, count: usize) {
     if cfg!(debug_assertions) {
