@@ -139,7 +139,7 @@ impl ConvError {
 /// into a caller-supplied `*mut ApiError` while returning `fallback`.
 ///
 /// # Safety
-/// `state` must be a live `lua_State*` and `error` must be a valid `*mut ApiError`.
+/// `error` must be null or point to a valid `ApiError`.
 #[inline(always)]
 pub(super) unsafe fn run_conv<T>(
     lua: LuaStack,
@@ -150,37 +150,35 @@ pub(super) unsafe fn run_conv<T>(
     match f(lua) {
         Ok(val) => val,
         Err(err) => {
-            // SAFETY: Caller guarantees `error` is a valid `ApiError*` for conversion reporting.
-            unsafe { write_conv_error(error, err) };
+            // SAFETY: Caller guarantees `error` is null or points to a valid `ApiError`.
+            if let Some(error) = unsafe { error.as_mut() } {
+                write_conv_error(error, err);
+            }
             fallback
         }
     }
 }
 
-/// FFI boundary helper writing a `ConvError` into a caller-supplied `*mut ApiError`.
-///
-/// # Safety
-/// `error` must be a valid `*mut ApiError` (or null for `TypeMismatch`, matching legacy `check_type`).
-pub(super) unsafe fn write_conv_error(error: *mut ApiError, err: ConvError) {
+/// Safe Rust helper writing a `ConvError` into a mutable `ApiError`.
+fn write_conv_error(error: &mut ApiError, err: ConvError) {
     match err {
         ConvError::TypeMismatch {
             expected_kind,
             is_table,
         } => {
-            if !error.is_null() {
-                // SAFETY: `error` is a valid non-null `ApiError*`.
-                unsafe {
-                    crate::api::incoming::reovim_api_indirect_reovim_lua_type_error(
-                        error,
-                        expected_kind,
-                        is_table,
-                    );
-                }
+            // SAFETY: `error` is a valid `&mut ApiError` reference.
+            unsafe {
+                crate::api::incoming::reovim_api_indirect_reovim_lua_type_error(
+                    error,
+                    expected_kind,
+                    is_table,
+                );
             }
         }
         other => {
             if let Some((code, msg)) = other.as_validation_cstr() {
-                // SAFETY: `error` is a valid `ApiError*` and `msg` is a static NUL-terminated CStr.
+                // SAFETY: `error` is a valid `&mut ApiError` reference and `msg` is a static
+                // NUL-terminated `CStr`.
                 unsafe {
                     crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
                         error,
@@ -788,7 +786,7 @@ pub(crate) unsafe fn pop_object(
             let mut current = stack.pop();
             if current.container {
                 if !lua.check_stack(lua.get_top() + 3) {
-                    write_conv_error(error, ConvError::StackGrowthFailed);
+                    write_conv_error(&mut *error, ConvError::StackGrowthFailed);
                     break;
                 }
                 if (*current.object).kind == DICT_OBJECT {
@@ -913,7 +911,7 @@ pub(crate) unsafe fn pop_object(
                                     },
                                 };
                             }
-                            NIL => write_conv_error(error, ConvError::InvalidTable),
+                            NIL => write_conv_error(&mut *error, ConvError::InvalidTable),
                             _ => std::process::abort(),
                         }
                     }
@@ -923,15 +921,15 @@ pub(crate) unsafe fn pop_object(
                             (*current.object).data.lua_ref =
                                 executor::retired::nlua_ref_global(lua.as_ptr(), -1);
                         } else {
-                            write_conv_error(error, ConvError::UnsupportedType);
+                            write_conv_error(&mut *error, ConvError::UnsupportedType);
                         }
                     }
                     USERDATA => {
                         if !is_lua_nil_userdata(lua) {
-                            write_conv_error(error, ConvError::UnsupportedUserdata);
+                            write_conv_error(&mut *error, ConvError::UnsupportedUserdata);
                         }
                     }
-                    _ => write_conv_error(error, ConvError::UnsupportedType),
+                    _ => write_conv_error(&mut *error, ConvError::UnsupportedType),
                 }
             }
             if !current.container {
@@ -959,7 +957,9 @@ pub(crate) unsafe fn pop_array(lua: LuaStack, arena: *mut Arena, error: *mut Api
         let props = match check_table_type(lua, ARRAY_OBJECT) {
             Ok(props) => props,
             Err(err) => {
-                write_conv_error(error, err);
+                if let Some(error) = error.as_mut() {
+                    write_conv_error(error, err);
+                }
                 return empty_api_array();
             }
         };
@@ -1013,7 +1013,9 @@ pub(crate) unsafe fn pop_dict(
         let props = match check_table_type(lua, DICT_OBJECT) {
             Ok(props) => props,
             Err(err) => {
-                write_conv_error(error, err);
+                if let Some(error) = error.as_mut() {
+                    write_conv_error(error, err);
+                }
                 lua.pop(1);
                 return empty_api_dict();
             }
@@ -1382,7 +1384,7 @@ pub(crate) unsafe fn pop_keydict(
     // SAFETY: Caller provides a valid `error_option`, optional `Arena*`, and `ApiError*`.
     unsafe {
         if lua.type_at(-1) != TABLE {
-            write_conv_error(error, ConvError::ExpectedTable);
+            write_conv_error(&mut *error, ConvError::ExpectedTable);
             lua.pop(-1);
             return;
         }
@@ -1405,7 +1407,7 @@ pub(crate) unsafe fn pop_keydict(
             };
             match pop_keydict_scalar(lua, &mut slot) {
                 Ok(true) => {}
-                Err(wrong) => write_conv_error(error, wrong),
+                Err(wrong) => write_conv_error(&mut *error, wrong),
                 Ok(false) => match slot {
                     KeySlot::Object(field) => *field = pop_object(lua, true, arena, error),
                     KeySlot::String(field) => *field = pop_string(lua, arena, error),
