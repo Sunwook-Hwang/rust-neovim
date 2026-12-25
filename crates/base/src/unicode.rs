@@ -313,21 +313,6 @@ pub fn utf_class_with(c: i32, chartab: &[u64; 4], mut property: impl FnMut(i32) 
         .map_or(2, |item| item.2)
 }
 
-/// # Safety
-/// `chartab` is null or points to the active buffer's 4-word `b_chartab` table.
-pub unsafe fn utf_class_with_chartab(c: i32, chartab: *const u64) -> i32 {
-    static EMPTY: [u64; 4] = [0; 4];
-    // SAFETY: Caller guarantees `chartab` is null or readable for 4 `u64` words.
-    let table = unsafe {
-        if chartab.is_null() {
-            &EMPTY
-        } else {
-            &*chartab.cast::<[u64; 4]>()
-        }
-    };
-    utf_class_with(c, table, crate::utf8proc::unicode_property_bits)
-}
-
 /// Pure Safe Rust check whether codepoint `c` is a keyword character under `chartab`.
 pub fn iswordc_tab(c: i32, chartab: &[u64; 4]) -> bool {
     if c < 0x100 {
