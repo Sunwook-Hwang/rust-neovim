@@ -11,20 +11,20 @@ use crate::input::{
     reovim_history_set_table, reovim_history_table, reovim_init_history,
 };
 use crate::value::Value;
-use core::cell::{Cell, UnsafeCell};
+use core::cell::Cell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 
 // HIST_COUNT
 const HIST_COUNT: usize = 5;
 
-use crate::startup::globals_retired::{Columns, IObuff, cmdmod};
+use crate::startup::globals_retired::{Columns, IObuff};
 
 /// Thread-local runtime state for command-line history tables (0 `SyncCell`s in `cmdhist_retired.rs`).
 struct CmdhistRuntimeState {
-    tables: UnsafeCell<[*mut HistoryEntry; HIST_COUNT]>,
-    indices: UnsafeCell<[i32; HIST_COUNT]>,
-    numbers: UnsafeCell<[i32; HIST_COUNT]>,
+    tables: [Cell<*mut HistoryEntry>; HIST_COUNT],
+    indices: [Cell<i32>; HIST_COUNT],
+    numbers: [Cell<i32>; HIST_COUNT],
     length: Cell<i32>,
     last_maptick: Cell<i32>,
 }
@@ -32,9 +32,9 @@ struct CmdhistRuntimeState {
 impl CmdhistRuntimeState {
     const fn new() -> Self {
         Self {
-            tables: UnsafeCell::new([ptr::null_mut(); HIST_COUNT]),
-            indices: UnsafeCell::new([-1; HIST_COUNT]),
-            numbers: UnsafeCell::new([0; HIST_COUNT]),
+            tables: [const { Cell::new(ptr::null_mut()) }; HIST_COUNT],
+            indices: [const { Cell::new(-1) }; HIST_COUNT],
+            numbers: [const { Cell::new(0) }; HIST_COUNT],
             length: Cell::new(0),
             last_maptick: Cell::new(-1),
         }
@@ -65,12 +65,14 @@ mod cmdhist_retired_safe_tests {
         assert_eq!(super::input_hf::history_name(4), Some(c"debug"));
         assert_eq!(super::input_hf::history_name(5), None);
 
-        let mut state = super::CmdhistRuntimeState::new();
-        assert!(state.tables.get_mut().iter().all(|p| p.is_null()));
-        assert_eq!(*state.indices.get_mut(), [-1; super::HIST_COUNT]);
-        assert_eq!(*state.numbers.get_mut(), [0; super::HIST_COUNT]);
+        let state = super::CmdhistRuntimeState::new();
+        assert!(state.tables.iter().all(|p| p.get().is_null()));
+        assert!(state.indices.iter().all(|i| i.get() == -1));
+        assert!(state.numbers.iter().all(|n| n.get() == 0));
         assert_eq!(state.length.get(), 0);
         assert_eq!(state.last_maptick.get(), -1);
+        assert!(!super::input_hf::index_ptr(0).is_null());
+        assert!(!super::input_hf::number_ptr(0).is_null());
     }
 }
 
@@ -78,16 +80,28 @@ mod cmdhist_retired_safe_tests {
 pub mod input_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn history() -> *mut *mut HistoryEntry {
-        CMDHIST_STATE.with(|s| s.tables.get().cast())
+    pub(crate) fn table(index: usize) -> *mut HistoryEntry {
+        CMDHIST_STATE.with(|s| s.tables[index].get())
     }
     #[inline(always)]
-    pub(crate) fn indices() -> *mut i32 {
-        CMDHIST_STATE.with(|s| s.indices.get().cast())
+    pub(crate) fn set_table(index: usize, entry: *mut HistoryEntry) {
+        CMDHIST_STATE.with(|s| s.tables[index].set(entry));
     }
     #[inline(always)]
-    pub(crate) fn numbers() -> *mut i32 {
-        CMDHIST_STATE.with(|s| s.numbers.get().cast())
+    pub(crate) fn index(index: usize) -> i32 {
+        CMDHIST_STATE.with(|s| s.indices[index].get())
+    }
+    #[inline(always)]
+    pub(crate) fn set_index(index: usize, value: i32) {
+        CMDHIST_STATE.with(|s| s.indices[index].set(value));
+    }
+    #[inline(always)]
+    pub(crate) fn index_ptr(index: usize) -> *mut i32 {
+        CMDHIST_STATE.with(|s| s.indices[index].as_ptr())
+    }
+    #[inline(always)]
+    pub(crate) fn number_ptr(index: usize) -> *mut i32 {
+        CMDHIST_STATE.with(|s| s.numbers[index].as_ptr())
     }
     #[inline(always)]
     pub(crate) fn length() -> i32 {
@@ -106,10 +120,6 @@ pub mod input_hf {
         CMDHIST_STATE.with(|s| s.last_maptick.set(tick));
     }
     #[inline(always)]
-    pub(crate) fn command_flags() -> *const i32 {
-        cmdmod.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn history_name(index: usize) -> Option<&'static CStr> {
         HISTORY_NAMES.get(index).copied()
     }
@@ -122,16 +132,12 @@ pub mod input_hf {
         IObuff.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn zero_history_message() -> *const u8 {
-        c"'history' option is zero".as_ptr().cast()
+    pub(crate) fn trailing_error() -> &'static CStr {
+        reovim_base::errors::E_TRAILING_ARG
     }
     #[inline(always)]
-    pub(crate) fn trailing_error() -> *const u8 {
-        reovim_base::errors::E_TRAILING_ARG.as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn large_value_error() -> *const u8 {
-        reovim_base::errors::E_VAL_TOO_LARGE.as_ptr().cast()
+    pub(crate) fn large_value_error() -> &'static CStr {
+        reovim_base::errors::E_VAL_TOO_LARGE
     }
 }
 

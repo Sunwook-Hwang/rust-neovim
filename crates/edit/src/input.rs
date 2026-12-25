@@ -336,14 +336,10 @@ struct HistorySlot {
 
 fn history_slot(kind: HistoryKind) -> HistorySlot {
     let idx = kind.index();
-    // SAFETY: `CMDHIST_STATE` stores 5-element arrays for `tables`, `indices`, and `numbers`
-    // on the main editor thread, and `HistoryKind` guarantees `idx < 5`.
-    unsafe {
-        HistorySlot {
-            table: *input_hf::history().add(idx),
-            index_ptr: input_hf::indices().add(idx),
-            number_ptr: input_hf::numbers().add(idx),
-        }
+    HistorySlot {
+        table: input_hf::table(idx),
+        index_ptr: input_hf::index_ptr(idx),
+        number_ptr: input_hf::number_ptr(idx),
     }
 }
 
@@ -473,7 +469,7 @@ pub fn reovim_init_history() {
         let new_len = new_length.max(0) as usize;
         for kind in HistoryKind::ALL {
             let idx = kind.index();
-            let table = *input_hf::history().add(idx);
+            let table = input_hf::table(idx);
             let output = if new_len > 0 {
                 // Zeroed pages from the allocator stay untouched until an entry is written,
                 // so a 10k-entry table costs no resident memory before it is used.
@@ -482,7 +478,7 @@ pub fn reovim_init_history() {
             } else {
                 ptr::null_mut()
             };
-            let newest = *input_hf::indices().add(idx);
+            let newest = input_hf::index(idx);
             let new_newest = if !table.is_null() && old_len > 0 {
                 let old_slice = core::slice::from_raw_parts_mut(table, old_len);
                 let new_slice = if new_len > 0 && !output.is_null() {
@@ -494,9 +490,9 @@ pub fn reovim_init_history() {
             } else {
                 compute_history_resize_plan(old_len, new_len, newest).new_newest
             };
-            *input_hf::indices().add(idx) = new_newest;
+            input_hf::set_index(idx, new_newest);
             crate::allocation::reovim_xfree(table.cast());
-            *input_hf::history().add(idx) = output;
+            input_hf::set_table(idx, output);
         }
         input_hf::set_length(new_length);
     }
@@ -1341,7 +1337,7 @@ pub unsafe fn reovim_ex_history(argument: *mut c_void) {
                     consumed,
                 } => (kind_first, kind_last, consumed),
                 ExHistoryTarget::InvalidArg => {
-                    argument_error(CStr::from_ptr(input_hf::trailing_error().cast()), text_cstr);
+                    argument_error(input_hf::trailing_error(), text_cstr);
                     return;
                 }
             };
@@ -1350,15 +1346,9 @@ pub unsafe fn reovim_ex_history(argument: *mut c_void) {
         let mut number_last = -1;
         if list_range(&mut end, &mut number_first, &mut number_last) == 0 || *end != 0 {
             if *end != 0 {
-                argument_error(
-                    CStr::from_ptr(input_hf::trailing_error().cast()),
-                    CStr::from_ptr(end.cast()),
-                );
+                argument_error(input_hf::trailing_error(), CStr::from_ptr(end.cast()));
             } else {
-                argument_error(
-                    CStr::from_ptr(input_hf::large_value_error().cast()),
-                    text_cstr,
-                );
+                argument_error(input_hf::large_value_error(), text_cstr);
             }
             return;
         }
@@ -1392,10 +1382,7 @@ pub unsafe fn reovim_history_set_table(kind: i32, entry: *mut HistoryEntry) {
         return;
     };
     filter_reset(kind, None);
-    // SAFETY: Caller guarantees `kind` is valid and `entry` satisfies history table ownership.
-    unsafe {
-        *input_hf::history().add(kind.index()) = entry;
-    }
+    input_hf::set_table(kind.index(), entry);
 }
 pub fn reovim_history_index_pointer(kind: i32) -> *mut i32 {
     HistoryKind::from_i32(kind).map_or(ptr::null_mut(), |k| history_slot(k).index_ptr)
