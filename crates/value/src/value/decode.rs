@@ -142,8 +142,6 @@ pub mod json;
 #[path = "decode/msgpack.rs"]
 pub mod msgpack;
 
-pub use self::reovim_decode_string as decode_string;
-
 #[cfg(test)]
 mod tests {
     use super::*;

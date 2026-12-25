@@ -8,7 +8,7 @@ use crate::{
         Node, UnpackerReader, parser_pop_in_slice, parser_push_in_slice, read_slice, rtoken_slice,
         unpack_sint, unpack_uint,
     },
-    value::decode::{decode_string, msgpack::unpack_typval},
+    value::decode::{decode_bytes, msgpack::unpack_typval},
 };
 use core::mem::size_of;
 
@@ -105,10 +105,6 @@ fn dupz_with_sep(bytes: &[u8], sep: u8) -> *mut u8 {
     buf.push(0);
     buf.push(sep);
     dupz_bytes(&buf)
-}
-fn decode_str_value(bytes: &[u8], blob: bool) -> crate::value::Value {
-    // SAFETY: `bytes` is a valid readable slice for `decode_string`.
-    unsafe { decode_string(bytes.as_ptr(), bytes.len(), blob, false) }
 }
 fn dup_api_string(bytes: &[u8]) -> ApiString {
     ApiString {
@@ -647,7 +643,7 @@ impl<'a> Reader<'a> {
                     if blob && self.integer() != Some(10) {
                         return Err(Error::VariableType);
                     }
-                    v.value = decode_str_value(s, blob);
+                    v.value = decode_bytes(Some(s), blob);
                     return Ok(n as usize - 2 - usize::from(blob));
                 }
                 let mut pos = self.bytes.as_ptr();
