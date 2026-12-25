@@ -241,31 +241,22 @@ fn create_global(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, e: &mut
     create(id, name, cmd, o, 0, e)
 }
 
-fn set_curbuf_ptr(buf: *mut c_void) {
-    let slot: *mut *mut c_void = crate::startup::globals_retired::curbuf.get().cast();
-    // SAFETY: Main-thread `curbuf` global slot is always valid and aligned for `*mut c_void`.
-    unsafe {
-        *slot = buf;
-    }
-}
-
 /// RAII guard that temporarily switches `curbuf` and restores it on drop/unwind.
 struct CurbufGuard {
-    saved: *mut c_void,
+    saved: Option<reovim_state::typed_refs::BufferRef>,
 }
 
 impl CurbufGuard {
     fn switch(buf: reovim_state::typed_refs::BufferRef) -> Self {
-        let saved =
-            crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-        set_curbuf_ptr(buf.as_ptr());
+        let saved = crate::value::window::host::curbuf_live().map(|b| b.raw());
+        crate::value::window::host::set_current_buffer(Some(buf));
         Self { saved }
     }
 }
 
 impl Drop for CurbufGuard {
     fn drop(&mut self) {
-        set_curbuf_ptr(self.saved);
+        crate::value::window::host::set_current_buffer(self.saved);
     }
 }
 
