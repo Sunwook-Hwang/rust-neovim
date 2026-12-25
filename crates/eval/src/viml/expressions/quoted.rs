@@ -344,8 +344,8 @@ pub(crate) fn reovim_viml_quoted_string(
     let output = if size == 0 {
         ptr::null_mut()
     } else {
-        // SAFETY: `buf` is a live slice of `size > 0` bytes; `node` owns the returned buffer.
-        unsafe { crate::allocation::xmemdupz(buf.as_ptr().cast(), size).cast::<u8>() }
+        buf.push(0);
+        Box::into_raw(buf.into_boxed_slice()).cast::<u8>()
     };
     node.data.string = StringValue {
         value: output,

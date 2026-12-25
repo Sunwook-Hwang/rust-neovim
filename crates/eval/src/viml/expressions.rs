@@ -129,7 +129,13 @@ pub unsafe fn reovim_viml_free_ast(mut ast: Ast) {
             } else {
                 stack.pop();
                 if matches!((*(*current)).kind, 26 | 27) {
-                    crate::allocation::xfree((*(*current)).data.string.value.cast());
+                    let string = (*(*current)).data.string;
+                    if !string.value.is_null() {
+                        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
+                            string.value,
+                            string.size + 1,
+                        )));
+                    }
                 }
                 drop(Box::from_raw(*current));
                 *current = ptr::null_mut();
