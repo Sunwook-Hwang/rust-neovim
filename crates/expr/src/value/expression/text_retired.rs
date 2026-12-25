@@ -40,27 +40,28 @@ pub(super) const ERANGE_VAL: i32 = 34;
 
 pub(super) use crate::value::abi_types::G_CHARTAB;
 thread_local! {
-    static CHARTAB_INITIALIZED: core::cell::UnsafeCell<bool> =
-        const { core::cell::UnsafeCell::new(false) };
-    static TRANSCHAR_CHARBUF: core::cell::UnsafeCell<[u8; 11]> =
-        const { core::cell::UnsafeCell::new([0; 11]) };
+    static CHARTAB_INITIALIZED: core::cell::Cell<bool> =
+        const { core::cell::Cell::new(false) };
+    static TRANSCHAR_CHARBUF: core::cell::Cell<[u8; 11]> =
+        const { core::cell::Cell::new([0; 11]) };
 }
 
 #[inline]
 pub(super) fn chartab_initialized_ptr() -> *mut bool {
-    CHARTAB_INITIALIZED.with(core::cell::UnsafeCell::get)
+    CHARTAB_INITIALIZED.with(core::cell::Cell::as_ptr)
 }
 
 #[inline]
 pub(super) fn transchar_charbuf_ptr() -> *mut u8 {
-    TRANSCHAR_CHARBUF.with(core::cell::UnsafeCell::get).cast()
+    TRANSCHAR_CHARBUF.with(core::cell::Cell::as_ptr).cast()
 }
 
 /// Keeps `text` in the static buffer that `transchar()` returns.
 pub(super) fn store_transchar(text: [u8; 11]) -> *mut u8 {
-    // SAFETY: a main-thread cell; no reference to it is kept anywhere.
-    unsafe { *transchar_charbuf_ptr().cast::<[u8; 11]>() = text };
-    transchar_charbuf_ptr()
+    TRANSCHAR_CHARBUF.with(|buf| {
+        buf.set(text);
+        buf.as_ptr().cast()
+    })
 }
 
 /// The option that says which characters are identifier (0), printable (1) or file name characters.
