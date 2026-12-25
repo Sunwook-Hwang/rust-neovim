@@ -1753,20 +1753,32 @@ pub fn ml_find_live(buf: &mut LiveBufferMut<'_>, n: i32, action: i32) -> Option<
     find_in_tree(buf, n, action)
 }
 
-/// [`ml_find_live`] for a buffer whose lines are in blocks.
+/// [`ml_find_live`] for a buffer whose lines are in blocks. A line of the locked block, the usual
+/// case, is found here without a call.
+#[inline]
 fn find_in_tree(buf: &mut LiveBufferMut<'_>, n: i32, action: i32) -> Option<BlockId> {
     let added = match action {
         0x11 => -1,
         0x12 => 1,
         _ => 0,
     };
-    let l = lines_mut(buf);
     if action & 0x10 != 0
-        && let Some(id) = l.locked_block_of(n, added)
+        && let Some(id) = lines_mut(buf).locked_block_of(n, added)
     {
         return Some(id);
     }
-    if let Some(id) = l.locked.take() {
+    find_other_block(buf, n, action, added)
+}
+
+/// Unlocks the locked block and, unless `action` is 2, locks the one of line `n`.
+#[inline(never)]
+fn find_other_block(
+    buf: &mut LiveBufferMut<'_>,
+    n: i32,
+    action: i32,
+    added: i32,
+) -> Option<BlockId> {
+    if let Some(id) = lines_mut(buf).locked.take() {
         unlock_block(buf, id);
     }
     if action == 2 {
