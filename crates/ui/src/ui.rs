@@ -759,9 +759,7 @@ fn classify_ext_option(extension: usize, active: bool) -> ExtOptionAction {
     }
 }
 
-/// # Safety
-/// `ui` must be a live `RemoteUi` pointer on the main editor thread.
-unsafe fn set_extension(ui: *mut RemoteUi, extension: usize, active: bool) {
+fn set_extension(ui: AttachedUi, extension: usize, active: bool) {
     match classify_ext_option(extension, active) {
         ExtOptionAction::Invalid => {}
         ExtOptionAction::RefreshGlobal => refresh(),
@@ -770,26 +768,19 @@ unsafe fn set_extension(ui: *mut RemoteUi, extension: usize, active: bool) {
             reset_default_colors,
         } => {
             if let Some(name) = option_name {
-                // SAFETY: `ui` is a live `RemoteUi` pointer on the main editor thread.
+                // SAFETY: `ui` is a live attached `RemoteUi` handle on the main editor thread.
                 unsafe {
-                    retired::remote_ui_option_set(ui.cast(), api_string(name), boolean(active));
+                    retired::remote_ui_option_set(
+                        ui.as_ptr().cast(),
+                        api_string(name),
+                        boolean(active),
+                    );
                 }
             }
             if reset_default_colors {
                 default_colors();
             }
         }
-    }
-}
-/// # Safety
-/// UI is native-owned and extension is a valid UIExtension value.
-pub unsafe extern "C" fn reovim_ui_set_ext_option(ui: *mut RemoteUi, extension: i32, active: bool) {
-    let Ok(extension) = usize::try_from(extension) else {
-        return;
-    };
-    // SAFETY: Caller passes a valid `RemoteUi` pointer and `UIExtension` index.
-    unsafe {
-        set_extension(ui, extension, active);
     }
 }
 /// Updates the pending UI cursor position on `grid`.
@@ -894,7 +885,7 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(ui: *mut RemoteUi, channel: u64) 
             });
         }
         for (i, &active) in ui_ext.iter().enumerate().skip(GLOBAL_COUNT) {
-            set_extension(attached.as_ptr(), i, active);
+            set_extension(attached, i, active);
         }
         let mut sent = false;
         if ui_ext[7] {
@@ -1505,10 +1496,7 @@ pub fn reovim_ui_refresh_event(_args: *mut *mut c_void) {
     reovim_ui_refresh();
 }
 pub fn reovim_ui_schedule_refresh() {
-    // SAFETY: `reovim_ui_refresh_callback` matches the event-loop callback signature.
-    unsafe {
-        retired::reovim_ui_enqueue_refresh(reovim_ui_refresh_callback, core::ptr::null_mut());
-    }
+    retired::reovim_ui_enqueue_refresh(reovim_ui_refresh_callback);
 }
 fn ui_namespace_name(namespace: u32) -> Vec<u8> {
     crate::api::extmark::namespace_name(namespace as i32)
@@ -1529,9 +1517,8 @@ pub fn reovim_ui_attach_error(namespace: u32, name: &core::ffi::CStr, text: &cor
         ],
     );
 }
-/// # Safety
-/// Event argv[0] contains the live host enqueued by the matching scheduler.
-pub unsafe extern "C" fn reovim_ui_refresh_callback(_args: *mut *mut c_void) {
+/// Event-loop callback that runs [`reovim_ui_refresh`]; ignores `argv`.
+pub extern "C" fn reovim_ui_refresh_callback(_args: *mut *mut c_void) {
     reovim_ui_refresh();
 }
 

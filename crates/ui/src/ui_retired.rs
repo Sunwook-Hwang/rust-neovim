@@ -139,21 +139,18 @@ pub(super) fn reovim_ui_callback_log(name: &core::ffi::CStr, ns: &[u8], text: &c
         format_args!("Error in \"{name}\" UI event handler (ns={ns}):\n{text}"),
     );
 }
-pub(super) unsafe fn reovim_ui_enqueue_refresh(
-    callback: unsafe extern "C" fn(*mut *mut c_void),
-    context: *mut c_void,
-) {
+pub(super) fn reovim_ui_enqueue_refresh(callback: extern "C" fn(*mut *mut c_void)) {
+    let handler: unsafe extern "C" fn(*mut *mut c_void) = callback;
+    // SAFETY: `resize_events` is the live main-thread event queue; `callback` ignores `argv`.
     unsafe {
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = context;
         multiqueue_put_event(
             *resize_events
                 .get()
                 .cast_const()
                 .cast::<*mut crate::event::multiqueue::Queue>(),
             Event {
-                handler: Some(callback),
-                argv,
+                handler: Some(handler),
+                argv: [ptr::null_mut(); 10],
             },
         );
     }
