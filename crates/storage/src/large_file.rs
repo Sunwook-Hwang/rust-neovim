@@ -209,6 +209,12 @@ impl OwnedPage {
         self.byte_len
     }
 
+    /// The text of all lines, perhaps with text that is not in a line any more.
+    #[inline]
+    pub(crate) fn text(&self) -> &[u8] {
+        &self.data
+    }
+
     #[inline]
     pub(crate) fn line_slice(&self, idx: usize) -> &[u8] {
         let (start, len) = self.lines[idx];

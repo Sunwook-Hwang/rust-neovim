@@ -48,6 +48,12 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
     unsafe {
         let r = super::super::rex();
         let multi = (*r).single.is_null();
+        // The end of the line is the character NUL, which the bytes C0 80 are too: only a byte that
+        // starts a longer character has to be decoded.
+        let current = || match *(*r).input {
+            byte @ ..0xc0 => i32::from(byte),
+            _ => utf8::reovim_utf_ptr2char((*r).input),
+        };
         let raw = i32::from(*scan);
         let newline = (50..=78).contains(&raw);
         if !(*r).linebreak
@@ -73,8 +79,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             2 => {
-                // The end of the line is the character NUL, which the bytes C0 80 are too.
-                if utf8::reovim_utf_ptr2char((*r).input) != 0 {
+                if current() != 0 {
                     status = NO;
                 }
             }
@@ -84,7 +89,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             202 => {
-                if (*r).line_number != (*r).maxline || utf8::reovim_utf_ptr2char((*r).input) != 0 {
+                if (*r).line_number != (*r).maxline || current() != 0 {
                     status = NO;
                 }
             }
@@ -195,7 +200,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             15 => {
-                let empty = utf8::reovim_utf_ptr2char((*r).input) == 0;
+                let empty = current() == 0;
                 let class = crate::regex_engine::reovim_regex_class((*r).input, (*r).buf);
                 if empty || class <= 1 || reg_prev_class() == class {
                     status = NO;
@@ -553,7 +558,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             18 => {
-                let c = utf8::reovim_utf_ptr2char((*r).input);
+                let c = current();
                 if (c != 0 || !multi || (*r).line_number > (*r).maxline || (*r).linebreak)
                     && (c != 10 || !(*r).linebreak)
                 {

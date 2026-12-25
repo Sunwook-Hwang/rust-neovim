@@ -41,9 +41,12 @@ struct Search {
     few: [u8; 3],
     /// How many bytes besides the NUL are in the set, 4 for more than three.
     count: u8,
-    /// `few` has not the leads of overlong encodings, which `set` has.
+    /// `count` leaves out the leads of overlong encodings, which `set` has.
     overlong: bool,
 }
+
+/// How far overlong encodings are looked for at once.
+const AHEAD: usize = 128;
 
 impl Search {
     fn new(mut set: ByteSet) -> Self {
@@ -65,24 +68,59 @@ impl Search {
             set,
             few,
             count: count.min(4) as u8,
-            overlong,
+            overlong: overlong && count < 4,
         }
     }
 
     fn find(&self, text: &[u8]) -> Option<usize> {
         let [a, b, c] = self.few;
-        let found = match self.count {
+        match self.count {
             0 => None,
             1 => memchr::memchr(a, text),
             2 => memchr::memchr2(a, b, text),
             3 => memchr::memchr3(a, b, c, text),
-            _ => return text.iter().position(|&byte| self.set.contains(byte)),
-        };
-        if self.overlong {
-            utf8::find_overlong(&text[..found.unwrap_or(text.len())]).or(found)
-        } else {
-            found
+            _ => text.iter().position(|&byte| self.set.contains(byte)),
         }
+    }
+
+    /// The first look at a line, for the bytes of the set and overlong encodings in one pass: true
+    /// when it has none of them. The two methods are not inlined for the sake of the many short
+    /// searches that do not need them.
+    #[inline(never)]
+    fn is_absent(&self, text: &[u8], clean: &mut usize) -> bool {
+        let part = &text[..text.len().min(AHEAD)];
+        let [a, b, _] = self.few;
+        let told = match self.count {
+            1 | 2 => utf8::glance(part, [a, b]),
+            count => utf8::glance(part, []).map(|told| utf8::Glance {
+                wanted: count > 0,
+                ..told
+            }),
+        };
+        let Some(told) = told.filter(|told| !told.overlong) else {
+            return false;
+        };
+        // The last byte can be the start of an encoding.
+        *clean = part.len() - 1;
+        part.len() == text.len() && !told.wanted
+    }
+
+    /// `found`, or the overlong encoding that is before it and after `clean`.
+    #[inline(never)]
+    fn before_overlong(
+        &self,
+        text: &[u8],
+        found: Option<usize>,
+        clean: &mut usize,
+    ) -> Option<usize> {
+        let end = found.unwrap_or(text.len());
+        let to = text.len().min(end + AHEAD);
+        match utf8::find_overlong(&text[*clean..to]) {
+            Some(at) if *clean + at < end => return Some(*clean + at),
+            Some(_) => {}
+            None => *clean = to - 1,
+        }
+        found
     }
 }
 
@@ -141,13 +179,27 @@ impl FirstBytes {
         self.search(ignore_case).set.contains(byte)
     }
 
-    /// The first place in `text`, which may be its end, where a match can start.
+    /// The first place in `text`, which may be its end, where a match can start. `text` is known
+    /// to have no overlong encoding before `clean`, which grows: a line is looked at once.
     #[inline]
-    pub(in crate::regex_engine) fn find(&self, text: &[u8], ignore_case: bool) -> Option<usize> {
+    pub(in crate::regex_engine) fn find(
+        &self,
+        text: &[u8],
+        ignore_case: bool,
+        clean: &mut usize,
+    ) -> Option<usize> {
         let search = self.search(ignore_case);
-        search
+        if search.overlong && *clean == 0 && search.is_absent(text, clean) {
+            return search.set.contains(0).then_some(text.len());
+        }
+        let found = search
             .find(text)
-            .or_else(|| search.set.contains(0).then_some(text.len()))
+            .or_else(|| search.set.contains(0).then_some(text.len()));
+        if search.overlong && *clean < found.unwrap_or(text.len()) {
+            search.before_overlong(text, found, clean)
+        } else {
+            found
+        }
     }
 }
 
@@ -353,25 +405,31 @@ mod tests {
     #[test]
     fn sets_of_single_states() {
         let end = set_of(&[NFA_EOL]);
-        assert_eq!(end.find(b"abc", false), Some(3));
-        assert_eq!(end.find("a\u{e9}\u{ac00}c".as_bytes(), false), Some(7));
+        assert_eq!(end.find(b"abc", false, &mut 0), Some(3));
+        assert_eq!(
+            end.find("a\u{e9}\u{ac00}c".as_bytes(), false, &mut 0),
+            Some(7)
+        );
         for line in [
             &b"ab\xc0\x80c"[..],
             b"ab\xe0\x80\x80c",
             b"ab\xf0\x80\x80\x80c",
         ] {
-            assert_eq!(end.find(line, false), Some(2));
+            assert_eq!(end.find(line, false, &mut 0), Some(2));
         }
         let k = set_of(&[b'k'.into()]);
-        assert_eq!(k.find("a\u{212a}K".as_bytes(), true), Some(1));
-        assert_eq!(k.find("a\u{212a}Kk".as_bytes(), false), Some(5));
-        assert_eq!(k.find(b"a\xc1\xabk", false), Some(1));
+        assert_eq!(k.find("a\u{212a}K".as_bytes(), true, &mut 0), Some(1));
+        assert_eq!(k.find("a\u{212a}Kk".as_bytes(), false, &mut 0), Some(5));
+        assert_eq!(k.find(b"a\xc1\xabk", false, &mut 0), Some(1));
         let kelvin = set_of(&[0x212a]);
-        assert_eq!(kelvin.find(b"ak", true), Some(1));
-        assert_eq!(kelvin.find(b"ak", false), None);
+        assert_eq!(kelvin.find(b"ak", true, &mut 0), Some(1));
+        assert_eq!(kelvin.find(b"ak", false, &mut 0), None);
         let not_digit = set_of(&[NFA_NDIGIT]);
-        assert_eq!(not_digit.find(b"123", false), None);
-        assert_eq!(not_digit.find("12\u{e9}".as_bytes(), false), Some(2));
+        assert_eq!(not_digit.find(b"123", false, &mut 0), None);
+        assert_eq!(
+            not_digit.find("12\u{e9}".as_bytes(), false, &mut 0),
+            Some(2)
+        );
         assert!(!set_of(&[NFA_MATCH]).known());
         assert!(!set_of(&[NFA_KWORD]).known());
         assert!(!set_of(&[]).known());

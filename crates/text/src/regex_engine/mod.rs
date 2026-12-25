@@ -34,6 +34,7 @@ use reovim_base::{
     allocation, garray, grapheme,
     libc_ext::{malloc, strchr, strnlen},
     text::stored_text,
+    text_scan::LiteralScan,
     text_unicode, unicode, utf8,
 };
 use std::{borrow::Cow, ffi::CString, rc::Rc};
@@ -393,8 +394,14 @@ pub struct Rex {
     pub listid: i32,
     pub alt_listid: i32,
     pub zgroups: i32,
+    /// The column up to which `line` is known to have no overlong encoding, in this execution.
+    pub clean: usize,
+    /// The length of the first line of this execution; `UNMEASURED` before it is looked for and
+    /// less for a long text without a known length.
+    pub first_length: i32,
 }
 impl Rex {
+    const UNMEASURED: i32 = -1;
     const fn zeroed() -> Self {
         Self {
             single: ptr::null_mut(),
@@ -423,6 +430,8 @@ impl Rex {
             listid: 0,
             alt_listid: 0,
             zgroups: 0,
+            clean: 0,
+            first_length: Self::UNMEASURED,
         }
     }
 }
@@ -4847,12 +4856,12 @@ fn match_literal_tail_slice(haystack: &[u8], needle: &[u8], ic: bool) -> Option<
     // U+0080 to U+00FF (lead bytes C2 and C3) also match the invalid byte of that value.
     let may_be_invalid_byte = || needle.iter().any(|&b| matches!(b, 0xc2 | 0xc3));
     if !ic && (needle_is_ascii || complete_literal_tail(needle) && !may_be_invalid_byte()) {
-        if haystack.starts_with(needle) {
-            return Some(len);
-        }
-        // Other bytes can still be the same characters, with more bytes than they need.
-        if haystack[..len.min(haystack.len())].is_ascii() {
-            return None;
+        // Other bytes can still be the same characters, with more bytes than they need: such a
+        // character differs in its first byte, which is not ASCII.
+        match haystack.iter().zip(needle).find(|(a, b)| a != b) {
+            None => return (haystack.len() >= len).then_some(len),
+            Some((..0x80, _)) => return None,
+            Some(_) => {}
         }
     }
     if ic && needle_is_ascii {
@@ -4933,15 +4942,29 @@ fn cluster_len(input: *const u8, char_len: usize, current: i32) -> usize {
 }
 
 safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
-    let r = &*rex();
-    let from_text = r.line.offset(from as isize);
-    let mut found = if r.single.is_null() {
-        let len = usize::try_from(line_len(r.line_number) - from).ok()?;
-        let text = stored_text(core::slice::from_raw_parts(from_text, len));
-        set.find(text, r.ic)?
+    let r = rex();
+    let from_text = (*r).line.offset(from as isize);
+    let mut clean = (*r).clean.saturating_sub(from as usize);
+    if (*r).first_length == Rex::UNMEASURED {
+        (*r).first_length = if (*r).single.is_null() {
+            line_len((*r).line_number)
+        } else {
+            // The length of a long text would take a walk to its end for every match in it.
+            const MOST: usize = 256;
+            let seen = terminated::prefix(from_text, MOST).len();
+            if seen < MOST { from + seen as i32 } else { Rex::UNMEASURED - 1 }
+        };
+    }
+    let found = if let Ok(len) = usize::try_from((*r).first_length - from) {
+        let text = core::slice::from_raw_parts(from_text, len);
+        set.find(if (*r).single.is_null() { stored_text(text) } else { text }, (*r).ic, &mut clean)
+    } else if (*r).single.is_null() {
+        return None;
     } else {
-        terminated::settle(from_text, |text| set.find(text, r.ic).map(|at| (at, at)))?
+        terminated::settle(from_text, |text| set.find(text, (*r).ic, &mut clean).map(|at| (at, at)))
     };
+    (*r).clean = from as usize + clean;
+    let mut found = found?;
     let step = |at: usize| {
         let (len, c) = utf8::decode_with_length(from_text.add(at));
         cluster_len(from_text.add(at), len, c)
@@ -4950,9 +4973,9 @@ safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
         // It is combined with the character before it, so a match starts there or after it.
         found -= 1;
     }
-    if r.maxcol > 0 {
+    if (*r).maxcol > 0 {
         // The last start is where the character that reaches the column ends.
-        let limit = usize::try_from(r.maxcol - from).unwrap_or(0);
+        let limit = usize::try_from((*r).maxcol - from).unwrap_or(0);
         if found > limit {
             let mut last = limit;
             while last > 0 && *from_text.add(last) >= 128 {
@@ -5037,6 +5060,8 @@ kernel!(nfa_regexec_both,(input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i
     }
     (*r).line = input;
     (*r).line_number = 0;
+    (*r).clean = 0;
+    (*r).first_length = Rex::UNMEASURED;
     (*r).zend = (*p).zend;
     (*r).backref = (*p).backref;
     (*r).groups = (*p).groups;
@@ -6319,6 +6344,7 @@ pub struct SearchFastFilter {
     anchored: bool,
     must_lit: [u8; 64],
     must_lit_len: u8,
+    scan: LiteralScan,
 }
 
 impl SearchFastFilter {
@@ -6376,6 +6402,7 @@ impl SearchFastFilter {
             anchored: is_anchored,
             must_lit: eff_lit,
             must_lit_len: eff_len,
+            scan: LiteralScan::new(&eff_lit[..usize::from(eff_len)], ic),
         })
     }
 
@@ -6539,7 +6566,8 @@ impl SearchFastFilter {
         }
         // SAFETY: caller guarantees `line` has at least `len` readable bytes.
         let slice = unsafe { core::slice::from_raw_parts(line.add(col), len - col) };
-        self.line_may_match_slice(slice, &self.tail) || utf8::find_overlong(slice).is_some()
+        let is_in = |part: &[u8]| self.line_may_match_slice(part, &self.tail);
+        self.scan.may_be_in_line(slice, is_in)
     }
 }
 

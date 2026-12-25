@@ -10,6 +10,7 @@ use crate::memline::{self, DATA_HEADER_BYTES, DataHeader, MASK};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use memchr::memmem::Finder;
+use reovim_base::text_scan::{Literal, LiteralScan};
 use reovim_base::typed_refs::LiveBufferMut;
 
 /// Minimum line count or byte count before spawning worker threads.
@@ -182,20 +183,19 @@ impl<'a> BlockView<'a> {
         &self.raw[self.text_start..]
     }
 
+    /// Where the line `lnum` of this block is in `raw`, with its NUL. Later lines come before it.
+    #[inline]
+    fn line_span(&self, lnum: i32) -> core::ops::Range<usize> {
+        let index = (lnum - self.low) as usize;
+        let start_of = |index: usize| (u32::from_ne_bytes(self.indices[index]) & MASK) as usize;
+        let end = index.checked_sub(1).map_or(self.raw.len(), start_of);
+        start_of(index)..end.min(self.raw.len())
+    }
+
     /// Extracts line slice (without trailing NUL) for `lnum` inside this block.
     #[inline]
     fn line_bytes(&self, lnum: i32) -> &'a [u8] {
-        let index = (lnum - self.low) as usize;
-        let start = (u32::from_ne_bytes(self.indices[index]) & MASK) as usize;
-        let end = if index == 0 {
-            self.raw.len()
-        } else {
-            (u32::from_ne_bytes(self.indices[index - 1]) & MASK) as usize
-        };
-        if start >= end || end > self.raw.len() {
-            return &[];
-        }
-        let raw_line = &self.raw[start..end];
+        let raw_line = self.raw.get(self.line_span(lnum)).unwrap_or_default();
         if raw_line.first() == Some(&0) {
             &[]
         } else {
@@ -400,38 +400,6 @@ fn collect_blocks<'a>(
     Some((blocks, total_bytes))
 }
 
-/// Returns `true` if `needle` (ASCII) contains `k`/`K`/`s`/`S`, which have non-ASCII
-/// Unicode case-fold equivalents (`U+212A` Kelvin `E2 84 AA`, `U+017F` long s `C5 BF`).
-#[inline]
-fn needle_has_unicode_ic_fold(needle: &[u8]) -> bool {
-    needle
-        .iter()
-        .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'))
-}
-
-/// Returns `true` ONLY if `block_text` actually contains the UTF-8 byte sequence for
-/// `U+017F` (`\xC5\xBF`, Latin small letter long s) or `U+212A` (`\xE2\x84\xAA`, Kelvin sign),
-/// avoiding false SIMD bailouts on common UTF-8 punctuation like `—` (`E2 80 94`) or `→` (`E2 86 92`).
-#[inline]
-fn block_has_unicode_ic_fold_bytes(block_text: &[u8]) -> bool {
-    let mut pos = 0usize;
-    while let Some(rel) = memchr::memchr2(0xC5, 0xE2, &block_text[pos..]) {
-        let idx = pos + rel;
-        if block_text[idx] == 0xC5 {
-            if idx + 1 < block_text.len() && block_text[idx + 1] == 0xBF {
-                return true;
-            }
-        } else if idx + 2 < block_text.len()
-            && block_text[idx + 1] == 0x84
-            && block_text[idx + 2] == 0xAA
-        {
-            return true;
-        }
-        pos = idx + 1;
-    }
-    false
-}
-
 /// Case-insensitive ASCII substring search using `memchr2` SIMD on the first byte.
 #[inline]
 fn find_ascii_ic(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
@@ -464,7 +432,7 @@ struct PreparedMatcher<'a> {
     needle: &'a [u8],
     needle_lower: Vec<u8>,
     ignore_case: bool,
-    has_ic_fold_risk: bool,
+    scan: LiteralScan,
     finder: Option<Finder<'a>>,
 }
 
@@ -480,38 +448,67 @@ impl<'a> PreparedMatcher<'a> {
         } else {
             None
         };
-        let has_ic_fold_risk = pat.ignore_case && needle_has_unicode_ic_fold(pat.needle);
         Self {
             kind: pat.kind,
             needle: pat.needle,
             needle_lower,
             ignore_case: pat.ignore_case,
-            has_ic_fold_risk,
+            scan: LiteralScan::new(pat.needle, pat.ignore_case),
             finder,
         }
     }
 
-    /// Whether other bytes of `text` than those of the pattern can stand for its characters.
+    /// The first place of the needle in `text`.
     #[inline]
-    fn needs_engine(&self, text: &[u8]) -> bool {
-        self.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(text)
-            || reovim_base::utf8::find_overlong(text).is_some()
+    fn find(&self, text: &[u8]) -> Option<usize> {
+        match &self.finder {
+            Some(finder) => finder.find(text),
+            None => find_ascii_ic(text, &self.needle_lower),
+        }
     }
 
-    /// Fast block-level SIMD prefilter over `d.start..d.end`.
-    /// Returns `Ok(false)` when the entire block is guaranteed to contain 0 matches,
-    /// `Ok(true)` when at least one line in the block may match, or `Err(())` when
-    /// a Unicode `ic` fold edge case requires falling back to Vim's regex engine.
+    /// Looks in `text` for the needle, and for characters in another form than the bytes of the
+    /// needle, which only Vim's regex engine sees.
     #[inline]
-    fn block_may_match(&self, block_text: &[u8]) -> Result<bool, ()> {
-        if self.needs_engine(block_text) {
-            return Err(());
+    fn look(&self, text: &[u8]) -> Literal {
+        self.scan.find(text, |text| self.find(text).is_some())
+    }
+
+    /// Whether a line in `text` may match, `Err(())` when that takes Vim's regex engine.
+    #[inline]
+    fn block_may_match(&self, text: &[u8]) -> Result<bool, ()> {
+        match self.look(text) {
+            Literal::Absent => Ok(false),
+            Literal::Found(clean) if !self.scan.has_other_form(&text[clean..]) => Ok(true),
+            Literal::Found(_) | Literal::OtherForm => Err(()),
         }
-        if let Some(ref f) = self.finder {
-            Ok(f.find(block_text).is_some())
-        } else {
-            Ok(find_ascii_ic(block_text, &self.needle_lower).is_some())
+    }
+
+    /// Adds the lines of `blk` that contain the needle. One search goes over all lines, so a line
+    /// without it costs next to nothing.
+    fn push_containing(&self, blk: &BlockView<'_>, hits: &mut Vec<LineHit>) {
+        let first = hits.len();
+        let mut lnum = blk.scan_hi;
+        let mut at = blk.line_span(lnum).start;
+        let end = blk.line_span(blk.scan_lo).end;
+        while let Some(found) = blk.raw.get(at..end).and_then(|text| self.find(text)) {
+            let hit = at + found;
+            while blk.line_span(lnum).end <= hit {
+                lnum -= 1;
+            }
+            // A character that combines with the end of the needle needs a closer look.
+            let needs_verify = match blk.raw.get(hit + self.needle.len()) {
+                Some(..0x80) => Some(false),
+                _ => self.match_line(blk.line_bytes(lnum)),
+            };
+            hits.extend(needs_verify.map(|needs_combining_verify| LineHit {
+                lnum,
+                needs_combining_verify,
+            }));
+            at = blk.line_span(lnum).end;
+            lnum -= 1;
         }
+        hits[first..].reverse();
     }
 
     /// Tests a single line (without trailing NUL).
@@ -602,6 +599,10 @@ fn scan_block_chunk_all(
             }
             Ok(true) => {}
         }
+        if matcher.kind == SimplePatKind::Contains {
+            matcher.push_containing(blk, &mut hits);
+            continue;
+        }
         for lnum in blk.scan_lo..=blk.scan_hi {
             let line = blk.line_bytes(lnum);
             if let Some(needs_verify) = matcher.match_line(line) {
@@ -690,12 +691,16 @@ fn scan_lf_units_all(
                 scan_file_chunk_lines(raw, *first_lnum, is_dos, matcher, &mut hits);
             }
             SearchUnit::Owned { first_lnum, page } => {
+                match matcher.block_may_match(page.text()) {
+                    Ok(false) => continue,
+                    Err(()) => {
+                        fallback.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    Ok(true) => {}
+                }
                 for i in 0..page.len() {
                     let line = strip_trailing_nul(page.line_slice(i));
-                    if matcher.needs_engine(line) {
-                        fallback.store(true, Ordering::Relaxed);
-                        return hits;
-                    }
                     if let Some(needs_verify) = matcher.match_line(line) {
                         hits.push(LineHit {
                             lnum: *first_lnum + i as i32,
@@ -882,38 +887,30 @@ fn find_large_file_first(
                     }
                 }
                 SearchUnit::Owned { first_lnum, page } => {
-                    let check_line = |i: usize| -> Result<Option<i32>, ()> {
-                        let line = strip_trailing_nul(page.line_slice(i));
-                        if matcher.needs_engine(line) {
+                    match matcher.block_may_match(page.text()) {
+                        Ok(false) => continue,
+                        Err(()) => {
                             fallback.store(true, Ordering::Relaxed);
-                            return Err(());
+                            return None;
                         }
-                        if matcher.match_line(line).is_some() {
-                            if forward {
-                                best_unit.fetch_min(global_i, Ordering::Relaxed);
-                            } else {
-                                best_unit.fetch_max(global_i + 1, Ordering::Relaxed);
-                            }
-                            return Ok(Some(*first_lnum + i as i32));
-                        }
-                        Ok(None)
+                        Ok(true) => {}
+                    }
+                    let matches = |&i: &usize| {
+                        let line = strip_trailing_nul(page.line_slice(i));
+                        matcher.match_line(line).is_some()
                     };
-                    if forward {
-                        for i in 0..page.len() {
-                            match check_line(i) {
-                                Ok(Some(hit)) => return Some(hit),
-                                Ok(None) => {}
-                                Err(()) => return None,
-                            }
-                        }
+                    let found = if forward {
+                        (0..page.len()).find(matches)
                     } else {
-                        for i in (0..page.len()).rev() {
-                            match check_line(i) {
-                                Ok(Some(hit)) => return Some(hit),
-                                Ok(None) => {}
-                                Err(()) => return None,
-                            }
+                        (0..page.len()).rev().find(matches)
+                    };
+                    if let Some(i) = found {
+                        if forward {
+                            best_unit.fetch_min(global_i, Ordering::Relaxed);
+                        } else {
+                            best_unit.fetch_max(global_i + 1, Ordering::Relaxed);
                         }
+                        return Some(*first_lnum + i as i32);
                     }
                 }
             }
@@ -1170,28 +1167,37 @@ fn find_first_in_window(
                 return None;
             }
             let blk = &slice[local_i];
-            match matcher.block_may_match(blk.block_text()) {
-                Ok(false) => continue,
-                Err(()) => {
+            let clean = match matcher.look(blk.block_text()) {
+                Literal::Absent => continue,
+                Literal::OtherForm => {
                     fallback.store(true, Ordering::Relaxed);
                     return None;
                 }
-                Ok(true) => {}
-            }
-            if forward {
-                for lnum in blk.scan_lo..=blk.scan_hi {
-                    if matcher.match_line(blk.line_bytes(lnum)).is_some() {
-                        best_block.fetch_min(global_i, Ordering::Relaxed);
-                        return Some(lnum);
-                    }
-                }
+                Literal::Found(clean) => blk.text_start + clean,
+            };
+            let matches = |&lnum: &i32| matcher.match_line(blk.line_bytes(lnum)).is_some();
+            let mut lines = blk.scan_lo..=blk.scan_hi;
+            let (hit, first, last) = if forward {
+                let hit = lines.find(matches);
+                (hit, blk.scan_lo, hit.unwrap_or(blk.scan_hi))
             } else {
-                for lnum in (blk.scan_lo..=blk.scan_hi).rev() {
-                    if matcher.match_line(blk.line_bytes(lnum)).is_some() {
-                        best_block.fetch_max(global_i + 1, Ordering::Relaxed);
-                        return Some(lnum);
-                    }
+                let hit = lines.rfind(matches);
+                (hit, hit.unwrap_or(blk.scan_lo), blk.scan_hi)
+            };
+            // No line up to the match may have a character in another form.
+            let from = blk.line_span(last).start.max(clean);
+            let seen = blk.raw.get(from..blk.line_span(first).end);
+            if seen.is_some_and(|text| matcher.scan.has_other_form(text)) {
+                fallback.store(true, Ordering::Relaxed);
+                return None;
+            }
+            if hit.is_some() {
+                if forward {
+                    best_block.fetch_min(global_i, Ordering::Relaxed);
+                } else {
+                    best_block.fetch_max(global_i + 1, Ordering::Relaxed);
                 }
+                return hit;
             }
         }
         None
@@ -1335,6 +1341,55 @@ mod tests {
         assert_eq!(view.line_bytes(10), b"foo");
         assert_eq!(view.line_bytes(11), b"");
         assert_eq!(view.line_bytes(12), b"bar");
+    }
+
+    #[test]
+    fn a_walk_over_the_hits_finds_what_each_line_tells() {
+        let lines = [
+            "a hit",
+            "",
+            "hit hit",
+            "none",
+            "hi",
+            "t",
+            "hit\u{301}",
+            "hit\u{301} hit",
+            "x HIT",
+            "hit",
+        ];
+        let mut raw = Vec::new();
+        let mut indices = Vec::new();
+        for line in lines.iter().rev() {
+            indices.push((raw.len() as u32).to_ne_bytes());
+            raw.extend_from_slice(line.as_bytes());
+            raw.push(0);
+        }
+        indices.reverse();
+        for ignore_case in [false, true] {
+            let matcher = PreparedMatcher::new(parse_simple_pattern(b"hit", ignore_case).unwrap());
+            for (scan_lo, scan_hi) in (5..15).flat_map(|lo| (lo..15).map(move |hi| (lo, hi))) {
+                let blk = BlockView {
+                    raw: &raw,
+                    text_start: 0,
+                    indices: &indices,
+                    low: 5,
+                    scan_lo,
+                    scan_hi,
+                };
+                let mut hits = Vec::new();
+                matcher.push_containing(&blk, &mut hits);
+                let expected: Vec<_> = (scan_lo..=scan_hi)
+                    .filter_map(|lnum| {
+                        let needs_combining_verify = matcher.match_line(blk.line_bytes(lnum))?;
+                        Some(LineHit {
+                            lnum,
+                            needs_combining_verify,
+                        })
+                    })
+                    .collect();
+                assert_eq!(hits, expected, "{scan_lo}..={scan_hi}");
+            }
+        }
     }
 
     #[test]

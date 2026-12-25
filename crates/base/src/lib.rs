@@ -95,6 +95,7 @@ pub mod sha256;
 pub mod tabpage_store;
 pub mod tag_stack;
 pub mod text;
+pub mod text_scan;
 pub mod text_unicode;
 pub mod typed_refs;
 pub mod typed_text;

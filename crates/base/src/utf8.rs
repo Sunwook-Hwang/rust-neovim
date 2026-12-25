@@ -55,18 +55,118 @@ pub fn decode_bounded_slice(bytes: &[u8]) -> Option<(usize, i32)> {
 /// `text` sees the character: C0 80 is a NUL, the end of a line, and C1 A1 an "a".
 pub const OVERLONG_LEADS: [u8; 6] = [0xc0, 0xc1, 0xe0, 0xf0, 0xf8, 0xfc];
 
-/// The first place in `text` where such an encoding can start. Valid UTF-8 has none.
+/// Whether `text` starts with such an encoding. Valid UTF-8 has none.
+#[inline]
+pub fn starts_overlong(text: &[u8]) -> bool {
+    match *text {
+        [0xc0 | 0xc1, ..] => true,
+        [0xe0, next, ..] => next < 0xa0,
+        [0xf0 | 0xf8 | 0xfc, next, ..] => next < 0x90,
+        _ => false,
+    }
+}
+
+/// Whether `step` has a C0, C1 or E0. The loops have a fixed length, so that they compile to vector
+/// instructions, and look for a minimum of 0, which compiles better than an "or" of comparisons.
+#[inline(always)]
+pub fn has_short_overlong_lead<const N: usize>(step: &[u8; N]) -> bool {
+    // The first loop also finds an E1, which only some languages have.
+    step.iter()
+        .fold(255, |least, byte| ((byte ^ 0xc0) & 0xde).min(least))
+        == 0
+        && step.iter().fold(255, |least, byte| {
+            ((byte ^ 0xc0) & 0xdf).min(byte ^ 0xc1).min(least)
+        }) == 0
+}
+
+/// What one pass over a text tells.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Glance {
+    /// One of the bytes that were looked for is in the text.
+    pub wanted: bool,
+    /// An overlong encoding may be in the text.
+    pub overlong: bool,
+}
+
+/// Looks for the bytes `wanted` and for overlong encodings. `None` for a text of under
+/// 16 bytes.
+#[inline]
+pub fn glance<const N: usize>(text: &[u8], wanted: [u8; N]) -> Option<Glance> {
+    let start = text.first_chunk::<16>()?;
+    if N == 0 && text.is_ascii() {
+        return Some(Glance {
+            wanted: false,
+            overlong: false,
+        });
+    }
+    // Text that is not ASCII is mostly so from its start, and then takes one pass for all.
+    let told = if start.is_ascii() {
+        let mut told = pass::<N, false>(text, wanted);
+        if told.low < 0x80 {
+            told.lead = pass::<0, true>(text, []).lead;
+        }
+        told
+    } else {
+        pass::<N, true>(text, wanted)
+    };
+    Some(Glance {
+        wanted: told.wanted == 0,
+        overlong: told.low <= !0xf0 || told.lead == 0,
+    })
+}
+
+struct Pass {
+    /// 0 when a wanted byte is there.
+    wanted: u8,
+    /// 0 when a C0, C1 or E0 is there.
+    lead: u8,
+    /// The complement of the highest byte.
+    low: u8,
+}
+
+/// One value per byte of a step: the loops over them compile to vector instructions. A minimum of
+/// differences compiles better than an "or" of comparisons, and than a maximum next to minimums.
+#[inline(always)]
+fn pass<const N: usize, const LEAD: bool>(text: &[u8], bytes: [u8; N]) -> Pass {
+    let (mut wanted, mut lead, mut low) = ([255_u8; 16], [255_u8; 16], [255_u8; 16]);
+    let last = text.len().saturating_sub(16);
+    let mut at = 0;
+    while let Some(step) = text[at..].first_chunk::<16>() {
+        for (least, &byte) in wanted.iter_mut().zip(step) {
+            for differ in bytes.map(|wanted| wanted ^ byte) {
+                *least = (*least).min(differ);
+            }
+        }
+        if LEAD {
+            for (least, &byte) in lead.iter_mut().zip(step) {
+                // C0 and E0, then C1.
+                *least = (*least).min((byte ^ 0xc0) & 0xdf).min(byte ^ 0xc1);
+            }
+        }
+        for (least, &byte) in low.iter_mut().zip(step) {
+            *least = (*least).min(!byte);
+        }
+        if at == last {
+            break;
+        }
+        // The last step takes some bytes for the second time.
+        at = last.min(at + 16);
+    }
+    let least = |lanes: [u8; 16]| lanes.iter().fold(255, |least, &lane| lane.min(least));
+    Pass {
+        wanted: least(wanted),
+        lead: least(lead),
+        low: least(low),
+    }
+}
+
+/// The first place in `text` where such an encoding can start.
 #[inline]
 pub fn find_overlong(text: &[u8]) -> Option<usize> {
-    if text.is_ascii() {
+    if glance(text, []).map_or_else(|| text.is_ascii(), |told| !told.overlong) {
         return None;
     }
-    let below = |at: usize, limit: u8| text.get(at + 1).is_some_and(|&next| next < limit);
-    let short = memchr::memchr3_iter(0xc0, 0xc1, 0xe0, text)
-        .find(|&at| text[at] != 0xe0 || below(at, 0xa0));
-    memchr::memchr3_iter(0xf0, 0xf8, 0xfc, &text[..short.unwrap_or(text.len())])
-        .find(|&at| below(at, 0x90))
-        .or(short)
+    (0..text.len()).find(|&at| starts_overlong(&text[at..]))
 }
 
 /// Safe slice decoding treating end-of-slice like a NUL terminator: invalid or
