@@ -7,7 +7,8 @@ use reovim_base::click_table::ClickArea;
 use reovim_base::float_config::{FloatConfig, RelativeTo, WinStyle, border_differs};
 use reovim_base::live_state;
 use reovim_base::typed_refs::{
-    FrameLayout, GridViewTag, LiveWindow, LiveWindowMut, ScreenGridTag, WindowRef, WindowTag,
+    BufferRef, FrameLayout, GridViewTag, LiveBuffer, LiveWindow, LiveWindowMut, ScreenGridTag,
+    WindowRef,
 };
 use reovim_base::window_store::replace_config;
 use std::ffi::CString;
@@ -2230,64 +2231,36 @@ fn enter_window_live(win: LiveWindow<'_>, flags: bool) {
     enter_window(Some(win), flags);
 }
 
-fn buf_jump_open_win(buffer: *mut c_void) -> *mut c_void {
-    let Some(target_buf) = reovim_base::typed_refs::BufferRef::from_raw(buffer) else {
-        return ptr::null_mut();
-    };
-    if let Some(cur) = super::host::curwin_live()
-        && cur.buffer().map(|b| b.raw()) == Some(target_buf)
-    {
-        enter_window_live(cur, false);
-        return cur.as_ptr();
-    }
-    let mut wp = super::host::firstwin_live();
-    while let Some(w) = wp {
-        if w.buffer().map(|b| b.raw()) == Some(target_buf) {
-            enter_window_live(w, false);
-            return w.as_ptr();
-        }
-        wp = w.next();
-    }
-    ptr::null_mut()
-}
-#[allow(non_snake_case)]
-pub extern "C" fn reovim_buf_jump_open_win(buffer: *mut c_void) -> *mut c_void {
-    buf_jump_open_win(buffer)
+/// `buf_jump_open_win`: enters the first window of the current tab page that shows `buffer`, the
+/// current window before all others.
+pub fn buf_jump_open_win(buffer: BufferRef) -> Option<WindowId> {
+    let shows = |window: &LiveWindow<'_>| window.buffer().map(LiveBuffer::raw) == Some(buffer);
+    let window = super::host::curwin_live()
+        .filter(shows)
+        .or_else(|| live_state::windows().find(shows))?;
+    let id = window.id();
+    enter_window_live(window, false);
+    id
 }
 
-fn buf_jump_open_tab(buffer: *mut c_void) -> *mut c_void {
+/// `buf_jump_open_tab`: [`buf_jump_open_win`], then the other tab pages from left to right.
+fn buf_jump_open_tab(buffer: BufferRef) -> Option<WindowId> {
     let current = buf_jump_open_win(buffer);
-    if !current.is_null() {
+    if current.is_some() {
         return current;
     }
-    let Some(target_buf) = reovim_base::typed_refs::BufferRef::from_raw(buffer) else {
-        return ptr::null_mut();
-    };
-    let cur_tab = reovim_base::live_state::current_tab();
-    let mut tab = reovim_base::tabpage_store::first();
-    while let Some(tp) = tab {
-        if Some(tp) != cur_tab {
-            let mut wp = first_win_of_tab(tp);
-            while let Some(w) = wp {
-                if w.buffer().map(|b| b.raw()) == Some(target_buf) {
-                    let w_ptr = w.as_ptr();
-                    goto_tabpage_win(tp, w.raw());
-                    return if super::host::curwin_live().is_some_and(|cw| cw.as_ptr() == w_ptr) {
-                        w_ptr
-                    } else {
-                        ptr::null_mut()
-                    };
-                }
-                wp = w.next();
-            }
-        }
-        tab = tp.next();
-    }
-    ptr::null_mut()
-}
-#[allow(non_snake_case)]
-pub extern "C" fn reovim_buf_jump_open_tab(buffer: *mut c_void) -> *mut c_void {
-    buf_jump_open_tab(buffer)
+    let (tab, window) = TabpageId::all()
+        .filter(|tab| tab.unless_current().is_some())
+        .find_map(|tab| {
+            let mut windows = tab.windows();
+            let shown =
+                |window: &LiveWindow<'_>| window.buffer().map(LiveBuffer::raw) == Some(buffer);
+            Some((tab, windows.find(shown)?))
+        })?;
+    let id = window.id()?;
+    goto_tabpage_win(tab, window.raw());
+    // An autocommand may have led elsewhere, or closed the window and opened one in its place.
+    super::host::curwin_id().filter(|&current| id.in_place() == Some(current))
 }
 fn tabpage_check_windows(old_tab: Option<TabpageId>) {
     use reovim_base::typed_refs::win;
@@ -3824,23 +3797,18 @@ pub fn trigger_tabclosedpre(live_tab: Option<TabpageId>) {
     goto_tabpage_tp(target, false, false);
 }
 
-fn swbuf_goto_win_with_buf(buffer: *mut c_void) -> *mut c_void {
-    if buffer.is_null() {
-        return ptr::null_mut();
-    }
+/// `swbuf_goto_win_with_buf`: enters a window that shows `buffer` as far as 'switchbuf' allows it.
+pub fn swbuf_goto_win_with_buf(buffer: BufferRef) -> Option<WindowId> {
     let flags = super::host::switchbuf_flags_val();
-    let mut window = ptr::null_mut();
-    if flags & crate::value::window::SWITCHBUF_USEOPEN != 0 {
-        window = buf_jump_open_win(buffer);
+    if flags & crate::value::window::SWITCHBUF_USEOPEN != 0
+        && let Some(window) = buf_jump_open_win(buffer)
+    {
+        return Some(window);
     }
-    if window.is_null() && flags & crate::value::window::SWITCHBUF_USETAB != 0 {
-        window = buf_jump_open_tab(buffer);
+    if flags & crate::value::window::SWITCHBUF_USETAB != 0 {
+        return buf_jump_open_tab(buffer);
     }
-    window
-}
-#[allow(non_snake_case)]
-pub extern "C" fn reovim_swbuf_goto_win_with_buf(buffer: *mut c_void) -> *mut c_void {
-    swbuf_goto_win_with_buf(buffer)
+    None
 }
 
 fn may_open_tabpage() -> i32 {
@@ -6367,17 +6335,19 @@ fn window_goto_file(command: i32, count: i32) {
         let old_tab_ref = reovim_base::live_state::current_tab();
         let old_window = super::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
         super::host::set_previous_context_mark();
-        let mut window = ptr::null_mut();
+        let mut entered = false;
         if super::host::switchbuf_flags_val()
             & (crate::value::window::SWITCHBUF_USEOPEN | crate::value::window::SWITCHBUF_USETAB)
             != 0
             && super::host::tab_modifier_val() == 0
         {
-            window = swbuf_goto_win_with_buf(super::host::find_filename_buffer(CStr::from_ptr(
+            entered = BufferRef::from_raw(super::host::find_filename_buffer(CStr::from_ptr(
                 filename.cast(),
-            )));
+            )))
+            .and_then(swbuf_goto_win_with_buf)
+            .is_some();
         }
-        if window.is_null() && win_split(0, 0) != 0 {
+        if !entered && win_split(0, 0) != 0 {
             if let Some(mut cur_win) = super::host::curwin_live_mut() {
                 cur_win.write(reovim_base::typed_refs::win::SCROLLBIND, 0);
                 cur_win.write(reovim_base::typed_refs::win::CURSORBIND, 0);
@@ -6391,10 +6361,10 @@ fn window_goto_file(command: i32, count: i32) {
                     goto_tabpage_win(tab, window);
                 }
             } else {
-                window = super::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
+                entered = true;
             }
         }
-        if !window.is_null()
+        if entered
             && command == i32::from(b'F')
             && line >= 0
             && let Some(mut cur_win) = super::host::curwin_live_mut()

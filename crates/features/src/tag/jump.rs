@@ -131,8 +131,9 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                     != 0
             {
                 let buffer = crate::value::window::reovim_buflist_findname_exp(filename);
-                if !buffer.is_null()
-                    && !crate::value::window::reovim_swbuf_goto_win_with_buf(buffer).is_null()
+                if reovim_base::typed_refs::BufferRef::from_raw(buffer)
+                    .and_then(crate::value::window::swbuf_goto_win_with_buf)
+                    .is_some()
                 {
                     getfile = 0;
                 }

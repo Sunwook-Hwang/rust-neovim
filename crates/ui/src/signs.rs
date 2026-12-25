@@ -1181,7 +1181,7 @@ pub(crate) fn sign_jump(id: i32, group: Option<&CStr>, buffer: BufferRef) -> i32
     // SAFETY: `buffer` is a live `BufferRef`; `reovim_upcall_l5c_check_cursor_lnum` and
     // `buffer.as_live()` run on the main editor thread.
     unsafe {
-        if !value::window::reovim_buf_jump_open_win(buffer.as_ptr()).is_null() {
+        if value::window::buf_jump_open_win(buffer).is_some() {
             let mut win = crate::value::window::host::curwin_live_mut()
                 .expect("current window is non-null after jump");
             let mut pos = win.read(reovim_state::typed_refs::win::CURSOR);

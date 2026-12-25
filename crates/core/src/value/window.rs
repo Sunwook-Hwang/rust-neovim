@@ -2688,7 +2688,7 @@ pub use frame::{reovim_buflist_findfmark, reovim_buflist_setfpos, reovim_otherfi
 
 pub use frame::{bt_nofilename, reovim_bt_dontwrite};
 
-pub use frame::reovim_buf_jump_open_win;
+pub use frame::buf_jump_open_win;
 
 pub(crate) use reovim_buf_set_changedtick as buf_set_changedtick_native;
 pub(crate) use reovim_buf_valid as buf_valid_native;
@@ -3202,7 +3202,7 @@ pub use frame::{
 
 pub use frame::reovim_wipe_buffer;
 
-pub use frame::reovim_swbuf_goto_win_with_buf;
+pub use frame::swbuf_goto_win_with_buf;
 
 pub use frame::reovim_buflist_getfile;
 

@@ -1981,7 +1981,6 @@ pub(super) fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i
     if super::host::text_or_buffer_locked() {
         return 0;
     }
-    let buffer = buf_ref.as_ptr();
     let mut col = 0;
     let restore_view = line == 0;
     let mark = restore_view.then(|| {
@@ -1994,7 +1993,7 @@ pub(super) fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i
     let swb = super::host::switchbuf_flags_val();
     let success = {
         if options & super::GETFILE_SWITCH != 0
-            && swbuf_goto_win_with_buf(buffer).is_null()
+            && swbuf_goto_win_with_buf(buf_ref.raw()).is_none()
             && swb
                 & (super::SWITCHBUF_SPLIT
                     | crate::value::window::SWITCHBUF_VSPLIT
@@ -4580,7 +4579,7 @@ pub(super) fn do_buffer_ext(
                 action,
             );
         };
-        if action == super::SPLIT_BUFFER_ACTION && !swbuf_goto_win_with_buf(buffer).is_null() {
+        if action == super::SPLIT_BUFFER_ACTION && swbuf_goto_win_with_buf(chosen_buf.raw()).is_some() {
             return 1;
         }
         if Some(chosen_buf) != super::host::curbuf_live() && chosen_buf.read(buf::SPLIT_LOCK) != 0 {
