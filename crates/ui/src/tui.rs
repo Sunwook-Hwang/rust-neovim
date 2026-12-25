@@ -17,10 +17,7 @@ pub(crate) use state::{Tui, with_active};
 pub(crate) use style::chdir;
 
 use crate::{runtime_rs::uv::error::UvError, terminfo::entries::Cap};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::{CStr, c_void};
 use std::borrow::Cow;
 
 #[track_caller]
@@ -30,8 +27,7 @@ fn log(level: i32, func: &CStr, message: core::fmt::Arguments<'_>) {
 }
 
 fn uv_message(code: i32) -> Cow<'static, str> {
-    // SAFETY: libuv's error messages are static NUL-terminated strings.
-    unsafe { CStr::from_ptr(UvError(code).message_ptr().cast()) }.to_string_lossy()
+    UvError(code).text().to_string_lossy()
 }
 
 /// The value of environment variable `name`, unless unset or empty.
@@ -146,6 +142,6 @@ impl Tui {
     }
 }
 
-unsafe extern "C" fn set_key_encoding_cb(_: *mut c_void) {
+extern "C" fn set_key_encoding_cb(_: *mut c_void) {
     with_active(Tui::set_key_encoding);
 }

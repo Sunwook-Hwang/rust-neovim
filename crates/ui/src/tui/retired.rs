@@ -24,7 +24,7 @@ pub(super) struct TermInput {
     pub(super) key_buffer: [u8; KEY_BUFFER_SIZE],
     pub(super) key_buffer_len: usize,
     pub(super) tui_data: *mut c_void,
-    pub(super) primary_device_attr_cb: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub(super) primary_device_attr_cb: Option<extern "C" fn(*mut c_void)>,
 }
 
 impl TermInput {

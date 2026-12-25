@@ -6,7 +6,7 @@ use super::{
 use crate::{
     event::{loop_state as lp, multiqueue as q, runtime, watchers},
     input::tui::stream::{controller::tinput_init, tinput_destroy, tinput_start, tinput_stop},
-    runtime_rs::uv::legacy,
+    runtime_rs::uv::{legacy, timer as uv_timer},
     terminfo::entries::{Cap, TermCaps},
     ui_client::{reovim_ui_client_attach, reovim_ui_client_detach},
 };
@@ -15,7 +15,7 @@ use reovim_base::editor_globals as globals;
 use std::{ffi::CString, time::Instant};
 
 #[cfg(unix)]
-use crate::ffi::libc_ext::kill;
+use crate::runtime_rs::uv::os as uv_os;
 
 #[cfg(unix)]
 const SIGWINCH: i32 = 28;
@@ -51,15 +51,12 @@ pub(crate) fn start() -> Started {
         watchers::reovim_event_signal_signal_watcher_start(signal, winch_cb, SIGWINCH);
     }
     tui.terminal_start();
-    let timer = (&raw mut tui.startup_delay_timer).cast();
-    // SAFETY: as for the signal handle.
-    unsafe {
-        legacy::init_timer(legacy::raw_loop(loop_), timer);
-        legacy::start_timer(timer, legacy::tui_startup_timeout, 100, 0);
+    if let Ok(timer) = uv_timer::timer_new() {
+        let _ = uv_timer::timer_start(timer, 100, 0, handle_tui_startup_timeout);
+        tui.startup_delay_timer = Some(timer);
     }
     activate(tui);
-    // SAFETY: `main_loop` is live, and nothing borrows the TUI while its callbacks run.
-    unsafe { lp::reovim_event_loop_loop_poll_events(loop_, 1) };
+    lp::poll_main_loop(1);
     with_active(|tui| tui.started()).expect("the TUI runs until exit")
 }
 
@@ -200,13 +197,15 @@ impl Tui {
         self.stopped = true;
         self.terminal_stop();
         self.input.set_blocking(true);
+        if let Some(timer) = self.startup_delay_timer.take() {
+            uv_timer::timer_close(timer);
+        }
         let signal = (&raw mut self.winch_handle).cast();
-        // SAFETY: `start` initialized the input and both handles, and this runs once.
+        // SAFETY: `start` initialized the input and signal handle, and this runs once.
         unsafe {
             tinput_destroy(self.input_ptr());
             watchers::reovim_event_signal_signal_watcher_stop(signal);
             watchers::reovim_event_signal_signal_watcher_close(signal, None);
-            legacy::close_handle((&raw mut self.startup_delay_timer).cast(), None);
         }
     }
 
@@ -227,9 +226,8 @@ impl Tui {
         self.terminal_stop();
         self.input.set_blocking(true);
         #[cfg(unix)]
-        // SAFETY: a plain signal to this process group; execution continues here on SIGCONT.
-        unsafe {
-            kill(0, SIGSTOP);
+        {
+            let _ = uv_os::kill(0, SIGSTOP);
         }
         self.terminal_start();
         self.terminal_after_startup();
@@ -248,15 +246,15 @@ impl Tui {
     }
 }
 
-unsafe extern "C" fn winch_cb(_: *mut c_void, _: i32, _: *mut c_void) {
+extern "C" fn winch_cb(_: *mut c_void, _: i32, _: *mut c_void) {
     with_active(Tui::sigwinch);
 }
 pub(crate) fn handle_tui_startup_timeout() {
     with_active(Tui::terminal_after_startup);
 }
-unsafe extern "C" fn stop_cb(_: *mut c_void) {
+extern "C" fn stop_cb(_: *mut c_void) {
     with_active(|tui| tui.stopped = true);
 }
-unsafe extern "C" fn suspend_cb(_: *mut c_void) {
+extern "C" fn suspend_cb(_: *mut c_void) {
     with_active(Tui::stop_and_resume);
 }

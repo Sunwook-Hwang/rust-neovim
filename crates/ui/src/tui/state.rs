@@ -2,14 +2,17 @@
 use super::{
     output::OUTBUF_SIZE, render::events, retired::TermInput, style::CursorShape, tty::Tty,
 };
-use crate::{grid::tui::Grid, highlight::HlAttrs, terminfo::entries::TermCaps};
+use crate::{
+    grid::tui::Grid, highlight::HlAttrs, runtime_rs::uv::timer::TimerId,
+    terminfo::entries::TermCaps,
+};
 use core::{cell::Cell, ffi::c_void, mem::ManuallyDrop};
 use std::{ffi::CString, fs::File};
 
 pub(crate) struct Tui {
     pub(super) loop_: *mut c_void,
     pub(super) winch_handle: [u64; 40],
-    pub(super) startup_delay_timer: [u64; 40],
+    pub(super) startup_delay_timer: Option<TimerId>,
     pub(super) input: TermInput,
     pub(super) tty: Tty,
     /// Highlight definitions by attribute id; id 0 is the default.
@@ -84,7 +87,7 @@ impl Tui {
         Box::new(Self {
             loop_,
             winch_handle: [0; 40],
-            startup_delay_timer: [0; 40],
+            startup_delay_timer: None,
             input: TermInput::new(),
             tty: Tty::new(),
             attrs: vec![events::DEFAULT_HL_ATTRS],
