@@ -684,23 +684,35 @@ pub unsafe extern "C" fn arena_array(arena: *mut Arena, n: usize) -> Array {
 pub(crate) fn arena_ptr(arena: Option<&mut Arena>) -> *mut Arena {
     arena.map_or(ptr::null_mut(), ptr::from_mut)
 }
+/// Allocates uninitialized storage for `count` `T` values in `arena` (or the editor heap when
+/// `None`).
+fn arena_alloc_uninit<T>(arena: Option<&mut Arena>, count: usize) -> &mut [mem::MaybeUninit<T>] {
+    let byte_len = count
+        .checked_mul(mem::size_of::<T>())
+        .expect("arena allocation byte length overflow");
+    let align = mem::align_of::<T>() > 1;
+    // SAFETY: `arena` is null or an exclusively borrowed live `Arena`; `reovim_arena_alloc`
+    // always returns a non-null pointer (aligned when `align` is true) for `count` `T` slots.
+    unsafe {
+        let raw = allocation::reovim_arena_alloc(arena_ptr(arena), byte_len, align)
+            .cast::<mem::MaybeUninit<T>>();
+        core::slice::from_raw_parts_mut(raw, count)
+    }
+}
+/// Allocates `capacity` zero-initialized `Object` slots in `arena` (the editor heap when `None`).
+pub(super) fn arena_zeroed_objects(arena: Option<&mut Arena>, capacity: usize) -> *mut Object {
+    let slots = arena_alloc_uninit::<Object>(arena, capacity);
+    slots.fill(mem::MaybeUninit::zeroed());
+    slots.as_mut_ptr().cast::<Object>()
+}
 /// Allocates an `Array` in `arena` (the editor heap when `None`) holding a copy of `items`.
 pub(crate) fn arena_array_of(arena: Option<&mut Arena>, items: &[Object]) -> Array {
-    let arena = arena_ptr(arena);
-    // SAFETY: `arena` is null or an exclusively borrowed live `Arena`; the allocation is aligned
-    // and holds `items.len()` `Object`s, and `items` cannot overlap fresh arena memory.
-    let dst = unsafe {
-        let dst =
-            allocation::reovim_arena_alloc(arena, mem::size_of_val(items), true).cast::<Object>();
-        if !items.is_empty() && !dst.is_null() {
-            ptr::copy_nonoverlapping(items.as_ptr(), dst, items.len());
-        }
-        dst
-    };
+    let slots = arena_alloc_uninit::<Object>(arena, items.len());
+    slots.write_copy_of_slice(items);
     Array {
         size: items.len(),
         capacity: items.len(),
-        items: dst,
+        items: slots.as_mut_ptr().cast::<Object>(),
     }
 }
 /// Runs `f` with a fresh arena, then frees everything allocated in it: objects built in the
@@ -730,68 +742,46 @@ pub(crate) const fn pair(key: &CStr, value: Object) -> Pair {
 /// holding a copy of `pairs`.
 pub(crate) fn arena_dict_of(arena: Option<&mut Arena>, capacity: usize, pairs: &[Pair]) -> Dict {
     assert!(pairs.len() <= capacity);
-    let arena = arena_ptr(arena);
-    // SAFETY: `arena` is null or an exclusively borrowed live `Arena`; `arena_dict` returns room
-    // for `capacity >= pairs.len()` non-null pairs, and `pairs` cannot overlap fresh arena memory.
-    let mut dict = unsafe {
-        let dict = arena_dict(arena, capacity);
-        if !pairs.is_empty() {
-            assert!(!dict.items.is_null());
-            ptr::copy_nonoverlapping(pairs.as_ptr(), dict.items, pairs.len());
-        }
-        dict
-    };
-    dict.size = pairs.len();
-    dict
+    let slots = arena_alloc_uninit::<Pair>(arena, capacity);
+    slots[..pairs.len()].write_copy_of_slice(pairs);
+    slots[pairs.len()..].fill(mem::MaybeUninit::zeroed());
+    Dict {
+        size: pairs.len(),
+        capacity,
+        items: slots.as_mut_ptr().cast::<Pair>(),
+    }
 }
 /// Copies `bytes` into `arena` (the editor heap when `None`) as a NUL-terminated `String`.
 pub(crate) fn arena_bytes(arena: Option<&mut Arena>, bytes: &[u8]) -> String {
-    let borrowed = String {
-        data: bytes.as_ptr().cast_mut(),
+    if bytes.is_empty() {
+        return String {
+            data: if arena.is_none() {
+                alloc_nul_bytes(b"")
+            } else {
+                c"".as_ptr().cast_mut().cast()
+            },
+            size: 0,
+        };
+    }
+    let slots = arena_alloc_uninit::<u8>(arena, bytes.len() + 1);
+    slots[..bytes.len()].write_copy_of_slice(bytes);
+    slots[bytes.len()].write(0);
+    String {
+        data: slots.as_mut_ptr().cast::<u8>(),
         size: bytes.len(),
-    };
-    // SAFETY: `arena` is null or an exclusively borrowed live `Arena`, and `borrowed` points to
-    // `bytes.len()` readable bytes for the duration of the copy.
-    unsafe { arena_string(arena_ptr(arena), borrowed) }
+    }
 }
 /// # Safety
 /// Retains Neovim's `arena_dict` C entry point contract (`arena` is null or a valid writable `Arena`).
 pub unsafe extern "C" fn arena_dict(arena: *mut Arena, n: usize) -> Dict {
     // SAFETY: Caller supplies null or a valid writable `Arena`.
-    unsafe {
-        let items =
-            allocation::reovim_arena_alloc(arena, n * mem::size_of::<Pair>(), true).cast::<Pair>();
-        if n > 0 && !items.is_null() {
-            ptr::write_bytes(items, 0, n);
-        }
-        Dict {
-            size: 0,
-            capacity: n,
-            items,
-        }
-    }
+    arena_dict_of(unsafe { arena.as_mut() }, n, &[])
 }
 /// # Safety
 /// Retains Neovim's `arena_string` C entry point contract (`arena` is null or valid writable `Arena`, `s` is a valid `ApiString`).
 pub unsafe extern "C" fn arena_string(arena: *mut Arena, s: String) -> String {
     // SAFETY: Caller supplies null or valid writable `Arena` and valid `ApiString`.
-    unsafe {
-        if s.size == 0 {
-            String {
-                data: if arena.is_null() {
-                    allocation::reovim_xstrdup(c"".as_ptr().cast())
-                } else {
-                    c"".as_ptr().cast_mut().cast()
-                },
-                size: 0,
-            }
-        } else {
-            String {
-                data: allocation::reovim_arena_memdupz(arena, s.data.cast(), s.size).cast(),
-                size: s.size,
-            }
-        }
-    }
+    arena_bytes(unsafe { arena.as_mut() }, string_bytes(&s))
 }
 /// # Safety
 /// Retains Neovim's `copy_string` C entry point contract (`s` is a valid `ApiString`, `arena` is null or valid writable `Arena`).

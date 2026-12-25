@@ -466,7 +466,10 @@ pub(super) fn add_current_win_cmd_modifiers(buf: &mut [u8; 1024], multi_mods: &m
     unsafe {
         crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
             buf.as_mut_ptr(),
-            crate::startup::globals_retired::cmdmod.get().cast_const().cast(),
+            crate::startup::globals_retired::cmdmod
+                .get()
+                .cast_const()
+                .cast(),
             multi_mods,
         )
     }

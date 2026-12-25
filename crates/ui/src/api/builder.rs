@@ -45,10 +45,8 @@ impl<T: Copy> Slots<T> {
 
 impl Slots<ApiObject> {
     pub(super) fn objects(arena: Option<&mut Arena>, capacity: usize) -> Self {
-        // SAFETY: the arena is null (the editor heap) or exclusively borrowed.
-        let array = unsafe { helpers::arena_array(helpers::arena_ptr(arena), capacity) };
         Self {
-            items: array.items,
+            items: helpers::arena_zeroed_objects(arena, capacity),
             capacity,
             len: 0,
         }
