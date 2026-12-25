@@ -4,14 +4,10 @@ use super::{ffi, lookup_native_addresses, run_loop, tcp_socket_name, write_nativ
 use core::{ffi::c_void, ptr};
 
 // Verified C struct layouts and libuv/OS constants (macOS arm64 / LP64).
-const UV_FS_RESULT_OFFSET: usize = 88;
 const UV_GETADDRINFO_ADDRINFO_OFFSET: usize = 144;
 const AI_SIZE: usize = 48;
 const AI_ADDRESS_OFFSET: usize = 32;
 const AI_NEXT_OFFSET: usize = 40;
-const AI_FLAGS_OFFSET: usize = 0;
-const AI_FAMILY_OFFSET: usize = 4;
-const AI_SOCKTYPE_OFFSET: usize = 8;
 #[cfg(target_os = "macos")]
 const AI_NUMERICSERV: i32 = 4096;
 #[cfg(all(not(target_os = "macos"), not(windows)))]
@@ -20,6 +16,26 @@ const AI_NUMERICSERV: i32 = 1024;
 const AI_NUMERICSERV: i32 = 8;
 const SOCK_STREAM: i32 = 1;
 const AF_UNSPEC: i32 = 0;
+
+/// Zero-initialized `struct addrinfo` prefix with `ai_flags`, `ai_family`, `ai_socktype`.
+#[repr(C, align(8))]
+struct AddrInfoHints {
+    flags: i32,
+    family: i32,
+    socktype: i32,
+    _rest: [u8; AI_SIZE - 12],
+}
+
+impl AddrInfoHints {
+    const fn stream(numeric: bool) -> Self {
+        Self {
+            flags: if numeric { AI_NUMERICSERV } else { 0 },
+            family: AF_UNSPEC,
+            socktype: SOCK_STREAM,
+            _rest: [0; AI_SIZE - 12],
+        }
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -65,12 +81,9 @@ pub unsafe fn read_file(loop_: *mut c_void, fd: i32, buf: *mut c_void, position:
             position,
             ptr::null(),
         );
+        let result = ffi::uv_fs_get_result(req.as_ptr().cast());
         ffi::uv_fs_req_cleanup(req.as_mut_ptr().cast());
-        req.as_ptr()
-            .cast::<u8>()
-            .add(UV_FS_RESULT_OFFSET)
-            .cast::<isize>()
-            .read()
+        result
     }
 }
 
@@ -116,13 +129,8 @@ pub unsafe fn write_file(
             position,
             ptr::null(),
         );
+        let result = ffi::uv_fs_get_result(req.as_ptr().cast());
         ffi::uv_fs_req_cleanup(req.as_mut_ptr().cast());
-        let result = req
-            .as_ptr()
-            .cast::<u8>()
-            .add(UV_FS_RESULT_OFFSET)
-            .cast::<isize>()
-            .read();
         (error, result)
     }
 }
@@ -134,35 +142,17 @@ pub unsafe fn resolve_socket(
     numeric: bool,
     result: *mut *mut c_void,
 ) -> i32 {
+    let hints = AddrInfoHints::stream(numeric);
     // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
     unsafe {
         let mut req = [0u64; 20];
-        let mut hints = [0u64; AI_SIZE / core::mem::size_of::<u64>()];
-        hints
-            .as_mut_ptr()
-            .cast::<u8>()
-            .add(AI_FLAGS_OFFSET)
-            .cast::<i32>()
-            .write(if numeric { AI_NUMERICSERV } else { 0 });
-        hints
-            .as_mut_ptr()
-            .cast::<u8>()
-            .add(AI_FAMILY_OFFSET)
-            .cast::<i32>()
-            .write(AF_UNSPEC);
-        hints
-            .as_mut_ptr()
-            .cast::<u8>()
-            .add(AI_SOCKTYPE_OFFSET)
-            .cast::<i32>()
-            .write(SOCK_STREAM);
         let status = lookup_native_addresses(
             loop_,
             req.as_mut_ptr().cast(),
             ptr::null(),
             host,
             port,
-            hints.as_ptr().cast(),
+            (&raw const hints).cast(),
         );
         if status == 0 {
             *result = req
@@ -228,4 +218,21 @@ pub unsafe fn socket_address(info: *mut c_void) -> *mut c_void {
 pub unsafe fn next_socket_address(info: *mut c_void) -> *mut c_void {
     // SAFETY: info is a live addrinfo entry returned from resolve_socket.
     unsafe { info.byte_add(AI_NEXT_OFFSET).cast::<*mut c_void>().read() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AF_UNSPEC, AI_NUMERICSERV, AI_SIZE, AddrInfoHints, SOCK_STREAM};
+
+    #[test]
+    fn addr_info_hints_matches_native_layout() {
+        assert_eq!(core::mem::size_of::<AddrInfoHints>(), AI_SIZE);
+        assert_eq!(core::mem::align_of::<AddrInfoHints>(), 8);
+        let plain = AddrInfoHints::stream(false);
+        assert_eq!(plain.flags, 0);
+        assert_eq!(plain.family, AF_UNSPEC);
+        assert_eq!(plain.socktype, SOCK_STREAM);
+        let numeric = AddrInfoHints::stream(true);
+        assert_eq!(numeric.flags, AI_NUMERICSERV);
+    }
 }
