@@ -198,15 +198,64 @@ impl List {
         self.scan = false;
     }
 
+    /// Frees all linked entries owned by this quickfix list and resets item-level state.
+    pub(crate) fn free_items(&mut self) {
+        // SAFETY: `self` is a live `List` whose linked entries are owned by quickfix.
+        unsafe {
+            let mut stop = false;
+            while self.count != 0 && !self.first.is_null() {
+                let e = self.first;
+                let next = (*e).next;
+                if !stop {
+                    for ptr in [(*e).filename, (*e).module, (*e).text, (*e).pattern] {
+                        crate::allocation::xfree(ptr.cast());
+                    }
+                    value::clear_value(&raw mut (*e).user);
+                    stop = e == next;
+                    crate::allocation::xfree(e.cast());
+                    if stop {
+                        self.count = 1;
+                    } else {
+                        self.first = next;
+                    }
+                }
+                self.count -= 1;
+            }
+        }
+        self.reset_items_state();
+    }
+
+    /// Replaces this list's owned title with a copy of `text` (or clears it when `None`).
+    pub(crate) fn set_title(&mut self, text: Option<&CStr>) {
+        // SAFETY: `self.title` is null or an `xmalloc`-owned C string; when `text` is `Some`,
+        // `xmalloc` returns `len + 1` writable bytes preserving the extra trailing NUL.
+        unsafe {
+            crate::allocation::xfree(self.title.cast());
+            self.title = ptr::null_mut();
+            let Some(text) = text else {
+                return;
+            };
+            let bytes = text.to_bytes();
+            let len = bytes.len() + 1;
+            let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
+            // The length includes the source terminator; keep the extra allocated NUL.
+            let buf = core::slice::from_raw_parts_mut(p, len + 1);
+            buf[..bytes.len()].copy_from_slice(bytes);
+            buf[bytes.len()] = 0;
+            buf[len] = 0;
+            self.title = p;
+        }
+    }
+
     /// Frees all items, title, context, and callback owned by this quickfix list.
     pub(crate) fn clear(&mut self) {
-        // SAFETY: `self` is a live `List` whose owned items, title, context, and callback follow the quickfix lifetime contract.
+        self.free_items();
+        // SAFETY: `self` is a live `List` whose owned title and context follow the quickfix lifetime contract.
         unsafe {
-            reovim_qf_free_items(&raw mut *self);
             crate::allocation::xfree(self.title.cast());
             value::reovim_tv_free(self.context);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut self.callback);
         }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut self.callback);
         self.title = ptr::null_mut();
         self.context = ptr::null_mut();
         self.id = 0;
@@ -523,81 +572,11 @@ pub(super) fn try_shorten_fname(path: *mut u8) -> *mut u8 {
     path
 }
 /// # Safety
-/// `list` is a valid mutable `List` whose entry and directory pointers follow the quickfix contract.
-pub unsafe extern "C" fn reovim_qf_free_items(list: *mut List) {
-    if list.is_null() {
-        return;
-    }
-    // SAFETY: `list` is a live `List` whose linked entries are owned by quickfix.
-    let list = unsafe {
-        let list = &mut *list;
-        let mut stop = false;
-        while list.count != 0 && !list.first.is_null() {
-            let e = list.first;
-            let next = (*e).next;
-            if !stop {
-                for ptr in [(*e).filename, (*e).module, (*e).text, (*e).pattern] {
-                    crate::allocation::xfree(ptr.cast());
-                }
-                value::clear_value(&raw mut (*e).user);
-                stop = e == next;
-                crate::allocation::xfree(e.cast());
-                if stop {
-                    list.count = 1;
-                } else {
-                    list.first = next;
-                }
-            }
-            list.count -= 1;
-        }
-        list
-    };
-    list.reset_items_state();
-}
-
-/// # Safety
 /// `list` is a valid mutable `List` whose owned title, context, callback, and items may be freed.
 pub unsafe extern "C" fn reovim_qf_free_list(list: *mut List) {
     // SAFETY: `list` is null or a live `List` whose owned fields follow the quickfix lifetime contract.
     if let Some(list) = unsafe { list.as_mut() } {
         list.clear();
-    }
-}
-
-/// # Safety
-/// `stack` is a heap-allocated `Stack` whose `lists` and items may be freed.
-pub unsafe extern "C" fn reovim_qf_free_stack(stack: *mut Stack) {
-    if stack.is_null() {
-        return;
-    }
-    // SAFETY: `stack` was allocated via `Box::into_raw` in `reovim_qf_alloc_stack`.
-    let mut stack = unsafe { Box::from_raw(stack) };
-    stack.clear_lists();
-}
-
-/// # Safety
-/// `list` is a valid `List` and `text` is either null or a NUL-terminated string.
-pub unsafe extern "C" fn reovim_qf_title(list: *mut List, text: *const u8) {
-    if list.is_null() {
-        return;
-    }
-    // SAFETY: `list` is a live `List`; when `text` is non-null it is NUL-terminated.
-    unsafe {
-        let list = &mut *list;
-        crate::allocation::xfree(list.title.cast());
-        list.title = ptr::null_mut();
-        if text.is_null() {
-            return;
-        }
-        let bytes = CStr::from_ptr(text.cast()).to_bytes();
-        let len = bytes.len() + 1;
-        let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        // The length includes the source terminator; keep the extra allocated NUL.
-        let buf = core::slice::from_raw_parts_mut(p, len + 1);
-        buf[..bytes.len()].copy_from_slice(bytes);
-        buf[bytes.len()] = 0;
-        buf[len] = 0;
-        list.title = p;
     }
 }
 
@@ -610,8 +589,9 @@ pub unsafe extern "C" fn reovim_qf_new_list(stack: *mut Stack, text: *const u8) 
         let Some(stack) = stack.as_mut() else {
             return;
         };
+        let title = (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
         if let Some(list) = stack.prepare_new_list() {
-            reovim_qf_title(list, text);
+            list.set_title(title);
         }
     }
 }
@@ -658,7 +638,8 @@ pub(crate) fn reovim_qf_free_location(slot: *mut *mut Stack) {
         (*stack).refs -= 1;
         if (*stack).refs < 1 {
             dummy::reovim_qf_dummy_wipe_stack_native(stack);
-            reovim_qf_free_stack(stack);
+            let mut stack = Box::from_raw(stack);
+            stack.clear_lists();
         }
     }
 }

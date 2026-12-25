@@ -235,8 +235,12 @@ pub(crate) fn reovim_qf_add_entries(
         } else if act.is_replace_or_update() {
             first = act == SetAction::Replace;
             nearest = act == SetAction::Update;
-            super::reovim_qf_free_items(l);
-            super::reovim_qf_title(l, title);
+            if let Some(list) = l.as_mut() {
+                let title_cstr =
+                    (!title.is_null()).then(|| core::ffi::CStr::from_ptr(title.cast()));
+                list.free_items();
+                list.set_title(title_cstr);
+            }
         }
         let mut select: *mut Entry = ptr::null_mut();
         let mut select_index = 0;
@@ -321,35 +325,34 @@ fn set_lines(s: &mut Stack, index: i32, what: DictRef<'_>, di: &mut DictItem, ac
     if TypvalRef::from_ref(&di.value).as_list_ptr().is_none() {
         return 0;
     }
-    // SAFETY: `s` and `di` are valid main-thread refs; `p_efm_ptr` is initialized.
-    unsafe {
-        let errorformat = reovim_base::option_values::ERRORFORMAT.read();
-        let mut format = errorformat.as_ptr().cast_mut().cast::<u8>();
-        if let Some(efm) = what.find("efm") {
-            let Some(ptr) = efm.as_str_ptr() else {
-                return 0;
-            };
-            format = ptr.cast_mut();
-        }
-        if action == 114 || action == 117 {
-            super::reovim_qf_free_items(s.list_ptr_mut(index));
-        }
-        i32::from(
-            control::reovim_qf_initialize(
-                s,
-                index,
-                ptr::null(),
-                ptr::null_mut(),
-                &raw mut di.value,
-                format,
-                false,
-                0,
-                0,
-                ptr::null(),
-                ptr::null_mut(),
-            ) >= 0,
-        )
+    let errorformat = reovim_base::option_values::ERRORFORMAT.read();
+    let mut format = errorformat.as_ptr().cast_mut().cast::<u8>();
+    if let Some(efm) = what.find("efm") {
+        let Some(ptr) = efm.as_str_ptr() else {
+            return 0;
+        };
+        format = ptr.cast_mut();
     }
+    if (action == 114 || action == 117)
+        && let Some(list) = usize::try_from(index).ok().and_then(|i| s.slot_mut(i))
+    {
+        list.free_items();
+    }
+    i32::from(
+        control::reovim_qf_initialize(
+            s,
+            index,
+            ptr::null(),
+            ptr::null_mut(),
+            &raw mut di.value,
+            format,
+            false,
+            0,
+            0,
+            ptr::null(),
+            ptr::null_mut(),
+        ) >= 0,
+    )
 }
 
 fn set_context(l: &mut List, di: &DictItem) -> i32 {
