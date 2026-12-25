@@ -114,6 +114,16 @@ impl ApiArena {
         }
     }
 
+    fn alloc_init<T, S>(&mut self, src: &[S], mut build: impl FnMut(&mut Self, &S) -> T) -> *mut T {
+        let out = self.alloc::<T>(src.len());
+        for (i, item) in src.iter().enumerate() {
+            let value = build(self, item);
+            // SAFETY: `out` has `src.len()` uninitialized `T` slots.
+            unsafe { out.add(i).write(value) };
+        }
+        out
+    }
+
     fn string(&mut self, s: &[u8]) -> ApiString {
         // SAFETY: `&mut self.0` is a valid live `Arena` and `s` is readable for `s.len()` bytes.
         let data = unsafe { allocation::reovim_arena_memdupz(&mut self.0, s.as_ptr(), s.len()) };
@@ -165,15 +175,10 @@ impl ApiArena {
                 },
             },
             Object::Dict(pairs) => {
-                let items = self.alloc::<ApiPair>(pairs.len());
-                for (i, (k, v)) in pairs.iter().enumerate() {
-                    let pair = ApiPair {
-                        key: self.string(&encode(k)),
-                        value: self.object_with_strings(v, encode),
-                    };
-                    // SAFETY: `items` has `pairs.len()` slots.
-                    unsafe { items.add(i).write(pair) };
-                }
+                let items = self.alloc_init(pairs, |arena, (k, v)| ApiPair {
+                    key: arena.string(&encode(k)),
+                    value: arena.object_with_strings(v, encode),
+                });
                 ApiObject {
                     kind: DICT,
                     data: ApiData {
@@ -198,12 +203,7 @@ impl ApiArena {
         items: &[Object],
         encode: fn(&str) -> Cow<'_, [u8]>,
     ) -> ApiArray {
-        let out = self.alloc::<ApiObject>(items.len());
-        for (i, item) in items.iter().enumerate() {
-            let value = self.object_with_strings(item, encode);
-            // SAFETY: `out` has `items.len()` slots.
-            unsafe { out.add(i).write(value) };
-        }
+        let out = self.alloc_init(items, |arena, item| arena.object_with_strings(item, encode));
         ApiArray {
             size: items.len(),
             capacity: items.len(),
