@@ -227,9 +227,8 @@ fn array_string(array: ApiArray, error: &mut ApiError) -> ApiString {
     output
 }
 
-/// # Safety
-/// Direct C entry point for `ctx_free_all`.
-pub unsafe extern "C" fn ctx_free_all() {
+/// Drains and frees every entry on the thread-local context stack.
+pub extern "C" fn ctx_free_all() {
     let drained: Vec<Context> = CTX_STACK.with_borrow_mut(core::mem::take);
     for mut ctx in drained {
         free_context_fields(&mut ctx);
