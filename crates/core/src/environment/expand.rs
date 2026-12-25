@@ -272,7 +272,10 @@ pub unsafe extern "C" fn reovim_expand_env_esc(
     one: bool,
     prefix: *const u8,
 ) -> usize {
-    let cap = capacity.max(0) as usize;
+    if source.is_null() || dst.is_null() || capacity <= 0 {
+        return 0;
+    }
+    let cap = capacity as usize;
     // SAFETY: Caller passes valid NUL-terminated `source`, optional `prefix`, and `cap` writable bytes at `dst`.
     let (source_bytes, prefix_bytes, out_slice) = unsafe {
         (

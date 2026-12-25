@@ -86,32 +86,29 @@ pub unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
     }
 }
 
-unsafe fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 {
+fn write_env_name(buf: &mut [u8], index: i32) -> bool {
     let Ok(idx) = usize::try_from(index) else {
-        return ptr::null_mut();
+        return false;
     };
     let Some((key, _)) = std::env::vars_os().nth(idx) else {
-        return ptr::null_mut();
+        return false;
     };
     let bytes = os_str_bytes(&key);
-    // SAFETY: Caller provides a writable `buf` of `size` bytes.
-    unsafe {
-        if size > 0 {
-            let copy_len = bytes.len().min(size - 1);
-            ptr::copy_nonoverlapping(bytes.as_ptr(), buf, copy_len);
-            *buf.add(copy_len) = 0;
-        }
+    if !buf.is_empty() {
+        let copy_len = bytes.len().min(buf.len() - 1);
+        buf[..copy_len].copy_from_slice(&bytes[..copy_len]);
+        buf[copy_len] = 0;
     }
-    buf
+    true
 }
 
-pub unsafe extern "C-unwind" fn get_env_name(
-    xp: &reovim_base::expand::Expand,
-    index: i32,
-) -> *mut u8 {
-    let buffer = &xp.buffer;
-    // SAFETY: the name is written to the scratch buffer of the completion, which holds that much.
-    unsafe { reovim_get_env_name(buffer.as_ptr().cast(), size_of_val(buffer), index) }
+pub extern "C-unwind" fn get_env_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
+    let mut buf = [0u8; 256];
+    if !write_env_name(&mut buf, index) {
+        return ptr::null_mut();
+    }
+    xp.buffer.set(buf);
+    xp.buffer.as_ptr().cast()
 }
 
 pub unsafe extern "C" fn reovim_vim_env_iter(
@@ -156,5 +153,13 @@ mod tests {
         let (seg, rest) = split_delim_entry(rest, b':');
         assert_eq!(seg, b"/c");
         assert_eq!(rest, None);
+    }
+
+    #[test]
+    fn write_env_name_rejects_negative_and_out_of_range_indices() {
+        let mut buf = [0xAAu8; 16];
+        assert!(!write_env_name(&mut buf, -1));
+        assert!(!write_env_name(&mut buf, i32::MAX));
+        assert_eq!(buf, [0xAAu8; 16]);
     }
 }

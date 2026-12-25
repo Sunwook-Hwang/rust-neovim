@@ -192,7 +192,7 @@ pub unsafe fn store_display_name(name: &[u8]) {
     }
 }
 
-pub unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
+pub extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
     let bytes = appname_bytes(namelike);
     // SAFETY: Main-thread write into static `NameBuff` bounded by `NAME_BUFF_SIZE`.
     unsafe {
